@@ -1,0 +1,4 @@
+# The launcher's pinned Rust (docs/phase7-launcher.md, "The stack").
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"

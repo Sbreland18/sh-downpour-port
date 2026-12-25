@@ -14,11 +14,10 @@
 * **Stick prompts** show the Xbox picture for every prompt set.
 * **Mods:** single files inside the title's packages cannot be replaced.
 * **Hitches** while areas load.
-* **Launcher:** not copied yet; it is taken over from NFSMostWanted-port in Phase 7 with a new theme, manifest and icon.
 * **Occlusion queries** always report "visible"; no samples are counted (docs/phase1-boot.md).
 * **D3D12 debug layer** ID 1477 (docs/phase4-modernization.md); IDs 820 and 989, signed texture components, adaptive tessellation: docs/phase2-render.md.
 * **Comments that name earlier games**, and their guest addresses: in `runtime/gpu/`, `runtime/kernel/` and `runtime/rt/`.
 * **XexTool comparison** of `default_unpacked.xex`: not done, no XexTool output for this title.
 * **`tools/find_missed_tables.py`** does not know this compiler's jump-table order (docs/recomp-status.md).
-* **`-Wall -Wextra` on Linux:** three warnings in `imports.cpp`.
+* **Launcher:** what was not tried is in docs/phase7-launcher.md, Limits. Its exe is not signed.
 * **Linux and Steam Deck:** never run there (docs/phase6-linux.md).

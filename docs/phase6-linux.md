@@ -14,8 +14,10 @@ SDKs: 25 of 25 in place. Left out: NRD (needs CMake 3.30), and FSR, XeSS and Str
 The patches, the runners and `game_main.cpp` are compiled in every host-only build and not linked (`DOWNPOURCompileCheck` in
 `runtime/CMakeLists.txt`).
 
-With `-Wall -Wextra` that commit gave 160 first-party warnings. 157 of them are dealt with since: `VkStruct` in
-`vulkan_common.h` sets up Vulkan's structures, and `material_shader.cpp` names every member. Three in `imports.cpp` are left.
+e0d9661 (Phase 6) built and tested the same: 689 steps, 0 warnings.
+
+With `-Wall -Wextra` commit 9574888 gave 160 first-party warnings and e0d9661 gave 4. Those 4 (one more `VkStruct`, and
+`[[maybe_unused]]` on three names in `imports.cpp` that only the import table uses) were changed with Phase 7.
 
 CLAUDE.md's Linux pitfalls: per-component paths (`vfs_mods`), SDK archives (`fetch_sdks_git` and the fetch itself), skipping NRD on
 an older CMake, and finding `libdxcompiler.so` (`present_shaders`) are covered by that build and its tests.

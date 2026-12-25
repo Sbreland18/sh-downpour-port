@@ -1,0 +1,991 @@
+// The Silent Hill: Downpour launcher's window (CLAUDE.md §11): cold slate, fog and rust, with rain
+// falling behind the title. Pages: Home, This PC, Your Copy, Build, Settings, Mods & Tools.
+// Original drawn art (tools/icon/make_icon.py) and system fonts only.
+
+import { Button, CheckBox, ScrollView, AboutSlint, ComboBox, LineEdit, Palette } from "std-widgets.slint";
+
+export struct DiagRow {
+    label: string,
+    value: string,
+    // 0 fine, 1 a warning, 2 the game cannot use it
+    level: int,
+}
+
+export struct ModRow {
+    name: string,
+    active: bool,
+}
+
+export struct ModuleRow {
+    name: string,
+    available: bool,
+    on: bool,
+}
+
+export struct BuildStep {
+    name: string,
+    // 0 waiting, 1 running, 2 done, 3 skipped (already there), 4 failed
+    state: int,
+    progress: float,
+    note: string,
+}
+
+export struct EvidenceItem {
+    title: string,
+    kind: string,
+    path: string,
+    size: string,
+    // the right game
+    known: bool,
+}
+
+export struct AchRow {
+    name: string,
+    desc: string,
+    score: int,
+    earned: bool,
+    when: string,
+}
+
+export struct SettingRow {
+    group: string,
+    // the first row of its group (the group's heading goes above it)
+    first: bool,
+    label: string,
+    options: [string],
+    index: int,
+}
+
+export global Theme {
+    in-out property <bool> high-contrast: false;
+    in-out property <bool> reduced-motion: false;
+    // Light mode (the default is dark).
+    in-out property <bool> light: false;
+    out property <color> bg: high-contrast ? #000000 : light ? #E9EDEE : #0E1316;
+    out property <color> panel: high-contrast ? #000000 : light ? #FBFCFC : #182025;
+    out property <color> line: high-contrast ? #ffffff : light ? #BCC7CB : #324048;
+    out property <color> text: high-contrast ? #ffffff : light ? #141B1F : #E3E9EB;
+    out property <color> dim: high-contrast ? #e0e0e0 : light ? #51606A : #92A2AB;
+    // Fog: accents, the active page, headings.
+    out property <color> accent: high-contrast ? #ffd200 : light ? #2F5E70 : #9CC0CD;
+    // Rust: failures.
+    out property <color> red: high-contrast ? #ff5050 : light ? #A8321C : #E4694C;
+    // Lamp light: warnings, and a build under way.
+    out property <color> warn: high-contrast ? #ffd200 : light ? #875400 : #D9A650;
+    // Moss: checked and ready.
+    out property <color> green: high-contrast ? #00ff66 : light ? #2B6E4E : #67AE8C;
+    // Ready to build.
+    out property <color> blue: high-contrast ? #66aaff : light ? #2A5F94 : #6A9FD0;
+    // Headings and the rest of the text (system fonts).
+    out property <string> head: "Georgia";
+    out property <string> body: "Segoe UI";
+    // Moves the rain (main.rs, 30 times a second; stands still with Reduced Motion).
+    in-out property <float> rain: 0;
+    in-out property <string> mono: "Consolas"; // main.rs names another one off Windows
+    public pure function pill(status: int) -> color {
+        if (status == 3) { return green; }
+        if (status == 2) { return warn; }
+        if (status == 1) { return blue; }
+        return line;
+    }
+}
+
+component StepTab inherits Rectangle {
+    in property <int> index;
+    in property <string> title;
+    in property <bool> active;
+    callback clicked;
+    height: 38px;
+    background: active ? Theme.panel : transparent;
+    border-width: 1px;
+    border-color: active ? Theme.accent : Theme.line;
+    touch := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        spacing: 12px;
+        alignment: start;
+        Text {
+            text: index;
+            font-family: Theme.mono;
+            font-size: 19px;
+            color: active ? Theme.accent : Theme.dim;
+            vertical-alignment: center;
+        }
+        Text {
+            text: title;
+            font-family: Theme.body;
+            font-size: 15px;
+            font-weight: 600;
+            color: active || touch.has-hover ? Theme.text : Theme.dim;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component DiagLine inherits Rectangle {
+    in property <DiagRow> entry;
+    height: 30px;
+    HorizontalLayout {
+        spacing: 12px;
+        Rectangle {
+            width: 8px;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                background: entry.level == 0 ? Theme.green : entry.level == 1 ? Theme.warn : Theme.red;
+            }
+        }
+        Text {
+            width: 290px;
+            text: entry.label;
+            font-family: Theme.body;
+            font-size: 14px;
+            color: Theme.dim;
+            vertical-alignment: center;
+        }
+        Text {
+            text: entry.value;
+            font-family: Theme.mono;
+            font-size: 14px;
+            color: entry.level == 2 ? Theme.red : Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+
+component ProgressStrip inherits Rectangle {
+    in property <float> progress;
+    height: 10px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.line;
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        height: parent.height - 2px;
+        width: (parent.width - 2px) * Math.clamp(root.progress, 0, 1);
+        background: Theme.accent;
+    }
+}
+
+component EvidenceLine inherits Rectangle {
+    in property <EvidenceItem> item;
+    in property <bool> selected;
+    callback clicked;
+    height: 46px;
+    background: selected ? Theme.panel : touch.has-hover ? #ffffff08 : transparent;
+    border-width: 1px;
+    border-color: selected ? Theme.accent : Theme.line;
+    touch := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 14px;
+        Text { width: 170px; text: item.title; font-size: 14px; font-weight: 700; color: !item.known ? Theme.dim : selected ? Theme.accent : Theme.text; vertical-alignment: center; overflow: elide; }
+        Text { width: 120px; text: item.kind; font-size: 13px; color: Theme.dim; vertical-alignment: center; }
+        Text { text: item.path; font-family: Theme.mono; font-size: 13px; color: Theme.text; vertical-alignment: center; overflow: elide; }
+        Text { width: 80px; text: item.size; font-family: Theme.mono; font-size: 13px; color: Theme.dim; vertical-alignment: center; horizontal-alignment: right; }
+    }
+}
+
+// A drop of water, drawn: the achievements' mark.
+component Drop inherits Rectangle {
+    in property <bool> filled: true;
+    in property <color> tint;
+    width: 14px;
+    height: 18px;
+    Path {
+        viewbox-width: 14;
+        viewbox-height: 18;
+        commands: "M 7 1 C 9 5 13 8 13 12 C 13 15 10.5 17 7 17 C 3.5 17 1 15 1 12 C 1 8 5 5 7 1 Z";
+        stroke: root.tint;
+        stroke-width: 1.5px;
+        fill: root.filled ? root.tint : transparent;
+    }
+}
+
+// Falling rain, the look's one ornament: thin streaks at fixed places, each at its own speed.
+component Rain inherits Rectangle {
+    in property <int> drops: 60;
+    clip: true;
+    if !Theme.high-contrast: Rectangle {
+        for i in root.drops: Rectangle {
+            property <float> place: Math.mod(i * i * 0.75488 + i * 0.13721, 1);
+            property <float> pace: 0.55 + Math.mod(i * i * 0.41421 + i * 0.27183, 1) * 0.6;
+            property <float> fall: Math.mod(i * i * 0.56984 + i * 0.31831 + Theme.rain * self.pace, 1);
+            x: self.place * root.width;
+            y: self.fall * (root.height + 40px) - 40px;
+            width: 1px;
+            height: 14px + 20px * self.pace;
+            background: Theme.accent;
+            opacity: 0.10 + 0.20 * (self.pace - 0.55);
+        }
+    }
+}
+
+// The rust line under the title.
+component RustLine inherits Rectangle {
+    height: 3px;
+    background: Theme.high-contrast ? #ffffff : @linear-gradient(90deg, #A8452C 0%, #6B2E20 45%, #2A1A17 100%);
+}
+
+component Pill inherits Rectangle {
+    in property <int> status;
+    in property <string> label;
+    height: 28px;
+    width: pill-text.preferred-width + 26px;
+    border-radius: 4px;
+    background: Theme.pill(root.status);
+    pill-text := Text {
+        text: root.label;
+        font-size: 14px;
+        font-weight: 700;
+        color: root.status == 0 ? (Theme.high-contrast ? #000000 : Theme.text) : Theme.light && !Theme.high-contrast ? #ffffff : #0B0D0E;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Silent Hill: Downpour Launcher";
+    icon: @image-url("../../tools/icon/downpour-256.png");
+    preferred-width: 1120px;
+    preferred-height: 700px;
+    min-width: 900px;
+    min-height: 600px;
+    background: Theme.bg;
+    default-font-family: Theme.body;
+
+    in property <[DiagRow]> diag-rows;
+    in property <string> tier-title;
+    in property <string> tier-body;
+    in property <int> tier-level;
+    in property <string> controller;
+    // Small windows (down to 900 x 600): tighter rows, no key hints.
+    property <bool> compact: false;
+    changed height => { root.compact = root.height < 690px; }
+    in property <bool> sounds-available: true;
+    in property <string> version;
+    in property <image> grain;
+    in property <length> grain-x;
+    in property <length> grain-y;
+    in-out property <int> step: 0;
+    in-out property <bool> about-open: false;
+    callback refresh-diagnostic();
+
+    // Home
+    in property <int> game-status;
+    in property <string> game-status-text;
+    in property <string> game-detail;
+    in property <string> home-status;
+    in property <bool> has-achievements;
+    in property <string> score-text;
+    in property <float> score-progress;
+    in property <bool> ach-open;
+    in property <string> ach-summary;
+    in property <[AchRow]> ach-rows;
+    callback show-achievements();
+    callback close-achievements();
+
+    // Settings
+    in property <[SettingRow]> setting-rows;
+    in property <string> settings-status;
+    callback set-setting(int, string);
+
+    // Step 2
+    in property <[EvidenceItem]> evidence;
+    in-out property <int> selected-evidence: -1;
+    in property <bool> scanning;
+    in property <bool> verifying;
+    in property <float> verify-progress;
+    in property <string> verify-status;
+    in property <int> verify-level: -1;
+    in property <[DiagRow]> verify-rows;
+    in property <string> disk-text;
+    in property <int> disk-level;
+    callback scan();
+    callback browse-folder();
+    callback browse-file();
+    callback verify(int);
+    callback cancel-verify();
+
+    // Install mode and profiles
+    in property <string> mode-text;
+    in-out property <bool> setup-open;
+    in property <string> install-path;
+    in property <string> install-shortcut-text: "adds Start Menu and Desktop shortcuts. Your user only: no admin rights, no UAC prompt.";
+    in property <string> portable-path;
+    in property <string> setup-status;
+    in property <[string]> profiles;
+    in-out property <string> profile;
+    in-out property <bool> adding-profile;
+    in-out property <bool> confirm-delete;
+    in property <string> profile-status;
+    callback do-install();
+    callback do-portable();
+    callback setup-later();
+    callback select-profile(string);
+    callback new-profile(string);
+    callback delete-profile(string);
+
+    // Step 3
+    in property <[BuildStep]> build-steps;
+    in property <[string]> build-log;
+    in property <float> build-progress;
+    in property <string> build-status;
+    in property <string> build-source;
+    in property <string> build-copy;
+    // the port's source is not on this PC yet
+    in property <bool> need-source;
+    in property <bool> building;
+    callback start-build();
+    callback cancel-build();
+    callback launch-game();
+    callback refresh-build();
+
+    // UI sounds (sounds.rs): a drop of water on presses, a breath of rain when the page changes.
+    in-out property <bool> ui-sounds: true;
+    callback ui-sounds-changed(bool);
+    // Reduced motion, high contrast and light mode, kept in launcher.ini.
+    callback look-changed(string, bool);
+    callback play-sound(int);
+    changed step => { root.play-sound(1); }
+    // The standard buttons, boxes and lists follow this theme, not Windows' light or dark mode.
+    property <bool> light-widgets: Theme.light && !Theme.high-contrast;
+    changed light-widgets => { Palette.color-scheme = light-widgets ? ColorScheme.light : ColorScheme.dark; }
+    init => { Palette.color-scheme = light-widgets ? ColorScheme.light : ColorScheme.dark; }
+
+    // Tools page
+    in property <[ModuleRow]> module-rows;
+    in property <string> dlss5-text;
+    in property <[ModRow]> mod-rows;
+    in property <string> tools-status;
+    in property <bool> steam-found;
+    callback set-module(int, bool);
+    callback dlss5-pick();
+    callback dlss5-clear();
+    callback mod-toggle(int, bool);
+    callback mod-move(int, int);
+    callback mod-remove(int);
+    callback mod-add-folder();
+    callback mod-add-zip();
+    callback add-to-steam();
+    in-out property <int> channel-index;
+    in property <string> update-text;
+    in property <string> changelog;
+    in property <bool> update-busy;
+    in property <string> update-action-text;
+    callback channel-changed(int);
+    callback check-updates();
+    callback update-action();
+    in property <bool> can-uninstall;
+    in-out property <bool> keep-profiles: true;
+    in-out property <bool> uninstall-armed;
+    callback uninstall();
+    callback save-logs();
+
+    // Keyboard: Left/Right or 1-6 pick a page, F1 the About screen, Esc closes it, F5 re-checks.
+    // A controller's D-pad and buttons reach the same functions from Rust (main.rs).
+    public function next-step() { root.step = Math.min(5, root.step + 1); }
+    public function previous-step() { root.step = Math.max(0, root.step - 1); }
+    public function back() {
+        if (root.about-open) { root.about-open = false; }
+        else if (root.ach-open) { root.close-achievements(); }
+        else if (root.confirm-delete) { root.confirm-delete = false; }
+        else if (root.adding-profile) { root.adding-profile = false; }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.RightArrow) { root.next-step(); return accept; }
+            if (event.text == Key.LeftArrow) { root.previous-step(); return accept; }
+            if (event.text == "1" || event.text == "2" || event.text == "3" || event.text == "4" || event.text == "5" || event.text == "6") {
+                root.step = event.text.to-float() - 1;
+                return accept;
+            }
+            if (event.text == Key.F1) { root.about-open = !root.about-open; return accept; }
+            if (event.text == Key.Escape) { root.back(); return accept; }
+            if (event.text == Key.F5) { root.refresh-diagnostic(); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            // Header: the port's badge, the title, the rain and the rust line.
+            Rectangle {
+                height: 84px;
+                background: Theme.high-contrast || Theme.light ? Theme.panel : @linear-gradient(90deg, #1D272D 0%, #141B1F 60%, #1F1714 100%);
+                Rain { width: parent.width; height: parent.height; drops: 70; }
+                RustLine { y: parent.height - 3px; width: parent.width; }
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 24px;
+                    padding-bottom: 4px;
+                    spacing: 16px;
+                    Image { width: 60px; source: @image-url("../../tools/icon/downpour-256.png"); }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: "Silent Hill"; font-size: 15px; font-weight: 600; color: Theme.accent; }
+                        Text { text: "Downpour"; font-family: Theme.head; font-size: 32px; font-weight: 700; color: Theme.text; }
+                    }
+                    Rectangle { }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: "launcher " + root.version; font-family: Theme.mono; font-size: 12px; color: Theme.text; horizontal-alignment: right; }
+                        Text { text: root.controller; font-family: Theme.mono; font-size: 12px; color: Theme.text; horizontal-alignment: right; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: "About"; clicked => { root.about-open = true; } }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                // Intake steps.
+                Rectangle {
+                    width: 290px;
+                    background: Theme.bg;
+                    VerticalLayout {
+                        padding: root.compact ? 10px : 16px;
+                        spacing: root.compact ? 4px : 7px;
+                        Text { text: "Pages"; font-size: 13px; color: Theme.accent; }
+                        StepTab { height: root.compact ? 32px : 38px; index: 1; title: "Home"; active: root.step == 0; clicked => { root.step = 0; } }
+                        StepTab { height: root.compact ? 32px : 38px; index: 2; title: "This PC"; active: root.step == 1; clicked => { root.step = 1; } }
+                        StepTab { height: root.compact ? 32px : 38px; index: 3; title: "Your Copy"; active: root.step == 2; clicked => { root.step = 2; } }
+                        StepTab { height: root.compact ? 32px : 38px; index: 4; title: "Build"; active: root.step == 3; clicked => { root.step = 3; } }
+                        StepTab { height: root.compact ? 32px : 38px; index: 5; title: "Settings"; active: root.step == 4; clicked => { root.step = 4; } }
+                        StepTab { height: root.compact ? 32px : 38px; index: 6; title: "Mods & Tools"; active: root.step == 5; clicked => { root.step = 5; } }
+                        Rectangle { }
+                        Text { text: "Profile"; font-size: 13px; color: Theme.accent; }
+                        ComboBox {
+                            model: root.profiles;
+                            current-value <=> root.profile;
+                            selected(value) => { root.select-profile(value); }
+                        }
+                        if !root.adding-profile: HorizontalLayout {
+                            spacing: 8px;
+                            Button { text: "New profile"; clicked => { root.adding-profile = true; } }
+                            Button { text: "Delete"; enabled: root.profiles.length > 1; clicked => { root.confirm-delete = true; } }
+                        }
+                        if root.adding-profile: HorizontalLayout {
+                            spacing: 8px;
+                            name := LineEdit { placeholder-text: "name"; accepted(text) => { root.new-profile(text); } }
+                            Button { text: "Add"; clicked => { root.new-profile(name.text); } }
+                        }
+                        if root.profile-status != "": Text { text: root.profile-status; font-family: Theme.mono; font-size: 11px; color: Theme.accent; wrap: word-wrap; }
+                        if !root.compact: Text { text: root.mode-text; font-family: Theme.mono; font-size: 11px; color: Theme.dim; wrap: word-wrap; }
+                        CheckBox { text: "Reduced motion"; checked <=> Theme.reduced-motion; toggled => { root.look-changed("ReducedMotion", self.checked); } }
+                        CheckBox { text: "High contrast"; checked <=> Theme.high-contrast; toggled => { root.look-changed("HighContrast", self.checked); } }
+                        CheckBox { text: "Light mode"; checked <=> Theme.light; toggled => { root.look-changed("LightMode", self.checked); } }
+                        CheckBox { text: root.sounds-available ? "UI sounds" : "UI sounds (Windows only)"; enabled: root.sounds-available; checked <=> root.ui-sounds; toggled => { root.ui-sounds-changed(self.checked); } }
+                        if !root.compact: Text {
+                            text: "← → or 1-6: pages   F1: about   F5: re-check";
+                            font-family: Theme.mono; font-size: 11px; color: Theme.dim; wrap: word-wrap;
+                        }
+                    }
+                }
+                Rectangle { width: 1px; background: Theme.line; }
+
+                // The step's page.
+                Rectangle {
+                    background: Theme.bg;
+                    if root.step == 0: VerticalLayout {
+                        padding: 26px;
+                        spacing: 16px;
+                        Text { text: "Home"; font-family: Theme.head; font-size: 28px; font-weight: 700; color: Theme.text; }
+                        Rectangle {
+                            min-height: 270px;
+                            background: Theme.high-contrast || Theme.light ? Theme.panel : @linear-gradient(160deg, #212C32 0%, #151C20 60%, #1B1513 100%);
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            Rain { width: parent.width; height: parent.height; drops: 90; }
+                            HorizontalLayout {
+                                padding: 26px;
+                                spacing: 30px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image { width: 190px; height: 190px; source: @image-url("../../tools/icon/downpour-256.png"); }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 14px;
+                                    HorizontalLayout { alignment: start; Pill { status: root.game-status; label: root.game-status-text; } }
+                                    Text {
+                                        text: root.game-status == 0 ? "Add your own copy to start." : root.game-status == 1 ? "Your copy is checked. Build it next." : root.game-status == 2 ? "Your game is being built." : "Built on this PC, for this PC.";
+                                        font-family: Theme.head; font-size: 24px; font-weight: 700; color: Theme.text; wrap: word-wrap;
+                                    }
+                                    Text { text: root.game-detail; font-size: 14px; color: Theme.dim; wrap: word-wrap; }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 10px;
+                                        if root.game-status == 0: Button { text: "Add your copy"; primary: true; clicked => { root.step = 2; } }
+                                        if root.game-status == 1: Button { text: "Build"; primary: true; clicked => { root.step = 3; root.start-build(); } }
+                                        if root.game-status == 2: Button { text: "Show the build"; primary: true; clicked => { root.step = 3; } }
+                                        if root.game-status == 3: Button { text: "Play"; primary: true; clicked => { root.launch-game(); } }
+                                        if root.game-status == 3: Button { text: "Rebuild"; enabled: root.build-copy != ""; clicked => { root.step = 3; root.start-build(); } }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            height: 76px;
+                            background: ach-touch.has-hover && root.has-achievements ? Theme.line : Theme.panel;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            ach-touch := TouchArea { enabled: root.has-achievements; clicked => { root.show-achievements(); } }
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    VerticalLayout { alignment: center; Drop { tint: root.has-achievements ? Theme.accent : Theme.dim; filled: root.has-achievements; } }
+                                    Text { text: "Achievements"; font-size: 16px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                                    Rectangle { }
+                                    Text { text: root.score-text; font-size: 13px; color: Theme.dim; vertical-alignment: center; }
+                                }
+                                ProgressStrip { progress: root.score-progress; }
+                            }
+                        }
+                        Text { text: root.home-status; font-family: Theme.mono; font-size: 12px; color: Theme.text; wrap: word-wrap; }
+                        Rectangle { }
+                    }
+                    if root.step == 1: VerticalLayout {
+                        padding: 26px;
+                        spacing: 14px;
+                        HorizontalLayout {
+                            Text { text: "This PC"; font-family: Theme.head; font-size: 28px; font-weight: 700; color: Theme.text; }
+                            Rectangle { }
+                            Button { text: "Re-check"; clicked => { root.refresh-diagnostic(); } }
+                        }
+                        Rectangle {
+                            height: 74px;
+                            background: Theme.panel;
+                            border-width: 1px;
+                            border-color: root.tier-level == 0 ? Theme.green : root.tier-level == 1 ? Theme.warn : Theme.red;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 4px;
+                                Text { text: root.tier-title; font-size: 20px; font-weight: 700; color: root.tier-level == 2 ? Theme.red : Theme.accent; }
+                                Text { text: root.tier-body; font-family: Theme.mono; font-size: 13px; color: Theme.text; wrap: word-wrap; }
+                            }
+                        }
+                        ScrollView {
+                            VerticalLayout {
+                                for row in root.diag-rows: DiagLine { entry: row; }
+                            }
+                        }
+                    }
+                    if root.step == 2: VerticalLayout {
+                        padding: 26px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Your Copy"; font-family: Theme.head; font-size: 28px; font-weight: 700; color: Theme.text; }
+                            Rectangle { }
+                            Button { text: root.scanning ? "Scanning..." : "Scan again"; enabled: !root.scanning && !root.verifying; clicked => { root.scan(); } }
+                            Button { text: "Browse folder"; enabled: !root.verifying; clicked => { root.browse-folder(); } }
+                            Button { text: "Browse .iso"; enabled: !root.verifying; clicked => { root.browse-file(); } }
+                        }
+                        Text {
+                            text: "Your own copy of the Xbox 360 game (title 4B4E0823): a Games on Demand package, a disc image (.iso), or the extracted files with default.xex. Downloads, Desktop and Documents are searched. Copies are only read, never changed or sent anywhere. Pick one to check it.";
+                            font-family: Theme.mono; font-size: 12px; color: Theme.dim; wrap: word-wrap;
+                        }
+                        if root.evidence.length == 0: Rectangle {
+                            height: 46px;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            Text {
+                                text: root.scanning ? "Searching Downloads, Desktop and Documents..." : "No copy found. Use Browse to point at one.";
+                                font-family: Theme.mono; font-size: 13px; color: Theme.dim;
+                            }
+                        }
+                        for item[i] in root.evidence: EvidenceLine {
+                            item: item;
+                            selected: root.selected-evidence == i;
+                            clicked => { if (!root.verifying) { root.selected-evidence = i; root.verify(i); } }
+                        }
+                        Rectangle {
+                            height: 66px;
+                            background: Theme.panel;
+                            border-width: 1px;
+                            border-color: root.verify-level == 0 ? Theme.green : root.verify-level == 2 ? Theme.red : Theme.line;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Text {
+                                        text: "CHECK";
+                                        font-size: 13px; font-weight: 700; letter-spacing: 1px;
+                                        color: root.verify-level == 0 ? Theme.green : root.verify-level == 2 ? Theme.red : Theme.accent;
+                                    }
+                                    Text { text: root.verify-status; font-family: Theme.mono; font-size: 13px; color: Theme.text; overflow: elide; }
+                                    Rectangle { }
+                                    if root.verifying: Button { text: "Cancel"; clicked => { root.cancel-verify(); } }
+                                }
+                                ProgressStrip { progress: root.verify-progress; }
+                            }
+                        }
+                        ScrollView {
+                            VerticalLayout {
+                                for row in root.verify-rows: DiagLine { entry: row; height: 22px; }
+                            }
+                        }
+                        Text {
+                            text: root.disk-text;
+                            font-family: Theme.mono; font-size: 12px;
+                            color: root.disk-level == 0 ? Theme.dim : root.disk-level == 1 ? Theme.warn : Theme.red;
+                        }
+                    }
+                    if root.step == 4: VerticalLayout {
+                        padding: 26px;
+                        spacing: 8px;
+                        Text { text: "Settings"; font-family: Theme.head; font-size: 28px; font-weight: 700; color: Theme.text; }
+                        Text {
+                            text: "The main settings of the selected profile, used from the game's next start. PC Settings in the game's own menus has all of them.";
+                            font-size: 13px; color: Theme.dim; wrap: word-wrap;
+                        }
+                        ScrollView {
+                            VerticalLayout {
+                                padding-right: 12px;
+                                spacing: 4px;
+                                for row[i] in root.setting-rows: VerticalLayout {
+                                    spacing: 4px;
+                                    if row.first: Text { text: row.group; font-family: Theme.mono; font-size: 12px; letter-spacing: 2px; color: Theme.accent; }
+                                    HorizontalLayout {
+                                        height: 34px;
+                                        spacing: 12px;
+                                        Text { width: 260px; text: row.label; font-size: 14px; color: Theme.text; vertical-alignment: center; }
+                                        ComboBox {
+                                            width: 200px;
+                                            model: row.options;
+                                            current-index: row.index;
+                                            selected(value) => { root.set-setting(i, value); }
+                                        }
+                                        Rectangle { }
+                                    }
+                                }
+                            }
+                        }
+                        Text { text: root.settings-status; font-family: Theme.mono; font-size: 12px; color: Theme.text; wrap: word-wrap; }
+                    }
+                    if root.step == 5: VerticalLayout {
+                        padding: root.compact ? 14px : 22px;
+                        padding-bottom: root.compact ? 8px : 14px;
+                        spacing: root.compact ? 4px : 7px;
+                        Text { text: "Mods & Tools"; font-family: Theme.head; font-size: 28px; font-weight: 700; color: Theme.text; }
+                        Text { text: "UPSCALER MODULES"; font-family: Theme.mono; font-size: 12px; letter-spacing: 2px; color: Theme.accent; }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: start;
+                            for m[i] in root.module-rows: CheckBox {
+                                text: m.name + (m.available ? "" : root.width < 1100px ? "  (none)" : "  (not in this build)");
+                                checked: m.on;
+                                enabled: m.available;
+                                toggled => { root.set-module(i, self.checked); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "DLSS 5 slot: " + root.dlss5-text; font-family: Theme.mono; font-size: 12px; color: Theme.dim; vertical-alignment: center; overflow: elide; }
+                            Button { text: "Add my own files..."; clicked => { root.dlss5-pick(); } }
+                            Button { text: "Empty"; clicked => { root.dlss5-clear(); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "UPDATES"; font-family: Theme.mono; font-size: 12px; letter-spacing: 2px; color: Theme.accent; vertical-alignment: center; }
+                            ComboBox {
+                                width: 120px;
+                                model: ["Stable", "Nightly"];
+                                current-index <=> root.channel-index;
+                                selected => { root.channel-changed(self.current-index); }
+                            }
+                            Button { text: "Check"; enabled: !root.update-busy; clicked => { root.check-updates(); } }
+                            if root.update-action-text != "": Button { text: root.update-action-text; enabled: !root.update-busy; clicked => { root.update-action(); } }
+                            Text { text: root.update-text; font-family: Theme.mono; font-size: 12px; color: Theme.dim; vertical-alignment: center; overflow: elide; }
+                        }
+                        if root.changelog != "": Rectangle {
+                            height: 80px;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            ScrollView {
+                                Text { x: 6px; text: root.changelog; font-family: Theme.mono; font-size: 11px; color: Theme.text; }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "MODS"; font-family: Theme.mono; font-size: 12px; letter-spacing: 2px; color: Theme.accent; vertical-alignment: center; }
+                            Rectangle { }
+                            Button { text: "Add folder"; clicked => { root.mod-add-folder(); } }
+                            Button { text: "Add .zip"; clicked => { root.mod-add-zip(); } }
+                        }
+                        Text { text: "Drop folders or .zip files on the window to add them. Drag ≡ to set the load order; the first one wins."; font-family: Theme.mono; font-size: 11px; color: Theme.dim; wrap: word-wrap; }
+                        Rectangle {
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            min-height: 90px;
+                            vertical-stretch: 1;
+                            ScrollView {
+                                VerticalLayout {
+                                    padding: 6px;
+                                    if root.mod-rows.length == 0: Text { text: "No mods yet."; font-family: Theme.mono; font-size: 12px; color: Theme.dim; }
+                                    for m[i] in root.mod-rows: HorizontalLayout {
+                                        height: 32px;
+                                        spacing: 6px;
+                                        // Drag the handle up or down to set the load order (32 px a place).
+                                        Rectangle {
+                                            width: 22px;
+                                            background: drag.pressed ? Theme.line : transparent;
+                                            border-radius: 4px;
+                                            Text { text: m.active ? "≡" : ""; font-size: 18px; color: drag.pressed ? Theme.accent : Theme.dim; }
+                                            drag := TouchArea {
+                                                enabled: m.active;
+                                                mouse-cursor: m.active ? MouseCursor.grab : MouseCursor.default;
+                                                pointer-event(e) => {
+                                                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                                                        root.mod-move(i, Math.round((self.mouse-y - self.pressed-y) / 32px));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        CheckBox { text: m.name; checked: m.active; toggled => { root.mod-toggle(i, self.checked); } }
+                                        Rectangle { }
+                                        Button { text: "▲"; enabled: m.active && i > 0; clicked => { root.mod-move(i, -1); } }
+                                        Button { text: "▼"; enabled: m.active && i + 1 < root.mod-rows.length && root.mod-rows[i + 1].active; clicked => { root.mod-move(i, 1); } }
+                                        Button { text: "Remove"; clicked => { root.mod-remove(i); } }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button { text: "Add to Steam"; enabled: root.steam-found; clicked => { root.add-to-steam(); } }
+                            Button { text: "Save All Logs"; clicked => { root.save-logs(); } }
+                            Button {
+                                text: root.uninstall-armed ? "Confirm uninstall" : "Uninstall...";
+                                enabled: root.can-uninstall;
+                                clicked => {
+                                    if (root.uninstall-armed) { root.uninstall(); } else { root.uninstall-armed = true; }
+                                }
+                            }
+                            if root.uninstall-armed: CheckBox { text: "keep profiles & mods"; checked <=> root.keep-profiles; }
+                            Text { text: root.tools-status; font-family: Theme.mono; font-size: 12px; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                        }
+                    }
+                    if root.step == 3: VerticalLayout {
+                        padding: root.compact ? 16px : 26px;
+                        spacing: root.compact ? 5px : 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Build"; font-family: Theme.head; font-size: 28px; font-weight: 700; color: Theme.text; }
+                            Rectangle { }
+                            if root.need-source: Button { text: root.update-busy ? "Getting source..." : "Get source"; primary: true; enabled: !root.update-busy; clicked => { root.update-action(); } }
+                            if !root.building: Button { text: root.game-status == 3 ? "Rebuild" : "Build"; enabled: root.build-copy != "" && !root.need-source; clicked => { root.start-build(); } }
+                            if root.building: Button { text: "Cancel"; clicked => { root.cancel-build(); } }
+                            Button { text: "Back to Home"; primary: true; enabled: !root.building; clicked => { root.step = 0; } }
+                        }
+                        Text { text: "Copy: " + (root.build-copy == "" ? "none checked yet (Your Copy)" : root.build-copy); font-family: Theme.mono; font-size: 12px; color: Theme.dim; overflow: elide; }
+                        Text { text: "Source: " + root.build-source; font-family: Theme.mono; font-size: 12px; color: Theme.dim; overflow: elide; }
+                        ProgressStrip { progress: root.build-progress; }
+                        if root.need-source && root.update-text != "": Text { text: root.update-text; font-family: Theme.mono; font-size: 13px; color: Theme.accent; wrap: word-wrap; }
+                        Text { text: root.build-status; font-family: Theme.mono; font-size: 13px; color: Theme.text; wrap: word-wrap; }
+                        for s in root.build-steps: HorizontalLayout {
+                            height: root.compact ? 22px : 26px;
+                            spacing: 10px;
+                            Text {
+                                width: 22px;
+                                text: s.state == 0 ? "○" : s.state == 1 ? "✱" : s.state == 4 ? "✗" : "✓";
+                                font-family: Theme.mono; font-size: 15px; vertical-alignment: center;
+                                color: s.state == 1 ? Theme.accent : s.state == 4 ? Theme.red : s.state == 0 ? Theme.dim : Theme.accent;
+                            }
+                            Text { width: 230px; text: s.name; font-size: 14px; vertical-alignment: center; color: s.state == 0 ? Theme.dim : Theme.text; }
+                            VerticalLayout { alignment: center; width: 180px; ProgressStrip { progress: s.progress; height: 6px; } }
+                            Text { text: s.state == 3 ? "skipped: " + s.note : s.note; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; color: s.state == 4 ? Theme.red : Theme.dim; overflow: elide; }
+                        }
+                        Rectangle {
+                            background: #00000060;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            VerticalLayout {
+                                padding: 8px;
+                                for line in root.build-log: Text { text: line; font-family: Theme.mono; font-size: 11px; color: Theme.dim; overflow: elide; }
+                                Rectangle { }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fine grain over everything; still with Reduced Motion, gone with High Contrast.
+    if !Theme.high-contrast: Rectangle {
+        Image {
+            x: Theme.reduced-motion ? 0 : root.grain-x - 256px;
+            y: Theme.reduced-motion ? 0 : root.grain-y - 256px;
+            width: root.width + 256px;
+            height: root.height + 256px;
+            source: root.grain;
+            horizontal-tiling: repeat;
+            vertical-tiling: repeat;
+            opacity: 0.035;
+        }
+    }
+
+    if root.confirm-delete: Rectangle {
+        background: #000000c0;
+        Rectangle {
+            width: 460px;
+            height: 170px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.red;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text { text: "Delete profile \"" + root.profile + "\"?"; font-size: 20px; font-weight: 700; color: Theme.text; }
+                Text {
+                    text: "Its saves, achievements and settings move to the trash folder of the launcher's data; nothing is erased.";
+                    font-family: Theme.mono; font-size: 12px; color: Theme.dim; wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button { text: "Keep it"; clicked => { root.confirm-delete = false; } }
+                    Button { text: "Move to trash"; clicked => { root.confirm-delete = false; root.delete-profile(root.profile); } }
+                }
+            }
+        }
+    }
+
+    if root.setup-open: Rectangle {
+        background: Theme.bg;
+        VerticalLayout {
+            alignment: center;
+            padding: 60px;
+            spacing: 18px;
+                        Text { text: "Where should the launcher live?"; font-family: Theme.head; font-size: 30px; font-weight: 700; color: Theme.text; horizontal-alignment: center; }
+            HorizontalLayout {
+                spacing: 18px;
+                alignment: center;
+                install-card := Rectangle {
+                    width: 380px;
+                    height: 190px;
+                    background: Theme.panel;
+                    border-width: 1px;
+                    border-color: install-touch.has-hover ? Theme.accent : Theme.line;
+                    install-touch := TouchArea { clicked => { root.do-install(); } }
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 8px;
+                        Text { text: "Install (recommended)"; font-size: 18px; font-weight: 700; color: Theme.accent; }
+                        Text {
+                            text: "Copies the launcher to " + root.install-path + " and " + root.install-shortcut-text;
+                            font-family: Theme.mono; font-size: 12px; color: Theme.text; wrap: word-wrap;
+                        }
+                    }
+                }
+                Rectangle {
+                    width: 380px;
+                    height: 190px;
+                    background: Theme.panel;
+                    border-width: 1px;
+                    border-color: portable-touch.has-hover ? Theme.accent : Theme.line;
+                    portable-touch := TouchArea { clicked => { root.do-portable(); } }
+                    VerticalLayout {
+                        padding: 18px;
+                        spacing: 8px;
+                        Text { text: "Run portable"; font-size: 18px; font-weight: 700; color: Theme.text; }
+                        Text {
+                            text: "Keeps profiles, builds, mods and shader caches in " + root.portable-path + ", beside the launcher. Nothing else on the PC is touched.";
+                            font-family: Theme.mono; font-size: 12px; color: Theme.text; wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+            if root.setup-status != "": Text { text: root.setup-status; font-family: Theme.mono; font-size: 12px; color: Theme.red; horizontal-alignment: center; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: center;
+                Button { text: "Not now"; clicked => { root.setup-later(); } }
+            }
+        }
+    }
+
+    if root.ach-open: Rectangle {
+        background: #000000c0;
+        TouchArea { clicked => { root.close-achievements(); } }
+        Rectangle {
+            width: 640px;
+            height: 520px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.accent;
+            TouchArea { }
+            VerticalLayout {
+                padding: 20px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout { alignment: center; Drop { tint: Theme.accent; } }
+                    Text { text: "Achievements"; font-family: Theme.head; font-size: 24px; font-weight: 700; color: Theme.text; }
+                }
+                Text { text: root.ach-summary; font-family: Theme.mono; font-size: 12px; color: Theme.accent; }
+                ScrollView {
+                    VerticalLayout {
+                        padding-right: 10px;
+                        spacing: 4px;
+                        for a in root.ach-rows: Rectangle {
+                            height: 52px;
+                            border-radius: 2px;
+                            background: a.earned ? Theme.bg : transparent;
+                            border-width: 1px;
+                            border-color: a.earned ? Theme.accent : Theme.line;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 10px;
+                                VerticalLayout { width: 22px; alignment: center; Drop { tint: a.earned ? Theme.accent : Theme.dim; filled: a.earned; } }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text { text: a.name; font-size: 14px; font-weight: 700; color: a.earned ? Theme.text : Theme.dim; }
+                                    Text { text: a.earned ? a.when + "  " + a.desc : a.desc; font-family: Theme.mono; font-size: 11px; color: Theme.dim; overflow: elide; }
+                                }
+                                Text { width: 50px; text: a.score + " G"; font-family: Theme.mono; font-size: 13px; color: a.earned ? Theme.accent : Theme.dim; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    Button { text: "Close"; clicked => { root.close-achievements(); } }
+                }
+            }
+        }
+    }
+
+    if root.about-open: Rectangle {
+        background: #000000c0;
+        TouchArea { clicked => { root.about-open = false; } }
+        Rectangle {
+            width: 620px;
+            height: 410px;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.accent;
+            VerticalLayout {
+                padding: 22px;
+                spacing: 10px;
+                Text { text: "About"; font-family: Theme.head; font-size: 26px; font-weight: 700; color: Theme.text; }
+                Text {
+                    text: "Silent Hill: Downpour launcher " + root.version + "\nAn unofficial, fan-made static recompilation, built on your PC from your own copy of the Xbox 360 game. No game files are included or downloaded. Not affiliated with or endorsed by the game's owners; its name and marks belong to them.\nThird-party licences: docs/third-party-licenses.md.";
+                    font-family: Theme.mono; font-size: 13px; color: Theme.dim; wrap: word-wrap;
+                }
+                HorizontalLayout { alignment: start; AboutSlint { width: 220px; height: 150px; } }
+                HorizontalLayout {
+                    alignment: end;
+                    Button { text: "Close"; clicked => { root.about-open = false; } }
+                }
+            }
+        }
+    }
+}

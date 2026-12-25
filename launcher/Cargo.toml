@@ -1,0 +1,52 @@
+# DownpourLauncher: launcher, local builder and installer for the Silent Hill: Downpour
+# PC port (CLAUDE.md §11; docs/phase7-launcher.md).
+# Every dependency is pinned exactly; Cargo.lock is committed.
+[package]
+name = "downpour-launcher"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "LicenseRef-Downpour-Port"
+description = "Silent Hill: Downpour (Xbox 360) native PC port: launcher, local builder and installer"
+
+[[bin]]
+name = "DownpourLauncher"
+path = "src/main.rs"
+
+[dependencies]
+slint = { version = "=1.19.1", features = ["unstable-winit-030"] }
+zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
+sha2 = "=0.11.3"
+rfd = "=0.18.0"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Registry",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_System_SystemInformation",
+    "Win32_UI_Input_XboxController",
+    "Win32_Media",
+    "Win32_Media_Audio",
+] }
+
+[target.'cfg(not(windows))'.dependencies]
+# The hardware diagnostic's Vulkan query (already in the lock file through Slint's renderers).
+ash = "=0.38.0"
+# Free disk space (statvfs; also in the lock file already).
+libc = "=0.2.191"
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silent Hill: Downpour PC port: launcher download</title>
+<link rel="canonical" href="https://sbreland18.github.io/sh-downpour-port/">
+<meta property="og:title" content="Silent Hill: Downpour PC port">
+<meta property="og:description" content="Unofficial native PC port, built on your PC from your own Xbox 360 copy. No game files included.">
+<meta property="og:image" content="https://sbreland18.github.io/sh-downpour-port/favicon.png">
+<link rel="icon" href="favicon.png" type="image/png">
+<meta name="description" content="The launcher that builds a native PC port of Silent Hill: Downpour (2012) from your own Xbox 360 copy. No game files included.">
+<style>
+  /* As the launcher: cold slate, fog and rust. */
+  :root {
+    color-scheme: dark;
+    --bg: #0E1316; --panel: #182025; --line: #324048; --text: #E3E9EB; --dim: #92A2AB; --accent: #9CC0CD;
+    --head: Georgia, "Times New Roman", "DejaVu Serif", serif;
+    --mono: Consolas, "DejaVu Sans Mono", Menlo, monospace;
+  }
+  body.plain { --bg: #000; --panel: #000; --line: #fff; --text: #fff; --dim: #E0E0E0; --accent: #FFD200; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, "Segoe UI", sans-serif; }
+  header { background: linear-gradient(90deg, #1D272D, #141B1F 60%, #1F1714); }
+  body.plain header { background: #000; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 20px; }
+  .title { display: flex; gap: 22px; align-items: center; padding-block: 34px; }
+  .title img { width: 104px; height: 104px; }
+  .series { font: 600 20px var(--head); color: var(--accent); }
+  h1 { font: 700 clamp(38px, 8vw, 66px)/1.05 var(--head); margin: 0; }
+  .rust { height: 4px; background: linear-gradient(90deg, #A8452C, #6B2E20 45%, #2A1A17); }
+  body.plain .rust { background: #fff; }
+  h2 { font: 700 26px var(--head); margin: 44px 0 10px; }
+  p { margin: 10px 0; max-width: 70ch; }
+  .dim { color: var(--dim); }
+  a { color: var(--accent); }
+  .own { border-left: 6px solid var(--accent); background: var(--panel); padding: 14px 20px; margin: 30px 0; }
+  .own strong { font: 700 20px var(--head); }
+  .downloads { display: flex; flex-wrap: wrap; gap: 14px; margin: 16px 0; }
+  .dl { flex: 1 1 280px; padding: 18px 20px; border: 1px solid var(--line); background: var(--panel); color: var(--text); text-decoration: none; }
+  .dl .os { font: 700 22px var(--head); }
+  .dl .file { font: 13px var(--mono); color: var(--dim); overflow-wrap: anywhere; }
+  .dl.primary { background: var(--accent); border-color: var(--accent); color: #0E1316; }
+  .dl.primary .file { color: #0E1316; }
+  [hidden] { display: none !important; }
+  .dl:hover { border-color: var(--text); }
+  button { background: transparent; color: var(--text); border: 1px solid var(--line); padding: 8px 16px; font: 600 15px var(--head); cursor: pointer; }
+  button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  pre { font: 13px/1.55 var(--mono); background: var(--panel); border: 1px solid var(--line); padding: 14px; overflow-x: auto; }
+  code { font-family: var(--mono); font-size: .9em; overflow-wrap: anywhere; }
+  ol { padding-left: 1.3em; } li { margin: 10px 0; max-width: 68ch; } li::marker { color: var(--accent); font: 700 20px var(--head); }
+  footer { margin: 56px 0 40px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap title">
+    <img src="favicon.png" alt="">
+    <div><div class="series">Silent Hill</div><h1>Downpour</h1><div class="dim">Unofficial PC port of the 2012 Xbox 360 game</div></div>
+  </div>
+  <div class="rust"></div>
+</header>
+<main class="wrap">
+  <div class="own" role="note">
+    <strong>Bring your own copy. No game files are included.</strong><br>
+    This download is only the launcher. It builds the game on your PC from your own legally obtained Xbox 360 copy: a disc
+    image (<code>.iso</code>), a Games on Demand package or an extracted folder. Every file is checked first, and nothing
+    from the game is downloaded or sent anywhere.
+  </div>
+
+  <h2>Download</h2>
+  <p>Version <span id="version">0.1.0</span></p>
+  <p>This is an early version, tested on one Windows PC. Only the opening levels have been played so far, and the game has never been
+    run on Linux. See the <a href="https://github.com/Sbreland18/sh-downpour-port/releases/latest">release notes</a>
+    and the <a href="https://github.com/Sbreland18/sh-downpour-port">source code</a>.</p>
+  <div role="group" aria-label="Release channel" id="channels" hidden>
+    <button type="button" data-channel="stable" aria-pressed="true">Stable</button>
+    <button type="button" data-channel="nightly" aria-pressed="false">Nightly</button>
+  </div>
+  <div class="downloads">
+    <a class="dl" id="dl-windows" href="#"><div class="os">Windows 10 / 11</div><div class="file">DownpourLauncher.exe</div></a>
+    <a class="dl" id="dl-linux" href="#"><div class="os">Linux / Steam Deck</div><div class="file">DownpourLauncher-x86_64.AppImage</div></a>
+  </div>
+  <p class="dim" id="channel-note"></p>
+  <p class="dim" id="os-note"></p>
+
+  <h2>Check the download</h2>
+  <p>Compare the file's SHA-256 with <a id="sums-link" href="stable/SHA256SUMS">SHA256SUMS</a>:</p>
+  <pre id="sums">Loading SHA256SUMS...</pre>
+  <p class="dim">Windows: <code>Get-FileHash .\DownpourLauncher.exe -Algorithm SHA256</code> in PowerShell.
+    Linux: <code>sha256sum -c SHA256SUMS --ignore-missing</code>.</p>
+
+  <h2>If Windows warns you</h2>
+  <p>The launcher is not code-signed, so SmartScreen may say it "protected your PC". If the SHA-256 matches, choose
+    <em>More info</em>, then <em>Run anyway</em>. If it does not match, delete the file. You can also build the launcher from source.</p>
+  <p class="dim">It needs no administrator rights. <em>Install</em> puts it in your user's <code>%LOCALAPPDATA%</code> with shortcuts;
+    <em>Run portable</em> keeps everything beside the launcher.</p>
+
+  <h2>Linux and Steam Deck</h2>
+  <p>The game has not been tried on a real Linux PC or Steam Deck yet, so expect problems. The launcher's window needs
+    <code>libxkbcommon-x11</code>, which most desktops have. If it is missing:</p>
+  <pre>Debian / Ubuntu:  sudo apt install libxkbcommon-x11-0
+Fedora:           sudo dnf install libxkbcommon-x11
+Arch:             sudo pacman -S libxkbcommon-x11</pre>
+  <p class="dim">It also needs glibc 2.35 or newer (Ubuntu 22.04 or later).
+    Then <code>chmod +x DownpourLauncher-x86_64.AppImage</code> and run it.</p>
+
+  <h2>What happens next</h2>
+  <ol>
+    <li>The launcher checks your graphics card, memory and ray tracing support.</li>
+    <li>You point it at your copy, and it checks all 1,329 files by SHA-256.</li>
+    <li>It translates and compiles the game, then prepares its shaders. This needs about 12 GB free, Git, Python 3, CMake and
+      Ninja; on Windows also Visual Studio's C++ build tools and LLVM, on Linux clang 18 or newer.</li>
+    <li>You press Play.</li>
+  </ol>
+
+  <footer>
+    <p>An unofficial, fan-made static recompilation, not affiliated with or endorsed by the game's owners. Its name and marks belong to them.</p>
+    <p><a href="https://slint.dev" rel="noopener">Made with Slint</a> · <button type="button" id="plain" aria-pressed="false">High contrast</button></p>
+  </footer>
+</main>
+<script>
+  // Release files: this project's GitHub Releases ("latest" is the newest stable one; nightly is a rolling tag).
+  const RELEASES = "https://github.com/Sbreland18/sh-downpour-port/releases";
+  const CHANNELS = {
+    stable: { base: RELEASES + "/latest/download/", note: "Stable: tagged releases." },
+    nightly: { base: RELEASES + "/download/nightly/", note: "Nightly: built from the newest source; may break." }
+  };
+  const $ = id => document.getElementById(id);
+  function pick(channel) {
+    document.querySelectorAll("[data-channel]").forEach(b => b.setAttribute("aria-pressed", b.dataset.channel === channel));
+    $("dl-windows").href = CHANNELS[channel].base + "DownpourLauncher.exe";
+    $("dl-linux").href = CHANNELS[channel].base + "DownpourLauncher-x86_64.AppImage";
+    $("channel-note").textContent = CHANNELS[channel].note;
+    $("sums-link").href = channel + "/SHA256SUMS";
+    $("sums").textContent = "Loading SHA256SUMS...";
+    fetch(channel + "/SHA256SUMS", { cache: "no-store" })
+      .then(r => r.ok ? r.text() : Promise.reject(r.status))
+      .then(t => { $("sums").textContent = t.trim(); })
+      .catch(() => { $("sums").textContent = "No " + channel + " release has been published here yet."; });
+  }
+  document.querySelectorAll("[data-channel]").forEach(b => b.addEventListener("click", () => pick(b.dataset.channel)));
+
+  const ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+  if (/linux/i.test(ua) && !/android/i.test(ua)) {
+    $("dl-linux").classList.add("primary");
+  } else if (/win/i.test(ua) && !/darwin/i.test(ua)) {
+    $("dl-windows").classList.add("primary");
+  } else {
+    $("os-note").textContent = "The port runs on Windows and Linux PCs only.";
+  }
+
+  function setPlain(on) {
+    document.body.classList.toggle("plain", on);
+    $("plain").setAttribute("aria-pressed", on);
+    try { localStorage.setItem("plain", on ? "1" : ""); } catch (e) { /* private mode */ }
+  }
+  $("plain").addEventListener("click", () => setPlain(!document.body.classList.contains("plain")));
+  let saved = null;
+  try { saved = localStorage.getItem("plain"); } catch (e) { /* private mode */ }
+  if (saved || matchMedia("(prefers-contrast: more)").matches) setPlain(true);
+  pick("stable");
+  // The channel buttons show once a nightly build has been published here.
+  fetch("nightly/SHA256SUMS", { method: "HEAD", cache: "no-store" }).then(r => { $("channels").hidden = !r.ok; }).catch(() => {});
+</script>
+</body>
+</html>

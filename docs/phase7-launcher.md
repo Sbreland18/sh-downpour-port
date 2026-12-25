@@ -1,0 +1,50 @@
+# Phase 7: launcher and local builder
+
+`launcher/` (Rust 1.100.1, Slint 1.19.1). It started from the launcher of NFSMostWanted-port. Nothing was downloaded to build it
+on the dev PC: Rust and every crate in `Cargo.lock` were already there.
+
+## What it does
+
+* Pages **Home, This PC, Your Copy, Build, Settings, Mods & Tools** (`ui/app.slint`), plus About and Achievements. Slate, fog and
+  rust with falling rain; Light mode, High contrast, and Reduced motion (which stops the rain and the grain). The two sounds, a
+  drop and a breath of rain, are generated (`src/sounds.rs`). System fonts only.
+* **Your Copy** takes a GOD package, an `.iso` or an extracted folder and checks 1,329 files by SHA-256 against
+  `src/manifest_files.rs`, which `tools/make_manifest.py` makes from `disc-sha256.txt`. The disc's two `$SystemUpdate` files are left
+  out: they are the console's own update.
+* **Build** runs pre-flight, extract, unpack, build XenonRecomp, translate, configure, compile and shader preparation
+  (`src/pipeline.rs`), with progress, a log and Cancel. A launcher that is not inside a checkout offers **Get source**.
+* **Play** passes `--config-dir`, `--save-dir` and `--mods-dir` of the selected profile (`src/setup.rs`).
+* Install for this user or run portable, uninstall, profiles, upscaler modules, DLSS 5 slot, mods with a load order, Add to Steam,
+  Save All Logs, Stable and Nightly updates.
+* `web/`: the download page. `tools/package.py`: packages the exe, licences, changelog and `SHA256SUMS`, and refuses an exe that
+  holds the packager's user folder path. `make-appimage.sh` also puts the crates' licence list inside the AppImage.
+
+## Verified (Windows 11, RTX 5090, 2026-12-25; all in scratch folders under `build/`)
+
+| What | Result |
+| :--- | :--- |
+| `cargo build --release --locked --offline` | 0 warnings |
+| `cargo test --release --locked --offline` with `DOWNPOUR_COPY` = the owner's GOD package | 30 passed, 3 ignored |
+| Search of Documents | the package, the `.iso` and the extracted folder found |
+| `--verify-path` on the folder and on the `.iso` | "all 1329 files match", 7.5 s and 3.3 s |
+| `--build-headless` from the GOD package | exit 0 in 3 min 44 s; 26,149 pixel and 1,481 vertex shaders, 0 failed; 7.4 GB |
+| `--launch` of that build | main menu reached, 6,325 frames in 45 s, 0 ERROR lines; stopped by hand |
+| `--choose install`, `--choose portable`, `--uninstall` | files and shortcuts made; uninstall kept profiles, mods and settings |
+| `--add-to-steam` twice on a made-up `shortcuts.vdf` | written, with a backup of the old list on the second run |
+| `--save-logs` | zip with diagnostic, log and mod list; no saves |
+| `--check-updates` | "no release yet (no v* tag)" |
+| `package.py --channel nightly --out build/run/pkg` | packaged; the user name is not in the exe |
+
+## Linux packages
+
+The build needs clang 18+, CMake 3.25+, Ninja, Python 3, Git, pkg-config and the development packages listed in `CLAUDE.md`,
+section 5. The launcher's window needs `libxkbcommon-x11`. `make-appimage.sh` takes only the pinned appimagetool 1.9.1 and uses the
+AppImage runtime inside it.
+
+## Limits
+
+* The buttons were driven by command-line options and pictures, not by hand. Cancel, drag and drop, a controller, and creating or
+  deleting a profile in the window were not tried. `--uninstall --remove-profiles` is covered by a unit test only.
+* **Get source** and a build from a fresh clone were not tried for this title yet.
+* A real Steam library, and a PC without the build tools, were not tried.
+* The exe is not signed.

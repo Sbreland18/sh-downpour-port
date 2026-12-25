@@ -43,7 +43,7 @@ namespace
         }
     }
 
-    void LogStubCall(std::atomic<uint32_t>& counter, const char* lib, uint32_t ordinal, const char* name,
+    [[maybe_unused]] void LogStubCall(std::atomic<uint32_t>& counter, const char* lib, uint32_t ordinal, const char* name,
                      const PPCContext& ctx, uint32_t result)
     {
         CheckWatch(name, uint32_t(ctx.lr));
@@ -207,7 +207,7 @@ namespace
         {"NetDll_XnpUnregisterKeyForCallerType", STATUS_UNSUCCESSFUL},
     };
 
-    uint32_t StubReturnValue(const char* name)
+    [[maybe_unused]] uint32_t StubReturnValue(const char* name)
     {
         for (const StubResult& r : kStubResults)
             if (strcmp(r.name, name) == 0)
@@ -239,7 +239,7 @@ namespace Imports
         // A variable import's record slot receives the guest address of the exported
         // variable. The real kernel objects are not modelled yet: each gets a zeroed
         // placeholder block so reads are well-defined and show up as 0 in traces.
-        constexpr uint32_t kPlaceholderSize = 0x100;
+        [[maybe_unused]] constexpr uint32_t kPlaceholderSize = 0x100;
 #define DOWNPOUR_IMPORT_FUNC(lib, ordinal, Name, thunk)
 #define DOWNPOUR_IMPORT_IMPL(lib, ordinal, Name, thunk)
 #define DOWNPOUR_IMPORT_VAR(lib, ordinal, Name, record)                                              \

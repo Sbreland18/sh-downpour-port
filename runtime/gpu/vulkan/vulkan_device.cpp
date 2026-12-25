@@ -2547,8 +2547,8 @@ namespace
             VkPhysicalDeviceAccelerationStructureFeaturesKHR supported_as = VkStruct<VkPhysicalDeviceAccelerationStructureFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR);
             VkPhysicalDeviceRayQueryFeaturesKHR supported_rq = VkStruct<VkPhysicalDeviceRayQueryFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR);
             VkPhysicalDeviceTransformFeedbackFeaturesEXT supported_tf = VkStruct<VkPhysicalDeviceTransformFeedbackFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT);
-            VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR supported_cd{
-                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR}; // = the NV structure
+            VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR supported_cd = VkStruct<VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR>(
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR); // = the NV structure
             void** tail = &supported12.pNext;
             while (*tail != nullptr)
                 tail = reinterpret_cast<void**>(&static_cast<VkBaseOutStructure*>(*tail)->pNext);
