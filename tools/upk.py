@@ -38,7 +38,7 @@ def block(data, size):
         out += data[i:i + packed]
         i += packed
         done += n
-    return lzx.decompress(bytes(out), size, 0x20000)
+    return lzx.decompress(bytes(out), size, 0x20000, pad=False)
 
 
 def chunk(d, at):

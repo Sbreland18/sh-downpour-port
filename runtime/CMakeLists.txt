@@ -99,6 +99,7 @@ if(NOT DOWNPOUR_ANY_TITLE)
     # the game's main) are compiled here and never linked, so each host-only build checks them
     # with its own compiler and system headers.
     file(GLOB DOWNPOUR_CHECK_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/patches/*/*.cpp")
-    add_library(DOWNPOURCompileCheck OBJECT ${DOWNPOUR_CHECK_SOURCES} game_main.cpp kernel/headless_main.cpp kernel/runner.cpp)
-    target_link_libraries(DOWNPOURCompileCheck PRIVATE DOWNPOURKernel DOWNPOURGpu DOWNPOURRt DOWNPOURInput DOWNPOURAudio)
+    add_library(DOWNPOURCompileCheck OBJECT ${DOWNPOUR_CHECK_SOURCES} game_main.cpp kernel/headless_main.cpp kernel/runner.cpp
+                "${PROJECT_SOURCE_DIR}/native/parity/parity_test.cpp")
+    target_link_libraries(DOWNPOURCompileCheck PRIVATE DownpourNative DOWNPOURKernel DOWNPOURGpu DOWNPOURRt DOWNPOURInput DOWNPOURAudio)
 endif()

@@ -43,6 +43,15 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 | :--- | ---: | :--- | :--- |
 | Core: memory, text and maths | 13 | `native_parity`, `native_core` | 0 differences; 10 million inputs each for Sin, Cos and Exp, 200,000 to 2 million for the others, all 16,384 sine table entries |
 
+## Written, not yet compared with the original functions
+
+| Subsystem | What it does | Checked so far (2026-12-25) |
+| :--- | :--- | :--- |
+| Package reader (`native/package/`) | Unpacks the title's `.xxx` packages and reads their names, imports, exports and object data | Opens all 1,293 packages (7.0 GB unpacked, 42 s). `tools/check_packages.py`: same bytes and tables as `tools/upk.py`, which has its own decoder, on the 1,173 packages up to 6 MB. `native_package`: 200,000 damaged packages survived, every shortened one refused |
+
+The first comparison failed in `upk.py`: its decoder expected a padding byte that the console's encoder leaves out after an uncompressed
+block of odd size. The C++ decoder already allowed for that.
+
 Nothing native is used by the running game yet, so every subsystem still depends on the recompiled code.
 
 ## Scale

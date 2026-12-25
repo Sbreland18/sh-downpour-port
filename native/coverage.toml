@@ -21,3 +21,10 @@ functions = [
     "82FE9CD0", # memset: std::memset
     "832C0050", # the sine table's setup
 ]
+
+[[subsystem]]
+name = "Package reader"
+state = "written"
+files = ["package/package.cpp"]
+test = "native_package"
+functions = [] # the original loader reads a package piece by piece; its functions are mapped with the object system

@@ -64,7 +64,7 @@ def _table(lengths, allow_empty=False):
     return maxlen, sym, lengths
 
 
-def decompress(data, out_size, window_size):
+def decompress(data, out_size, window_size, pad=True):  # pad: False for the console's XMemCompress, which leaves out the pad byte below
     window_bits = window_size.bit_length() - 1
     if (1 << window_bits) != window_size or not 15 <= window_bits <= 21:
         raise LzxError("window size 0x%X is not a power of two in 2^15..2^21" % window_size)
@@ -168,7 +168,7 @@ def decompress(data, out_size, window_size):
         bytes_todo = frame_posn + frame_size - window_posn
         while bytes_todo > 0:
             if block_remaining == 0:
-                if block_type == BLOCK_UNCOMPRESSED and (block_length & 1):
+                if pad and block_type == BLOCK_UNCOMPRESSED and (block_length & 1):
                     pos += 1  # pad byte after an odd-sized uncompressed block
                 block_type = read(3)
                 i = read(16)

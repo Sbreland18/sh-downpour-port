@@ -1,0 +1,136 @@
+// Native::Package on small packages made here (no game data): the tables, paths, copies' numbers, and damaged files,
+// which must be refused and not crash.
+
+#include "package.h"
+
+#include <cstdio>
+#include <random>
+
+namespace
+{
+    int g_failures = 0;
+    void Expect(bool ok, const char* what)
+    {
+        std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            g_failures++;
+    }
+
+    struct Writer
+    {
+        std::vector<uint8_t> bytes;
+        void U32(uint32_t v)
+        {
+            for (int shift = 24; shift >= 0; shift -= 8)
+                bytes.push_back(uint8_t(v >> shift));
+        }
+        void Set(size_t at, uint32_t v)
+        {
+            for (int i = 0; i < 4; i++)
+                bytes[at + size_t(i)] = uint8_t(v >> (24 - 8 * i));
+        }
+        void Text(const char* s)
+        {
+            const std::string t = s;
+            U32(uint32_t(t.size() + 1));
+            bytes.insert(bytes.end(), t.begin(), t.end());
+            bytes.push_back(0);
+        }
+        void Name(uint32_t index, uint32_t number = 0)
+        {
+            U32(index);
+            U32(number);
+        }
+    };
+
+    // Names Core, Class, Level, Door and one in 16-bit text; import Core.Class; exports Level and Level.Door_2.
+    std::vector<uint8_t> MakePackage()
+    {
+        Writer w;
+        w.U32(0x9E2A83C1);
+        w.U32(756);
+        w.U32(0);
+        w.Text("None");
+        w.U32(0x8);
+        const size_t tables = w.bytes.size();
+        for (int i = 0; i < 6 + 5 + 4; i++) // counts and offsets, more offsets, id
+            w.U32(0);
+        w.U32(1); // one generation
+        for (int i = 0; i < 3 + 2 + 1 + 1; i++)
+            w.U32(0);
+
+        w.Set(tables, 5);
+        w.Set(tables + 4, uint32_t(w.bytes.size()));
+        for (const char* n : { "Core", "Class", "Level", "Door" })
+        {
+            w.Text(n);
+            w.Name(0);
+        }
+        w.U32(uint32_t(-2)); // one 16-bit character and the closing zero
+        w.bytes.insert(w.bytes.end(), { 0x20, 0xAC, 0, 0 });
+        w.Name(0);
+
+        w.Set(tables + 16, 2);
+        w.Set(tables + 20, uint32_t(w.bytes.size()));
+        w.Name(0), w.Name(0), w.U32(0), w.Name(0);          // Core
+        w.Name(0), w.Name(1), w.U32(uint32_t(-1)), w.Name(1); // Core.Class
+
+        w.Set(tables + 8, 2);
+        w.Set(tables + 12, uint32_t(w.bytes.size()));
+        size_t data_offsets[2];
+        for (int i = 0; i < 2; i++)
+        {
+            w.U32(i ? uint32_t(-2) : 0), w.U32(0), w.U32(uint32_t(i)), i ? w.Name(3, 3) : w.Name(2), w.U32(0);
+            w.U32(0), w.U32(7);
+            w.U32(4);
+            data_offsets[i] = w.bytes.size();
+            w.U32(0), w.U32(0), w.U32(0);
+            for (int k = 0; k < 5; k++)
+                w.U32(0);
+        }
+        for (uint32_t i = 0; i < 2; i++)
+        {
+            w.Set(data_offsets[i], uint32_t(w.bytes.size()));
+            w.U32(0xAABB0000 + i);
+        }
+        return w.bytes;
+    }
+}
+
+int main()
+{
+    std::string error;
+    const std::vector<uint8_t> good = MakePackage();
+    const auto p = Native::Package::Parse(good, error);
+    Expect(p.has_value(), "a small package is read");
+    if (!p)
+    {
+        std::printf("%s\n", error.c_str());
+        return 1;
+    }
+    Expect(p->Version() == 756 && p->Names().size() == 5 && p->Names()[4] == u"\u20AC", "version and names");
+    Expect(p->Path(2) == u"Level.Door_2" && p->Path(-2) == u"Core.Class" && p->Path(0).empty(), "paths and copy numbers");
+    Expect(p->ClassName(p->Exports()[0]) == u"Class" && p->ClassName(p->Exports()[1]) == u"Class" && p->Exports()[1].object_flags == 7, "classes and flags");
+    Expect(p->Data(p->Exports()[1]).size() == 4 && p->Data(p->Exports()[1])[3] == 1, "an object's data");
+
+    bool all = true;
+    for (size_t size = 0; size < good.size(); size++)
+        all &= !Native::Package::Parse({ good.begin(), good.begin() + std::ptrdiff_t(size) }, error);
+    Expect(all, "every shortened copy is refused");
+
+    // Damage: any result is fine that is not a crash, a hang or a read outside the package.
+    std::mt19937 random(1);
+    size_t read = 0;
+    for (int i = 0; i < 200000; i++)
+    {
+        std::vector<uint8_t> bad = good;
+        for (uint32_t k = 1 + random() % 4; k > 0; k--)
+            bad[random() % bad.size()] = random() % 2 ? uint8_t(random()) : uint8_t(random() % 2 ? 0xFF : 0);
+        if (const auto q = Native::Package::Parse(bad, error))
+            for (size_t e = 0; e < q->Exports().size(); e++)
+                read += q->Path(Native::ObjectReference(e) + 1).size() + q->Data(q->Exports()[e]).size() + q->ClassName(q->Exports()[e]).size();
+    }
+    Expect(read > 0, "200,000 damaged copies are survived");
+    std::printf("%d failure(s)\n", g_failures);
+    return g_failures ? 1 : 0;
+}
