@@ -59,6 +59,9 @@ namespace Native
     // 826C4F60 (function 256 of an actor): what its state's code waits for, and the code itself.
     void RunState(ScriptMachine& machine, ScriptObject& actor, float seconds);
 
+    // Runs the steps of a level's event graph that are due, and of those inside it.
+    void UpdateSequence(ScriptMachine& machine, const EngineState& state, ScriptObject& graph, float seconds);
+
     // `state` must outlive the machine.
     void RegisterEngineFunctions(ScriptMachine& machine, EngineState& state);
 }

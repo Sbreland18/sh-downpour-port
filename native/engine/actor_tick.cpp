@@ -77,14 +77,22 @@ namespace Native
 
         bool Gone(ScriptMachine& m, ScriptObject& actor) { return Field<bool>(m, actor, u"bDeleteMe"); }
 
-        // Function 48
-        bool IsLeaving(ScriptMachine& m, ScriptObject& o)
-        {
-            if (Is(m, o, u"Core.Component") || Is(m, o, u"Engine.SequenceObject")) // 82326E80, 826D2208: they leave with what has them
-                throw NotWritten("the timer of a component or a level script");
-            return o.pending_kill || (Is(m, o, u"Engine.Actor") && Gone(m, o)); // 823133B0, 823A6148
-        }
+    }
 
+    bool IsLeaving(ScriptMachine& m, ScriptObject& o)
+    {
+        if (o.pending_kill) // 823133B0
+            return true;
+        if (Is(m, o, u"Engine.Actor")) // 823A6148
+            return Gone(m, o);
+        if (Is(m, o, u"Core.Component")) // 82326E80: with what has it
+            throw NotWritten("whether a component is about to go");
+        ScriptObject* graph = Is(m, o, u"Engine.SequenceObject") ? Field<ScriptObject*>(m, o, u"ParentSequence") : nullptr; // 826D2208
+        return graph && IsLeaving(m, *graph);
+    }
+
+    namespace
+    {
         ScriptObject* At(const ScriptArray& list, int32_t i) { return reinterpret_cast<ScriptObject**>(list.data)[i]; }
 
         // 82607A20

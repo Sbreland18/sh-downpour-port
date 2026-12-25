@@ -302,6 +302,8 @@ namespace
                 RunStates(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "tick")
                 RunTicks(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "sequence")
+                RunSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             for (ScriptObject* o : m_defaults)
                 if (HasChanged(*o))
                 {
@@ -800,6 +802,8 @@ namespace
                 bool same = true;
                 Each(*v.structure, [&](const ObjectVariable& m, uint32_t i) {
                     const size_t at = m.offset + size_t(i) * m.element_size;
+                    if (m_program.Path(m.id) == u"Engine.SequenceOp.SeqVarLink.CachedProperty") // the original's memory of a search by name
+                        return;
                     same = same && Same(m, a + at, b + at);
                 });
                 return same;
@@ -1474,6 +1478,120 @@ namespace
                     untested++, missing[c.why]++;
                 if (m_list)
                     std::printf("tick of %s: %u the same, %u different, %u left out%s%s\n", cls.c_str(), c.good, c.bad, c.left, c.left ? ": " : "", c.left ? c.why.c_str() : "");
+            }
+        }
+
+        // The steps of the event graphs: each with every input, first for itself and then with all that follows from it.
+        void RunSteps(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            struct Count
+            {
+                uint32_t good = 0, bad = 0, left = 0;
+                std::map<std::string, uint32_t> why;
+            };
+            std::map<std::string, Count> classes;
+            const auto place = [&]<typename T>(ScriptObject& o, const char16_t* name, T) -> T& {
+                return As<T>(o.data + o.type->by_name.at({ m_world.Names().Index(name), 0 })->offset);
+            };
+            const auto list = [&](ScriptObject& o, const char16_t* name) -> std::pair<const ObjectVariable&, ScriptArray&> {
+                const ObjectVariable& v = *o.type->by_name.at({ m_world.Names().Index(name), 0 });
+                return { *v.element, As<ScriptArray>(o.data + v.offset) };
+            };
+            ScriptObject* info = m_engine.levels.empty() ? nullptr : m_engine.levels[0].actors[0];
+            const auto kind = [&](const char16_t* cls) { return m_program.Find(cls); };
+            std::vector<ScriptObject*> steps;
+            for (const auto& [at, o] : m_by_address)
+                if (o->type && m_program.IsA(o->type->id, kind(u"Engine.SequenceOp")) && !m_world.IsClassDefault(*o) && place(*o, u"ParentSequence", (ScriptObject*)nullptr))
+                    steps.push_back(o);
+            uint32_t round = 0;
+            for (ScriptObject* op : steps)
+                for (uint32_t alone = 2; info && alone-- > 0;)
+                    for (int32_t input = 0; input < std::max(1, list(*op, u"InputLinks").second.count); input++)
+                    {
+                        ScriptObject& graph = *place(*op, u"ParentSequence", (ScriptObject*)nullptr);
+                        if (!graph.type)
+                            continue;
+                        const std::string cls = (alone ? "step " : "steps from ") + Plain(m_program.Path(op->type->id));
+                        Count& c = classes[cls];
+                        g_runs++;
+                        m_shown = c.bad ? m_show : 0;
+                        g_running = cls;
+                        g_arena = kArena;
+                        const uint32_t times = alone ? 3 : 8;
+                        const float seconds = round % 3 ? 0.033f : 0.6f;
+                        const auto later = [&](float& time) { time += seconds; };
+                        const auto native = [&] {
+                            m_machine.Use(op), m_machine.Use(&graph), m_machine.Use(info);
+                            for (const char16_t* name : { u"ActiveSequenceOps", u"DelayedActivatedOps", u"NestedSequences" })
+                                if (alone || name[0] == u'A')
+                                {
+                                    const auto [element, a] = list(graph, name);
+                                    Native::ResizeArray(element, a, 0);
+                                }
+                            const auto [element, next] = list(graph, u"ActiveSequenceOps");
+                            Native::InsertInArray(element, next, 0, 1);
+                            As<ScriptObject*>(next.data) = op;
+                            place(graph, u"bEnabled", false) = true;
+                            const auto member = [&](const std::pair<const ObjectVariable&, ScriptArray&>& of, int32_t i, const char16_t* name) -> std::pair<const ObjectVariable&, std::byte*> {
+                                const ObjectVariable& v = *of.first.structure->by_name.at({ m_world.Names().Index(name), 0 });
+                                return { v, of.second.data + size_t(i) * of.first.element_size + v.offset };
+                            };
+                            if (const auto inputs = list(*op, u"InputLinks"); input < inputs.second.count)
+                                As<bool>(member(inputs, input, u"bHasImpulse").second) = true;
+                            const auto outputs = list(*op, u"OutputLinks");
+                            for (int32_t i = 0; alone && i < outputs.second.count; i++)
+                            {
+                                const auto [v, at] = member(outputs, i, u"Links");
+                                Native::ResizeArray(*v.element, As<ScriptArray>(at), 0);
+                            }
+                            for (uint32_t k = 0; k < times; k++)
+                            {
+                                later(place(*info, u"TimeSeconds", 0.0f));
+                                Native::UpdateSequence(m_machine, m_engine, graph, seconds);
+                            }
+                        };
+                        const auto original = [&] {
+                            const uint32_t at = m_to_guest.at(op), g = m_to_guest.at(&graph), time = m_to_guest.at(info) + 916, next = Allocate(64);
+                            if (alone)
+                                Write32(g + 260 + 4, 0), Write32(g + 236 + 4, 0);
+                            Write32(next, at);
+                            Write32(g + 224, next), Write32(g + 224 + 4, 1), Write32(g + 224 + 8, 16);
+                            Write32(g + 272, Read32(g + 272) | 0x80000000);
+                            if (input < int32_t(Read32(at + 148)))
+                                Write32(Read32(at + 144) + 40 * input + 12, Read32(Read32(at + 144) + 40 * input + 12) | 0x80000000);
+                            for (uint32_t i = 0; alone && i < Read32(at + 160); i++)
+                                Write32(Read32(at + 156) + 48 * i + 4, 0);
+                            uint32_t failed = 0;
+                            for (uint32_t k = 0; k < times && !failed; k++)
+                            {
+                                float now = std::bit_cast<float>(Read32(time));
+                                later(now);
+                                Write32(time, std::bit_cast<uint32_t>(now));
+                                PPCContext& ctx = NewContext();
+                                ctx.r3.u64 = g;
+                                ctx.f1.f64 = seconds;
+                                failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(g) + 380)));
+                            }
+                            return failed;
+                        };
+                        std::string why;
+                        const int outcome = Both(cls, "input " + std::to_string(input), *op, round++, why, native, original, nullptr);
+                        c.good += outcome == 1, c.bad += outcome == 0, c.left += outcome < 0;
+                        if (outcome < 0)
+                            c.why[why]++;
+                    }
+            for (const auto& [cls, c] : classes)
+            {
+                functions++, runs += c.good, abandoned += c.left;
+                const auto most = std::max_element(c.why.begin(), c.why.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+                if (c.bad)
+                    wrong++, std::printf("DIFFERENT: %s (%u the same)\n", cls.c_str(), c.good);
+                else if (c.good)
+                    compared++;
+                else
+                    untested++, missing[most->first]++;
+                if (m_list)
+                    std::printf("%s: %u the same, %u different, %u left out%s%s\n", cls.c_str(), c.good, c.bad, c.left, c.left ? ": " : "", c.left ? most->first.c_str() : "");
             }
         }
 

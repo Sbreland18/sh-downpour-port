@@ -670,6 +670,7 @@ namespace Native
         RegisterPhysics(machine, state);
         RegisterMoves(machine, state);
         RegisterWaiting(machine);
+        RegisterSequences(machine, state);
         RegisterSingles(machine, state);
     }
 }

@@ -9,25 +9,25 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | AI and navigation | 2,924 | 1,971 | 1,083 | 38 |
 | Animation | 1,648 | 1,611 | 1,038 | 8 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 14 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 125 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 16 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 134 |
 | Rendering | 1,669 | 1,258 | 679 | 2 |
-| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 8 |
+| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 56 |
 | Engine source files | 219 | 1,146 | 426 | 7 |
-| Interface (Scaleform) | 891 | 654 | 386 | 4 |
-| World and levels | 524 | 664 | 340 | 8 |
+| Interface (Scaleform) | 891 | 654 | 386 | 13 |
+| World and levels | 524 | 664 | 340 | 12 |
 | Particles | 774 | 540 | 306 | 0 |
-| Input and control | 772 | 419 | 229 | 9 |
+| Input and control | 772 | 419 | 229 | 11 |
 | Online and network | 572 | 411 | 220 | 3 |
 | Objects and scripts | 532 | 286 | 185 | 186 |
-| Sound | 385 | 275 | 136 | 1 |
+| Sound | 385 | 275 | 136 | 7 |
 | Physics | 260 | 159 | 126 | 3 |
 | Camera | 327 | 153 | 125 | 1 |
 | Saves | 260 | 193 | 109 | 1 |
 | Editor remains | 243 | 88 | 55 | 0 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 118 |
-| **All** | **18,443** | **47,650** | **16,576** | **536** |
+| Unplaced | 0 | 30,487 | 8,080 | 125 |
+| **All** | **18,443** | **47,650** | **16,576** | **623** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -50,11 +50,11 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 `NativeScriptTest` calls the title's own functions in the original script machine and in the native one, on the objects of a memory file of
 the running game (13,233 objects with variables at the main menu, 4,500 of them default objects), with the same random parameters and the
 same random seed. It compares the result, the parameters that come back, every variable and the state of every object that either side
-changed, and the number of warnings; numbers must agree in every bit. Afterwards it puts the original's memory back. Result: of 4,826
-functions (the rest are in interfaces or have no object), **4,336 do the same in all 280,507 runs, none differs**, and 518 are not compared
+changed, and the number of warnings; numbers must agree in every bit. Afterwards it puts the original's memory back. Result: of 4,967
+functions, states and classes that tick (the rest are in interfaces or have no object), **4,384 do the same in all 286,855 runs, none differs**, and 583 are not compared
 because they need something that is not native yet, mostly engine functions. That is the long run, with 60 parameter sets (600 for engine
 functions); `ctest` does a shorter one. Limits: the main menu
-has few actors, so many runs take the short way through a function; 41,046 single runs were left out because the native side met something
+has few actors, so many runs take the short way through a function; 41,273 single runs were left out because the native side met something
 unwritten. `--list` prints which instructions the runs reached.
 
 The engine's own functions (`native/engine/engine_functions.cpp`): the loops over actors, controllers, pawns, touching and attached
@@ -117,6 +117,7 @@ knows as an event does nothing when the object's state does not want it.
 | Classes and variables (`native/script/definitions`, `script_program`) | Reads what the scripts declare, and works out the size of each type and the place of each variable | All 50,902 definitions read to their last byte; the member lists of all 10,224 owners end. `native_layouts` compares with the running original: all 12,144 types and 35,422 variables of the 17 script packages have the same size, alignment, offset and bit. 89 types exist only in the executable and are not compared |
 | Objects (`native/script/objects`) | Makes script objects in ordinary host memory and fills them from the packages: a copy of the template, then the stored values | `native_layouts` also loads the default objects of all classes in those packages, with the objects inside them, and compares with the running original: 4,477 objects, 64,247 values that are not zero, no difference. The 4,899 values of settings variables are the same too. Apart from that: 67 values of `CollisionType`, `BlockRigidBody` and one `ProviderClass` that the original changes after loading (its code for that is not native yet); variables marked native, which only engine code uses. 100 of the original's default objects come from elsewhere and are not compared. Objects in levels: every object of the title's 1,293 packages loads; see Start of a level |
 | Tick of an actor (`native/engine/actor_tick`, `RunStateCode` in `native/script/states`) | What a tick does to an actor: its Tick event, the code of its state with sleeping, waiting for an animation and for a landing, its timers, the end of its life, leaving the world, and the extra steps of things on the map, trigger volumes and emitters | `NativeScriptTest --only tick` and `--only state` with the memory of the crashed-bus level: the original's tick and the native one run from the same moment, 1 to 27 times, half of the runs with three timers set and a quarter with a life of half a second. 33 of the 46 classes with actors there are the same in 787 runs, none is different. 10 of the 15 states with code that apply are the same (0 to 5 ticks more), none is different; in 34 more there is no code or no object. `native_machine` and `native_engine` need no game data. Not written: pawns, controllers, the game's own rules, doors, action points in use, things that break, water, decals, pools of emitters, footsteps; movement by physics; films that move actors; waiting for `MoveTo` and turning |
+| Event graphs (`native/engine/sequences`, `sequence_steps`) | What a tick does to the graphs of a level: events happen, impulses go from step to step, some of them later, values go between variables and steps, steps call functions in their targets, and graphs inside each other. Written steps: delays, gates, switches, comparisons, setting numbers and flags, switching over, events by name, finishing a graph, camera fades, sounds, loading and showing parts of the world, weather | `NativeScriptTest --only sequence` with the memory of the crashed-bus level: every kind of step there gets an impulse in the original and in the native code from the same moment, and so do the steps that follow from it. 78 of 172 entries are the same in 1,968 runs, none is different; 2,134 runs were left out because they met something unwritten, half of them films. With the graphs' script functions the level gives 32,789 runs, none different. `native_sequences` needs no game data; what only that test covers is listed in `native/coverage.toml`. Not written: films, speech, making actors, the player's controls, orders to enemies, effects on the picture, saving, tips, doors, weapons and inventory, music |
 | Start of a level (`native/engine/level_start`) | What the engine does to a level's objects between reading them and the first tick: what each class does after loading (actors, components with a shape, collections of meshes, event graphs), own components in place of the template's, the event graphs of streamed levels inside those around them, variables that stand for others, events that their actors know | `tools/check_levels.py` against the original's memory in the crashed-bus level, 64 s in: 44 packages, 23,654 objects, 1,975,793 values the same, 2,661 different, 49 objects not in memory. All links of all event graphs are the same. What differs is what play has changed since (580 times only that an actor's script has begun), what the renderer keeps or drops (textures, light maps, chunks, films, terrain), decals (hit vectors, tiny differences) and references to streamed levels. The start runs over all 1,293 packages without a failure. `native_level_start` and `native_settings` need no game data. Not written: films that already run, which meshes take no light because of their materials (only the renderer knows), where the lights of a collection are when their class keeps that the other way round, events that begin with the level, their first scripts |
 | Settings files (`native/package/settings_files`, `native/script/value_text`, `settings_functions`) | Reads the title's `.ini` files (all in `Coalesced_<language>.bin`), sets the variables of the default objects from them, and saves an object's settings back into them, in memory as the original does | Reading: see Objects. Saving: `SaveConfig` and `StaticSaveConfig` on an object of every class with settings, 646 runs, leave the same settings and the same default objects as the original. `native_package`: 100,000 damaged files survived, every shortened one refused. Not written: objects with a section of their own, components, interfaces and delegates as text, and the language files |
 
@@ -134,7 +135,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-536 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+623 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project; how to replace them is an
 open decision.
 
