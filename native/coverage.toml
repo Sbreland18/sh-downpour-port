@@ -28,3 +28,10 @@ state = "written"
 files = ["package/package.cpp"]
 test = "native_package"
 functions = [] # the original loader reads a package piece by piece; its functions are mapped with the object system
+
+[[subsystem]]
+name = "Script code reader"
+state = "written"
+files = ["script/script_code.cpp"]
+test = "native_package"
+functions = []

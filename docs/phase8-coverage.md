@@ -47,7 +47,8 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 
 | Subsystem | What it does | Checked so far (2026-12-25) |
 | :--- | :--- | :--- |
-| Package reader (`native/package/`) | Unpacks the title's `.xxx` packages and reads their names, imports, exports and object data | Opens all 1,293 packages (7.0 GB unpacked, 42 s). `tools/check_packages.py`: same bytes and tables as `tools/upk.py`, which has its own decoder, on the 1,173 packages up to 6 MB. `native_package`: 200,000 damaged packages survived, every shortened one refused |
+| Package reader (`native/package/`) | Unpacks the title's `.xxx` packages and reads their names, imports, exports and object data | Opens all 1,293 packages (7.0 GB unpacked, 42 s). `tools/check_packages.py`: same bytes and tables as `tools/upk.py`, which has its own decoder, on all 1,293. `native_package`: 200,000 damaged packages survived, every shortened one refused |
+| Script code reader (`native/script/`) | Turns the bytecode of functions, states, classes and structures into a tree of instructions | `NativePackageList --scripts`: all 12,590 blocks (8,065 not empty, 153,191 instructions) end exactly on both stored sizes, and every jump lands on an instruction. `native_package`: 200,000 damaged functions survived. Whether each instruction *means* what its name says is only shown by running it |
 
 The first comparison failed in `upk.py`: its decoder expected a padding byte that the console's encoder leaves out after an uncompressed
 block of odd size. The C++ decoder already allowed for that.
@@ -63,7 +64,8 @@ open decision.
 ## Order
 
 1. Core: lists, text, names, files and archives, maths.
-2. Objects: classes, properties, loading of packages, then the script machine. Most of Downpour's own gameplay is script inside the
+2. Objects: classes, properties, loading of objects, then the script machine (its 79 kinds of instruction are decoded; the original's
+   handlers are known by address for each script function it calls). Most of Downpour's own gameplay is script inside the
    game's packages, so a native script machine carries it without rewriting each script.
 3. World, actors, collision and physics; animation; AI; level scripting.
 4. Renderer straight onto the RHI, sound, interface, input, saves.

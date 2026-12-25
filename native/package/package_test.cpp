@@ -1,7 +1,8 @@
-// Native::Package on small packages made here (no game data): the tables, paths, copies' numbers, and damaged files,
-// which must be refused and not crash.
+// Native::Package and Native::ReadScriptCode on small packages made here (no game data): the tables, paths, copies'
+// numbers, a script function, and damaged files, which must be refused and not crash.
 
 #include "package.h"
+#include "script_code.h"
 
 #include <cstdio>
 #include <random>
@@ -43,8 +44,9 @@ namespace
         }
     };
 
-    // Names Core, Class, Level, Door and one in 16-bit text; import Core.Class; exports Level and Level.Door_2.
-    std::vector<uint8_t> MakePackage()
+    // Names Core, Class, Level, None and one in 16-bit text; import Core.Class; exports Level and Level.None_2.
+    // The second export's class can be called something else, and have other data.
+    std::vector<uint8_t> MakePackage(const char* class_name = "Class", const std::vector<uint8_t>& data = { 0xAA, 0xBB, 0, 1 })
     {
         Writer w;
         w.U32(0x9E2A83C1);
@@ -61,7 +63,7 @@ namespace
 
         w.Set(tables, 5);
         w.Set(tables + 4, uint32_t(w.bytes.size()));
-        for (const char* n : { "Core", "Class", "Level", "Door" })
+        for (const char* n : { "Core", class_name, "Level", "None" })
         {
             w.Text(n);
             w.Name(0);
@@ -82,7 +84,7 @@ namespace
         {
             w.U32(i ? uint32_t(-2) : 0), w.U32(0), w.U32(uint32_t(i)), i ? w.Name(3, 3) : w.Name(2), w.U32(0);
             w.U32(0), w.U32(7);
-            w.U32(4);
+            w.U32(0);
             data_offsets[i] = w.bytes.size();
             w.U32(0), w.U32(0), w.U32(0);
             for (int k = 0; k < 5; k++)
@@ -91,10 +93,26 @@ namespace
         for (uint32_t i = 0; i < 2; i++)
         {
             w.Set(data_offsets[i], uint32_t(w.bytes.size()));
-            w.U32(0xAABB0000 + i);
+            w.Set(data_offsets[i] - 4, uint32_t(data.size()));
+            w.bytes.insert(w.bytes.end(), data.begin(), data.end());
         }
         return w.bytes;
     }
+}
+
+// A function with the code
+//    0  if (!local) jump to 23   07 0017 00 <object>
+//   12  return 5                 04 2C 05
+//   15  nothing, eight times
+//   23  return nothing, end      04 0B 53
+std::vector<uint8_t> MakeFunction()
+{
+    Writer w;
+    w.U32(0), w.Name(3), w.U32(0), w.U32(0), w.U32(0); // no properties, next, parent, child
+    const std::vector<uint8_t> code = { 0x07, 0, 23, 0x00, 0, 0, 0, 1, 0x04, 0x2C, 5, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x0B, 0x04, 0x0B, 0x53 };
+    w.U32(uint32_t(code.size() + 4)), w.U32(uint32_t(code.size())); // one object: 4 bytes more in memory
+    w.bytes.insert(w.bytes.end(), code.begin(), code.end());
+    return w.bytes;
 }
 
 int main()
@@ -109,7 +127,7 @@ int main()
         return 1;
     }
     Expect(p->Version() == 756 && p->Names().size() == 5 && p->Names()[4] == u"\u20AC", "version and names");
-    Expect(p->Path(2) == u"Level.Door_2" && p->Path(-2) == u"Core.Class" && p->Path(0).empty(), "paths and copy numbers");
+    Expect(p->Path(2) == u"Level.None_2" && p->Path(-2) == u"Core.Class" && p->Path(0).empty(), "paths and copy numbers");
     Expect(p->ClassName(p->Exports()[0]) == u"Class" && p->ClassName(p->Exports()[1]) == u"Class" && p->Exports()[1].object_flags == 7, "classes and flags");
     Expect(p->Data(p->Exports()[1]).size() == 4 && p->Data(p->Exports()[1])[3] == 1, "an object's data");
 
@@ -131,6 +149,37 @@ int main()
                 read += q->Path(Native::ObjectReference(e) + 1).size() + q->Data(q->Exports()[e]).size() + q->ClassName(q->Exports()[e]).size();
     }
     Expect(read > 0, "200,000 damaged copies are survived");
+
+    const std::vector<uint8_t> function = MakeFunction();
+    const auto f = Native::Package::Parse(MakePackage("Function", function), error);
+    const auto code = f ? Native::ReadScriptCode(*f, f->Exports()[1], error) : std::nullopt;
+    if (!code)
+        std::printf("%s\n", error.c_str());
+    using Native::Op;
+    Expect(code && Native::HasScriptCode(*f, f->Exports()[1]) && code->instructions.size() == 12, "a function is decoded");
+    Expect(code && code->instructions[0].op == Op::JumpIfNot && code->instructions[0].target == 23 && code->instructions[0].operands[0].object == 1 &&
+               code->instructions[1].operands[0].number == 5 && code->instructions[10].address == 23,
+           "its instructions and their places in memory");
+    const auto refused = [&](size_t at, uint8_t value)
+    {
+        std::vector<uint8_t> bad = function;
+        bad[at] = value;
+        const auto p2 = Native::Package::Parse(MakePackage("Function", bad), error);
+        return p2 && !Native::ReadScriptCode(*p2, p2->Exports()[1], error);
+    };
+    constexpr size_t kCode = 32;
+    Expect(refused(kCode + 2, 24 - 2 - 8), "a jump into an instruction is refused");
+    Expect(refused(kCode + 11, 0x5A) && refused(kCode + 7, 9) && refused(27, 1), "an unknown instruction, a bad object and a wrong size are refused");
+    size_t decoded = 0;
+    for (int i = 0; i < 200000; i++)
+    {
+        std::vector<uint8_t> bad = function;
+        for (uint32_t k = 1 + random() % 3; k > 0; k--)
+            bad[24 + random() % (bad.size() - 24)] = uint8_t(random());
+        const auto q = Native::Package::Parse(MakePackage("Function", bad), error);
+        decoded += q && Native::ReadScriptCode(*q, q->Exports()[1], error) ? 1 : 0;
+    }
+    Expect(decoded > 0, "200,000 damaged functions are survived");
     std::printf("%d failure(s)\n", g_failures);
     return g_failures ? 1 : 0;
 }
