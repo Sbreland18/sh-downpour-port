@@ -75,32 +75,35 @@ namespace Native
                     throw ScriptError("actors that touch each other without an end"); // the original never comes back
             }
         }
+    }
 
-        // 824A5FE8
-        void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore)
-        {
-            const bool before = Field<bool>(m, actor, u"bCollideActors");
-            if (before == collide && Field<bool>(m, actor, u"bBlockActors") == block && Field<bool>(m, actor, u"bIgnoreEncroachers") == ignore)
-                return;
-            if (before && !collide)
-                EndAllTouches(m, state, actor, true);
-            const bool changes = Field<bool>(m, actor, u"bCollideActors") != collide;
-            if (changes)
-                ForComponents(m, actor, [&](ScriptObject& c) {
-                    if (IsPrimitive(m, c) && Field<bool>(m, c, u"CollideActors"))
-                        DetachComponent(m, state, c);
-                });
-            Field<bool>(m, actor, u"bCollideActors") = collide;
-            Field<bool>(m, actor, u"bBlockActors") = block;
-            Field<bool>(m, actor, u"bIgnoreEncroachers") = ignore;
-            if (changes && !Field<bool>(m, actor, u"bDeleteMe") && !actor.pending_kill && !actor.is_template)
-                UpdateActorComponents(m, state, actor);
-            if (collide && !before)
-                FindTouching(m, state, actor);
-            m.Event(actor, u"CollisionChanged");
-            Field<bool>(m, actor, u"bNetDirty") = true;
-        }
+    // 824A5FE8
+    void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore)
+    {
+        const bool before = Field<bool>(m, actor, u"bCollideActors");
+        if (before == collide && Field<bool>(m, actor, u"bBlockActors") == block && Field<bool>(m, actor, u"bIgnoreEncroachers") == ignore)
+            return;
+        if (before && !collide)
+            EndAllTouches(m, state, actor, true);
+        const bool changes = Field<bool>(m, actor, u"bCollideActors") != collide;
+        if (changes)
+            ForComponents(m, actor, [&](ScriptObject& c) {
+                if (IsPrimitive(m, c) && Field<bool>(m, c, u"CollideActors"))
+                    DetachComponent(m, state, c);
+            });
+        Field<bool>(m, actor, u"bCollideActors") = collide;
+        Field<bool>(m, actor, u"bBlockActors") = block;
+        Field<bool>(m, actor, u"bIgnoreEncroachers") = ignore;
+        if (changes && !Field<bool>(m, actor, u"bDeleteMe") && !actor.pending_kill && !actor.is_template)
+            UpdateActorComponents(m, state, actor);
+        if (collide && !before)
+            FindTouching(m, state, actor);
+        m.Event(actor, u"CollisionChanged");
+        Field<bool>(m, actor, u"bNetDirty") = true;
+    }
 
+    namespace
+    {
         enum class CollisionType : uint8_t
         {
             CustomDefault, // as the class has it

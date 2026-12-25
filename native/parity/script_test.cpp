@@ -41,6 +41,8 @@
 
 extern "C" void __imp__sub_8233FAD0(PPCContext& ctx, uint8_t* base); // UObject::CallFunction
 extern "C" void __imp__sub_82374580(PPCContext& ctx, uint8_t* base); // StaticAllocateObject
+extern "C" void __imp__sub_8236C428(PPCContext& ctx, uint8_t* base); // UObject::InitExecution
+extern "C" void __imp__sub_826C4F60(PPCContext& ctx, uint8_t* base); // AActor::ProcessState
 
 namespace
 {
@@ -145,11 +147,11 @@ namespace
     }
 
     // The exception's code, or 0.
-    uint32_t RunOriginal(PPCContext& ctx)
+    uint32_t RunOriginal(PPCContext& ctx, PPCFunc* function = __imp__sub_8233FAD0)
     {
         __try
         {
-            __imp__sub_8233FAD0(ctx, GuestMemory::Base());
+            function(ctx, GuestMemory::Base());
             return 0;
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -243,7 +245,7 @@ namespace
                 if (!std::holds_alternative<Native::FunctionDefinition>(d.what))
                     continue;
                 const std::string name = Plain(m_program.Path(id));
-                if (!m_only.empty() && name.find(m_only) == std::string::npos)
+                if (!m_only.empty() && (m_only == "tick" || name.find(m_only) == std::string::npos))
                     continue;
                 const Native::ScriptFunction& f = m_machine.Function(id);
                 // && and || need an instruction in front of their second operand; the scripts' own calls of them are compared.
@@ -296,6 +298,10 @@ namespace
                     missing[why]++;
                 }
             }
+            if (m_only.empty() || m_only == "state")
+                RunStates(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "tick")
+                RunTicks(functions, compared, untested, wrong, runs, abandoned, missing);
             for (ScriptObject* o : m_defaults)
                 if (HasChanged(*o))
                 {
@@ -1243,6 +1249,265 @@ namespace
                 shown += " after PushState(" + Show(v, push_block.data + v.offset) + ")";
             }
 
+            const auto native = [&] {
+                if (pushed)
+                    m_machine.Call(self, push, push_block.data, nullptr, 2);
+                m_machine.Call(self, f, block.data, result ? result->data : nullptr, left_out);
+            };
+            const auto original = [&] {
+                const uint32_t failed = pushed ? CallOriginal(self, push, push_outer, push_code, result_at) : 0;
+                return failed ? failed : CallOriginal(self, f, outer, code, result_at);
+            };
+            const auto results = [&](const Check& check, const Differ& differ) {
+                if (f.result && ((name.starts_with("Engine.Actor.") && (name.ends_with("Trace") || name.ends_with("Component"))) || name.ends_with("Object")))
+                    m_met[name] += Read32(result_at) != 0;
+                if (result && f.result->type == VariableType::Bool)
+                {
+                    if ((Read32(result_at) != 0) != As<bool>(result->data))
+                        differ("result", Read32(result_at) ? "true" : "false", Show(*f.result, result->data));
+                }
+                else if (result)
+                    for (uint32_t k = 0; k < f.result->count; k++)
+                        check(*f.result, "result", result_at + k * Guest(*f.result).element_size, result->data + size_t(k) * f.result->element_size);
+                for (size_t i = 0; i < f.parameters.size(); i++)
+                    if (const ObjectVariable& v = *f.parameters[i]; (v.flags & 0x100) != 0 && !(left_out >> i & 1))
+                        for (uint32_t k = 0; k < v.count; k++)
+                            check(v, "parameter " + std::to_string(i), outer + Guest(v).offset + k * Guest(v).element_size, block.data + v.offset + size_t(k) * v.element_size);
+            };
+            return Both(name, shown, self, round, why, native, original, results);
+        }
+
+        // The parameters in the original's memory, and the code that hands them over.
+        struct Handed
+        {
+            uint32_t locals, code;
+        };
+        Handed HandOver(const Native::ScriptFunction& f, Block& block, uint64_t left_out)
+        {
+            const Handed to{ Allocate(0x200), Allocate(0x100) };
+            uint32_t at = to.code;
+            const auto put = [&](Native::Op op) { GuestMemory::Base()[at++] = uint8_t(op); };
+            for (size_t i = 0; i < f.parameters.size(); i++)
+            {
+                const ObjectVariable& v = *f.parameters[i];
+                if (left_out >> i & 1)
+                {
+                    put(Native::Op::EmptyParameter);
+                    continue;
+                }
+                Export(v, block.data + v.offset, to.locals + Guest(v).offset);
+                if (v.type == VariableType::Bool)
+                    put(Native::Op::BoolVariable);
+                put(Native::Op::LocalVariable);
+                Write32(at, 0), Write32(at + 4, Guest(v).property);
+                at += 8;
+            }
+            put(Native::Op::EndOfParameters);
+            return to;
+        }
+
+        // The code of every state: an object of a class that has it goes there, and then time passes.
+        void RunStates(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const Native::DefinitionId actor = m_program.Find(u"Engine.Actor");
+            const Native::ScriptFunction& go = m_machine.Function(m_program.Find(u"Core.Object.GotoState"));
+            uint32_t waited = 0, without_code = 0;
+            for (const auto& [id, d] : m_program.All())
+            {
+                if (!std::holds_alternative<Native::StateDefinition>(d.what) || !m_program.IsA(m_program.Resolve(id.package, m_program.PackageAt(id.package).Exports()[size_t(id.object) - 1].outer), actor))
+                    continue;
+                const Native::ScriptState& state = m_machine.State(id);
+                const std::vector<ScriptObject*> selves = SelvesFor(id);
+                if (state.definition->label_table == 0xFFFF || selves.empty())
+                {
+                    without_code++;
+                    continue;
+                }
+                const std::string name = Plain(m_program.Path(id));
+                functions++;
+                g_running = name;
+                m_shown = 0;
+                uint32_t good = 0, bad = 0, left = 0;
+                std::string why;
+                for (uint32_t i = 0; i < std::min(uint32_t(selves.size()) * 3, m_rounds * 2) && bad <= 3; i++)
+                {
+                    g_runs++;
+                    ScriptObject& self = *selves[i % selves.size()];
+                    m_random.seed(std::hash<std::string>()(name) * 31 + i);
+                    m_to_find = nullptr;
+                    g_arena = kArena;
+                    const uint32_t result_at = Allocate(0x40), ticks = Pick(6);
+                    const float seconds = Pick(2) ? 0.033f : 0.7f;
+                    Block block(*go.type);
+                    const ObjectVariable &to = *go.parameters[0], &force = *go.parameters[2];
+                    As<ScriptName>(block.data + to.offset) = state.name;
+                    As<bool>(block.data + force.offset) = true;
+                    const Handed there = HandOver(go, block, 2 | 8);
+                    const bool starts = !self.state;
+                    const auto flags = [&](ScriptObject& o) -> uint32_t& {
+                        const ObjectVariable& v = *o.type->by_name.at({ m_world.Names().Index(u"ObjectFlags"), 0 });
+                        return As<uint32_t>(o.data + v.offset + v.structure->by_name.at({ m_world.Names().Index(u"B"), 0 })->offset);
+                    };
+                    const auto native = [&] {
+                        if (starts)
+                        {
+                            flags(self) &= ~0x200u; // the original gives a default object no states
+                            m_machine.StartStates(self);
+                        }
+                        m_machine.Call(self, go, block.data, nullptr, 2 | 8);
+                        for (uint32_t k = 0; k <= ticks; k++)
+                        {
+                            Native::RunState(m_machine, self, seconds);
+                            waited += self.state && self.state->latent_action;
+                        }
+                    };
+                    const auto original = [&] {
+                        uint32_t failed = 0;
+                        if (starts)
+                        {
+                            PPCContext& ctx = NewContext();
+                            ctx.r3.u64 = m_to_guest.at(&self);
+                            Write32(m_to_guest.at(&self) + 12, Read32(m_to_guest.at(&self) + 12) & ~0x200u);
+                            failed = RunOriginal(ctx, __imp__sub_8236C428);
+                        }
+                        failed = failed ? failed : CallOriginal(self, go, there.locals, there.code, result_at);
+                        for (uint32_t k = 0; k <= ticks && !failed; k++)
+                        {
+                            PPCContext& ctx = NewContext();
+                            ctx.r3.u64 = m_to_guest.at(&self);
+                            ctx.f1.f64 = seconds;
+                            failed = RunOriginal(ctx, __imp__sub_826C4F60);
+                        }
+                        return failed;
+                    };
+                    const int outcome = Both(name, std::to_string(ticks + 1) + " times " + std::to_string(seconds), self, i, why, native, original, nullptr);
+                    good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                }
+                runs += good, abandoned += left;
+                if (bad)
+                    wrong++, std::printf("DIFFERENT: state %s (%u the same)\n", name.c_str(), good);
+                else if (good)
+                    compared++;
+                else
+                    untested++, missing[why]++;
+                if (m_list)
+                    std::printf("state %s: %u the same, %u left out%s%s\n", name.c_str(), good, left, left ? ": " : "", left ? why.c_str() : "");
+            }
+            std::printf("state code waited after %u ticks; %u states without code or objects\n", waited, without_code);
+        }
+
+        // Time passes for every actor for which it does in the snapshot, by class.
+        void RunTicks(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            struct Count
+            {
+                uint32_t good = 0, bad = 0, left = 0;
+                std::string why;
+            };
+            std::map<std::string, Count> classes;
+            uint32_t round = 0;
+            for (const Native::Level& level : m_levels)
+                for (ScriptObject* actor : level.with_tick)
+                    for (uint32_t i = 0; actor && actor->type && i < 4; i++)
+                    {
+                        const std::string cls = Plain(m_program.Path(actor->type->id));
+                        Count& c = classes[cls];
+                        g_runs++;
+                        m_shown = c.bad ? m_show : 0;
+                        g_running = "tick of " + cls;
+                        g_arena = kArena;
+                        const uint32_t times = i ? i * i * 3 : 1; // 27 at most
+                        const float seconds = i == 2 ? 0.7f : 0.033f;
+                        // In the last two rounds with timers, and in the last with an end that it does not outlive.
+                        m_random.seed(round);
+                        const Native::ScriptFunction& set = m_machine.Function(m_program.Find(u"Engine.Actor.SetTimer"));
+                        std::vector<std::unique_ptr<Block>> timers;
+                        std::vector<Handed> there;
+                        for (uint32_t k = 0; k < (i >= 2 ? 3u : 0u); k++)
+                        {
+                            Block& b = *timers.emplace_back(std::make_unique<Block>(*set.type));
+                            constexpr float kRates[] = { 0.1f, 0.033f, 0.25f, 0.01f, 2.0f };
+                            constexpr const char16_t* kFunctions[] = { u"Timer", u"ForceNetRelevant", u"Location" };
+                            As<float>(b.data + set.parameters[0]->offset) = kRates[Pick(5)];
+                            As<bool>(b.data + set.parameters[1]->offset) = Pick(3) != 0;
+                            As<ScriptName>(b.data + set.parameters[2]->offset) = { m_world.Names().Index(kFunctions[Pick(3)]), 0 };
+                            there.push_back(HandOver(set, b, 8));
+                        }
+                        const uint32_t result_at = Allocate(0x40);
+                        const auto life = [&]() -> const ObjectVariable& { return *actor->type->by_name.at({ m_world.Names().Index(u"LifeSpan"), 0 }); };
+                        const auto native = [&] {
+                            for (const auto& b : timers)
+                                m_machine.Call(*actor, set, b->data, nullptr, 8);
+                            if (i == 3)
+                                As<float>(actor->data + life().offset) = 0.5f;
+                            for (uint32_t k = 0; k < times && !actor->pending_kill; k++)
+                                Native::TickActor(m_machine, m_engine, *actor, seconds);
+                        };
+                        const auto original = [&] {
+                            uint32_t failed = 0;
+                            const uint32_t at = m_to_guest.at(actor), function = Read32(Read32(at) + 380);
+                            for (const Handed& h : there)
+                                failed = failed ? failed : CallOriginal(*actor, set, h.locals, h.code, result_at);
+                            if (i == 3)
+                                Write32(at + Guest(life()).offset, 0x3F000000);
+                            for (uint32_t k = 0; k < times && !failed && !(Read32(at + 8) >> 29 & 1); k++)
+                            {
+                                PPCContext& ctx = NewContext();
+                                ctx.r3.u64 = at;
+                                ctx.f1.f64 = seconds;
+                                ctx.r5.u64 = 2;
+                                failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                            }
+                            return failed;
+                        };
+                        const int outcome = Both("tick of " + cls, std::to_string(times) + " times " + std::to_string(seconds), *actor, round++, c.why, native, original, nullptr);
+                        c.good += outcome == 1, c.bad += outcome == 0, c.left += outcome < 0;
+                    }
+            for (const auto& [cls, c] : classes)
+            {
+                functions++, runs += c.good, abandoned += c.left;
+                if (c.bad)
+                    wrong++, std::printf("DIFFERENT: tick of %s (%u the same)\n", cls.c_str(), c.good);
+                else if (c.good)
+                    compared++;
+                else
+                    untested++, missing[c.why]++;
+                if (m_list)
+                    std::printf("tick of %s: %u the same, %u different, %u left out%s%s\n", cls.c_str(), c.good, c.bad, c.left, c.left ? ": " : "", c.left ? c.why.c_str() : "");
+            }
+        }
+
+        using Check = std::function<void(const ObjectVariable&, const std::string&, uint32_t, std::byte*)>;
+        using Differ = std::function<void(const std::string&, const std::string&, const std::string&)>;
+
+        // A script function through 8233FAD0, with its parameters at `locals`.
+        uint32_t CallOriginal(ScriptObject& self, const Native::ScriptFunction& what, uint32_t locals, uint32_t arguments, uint32_t result_at)
+        {
+            const uint32_t function = m_guest_objects.at(Folded(m_program.Path(what.id))), frame = Allocate(64);
+            Write32(frame + 16, function);
+            Write32(frame + 20, m_to_guest.at(&self));
+            Write32(frame + 24, arguments);
+            Write32(frame + 28, locals);
+            PPCContext& ctx = NewContext();
+            ctx.r3.u64 = m_to_guest.at(&self);
+            ctx.r4.u64 = frame;
+            ctx.r5.u64 = result_at;
+            ctx.r6.u64 = function;
+            return RunOriginal(ctx);
+        }
+        PPCContext& NewContext()
+        {
+            PPCContext& ctx = *m_ctx;
+            ctx = PPCContext{};
+            ctx.fpscr.loadFromHost();
+            ctx.r1.u64 = kStackTop - 0x100;
+            ctx.r13.u64 = kThreadBlock;
+            return ctx;
+        }
+
+        // The same steps on both sides, from the snapshot's state, which is put back afterwards.
+        int Both(const std::string& name, const std::string& shown, ScriptObject& self, uint32_t round, std::string& why, const std::function<void()>& run_native, const std::function<uint32_t()>& run_original, const std::function<void(const Check&, const Differ&)>& results)
+        {
             // The native side first: only when it knows everything may the original run.
             m_machine.ClearWarnings();
             m_machine.limit = 100000;
@@ -1250,9 +1515,7 @@ namespace
             m_machine.ran.fill(0);
             try
             {
-                if (pushed)
-                    m_machine.Call(self, push, push_block.data, nullptr, 2);
-                m_machine.Call(self, f, block.data, result ? result->data : nullptr, left_out);
+                run_native();
             }
             catch (const std::exception& e)
             {
@@ -1267,35 +1530,14 @@ namespace
 
             g_guest_random.seed = round + 1;
             g_warnings = 0;
-            const auto run = [&](const Native::ScriptFunction& what, uint32_t locals, uint32_t arguments) {
-                const uint32_t function = m_guest_objects.at(Folded(m_program.Path(what.id))), frame = Allocate(64);
-                Write32(frame + 16, function);
-                Write32(frame + 20, m_to_guest.at(&self));
-                Write32(frame + 24, arguments);
-                Write32(frame + 28, locals);
-                PPCContext& ctx = *m_ctx;
-                ctx = PPCContext{};
-                ctx.fpscr.loadFromHost();
-                ctx.r1.u64 = kStackTop - 0x100;
-                ctx.r13.u64 = kThreadBlock;
-                ctx.r3.u64 = m_to_guest.at(&self);
-                ctx.r4.u64 = frame;
-                ctx.r5.u64 = result_at;
-                ctx.r6.u64 = function;
-                return RunOriginal(ctx);
-            };
             // The game's own thread, which has done nothing yet, so that a run does not depend on those before it.
             std::memset(GuestMemory::Base() + kThreadBlock, 0, 0x10000);
             Write32(kThreadBlock + 256, kThreadBlock + 0x1000); // 82FFE4A0: lwz r11,256(r13) / lwz r3,332(r11)
             Write32(kThreadBlock + 0x1000 + 332, Read32(kGameThread));
             std::memset(GuestMemory::Base() + kStackTop - 0x40000, 0, 0x40000);
             g_watching = true;
-            uint32_t failed = pushed ? run(push, push_outer, push_code) : 0;
-            if (!failed)
-                failed = run(f, outer, code);
+            const uint32_t failed = run_original();
             g_watching = false;
-            if (f.result && ((name.starts_with("Engine.Actor.") && (name.ends_with("Trace") || name.ends_with("Component"))) || name.ends_with("Object")))
-                m_met[name] += Read32(result_at) != 0;
 
             bool same = true;
             const auto differ_at = [&](const std::string& what) {
@@ -1329,18 +1571,8 @@ namespace
                     if (!Same(v, expected.data, native))
                         differ_at(what + Difference(v, expected.data, native));
                 };
-                if (result && f.result->type == VariableType::Bool)
-                {
-                    if ((Read32(result_at) != 0) != As<bool>(result->data))
-                        differ("result", Read32(result_at) ? "true" : "false", Show(*f.result, result->data));
-                }
-                else if (result)
-                    for (uint32_t k = 0; k < f.result->count; k++)
-                        check(*f.result, "result", result_at + k * Guest(*f.result).element_size, result->data + size_t(k) * f.result->element_size);
-                for (size_t i = 0; i < f.parameters.size(); i++)
-                    if (const ObjectVariable& v = *f.parameters[i]; (v.flags & 0x100) != 0 && !(left_out >> i & 1))
-                        for (uint32_t k = 0; k < v.count; k++)
-                            check(v, "parameter " + std::to_string(i), outer + Guest(v).offset + k * Guest(v).element_size, block.data + v.offset + size_t(k) * v.element_size);
+                if (results)
+                    results(check, differ);
                 std::unordered_set<ScriptObject*> objects(changed.begin(), changed.end());
                 for (const uint32_t o : g_new_objects)
                     if (const auto it = m_to_native.find(o); it != m_to_native.end() && it->second->type)
@@ -1368,7 +1600,7 @@ namespace
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
-                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence" })
+                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Core.Object.StateFrame" })
                             if (m_program.Path(v.id) == name)
                                 return;
                         // Where the original keeps a new object among the others, and pointers of the engine.

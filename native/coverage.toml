@@ -543,6 +543,36 @@ functions = [
 # decals, fog, lights around actors, skeletons, particles, sounds and meshes with a simple shape stop. GetAdditionalFont (825AFE98) had no valid index to compare.
 
 [[subsystem]]
+name = "Tick of an actor"
+state = "verified"
+files = ["engine/actor_tick.cpp", "script/states.cpp"]
+test = "native_engine"
+functions = [
+    "826C4F60", # AActor::ProcessState
+    "826C5138", # a copy of the state's frame
+    "826C5210", # the same into an old copy
+    "8232C6D0", # Stop
+    "82607A20", # AActor::UpdateTimers
+    "82616EB0", # AActor::eventTick, if the state wants it
+    "824D5698", # AActor::eventOutsideWorldBounds
+    "826BE940", # what Sleep waits for
+    "824E8328", # what FinishAnim waits for
+    "82542B20", # what WaitForLanding waits for
+    "825AB388", # AActor::execSleep
+    "825AB420", # AActor::execFinishAnim
+    "8259B138", # AController::execFinishRotation
+    "82542A60", # AController::execWaitForLanding
+    "823A6148", # AActor::IsPendingKill
+    "82B2C320", # EntityBase, function 380
+    "82ACE248", # SHMapEntity, function 908
+    "825BEAB8", # FractureManager, function 456
+]
+# Partly: AActor::Tick (82606E68), TickAuthoritative (82606190) and TickSpecial (826068A0) stop at actors that another machine moves, at physics
+# other than following a film, at films themselves (82696928, 825D2A38), at a tick at intervals, and at classes with functions of their own.
+# So do InterpActor (825D2F00) and SkeletalMeshActor (8271BAA0) with something to watch, Emitter (828A6008) and SHTriggerVolume (82C3CD98) with
+# level scripts that wait for them, ActionPoint2 (82B1C8C8) in use, and 825D2E80.
+
+[[subsystem]]
 name = "Collision tree"
 state = "verified"
 files = ["engine/collision_tree.cpp"]

@@ -161,11 +161,15 @@ namespace Native
         void PopState(ScriptObject& object, bool all);
         bool IsInState(const ScriptObject& object, ScriptName name, bool in_stack);
         void SetProbe(ScriptObject& object, ScriptName event, bool on);
+        // Runs the code of the object's state until it stops, waits for something (latent_action) or `gone` says that the object is.
+        void RunStateCode(ScriptObject& object, const std::function<bool()>& gone);
         ScriptObject* DefaultObject(ScriptObject* cls); // of a class
         // Calls one of the scripts' events as the engine does; nothing happens if the object's state does not want it.
         void Event(ScriptObject& object, std::u16string_view name) { CallEvent(object, name, nullptr); }
         void Event(ScriptObject& object, std::u16string_view name, ScriptName parameter);
         void Event(ScriptObject& object, std::u16string_view name, ScriptObject* parameter);
+        void Event(ScriptObject& object, std::u16string_view name, float parameter);
+        void Event(ScriptObject& object, const ScriptFunction& function); // with 0 for its parameters, if it has any
 
         // Messages that the original writes to its log from script code: a missing object, a bad index, a division by 0.
         void Warn(std::string text);
@@ -250,6 +254,7 @@ namespace Native
         void Step(Frame& frame);
         void Iterate(const ScriptNode& node, Frame& frame);
         void CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter);
+        bool Wants(const ScriptObject& object, const ScriptFunction& event, ScriptName name);
         void IterateEngine(const ScriptNode& node, Frame& frame);
         LoopBody BodyOf(const ScriptNode& node, Frame& frame);
         void Switch(const ScriptNode& node, Frame& frame);

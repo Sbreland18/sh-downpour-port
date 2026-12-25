@@ -17,8 +17,14 @@ The build that native code is compared with (CLAUDE.md, 11A.1).
   backends. Inputs are the `--press` options in `runtime/downpour_runtime.cmake`.
 * `native_parity`: single functions on random inputs with a fixed seed.
 
-There is no way yet to repeat a stretch of play exactly (fixed tick, fixed seed, recorded input, and a dump of game state per tick).
-That is needed before any subsystem with state can be verified. There are no saves from later levels either.
+Subsystems with state are compared from a saved moment instead of by playing the same stretch twice. `--save-memory FILE` keeps the
+memory of the reference build at a chosen time. `NativeScriptTest` loads it, gives the native side the same objects, runs the original's
+function and the native one from there with the same tick length and the same random numbers, and compares every object that either
+side changed. Afterwards both go back to the saved moment. There are two such moments: the front end, and the crashed-bus level 64 s in
+(29,167 objects). In the level, 4,275 script functions are the same in 29,859 runs, none is different, and 618 cannot be compared yet.
+
+This covers single functions and the tick of single actors, not yet a whole tick of a level or recorded input. There are no saves from
+later levels either.
 
 ## Known differences between the reference and the console
 

@@ -278,6 +278,11 @@ int main()
         machine.StartStates(o);
         call(o, u"Enter", name(u"Busy"));
         Expect(number(o) == 15 && machine.StateName(o) == name(u"Busy") && o.state->next == 0, "a state begins, at its label");
+        machine.RunStateCode(o, [] { return true; });
+        Expect(number(o) == 15 && o.state->next == 0, "the code of one that is gone does not run");
+        machine.RunStateCode(o, [] { return false; });
+        Expect(number(o) == 7 && o.state->next == StateFrame::kNoCode, "a state's code runs to its end");
+        number(o) = 15;
         call(o, u"Enter", name(u"Busy"));
         Expect(number(o) == 15 && machine.IsInState(o, name(u"Busy"), false) && !machine.IsInState(o, name(u"Object"), false), "the same state does not begin again");
         machine.ClearWarnings();

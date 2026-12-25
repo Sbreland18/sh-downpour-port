@@ -9,6 +9,7 @@ add_library(DownpourNative STATIC
     engine/actor_physics.cpp
     engine/collision_tree.cpp
     engine/actor_moves.cpp
+    engine/actor_tick.cpp
     engine/components.cpp
     engine/engine_functions.cpp
     engine/level_start.cpp

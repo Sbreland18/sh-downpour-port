@@ -669,6 +669,7 @@ namespace Native
         RegisterWorldChecks(machine, state);
         RegisterPhysics(machine, state);
         RegisterMoves(machine, state);
+        RegisterWaiting(machine);
         RegisterSingles(machine, state);
     }
 }

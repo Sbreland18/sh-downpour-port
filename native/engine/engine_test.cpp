@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <utility>
 
 namespace
 {
@@ -66,13 +67,18 @@ int main()
     // What only matters when one is made, moved or removed.
     for (const Member& v : { Member{ "Outer", "ObjectProperty", 0, cls }, { "Class", "ObjectProperty", 0, cls }, { "Name", "NameProperty" }, { "ObjectFlags", "StructProperty", 0, qword }, { "Tag", "NameProperty" },
              { "WorldInfo", "ObjectProperty", 0, cls }, { "Instigator", "ObjectProperty", 0, cls }, { "CreationTime", "FloatProperty" }, { "TimeSeconds", "FloatProperty" }, { "NetMode", "ByteProperty" },
-             { "Role", "ByteProperty" }, { "RemoteRole", "ByteProperty" }, { "CollisionType", "ByteProperty" } })
+             { "Role", "ByteProperty" }, { "RemoteRole", "ByteProperty" }, { "CollisionType", "ByteProperty" },
+             { "LifeSpan", "FloatProperty" }, { "LatentFloat", "FloatProperty" }, { "Ticks", "FloatProperty" }, { "LatentActions", "ArrayProperty", 0, of_actors }, { "PendingTouch", "ObjectProperty", 0, cls } })
         own.push_back(v);
-    for (const char* flag : { "bBegunPlay", "bJustTeleported", "bCollideWhenPlacing", "bNoEncroachCheck", "bNetTemporary", "bNoDelete", "bPendingDelete", "bTicked", "bShouldBaseAtStartup" })
+    for (const char* flag : { "bBegunPlay", "bJustTeleported", "bCollideWhenPlacing", "bNoEncroachCheck", "bNetTemporary", "bNoDelete", "bPendingDelete", "bTicked", "bShouldBaseAtStartup", "bComponentOutsideWorld", "bCallRigidBodyWakeEvents", "bIsMoving" })
         own.push_back({ flag, "BoolProperty" });
     for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled", "bMovable", "bWorldGeometry", "bHardAttach", "bCollideActors", "bBlockActors", "bIgnoreEncroachers", "bCollideWorld", "bCollideAsEncroacher", "bProjTarget", "bShadowParented", "bForceOctreeSNFilter", "bComponentOutsideWorld" })
         own.push_back({ flag, "BoolProperty" });
     build.Variables(cls, own, 0);
+    int32_t ticks = 0;
+    for (const Member& v : own)
+        if (v.name == std::string("Ticks"))
+            ticks = v.object;
     const int32_t gained = own[6].object, lost = own[7].object;
 
     std::vector<Builder::Function> functions;
@@ -131,6 +137,7 @@ int main()
         add(event, kDefined, { object("Other", 0) }, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); });
     for (const char* event : { "BaseChange", "CollisionChanged", "PreBeginPlay", "PostBeginPlay", "SetInitialState", "Destroyed" })
         add(event, kDefined, {}, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); });
+    add("BeginState", kDefined, { parameter("PreviousStateName", "NameProperty") }, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); });
     add("EndState", kDefined, { parameter("NextStateName", "NameProperty") }, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); });
     add("Ride", kDefined, { object("On", 0) }, [&](Code& c, const std::vector<Member>& v) { c.Variable(Op::FinalFunction, set_base).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); });
     add("Fall", kDefined, {}, [&](Code& c, const auto&) {
@@ -156,13 +163,29 @@ int main()
     add("Make", kDefined, { object("What", 0), object("ReturnValue", kResult) },
         [&](Code& c, const std::vector<Member>& v) { c.Do(Op::Return).Variable(Op::FinalFunction, spawn).Variable(Op::LocalVariable, v[0].object).Do(Op::Self).Do(Op::EndOfParameters); });
 
+    // Tick(DeltaTime) { Ticks = DeltaTime; }  Alarm() { Lost = 1; }  state Waiting { Begin: Sleep(0.5); Gained = 5; }
+    const int32_t sleep = add("Sleep", kNative | kDefined, { parameter("Seconds", "FloatProperty") });
+    add("Tick", kDefined, { parameter("DeltaTime", "FloatProperty") },
+        [&](Code& code, const std::vector<Member>& v) { code.Do(Op::Let).Variable(Op::InstanceVariable, ticks).Variable(Op::LocalVariable, v[0].object).Do(Op::Return).Do(Op::Nothing); });
+    add("Alarm", kDefined, {}, [&](Code& code, const auto&) { set(code, lost); });
+    add("OutsideWorldBounds", kDefined, {}, [&](Code& code, const auto&) { set(code, lost); });
+    const int32_t waiting = m.Add("State", "Waiting", cls);
+    Code body{ m, {} };
+    body.Variable(Op::FinalFunction, sleep).Do(Op::FloatConstant).bytes.U32(0x3F000000);
+    body.Do(Op::EndOfParameters).Do(Op::Let).Variable(Op::InstanceVariable, gained).Int(5).Do(Op::Stop);
+    const uint32_t labels = body.At();
+    body.Do(Op::LabelTable), m.PutName(body.bytes, "Begin"), body.bytes.U32(0), m.PutName(body.bytes, "None"), body.bytes.U32(~0u);
+    body.Do(Op::EndOfScript);
+    build.Begin(waiting, false, 0, &body);
+    m.Data(waiting).U32(~0u), m.Data(waiting).U16(labels + 1), m.Data(waiting).U32(0), m.Data(waiting).U32(0);
+
     build.Begin(cls, true, data, nullptr);
     Bytes& c = m.Data(cls);
     c.U32(0), c.U16(0xFFFF), c.U32(0), c.U32(uint32_t(functions.size()));
     for (size_t i = 0; i < functions.size(); i++)
         m.PutName(c, names[i]), c.U32(uint32_t(functions[i].object));
     c.U32(0), c.U32(0), m.PutName(c, "None"), c.U32(0), c.U32(0), m.PutName(c, "None"), c.U32(uint32_t(defaults));
-    m.Data(data).Set32(12, uint32_t(functions[0].object));
+    m.Data(data).Set32(12, uint32_t(waiting)), m.Data(waiting).Set32(12, uint32_t(functions[0].object));
     for (size_t i = 0; i < functions.size(); i++)
         m.Data(functions[i].object).Set32(12, uint32_t(i + 1 < functions.size() ? functions[i + 1].object : own[0].object));
     m.Data(defaults).U32(0), m.PutName(m.Data(defaults), "None");
@@ -444,6 +467,63 @@ int main()
                    list(*made, u"Attached").count == 0 && !value(rider, u"Base", static_cast<ScriptObject**>(nullptr)),
                "an actor goes, and leaves its owner, its level and what stood on it");
         Expect(act(*made, u"Go", none, false), "a second time changes nothing");
+
+        // Time passes for an actor.
+        ScriptObject& clock = *act(info, u"Make", what, none);
+        const auto passes = [&](float seconds) { return TickActor(machine, state, clock, seconds); };
+        state.ticked = !flag(clock, u"bTicked");
+        value(clock, u"Role", static_cast<uint8_t*>(nullptr)) = 3;
+        machine.GotoState(clock, name(u"Waiting"), false, false);
+        machine.GotoLabel(clock, name(u"Begin"));
+        value(clock, u"Gained", static_cast<int32_t*>(nullptr)) = value(clock, u"Lost", static_cast<int32_t*>(nullptr)) = 0;
+        Expect(passes(0.25f) && flag(clock, u"bTicked") == state.ticked && number(clock, u"Ticks") == 0.25f && clock.state->latent_action != 0 && whole(clock, u"Gained") == 0, "an actor's tick, and its code falls asleep");
+        passes(0.25f);
+        Expect(clock.state->latent_action != 0 && whole(clock, u"Gained") == 0, "it sleeps on");
+        passes(0.25f);
+        Expect(clock.state->latent_action == 0 && clock.state->next == StateFrame::kNoCode && whole(clock, u"Gained") == 5, "it wakes up, and its code ends");
+
+        const auto set_alarm = [&](float rate, bool again) {
+            struct
+            {
+                float rate;
+                bool again;
+            } given{ rate, again };
+            const ScriptFunction* f = machine.FindFunction(clock, name(u"SetTimer"));
+            alignas(16) std::byte block[256]{};
+            *reinterpret_cast<float*>(block + f->parameters[0]->offset) = given.rate;
+            *reinterpret_cast<bool*>(block + f->parameters[1]->offset) = given.again;
+            *reinterpret_cast<ScriptName*>(block + f->parameters[2]->offset) = name(u"Alarm");
+            machine.Call(clock, *f, block, nullptr, 8);
+        };
+        const auto rang = [&] { return std::exchange(value(clock, u"Lost", static_cast<int32_t*>(nullptr)), 0) == 1; };
+        set_alarm(0.5f, false);
+        passes(0.25f);
+        const bool early = rang();
+        passes(0.5f);
+        Expect(!early && rang() && list(clock, u"Timers").count == 0, "a timer runs once");
+        set_alarm(0.5f, true);
+        passes(1.25f);
+        const bool first_time = rang();
+        passes(0.375f);
+        Expect(first_time && rang() && list(clock, u"Timers").count == 1, "or again and again, and keeps what is left over");
+
+        flag(clock, u"bComponentOutsideWorld") = flag(clock, u"bCollideActors") = true;
+        call(clock, u"Stop");
+        passes(0.125f);
+        Expect(rang() && !flag(clock, u"bComponentOutsideWorld") && !flag(clock, u"bCollideActors"), "one outside of the world is told, and stops there");
+        value(clock, u"Physics", static_cast<uint8_t*>(nullptr)) = 7;
+        place(clock, u"Velocity") = { 1.0f, 2.0f, 3.0f };
+        flag(clock, u"bIsMoving") = true;
+        passes(0.125f);
+        Expect(place(clock, u"Velocity") == Vector{} && !flag(clock, u"bIsMoving"), "one that a film moves stands still without the film");
+        value(clock, u"Physics", static_cast<uint8_t*>(nullptr)) = 2;
+        Expect(refused([&] { passes(0.125f); }), "falling is not written, and says so");
+        value(clock, u"Physics", static_cast<uint8_t*>(nullptr)) = 0;
+        value(clock, u"LifeSpan", static_cast<float*>(nullptr)) = 0.25f;
+        passes(0.125f);
+        const bool lives = !flag(clock, u"bDeleteMe");
+        passes(0.125f);
+        Expect(lives && flag(clock, u"bDeleteMe"), "an actor's time is up");
     }
     catch (const std::exception& e)
     {
