@@ -1,6 +1,7 @@
 # Open items
 
 * **Not played yet:** the opening level past the first showers, quick-time events, the combat tutorial and the flashlight.
+  The scripted runs turned on one shower and stopped there; the owner thinks that several taps must be turned on (not tried yet).
 * **Mouse in the title's own menus:** the value rows of the title's Options page are not buttons, so they do not react to the
   cursor; the wheel and the keys select and change them. The Display page, the journal and the puzzles were not tried.
 * **Stereo 3D:** the title's own Options page still shows "Frame Packed Stereo 3D" and a depth setting; neither was tried.
