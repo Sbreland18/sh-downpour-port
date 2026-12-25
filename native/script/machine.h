@@ -169,10 +169,17 @@ namespace Native
 
         // Messages that the original writes to its log from script code: a missing object, a bad index, a division by 0.
         void Warn(std::string text);
-        static bool HasInstance(const ObjectVariable& variable, const std::byte* value);
         const std::vector<std::string>& Warnings() const { return m_warnings; }
         // An object that is not an actor; none, with a warning, if the class or the owner does not allow it.
-        ScriptObject* MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template);
+        // What it has for itself is made with it: `parts` remembers what was made for the whole, and is only given for a part.
+        struct Parts
+        {
+            const ScriptObject* root_template = nullptr;
+            ScriptObject* root = nullptr;
+            std::unordered_map<const ScriptObject*, ScriptObject*> objects, components; // by what they were copied from
+            int depth = 0;
+        };
+        ScriptObject* MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template, uint64_t flags = 0, Parts* parts = nullptr, bool actor = false);
         ScriptName NameFrom(const std::u16string& text);
         void ClearWarnings() { m_warnings.clear(); }
 
@@ -233,6 +240,10 @@ namespace Native
         void EvaluateList(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result);
         void EvaluateDelegateCall(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result);
         ScriptObject* EvaluateObject(const ScriptNode& node, Frame& frame, ScriptObject* self);
+        void MakeParts(const ObjectType& type, std::byte* data, const std::byte* defaults, ScriptObject& owner, Parts& parts);
+        void MakePart(const ObjectVariable& variable, std::byte* value, const std::byte* before, ScriptObject& owner, Parts& parts);
+        bool IsWanted(ScriptObject& component);
+        ScriptObject* CopyComponent(ScriptObject& component_template, ScriptObject& present, ScriptObject& owner, Parts& parts);
         void ZeroResult(const ScriptNode& context, std::byte* result);
         void Invoke(const ScriptFunction& function, const std::vector<ScriptNode>& arguments, Frame& frame, ScriptObject* self, std::byte* result);
         void Run(Frame& frame, std::byte* result);

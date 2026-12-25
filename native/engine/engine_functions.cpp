@@ -238,8 +238,10 @@ namespace Native
         }
 
         // 824A7E80: what is seen by, or hidden from, the owner; also for the actors that this one owns.
-        void MarkOwned(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+        void MarkOwned(ScriptMachine& m, EngineState& state, ScriptObject& actor, int depth = 0)
         {
+            if (depth > 200) // the original never ends here
+                throw ScriptError("actors that own each other");
             const DefinitionId primitive = m.Program().Find(u"Engine.PrimitiveComponent");
             const ScriptArray& components = Field<ScriptArray>(m, actor, u"AllComponents");
             for (int32_t i = 0; i < components.count; i++)
@@ -253,41 +255,7 @@ namespace Native
             const ScriptArray& children = Field<ScriptArray>(m, actor, u"Children");
             for (int32_t i = 0; i < children.count; i++)
                 if (ScriptObject* child = reinterpret_cast<ScriptObject**>(children.data)[i]; child && !Field<bool>(m, *child, u"bDeleteMe") && !child->pending_kill)
-                    MarkOwned(m, state, *child);
-        }
-
-        // 824A7F68
-        void SetOwner(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* owner)
-        {
-            ScriptObject*& current = Field<ScriptObject*>(m, actor, u"Owner");
-            ScriptObject* before = current;
-            if (before == owner || Field<bool>(m, actor, u"bDeleteMe") || actor.pending_kill)
-                return;
-            for (ScriptObject* o = owner; o; o = Field<ScriptObject*>(m, *o, u"Owner"))
-                if (o == &actor)
-                    return;
-            if (before)
-            {
-                m.Event(*before, u"LostChild", &actor);
-                if (current != before)
-                    return;
-                ScriptArray& children = Field<ScriptArray>(m, *before, u"Children");
-                for (int32_t i = children.count; i-- > 0;)
-                    if (reinterpret_cast<ScriptObject**>(children.data)[i] == &actor)
-                        RemoveFromArray(ElementOf(m, *before, u"Children"), children, i, 1);
-            }
-            current = owner;
-            if (owner)
-            {
-                ScriptArray& children = Field<ScriptArray>(m, *owner, u"Children");
-                InsertInArray(ElementOf(m, *owner, u"Children"), children, children.count, 1);
-                reinterpret_cast<ScriptObject**>(children.data)[children.count - 1] = &actor;
-                m.Event(*owner, u"GainedChild", &actor);
-                if (current != owner)
-                    return;
-            }
-            MarkOwned(m, state, actor);
-            Field<bool>(m, actor, u"bNetDirty") = true;
+                    MarkOwned(m, state, *child, depth + 1);
         }
 
         void RegisterActors(ScriptMachine& machine, EngineState& state)
@@ -610,6 +578,40 @@ namespace Native
         }
     }
 
+    // 824A7F68
+    void SetOwner(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* owner)
+    {
+        ScriptObject*& current = Field<ScriptObject*>(m, actor, u"Owner");
+        ScriptObject* before = current;
+        if (before == owner || Field<bool>(m, actor, u"bDeleteMe") || actor.pending_kill)
+            return;
+        for (ScriptObject* o = owner; o; o = Field<ScriptObject*>(m, *o, u"Owner"))
+            if (o == &actor)
+                return;
+        if (before)
+        {
+            m.Event(*before, u"LostChild", &actor);
+            if (current != before)
+                return;
+            ScriptArray& children = Field<ScriptArray>(m, *before, u"Children");
+            for (int32_t i = children.count; i-- > 0;)
+                if (reinterpret_cast<ScriptObject**>(children.data)[i] == &actor)
+                    RemoveFromArray(ElementOf(m, *before, u"Children"), children, i, 1);
+        }
+        current = owner;
+        if (owner)
+        {
+            ScriptArray& children = Field<ScriptArray>(m, *owner, u"Children");
+            InsertInArray(ElementOf(m, *owner, u"Children"), children, children.count, 1);
+            reinterpret_cast<ScriptObject**>(children.data)[children.count - 1] = &actor;
+            m.Event(*owner, u"GainedChild", &actor);
+            if (current != owner)
+                return;
+        }
+        MarkOwned(m, state, actor);
+        Field<bool>(m, actor, u"bNetDirty") = true;
+    }
+
     void RegisterEngineFunctions(ScriptMachine& machine, EngineState& state)
     {
         RegisterLoops(machine, state);
@@ -621,6 +623,7 @@ namespace Native
         RegisterAttaching(machine, state);
         RegisterWorldChecks(machine, state);
         RegisterPhysics(machine, state);
+        RegisterMoves(machine, state);
         RegisterSingles(machine, state);
     }
 }

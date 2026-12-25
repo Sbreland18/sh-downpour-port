@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <functional>
 
 namespace
 {
@@ -46,7 +47,8 @@ int main()
         m.Data(object).U32(0), m.PutName(m.Data(object), "None");
         return object;
     };
-    const int32_t vector = structure("Vector", xyz), rotator = structure("Rotator", turns);
+    std::vector<Member> halves{ { "A", "IntProperty" }, { "B", "IntProperty" } };
+    const int32_t vector = structure("Vector", xyz), rotator = structure("Rotator", turns), qword = structure("QWord", halves);
 
     const auto element = [&](const char* kind, const char* name, int32_t detail) {
         std::vector<Member> one{ { name, kind, 0, detail } };
@@ -61,6 +63,13 @@ int main()
              { "Location", "StructProperty", 0, vector }, { "RelativeLocation", "StructProperty", 0, vector }, { "Velocity", "StructProperty", 0, vector }, { "Acceleration", "StructProperty", 0, vector },
              { "DrawScale3D", "StructProperty", 0, vector }, { "PrePivot", "StructProperty", 0, vector }, { "Rotation", "StructProperty", 0, rotator }, { "RelativeRotation", "StructProperty", 0, rotator }, { "Physics", "ByteProperty", 0 } })
         own.push_back(v);
+    // What only matters when one is made, moved or removed.
+    for (const Member& v : { Member{ "Outer", "ObjectProperty", 0, cls }, { "Class", "ObjectProperty", 0, cls }, { "Name", "NameProperty" }, { "ObjectFlags", "StructProperty", 0, qword }, { "Tag", "NameProperty" },
+             { "WorldInfo", "ObjectProperty", 0, cls }, { "Instigator", "ObjectProperty", 0, cls }, { "CreationTime", "FloatProperty" }, { "TimeSeconds", "FloatProperty" }, { "NetMode", "ByteProperty" },
+             { "Role", "ByteProperty" }, { "RemoteRole", "ByteProperty" }, { "CollisionType", "ByteProperty" } })
+        own.push_back(v);
+    for (const char* flag : { "bBegunPlay", "bJustTeleported", "bCollideWhenPlacing", "bNoEncroachCheck", "bNetTemporary", "bNoDelete", "bPendingDelete", "bTicked", "bShouldBaseAtStartup" })
+        own.push_back({ flag, "BoolProperty" });
     for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled", "bMovable", "bWorldGeometry", "bHardAttach", "bCollideActors", "bBlockActors", "bIgnoreEncroachers", "bCollideWorld", "bCollideAsEncroacher", "bProjTarget", "bShadowParented", "bForceOctreeSNFilter", "bComponentOutsideWorld" })
         own.push_back({ flag, "BoolProperty" });
     build.Variables(cls, own, 0);
@@ -118,16 +127,30 @@ int main()
     const int32_t set_base = add("SetBase", kNative | kDefined, { object("NewBase", 0), { "NewFloor", "StructProperty", kParameter | kOptional, vector }, object("SkelComp", kOptional), parameter("AttachName", "NameProperty", kOptional) });
     const int32_t set_physics = add("SetPhysics", kNative | kDefined, { parameter("newPhysics", "ByteProperty") });
     const int32_t set_collision = add("SetCollision", kNative | kDefined, { parameter("bNewColActors", "BoolProperty", kOptional), parameter("bNewBlockActors", "BoolProperty", kOptional), parameter("bNewIgnoreEncroachers", "BoolProperty", kOptional) });
-    for (const char* event : { "UnTouch", "Attach", "Detach", "PhysicsChangedFor" })
+    for (const char* event : { "UnTouch", "Attach", "Detach", "PhysicsChangedFor", "ActorEnteredVolume", "ActorLeavingVolume", "PhysicsVolumeChange" })
         add(event, kDefined, { object("Other", 0) }, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); });
-    for (const char* event : { "BaseChange", "CollisionChanged" })
+    for (const char* event : { "BaseChange", "CollisionChanged", "PreBeginPlay", "PostBeginPlay", "SetInitialState", "Destroyed" })
         add(event, kDefined, {}, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); });
+    add("EndState", kDefined, { parameter("NextStateName", "NameProperty") }, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); });
     add("Ride", kDefined, { object("On", 0) }, [&](Code& c, const std::vector<Member>& v) { c.Variable(Op::FinalFunction, set_base).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); });
     add("Fall", kDefined, {}, [&](Code& c, const auto&) {
         c.Variable(Op::FinalFunction, set_physics).Do(Op::ByteConstant).bytes.U8(2);
         c.Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing);
     });
     add("Fade", kDefined, {}, [&](Code& c, const auto&) { c.Variable(Op::FinalFunction, set_collision).Do(Op::False).Do(Op::False).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); });
+
+    const int32_t set_location = add("SetLocation", kNative | kDefined, { { "NewLocation", "StructProperty", kParameter, vector }, parameter("ReturnValue", "BoolProperty", kResult) });
+    const int32_t set_rotation = add("SetRotation", kNative | kDefined, { { "NewRotation", "StructProperty", kParameter, rotator }, parameter("ReturnValue", "BoolProperty", kResult) });
+    const int32_t destroy = add("Destroy", kNative | kDefined, { parameter("ReturnValue", "BoolProperty", kResult) });
+    const int32_t spawn = add("Spawn", kNative | kDefined, { object("SpawnClass", 0), object("SpawnOwner", kOptional), parameter("SpawnTag", "NameProperty", kOptional), { "SpawnLocation", "StructProperty", kParameter | kOptional, vector },
+                                                              { "SpawnRotation", "StructProperty", kParameter | kOptional, rotator }, object("ActorTemplate", kOptional), parameter("bNoCollisionFail", "BoolProperty", kOptional), object("ReturnValue", kResult) });
+    add("PutAt", kDefined, { { "At", "StructProperty", kParameter, vector }, parameter("ReturnValue", "BoolProperty", kResult) },
+        [&](Code& c, const std::vector<Member>& v) { c.Do(Op::Return).Variable(Op::FinalFunction, set_location).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters); });
+    add("TurnTo", kDefined, { { "To", "StructProperty", kParameter, rotator }, parameter("ReturnValue", "BoolProperty", kResult) },
+        [&](Code& c, const std::vector<Member>& v) { c.Do(Op::Return).Variable(Op::FinalFunction, set_rotation).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters); });
+    add("Go", kDefined, { parameter("ReturnValue", "BoolProperty", kResult) }, [&](Code& c, const auto&) { c.Do(Op::Return).Variable(Op::FinalFunction, destroy).Do(Op::EndOfParameters); });
+    add("Make", kDefined, { object("What", 0), object("ReturnValue", kResult) },
+        [&](Code& c, const std::vector<Member>& v) { c.Do(Op::Return).Variable(Op::FinalFunction, spawn).Variable(Op::LocalVariable, v[0].object).Do(Op::Self).Do(Op::EndOfParameters); });
 
     build.Begin(cls, true, data, nullptr);
     Bytes& c = m.Data(cls);
@@ -210,8 +233,8 @@ int main()
         ScriptObject &one = *actors[1], &two = *actors[2], &still = *actors[3], &gone = *actors[4];
         flag(still, u"bStatic") = true;
         flag(gone, u"bDeleteMe") = true;
-        state.levels.push_back({ { actors[0], &one, nullptr, &still, &gone }, 1, false });
-        state.levels.push_back({ { &two }, 0, false });
+        state.levels.push_back({ .actors = { actors[0], &one, nullptr, &still, &gone }, .first_dynamic = 1 });
+        state.levels.push_back({ .actors = { &two } });
 
         call(*actors[0], u"Everyone");
         Expect(list(one, u"Timers").count == 1 && list(two, u"Timers").count == 1 && list(still, u"Timers").count == 0 && list(gone, u"Timers").count == 0, "a loop over the actors that may move, in all levels");
@@ -333,6 +356,70 @@ int main()
         round.pending_kill = true;
         AttachComponent(machine, state, round, &cart, ActorToWorld(machine, cart));
         Expect(!flag(round, u"bAttached") && list(cart, u"AllComponents").count == 0, "one that is about to go does not enter");
+
+        // An actor that is made, put somewhere, turned and removed.
+        const auto act = [&]<typename A, typename R>(ScriptObject& o, const char16_t* n, const A& argument, R result) {
+            alignas(16) std::byte block[256]{};
+            std::memcpy(block, &argument, sizeof(argument));
+            const ScriptFunction* f = machine.FindFunction(o, name(n));
+            if (!f)
+                throw ScriptError("the test's function is not there");
+            machine.Call(o, *f, block, reinterpret_cast<std::byte*>(&result));
+            return result;
+        };
+        ScriptObject& info = *actors[0];
+        ScriptObject* const none = nullptr;
+        state.levels[0].object = state.current = world.Create(program.Find(u"Engine.Actor"), u"Level");
+        flag(info, u"bBegunPlay") = true;
+        number(info, u"TimeSeconds") = 12.5f;
+        value(info, u"PhysicsVolume", static_cast<ScriptObject**>(nullptr)) = &info;
+        value(info, u"Outer", static_cast<ScriptObject**>(nullptr)) = state.current;
+        place(info, u"Location") = { 1.0f, 2.0f, 3.0f };
+        const DefinitionId actor_class = program.Find(u"Engine.Actor");
+        ScriptObject* what = world.Refer(actor_class.package, actor_class.object);
+        const size_t before = state.levels[0].actors.size();
+        const int32_t had = list(info, u"Children").count;
+        ScriptObject* made = act(info, u"Make", what, none);
+        Expect(made && made->type->id == actor_class && state.levels[0].actors.size() == before + 1 && state.levels[0].actors.back() == made && state.levels[0].with_tick.back() == made, "a new actor is in its owner's level");
+        if (!made)
+            throw ScriptError("no actor was made");
+        Expect(owner(*made) == &info && list(info, u"Children").count == had + 1 && place(*made, u"Location") == Vector{ 1.0f, 2.0f, 3.0f } && number(*made, u"CreationTime") == 12.5f &&
+                   value(*made, u"PhysicsVolume", static_cast<ScriptObject**>(nullptr)) == &info && value(*made, u"WorldInfo", static_cast<ScriptObject**>(nullptr)) == &info && made->state,
+               "it knows its world, its owner and when it was made");
+        Expect(!act(info, u"Make", none, none), "nothing is made of no class");
+        flag(*machine.DefaultObject(what), u"bNoDelete") = true;
+        Expect(!act(info, u"Make", what, none) && state.levels[0].actors.size() == before + 1, "what is there from the start cannot be made later");
+        flag(*machine.DefaultObject(what), u"bNoDelete") = false;
+
+        Expect(!act(*made, u"PutAt", Vector{ 5.0f, 6.0f, 7.0f }, false) && place(*made, u"Location").x == 1.0f, "one that never moves stays");
+        flag(*made, u"bMovable") = flag(rider, u"bMovable") = true;
+        call(rider, u"Ride", made);
+        const Vector rode = place(rider, u"Location");
+        Expect(act(*made, u"PutAt", Vector{ 11.0f, 2.0f, 3.0f }, false) && place(*made, u"Location").x == 11.0f && near(place(rider, u"Location"), { rode.x + 10.0f, rode.y, rode.z }) && flag(*made, u"bJustTeleported"),
+               "an actor is put somewhere, and what stands on it comes along");
+        const auto refused = [&](const std::function<void()>& f) {
+            try
+            {
+                f();
+            }
+            catch (const NotWritten&)
+            {
+                return true;
+            }
+            return false;
+        };
+        Expect(refused([&] { act(*made, u"TurnTo", Rotator{ 0, 100, 0 }, false); }), "turning one that carries others is not written, and says so");
+        call(rider, u"Ride", nullptr);
+        Expect(act(*made, u"TurnTo", Rotator{ 0, 200, 0 }, false) && turn(*made, u"Rotation") == Rotator{ 0, 200, 0 }, "an actor turns");
+
+        call(rider, u"Ride", made);
+        value(*made, u"Role", static_cast<uint8_t*>(nullptr)) = 1;
+        Expect(!act(*made, u"Go", none, false) && !flag(*made, u"bDeleteMe"), "only who has the say removes an actor");
+        value(*made, u"Role", static_cast<uint8_t*>(nullptr)) = 3;
+        Expect(act(*made, u"Go", none, false) && flag(*made, u"bDeleteMe") && !state.levels[0].actors.back() && !state.levels[0].with_tick.back() && list(info, u"Children").count == had &&
+                   list(*made, u"Attached").count == 0 && !value(rider, u"Base", static_cast<ScriptObject**>(nullptr)),
+               "an actor goes, and leaves its owner, its level and what stood on it");
+        Expect(act(*made, u"Go", none, false), "a second time changes nothing");
     }
     catch (const std::exception& e)
     {

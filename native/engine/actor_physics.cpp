@@ -17,29 +17,32 @@ namespace Native
         };
 
         bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+    }
 
-        // Function 300 of an actor: 8268A130, and for the marks of the ways 82673D08, 82674070
-        void FindBase(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    // Function 300 of an actor: 8268A130, and for the marks of the ways 82673D08, 82674070
+    void FindBase(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    {
+        if (Is(m, actor, u"Engine.NavigationPoint") && !Is(m, actor, u"SHGame.SHNavigationPointDoor") && !Is(m, actor, u"Engine.DoorMarker"))
         {
-            if (Is(m, actor, u"Engine.NavigationPoint") && !Is(m, actor, u"SHGame.SHNavigationPointDoor") && !Is(m, actor, u"Engine.DoorMarker"))
-            {
-                ScriptObject* world = state.levels.empty() || state.levels[0].actors.empty() ? nullptr : state.levels[0].actors[0];
-                if (world && Field<bool>(m, *world, u"bBegunPlay"))
-                    return;
-            }
-            if (Is(m, actor, u"Engine.NavigationPoint"))
-                throw NotWritten("what a mark of the ways stands on");
-            Vector at = Field<Vector>(m, actor, u"Location");
-            if (ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent"))
-            {
-                const Vector by = Field<Vector>(m, *c, u"Translation");
-                at = { at.x + by.x, at.y + by.y, at.z + by.z };
-            }
-            const LineHit hit = WorldLine(m, state, &actor, at, { at.x, at.y, at.z - 8.0f }, ActorExtent(m, actor), 0x20DF);
-            if (hit.actor != Field<ScriptObject*>(m, actor, u"Base"))
-                SetBase(m, actor, hit.actor, hit.normal, nullptr, {}, true);
+            ScriptObject* world = state.levels.empty() || state.levels[0].actors.empty() ? nullptr : state.levels[0].actors[0];
+            if (world && Field<bool>(m, *world, u"bBegunPlay"))
+                return;
         }
+        if (Is(m, actor, u"Engine.NavigationPoint"))
+            throw NotWritten("what a mark of the ways stands on");
+        Vector at = Field<Vector>(m, actor, u"Location");
+        if (ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent"))
+        {
+            const Vector by = Field<Vector>(m, *c, u"Translation");
+            at = { at.x + by.x, at.y + by.y, at.z + by.z };
+        }
+        const LineHit hit = WorldLine(m, state, &actor, at, { at.x, at.y, at.z - 8.0f }, ActorExtent(m, actor), 0x20DF);
+        if (hit.actor != Field<ScriptObject*>(m, actor, u"Base"))
+            SetBase(m, actor, hit.actor, hit.normal, nullptr, {}, true);
+    }
 
+    namespace
+    {
         // 8268A2E0, 8268AA88, 8275AB10
         void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to)
         {
@@ -78,6 +81,12 @@ namespace Native
     }
 
     // 824A80E8, 824A8CB0, 82744838
+    void TurnRelative(ScriptMachine& m, ScriptObject& actor, ScriptObject& base)
+    {
+        const Matrix turned = Matrix::FromRotationAndOrigin(Field<Rotator>(m, base, u"Rotation"), {}).Transposed();
+        Field<Rotator>(m, actor, u"RelativeRotation") = (Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"Rotation"), {}) * turned).ToRotator();
+    }
+
     void SetBase(ScriptMachine& m, ScriptObject& actor, ScriptObject* base, const Vector& floor, const ScriptObject* bones, ScriptName bone, bool notify)
     {
         if (Is(m, actor, u"Engine.ProcBuilding")) // 82453938
@@ -114,9 +123,7 @@ namespace Native
                 throw NotWritten("a base that turns the actor with it");
             const Vector at = Field<Vector>(m, actor, u"Location"), from = Field<Vector>(m, *base, u"Location");
             Field<Vector>(m, actor, u"RelativeLocation") = { at.x - from.x, at.y - from.y, at.z - from.z };
-            // 824A68E0
-            const Matrix turned = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *base, u"Rotation"), {}).Transposed();
-            Field<Rotator>(m, actor, u"RelativeRotation") = (Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"Rotation"), {}) * turned).ToRotator();
+            TurnRelative(m, actor, *base);
         }
         if (current && !Field<bool>(m, *current, u"bWorldGeometry"))
         {

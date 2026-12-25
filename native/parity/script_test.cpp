@@ -223,7 +223,7 @@ namespace
                 return 1;
             std::vector<uint32_t> regions;
             Protect();
-            std::map<std::string, uint32_t> missing;
+            std::map<std::string, uint32_t> missing, left_out;
             uint32_t functions = 0, compared = 0, untested = 0, wrong = 0;
             uint64_t runs = 0, abandoned = 0;
             for (const auto& [id, d] : m_program.All())
@@ -258,6 +258,8 @@ namespace
                         for (size_t k = 0; k < m_reached.size(); k++)
                             m_reached[k] += m_machine.ran[k];
                     bad += outcome == 0;
+                    if (outcome < 0 && m_list && !m_only.empty())
+                        left_out[why]++;
                     if (bad > 3)
                         break;
                 }
@@ -297,9 +299,12 @@ namespace
             std::sort(most.rbegin(), most.rend());
             for (size_t i = 0; i < most.size() && i < m_show; i++)
                 std::printf("not compared: %5u functions: %s\n", most[i].first, most[i].second.c_str());
+            for (const auto& [reason, count] : left_out)
+                std::printf("left out: %5u runs: %s\n", count, reason.c_str());
             for (const auto& [name, count] : m_met)
                 if (count)
                     std::printf("%s: %u times not zero\n", name.c_str(), count);
+            std::printf("%llu actors and %llu components made\n", static_cast<unsigned long long>(m_made_actors), static_cast<unsigned long long>(m_made_parts));
             std::printf("%u functions: %u the same in %llu runs, %u different, %u not compared; %llu runs left out\n", functions, compared,
                         static_cast<unsigned long long>(runs), wrong, untested, static_cast<unsigned long long>(abandoned));
             return wrong || !compared ? 1 : 0;
@@ -421,16 +426,15 @@ namespace
             m_engine.playing = Read32(0x837A0FEC) != 0; // 824A5958: lis r10,-31878 / lwz r10,4076(r10)
             // 823D0DB0: the world's levels at 68, a level's actors at 60, 296 the first that may move, 676 leaving; a switch
             // for the leaving ones' actors at 0x837A0FF8.
-            for (uint32_t world = Read32(kWorld), i = 0; world && i < Read32(world + 72); i++)
+            m_engine.levels = m_levels = LevelsFrom();
+            if (const uint32_t world = Read32(kWorld))
             {
-                const uint32_t level = Read32(Read32(world + 68) + 4 * i);
-                Native::Level& l = m_engine.levels.emplace_back();
-                for (uint32_t k = 0; k < Read32(level + 64); k++)
-                    l.actors.push_back(ObjectFrom(Read32(level + 60) + 4 * k));
-                l.first_dynamic = Read32(level + 296);
-                l.leaving = Read32(level + 676) != 0 && Read32(0x837A0FF8) == 0;
-                if (const uint32_t model = Read32(level + 144)) // 8261B528: its nodes
-                    l.has_walls = Read32(model + 68) != 0;
+                m_engine.current = ObjectFrom(world + 88);
+                m_engine.ticked = Read32(world + 328) != 0;
+                m_engine.bodies = Read32(world + 368) != 0;
+                // 82604BA0's and 825262A8's two other lists of new actors, for a world that is being ticked or saved
+                if (Read32(world + 324))
+                    throw Native::ScriptError("a memory file from the middle of a tick");
             }
             FillTree(objects);
             // Names to choose from: a few classes and states, and one that nothing has.
@@ -439,6 +443,25 @@ namespace
                     m_names.push_back({ m_world.Names().Index(name), 0 });
             std::printf("%zu objects with variables, %zu of them defaults; %zu left out\n", m_defaults.size(), defaults, failures);
             return !m_defaults.empty();
+        }
+
+        std::vector<Native::Level> LevelsFrom()
+        {
+            std::vector<Native::Level> levels;
+            for (uint32_t world = Read32(kWorld), i = 0; world && i < Read32(world + 72); i++)
+            {
+                const uint32_t level = Read32(Read32(world + 68) + 4 * i);
+                Native::Level& l = levels.emplace_back();
+                l.object = ObjectFrom(Read32(world + 68) + 4 * i);
+                for (const auto& [list, at] : { std::pair(&l.actors, 60), std::pair(&l.with_tick, 584), std::pair(&l.without_tick, 596) }) // 82761F68
+                    for (uint32_t k = 0; k < Read32(level + at + 4); k++)
+                        list->push_back(ObjectFrom(Read32(level + at) + 4 * k));
+                l.first_dynamic = Read32(level + 296);
+                l.leaving = Read32(level + 676) != 0 && Read32(0x837A0FF8) == 0;
+                if (const uint32_t model = Read32(level + 144)) // 8261B528: its nodes
+                    l.has_walls = Read32(model + 68) != 0;
+            }
+            return levels;
         }
 
         // The components in the original's collision tree (300: the cubes that each is in), and the meshes' shapes.
@@ -464,8 +487,15 @@ namespace
 
         void Replant()
         {
+            if (!SameActors(m_engine.levels, m_levels))
+                m_engine.levels = m_levels;
             if (m_engine.tree.Changes() != m_tree_as_planted)
                 PlantTree();
+        }
+        static bool SameActors(const std::vector<Native::Level>& a, const std::vector<Native::Level>& b)
+        {
+            return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                              [](const Native::Level& x, const Native::Level& y) { return x.actors == y.actors && x.with_tick == y.with_tick && x.without_tick == y.without_tick; });
         }
         void PlantTree()
         {
@@ -577,6 +607,7 @@ namespace
         void Import(ScriptObject& object, uint32_t at)
         {
             Import(*object.type, object.data, at);
+            object.pending_kill = (Read32(at + 8) & 1u << 29) != 0;
             object.state.reset();
             if (const uint32_t f = Read32(at + 24))
                 object.state = std::make_unique<Native::StateFrame>(StateFrom(f));
@@ -871,6 +902,36 @@ namespace
             return it->second;
         }
 
+        // Classes at random are mostly ones that a script cannot make; three times out of four it is one that it can.
+        void ChooseToMake(size_t parameter, const ObjectVariable& v, std::byte* to)
+        {
+            const auto flag = [&](ScriptObject& o, const char16_t* name) { return As<bool>(o.data + o.type->by_name.at({ m_world.Names().Index(name), 0 })->offset); };
+            if (m_makeable.empty())
+                for (const auto& [id, d] : m_program.All())
+                    if (const auto* cls = std::get_if<Native::ClassDefinition>(&d.what); cls && !(cls->flags & 1) && m_program.IsA(id, m_program.Find(u"Engine.Actor")))
+                        if (ScriptObject* o = m_world.Refer(id.package, cls->default_object); m_before.contains(o) && m_to_guest.contains(m_world.Refer(id.package, id.object)) && !flag(*o, u"bStatic") && !flag(*o, u"bNoDelete"))
+                            m_makeable.push_back(o);
+            if (parameter == 0)
+                m_to_make = nullptr;
+            if (parameter == 0 && Pick(4))
+            {
+                m_to_make = m_makeable[Pick(uint32_t(m_makeable.size()))];
+                As<ScriptObject*>(to) = m_world.Refer(m_to_make->type->id.package, m_to_make->type->id.object);
+            }
+            else if (parameter == 5 && m_to_make && Pick(4)) // the template: none, or one of the same class
+            {
+                std::vector<ScriptObject*> same{ nullptr };
+                for (ScriptObject* o : Candidates(m_to_make->type->id))
+                    if (o->type == m_to_make->type)
+                        same.push_back(o);
+                As<ScriptObject*>(to) = same[Pick(uint32_t(same.size()))];
+            }
+            else if (v.type == VariableType::Bool && Pick(3))
+                As<bool>(to) = true;
+        }
+        std::vector<ScriptObject*> m_makeable; // their default objects
+        ScriptObject* m_to_make = nullptr;
+
         // The states of the object's class, their labels, and some of the engine's events.
         void ChooseStateNames(const ScriptObject& self)
         {
@@ -983,9 +1044,11 @@ namespace
             Native::Box box;
             bool in_one_place;
         };
+        std::vector<Native::Level> m_levels; // as the original has them
         std::vector<Planted> m_tree; // as the original has it
         uint64_t m_tree_as_planted = 0;
         std::map<std::string, uint32_t> m_met;
+        uint64_t m_made_actors = 0, m_made_parts = 0;
 
         // ---- One call on both sides. 1: the same, 0: different, -1: cannot be compared, for the reason `why`. ----
         int Try(const Native::ScriptFunction& f, ScriptObject& self, const std::string& name, uint32_t round, std::string& why)
@@ -1018,6 +1081,8 @@ namespace
                     for (uint32_t k = 0; k < v.count; k++)
                     {
                         Fill(v, block.data + v.offset + size_t(k) * v.element_size, 0);
+                        if (name == "Engine.Actor.Spawn")
+                            ChooseToMake(i, v, block.data + v.offset);
                         Export(v, block.data + v.offset + size_t(k) * v.element_size, outer + Guest(v).offset + k * Guest(v).element_size);
                     }
                     shown += (i ? ", " : "") + Show(v, block.data + v.offset);
@@ -1126,6 +1191,9 @@ namespace
             {
                 if (const std::string counts = PairNewObjects(); !counts.empty())
                     differ_at("new objects: " + counts);
+                for (const ScriptObject& o : m_world.Made())
+                    if (o.type)
+                        m_made_actors += m_program.IsA(o.type->id, m_program.Find(u"Engine.Actor")), m_made_parts += m_program.IsA(o.type->id, m_program.Find(u"Core.Component"));
                 const auto check = [&](const ObjectVariable& v, const std::string& what, uint32_t guest, std::byte* native) {
                     if (v.type == VariableType::Map)
                         return;
@@ -1183,6 +1251,8 @@ namespace
                               o->data + v.offset + size_t(k) * v.element_size);
                     });
                 }
+                if (!SameActors(LevelsFrom(), m_engine.levels))
+                    differ_at("the levels' lists of actors");
                 if (g_warnings != m_machine.Warnings().size())
                     differ("warnings", std::to_string(g_warnings), std::to_string(m_machine.Warnings().size()) + (m_machine.Warnings().empty() ? "" : " (" + m_machine.Warnings()[0] + ")"));
             }

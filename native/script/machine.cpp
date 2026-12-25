@@ -19,7 +19,8 @@ namespace Native
         constexpr uint64_t kOptional = 0x10, kReplicated = 0x20, kParameter = 0x80, kOut = 0x100, kResult = 0x400;
         constexpr uint32_t kInterfaceClass = 0x4000; // of a class
         constexpr uint64_t kInstanced = 0x80000;     // of a variable: each object has its own copy of what it refers to
-        constexpr uint64_t kResetWithTemplate = 0x2000;
+        constexpr uint64_t kResetWithTemplate = 0x2000, kNotCopied = 0x200000;
+        constexpr uint64_t kNative = 0x1000, kCopied = 0x400000;
         constexpr uint32_t kAnd = 0x82, kOr = 0x84;  // the two operators whose right side may not run
         constexpr int kDeepestCall = 250;
         constexpr int32_t kLongestList = 1 << 24; // the console's memory ends long before
@@ -1307,8 +1308,8 @@ namespace Native
         return MakeObject(cls->stored, outer ? outer : m_world.Refer(DefinitionId{}, u"Transient"), name, object_template);
     }
 
-    // 82375448, for objects that are not actors.
-    ScriptObject* ScriptMachine::MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template)
+    // 82375448
+    ScriptObject* ScriptMachine::MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template, uint64_t flags, Parts* given, bool actor)
     {
         constexpr uint32_t kAbstract = 0x1, kConfiguredAlone = 0x400;
         const auto& c = std::get<ClassDefinition>(m_program.Get(cls).what);
@@ -1329,45 +1330,153 @@ namespace Native
         if (const DefinitionId player = m_program.Find(u"Engine.LocalPlayer"); player && m_program.IsA(cls, player))
             throw NotWritten("a new local player");
         const ScriptObject* from = object_template ? object_template : DefaultObject(m_world.Refer(cls.package, cls.object));
-        for (const ObjectType* t = &m_world.Type(cls); t; t = t->parent)
-            for (const ObjectVariable& v : t->variables)
-            {
-                if (object_template && (v.flags & kResetWithTemplate))
-                    throw NotWritten("a new object from a template that is not the default object");
-                if (HasInstance(v, from->data + v.offset))
-                    throw NotWritten("a new object with others of its own, of " + Plain(m_program.Path(cls)));
-            }
-        ScriptObject* object = m_world.New(cls, outer, NameFrom(name), 0, from);
-        return Use(object);
+        const ObjectType& type = m_world.Type(cls);
+        if (object_template && !given && !actor)
+            for (const ObjectType* t = &type; t; t = t->parent)
+                for (const ObjectVariable& v : t->variables)
+                    if (v.flags & kResetWithTemplate)
+                        throw NotWritten("a new object from a template that is not the default object");
+
+        ScriptObject* object = Use(m_world.New(cls, outer, NameFrom(name), flags, from));
+        Parts own;
+        if (!given)
+            own = { from, object, {}, {}, 0 };
+        Parts& parts = given ? *given : own;
+        parts.objects[from] = object;
+        if (++parts.depth > 32)
+            throw ScriptError("parts of an object that contain each other");
+        if (given) // 8236FD58: a part does not take over what is only meant for the time being
+            if (const ScriptObject* plain = DefaultObject(m_world.Refer(cls.package, cls.object)); plain != from)
+                for (const ObjectType* t = &type; t->parent; t = t->parent)
+                    for (const ObjectVariable& v : t->variables)
+                        if (v.flags & (kResetWithTemplate | kNotCopied))
+                            CopyWhole(v, object->data + v.offset, plain->data + v.offset);
+        MakeParts(type, object->data, from->data, *object, parts);
+        parts.depth--;
+        return object;
     }
 
-    // Whether a value has an object that each copy needs for itself.
-    bool ScriptMachine::HasInstance(const ObjectVariable& v, const std::byte* value)
+    // 8231EE58: a class's own variables before its parents'
+    void ScriptMachine::MakeParts(const ObjectType& type, std::byte* data, const std::byte* defaults, ScriptObject& owner, Parts& parts)
     {
-        for (uint32_t i = 0; i < v.count; i++, value += v.element_size)
-            switch (v.type)
-            {
-            case VariableType::Object: case VariableType::Component: case VariableType::Interface:
-                if ((v.flags & kInstanced) && *reinterpret_cast<ScriptObject* const*>(value))
-                    return true;
+        for (const ObjectType* t = &type; t; t = t->parent)
+            for (const ObjectVariable& v : t->variables)
+                if (!(v.flags & kNative))
+                    for (uint32_t i = 0; i < v.count; i++)
+                        MakePart(v, data + v.offset + size_t(i) * v.element_size, defaults ? defaults + v.offset + size_t(i) * v.element_size : nullptr, owner, parts);
+    }
+
+    void ScriptMachine::MakePart(const ObjectVariable& v, std::byte* value, const std::byte* before, ScriptObject& owner, Parts& parts)
+    {
+        switch (v.type)
+        {
+        case VariableType::Object:
+            if ((v.flags & kCopied) && As<ScriptObject*>(value)) // 8237D8A0
+                throw NotWritten("a new object with others of its own, of " + Plain(m_program.Path(owner.type->id)));
+            break;
+        case VariableType::Interface:
+            if ((v.flags & kInstanced) && As<ScriptObject*>(value))
+                throw NotWritten("a new object with an interface of its own");
+            break;
+        case VariableType::Component: // 8237EE60
+        {
+            ScriptObject*& component = As<ScriptObject*>(value);
+            if (!component)
                 break;
-            case VariableType::Array:
-            {
-                const auto& list = *reinterpret_cast<const ScriptArray*>(value);
-                for (int32_t k = 0; k < list.count; k++)
-                    if (HasInstance(*v.element, list.data + size_t(k) * v.element->element_size))
-                        return true;
-                break;
-            }
-            case VariableType::Structure:
-                for (const ObjectType* t = v.structure; t; t = t->parent)
-                    for (const ObjectVariable& m : t->variables)
-                        if (HasInstance(m, value + m.offset))
-                            return true;
-                break;
-            default: break;
-            }
-        return false;
+            ScriptObject* first = before ? *reinterpret_cast<ScriptObject* const*>(before) : nullptr;
+            if (!first)
+                throw NotWritten("a part that the template does not have");
+            component = CopyComponent(*first, *component, owner, parts);
+            break;
+        }
+        case VariableType::Array: // 82381318
+        {
+            const ScriptArray& list = As<ScriptArray>(value);
+            const ScriptArray* first = reinterpret_cast<const ScriptArray*>(before);
+            if (v.element->type == VariableType::Structure || (v.element->flags & (kInstanced | kCopied)))
+                for (int32_t i = 0; i < list.count; i++)
+                    MakePart(*v.element, list.data + size_t(i) * v.element->element_size, first && i < first->count ? first->data + size_t(i) * v.element->element_size : nullptr, owner, parts);
+            break;
+        }
+        case VariableType::Structure: MakeParts(*v.structure, value, before, owner, parts); break; // 82383A38
+        default: break;
+        }
+    }
+
+    // 82327138
+    ScriptObject* ScriptMachine::CopyComponent(ScriptObject& first, ScriptObject& present, ScriptObject& owner, Parts& parts)
+    {
+        ScriptObject* source = &present;
+        for (const ScriptObject* o = first.object_template; o; o = o->object_template)
+            if (o == source)
+                source = &first;
+        const auto member = [&]<typename T>(ScriptObject& o, const char16_t* name, T) -> T& {
+            const auto it = Use(&o)->type->by_name.find({ m_world.Names().Index(name), 0 });
+            if (it == o.type->by_name.end() || it->second->element_size != sizeof(T))
+                throw ScriptError("a component without its variable");
+            return As<T>(o.data + it->second->offset);
+        };
+        const auto outer_of = [&](ScriptObject& o) { return o.type ? member(o, u"Outer", static_cast<ScriptObject*>(nullptr)) : nullptr; };
+        Use(&first);
+        bool inside = false;
+        for (ScriptObject* o = outer_of(first); o && !inside; o = Use(o)->type ? outer_of(*o) : nullptr)
+            inside = o == parts.root_template;
+        if (!inside)
+            return &present;
+        if (const auto it = parts.components.find(&first); it != parts.components.end())
+            return it->second;
+        if (source != &first && outer_of(*source) == &owner)
+            throw NotWritten("a part that an object has already");
+        Use(source);
+        for (const char16_t* curve : { u"Core.DistributionFloat", u"Core.DistributionVector" })
+            if (m_program.IsA(source->type->id, m_program.Find(curve)))
+                return nullptr;
+        if (!IsWanted(first))
+            return &present;
+        const auto holder = parts.objects.find(outer_of(first));
+        if (holder == parts.objects.end() || !holder->second)
+            throw NotWritten("a part of a part that was not made");
+
+        constexpr uint64_t kTaken = 0x500000400; // from the owner's flags
+        struct Words
+        {
+            uint32_t high, low;
+        };
+        const auto flags_of = [&](ScriptObject& o) {
+            const Words w = member(o, u"ObjectFlags", Words{});
+            return uint64_t(w.high) << 32 | w.low;
+        };
+        ScriptObject* made = MakeObject(source->type->id, holder->second, {}, &first, flags_of(*holder->second) & kTaken, &parts);
+
+        // The name that it has inside of its class's default object
+        constexpr uint64_t kClassDefault = 0x200, kArchetype = 0x400;
+        const bool in_defaults = (flags_of(*outer_of(first)) & kClassDefault) != 0;
+        const ScriptName given = member(first, u"TemplateName", ScriptName{});
+        if (given == ScriptName{} || in_defaults)
+            for (ScriptObject* o = &first; o; o = outer_of(*o))
+                if (Use(o)->type && (flags_of(*o) & kArchetype))
+                {
+                    member(*made, u"TemplateName", ScriptName{}) = given != ScriptName{} && !in_defaults ? given : member(first, u"Name", ScriptName{});
+                    break;
+                }
+        parts.components[&first] = made;
+        return made;
+    }
+
+    // Functions 136 of components (8244B2F8, 824AB850): what cannot be seen or run into is not needed by a player.
+    bool ScriptMachine::IsWanted(ScriptObject& component)
+    {
+        const auto get = [&]<typename T>(ScriptObject& o, const char16_t* name, T none) {
+            const auto it = Use(&o)->type->by_name.find({ m_world.Names().Index(name), 0 });
+            return it != o.type->by_name.end() && it->second->element_size == sizeof(T) ? As<T>(o.data + it->second->offset) : none;
+        };
+        if (m_program.IsA(component.type->id, m_program.Find(u"Engine.PrimitiveComponent")) && get(component, u"HiddenGame", false) && !get(component, u"AlwaysLoadOnClient", false))
+        {
+            ScriptObject* owner = get(component, u"Owner", static_cast<ScriptObject*>(nullptr));
+            if (!get(component, u"CollideActors", false) || (owner && !get(*owner, u"bCollideActors", false)))
+                return false;
+        }
+        return true;
     }
 
     // 82362B38, 82366958: "Actor_2" is the copy with the number 3 of the name Actor.

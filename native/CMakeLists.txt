@@ -8,6 +8,7 @@ add_library(DownpourNative STATIC
     engine/actor_collision.cpp
     engine/actor_physics.cpp
     engine/collision_tree.cpp
+    engine/actor_moves.cpp
     engine/components.cpp
     engine/engine_functions.cpp
     engine/world_checks.cpp

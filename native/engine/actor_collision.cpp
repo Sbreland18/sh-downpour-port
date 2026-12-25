@@ -40,22 +40,25 @@ namespace Native
                 if (reinterpret_cast<ScriptObject**>(list.data)[i] == other)
                     RemoveFromArray(ElementOf(m, actor, u"Touching"), list, i, 1);
         }
+    }
 
-        // 824A7CF0
-        void EndTouch(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject& other)
+    // 824A7CF0
+    void EndTouch(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject& other)
+    {
+        if (ListHas(Field<ScriptArray>(m, actor, u"Touching"), &other))
+            m.Event(actor, u"UnTouch", &other);
+        RemoveTouching(m, actor, &other);
+        RefuseTouchSteps(m, state, actor);
+        RefuseTouchSteps(m, state, other);
+        if (ListHas(Field<ScriptArray>(m, other, u"Touching"), &actor))
         {
-            if (ListHas(Field<ScriptArray>(m, actor, u"Touching"), &other))
-                m.Event(actor, u"UnTouch", &other);
-            RemoveTouching(m, actor, &other);
-            RefuseTouchSteps(m, state, actor);
-            RefuseTouchSteps(m, state, other);
-            if (ListHas(Field<ScriptArray>(m, other, u"Touching"), &actor))
-            {
-                m.Event(other, u"UnTouch", &actor);
-                RemoveTouching(m, other, &actor);
-            }
+            m.Event(other, u"UnTouch", &actor);
+            RemoveTouching(m, other, &actor);
         }
+    }
 
+    namespace
+    {
         // The others are told first when the actor itself stops to collide, and the actor when it has moved away.
         void EndAllTouches(ScriptMachine& m, const EngineState& state, ScriptObject& actor, bool others_first)
         {
@@ -71,13 +74,6 @@ namespace Native
                 if (ListHas(Field<ScriptArray>(m, actor, u"Touching"), other))
                     throw ScriptError("actors that touch each other without an end"); // the original never comes back
             }
-        }
-
-        // 824A6390, for actors that find nothing to touch
-        void FindTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor)
-        {
-            RefuseTouching(m, state, actor);
-            EndAllTouches(m, state, actor, false);
         }
 
         // 824A5FE8
@@ -118,33 +114,36 @@ namespace Native
             BlockWeaponsKickable,
         };
         constexpr uint8_t kKickable = 6; // among the kinds of solid bodies
+    }
 
-        // 824A57A0: the kind that fits the flags, also for what the actor was copied from.
-        void NameCollisionType(ScriptMachine& m, ScriptObject& first)
+    // 824A57A0: the kind that fits the flags, also for what the actor was copied from.
+    void NameCollisionType(ScriptMachine& m, ScriptObject& first)
+    {
+        using enum CollisionType;
+        for (ScriptObject* a = &first; a && m.Program().IsA(m.Use(a)->type->id, m.Program().Find(u"Engine.Actor")); a = const_cast<ScriptObject*>(a->object_template))
         {
-            using enum CollisionType;
-            for (ScriptObject* a = &first; a && m.Program().IsA(m.Use(a)->type->id, m.Program().Find(u"Engine.Actor")); a = const_cast<ScriptObject*>(a->object_template))
+            ScriptObject* c = Field<ScriptObject*>(m, *a, u"CollisionComponent");
+            const auto has = [&](const char16_t* flag) { return Field<bool>(m, *c, flag); };
+            CollisionType type = CustomDefault;
+            if (!Field<bool>(m, *a, u"bCollideActors"))
+                type = c && has(u"BlockRigidBody") ? CustomDefault : None;
+            else if (const bool block = Field<bool>(m, *a, u"bBlockActors"); c && has(u"CollideActors") && (!block || has(u"BlockActors")))
             {
-                ScriptObject* c = Field<ScriptObject*>(m, *a, u"CollisionComponent");
-                const auto has = [&](const char16_t* flag) { return Field<bool>(m, *c, flag); };
-                CollisionType type = CustomDefault;
-                if (!Field<bool>(m, *a, u"bCollideActors"))
-                    type = c && has(u"BlockRigidBody") ? CustomDefault : None;
-                else if (const bool block = Field<bool>(m, *a, u"bBlockActors"); c && has(u"CollideActors") && (!block || has(u"BlockActors")))
-                {
-                    if (has(u"BlockZeroExtent") && has(u"BlockNonZeroExtent"))
-                        type = block ? BlockAll : TouchAll;
-                    else if (has(u"BlockZeroExtent"))
-                        type = !block ? TouchWeapons : has(u"BlockRigidBody") && Field<uint8_t>(m, *c, u"RBChannel") == kKickable ? BlockWeaponsKickable : BlockWeapons;
-                    else if (has(u"BlockNonZeroExtent"))
-                        type = block ? BlockAllButWeapons : TouchAllButWeapons;
-                }
-                Field<uint8_t>(m, *a, u"CollisionType") = uint8_t(type);
-                if (c)
-                    Field<bool>(m, *a, u"BlockRigidBody") = has(u"BlockRigidBody");
+                if (has(u"BlockZeroExtent") && has(u"BlockNonZeroExtent"))
+                    type = block ? BlockAll : TouchAll;
+                else if (has(u"BlockZeroExtent"))
+                    type = !block ? TouchWeapons : has(u"BlockRigidBody") && Field<uint8_t>(m, *c, u"RBChannel") == kKickable ? BlockWeaponsKickable : BlockWeapons;
+                else if (has(u"BlockNonZeroExtent"))
+                    type = block ? BlockAllButWeapons : TouchAllButWeapons;
             }
+            Field<uint8_t>(m, *a, u"CollisionType") = uint8_t(type);
+            if (c)
+                Field<bool>(m, *a, u"BlockRigidBody") = has(u"BlockRigidBody");
         }
+    }
 
+    namespace
+    {
         // 824A5A18: the flags of a kind. Components in the world leave it and come back.
         void ApplyCollisionType(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
@@ -216,6 +215,12 @@ namespace Native
                 if (!Field<bool>(m, *one, u"bAttached"))
                     AttachComponent(m, state, *one, &actor, ActorToWorld(m, actor));
         }
+    }
+
+    void FindTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    {
+        RefuseTouching(m, state, actor);
+        EndAllTouches(m, state, actor, false);
     }
 
     void RegisterCollision(ScriptMachine& machine, EngineState& state)

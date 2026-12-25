@@ -62,6 +62,13 @@ test = "native_layouts"
 functions = [
     "8233CD90", # UObject::execNew
     "823742B0", # MakeUniqueObjectName
+    "82375448", # UObject::StaticConstructObject
+    "8231EE58", # UStruct::InstanceSubobjectTemplates
+    "8237EE60", # UComponentProperty::InstanceSubobjects
+    "82381318", # UArrayProperty::InstanceSubobjects
+    "82383A38", # UStructProperty::InstanceSubobjects
+    "82327138", # FObjectInstancingGraph: a component's own copy
+    "82326B58", # the name that a component has in its template
     "8232E068", # UObject::execInterfaceCast
     "8232E908", # conversion 46, object to interface
     "82343F70", # UClass::ImplementsInterface
@@ -304,7 +311,7 @@ functions = [
 [[subsystem]]
 name = "The engine's script functions"
 state = "verified"
-files = ["engine/engine_functions.cpp", "engine/actor_collision.cpp", "engine/actor_physics.cpp", "engine/world_checks.cpp"]
+files = ["engine/engine_functions.cpp", "engine/actor_collision.cpp", "engine/actor_moves.cpp", "engine/actor_physics.cpp", "engine/world_checks.cpp"]
 test = "native_layouts"
 functions = [
     "826C0E60", # AActor::execAllActors
@@ -482,7 +489,23 @@ functions = [
     "82790410", # UPrimitiveComponent::execSetRBCollidesWithChannel
     "82744FF8", # UStaticMeshComponent::execSetStaticMesh
     "82744F10", # UStaticMeshComponent::SetStaticMesh
+    "825AB798", # AActor::execSetLocation
+    "825AB830", # AActor::execSetRotation
+    "826C0B40", # AActor::execDestroy
+    "826C0898", # AActor::execSpawn
+    "824AB558", # AActor::ForceUpdateComponents
+    "824AB5E0", # AActor::ConditionalForceUpdateComponents
+    "825FBDB0", # AActor::SetZone
+    "825FBEC0", # APhysicsVolume::SetZone
+    "824AB0B8", # AActor::MarkComponentsAsPendingKill
+    "824AB030", # AActor::ClearComponents
+    "824A68E0", # the rotation on what an actor stands on
+    "825FC958", # AActor::PreBeginPlay
+    "825FC840", # AActor::PostBeginPlay
+    "8236C428", # UObject::InitExecution
 ]
+# Partly: putting (825F88E8), turning (825F8CD8), removing (825F78F0, 82761F68) and making (825F7170) an actor stop when others are near,
+# at levels with walls, volumes (825FDF98), pushing actors, solid bodies (82771CB8, 82771D78) and at classes with functions of their own for it.
 # Partly: the line through the world (825FB318, 825FB420), the search for touching actors (8267AD68, 82678A80) and for the ground (8268A130)
 # stop at meshes with a simple shape or triangles, brushes, skeletons, levels with walls, and at two actors that may touch; 827AA320 at materials.
 # Partly: components (attach 8244A420, detach 8244A910, move 8244A740) enter, move and leave without the renderer's part and without solid bodies;
