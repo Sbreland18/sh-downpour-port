@@ -33,6 +33,8 @@ on the dev PC: Rust and every crate in `Cargo.lock` were already there.
 | `--add-to-steam` twice on a made-up `shortcuts.vdf` | written, with a backup of the old list on the second run |
 | `--save-logs` | zip with diagnostic, log and mod list; no saves |
 | `--check-updates` | "no release yet (no v* tag)" |
+| `real_remote` test: clone with submodules, step back, update | passed, 66 s |
+| Packaged exe, portable, building from that fresh clone after `fetch_sdks.py` (47 s) | exit 0 in 3 min 24 s, 0 warnings, 0 failed shaders |
 | `package.py --channel nightly --out build/run/pkg` | packaged; the user name is not in the exe |
 
 ## Linux packages
@@ -45,6 +47,6 @@ AppImage runtime inside it.
 
 * The buttons were driven by command-line options and pictures, not by hand. Cancel, drag and drop, a controller, and creating or
   deleting a profile in the window were not tried. `--uninstall --remove-profiles` is covered by a unit test only.
-* **Get source** and a build from a fresh clone were not tried for this title yet.
+* The **Get source** button was not pressed; its clone and update code ran against the real repository (below).
 * A real Steam library, and a PC without the build tools, were not tried.
 * The exe is not signed.

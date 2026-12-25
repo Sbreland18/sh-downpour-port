@@ -10,6 +10,9 @@ later levels are untested, and the game has never been run on Linux.
 **Playing it:** the launcher in `launcher/` checks your copy, builds the game on your PC and starts it
 ([docs/phase7-launcher.md](docs/phase7-launcher.md)). There is no release yet.
 
+**Next:** rebuilding the game as ordinary C++ in `native/`, compared function by function with the translated code
+([docs/phase8-coverage.md](docs/phase8-coverage.md)). This has only begun.
+
 > **Bring your own copy. No game files are included.** This repository holds only the port's own code. The game is built
 > locally from the player's own legally obtained copy. This project is not affiliated with or endorsed by the game's
 > publisher; all icons and artwork here are original.

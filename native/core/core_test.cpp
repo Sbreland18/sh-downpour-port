@@ -1,0 +1,53 @@
+// Checks of native/core that need no game data (Linux and host-only builds): known values and edge cases.
+
+#include "array_growth.h"
+#include "scalar_math.h"
+#include "text.h"
+#include "vector_math.h"
+
+#include <cmath>
+#include <cstdio>
+#include <limits>
+
+namespace
+{
+    int g_failures = 0;
+    void Expect(bool ok, const char* what)
+    {
+        std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            g_failures++;
+    }
+}
+
+int main()
+{
+    using namespace Native;
+    Expect(ArrayCapacityFor(0, 0, 4) == 0 && ArrayCapacityFor(1, 0, 4) == 17 && ArrayCapacityFor(8, 8, 4) == 27, "a list grows by 3/8 and 16");
+    Expect(ArrayCapacityFor(10, 74, 4) == 74 && ArrayCapacityFor(10, 75, 4) == 10 && ArrayCapacityFor(0, 5, 4) == 0, "a list shrinks only with much unused");
+    Expect(TextLength(u"") == 0 && TextLength(u"Murphy") == 6, "text length");
+    const char16_t* text = u"aabab";
+    Expect(FindText(text, u"ab") == text + 1 && FindText(text, u"") == text && !FindText(text, u"bb"), "text search");
+
+    double worst = 0;
+    for (int i = -4000; i <= 4000; i++)
+    {
+        const double x = i * 0.01;
+        worst = std::fmax(worst, std::fabs(Sin(x) - std::sin(x)));
+        worst = std::fmax(worst, std::fabs(Cos(x) - std::cos(x)));
+        worst = std::fmax(worst, std::fabs(Exp(x) / std::exp(x) - 1.0));
+    }
+    Expect(worst < 1e-14, "sine, cosine and exponential near the C library's");
+    Expect(std::isnan(Sin(2.2e8)) && std::isnan(Cos(-3e8)) && std::isinf(Exp(710)) && Exp(-709) == 0.0, "limits");
+    Expect(!std::signbit(Ceil(-0.5)) && std::signbit(Ceil(-0.0)) && Floor(-0.5) == -1.0, "rounding and the sign of zero");
+
+    Vector v{ 3, 0, 4 };
+    Expect(v.Normalize() && std::fabs(v.x - 0.6f) < 1e-6f && std::fabs(v.z - 0.8f) < 1e-6f, "normalize");
+    Vector none{ 0, 0, 0 };
+    Vector bad{ std::numeric_limits<float>::quiet_NaN(), 0, 0 };
+    Expect(!none.Normalize() && !bad.Normalize(), "normalize refuses zero and NaN");
+    const Matrix quarter = Matrix::FromRotationAndOrigin({ 0, 16384, 0 }, { 1, 2, 3 });
+    Expect(std::fabs(quarter.m[0][1] - 1.0f) < 1e-6f && std::fabs(quarter.m[1][0] + 1.0f) < 1e-6f && quarter.m[3][2] == 3.0f, "a quarter turn");
+    std::printf("%d failure(s)\n", g_failures);
+    return g_failures ? 1 : 0;
+}

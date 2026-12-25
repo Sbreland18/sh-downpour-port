@@ -53,3 +53,6 @@ endif()
 
 # Shared runtime (one instance per title, see runtime/CMakeLists.txt).
 add_subdirectory(runtime)
+
+# The game as ordinary C++ (Phase 8, native/README.md).
+add_subdirectory(native)

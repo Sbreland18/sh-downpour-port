@@ -1,0 +1,23 @@
+# The original functions (guest addresses in this title) that native/ replaces. Read by tools/coverage_map.py.
+# state: written | verified | in use
+
+[[subsystem]]
+name = "Core: memory, text and maths"
+state = "verified"
+files = ["core/array_growth.cpp", "core/text.cpp", "core/scalar_math.cpp", "core/vector_math.cpp"]
+test = "native_parity"
+functions = [
+    "823013D8", # ArrayCapacityFor
+    "82343A08", # Vector::Normalize
+    "82343A70", # Matrix::FromRotationAndOrigin
+    "82FE49E8", # Exp
+    "82FE4C88", # Floor
+    "82FE5098", # TextLength
+    "82FE5408", # FindText
+    "82FE62E8", # Sin
+    "82FE63C8", # Cos
+    "82FE6748", # Ceil
+    "82FE97A0", # memcpy: std::memcpy
+    "82FE9CD0", # memset: std::memset
+    "832C0050", # the sine table's setup
+]

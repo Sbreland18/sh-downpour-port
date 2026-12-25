@@ -1,0 +1,34 @@
+#pragma once
+// The engine's vectors, rotations and matrices.
+
+#include <array>
+#include <cstdint>
+
+namespace Native
+{
+    struct Vector
+    {
+        float x = 0, y = 0, z = 0;
+
+        // Makes the length 1. False, and unchanged, when the squared length is not above `tolerance`.
+        bool Normalize(float tolerance = 1.0e-8f);
+    };
+
+    // Angles in the engine's units: 65,536 to a full turn.
+    struct Rotator
+    {
+        int32_t pitch = 0, yaw = 0, roll = 0;
+    };
+
+    // Rows are the X, Y and Z axes and the origin.
+    struct Matrix
+    {
+        std::array<std::array<float, 4>, 4> m{};
+
+        static Matrix FromRotationAndOrigin(const Rotator& rotation, const Vector& origin);
+    };
+
+    // Sine and cosine of an angle in engine units, from a table of 16,384 steps (the angle's low two bits are ignored).
+    float SinOfAngle(int32_t angle);
+    float CosOfAngle(int32_t angle);
+}
