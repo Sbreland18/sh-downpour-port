@@ -35,3 +35,10 @@ state = "written"
 files = ["script/script_code.cpp"]
 test = "native_package"
 functions = []
+
+[[subsystem]]
+name = "Classes, variables and their places in memory"
+state = "written"
+files = ["script/definitions.cpp", "script/script_program.cpp"]
+test = "native_layouts"
+functions = [] # compared as a whole: UStruct::Link (8231AE78) and the properties' Link functions

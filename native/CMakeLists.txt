@@ -6,7 +6,9 @@ add_library(DownpourNative STATIC
     core/text.cpp
     core/vector_math.cpp
     package/package.cpp
+    script/definitions.cpp
     script/script_code.cpp
+    script/script_program.cpp
     "${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.cpp" # host code without guest dependencies
 )
 target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/package"
@@ -39,4 +41,13 @@ if(NOT DOWNPOUR_HOST_ONLY AND TARGET DownpourRecompLib)
     target_link_libraries(NativeParityTest PRIVATE DownpourNative DownpourKernel)
     add_test(NAME native_parity COMMAND NativeParityTest "${DOWNPOUR_SOURCE_ROOT}/downpour/default_unpacked.xex")
     set_tests_properties(native_parity PROPERTIES SKIP_RETURN_CODE 77)
+
+    # Where the variables sit, against the running original.
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND AND TARGET DownpourHeadless)
+        add_test(NAME native_layouts COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/check_layouts.py" $<TARGET_FILE:NativePackageList>
+            "${DOWNPOUR_SOURCE_ROOT}/downpour/game" "${CMAKE_CURRENT_BINARY_DIR}/layouts.mem" $<TARGET_FILE:DownpourHeadless>
+            "${DOWNPOUR_SOURCE_ROOT}/downpour/default_unpacked.xex")
+        set_tests_properties(native_layouts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endif()
 endif()

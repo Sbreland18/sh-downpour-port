@@ -2,6 +2,7 @@
 // numbers, a script function, and damaged files, which must be refused and not crash.
 
 #include "package.h"
+#include "definitions.h"
 #include "script_code.h"
 
 #include <cstdio>
@@ -180,6 +181,42 @@ int main()
         decoded += q && Native::ReadScriptCode(*q, q->Exports()[1], error) ? 1 : 0;
     }
     Expect(decoded > 0, "200,000 damaged functions are survived");
+
+    // A class without code, one function, one component and one interface.
+    Writer w;
+    w.U32(0), w.U32(0), w.U32(0), w.U32(1), w.U32(0), w.U32(0); // next, parent, child; no code
+    w.U32(5), w.U32(0xFFFF0000), w.U32(9);                      // probe mask; label table and half the state's flags; class flags
+    w.bytes.insert(w.bytes.end() - 4, { 0, 7 });                // the other half
+    w.U32(0), w.Name(3);
+    for (int i = 0; i < 2; i++)
+        w.U32(1), i ? w.U32(uint32_t(-1)) : w.Name(0), w.U32(1);
+    w.Name(3), w.U32(1);
+    // The functions come before the class flags.
+    std::vector<uint8_t> functions;
+    {
+        Writer f2;
+        f2.U32(1), f2.Name(0), f2.U32(2);
+        functions = f2.bytes;
+    }
+    w.bytes.insert(w.bytes.begin() + 24 + 10, functions.begin(), functions.end());
+    const auto c = Native::Package::Parse(MakePackage("Other", w.bytes), error);
+    const auto d = c ? Native::ReadDefinition(*c, c->Exports()[0], error) : std::nullopt;
+    if (!d)
+        std::printf("%s\n", error.c_str());
+    const auto* cls = d ? std::get_if<Native::ClassDefinition>(&d->what) : nullptr;
+    Expect(cls && d->first_child == 1 && cls->state.probe_mask == 5 && cls->state.flags == 7 && cls->state.functions.size() == 1 && cls->state.functions[0].second == 2 &&
+               cls->flags == 9 && cls->components.size() == 1 && cls->interfaces.size() == 1 && cls->default_object == 1,
+           "a class is read");
+    size_t classes = 0;
+    for (int i = 0; i < 200000; i++)
+    {
+        std::vector<uint8_t> bad = w.bytes;
+        for (uint32_t k = 1 + random() % 3; k > 0; k--)
+            bad[random() % bad.size()] = uint8_t(random());
+        const auto q = Native::Package::Parse(MakePackage("Other", bad), error);
+        classes += q && Native::ReadDefinition(*q, q->Exports()[0], error) ? 1 : 0;
+    }
+    Expect(classes > 0, "200,000 damaged classes are survived");
     std::printf("%d failure(s)\n", g_failures);
     return g_failures ? 1 : 0;
 }

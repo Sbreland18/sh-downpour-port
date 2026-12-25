@@ -49,9 +49,17 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 | :--- | :--- | :--- |
 | Package reader (`native/package/`) | Unpacks the title's `.xxx` packages and reads their names, imports, exports and object data | Opens all 1,293 packages (7.0 GB unpacked, 42 s). `tools/check_packages.py`: same bytes and tables as `tools/upk.py`, which has its own decoder, on all 1,293. `native_package`: 200,000 damaged packages survived, every shortened one refused |
 | Script code reader (`native/script/`) | Turns the bytecode of functions, states, classes and structures into a tree of instructions | `NativePackageList --scripts`: all 12,590 blocks (8,065 not empty, 153,191 instructions) end exactly on both stored sizes, and every jump lands on an instruction. `native_package`: 200,000 damaged functions survived. Whether each instruction *means* what its name says is only shown by running it |
+| Classes and variables (`native/script/definitions`, `script_program`) | Reads what the scripts declare, and works out the size of each type and the place of each variable | All 50,902 definitions read to their last byte; the member lists of all 10,224 owners end. `native_layouts` compares with the running original: all 12,144 types and 35,422 variables of the 17 script packages have the same size, alignment, offset and bit. 89 types exist only in the executable and are not compared |
 
 The first comparison failed in `upk.py`: its decoder expected a padding byte that the console's encoder leaves out after an uncompressed
 block of odd size. The C++ decoder already allowed for that.
+
+How the original places variables, as its own code and memory show (`UStruct::Link`, sub_8231AE78): a type starts where its parent ends;
+neighbouring Bools share a word from the highest bit down, but each Bool parameter of a function has a word of its own; `Vector4`, `Plane`,
+`Quat`, `Matrix` and `SHVector` are aligned to 16 bytes, everything else to at least 4; and the four bytes of `Color` run backwards.
+
+`--save-memory FILE` makes the reference build write its memory when its time is up; `tools/live_objects.py` finds the engine's objects in
+such a file (64,410 at the front end). These files hold game data and stay in `build/`.
 
 Nothing native is used by the running game yet, so every subsystem still depends on the recompiled code.
 

@@ -5,6 +5,7 @@
 //
 // Options: [path\to\default_unpacked.xex] [--log boot.log] [--timeout seconds] [--trace]
 //          [--game-dir source/downpour/game] [--save-dir dir] [--mods-dir dir] [--watch hexaddr] [--dump [*]hexaddr[+off][:count]]...
+//          [--save-memory FILE] (the title's memory when the watchdog fires, for tools/live_objects.py)
 //          [--trace-call hexaddr]... [--trace-lr hexaddr]... [--trace-lr-unique] [--exit-after-swaps N] [--exit-on-open text] [--census-registers]
 //          [--press [PLAYER:]BUTTON[+BUTTON]@seconds[:hold]]... (debug input script, kernel_input.cpp)
 //          [--mouse DX,DY@seconds[:over]]... (debug mouse motion in counts, kernel_input.cpp)
@@ -157,6 +158,54 @@ namespace
     // --dump ADDR[:COUNT]: guest u32s logged when the watchdog fires. ADDR may be *ADDR+OFF
     // to follow a pointer first (e.g. *4010F278+0 dumps the object that word points to).
     std::vector<std::string> g_dumps;
+
+    // --save-memory FILE: the image, every virtual allocation and the physical memory in use, each as big-endian address and size and then
+    // its bytes. Raw memory holds the game's own data: such files belong in build/ (git-ignored) only.
+    std::string g_memory_file;
+
+    void SaveMemory(const std::string& path)
+    {
+        FILE* f = nullptr;
+        if (fopen_s(&f, path.c_str(), "wb") != 0 || !f)
+        {
+            LOG_KERNEL(ERROR, "--save-memory: cannot write %s", path.c_str());
+            return;
+        }
+        bool ok = true;
+        uint64_t total = 0;
+        const auto put = [&](uint32_t address, uint32_t size) {
+            uint8_t head[8];
+            for (int i = 0; i < 4; i++)
+            {
+                head[i] = uint8_t(address >> (24 - 8 * i));
+                head[4 + i] = uint8_t(size >> (24 - 8 * i));
+            }
+            ok = ok && fwrite(head, 1, sizeof(head), f) == sizeof(head) && fwrite(GuestMemory::Base() + address, 1, size, f) == size;
+            total += size;
+        };
+        put(GuestMemory::XexImageInfo().base, GuestMemory::XexImageInfo().size);
+        for (uint64_t a = GuestMemory::kSmallPageBegin; a < GuestMemory::kHeapEnd;)
+        {
+            uint32_t start = 0, size = 0;
+            if (GuestMemory::FindAllocation(uint32_t(a), &start, &size) && size != 0)
+            {
+                put(start, size);
+                a = (uint64_t(start) + size + 0xFFF) & ~0xFFFull;
+            }
+            else
+                a += 0x1000;
+        }
+        // Physical memory through its first view: runs of 1 MB that are not all zero.
+        constexpr uint32_t kRun = 1u << 20;
+        for (uint32_t a = 0; a < GuestMemory::kPhysicalSize; a += kRun)
+        {
+            const uint8_t* p = GuestMemory::Base() + 0xA0000000u + a;
+            if (p[0] != 0 || memcmp(p, p + 1, kRun - 1) != 0)
+                put(0xA0000000u + a, kRun);
+        }
+        ok = fclose(f) == 0 && ok;
+        LOG_KERNEL(INFO, "--save-memory: %llu MB to %s%s", static_cast<unsigned long long>(total >> 20), path.c_str(), ok ? "" : " FAILED");
+    }
 }
 
 int Runner::Load(int argc, char** argv, const char* runner_name, uint32_t default_timeout_s, uint32_t* entry_out)
@@ -182,6 +231,8 @@ int Runner::Load(int argc, char** argv, const char* runner_name, uint32_t defaul
             watch = uint32_t(strtoul(argv[++i], nullptr, 16));
         else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc)
             g_dumps.push_back(argv[++i]);
+        else if (strcmp(argv[i], "--save-memory") == 0 && i + 1 < argc)
+            g_memory_file = argv[++i];
         else if (strcmp(argv[i], "--trace-call") == 0 && i + 1 < argc)
             g_traced.emplace_back(uint32_t(strtoul(argv[++i], nullptr, 16)), nullptr);
         else if (strcmp(argv[i], "--trace-lr") == 0 && i + 1 < argc)
@@ -319,6 +370,8 @@ void Runner::ReportTimeoutAndExit()
         for (uint32_t k = 0; k < count && k < 256; k++)
             LOG_KERNEL(ERROR, "  dump [0x%08X] = %08X", a + 4 * k, GuestMemory::Read32(a + 4 * k));
     }
+    if (!g_memory_file.empty())
+        SaveMemory(g_memory_file);
     LOG_KERNEL(INFO, "Stopping after %u s", g_timeout_ms / 1000);
     Kernel::EndProcess(4);
 }

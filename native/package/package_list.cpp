@@ -1,11 +1,15 @@
 // Reads packages and prints one line for each: a check of the native reader against tools/upk.py
 // (tools/check_packages.py), and a quick look at a package. With --objects it lists what is inside.
 //
-// Usage: NativePackageList [--objects] [--scripts] <package or folder>...
-// --scripts decodes all script code instead, and prints how much there is and what could not be decoded.
+// Usage: NativePackageList [--objects] [--scripts] [--layouts] <package or folder>...
+// --scripts decodes all script code and definitions instead, and prints how much there is and what could not be decoded.
+// --layouts prints where each variable of each type sits, as tools/live_objects.py does for the running original
+// (tools/check_layouts.py compares the two).
 
+#include "definitions.h"
 #include "package.h"
 #include "script_code.h"
+#include "script_program.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -49,6 +53,7 @@ namespace
     {
         size_t blocks = 0, with_code = 0, instructions = 0, failed = 0;
         size_t used[256] = {};
+        size_t definitions = 0, definitions_failed = 0, broken_chains = 0, chains = 0, members = 0;
 
         void Count(const std::vector<Native::Instruction>& list)
         {
@@ -59,11 +64,41 @@ namespace
                 Count(i.operands);
             }
         }
+        // The members of one owner form a list: each says who owns it, and the list must end.
+        void Chain(const Native::Package& package, Native::ObjectReference owner, const Native::Definition& d)
+        {
+            if (d.first_child == 0)
+                return;
+            chains++;
+            std::string error;
+            size_t steps = 0;
+            for (Native::ObjectReference r = d.first_child; r != 0; steps++)
+            {
+                const auto child = r > 0 ? Native::ReadDefinition(package, package.Exports()[size_t(r) - 1], error) : std::nullopt;
+                if (!child || package.Exports()[size_t(r) - 1].outer != owner || steps > package.Exports().size())
+                {
+                    broken_chains++;
+                    return;
+                }
+                members++;
+                r = child->next;
+            }
+        }
         void Add(const std::string& file, const Native::Package& package)
         {
             for (size_t i = 0; i < package.Exports().size(); i++)
             {
                 const auto& e = package.Exports()[i];
+                if (Native::IsDefinition(package, e))
+                {
+                    definitions++;
+                    std::string error;
+                    const auto d = Native::ReadDefinition(package, e, error);
+                    if (d)
+                        Chain(package, Native::ObjectReference(i) + 1, *d);
+                    else if (definitions_failed++ < 20)
+                        std::printf("%s %s %s: %s\n", file.c_str(), Printable(package.ClassName(e)).c_str(), Printable(package.Path(Native::ObjectReference(i) + 1)).c_str(), error.c_str());
+                }
                 if (!Native::HasScriptCode(package, e))
                     continue;
                 blocks++;
@@ -80,9 +115,38 @@ namespace
     };
 }
 
+namespace
+{
+    int PrintLayouts(Native::ScriptProgram& program)
+    {
+        int failed = 0;
+        for (const auto& [id, d] : program.All())
+        {
+            const std::string kind = Printable(program.Kind(id));
+            if (kind != "Class" && kind != "ScriptStruct" && kind != "Function" && kind != "State")
+                continue;
+            try
+            {
+                const Native::TypeLayout& layout = program.Layout(id);
+                std::printf("type %s %s %u %u\n", kind.c_str(), Printable(program.Path(id)).c_str(), layout.size, layout.alignment);
+                for (const auto& v : layout.variables)
+                    std::printf(" %s %s %u %u %u %08X\n", Printable(program.Kind(v.variable)).c_str(), Printable(program.Name(v.variable)).c_str(), v.offset, v.element_size,
+                                v.count, v.bit);
+            }
+            catch (const std::exception& e)
+            {
+                std::fprintf(stderr, "%s: %s\n", Printable(program.Path(id)).c_str(), e.what());
+                failed++;
+            }
+        }
+        return failed;
+    }
+}
+
 int main(int argc, char** argv)
 {
-    bool objects = false, scripts = false;
+    bool objects = false, scripts = false, layouts = false;
+    Native::ScriptProgram program;
     ScriptCount count;
     std::vector<std::filesystem::path> files;
     for (int i = 1; i < argc; i++)
@@ -91,6 +155,8 @@ int main(int argc, char** argv)
             objects = true;
         else if (!std::strcmp(argv[i], "--scripts"))
             scripts = true;
+        else if (!std::strcmp(argv[i], "--layouts"))
+            layouts = true;
         else if (std::filesystem::is_directory(argv[i]))
         {
             for (const auto& e : std::filesystem::recursive_directory_iterator(argv[i]))
@@ -105,11 +171,20 @@ int main(int argc, char** argv)
     for (const auto& file : files)
     {
         std::string error;
-        const auto package = Native::Package::Load(file, error);
+        auto package = Native::Package::Load(file, error);
         if (!package)
         {
             std::printf("%s FAILED: %s\n", file.filename().string().c_str(), error.c_str());
             failed++;
+            continue;
+        }
+        if (layouts)
+        {
+            if (!program.Add(file.stem().u16string(), std::move(*package), error))
+            {
+                std::fprintf(stderr, "%s: %s\n", file.filename().string().c_str(), error.c_str());
+                failed++;
+            }
             continue;
         }
         if (scripts)
@@ -138,6 +213,8 @@ int main(int argc, char** argv)
                     package->Imports().size(), package->Exports().size(), package->Bytes().size(), static_cast<unsigned long long>(bytes.value),
                     static_cast<unsigned long long>(text.value));
     }
+    if (layouts)
+        failed += PrintLayouts(program);
     if (scripts)
     {
         std::printf("%zu blocks of script (%zu not empty), %zu instructions, %zu not decoded\nkinds:", count.blocks, count.with_code, count.instructions, count.failed);
@@ -145,7 +222,9 @@ int main(int argc, char** argv)
             if (count.used[op])
                 std::printf(" %02x:%zu", unsigned(op), count.used[op]);
         std::printf("\n");
-        failed += count.failed ? 1 : 0;
+        std::printf("%zu definitions, %zu not read; %zu owners with %zu members in all, %zu broken lists\n", count.definitions, count.definitions_failed, count.chains, count.members,
+                    count.broken_chains);
+        failed += count.failed || count.definitions_failed || count.broken_chains ? 1 : 0;
     }
     std::fprintf(stderr, "%zu packages, %d failed\n", files.size(), failed);
     return failed ? 1 : 0;
