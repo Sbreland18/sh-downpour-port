@@ -1,4 +1,5 @@
 #include "components.h"
+#include "sounds.h"
 
 #include "scalar_math.h"
 
@@ -339,7 +340,7 @@ namespace Native
                 if (owner)
                     Add(m, *owner, u"AllComponents", c);
                 if (kind == Kind::Sound && Field<bool>(m, c, u"bAutoPlay")) // 8250B968
-                    throw NotWritten("a sound that plays when it enters");
+                    StartSound(m, state, c);
                 return;
             }
             if (kind == Kind::Mesh)
@@ -402,22 +403,6 @@ namespace Native
         }
 
         // Function 300: 8244A910, 824ABB88
-        // 8250BB88: a sound is as if it had never been played.
-        void Rewind(ScriptMachine& m, ScriptObject& c)
-        {
-            if (Field<bool>(m, c, u"bWasPlaying"))
-                throw NotWritten("halting a playing sound");
-            for (const char16_t* zero : { u"PlaybackTime", u"LastOcclusionCheckTime", u"OcclusionCheckInterval", u"FadeInStartTime", u"FadeOutStartTime", u"AdjustVolumeStartTime" })
-                Field<float>(m, c, zero) = 0.0f;
-            for (const char16_t* never : { u"FadeInStopTime", u"FadeOutStopTime", u"AdjustVolumeStopTime" })
-                Field<float>(m, c, never) = -1.0f;
-            for (const char16_t* full : { u"FadeInTargetVolume", u"FadeOutTargetVolume", u"AdjustVolumeTargetVolume", u"CurrAdjustVolumeTargetVolume", u"SourceInteriorVolume", u"SourceInteriorLPF",
-                                          u"CurrentInteriorVolume", u"CurrentInteriorLPF" })
-                Field<float>(m, c, full) = 1.0f;
-            const Members updated = Inside(m, c, u"LastUpdateTime");
-            updated.Get<int32_t>(u"A") = updated.Get<int32_t>(u"B") = 0;
-        }
-
         // `returns`: only while something about it changes.
         void Leave(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind, bool returns)
         {
@@ -441,7 +426,7 @@ namespace Native
                     Remove(m, *lights, u"AffectedComponents", c);
             }
             if (kind == Kind::Sound && !returns && (!owner || Field<bool>(m, c, u"bStopWhenOwnerDestroyed"))) // 8250BA90
-                Rewind(m, c);
+                RewindSound(m, state, c);
             Field<bool>(m, c, u"bAttached") = false;
             if (owner)
                 Remove(m, *owner, u"AllComponents", c);
@@ -510,26 +495,6 @@ namespace Native
             uint32_t m_scene = 0;
             bool m_active = false;
         };
-
-        // 824ABFF0
-        void DetachFromAny(ScriptMachine& m, EngineState& state, ScriptObject& c)
-        {
-            if (!Field<bool>(m, c, u"bAttached"))
-                return;
-            ScriptObject* owner = OwnerOf(m, c);
-            if (!owner)
-                return DetachComponent(m, state, c);
-            if (Remove(m, *owner, u"Components", c) > 0) // 826C8AD8
-                DetachComponent(m, state, c);
-            if (!Field<bool>(m, c, u"bAttached"))
-                return;
-            if (!(owner = OwnerOf(m, c)))
-                throw ScriptError("a component in the world without its actor");
-            const ScriptArray& all = Field<ScriptArray>(m, *owner, u"AllComponents");
-            for (int32_t i = 0; i < all.count; i++)
-                if (ScriptObject* o = reinterpret_cast<ScriptObject**>(all.data)[i]; o && Is(m, *o, u"Engine.SkeletalMeshComponent"))
-                    throw NotWritten("a component on a mesh with bones");
-        }
 
         // 824AC0A8
         void Renew(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject& owner, const Matrix& parent)
@@ -605,6 +570,31 @@ namespace Native
             Leave(m, state, c, KindOf(m, c), returns);
         Field<uint32_t>(m, c, u"Scene") = 0;
         OwnerOf(m, c) = nullptr;
+    }
+
+    void DetachFrom(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& c)
+    {
+        if (Remove(m, actor, u"Components", c) > 0)
+            DetachComponent(m, state, c);
+    }
+
+    // 824ABFF0
+    void DetachFromAny(ScriptMachine& m, EngineState& state, ScriptObject& c)
+    {
+        if (!Field<bool>(m, c, u"bAttached"))
+            return;
+        ScriptObject* owner = OwnerOf(m, c);
+        if (!owner)
+            return DetachComponent(m, state, c);
+        DetachFrom(m, state, *owner, c);
+        if (!Field<bool>(m, c, u"bAttached"))
+            return;
+        if (!(owner = OwnerOf(m, c)))
+            throw ScriptError("a component in the world without its actor");
+        const ScriptArray& all = Field<ScriptArray>(m, *owner, u"AllComponents");
+        for (int32_t i = 0; i < all.count; i++)
+            if (ScriptObject* o = reinterpret_cast<ScriptObject**>(all.data)[i]; o && Is(m, *o, u"Engine.SkeletalMeshComponent"))
+                throw NotWritten("a component on a mesh with bones");
     }
 
     // 824AB420, 82746F38, 8251D210

@@ -70,6 +70,13 @@ namespace Native
     void SetOwner(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* owner);       // 824A7F68
     void FindTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor);            // 824A6390, for actors that find nothing to touch
 
+    // Bit 61 of the object's flags: nothing refers to it any more when the scripts look.
+    inline void MarkGone(ScriptMachine& m, ScriptObject& o)
+    {
+        Inside(m, o, u"ObjectFlags").Get<uint32_t>(u"A") |= 1u << 29;
+        o.pending_kill = true;
+    }
+
     void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to);
     void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore);
     bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor);

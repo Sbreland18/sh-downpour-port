@@ -501,6 +501,7 @@ namespace Native
         if (name == ScriptName{}) // 823742B0
         {
             name.index = m_names.Index(m_program.Name(cls));
+            m_named.push_back(cls);
             do
                 name.number = uint32_t(++LastNumber(cls));
             while (m_by_path.contains(Folded(path_of(name))));

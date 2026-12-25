@@ -3,6 +3,7 @@
 
 #include "films.h"
 #include "components.h"
+#include "sounds.h"
 #include "text.h"
 
 #include <algorithm>
@@ -767,8 +768,108 @@ namespace Native::Steps
             Field<bool>(m, world, u"bNetDirty") = Field<bool>(m, world, u"bForceNetUpdate") = true;
         }
 
+        struct Note
+        {
+            float time, volume, pitch;
+            ScriptObject* sound;
+        };
+
+        // How many of a track's sounds have begun, and which one sounds; backwards, each begins at its time and lasts until the one before it
+        int32_t Begun(const Entries<Note>& notes, float time, bool backwards)
+        {
+            int32_t i = backwards ? notes.count : -1;
+            if (backwards)
+                while (i > 0 && !(notes[i - 1].time <= time))
+                    i--;
+            else
+                while (i < notes.count - 1 && !(notes[i + 1].time >= time))
+                    i++;
+            return i;
+        }
+        const Note& NoteAt(const Entries<Note>& notes, float time, bool backwards) // 825E11C0
+        {
+            const int32_t i = Begun(notes, time, backwards);
+            return backwards && i == notes.count ? notes.Last() : notes[std::max(i, 0)];
+        }
+
+        // 825E1380
+        void PlaySounds(ScriptMachine& m, EngineState& state, ScriptObject* film, ScriptObject& group, ScriptObject& track, ScriptObject& instance, float time, bool jump)
+        {
+            const auto notes = Keys<Note>(m, track, u"Sounds");
+            if (notes.count <= 0)
+                return;
+            ScriptObject &definition = *Field<ScriptObject*>(m, group, u"Group"), *actor = ActorOf(m, group);
+            const bool for_players = Is(m, definition, u"Engine.InterpGroupDirector"), backwards = Flag(m, track, u"bPlayOnReverse");
+            ScriptObject* player = for_players && actor ? As(m, actor, u"Engine.PlayerController") : nullptr;
+            const bool heard = !player || As(m, Field<ScriptObject*>(m, *player, u"Player"), u"Engine.LocalPlayer"); // function 888: 82541408
+            float &before = Field<float>(m, instance, u"LastUpdatePosition"), volume = 1.0f, pitch = 1.0f;
+            const auto sound = [&]() -> ScriptObject*& { return Field<ScriptObject*>(m, instance, u"PlayAudioComp"); };
+            if ((backwards ? time < before : time > before) && !jump && heard)
+            {
+                const Note& note = NoteAt(notes, time, backwards);
+                const Vector louder = At(CurveOf<Vector>(m, track, u"VectorTrack"), time, Vector{ 1.0f, 1.0f, 1.0f });
+                volume = louder.x * note.volume, pitch = louder.y * note.pitch;
+                if (Begun(notes, before, backwards) != Begun(notes, time, backwards))
+                {
+                    if (sound())
+                    {
+                        HaltSound(m, state, *sound());
+                        HaltSound(m, state, *sound());
+                        Field<ScriptObject*>(m, *sound(), u"SoundCue") = note.sound;
+                        Field<float>(m, *sound(), u"VolumeMultiplier") = volume;
+                        Field<float>(m, *sound(), u"PitchMultiplier") = pitch;
+                        StartSound(m, state, *sound());
+                    }
+                    else if ((sound() = MakeSound(m, state, note.sound, actor, false, false)))
+                    {
+                        if (!actor || for_players)
+                            Field<bool>(m, *sound(), u"bAllowSpatialization") = false;
+                        StartSound(m, state, *sound());
+                    }
+                }
+            }
+            else if (sound() && Flag(m, *sound(), u"bWasPlaying") && !Flag(m, *sound(), u"bFinished"))
+                HaltSound(m, state, *sound());
+
+            // The film's own volume: 825D36C8, 825D7CC8
+            ScriptObject *data = film ? Field<ScriptObject*>(m, *film, u"InterpData") : nullptr, *director = nullptr;
+            for (ScriptObject* one : data ? All(m, *data, u"InterpGroups") : std::vector<ScriptObject*>{})
+                if (one && Is(m, *one, u"Engine.InterpGroupDirector"))
+                    director = one;
+            for (ScriptObject* one : director ? All(m, *director, u"InterpTracks") : std::vector<ScriptObject*>{})
+                if (one && Is(m, *one, u"Engine.InterpTrackAudioMaster") && !Flag(m, *one, u"bDisableTrack"))
+                {
+                    const Vector all = At(CurveOf<Vector>(m, *one, u"VectorTrack"), time, Vector{ 1.0f, 1.0f, 0.0f });
+                    volume *= all.x, pitch *= all.y;
+                    break;
+                }
+            if (sound())
+            {
+                Field<float>(m, *sound(), u"VolumeMultiplier") = volume;
+                Field<float>(m, *sound(), u"PitchMultiplier") = pitch;
+                Field<float>(m, *sound(), u"SubtitlePriority") = Flag(m, track, u"bSuppressSubtitles") ? 0.0f : 10000.0f;
+            }
+            before = time;
+        }
+
+        // 825E1A78
+        void EndSound(ScriptMachine& m, EngineState& state, ScriptObject& track, ScriptObject& instance)
+        {
+            ScriptObject*& sound = Field<ScriptObject*>(m, instance, u"PlayAudioComp");
+            if (!sound)
+                return;
+            if (Flag(m, *sound, u"bWasPlaying") && !Flag(m, *sound, u"bFinished") && Flag(m, track, u"bContinueSoundOnMatineeEnd"))
+                Field<bool>(m, *sound, u"bAutoDestroy") = true;
+            else
+            {
+                HaltSound(m, state, *sound);
+                DetachFromAny(m, state, *sound);
+            }
+            sound = nullptr;
+        }
+
         // What each class of tracks does, by the original's functions 332 of a track and 292 and 296 of its instance.
-        enum class Kind { Nothing, Move, Event, Visibility, Property, Director, Fade, ColorScale, Slomo };
+        enum class Kind { Nothing, Move, Event, Visibility, Property, Director, Fade, ColorScale, Slomo, Sound };
         Kind KindOf(ScriptMachine& m, ScriptObject& track)
         {
             const auto is = [&](const char16_t* cls) { return Is(m, track, cls); };
@@ -789,6 +890,8 @@ namespace Native::Steps
                 return Kind::ColorScale;
             if (is(u"Engine.InterpTrackSlomo"))
                 return Kind::Slomo;
+            if (is(u"Engine.InterpTrackSound"))
+                return Kind::Sound;
             const std::u16string name = m.Program().Name(track.type->id);
             throw NotWritten("a film's " + std::string(name.begin(), name.end()));
         }
@@ -839,6 +942,7 @@ namespace Native::Steps
                 {
                 case Kind::Move: StartMove(m, *track, *made, false); break;
                 case Kind::Event: // 82C53FF8
+                case Kind::Sound:
                     if (ScriptObject* film = FilmOf(m, group))
                         Field<float>(m, *made, u"LastUpdatePosition") = Field<float>(m, *film, u"Position");
                     break;
@@ -865,6 +969,7 @@ namespace Native::Steps
                     break;
                 case Kind::Director: EndDirect(m, instance); break;
                 case Kind::Fade: EndFade(m, track, instance); break;
+                case Kind::Sound: EndSound(m, state, track, instance); break;
                 case Kind::ColorScale: ScaleColors(m, Field<ScriptObject*>(m, group, u"GroupActor"), { 1.0f, 1.0f, 1.0f }, false); break;
                 case Kind::Slomo: // 825DF470
                     if (ScriptObject* world = WorldToSlow(m, state, instance))
@@ -907,6 +1012,7 @@ namespace Native::Steps
                 case Kind::Property: return ChangeProperty(m, state, track, instance, time);
                 case Kind::Director: return Direct(m, *film, track, instance, time);
                 case Kind::Fade: return FadeTo(m, state, track, instance, time, jump);
+                case Kind::Sound: return PlaySounds(m, state, film, group, track, instance, time, jump);
                 case Kind::ColorScale: return ScaleColors(m, ActorOf(m, group), At(CurveOf<Vector>(m, track, u"VectorTrack"), time, Vector{ 1.0f, 1.0f, 1.0f }), true);
                 case Kind::Slomo: // 825DF218
                     if (ScriptObject* world = WorldToSlow(m, state, instance))

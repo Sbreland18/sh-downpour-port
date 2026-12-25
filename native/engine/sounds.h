@@ -1,0 +1,14 @@
+#pragma once
+// Sound components: how one starts, ends, and is made. What is heard of them is the audio device's work.
+
+#include "fields.h"
+
+namespace Native
+{
+    void StartSound(ScriptMachine& m, EngineState& state, ScriptObject& sound);  // 8250BF20
+    void HaltSound(ScriptMachine& m, EngineState& state, ScriptObject& sound);   // 8250C080
+    void RewindSound(ScriptMachine& m, EngineState& state, ScriptObject& sound); // 8250BB88: it is as if it had never been played
+
+    // 8250AE70: a new one at an actor, which plays a cue; none if there is no sound, or the actor is leaving.
+    ScriptObject* MakeSound(ScriptMachine& m, EngineState& state, ScriptObject* cue, ScriptObject* actor, bool plays, bool stops_with_actor);
+}
