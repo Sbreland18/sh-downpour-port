@@ -83,7 +83,7 @@ namespace Rhi::Vulkan
         void ImageBarrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to, VkPipelineStageFlags2 src_stage,
                           VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access)
         {
-            VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+            VkImageMemoryBarrier2 b = VkStruct<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
             b.srcStageMask = src_stage;
             b.srcAccessMask = src_access;
             b.dstStageMask = dst_stage;
@@ -93,7 +93,7 @@ namespace Rhi::Vulkan
             b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             b.image = image;
             b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-            VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            VkDependencyInfo di = VkStruct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
             di.imageMemoryBarrierCount = 1;
             di.pImageMemoryBarriers = &b;
             vkCmdPipelineBarrier2(cb, &di);
@@ -101,12 +101,12 @@ namespace Rhi::Vulkan
         void MemoryBarrier(VkCommandBuffer cb, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
                            VkAccessFlags2 dst_access)
         {
-            VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            VkMemoryBarrier2 b = VkStruct<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
             b.srcStageMask = src_stage;
             b.srcAccessMask = src_access;
             b.dstStageMask = dst_stage;
             b.dstAccessMask = dst_access;
-            VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            VkDependencyInfo di = VkStruct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
             di.memoryBarrierCount = 1;
             di.pMemoryBarriers = &b;
             vkCmdPipelineBarrier2(cb, &di);
@@ -120,7 +120,7 @@ namespace Rhi::Vulkan
             {
                 if (vkCmdBeginDebugUtilsLabelEXT == nullptr)
                     return;
-                VkDebugUtilsLabelEXT label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+                VkDebugUtilsLabelEXT label = VkStruct<VkDebugUtilsLabelEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT);
                 label.pLabelName = name;
                 vkCmdBeginDebugUtilsLabelEXT(cb, &label);
             }
@@ -199,13 +199,13 @@ namespace Rhi::Vulkan
                     {NTC_BINDING_IMAGE_DIFF_INPUT_TEXTURE_B, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
                     {NTC_BINDING_IMAGE_DIFF_OUTPUT_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
                 auto set_layout = [&](const VkDescriptorSetLayoutBinding* b, uint32_t n, VkDescriptorSetLayout& layout) {
-                    VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+                    VkDescriptorSetLayoutCreateInfo ci = VkStruct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
                     ci.bindingCount = n;
                     ci.pBindings = b;
                     return vkCreateDescriptorSetLayout(m_device, &ci, nullptr, &layout) == VK_SUCCESS;
                 };
                 auto pipeline_layout = [&](const VkDescriptorSetLayout* sets, uint32_t n, VkPipelineLayout& layout) {
-                    VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+                    VkPipelineLayoutCreateInfo ci = VkStruct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
                     ci.setLayoutCount = n;
                     ci.pSetLayouts = sets;
                     return vkCreatePipelineLayout(m_device, &ci, nullptr, &layout) == VK_SUCCESS;
@@ -229,11 +229,11 @@ namespace Rhi::Vulkan
                                                       {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
                                                       {VK_DESCRIPTOR_TYPE_SAMPLER, 1},
                                                       {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2}};
-                VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+                VkDescriptorPoolCreateInfo pi = VkStruct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
                 pi.maxSets = 4;
                 pi.poolSizeCount = uint32_t(std::size(sizes));
                 pi.pPoolSizes = sizes;
-                VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+                VkSamplerCreateInfo si = VkStruct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
                 si.magFilter = si.minFilter = VK_FILTER_LINEAR;
                 si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
                 si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -290,7 +290,7 @@ namespace Rhi::Vulkan
             bool MakeBuffer(Buffer& b, VkDeviceSize bytes, VkBufferUsageFlags usage, bool host, bool read_back)
             {
                 b.allocator = m_allocator;
-                VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+                VkBufferCreateInfo bi = VkStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
                 bi.size = std::max<VkDeviceSize>(bytes, 256);
                 bi.usage = usage;
                 VmaAllocationCreateInfo ai{};
@@ -310,7 +310,7 @@ namespace Rhi::Vulkan
             {
                 im.allocator = m_allocator;
                 im.device = m_device;
-                VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+                VkImageCreateInfo ci = VkStruct<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
                 ci.imageType = VK_IMAGE_TYPE_2D;
                 ci.format = format;
                 ci.extent = {width, height, 1};
@@ -324,7 +324,7 @@ namespace Rhi::Vulkan
                 ai.usage = VMA_MEMORY_USAGE_AUTO;
                 if (vmaCreateImage(m_allocator, &ci, &ai, &im.image, &im.allocation, nullptr) != VK_SUCCESS)
                     return false;
-                VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+                VkImageViewCreateInfo vi = VkStruct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
                 vi.image = im.image;
                 vi.viewType = view_type;
                 vi.format = format;
@@ -508,7 +508,7 @@ namespace Rhi::Vulkan
                 vkResetDescriptorPool(m_device, m_pool, 0);
                 VkDescriptorSet sets[4] = {};
                 const VkDescriptorSetLayout layouts[4] = {m_set_in, m_set_out, m_bc_set, m_diff_set};
-                VkDescriptorSetAllocateInfo dai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+                VkDescriptorSetAllocateInfo dai = VkStruct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
                 dai.descriptorPool = m_pool;
                 dai.descriptorSetCount = bc7 ? 4 : 2;
                 dai.pSetLayouts = layouts;
@@ -525,7 +525,7 @@ namespace Rhi::Vulkan
                 auto write_buffer = [&](VkDescriptorSet set, uint32_t binding, VkDescriptorType type, VkBuffer b, VkDeviceSize offset,
                                         VkDeviceSize range) {
                     buffer_infos.push_back({b, offset, range});
-                    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                    VkWriteDescriptorSet w = VkStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
                     w.dstSet = set;
                     w.dstBinding = binding;
                     w.descriptorCount = 1;
@@ -535,7 +535,7 @@ namespace Rhi::Vulkan
                 };
                 auto write_image = [&](VkDescriptorSet set, uint32_t binding, VkDescriptorType type, VkImageView view, VkImageLayout layout) {
                     image_infos.push_back({type == VK_DESCRIPTOR_TYPE_SAMPLER ? m_sampler : VK_NULL_HANDLE, view, layout});
-                    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                    VkWriteDescriptorSet w = VkStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
                     w.dstSet = set;
                     w.dstBinding = binding;
                     w.descriptorCount = 1;
@@ -723,7 +723,7 @@ namespace Rhi::Vulkan
                     error = "LibNTC gave no SPIR-V for the pass";
                     return false;
                 }
-                VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+                VkShaderModuleCreateInfo mi = VkStruct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
                 mi.codeSize = pass.computeShaderSize;
                 mi.pCode = static_cast<const uint32_t*>(pass.computeShader);
                 VkShaderModule module = VK_NULL_HANDLE;
@@ -732,8 +732,8 @@ namespace Rhi::Vulkan
                     error = "a LibNTC shader did not make a shader module";
                     return false;
                 }
-                VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-                ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+                VkComputePipelineCreateInfo ci = VkStruct<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
+                ci.stage = VkStruct<VkPipelineShaderStageCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
                 ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
                 ci.stage.module = module;
                 ci.stage.pName = "main";

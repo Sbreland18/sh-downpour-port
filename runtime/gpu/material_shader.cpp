@@ -153,7 +153,7 @@ MaterialShader MaterialShader::Read(const std::string& hlsl)
                 at = from + 11;
                 const int n = Number(line, at);
                 for (int c = 0; c < 4; ++c)
-                    regs[reg][c] = {Origin::Interpolator, uint8_t(n), uint8_t(c)};
+                    regs[reg][c] = {Origin::Interpolator, uint8_t(n), uint8_t(c), false, {}};
             }
             continue;
         }
@@ -204,7 +204,7 @@ MaterialShader MaterialShader::Read(const std::string& hlsl)
                 for (int i = 0; i < to.length && size_t(i) < swizzle.size(); ++i)
                     if (const int c = Component(swizzle[i]); c >= 0)
                     {
-                        result[i] = {Origin::Texel, uint8_t(fetches.size()), uint8_t(c)};
+                        result[i] = {Origin::Texel, uint8_t(fetches.size()), uint8_t(c), false, {}};
                         channels |= 1 << c;
                     }
                 f.colour = (channels & 7) == 7;

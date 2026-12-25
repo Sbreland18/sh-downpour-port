@@ -59,6 +59,8 @@
 
 namespace
 {
+    using Rhi::Vulkan::VkStruct;
+
     constexpr uint32_t kFramesInFlight = 3;
     // Frames the game thread may start ahead of the GPU (LatencySleep), as the D3D12 backend's
     // kMaxFrameLatency.
@@ -551,7 +553,7 @@ namespace
                 else if (n > kMaxFrameLatency)
                 {
                     const uint64_t value = n - kMaxFrameLatency;
-                    VkSemaphoreWaitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+                    VkSemaphoreWaitInfo wait = VkStruct<VkSemaphoreWaitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO);
                     wait.semaphoreCount = 1;
                     wait.pSemaphores = &m_frames_done;
                     wait.pValues = &value;
@@ -587,10 +589,10 @@ namespace
         {
             if (!m_anti_lag || vkAntiLagUpdateAMD == nullptr)
                 return;
-            VkAntiLagPresentationInfoAMD info{VK_STRUCTURE_TYPE_ANTI_LAG_PRESENTATION_INFO_AMD};
+            VkAntiLagPresentationInfoAMD info = VkStruct<VkAntiLagPresentationInfoAMD>(VK_STRUCTURE_TYPE_ANTI_LAG_PRESENTATION_INFO_AMD);
             info.stage = stage;
             info.frameIndex = frame;
-            VkAntiLagDataAMD data{VK_STRUCTURE_TYPE_ANTI_LAG_DATA_AMD};
+            VkAntiLagDataAMD data = VkStruct<VkAntiLagDataAMD>(VK_STRUCTURE_TYPE_ANTI_LAG_DATA_AMD);
             data.mode = m_anti_lag_on ? VK_ANTI_LAG_MODE_ON_AMD : VK_ANTI_LAG_MODE_OFF_AMD;
             data.maxFPS = 0; // no limit (the game's own frame cap applies)
             data.pPresentationInfo = &info;
@@ -732,9 +734,9 @@ namespace
         // own functions (Streamline's guide: test instances are not made through it).
         static bool NvidiaPresent()
         {
-            VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+            VkApplicationInfo app = VkStruct<VkApplicationInfo>(VK_STRUCTURE_TYPE_APPLICATION_INFO);
             app.apiVersion = VK_API_VERSION_1_3;
-            VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+            VkInstanceCreateInfo ci = VkStruct<VkInstanceCreateInfo>(VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO);
             ci.pApplicationInfo = &app;
             VkInstance probe = VK_NULL_HANDLE;
             if (vkCreateInstance(&ci, nullptr, &probe) != VK_SUCCESS)
@@ -810,9 +812,9 @@ namespace
                 return false;
             m_open = false;
 
-            VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+            VkCommandBufferSubmitInfo command = VkStruct<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
             command.commandBuffer = cb;
-            VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+            VkSemaphoreSubmitInfo wait = VkStruct<VkSemaphoreSubmitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO);
             wait.semaphore = f.acquired;
             // Only the present pass waits for the image (RecordPresent: its first barrier, then
             // colour attachment writes): the frame's own rendering, recorded before it in the
@@ -821,11 +823,11 @@ namespace
             wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
             // Signalled: the frame's count on the pacing timeline (LatencySleep), and the
             // image's present semaphore.
-            VkSemaphoreSubmitInfo signal[2] = {{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
+            VkSemaphoreSubmitInfo signal[2] = {VkStruct<VkSemaphoreSubmitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO), VkStruct<VkSemaphoreSubmitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO)};
             signal[0].semaphore = m_frames_done;
             signal[0].value = m_frames_submitted + 1;
             signal[0].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+            VkSubmitInfo2 submit = VkStruct<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
             submit.commandBufferInfoCount = 1;
             submit.pCommandBufferInfos = &command;
             submit.signalSemaphoreInfoCount = 1;
@@ -871,14 +873,14 @@ namespace
             std::unique_lock swapchain_lock(m_swapchain_use);
             if (m_streamline != nullptr)
                 m_streamline->Mark(Rhi::LatencyMarker::PresentStart, latency_frame);
-            VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+            VkPresentInfoKHR info = VkStruct<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
             info.waitSemaphoreCount = 1;
             info.pWaitSemaphores = &m_presented[image];
             info.swapchainCount = 1;
             info.pSwapchains = &m_swapchain;
             info.pImageIndices = &image;
             // Present ids count this swap chain's presents (VsyncPace waits on them).
-            VkPresentIdKHR present_id{VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
+            VkPresentIdKHR present_id = VkStruct<VkPresentIdKHR>(VK_STRUCTURE_TYPE_PRESENT_ID_KHR);
             const uint64_t id = m_present_wait ? ++m_present_count : 0;
             if (m_present_wait)
             {
@@ -921,7 +923,7 @@ namespace
             }
             const uint32_t row = t.desc.width * Rhi::FormatBytes(t.desc.format);
             const VkDeviceSize bytes = VkDeviceSize(row) * t.desc.height;
-            VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            VkBufferCreateInfo bi = VkStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
             bi.size = bytes;
             bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
             VmaAllocationCreateInfo ai{};
@@ -938,12 +940,12 @@ namespace
                 region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
                 region.imageExtent = {t.desc.width, t.desc.height, 1};
                 vkCmdCopyImageToBuffer(cb, t.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
-                VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                VkMemoryBarrier2 b = VkStruct<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
                 b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
                 b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
                 b.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
                 b.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
-                VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                VkDependencyInfo di = VkStruct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
                 di.memoryBarrierCount = 1;
                 di.pMemoryBarriers = &b;
                 vkCmdPipelineBarrier2(cb, &di);
@@ -1003,7 +1005,7 @@ namespace
             info.MinImageCount = 2;
             info.ImageCount = kFramesInFlight;
             info.UseDynamicRendering = true;
-            info.PipelineInfoMain.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+            info.PipelineInfoMain.PipelineRenderingCreateInfo = VkStruct<VkPipelineRenderingCreateInfoKHR>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
             info.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
             info.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &kOverlayFormat;
             info.CheckVkResultFn = [](VkResult r) {
@@ -1056,7 +1058,7 @@ namespace
         {
             if (!EnsureOpen() || vkCmdBeginDebugUtilsLabelEXT == nullptr)
                 return;
-            VkDebugUtilsLabelEXT label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+            VkDebugUtilsLabelEXT label = VkStruct<VkDebugUtilsLabelEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT);
             label.pLabelName = name;
             vkCmdBeginDebugUtilsLabelEXT(m_frames[m_frame_slot].commands, &label);
             m_labels.emplace_back(name); // reopened after a split
@@ -1143,7 +1145,7 @@ namespace
             const std::vector<uint8_t>* code[2] = {desc.vertex_shader, desc.pixel_shader};
             for (int i = 0; i < 2; ++i)
             {
-                VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+                VkShaderModuleCreateInfo mi = VkStruct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
                 mi.codeSize = code[i]->size();
                 mi.pCode = reinterpret_cast<const uint32_t*>(code[i]->data());
                 if (!Check(vkCreateShaderModule(m_device, &mi, nullptr, &modules[i]), "vkCreateShaderModule"))
@@ -1172,13 +1174,13 @@ namespace
                 if (std::none_of(bindings.begin(), bindings.end(), [&](const VkVertexInputBindingDescription& b) { return b.binding == e.slot; }))
                     bindings.push_back({e.slot, 0, VK_VERTEX_INPUT_RATE_VERTEX});
             }
-            VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+            VkPipelineVertexInputStateCreateInfo vi = VkStruct<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
             vi.vertexBindingDescriptionCount = uint32_t(bindings.size());
             vi.pVertexBindingDescriptions = bindings.data();
             vi.vertexAttributeDescriptionCount = uint32_t(attributes.size());
             vi.pVertexAttributeDescriptions = attributes.data();
 
-            VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+            VkPipelineInputAssemblyStateCreateInfo ia = VkStruct<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
             switch (desc.topology)
             {
             case Rhi::Topology::PointList: ia.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST; break;
@@ -1192,10 +1194,10 @@ namespace
                 m_points_logged = true;
                 LOG_GPU(WARN, "Vulkan: point lists without VK_KHR_maintenance5: point size is undefined on this driver");
             }
-            VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+            VkPipelineViewportStateCreateInfo vp = VkStruct<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
             vp.viewportCount = 1;
             vp.scissorCount = 1;
-            VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+            VkPipelineRasterizationStateCreateInfo rs = VkStruct<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
             rs.polygonMode = VK_POLYGON_MODE_FILL;
             rs.cullMode = desc.cull == Rhi::CullMode::None    ? VK_CULL_MODE_NONE
                           : desc.cull == Rhi::CullMode::Front ? VK_CULL_MODE_FRONT_BIT
@@ -1206,9 +1208,9 @@ namespace
             // No depth clipping: depth clamp (it also turns depth clipping off), where the GPU has it.
             rs.depthClampEnable = !desc.depth_clip && m_depth_clamp ? VK_TRUE : VK_FALSE;
             rs.lineWidth = 1.0f;
-            VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+            VkPipelineMultisampleStateCreateInfo ms = VkStruct<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
             ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-            VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+            VkPipelineDepthStencilStateCreateInfo ds = VkStruct<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
             if (desc.depth_format != Rhi::Format::Unknown)
             {
                 ds.depthTestEnable = desc.depth_test || desc.depth_write ? VK_TRUE : VK_FALSE;
@@ -1240,21 +1242,21 @@ namespace
             blend[0].colorWriteMask = desc.write_mask & 0xF; // R G B A bits as D3D12's
             blend[1].colorWriteMask = 0xF;                    // the second target: no blending, all channels
             const bool second = desc.second_format != Rhi::Format::Unknown;
-            VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+            VkPipelineColorBlendStateCreateInfo cb = VkStruct<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
             cb.attachmentCount = second ? 2 : 1;
             cb.pAttachments = blend;
             // Blend constants: D3D12's command lists start with a zero blend factor, and the
             // renderer never sets one.
             const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_STENCIL_REFERENCE,
                                               VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE};
-            VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+            VkPipelineDynamicStateCreateInfo dy = VkStruct<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
             // Without vertex buffers (the present pass's full-screen triangles) there are no strides
             // to set: their draws can follow Dear ImGui's pipeline, which resets that state.
             dy.dynamicStateCount = uint32_t(std::size(dynamic)) - (bindings.empty() ? 1 : 0);
             dy.pDynamicStates = dynamic;
 
             const VkFormat colors[2] = {color0, ToVk(desc.second_format)};
-            VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+            VkPipelineRenderingCreateInfo ri = VkStruct<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
             ri.colorAttachmentCount = second ? 2 : 1;
             ri.pColorAttachmentFormats = colors;
             if (desc.depth_format != Rhi::Format::Unknown)
@@ -1263,7 +1265,7 @@ namespace
                 ri.stencilAttachmentFormat = desc.depth_format == Rhi::Format::D32_FLOAT_S8 ? ri.depthAttachmentFormat : VK_FORMAT_UNDEFINED;
             }
 
-            VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+            VkGraphicsPipelineCreateInfo pi = VkStruct<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
             pi.pNext = &ri;
             pi.stageCount = 2;
             pi.pStages = stages;
@@ -1308,7 +1310,7 @@ namespace
                 return nullptr;
             }
             t->aspect = desc.depth_stencil ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-            VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+            VkImageCreateInfo ci = VkStruct<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
             ci.imageType = desc.kind == Rhi::TextureKind::Texture3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
             ci.format = t->format;
             ci.extent = {desc.width, desc.height, desc.kind == Rhi::TextureKind::Texture3D ? desc.depth : 1};
@@ -1344,7 +1346,7 @@ namespace
                 return nullptr;
             if ((desc.render_target || desc.depth_stencil) && desc.kind == Rhi::TextureKind::Texture2D)
             {
-                VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+                VkImageViewCreateInfo vi = VkStruct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
                 vi.image = t->image;
                 vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
                 vi.format = t->format;
@@ -1448,7 +1450,7 @@ namespace
                 LOG_GPU(ERROR, "Vulkan: out of samplers (%u)", m_sampler_capacity);
                 return 0;
             }
-            VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+            VkSamplerCreateInfo si = VkStruct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
             si.magFilter = desc.mag == Rhi::Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
             si.minFilter = desc.min == Rhi::Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
             si.mipmapMode = desc.mip == Rhi::Filter::Linear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -1467,7 +1469,7 @@ namespace
                 return 0;
             const uint32_t index = uint32_t(m_sampler_descs.size());
             VkDescriptorImageInfo ii{sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            VkWriteDescriptorSet w = VkStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
             w.dstSet = m_bindless[3];
             w.dstArrayElement = index;
             w.descriptorCount = 1;
@@ -1624,14 +1626,14 @@ namespace
             Use(s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
             Use(d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
             auto buffer_barrier = [&](VkAccessFlags2 from, VkAccessFlags2 to) {
-                VkBufferMemoryBarrier2 bb{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+                VkBufferMemoryBarrier2 bb = VkStruct<VkBufferMemoryBarrier2>(VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2);
                 bb.srcStageMask = bb.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
                 bb.srcAccessMask = from;
                 bb.dstAccessMask = to;
                 bb.srcQueueFamilyIndex = bb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
                 bb.buffer = b.buffer;
                 bb.size = VK_WHOLE_SIZE;
-                VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                VkDependencyInfo di = VkStruct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
                 di.bufferMemoryBarrierCount = 1;
                 di.pBufferMemoryBarriers = &bb;
                 vkCmdPipelineBarrier2(cb, &di);
@@ -1834,7 +1836,7 @@ namespace
                 auto* b = static_cast<VulkanBuffer*>(g.vertices);
                 if (b == nullptr || b->address == 0 || g.vertex_count < 3)
                     continue;
-                VkAccelerationStructureGeometryKHR d{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+                VkAccelerationStructureGeometryKHR d = VkStruct<VkAccelerationStructureGeometryKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR);
                 d.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
                 d.flags = g.opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
                 // VERIFIED_NOOP: g.opacity (opacity micromaps) is given only where RenderCaps::omm_on,
@@ -1885,7 +1887,7 @@ namespace
             }
             if (n == 0)
                 return false;
-            VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+            VkAccelerationStructureGeometryKHR g = VkStruct<VkAccelerationStructureGeometryKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR);
             g.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
             g.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
             g.geometry.instances.data.deviceAddress = m_frames[m_frame_slot].staging[span.chunk].address + span.offset;
@@ -1932,7 +1934,7 @@ namespace
                 }
             if (r.buffer == VK_NULL_HANDLE)
             {
-                VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+                VkBufferCreateInfo bi = VkStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
                 bi.size = bytes;
                 bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
                 VmaAllocationCreateInfo ai{};
@@ -2036,7 +2038,7 @@ namespace
             VkAccelerationStructureKHR structure = scene != nullptr && scene->handle != VK_NULL_HANDLE
                                                        ? scene->handle
                                                        : static_cast<VulkanAccelerationStructure&>(*m_empty_scene).handle;
-            VkWriteDescriptorSetAccelerationStructureKHR as{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+            VkWriteDescriptorSetAccelerationStructureKHR as = VkStruct<VkWriteDescriptorSetAccelerationStructureKHR>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR);
             as.accelerationStructureCount = 1;
             as.pAccelerationStructures = &structure;
             VkDescriptorBufferInfo ubo{constants.buffer, constants.offset, std::max<VkDeviceSize>(bindings.constants_size, kConstantRange)};
@@ -2171,7 +2173,7 @@ namespace
                 if (sets[s] == VK_NULL_HANDLE)
                     return;
             }
-            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            VkWriteDescriptorSet w = VkStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
             w.dstSet = sets[p.constants_set];
             w.dstBinding = p.constants_binding;
             w.descriptorCount = 1;
@@ -2180,7 +2182,7 @@ namespace
             writes.push_back(w);
             if (p.textures != 0)
             {
-                w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                w = VkStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
                 w.dstSet = sets[p.resources_set];
                 w.dstBinding = p.texture_binding;
                 w.descriptorCount = p.textures;
@@ -2190,7 +2192,7 @@ namespace
             }
             if (p.storage_textures != 0)
             {
-                w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                w = VkStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
                 w.dstSet = sets[p.resources_set];
                 w.dstBinding = p.storage_binding;
                 w.descriptorCount = p.storage_textures;
@@ -2404,18 +2406,18 @@ namespace
                                   "with tools/build_vulkan_layers.py); running without validation");
             }
 
-            VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+            VkApplicationInfo app = VkStruct<VkApplicationInfo>(VK_STRUCTURE_TYPE_APPLICATION_INFO);
             app.pApplicationName = DOWNPOUR_GAME_TITLE;
             app.pEngineName = DOWNPOUR_GAME_TITLE " PC port";
             app.apiVersion = api_version;
-            VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+            VkInstanceCreateInfo ci = VkStruct<VkInstanceCreateInfo>(VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO);
             ci.pApplicationInfo = &app;
             ci.enabledLayerCount = uint32_t(layers.size());
             ci.ppEnabledLayerNames = layers.data();
             ci.enabledExtensionCount = uint32_t(extensions.size());
             ci.ppEnabledExtensionNames = extensions.data();
             const VkValidationFeatureEnableEXT gpu_features[] = {VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT};
-            VkValidationFeaturesEXT features{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
+            VkValidationFeaturesEXT features = VkStruct<VkValidationFeaturesEXT>(VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT);
             features.enabledValidationFeatureCount = 1;
             features.pEnabledValidationFeatures = gpu_features;
             if (validation_on && gpu_based)
@@ -2425,7 +2427,7 @@ namespace
             volkLoadInstanceOnly(m_instance);
             if (validation_on && m_debug_utils)
             {
-                VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+                VkDebugUtilsMessengerCreateInfoEXT mi = VkStruct<VkDebugUtilsMessengerCreateInfoEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT);
                 mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
                 mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
                                  VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
@@ -2534,17 +2536,17 @@ namespace
         // the driver has it.
         bool CreateDevice()
         {
-            VkPhysicalDeviceMaintenance5FeaturesKHR supported_m5{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
-            VkPhysicalDeviceVulkan13Features supported13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-            VkPhysicalDeviceVulkan12Features supported12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+            VkPhysicalDeviceMaintenance5FeaturesKHR supported_m5 = VkStruct<VkPhysicalDeviceMaintenance5FeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR);
+            VkPhysicalDeviceVulkan13Features supported13 = VkStruct<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
+            VkPhysicalDeviceVulkan12Features supported12 = VkStruct<VkPhysicalDeviceVulkan12Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
             supported13.pNext = &supported12;
             supported12.pNext = m_maintenance5 ? &supported_m5 : nullptr;
-            VkPhysicalDeviceFeatures2 supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            VkPhysicalDeviceFeatures2 supported = VkStruct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
             supported.pNext = &supported13;
             // Ray tracing's and compute derivatives' features, where their extensions are.
-            VkPhysicalDeviceAccelerationStructureFeaturesKHR supported_as{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
-            VkPhysicalDeviceRayQueryFeaturesKHR supported_rq{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
-            VkPhysicalDeviceTransformFeedbackFeaturesEXT supported_tf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT};
+            VkPhysicalDeviceAccelerationStructureFeaturesKHR supported_as = VkStruct<VkPhysicalDeviceAccelerationStructureFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR);
+            VkPhysicalDeviceRayQueryFeaturesKHR supported_rq = VkStruct<VkPhysicalDeviceRayQueryFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR);
+            VkPhysicalDeviceTransformFeedbackFeaturesEXT supported_tf = VkStruct<VkPhysicalDeviceTransformFeedbackFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT);
             VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR supported_cd{
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR}; // = the NV structure
             void** tail = &supported12.pNext;
@@ -2562,13 +2564,13 @@ namespace
             }
             if (m_derivatives_nv || m_derivatives_khr)
                 chain(supported_cd);
-            VkPhysicalDeviceAntiLagFeaturesAMD supported_al{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD};
+            VkPhysicalDeviceAntiLagFeaturesAMD supported_al = VkStruct<VkPhysicalDeviceAntiLagFeaturesAMD>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD);
             if (m_anti_lag)
                 chain(supported_al);
-            VkPhysicalDevicePresentIdFeaturesKHR supported_pid{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
+            VkPhysicalDevicePresentIdFeaturesKHR supported_pid = VkStruct<VkPhysicalDevicePresentIdFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR);
             if (m_present_id)
                 chain(supported_pid);
-            VkPhysicalDevicePresentWaitFeaturesKHR supported_pw{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
+            VkPhysicalDevicePresentWaitFeaturesKHR supported_pw = VkStruct<VkPhysicalDevicePresentWaitFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR);
             if (m_present_wait)
                 chain(supported_pw);
             vkGetPhysicalDeviceFeatures2(m_adapter, &supported);
@@ -2622,9 +2624,9 @@ namespace
                     LOG_GPU(ERROR, "Vulkan: %s lacks the %s feature", m_adapter_name.c_str(), r.name);
                     return false;
                 }
-            VkPhysicalDeviceMaintenance5FeaturesKHR enable_m5{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
+            VkPhysicalDeviceMaintenance5FeaturesKHR enable_m5 = VkStruct<VkPhysicalDeviceMaintenance5FeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR);
             enable_m5.maintenance5 = VK_TRUE;
-            VkPhysicalDeviceVulkan12Features enable12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+            VkPhysicalDeviceVulkan12Features enable12 = VkStruct<VkPhysicalDeviceVulkan12Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
             enable12.descriptorIndexing = VK_TRUE;
             enable12.runtimeDescriptorArray = VK_TRUE;
             enable12.descriptorBindingPartiallyBound = VK_TRUE;
@@ -2634,12 +2636,12 @@ namespace
             enable12.timelineSemaphore = VK_TRUE; // frame pacing (LatencySleep); required by Vulkan 1.2
             enable12.scalarBlockLayout = VK_TRUE;
             enable12.pNext = m_maintenance5 ? &enable_m5 : nullptr;
-            VkPhysicalDeviceVulkan13Features enable13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+            VkPhysicalDeviceVulkan13Features enable13 = VkStruct<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
             enable13.dynamicRendering = VK_TRUE;
             enable13.synchronization2 = VK_TRUE;
             enable13.shaderDemoteToHelperInvocation = VK_TRUE; // HLSL discard (SM 6.0 with DXC's SPIR-V)
             enable13.pNext = &enable12;
-            VkPhysicalDeviceFeatures2 enable{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            VkPhysicalDeviceFeatures2 enable = VkStruct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
             enable.features.shaderInt64 = VK_TRUE;
             enable.features.independentBlend = VK_TRUE;
             enable.features.depthClamp = supported.features.depthClamp;
@@ -2647,13 +2649,13 @@ namespace
             enable.features.samplerAnisotropy = supported.features.samplerAnisotropy;
             m_anisotropy = supported.features.samplerAnisotropy == VK_TRUE; // 16x: every GPU with the feature
             enable.pNext = &enable13;
-            VkPhysicalDeviceAccelerationStructureFeaturesKHR enable_as{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+            VkPhysicalDeviceAccelerationStructureFeaturesKHR enable_as = VkStruct<VkPhysicalDeviceAccelerationStructureFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR);
             enable_as.accelerationStructure = VK_TRUE;
-            VkPhysicalDeviceRayQueryFeaturesKHR enable_rq{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+            VkPhysicalDeviceRayQueryFeaturesKHR enable_rq = VkStruct<VkPhysicalDeviceRayQueryFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR);
             enable_rq.rayQuery = VK_TRUE;
-            VkPhysicalDeviceTransformFeedbackFeaturesEXT enable_tf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT};
+            VkPhysicalDeviceTransformFeedbackFeaturesEXT enable_tf = VkStruct<VkPhysicalDeviceTransformFeedbackFeaturesEXT>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT);
             enable_tf.transformFeedback = VK_TRUE;
-            VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR enable_cd{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+            VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR enable_cd = VkStruct<VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR);
             enable_cd.computeDerivativeGroupQuads = VK_TRUE;
             // Where the GPU has them, for the upscaler SDKs' own shaders (FSR's declare Int16 and
             // linear compute derivatives).
@@ -2674,15 +2676,15 @@ namespace
             }
             if (m_derivatives_nv || m_derivatives_khr)
                 enable_chain(enable_cd);
-            VkPhysicalDeviceAntiLagFeaturesAMD enable_al{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD};
+            VkPhysicalDeviceAntiLagFeaturesAMD enable_al = VkStruct<VkPhysicalDeviceAntiLagFeaturesAMD>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD);
             enable_al.antiLag = VK_TRUE;
             if (m_anti_lag)
                 enable_chain(enable_al);
-            VkPhysicalDevicePresentIdFeaturesKHR enable_pid{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
+            VkPhysicalDevicePresentIdFeaturesKHR enable_pid = VkStruct<VkPhysicalDevicePresentIdFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR);
             enable_pid.presentId = VK_TRUE;
             if (m_present_id)
                 enable_chain(enable_pid);
-            VkPhysicalDevicePresentWaitFeaturesKHR enable_pw{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
+            VkPhysicalDevicePresentWaitFeaturesKHR enable_pw = VkStruct<VkPhysicalDevicePresentWaitFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR);
             enable_pw.presentWait = VK_TRUE;
             if (m_present_wait)
                 enable_chain(enable_pw);
@@ -2693,7 +2695,7 @@ namespace
             enable13.shaderIntegerDotProduct = supported13.shaderIntegerDotProduct;
             m_int_dot = supported13.shaderIntegerDotProduct == VK_TRUE;
             const float priority = 1.0f;
-            VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+            VkDeviceQueueCreateInfo qi = VkStruct<VkDeviceQueueCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO);
             qi.queueFamilyIndex = m_queue_family;
             qi.queueCount = 1;
             qi.pQueuePriorities = &priority;
@@ -2718,7 +2720,7 @@ namespace
                 extensions.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
             if (m_present_wait)
                 extensions.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
-            VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+            VkDeviceCreateInfo ci = VkStruct<VkDeviceCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO);
             ci.pNext = &enable;
             ci.queueCreateInfoCount = 1;
             ci.pQueueCreateInfos = &qi;
@@ -2782,9 +2784,9 @@ namespace
             LOG_GPU(INFO, "Vulkan: AMD Anti-Lag 2 %s", m_anti_lag ? "available (VK_AMD_anti_lag)" : "not available (no VK_AMD_anti_lag: not an AMD driver with it)");
             vkGetDeviceQueue(m_device, m_queue_family, 0, &m_queue);
 
-            VkPhysicalDeviceVulkan12Properties props12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
-            VkPhysicalDeviceAccelerationStructurePropertiesKHR props_as{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
-            VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            VkPhysicalDeviceVulkan12Properties props12 = VkStruct<VkPhysicalDeviceVulkan12Properties>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES);
+            VkPhysicalDeviceAccelerationStructurePropertiesKHR props_as = VkStruct<VkPhysicalDeviceAccelerationStructurePropertiesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR);
+            VkPhysicalDeviceProperties2 props = VkStruct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
             props.pNext = &props12;
             props12.pNext = m_ray_tracing ? &props_as : nullptr;
             vkGetPhysicalDeviceProperties2(m_adapter, &props);
@@ -2826,7 +2828,7 @@ namespace
         bool CreateSurface(const Rhi::NativeWindow& window)
         {
 #ifdef _WIN32
-            VkWin32SurfaceCreateInfoKHR si{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+            VkWin32SurfaceCreateInfoKHR si = VkStruct<VkWin32SurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR);
             si.hinstance = GetModuleHandleW(nullptr);
             si.hwnd = static_cast<HWND>(window.hwnd);
             if (!Check(vkCreateWin32SurfaceKHR(m_instance, &si, nullptr, &m_surface), "vkCreateWin32SurfaceKHR"))
@@ -2852,28 +2854,28 @@ namespace
 
         bool CreateFrames()
         {
-            VkSemaphoreTypeCreateInfo timeline{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+            VkSemaphoreTypeCreateInfo timeline = VkStruct<VkSemaphoreTypeCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO);
             timeline.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-            VkSemaphoreCreateInfo paced{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+            VkSemaphoreCreateInfo paced = VkStruct<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
             paced.pNext = &timeline;
             if (!Check(vkCreateSemaphore(m_device, &paced, nullptr, &m_frames_done), "vkCreateSemaphore (frame pacing)"))
                 return false;
             for (Frame& f : m_frames)
             {
-                VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+                VkCommandPoolCreateInfo pi = VkStruct<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
                 pi.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
                 pi.queueFamilyIndex = m_queue_family;
                 if (!Check(vkCreateCommandPool(m_device, &pi, nullptr, &f.pool), "vkCreateCommandPool"))
                     return false;
-                VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+                VkCommandBufferAllocateInfo ai = VkStruct<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
                 ai.commandPool = f.pool;
                 ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
                 ai.commandBufferCount = 1;
                 if (!Check(vkAllocateCommandBuffers(m_device, &ai, &f.commands), "vkAllocateCommandBuffers"))
                     return false;
-                VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+                VkFenceCreateInfo fi = VkStruct<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
                 fi.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-                VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+                VkSemaphoreCreateInfo si = VkStruct<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
                 if (!Check(vkCreateFence(m_device, &fi, nullptr, &f.fence), "vkCreateFence") ||
                     !Check(vkCreateSemaphore(m_device, &si, nullptr, &f.acquired), "vkCreateSemaphore"))
                     return false;
@@ -2897,10 +2899,10 @@ namespace
                 b.descriptorType = samplers ? VK_DESCRIPTOR_TYPE_SAMPLER : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
                 b.descriptorCount = samplers ? m_sampler_capacity : m_view_capacity;
                 b.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
-                VkDescriptorSetLayoutBindingFlagsCreateInfo fi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
+                VkDescriptorSetLayoutBindingFlagsCreateInfo fi = VkStruct<VkDescriptorSetLayoutBindingFlagsCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO);
                 fi.bindingCount = 1;
                 fi.pBindingFlags = &bindless_flags;
-                VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+                VkDescriptorSetLayoutCreateInfo li = VkStruct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
                 li.pNext = &fi;
                 li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
                 li.bindingCount = 1;
@@ -2917,7 +2919,7 @@ namespace
                 blocks[i].descriptorCount = 1;
                 blocks[i].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
             }
-            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            VkDescriptorSetLayoutCreateInfo li = VkStruct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
             li.bindingCount = kBlockSlots;
             li.pBindings = blocks;
             if (!Check(vkCreateDescriptorSetLayout(m_device, &li, nullptr, &m_constant_layout), "vkCreateDescriptorSetLayout (constants)"))
@@ -2927,7 +2929,7 @@ namespace
             const VkDescriptorSetLayout sets[6] = {m_view_layout, m_view_layout,     m_view_layout,
                                                    m_sampler_layout, m_constant_layout, m_raster_ray_layout};
             const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushConstantBytes};
-            VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            VkPipelineLayoutCreateInfo pi = VkStruct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
             pi.setLayoutCount = m_ray_tracing ? 6 : 5;
             pi.pSetLayouts = sets;
             pi.pushConstantRangeCount = 1;
@@ -2938,7 +2940,7 @@ namespace
             {
                 const VkDescriptorSetLayout compute_sets[5] = {m_view_layout, m_view_layout, m_view_layout, m_sampler_layout,
                                                                m_compute_set_layout};
-                VkPipelineLayoutCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+                VkPipelineLayoutCreateInfo ci = VkStruct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
                 ci.setLayoutCount = 5;
                 ci.pSetLayouts = compute_sets;
                 if (!Check(vkCreatePipelineLayout(m_device, &ci, nullptr, &m_compute_layout), "vkCreatePipelineLayout (compute)"))
@@ -2947,7 +2949,7 @@ namespace
 
             const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, m_view_capacity * 3},
                                                   {VK_DESCRIPTOR_TYPE_SAMPLER, m_sampler_capacity}};
-            VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            VkDescriptorPoolCreateInfo dpi = VkStruct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
             dpi.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
             dpi.maxSets = 4;
             dpi.poolSizeCount = uint32_t(std::size(sizes));
@@ -2955,7 +2957,7 @@ namespace
             if (!Check(vkCreateDescriptorPool(m_device, &dpi, nullptr, &m_bindless_pool), "vkCreateDescriptorPool (bindless)"))
                 return false;
             const VkDescriptorSetLayout bindless_layouts[4] = {m_view_layout, m_view_layout, m_view_layout, m_sampler_layout};
-            VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            VkDescriptorSetAllocateInfo ai = VkStruct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
             ai.descriptorPool = m_bindless_pool;
             ai.descriptorSetCount = 4;
             ai.pSetLayouts = bindless_layouts;
@@ -3127,7 +3129,7 @@ namespace
     private:
         void SetHdrMetadata()
         {
-            VkHdrMetadataEXT md{VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
+            VkHdrMetadataEXT md = VkStruct<VkHdrMetadataEXT>(VK_STRUCTURE_TYPE_HDR_METADATA_EXT);
             md.displayPrimaryRed = {0.708f, 0.292f};
             md.displayPrimaryGreen = {0.170f, 0.797f};
             md.displayPrimaryBlue = {0.131f, 0.046f};
@@ -3214,7 +3216,7 @@ namespace
             m_swapchain_readable = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0; // --capture-output
             if (m_swapchain_readable)
                 usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+            VkSwapchainCreateInfoKHR ci = VkStruct<VkSwapchainCreateInfoKHR>(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
             ci.surface = m_surface;
             ci.minImageCount = images;
             ci.imageFormat = format.format;
@@ -3242,7 +3244,7 @@ namespace
             vkGetSwapchainImagesKHR(m_device, m_swapchain, &count, m_swapchain_images.data());
             for (VkImage image : m_swapchain_images)
             {
-                VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+                VkImageViewCreateInfo vi = VkStruct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
                 vi.image = image;
                 vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
                 vi.format = format.format;
@@ -3268,7 +3270,7 @@ namespace
             m_presented.resize(count);
             for (VkSemaphore& s : m_presented)
             {
-                VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+                VkSemaphoreCreateInfo si = VkStruct<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
                 if (!Check(vkCreateSemaphore(m_device, &si, nullptr, &s), "vkCreateSemaphore"))
                     return false;
             }
@@ -3452,7 +3454,7 @@ namespace
         // with ray tracing also readable by structure builds through its address.
         bool MakeBuffer(VulkanBuffer& b, VkDeviceSize bytes, VkBufferUsageFlags extra, const char* name)
         {
-            VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            VkBufferCreateInfo bi = VkStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
             bi.size = std::max<VkDeviceSize>(bytes, 4);
             bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | extra;
@@ -3464,7 +3466,7 @@ namespace
                 return false;
             if (m_ray_tracing)
             {
-                VkBufferDeviceAddressInfo address{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+                VkBufferDeviceAddressInfo address = VkStruct<VkBufferDeviceAddressInfo>(VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO);
                 address.buffer = b.buffer;
                 b.address = vkGetBufferDeviceAddress(m_device, &address);
             }
@@ -3498,7 +3500,7 @@ namespace
                 {8, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
                 {9, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
             };
-            VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            VkDescriptorSetLayoutCreateInfo li = VkStruct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
             li.bindingCount = 3;
             li.pBindings = raster;
             if (!Check(vkCreateDescriptorSetLayout(m_device, &li, nullptr, &m_raster_ray_layout), "vkCreateDescriptorSetLayout (raster rays)"))
@@ -3512,7 +3514,7 @@ namespace
                                   {VK_DESCRIPTOR_TYPE_SAMPLER, 1024},           {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 256}};
             for (int i = 0; i < 2; ++i)
             {
-                VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+                VkSamplerCreateInfo si = VkStruct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
                 si.magFilter = si.minFilter = i == 1 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
                 si.mipmapMode = i == 1 ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
                 si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -3541,19 +3543,19 @@ namespace
             bool built = false;
             const bool ok = OneTimeCommands([&](VkCommandBuffer cb) {
                 vkCmdFillBuffer(cb, dummy.buffer, 0, VK_WHOLE_SIZE, 0);
-                VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                VkMemoryBarrier2 b = VkStruct<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
                 b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
                 b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
                 b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
                 b.dstAccessMask = kAnyRead;
-                VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                VkDependencyInfo di = VkStruct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
                 di.memoryBarrierCount = 1;
                 di.pMemoryBarriers = &b;
                 vkCmdPipelineBarrier2(cb, &di);
                 UseOn(cb, static_cast<VulkanTexture&>(*m_dummy_storage), VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                       kStorageAccess);
                 // No instances: the instance data's address is never read.
-                VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+                VkAccelerationStructureGeometryKHR g = VkStruct<VkAccelerationStructureGeometryKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR);
                 g.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
                 g.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
                 g.geometry.instances.data.deviceAddress = dummy.address;
@@ -3575,7 +3577,7 @@ namespace
         {
             if (t.direct != VK_NULL_HANDLE)
                 return t.direct;
-            VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            VkImageViewCreateInfo vi = VkStruct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
             vi.image = t.image;
             vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
             vi.format = t.format;
@@ -3594,7 +3596,7 @@ namespace
                 const bool fresh = f.descriptor_pool >= f.descriptor_pools.size();
                 if (fresh)
                 {
-                    VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+                    VkDescriptorPoolCreateInfo pi = VkStruct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
                     pi.maxSets = 256;
                     pi.poolSizeCount = uint32_t(m_frame_pool_sizes.size());
                     pi.pPoolSizes = m_frame_pool_sizes.data();
@@ -3604,7 +3606,7 @@ namespace
                     f.descriptor_pools.push_back(pool);
                     f.descriptor_pool = f.descriptor_pools.size() - 1;
                 }
-                VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+                VkDescriptorSetAllocateInfo ai = VkStruct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
                 ai.descriptorPool = f.descriptor_pools[f.descriptor_pool];
                 ai.descriptorSetCount = 1;
                 ai.pSetLayouts = &layout;
@@ -3635,7 +3637,7 @@ namespace
             VkDescriptorSet set = AllocateFrameSet(m_raster_ray_layout);
             if (set == VK_NULL_HANDLE)
                 return;
-            VkWriteDescriptorSetAccelerationStructureKHR as{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+            VkWriteDescriptorSetAccelerationStructureKHR as = VkStruct<VkWriteDescriptorSetAccelerationStructureKHR>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR);
             as.accelerationStructureCount = 1;
             as.pAccelerationStructures = &scene;
             const VkDescriptorBufferInfo infos[2] = {{buffers[0], 0, VK_WHOLE_SIZE}, {buffers[1], 0, VK_WHOLE_SIZE}};
@@ -3679,13 +3681,13 @@ namespace
         {
             if (cb == m_frames[m_frame_slot].commands)
                 EndRendering();
-            VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+            VkAccelerationStructureBuildGeometryInfoKHR info = VkStruct<VkAccelerationStructureBuildGeometryInfoKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR);
             info.type = type;
             info.flags = flags;
             info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
             info.geometryCount = uint32_t(geometries.size());
             info.pGeometries = geometries.data();
-            VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+            VkAccelerationStructureBuildSizesInfoKHR sizes = VkStruct<VkAccelerationStructureBuildSizesInfoKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR);
             vkGetAccelerationStructureBuildSizesKHR(m_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, counts.data(), &sizes);
             if (sizes.accelerationStructureSize == 0)
                 return false;
@@ -3707,14 +3709,14 @@ namespace
                 if (!MakeRayBuffer(grown, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, 256, a.name.c_str(), a.buffer, a.allocation, unused))
                     return false;
                 a.size = grown;
-                VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
+                VkAccelerationStructureCreateInfoKHR ci = VkStruct<VkAccelerationStructureCreateInfoKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR);
                 ci.buffer = a.buffer;
                 ci.size = grown;
                 ci.type = type;
                 if (!Check(vkCreateAccelerationStructureKHR(m_device, &ci, nullptr, &a.handle), "vkCreateAccelerationStructureKHR"))
                     return false;
                 Name(VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, uint64_t(a.handle), a.name.c_str());
-                VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+                VkAccelerationStructureDeviceAddressInfoKHR ai = VkStruct<VkAccelerationStructureDeviceAddressInfoKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR);
                 ai.accelerationStructure = a.handle;
                 a.address = vkGetAccelerationStructureDeviceAddressKHR(m_device, &ai);
             }
@@ -3744,19 +3746,19 @@ namespace
             const VkAccelerationStructureBuildRangeInfoKHR* range_pointer = ranges.data();
             // The geometry's writers (captures, copies, uploads) and the structure's and
             // scratch's earlier users finish first.
-            VkMemoryBarrier2 before{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            VkMemoryBarrier2 before = VkStruct<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
             before.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
             before.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
             before.dstStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
             before.dstAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR |
                                    VK_ACCESS_2_SHADER_READ_BIT;
-            VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            VkDependencyInfo di = VkStruct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
             di.memoryBarrierCount = 1;
             di.pMemoryBarriers = &before;
             vkCmdPipelineBarrier2(cb, &di);
             vkCmdBuildAccelerationStructuresKHR(cb, 1, &info, &range_pointer);
             // Read by the next build (the top level) or a trace only after this one ends.
-            VkMemoryBarrier2 after{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            VkMemoryBarrier2 after = VkStruct<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
             after.srcStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
             after.srcAccessMask = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
             after.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -3770,7 +3772,7 @@ namespace
         bool MakeRayBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceSize alignment, const char* name, VkBuffer& buffer,
                            VmaAllocation& allocation, VkDeviceAddress& address)
         {
-            VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            VkBufferCreateInfo bi = VkStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
             bi.size = size;
             bi.usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
             VmaAllocationCreateInfo ai{};
@@ -3779,7 +3781,7 @@ namespace
                        "vmaCreateBuffer (acceleration structure)"))
                 return false;
             Name(VK_OBJECT_TYPE_BUFFER, uint64_t(buffer), name);
-            VkBufferDeviceAddressInfo a{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+            VkBufferDeviceAddressInfo a = VkStruct<VkBufferDeviceAddressInfo>(VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO);
             a.buffer = buffer;
             address = vkGetBufferDeviceAddress(m_device, &a);
             return true;
@@ -3830,7 +3832,7 @@ namespace
         bool CreateComputeState(const std::vector<uint8_t>& spirv, VkPipelineLayout layout, const char* name, VkPipeline& pipeline,
                                 std::string& error)
         {
-            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            VkShaderModuleCreateInfo mi = VkStruct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
             mi.codeSize = spirv.size();
             mi.pCode = reinterpret_cast<const uint32_t*>(spirv.data());
             VkShaderModule module = VK_NULL_HANDLE;
@@ -3839,7 +3841,7 @@ namespace
                 error = "vkCreateShaderModule failed";
                 return false;
             }
-            VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+            VkComputePipelineCreateInfo ci = VkStruct<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
             ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
             ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
             ci.stage.module = module;
@@ -3931,7 +3933,7 @@ namespace
             p->owner = m_self; // from here its destructor hands back what it holds
             for (uint32_t s = 0; s < spaces; ++s)
             {
-                VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+                VkDescriptorSetLayoutCreateInfo li = VkStruct<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
                 li.bindingCount = uint32_t(bindings[s].size());
                 li.pBindings = bindings[s].data();
                 VkDescriptorSetLayout layout = VK_NULL_HANDLE;
@@ -3943,7 +3945,7 @@ namespace
                 p->set_layouts.push_back(layout);
                 p->set_used.push_back(!bindings[s].empty());
             }
-            VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+            VkPipelineLayoutCreateInfo pi = VkStruct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
             pi.setLayoutCount = uint32_t(p->set_layouts.size());
             pi.pSetLayouts = p->set_layouts.data();
             if (!Check(vkCreatePipelineLayout(m_device, &pi, nullptr, &p->layout), "vkCreatePipelineLayout (fixed-binding)"))
@@ -4203,7 +4205,7 @@ namespace
                     }
                 }
             }
-            VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+            VkPipelineCacheCreateInfo ci = VkStruct<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
             ci.initialDataSize = data.size();
             ci.pInitialData = data.empty() ? nullptr : data.data();
             if (!Check(vkCreatePipelineCache(m_device, &ci, nullptr, &m_pipeline_cache), "vkCreatePipelineCache"))
@@ -4497,13 +4499,13 @@ namespace
                 LOG_GPU(ERROR, "Vulkan: scene capture pipeline: %s", error.c_str());
                 return nullptr;
             }
-            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            VkShaderModuleCreateInfo mi = VkStruct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
             mi.codeSize = spirv.size();
             mi.pCode = reinterpret_cast<const uint32_t*>(spirv.data());
             VkShaderModule module = VK_NULL_HANDLE;
             if (!Check(vkCreateShaderModule(m_device, &mi, nullptr, &module), "vkCreateShaderModule (capture)"))
                 return nullptr;
-            VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+            VkPipelineShaderStageCreateInfo stage = VkStruct<VkPipelineShaderStageCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
             stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
             stage.module = module;
             stage.pName = "main";
@@ -4515,24 +4517,24 @@ namespace
                 if (std::none_of(bindings.begin(), bindings.end(), [&](const VkVertexInputBindingDescription& b) { return b.binding == e.slot; }))
                     bindings.push_back({e.slot, 0, VK_VERTEX_INPUT_RATE_VERTEX});
             }
-            VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+            VkPipelineVertexInputStateCreateInfo vi = VkStruct<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
             vi.vertexBindingDescriptionCount = uint32_t(bindings.size());
             vi.pVertexBindingDescriptions = bindings.data();
             vi.vertexAttributeDescriptionCount = uint32_t(attributes.size());
             vi.pVertexAttributeDescriptions = attributes.data();
-            VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+            VkPipelineInputAssemblyStateCreateInfo ia = VkStruct<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
             ia.topology = desc.topology == Rhi::Topology::TriangleStrip ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-            VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+            VkPipelineRasterizationStateCreateInfo rs = VkStruct<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
             rs.rasterizerDiscardEnable = VK_TRUE;
             rs.polygonMode = VK_POLYGON_MODE_FILL;
             rs.cullMode = VK_CULL_MODE_NONE;
             rs.lineWidth = 1.0f;
             const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE};
-            VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+            VkPipelineDynamicStateCreateInfo dy = VkStruct<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
             dy.dynamicStateCount = bindings.empty() ? 0 : 1;
             dy.pDynamicStates = dynamic;
-            VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO}; // no attachments
-            VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+            VkPipelineRenderingCreateInfo ri = VkStruct<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO); // no attachments
+            VkGraphicsPipelineCreateInfo pi = VkStruct<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
             pi.pNext = &ri;
             pi.stageCount = 1;
             pi.pStages = &stage;
@@ -4575,7 +4577,7 @@ namespace
                                   VK_ACCESS_2_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT);
                 m_so_sync = false;
             }
-            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            VkRenderingInfo ri = VkStruct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
             ri.renderArea = {{0, 0}, {1, 1}};
             ri.layerCount = 1;
             vkCmdBeginRendering(cb, &ri);
@@ -4648,13 +4650,13 @@ namespace
             ImageBarrier(target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                          VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_NONE, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-            VkRenderingAttachmentInfo a{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            VkRenderingAttachmentInfo a = VkStruct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
             a.imageView = m_swapchain_views[image];
             a.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             a.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             a.clearValue.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
-            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            VkRenderingInfo ri = VkStruct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
             ri.renderArea = {{0, 0}, m_extent};
             ri.layerCount = 1;
             ri.colorAttachmentCount = 1;
@@ -4774,13 +4776,13 @@ namespace
             PushMarker("Overlay");
             Use(t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-            VkRenderingAttachmentInfo a{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            VkRenderingAttachmentInfo a = VkStruct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
             a.imageView = t.attachment;
             a.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             a.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             a.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             a.clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
-            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            VkRenderingInfo ri = VkStruct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
             ri.renderArea = {{0, 0}, {t.desc.width, t.desc.height}};
             ri.layerCount = 1;
             ri.colorAttachmentCount = 1;
@@ -4815,7 +4817,7 @@ namespace
             case VK_FORMAT_A2B10G10R10_UNORM_PACK32: dxgi = 24; break; // DXGI_FORMAT_R10G10B10A2_UNORM (same bits)
             default: break;
             }
-            VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            VkBufferCreateInfo bi = VkStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
             bi.size = VkDeviceSize(m_extent.width) * m_extent.height * 4;
             bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
             VmaAllocationCreateInfo ai{};
@@ -4885,7 +4887,7 @@ namespace
                 LOG_GPU(WARN, "Vulkan: the queue has no timestamps; GPU frame time unknown");
                 return;
             }
-            VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            VkQueryPoolCreateInfo qi = VkStruct<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
             qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
             qi.queryCount = kFramesInFlight * 2;
             if (!Check(vkCreateQueryPool(m_device, &qi, nullptr, &m_timestamps), "vkCreateQueryPool (timestamps)"))
@@ -4932,7 +4934,7 @@ namespace
             for (VkDescriptorPool pool : f.descriptor_pools)
                 vkResetDescriptorPool(m_device, pool, 0);
             f.descriptor_pool = 0;
-            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            VkCommandBufferBeginInfo bi = VkStruct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             if (!Check(vkBeginCommandBuffer(f.commands, &bi), "vkBeginCommandBuffer"))
                 return false;
@@ -5029,7 +5031,7 @@ namespace
                 // A new chunk at the end (a large upload gets one of its own size).
                 StagingChunk c;
                 c.size = std::max(kStagingChunk, need);
-                VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+                VkBufferCreateInfo bi = VkStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
                 bi.size = c.size;
                 bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -5043,7 +5045,7 @@ namespace
                 if (!Check(vmaCreateBuffer(m_allocator, &bi, &ai, &c.buffer, &c.allocation, &info), "vmaCreateBuffer (upload memory)"))
                     return {};
                 c.mapped = static_cast<uint8_t*>(info.pMappedData);
-                VkBufferDeviceAddressInfo address{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+                VkBufferDeviceAddressInfo address = VkStruct<VkBufferDeviceAddressInfo>(VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO);
                 address.buffer = c.buffer;
                 c.address = vkGetBufferDeviceAddress(m_device, &address);
                 c.constants = AllocateConstantSet(c.buffer);
@@ -5064,14 +5066,14 @@ namespace
         VkDescriptorSet AllocateConstantSet(VkBuffer buffer)
         {
             VkDescriptorSet set = VK_NULL_HANDLE;
-            VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+            VkDescriptorSetAllocateInfo ai = VkStruct<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
             ai.descriptorSetCount = 1;
             ai.pSetLayouts = &m_constant_layout;
             ai.descriptorPool = m_constant_pools.empty() ? VK_NULL_HANDLE : m_constant_pools.back();
             if (ai.descriptorPool == VK_NULL_HANDLE || vkAllocateDescriptorSets(m_device, &ai, &set) != VK_SUCCESS)
             {
                 const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 64 * kBlockSlots};
-                VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+                VkDescriptorPoolCreateInfo pi = VkStruct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
                 pi.maxSets = 64;
                 pi.poolSizeCount = 1;
                 pi.pPoolSizes = &size;
@@ -5088,7 +5090,7 @@ namespace
             for (uint32_t i = 0; i < kBlockSlots; ++i)
             {
                 infos[i] = {buffer, 0, kConstantRange};
-                writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                writes[i] = VkStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
                 writes[i].dstSet = set;
                 writes[i].dstBinding = SlotBinding(i);
                 writes[i].descriptorCount = 1;
@@ -5101,7 +5103,7 @@ namespace
 
         VkImageView CreateSampledView(VulkanTexture& t, const Rhi::Swizzle& swizzle)
         {
-            VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            VkImageViewCreateInfo vi = VkStruct<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
             vi.image = t.image;
             vi.viewType = t.desc.kind == Rhi::TextureKind::Texture3D ? VK_IMAGE_VIEW_TYPE_3D
                           : t.desc.kind == Rhi::TextureKind::Cube    ? VK_IMAGE_VIEW_TYPE_CUBE
@@ -5120,7 +5122,7 @@ namespace
         {
             const uint32_t set = kind == Rhi::TextureKind::Texture3D ? 1 : kind == Rhi::TextureKind::Cube ? 2 : 0;
             VkDescriptorImageInfo ii{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL};
-            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            VkWriteDescriptorSet w = VkStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
             w.dstSet = m_bindless[set];
             w.dstArrayElement = index;
             w.descriptorCount = 1;
@@ -5166,7 +5168,7 @@ namespace
             if (!m_rendering)
             {
                 VkRenderingAttachmentInfo colors[2]{};
-                VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+                VkRenderingAttachmentInfo depth = VkStruct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
                 uint32_t width = m_rt->desc.width, height = m_rt->desc.height;
                 uint32_t color_count = 0;
                 for (VulkanTexture* t : {m_rt, m_rt2})
@@ -5184,7 +5186,7 @@ namespace
                     width = std::min(width, t->desc.width);
                     height = std::min(height, t->desc.height);
                 }
-                VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+                VkRenderingInfo ri = VkStruct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
                 ri.layerCount = 1;
                 ri.colorAttachmentCount = color_count;
                 ri.pColorAttachments = colors;
@@ -5278,7 +5280,7 @@ namespace
                           VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access, uint32_t layers = 1,
                           VkCommandBuffer cb = VK_NULL_HANDLE)
         {
-            VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+            VkImageMemoryBarrier2 b = VkStruct<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
             b.srcStageMask = src_stage;
             b.srcAccessMask = src_access;
             b.dstStageMask = dst_stage;
@@ -5289,7 +5291,7 @@ namespace
             b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             b.image = image;
             b.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, layers};
-            VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            VkDependencyInfo di = VkStruct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
             di.imageMemoryBarrierCount = 1;
             di.pImageMemoryBarriers = &b;
             vkCmdPipelineBarrier2(cb != VK_NULL_HANDLE ? cb : m_frames[m_frame_slot].commands, &di);
@@ -5297,12 +5299,12 @@ namespace
 
         void MemoryBarrier(VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access)
         {
-            VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            VkMemoryBarrier2 b = VkStruct<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
             b.srcStageMask = src_stage;
             b.srcAccessMask = src_access;
             b.dstStageMask = dst_stage;
             b.dstAccessMask = dst_access;
-            VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            VkDependencyInfo di = VkStruct<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
             di.memoryBarrierCount = 1;
             di.pMemoryBarriers = &b;
             vkCmdPipelineBarrier2(m_frames[m_frame_slot].commands, &di);
@@ -5349,7 +5351,7 @@ namespace
             if (right == left || bottom == top)
                 return;
             const bool depth = t.desc.depth_stencil;
-            VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            VkRenderingAttachmentInfo attachment = VkStruct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
             attachment.imageView = t.attachment;
             attachment.imageLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
@@ -5360,7 +5362,7 @@ namespace
             else
                 Use(t, attachment.imageLayout, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            VkRenderingInfo ri = VkStruct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
             ri.renderArea = {{0, 0}, {t.desc.width, t.desc.height}};
             ri.layerCount = 1;
             if (depth)
@@ -5447,9 +5449,9 @@ namespace
                     vkCmdEndDebugUtilsLabelEXT(f.commands);
             if (!Check(vkEndCommandBuffer(f.commands), "vkEndCommandBuffer (split)"))
                 return false;
-            VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+            VkCommandBufferSubmitInfo command = VkStruct<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
             command.commandBuffer = f.commands;
-            VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+            VkSubmitInfo2 submit = VkStruct<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
             submit.commandBufferInfoCount = 1;
             submit.pCommandBufferInfos = &command;
             const VkResult submitted = vkQueueSubmit2(m_queue, 1, &submit, VK_NULL_HANDLE);
@@ -5458,7 +5460,7 @@ namespace
             bool ok = Check(submitted, "vkQueueSubmit2 (split)") && Check(vkQueueWaitIdle(m_queue), "vkQueueWaitIdle (split)");
             // Reopen: the pool's buffer is free again once the queue is idle.
             vkResetCommandPool(m_device, f.pool, 0);
-            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            VkCommandBufferBeginInfo bi = VkStruct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
             bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             if (!Check(vkBeginCommandBuffer(f.commands, &bi), "vkBeginCommandBuffer (split)"))
             {
@@ -5471,7 +5473,7 @@ namespace
             if (vkCmdBeginDebugUtilsLabelEXT != nullptr)
                 for (const std::string& name : labels)
                 {
-                    VkDebugUtilsLabelEXT label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+                    VkDebugUtilsLabelEXT label = VkStruct<VkDebugUtilsLabelEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT);
                     label.pLabelName = name.c_str();
                     vkCmdBeginDebugUtilsLabelEXT(f.commands, &label);
                 }
@@ -5485,13 +5487,13 @@ namespace
         template <typename Record>
         bool OneTimeCommands(Record record)
         {
-            VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+            VkCommandPoolCreateInfo pi = VkStruct<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
             pi.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
             pi.queueFamilyIndex = m_queue_family;
             VkCommandPool pool = VK_NULL_HANDLE;
             if (!Check(vkCreateCommandPool(m_device, &pi, nullptr, &pool), "vkCreateCommandPool"))
                 return false;
-            VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+            VkCommandBufferAllocateInfo ai = VkStruct<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
             ai.commandPool = pool;
             ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
             ai.commandBufferCount = 1;
@@ -5499,14 +5501,14 @@ namespace
             bool ok = Check(vkAllocateCommandBuffers(m_device, &ai, &cb), "vkAllocateCommandBuffers");
             if (ok)
             {
-                VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+                VkCommandBufferBeginInfo bi = VkStruct<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
                 bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
                 vkBeginCommandBuffer(cb, &bi);
                 record(cb);
                 vkEndCommandBuffer(cb);
-                VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+                VkCommandBufferSubmitInfo command = VkStruct<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
                 command.commandBuffer = cb;
-                VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+                VkSubmitInfo2 submit = VkStruct<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
                 submit.commandBufferInfoCount = 1;
                 submit.pCommandBufferInfos = &command;
                 ok = Check(vkQueueSubmit2(m_queue, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit2") &&
@@ -5520,7 +5522,7 @@ namespace
         {
             if (vkSetDebugUtilsObjectNameEXT == nullptr || name == nullptr || name[0] == '\0')
                 return;
-            VkDebugUtilsObjectNameInfoEXT ni{VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT};
+            VkDebugUtilsObjectNameInfoEXT ni = VkStruct<VkDebugUtilsObjectNameInfoEXT>(VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT);
             ni.objectType = type;
             ni.objectHandle = handle;
             ni.pObjectName = name;

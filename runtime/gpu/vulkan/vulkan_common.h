@@ -26,6 +26,15 @@
 
 namespace Rhi::Vulkan
 {
+    // A Vulkan structure with its type set and everything else zero.
+    template <typename T>
+    T VkStruct(VkStructureType type)
+    {
+        T s{};
+        s.sType = type;
+        return s;
+    }
+
     // HLSL (XenosRecomp output with xenos_shader_common.h, or the backend's own shaders) to
     // SPIR-V with the DirectX Shader Compiler next to the executable (vulkan_shader_compiler.cpp).
     // profile: "vs_6_0", "ps_6_0", "cs_6_5" ... Thread-safe. False with the compiler's messages.

@@ -22,6 +22,8 @@
 
 namespace
 {
+    using Rhi::Vulkan::VkStruct;
+
     // FSR's messages (errors and, with debug checking, warnings), into the GPU log.
     void Message(uint32_t type, const wchar_t* message)
     {
@@ -39,7 +41,7 @@ namespace
     {
         if (image.image == VK_NULL_HANDLE)
             return ffxApiGetResourceVK(nullptr, FfxApiResourceDescription{}, state);
-        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        VkImageCreateInfo ci = VkStruct<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
         ci.imageType = VK_IMAGE_TYPE_2D;
         ci.format = image.format;
         ci.extent = {image.width, image.height, 1};
