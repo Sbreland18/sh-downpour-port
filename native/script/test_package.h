@@ -170,7 +170,7 @@ namespace TestPackage
                 Bytes& b = m.Data(list[i].object);
                 b.U32(0), m.PutName(b, "None"), b.U32(uint32_t(i + 1 < list.size() ? list[i + 1].object : after));
                 b.U32(1), b.U32(uint32_t(list[i].flags >> 32)), b.U32(uint32_t(list[i].flags)); // one of it
-                if (list[i].detail)
+                if (list[i].detail || std::strcmp(list[i].kind, "ByteProperty") == 0) // a byte says which list of names it takes, or none
                     b.U32(uint32_t(list[i].detail));
             }
             return list.empty() ? after : list[0].object;

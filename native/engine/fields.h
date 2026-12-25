@@ -1,0 +1,53 @@
+#pragma once
+// Ways to an object's variables for the engine's functions, and what these files share.
+
+#include "engine.h"
+#include "vector_math.h"
+
+namespace Native
+{
+    // An object's variable by name.
+    template <typename T> T& Field(ScriptMachine& m, ScriptObject& object, const char16_t* name)
+    {
+        if (m.Use(&object)->type)
+            if (const auto it = object.type->by_name.find({ m.World().Names().Index(name), 0 }); it != object.type->by_name.end() && it->second->element_size == sizeof(T))
+                return *reinterpret_cast<T*>(object.data + it->second->offset);
+        throw NotWritten("an engine function on an object without its variable");
+    }
+
+    // The variables of a structure by name, for one inside a list or an object.
+    class Members
+    {
+    public:
+        Members(ScriptMachine& m, const ObjectType& type, std::byte* data) : m_machine(m), m_type(type), m_data(data) {}
+        template <typename T> T& Get(const char16_t* name) const
+        {
+            const auto it = m_type.by_name.find({ m_machine.World().Names().Index(name), 0 });
+            if (it == m_type.by_name.end() || it->second->element_size != sizeof(T))
+                throw ScriptError("a structure without its variable");
+            return *reinterpret_cast<T*>(m_data + it->second->offset);
+        }
+
+    private:
+        ScriptMachine& m_machine;
+        const ObjectType& m_type;
+        std::byte* m_data;
+    };
+
+    inline Members InList(ScriptMachine& m, const ScriptObject& object, const char16_t* list, const ScriptArray& a, int32_t i)
+    {
+        const ObjectVariable& element = *object.type->by_name.at({ m.World().Names().Index(list), 0 })->element;
+        return Members(m, *element.structure, a.data + size_t(i) * element.element_size);
+    }
+
+    inline const ObjectVariable& ElementOf(ScriptMachine& m, const ScriptObject& object, const char16_t* list)
+    {
+        return *object.type->by_name.at({ m.World().Names().Index(list), 0 })->element;
+    }
+
+    // Steps of the engine that the files of this folder have in common.
+    void SetBase(ScriptMachine& m, ScriptObject& actor, ScriptObject* base, const Vector& floor, const ScriptObject* bones, ScriptName bone, bool notify);
+
+    void RegisterCollision(ScriptMachine& machine, EngineState& state);
+    void RegisterPhysics(ScriptMachine& machine, EngineState& state);
+}

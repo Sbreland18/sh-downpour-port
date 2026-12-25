@@ -6,11 +6,11 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 9 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 12 |
 | Animation | 1,648 | 1,611 | 1,038 | 6 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
 | Downpour gameplay | 2,273 | 1,551 | 780 | 6 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 57 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 64 |
 | Rendering | 1,669 | 1,258 | 679 | 1 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 1 |
 | Engine source files | 219 | 1,146 | 426 | 5 |
@@ -26,8 +26,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Saves | 260 | 193 | 109 | 1 |
 | Editor remains | 243 | 88 | 55 | 0 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 90 |
-| **All** | **18,443** | **47,650** | **16,576** | **343** |
+| Unplaced | 0 | 30,487 | 8,080 | 91 |
+| **All** | **18,443** | **47,650** | **16,576** | **354** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -43,17 +43,17 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 | :--- | ---: | :--- | :--- |
 | Core: memory, text and maths | 17 | `native_parity`, `native_core` | 0 differences; 1 million inputs or more each for Sin, Cos, Exp, Log, Asin, Acos and Atan2, 200,000 to 2 million for the others, all 16,384 sine table entries |
 | Script machine (`native/script/machine`, `states`) | 88 | `native_layouts` (`NativeScriptTest`) | See below |
-| The engine's script functions (`native/engine`) | 95 | `native_layouts` (`NativeScriptTest`), `native_engine` | See below |
+| The engine's script functions (`native/engine`) | 106 | `native_layouts` (`NativeScriptTest`), `native_engine` | See below |
 | The object class's script functions (`native/script/object_functions`) | 143 | `native_layouts` (`NativeScriptTest`) | 145 of the 147 written ones called directly with 100 sets of random parameters each, 0 differences. `&&` and `\|\|` only run as part of scripts |
 
 `NativeScriptTest` calls the title's own functions in the original script machine and in the native one, on the objects of a memory file of
 the running game (13,232 objects with variables at the main menu, 4,495 of them default objects), with the same random parameters and the
 same random seed. It compares the result, the parameters that come back, every variable and the state of every object that either side
-changed, and the number of warnings; numbers must agree in every bit. Afterwards it puts the original's memory back. Result: of 4,788
-functions (the rest are in interfaces or have no object), **4,159 do the same in all 44,519 runs, none differs**, and 629 are not compared
+changed, and the number of warnings; numbers must agree in every bit. Afterwards it puts the original's memory back. Result: of 4,792
+functions (the rest are in interfaces or have no object), **4,186 do the same in all 44,920 runs, none differs**, and 606 are not compared
 because they need something that is not native yet, mostly engine functions. The longer run with 60 parameter sets (600 for engine
-functions, 256,261 runs) finds no difference either, in 4,167 functions. Limits: the main menu
-has few actors, so many runs take the short way through a function; 7,941 single runs were left out because the native side met something
+functions, 258,481 runs) finds no difference either, in 4,194 functions. Limits: the main menu
+has few actors, so many runs take the short way through a function; 7,940 single runs were left out because the native side met something
 unwritten. `--list` prints which instructions the runs reached.
 
 The engine's own functions (`native/engine/engine_functions.cpp`): the loops over actors, controllers, pawns, touching and attached
@@ -61,7 +61,10 @@ actors and components run the statements of a `foreach` themselves, as in the or
 the engine's single objects are called directly with random parameters; the loops only run as part of scripts. Not written: a `foreach` on
 an object that is not there (the original then runs the loop's own numbers as code), and the renewal of components without an actor or of
 an actor without ticks. `GetAdditionalFont` is written, but no run had a valid number for it.
-`native_engine` runs loops, timers and owners on a small made-up package, so that they are also checked without the game's files.
+Collision and physics (`actor_collision.cpp`, `actor_physics.cpp`) are written as far as nothing has to enter, leave or be searched for in the
+collision tree: a component that is in the world, a search for touching actors or for the ground, a base with bones and solid
+bodies end a run as not written.
+`native_engine` runs loops, timers, owners, bases and collision switches on a small made-up package, so that they are also checked without the game's files.
 One class is spelled `BRUSH` in its package and `Brush` in the running game, because the executable names it first; the native name table
 starts with the executable's spelling.
 
@@ -102,7 +105,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-343 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+354 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project; how to replace them is an
 open decision.
 

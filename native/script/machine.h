@@ -161,6 +161,7 @@ namespace Native
         void PopState(ScriptObject& object, bool all);
         bool IsInState(const ScriptObject& object, ScriptName name, bool in_stack);
         void SetProbe(ScriptObject& object, ScriptName event, bool on);
+        ScriptObject* DefaultObject(ScriptObject* cls); // of a class
         // Calls one of the scripts' events as the engine does; nothing happens if the object's state does not want it.
         void Event(ScriptObject& object, std::u16string_view name) { CallEvent(object, name, nullptr); }
         void Event(ScriptObject& object, std::u16string_view name, ScriptName parameter);
@@ -248,7 +249,6 @@ namespace Native
         bool IsProbing(const ScriptObject& object, ScriptName event);
         void TakeStoredState(ScriptObject& object);
         bool Callable(const ScriptDelegate& d, ScriptObject* self);
-        ScriptObject* DefaultObject(ScriptObject* cls);
         ScriptObject* New(const ScriptNode& node, Frame& frame);
 
         ScriptProgram& m_program;
@@ -275,7 +275,6 @@ namespace Native
 
     // The original's conversions to text and back.
     std::u16string WideText(const std::string& text);
-    int32_t WholeNumber(float value);           // fctiwz: towards zero, and the nearest end for what does not fit
     int32_t ParseInt(const std::u16string& text); // sub_82FE55B8
     float ParseFloat(const std::u16string& text); // sub_82FE5648
     int CompareText(const std::u16string& a, const std::u16string& b); // sub_82FE52B8: capitals do not matter

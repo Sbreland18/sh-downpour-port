@@ -226,4 +226,11 @@ namespace Native
             r = kPi - r;
         return std::signbit(y) ? -r : r;
     }
+
+    int32_t WholeNumber(float value)
+    {
+        if (!(value > -2147483648.0f)) // also NaN
+            return INT32_MIN;
+        return value >= 2147483648.0f ? INT32_MAX : int32_t(value);
+    }
 }

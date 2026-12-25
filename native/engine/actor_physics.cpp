@@ -1,0 +1,129 @@
+// How an actor moves by itself, and the actor that it stands on or is fastened to.
+
+#include "fields.h"
+
+namespace Native
+{
+    namespace
+    {
+        enum Physics : uint8_t
+        {
+            kNone = 0,
+            kWalking = 1,
+            kRotating = 5,
+            kInterpolating = 7,
+            kSpider = 8,
+            kRigidBody = 10,
+        };
+
+        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+
+        // Function 300 of an actor: 8268A130, and for the marks of the ways 82673D08, 82674070
+        void FindBase(ScriptMachine& m, const EngineState& state, ScriptObject& actor)
+        {
+            if (Is(m, actor, u"Engine.NavigationPoint") && !Is(m, actor, u"SHGame.SHNavigationPointDoor") && !Is(m, actor, u"Engine.DoorMarker"))
+            {
+                ScriptObject* world = state.levels.empty() || state.levels[0].actors.empty() ? nullptr : state.levels[0].actors[0];
+                if (world && Field<bool>(m, *world, u"bBegunPlay"))
+                    return;
+            }
+            throw NotWritten("a search for the ground");
+        }
+
+        // 8268A2E0, 8268AA88, 8275AB10
+        void SetPhysics(ScriptMachine& m, const EngineState& state, ScriptObject& actor, uint8_t to)
+        {
+            uint8_t& physics = Field<uint8_t>(m, actor, u"Physics");
+            const uint8_t before = physics;
+            if (Is(m, actor, u"Engine.ApexDestructibleActor")) // 82A0BD40
+                return;
+            if (Is(m, actor, u"Engine.SVehicle") && to != kRigidBody && to != kNone && to != kInterpolating)
+                return;
+            if (Is(m, actor, u"Engine.Pawn") && before != kWalking && to == kWalking)
+                Field<bool>(m, actor, u"bForceFloorCheck") = true;
+            if (before == to)
+                return;
+            physics = to;
+            if (to == kNone || to == kWalking || to == kRotating || to == kSpider)
+                FindBase(m, state, actor);
+            else if (to != kInterpolating && Field<ScriptObject*>(m, actor, u"Base"))
+                SetBase(m, actor, nullptr, { 0.0f, 0.0f, 1.0f }, nullptr, {}, true);
+            if (physics == kNone || physics == kRotating)
+                Field<Vector>(m, actor, u"Velocity") = Field<Vector>(m, actor, u"Acceleration") = {};
+            if (ScriptObject* volume = Field<ScriptObject*>(m, actor, u"PhysicsVolume"))
+                m.Event(*volume, u"PhysicsChangedFor", &actor);
+            // Its solid body moves with the actor, or the actor with it.
+            if (physics == kRigidBody || before == kRigidBody)
+                if (ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent"); c && (Field<bool>(m, *c, u"bAttached") || Is(m, *c, u"Engine.SkeletalMeshComponent")))
+                    throw NotWritten("the solid body of a component");
+        }
+
+        void RemoveAttached(ScriptMachine& m, ScriptObject& base, const ScriptObject* actor)
+        {
+            ScriptArray& list = Field<ScriptArray>(m, base, u"Attached");
+            for (int32_t i = list.count; i-- > 0;)
+                if (reinterpret_cast<ScriptObject**>(list.data)[i] == actor)
+                    RemoveFromArray(ElementOf(m, base, u"Attached"), list, i, 1);
+        }
+    }
+
+    // 824A80E8, 824A8CB0, 82744838
+    void SetBase(ScriptMachine& m, ScriptObject& actor, ScriptObject* base, const Vector& floor, const ScriptObject* bones, ScriptName bone, bool notify)
+    {
+        if (Is(m, actor, u"Engine.ProcBuilding")) // 82453938
+            throw NotWritten("the base of a building");
+        if (Is(m, actor, u"Engine.Pawn"))
+            Field<Vector>(m, actor, u"Floor") = floor;
+        if (Is(m, actor, u"Engine.StaticMeshActor") || Is(m, actor, u"Engine.InteractiveFoliageActor") || Is(m, actor, u"Engine.ProcBuilding_SimpleLODActor"))
+            if (ScriptObject* mesh = Field<ScriptObject*>(m, actor, u"StaticMeshComponent"); !mesh || Field<ScriptObject*>(m, *mesh, u"ReplacementPrimitive"))
+                throw NotWritten("the base of an actor with a stand-in");
+
+        for (ScriptObject* o = base; o; o = Field<ScriptObject*>(m, *o, u"Base"))
+            if (o == &actor)
+                return;
+        const auto fixed = [&](ScriptObject& o) { return Field<bool>(m, o, u"bStatic") || !Field<bool>(m, o, u"bMovable"); };
+        if (base && fixed(actor) && (!fixed(*base) || Field<bool>(m, *base, u"bDeleteMe")))
+            return;
+        if (bones)
+            throw NotWritten("a base with bones");
+        ScriptObject*& current = Field<ScriptObject*>(m, actor, u"Base");
+        if (base == current && !Field<ScriptObject*>(m, actor, u"BaseSkelComponent") && Field<ScriptName>(m, actor, u"BaseBoneName") == bone)
+            return;
+
+        if (current && !Field<bool>(m, *current, u"bWorldGeometry"))
+        {
+            RemoveAttached(m, *current, &actor);
+            m.Event(*current, u"Detach", &actor);
+        }
+        current = base;
+        Field<ScriptObject*>(m, actor, u"BaseSkelComponent") = nullptr;
+        Field<ScriptName>(m, actor, u"BaseBoneName") = {};
+        if (base && !Field<bool>(m, *base, u"bWorldGeometry"))
+        {
+            if (Field<bool>(m, actor, u"bHardAttach"))
+                throw NotWritten("a base that turns the actor with it");
+            const Vector at = Field<Vector>(m, actor, u"Location"), from = Field<Vector>(m, *base, u"Location");
+            Field<Vector>(m, actor, u"RelativeLocation") = { at.x - from.x, at.y - from.y, at.z - from.z };
+            // 824A68E0
+            const Matrix turned = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *base, u"Rotation"), {}).Transposed();
+            Field<Rotator>(m, actor, u"RelativeRotation") = (Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"Rotation"), {}) * turned).ToRotator();
+        }
+        if (current && !Field<bool>(m, *current, u"bWorldGeometry"))
+        {
+            ScriptArray& list = Field<ScriptArray>(m, *current, u"Attached");
+            InsertInArray(ElementOf(m, *current, u"Attached"), list, list.count, 1);
+            reinterpret_cast<ScriptObject**>(list.data)[list.count - 1] = &actor;
+            m.Event(*current, u"Attach", &actor);
+        }
+        if (notify)
+            m.Event(actor, u"BaseChange");
+    }
+
+    void RegisterPhysics(ScriptMachine& machine, EngineState& state)
+    {
+        machine.Register(u"Engine.Actor.SetPhysics", [&state](NativeCall& call) { SetPhysics(call.machine, state, *call.self, call.Get<uint8_t>(0)); }); // 82689910
+        machine.Register(u"Engine.Actor.SetBase", [](NativeCall& call) { // 826BEAB8
+            SetBase(call.machine, *call.self, call.Get<ScriptObject*>(0), call.Get(1, Vector{ 0.0f, 0.0f, 1.0f }), call.Get<ScriptObject*>(2), call.Get<ScriptName>(3), true);
+        });
+    }
+}

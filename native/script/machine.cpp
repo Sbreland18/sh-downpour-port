@@ -130,13 +130,6 @@ namespace Native
 
     std::u16string WideText(const std::string& text) { return std::u16string(text.begin(), text.end()); }
 
-    int32_t WholeNumber(float value)
-    {
-        if (!(value > -2147483648.0f)) // also NaN
-            return INT32_MIN;
-        return value >= 2147483648.0f ? INT32_MAX : int32_t(value);
-    }
-
     int32_t ParseInt(const std::u16string& text)
     {
         const long long v = std::strtoll(Plain(text).c_str(), nullptr, 10);

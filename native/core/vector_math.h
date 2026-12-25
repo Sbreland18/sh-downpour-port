@@ -28,7 +28,10 @@ namespace Native
         std::array<std::array<float, 4>, 4> m{};
 
         static Matrix FromRotationAndOrigin(const Rotator& rotation, const Vector& origin);
+        Matrix Transposed() const;
+        Rotator ToRotator() const; // of its axes
     };
+    Matrix operator*(const Matrix& a, const Matrix& b);
 
     // Sine and cosine of an angle in engine units, from a table of 16,384 steps (the angle's low two bits are ignored).
     float SinOfAngle(int32_t angle);

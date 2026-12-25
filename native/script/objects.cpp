@@ -482,6 +482,7 @@ namespace Native
         object.path = path_of(name);
         object.loaded = true;
         Construct(object, type, from);
+        object.is_template = (flags & kTemplate) != 0;
 
         constexpr uint32_t kTransientClass = 0x8;
         constexpr uint64_t kTransient = uint64_t(1) << 46, kInitialized = 0x100000;
@@ -573,6 +574,7 @@ namespace Native
             }
         }
         Construct(object, type, from);
+        object.is_template = (e.object_flags & kTemplate) != 0;
 
         // What every object knows about itself, which is not stored with it.
         const auto set = [&]<typename T>(const char16_t* name, T value) {

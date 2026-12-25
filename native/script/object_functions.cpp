@@ -53,24 +53,6 @@ namespace Native
 
         Matrix Axes(const Rotator& r) { return Matrix::FromRotationAndOrigin(r, {}); }
 
-        // sub_82350350, from the angle in radians
-        int32_t Units(double radians)
-        {
-            const float turned = float(double(float(radians) * 32768.0f) * 0x1.45f306dc9c883p-2);
-            return WholeNumber(float(Floor(double(turned + 0.5f))));
-        }
-        Rotator ToRotator(const Matrix& a)
-        {
-            const auto& m = a.m;
-            Rotator r;
-            r.yaw = Units(Atan2(m[0][1], m[0][0]));
-            r.pitch = Units(Atan2(m[0][2], std::sqrt(MulAdd(m[0][1], m[0][1], m[0][0] * m[0][0]))));
-            const auto side = Axes(r).m[1]; // of the rotation without roll
-            const auto along = [&](const std::array<float, 4>& axis) { return MulAdd(side[0], axis[0], MulAdd(side[2], axis[2], side[1] * axis[1])); };
-            r.roll = Units(Atan2(along(m[2]), along(m[1])));
-            return r;
-        }
-
         // sub_82343478
         Matrix ToMatrix(const Quaternion& q)
         {
@@ -488,7 +470,7 @@ namespace Native
             });
             add("MakeRotationMatrix", [](Call, Rotator r) { return Axes(r); });
 
-            add("QuatToRotator", [](Call, Quaternion q) { return ToRotator(ToMatrix(q)); });
+            add("QuatToRotator", [](Call, Quaternion q) { return ToMatrix(q).ToRotator(); });
             add("QuatFromRotator", [](Call, Rotator r) { return ToQuaternion(Axes(r)); });
             add("QuatProduct", [](Call, Quaternion a, Quaternion b) {
                 return Quaternion{ ((a.x * b.w + a.w * b.x) + a.y * b.z) - a.z * b.y, ((a.w * b.y - a.x * b.z) + a.y * b.w) + a.z * b.x,

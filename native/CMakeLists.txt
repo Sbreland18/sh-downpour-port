@@ -5,6 +5,8 @@ add_library(DownpourNative STATIC
     core/scalar_math.cpp
     core/text.cpp
     core/vector_math.cpp
+    engine/actor_collision.cpp
+    engine/actor_physics.cpp
     engine/engine_functions.cpp
     package/package.cpp
     script/definitions.cpp

@@ -21,6 +21,7 @@ namespace Native
     {
         ScriptObject* engine = nullptr;
         std::vector<Level> levels; // the first is the persistent one
+        bool playing = false;      // the world's actors have begun to play
     };
 
     // `state` must outlive the machine.

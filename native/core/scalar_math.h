@@ -17,6 +17,7 @@ namespace Native
     double Asin(double x);
     double Acos(double x);
     double Atan2(double y, double x);
+    int32_t WholeNumber(float value); // fctiwz: towards zero, and the nearest end for what does not fit
 
     // The C library's generator: 15 bits at a time. Every thread of the original has its own, which starts at 1.
     class RandomNumbers

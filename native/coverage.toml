@@ -402,5 +402,16 @@ functions = [
     "8244BBC8", # UPrimitiveComponent::SetCullDistance
     "8244BC70", # UPrimitiveComponent::execSetDepthPriorityGroup
     "8244BD00", # UPrimitiveComponent::SetDepthPriorityGroup
+    "826BE978", # AActor::execSetCollision
+    "825AB560", # AActor::execSetCollisionType
+    "824A5958", # AActor::SetCollisionType
+    "824A57A0", # AActor::SyncCollisionType
+    "82689910", # AActor::execSetPhysics
+    "8268AA88", # APawn::setPhysics
+    "8275AB10", # ASVehicle::setPhysics
+    "826BEAB8", # AActor::execSetBase
+    "824A8CB0", # APawn::SetBase
+    "824A68E0", # AActor::UpdateRelativeRotation
+    "824D5510", # AActor::eventUnTouch
 ]
 # Partly: the renewal of components (824AC150, 824AC210, 824AB1B0) stops at actors without ticks; GetAdditionalFont (825AFE98) had no valid index to compare.

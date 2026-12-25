@@ -135,12 +135,14 @@ namespace Native
         size_t engine_data = 0; // bytes after the variables, which the class's own code reads
         bool singular = false;       // a singular function runs, and others on this object do nothing meanwhile
         bool pending_kill = false;
+        bool is_template = false;    // a class's default object, or one that others are copied from
         std::unique_ptr<StateFrame> state; // none for objects that never got one, such as default objects
     };
 
     class ObjectWorld
     {
     public:
+        static constexpr uint64_t kTemplate = 0x600; // among an object's flags: a default object, or an archetype
         explicit ObjectWorld(ScriptProgram& program) : m_program(program) {}
         ~ObjectWorld();
         ObjectWorld(const ObjectWorld&) = delete;

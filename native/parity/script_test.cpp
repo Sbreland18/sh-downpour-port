@@ -400,6 +400,7 @@ namespace
                         std::printf("not taken over: %s: %s\n", Plain(native->path).c_str(), e.what());
                     continue;
                 }
+                native->is_template = (Read32(guest + 12) & Native::ObjectWorld::kTemplate) != 0;
                 m_by_address[guest] = native;
                 if (const uint32_t frame = Read32(guest + 24))
                     m_by_address[frame] = native;
@@ -413,6 +414,7 @@ namespace
             for (ScriptObject* o : m_defaults)
                 Remember(*o);
             m_engine.engine = ObjectFrom(kEngine);
+            m_engine.playing = Read32(0x837A0FEC) != 0; // 824A5958: lis r10,-31878 / lwz r10,4076(r10)
             // 823D0DB0: the world's levels at 68, a level's actors at 60, 296 the first that may move, 676 leaving; a switch
             // for the leaving ones' actors at 0x837A0FF8.
             for (uint32_t world = Read32(kWorld), i = 0; world && i < Read32(world + 72); i++)

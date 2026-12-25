@@ -3,8 +3,10 @@
 
 #include "engine.h"
 #include "test_package.h"
+#include "vector_math.h"
 
 #include <cstdio>
+#include <cstring>
 
 namespace
 {
@@ -35,6 +37,15 @@ int main()
     build.Begin(data, false, first, nullptr);
     m.Data(data).U32(0), m.PutName(m.Data(data), "None");
 
+    std::vector<Member> xyz{ { "X", "FloatProperty" }, { "Y", "FloatProperty" }, { "Z", "FloatProperty" } }, turns{ { "Pitch", "IntProperty" }, { "Yaw", "IntProperty" }, { "Roll", "IntProperty" } };
+    const auto structure = [&](const char* name, std::vector<Member>& members) {
+        const int32_t object = m.Add("ScriptStruct", name, cls);
+        build.Begin(object, false, build.Variables(object, members, 0), nullptr);
+        m.Data(object).U32(0), m.PutName(m.Data(object), "None");
+        return object;
+    };
+    const int32_t vector = structure("Vector", xyz), rotator = structure("Rotator", turns);
+
     const auto element = [&](const char* kind, const char* name, int32_t detail) {
         std::vector<Member> one{ { name, kind, 0, detail } };
         return build.Variables(cls, one, 0);
@@ -42,7 +53,13 @@ int main()
     const int32_t of_timers = element("StructProperty", "Timers_Element", data), of_actors = element("ObjectProperty", "Actors_Element", cls);
     std::vector<Member> own{ { "Owner", "ObjectProperty", 0, cls }, { "Timers", "ArrayProperty", 0, of_timers }, { "Children", "ArrayProperty", 0, of_actors }, { "Touching", "ArrayProperty", 0, of_actors },
         { "AllComponents", "ArrayProperty", 0, of_actors }, { "DrawScale", "FloatProperty" }, { "Gained", "IntProperty" }, { "Lost", "IntProperty" } };
-    for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled" })
+    // What an actor stands on, and what it touches.
+    for (const Member& v : { Member{ "Base", "ObjectProperty", 0, cls }, { "PhysicsVolume", "ObjectProperty", 0, cls }, { "BaseSkelComponent", "ObjectProperty", 0, cls }, { "CollisionComponent", "ObjectProperty", 0, cls },
+             { "BaseBoneName", "NameProperty" }, { "Attached", "ArrayProperty", 0, of_actors }, { "Components", "ArrayProperty", 0, of_actors }, { "GeneratedEvents", "ArrayProperty", 0, of_actors },
+             { "Location", "StructProperty", 0, vector }, { "RelativeLocation", "StructProperty", 0, vector }, { "Velocity", "StructProperty", 0, vector }, { "Acceleration", "StructProperty", 0, vector },
+             { "Rotation", "StructProperty", 0, rotator }, { "RelativeRotation", "StructProperty", 0, rotator }, { "Physics", "ByteProperty", 0 } })
+        own.push_back(v);
+    for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled", "bMovable", "bWorldGeometry", "bHardAttach", "bCollideActors", "bBlockActors", "bIgnoreEncroachers" })
         own.push_back({ flag, "BoolProperty" });
     build.Variables(cls, own, 0);
     const int32_t gained = own[6].object, lost = own[7].object;
@@ -96,6 +113,20 @@ int main()
     add("Leave", kDefined, {}, [&](Code& c, const auto&) { c.Variable(Op::FinalFunction, set_owner).Do(Op::NoObject).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); });
     add("Runs", kDefined, { parameter("ReturnValue", "BoolProperty", kResult) }, [&](Code& c, const auto&) { c.Do(Op::Return).Variable(Op::FinalFunction, active).Name("Go").Do(Op::EndOfParameters); });
 
+    const int32_t set_base = add("SetBase", kNative | kDefined, { object("NewBase", 0), { "NewFloor", "StructProperty", kParameter | kOptional, vector }, object("SkelComp", kOptional), parameter("AttachName", "NameProperty", kOptional) });
+    const int32_t set_physics = add("SetPhysics", kNative | kDefined, { parameter("newPhysics", "ByteProperty") });
+    const int32_t set_collision = add("SetCollision", kNative | kDefined, { parameter("bNewColActors", "BoolProperty", kOptional), parameter("bNewBlockActors", "BoolProperty", kOptional), parameter("bNewIgnoreEncroachers", "BoolProperty", kOptional) });
+    for (const char* event : { "UnTouch", "Attach", "Detach", "PhysicsChangedFor" })
+        add(event, kDefined, { object("Other", 0) }, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); });
+    for (const char* event : { "BaseChange", "CollisionChanged" })
+        add(event, kDefined, {}, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); });
+    add("Ride", kDefined, { object("On", 0) }, [&](Code& c, const std::vector<Member>& v) { c.Variable(Op::FinalFunction, set_base).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); });
+    add("Fall", kDefined, {}, [&](Code& c, const auto&) {
+        c.Variable(Op::FinalFunction, set_physics).Do(Op::ByteConstant).bytes.U8(2);
+        c.Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing);
+    });
+    add("Fade", kDefined, {}, [&](Code& c, const auto&) { c.Variable(Op::FinalFunction, set_collision).Do(Op::False).Do(Op::False).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); });
+
     build.Begin(cls, true, data, nullptr);
     Bytes& c = m.Data(cls);
     c.U32(0), c.U16(0xFFFF), c.U32(0), c.U32(uint32_t(functions.size()));
@@ -127,8 +158,9 @@ int main()
         const auto owner = [&](ScriptObject& o) { return value(o, u"Owner", static_cast<ScriptObject**>(nullptr)); };
         const auto whole = [&](ScriptObject& o, const char16_t* n) { return value(o, n, static_cast<int32_t*>(nullptr)); };
         const auto flag = [&](ScriptObject& o, const char16_t* n) -> bool& { return value(o, n, static_cast<bool*>(nullptr)); };
-        const auto call = [&](ScriptObject& o, const char16_t* n) {
+        const auto call = [&](ScriptObject& o, const char16_t* n, ScriptObject* argument = nullptr) {
             alignas(16) std::byte block[256]{};
+            std::memcpy(block, &argument, sizeof(argument));
             const ScriptFunction* f = machine.FindFunction(o, name(n));
             if (!f)
                 throw ScriptError("the test's function is not there");
@@ -169,6 +201,26 @@ int main()
         call(two, u"Near");
         call(one, u"Near");
         Expect(owner(one) == &two && owner(two) == actors[0] && !owner(gone), "touching actors; no two own each other");
+
+        ScriptObject &wagon = *world.Create(program.Find(u"Engine.Actor"), u"Wagon"), &rider = *world.Create(program.Find(u"Engine.Actor"), u"Rider");
+        flag(wagon, u"bMovable") = flag(rider, u"bMovable") = true;
+        const auto place = [&](ScriptObject& o, const char16_t* n) -> Vector& { return value(o, n, static_cast<Vector*>(nullptr)); };
+        const auto turn = [&](ScriptObject& o, const char16_t* n) -> Rotator& { return value(o, n, static_cast<Rotator*>(nullptr)); };
+        place(wagon, u"Location") = { 10.0f, 20.0f, 30.0f };
+        place(rider, u"Location") = { 11.0f, 22.0f, 33.0f };
+        turn(wagon, u"Rotation") = { 0, 16384, 0 };
+        turn(rider, u"Rotation") = { 0, 24576, 0 };
+        call(rider, u"Ride", &wagon);
+        Expect(list(wagon, u"Attached").count == 1 && place(rider, u"RelativeLocation") == Vector{ 1.0f, 2.0f, 3.0f } && turn(rider, u"RelativeRotation") == Rotator{ 0, 8192, 0 }, "an actor on another, and its place there");
+        call(wagon, u"Ride", &rider);
+        Expect(list(rider, u"Attached").count == 0, "two do not stand on each other");
+        call(rider, u"Fall");
+        Expect(list(wagon, u"Attached").count == 0 && value(rider, u"Physics", static_cast<uint8_t*>(nullptr)) == 2, "one that falls leaves what it stood on");
+        flag(wagon, u"bCollideActors") = true;
+        touch(wagon, { &rider, &one });
+        touch(rider, { &wagon });
+        call(wagon, u"Fade");
+        Expect(!flag(wagon, u"bCollideActors") && list(wagon, u"Touching").count == 0 && list(rider, u"Touching").count == 0, "an actor without collision touches nothing");
     }
     catch (const std::exception& e)
     {
