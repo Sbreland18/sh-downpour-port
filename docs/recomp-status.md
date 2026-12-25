@@ -34,6 +34,12 @@ Windows 11, clang-cl 23.1.5, CMake 4.4.4, `RelWithDebInfo`:
 | :--- | ---: | :--- |
 | Full (`build/main`) | 0 | 15 of 15 |
 | Windows host-only (`build/host`) | 0 | 15 of 15 |
-| Linux host-only | not run yet | not run yet |
+| Linux host-only | 0 | 14 of 14, 1 skipped |
+
+The Linux build ran in the cloud at `77b574e`: Ubuntu 24.04.5, Clang 18.1.3, CMake 3.28.3, 668 steps. All 25 SDKs that
+apply were in place. NRD was left out (needs CMake 3.30), and FSR, XeSS and Streamline have only Windows binaries.
+`xex_unpack_downpour` was skipped, as there is no game data. `-Wall -Wextra` on 90 first-party files gave 159 warnings:
+155 missing `pNext` initializers in `vulkan_device.cpp` and 4 unused names in `imports.cpp` (one removed since; three are
+unused only while the host-only import table is empty). No Linux run used a GPU or the game.
 
 These are the results at the end of Phase 0. The code has since run up to the main menu: [phase1-boot.md](phase1-boot.md).

@@ -8,3 +8,4 @@
 * **Comments that name earlier games**, and their guest addresses: in `runtime/gpu/`, `runtime/kernel/` and `runtime/rt/`.
 * **XexTool comparison** of `default_unpacked.xex`: not done, no XexTool output for this title.
 * **`tools/find_missed_tables.py`** does not know this compiler's jump-table order (docs/recomp-status.md).
+* **`-Wall -Wextra` on Linux:** 155 missing `pNext` initializers in `runtime/gpu/vulkan/vulkan_device.cpp`.

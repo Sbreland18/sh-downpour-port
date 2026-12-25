@@ -9,4 +9,4 @@
 | Full build | 0 warnings, 17 of 17 tests | `build/main` |
 | Windows host-only build | 0 warnings, 15 of 15 tests | `build/host` |
 
-Not done: the Linux host-only build (runs in the cloud, no result yet); counting samples for occlusion queries (Phase 2).
+Not done: the Linux host-only build of the Phase 1 commit (Phase 0 passed); counting samples for occlusion queries (Phase 2).

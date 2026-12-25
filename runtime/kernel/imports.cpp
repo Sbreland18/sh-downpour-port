@@ -75,7 +75,6 @@ namespace
     constexpr uint32_t STATUS_UNSUCCESSFUL = 0xC0000001;
     constexpr uint32_t STATUS_NOT_IMPLEMENTED = 0xC0000002;
     constexpr uint32_t STATUS_INVALID_HANDLE = 0xC0000008;
-    constexpr uint32_t STATUS_NOT_FOUND = 0xC0000225;
     constexpr uint32_t SOCKET_ERROR = 0xFFFFFFFF; // also INVALID_SOCKET, WSA_WAIT_FAILED
     constexpr uint32_t WSAENETDOWN = 10050;
 
