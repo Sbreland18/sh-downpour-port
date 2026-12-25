@@ -166,7 +166,11 @@ namespace Native
 
         // Messages that the original writes to its log from script code: a missing object, a bad index, a division by 0.
         void Warn(std::string text);
+        static bool HasInstance(const ObjectVariable& variable, const std::byte* value);
         const std::vector<std::string>& Warnings() const { return m_warnings; }
+        // An object that is not an actor; none, with a warning, if the class or the owner does not allow it.
+        ScriptObject* MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template);
+        ScriptName NameFrom(const std::u16string& text);
         void ClearWarnings() { m_warnings.clear(); }
 
         // Instructions that may still run; ScriptError when they are used up.
@@ -222,6 +226,7 @@ namespace Native
         void TakeStoredState(ScriptObject& object);
         bool Callable(const ScriptDelegate& d, ScriptObject* self);
         ScriptObject* DefaultObject(ScriptObject* cls);
+        ScriptObject* New(const ScriptNode& node, Frame& frame);
 
         ScriptProgram& m_program;
         ObjectWorld& m_world;

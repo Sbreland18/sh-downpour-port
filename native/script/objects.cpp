@@ -259,11 +259,17 @@ namespace Native
                 Release(values, type->alignment);
             }
         for (ScriptObject& o : m_objects)
-            if (o.data)
-            {
-                DestroyValues(*o.type, o.data);
-                Release(o.data, o.type->alignment);
-            }
+            Free(o);
+        ForgetMade();
+    }
+
+    void ObjectWorld::Free(ScriptObject& object)
+    {
+        if (!object.data)
+            return;
+        DestroyValues(*object.type, object.data);
+        Release(object.data, object.type->alignment);
+        object.data = nullptr;
     }
 
     void ObjectWorld::SetVariable(ObjectVariable& v, uint32_t package, const VariableDefinition& d)
@@ -441,20 +447,91 @@ namespace Native
                 }
     }
 
-    ScriptObject* ObjectWorld::Create(DefinitionId cls, std::u16string path, const ScriptObject* object_template)
+    const ScriptObject* ObjectWorld::TemplateFor(DefinitionId cls, const ScriptObject* given)
     {
-        if (!object_template)
+        if (!given)
             if (const auto& c = std::get<ClassDefinition>(m_program.Get(cls).what); c.default_object != 0)
             {
                 ScriptObject* t = Refer(cls.package, c.default_object);
                 Load(*t);
-                object_template = t;
+                return t;
             }
+        return given;
+    }
+
+    ScriptObject* ObjectWorld::Create(DefinitionId cls, std::u16string path, const ScriptObject* object_template)
+    {
         ScriptObject& object = m_objects.emplace_back();
         object.path = std::move(path);
         object.loaded = true;
-        Construct(object, Type(cls), object_template);
+        Construct(object, Type(cls), TemplateFor(cls, object_template));
         return &object;
+    }
+
+    // 82374580, 8236FD58
+    ScriptObject* ObjectWorld::New(DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template)
+    {
+        const auto& definition = std::get<ClassDefinition>(m_program.Get(cls).what);
+        const auto path_of = [&](ScriptName n) { return (outer ? outer->path + u"." : std::u16string()) + m_names.Text(n); };
+        if (name == ScriptName{}) // 823742B0
+        {
+            name.index = m_names.Index(m_program.Name(cls));
+            do
+                name.number = uint32_t(++LastNumber(cls));
+            while (m_by_path.contains(Folded(path_of(name))));
+        }
+        if (m_by_path.contains(Folded(path_of(name))))
+            throw FormatError("a new object in the place of another");
+        const ObjectType& type = Type(cls);
+        const ScriptObject* from = TemplateFor(cls, object_template);
+        ScriptObject& object = m_made.emplace_back();
+        m_by_path[Folded(path_of(name))] = &object;
+        object.path = path_of(name);
+        object.loaded = true;
+        Construct(object, type, from);
+
+        constexpr uint32_t kTransientClass = 0x8;
+        constexpr uint64_t kTransient = uint64_t(1) << 46, kInitialized = 0x100000;
+        flags |= kInitialized | (definition.flags & kTransientClass ? kTransient : 0);
+        const uint32_t words[2] = { uint32_t(flags >> 32), uint32_t(flags) };
+        const ObjectType* root = object.type;
+        while (root->parent)
+            root = root->parent;
+        // Of what every object knows about itself nothing is copied from the template.
+        for (const ObjectVariable& v : root->variables)
+        {
+            const std::u16string& n = m_names.Text(v.name.index);
+            std::byte* at = object.data + v.offset;
+            if (n == u"Outer")
+                As<ScriptObject*>(at) = outer;
+            else if (n == u"Class")
+                As<ScriptObject*>(at) = Refer(cls.package, cls.object);
+            else if (n == u"Name")
+                As<ScriptName>(at) = name;
+            else if (n == u"ObjectArchetype")
+                As<ScriptObject*>(at) = const_cast<ScriptObject*>(object.object_template);
+            else if (n == u"NetIndex")
+                As<int32_t>(at) = -1;
+            else if (n == u"ObjectFlags" && v.element_size == sizeof(words))
+                std::memcpy(at, words, sizeof(words));
+            else
+            {
+                DestroyValue(v, at);
+                std::memset(at, 0, v.element_size);
+                ConstructValue(v, at);
+            }
+        }
+        return &object;
+    }
+
+    void ObjectWorld::ForgetMade()
+    {
+        for (ScriptObject& o : m_made)
+        {
+            m_by_path.erase(Folded(o.path));
+            Free(o);
+        }
+        m_made.clear();
     }
 
     void ObjectWorld::Load(ScriptObject& object)

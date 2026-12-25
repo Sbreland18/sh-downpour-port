@@ -54,6 +54,8 @@ namespace Native
         std::vector<DefinitionId> Variables(DefinitionId type) const;
         // Whether a class is another or comes from it.
         bool IsA(DefinitionId type, DefinitionId parent) const;
+        // Whether a class or one of its parents declares an interface, or an interface that comes from it.
+        bool Implements(DefinitionId type, DefinitionId interface_class) const;
         // What a reference in one of the packages means; none for 0 and for objects that no package declares.
         DefinitionId Resolve(uint32_t package, ObjectReference reference) const;
         const Definition& Get(DefinitionId id) const { return m_definitions.at(id); }

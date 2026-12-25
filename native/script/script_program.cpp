@@ -109,6 +109,18 @@ namespace Native
         return false;
     }
 
+    bool ScriptProgram::Implements(DefinitionId type, DefinitionId interface_class) const // 82343F70
+    {
+        for (size_t steps = 0; type && steps <= m_definitions.size(); steps++)
+        {
+            for (const auto& [declared, variable] : std::get<ClassDefinition>(Get(type).what).interfaces)
+                if (IsA(Resolve(type.package, declared), interface_class))
+                    return true;
+            type = Resolve(type.package, Get(type).parent);
+        }
+        return false;
+    }
+
     DefinitionId ScriptProgram::FindObject(const std::u16string& path) const
     {
         const auto it = m_by_path.find(Folded(path));

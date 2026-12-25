@@ -148,19 +148,29 @@ namespace Native
         void Load(ScriptObject& object);
         // A new object in memory: a copy of the template, which is the class's default object if none is given.
         ScriptObject* Create(DefinitionId cls, std::u16string path, const ScriptObject* object_template = nullptr);
+        // The same, as the running game makes objects: with an owner, a name (none: one is made up from the class's), and what
+        // each object knows about itself. The object can be found by its path.
+        ScriptObject* New(DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template = nullptr);
+        // The number that the next made-up name of a class tries; one less than it, as the class keeps it.
+        int32_t& LastNumber(DefinitionId cls) { return m_last_number.try_emplace(cls, -1).first->second; }
+        // The objects of New, in order, and their end. Nothing may refer to them any more then.
+        const std::deque<ScriptObject>& Made() const { return m_made; }
+        void ForgetMade();
         // Loads everything that loaded objects refer to and that a loaded package has.
         void LoadAll();
         const std::deque<ScriptObject>& Objects() const { return m_objects; }
 
         // The object that a reference in a package means; not loaded yet. Null for 0.
         ScriptObject* Refer(uint32_t package, ObjectReference reference);
+        ScriptObject* Refer(DefinitionId stored, std::u16string path);
         ScriptName Name(uint32_t package, PackageName name);
         // What a new value of the structure starts with; null if that is all zero.
         const std::byte* Defaults(const ObjectType& structure);
 
     private:
-        ScriptObject* Refer(DefinitionId stored, std::u16string path);
         bool IsInDefaults(uint32_t package, ObjectReference object) const;
+        static void Free(ScriptObject& object);
+        const ScriptObject* TemplateFor(DefinitionId cls, const ScriptObject* given);
         void Construct(ScriptObject& object, const ObjectType& type, const ScriptObject* from);
         void SetVariable(ObjectVariable& variable, uint32_t package, const VariableDefinition& definition);
 
@@ -171,10 +181,11 @@ namespace Native
         ScriptProgram& m_program;
         NameTable m_names;
         std::map<DefinitionId, std::unique_ptr<ObjectType>> m_types;
-        std::deque<ScriptObject> m_objects;
+        std::deque<ScriptObject> m_objects, m_made;
         std::unordered_map<std::u16string, ScriptObject*> m_by_path;
         std::vector<std::vector<uint32_t>> m_package_names; // each package's names in our table
         std::vector<ScriptObject*> m_loading;
+        std::map<DefinitionId, int32_t> m_last_number;
         std::map<const ObjectType*, std::byte*> m_defaults;
     };
 

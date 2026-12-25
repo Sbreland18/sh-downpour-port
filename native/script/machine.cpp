@@ -17,6 +17,8 @@ namespace Native
         // Flags of variables: 8233FAD0 and 8233FFE0 test them with rlwinm on the word at +76.
         constexpr uint64_t kOptional = 0x10, kReplicated = 0x20, kParameter = 0x80, kOut = 0x100, kResult = 0x400;
         constexpr uint32_t kInterfaceClass = 0x4000; // of a class
+        constexpr uint64_t kInstanced = 0x80000;     // of a variable: each object has its own copy of what it refers to
+        constexpr uint64_t kResetWithTemplate = 0x2000;
         constexpr uint32_t kAnd = 0x82, kOr = 0x84;  // the two operators whose right side may not run
         constexpr int kDeepestCall = 250;
         constexpr int32_t kLongestList = 1 << 24; // the console's memory ends long before
@@ -754,13 +756,32 @@ namespace Native
             const auto* c = node.object->stored ? std::get_if<ClassDefinition>(&m_program.Get(node.object->stored).what) : nullptr;
             if (!c)
                 throw NotWritten("a cast to " + Plain(node.object->path));
-            if (c->flags & kInterfaceClass)
-                throw NotWritten("a cast to an interface");
             if (object && !object->type)
-                throw NotWritten("a cast of a class");
+            {
+                // A class, function or variable comes from Object by way of classes that only the engine has.
+                if (!m_program.Find(object->path))
+                    throw NotWritten("a cast of " + Plain(object->path));
+                give(node.object->path == u"Core.Object" ? object : nullptr);
+                return;
+            }
+            if (c->flags & kInterfaceClass) // 82343F70; the interface itself is not an interface to ask for
+            {
+                give(object && node.object->path != u"Core.Interface" && m_program.Implements(object->type->id, node.object->stored) ? object : nullptr);
+                return;
+            }
             give(object && m_program.IsA(object->type->id, node.object->stored) ? object : nullptr);
             return;
         }
+        case Op::InterfaceCast: // 8232E908
+        {
+            ScriptObject* object = Use(evaluate(0, static_cast<ScriptObject*>(nullptr)));
+            const auto* c = node.object->stored ? std::get_if<ClassDefinition>(&m_program.Get(node.object->stored).what) : nullptr;
+            if (!c || (object && !object->type))
+                throw NotWritten("a cast to " + Plain(node.object->path));
+            give(object && (c->flags & kInterfaceClass) && node.object->path != u"Core.Interface" && m_program.Implements(object->type->id, node.object->stored) ? object : nullptr);
+            return;
+        }
+        case Op::New: give(New(node, frame)); return;
         case Op::Cast: EvaluateCast(node, frame, result); return;
         case Op::Conditional: // 8232C8B0
             Evaluate(node.operands[evaluate(0, false) ? 1 : 2], frame, frame.self, result);
@@ -1266,6 +1287,117 @@ namespace Native
                 return;
             frame.next = c.target;
         }
+    }
+
+    // 8233CD90
+    ScriptObject* ScriptMachine::New(const ScriptNode& node, Frame& frame)
+    {
+        ScriptObject* self = frame.self;
+        const auto evaluate = [&]<typename T>(size_t operand, T value) {
+            Evaluate(node.operands[operand], frame, self, reinterpret_cast<std::byte*>(&value));
+            return value;
+        };
+        ScriptObject* outer = evaluate(0, static_cast<ScriptObject*>(nullptr));
+        const std::u16string name = evaluate(1, std::u16string());
+        const int32_t flags = evaluate(2, int32_t(0));
+        ScriptObject* cls = evaluate(3, static_cast<ScriptObject*>(nullptr));
+        ScriptObject* object_template = Use(evaluate(4, static_cast<ScriptObject*>(nullptr)));
+        if (!cls)
+        {
+            Warn("no class for a new object");
+            return nullptr;
+        }
+        if (flags < 0)
+            Warn("flags that a new object cannot have");
+        const auto* c = cls->stored ? std::get_if<ClassDefinition>(&m_program.Get(cls->stored).what) : nullptr;
+        if (!c)
+            throw NotWritten("a new " + Plain(cls->path));
+        if (m_program.IsA(cls->stored, m_program.Find(u"Engine.Actor")))
+        {
+            Warn("an actor cannot be made with new");
+            return nullptr;
+        }
+        return MakeObject(cls->stored, outer ? outer : m_world.Refer(DefinitionId{}, u"Transient"), name, object_template);
+    }
+
+    // 82375448, for objects that are not actors.
+    ScriptObject* ScriptMachine::MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template)
+    {
+        constexpr uint32_t kAbstract = 0x1, kConfiguredAlone = 0x400;
+        const auto& c = std::get<ClassDefinition>(m_program.Get(cls).what);
+        if (c.flags & kAbstract)
+        {
+            Warn("an object of an abstract class");
+            return nullptr;
+        }
+        const DefinitionId within = m_program.Resolve(cls.package, c.within);
+        if (within && !(outer->type ? m_program.IsA(outer->type->id, within) : m_program.Path(within) == u"Core.Object"))
+        {
+            Warn("an object in a place that its class does not allow");
+            return nullptr;
+        }
+        if (c.flags & kConfiguredAlone)
+            throw NotWritten("settings of a new object of " + Plain(m_program.Path(cls)));
+        // Its constructor in the engine makes effect chains.
+        if (const DefinitionId player = m_program.Find(u"Engine.LocalPlayer"); player && m_program.IsA(cls, player))
+            throw NotWritten("a new local player");
+        const ScriptObject* from = object_template ? object_template : DefaultObject(m_world.Refer(cls.package, cls.object));
+        for (const ObjectType* t = &m_world.Type(cls); t; t = t->parent)
+            for (const ObjectVariable& v : t->variables)
+            {
+                if (object_template && (v.flags & kResetWithTemplate))
+                    throw NotWritten("a new object from a template that is not the default object");
+                if (HasInstance(v, from->data + v.offset))
+                    throw NotWritten("a new object with others of its own, of " + Plain(m_program.Path(cls)));
+            }
+        ScriptObject* object = m_world.New(cls, outer, NameFrom(name), 0, from);
+        return Use(object);
+    }
+
+    // Whether a value has an object that each copy needs for itself.
+    bool ScriptMachine::HasInstance(const ObjectVariable& v, const std::byte* value)
+    {
+        for (uint32_t i = 0; i < v.count; i++, value += v.element_size)
+            switch (v.type)
+            {
+            case VariableType::Object: case VariableType::Component: case VariableType::Interface:
+                if ((v.flags & kInstanced) && *reinterpret_cast<ScriptObject* const*>(value))
+                    return true;
+                break;
+            case VariableType::Array:
+            {
+                const auto& list = *reinterpret_cast<const ScriptArray*>(value);
+                for (int32_t k = 0; k < list.count; k++)
+                    if (HasInstance(*v.element, list.data + size_t(k) * v.element->element_size))
+                        return true;
+                break;
+            }
+            case VariableType::Structure:
+                for (const ObjectType* t = v.structure; t; t = t->parent)
+                    for (const ObjectVariable& m : t->variables)
+                        if (HasInstance(m, value + m.offset))
+                            return true;
+                break;
+            default: break;
+            }
+        return false;
+    }
+
+    // 82362B38, 82366958: "Actor_2" is the copy with the number 3 of the name Actor.
+    ScriptName ScriptMachine::NameFrom(const std::u16string& text)
+    {
+        const size_t bar = text.find_last_of(u'_');
+        if (bar != std::u16string::npos && bar + 1 < text.size() && text.size() - bar <= 10 && (text[bar + 1] != u'0' || bar + 2 == text.size()) &&
+            std::all_of(text.begin() + std::ptrdiff_t(bar) + 1, text.end(), [](char16_t c) { return c >= u'0' && c <= u'9'; }))
+        {
+            if (bar == 0)
+                return {};
+            uint32_t number = 0;
+            for (size_t i = bar + 1; i < text.size(); i++)
+                number = number * 10 + uint32_t(text[i] - u'0');
+            return { m_world.Names().Index(text.substr(0, bar)), number + 1 };
+        }
+        return text.empty() ? ScriptName{} : ScriptName{ m_world.Names().Index(text), 0 };
     }
 
     // 8233F598: foreach over a list. The statements up to IteratorNext or IteratorPop run for each element.

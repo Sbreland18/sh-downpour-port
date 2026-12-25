@@ -60,6 +60,12 @@ state = "verified"
 files = ["script/machine.cpp", "script/states.cpp"]
 test = "native_layouts"
 functions = [
+    "8233CD90", # UObject::execNew
+    "823742B0", # MakeUniqueObjectName
+    "8232E068", # UObject::execInterfaceCast
+    "8232E908", # conversion 46, object to interface
+    "82343F70", # UClass::ImplementsInterface
+    "82366958", # the number at the end of a name
     "823295B8", # UObject::GotoState
     "823299F8", # UObject::IsInState
     "82329B40", # UObject::GotoLabel

@@ -172,7 +172,7 @@ int main()
 
     // Links the members of one owner, and writes the variables among them. Gives the first one.
     const auto link = [&](const std::vector<int32_t>& members) {
-        return [&m, members](size_t i) { return i + 1 < members.size() ? members[i + 1] : 0; };
+        return [members](size_t i) { return i + 1 < members.size() ? members[i + 1] : 0; };
     };
     const auto variables = [&](int32_t owner, std::vector<Member>& list, int32_t after) {
         for (Member& v : list)
@@ -276,6 +276,43 @@ int main()
     for (const char* event : { "PausedState", "PushedState", "PoppedState", "ContinuedState" })
         member(function(cls, event, 0, kDefined, {}, [](Code& c, const auto&) { c.Do(Op::Return).Do(Op::Nothing); }));
 
+    // int Lists(): Numbers of its own are added, inserted, removed, looked for and summed; the sum goes through text.
+    const Function lists = member(function(cls, "Lists", 0, kDefined, { { "ReturnValue", "IntProperty", kParameter | kResult }, { "Each", "IntProperty" }, { "s", "IntProperty" } }, [&](Code& c, const std::vector<Member>& v) {
+        const int32_t each = v[1].object, s = v[2].object;
+        const auto list = [&](Op op) -> Code& { return c.Do(op).Variable(Op::InstanceVariable, numbers); };
+        const auto item = [&](Op op, uint32_t value) {
+            list(op), c.bytes.U16(0);
+            c.Int(value).Do(Op::EndOfParameters);
+        };
+        list(Op::DynamicArrayAdd).Int(3).Do(Op::EndOfParameters);                   // 0 0 0
+        item(Op::DynamicArrayAddItem, 40);                                         // 0 0 0 40
+        list(Op::DynamicArrayInsert).Int(1).Int(2).Do(Op::EndOfParameters);         // 0 0 0 0 0 40
+        list(Op::DynamicArrayRemove).Int(0).Int(4).Do(Op::EndOfParameters);         // 0 40
+        item(Op::DynamicArrayAddItem, 7);                                          // 0 40 7
+        item(Op::DynamicArrayRemoveItem, 0);                                       // 40 7
+        list(Op::DynamicArrayRemove).Int(5).Int(1).Do(Op::EndOfParameters);         // past the end: a warning
+        list(Op::DynamicArrayIterator).Variable(Op::LocalVariable, each).bytes.U8(0);
+        c.Do(Op::EmptyParameter);
+        c.bytes.U16(0);
+        const size_t end = c.bytes.data.size() - 2;
+        c.Do(Op::Let).Variable(Op::LocalVariable, s).Native(kAdd).Variable(Op::LocalVariable, s).Variable(Op::LocalVariable, each).Do(Op::EndOfParameters);
+        c.Do(Op::IteratorNext);
+        c.Land(end);
+        c.Do(Op::IteratorPop);
+        // s = s + Numbers.Find(7)
+        c.Do(Op::Let).Variable(Op::LocalVariable, s).Native(kAdd).Variable(Op::LocalVariable, s);
+        item(Op::DynamicArrayFind, 7);
+        c.Do(Op::EndOfParameters);
+        // return int(string(s))
+        c.Do(Op::Return).Do(Op::Cast).bytes.U8(0x4A);
+        c.Do(Op::Cast).bytes.U8(0x53);
+        c.Variable(Op::LocalVariable, s);
+    }));
+    // Object Make() { return Object(new(self, "Made_4", 0) class'Object'); }
+    const Function make = member(function(cls, "Make", 0, kDefined, { { "ReturnValue", "ObjectProperty", kParameter | kResult, cls } }, [&](Code& c, const auto&) {
+        c.Do(Op::Return).Variable(Op::DynamicCast, cls).Do(Op::New).Do(Op::Self).Text("Made_4").Do(Op::IntZero).Variable(Op::ObjectConstant, cls).Do(Op::NoObject);
+    }));
+
     // state Busy { BeginState: Count = Count + 10; EndState: Count = Count + 100; Begin: Count = 7; }
     const int32_t busy = m.Add("State", "Busy", cls);
     members.push_back(busy);
@@ -303,7 +340,7 @@ int main()
 
     begin(cls, true, members[0], nullptr);
     state_part(cls, 0xFFFF, { { "Add_IntInt", members[1] }, { "BeginState", members[5] }, { "EndState", members[6] }, { "Sum", members[7] }, { "Deep", members[8] }, { "Enter", members[9] }, { "Read", members[10] },
-                               { "PausedState", members[11] }, { "PushedState", members[12] }, { "PoppedState", members[13] }, { "ContinuedState", members[14] } });
+                               { "PausedState", members[11] }, { "PushedState", members[12] }, { "PoppedState", members[13] }, { "ContinuedState", members[14] }, { "Lists", lists.object }, { "Make", make.object } });
     Bytes& c = m.Data(cls);
     c.U32(0), c.U32(0), m.PutName(c, "None"), c.U32(0), c.U32(0), m.PutName(c, "None"), c.U32(uint32_t(defaults));
     // The chain of members: these, then the variables.
@@ -356,6 +393,19 @@ int main()
         Expect(call(o, u"Sum", int32_t(100)) == 4950 && list.count == 100 && reinterpret_cast<const int32_t*>(list.data)[99] == 99, "a loop, and a list that grows");
         Expect(value(o, u"Label", static_cast<std::u16string*>(nullptr)) == u"x" && machine.Warnings().empty(), "text is joined");
         Expect(call(o, u"Read", 0) == 0 && machine.Warnings().size() == 1, "a bad index gives nothing and a warning");
+        ScriptObject& other = *world.Create(program.Find(u"Core.Object"), u"Other");
+        machine.ClearWarnings();
+        Expect(call(other, u"Lists", 0) == 48 && value(other, u"Numbers", static_cast<ScriptArray*>(nullptr)).count == 2 && machine.Warnings().size() == 1, "lists: added, inserted, removed, looked for and summed");
+        ScriptObject* made = nullptr;
+        std::byte none[16]{};
+        machine.Call(other, *machine.FindFunction(other, name(u"Make")), none, reinterpret_cast<std::byte*>(&made));
+        Expect(made && made->path == u"Other.Made_4" && number(*made) == 0 && world.Made().size() == 1, "a new object, which takes nothing from its template that the root class declares");
+        size_t types = 0;
+        for (const auto& [id, d] : program.All())
+            if (std::holds_alternative<ClassDefinition>(d.what) || std::holds_alternative<FunctionDefinition>(d.what) || std::holds_alternative<StructureDefinition>(d.what))
+                types += program.Layout(id).size > 0 || program.Variables(id).empty();
+        const TypeLayout& class_layout = program.Layout(program.Find(u"Core.Object"));
+        Expect(types >= 20 && class_layout.size == 8 + 4 + 12 + 12 && class_layout.variables.size() == 4, "types laid out as in the original's memory");
         const auto fails = [&](const char16_t* f, int32_t argument) {
             try
             {

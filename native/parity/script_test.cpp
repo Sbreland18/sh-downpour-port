@@ -34,6 +34,7 @@
 #include <vector>
 
 extern "C" void __imp__sub_8233FAD0(PPCContext& ctx, uint8_t* base); // UObject::CallFunction
+extern "C" void __imp__sub_82374580(PPCContext& ctx, uint8_t* base); // StaticAllocateObject
 
 namespace
 {
@@ -70,6 +71,13 @@ namespace
 }
 
 // The original's allocator, its warnings and its random numbers, for one thread and without anything to give back.
+namespace { std::vector<uint32_t> g_new_objects; } // that the original makes, in order
+PPC_FUNC(sub_82374580)
+{
+    __imp__sub_82374580(ctx, base);
+    if (ctx.r3.u32)
+        g_new_objects.push_back(ctx.r3.u32);
+}
 PPC_FUNC(sub_829FD1A0) { (void)base; ctx.r3.u64 = Allocate(ctx.r4.u32); }
 PPC_FUNC(sub_829FD210)
 {
@@ -348,6 +356,10 @@ namespace
                         m_to_guest[native] = object;
                     }
                 }
+            for (const auto& [id, d] : m_program.All())
+                if (std::holds_alternative<Native::ClassDefinition>(d.what))
+                    if (const auto it = m_guest_objects.find(Folded(m_program.Path(id))); it != m_guest_objects.end())
+                        m_world.LastNumber(id) = m_last_numbers[id] = int32_t(Read32(it->second + 208));
             size_t failures = 0;
             // Everything of a class with script gets its variables: what the packages store, and what the running game made.
             for (uint32_t i = 0; i < count; i++)
@@ -455,6 +467,12 @@ namespace
             ScriptObject*& native = m_to_native[object];
             if (!native)
             {
+                if (!Read32(object + 40)) // a package
+                {
+                    native = m_world.Refer(Native::DefinitionId{}, GuestPath(object));
+                    m_to_guest[native] = object;
+                    return native;
+                }
                 // Made while the game runs. It can be passed on and compared, nothing else.
                 m_foreign.emplace_back(std::make_unique<ScriptObject>());
                 native = m_foreign.back().get();
@@ -727,6 +745,31 @@ namespace
             m_reached_objects.clear();
             return changed;
         }
+        // Matches the new objects of both sides, so that references to them can be compared.
+        std::string PairNewObjects()
+        {
+            std::vector<ScriptObject*> made;
+            for (const ScriptObject& o : m_world.Made())
+                made.push_back(const_cast<ScriptObject*>(&o));
+            for (size_t i = 0; i < made.size() && i < g_new_objects.size(); i++)
+            {
+                m_to_native[g_new_objects[i]] = made[i];
+                m_to_guest[made[i]] = g_new_objects[i];
+            }
+            return made.size() == g_new_objects.size() ? "" : "original " + std::to_string(g_new_objects.size()) + ", native " + std::to_string(made.size());
+        }
+        void ForgetNewObjects()
+        {
+            for (const ScriptObject& o : m_world.Made())
+            {
+                m_world.LastNumber(o.type->id) = m_last_numbers[o.type->id];
+                m_to_guest.erase(&o);
+            }
+            for (const uint32_t object : g_new_objects)
+                m_to_native.erase(object);
+            g_new_objects.clear();
+            m_world.ForgetMade();
+        }
         void Restore(const std::vector<ScriptObject*>& objects)
         {
             for (ScriptObject* o : objects)
@@ -945,6 +988,7 @@ namespace
             {
                 why = e.what();
                 Restore(ChangedNatively());
+                ForgetNewObjects();
                 return -1;
             }
             const std::vector<ScriptObject*> changed = ChangedNatively();
@@ -993,6 +1037,8 @@ namespace
             }
             else
             {
+                if (const std::string counts = PairNewObjects(); !counts.empty())
+                    differ_at("new objects: " + counts);
                 const auto check = [&](const ObjectVariable& v, const std::string& what, uint32_t guest, std::byte* native) {
                     if (v.type == VariableType::Map)
                         return;
@@ -1014,6 +1060,9 @@ namespace
                         for (uint32_t k = 0; k < v.count; k++)
                             check(v, "parameter " + std::to_string(i), outer + Guest(v).offset + k * Guest(v).element_size, block.data + v.offset + size_t(k) * v.element_size);
                 std::unordered_set<ScriptObject*> objects(changed.begin(), changed.end());
+                for (const uint32_t o : g_new_objects)
+                    if (const auto it = m_to_native.find(o); it != m_to_native.end() && it->second->type)
+                        objects.insert(it->second);
                 for (const auto& [page, old] : g_changed)
                 {
                     auto it = m_by_address.upper_bound(page + kPage - 1);
@@ -1031,7 +1080,11 @@ namespace
                     const std::string expected = f ? Show(StateFrom(f)) : "", native = o->state ? Show(*o->state) : "";
                     if (expected != native)
                         differ(Plain(o->path) + " state", expected, native);
+                    const bool is_new = !m_before.contains(o);
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
+                        // Where the original keeps a new object among the others, and pointers of the engine.
+                        if (is_new && (m_world.Names().Text(v.name.index) == u"ObjectInternalInteger" || (v.structure && Plain(m_program.Path(v.structure->id)) == "Core.Object.Pointer")))
+                            return;
                         check(v, Plain(o->path) + ":" + Plain(m_world.Names().Text(v.name)), m_to_guest.at(o) + Guest(v).offset + k * Guest(v).element_size,
                               o->data + v.offset + size_t(k) * v.element_size);
                     });
@@ -1041,6 +1094,7 @@ namespace
             }
             PutBack();
             Restore(changed);
+            ForgetNewObjects();
             return same ? 1 : 0;
         }
 
@@ -1095,6 +1149,7 @@ namespace
         std::unordered_map<const ScriptObject*, std::vector<std::pair<const std::byte*, std::vector<std::byte>>>> m_before;
         std::vector<std::unique_ptr<ScriptObject>> m_foreign;
         std::vector<ScriptName> m_names;
+        std::map<Native::DefinitionId, int32_t> m_last_numbers; // of the names that the original has made up for each class
         std::unordered_map<const ScriptObject*, std::string> m_state_before;
         std::vector<ScriptObject*> m_reached_objects;
         std::map<Native::DefinitionId, std::vector<ScriptObject*>> m_live; // by class

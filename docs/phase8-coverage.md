@@ -13,21 +13,21 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Actors and gameplay framework | 1,699 | 1,002 | 780 | 0 |
 | Rendering | 1,669 | 1,258 | 679 | 0 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 0 |
-| Engine source files | 219 | 1,146 | 426 | 3 |
+| Engine source files | 219 | 1,146 | 426 | 5 |
 | Interface (Scaleform) | 891 | 654 | 386 | 0 |
 | World and levels | 524 | 664 | 340 | 0 |
 | Particles | 774 | 540 | 306 | 0 |
 | Input and control | 772 | 419 | 229 | 0 |
 | Online and network | 572 | 411 | 220 | 0 |
-| Objects and scripts | 532 | 286 | 185 | 154 |
+| Objects and scripts | 532 | 286 | 185 | 155 |
 | Sound | 385 | 275 | 136 | 0 |
 | Physics | 260 | 159 | 126 | 0 |
 | Camera | 327 | 153 | 125 | 0 |
 | Saves | 260 | 193 | 109 | 0 |
 | Editor remains | 243 | 88 | 55 | 0 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 82 |
-| **All** | **18,443** | **47,650** | **16,576** | **242** |
+| Unplaced | 0 | 30,487 | 8,080 | 85 |
+| **All** | **18,443** | **47,650** | **16,576** | **248** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -42,22 +42,26 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 | Subsystem | Functions | Test | Result (2026-12-25) |
 | :--- | ---: | :--- | :--- |
 | Core: memory, text and maths | 17 | `native_parity`, `native_core` | 0 differences; 1 million inputs or more each for Sin, Cos, Exp, Log, Asin, Acos and Atan2, 200,000 to 2 million for the others, all 16,384 sine table entries |
-| Script machine (`native/script/machine`, `states`) | 82 | `native_layouts` (`NativeScriptTest`) | See below |
+| Script machine (`native/script/machine`, `states`) | 88 | `native_layouts` (`NativeScriptTest`) | See below |
 | The object class's script functions (`native/script/object_functions`) | 143 | `native_layouts` (`NativeScriptTest`) | 145 of the 147 written ones called directly with 100 sets of random parameters each, 0 differences. `&&` and `\|\|` only run as part of scripts |
 
 `NativeScriptTest` calls the title's own functions in the original script machine and in the native one, on the objects of a memory file of
 the running game (13,232 objects with variables at the main menu, 4,495 of them default objects), with the same random parameters and the
 same random seed. It compares the result, the parameters that come back, every variable and the state of every object that either side
 changed, and the number of warnings; numbers must agree in every bit. Afterwards it puts the original's memory back. Result: of 4,719
-functions (the rest are in interfaces or have no object), **3,780 do the same in all 39,213 runs, none differs**, and 939 are not compared
-because they need something that is not native yet: engine functions (the largest group), loops over objects, `new`, or casts to
-interfaces. The longer run with 60 parameter sets (600 for engine functions, 226,139 runs) finds no difference either. Limits: the main menu
-has few actors, so many runs take the short way through a function; 8,465 single runs were left out because the native side met something
+functions (the rest are in interfaces or have no object), **3,843 do the same in all 39,654 runs, none differs**, and 876 are not compared
+because they need something that is not native yet: engine functions (the largest group) or loops over the engine's
+objects. The longer run with 60 parameter sets (600 for engine functions, 226,139 runs, before `new` was added) finds no difference either. Limits: the main menu
+has few actors, so many runs take the short way through a function; 8,024 single runs were left out because the native side met something
 unwritten. `--list` prints which instructions the runs reached.
 
 States (`native/script/states.cpp`): `GotoState`, `PushState`, `PopState`, labels, the events that go with them, and which events a state
 wants. Objects in level packages store their state before their variables (8236BB7C); that is read too. The code of a state is found and its
 position compared, but it does not run yet, because the engine's waiting functions are not native.
+
+New objects (`new`, 8233CD90 and 82374580) are matched with the original's in the order they are made, and all their variables compared
+except the engine's own pointers. Not written yet: objects that bring others of their own, classes whose settings are per object, local
+players (their constructor makes effect chains), and an object that takes the place of another.
 
 `native_machine` checks the machine without game data, on a small package that it makes itself.
 
@@ -88,7 +92,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-242 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+248 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project; how to replace them is an
 open decision.
 
