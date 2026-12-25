@@ -66,7 +66,7 @@ Light LoadLight(uint i)
     l.position = asfloat(g_DrawStarts.Load3(i * 80u));
     l.inv_radius = asfloat(g_DrawStarts.Load(i * 80u + 12u));
     l.colour = asfloat(g_DrawStarts.Load3(i * 80u + 16u));
-    l.type = g_DrawStarts.Load(i * 80u + 28u);
+    l.type = g_DrawStarts.Load(i * 80u + 28u) & 0xFFu;
     return l;
 }
 
@@ -98,6 +98,24 @@ float BoxMask(uint i, float3 p, out float3 dir)
         return 0.0;
     const float2 edge = min(uvw.xy, 1.0 - uvw.xy);
     return smoothstep(0.0, 0.05, min(edge.x, edge.y));
+}
+
+// Distance and, for spots, cone falloff of a point, spot or projector light at p; to: from p to the light.
+float Falloff(uint i, Light l, float3 to, float d)
+{
+    const float4 axis = asfloat(g_DrawStarts.Load4(i * 80u + 32u)); // direction, exponent
+    float f = saturate(1.0 - d * l.inv_radius);
+    if ((l.type == 0 || l.type == 6) && axis.w > 0.0)
+        f = pow(saturate(1.0 - d * d * l.inv_radius * l.inv_radius), axis.w);
+    else
+        f *= f;
+    if (l.type == 6)
+    {
+        const float2 cone = asfloat(g_DrawStarts.Load2(i * 80u + 48u));
+        const float c = saturate((-dot(to, axis.xyz) / max(d, 1e-4) - cone.y) / max(cone.x - cone.y, 1e-4));
+        f *= c * c;
+    }
+    return f;
 }
 
 bool Visible(float3 from, float3 to)
@@ -149,13 +167,13 @@ float3 Lights(float3 p, float3 n, float3 dir, float hit_t)
             return saturate(l.colour) * 0.5 + 0.5;
         const float3 to = l.position - p;
         const float d = length(to);
-        const float falloff = saturate(1.0 - d * l.inv_radius);
+        const float falloff = Falloff(i, l, to, d);
         const float ndotl = dot(n, to / max(d, 1e-4));
         const float mask = (l.type == 1 || l.type == 3) ? SpotMask(i, p) : 1.0;
         if (falloff <= 0.0 || ndotl <= 0.0 || mask <= 0.0)
             continue;
         if (Visible(p + n * 0.05, l.position))
-            rgb += l.colour * ndotl * falloff * falloff * mask;
+            rgb += l.colour * ndotl * falloff * mask;
     }
     return rgb;
 }
@@ -447,7 +465,7 @@ float3 FurtherBounces(float3 p, float3 n, inout uint rng)
         const float u = Random(rng), phi = 6.2831853 * Random(rng);
         const float3 dir = t * (cos(phi) * sqrt(u)) + b * (sin(phi) * sqrt(u)) + n * sqrt(1.0 - u);
         RayDesc ray;
-        ray.Origin = p + n * 0.5;
+        ray.Origin = p + n * 0.03;
         ray.Direction = dir;
         ray.TMin = 0.0;
         ray.TMax = g_Params.z;
@@ -467,9 +485,9 @@ float3 FurtherBounces(float3 p, float3 n, inout uint rng)
         float3 hn = normalize(cross(Corner(prim, 1) - pa, Corner(prim, 2) - pa));
         if (dot(hn, dir) > 0.0)
             hn = -hn;
-        const float3 albedo = SampleDraw(prim, draw, q.CommittedTriangleBarycentrics(), hit_t * 0.5).rgb;
+        const float3 albedo = DrawAlbedo(prim, index, draw, q.CommittedTriangleBarycentrics(), hit_t * 0.5);
         p = ray.Origin + dir * hit_t;
-        sum += throughput * albedo * (DirectLight(p, hn, Random(rng)) + DrawEmissive(index));
+        sum += throughput * albedo * (DirectLight(p, hn, index, Random(rng)) + DrawEmissive(index));
         throughput *= albedo;
         if (k >= 1)
         {
@@ -608,9 +626,9 @@ void main(uint3 id : SV_DispatchThreadID)
                     float3 hn = normalize(cross(Corner(prim, 1) - pa, Corner(prim, 2) - pa));
                     if (dot(hn, dir) > 0.0)
                         hn = -hn;
-                    const float3 albedo = SampleDraw(prim, draw, q.CommittedTriangleBarycentrics(), hit_t * 0.5).rgb;
+                    const float3 albedo = DrawAlbedo(prim, index, draw, q.CommittedTriangleBarycentrics(), hit_t * 0.5);
                     // Lit by an engine light, and glowing if its material says so.
-                    L = albedo * (DirectLight(origin + dir * hit_t, hn, Random(rng)) + DrawEmissive(index));
+                    L = albedo * (DirectLight(origin + dir * hit_t, hn, index, Random(rng)) + DrawEmissive(index));
 #ifdef NRC_QUERY
                     // The cache brings the rest; its answer is weighed as the resolve weighs
                     // the sample (the pixel's BRDF over the pdf, before the texture).
@@ -1072,7 +1090,10 @@ uint FindDrawIndex(uint prim)
     }
     return lo;
 }
-// Draw index's entry: uint4 (first triangle, texture, sampler, flags).
+// Draw index's entry: uint4 (first triangle, texture, sampler and the hole texture (0: the same) from
+// bit 12, flags: 1 textured, 2 has holes, 4 its own shadow, 8-15 the value from which the hole
+// texture is solid (0: a half), 16-17 its channel, counted back from alpha,
+// 20-31 the shadow map it is drawn into).
 uint4 DrawEntry(uint index) { return g_Table.Load4((g_TableInfo.y + index * 4u) * 4u); }
 uint4 FindDraw(uint prim) { return DrawEntry(FindDrawIndex(prim)); }
 // Its material (material overrides; after the draws, four values each): the light it emits
@@ -1100,7 +1121,29 @@ float4 SampleDraw(uint prim, uint4 draw, float2 bary, float spread)
     const float2 e1 = (tb - ta) * float2(w, h), e2 = (tc - ta) * float2(w, h);
     const float texels = abs(e1.x * e2.y - e1.y * e2.x) / max(length(cross(pb - pa, pc - pa)), 1e-6);
     const float level = 0.5 * log2(max(texels * spread * spread, 1.0));
-    return texture.SampleLevel(g_Samplers[draw.z], ta + bary.x * (tb - ta) + bary.y * (tc - ta), level);
+    return texture.SampleLevel(g_Samplers[draw.z & 0xFFFu], ta + bary.x * (tb - ta) + bary.y * (tc - ta), level);
+}
+
+// What its texture is multiplied by (after the materials: 10 bits a channel, to 4).
+float3 DrawTint(uint index)
+{
+    const uint v = g_Table.Load((g_TableInfo.y + g_TableInfo.x * 8u + index) * 4u);
+    return float3(float(v & 0x3FFu), float(v >> 10 & 0x3FFu), float(v >> 20 & 0x3FFu)) * (4.0 / 1023.0);
+}
+float3 DrawAlbedo(uint prim, uint index, uint4 draw, float2 bary, float spread)
+{
+    return saturate(SampleDraw(prim, draw, bary, spread).rgb * DrawTint(index));
+}
+
+// Whether the draw is solid there (not in one of its holes).
+bool DrawSolid(uint prim, uint4 draw, float2 bary, float spread)
+{
+    if ((draw.w & 1u) == 0u)
+        return true;
+    const uint reference = draw.w >> 8 & 0xFFu;
+    if (draw.z >> 12 != 0u)
+        draw.y = draw.z >> 12;
+    return SampleDraw(prim, draw, bary, spread)[3u - (draw.w >> 16 & 3u)] >= (reference != 0u ? reference / 255.0 : 0.5);
 }
 
 )HLSL";
@@ -1185,7 +1228,7 @@ float Occluder(RayDesc ray)
         {
             const uint prim = Prim(a.CandidateInstanceID(), a.CandidateGeometryIndex(), a.CandidatePrimitiveIndex());
             const uint4 draw = FindDraw(prim);
-            if ((draw.w & 1u) == 0u || SampleDraw(prim, draw, a.CandidateTriangleBarycentrics(), 0.02).a >= 0.5)
+            if (DrawSolid(prim, draw, a.CandidateTriangleBarycentrics(), 0.02))
                 a.CommitNonOpaqueTriangleHit();
         }
         if (a.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
@@ -1524,6 +1567,7 @@ struct Light
     float inv_radius;
     float3 colour;
     uint type;       // Video::SceneLight::Type
+    uint reach;      // 1: it may light the scenery, 2: characters
 };
 Light LoadLight(uint i)
 {
@@ -1532,7 +1576,9 @@ Light LoadLight(uint i)
     l.position = asfloat(g_Table.Load3(at));
     l.inv_radius = asfloat(g_Table.Load(at + 12u));
     l.colour = asfloat(g_Table.Load3(at + 16u));
-    l.type = g_Table.Load(at + 28u);
+    const uint type = g_Table.Load(at + 28u);
+    l.type = type & 0xFFu;
+    l.reach = type >> 8;
     return l;
 }
 // As the lights debug view's: spot projectors light a round cone, soft at its edge.
@@ -1559,15 +1605,35 @@ float BoxMask(uint i, float3 p, out float3 dir)
     const float2 edge = min(uvw.xy, 1.0 - uvw.xy);
     return smoothstep(0.0, 0.05, min(edge.x, edge.y));
 }
-// Light i at p (normal n), unshadowed; its luminance in weight.
-float3 LightAt(uint i, float3 p, float3 n, out float weight, out float3 to)
+// As the lights debug view's: distance and cone falloff.
+float Falloff(uint i, Light l, float3 to, float d)
+{
+    const uint at = (g_TableInfo.w + i * 20u) * 4u;
+    const float4 axis = asfloat(g_Table.Load4(at + 32u)); // direction, exponent
+    float f = saturate(1.0 - d * l.inv_radius);
+    if ((l.type == 0 || l.type == 6) && axis.w > 0.0)
+        f = pow(saturate(1.0 - d * d * l.inv_radius * l.inv_radius), axis.w);
+    else
+        f *= f;
+    if (l.type == 6)
+    {
+        const float2 cone = asfloat(g_Table.Load2(at + 48u));
+        const float c = saturate((-dot(to, axis.xyz) / max(d, 1e-4) - cone.y) / max(cone.x - cone.y, 1e-4));
+        f *= c * c;
+    }
+    return f;
+}
+// Light i at p (normal n) of a surface of a kind (1 scenery, 2 a character), unshadowed; its luminance in weight.
+float3 LightAt(uint i, float3 p, float3 n, uint kind, out float weight, out float3 to)
 {
     weight = 0.0;
     to = 0.0;
     const Light l = LoadLight(i);
+    if ((l.reach & kind) == 0u)
+        return 0.0;
     if (l.type == 5)
     {
-        // Far along the light's way back (the shadow ray stops 12 units short of `to`).
+        // Far along the light's way back (the shadow ray stops short of `to`).
         float3 dir;
         const float mask = BoxMask(i, p, dir);
         const float ndotl = -dot(n, dir);
@@ -1581,7 +1647,7 @@ float3 LightAt(uint i, float3 p, float3 n, out float weight, out float3 to)
     if (l.type == 4)
     {
         // Directional (PackLights: position holds the direction it travels): far along its way
-        // back (the shadow ray stops 12 units short of `to`; the sky dome is not in the
+        // back (the shadow ray stops short of `to`; the sky dome is not in the
         // structures).
         const float3 dir = normalize(l.position);
         const float ndotl = -dot(n, dir);
@@ -1596,23 +1662,24 @@ float3 LightAt(uint i, float3 p, float3 n, out float weight, out float3 to)
         return 0.0;
     to = l.position - p;
     const float d = length(to);
-    const float falloff = saturate(1.0 - d * l.inv_radius);
+    const float falloff = Falloff(i, l, to, d);
     const float ndotl = dot(n, to / max(d, 1e-4));
     if (falloff <= 0.0 || ndotl <= 0.0)
         return 0.0;
     const float mask = (l.type == 1 || l.type == 3) ? SpotMask(i, p) : 1.0;
-    const float3 light = max(l.colour, 0.0) * (ndotl * falloff * falloff * mask);
+    const float3 light = max(l.colour, 0.0) * (ndotl * falloff * mask);
     weight = dot(light, float3(0.299, 0.587, 0.114));
     return light;
 }
-// The light at p from one light, picked by u in proportion to its unshadowed light there.
-float3 DirectLight(float3 p, float3 n, float u)
+// The light at p, on draw draw_index, from one light, picked by u in proportion to its unshadowed light there.
+float3 DirectLight(float3 p, float3 n, uint draw_index, float u)
 {
+    const uint kind = (DrawEntry(draw_index).w >> 20) != 0u ? 2u : 1u; // characters have shadow maps of their own
     float total = 0.0, weight;
     float3 to;
     for (uint i = 0; i < g_TableInfo.z; i++)
     {
-        LightAt(i, p, n, weight, to);
+        LightAt(i, p, n, kind, weight, to);
         total += weight;
     }
     if (total <= 0.0)
@@ -1620,7 +1687,7 @@ float3 DirectLight(float3 p, float3 n, float u)
     float pick = u * total;
     for (uint j = 0; j < g_TableInfo.z; j++)
     {
-        const float3 light = LightAt(j, p, n, weight, to);
+        const float3 light = LightAt(j, p, n, kind, weight, to);
         if (weight <= 0.0)
             continue;
         pick -= weight;
@@ -1629,7 +1696,7 @@ float3 DirectLight(float3 p, float3 n, float u)
         // Stop short of the light (its own fixture surrounds it), as the shadow shader.
         const float d = length(to);
         RayDesc ray;
-        ray.Origin = p + n * 0.5;
+        ray.Origin = p + n * 0.03;
         ray.Direction = to / d;
         ray.TMin = 0.0;
         ray.TMax = max(d - 0.3, 0.0);
@@ -1648,7 +1715,7 @@ bool PixelTexture(float3 view, out float3 colour, out uint index)
     colour = 0.0;
     index = 0;
     const float dist = length(view);
-    const float tolerance = 1.0 + 0.01 * dist;
+    const float tolerance = 0.1 + 0.01 * dist;
     RayDesc ray;
     ray.Origin = g_EyeShift.xyz;
     ray.Direction = view / dist;
@@ -1661,7 +1728,7 @@ bool PixelTexture(float3 view, out float3 colour, out uint index)
         const uint prim = Prim(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex());
         const uint4 draw = FindDraw(prim);
         if ((draw.w & 2u) == 0u ||
-            ((draw.w & 1u) != 0u && SampleDraw(prim, draw, q.CandidateTriangleBarycentrics(), dist * g_Footprint.x).a >= 0.5))
+            ((draw.w & 1u) != 0u && DrawSolid(prim, draw, q.CandidateTriangleBarycentrics(), dist * g_Footprint.x)))
             q.CommitNonOpaqueTriangleHit();
     }
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
@@ -1671,7 +1738,7 @@ bool PixelTexture(float3 view, out float3 colour, out uint index)
     const uint4 draw = DrawEntry(index);
     if ((draw.w & 1u) == 0u)
         return false;
-    colour = SampleDraw(prim, draw, q.CommittedTriangleBarycentrics(), dist * g_Footprint.x).rgb;
+    colour = DrawAlbedo(prim, index, draw, q.CommittedTriangleBarycentrics(), dist * g_Footprint.x);
     return true;
 }
 bool PixelTexture(float3 view, out float3 colour)
@@ -1742,9 +1809,9 @@ void main(uint3 id : SV_DispatchThreadID)
                 float3 hn = normalize(cross(Corner(prim, 1) - pa, Corner(prim, 2) - pa));
                 if (dot(hn, dir) > 0.0)
                     hn = -hn;
-                const float3 albedo = SampleDraw(prim, draw, q.CommittedTriangleBarycentrics(), hit_t * cone).rgb;
+                const float3 albedo = DrawAlbedo(prim, index, draw, q.CommittedTriangleBarycentrics(), hit_t * cone);
                 const float pick = float(Hash(seed + i * 0x9E3779B9u) & 0xFFFF) / 65536.0;
-                gathered += albedo * (DirectLight(origin + dir * hit_t, hn, pick) + DrawEmissive(index));
+                gathered += albedo * (DirectLight(origin + dir * hit_t, hn, index, pick) + DrawEmissive(index));
             }
             if (g_Params.w > 0.0)
                 open = 1.0 - blocked / float(rays);
@@ -1769,6 +1836,13 @@ void main(uint3 id : SV_DispatchThreadID)
     // The frame's lights for the shaders (the lights debug view's LoadLight / SpotMask, the GI
     // shader's): 20 words each, position and projector rows relative to the eye (in double:
     // world coordinates are in the thousands).
+    uint32_t PackTint(const float (&tint)[3])
+    {
+        uint32_t v = 0;
+        for (int i = 0; i < 3; i++)
+            v |= uint32_t(std::lround(std::clamp(tint[i], 0.0f, 4.0f) * (1023.0f / 4.0f))) << 10 * i;
+        return v;
+    }
     void PackLights(const CapturedScene& scene, std::vector<uint32_t>& data)
     {
         for (const Video::SceneLight& l : scene.lights)
@@ -1792,10 +1866,17 @@ void main(uint3 id : SV_DispatchThreadID)
                 }
                 words[8 + r * 4 + 3] = float(t);
             }
+            if (l.type == Video::SceneLight::Type::Point || l.type == Video::SceneLight::Type::Spot)
+            {
+                for (int i = 0; i < 3; i++)
+                    words[8 + i] = l.direction[i];
+                words[11] = l.falloff;
+                words[12] = l.cone[0], words[13] = l.cone[1];
+            }
             const size_t at = data.size();
             data.resize(at + 20);
             std::memcpy(&data[at], words, sizeof(words));
-            data[at + 7] = uint32_t(l.type);
+            data[at + 7] = uint32_t(l.type) | (l.scenery ? 1u << 8 : 0u) | (l.characters ? 1u << 9 : 0u);
         }
     }
 
@@ -1827,7 +1908,8 @@ cbuffer Constants : register(b0)
     uint4 g_Info; // x: records, y: triangles
 };
 ByteAddressBuffer g_Vertices : register(t1);
-ByteAddressBuffer g_Records : register(t2); // per draw: first triangle, count, first state, texture; sampler, flags, 0, 0
+ByteAddressBuffer g_Records : register(t2); // per draw: first triangle, count, first state, hole texture; sampler, flags,
+                                             // the value from which it is solid (float), its channel
 RWByteAddressBuffer g_States : register(u6);
 Texture2D<float4> g_Textures[] : register(t0, space10);
 SamplerState g_Samplers[] : register(s0, space11);
@@ -1848,7 +1930,8 @@ void main(uint3 id : SV_DispatchThreadID)
             hi = mid;
     }
     const uint4 r = g_Records.Load4(lo * 32u);
-    const uint2 r2 = g_Records.Load2(lo * 32u + 16u);
+    const uint4 r2 = g_Records.Load4(lo * 32u + 16u);
+    const float reference = asfloat(r2.z);
     uint state = 1u; // opaque: a draw without a texture blocks everywhere (the trace shaders' rule)
     if ((r2.y & 1u) != 0u)
     {
@@ -1871,9 +1954,9 @@ void main(uint3 id : SV_DispatchThreadID)
                 for (uint b = 0; a + b <= n && !(pass && fail); b++)
                 {
                     const float2 bary = float2(a, b) / float(n);
-                    const float alpha = texture.SampleLevel(smp, ta + bary.x * (tb - ta) + bary.y * (tc - ta), 0.0).a;
-                    pass = pass || alpha >= 0.5;
-                    fail = fail || alpha < 0.5;
+                    const float alpha = texture.SampleLevel(smp, ta + bary.x * (tb - ta) + bary.y * (tc - ta), 0.0)[r2.w];
+                    pass = pass || alpha >= reference;
+                    fail = fail || alpha < reference;
                 }
             state = pass && fail ? 3u : pass ? 1u : 0u;
         }
@@ -1941,7 +2024,8 @@ void RtScene::BakeOpacity(const CapturedScene& scene, std::vector<Rhi::RayGeomet
         if (!d.alpha_test || d.vertex_count < 3)
             continue;
         const uint32_t count = d.vertex_count / 3;
-        const uint32_t record[8] = {d.first_vertex / 3, count, triangles, d.texture, d.sampler, d.has_texture ? 1u : 0u, 0u, 0u};
+        const uint32_t record[8] = {d.first_vertex / 3, count, triangles, d.mask_texture != 0 ? d.mask_texture : d.texture, d.sampler,
+                                    d.has_texture ? 1u : 0u, std::bit_cast<uint32_t>(d.mask_reference), d.mask_channel};
         records.insert(records.end(), std::begin(record), std::end(record));
         triangles += count;
     }
@@ -2039,7 +2123,7 @@ bool RtScene::ParseDebugView(const char* text, DebugView& out)
     static const std::pair<const char*, DebugView> kNames[] = {
         {"off", DebugView::Off},     {"normals", DebugView::Normals}, {"depth", DebugView::Depth},
         {"draws", DebugView::Draws}, {"lights", DebugView::Lights}, {"cache", DebugView::Cache}, {"behind", DebugView::Behind},
-        {"nrc", DebugView::Nrc},     {"sun", DebugView::Sun}};
+        {"nrc", DebugView::Nrc},     {"sun", DebugView::Sun},     {"materials", DebugView::Materials}};
     for (const auto& [name, view] : kNames)
         if (_stricmp(text, name) == 0)
         {
@@ -2054,7 +2138,6 @@ Rhi::Texture* RtScene::OnSceneCaptured(const CapturedScene& scene)
     if (!Available() || scene.positions == nullptr || scene.vertex_count < 3)
         return nullptr;
     m_linalg.Update(m_device);
-    NrcFinish();
     if (m_blas == nullptr)
     {
         m_blas = m_device.CreateAccelerationStructure("scene BLAS (opaque)");
@@ -2141,7 +2224,7 @@ Rhi::Texture* RtScene::OnSceneCaptured(const CapturedScene& scene)
                static_cast<unsigned long long>(scene.frame), scene.vertex_count / 3, scene.draws.size(), instances.size(), masks[0],
                masks[1], masks[2], scene.lights.size());
         static const char* const kTypes[] = {"point", "spot projector", "cube projector", "spot projector 2", "directional",
-                                             "directional projector"};
+                                             "directional projector", "spot"};
         for (const Video::SceneLight& l : scene.lights)
             if (l.type == Video::SceneLight::Type::Directional)
                 LOG_RT(INFO, "  directional: direction (%.3f, %.3f, %.3f), colour (%.3f, %.3f, %.3f)", l.direction[0],
@@ -2528,6 +2611,8 @@ namespace
 cbuffer Constants : register(b0)
 {
     uint4 g_Copy; // x: the texture, y: the sampler, z: width, w: height (the copy's)
+    uint g_Channel;
+    float g_Reference; // the value from which it is solid: a half in the copy
 };
 Texture2D<float4> g_Textures[] : register(t0, space10);
 SamplerState g_Samplers[] : register(s0, space11);
@@ -2541,7 +2626,7 @@ void main(uint3 id : SV_DispatchThreadID)
     g_Textures[g_Copy.x].GetDimensions(w, h);
     const float level = max(0.0, log2(max(float(w) / float(g_Copy.z), float(h) / float(g_Copy.w))));
     const float2 uv = (float2(id.xy) + 0.5) / float2(g_Copy.zw);
-    const float a = g_Textures[g_Copy.x].SampleLevel(g_Samplers[g_Copy.y], uv, level).a;
+    const float a = g_Textures[g_Copy.x].SampleLevel(g_Samplers[g_Copy.y], uv, level)[g_Channel] - g_Reference + 0.5;
     g_Output[id.xy] = float4(a, a, a, a);
 }
 )HLSL";
@@ -2586,7 +2671,9 @@ bool RtScene::KeepCaster(const CapturedScene& scene, const CapturedDraw& d, cons
     struct
     {
         uint32_t copy[4];
-    } c{{d.texture, d.sampler, width, height}};
+        uint32_t channel;
+        float reference;
+    } c{{d.mask_texture != 0 ? d.mask_texture : d.texture, d.sampler, width, height}, d.mask_channel, d.mask_reference};
     Rhi::ComputeBindings bind;
     bind.constants = &c;
     bind.constants_size = sizeof(c);
@@ -2715,12 +2802,13 @@ void RtScene::BuildHitTable(const CapturedScene& scene)
     {
         data.push_back(d.first_vertex / 3);
         data.push_back(d.texture);
-        data.push_back(d.sampler);
+        data.push_back((d.sampler & 0xFFF) | d.mask_texture << 12);
         uint32_t own_shadow = 0;
         for (const Video::ShadowMaterial& m : Video::ShadowMaterials())
             if (m.pixel_shader == d.ps)
                 own_shadow = 4u;
-        data.push_back((d.has_texture ? 1u : 0u) | (d.alpha_test ? 2u : 0u) | own_shadow);
+        data.push_back((d.has_texture ? 1u : 0u) | (d.alpha_test ? 2u : 0u) | own_shadow | d.shadow_group << 20 |
+                       uint32_t(std::lround(std::clamp(d.mask_reference, 0.0f, 1.0f) * 255.0f)) << 8 | (3u - (d.mask_channel & 3u)) << 16);
     }
     for (const KeptHit& k : m_kept_hits) // after the frame's: their triangles come after its own
     {
@@ -2743,6 +2831,11 @@ void RtScene::BuildHitTable(const CapturedScene& scene)
         data.insert(data.end(), {0u, 0u, 0u}); // no emitted light
         data.push_back(65535u);                // roughness 1, metallic 0
     }
+    // Then each draw's tint (DrawTint).
+    for (const CapturedDraw& d : scene.draws)
+        data.push_back(PackTint(d.tint));
+    for (size_t i = 0; i < m_kept_hits.size(); i++)
+        data.push_back(256u | 256u << 10 | 256u << 20); // 1
     m_hit_draws = uint32_t(scene.draws.size() + m_kept_hits.size());
     m_hit_lights_at = uint32_t(data.size());
     PackLights(scene, data);
@@ -2784,6 +2877,7 @@ bool RtScene::ReflectionBindings(const ReflectionQuery& query, Rhi::RasterRayBin
         m_reflection_constants.footprint[1 + i] = shift[i];
     m_reflection_constants.info[0] = m_hit_draws;
     m_reflection_constants.info[1] = m_hit_draws_at;
+    m_reflection_constants.info[2] = std::bit_cast<uint32_t>(m_soft_radius);
     bindings = {};
     bindings.scene = m_tlas.get();
     bindings.buffers[0] = m_hit_vertices;
@@ -2795,6 +2889,59 @@ bool RtScene::ReflectionBindings(const ReflectionQuery& query, Rhi::RasterRayBin
     return true;
 }
 
+namespace
+{
+    // The materials view: each surface's colour texture, its holes cut (what the light passes read).
+    constexpr char kMaterialViewShader[] = R"HLSL(
+cbuffer ViewConstants : register(b0)
+{
+    float4 g_ClipToWorld[4]; // clip -> eye-relative world (homogeneous)
+    uint4 g_Size;            // x: width, y: height
+    uint4 g_TableInfo;       // x: draws, y: where they start
+};
+RaytracingAccelerationStructure g_Scene : register(t0);
+ByteAddressBuffer g_Vertices : register(t1);
+ByteAddressBuffer g_Table : register(t2);
+Texture2D<float4> g_Textures[] : register(t0, space10);
+SamplerState g_Samplers[] : register(s0, space11);
+RWTexture2D<float4> g_Output : register(u0);
+HIT_HELPERS
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= g_Size.xy))
+        return;
+    const float2 ndc = (float2(id.xy) + 0.5) / float2(g_Size.xy) * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 c = float4(ndc, 0.5, 1.0);
+    const float w = dot(g_ClipToWorld[3], c);
+    RayDesc ray;
+    ray.Origin = 0.0;
+    ray.Direction = normalize(float3(dot(g_ClipToWorld[0], c), dot(g_ClipToWorld[1], c), dot(g_ClipToWorld[2], c)) / w);
+    ray.TMin = 0.0;
+    ray.TMax = 1e7;
+    const float spread = 1.0 / float(g_Size.x);
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(g_Scene, RAY_FLAG_FORCE_NON_OPAQUE, 3, ray);
+    while (q.Proceed())
+    {
+        const uint prim = Prim(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex());
+        const uint4 draw = FindDraw(prim);
+        if ((draw.w & 2u) == 0u || DrawSolid(prim, draw, q.CandidateTriangleBarycentrics(), q.CandidateTriangleRayT() * spread))
+            q.CommitNonOpaqueTriangleHit();
+    }
+    float3 rgb = 0.0;
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    {
+        const uint prim = Prim(q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex());
+        const uint index = FindDrawIndex(prim);
+        const uint4 draw = DrawEntry(index);
+        rgb = (draw.w & 1u) != 0u ? DrawAlbedo(prim, index, draw, q.CommittedTriangleBarycentrics(), q.CommittedRayT() * spread) : float3(1.0, 0.0, 1.0);
+    }
+    g_Output[id.xy] = float4(rgb, 1.0);
+}
+)HLSL";
+}
+
 Rhi::Texture* RtScene::DrawDebugView(const CapturedScene& scene)
 {
     if (m_view_failed)
@@ -2802,7 +2949,8 @@ Rhi::Texture* RtScene::DrawDebugView(const CapturedScene& scene)
     if (m_view_pipeline == nullptr)
     {
         std::string error;
-        m_view_pipeline = m_device.CreateComputePipeline(kViewShader, "ray tracing debug view", error);
+        m_view_pipeline = m_device.CreateComputePipeline(m_view == DebugView::Materials ? Source(kMaterialViewShader).c_str() : kViewShader,
+                                                         "ray tracing debug view", error);
         if (m_view_pipeline == nullptr)
         {
             LOG_RT(ERROR, "Ray tracing debug view: the compute shader did not build:\n%s", error.c_str());
@@ -2824,6 +2972,30 @@ Rhi::Texture* RtScene::DrawDebugView(const CapturedScene& scene)
             m_view_failed = true;
             return nullptr;
         }
+    }
+    if (m_view == DebugView::Materials)
+    {
+        if (m_hit_table == nullptr)
+            return nullptr;
+        struct
+        {
+            float clip_to_world[16];
+            uint32_t size[4];
+            uint32_t table[4];
+        } c{};
+        std::memcpy(c.clip_to_world, scene.clip_to_world, sizeof(c.clip_to_world));
+        c.size[0] = scene.width, c.size[1] = scene.height;
+        c.table[0] = m_hit_draws, c.table[1] = m_hit_draws_at;
+        Rhi::ComputeBindings bind;
+        bind.constants = &c;
+        bind.constants_size = sizeof(c);
+        bind.scene = m_tlas.get();
+        bind.buffers[0] = scene.positions;
+        bind.buffers[1] = m_hit_table.get();
+        bind.output = m_output.get();
+        Rhi::ScopedMarker marker(m_device, "Ray tracing debug view: materials");
+        m_device.Dispatch(*m_view_pipeline, bind, (scene.width + 7) / 8, (scene.height + 7) / 8, 1);
+        return m_output.get();
     }
     // Draws view: each draw's first triangle. Lights view: the lights, relative to the eye.
     std::vector<uint32_t> data;

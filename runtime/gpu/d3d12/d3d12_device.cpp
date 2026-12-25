@@ -2544,7 +2544,7 @@ namespace
         // need RayQuery); everything else for 6.0.
         bool RayQueryShader(const std::string& hlsl, bool pixel) const
         {
-            return pixel && m_ray_query_shaders && hlsl.find("tfetchCube(s") != std::string::npos;
+            return pixel && m_ray_query_shaders && (hlsl.find("tfetchCube(s") != std::string::npos || hlsl.find("xenosShadowTap(0,") != std::string::npos);
         }
 
         void SetRasterRayBindings(const Rhi::RasterRayBindings* bindings) override

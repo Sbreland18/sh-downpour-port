@@ -75,7 +75,8 @@ public:
                       Rhi::Texture* object_motion = nullptr, float depth_scale = 1.0f, float depth_offset = 0.0f);
     // The same copy into a texture of its own, for ray-traced shadows while the scene is still
     // being drawn (it does not count as the frame's scene depth). Null on failure (logged).
-    Rhi::Texture* CopyDepthForShadows(Rhi::Texture& depth, const Rhi::Rect& rect, uint32_t width, uint32_t height);
+    Rhi::Texture* CopyDepthForShadows(Rhi::Texture& depth, const Rhi::Rect& rect, uint32_t width, uint32_t height,
+                                      float depth_scale = 1.0f, float depth_offset = 0.0f);
 
     // Export the buffers when the frame has scene depth and a camera: once the scene is drawn
     // (for an upscaler, before post-processing), else at the swap. Once per frame; true if

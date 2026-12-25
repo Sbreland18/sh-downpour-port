@@ -4458,8 +4458,8 @@ namespace
         {
             // As the D3D12 backend: pixel shaders that sample a cube map are compiled for shader
             // model 6.5 where the device traces rays (xenos_shader_common.h: their ray-traced
-            // reflections use RayQuery); everything else for 6.0.
-            const bool ray_query = pixel && m_ray_tracing && hlsl.find("tfetchCube(s") != std::string::npos;
+            // reflections use RayQuery), and those that shade by a shadow map (traced shadows); everything else for 6.0.
+            const bool ray_query = pixel && m_ray_tracing && (hlsl.find("tfetchCube(s") != std::string::npos || hlsl.find("xenosShadowTap(0,") != std::string::npos);
             return ray_query ? L"ps_6_5" : pixel ? L"ps_6_0" : L"vs_6_0";
         }
 

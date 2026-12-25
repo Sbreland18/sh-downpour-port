@@ -333,6 +333,21 @@ namespace Port::Photo
         return true;
     }
 
+    bool ResolveAngles(bool main, float eye[3], float angles[3], float* fov_scale)
+    {
+        g_camera_hooked.store(true, std::memory_order_relaxed);
+        if (!Active())
+            return false;
+        float right[3], up[3], forward[3], q[4];
+        Axes(angles[0] * kDegrees, angles[1] * kDegrees, angles[2] * kDegrees, right, up, forward);
+        ToQuaternion(right, up, forward, q);
+        if (!ResolveCamera(main, eye, q, fov_scale))
+            return false;
+        std::lock_guard lock(g_mutex);
+        angles[0] = g_yaw / kDegrees, angles[1] = g_pitch / kDegrees, angles[2] = g_roll / kDegrees;
+        return true;
+    }
+
     bool HideHud()
     {
         if (!Active())

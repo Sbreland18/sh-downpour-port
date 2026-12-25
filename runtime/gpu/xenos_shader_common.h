@@ -19,6 +19,8 @@ constexpr char kXenosShaderCommon[] = R"HLSL(
 #define SPEC_CONSTANT_R11G11B10_NORMAL (1 << 0)
 #define SPEC_CONSTANT_ALPHA_TEST       (1 << 1)
 #define SPEC_CONSTANT_RT_REFLECTIONS   (1 << 2)
+#define SPEC_CONSTANT_RT_SHADOW        (1 << 3) // shadow map comparisons are rays
+#define SPEC_CONSTANT_RT_SHADOW_ALL    (1 << 4) // ... that everything stops, not only the objects in the map (bits 20-31: its number)
 
 #define FLT_MIN asfloat(0xff7fffff)
 #define FLT_MAX asfloat(0x7f7fffff)
@@ -237,7 +239,7 @@ void xenosRayBegin(float4 position, uint specConstants)
 //   g_RayVertices  its captured vertices: float4 position, float4 TEXCOORD0 (32 bytes each)
 //   g_RayTable     uint per geometry (InstanceID + GeometryIndex): its first triangle; then from
 //                  g_RayInfo.y, per draw: uint4 (first triangle, texture index, sampler index,
-//                  flags: 1 it has a texture, 2 it is alpha-tested)
+//                  flags: 1 it has a texture, 2 it is alpha-tested, 16 it is drawn into a shadow map)
 RaytracingAccelerationStructure g_RayScene : register(t0, space5);
 ByteAddressBuffer g_RayVertices : register(t1, space5);
 ByteAddressBuffer g_RayTable : register(t2, space5);
@@ -246,11 +248,12 @@ cbuffer RayConstants : register(b5, space4)
     float4 g_RayClipToWorld[4]; // this frame's clip -> the structures' world (relative to their eye)
     float4 g_RayScreen;         // xy: 2 / width, -2 / height (pixels -> NDC); z: ray start, w: ray length (units)
     float4 g_RayFootprint;      // x: a pixel's size per unit of distance; yzw: this frame's eye in that world
-    uint4 g_RayInfo;            // x: draws, y: where they start in g_RayTable (uints)
+    uint4 g_RayInfo;            // x: draws, y: where they start in g_RayTable (uints), z: lights' radius (float, 0: hard shadows)
 };
 
 // colour: the hit's texture; average: that texture's average (its last mip level).
-bool xenosTraceReflection(float3 direction, out float3 colour, out float3 average)
+// turn: how much the direction changes from one pixel to the next (radians).
+bool xenosTraceReflection(float3 direction, float turn, out float3 colour, out float3 average)
 {
     colour = 0.0;
     average = 0.0;
@@ -265,7 +268,7 @@ bool xenosTraceReflection(float3 direction, out float3 colour, out float3 averag
     // A hit is not lit, so a car's own unlit inside would show as a dark streak in its paint: a
     // material with its own shadow rule (flag 4, a car) within a car's length is passed through.
     RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
-    uint prim = 0;
+    uint prim = 0, index = 0;
     uint4 draw = 0;
     for (uint step = 0;; step++)
     {
@@ -283,6 +286,7 @@ bool xenosTraceReflection(float3 direction, out float3 colour, out float3 averag
             else
                 hi = mid;
         }
+        index = lo;
         draw = g_RayTable.Load4((g_RayInfo.y + lo * 4u) * 4u);
         if ((draw.w & 4u) == 0u || q.CommittedRayT() >= 4.0)
             break;
@@ -306,11 +310,127 @@ bool xenosTraceReflection(float3 direction, out float3 colour, out float3 averag
     const float2 e1 = (tb - ta) * size, e2 = (tc - ta) * size;
     const float texels = abs(e1.x * e2.y - e1.y * e2.x) / max(length(cross(pb - pa, pc - pa)), 1e-6);
     const float distance = length(ray.Origin - g_RayFootprint.yzw) + q.CommittedRayT();
-    const float level = 0.5 * log2(max(texels * distance * distance * g_RayFootprint.x * g_RayFootprint.x, 1.0));
-    colour = texture.SampleLevel(g_SamplerDescriptorHeap[draw.z], uv, level).rgb;
-    average = texture.SampleLevel(g_SamplerDescriptorHeap[draw.z], uv, 16.0).rgb;
+    const float width = distance * g_RayFootprint.x + q.CommittedRayT() * turn;
+    const float level = 0.5 * log2(max(texels * width * width, 1.0));
+    colour = texture.SampleLevel(g_SamplerDescriptorHeap[draw.z & 0xFFFu], uv, level).rgb;
+    average = texture.SampleLevel(g_SamplerDescriptorHeap[draw.z & 0xFFFu], uv, 16.0).rgb;
+    const uint tint = g_RayTable.Load((g_RayInfo.y + g_RayInfo.x * 8u + index) * 4u); // after the draws and their materials
+    const float3 scale = float3(float(tint & 0x3FFu), float(tint >> 10 & 0x3FFu), float(tint >> 20 & 0x3FFu)) * (4.0 / 1023.0);
+    colour *= scale;
+    average *= scale;
     return true;
 }
+
+// Traced shadows for the title's shadow map shaders (xenos_shader.cpp, TraceShadowMap).
+static float3 g_ShadowFrom, g_ShadowTo; // the pixel's place in the structures' world, the light's way: to the light, or its direction
+static bool g_ShadowFar;                // a direction
+static bool g_ShadowOn = false;
+
+// A place given as (ndc.x * z, ndc.y * z, z, 1) with z the view depth (times any factor): homogeneous world.
+// Clip z = z - c2.z * (1 + c2.y * z), from how the shaders turn the depth texture into 1 / z.
+float4 xenosShadowWorld(float4 v, float4 c2)
+{
+    const float4 clip = float4(v.xy, v.z * (1.0 - c2.z * c2.y) - c2.z * v.w, v.z);
+    return float4(dot(g_RayClipToWorld[0], clip), dot(g_RayClipToWorld[1], clip), dot(g_RayClipToWorld[2], clip),
+                  dot(g_RayClipToWorld[3], clip));
+}
+
+// raw: the depth texture there; x, y, z, t: the shadow map's x, y, depth, w for each of (ndc.x * z, ndc.y * z, z, 1).
+void xenosShadowBegin(float4 position, uint specConstants, float raw, float4 c2, float4 x, float4 y, float4 z, float4 t)
+{
+    g_XenosPixel = position;
+    g_XenosSpecConstants = specConstants;
+    if ((specConstants & SPEC_CONSTANT_RT_SHADOW) == 0)
+        return;
+    const float inverse = raw / c2.z - c2.y;
+    if (inverse <= 0.0)
+        return;
+    const float2 ndc = position.xy * g_RayScreen.xy + float2(-1.0, 1.0);
+    const float depth = 1.0 / inverse;
+    const float4 p = xenosShadowWorld(float4(ndc * depth, depth, 1.0), c2);
+    g_ShadowFrom = p.xyz / p.w;
+    // The light is where the map's x, y and w are all 0.
+    const float3 rx = float3(x.x, y.x, z.x), ry = float3(x.y, y.y, z.y), rw = float3(x.w, y.w, z.w);
+    const float3 yw = cross(ry, rw), wx = cross(rw, rx), xy = cross(rx, ry);
+    const float det = dot(rx, yw);
+    const float4 light = float4(-(t.x * yw + t.y * wx + t.w * xy), det);
+    const float4 to = xenosShadowWorld(light, c2);
+    g_ShadowFar = abs(to.w) < 1e-6 * length(to.xyz);
+    g_ShadowTo = g_ShadowFar ? to.xyz : to.xyz / to.w - g_ShadowFrom;
+    if (g_ShadowFar && dot(float3(x.z, y.z, z.z), light.xyz) > 0.0) // the map's depth grows away from the light
+        g_ShadowTo = -g_ShadowTo;
+    g_ShadowOn = true;
+}
+
+// Whether something stops the ray.
+bool xenosShadowRay(RayDesc ray, bool all)
+{
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+    q.TraceRayInline(g_RayScene, RAY_FLAG_NONE, 3, ray);
+    while (q.Proceed())
+    {
+        const uint prim = g_RayTable.Load((q.CandidateInstanceID() + q.CandidateGeometryIndex()) * 4u) + q.CandidatePrimitiveIndex();
+        uint lo = 0, hi = g_RayInfo.x;
+        while (hi - lo > 1u)
+        {
+            const uint mid = (lo + hi) / 2u;
+            if (g_RayTable.Load((g_RayInfo.y + mid * 4u) * 4u) <= prim)
+                lo = mid;
+            else
+                hi = mid;
+        }
+        const uint4 draw = g_RayTable.Load4((g_RayInfo.y + lo * 4u) * 4u);
+        if (!all && draw.w >> 20 != g_XenosSpecConstants >> 20)
+            continue;
+        if ((draw.w & 3u) == 3u)
+        {
+            const uint v = prim * 96u;
+            const float2 ta = asfloat(g_RayVertices.Load2(v + 16u)), tb = asfloat(g_RayVertices.Load2(v + 48u)),
+                         tc = asfloat(g_RayVertices.Load2(v + 80u));
+            const float2 bary = q.CandidateTriangleBarycentrics();
+            const float4 texel = g_Texture2DDescriptorHeap[draw.z >> 12 != 0u ? draw.z >> 12 : draw.y].SampleLevel(
+                g_SamplerDescriptorHeap[draw.z & 0xFFFu], ta + bary.x * (tb - ta) + bary.y * (tc - ta), 1.0);
+            const uint reference = draw.w >> 8 & 0xFFu;
+            if (texel[3u - (draw.w >> 16 & 3u)] < (reference != 0u ? reference / 255.0 : 0.5))
+                continue;
+        }
+        q.CommitNonOpaqueTriangleHit();
+    }
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+        return true;
+    if (!all)
+        return false;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> kept;
+    kept.TraceRayInline(g_RayScene, RAY_FLAG_NONE, 4, ray); // the scenery out of the picture
+    kept.Proceed();
+    return kept.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
+// Shadow map comparison n of 9: the texel, or with traced shadows one far behind the pixel (lit) or before it.
+float xenosShadowTap(uint n, float texel)
+{
+    if (!g_ShadowOn)
+        return texel;
+    const bool all = (g_XenosSpecConstants & SPEC_CONSTANT_RT_SHADOW_ALL) != 0;
+    const float distance = g_ShadowFar ? 100.0 : length(g_ShadowTo);
+    const float3 way = normalize(g_ShadowTo);
+    // The light as a disc: of its radius, but for a character's shadow at least of the soft sky light's width.
+    const float radius = asfloat(g_RayInfo.z);
+    const float width = radius <= 0.0 ? 0.0 : all ? radius / max(distance, 0.1) : max(radius / max(distance, 0.1), 0.04);
+    const float noise = frac(52.9829189 * frac(dot(floor(g_XenosPixel.xy), float2(0.06711056, 0.00583715))));
+    float s, c;
+    sincos(6.2831853 * (float(n) * 0.618034 + noise), s, c);
+    const float3 side = normalize(abs(way.z) < 0.9 ? cross(way, float3(0, 0, 1)) : cross(way, float3(1, 0, 0))), up = cross(way, side);
+    RayDesc ray;
+    ray.Direction = normalize(way + (side * c + up * s) * (width * sqrt((float(n) + 0.5) / 9.0)));
+    ray.Origin = g_ShadowFrom;
+    ray.TMin = 0.02 + 0.002 * length(g_ShadowFrom - g_RayFootprint.yzw);
+    ray.TMax = max(distance - 0.3, ray.TMin); // the light's own fixture surrounds it
+    return xenosShadowRay(ray, all) ? -1e6 : 1e6;
+}
+#else
+void xenosShadowBegin(float4 position, uint specConstants, float raw, float4 c2, float4 x, float4 y, float4 z, float4 t) {}
+float xenosShadowTap(uint n, float texel) { return texel; }
 #endif
 
 float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
@@ -320,11 +440,19 @@ float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, flo
                                           XENOS_SAMPLE(g_TextureCubeDescriptorHeap[xenosTextureIndex(resourceDescriptorIndex)],
                                                        g_SamplerDescriptorHeap[samplerDescriptorIndex], direction));
 #ifdef XENOS_RAY_QUERY
-    float3 traced, average;
-    if ((g_XenosSpecConstants & SPEC_CONSTANT_RT_REFLECTIONS) != 0 && xenosTraceReflection(direction, traced, average))
+    if ((g_XenosSpecConstants & SPEC_CONSTANT_RT_REFLECTIONS) != 0)
     {
-        const float3 scale = cube.rgb / max(average, 1.0 / 64.0);
-        return float4(traced * min(scale, 4.0), cube.a);
+        // Where the normal map turns the reflection from one pixel to the next, the surface is rough at
+        // this size: single rays would be grain, and the title's own blurred cube map is right.
+        const float3 way = normalize(direction);
+        const float turn = max(length(ddx(way)), length(ddy(way)));
+        const float share = 1.0 - smoothstep(0.02, 0.12, turn);
+        float3 traced, average;
+        if (share > 0.0 && xenosTraceReflection(way, turn, traced, average))
+        {
+            const float3 scale = cube.rgb / max(average, 1.0 / 64.0);
+            return float4(lerp(cube.rgb, traced * min(scale, 4.0), share), cube.a);
+        }
     }
 #endif
     return cube;

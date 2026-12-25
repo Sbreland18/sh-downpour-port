@@ -593,6 +593,7 @@ add_library(${DOWNPOUR_T}Gpu STATIC
     gpu/scene_buffers.cpp
     gpu/rhi.cpp
     gpu/object_motion_shader.cpp
+    gpu/material_shader.cpp
     gpu/xenos_shader.cpp
     gpu/shader_prebuild.cpp
     gpu/worker_pool.cpp
@@ -855,6 +856,9 @@ add_test(NAME present_shaders COMMAND PresentShaderTest WORKING_DIRECTORY "$<TAR
 add_executable(MaterialOverridesTest gpu/material_overrides_test.cpp)
 target_link_libraries(MaterialOverridesTest PRIVATE ${DOWNPOUR_T}Gpu)
 add_test(NAME material_overrides COMMAND MaterialOverridesTest)
+add_executable(MaterialShaderTest gpu/material_shader_test.cpp gpu/material_shader.cpp)
+target_include_directories(MaterialShaderTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/gpu")
+add_test(NAME material_shader COMMAND MaterialShaderTest)
 # ntc_pack (tools/ntc_pack.cpp): makes material overrides' .ntc files with LibNTC on CUDA and
 # checks them against the game's own D3D12 decoder (--verify). Only with the CUDA zips.
 if(DOWNPOUR_HAS_NTC AND DOWNPOUR_NTC_CUDA)

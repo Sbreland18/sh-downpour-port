@@ -21,6 +21,7 @@ namespace XenosShader
         bool reads_index = false;                         // vertex shaders: r0 comes from the vertex index (g_VertexIndexing)
         bool pulls_vertices = false;                      // vertex shaders: vertex data read by index from textures (g_VertexPull)
         bool samples_cube = false;                        // pixel shaders: samples a cube map (tfetchCube)
+        bool shadow_map = false;                          // pixel shaders: shades the scene by a shadow map (xenosShadowTap)
         bool second_colour = false;                       // pixel shaders: writes colour target 1 (oC1)
     };
 

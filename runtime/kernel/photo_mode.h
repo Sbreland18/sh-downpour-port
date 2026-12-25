@@ -8,7 +8,7 @@
 //
 // Threads:
 //   host main thread  RequestToggle, Steer (runtime/input/host_input.cpp)
-//   guest threads     ResolveCamera (patches/photo_mode.cpp, the title's camera setup),
+//   guest threads     ResolveCamera, ResolveRowView or ResolveAngles (patches/, the title's camera setup),
 //                     HideHud / HideWeapon (patches/post_fx.cpp)
 //   GPU thread        DepthOfField (runtime/gpu/command_processor_draw.cpp)
 // Everything is behind one mutex, apart from the Active flag.
@@ -47,6 +47,10 @@ namespace Port::Photo
     // 3x3's columns are the camera's right, up and forward axes, +Y up, looking along +Z).
     // Returns true and rewrites view (and *fov_scale) when the free camera takes this view.
     bool ResolveRowView(bool main, float view[16], float* fov_scale);
+
+    // Guest: as ResolveCamera, for a camera given as a place and angles in degrees: yaw from +Z towards +X,
+    // pitch up, roll clockwise as the picture is seen turning (the camera's right side up). +Y is up.
+    bool ResolveAngles(bool main, float eye[3], float angles[3], float* fov_scale);
 
     // Guest: the title's world units per inch (1 by default; a world in metres gives 0.0254).
     // The free camera's speed, its reach from the player and its eye match scale with it.

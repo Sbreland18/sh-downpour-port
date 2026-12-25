@@ -36,11 +36,17 @@ struct CapturedDraw
     // shared mesh is tracked on its own (its bounds then tell whether it stayed put).
     uint64_t cache_key = 0;
     bool alpha_test = false;
-    // Its first texture (fetch constant 0) if that is a 2D texture: bindless texture and
-    // sampler indices (Rhi::Device::TextureIndex, SamplerIndex). The game's materials take
-    // their colour from it (texture coordinates TEXCOORD0).
+    // The texture its colour comes from (material_shader.h), if that is a 2D texture: bindless
+    // texture and sampler indices (Rhi::Device::TextureIndex, SamplerIndex).
     bool has_texture = false;
     uint32_t texture = 0, sampler = 0;
+    uint32_t shadow_group = 0; // the title draws it into a shadow map: the map's number, 1 to 4095
+    // alpha_test: the texture with the holes (0: texture), its channel (3: alpha), and the value
+    // from which it is solid.
+    uint32_t mask_texture = 0;
+    uint8_t mask_channel = 3;
+    float mask_reference = 0.5f;
+    float tint[3] = {1.0f, 1.0f, 1.0f}; // the material's colour is its texture times this
     // Its texture's material (material_overrides.h; defaults without an override).
     float roughness = 1.0f, metallic = 0.0f;
     float emissive[3] = {};
@@ -144,6 +150,9 @@ public:
         (void)width, (void)height, (void)out;
         return false;
     }
+    // GPU thread, at every frame's swap, before OnSceneCaptured (if that comes then), while the frame's
+    // commands are still being recorded: finishes what its traces began (the neural radiance cache trains).
+    virtual void OnFrameEnd() {}
     // GPU thread, at the frame's swap, while its commands are still being recorded. Returns a
     // texture to present instead of the frame (a debug view), or nullptr.
     virtual Rhi::Texture* OnSceneCaptured(const CapturedScene& scene) = 0;

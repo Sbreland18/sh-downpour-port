@@ -5,6 +5,10 @@
   cursor; the wheel and the keys select and change them. The Display page, the journal and the puzzles were not tried.
 * **Stereo 3D:** the title's own Options page still shows "Frame Packed Stereo 3D" and a depth setting; neither was tried.
 * **Widescreen:** the main menu backdrop's edge shows in the corners at 21:9.
+* **Ray tracing:** not judged yet in a dark room with the flashlight. Objects with lighting channels of their own are not told
+  apart, and the rain water on the bus road takes no ambient occlusion; the
+  player's hair takes too much traced light (docs/phase5-rt.md).
+* **Unused code from earlier ports** in `command_processor_draw.cpp`: the traced sun, light pass and shadow volume draws.
 * **Upscalers:** the title's FXAA still runs after them. Dynamic resolution was not seen going back up.
 * **Map and journal:** panning with the stick was not measured at high frame rates.
 * **Stick prompts** show the Xbox picture for every prompt set.

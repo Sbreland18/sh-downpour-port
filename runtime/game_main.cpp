@@ -255,7 +255,7 @@ int main(int argc, char** argv)
         else if (strcmp(argv[i], "--rt-view") == 0 && i + 1 < argc)
         {
             if (!RtScene::ParseDebugView(argv[i + 1], rt_view))
-                LOG_RT(WARN, "--rt-view %s: not off, normals, depth, draws, lights, cache, behind, nrc or sun; ignored", argv[i + 1]);
+                LOG_RT(WARN, "--rt-view %s: not off, normals, depth, draws, lights, cache, behind, nrc, sun or materials; ignored", argv[i + 1]);
             consumed = 2;
         }
         else if (strcmp(argv[i], "--chapter") == 0 && i + 1 < argc)
@@ -544,6 +544,7 @@ int main(int argc, char** argv)
     const bool rt_reflections = Port::Config::Get().rt_reflections, rt_gi = Port::Config::Get().rt_gi || rt_path_tracing;
     const bool rt_restir = Port::Config::Get().rt_restir || rt_path_tracing;
     const bool rt_any = rt_view != RtScene::DebugView::Off || rt_shadows || rt_ao || rt_reflections || rt_gi;
+    Video::SetSceneLightsWanted(rt_any && rt_scene.Available());
     if (!rt_any || !rt_scene.Available())
     {
         command_processor.SetSceneObserver(nullptr);
@@ -590,7 +591,7 @@ int main(int argc, char** argv)
             command_processor.SetRtSoftShadows(soft_shadows);
             rt_scene.SetSoftShadows(soft_shadows ? Port::Config::Get().rt_light_radius : 0.0f);
             if (soft_shadows)
-                LOG_RT(INFO, "Soft shadows on (graphics.ini RtSoftShadows): lights %.1f units in radius, NRD SIGMA",
+                LOG_RT(INFO, "Soft shadows on (graphics.ini RtSoftShadows): lights %.2f m in radius, nine rays a pixel",
                        double(Port::Config::Get().rt_light_radius));
             command_processor.SetRtAo(rt_ao);
             command_processor.SetRtReflections(rt_reflections);

@@ -5,6 +5,53 @@
 #include "xenos_shader.h"
 #include "xenos_shader_common.h"
 
+#include <regex>
+
+namespace
+{
+    // A shader that shades the scene by a shadow map: it reads the scene's depth at the pixel (s0), puts the
+    // place in the shadow map's space with four constants, and compares nine texels round it. Given a ray to
+    // the light for each texel (xenosShadowTap) it draws a traced shadow with its own blur, colour and fade.
+    //     r1.x = tfetch2D(s0...).x;  r1.x = r1.y * r1.x + -C(2).y;            1 / the pixel's view depth
+    //     r1.xyzw = r4.xxxx * C(14).xywz + C(15).xywz;                         rows x, y, z, 1 = C(12) .. C(15)
+    void TraceShadowMap(XenosShader::Translation& out)
+    {
+        std::string& hlsl = out.hlsl;
+        const size_t main_at = hlsl.rfind("main(");
+        if (main_at == std::string::npos || hlsl.find("rcp(C(2).z)", main_at) == std::string::npos)
+            return;
+        std::string map; // the sampler read nine times
+        for (uint32_t n = 1; n < 4 && map.empty(); ++n)
+        {
+            const std::string fetch = " = tfetch2D(s" + std::to_string(n) + "_";
+            size_t count = 0;
+            for (size_t at = main_at; (at = hlsl.find(fetch, at)) != std::string::npos; ++at)
+                ++count;
+            if (count == 9)
+                map = fetch;
+        }
+        std::smatch rows;
+        const std::string body = hlsl.substr(main_at);
+        if (map.empty() || !std::regex_search(body, rows, std::regex(R"(r\d+\.xxxx \* C\((\d+)\)\.\w{4} \+ C\((\d+)\))")))
+            return;
+        const int z = std::stoi(rows[1]);
+        const size_t depth = hlsl.find(" = tfetch2D(s0_", main_at);
+        if (z < 2 || std::stoi(rows[2]) != z + 1 || depth == std::string::npos)
+            return;
+        for (size_t at = main_at, n = 0; (at = hlsl.find(map, at)) != std::string::npos; ++at, ++n)
+        {
+            const size_t end = hlsl.find(';', at);
+            hlsl.insert(end, ")");
+            hlsl.insert(at + 3, "xenosShadowTap(" + std::to_string(n) + ", ");
+        }
+        const size_t line = hlsl.rfind('\n', depth) + 1, end = hlsl.find('\n', depth);
+        const auto row = [](int n) { return ", C(" + std::to_string(n) + ")"; };
+        hlsl.insert(end + 1, "\txenosShadowBegin(iPos, g_SpecConstants(), " + hlsl.substr(line, depth - line) + ", C(2)" + row(z - 2) +
+                                 row(z - 1) + row(z) + row(z + 1) + ");\n");
+        out.shadow_map = true;
+    }
+}
+
 namespace XenosShader
 {
     bool Translate(const uint32_t* microcode, uint32_t dwords, bool pixel, uint32_t interpolator_count,
@@ -52,6 +99,8 @@ namespace XenosShader
             out.hlsl.insert(at + sizeof(kCubeData) - 1, "\txenosRayBegin(iPos, g_SpecConstants());\n");
             out.samples_cube = true;
         }
+        if (pixel)
+            TraceShadowMap(out);
         return true;
     }
 }

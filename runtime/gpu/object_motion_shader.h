@@ -14,6 +14,7 @@
 // is used there). arms: 1 where the draw's near plane (clip w - z) is not the scene camera's
 // (g_MotionParams.w), element_masks.h.
 
+#include <cstdint>
 #include <string>
 
 namespace ObjectMotionShader
@@ -35,5 +36,6 @@ namespace ObjectMotionShader
     // space4, four float4 rows: clip to world relative to the eye, homogeneous) and divided by
     // w. SV_Position then holds the vertex's eye-relative world position (w = 1), which stream
     // output captures.
-    bool MakeCaptureVariant(const std::string& hlsl, std::string& out, std::string& error);
+    // uv: the interpolator whose .xy (uv_zw: .zw) goes to TEXCOORD0, which is captured too.
+    bool MakeCaptureVariant(const std::string& hlsl, uint32_t uv, bool uv_zw, std::string& out, std::string& error);
 }

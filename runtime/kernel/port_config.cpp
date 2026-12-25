@@ -126,8 +126,8 @@ AchievementsInPauseMenu = on
 # portuguese. Applies at the next start.
 Language = english
 
-# Ray-traced shadows (GPUs with DirectX Raytracing 1.1): the sun's shadows are traced through the
-# scene, so everything drawn in it casts them. on or off.
+# Ray-traced shadows (GPUs with DirectX Raytracing 1.1): the characters' shadows are traced through
+# the scene in place of the game's own shadow maps. on or off.
 RtShadows = off
 # Ray-traced ambient occlusion: corners and creases darken where the scene closes them in.
 RtAo = off
@@ -149,15 +149,10 @@ RtRestir = on
 # For RtGi with RtRestir: NVIDIA's NRD denoiser (ReBLUR) smooths the bounce light over time and
 # space, on any DirectX 12 GPU with ray tracing.
 RtNrd = on
-# For RtShadows: soft shadows. Each lamp is taken as a disc whose radius is RtLightRadius metres
-# (0.02-2; the sun keeps its real size), sampled with one ray a pixel and denoised by NVIDIA NRD's SIGMA. Off:
-# hard shadows, as the game's own.
+# For RtShadows: soft shadows. Each light is taken as a disc whose radius is RtLightRadius metres
+# (0.02-2), sampled with nine rays a pixel. Off: sharp edges.
 RtSoftShadows = on
 RtLightRadius = 0.1
-# For RtShadows: how much of a surface's light the
-# sun's shadow takes away, 10-100 (percent). auto: the sun's share of the light in the game's own
-# lighting constants (sun against ambient), a weak moon at night.
-RtSunShadowStrength = auto
 # For RtGi with RtRestir and Upscaler = dlss (GeForce RTX): DLSS Ray Reconstruction denoises the
 # bounce light as it upscales, in place of NRD.
 RtRayReconstruction = on
@@ -520,19 +515,6 @@ Preset = custom
                     ok = end != value.c_str() && *end == 0 && v >= 0.02f && v <= 2.0f;
                     if (ok)
                         c.rt_light_radius = v;
-                }
-                else if (Is(name, "RtSunShadowStrength"))
-                {
-                    char* end = nullptr;
-                    const float v = strtof(value.c_str(), &end);
-                    if (_stricmp(value.c_str(), "auto") == 0)
-                        ok = true, c.rt_sun_shadow_strength = -1.0f;
-                    else
-                    {
-                        ok = end != value.c_str() && *end == 0 && v >= 10.0f && v <= 100.0f;
-                        if (ok)
-                            c.rt_sun_shadow_strength = v / 100.0f;
-                    }
                 }
                 else if (Is(name, "AgilitySdk"))
                     ok = ParseBool(value, c.agility_sdk);

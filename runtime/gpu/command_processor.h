@@ -20,6 +20,7 @@
 #include "material_overrides.h"
 #include "rhi.h"
 #include "scene_buffers.h"
+#include "material_shader.h"
 #include "scene_capture.h"
 #include "worker_pool.h"
 #include "xenos_shader.h"
@@ -170,6 +171,8 @@ public:
         // CollectRegisterLights: reads the sun's registers (Video::LightRegisterLayout::Kind::Sun);
         // -1 not looked at yet.
         mutable int8_t reads_sun = -1;
+        // Ray tracing: a pixel shader's material (material_shader.h), read when a draw with it is captured.
+        mutable std::unique_ptr<MaterialShader> material;
     };
 
 private:
@@ -680,7 +683,7 @@ private:
     // vertex shaders by the original's compiled shader, their pipelines (by shader, layout and
     // topology), the draws captured this frame (keys), and the frame being collected.
     void CaptureDraw(const Geometry& g, const CompiledShader& vs, uint32_t prim, const uint32_t* vs_constants,
-                     const uint32_t* ps_constants, const uint32_t* shared, bool alpha_test);
+                     const uint32_t* ps_constants, const uint32_t* shared, bool alpha_test, const CompiledShader& ps);
     // The emitted light of the draw being captured (Video::EmissiveSources), false if none.
     bool DrawEmissive(const uint32_t* vs_constants, const uint32_t* ps_constants, float (&out)[3]);
     int32_t PixelConstantRegister(Shader& s, const char* name);
@@ -697,12 +700,28 @@ private:
     std::unique_ptr<Rhi::Buffer> m_capture_buffers[2]; // a frame each in turn
     uint32_t m_capture_index = 0;                      // this frame's
     bool m_capture_failed = false;
-    std::unordered_map<const CompiledShader*, CompiledShader> m_capture_shaders;
+    std::map<std::pair<const CompiledShader*, uint32_t>, CompiledShader> m_capture_shaders; // by the captured texture coordinates too
     std::unordered_map<std::string, std::unique_ptr<Rhi::Pipeline>> m_capture_pipelines;
     std::unordered_map<uint64_t, uint32_t> m_capture_keys; // this frame
     CapturedScene m_captured;
     bool m_capture_started = false; // this frame: the camera is known and the buffer bound once
     bool m_capture_camera = false;  // and it is usable
+    // Traced shadows in the title's own shadow map shaders (XenosShader, TraceShadowMap). An object is an
+    // index buffer and a count, the same in its shadow map and in the picture.
+    void NoteShadowMapDraw(const Geometry& g);
+    bool ShadowCastersCaptured() const; // nearly all of the shadow map's triangles are in the traced scene
+    static uint64_t CasterKey(const Geometry& g);
+    std::vector<std::pair<uint64_t, uint32_t>> m_shadow_map_draws; // into the shadow map being made: object, indices
+    bool m_shadow_map_used = false;                                // it has been drawn with: the next draw into it starts another
+    struct Caster
+    {
+        uint64_t frame;
+        uint32_t group;
+    };
+    std::unordered_map<uint64_t, Caster> m_casters;                // object: the last frame it was drawn into one, and that map's number
+    uint32_t ShadowGroup() const { return uint32_t(m_shadow_map_draws.front().first % 4095) + 1; } // by its first object
+    std::unordered_map<uint64_t, uint64_t> m_captured_objects;     // object: the last frame it was captured
+    uint64_t m_traced_shadows = 0, m_map_shadows = 0;              // shadows drawn each way
     uint32_t m_capture_skipped = 0; // this frame: draws left out (buffer full)
     uint64_t m_capture_frames = 0;
 
@@ -760,7 +779,7 @@ private:
     // When a band's solid draws are over (this title mixes see-through draws into them: soft tree
     // edges, decals): once as many are drawn as in the band before, whose list is the same, or
     // at the band's first resolve. The frame's first band goes by the last frame's.
-    void RtBandDraw(bool solid, bool blended, const Rhi::Rect& scissor, float width, float height, const uint32_t* vs_constants);
+    void RtBandDraw(bool solid, bool blended, const Rhi::Rect& scissor, float width, float height);
     void RtBandEnd();
     uint32_t m_band_solid = 0, m_band_solid_before = 0;
     // Every band draws the whole scene, so the frame's geometry is complete, and built, when the
@@ -769,10 +788,6 @@ private:
     uint64_t m_capture_built = 0;            // the frame built so
     Rhi::Texture* m_capture_view = nullptr; // its --rt-view, shown at the swap
     float m_band_width = 0.0f, m_band_height = 0.0f;
-    // Scenes over a mirrored floor (the menu's garage: the car upside down first, then the floor
-    // half see-through over it) keep the title's own light: their depth is the mirror image's.
-    bool MirroredDraw(const uint32_t* vs_constants);
-    uint64_t m_mirror_frame = 0;
     bool m_sun_pending = false;
     Rhi::Rect m_sun_rect;
     uint64_t m_sun_done_frame = 0;

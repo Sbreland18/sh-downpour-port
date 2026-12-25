@@ -83,7 +83,7 @@ cbuffer ObjectMotion : register(b3, space4)
         }
     }
 
-    bool MakeCaptureVariant(const std::string& hlsl, std::string& out, std::string& error)
+    bool MakeCaptureVariant(const std::string& hlsl, uint32_t uv, bool uv_zw, std::string& out, std::string& error)
     {
         EntryPoint e;
         if (!Split(hlsl, "[shader(\"vertex\")]", e, error))
@@ -93,6 +93,8 @@ cbuffer ObjectMotion : register(b3, space4)
             error = "no oPos output";
             return false;
         }
+        if (!Has(e, "oTexCoord0", true) || !Has(e, ("oTexCoord" + std::to_string(uv)).c_str(), true))
+            uv = 0, uv_zw = false;
         std::string args;
         for (const auto& p : e.list)
             args += (args.empty() ? "" : ", ") + p.name;
@@ -104,7 +106,10 @@ cbuffer ObjectMotion : register(b3, space4)
         out += "\txenosMainCapture(" + args + ");\n";
         out += "\tfloat4 p = float4(dot(g_ClipToWorld[0], oPos), dot(g_ClipToWorld[1], oPos), dot(g_ClipToWorld[2], oPos), "
                "dot(g_ClipToWorld[3], oPos));\n";
-        out += "\toPos = float4(p.xyz / p.w, 1.0);\n}\n";
+        out += "\toPos = float4(p.xyz / p.w, 1.0);\n";
+        if (uv != 0 || uv_zw)
+            out += "\toTexCoord0 = oTexCoord" + std::to_string(uv) + (uv_zw ? ".zwzw" : "") + ";\n";
+        out += "}\n";
         return true;
     }
 

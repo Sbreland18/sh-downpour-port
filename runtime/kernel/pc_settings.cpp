@@ -180,16 +180,12 @@ namespace
                               "The most this GPU is asked to do. Automatic: from what it reports. Raster: no ray tracing.", true},
                              {"Ray-traced lighting", "", Store::Header, {}, ""},
                              {"Shadows", "RtShadows", Store::Graphics, kOnOff,
-                              "The sun's shadows traced, in place of the game's own. The main menu keeps the game's."},
+                              "The characters' shadows traced, in place of the game's own shadow maps: cleaner edges."},
                              {"Soft shadows", "RtSoftShadows", Store::Graphics, kOnOff,
-                              "Shadows that soften with distance from what casts them, denoised by NRD SIGMA."},
+                              "Traced shadows soften with distance from what casts them. Off: sharp edges."},
                              {"Light size", "RtLightRadius", Store::Graphics,
                               {{"5 cm", "0.05"}, {"10 cm", "0.1"}, {"25 cm", "0.25"}, {"50 cm", "0.5"}, {"1 m", "1"}, {"2 m", "2"}},
-                              "The radius of lamps for soft shadows. Larger: softer. The sun keeps its real size."},
-                             {"Sun shadow strength", "RtSunShadowStrength", Store::Graphics,
-                              {{"Automatic", "auto"}, {"25%", "25"}, {"50%", "50"}, {"75%", "75"}, {"100%", "100"}},
-                              "How much light the sun's traced shadow takes away. Automatic: the sun's share of the game's own "
-                              "lighting."},
+                              "The radius of the lights for soft shadows. Larger: softer."},
                              {"Ambient occlusion", "RtAo", Store::Graphics, kOnOff, "Darkens creases and corners where light reaches less."},
                              {"Reflections", "RtReflections", Store::Graphics, kOnOff, "Shiny surfaces mirror what is around them."},
                              {"Global illumination", "RtGi", Store::Graphics, kOnOff, "Light that bounces off the ground, walls and objects."},
@@ -198,7 +194,7 @@ namespace
                              {"Path tracing", "RtPathTracing", Store::Graphics, kOnOff,
                               "Traces full light paths for the bounced light (with ReSTIR). The most demanding setting."},
                              {"Static geometry cache", "RtStaticCache", Store::Graphics, kOnOff,
-                              "Keeps still geometry the camera has seen, so what is off screen still casts shadows."},
+                              "Keeps still geometry the camera has seen, so what is off screen still blocks and bounces light."},
                              {"Off-screen foliage", "RtOffscreenFoliage", Store::Graphics, kOnOff,
                               "Also keeps leaves and fences the camera has seen, holes included, so trees off screen still "
                               "cast dappled shadows."},
@@ -206,7 +202,7 @@ namespace
                               "How many times a path-traced ray bounces. More: brighter, slower."},
                              {"Denoising", "", Store::Header, {}, ""},
                              {"NVIDIA NRD", "RtNrd", Store::Graphics, kOnOff,
-                              "Removes the noise of traced global illumination and soft shadows."},
+                              "Removes the noise of traced global illumination and path tracing."},
                              {"DLSS Ray Reconstruction", "RtRayReconstruction", Store::Graphics, kOnOff,
                               "DLSS denoises and upscales the traced lighting in one pass, in NRD's place."},
                              {"FSR Ray Regeneration", "RtRayRegeneration", Store::Graphics, kOnOff,
@@ -365,8 +361,8 @@ namespace
             return "Needs Path tracing on.";
         if (k == "RtNrc" && !pt)
             return "Needs Path tracing on: the cache serves path-traced rays.";
-        if (k == "RtNrd" && !gi && !pt && !(On("RtShadows") && On("RtSoftShadows")))
-            return "Needs Global illumination, Path tracing or Soft shadows on.";
+        if (k == "RtNrd" && !gi && !pt)
+            return "Needs Global illumination or Path tracing on.";
         if (k == "RtRayReconstruction" && _stricmp(upscaler.c_str(), "dlss") != 0)
             return "Needs Upscaler: NVIDIA DLSS (Graphics page).";
         if (k == "RtRayReconstruction" && !gi && !pt)
@@ -383,8 +379,6 @@ namespace
             return "Needs Global illumination or Path tracing on: it reorders the ReSTIR sample pass.";
         if (k == "OpacityMicromaps" && !On("RtShadows") && !On("RtAo") && !On("RtReflections") && !gi && !pt)
             return "Needs a ray-traced effect on.";
-        if (k == "RtSunShadowStrength" && !On("RtShadows"))
-            return "Needs Shadows on.";
         if (k == "RtLightRadius" && !(On("RtShadows") && On("RtSoftShadows")))
             return "Needs Shadows and Soft shadows on.";
         if (k == "RtStaticCache" && !On("RtShadows") && !On("RtAo") && !On("RtReflections") && !gi && !pt)

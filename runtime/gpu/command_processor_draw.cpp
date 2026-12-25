@@ -1622,6 +1622,26 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     if (m_rt_reflections && m_observer != nullptr && ps.translation.samples_cube && !additive && (scene_draw || SceneCameraDraw()) &&
         RtReflectionsBound(RW, RH))
         shared[69] |= 4; // SPEC_CONSTANT_RT_REFLECTIONS
+    // Ray-traced shadows (xenos_shader_common.h, xenosShadowTap): the shader that darkens the picture under a
+    // character by its shadow map asks rays instead, stopped by the objects in that map (the
+    // scenery's shadows are in its light maps). The one that shades a real light, E385B54BD0435AF2, asks
+    // everything. A shadow whose character is out of the picture, so not in the traced scene, keeps its map.
+    if (m_rt_shadows && m_observer != nullptr)
+    {
+        if (ps.translation.shadow_map)
+        {
+            const bool traced = SceneCameraDraw() && ShadowCastersCaptured() && RtReflectionsBound(RW, RH);
+            if (traced)
+                shared[69] |= m_ps == 0xE385B54BD0435AF2ull ? 24 : 8 | ShadowGroup() << 20; // SPEC_CONSTANT_RT_SHADOW, _ALL
+            m_shadow_map_used = true;
+            (traced ? m_traced_shadows : m_map_shadows)++;
+            if ((m_traced_shadows + m_map_shadows) % 6000 == 1)
+                LOG_GPU(INFO, "Ray-traced shadows: %llu shadows traced, %llu kept as shadow maps (characters out of the picture)",
+                        static_cast<unsigned long long>(m_traced_shadows), static_cast<unsigned long long>(m_map_shadows));
+        }
+        else if (desc.write_mask == 0 && desc.depth_write && prim == 0x04 && g.gpu && g.indexed && m_scene_rows.count(SurfaceRow()) == 0)
+            NoteShadowMapDraw(g);
+    }
 
     for (uint32_t s = 0; s < 2; s++)
         if (const uint32_t version = Video::ShaderConstantsVersion(s); version != m_constants_version[s])
@@ -1684,27 +1704,18 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     // Ray-traced sun shadows (titles lit from draw constants: no light passes or volumes).
     if ((m_rt_ao || m_rt_gi || m_rt_shadows) && m_observer != nullptr)
         RtBandDraw(desc.depth_write && !desc.blend && desc.write_mask != 0 && (scene_draw || SceneCameraDraw()),
-                   desc.blend && desc.write_mask != 0, scissor, RW, RH, vs_constants);
-    // The title's own shadow map (1600x1600, depth only) stays cleared while the sun's shadows are
-    // traced: they would darken the same places twice.
-    if (m_rt_shadows && m_observer != nullptr && desc.write_mask == 0 && desc.depth_write && prim != 0x08 &&
-        std::fabs(RegFloat(PA_CL_VPORT_XSCALE)) == 800.0f && std::fabs(RegFloat(PA_CL_VPORT_XSCALE + 2)) == 800.0f &&
-        m_last_swap + 1 - m_sun_done_frame < 4)
-        return; // VERIFIED_NOOP: the traced sun shadows stand in for the shadow map.
-    // Ray-traced shadows: shadow volumes whose stencil the traced pass has written are not drawn.
-    if (m_rt_shadows && m_observer != nullptr && RtShadowDraw(desc, depth_control, stencil_ref, vs_constants, scissor, RW, RH))
-        return; // VERIFIED_NOOP: the traced stencil pass wrote what this shadow volume would have.
-    // Condemned 2's light passes: a light's first draw starts its traced group.
-    if (m_rt_shadows && m_observer != nullptr)
-        RtLightPassDraw(desc, vs_constants, scissor, RW, RH);
+                   desc.blend && desc.write_mask != 0, scissor, RW, RH);
     // Element masks: after the scene's resolve, a draw that reads no resolved texture is the
     // HUD's; the first in a tile copies the picture before it (element_masks.h). The title's post-processing
     // goes on in its float target (000302D0); the HUD comes after the gamma step, in 8_8_8_8 (000002D0).
+    // Its on-screen tips are drawn into a texture of their own before the scene (resolved to 09690000) and
+    // blended over the finished picture, so a blended draw there is the HUD's too: the post passes are opaque.
     const bool hud_target = ((R(RB_COLOR_INFO) >> 16) & 0xF) == 0;
+    const bool post_pass = reads_resolved && !desc.blend;
     if (m_scene_resolved && hud_target && desc.write_mask != 0 && Port::Config::Get().MasksWanted())
-        m_masks.NoteDraw(*m_rt, scissor, reads_resolved, !vs.translation.texture_fetches.empty() || !ps.translation.texture_fetches.empty());
+        m_masks.NoteDraw(*m_rt, scissor, post_pass, !vs.translation.texture_fetches.empty() || !ps.translation.texture_fetches.empty());
     // Photo Mode with the HUD hidden: the HUD's draws (as the element masks find them) are left out.
-    if (m_scene_resolved && hud_target && desc.write_mask != 0 && !reads_resolved && Port::Photo::HideHud())
+    if (m_scene_resolved && hud_target && desc.write_mask != 0 && !post_pass && Port::Photo::HideHud())
         return; // VERIFIED_NOOP: Photo Mode hides the HUD; these draws are only the HUD.
     CarryBandClear();
     // A tile counts towards the scene (NoteSceneColourResolve) and its depth is the scene's only
@@ -1819,9 +1830,11 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     }
     m_frame.rendered++;
     // Ray tracing: opaque scene geometry (scene_capture.h).
+    // (Not a depth-only pass: its objects are drawn again with their materials.)
     if (m_observer != nullptr && g.gpu && !vs.translation.reads_index && (prim == 0x04 || prim == 0x06) && desc.depth_write && !desc.blend &&
+        desc.write_mask != 0 &&
         (scene_draw || SceneCameraDraw()))
-        CaptureDraw(g, vs, prim, vs_constants, ps_constants, shared, (spec & 2) != 0);
+        CaptureDraw(g, vs, prim, vs_constants, ps_constants, shared, (spec & 2) != 0, ps);
     // Ray tracing: the lights of titles that light each draw from its constants.
     if (m_observer != nullptr && prim != 0x08 && SceneCameraDraw())
         CollectRegisterLights(vs_constants, vs);
@@ -3543,7 +3556,7 @@ bool CommandProcessor::DrawEmissive(const uint32_t* vs_constants, const uint32_t
 }
 
 void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, uint32_t prim, const uint32_t* vs_constants,
-                                   const uint32_t* ps_constants, const uint32_t* shared, bool alpha_test)
+                                   const uint32_t* ps_constants, const uint32_t* shared, bool alpha_test, const CompiledShader& ps)
 {
     if (m_capture_failed || m_capture_built == m_last_swap + 1)
         return;
@@ -3593,12 +3606,16 @@ void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, 
         return;
     }
 
-    auto [shader_it, created] = m_capture_shaders.try_emplace(&vs);
+    if (ps.material == nullptr)
+        ps.material = std::make_unique<MaterialShader>(MaterialShader::Read(ps.translation.hlsl));
+    const MaterialShader& material = *ps.material;
+    const uint32_t uv = uint32_t(std::max<int>(material.uv, 0));
+    auto [shader_it, created] = m_capture_shaders.try_emplace({&vs, uv * 2 + (material.uv_zw ? 1 : 0)});
     CompiledShader& cvs = shader_it->second;
     if (created)
     {
         std::string hlsl, error;
-        if (!ObjectMotionShader::MakeCaptureVariant(vs.translation.hlsl, hlsl, error))
+        if (!ObjectMotionShader::MakeCaptureVariant(vs.translation.hlsl, uv, material.uv_zw, hlsl, error))
             LOG_GPU(WARN, "Scene capture: vertex shader %016llX has no capture variant (%s); its draws are not captured",
                     static_cast<unsigned long long>(m_vs), error.c_str());
         else if (!m_device->CompileShader(hlsl, false, cvs.bytecode, error))
@@ -3663,6 +3680,14 @@ void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, 
     d.vs = m_vs;
     d.ps = m_ps;
     d.identity = identity;
+    if (m_rt_shadows)
+    {
+        const uint64_t object = CasterKey(g);
+        m_captured_objects[object] = m_last_swap + 1;
+        const auto caster = m_casters.find(object);
+        if (caster != m_casters.end() && m_last_swap + 1 - caster->second.frame < 4)
+            d.shadow_group = caster->second.group;
+    }
     d.alpha_test = alpha_test;
     // shared: bindless indices for s0-s15 by kind (c0-c3 2D, c4-c7 3D, c8-c11 cube), then the
     // samplers (c12-c15); 2D index 0 is the default black texture. The material's colour is
@@ -3673,19 +3698,39 @@ void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, 
     // olive-yellow light.
     d.texture = 0;
     d.sampler = 0;
-    for (uint32_t n = 0; n < 16; n++)
-    {
+    const auto take = [&](uint32_t n) {
         const uint32_t fetch1 = R(Reg::FETCH_CONSTANTS + 6 * n + 1);
-        if (shared[n] == 0 || (fetch1 & 0x3F) == 49 || m_resolved.count(fetch1 & 0x1FFFF000) != 0)
-            continue;
+        if (n >= 16 || shared[n] == 0 || (fetch1 & 0x3F) == 49 || m_resolved.count(fetch1 & 0x1FFFF000) != 0)
+            return false;
         d.texture = shared[n] & 0x7FFFF; // (without its exponent and gamma flag)
         d.sampler = shared[48 + n];
-        break;
+        return true;
+    };
+    // What the shader says first (material_shader.h); a first texture otherwise.
+    bool found = false;
+    for (const MaterialShader::Colour& c : material.colours)
+        if (!c.IsNormalMap(ps_constants) && take(c.sampler))
+        {
+            found = true;
+            c.Tint(ps_constants, d.tint);
+            break;
+        }
+    for (uint32_t n = 0; n < 16 && !found && material.uv < 0; n++)
+        found = take(n);
+    if (material.mask_sampler >= 0 && material.mask_sampler < 16 && shared[material.mask_sampler] != 0)
+    {
+        d.alpha_test = true;
+        d.mask_channel = material.mask_channel;
+        d.mask_reference = material.MaskReference(ps_constants);
+        const uint32_t mask = shared[material.mask_sampler] & 0x7FFFF;
+        if (d.texture == 0)
+            d.texture = mask, d.sampler = shared[48 + material.mask_sampler];
+        d.mask_texture = mask != d.texture ? mask : 0;
     }
     d.has_texture = d.texture != 0;
     // An alpha test cannot cut a draw whose texture's alpha is 1 everywhere (Sneak King turns it
     // on for every draw): it is opaque for ray tracing (the opaque structures, the static cache).
-    if (d.alpha_test && d.has_texture && m_opaque_textures.count(d.texture) != 0)
+    if (d.alpha_test && d.has_texture && d.mask_channel == 3 && m_opaque_textures.count(d.mask_texture != 0 ? d.mask_texture : d.texture) != 0)
     {
         d.alpha_test = false;
         m_opaque_alpha_tested++;
@@ -3695,6 +3740,7 @@ void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, 
         d.roughness = m->second.roughness;
         d.metallic = m->second.metallic;
         std::memcpy(d.emissive, m->second.emissive, sizeof(d.emissive));
+        m_emissive_draws += d.emissive[0] + d.emissive[1] + d.emissive[2] > 0.0f;
     }
     else if (!Video::EmissiveSources().empty() && DrawEmissive(vs_constants, ps_constants, d.emissive))
         m_emissive_draws++;
@@ -3704,11 +3750,40 @@ void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, 
 
 void CommandProcessor::EndCaptureFrame(uint64_t swap_index)
 {
+    if (m_observer != nullptr)
+        m_observer->OnFrameEnd();
     if (m_capture_built != swap_index)
         BuildCapture(swap_index);
     if (m_capture_view != nullptr)
         m_present = m_capture_view;
     m_capture_view = nullptr;
+}
+
+uint64_t CommandProcessor::CasterKey(const Geometry& g)
+{
+    return Mix(reinterpret_cast<uintptr_t>(g.gpu_index), g.count);
+}
+
+void CommandProcessor::NoteShadowMapDraw(const Geometry& g)
+{
+    if (std::exchange(m_shadow_map_used, false))
+        m_shadow_map_draws.clear();
+    if (m_casters.size() > 4096) // index buffers come and go with the levels
+        m_casters.clear(), m_captured_objects.clear();
+    m_shadow_map_draws.emplace_back(CasterKey(g), g.count);
+    m_casters[CasterKey(g)] = {m_last_swap + 1, ShadowGroup()};
+}
+
+bool CommandProcessor::ShadowCastersCaptured() const
+{
+    uint64_t all = 0, captured = 0;
+    for (const auto& [object, count] : m_shadow_map_draws)
+    {
+        all += count;
+        const auto it = m_captured_objects.find(object);
+        captured += it != m_captured_objects.end() && it->second == m_last_swap + 1 && m_casters.count(object) != 0 ? count : 0;
+    }
+    return all != 0 && captured * 10 >= all * 9;
 }
 
 void CommandProcessor::BuildCapture(uint64_t swap_index)
@@ -5133,7 +5208,7 @@ bool CommandProcessor::MakeTraceQuery(const Rhi::Rect& rect, float width, float 
     if (m_depth == nullptr || !Video::GetSceneCamera(m_last_swap + 1, query.camera) ||
         !SceneBuffers::ClipToEyeRelativeWorld(query.camera, query.clip_to_world))
         return false;
-    query.depth = m_scene.CopyDepthForShadows(*m_depth, rect, uint32_t(width), uint32_t(height));
+    query.depth = m_scene.CopyDepthForShadows(*m_depth, rect, uint32_t(width), uint32_t(height), m_scene_depth_scale, m_scene_depth_offset);
     return query.depth != nullptr;
 }
 
@@ -5143,7 +5218,7 @@ bool CommandProcessor::MakeTraceQuery(const Rhi::Rect& rect, float width, float 
 // shadow under the characters), so once a tile's base pass is drawn (as the occlusion,
 // RtAoDraw) the frame's first directional light is traced from every pixel (TraceShadows,
 // hard) and the colour where it is blocked is scaled by 1 - the sun's share of a lit surface's
-// light: graphics.ini RtSunShadowStrength, else measured from the draws whose constants hold
+// light: measured from the draws whose constants hold
 // the ambient light (LightRegisterLayout::ambient_register): the sun against all the draw's
 // lights and the ambient. Surfaces facing away from the sun are left as they are.
 void CommandProcessor::RtSunDraw(bool base_pass, bool blended, const Rhi::Rect& scissor, float width, float height)
@@ -5260,15 +5335,13 @@ float4 main(float4 pos : SV_Position) : SV_Target
         return;
     Rhi::ScopedMarker marker(*m_device, "Ray-traced sun shadows: apply");
     uint32_t shared[8] = {m_device->TextureIndex(*mask, Rhi::Swizzle{}), 0, 0, 0};
-    // The share taken away where the sun is blocked: RtSunShadowStrength, else the sun's share
+    // The share taken away where the sun is blocked: the sun's share
     // of the game's own light (measured, the title's estimate, or 0.55).
-    const float set = Port::Config::Get().rt_sun_shadow_strength;
-    const float share = set >= 0.0f                    ? set
-                        : m_sun_share > 0.0f           ? m_sun_share
+    const float share = m_sun_share > 0.0f             ? m_sun_share
                         : Video::SunShareDefault() > 0 ? Video::SunShareDefault()
                                                        : 0.55f;
     float shares[3] = {share, share, share};
-    if (set < 0.0f && m_sun_share > 0.0f)
+    if (m_sun_share > 0.0f)
         memcpy(shares, m_sun_share_rgb, sizeof(shares));
     memcpy(&shared[4], shares, sizeof(shares));
     m_device->SetRenderTarget(*m_rt, m_depth.get());
@@ -5282,7 +5355,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
     {
         const float own = 1.0f - Video::ShadowMaterialReflections();
         for (int i = 0; i < 3; i++)
-            shares[i] = own * (set >= 0.0f ? set : 1.0f - m_shadow_material_colour[i]);
+            shares[i] = own * (1.0f - m_shadow_material_colour[i]);
         memcpy(&shared[4], shares, sizeof(shares));
         m_device->SetPipeline(*m_sun_apply_material);
         m_device->SetConstants(Rhi::ConstantBlock::Shared, shared, sizeof(shared));
@@ -5294,34 +5367,14 @@ float4 main(float4 pos : SV_Position) : SV_Target
                 m_sun_rect.right, m_sun_rect.bottom, sun->direction[0], sun->direction[1], sun->direction[2], 100.0 * share);
 }
 
-bool CommandProcessor::MirroredDraw(const uint32_t* vs_constants)
-{
-    Video::SceneCamera camera;
-    if (!Video::GetSceneCamera(m_last_swap + 1, camera))
-        return false;
-    // x, y and w of clip = M * object (WorldViewProj, c0 to c3) against the camera's own: the
-    // handedness differs if the object is mirrored.
-    float m[16];
-    memcpy(m, vs_constants, sizeof(m));
-    auto hand = [](const float* a) {
-        const float *x = a, *y = a + 4, *w = a + 12;
-        return x[0] * (y[1] * w[2] - y[2] * w[1]) - x[1] * (y[0] * w[2] - y[2] * w[0]) + x[2] * (y[0] * w[1] - y[1] * w[0]);
-    };
-    return hand(m) * hand(camera.world_to_clip) < 0.0f;
-}
-
-void CommandProcessor::RtBandDraw(bool solid, bool blended, const Rhi::Rect& scissor, float width, float height, const uint32_t* vs_constants)
+void CommandProcessor::RtBandDraw(bool solid, bool blended, const Rhi::Rect& scissor, float width, float height)
 {
     if (solid)
     {
-        if (m_band_solid == 0 && MirroredDraw(vs_constants))
-            m_mirror_frame = m_last_swap + 1;
         m_band_solid++;
         m_band_width = width, m_band_height = height;
     }
     else if (!blended || m_band_solid < m_band_solid_before)
-        return;
-    if (m_mirror_frame == m_last_swap + 1)
         return;
     if (!solid && m_capture_built != m_last_swap + 1)
     {
@@ -5339,7 +5392,7 @@ void CommandProcessor::RtBandEnd()
     if (m_band_solid == 0)
         return; // no scene drawn since the last resolve
     m_band_solid_before = 0;
-    RtBandDraw(false, true, {}, m_band_width, m_band_height, nullptr);
+    RtBandDraw(false, true, {}, m_band_width, m_band_height);
     m_band_solid_before = m_band_solid;
     m_band_solid = 0;
 }
@@ -5397,14 +5450,16 @@ float4 main(uint id : SV_VertexID) : SV_Position
 cbuffer SharedConstants : register(b2, space4)
 {
     uint g_Ao, g_Depth, g_Width, g_Height;
-    uint g_Raw, g_Pad0, g_Pad1, g_Pad2;
+    uint g_Raw;
+    float g_LightScale; // the stored colour of light 1 (Video::SceneLightScale)
+    uint g_Pad1, g_Pad2;
 };
 Texture2D<float4> g_Textures[] : register(t0, space0);
 float4 main(float4 pos : SV_Position) : SV_Target
 {
     const int2 p = int2(pos.xy), size = int2(g_Width, g_Height) - 1;
     if (g_Raw != 0)
-        return g_Textures[g_Ao].Load(int3(p, 0));
+        return g_Textures[g_Ao].Load(int3(p, 0)) * float4(g_LightScale.xxx, 1.0);
     const float d = g_Textures[g_Depth].Load(int3(p, 0)).r;
     float3 light = 0.0;
     float open = 0.0, near = 0.0, all = 0.0;
@@ -5424,9 +5479,8 @@ float4 main(float4 pos : SV_Position) : SV_Target
                 near += 1.0;
             }
         }
-    // The occlusion weakens the light of the sky, not the sun's or a lamp's; what the sky gives is
-    // about 0.6 of this title's light, and all of it would turn a car's underside black.
-    return float4(all > 0.0 ? light / all : 0.0, near > 0.0 ? lerp(1.0, open / near, 0.6) : 1.0);
+    // The occlusion weakens the light of the sky, not the sun's or a lamp's (0.6 of the light).
+    return float4(all > 0.0 ? g_LightScale * light / all : 0.0, near > 0.0 ? lerp(1.0, open / near, 0.6) : 1.0);
 }
 )HLSL";
         static std::vector<uint8_t> s_vs, s_ps; // the pipeline's bytecode (one pipeline per process)
@@ -5440,7 +5494,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
         Rhi::PipelineDesc desc;
         desc.vertex_shader = &s_vs;
         desc.pixel_shader = &s_ps;
-        desc.color_format = Rhi::Format::R8G8B8A8_UNORM;
+        desc.color_format = m_rt->GetFormat();
         desc.write_mask = 0x7; // RGB
         desc.blend = true;     // colour * occlusion + indirect light
         desc.src = Rhi::BlendFactor::One;
@@ -5471,7 +5525,7 @@ float4 main(float4 pos : SV_Position) : SV_Target
         return;
     Rhi::ScopedMarker marker(*m_device, m_rt_gi ? "Ray-traced global illumination: apply" : "Ray-traced ambient occlusion: apply");
     const uint32_t shared[8] = {m_device->TextureIndex(*ao, Rhi::Swizzle{}), m_device->TextureIndex(*query.depth, Rhi::Swizzle{}),
-                                uint32_t(width), uint32_t(height), query.guides ? 1u : 0u, 0, 0, 0};
+                                uint32_t(width), uint32_t(height), query.guides ? 1u : 0u, std::bit_cast<uint32_t>(Video::SceneLightScale()), 0, 0};
     m_device->SetRenderTarget(*m_rt, m_depth.get());
     m_device->SetViewport(0.0f, 0.0f, width, height);
     m_device->SetScissor(m_ao_rect.left, m_ao_rect.top, m_ao_rect.right, m_ao_rect.bottom);

@@ -125,17 +125,25 @@ namespace Video
     {
         // DirectionalProjector: transform rows 0, 1 and 3 map a world point to (u, v, w), each in
         // [0, 1] inside the lit box; the light travels along row 3 (w grows away from it).
-        enum class Type : uint8_t { Point, SpotProjector, CubeProjector, SpotProjector2, Directional, DirectionalProjector };
+        // Spot: a round cone along direction, from full light at cone[0] to none at cone[1] (cosines).
+        enum class Type : uint8_t { Point, SpotProjector, CubeProjector, SpotProjector2, Directional, DirectionalProjector, Spot };
         Type type = Type::Point;
+        bool scenery = true, characters = true; // what it may light (a title's lighting channels)
         float position[3] = {};  // world (not for Directional)
         float inv_radius = 0.0f; // fInvLightRadius (not for Directional)
         float colour[3] = {};    // vObjectLightColor
-        float direction[3] = {}; // Directional only: vDirectional_Dir
+        float direction[3] = {}; // the way it travels (Directional, Spot)
+        float cone[2] = {};      // Spot
+        // Point and Spot: above 0, a light of Unreal Engine 3, (1 - (d / radius)^2)^falloff; 0: (1 - d / radius)^2.
+        float falloff = 0.0f;
         float transform[16] = {}; // the projector's light transform (projector types), row-major
     };
     // Game thread: a light of frame `frame` (SwapsIssued() + 1), at most kMaxSceneLights each.
     constexpr size_t kMaxSceneLights = 256;
     void AddSceneLight(uint64_t frame, const SceneLight& light);
+    // Whether anything takes them (ray tracing is on); set before the title starts.
+    void SetSceneLightsWanted(bool wanted);
+    bool SceneLightsWanted();
     // GPU thread, at the frame's swap: the frame's lights (empty if none or too old).
     void GetSceneLights(uint64_t frame, std::vector<SceneLight>& out);
 
@@ -183,6 +191,10 @@ namespace Video
     // title's own estimate, patches/<game>/scene_lights.cpp); 0: 0.55.
     void SetSunShareDefault(float share);
     float SunShareDefault();
+    // What the title's scene surface holds for a colour of 1 (its shaders' last multiply): light added to
+    // the picture is scaled by it.
+    void SetSceneLightScale(float scale);
+    float SceneLightScale();
     void SetLightRegisterLayouts(const std::vector<LightRegisterLayout>& layouts);
 
     // Materials with a shadow rule of their own (patches/<game>/): in shadow their own colour is

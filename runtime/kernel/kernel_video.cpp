@@ -1053,6 +1053,18 @@ bool Video::GetSceneCamera(uint64_t frame, SceneCamera& out)
     return true;
 }
 
+static std::atomic<bool> g_scene_lights_wanted{false};
+
+void Video::SetSceneLightsWanted(bool wanted)
+{
+    g_scene_lights_wanted = wanted;
+}
+
+bool Video::SceneLightsWanted()
+{
+    return g_scene_lights_wanted.load(std::memory_order_relaxed);
+}
+
 void Video::AddSceneLight(uint64_t frame, const SceneLight& light)
 {
     std::lock_guard lock(g_scene_light_mutex);
@@ -1096,6 +1108,21 @@ const std::vector<Video::EmissiveSource>& Video::EmissiveSources()
 namespace
 {
 std::atomic<float> g_sun_share_default{0.0f};
+}
+
+namespace
+{
+    std::atomic<float> g_scene_light_scale{1.0f};
+}
+
+void Video::SetSceneLightScale(float scale)
+{
+    g_scene_light_scale = scale;
+}
+
+float Video::SceneLightScale()
+{
+    return g_scene_light_scale;
 }
 
 void Video::SetSunShareDefault(float share)

@@ -34,7 +34,7 @@
 class RtScene final : public SceneObserver
 {
 public:
-    enum class DebugView : uint8_t { Off, Normals, Depth, Draws, Lights, Cache, Behind, Nrc, Sun };
+    enum class DebugView : uint8_t { Off, Normals, Depth, Draws, Lights, Cache, Behind, Nrc, Sun, Materials };
     static bool ParseDebugView(const char* text, DebugView& out);
     static float FarPlane(const Video::SceneCamera& camera);
 
@@ -71,6 +71,7 @@ public:
     // radius in world units, one ray a pixel, denoised by NRD SIGMA. 0: hard shadows.
     void SetSoftShadows(float light_radius) { m_soft_radius = light_radius; }
 
+    void OnFrameEnd() override { NrcFinish(); }
     Rhi::Texture* OnSceneCaptured(const CapturedScene& scene) override;
     // Ray-traced shadows: rays from each pixel of the rectangle to the light, through the last
     // frame's acceleration structures (this frame's are built at its swap, after its lights
@@ -151,7 +152,7 @@ private:
     // The Neural Radiance Cache (RtNrc; rt_nrc.h): made at the first path-traced query.
     // NrcTile starts the frame's cache work (first tile) and traces the tile's training paths;
     // NrcFinish (at the swap) asks the cache and resolves its light for the next frame.
-    static constexpr float kNrcBounds = 1024.0f; // world units each way from the centre
+    static constexpr float kNrcBounds = 256.0f; // metres each way from the centre
     float m_nrc_max_radiance = 1.0f; // SetNrcTuning
     float m_nrc_feature_size = 2.0f;
     bool NrcTile(void* restir_constants, Rhi::ComputeBindings& bind, uint32_t width, uint32_t height);

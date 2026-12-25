@@ -134,7 +134,7 @@ void main(uint3 id : SV_DispatchThreadID)
         const NrcProgressState state = NrcUpdateOnHit(context, path, NrcSurface(k, pos, n, view, albedo), hit_distance, bounce, throughput, radiance);
         if (state == NrcProgressState::TerminateImmediately)
             break;
-        radiance += throughput * albedo * (DirectLight(pos, n, Random(rng)) + (textured ? DrawEmissive(index) : 0.0));
+        radiance += throughput * albedo * (DirectLight(pos, n, index, Random(rng)) + (textured ? DrawEmissive(index) : 0.0));
         if (state == NrcProgressState::TerminateAfterDirectLighting)
             break;
         // The next bounce: cosine-weighted (pdf cos / pi, so the diffuse BRDF's weight is the albedo).
@@ -144,7 +144,7 @@ void main(uint3 id : SV_DispatchThreadID)
         const float3 dir = t * (cos(phi) * sqrt(u)) + b * (sin(phi) * sqrt(u)) + n * sqrt(1.0 - u);
         NrcSetBrdfPdf(path, max(dot(n, dir), 1e-4) / kPi);
         RayDesc ray;
-        ray.Origin = pos + n * 0.5;
+        ray.Origin = pos + n * 0.03;
         ray.Direction = dir;
         ray.TMin = 0.0;
         ray.TMax = g_Params.z;
@@ -170,7 +170,7 @@ void main(uint3 id : SV_DispatchThreadID)
         float3 hn = normalize(cross(Corner(prim, 1) - pa, Corner(prim, 2) - pa));
         if (dot(hn, dir) > 0.0)
             hn = -hn;
-        albedo = SampleDraw(prim, draw, q.CommittedTriangleBarycentrics(), hit_t * 0.5).rgb;
+        albedo = DrawAlbedo(prim, index, draw, q.CommittedTriangleBarycentrics(), hit_t * 0.5);
         textured = true;
         pos = ray.Origin + dir * hit_t;
         n = hn;

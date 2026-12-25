@@ -45,6 +45,8 @@ PPC_FUNC(sub_825C64A8)
     float limit = config.fps_limit;
     if (!Port::WindowFocused() && config.background_fps > 0 && (limit <= 0 || config.background_fps < limit))
         limit = config.background_fps;
+    if (Kernel::ClocksStopped()) // Photo Mode: the engine would wait for a time that never comes
+        limit = 0, ctx.f1.f64 = 0.0;
     if (limit > 0 && (ctx.f1.f64 <= 0 || limit < ctx.f1.f64))
         ctx.f1.f64 = limit;
 }
