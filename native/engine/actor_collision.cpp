@@ -89,7 +89,7 @@ namespace Native
         if (changes)
             ForComponents(m, actor, [&](ScriptObject& c) {
                 if (IsPrimitive(m, c) && Field<bool>(m, c, u"CollideActors"))
-                    DetachComponent(m, state, c);
+                    DetachComponent(m, state, c, true);
             });
         Field<bool>(m, actor, u"bCollideActors") = collide;
         Field<bool>(m, actor, u"bBlockActors") = block;
@@ -159,7 +159,7 @@ namespace Native
                 if (!Field<bool>(m, one, u"bAttached"))
                     return;
                 detached.push_back(&one);
-                DetachComponent(m, state, one);
+                DetachComponent(m, state, one, true);
             });
             if (Field<bool>(m, *c, u"bAttached"))
                 throw NotWritten("the solid body of a component");

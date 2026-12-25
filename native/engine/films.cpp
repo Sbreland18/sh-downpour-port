@@ -5,7 +5,10 @@
 #include "components.h"
 #include "text.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <functional>
 
 namespace Native::Steps
@@ -543,8 +546,229 @@ namespace Native::Steps
             last = time;
         }
 
+        // Tracks that change what a player sees. Their group's actor is the player's controller.
+        ScriptObject* PlayerOf(ScriptMachine& m, ScriptObject* actor) { return As(m, actor, u"Engine.PlayerController"); }
+        ScriptObject* CameraOf(ScriptMachine& m, ScriptObject* player)
+        {
+            ScriptObject* camera = player ? Field<ScriptObject*>(m, *player, u"PlayerCamera") : nullptr;
+            return camera && !Flag(m, *camera, u"bDeleteMe") ? camera : nullptr;
+        }
+
+        constexpr uint8_t kNoBlendType = 7;
+        struct Transition
+        {
+            float time = 0;
+            uint8_t curve = 1;
+            float exponent = 2.0f;
+        };
+
+        // Where an actor looks from its eyes: 82B922A8
+        void EyesOf(ScriptMachine& m, ScriptObject& actor, Rotator& turned)
+        {
+            const ScriptFunction* f = m.FindFunction(actor, m.NameFrom(u"GetActorEyesViewPoint"));
+            if (!f || f->parameters.size() != 2 || f->parameters[1]->element_size != sizeof(Rotator))
+                throw ScriptError("an actor without eyes");
+            const auto at = [&](auto* block) { return block + f->parameters[1]->offset; };
+            m.Event(actor, *f, [&](std::byte* block) { std::memcpy(at(block), &turned, sizeof(turned)); }, [&](const std::byte* block) { std::memcpy(&turned, at(block), sizeof(turned)); });
+        }
+
+        // Function 992 of a player: whom the camera shows. 82BF8C08
+        ScriptObject* SeenBy(ScriptMachine& m, ScriptObject& player)
+        {
+            if (!Is(m, player, u"SHGame.SHPlayerController"))
+                throw NotWritten("whom a player without the game's camera sees");
+            ScriptObject* camera = Field<ScriptObject*>(m, player, u"PlayerCamera");
+            return camera ? Inside(m, *camera, u"ViewTarget").Get<ScriptObject*>(u"Target") : nullptr;
+        }
+
+        // Function 1152 of a player: the camera goes over to an actor. 82BF8B68, 82B48FA8
+        void Show(ScriptMachine& m, ScriptObject& player, ScriptObject& actor, const Transition& how)
+        {
+            ScriptObject* camera = As(m, Field<ScriptObject*>(m, player, u"PlayerCamera"), u"SHGame.SHPlayerCamera");
+            if (!camera || !Is(m, player, u"SHGame.SHPlayerController") || !Is(m, actor, u"Engine.CameraActor"))
+                return;
+            ScriptArray& all = Field<ScriptArray>(m, *camera, u"CameraActors");
+            if (all.count > 0)
+                if (const Members last = InList(m, *camera, u"CameraActors", all, all.count - 1); last.Get<ScriptObject*>(u"CameraActor") == &actor && last.Get<float>(u"TargetWeight") > 0.0f)
+                    return;
+            InsertInArray(ElementOf(m, *camera, u"CameraActors"), all, all.count, 1);
+            const Members blend = InList(m, *camera, u"CameraActors", all, all.count - 1);
+            blend.Get<float>(u"TargetWeight") = 1.0f;
+            blend.Get<ScriptObject*>(u"CameraActor") = &actor;
+            const bool own = Is(m, actor, u"SHGame.SHCameraActor"); // brings its own times
+            blend.Get<float>(u"BlendTime2Go") = own ? Field<float>(m, actor, u"BlendOutTimeFromPlayerCamera") : how.time;
+            blend.Get<float>(u"BlendExponent") = own ? Field<float>(m, actor, u"BlendOutExponent") : how.exponent;
+            blend.Get<uint8_t>(u"BlendType") = !own ? how.curve : Flag(m, actor, u"bUseBlendOutType") ? Field<uint8_t>(m, actor, u"BlendOutType") : kNoBlendType;
+            if (own)
+                blend.Get<float>(u"HoldTime") = Field<float>(m, actor, u"HoldTime");
+            ScriptObject* owner = Field<ScriptObject*>(m, *camera, u"PCOwner");
+            blend.Get<bool>(u"bCinematicMode") = owner && Flag(m, *owner, u"bCinematicMode");
+            Field<bool>(m, *camera, u"bViewRotationCut") = true;
+            EyesOf(m, actor, Field<Rotator>(m, *camera, u"ViewRotationCut"));
+            Inside(m, *camera, u"ViewTarget").Get<ScriptObject*>(u"Target") = &actor;
+        }
+
+        // Function 1156 of a player: the camera leaves an actor. 82BF8BB8, 82B490F8
+        void Leave(ScriptMachine& m, ScriptObject& player, ScriptObject& actor, const Transition& how)
+        {
+            ScriptObject* camera = As(m, Field<ScriptObject*>(m, player, u"PlayerCamera"), u"SHGame.SHPlayerCamera");
+            if (!camera || !Is(m, player, u"SHGame.SHPlayerController") || !Is(m, actor, u"Engine.CameraActor"))
+                return;
+            const ScriptArray& all = Field<ScriptArray>(m, *camera, u"CameraActors");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                const Members blend = InList(m, *camera, u"CameraActors", all, i);
+                if (blend.Get<ScriptObject*>(u"CameraActor") != &actor || !(blend.Get<float>(u"TargetWeight") > 0.0f))
+                    continue;
+                blend.Get<float>(u"TargetWeight") = 0.0f;
+                const bool own = Is(m, actor, u"SHGame.SHCameraActor");
+                blend.Get<float>(u"BlendTime2Go") = own ? Field<float>(m, actor, u"BlendInTimeToPlayerCamera") : how.time;
+                blend.Get<float>(u"BlendExponent") = own ? Field<float>(m, actor, u"BlendInExponent") : how.exponent;
+                blend.Get<uint8_t>(u"BlendType") = !own ? how.curve : Flag(m, actor, u"bUseBlendInType") ? Field<uint8_t>(m, actor, u"BlendInType") : kNoBlendType;
+                if (!own)
+                    continue;
+                if (Flag(m, actor, u"bResetPlayerCamera") && Field<ScriptObject*>(m, *camera, u"ActiveCameraMode"))
+                    throw NotWritten("turning the player's camera after a cut");
+                // 82B45050: the sounds of a camera that turns
+                for (const char16_t* part : { u"AudioComponent_TurnLeft", u"AudioComponent_TurnRight", u"AudioComponent_TurnUp", u"AudioComponent_TurnDown", u"AudioComponent_ZoomIn", u"AudioComponent_ZoomOut" })
+                    if (ScriptObject* sound = Field<ScriptObject*>(m, actor, part); sound && Field<ScriptObject*>(m, *sound, u"SoundCue") && Flag(m, *sound, u"bWasPlaying") && !Flag(m, *sound, u"bFinished"))
+                        throw NotWritten("halting a camera's sound");
+            }
+        }
+
+        struct Cut
+        {
+            float time, transition;
+            ScriptName group;
+        };
+
+        void GiveBack(ScriptMachine& m, ScriptObject& player, ScriptObject*& shown, float time)
+        {
+            if (shown)
+                Leave(m, player, *shown, { time });
+            shown = nullptr;
+        }
+        void NoLonger(ScriptMachine& m, ScriptObject& player)
+        {
+            m.Tell(player, u"NotifyDirectorControl", false);
+            Field<bool>(m, player, u"bClientSimulatingViewTarget") = false;
+            Field<ScriptObject*>(m, player, u"ControllingDirTrackInst") = nullptr;
+        }
+
+        // 825DEAB0, with 825DED68: the camera that is on now
+        void Direct(ScriptMachine& m, ScriptObject& film, ScriptObject& track, ScriptObject& instance, float time)
+        {
+            ScriptObject& group = GroupOf(m, instance);
+            ScriptObject* player = PlayerOf(m, ActorOf(m, group));
+            constexpr uint8_t kAuthority = 3;
+            if (!player || (Field<uint8_t>(m, *player, u"Role") != kAuthority && !Flag(m, film, u"bClientSideOnly") && !Flag(m, track, u"bSimulateCameraCutsOnClients")))
+                return;
+            const ScriptName own = Field<ScriptName>(m, *Field<ScriptObject*>(m, group, u"Group"), u"GroupName");
+            const auto cuts = Keys<Cut>(m, track, u"CutTrack");
+            int32_t next = 0;
+            while (next < cuts.count && !(cuts[next].time > time))
+                next++;
+            const Cut now = next > 0 ? cuts[next - 1] : Cut{ 0, 0, own };
+            ScriptObject* shown = &group;
+            if (now.group != own) // 825D66E8
+            {
+                shown = nullptr;
+                if (now.group != ScriptName{})
+                    for (ScriptObject* g : All(m, film, u"GroupInst"))
+                        if (!shown && Field<ScriptName>(m, *Field<ScriptObject*>(m, *g, u"Group"), u"GroupName") == now.group)
+                            shown = g;
+            }
+            ScriptObject* before = SeenBy(m, *player);
+            ScriptObject* camera = shown ? ActorOf(m, *shown) : nullptr;
+            ScriptObject*& old = Field<ScriptObject*>(m, instance, u"OldViewTarget");
+            if (camera && camera != player)
+            {
+                if (before == camera)
+                    return;
+                GiveBack(m, *player, old, now.transition);
+                Show(m, *player, *camera, { now.transition });
+                old = camera;
+                Field<bool>(m, *player, u"bClientSimulatingViewTarget") = Flag(m, track, u"bSimulateCameraCutsOnClients");
+                Field<ScriptObject*>(m, *player, u"ControllingDirTrackInst") = &instance;
+                m.Tell(*player, u"NotifyDirectorControl", true);
+            }
+            else if (old)
+            {
+                GiveBack(m, *player, old, now.transition);
+                NoLonger(m, *player);
+            }
+        }
+
+        // 825DEEC8
+        void EndDirect(ScriptMachine& m, ScriptObject& instance)
+        {
+            if (ScriptObject* player = PlayerOf(m, ActorOf(m, GroupOf(m, instance))))
+            {
+                GiveBack(m, *player, Field<ScriptObject*>(m, instance, u"OldViewTarget"), 0.0f);
+                NoLonger(m, *player);
+            }
+        }
+
+        // 825DEFA8
+        void FadeTo(ScriptMachine& m, const EngineState& state, ScriptObject& track, ScriptObject& instance, float time, bool jump)
+        {
+            ScriptObject* camera = CameraOf(m, PlayerOf(m, ActorOf(m, GroupOf(m, instance))));
+            if (!camera || (jump && !state.playing))
+                return;
+            Field<uint32_t>(m, *camera, u"FadeColor") = Field<uint32_t>(m, track, u"FadeColor");
+            Field<bool>(m, *camera, u"bEnableFading") = true;
+            Field<float>(m, *camera, u"FadeAmount") = std::clamp(At(CurveOf<float>(m, track, u"FloatTrack"), time, 0.0f), 0.0f, 1.0f);
+            Field<float>(m, *camera, u"FadeTimeRemaining") = 0.0f;
+        }
+
+        // 825DF090
+        void EndFade(ScriptMachine& m, ScriptObject& track, ScriptObject& instance)
+        {
+            ScriptObject* player = PlayerOf(m, Field<ScriptObject*>(m, GroupOf(m, instance), u"GroupActor"));
+            ScriptObject* camera = CameraOf(m, player);
+            if (!camera || Flag(m, track, u"bPersistFade"))
+                return;
+            Field<bool>(m, *camera, u"bEnableFading") = false;
+            Field<float>(m, *camera, u"FadeAmount") = 0.0f;
+            if (!As(m, Field<ScriptObject*>(m, *player, u"Player"), u"Engine.LocalPlayer")) // function 972: 82541408
+                m.Tell(*player, u"ClientSetCameraFade", false, uint32_t(0), std::array<float, 2>{}, 0.0f);
+        }
+
+        // 825E3498, and 825E3580 at its end
+        void ScaleColors(ScriptMachine& m, ScriptObject* actor, const Vector& scale, bool on)
+        {
+            if (ScriptObject* camera = CameraOf(m, PlayerOf(m, actor)))
+            {
+                Field<bool>(m, *camera, u"bEnableColorScaling") = on;
+                Field<Vector>(m, *camera, u"ColorScale") = scale;
+                if (on)
+                    Field<bool>(m, *camera, u"bEnableColorScaleInterp") = false;
+            }
+        }
+
+        // 825DF370: of several players only the first one's film slows down the world.
+        ScriptObject* WorldToSlow(ScriptMachine& m, EngineState& state, ScriptObject& instance)
+        {
+            ScriptObject* world = Steps::WorldInfo(state);
+            constexpr uint8_t kClient = 3;
+            if (!world || Field<uint8_t>(m, *world, u"NetMode") == kClient)
+                return nullptr;
+            if (ScriptObject* actor = ActorOf(m, GroupOf(m, instance)))
+            {
+                const std::vector<ScriptObject*> players = state.engine ? All(m, *state.engine, u"GamePlayers") : std::vector<ScriptObject*>{};
+                if (players.empty() || !players[0] || Field<ScriptObject*>(m, *players[0], u"Actor") != actor)
+                    return nullptr;
+            }
+            return world;
+        }
+        void SlowDown(ScriptMachine& m, ScriptObject& world, float speed)
+        {
+            Field<float>(m, world, u"TimeDilation") = speed;
+            Field<bool>(m, world, u"bNetDirty") = Field<bool>(m, world, u"bForceNetUpdate") = true;
+        }
+
         // What each class of tracks does, by the original's functions 332 of a track and 292 and 296 of its instance.
-        enum class Kind { Nothing, Move, Event, Visibility, Property };
+        enum class Kind { Nothing, Move, Event, Visibility, Property, Director, Fade, ColorScale, Slomo };
         Kind KindOf(ScriptMachine& m, ScriptObject& track)
         {
             const auto is = [&](const char16_t* cls) { return Is(m, track, cls); };
@@ -557,6 +781,14 @@ namespace Native::Steps
             for (const char16_t* cls : { u"Engine.InterpTrackFloatProp", u"Engine.InterpTrackVectorProp", u"Engine.InterpTrackColorProp", u"Engine.InterpTrackBoolProp" })
                 if (is(cls))
                     return Kind::Property;
+            if (is(u"Engine.InterpTrackDirector"))
+                return Kind::Director;
+            if (is(u"Engine.InterpTrackFade"))
+                return Kind::Fade;
+            if (is(u"Engine.InterpTrackColorScale"))
+                return Kind::ColorScale;
+            if (is(u"Engine.InterpTrackSlomo"))
+                return Kind::Slomo;
             const std::u16string name = m.Program().Name(track.type->id);
             throw NotWritten("a film's " + std::string(name.begin(), name.end()));
         }
@@ -589,7 +821,7 @@ namespace Native::Steps
         constexpr uint64_t kTransactional = uint64_t(1) << 32;
 
         // Function 300: 825D7830
-        void StartGroup(ScriptMachine& m, ScriptObject& group, ScriptObject& definition, ScriptObject* actor)
+        void StartGroup(ScriptMachine& m, EngineState& state, ScriptObject& group, ScriptObject& definition, ScriptObject* actor)
         {
             Field<ScriptObject*>(m, group, u"Group") = &definition;
             Field<ScriptObject*>(m, group, u"GroupActor") = actor;
@@ -610,6 +842,10 @@ namespace Native::Steps
                     if (ScriptObject* film = FilmOf(m, group))
                         Field<float>(m, *made, u"LastUpdatePosition") = Field<float>(m, *film, u"Position");
                     break;
+                case Kind::Slomo: // 825DF420
+                    if (ScriptObject* world = WorldToSlow(m, state, *made))
+                        Field<float>(m, *made, u"OldTimeDilation") = Field<float>(m, *world, u"TimeDilation");
+                    break;
                 case Kind::Property: StartProperty(m, *track, *made, !Is(m, *track, u"Engine.InterpTrackColorProp")); break;
                 default: break;
                 }
@@ -618,13 +854,28 @@ namespace Native::Steps
         }
 
         // Function 304: 825D7A28
-        void EndGroup(ScriptMachine& m, ScriptObject& group)
+        void EndGroup(ScriptMachine& m, EngineState& state, ScriptObject& group)
         {
             EachTrack(m, group, [&](ScriptObject& track, ScriptObject& instance) {
-                if (KindOf(m, track) == Kind::Property) // 825D83E8
+                switch (KindOf(m, track)) // function 296
                 {
+                case Kind::Property: // 825D83E8
                     Field<ScriptObject*>(m, instance, u"PropertyUpdateCallback") = nullptr;
                     Field<ScriptObject*>(m, instance, u"PropertyOuterObjectInst") = nullptr;
+                    break;
+                case Kind::Director: EndDirect(m, instance); break;
+                case Kind::Fade: EndFade(m, track, instance); break;
+                case Kind::ColorScale: ScaleColors(m, Field<ScriptObject*>(m, group, u"GroupActor"), { 1.0f, 1.0f, 1.0f }, false); break;
+                case Kind::Slomo: // 825DF470
+                    if (ScriptObject* world = WorldToSlow(m, state, instance))
+                    {
+                        float& before = Field<float>(m, instance, u"OldTimeDilation");
+                        if (!(before > 0.0f))
+                            before = 1.0f;
+                        SlowDown(m, *world, before);
+                    }
+                    break;
+                default: break;
                 }
             });
             Empty(m, group, u"TrackInst");
@@ -647,20 +898,24 @@ namespace Native::Steps
                         throw NotWritten("a film that gives a property back");
                     return;
                 }
-                if (!film && (kind == Kind::Event || kind == Kind::Visibility))
+                if (!film && (kind == Kind::Event || kind == Kind::Visibility || kind == Kind::Director))
                     throw ScriptError("an event of no film");
                 switch (kind)
                 {
                 case Kind::Event: return SetOffEvents(m, *film, track, instance, time, jump);
                 case Kind::Visibility: return ShowOrHide(m, state, *film, track, instance, time, jump);
                 case Kind::Property: return ChangeProperty(m, state, track, instance, time);
+                case Kind::Director: return Direct(m, *film, track, instance, time);
+                case Kind::Fade: return FadeTo(m, state, track, instance, time, jump);
+                case Kind::ColorScale: return ScaleColors(m, ActorOf(m, group), At(CurveOf<Vector>(m, track, u"VectorTrack"), time, Vector{ 1.0f, 1.0f, 1.0f }), true);
+                case Kind::Slomo: // 825DF218
+                    if (ScriptObject* world = WorldToSlow(m, state, instance))
+                        SlowDown(m, *world, std::max(At(CurveOf<float>(m, track, u"FloatTrack"), time, 0.0f), 0.1f));
+                    return;
                 default: return; // an actor's physics move it along its track
                 }
             });
-            if (ScriptObject* actor = ActorOf(m, group)) // 825D71F0
-                for (const char16_t* cls : { u"Engine.SkeletalMeshActorMAT", u"Engine.Pawn", u"Engine.Controller" }) // their functions 852
-                    if (Is(m, *actor, cls))
-                        throw NotWritten("a film that mixes animations");
+            // 825D71F0 then mixes the animations of the group, which no track here plays.
         }
 
         // Function 448: 825D6240. What others stand on comes first.
@@ -908,7 +1163,7 @@ namespace Native::Steps
             {
                 if (Is(m, *group, u"Engine.InterpGroupInstAI")) // 825E7AA8
                     throw NotWritten("a film with people");
-                EndGroup(m, *group);
+                EndGroup(m, state, *group);
             }
             Empty(m, film, u"GroupInst");
             Field<ScriptObject*>(m, film, u"InterpData") = nullptr;
@@ -934,7 +1189,7 @@ namespace Native::Steps
                 if (!made)
                     throw ScriptError("a film's group that cannot be made");
                 Append(m, film, u"GroupInst", made);
-                StartGroup(m, *made, definition, actor);
+                StartGroup(m, state, *made, definition, actor);
             };
             for (ScriptObject* group : All(m, *data, u"InterpGroups"))
             {

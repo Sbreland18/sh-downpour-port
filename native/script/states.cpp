@@ -426,7 +426,7 @@ namespace Native
         return answer;
     }
 
-    void ScriptMachine::Event(ScriptObject& object, const ScriptFunction& f, const std::function<void(std::byte*)>& fill)
+    void ScriptMachine::Event(ScriptObject& object, const ScriptFunction& f, const std::function<void(std::byte*)>& fill, const std::function<void(const std::byte*)>& read)
     {
         Use(&object);
         if (!Wants(object, f, m_world.Name(f.id.package, m_program.PackageAt(f.id.package).Exports()[size_t(f.id.object) - 1].name)))
@@ -447,6 +447,8 @@ namespace Native
         if (fill)
             fill(values);
         Call(object, f, values, nullptr);
+        if (read)
+            read(values);
     }
 
     // 823401C8
