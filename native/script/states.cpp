@@ -409,7 +409,17 @@ namespace Native
         CallEvent(object, name, &node);
     }
 
-    void ScriptMachine::Event(ScriptObject& object, const ScriptFunction& f)
+    bool ScriptMachine::Ask(ScriptObject& object, std::u16string_view name, float parameter)
+    {
+        ScriptNode node;
+        node.op = Op::FloatConstant;
+        node.vector[0] = parameter;
+        bool answer = false;
+        CallEvent(object, name, &node, &answer);
+        return answer;
+    }
+
+    void ScriptMachine::Event(ScriptObject& object, const ScriptFunction& f, const std::function<void(std::byte*)>& fill)
     {
         Use(&object);
         if (!Wants(object, f, m_world.Name(f.id.package, m_program.PackageAt(f.id.package).Exports()[size_t(f.id.object) - 1].name)))
@@ -427,6 +437,8 @@ namespace Native
             std::byte* values;
             ~End() { DestroyValues(type, values); }
         } end{ *f.type, values };
+        if (fill)
+            fill(values);
         Call(object, f, values, nullptr);
     }
 
@@ -440,7 +452,7 @@ namespace Native
         return it == object.type->by_name.end() || it->second->type != VariableType::Bool || !*reinterpret_cast<const bool*>(object.data + it->second->offset);
     }
 
-    void ScriptMachine::CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter)
+    void ScriptMachine::CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter, bool* answer)
     {
         const ScriptName event{ m_world.Names().Index(std::u16string(name)), 0 };
         const ScriptFunction* f = FindFunction(object, event);
@@ -450,7 +462,7 @@ namespace Native
             return;
         if (f->IsNative())
             throw NotWritten("an event that is the engine's own");
-        if (f->parameters.size() != (parameter ? 1u : 0u) || f->result)
+        if (f->parameters.size() != (parameter ? 1u : 0u) || (f->result != nullptr) != (answer != nullptr) || (answer && f->result->type != VariableType::Bool))
             throw ScriptError("an event with other parameters");
         std::vector<ScriptNode> arguments(parameter ? 2 : 1);
         if (parameter)
@@ -463,6 +475,6 @@ namespace Native
         Frame frame;
         frame.self = &object;
         frame.function = f;
-        Invoke(*f, arguments, frame, &object, nullptr);
+        Invoke(*f, arguments, frame, &object, reinterpret_cast<std::byte*>(answer));
     }
 }

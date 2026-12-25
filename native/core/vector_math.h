@@ -10,6 +10,7 @@ namespace Native
     {
         float x = 0, y = 0, z = 0;
         bool operator==(const Vector&) const = default;
+        Vector operator+(const Vector& b) const { return { x + b.x, y + b.y, z + b.z }; }
 
         // Makes the length 1. False, and unchanged, when the squared length is not above `tolerance`.
         bool Normalize(float tolerance = 1.0e-8f);

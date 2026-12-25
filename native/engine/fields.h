@@ -69,9 +69,12 @@ namespace Native
     void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore);
     bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor);
 
+    bool IsLeaving(ScriptMachine& m, ScriptObject& object); // function 48: whether it is about to go
+
     void RegisterCollision(ScriptMachine& machine, EngineState& state);
     void RegisterWorldChecks(ScriptMachine& machine, EngineState& state);
     void RegisterPhysics(ScriptMachine& machine, EngineState& state);
     void RegisterMoves(ScriptMachine& machine, EngineState& state);
     void RegisterWaiting(ScriptMachine& machine);
+    void RegisterSequences(ScriptMachine& machine, EngineState& state);
 }

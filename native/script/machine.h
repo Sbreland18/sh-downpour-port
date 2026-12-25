@@ -169,7 +169,25 @@ namespace Native
         void Event(ScriptObject& object, std::u16string_view name, ScriptName parameter);
         void Event(ScriptObject& object, std::u16string_view name, ScriptObject* parameter);
         void Event(ScriptObject& object, std::u16string_view name, float parameter);
-        void Event(ScriptObject& object, const ScriptFunction& function); // with 0 for its parameters, if it has any
+        bool Ask(ScriptObject& object, std::u16string_view name, float parameter); // an event that answers yes or no; no if it is not wanted
+        void Event(ScriptObject& object, const ScriptFunction& function, const std::function<void(std::byte*)>& fill = {}); // with 0 for its parameters that `fill` does not set
+
+        // Calls an event by name with values for its first parameters, which must have their sizes.
+        template <typename... T> void Tell(ScriptObject& object, std::u16string_view name, const T&... values)
+        {
+            const ScriptFunction* f = FindFunction(object, { World().Names().Index(std::u16string(name)), 0 });
+            if (!f)
+                throw ScriptError("no event " + std::string(name.begin(), name.end()));
+            Event(object, *f, [&](std::byte* block) {
+                size_t i = 0;
+                const auto set = [&]<typename V>(const V& value) {
+                    if (i >= f->parameters.size() || f->parameters[i]->element_size != sizeof(V))
+                        throw ScriptError("an event with other parameters");
+                    *reinterpret_cast<V*>(block + f->parameters[i++]->offset) = value;
+                };
+                (set(values), ...);
+            });
+        }
 
         // Messages that the original writes to its log from script code: a missing object, a bad index, a division by 0.
         void Warn(std::string text);
@@ -253,7 +271,7 @@ namespace Native
         void Run(Frame& frame, std::byte* result);
         void Step(Frame& frame);
         void Iterate(const ScriptNode& node, Frame& frame);
-        void CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter);
+        void CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter, bool* answer = nullptr);
         bool Wants(const ScriptObject& object, const ScriptFunction& event, ScriptName name);
         void IterateEngine(const ScriptNode& node, Frame& frame);
         LoopBody BodyOf(const ScriptNode& node, Frame& frame);

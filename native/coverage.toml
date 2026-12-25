@@ -573,6 +573,107 @@ functions = [
 # level scripts that wait for them, ActionPoint2 (82B1C8C8) in use, and 825D2E80.
 
 [[subsystem]]
+name = "Event graphs"
+state = "verified"
+files = ["engine/sequences.cpp", "engine/sequence_steps.cpp"]
+test = "native_layouts"
+functions = [
+    "826D49E8", # USequenceOp::PublishLinkedVariableValues, function 372
+    "826D48F0", # PopulateLinkedVariableValues, function 376
+    "826D4838", # function 396: which player set a step off
+    "826D3158", # function 400: who was involved
+    "826D9128", # the same of an event
+    "826D4858", # USequenceOp::DeActivated
+    "826D9C20", # USequenceAction::Activated
+    "826D9AF0", # the name of the function that it calls
+    "826D73B8", # USequence::Activated
+    "826E26A0", # whether an event inside takes an input
+    "826D63B8", # USequence::UpdateOp
+    "826D5A80", # ExecuteActiveOps
+    "826D6358", # IsEnabled
+    "826D7E10", # QueueSequenceOp
+    "826D7F08", # QueueDelayedSequenceOp
+    "826D2460", # the graph around all others
+    "826D7518", # FindSeqObjectsByClass
+    "826D2100", # whether a link takes a class of variables
+    "826D32B0", # GetObjectVars
+    "826E8150", # GetBoolVars
+    "826E82A0", # GetIntVars
+    "826E83F0", # GetFloatVars
+    "826E8750", # GetStringVars
+    "826CFE48", # USeqVar_RandomFloat
+    "826D0448", # USeqVar_Object
+    "826DC398", # USeqVar_Player
+    "826DC2A0", # its list of players
+    "826DA820", # USeqVar_Float into a step
+    "826DA9D8", # and out of it
+    "826DAB60", # USeqVar_Int into a step
+    "826DAD10", # and out of it
+    "826DBFE8", # USeqVar_String into a step
+    "826DC158", # and out of it
+    "826DB568", # USeqVar_Object into a step
+    "826DBE60", # and out of it
+    "826D8C00", # USequenceEvent::ActivateEvent
+    "826D8F48", # CheckActivate
+    "8252DED8", # USequenceOp::execHasLinkedOps
+    "826D42F8", # whether a step is linked to anything
+    "8252E1A8", # execActivateNamedOutputLink
+    "8252E280", # execForceActivateInput
+    "826D3988", # execGetBoolVars
+    "8252E420", # USequence::execSetEnabled
+    "826D8840", # execFindSeqObjectsByClass
+    "8259CA70", # USoundCue::execGetCueDuration, once it has been measured
+    "825AEFC0", # AActor::execGetALocalPlayerController
+    "82B851E8", # ASHTriggerVolume::execEnableTrigger
+    "82C3D098", # the same for the engine
+    "82B851F8", # execDisableTrigger
+    "826D91E0", # USequenceEvent::execCheckActivate
+    "826E6098", # ActivateRemoteEvent
+    "826DA268", # Toggle
+    "826E1D60", # SetBool
+    "826CCC58", # SetInt
+    "826E0F18", # CompareBool
+    "826CDCF0", # CompareInt
+    "826CDB98", # CompareFloat
+    "826CDFA8", # Increment
+    "826C9DE0", # Gate
+    "826CD508", # Switch
+    "826E0840", # Delay
+    "826E0878", # its update
+    "826DEA98", # FinishSequence
+    "82C71EF0", # Latent
+    "826DA1F0", # its end
+    "82C0B5C0", # CurrentPlatform
+    "826E6718", # CameraFade
+    "826E6A18", # its update
+    "825CE4A8", # eventGetObjClassVersion
+    "826E1658", # PlaySound
+    "826E1B50", # its update
+    "826E1BE8", # its end
+    "826E1578", # where a sound comes from
+    "826E1400", # the first recording in a sound
+    "826E3630", # a part of the world by name
+    "826E3788", # loading or dropping it
+    "826E3878", # whether that is done
+    "826E3AD0", # MultiLevelStreaming
+    "826E3E68", # its update
+    "825CC538", # eventLevelStreamingStatusChanged
+    "826E41B0", # WaitForLevelsVisible
+    "82C0B540", # CompareString
+    "82C0EAA0", # SetWeather
+    "826D3700", # USequenceOp::execGetObjectVars
+    "82541790", # APlayerController::ClientUpdateLevelStreamingStatus
+    "82599F88", # its exec function
+    "82C3D130", # SHTriggerVolume, DisableTrigger
+]
+# Partly: 826D7518 without a list of its own kind, variables that are groups or volumes, flags of steps that go into variables (826DA750), events with
+# conditions of their own, and events that wait for what sets them off. Checked by native_sequences only, as no compared run gets there: a throw of
+# dice (826D01D0), lists of objects (826DC930), characters (826E7970), flags and places into steps (826DA648, 826DAE98) and places out of them
+# (826DB170), places by description (826E8508, 826E8638), events of touching (826D93E0), steps that wait for actors (826D9FB0, 826DA080), halting a
+# sound (826E1938, 826E9358), an event that happens again before its graph runs, LevelStreaming (826E3918, 826E39F0) and LevelVisibility
+# (826E3ED0, 826E4188).
+
+[[subsystem]]
 name = "Collision tree"
 state = "verified"
 files = ["engine/collision_tree.cpp"]
