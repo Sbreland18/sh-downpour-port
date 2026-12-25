@@ -15,7 +15,7 @@ namespace Native
     {
         ScriptObject* object = nullptr;
         std::vector<ScriptObject*> actors; // with empty places where one is gone
-        std::vector<ScriptObject*> with_tick, without_tick; // those that may move, by whether time passes for them; the first with empty places too
+        std::vector<ScriptObject*> with_tick{}, without_tick{}; // those that may move, by whether time passes for them; the first with empty places too
         size_t first_dynamic = 0;          // those before it never move
         bool leaving = false;              // about to be unloaded: nobody sees its actors any more
         bool has_walls = false;            // made of brushes, not of meshes
