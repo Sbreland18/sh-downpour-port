@@ -18,6 +18,8 @@ namespace XenosShader
         std::string hlsl;
         std::vector<MicrocodeVertexFetch> vertex_fetches; // vertex shaders: TEXCOORDn inputs
         std::vector<uint32_t> texture_fetches;            // texture fetch constants read (sampler sN = constant N)
+        bool reads_index = false;                         // vertex shaders: r0 comes from the vertex index (g_VertexIndexing)
+        bool pulls_vertices = false;                      // vertex shaders: vertex data read by index from textures (g_VertexPull)
         bool samples_cube = false;                        // pixel shaders: samples a cube map (tfetchCube)
         bool second_colour = false;                       // pixel shaders: writes colour target 1 (oC1)
     };

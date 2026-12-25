@@ -5,7 +5,7 @@
 // backend builds for them (docs/phase2-render.md):
 //   b0 space4  VertexShaderConstants  float4 C[256], the vertex half of the ALU constants
 //   b1 space4  PixelShaderConstants   float4 C[256], the pixel half
-//   b2 space4  SharedConstants        texture/sampler descriptor indices for s0-s15 (c0-c15),
+//   b2 space4  SharedConstants        texture/sampler descriptor indices for s0-s15 (c0-c15) and s16-s31 (c30-c45),
 //                                     then the values below (c16-c19)
 //   t0 space0-2, s0 space3            bindless 2D / 3D / cube textures and samplers
 //   t0-t2 space5, b5 space4            ray-traced reflections (Rhi::RasterRayBindings), in pixel
@@ -23,7 +23,7 @@ constexpr char kXenosShaderCommon[] = R"HLSL(
 #define FLT_MIN asfloat(0xff7fffff)
 #define FLT_MAX asfloat(0x7f7fffff)
 
-// c16-c27 of SharedConstants.
+// c16-c29 of SharedConstants.
 //   g_SpecConstantsValue  SPEC_CONSTANT_* bits for this draw
 //   g_NdcScale/Offset     Xenos viewport transform folded into clip space (xyz)
 //   g_VteFlags            PA_CL_VTE_CNTL formats: 1 = xy not divided by w, 2 = z not divided
@@ -41,7 +41,10 @@ constexpr char kXenosShaderCommon[] = R"HLSL(
     uint g_AlphaFunc : packoffset(c17.w); \
     float4 g_NdcScale : packoffset(c18); \
     float4 g_NdcOffset : packoffset(c19); \
-    uint4 g_LoopConstants[8] : packoffset(c20);
+    uint4 g_LoopConstants[8] : packoffset(c20); \
+    uint4 g_BoolConstants[2] : packoffset(c28); \
+    uint4 g_VertexPull[4] : packoffset(c46); \
+    uint4 g_VertexIndexing : packoffset(c50);
 
 #ifdef __spirv__
 // The constant blocks' buffer addresses, pushed for each draw (XenosRecomp's SPIR-V branch reads
@@ -64,14 +67,21 @@ struct PushConstants
 #define g_NdcScale vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 288, 16)
 #define g_NdcOffset vk::RawBufferLoad<float4>(g_PushConstants.SharedConstants + 304, 16)
 #define g_LoopConstant(i) vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 320 + 4 * (i))
+#define g_BoolConstant(i) vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 448 + 4 * (i))
+#define g_VertexPullIndex(i) vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 736 + 4 * (i))
+#define g_VertexIndexing vk::RawBufferLoad<uint2>(g_PushConstants.SharedConstants + 800)
 #else
 #define g_LoopConstant(i) g_LoopConstants[(i) / 4][(i) % 4]
+#define g_BoolConstant(i) g_BoolConstants[(i) / 4][(i) % 4]
+#define g_VertexPullIndex(i) g_VertexPull[(i) / 4][(i) % 4]
 #endif
 // Loop constant (Xenia's ucode.h / shader translators): count bits 0-7, aL's start value bits
 // 8-15, its step (signed) bits 16-23.
 #define xenosLoopCount(i) int(g_LoopConstant(i) & 0xFF)
 #define xenosLoopStart(i) int((g_LoopConstant(i) >> 8) & 0xFF)
 #define xenosLoopStep(i) ((int(g_LoopConstant(i) << 8)) >> 24)
+// Boolean register i (SHADER_CONSTANT_BOOL_000_031 + i / 32): 0-127 vertex, 128-255 pixel.
+#define xenosBool(i) ((g_BoolConstant((i) / 32) & (1u << ((i) % 32))) != 0)
 
 #define g_SpecConstants() g_SpecConstantsValue
 
@@ -120,32 +130,75 @@ uint2 getTexture2DDimensions(Texture2D<float4> texture)
 }
 
 // Texel coordinates (tex_coord_denorm) to normalised ones.
+// A texture's descriptor index carries the fetch constant's exponent (exp_adjust, signed) in its top
+// six bits (command_processor_draw.cpp): the texel is multiplied by 2^n.
+#define xenosTextureIndex(i) ((i) & 0x7FFFF)
+#define xenosTextureScale(i) exp2(float(asint(i) >> 26))
+// Bit 24: the colour is gamma encoded. The Xenos curve is four line segments (Xenia,
+// PWLGammaToLinear): slopes 1, 2, 4 and 8 from 0, 64, 96 and 192 of 255, to 1023.
+float3 xenosGammaToLinear(float3 g)
+{
+    g = saturate(g) * 255.0;
+    const float3 low = select(g < 64.0, g, 2.0 * g - 64.0);
+    const float3 high = select(g < 192.0, 4.0 * g - 256.0, 512.0 + (g - 192.0) * (511.0 / 63.0));
+    return select(g < 96.0, low, high) / 1023.0;
+}
+float4 xenosTextureValue(uint i, float4 value)
+{
+    if ((i & (1u << 24)) != 0)
+        value.rgb = xenosGammaToLinear(value.rgb);
+    return value * xenosTextureScale(i);
+}
 float2 xenosDenormalize2D(uint resourceDescriptorIndex, float2 texCoord)
 {
+    resourceDescriptorIndex = xenosTextureIndex(resourceDescriptorIndex);
     return texCoord / float2(getTexture2DDimensions(g_Texture2DDescriptorHeap[resourceDescriptorIndex]));
 }
 
 float3 xenosDenormalize3D(uint resourceDescriptorIndex, float3 texCoord)
 {
+    resourceDescriptorIndex = xenosTextureIndex(resourceDescriptorIndex);
     uint3 dimensions;
     g_Texture3DDescriptorHeap[resourceDescriptorIndex].GetDimensions(dimensions.x, dimensions.y, dimensions.z);
     return texCoord / float3(dimensions);
 }
+#ifdef XENOS_VERTEX_STAGE
+#define XENOS_SAMPLE(texture, sampler, texCoord) (texture).SampleLevel(sampler, texCoord, 0)
+#else
+#define XENOS_SAMPLE(texture, sampler, texCoord) (texture).Sample(sampler, texCoord)
+#endif
+
 float4 tfetch2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
-    return texture.Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord + offset / getTexture2DDimensions(texture));
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[xenosTextureIndex(resourceDescriptorIndex)];
+    return xenosTextureValue(resourceDescriptorIndex,
+                             XENOS_SAMPLE(texture, g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord + offset / getTexture2DDimensions(texture)));
 }
 
 float2 getWeights2D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float2 texCoord, float2 offset)
 {
-    Texture2D<float4> texture = g_Texture2DDescriptorHeap[resourceDescriptorIndex];
+    Texture2D<float4> texture = g_Texture2DDescriptorHeap[xenosTextureIndex(resourceDescriptorIndex)];
     return select(isnan(texCoord), 0.0, frac(texCoord * getTexture2DDimensions(texture) + offset - 0.5));
 }
 
 float4 tfetch3D(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord)
 {
-    return g_Texture3DDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord);
+    // A stacked 2D texture, its slices side by side in a 2D one (BindStack): the third coordinate
+    // blends between slices, whose centres are at (n + 0.5) / slices, as in a 3D texture.
+    if ((resourceDescriptorIndex & (1u << 25)) != 0)
+    {
+        Texture2D<float4> stack = g_Texture2DDescriptorHeap[resourceDescriptorIndex & 0x7FFFF];
+        const float slices = float(((resourceDescriptorIndex >> 19) & 0x3F) + 1);
+        const float2 size = float2(getTexture2DDimensions(stack)) / float2(slices, 1.0);
+        const float2 uv = clamp(texCoord.xy, 0.5 / size, 1.0 - 0.5 / size);
+        const float slice = clamp(texCoord.z * slices - 0.5, 0.0, slices - 1.0);
+        const float low = floor(slice);
+        SamplerState linearOrPoint = g_SamplerDescriptorHeap[samplerDescriptorIndex];
+        const float4 a = stack.SampleLevel(linearOrPoint, float2((low + uv.x) / slices, uv.y), 0);
+        const float4 b = stack.SampleLevel(linearOrPoint, float2((min(low + 1.0, slices - 1.0) + uv.x) / slices, uv.y), 0);
+        return xenosTextureScale(resourceDescriptorIndex) * lerp(a, b, slice - low);
+    }
+    return xenosTextureValue(resourceDescriptorIndex, XENOS_SAMPLE(g_Texture3DDescriptorHeap[xenosTextureIndex(resourceDescriptorIndex)], g_SamplerDescriptorHeap[samplerDescriptorIndex], texCoord));
 }
 
 struct CubeMapData
@@ -263,7 +316,9 @@ bool xenosTraceReflection(float3 direction, out float3 colour, out float3 averag
 float4 tfetchCube(uint resourceDescriptorIndex, uint samplerDescriptorIndex, float3 texCoord, inout CubeMapData cubeMapData)
 {
     const float3 direction = cubeMapData.cubeMapDirections[texCoord.z];
-    const float4 cube = g_TextureCubeDescriptorHeap[resourceDescriptorIndex].Sample(g_SamplerDescriptorHeap[samplerDescriptorIndex], direction);
+    const float4 cube = xenosTextureValue(resourceDescriptorIndex,
+                                          XENOS_SAMPLE(g_TextureCubeDescriptorHeap[xenosTextureIndex(resourceDescriptorIndex)],
+                                                       g_SamplerDescriptorHeap[samplerDescriptorIndex], direction));
 #ifdef XENOS_RAY_QUERY
     float3 traced, average;
     if ((g_XenosSpecConstants & SPEC_CONSTANT_RT_REFLECTIONS) != 0 && xenosTraceReflection(direction, traced, average))
@@ -281,6 +336,31 @@ float4 tfetchR11G11B10(uint4 value)
 {
     return asfloat(value);
 }
+
+// r0 of a vertex shader that works from the vertex index. g_VertexIndexing.x is VGT_INDX_OFFSET;
+// g_VertexIndexing.y, when not 0, the segments along each edge of a tessellated quad patch: the
+// draw then has 6 vertices for each cell of each patch, r0.x is the patch's index and r0.yz the
+// position on it (r1.x, which says at which corner that starts, stays 0).
+// (Macros: Direct3D's constant block is declared after this header.)
+float4 xenosVertexInputAt(uint id, uint first, uint segments)
+{
+    if (segments == 0)
+        return float4(id + first, 0.0, 0.0, 0.0);
+    const uint cell = id / 6, corner = id % 6, patch_index = cell / (segments * segments);
+    const uint at = cell % (segments * segments);
+    const uint2 corners[6] = {uint2(0, 0), uint2(1, 0), uint2(0, 1), uint2(0, 1), uint2(1, 0), uint2(1, 1)};
+    const uint2 grid = uint2(at % segments, at / segments) + corners[corner];
+    return float4(patch_index + first, float2(grid) / float(segments), 0.0);
+}
+#define xenosVertexInput(id) xenosVertexInputAt((id), g_VertexIndexing.x, g_VertexIndexing.y)
+
+// Vertex fetch n at an index the shader computed: the element's values, converted to float4 by
+// the renderer, are the texels of a 4096-wide texture (reads past the end give 0).
+float4 xenosFetchVertexAt(uint descriptor, int index)
+{
+    return g_Texture2DDescriptorHeap[descriptor].Load(int3(index & 4095, index >> 12, 0));
+}
+#define xenosFetchVertex(n, index) xenosFetchVertexAt(g_VertexPullIndex(n), (index))
 
 float4 tfetchTexcoord(uint swappedTexcoords, float4 value, uint semanticIndex)
 {

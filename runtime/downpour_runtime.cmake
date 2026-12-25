@@ -898,7 +898,7 @@ endif() # DOWNPOUR_FIRST_INSTANCE
 
 # Tests that run the title. They need the local game data (never committed); without it the runner
 # exits with 77 and ctest reports them as skipped. Each has its own scratch save folder, so they can
-# run at the same time. title_screen_renders, level_renders and level_renders_vulkan come with Phase 2.
+# run at the same time.
 if(DOWNPOUR_GAME_CODE)
     set(DOWNPOUR_TEST_DIR "${CMAKE_CURRENT_BINARY_DIR}/${DOWNPOUR_GAME}")
     file(MAKE_DIRECTORY "${DOWNPOUR_TEST_DIR}/test_mods") # scratch, empty
@@ -914,6 +914,30 @@ if(DOWNPOUR_GAME_CODE)
                     --log "${DOWNPOUR_TEST_DIR}/test_boot_${milestone}.log" ${stop})
         set_tests_properties(boot_reaches_${milestone} PROPERTIES
             SKIP_RETURN_CODE 77 TIMEOUT 150 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endforeach()
+    # Windowed runs (docs/phase2-render.md). A frame check wants a number of distinct colours and a share of
+    # pixels that are not near black; the title's measured values are in that page.
+    set(to_level --press START@20 --press A@27 --press A@32 --press A@37 --press A@42 --press A@47)
+    foreach(render windowed_presents_swaps title_screen_renders level_renders level_renders_vulkan)
+        set(backend d3d12)
+        if(render STREQUAL "windowed_presents_swaps")
+            set(stop --timeout 60 --exit-after-swaps 120)
+        elseif(render STREQUAL "title_screen_renders")
+            set(stop --timeout 60 --check-frame 700 --check-min-colours 5000 --check-min-lit 10)
+        else()
+            set(stop ${to_level} --timeout 120 --check-frame 1750 --check-min-colours 10000 --check-min-lit 50)
+            if(render STREQUAL "level_renders_vulkan")
+                set(backend vulkan)
+            endif()
+        endif()
+        file(WRITE "${DOWNPOUR_TEST_DIR}/test_config_${render}/graphics.ini" "Backend = ${backend}\nAspectRatio = 16:9\n")
+        add_test(NAME ${render}
+            COMMAND ${DOWNPOUR_GAME_NAME}Recomp "${DOWNPOUR_XEX_FILE}" --game-dir "${DOWNPOUR_DATA_DIR}/game"
+                    --save-dir "${DOWNPOUR_TEST_DIR}/test_save_${render}" --mods-dir "${DOWNPOUR_TEST_DIR}/test_mods"
+                    --config-dir "${DOWNPOUR_TEST_DIR}/test_config_${render}" --log "${DOWNPOUR_TEST_DIR}/test_${render}.log"
+                    --mute --no-pause-unfocused --no-streamline ${stop})
+        set_tests_properties(${render} PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 180 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     endforeach()
 endif()
 if(DOWNPOUR_FIRST_INSTANCE)

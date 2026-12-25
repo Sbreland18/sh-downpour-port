@@ -197,7 +197,7 @@ private:
     void PackDepth(Rhi::Texture& target, Rhi::Texture& depth_target, const Rhi::Rect& rect, float scale_x = 1.0f, float scale_y = 1.0f);
     // Bilinear copy of source_rect of source into target_rect of target (a render target).
     void Stretch(Rhi::Texture& target, const Rhi::Rect& target_rect, Rhi::Texture& source, const Rhi::Rect& source_rect,
-                 bool alpha_only = false);
+                 bool alpha_only = false, float scale = 1.0f, bool clamp = false);
     // Bytes [begin, end) of a vertex buffer (as far as the buffer goes), endian-swapped.
     bool ReadVertexBuffer(uint32_t fetch_constant, std::vector<uint8_t>& out, uint64_t begin = 0, uint64_t end = ~0ull);
     // Bindless index of the texture; kind: 0 2D, 1 3D, 2 cube (its slot group in the shared
@@ -218,6 +218,8 @@ private:
             uint8_t steady = 0; // frames a small draw's chunk was hashed in full at every use without a change
         };
         std::unique_ptr<Rhi::Buffer> buffer;
+        std::unique_ptr<Rhi::Texture> texture; // vertex elements read by index (PullVertices), instead of a buffer
+        uint64_t texture_hash = 0;             // of the guest bytes in it
         std::vector<Chunk> chunks;
         uint32_t min_index = 0, max_index = 0; // index buffers
         uint64_t used_frame = 0;               // m_frames of the last draw that used it
@@ -232,6 +234,10 @@ private:
         bool gpu = false, indexed = false;
         uint32_t count = 0;     // vertices or indices to draw
         uint32_t base_vertex = 0; // gpu: VGT_INDX_OFFSET, added to every index by the draw
+        // Shaders that work from the vertex index (Translation::reads_index): the offset goes to
+        // them instead, with the segments of a tessellated patch's edge and one texture per fetch.
+        uint32_t index_offset = 0, patch_segments = 0;
+        uint32_t pull[16] = {};
         // gpu: cached buffers
         struct Stream
         {
@@ -253,7 +259,8 @@ private:
             desc = {};
             desc.elements = std::move(elements);
             gpu = indexed = gpu_index32 = false;
-            count = base_vertex = 0;
+            count = base_vertex = index_offset = patch_segments = 0;
+            std::fill(std::begin(pull), std::end(pull), 0u);
             gpu_index = nullptr;
             gpu_streams.clear();
             cpu_streams.clear();
@@ -280,6 +287,8 @@ private:
     bool RefreshGuestChunks(GuestBuffer& e, uint32_t buffer_size, uint32_t chunks, uint32_t first, uint32_t last, const char* name,
                             const Source& source, const Build& build);
     std::vector<uint8_t> m_chunk_run, m_chunk_bytes; // RefreshGuestChunks' scratch (capacity kept)
+    // The vertex elements of a shader that computes its fetch indices, as textures (Geometry::pull).
+    bool PullVertices(const CompiledShader& vs, Geometry& g);
     static bool ConvertVertexElement(const MicrocodeVertexFetch& f, const uint8_t* src, uint32_t endian, float out[4]);
     static uint32_t VertexElementBytes(uint32_t format);
 
@@ -328,6 +337,10 @@ private:
         // would spread the fetch's 0-1 over the padding too. `fetch` holds the fetch's own
         // rect, copied again whenever a resolve wrote `texture` since (`resolves`).
         std::unique_ptr<Rhi::Texture> fetch;
+        // A stacked texture's slices (BindStack): as resolved, `width` columns each, and the fetch's
+        // own size side by side.
+        std::unique_ptr<Rhi::Texture> stack, stack_fetch;
+        uint64_t stack_resolves = ~0ull;
         uint64_t resolves = 0, fetch_resolves = ~0ull;
         uint64_t last_frame = ~0ull; // m_frames of its latest resolve (resolve writeback)
     };
@@ -400,10 +413,25 @@ private:
     std::unique_ptr<Rhi::Texture> m_rt1;
     bool SecondTarget(const CompiledShader& ps, const Rhi::PipelineDesc& desc);
     bool EnsureTargets();
-    // A surface that does not fit the logical target (EnsureTargets: this title's 1600x1600 shadow
-    // map) is drawn into a target of its own. While one is selected (m_own_surface) m_rt, m_depth
-    // and m_stencil_copy are its textures and m_other_* the logical target's; otherwise the reverse.
-    bool SelectSurface();
+    // eDRAM surfaces (EnsureTargets): by the pitch of a surface with a texture of its own size (0:
+    // the logical target's), the base tile, and whether the format needs more than 8 bits.
+    struct TargetKey
+    {
+        uint32_t own = 0, base = 0;
+        bool hdr = false;
+        auto operator<=>(const TargetKey&) const = default;
+    };
+    TargetKey m_rt_key, m_depth_key; // m_rt's and m_depth's
+    std::set<TargetKey> m_colour_drawn; // surfaces the title has drawn colour into
+    std::map<TargetKey, std::unique_ptr<Rhi::Texture>> m_parked_rt, m_parked_depth;
+    void UnpackColour(uint32_t v, uint32_t format, float (&rgba)[4]);
+    static constexpr uint32_t kTextureSpan = 16 << 20; // more than a texture's bytes (4096x4096 DXT5)
+    uint64_t m_export_copies = 0;
+    bool MemoryExportCopy(uint32_t opcode, uint32_t initiator);
+    static constexpr uint32_t kMaxStack = 64; // a fetch constant's most slices
+    uint32_t BindStack(uint32_t n);
+    bool TextureGamma(uint32_t n);
+    bool ClearColourThroughDepth(uint32_t prim, const Geometry& g);
     // The title draws a 1280x720 screen; its surfaces are kept at the display's size and shape
     // (Port::ResolveRenderSize). These are the current target's size in the title's pixels and the
     // host pixels per title pixel of the surface being drawn or resolved: 1 for the small and
@@ -413,7 +441,6 @@ private:
     uint32_t TargetWidth() const;
     uint32_t TargetHeight() const;
     bool m_own_surface = false;
-    std::unique_ptr<Rhi::Texture> m_other_rt, m_other_depth, m_other_stencil_copy;
     // eDRAM surface views (command_processor_draw.cpp, SurfaceViewScale): the MSAA mode of the
     // logical target's pixels, by surface row width in samples (pitch x horizontal samples),
     // taken from the last depth-tested triangle draw of that width.
@@ -469,8 +496,7 @@ private:
     std::unique_ptr<Rhi::Pipeline> m_depth_pack;                          // depth resolve packing pass
     std::unique_ptr<Rhi::Texture> m_stencil_copy;                         // its stencil (R8_UNORM, CopyStencil)
     bool m_depth_pack_failed = false;
-    std::unique_ptr<Rhi::Pipeline> m_stretch_alpha;                       // Stretch's pass, alpha only
-    std::unique_ptr<Rhi::Pipeline> m_stretch;                             // Stretch's pass
+    std::map<std::pair<Rhi::Format, bool>, std::unique_ptr<Rhi::Pipeline>> m_stretch; // Stretch's pass, by target format and alpha only
     bool m_stretch_failed = false;
     std::set<std::string> m_logged_once;
     std::bitset<0x4000> m_pitch_logged; // RB_SURFACE_INFO pitches already reported

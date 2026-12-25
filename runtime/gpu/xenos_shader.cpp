@@ -29,7 +29,13 @@ namespace XenosShader
         }
         ShaderRecompiler recompiler;
         recompiler.pixelShaderConstantCount = 256;
-        recompiler.recompile(container.data(), kXenosShaderCommon);
+        // A shader that computes its fetch indices reads the vertex data itself; one without
+        // fetches can only work from the index (generated geometry, tessellated patches).
+        out.pulls_vertices = recompiler.pullsVertices = !pixel && microcodeComputesFetchIndex(microcode, dwords);
+        out.reads_index = recompiler.readsVertexIndex = !pixel && (out.pulls_vertices || out.vertex_fetches.empty());
+        // Vertex shaders have no derivatives: they sample level 0 (XENOS_VERTEX_STAGE).
+        const std::string common = pixel ? std::string(kXenosShaderCommon) : "#define XENOS_VERTEX_STAGE\n" + std::string(kXenosShaderCommon);
+        recompiler.recompile(container.data(), common);
         out.hlsl = std::move(recompiler.out);
         out.second_colour = pixel && out.hlsl.find("oC1 : SV_Target1") != std::string::npos;
         // Pixel shaders that sample a cube map record their position and the draw's

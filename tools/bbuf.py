@@ -1,11 +1,11 @@
-"""Read a back-buffer capture written by Condemned2.exe --capture-output (format in
+"""Read a back-buffer capture written by DownpourRecomp.exe --capture-output (format in
 runtime/gpu/rhi.h, Rhi::Device::CaptureNextPresent) and report what the display receives.
 
     py -I tools/bbuf.py CAPTURE.bbuf [OUT_PREFIX]
 
 Prints the luminance statistics in nits (HDR10 captures are decoded from ST.2084 / Rec.2020;
 SDR captures are reported in code values). With OUT_PREFIX also writes:
-  OUT_PREFIX-view.png   the picture scaled so the display's peak is PNG white (sRGB)
+  OUT_PREFIX-view.png   the picture (SDR: as presented; HDR10: scaled so the display's peak is PNG white, sRGB)
   OUT_PREFIX-zones.png  false colour: grey below paper white, green paper white..80% of peak,
                         yellow 80..98% of peak, red at the peak (clipped on this display),
                         magenta above the peak (signal the display cannot show)
@@ -54,6 +54,13 @@ def main():
     out = sys.argv[2] if len(sys.argv) > 2 else None
     if not hdr:
         print('SDR capture: no luminance analysis')
+        if out:
+            raw = bytes(data[28:28 + 4 * width * height])
+            r, b = (2, 0) if fmt == 87 else (0, 2)  # DXGI 87 = B8G8R8A8, 28 = R8G8B8A8
+            rgb = bytearray(3 * width * height)
+            rgb[0::3], rgb[1::3], rgb[2::3] = raw[r::4], raw[1::4], raw[b::4]
+            write_png(out + '-view.png', width, height, [rgb[3 * width * y:3 * width * (y + 1)] for y in range(height)])
+            print(f'wrote {out}-view.png')
         return 0
     lut = [pq_to_nits(i / 1023.0) for i in range(1024)]
     lum = []

@@ -43,6 +43,7 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -312,7 +313,13 @@ namespace
             const uint32_t guest = GuestMemory::PhysicalToGuest(address_and_endian & ~3u);
             if (guest == 0)
             {
-                LOG_GPU(WARN, "null GPU: write to unallocated physical 0x%08X ignored", address_and_endian & ~3u);
+                {
+                    // Seen when the title frees a page of occlusion query counters with their last queries still
+                    // to come: one line per page.
+                    static std::unordered_set<uint32_t> logged;
+                    if (logged.insert(address_and_endian >> 12).second)
+                        LOG_GPU(WARN, "GPU write to unallocated physical 0x%08X ignored (logged once per page)", address_and_endian & ~3u);
+                }
                 return;
             }
             uint32_t v = value;

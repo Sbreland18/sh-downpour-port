@@ -579,6 +579,54 @@ uint32_t CommandProcessor::IndexOffset(uint32_t min_index, uint32_t max_index)
     return offset;
 }
 
+// Every vertex the guest buffer has room for, converted to float4, in a texture 4096 texels wide
+// (xenosFetchVertex); converted again when the guest's bytes change.
+bool CommandProcessor::PullVertices(const CompiledShader& vs, Geometry& g)
+{
+    constexpr uint32_t kWidth = 4096;
+    for (const auto& f : vs.translation.vertex_fetches)
+    {
+        const uint32_t d0 = R(Reg::FETCH_CONSTANTS + 2 * f.fetchConstant), d1 = R(Reg::FETCH_CONSTANTS + 2 * f.fetchConstant + 1);
+        const uint32_t phys = (d0 & ~3u) & 0x1FFFFFFF, size = ((d1 >> 2) & 0xFFFFFF) * 4, endian = d1 & 3;
+        const uint32_t stride = f.stride * 4, offset = f.offset * 4, element_bytes = VertexElementBytes(f.format);
+        const uint8_t* src = (d0 & 3) == 3 ? PhysicalRange(phys, size) : nullptr;
+        if (src == nullptr || element_bytes == 0 || offset + element_bytes > size)
+        {
+            LogOnce("Vertex fetch %u by computed index (VS %016llX, constant %u: %08X %08X, format %u) cannot be read", f.usageIndex,
+                    static_cast<unsigned long long>(m_vs), f.fetchConstant, d0, d1, f.format);
+            return false;
+        }
+        const uint32_t capacity = stride == 0 ? 1 : (size - offset - element_bytes) / stride + 1;
+        const uint32_t key = f.format | (f.isSigned ? 0x100 : 0) | (f.isInteger ? 0x200 : 0) | (uint32_t(f.expAdjust & 0x3F) << 10);
+        GuestBuffer& e = m_guest_buffers[{3, phys, size, endian | (key << 2), stride | (offset << 16)}];
+        e.used_frame = m_frames;
+        const uint64_t hash = XXH3_64bits(src, size);
+        if (e.texture == nullptr || e.texture_hash != hash)
+        {
+            Rhi::TextureDesc td;
+            td.width = std::min(capacity, kWidth);
+            td.height = (capacity + kWidth - 1) / kWidth;
+            td.format = Rhi::Format::R32G32B32A32_FLOAT;
+            td.name = "vertex elements read by index";
+            if (e.texture == nullptr)
+                e.texture = m_device->CreateTexture(td);
+            if (e.texture == nullptr)
+                return false; // logged by the device
+            std::vector<float> texels(size_t(td.width) * td.height * 4);
+            for (uint32_t v = 0; v < capacity; v++)
+                if (!ConvertVertexElement(f, src + size_t(v) * stride + offset, endian, &texels[size_t(v) * 4]))
+                {
+                    LogOnce("Vertex format %u could not be converted", f.format);
+                    return false;
+                }
+            m_device->UploadTexture(*e.texture, texels.data(), td.width * 16);
+            e.texture_hash = hash;
+        }
+        g.pull[f.usageIndex] = m_device->TextureIndex(*e.texture, Rhi::Swizzle{});
+    }
+    return true;
+}
+
 // Geometry drawn from cached GPU buffers: point/line/triangle lists and strips.
 bool CommandProcessor::GpuGeometry(uint32_t opcode, const uint32_t* data, uint32_t count, uint32_t initiator,
                                    const CompiledShader& vs, Geometry& g)
@@ -593,6 +641,13 @@ bool CommandProcessor::GpuGeometry(uint32_t opcode, const uint32_t* data, uint32
     case 0x03: g.desc.topology = Rhi::Topology::LineStrip; break;
     case 0x04: g.desc.topology = Rhi::Topology::TriangleList; break;
     case 0x06: g.desc.topology = Rhi::Topology::TriangleStrip; break;
+    case 0x12: // quad patches (Xenia, xenos.h kQuadPatch), one index each
+        if (source != 2 || !vs.translation.vertex_fetches.empty())
+        {
+            LogOnce("Quad patches with an index buffer or vertex data (VS %016llX) are not supported yet", static_cast<unsigned long long>(m_vs));
+            return false;
+        }
+        break;
     default:
         LogOnce("Primitive type %u is not supported yet", prim);
         return false;
@@ -642,6 +697,28 @@ bool CommandProcessor::GpuGeometry(uint32_t opcode, const uint32_t* data, uint32
         return false;
     }
     g.base_vertex = IndexOffset(min_index, max_index);
+    if (vs.translation.reads_index)
+    {
+        g.index_offset = g.base_vertex;
+        g.base_vertex = 0;
+        if (prim == 0x12)
+        {
+            // Tessellation (Xenia, register_table.inc): VGT_HOS_CNTL's mode (0 discrete, 1
+            // continuous, 2 adaptive) and VGT_HOS_MAX_TESS_LEVEL, a float one below the segments
+            // along an edge. Every patch gets the same whole number of them.
+            const uint32_t level_bits = R(0x2286);
+            float level = 0;
+            memcpy(&level, &level_bits, 4);
+            if (Tracing())
+                LOG_GPU(INFO, "  patches: output path %u, mode %u, levels %08X to %08X", R(0x2284), R(0x2285), R(0x2287), level_bits);
+            if (R(0x2285) == 2)
+                LogOnce("Adaptive tessellation is drawn at its highest level");
+            g.patch_segments = uint32_t(std::clamp(std::ceil(level + 1.0f), 1.0f, 16.0f));
+            g.count = index_count * g.patch_segments * g.patch_segments * 6;
+            g.desc.topology = Rhi::Topology::TriangleList;
+        }
+        return !vs.translation.pulls_vertices || PullVertices(vs, g);
+    }
     min_index += g.base_vertex, max_index += g.base_vertex;
 
     // Vertex streams: one cached buffer per fetch constant for formats the input layout reads,
@@ -1023,6 +1100,60 @@ bool CommandProcessor::CpuGeometry(uint32_t opcode, const uint32_t* data, uint32
     }
     return true;
 }
+// The title's texture pool defragmentation: it moves textures with the GPU, by drawing points whose
+// vertex shader (92D419C057DFED55, 682 draws in one frame between the logos and the loading screen)
+// fetches 64 bytes and exports them to memory:
+//     r8..r1 = the eight 16_16_16_16 integer fetches of vf95; r0.x = c255.w * (index - c7.x)
+//     eA = r0.x * c255.xyxx + c6; eM0..eM3 = r8..r5; r0.x += c255.z; eA as before; eM0..eM3 = r4..r1
+// c6 is the stream (Xenia xenos.h, xe_gpu_memexport_stream_t): dword 0 the destination address / 4
+// with 01 on top, dword 2 the endianness and format (bits 8-13), dword 3 the count of elements.
+// It is the only shader seen that exports to memory; the copy is done here on guest memory.
+bool CommandProcessor::MemoryExportCopy(uint32_t opcode, uint32_t initiator)
+{
+    if (m_vs != 0x92D419C057DFED55ull)
+        return false;
+    uint32_t stream[4], origin, fetch[2];
+    float scale[4];
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        stream[i] = R(0x4000 + 6 * 4 + i);
+        const uint32_t v = R(0x4000 + 255 * 4 + i);
+        memcpy(&scale[i], &v, 4);
+    }
+    origin = R(0x4000 + 7 * 4);
+    fetch[0] = R(Reg::FETCH_CONSTANTS + 95 * 2), fetch[1] = R(Reg::FETCH_CONSTANTS + 95 * 2 + 1);
+    const uint32_t count = initiator >> 16, format = (stream[2] >> 8) & 0x3F, endian = stream[2] & 7;
+    // (A copy of more than 768 points is several draws, each starting at VGT_INDX_OFFSET.)
+    const uint32_t first = IndexOffset(0, 2), bytes = count * 64;
+    const uint32_t source = (fetch[0] & 0x1FFFFFFC) + first * 64, dest = ((stream[0] << 2) & 0x1FFFFFFF) + first * 64;
+    // Fetched swapped in 32 bits with the halves exchanged, exported swapped in 16: the bytes unchanged.
+    if (opcode != 0x36 && opcode != 0x22)
+        return false;
+    if ((initiator & 0x3F) != 1 || ((initiator >> 6) & 3) != 2 || origin != 0 || scale[2] != 4.0f || scale[3] != 8.0f || format != 26 ||
+        (fetch[1] & 3) != 2 || endian != 1)
+    {
+        LogOnce("Memory export copy with an unexpected setup (stream %08X %08X %08X %08X, c7.x %08X, c255 %g %g %g %g, fetch %08X %08X, initiator %08X): not done",
+                stream[0], stream[1], stream[2], stream[3], origin, double(scale[0]), double(scale[1]), double(scale[2]), double(scale[3]), fetch[0],
+                fetch[1], initiator);
+        return true;
+    }
+    const uint8_t* from = PhysicalRange(source, bytes);
+    uint8_t* to = const_cast<uint8_t*>(PhysicalRange(dest, bytes));
+    if (from == nullptr || to == nullptr)
+    {
+        LogOnce("Memory export copy 0x%08X to 0x%08X (%u bytes) is not in allocated physical memory: not done", source, dest, bytes);
+        return true;
+    }
+    memmove(to, from, bytes);
+    if (m_export_copies++ == 0)
+        LOG_GPU(INFO, "Texture pool copies (memory export): first 0x%08X to 0x%08X, %u bytes", source, dest, bytes);
+    // Textures at the destination are checked in full at their next use.
+    for (auto& [key, gt] : m_guest_textures)
+        if (std::get<0>(key) < dest + bytes && std::get<0>(key) + kTextureSpan > dest)
+            gt.checked_frame = ~0ull, gt.full_frame = 0, gt.sampled = 0;
+    return true;
+}
+
 void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_t count, uint32_t initiator,
                                   const CompiledShader& vs, const CompiledShader& ps)
 {
@@ -1041,11 +1172,17 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
         return; // VERIFIED_NOOP: a draw of zero vertices draws nothing.
     }
 
+    if (MemoryExportCopy(opcode, initiator))
+        return;
+
     // Geometry: fans, quads and rectangle lists are rebuilt on the CPU; everything else draws
     // straight from cached GPU copies of the guest's vertex and index buffers.
     Geometry& g = m_geometry; // kept between draws for its lists' memory
     g.Clear();
     const bool cpu_path = prim == 0x05 || prim == 0x08 || prim == 0x0D;
+    if (cpu_path && vs.translation.reads_index)
+        LogOnce("VS %016llX works from the vertex index in a draw rebuilt on the CPU (type %u): not supported yet",
+                static_cast<unsigned long long>(m_vs), prim);
     if (!(cpu_path ? CpuGeometry(opcode, data, count, initiator, vs, g) : GpuGeometry(opcode, data, count, initiator, vs, g)))
     {
         if (Tracing())
@@ -1053,6 +1190,8 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
         return;
     }
     Rhi::PipelineDesc& desc = g.desc;
+    if (ClearColourThroughDepth(prim, g))
+        return;
     if (!EnsureTargets())
     {
         if (Tracing())
@@ -1139,7 +1278,7 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     desc.write_mask = (R(RB_MODECONTROL) & 7) == 5 ? 0 : uint8_t(R(RB_COLOR_MASK) & 0xF);
     desc.vertex_shader = &vs.bytecode;
     desc.pixel_shader = &ps.bytecode;
-    desc.color_format = Rhi::Format::R8G8B8A8_UNORM;
+    desc.color_format = m_rt->GetFormat();
 
     // Per-object motion: scene draws that write depth, unblended, take the motion variants and
     // write the motion target too. Blended draws (glass, smoke, particles) and those that write
@@ -1189,6 +1328,7 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     Append(key, desc.op);
     Append(key, desc.op_alpha);
     Append(key, desc.write_mask);
+    Append(key, desc.color_format);
     Append(key, desc.second_format);
     Append(key, desc.depth_test);
     Append(key, desc.depth_write);
@@ -1238,31 +1378,43 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
 
     // Shared constants: texture and sampler indices for s0-s15, then c16-c19
     // (xenos_shader_common.h).
-    uint32_t shared[112] = {};
+    uint32_t shared[204] = {}; // c30-c45: texture and sampler indices for s16-s31
+    memcpy(&shared[184], g.pull, sizeof(g.pull)); // c46-c49: g_VertexPull
+    shared[200] = g.index_offset;                 // c50: g_VertexIndexing
+    shared[201] = g.patch_segments;
     // c20-c27: the 32 loop constants, for loops whose count the shader reads at run time
     // (xenosLoopCount, xenos_shader_common.h).
     for (uint32_t i = 0; i < 32; i++)
         shared[80 + i] = R(0x4908 + i); // SHADER_CONSTANT_LOOP_00 + i
+    for (uint32_t i = 0; i < 8; i++)
+        shared[112 + i] = R(0x4900 + i); // c28-c29: SHADER_CONSTANT_BOOL_000_031 + i
     bool reads_resolved = false; // a resolve target is sampled (post-processing, element_masks.h)
     // The vertex shader's texture fetches, then the pixel shader's (no copy into one list).
     for (const std::vector<uint32_t>* list : {&vs.translation.texture_fetches, &ps.translation.texture_fetches})
         for (uint32_t n : *list)
     {
-        if (n >= 16)
+        if (n >= 32)
         {
-            LogOnce("Texture fetch constant %u: only 0-15 are bound", n);
+            LogOnce("Texture fetch constant %u: only 0-31 exist", n);
             continue;
         }
         uint32_t kind = 0;
-        const uint32_t index = BindTexture(n, shared[48 + n], kind);
-        shared[16 * kind + n] = index;
+        const uint32_t index = BindTexture(n, shared[(n < 16 ? 48 : 120 + 48 - 16) + n], kind);
+        // The fetch constant's exp_adjust (dword 3 bits 13-18, signed): the texel times 2^n, carried
+        // in the index's top six bits (xenosTextureScale). The HDR scene is resolved divided by 8
+        // or 32 (Resolve's exponent) and fetched multiplied back.
+        const uint32_t exponent = index != 0 ? (R(Reg::FETCH_CONSTANTS + 6 * n + 3) >> 13) & 0x3F : 0;
+        const uint32_t gamma = index != 0 && TextureGamma(n) ? 1u << 24 : 0; // (xenosTextureValue)
+        shared[(n < 16 ? 0 : 120 - 16) + 16 * kind + n] = index | gamma | exponent << 26;
+        if (kind == 0 && (R(Reg::FETCH_CONSTANTS + 6 * n + 1) & 0x400) != 0) // stacked: fetched with three coordinates
+            shared[(n < 16 ? 0 : 120 - 16) + 16 + n] = BindStack(n) | exponent << 26; // (bits 19-25 are its own)
         reads_resolved = reads_resolved || m_resolved.count(R(Reg::FETCH_CONSTANTS + 6 * n + 1) & 0x1FFFF000) != 0;
         if (Tracing())
         {
             const uint32_t base = R(Reg::FETCH_CONSTANTS + 6 * n + 1) & 0x1FFFF000;
             const uint32_t size = R(Reg::FETCH_CONSTANTS + 6 * n + 2);
             LOG_GPU(INFO, "  tf%u: base %08X%s, %s texture %u, sampler %u, guest size %ux%u, format %u", n, base,
-                    m_resolved.count(base) ? " (resolved)" : "", kind == 0 ? "2D" : kind == 1 ? "3D" : "cube", index, shared[48 + n],
+                    m_resolved.count(base) ? " (resolved)" : "", kind == 0 ? "2D" : kind == 1 ? "3D" : "cube", index, shared[(n < 16 ? 48 : 120 + 48 - 16) + n],
                     (size & 0x1FFF) + 1, ((size >> 13) & 0x1FFF) + 1, R(Reg::FETCH_CONSTANTS + 6 * n + 1) & 0x3F);
         }
     }
@@ -1371,7 +1523,7 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     const uint32_t (&vs_constants)[1024] = m_constants[0], (&ps_constants)[1024] = m_constants[1];
     // Per-object motion: from this scene draw's clip space to its previous one.
     ObjectMotionShader::Block motion_block{};
-    if (motion && NoteObjectDraw(g, vs_constants, motion_block.to_previous))
+    if (motion && !vs.translation.reads_index && NoteObjectDraw(g, vs_constants, motion_block.to_previous))
         motion_block.params[0] = 1.0f;
 
     // Scissor (logical coordinates; the window offset is not applied, see the file comment).
@@ -1519,7 +1671,7 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     }
     m_frame.rendered++;
     // Ray tracing: opaque scene geometry (scene_capture.h).
-    if (m_observer != nullptr && g.gpu && (prim == 0x04 || prim == 0x06) && desc.depth_write && !desc.blend &&
+    if (m_observer != nullptr && g.gpu && !vs.translation.reads_index && (prim == 0x04 || prim == 0x06) && desc.depth_write && !desc.blend &&
         (scene_draw || SceneCameraDraw()))
         CaptureDraw(g, vs, prim, vs_constants, ps_constants, shared, (spec & 2) != 0);
     // Ray tracing: the lights of titles that light each draw from its constants.
@@ -1527,18 +1679,20 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
         CollectRegisterLights(vs_constants, vs);
     if (m_show_draw != 0 && m_draw_in_frame == m_show_draw)
     {
-        if (m_draw_snapshot == nullptr)
+        if (m_draw_snapshot == nullptr || m_draw_snapshot->GetFormat() != m_rt->GetFormat() || m_draw_snapshot->Width() != m_rt->Width() ||
+            m_draw_snapshot->Height() != m_rt->Height())
         {
             Rhi::TextureDesc td;
-            td.width = RenderWidth();
-            td.height = RenderHeight();
+            td.width = m_rt->Width();
+            td.height = m_rt->Height();
+            td.format = m_rt->GetFormat();
             td.render_target = true;
             td.name = "draw snapshot";
             m_draw_snapshot = m_device->CreateTexture(td);
         }
         if (m_draw_snapshot != nullptr)
         {
-            m_device->CopyTexture(*m_draw_snapshot, 0, 0, *m_rt, 0, 0, RenderWidth(), RenderHeight());
+            m_device->CopyTexture(*m_draw_snapshot, 0, 0, *m_rt, 0, 0, m_rt->Width(), m_rt->Height());
             m_front = m_draw_snapshot.get();
         }
     }
@@ -1555,6 +1709,28 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
                 R(RB_COLOR_INFO), R(RB_DEPTH_INFO), R(RB_SURFACE_INFO),
                 static_cast<unsigned long long>(m_vs), c(255, 0), c(255, 1),
                 c(255, 2), c(255, 3), c(0, 0), c(0, 1), c(0, 2), c(0, 3), c(3, 0), c(3, 1), c(3, 2), c(3, 3));
+        // The first vertices of draws rebuilt on the CPU (rectangles, quads), as floats.
+        if (!g.cpu_streams.empty() && g.cpu_strides[0] >= 8)
+        {
+            std::string values;
+            const uint32_t dwords = g.cpu_strides[0] / 4;
+            for (uint32_t v = 0; v < 6 && size_t(v + 1) * g.cpu_strides[0] <= g.cpu_streams[0].size(); v++)
+            {
+                values += " [";
+                for (uint32_t k = 0; k < dwords && k < 8; k++)
+                {
+                    float f;
+                    memcpy(&f, g.cpu_streams[0].data() + size_t(v) * g.cpu_strides[0] + 4 * k, 4);
+                    char text[32];
+                    snprintf(text, sizeof(text), "%s%g", k != 0 ? " " : "", double(f));
+                    values += text;
+                }
+                values += "]";
+            }
+            LOG_GPU(INFO, "    vertices%s", values.c_str());
+            LOG_GPU(INFO, "    ndc scale (%g %g %g) offset (%g %g %g), vte flags %u", double(ndc_scale[0]), double(ndc_scale[1]), double(ndc_scale[2]),
+                    double(ndc_offset[0]), double(ndc_offset[1]), double(ndc_offset[2]), shared[70]);
+        }
         // Lighting passes (docs/phase5-rt.md, hybrid RT): the blend, and any constant that holds
         // one of the frame's lights' world positions bit for bit (world geometry's light draws).
         std::vector<Video::SceneLight> lights;
@@ -1882,6 +2058,75 @@ void CommandProcessor::FlushRegisterLights(uint64_t frame)
     }
 }
 
+// A stacked 2D texture (fetch constant dword 1 bit 10; its slices less one in dword 2 bits 26-31)
+// that resolves wrote: the title's colour grading table, 16 slices of 16x16 at 0x0B818000, sampled by
+// PS F1BC9087036E3750 with three coordinates. Its slices are laid side by side in a 2D texture, which
+// tfetch3D (xenos_shader_common.h) blends between: the index has bit 25 set and the slices less one in
+// bits 19-24.
+// Whether the red, green and blue that texture fetch constant `n` returns are gamma encoded (UE3's sRGB
+// textures: most of this title's colour textures, and its Scaleform images).
+bool CommandProcessor::TextureGamma(uint32_t n)
+{
+    const uint32_t d0 = R(Reg::FETCH_CONSTANTS + 6 * n), swizzle = R(Reg::FETCH_CONSTANTS + 6 * n + 3) >> 1;
+    uint32_t gamma = 0, plain = 0;
+    for (uint32_t i = 0; i < 3; i++)
+        if (const uint32_t s = (swizzle >> (3 * i)) & 7; s < 4)
+            (((d0 >> (2 + 2 * s)) & 3) == 3 ? gamma : plain)++;
+    if (gamma != 0 && plain != 0)
+        LogOnce("Texture with only some of its colours gamma encoded (fetch constant %08X, swizzle %03X): all decoded", d0, swizzle & 0xFFF);
+    return gamma != 0;
+}
+
+uint32_t CommandProcessor::BindStack(uint32_t n)
+{
+    uint32_t d[6];
+    for (uint32_t k = 0; k < 6; k++)
+        d[k] = R(Reg::FETCH_CONSTANTS + 6 * n + k);
+    const uint32_t base = d[1] & 0x1FFFF000, slices = (d[2] >> 26) + 1;
+    const uint32_t width = (d[2] & 0x1FFF) + 1, height = ((d[2] >> 13) & 0x1FFF) + 1;
+    const auto it = m_resolved.find(base);
+    if (it == m_resolved.end() || it->second.stack == nullptr)
+    {
+        LogOnce("Stacked texture 0x%08X (%ux%u, %u slices) is not a resolve: not supported yet as 3D (sampled as black)", base, width, height, slices);
+        return 0;
+    }
+    ResolvedTexture& rt = it->second;
+    if ((d[4] & 3) != 3)
+        LogOnce("Stacked texture 0x%08X: point filtering between slices is not supported yet (blended)", base);
+    if (width > rt.width || height > rt.height)
+    {
+        LogOnce("Stacked texture 0x%08X is fetched larger (%ux%u) than its resolve (%ux%u)", base, width, height, rt.width, rt.height);
+        return 0;
+    }
+    if (rt.stack_fetch == nullptr || rt.stack_fetch->Width() != width * slices || rt.stack_fetch->Height() != height)
+    {
+        Rhi::TextureDesc td;
+        td.width = width * slices;
+        td.height = height;
+        td.format = rt.stack->GetFormat();
+        td.render_target = true;
+        td.name = "resolved stack (side by side)";
+        rt.stack_fetch = m_device->CreateTexture(td);
+        rt.stack_resolves = ~0ull;
+        if (rt.stack_fetch == nullptr)
+            return 0;
+        LOG_GPU(INFO, "Stacked texture 0x%08X: %u slices of %ux%u", base, slices, width, height);
+    }
+    if (rt.stack_resolves != rt.resolves)
+    {
+        for (uint32_t s = 0; s < slices; s++)
+            m_device->CopyTexture(*rt.stack_fetch, s * width, 0, *rt.stack, s * rt.width, 0, width, height);
+        rt.stack_resolves = rt.resolves;
+    }
+    Rhi::Swizzle swizzle;
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        const uint32_t s = (d[3] >> (1 + 3 * i)) & 7;
+        swizzle.c[i] = s < 4 ? uint8_t(rt.swap_rb && s != 1 && s != 3 ? 2 - s : s) : s == 5 ? 5 : 4;
+    }
+    return m_device->TextureIndex(*rt.stack_fetch, swizzle) | (slices - 1) << 19 | 1u << 25;
+}
+
 uint32_t CommandProcessor::BindTexture(uint32_t n, uint32_t& sampler, uint32_t& kind)
 {
     uint32_t d[6];
@@ -1901,8 +2146,10 @@ uint32_t CommandProcessor::BindTexture(uint32_t n, uint32_t& sampler, uint32_t& 
         LogOnce("1D textures are not supported yet (fetch constant %08X %08X)", d[0], d[1]);
         return 0;
     }
-    if ((d[0] >> 2) & 0xFF)
-        LogOnce("Signed texture components (fetch constant %08X) are sampled as unsigned", d[0]);
+    // Each component's sign (xenos.h TextureSign, dword 0 bits 2-9): 0 unsigned, 1 signed, 2 unsigned
+    // biased, 3 gamma, which the shader undoes (TextureGamma). Float formats are signed anyway.
+    if (const uint32_t signs = (d[0] >> 2) & 0xFF, f = d[1] & 0x3F; signs != 0 && !TextureGamma(n) && !((f >= 27 && f <= 32) || (f >= 36 && f <= 38)))
+        LogOnce("Texture component signs %02X (fetch constant %08X, format %u) are sampled as unsigned", signs, d[0], f);
 
     Rhi::SamplerDesc sd;
     auto filter = [](uint32_t f) { return f == 0 ? Rhi::Filter::Point : Rhi::Filter::Linear; };
@@ -1980,7 +2227,7 @@ uint32_t CommandProcessor::BindTexture(uint32_t n, uint32_t& sampler, uint32_t& 
     case 49: host_format = Rhi::Format::BC5_UNORM, log2_bpp = 4, block = 4; break; // k_DXN (Xenia: BC5)
     // The rest as Xenia's D3D12 texture cache (d3d12_texture_cache.cc host_formats_): the
     // _EXPAND formats are loaded as half floats; the first component is in the low bits.
-    case 7: host_format = Rhi::Format::R10G10B10A2_UNORM, log2_bpp = 2; break;      // k_2_10_10_10
+    case 7: case 54: host_format = Rhi::Format::R10G10B10A2_UNORM, log2_bpp = 2; break; // k_2_10_10_10, _AS_16_16_16_16
     case 24: host_format = Rhi::Format::R16_UNORM, log2_bpp = 1, components[1] = components[2] = components[3] = 0; break; // k_16
     case 26: host_format = Rhi::Format::R16G16B16A16_UNORM, log2_bpp = 3; break;     // k_16_16_16_16
     case 27: case 30: host_format = Rhi::Format::R16_FLOAT, log2_bpp = 1, components[1] = components[2] = components[3] = 0; break; // k_16_EXPAND, k_16_FLOAT
@@ -2006,9 +2253,10 @@ uint32_t CommandProcessor::BindTexture(uint32_t n, uint32_t& sampler, uint32_t& 
 
     // A texture that a resolve wrote holds the render target's colours; a resolve with the
     // red/blue swap stored them swapped in memory.
-    // Resolves keep 8_8_8_8 copies, also of the 16-bit and float destinations (Resolve): a
-    // fetch of the resolved address in any of those formats samples that copy.
-    const bool resolved_format = format == 6 || format == 7 || format == 26 || format == 29 || format == 32 || format == 50;
+    // Resolves keep 8_8_8_8 or 16-bit float copies, whatever the destination (Resolve): a fetch
+    // of the resolved address in any of those formats samples that copy.
+    const bool resolved_format = format == 6 || format == 7 || format == 26 || format == 29 || format == 32 || format == 50 ||
+                                 format == 54 || format == 24 || format == 30 || format == 31 || format == 36;
     const auto resolved = m_resolved.find(base & 0x1FFFFFFF);
     if (resolved != m_resolved.end() && resolved_format && kind == 0)
     {
@@ -2028,12 +2276,12 @@ uint32_t CommandProcessor::BindTexture(uint32_t n, uint32_t& sampler, uint32_t& 
             return m_device->TextureIndex(*rt.texture, swizzle);
         const uint32_t w = uint32_t(uint64_t(std::min(width, rt.width)) * rt.texture->Width() / rt.width);
         const uint32_t h = uint32_t(uint64_t(std::min(height, rt.height)) * rt.texture->Height() / rt.height);
-        if (rt.fetch == nullptr || rt.fetch->Width() != w || rt.fetch->Height() != h)
+        if (rt.fetch == nullptr || rt.fetch->Width() != w || rt.fetch->Height() != h || rt.fetch->GetFormat() != rt.texture->GetFormat())
         {
             Rhi::TextureDesc td;
             td.width = w;
             td.height = h;
-            td.format = Rhi::Format::R8G8B8A8_UNORM;
+            td.format = rt.texture->GetFormat();
             td.render_target = true;
             td.name = "resolved texture (fetch size)";
             rt.fetch = m_device->CreateTexture(td);
@@ -2531,14 +2779,10 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
         // 24-bit unorm encoding, not the 20e4 bits.
         LogOnce("Resolve of 20e4 float depth: copied; its packed 8_8_8_8 view is 24-bit unorm, not 20e4");
     }
-    else if (const uint32_t format = (dest_info >> 7) & 0x3F; format == 7 || format == 26 || format == 32)
-    {
-        // 2_10_10_10, 16_16_16_16 and 16_16_16_16_FLOAT destinations (Big Bumpin's HDR scene):
-        // the logical target is 8_8_8_8, so the copy is too, its range clamped to 0-1, until
-        // render targets keep their own formats (docs/open-items.md).
-        LogOnce("Resolve to format %u kept as 8_8_8_8 (range clamped to 0-1)", format);
-    }
-    else if (format != 6)
+    // 6 8_8_8_8, 7 2_10_10_10, 24 16, 26 16_16_16_16, 30 16_FLOAT, 31 16_16_FLOAT, 32 16_16_16_16_FLOAT,
+    // 36 32_FLOAT: copied in the target's own host format.
+    else if (const uint32_t format = (dest_info >> 7) & 0x3F; format != 6 && format != 7 && format != 24 && format != 26 && format != 30 &&
+                                                              format != 31 && format != 32 && format != 36)
     {
         LogOnce("Resolve to format %u is not supported yet (cleared only)", format);
         supported = false;
@@ -2555,10 +2799,22 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     if (pitch == 0 || height == 0)
         return; // VERIFIED_NOOP: an empty destination receives nothing.
     const int32_t ex0 = lx0 + wx, ey0 = ly0 + wy;
-    // Bytes per texel of the destination (log2): 8 for the 16_16_16_16 formats (Big Bumpin's
-    // HDR scene: its 640x480 tiles land 0x28000 / 0x4B0000 apart), 4 otherwise.
+    // Bytes per texel of the destination (log2).
     const uint32_t dest_format = (dest_info >> 7) & 0x3F;
-    const uint32_t dest_log2_bpp = !depth && (dest_format == 26 || dest_format == 32) ? 3 : 2;
+    const uint32_t dest_log2_bpp = depth ? 2 : dest_format == 26 || dest_format == 32 ? 3 : dest_format == 24 || dest_format == 30 ? 1 : 2;
+    // RB_COPY_DEST_INFO copy_dest_exp_bias (bits 16-21, signed): the colour times 2^n. This title
+    // stores its HDR scene as 16_16_16_16_FLOAT / 8 (003DF001) and 2_10_10_10 / 32 (003B0382).
+    // RB_COLOR_INFO color_exp_bias (bits 20-25, signed) multiplies what shaders write; the target here
+    // keeps the unscaled colour, so it is applied with the resolve's (the half-size blur: 00550658 is
+    // times 32 in 16_16_16_16, resolved divided by 32 with 003B0D01).
+    const int32_t exp_bias = depth ? 0 : (int32_t(dest_info << 10) >> 26) + (int32_t(R(RB_COLOR_INFO) << 6) >> 26);
+    // Unorm destinations clamp. Not a target read as plain 2_10_10_10 (formats 2, 10): that is the
+    // float scene's bits copied out and later drawn back the same way (surface 000202D0 to
+    // 0x0AD50000 with 00000382, then PS A15C6C9C2D249375 into 000202D0, and the scene goes on in
+    // 000C02D0). The float target holds the values throughout, so nothing is converted.
+    const uint32_t source_format = (R(RB_COLOR_INFO) >> 16) & 0xF;
+    const bool clamp = (dest_format == 6 || dest_format == 7 || dest_format == 24 || dest_format == 26) && source_format != 2 && source_format != 10;
+    Rhi::Texture* const from = depth ? nullptr : source == 1 ? m_rt1.get() : m_rt.get();
     const uint32_t base = (R(RB_COPY_DEST_BASE) + uint32_t(Tiled2D(ex0, ey0, pitch_aligned, dest_log2_bpp) -
                                                            Tiled2D(lx0, ly0, pitch_aligned, dest_log2_bpp))) &
                           0x1FFFFFFF;
@@ -2566,12 +2822,15 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     ResolvedTexture& rt = m_resolved[base];
     const Rhi::Rect host_size = ToHost({0, 0, int32_t(pitch), int32_t(height)}, surface_kx, surface_ky);
     const uint32_t host_width = uint32_t(host_size.right), host_height = uint32_t(host_size.bottom);
-    if (rt.texture == nullptr || rt.texture->Width() != host_width || rt.texture->Height() != host_height)
+    // (A float copy stays float: 8_8_8_8 targets are drawn into it.)
+    const Rhi::Format copy_format = from != nullptr && dest_format != 6 ? from->GetFormat() : Rhi::Format::R8G8B8A8_UNORM;
+    if (rt.texture == nullptr || rt.texture->Width() != host_width || rt.texture->Height() != host_height ||
+        (copy_format != rt.texture->GetFormat() && copy_format != Rhi::Format::R8G8B8A8_UNORM))
     {
         Rhi::TextureDesc td;
         td.width = host_width;
         td.height = host_height;
-        td.format = Rhi::Format::R8G8B8A8_UNORM;
+        td.format = copy_format;
         td.render_target = true;
         td.clear_color[3] = 1; // cleared to opaque black below
         td.name = "resolved texture";
@@ -2642,12 +2901,12 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     {
         // Into the render-size copy; once the scene colour is complete it is upscaled into the
         // logical-size texture (or stretched, if the upscaler could not run).
-        if (rt.low == nullptr || rt.low->Width() != m_render_size[0] || rt.low->Height() != m_render_size[1])
+        if (rt.low == nullptr || rt.low->Width() != m_render_size[0] || rt.low->Height() != m_render_size[1] || rt.low->GetFormat() != m_rt->GetFormat())
         {
             Rhi::TextureDesc td;
             td.width = m_render_size[0];
             td.height = m_render_size[1];
-            td.format = Rhi::Format::R8G8B8A8_UNORM;
+            td.format = m_rt->GetFormat();
             td.render_target = true;
             td.name = "resolved texture (render size)";
             rt.low = m_device->CreateTexture(td);
@@ -2661,7 +2920,7 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
             // Other resolves (and the scene texture's own, before its tiles are complete: the
             // tiles' post-processing samples it) are stretched at once.
             if (base != m_scene_colour_base || !m_scene_resolved)
-                Stretch(*rt.texture, rect, *rt.low, read_rect);
+                Stretch(*rt.texture, rect, *rt.low, read_rect, false, std::ldexp(1.0f, exp_bias), clamp);
             else if (!was_resolved && m_scene_resolved && !UpscaleScene(*rt.texture, *rt.low))
                 Stretch(*rt.texture, Rhi::Rect{0, 0, int32_t(RenderWidth()), int32_t(RenderHeight())}, *rt.low,
                         Rhi::Rect{0, 0, int32_t(m_render_size[0]), int32_t(m_render_size[1])});
@@ -2673,11 +2932,39 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     }
     else
     {
+        // A stacked texture's slices: a rectangle past the destination's pitch lands whole 32x32-texel
+        // tiles further on, in the next slices (32 columns a slice at a pitch of 32: draws 520-551 of a
+        // title screen frame resolve (32 n, 0)-(32 n + 16, 16) to 0x0B818000 for n = 0 to 15).
+        if (host_width == pitch && host_height == height && pitch == pitch_aligned && height <= 32 && pitch == 32 &&
+            from->GetFormat() == rt.texture->GetFormat() && exp_bias == 0 && uint32_t(lx0) < pitch * kMaxStack)
+        {
+            if (rt.stack == nullptr || rt.stack->Height() != height || rt.stack->GetFormat() != from->GetFormat())
+            {
+                Rhi::TextureDesc td;
+                td.width = pitch * kMaxStack;
+                td.height = height;
+                td.format = from->GetFormat();
+                td.render_target = true;
+                td.name = "resolved stack";
+                rt.stack = m_device->CreateTexture(td);
+            }
+            const uint32_t w = std::min(uint32_t(lx1 - lx0), pitch * kMaxStack - uint32_t(lx0)), h = std::min(uint32_t(ly1 - ly0), height);
+            if (rt.stack != nullptr && uint32_t(ly0) + h <= height)
+                m_device->CopyTexture(*rt.stack, uint32_t(lx0), uint32_t(ly0), *from, uint32_t(lx0), uint32_t(ly0), w, h);
+        }
         // (A destination smaller than the rectangle takes what fits.)
         const int32_t right = std::min(rect.right, int32_t(host_width)), bottom = std::min(rect.bottom, int32_t(host_height));
+        const bool plain = from->GetFormat() == rt.texture->GetFormat() && exp_bias == 0 &&
+                           (!clamp || from->GetFormat() == Rhi::Format::R8G8B8A8_UNORM);
         if (right > rect.left && bottom > rect.top)
-            m_device->CopyTexture(*rt.texture, uint32_t(rect.left), uint32_t(rect.top), source == 1 ? *m_rt1 : *m_rt, uint32_t(rect.left),
-                                  uint32_t(rect.top), uint32_t(right - rect.left), uint32_t(bottom - rect.top));
+        {
+            if (plain)
+                m_device->CopyTexture(*rt.texture, uint32_t(rect.left), uint32_t(rect.top), *from, uint32_t(rect.left), uint32_t(rect.top),
+                                      uint32_t(right - rect.left), uint32_t(bottom - rect.top));
+            else
+                Stretch(*rt.texture, Rhi::Rect{rect.left, rect.top, right, bottom}, *from, Rhi::Rect{rect.left, rect.top, right, bottom}, false,
+                        std::ldexp(1.0f, exp_bias), clamp);
+        }
         if (full_size)
         {
             const bool was_resolved = m_scene_resolved;
@@ -2690,7 +2977,7 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     }
     if (!depth && full_size)
         m_tile_scene_drawn = m_tile_depth_taken = false; // the next band's scene has not begun
-    if (!depth && !scaled && host_width == pitch && host_height == height && dest_log2_bpp == 2 && pitch <= kWritebackMaxSize && height <= kWritebackMaxSize)
+    if (!depth && !scaled && host_width == pitch && host_height == height && dest_format == 6 && rt.texture->GetFormat() == Rhi::Format::R8G8B8A8_UNORM && pitch <= kWritebackMaxSize && height <= kWritebackMaxSize)
         RequestResolveWriteback(rt, base, pitch, height, dest_info & 7, rt.last_frame == ~0ull || m_frames > rt.last_frame + 2);
     rt.last_frame = m_frames;
     if (m_show_draw == 0 && (m_show_resolve == 0 || base == m_show_resolve))
@@ -3188,7 +3475,7 @@ void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, 
     Rhi::ScopedMarker marker(*m_device, "Scene capture");
     // The viewport epilogue as the identity (c18 scale 1, c19 offset 0) and no half-pixel
     // offset (c16.zw): the variant sees the guest's own clip position.
-    uint32_t constants[80];
+    uint32_t constants[204];
     memcpy(constants, shared, sizeof(constants));
     const float one = 1.0f, zero = 0.0f;
     for (uint32_t i = 0; i < 3; i++)
@@ -3233,7 +3520,7 @@ void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, 
         const uint32_t fetch1 = R(Reg::FETCH_CONSTANTS + 6 * n + 1);
         if (shared[n] == 0 || (fetch1 & 0x3F) == 49 || m_resolved.count(fetch1 & 0x1FFFF000) != 0)
             continue;
-        d.texture = shared[n];
+        d.texture = shared[n] & 0x7FFFF; // (without its exponent and gamma flag)
         d.sampler = shared[48 + n];
         break;
     }
@@ -3834,18 +4121,26 @@ float4 main(uint id : SV_VertexID) : SV_Position
 }
 )HLSL";
         static const char kPixel[] = R"HLSL(
-cbuffer SharedConstants : register(b2, space4) { uint g_Depth; float2 g_Scale; uint g_Stencil; };
+cbuffer SharedConstants : register(b2, space4) { uint g_Depth; float2 g_Scale; uint g_Stencil; uint g_Float; };
 Texture2D<float4> g_Textures[] : register(t0, space0);
 struct Out { float4 packed : SV_Target0; float depth : SV_Target1; };
 Out main(float4 pos : SV_Position)
 {
     // g_Scale: depth pixels per target pixel (below 1 for a scene drawn at a lower resolution).
     int3 at = int3(pos.xy * g_Scale, 0);
-    uint d24 = uint(round(saturate(g_Textures[g_Depth].Load(at).r) * 16777215.0));
+    float depth = saturate(g_Textures[g_Depth].Load(at).r);
+    uint d24 = uint(round(depth * 16777215.0));
+    if (g_Float != 0) // D24FS8: 4 exponent and 20 mantissa bits (Xenia, xenos.cc Float32To20e4)
+    {
+        uint bits = asuint(depth);
+        d24 = bits < 0x38800000 ? (((bits & 0x7FFFFF) | 0x800000) >> min(113 - (bits >> 23), 24)) >> 3 : ((bits - 0x38000000) >> 3) & 0xFFFFFF;
+    }
     uint stencil = uint(round(g_Textures[g_Stencil].Load(at).r * 255.0));
     Out o;
     o.packed = float4(stencil, d24 & 0xFF, (d24 >> 8) & 0xFF, d24 >> 16) / 255.0;
-    o.depth = float(d24) / 16777215.0;
+    // The float format is kept whole: this title's scene has reversed depth, whose far values are too
+    // small for 24-bit steps (shadows were striped).
+    o.depth = g_Float != 0 ? depth : float(d24) / 16777215.0;
     return o;
 }
 )HLSL";
@@ -3881,7 +4176,8 @@ Out main(float4 pos : SV_Position)
         Rhi::ScopedMarker marker(*m_device, "Depth resolve: copy the stencil");
         m_device->CopyStencil(*m_stencil_copy, *m_depth);
     }
-    uint32_t shared[4] = {m_device->TextureIndex(*m_depth, Rhi::Swizzle{}), 0, 0, m_device->TextureIndex(*m_stencil_copy, Rhi::Swizzle{})};
+    // RB_DEPTH_INFO bit 16: D24FS8.
+    uint32_t shared[8] = {m_device->TextureIndex(*m_depth, Rhi::Swizzle{}), 0, 0, m_device->TextureIndex(*m_stencil_copy, Rhi::Swizzle{}), (R(Reg::RB_DEPTH_INFO) >> 16) & 1};
     memcpy(&shared[1], &scale_x, 4);
     memcpy(&shared[2], &scale_y, 4);
     m_device->SetRenderTargets(target, depth_target, nullptr);
@@ -3898,12 +4194,14 @@ Out main(float4 pos : SV_Position)
 // (t - target origin) * (source size / target size) + source origin, its four texels read with
 // Load (no sampler) and clamped to source_rect.
 void CommandProcessor::Stretch(Rhi::Texture& target, const Rhi::Rect& target_rect, Rhi::Texture& source, const Rhi::Rect& source_rect,
-                               bool alpha_only)
+                               bool alpha_only, float scale, bool clamp)
 {
     if (target_rect.right <= target_rect.left || target_rect.bottom <= target_rect.top || source_rect.right <= source_rect.left ||
         source_rect.bottom <= source_rect.top)
         return; // VERIFIED_NOOP: an empty rectangle copies nothing.
-    if (m_stretch == nullptr && !m_stretch_failed)
+    // (Its pass is made for each target format.)
+    std::unique_ptr<Rhi::Pipeline>& pipeline = m_stretch[{target.GetFormat(), alpha_only}];
+    if (pipeline == nullptr && !m_stretch_failed)
     {
         static const char kVertex[] = R"HLSL(
 float4 main(uint id : SV_VertexID) : SV_Position
@@ -3917,6 +4215,7 @@ cbuffer StretchConstants : register(b1, space4)
 {
     float4 g_Map;   // source position = target position * xy + zw
     float4 g_Clamp; // source texel centres: left, top, right, bottom
+    float2 g_Scale; // the colour's factor; 1: clamped to 0-1
 };
 cbuffer SharedConstants : register(b2, space4) { uint g_Source; };
 Texture2D<float4> g_Textures[] : register(t0, space0);
@@ -3929,7 +4228,8 @@ float4 main(float4 pos : SV_Position) : SV_Target
     Texture2D<float4> t = g_Textures[g_Source];
     float4 a = lerp(t.Load(int3(i, 0)), t.Load(int3(j.x, i.y, 0)), f.x);
     float4 b = lerp(t.Load(int3(i.x, j.y, 0)), t.Load(int3(j, 0)), f.x);
-    return lerp(a, b, f.y);
+    float4 c = lerp(a, b, f.y) * g_Scale.x;
+    return g_Scale.y != 0 ? saturate(c) : c;
 }
 )HLSL";
         std::vector<uint8_t> vs, ps;
@@ -3939,27 +4239,29 @@ float4 main(float4 pos : SV_Position) : SV_Target
         desc.pixel_shader = &ps;
         if (m_device->CompileShader(kVertex, false, vs, error) && m_device->CompileShader(kPixel, true, ps, error))
         {
-            m_stretch = m_device->CreatePipeline(desc);
-            desc.write_mask = 0x8;
-            m_stretch_alpha = m_device->CreatePipeline(desc);
+            desc.color_format = target.GetFormat();
+            if (alpha_only)
+                desc.write_mask = 0x8;
+            pipeline = m_device->CreatePipeline(desc);
         }
         else
             LOG_GPU(ERROR, "Stretch shader compilation failed:\n%s", error.c_str());
-        m_stretch_failed = m_stretch == nullptr || m_stretch_alpha == nullptr;
+        m_stretch_failed = pipeline == nullptr;
     }
-    if (m_stretch == nullptr || m_stretch_alpha == nullptr)
+    if (pipeline == nullptr)
         return; // logged above
     const float sx = float(source_rect.right - source_rect.left) / float(target_rect.right - target_rect.left);
     const float sy = float(source_rect.bottom - source_rect.top) / float(target_rect.bottom - target_rect.top);
-    const float constants[8] = {sx, sy, float(source_rect.left) - float(target_rect.left) * sx, float(source_rect.top) - float(target_rect.top) * sy,
-                                float(source_rect.left), float(source_rect.top), float(source_rect.right - 1), float(source_rect.bottom - 1)};
+    const float constants[12] = {sx, sy, float(source_rect.left) - float(target_rect.left) * sx, float(source_rect.top) - float(target_rect.top) * sy,
+                                float(source_rect.left), float(source_rect.top), float(source_rect.right - 1), float(source_rect.bottom - 1),
+                                 scale, clamp ? 1.0f : 0.0f};
     const uint32_t shared[4] = {m_device->TextureIndex(source, Rhi::Swizzle{}), 0, 0, 0};
     Rhi::ScopedMarker marker(*m_device, "Stretch to the logical size");
     m_device->SetRenderTarget(target, nullptr);
     m_device->SetViewport(0.0f, 0.0f, float(target.Width()), float(target.Height()));
     m_device->SetScissor(target_rect.left, target_rect.top, std::min(target_rect.right, int32_t(target.Width())),
                          std::min(target_rect.bottom, int32_t(target.Height())));
-    m_device->SetPipeline(alpha_only ? *m_stretch_alpha : *m_stretch);
+    m_device->SetPipeline(*pipeline);
     m_device->SetConstants(Rhi::ConstantBlock::Vertex, constants, sizeof(constants));
     m_device->SetConstants(Rhi::ConstantBlock::Pixel, constants, sizeof(constants));
     m_device->SetConstants(Rhi::ConstantBlock::Shared, shared, sizeof(shared));
@@ -3978,11 +4280,8 @@ void CommandProcessor::ClearAfterResolve(uint32_t copy_control, const Rhi::Rect&
     Rhi::ScopedMarker marker(*m_device, "Clear after a resolve");
     if ((copy_control & 0x100) != 0)
     {
-        const uint32_t v = R(RB_COLOR_CLEAR);
-        if (const uint32_t format = (R(RB_COLOR_INFO) >> 16) & 0xF; format > 1)
-            LogOnce("Colour clear 0x%08X for render target format %u treated as 8_8_8_8", v, format);
-        const float rgba[4] = {float(v & 0xFF) / 255.0f, float((v >> 8) & 0xFF) / 255.0f, float((v >> 16) & 0xFF) / 255.0f,
-                               float(v >> 24) / 255.0f};
+        float rgba[4];
+        UnpackColour(R(RB_COLOR_CLEAR), (R(RB_COLOR_INFO) >> 16) & 0xF, rgba);
         if ((copy_control & 7) == 1) // the target the copy was from, as Xenia
         {
             if (m_rt1 != nullptr)
@@ -3991,7 +4290,8 @@ void CommandProcessor::ClearAfterResolve(uint32_t copy_control, const Rhi::Rect&
         else
             m_device->ClearTexture(*m_rt, rgba, &rect);
         if (m_own_surface) // the same eDRAM as the surfaces drawn next, which rely on this clear
-            m_device->ClearTexture(*m_other_rt, rgba);
+            if (const auto other = m_parked_rt.find({0, m_rt_key.base, m_rt_key.hdr}); other != m_parked_rt.end() && other->second != nullptr)
+                m_device->ClearTexture(*other->second, rgba);
     }
     if ((copy_control & 0x300) != 0 && m_object_motion_rt != nullptr && !m_own_surface)
     {
@@ -4012,38 +4312,88 @@ void CommandProcessor::ClearAfterResolve(uint32_t copy_control, const Rhi::Rect&
             depth = float(d24) / 16777215.0f;
         m_device->ClearDepth(*m_depth, std::min(depth, 1.0f), uint8_t(v & 0xFF), &rect);
         if (m_own_surface)
-            m_device->ClearDepth(*m_other_depth, std::min(depth, 1.0f), uint8_t(v & 0xFF));
+            if (const auto other = m_parked_depth.find({0, m_depth_key.base, false}); other != m_parked_depth.end() && other->second != nullptr)
+                m_device->ClearDepth(*other->second, std::min(depth, 1.0f), uint8_t(v & 0xFF));
     }
 }
 
+// The colour and depth targets of the registers' surface. eDRAM is one 10 MB memory; the title keeps
+// several surfaces in it at once (its 1280x720 scene's depth at tile 0x000 and a half-size one at
+// 0x5A0, colour at 0x2D0 and 0x658), so each base address has a host texture, and so has each kind
+// of colour format: 8_8_8_8, or 16-bit float for the rest (2_10_10_10_FLOAT, the scene's; 32_FLOAT;
+// 16_16_FLOAT). m_rt and m_depth are the selected ones, the others are parked. A target the draw does
+// not use stays selected, so state left over from another surface makes no texture.
 bool CommandProcessor::EnsureTargets()
 {
-    if (m_rt != nullptr)
-        return SelectSurface();
-    Rhi::TextureDesc td;
-    td.width = RenderWidth();
-    td.height = RenderHeight();
-    td.format = Rhi::Format::R8G8B8A8_UNORM;
-    td.render_target = true;
-    td.name = "eDRAM colour (logical)"; // the title clears it to 0 (RB_COLOR_CLEAR), the optimized value
-    auto rt = m_device->CreateTexture(td);
-    td.format = Rhi::Format::D32_FLOAT_S8;
-    td.render_target = false;
-    td.depth_stencil = true;
-    td.name = "eDRAM depth (logical)";
-    m_depth = m_device->CreateTexture(td);
-    if (rt == nullptr || m_depth == nullptr)
-        return false;
-    m_rt = std::move(rt);
-    Rhi::ScopedMarker marker(*m_device, "eDRAM targets: first clear");
-    // Zero, as the title's own clears after each resolve (eDRAM starts undefined on the console).
-    const float zero[4] = {0, 0, 0, 0};
-    m_device->ClearTexture(*m_rt, zero);
-    if (m_object_motion && !m_object_motion_failed)
+    using namespace Reg;
+    const uint32_t pitch = R(RB_SURFACE_INFO) & 0x3FFF;
+    // A surface that is not the screen's width and is wider than the logical target, or could be
+    // taller (no register holds a surface's height; a square one is allowed for), gets a texture of
+    // its own size (the menu's 1040-pixel surface).
+    const uint32_t own = pitch != kTitleWidth && pitch > std::min(kTitleWidth, kTitleHeight) ? pitch : 0;
+    const uint32_t mode = R(RB_MODECONTROL) & 7, copy = R(RB_COPY_CONTROL), depth_control = R(RB_DEPTHCONTROL);
+    const bool resolve = mode == 6;
+    const bool uses_colour = resolve ? (copy & 7) != 4 || (copy & 0x100) != 0 : mode == 4 && (R(RB_COLOR_MASK) & 0xF) != 0;
+    const bool uses_depth = resolve ? (copy & 7) == 4 || (copy & 0x200) != 0 : (depth_control & 3) != 0;
+    const uint32_t colour_info = R(RB_COLOR_INFO), depth_info = R(RB_DEPTH_INFO);
+    const TargetKey colour{own, colour_info & 0xFFF, ((colour_info >> 16) & 0xF) > 1};
+    const TargetKey depth{own, depth_info & 0xFFF, false};
+    m_own_surface = own != 0;
+    if (uses_colour && !resolve)
+        m_colour_drawn.insert(colour);
+    if (m_rt == nullptr || (colour != m_rt_key && (uses_colour || colour.own != m_rt_key.own)))
     {
+        if (m_rt != nullptr)
+            m_parked_rt[m_rt_key] = std::move(m_rt);
+        m_rt = std::move(m_parked_rt[colour]);
+        m_rt_key = colour;
+        if (m_rt == nullptr)
+        {
+            Rhi::TextureDesc td;
+            td.width = own != 0 ? own : RenderWidth();
+            td.height = own != 0 ? own : RenderHeight();
+            td.format = colour.hdr ? Rhi::Format::R16G16B16A16_FLOAT : Rhi::Format::R8G8B8A8_UNORM;
+            td.render_target = true;
+            td.name = "eDRAM colour"; // the title clears it to 0 (RB_COLOR_CLEAR), the optimized value
+            m_rt = m_device->CreateTexture(td);
+            if (m_rt == nullptr)
+                return false;
+            LOG_GPU(INFO, "Colour target: eDRAM base 0x%03X, pitch %u, %s, %ux%u", colour.base, pitch, colour.hdr ? "16-bit float" : "8_8_8_8",
+                    td.width, td.height);
+            Rhi::ScopedMarker marker(*m_device, "eDRAM colour: first clear");
+            const float zero[4] = {0, 0, 0, 0}; // (eDRAM starts undefined on the console)
+            m_device->ClearTexture(*m_rt, zero);
+        }
+    }
+    if (m_depth == nullptr || (depth != m_depth_key && (uses_depth || depth.own != m_depth_key.own)))
+    {
+        if (m_depth != nullptr)
+            m_parked_depth[m_depth_key] = std::move(m_depth);
+        m_depth = std::move(m_parked_depth[depth]);
+        m_depth_key = depth;
+        if (m_depth == nullptr)
+        {
+            Rhi::TextureDesc td;
+            td.width = own != 0 ? own : RenderWidth();
+            td.height = own != 0 ? own : RenderHeight();
+            td.format = Rhi::Format::D32_FLOAT_S8;
+            td.depth_stencil = true;
+            td.name = "eDRAM depth";
+            m_depth = m_device->CreateTexture(td);
+            if (m_depth == nullptr)
+                return false;
+            LOG_GPU(INFO, "Depth target: eDRAM base 0x%03X, pitch %u, %ux%u", depth.base, pitch, td.width, td.height);
+            Rhi::ScopedMarker marker(*m_device, "eDRAM depth: first clear");
+            m_device->ClearDepth(*m_depth, 1.0f, 0);
+        }
+    }
+    if (m_object_motion && !m_object_motion_failed && m_object_motion_rt == nullptr)
+    {
+        Rhi::TextureDesc td;
+        td.width = RenderWidth();
+        td.height = RenderHeight();
         td.format = Rhi::Format::R16G16B16A16_FLOAT;
         td.render_target = true;
-        td.depth_stencil = false;
         td.name = "object motion (logical)";
         m_object_motion_rt = m_device->CreateTexture(td);
         if (m_object_motion_rt == nullptr)
@@ -4053,12 +4403,103 @@ bool CommandProcessor::EnsureTargets()
         }
         else
         {
+            Rhi::ScopedMarker marker(*m_device, "Object motion: first clear");
             const float none[4] = {0, 0, 0, 0};
             m_device->ClearTexture(*m_object_motion_rt, none);
         }
     }
-    m_device->ClearDepth(*m_depth, 1.0f, 0);
-    return SelectSurface();
+    return true;
+}
+
+// The raw 32 bits of an eDRAM texel as a colour (Xenia, xenos.h ColorRenderTargetFormat).
+void CommandProcessor::UnpackColour(uint32_t v, uint32_t format, float (&rgba)[4])
+{
+    auto float7e3 = [](uint32_t f) { // 3-bit exponent, 7-bit mantissa
+        const uint32_t e = f >> 7, m = f & 0x7F;
+        return e == 0 ? std::ldexp(float(m), -9) : std::ldexp(1.0f + float(m) / 128.0f, int(e) - 3);
+    };
+    switch (format)
+    {
+    case 2: case 3: case 10: case 12: // 2_10_10_10: as float (see Resolve: the unorm view of the scene's bits)
+        for (uint32_t i = 0; i < 3; i++)
+            rgba[i] = float7e3((v >> (10 * i)) & 0x3FF);
+        rgba[3] = float(v >> 30) / 3.0f;
+        return;
+    case 14: // 32_FLOAT
+        memcpy(&rgba[0], &v, 4);
+        rgba[1] = rgba[2] = 0.0f, rgba[3] = 1.0f;
+        return;
+    case 0: case 1:
+        for (uint32_t i = 0; i < 4; i++)
+            rgba[i] = float((v >> (8 * i)) & 0xFF) / 255.0f;
+        return;
+    default:
+        if (v != 0)
+            LogOnce("Colour clear 0x%08X for render target format %u is not decoded: cleared to 0", v, format);
+        rgba[0] = rgba[1] = rgba[2] = rgba[3] = 0.0f;
+        return;
+    }
+}
+
+// A colour clear written as depth. D3D clears the whole tiles of a colour surface with a rectangle on
+// a 4xMSAA depth surface over the same eDRAM (four samples per pixel written, colour mask unused), e.g.
+// draws 72-73 of a title screen frame: colour base 0x2D0 pitch 1040, depth base 0x2D0 pitch 520 4x,
+// rectangle (-0.5,-0.5)-(479.5,359.5), z func ALWAYS, for a clear of (0,0)-(960,720); columns
+// 960-1023, which are not a whole tile, are a colour rectangle. The colour is the 24-bit depth and the
+// stencil reference as one word. Told from a real depth clear by the base: one the title has drawn colour at.
+bool CommandProcessor::ClearColourThroughDepth(uint32_t prim, const Geometry& g)
+{
+    using namespace Reg;
+    const uint32_t depth_info = R(RB_DEPTH_INFO), colour_info = R(RB_COLOR_INFO), control = R(RB_DEPTHCONTROL);
+    if (prim != 0x08 || (R(RB_MODECONTROL) & 7) != 5 || (depth_info & 0xFFF) != (colour_info & 0xFFF) ||
+        (control & 0x76) != 0x76) // z enabled, written, func ALWAYS
+        return false;
+    const uint32_t surface = R(RB_SURFACE_INFO), msaa = std::min((surface >> 16) & 3, 2u);
+    const uint32_t kx = msaa == 2 ? 2 : 1, ky = msaa == 0 ? 1 : 2, pitch = (surface & 0x3FFF) * kx;
+    const uint32_t own = pitch != kTitleWidth && pitch > std::min(kTitleWidth, kTitleHeight) ? pitch : 0;
+    const TargetKey key{own, colour_info & 0xFFF, ((colour_info >> 16) & 0xF) > 1};
+    if (m_colour_drawn.count(key) == 0)
+        return false; // no colour there: a depth clear (the scene's, both bases 0x000)
+    const auto parked = m_parked_rt.find(key);
+    Rhi::Texture* target = m_rt != nullptr && m_rt_key == key ? m_rt.get() : parked != m_parked_rt.end() ? parked->second.get() : nullptr;
+    if (target == nullptr)
+        return false;
+    const Rhi::VertexElement* position = nullptr;
+    for (const auto& e : g.desc.elements)
+        if (e.semantic_index == 0)
+            position = &e;
+    if (position == nullptr || position->format != Rhi::Format::R32G32B32_FLOAT || position->slot >= g.cpu_streams.size())
+    {
+        LogOnce("Colour clear through depth: the rectangle has no 3-float position");
+        return false;
+    }
+    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f, z = 0.0f;
+    const std::vector<uint8_t>& vertices = g.cpu_streams[position->slot];
+    for (size_t at = position->offset; at + 12 <= vertices.size(); at += g.cpu_strides[position->slot])
+    {
+        float p[3];
+        memcpy(p, vertices.data() + at, 12);
+        x0 = std::min(x0, p[0]), y0 = std::min(y0, p[1]), x1 = std::max(x1, p[0]), y1 = std::max(y1, p[1]), z = p[2];
+    }
+    const uint32_t d24 = uint32_t(std::lround(double(std::clamp(z, 0.0f, 1.0f)) * 16777215.0));
+    float rgba[4];
+    UnpackColour(d24 << 8 | (R(RB_STENCILREFMASK) & 0xFF), (colour_info >> 16) & 0xF, rgba);
+    float sx = 1.0f, sy = 1.0f;
+    if (own == 0 && pitch >= 640)
+        sx = float(RenderWidth()) / float(kTitleWidth), sy = float(RenderHeight()) / float(kTitleHeight);
+    Rhi::Rect rect = ToHost({int32_t(std::floor(x0 + 0.5f)) * int32_t(kx), int32_t(std::floor(y0 + 0.5f)) * int32_t(ky),
+                             int32_t(std::floor(x1 + 0.5f)) * int32_t(kx), int32_t(std::floor(y1 + 0.5f)) * int32_t(ky)}, sx, sy);
+    rect.left = std::max(rect.left, 0), rect.top = std::max(rect.top, 0);
+    rect.right = std::min(rect.right, int32_t(target->Width())), rect.bottom = std::min(rect.bottom, int32_t(target->Height()));
+    if (Tracing())
+        LOG_GPU(INFO, "  colour clear through depth: base 0x%03X pitch %u (%d,%d)-(%d,%d) to (%g %g %g %g)", key.base, pitch, rect.left, rect.top,
+                rect.right, rect.bottom, double(rgba[0]), double(rgba[1]), double(rgba[2]), double(rgba[3]));
+    if (rect.right > rect.left && rect.bottom > rect.top)
+    {
+        Rhi::ScopedMarker marker(*m_device, "Colour clear through depth");
+        m_device->ClearTexture(*target, rgba, &rect);
+    }
+    return true;
 }
 
 // RB_COLOR_MASK bits 4-7 with a pixel shader that exports colour 1: this title's bright pass
@@ -4112,59 +4553,6 @@ Rhi::Rect CommandProcessor::ToHost(const Rhi::Rect& r, float kx, float ky)
 {
     return {int32_t(std::lround(float(r.left) * kx)), int32_t(std::lround(float(r.top) * ky)), int32_t(std::lround(float(r.right) * kx)),
             int32_t(std::lround(float(r.bottom) * ky))};
-}
-
-// Selects the target for RB_SURFACE_INFO's pitch. A surface that is not the screen's width and is
-// wider than the logical target, or could be taller (no register holds a surface's height; a
-// square one is allowed for), gets its own. This title draws its shadow map on a 1600x1600
-// surface: in the 1280x720 logical target the map kept only that corner, and everything lit
-// through the rest of it was in shadow.
-bool CommandProcessor::SelectSurface()
-{
-    const uint32_t pitch = R(Reg::RB_SURFACE_INFO) & 0x3FFF;
-    const bool own = pitch != kTitleWidth && pitch > std::min(kTitleWidth, kTitleHeight);
-    if (own == m_own_surface && (!own || m_rt->Width() >= pitch))
-        return true;
-    if (own != m_own_surface)
-    {
-        std::swap(m_rt, m_other_rt);
-        std::swap(m_depth, m_other_depth);
-        std::swap(m_stencil_copy, m_other_stencil_copy);
-        m_own_surface = own;
-    }
-    if (!own || (m_rt != nullptr && m_rt->Width() >= pitch))
-        return true;
-    Rhi::TextureDesc td;
-    td.width = td.height = pitch;
-    td.format = Rhi::Format::R8G8B8A8_UNORM;
-    td.render_target = true;
-    td.name = "eDRAM colour (own surface)";
-    auto rt = m_device->CreateTexture(td);
-    td.format = Rhi::Format::D32_FLOAT_S8;
-    td.render_target = false;
-    td.depth_stencil = true;
-    td.name = "eDRAM depth (own surface)";
-    auto depth = m_device->CreateTexture(td);
-    if (rt == nullptr || depth == nullptr)
-    {
-        LogOnce("A %ux%u surface could not be created: drawn into the logical target", pitch, pitch);
-        if (m_rt == nullptr)
-        {
-            std::swap(m_rt, m_other_rt);
-            std::swap(m_depth, m_other_depth);
-            std::swap(m_stencil_copy, m_other_stencil_copy);
-            m_own_surface = false;
-        }
-        return true;
-    }
-    m_rt = std::move(rt);
-    m_depth = std::move(depth);
-    LOG_GPU(INFO, "Surface of pitch %u: drawn into a %ux%u target of its own", pitch, pitch, pitch);
-    Rhi::ScopedMarker marker(*m_device, "eDRAM own surface: first clear");
-    const float zero[4] = {0, 0, 0, 0};
-    m_device->ClearTexture(*m_rt, zero);
-    m_device->ClearDepth(*m_depth, 1.0f, 0);
-    return true;
 }
 
 // Ray-traced shadows (scene_capture.h, TraceQuery; docs/phase5-rt.md "Milestone 3"). Each light
