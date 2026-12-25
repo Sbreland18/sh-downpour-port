@@ -12,6 +12,7 @@
 
 #include "guest_memory.h"
 #include "host_compat.h"
+#include "engine.h"
 #include "machine.h"
 
 #include <ppc_recomp_shared.h>
@@ -51,6 +52,7 @@ namespace
     constexpr uint32_t kThreadBlock = 0x7F000000, kStackTop = 0x7F400000, kArena = 0x7F800000, kArenaEnd = 0x80000000;
     constexpr uint32_t kObjects = 0x837BEB38; // the engine's list of objects (tools/live_objects.py finds the same)
     constexpr uint32_t kNames = 0x837BEB08;   // lis r11,-31876 / lwz r11,-5368(r11)
+    constexpr uint32_t kEngine = 0x837A9AFC, kWorld = 0x837AA1FC; // GEngine, GWorld: lis r10,-31877 / lwz r11,-25860(r10), -24068
     constexpr uint32_t kFlags = 0x83790744;   // 8233FB10: lwz r11,1860(r10)
 
     uint32_t g_arena = kArena;
@@ -214,6 +216,7 @@ namespace
             : m_program(program), m_world(program), m_machine(program, m_world), m_rounds(rounds), m_only(std::move(only)), m_show(show), m_list(list)
         {
             Native::RegisterObjectFunctions(m_machine);
+            Native::RegisterEngineFunctions(m_machine, m_engine);
             m_machine.reached = &m_reached_objects;
         }
 
@@ -413,6 +416,18 @@ namespace
             }
             for (ScriptObject* o : m_defaults)
                 Remember(*o);
+            m_engine.engine = ObjectFrom(kEngine);
+            // 823D0DB0: the world's levels at 68, a level's actors at 60, 296 the first that may move, 676 leaving; a switch
+            // for the leaving ones' actors at 0x837A0FF8.
+            for (uint32_t world = Read32(kWorld), i = 0; world && i < Read32(world + 72); i++)
+            {
+                const uint32_t level = Read32(Read32(world + 68) + 4 * i);
+                Native::Level& l = m_engine.levels.emplace_back();
+                for (uint32_t k = 0; k < Read32(level + 64); k++)
+                    l.actors.push_back(ObjectFrom(Read32(level + 60) + 4 * k));
+                l.first_dynamic = Read32(level + 296);
+                l.leaving = Read32(level + 676) != 0 && Read32(0x837A0FF8) == 0;
+            }
             // Names to choose from: a few classes and states, and one that nothing has.
             for (const char16_t* name : { u"None", u"Actor", u"Object", u"Pawn", u"Controller", u"Idle", u"Auto", u"Dead", u"Engine", u"NoSuchName" })
                 if (const uint32_t index = GuestIndex(name); index != ~0u)
@@ -1128,6 +1143,7 @@ namespace
         Native::ScriptProgram& m_program;
         Native::ObjectWorld m_world;
         Native::ScriptMachine m_machine;
+        Native::EngineState m_engine;
         uint32_t m_rounds;
         std::string m_only;
         uint32_t m_show, m_shown = 0;

@@ -9,6 +9,7 @@ namespace Native
     struct Vector
     {
         float x = 0, y = 0, z = 0;
+        bool operator==(const Vector&) const = default;
 
         // Makes the length 1. False, and unchanged, when the squared length is not above `tolerance`.
         bool Normalize(float tolerance = 1.0e-8f);
@@ -18,6 +19,7 @@ namespace Native
     struct Rotator
     {
         int32_t pitch = 0, yaw = 0, roll = 0;
+        bool operator==(const Rotator&) const = default;
     };
 
     // Rows are the X, Y and Z axes and the origin.

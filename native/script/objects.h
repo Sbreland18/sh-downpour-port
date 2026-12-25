@@ -30,7 +30,13 @@ namespace Native
     class NameTable
     {
     public:
-        NameTable() { Index(u"None"); }
+        // "None" is number 0. Then the one class that the engine's own code spells in another way than its package ("BRUSH"): the first
+        // spelling stays.
+        NameTable()
+        {
+            for (const char16_t* text : { u"None", u"Brush", u"Default__Brush" })
+                Index(text);
+        }
         uint32_t Index(const std::u16string& text); // added if new
         const std::u16string& Text(uint32_t index) const { return m_texts[index]; }
         std::u16string Text(ScriptName name) const;

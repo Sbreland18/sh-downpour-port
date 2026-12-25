@@ -205,13 +205,14 @@ namespace Native
             for (size_t from = 0;;)
             {
                 const size_t dot = object->path.find(u'.', from);
-                names.push_back(object->path.substr(from, dot - from));
+                NameTable& table = machine.World().Names();
+                names.push_back(table.Text({ table.Index(object->path.substr(from, dot - from)), 0 }));
                 if (dot == std::u16string::npos)
                     break;
                 from = dot + 1;
             }
             if (names.size() < 3)
-                return object->path;
+                return names.size() == 1 ? names[0] : names[0] + u"." + names[1];
             if (!object->stored)
                 throw NotWritten("the path of an object that no package has");
             std::vector<bool> is_package(names.size(), false);

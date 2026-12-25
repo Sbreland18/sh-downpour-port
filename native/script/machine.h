@@ -162,7 +162,9 @@ namespace Native
         bool IsInState(const ScriptObject& object, ScriptName name, bool in_stack);
         void SetProbe(ScriptObject& object, ScriptName event, bool on);
         // Calls one of the scripts' events as the engine does; nothing happens if the object's state does not want it.
-        void Event(ScriptObject& object, std::u16string_view name, const ScriptName* parameter = nullptr);
+        void Event(ScriptObject& object, std::u16string_view name) { CallEvent(object, name, nullptr); }
+        void Event(ScriptObject& object, std::u16string_view name, ScriptName parameter);
+        void Event(ScriptObject& object, std::u16string_view name, ScriptObject* parameter);
 
         // Messages that the original writes to its log from script code: a missing object, a bad index, a division by 0.
         void Warn(std::string text);
@@ -172,6 +174,25 @@ namespace Native
         ScriptObject* MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template);
         ScriptName NameFrom(const std::u16string& text);
         void ClearWarnings() { m_warnings.clear(); }
+
+        // The foreach whose list or world the present engine function goes through. Only such functions may ask for it.
+        class LoopBody
+        {
+        public:
+            // The statements, once. False if they left the loop.
+            bool Run();
+            // Goes on after the loop.
+            void End();
+
+        private:
+            friend ScriptMachine;
+            ScriptMachine* m_machine = nullptr;
+            void* m_frame = nullptr;
+            size_t m_start = 0, m_after = 0;
+        };
+        LoopBody TakeLoop();
+        // Before an object's variables are read or changed: loads it, takes up its stored state and notes it in `reached`.
+        ScriptObject* Use(ScriptObject* object);
 
         // Instructions that may still run; ScriptError when they are used up.
         uint64_t limit = ~0ull;
@@ -216,9 +237,11 @@ namespace Native
         void Run(Frame& frame, std::byte* result);
         void Step(Frame& frame);
         void Iterate(const ScriptNode& node, Frame& frame);
+        void CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter);
+        void IterateEngine(const ScriptNode& node, Frame& frame);
+        LoopBody BodyOf(const ScriptNode& node, Frame& frame);
         void Switch(const ScriptNode& node, Frame& frame);
         void Touch();
-        ScriptObject* Use(ScriptObject* object);
         const std::vector<const ScriptState*>& StatesOf(DefinitionId cls);
         void Enter(ScriptObject& object, const ScriptState& state);
         uint32_t ProbeBit(ScriptName name);
@@ -244,6 +267,7 @@ namespace Native
         ScriptObject* m_owner = nullptr;            // 0x83790740
         bool m_left_out = false, m_no_growth = false; // 0x83790744, bits 2 and 4
         int m_depth = 0;
+        LoopBody m_loop; // without a machine when there is none
     };
 
     // Core.Object's own functions, as far as they are written.

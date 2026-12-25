@@ -1254,6 +1254,7 @@ namespace Native
             return;
         }
         case Op::DynamicArrayIterator: Iterate(node, frame); return;
+        case Op::Iterator: IterateEngine(node, frame); return;
         case Op::Return: throw ScriptError("a return inside a loop over a list");
         default: Evaluate(node, frame, frame.self, nullptr); return;
         }
@@ -1414,8 +1415,7 @@ namespace Native
         m_left_out = false;
         if (!list.address || !item.address)
             throw NotWritten("a loop over a list that is not there");
-        const auto& code = frame.function->code;
-        const size_t start = frame.next, after = size_t(node.target) + 1; // past the IteratorPop
+        LoopBody body = BodyOf(node, frame);
         // In a list of objects the empty places are passed over, and the variable is empty when the loop is done.
         const bool objects = element.type == VariableType::Object || element.type == VariableType::Component || element.type == VariableType::Class;
         for (int32_t i = 0;; i++)
@@ -1427,7 +1427,7 @@ namespace Native
                 const ScriptArray& array = As<ScriptArray>(list.address);
                 if (i >= array.count)
                 {
-                    frame.next = after;
+                    body.End();
                     return;
                 }
                 CopyValue(element, item.address, array.data + size_t(i) * element.element_size);
@@ -1436,22 +1436,67 @@ namespace Native
                 if (!objects || As<ScriptObject*>(item.address))
                     break;
             }
-            frame.next = start;
-            for (;;)
-            {
-                if (frame.next >= code.size())
-                    throw ScriptError("a loop without an end");
-                const Op op = code[frame.next].op;
-                if (op == Op::IteratorNext)
-                    break;
-                if (op == Op::IteratorPop)
-                {
-                    frame.next++;
-                    return;
-                }
-                Step(frame);
-            }
+            if (!body.Run())
+                return;
         }
+    }
+
+    bool ScriptMachine::LoopBody::Run()
+    {
+        Frame& frame = *static_cast<Frame*>(m_frame);
+        const auto& code = frame.function->code;
+        frame.next = m_start;
+        for (;;)
+        {
+            if (frame.next >= code.size())
+                throw ScriptError("a loop without an end");
+            const Op op = code[frame.next].op;
+            if (op == Op::IteratorNext)
+                return true;
+            if (op == Op::IteratorPop)
+            {
+                frame.next++;
+                return false;
+            }
+            m_machine->Step(frame);
+        }
+    }
+
+    void ScriptMachine::LoopBody::End()
+    {
+        static_cast<Frame*>(m_frame)->next = m_after;
+    }
+
+    ScriptMachine::LoopBody ScriptMachine::TakeLoop()
+    {
+        if (!m_loop.m_machine)
+            throw ScriptError("a loop of the engine outside foreach");
+        return std::exchange(m_loop, LoopBody{});
+    }
+
+    // 82A0BD40 does nothing: in the original the engine function that follows runs the statements itself.
+    void ScriptMachine::IterateEngine(const ScriptNode& node, Frame& frame)
+    {
+        const LoopBody outer = std::exchange(m_loop, BodyOf(node, frame));
+        struct Leave
+        {
+            ScriptMachine& m;
+            const LoopBody& outer;
+            ~Leave() { m.m_loop = outer; }
+        } leave{ *this, outer };
+        Evaluate(node.operands[0], frame, frame.self, nullptr);
+        if (m_loop.m_machine)
+            throw NotWritten("foreach with a function that did not run");
+    }
+
+    ScriptMachine::LoopBody ScriptMachine::BodyOf(const ScriptNode& node, Frame& frame)
+    {
+        LoopBody body;
+        body.m_machine = this;
+        body.m_frame = &frame;
+        body.m_start = frame.next;
+        body.m_after = size_t(node.target) + 1; // past the IteratorPop
+        return body;
     }
 
     // 82312878: the object's name.

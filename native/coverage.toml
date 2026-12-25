@@ -300,3 +300,71 @@ functions = [
     "8233EDF0", # PathName
     "8233EED0", # IsPendingKill
 ]
+
+[[subsystem]]
+name = "The engine's script functions"
+state = "verified"
+files = ["engine/engine_functions.cpp"]
+test = "native_layouts"
+functions = [
+    "826C0E60", # AActor::execAllActors
+    "826C10F8", # AActor::execDynamicActors
+    "823D0DB0", # the next actor of all levels
+    "823D1110", # the next one that may move
+    "823D1258", # where those start
+    "826C1C70", # AActor::execTouchingActors
+    "826C15E8", # AActor::execBasedActors
+    "826C1A58", # AActor::execAllOwnedComponents
+    "826C3AB8", # AActor::execLocalPlayerControllers
+    "826BE210", # AWorldInfo::execAllControllers
+    "826BE4E8", # AWorldInfo::execAllPawns
+    "826BD7B8", # AWorldInfo::execAllNavigationPoints
+    "826C38A0", # AInventoryManager::execInventoryActors
+    "825ADD08", # AActor::execSetTimer
+    "826C0B90", # AActor::SetTimer
+    "825ADE70", # AActor::execClearTimer
+    "826C0D60", # AActor::ClearTimer
+    "825ADF48", # AActor::execClearAllTimers
+    "825AE030", # AActor::execPauseTimer
+    "826C0DE0", # AActor::PauseTimer
+    "825AE148", # AActor::execIsTimerActive
+    "825AE2C8", # AActor::execGetTimerCount
+    "825AE428", # AActor::execGetTimerRate
+    "825ABBE8", # AActor::execSetOwner
+    "824A7F68", # AActor::SetOwner
+    "824A7E80", # marks what the owner sees
+    "826C8E78", # AActor::execIsOwnedBy
+    "825AD298", # AActor::execSetHidden
+    "825AD348", # AActor::execSetOnlyOwnerSee
+    "825AB5E8", # AActor::execSetDrawScale
+    "825AB698", # AActor::execSetDrawScale3D
+    "824A6868", # AActor::SetDrawScale3D
+    "825ABC90", # AActor::execSetForcedInitialReplicatedProperty
+    "8295A178", # APlayerController::execIsLocalPlayerController
+    "82541408", # APlayerController::IsLocalPlayerController
+    "82597A40", # APawn::execSetRemoteViewPitch
+    "8244C2A8", # UPrimitiveComponent::execSetTranslation
+    "8244C368", # UPrimitiveComponent::execSetRotation
+    "8244C420", # UPrimitiveComponent::execSetScale
+    "823FB648", # ULightComponent::execSetEnabled
+    "82594F68", # UActorComponent::execSetTickGroup
+    "825A74C8", # ACoverLink::execGetSlotIdxToLeft
+    "825A75C0", # ACoverLink::execGetSlotIdxToRight
+    "825B0598", # UEngine::execGetEngine
+    "825C75A0", # UGameEngine::execGetOnlineSubsystem
+    "82536008", # UUIInteraction::execGetDataStoreClient
+    "825A8688", # AWorldInfo::execIsConsoleBuild
+    "825AFCF8", # AWorldInfo::execIsDemoBuild
+    "825A8748", # AWorldInfo::execIsPlayInEditor
+    "825AFDF8", # UEngine::execGetTinyFont
+    "825AFE18", # UEngine::execGetSmallFont
+    "825AFE38", # UEngine::execGetMediumFont
+    "825AFE58", # UEngine::execGetLargeFont
+    "825AFE78", # UEngine::execGetSubtitleFont
+    "825AFF30", # UEngine::execIsSplitScreen
+    "825AFD30", # UEngine::execGetCurrentWorldInfo
+    "8252DC28", # USequenceObject::execGetWorldInfo
+    "827E6D30", # UUIRoot::execGetCurrentUIController
+    "82715140", # UObject::execScriptTrace
+]
+# Partly: the renewal of components (824AC150, 824AC210, 824AB1B0) stops at actors without ticks; GetAdditionalFont (825AFE98) had no valid index to compare.

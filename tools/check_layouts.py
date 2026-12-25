@@ -77,7 +77,9 @@ def compare(exe, game, memory, script_test=()):
     print('not in the packages:', *[' '.join(k) for k in missing[:20]])
     sys.stdout.flush()
     # Both only read the memory file.
-    scripts = subprocess.Popen([*script_test, memory] + paths) if len(script_test) == 2 else None
+    # SHGameContent's classes have no package of their own; those of the main menu's player character are in these two.
+    content = [files[p] for p in ('startup_int.xxx', 'parchetype_charlesempty_sf.xxx') if p in files]
+    scripts = subprocess.Popen([*script_test, memory] + paths + content) if len(script_test) == 2 else None
     values = check_defaults.compare(exe, paths, memory)
     if scripts and scripts.wait():
         values = True

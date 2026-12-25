@@ -5,6 +5,7 @@ add_library(DownpourNative STATIC
     core/scalar_math.cpp
     core/text.cpp
     core/vector_math.cpp
+    engine/engine_functions.cpp
     package/package.cpp
     script/definitions.cpp
     script/machine.cpp
@@ -15,7 +16,7 @@ add_library(DownpourNative STATIC
     script/states.cpp
     "${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.cpp" # host code without guest dependencies
 )
-target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/package"
+target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/engine" "${CMAKE_CURRENT_SOURCE_DIR}/package"
                                                  "${CMAKE_CURRENT_SOURCE_DIR}/script")
 # The decoder's header alone, not the folder with the kernel shims.
 configure_file("${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.h" "${CMAKE_CURRENT_BINARY_DIR}/include/lzx_decoder.h" COPYONLY)

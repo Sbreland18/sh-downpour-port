@@ -226,7 +226,7 @@ namespace Native
             {
                 low &= ~kStateChanged;
                 high |= kInEndState;
-                Event(object, u"EndState", &name);
+                Event(object, u"EndState", name);
                 high &= ~kInEndState;
                 if (low & kStateChanged)
                     return StateChange::Preempted;
@@ -237,7 +237,7 @@ namespace Native
         if (force_events || (name != ScriptName{} && name != old && (f.probe_mask & begin) != 0))
         {
             low &= ~kStateChanged;
-            Event(object, u"BeginState", &old);
+            Event(object, u"BeginState", old);
             if (low & kStateChanged)
                 return StateChange::Preempted;
         }
@@ -333,7 +333,23 @@ namespace Native
     }
 
     // 8236CDD8 and 823401C8
-    void ScriptMachine::Event(ScriptObject& object, std::u16string_view name, const ScriptName* parameter)
+    void ScriptMachine::Event(ScriptObject& object, std::u16string_view name, ScriptName parameter)
+    {
+        ScriptNode node;
+        node.op = Op::NameConstant;
+        node.name = parameter;
+        CallEvent(object, name, &node);
+    }
+
+    void ScriptMachine::Event(ScriptObject& object, std::u16string_view name, ScriptObject* parameter)
+    {
+        ScriptNode node;
+        node.op = Op::ObjectConstant;
+        node.object = parameter;
+        CallEvent(object, name, &node);
+    }
+
+    void ScriptMachine::CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter)
     {
         const ScriptName event{ m_world.Names().Index(std::u16string(name)), 0 };
         const ScriptFunction* f = FindFunction(object, event);
@@ -356,10 +372,9 @@ namespace Native
         std::vector<ScriptNode> arguments(parameter ? 2 : 1);
         if (parameter)
         {
-            if (f->parameters[0]->type != VariableType::Name || (f->parameters[0]->flags & kOptional) != 0)
+            if (f->parameters[0]->type != (parameter->op == Op::NameConstant ? VariableType::Name : VariableType::Object) || (f->parameters[0]->flags & kOptional) != 0)
                 throw ScriptError("an event with other parameters");
-            arguments[0].op = Op::NameConstant;
-            arguments[0].name = *parameter;
+            arguments[0] = *parameter;
         }
         arguments.back().op = Op::EndOfParameters;
         Frame frame;
