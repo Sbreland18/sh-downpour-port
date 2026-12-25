@@ -1,8 +1,8 @@
 # Open items
 
 * **Not played yet:** the opening level past the first showers, quick-time events, the combat tutorial and the flashlight.
-* **Mouse in the title's own menus:** the movies have mouse handlers, but no mouse events reach them. `MenuMouse` in
-  bindings.ini does nothing until they do.
+* **Mouse in the title's own menus:** the value rows of the title's Options page are not buttons, so they do not react to the
+  cursor; the wheel and the keys select and change them. The Display page, the journal and the puzzles were not tried.
 * **Stereo 3D:** the title's own Options page still shows "Frame Packed Stereo 3D" and a depth setting; neither was tried.
 * **Widescreen:** the main menu backdrop's edge shows in the corners at 21:9.
 * **Upscalers:** the title's FXAA still runs after them. Dynamic resolution was not seen going back up.

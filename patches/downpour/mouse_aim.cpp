@@ -17,6 +17,7 @@
 
 #include "input_provider.h"
 #include "log.h"
+#include "menu_mouse.h"
 
 #include <ppc_recomp_shared.h>
 
@@ -58,7 +59,7 @@ PPC_FUNC(sub_829D7DB0)
     __imp__sub_829D7DB0(ctx, base);
     const uint32_t viewport = entry.r3.u32;
     const float seconds = float(entry.f1.f64);
-    Kernel::NoteDirectLook(true);
+    Kernel::NoteDirectLook(!Port::MenuMouse::MenuUp()); // in the title's menus the camera is not free
     float yaw = 0, pitch = 0; // degrees since the last frame, right and up
     if (viewport == 0 || !(seconds > 0) || !Kernel::TakeLookDelta(yaw, pitch))
         return;

@@ -15,10 +15,12 @@
 #include "guest_memory.h"
 #include "object_motion_shader.h"
 #include "log.h"
+#include "menu_mouse.h"
 #include "photo_mode.h"
 #include "port_config.h"
 #include "vfs.h"
 
+#include <bit>
 #include <chrono>
 #include <algorithm>
 #include <cstdarg>
@@ -502,6 +504,71 @@ bool CommandProcessor::RefreshGuestChunks(GuestBuffer& e, uint32_t buffer_size, 
     }
     flush();
     return true;
+}
+
+// The surface's vertex shader, VS 91FE39D430D420CE: position (input 0) times the rows c6-c9 is the place in the
+// world, times c0-c3 the clip position; input 3 holds the texture coordinates. A point of the surface is a sum of
+// its corners, a + b + c = 1, in clip space as in the picture, so the inverse of the corners' clip (x, y, w)
+// takes a place on the screen to (a, b, c) up to a factor.
+void CommandProcessor::NoteMenuSurface(const std::vector<MicrocodeVertexFetch>& fetches, const uint32_t (&vs_constants)[1024],
+                                       const float ndc_scale[4], const float ndc_offset[4])
+{
+    const auto c = [&](uint32_t row, uint32_t i) { return std::bit_cast<float>(vs_constants[4 * row + i]); };
+    float m[3][3] = {}, uv[3][2] = {}; // a column / row for each of three corners
+    uint32_t found = 0;
+    for (const MicrocodeVertexFetch& f : fetches)
+    {
+        if (f.usageIndex != 0 && f.usageIndex != 3)
+            continue;
+        const uint32_t d0 = R(Reg::FETCH_CONSTANTS + 2 * f.fetchConstant), d1 = R(Reg::FETCH_CONSTANTS + 2 * f.fetchConstant + 1);
+        const uint32_t size = ((d1 >> 2) & 0xFFFFFF) * 4;
+        const uint8_t* src = (d0 & 3) == 3 && size >= (2 * f.stride + f.offset) * 4 + VertexElementBytes(f.format) ? PhysicalRange((d0 & ~3u) & 0x1FFFFFFF, size) : nullptr;
+        if (src == nullptr)
+            return;
+        for (uint32_t v = 0; v < 3; v++)
+        {
+            float in[4];
+            if (!ConvertVertexElement(f, src + size_t(v * f.stride + f.offset) * 4, d1 & 3, in))
+                return;
+            if (f.usageIndex == 3)
+            {
+                uv[v][0] = in[1], uv[v][1] = in[0]; // read as .yx
+                continue;
+            }
+            float world[4], clip[4];
+            for (uint32_t i = 0; i < 4; i++)
+                world[i] = in[0] * c(6, i) + in[1] * c(7, i) + in[2] * c(8, i) + c(9, i);
+            for (uint32_t i = 0; i < 4; i++)
+                clip[i] = world[0] * c(0, i) + world[1] * c(1, i) + world[2] * c(2, i) + world[3] * c(3, i);
+            m[0][v] = clip[0] * ndc_scale[0] + clip[3] * ndc_offset[0];
+            m[1][v] = clip[1] * ndc_scale[1] + clip[3] * ndc_offset[1];
+            m[2][v] = clip[3];
+        }
+        found |= f.usageIndex == 0 ? 1 : 2;
+    }
+    if (found != 3)
+        return;
+    float adjugate[3][3];
+    for (uint32_t i = 0; i < 3; i++)
+        for (uint32_t j = 0; j < 3; j++)
+        {
+            const uint32_t a = (j + 1) % 3, b = (j + 2) % 3, d = (i + 1) % 3, e = (i + 2) % 3;
+            adjugate[i][j] = m[a][d] * m[b][e] - m[a][e] * m[b][d];
+        }
+    // (Not divided by the determinant: a common factor falls out of a homography, but its sign has to be
+    // right for a point in front of the camera.)
+    const float determinant = m[0][0] * adjugate[0][0] + m[0][1] * adjugate[1][0] + m[0][2] * adjugate[2][0];
+    if (determinant == 0)
+        return;
+    Port::MenuMouse::Surface to_picture{};
+    for (uint32_t j = 0; j < 3; j++)
+        for (uint32_t i = 0; i < 3; i++)
+        {
+            to_picture[j] += uv[i][0] * adjugate[i][j] / determinant;
+            to_picture[3 + j] += uv[i][1] * adjugate[i][j] / determinant;
+            to_picture[6 + j] += adjugate[i][j] / determinant;
+        }
+    Port::MenuMouse::SetSurface(to_picture);
 }
 
 // Components of one vertex element converted to float4 (formats the input layout cannot
@@ -1563,6 +1630,8 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
             m_constants_version[s] = version;
         }
     const uint32_t (&vs_constants)[1024] = m_constants[0], (&ps_constants)[1024] = m_constants[1];
+    if (m_vs == 0x91FE39D430D420CEull && reads_resolved)
+        NoteMenuSurface(vs.translation.vertex_fetches, vs_constants, ndc_scale, ndc_offset);
     // Per-object motion: from this scene draw's clip space to its previous one.
     ObjectMotionShader::Block motion_block{};
     if (motion && !vs.translation.reads_index && NoteObjectDraw(g, vs_constants, motion_block.to_previous))

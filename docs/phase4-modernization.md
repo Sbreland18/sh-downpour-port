@@ -80,6 +80,22 @@ from before the exact-position change below, which touches vertex shaders only.
 (docs/phase2-render.md) and, new since then, 1477 for a few pipelines: they name the depth format without using depth. It is
 advice and changes nothing in the picture. Vulkan only notes vertex inputs that a shader does not read.
 
+## Mouse in the title's own menus
+
+`patches/downpour/menu_mouse.cpp`, `menu_rows.cpp` (`MenuMouse` in bindings.ini, on by default). The cursor is free while a menu is
+up. Pointing selects a row, a left click presses it, a right click goes back, and the wheel moves a row up or down.
+
+* **How:** the open movie on top gets mouse events through its own event function, `sub_82EDC420`. The button class's roll-over code
+  is replaced in memory with its set-focus code, only where the expected bytes are found once.
+* **Main menu:** its picture hangs in a 3D scene, and the camera moves between pages. The renderer projects that surface's corners
+  each frame (`CommandProcessor::NoteMenuSurface`), so the cursor meets the right row anywhere.
+* **Other menus:** the screen shows the middle 16:9 of a square picture.
+
+**Verified** (scripted, RTX 5090): six of the pause menu's eight rows pointed at in turn, each the right one; Statistics opened by a
+click; main menu, Options, Extras and Gallery by clicks and right clicks; main menu at 21:9; play takes the mouse back on resume.
+
+**Limits:** the Options page's value rows are not buttons and do not react to the cursor.
+
 ## Fixes
 
 * **Loads that never ended.** Six save threads take themselves out of one list without a lock (`save_threads.cpp`). It

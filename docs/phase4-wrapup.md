@@ -13,14 +13,14 @@
 | Loads that never ended | Fixed; 64 of 64 loads finished | `save_threads.cpp` |
 | Full build, clean | 0 warnings; all 23 tests passed, the level tests after retiming | `build/main` |
 | Windows host-only build, clean | 0 warnings, 16 of 16 tests | `build/host` |
-| Linux host-only build | Not run yet for this phase | cloud container |
+| Linux host-only build (3810032, Ubuntu 24.04.5, clang 18.1.3) | 0 errors, 0 warnings, 15 passed, 1 skipped (no game data) | cloud container |
 
 `level_renders` and `level_renders_vulkan` count frames, so with the frame rate unlocked they looked before the level had
 loaded. The windowed tests now run at 30 fps, and the level tests look at frame 1900: 77,617 and 77,495 colours, 99.8% lit.
 
 Not done:
 
-* The mouse in the title's own menus, and the flaws listed in [open-items.md](open-items.md).
+* The flaws listed in [open-items.md](open-items.md).
 * AMD and Intel hardware paths (Anti-Lag 2, XeLL, FSR's machine-learning modes): no such hardware here.
 * Real play with a controller; everything here was checked with scripted input.
 

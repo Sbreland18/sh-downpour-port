@@ -289,6 +289,9 @@ private:
     std::vector<uint8_t> m_chunk_run, m_chunk_bytes; // RefreshGuestChunks' scratch (capacity kept)
     // The vertex elements of a shader that computes its fetch indices, as textures (Geometry::pull).
     bool PullVertices(const CompiledShader& vs, Geometry& g);
+    // The title's main menu is a picture on a surface in its 3D scene: hands the menu mouse the way from the
+    // screen to that picture (menu_mouse.h).
+    void NoteMenuSurface(const std::vector<MicrocodeVertexFetch>& fetches, const uint32_t (&vs_constants)[1024], const float ndc_scale[4], const float ndc_offset[4]);
     static bool ConvertVertexElement(const MicrocodeVertexFetch& f, const uint8_t* src, uint32_t endian, float out[4]);
     static uint32_t VertexElementBytes(uint32_t format);
 

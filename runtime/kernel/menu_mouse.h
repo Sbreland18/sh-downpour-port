@@ -7,6 +7,7 @@
 // advance (patches/menu_mouse.cpp). The menus' own routine, added to their ActionScript by the
 // same patch, reports each frame that a menu is up (Heartbeat), which frees the cursor.
 
+#include <array>
 #include <cstdint>
 
 namespace Port::MenuMouse
@@ -39,4 +40,13 @@ namespace Port::MenuMouse
     // Up to `max` events for `wrapper`, ending at the first button change; returns how many
     // were written.
     uint32_t Take(uint32_t wrapper, Event* out, uint32_t max);
+    // UI thread: the cursor's last place; false if it has not moved yet.
+    bool LastMove(Event& out);
+
+    // The surface in the 3D scene the main menu is shown on, as last drawn. Rows of a 3x3 matrix: a place on
+    // the screen (x and y from -1 to 1, y up, 1) to the menu's picture (u w, v w, w), 0 to 1.
+    // The GPU thread sets it, the UI thread asks; false if it was not drawn in the last quarter second.
+    using Surface = std::array<float, 9>;
+    void SetSurface(const Surface& to_picture);
+    bool GetSurface(Surface& to_picture);
 }

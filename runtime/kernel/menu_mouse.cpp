@@ -32,6 +32,8 @@ namespace Port::MenuMouse
         std::array<Follower, kWrappers> g_followers{};
         bool g_have_move = false;
         Event g_last_move{};
+        Surface g_surface{};
+        int64_t g_surface_ns = 0;
 
         int64_t NowNs()
         {
@@ -103,6 +105,27 @@ namespace Port::MenuMouse
         return beat != 0 && NowNs() - beat < kUpNs;
     }
 
+    bool LastMove(Event& out)
+    {
+        std::lock_guard lock(g_mutex);
+        out = g_last_move;
+        return g_have_move;
+    }
+
+    void SetSurface(const Surface& to_picture)
+    {
+        std::lock_guard lock(g_mutex);
+        g_surface = to_picture;
+        g_surface_ns = NowNs();
+    }
+
+    bool GetSurface(Surface& to_picture)
+    {
+        std::lock_guard lock(g_mutex);
+        to_picture = g_surface;
+        return g_surface_ns != 0 && NowNs() - g_surface_ns < kUpNs;
+    }
+
     uint32_t Take(uint32_t wrapper, Event* out, uint32_t max)
     {
         std::lock_guard lock(g_mutex);
@@ -131,9 +154,12 @@ namespace Port::MenuMouse
             f->next = g_next - kRing; // fell behind: the newest kRing
         uint32_t n = 0;
         // a button change ends the batch: the movie sees each press for at least one frame (it
-        // compares the buttons once per advance, so a down and up together would be lost)
+        // compares the buttons once per advance, so a down and up together would be lost). A press waits for
+        // the frame after a move: with it, it would go to the button the cursor was on before.
         while (f->next < g_next && n < max)
         {
+            if (n > 0 && g_events[f->next % kRing].kind == 1)
+                break;
             out[n] = g_events[f->next++ % kRing];
             if (out[n++].kind != 0)
             {

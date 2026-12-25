@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <string>
@@ -245,6 +246,45 @@ namespace
         return true;
     }
 
+    // Pointing at a button selects it (menu_mouse.cpp). The title's movies share one button class. Its
+    // handleMouseRollOver only changes the button's look, while its handleMousePress gives it the focus:
+    //   Push this, '_disableFocus' / GetMember / Not / Not / If +20 / Push this, 1, 'Selection' / GetVariable /
+    //   Push 'setFocus' / CallMethod / Pop
+    // Those 35 bytes, which have no address in them, replace the start of the first function's work, and a
+    // jump skips the rest of it. Both functions are checked whole; -1 is the number of a word, which differs.
+    void SelectOnRollOver(uint8_t* data, size_t size)
+    {
+        static constexpr int16_t kRollOver[] = {
+            0x96, 4, 0, 4, 1, 8, -1, 0x4E, 0x12, 0x4C, 0x12, 0x9D, 2, 0, 10, 0, 0x17,                      // not focused, or
+            0x96, 4, 0, 4, 1, 8, -1, 0x4E, 0x12, 0x4C, 0x9D, 2, 0, 15, 0, 0x17,                            // not shown focused
+            0x96, 4, 0, 4, 1, 8, -1, 0x4E, 0x96, 1, 0, 2, 0x49, 0x12, 0x12, 0x9D, 2, 0, 16, 0,             // and an indicator
+            0x96, 11, 0, 8, -1, 7, 1, 0, 0, 0, 4, 1, 8, -1, 0x52, 0x17,                                    // setState("over")
+            0x96, 13, 0, 8, -1, 8, -1, 8, -1, 4, 2, 7, 2, 0, 0, 0, 0x43,                                   // {type: "rollOver", ...}
+            0x96, 9, 0, 7, 1, 0, 0, 0, 4, 1, 8, -1, 0x52, 0x17};                                           // dispatchEvent
+        static constexpr int16_t kFocus[] = {0x96, 4, 0, 4, 1, 8, -1, 0x4E, 0x12, 0x12, 0x9D, 2, 0, 20, 0, 0x96, 9, 0, 4, 1,
+                                             7, 1, 0, 0, 0, 8, -1, 0x1C, 0x96, 2, 0, 8, -1, 0x52, 0x17};
+        constexpr size_t kLength = std::size(kRollOver), kPress = 308; // from one to the other
+        static_assert(kLength == 100 && std::size(kFocus) == 35);
+        const auto matches = [](const uint8_t* at, const auto& what)
+        {
+            for (size_t i = 0; i < std::size(what); i++)
+                if (what[i] >= 0 && at[i] != what[i])
+                    return false;
+            return true;
+        };
+        for (size_t at = 0; at + kPress + std::size(kFocus) <= size; at++)
+            if (data[at] == 0x96 && matches(data + at, kRollOver) && matches(data + at + kPress, kFocus))
+            {
+                std::memcpy(data + at, data + at + kPress, std::size(kFocus));
+                const uint8_t jump[] = {0x99, 2, 0, uint8_t(kLength - std::size(kFocus) - 5), 0};
+                std::memcpy(data + at + std::size(kFocus), jump, sizeof(jump));
+                static uint32_t s_count = 0;
+                if (s_count++ == 0)
+                    LOG_PATCH(INFO, "Menu mouse: pointing at a button selects it");
+                return;
+            }
+    }
+
     uint64_t Hash(const uint8_t* data, size_t size)
     {
         uint64_t h = 0xCBF29CE484222325ull; // FNV-1a
@@ -316,7 +356,7 @@ PPC_FUNC(sub_829812B0)
         static std::map<std::pair<const char*, int>, std::pair<uint32_t, uint32_t>> s_edited;
         const auto subtitles = Port::Config::Get().subtitle_size;
         if (menu.edit == EditSubtitles && subtitles == Port::Config::SubtitleSize::Normal)
-            return;
+            break;
         std::lock_guard lock(s_lock);
         auto [it, fresh] = s_edited.try_emplace({menu.name, menu.edit == EditSubtitles ? int(subtitles) : 0}, 0u, 0u);
         if (fresh)
@@ -337,8 +377,9 @@ PPC_FUNC(sub_829812B0)
             PPC_STORE_U32(file + 8, it->second.first);
             PPC_STORE_U32(file + 12, it->second.second);
         }
-        return;
+        break;
     }
+    SelectOnRollOver(base + PPC_LOAD_U32(file + 8), PPC_LOAD_U32(file + 12));
 }
 
 PPC_FUNC(sub_82A34AD0)
