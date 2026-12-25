@@ -366,5 +366,41 @@ functions = [
     "8252DC28", # USequenceObject::execGetWorldInfo
     "827E6D30", # UUIRoot::execGetCurrentUIController
     "82715140", # UObject::execScriptTrace
+    "825AEFF0", # AActor::execGetGravityZ
+    "82689B90", # AActor::GetGravityZ
+    "82689AC0", # AWorldInfo::GetGravityZ
+    "82689B48", # APhysicsVolume::GetGravityZ
+    "82596E78", # APawn::execSetDesiredRotation
+    "8267D5C0", # APawn::SetDesiredRotation
+    "825984C0", # APawn::execClearPathStep
+    "826D3E20", # USequenceOp::execLinkedVariables
+    "82535578", # UDataStoreClient::execFindDataStore
+    "827C88A0", # UDataStoreClient::FindDataStore
+    "827C8D80", # the place of a player's stores
+    "827C4690", # UUIDataStore::GetDataStoreID
+    "827C5030", # UUIDataStore_Images::GetDataStoreID
+    "82598148", # APlayerController::execGetViewTarget
+    "82BF8C08", # ASHPlayerController::GetViewTarget
+    "82949EF0", # AGameCrowdAgent::IsPanicked
+    "82B89B08", # ASHPawn::execGetDoNotTick
+    "82C13420", # ASHPawn::GetDoNotTick
+    "82B8A048", # ASHPawn::execPawnStateIs
+    "82C1A710", # ASHPawn::PawnStateIs
+    "8295A578", # AInternetLink::execIpAddrToString
+    "829628C8", # AInternetLink::IpAddrToString
+    "829DD8D0", # UOnlineSubsystemLive::execIsControllerConnected
+    "829E89C8", # UOnlineSubsystemLive::IsControllerConnected
+    "8244B8F0", # UPrimitiveComponent::execSetHidden
+    "8244B990", # UPrimitiveComponent::SetHidden
+    "8244B5D8", # UPrimitiveComponent::execSetOwnerNoSee
+    "8244B678", # UPrimitiveComponent::SetOwnerNoSee
+    "8244B698", # UPrimitiveComponent::execSetOnlyOwnerSee
+    "8244B7E8", # UPrimitiveComponent::SetOnlyOwnerSee
+    "8244B748", # UPrimitiveComponent::execSetIgnoreOwnerHidden
+    "8244B738", # UPrimitiveComponent::SetIgnoreOwnerHidden
+    "8244BB30", # UPrimitiveComponent::execSetCullDistance
+    "8244BBC8", # UPrimitiveComponent::SetCullDistance
+    "8244BC70", # UPrimitiveComponent::execSetDepthPriorityGroup
+    "8244BD00", # UPrimitiveComponent::SetDepthPriorityGroup
 ]
 # Partly: the renewal of components (824AC150, 824AC210, 824AB1B0) stops at actors without ticks; GetAdditionalFont (825AFE98) had no valid index to compare.

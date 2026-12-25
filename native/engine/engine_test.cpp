@@ -1,0 +1,179 @@
+// The engine's script functions on a small package made here (no game data): actors with timers and owners, and a loop that
+// changes what it goes through. The comparison with the original is NativeScriptTest.
+
+#include "engine.h"
+#include "test_package.h"
+
+#include <cstdio>
+
+namespace
+{
+    using namespace Native;
+    using namespace TestPackage;
+
+    int g_failures = 0;
+    void Expect(bool ok, const char* what)
+    {
+        std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            g_failures++;
+    }
+}
+
+int main()
+{
+    constexpr uint64_t kOut = 0x100, kOptional = 0x10;
+    Maker m;
+    Builder build{ m };
+    const int32_t cls = m.Add("Class", "Actor", 0);
+    const int32_t defaults = m.Add("Object", "Default__Actor", 0, 0x200);
+
+    const int32_t data = m.Add("ScriptStruct", "TimerData", cls);
+    std::vector<Member> timer{ { "bLoop", "BoolProperty" }, { "bPaused", "BoolProperty" }, { "FuncName", "NameProperty" }, { "Rate", "FloatProperty" }, { "Count", "FloatProperty" },
+        { "TimerTimeDilation", "FloatProperty" }, { "TimerObj", "ObjectProperty", 0, cls } };
+    const int32_t first = build.Variables(data, timer, 0);
+    build.Begin(data, false, first, nullptr);
+    m.Data(data).U32(0), m.PutName(m.Data(data), "None");
+
+    const auto element = [&](const char* kind, const char* name, int32_t detail) {
+        std::vector<Member> one{ { name, kind, 0, detail } };
+        return build.Variables(cls, one, 0);
+    };
+    const int32_t of_timers = element("StructProperty", "Timers_Element", data), of_actors = element("ObjectProperty", "Actors_Element", cls);
+    std::vector<Member> own{ { "Owner", "ObjectProperty", 0, cls }, { "Timers", "ArrayProperty", 0, of_timers }, { "Children", "ArrayProperty", 0, of_actors }, { "Touching", "ArrayProperty", 0, of_actors },
+        { "AllComponents", "ArrayProperty", 0, of_actors }, { "DrawScale", "FloatProperty" }, { "Gained", "IntProperty" }, { "Lost", "IntProperty" } };
+    for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled" })
+        own.push_back({ flag, "BoolProperty" });
+    build.Variables(cls, own, 0);
+    const int32_t gained = own[6].object, lost = own[7].object;
+
+    std::vector<Builder::Function> functions;
+    std::vector<const char*> names;
+    const auto add = [&](const char* name, uint32_t flags, std::vector<Member> list, const std::function<void(Code&, const std::vector<Member>&)>& write = nullptr) {
+        functions.push_back(build.Add(cls, name, 0, flags, std::move(list), write));
+        names.push_back(name);
+        return functions.back().object;
+    };
+    const auto object = [&](const char* name, uint64_t flags) { return Member{ name, "ObjectProperty", kParameter | flags, cls }; };
+    const auto parameter = [](const char* name, const char* kind, uint64_t flags = 0) { return Member{ name, kind, kParameter | flags }; };
+    const int32_t set_timer = add("SetTimer", kNative | kDefined, { parameter("Rate", "FloatProperty"), parameter("bLoop", "BoolProperty", kOptional), parameter("Function", "NameProperty", kOptional), object("Object", kOptional) });
+    const int32_t clear_timer = add("ClearTimer", kNative | kDefined, { parameter("Function", "NameProperty", kOptional), object("Object", kOptional) });
+    const int32_t active = add("IsTimerActive", kNative | kDefined, { parameter("Function", "NameProperty", kOptional), object("Object", kOptional), parameter("ReturnValue", "BoolProperty", kResult) });
+    const int32_t set_owner = add("SetOwner", kNative | kDefined, { object("NewOwner", 0) });
+    const int32_t dynamic = add("DynamicActors", kNative | kDefined, { object("BaseClass", 0), object("Actor", kOut), object("Interface", kOptional) });
+    const int32_t touching = add("TouchingActors", kNative | kDefined, { object("BaseClass", 0), object("Actor", kOut) });
+    const auto set = [](Code& c, int32_t variable) { c.Do(Op::Let).Variable(Op::InstanceVariable, variable).Int(1).Do(Op::Return).Do(Op::Nothing); };
+    add("GainedChild", kDefined, { object("Other", 0) }, [&](Code& c, const auto&) { set(c, gained); });
+    add("LostChild", kDefined, { object("Other", 0) }, [&](Code& c, const auto&) { set(c, lost); });
+
+    // foreach LIST(class'Actor', a) { a.SetTimer(2.0, true, 'Go'); a.SetOwner(self); }
+    const auto loop = [&](int32_t list) {
+        return [&, list](Code& c, const std::vector<Member>& v) {
+            const int32_t a = v[0].object;
+            const auto on_a = [&](int32_t f, const std::function<void()>& arguments) {
+                c.Do(Op::Context).Variable(Op::LocalVariable, a);
+                const size_t skip = c.bytes.data.size();
+                c.bytes.U16(0), c.bytes.U32(0), c.objects++, c.bytes.U8(0);
+                const uint32_t from = c.At();
+                c.Variable(Op::FinalFunction, f);
+                arguments();
+                c.Do(Op::EndOfParameters);
+                c.bytes.data[skip] = uint8_t((c.At() - from) >> 8), c.bytes.data[skip + 1] = uint8_t(c.At() - from);
+            };
+            c.Do(Op::Iterator).Variable(Op::FinalFunction, list).Variable(Op::ObjectConstant, cls).Variable(Op::LocalVariable, a).Do(Op::EndOfParameters);
+            c.bytes.U16(0);
+            const size_t end = c.bytes.data.size() - 2;
+            on_a(set_timer, [&] { c.Do(Op::FloatConstant).bytes.U32(0x40000000), c.Do(Op::True).Name("Go"); });
+            on_a(set_owner, [&] { c.Do(Op::Self); });
+            c.Do(Op::IteratorNext);
+            c.Land(end);
+            c.Do(Op::IteratorPop).Do(Op::Return).Do(Op::Nothing);
+        };
+    };
+    add("Everyone", kDefined, { { "a", "ObjectProperty", 0, cls } }, loop(dynamic));
+    add("Near", kDefined, { { "a", "ObjectProperty", 0, cls } }, loop(touching));
+    add("Stop", kDefined, {}, [&](Code& c, const auto&) { c.Variable(Op::FinalFunction, clear_timer).Name("Go").Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); });
+    add("Leave", kDefined, {}, [&](Code& c, const auto&) { c.Variable(Op::FinalFunction, set_owner).Do(Op::NoObject).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); });
+    add("Runs", kDefined, { parameter("ReturnValue", "BoolProperty", kResult) }, [&](Code& c, const auto&) { c.Do(Op::Return).Variable(Op::FinalFunction, active).Name("Go").Do(Op::EndOfParameters); });
+
+    build.Begin(cls, true, data, nullptr);
+    Bytes& c = m.Data(cls);
+    c.U32(0), c.U16(0xFFFF), c.U32(0), c.U32(uint32_t(functions.size()));
+    for (size_t i = 0; i < functions.size(); i++)
+        m.PutName(c, names[i]), c.U32(uint32_t(functions[i].object));
+    c.U32(0), c.U32(0), m.PutName(c, "None"), c.U32(0), c.U32(0), m.PutName(c, "None"), c.U32(uint32_t(defaults));
+    m.Data(data).Set32(12, uint32_t(functions[0].object));
+    for (size_t i = 0; i < functions.size(); i++)
+        m.Data(functions[i].object).Set32(12, uint32_t(i + 1 < functions.size() ? functions[i + 1].object : own[0].object));
+    m.Data(defaults).U32(0), m.PutName(m.Data(defaults), "None");
+
+    std::string error;
+    auto package = Package::Parse(m.Finish(), error);
+    ScriptProgram program;
+    if (!package || !program.Add(u"Engine", std::move(*package), error))
+    {
+        std::printf("FAIL: %s\n", error.c_str());
+        return 1;
+    }
+    try
+    {
+        ObjectWorld world(program);
+        ScriptMachine machine(program, world);
+        EngineState state;
+        RegisterEngineFunctions(machine, state);
+        const auto name = [&](const char16_t* n) { return ScriptName{ world.Names().Index(n), 0 }; };
+        const auto value = [&]<typename T>(ScriptObject& o, const char16_t* n, T*) -> T& { return *reinterpret_cast<T*>(o.data + o.type->by_name.at(name(n))->offset); };
+        const auto list = [&](ScriptObject& o, const char16_t* n) -> ScriptArray& { return value(o, n, static_cast<ScriptArray*>(nullptr)); };
+        const auto owner = [&](ScriptObject& o) { return value(o, u"Owner", static_cast<ScriptObject**>(nullptr)); };
+        const auto whole = [&](ScriptObject& o, const char16_t* n) { return value(o, n, static_cast<int32_t*>(nullptr)); };
+        const auto flag = [&](ScriptObject& o, const char16_t* n) -> bool& { return value(o, n, static_cast<bool*>(nullptr)); };
+        const auto call = [&](ScriptObject& o, const char16_t* n) {
+            alignas(16) std::byte block[256]{};
+            const ScriptFunction* f = machine.FindFunction(o, name(n));
+            if (!f)
+                throw ScriptError("the test's function is not there");
+            bool result = false;
+            machine.Call(o, *f, block, f->result ? reinterpret_cast<std::byte*>(&result) : nullptr);
+            return result;
+        };
+        std::vector<ScriptObject*> actors;
+        for (const char16_t* n : { u"World", u"One", u"Two", u"Still", u"Gone" })
+            actors.push_back(world.Create(program.Find(u"Engine.Actor"), n));
+        ScriptObject &one = *actors[1], &two = *actors[2], &still = *actors[3], &gone = *actors[4];
+        flag(still, u"bStatic") = true;
+        flag(gone, u"bDeleteMe") = true;
+        state.levels.push_back({ { actors[0], &one, nullptr, &still, &gone }, 1, false });
+        state.levels.push_back({ { &two }, 0, false });
+
+        call(*actors[0], u"Everyone");
+        Expect(list(one, u"Timers").count == 1 && list(two, u"Timers").count == 1 && list(still, u"Timers").count == 0 && list(gone, u"Timers").count == 0, "a loop over the actors that may move, in all levels");
+        Expect(call(one, u"Runs") && !call(still, u"Runs"), "timers run");
+        Expect(owner(one) == actors[0] && owner(two) == actors[0] && list(*actors[0], u"Children").count == 2 && whole(*actors[0], u"Gained") == 1 && flag(one, u"bNetDirty"), "an owner knows its actors");
+        call(*actors[0], u"Everyone");
+        Expect(list(one, u"Timers").count == 1 && list(*actors[0], u"Children").count == 2, "a second time changes nothing");
+        call(one, u"Stop");
+        Expect(!call(one, u"Runs") && call(two, u"Runs"), "a timer stops");
+        call(one, u"Leave");
+        Expect(!owner(one) && list(*actors[0], u"Children").count == 1 && whole(*actors[0], u"Lost") == 1, "an actor leaves its owner");
+
+        // Two owns One, so Two cannot belong to One.
+        const auto touch = [&](ScriptObject& o, std::vector<ScriptObject*> others) {
+            ScriptArray& a = list(o, u"Touching");
+            const ObjectVariable& variable = *o.type->by_name.at(name(u"Touching"));
+            InsertInArray(*variable.element, a, a.count, int32_t(others.size()));
+            for (size_t i = 0; i < others.size(); i++)
+                reinterpret_cast<ScriptObject**>(a.data)[i] = others[i];
+        };
+        touch(two, { &gone, nullptr, &one });
+        touch(one, { &two });
+        call(two, u"Near");
+        call(one, u"Near");
+        Expect(owner(one) == &two && owner(two) == actors[0] && !owner(gone), "touching actors; no two own each other");
+    }
+    catch (const std::exception& e)
+    {
+        Expect(false, e.what());
+    }
+    std::printf("%d failure(s)\n", g_failures);
+    return g_failures ? 1 : 0;
+}

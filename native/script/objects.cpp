@@ -2,6 +2,7 @@
 
 #include "array_growth.h"
 #include "byte_reader.h"
+#include "text.h"
 
 #include <algorithm>
 #include <bit>
@@ -16,14 +17,6 @@ namespace Native
 
         // sub_82323CA0: members of a bare structure that are not stored. Transient ones are, in cooked packages.
         constexpr uint64_t kNativeOnly = 0x1000;
-
-        std::u16string Folded(std::u16string text)
-        {
-            for (char16_t& c : text)
-                if (c >= u'A' && c <= u'Z')
-                    c = char16_t(c + 32);
-            return text;
-        }
 
         uint32_t RoundUp(uint32_t value, uint32_t alignment) { return (value + alignment - 1) & ~(alignment - 1); }
 

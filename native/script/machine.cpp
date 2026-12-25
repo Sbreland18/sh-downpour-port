@@ -2,6 +2,7 @@
 
 #include "byte_reader.h"
 #include "vector_math.h"
+#include "text.h"
 
 #include <algorithm>
 #include <bit>
@@ -24,14 +25,6 @@ namespace Native
         constexpr int32_t kLongestList = 1 << 24; // the console's memory ends long before
 
         template <typename T> T& As(std::byte* value) { return *std::launder(reinterpret_cast<T*>(value)); }
-
-        std::u16string Folded(std::u16string text)
-        {
-            for (char16_t& c : text)
-                if (c >= u'A' && c <= u'Z')
-                    c = char16_t(c + 32);
-            return text;
-        }
 
         uint64_t Key(ScriptName n) { return uint64_t(n.index) << 32 | n.number; }
 

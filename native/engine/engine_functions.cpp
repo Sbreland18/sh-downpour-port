@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "text.h"
 #include "vector_math.h"
 
 #include <cmath>
@@ -14,6 +15,31 @@ namespace Native
                 if (const auto it = object.type->by_name.find({ m.World().Names().Index(name), 0 }); it != object.type->by_name.end() && it->second->element_size == sizeof(T))
                     return *reinterpret_cast<T*>(object.data + it->second->offset);
             throw NotWritten("an engine function on an object without its variable");
+        }
+
+        // The variables of a structure by name, for one inside a list or an object.
+        class Members
+        {
+        public:
+            Members(ScriptMachine& m, const ObjectType& type, std::byte* data) : m_machine(m), m_type(type), m_data(data) {}
+            template <typename T> T& Get(const char16_t* name) const
+            {
+                const auto it = m_type.by_name.find({ m_machine.World().Names().Index(name), 0 });
+                if (it == m_type.by_name.end() || it->second->element_size != sizeof(T))
+                    throw ScriptError("a structure without its variable");
+                return *reinterpret_cast<T*>(m_data + it->second->offset);
+            }
+
+        private:
+            ScriptMachine& m_machine;
+            const ObjectType& m_type;
+            std::byte* m_data;
+        };
+
+        Members InList(ScriptMachine& m, const ScriptObject& object, const char16_t* list, const ScriptArray& a, int32_t i)
+        {
+            const ObjectVariable& element = *object.type->by_name.at({ m.World().Names().Index(list), 0 })->element;
+            return Members(m, *element.structure, a.data + size_t(i) * element.element_size);
         }
 
         // A null class fits everything.
@@ -172,33 +198,13 @@ namespace Native
             });
         }
 
-        // One entry of an actor's list Timers.
-        class Timer
-        {
-        public:
-            Timer(ScriptMachine& m, const ObjectType& type, std::byte* data) : m_machine(m), m_type(type), m_data(data) {}
-            template <typename T> T& Get(const char16_t* name) const
-            {
-                const auto it = m_type.by_name.find({ m_machine.World().Names().Index(name), 0 });
-                if (it == m_type.by_name.end() || it->second->element_size != sizeof(T))
-                    throw ScriptError("a timer without its variable");
-                return *reinterpret_cast<T*>(m_data + it->second->offset);
-            }
-
-        private:
-            ScriptMachine& m_machine;
-            const ObjectType& m_type;
-            std::byte* m_data;
-        };
-
         // An actor's timers of a function and an object; the object is the actor itself if none is given.
         template <typename Use> bool ForTimers(NativeCall& call, ScriptName function, ScriptObject* object, bool any_function, Use use)
         {
             ScriptArray& timers = Field<ScriptArray>(call.machine, *call.self, u"Timers");
-            const ObjectVariable& element = *call.self->type->by_name.at({ call.machine.World().Names().Index(u"Timers"), 0 })->element;
             for (int32_t i = 0; i < timers.count; i++)
             {
-                const Timer timer(call.machine, *element.structure, timers.data + size_t(i) * element.element_size);
+                const Members timer = InList(call.machine, *call.self, u"Timers", timers, i);
                 if ((any_function || timer.Get<ScriptName>(u"FuncName") == function) && timer.Get<ScriptObject*>(u"TimerObj") == (object ? object : call.self))
                     if (!use(timer))
                         return true;
@@ -217,7 +223,7 @@ namespace Native
                 ScriptObject* object = call.Get<ScriptObject*>(3);
                 if (Field<bool>(m, *call.self, u"bStatic"))
                     return;
-                const auto set = [&](const Timer& t) {
+                const auto set = [&](const Members& t) {
                     if (rate == 0.0f)
                         t.Get<float>(u"Rate") = 0.0f;
                     else
@@ -234,7 +240,7 @@ namespace Native
                 ScriptArray& timers = Field<ScriptArray>(m, *call.self, u"Timers");
                 const ObjectVariable& element = *call.self->type->by_name.at({ m.World().Names().Index(u"Timers"), 0 })->element;
                 InsertInArray(element, timers, timers.count, 1);
-                const Timer t(m, *element.structure, timers.data + size_t(timers.count - 1) * element.element_size);
+                const Members t(m, *element.structure, timers.data + size_t(timers.count - 1) * element.element_size);
                 t.Get<ScriptObject*>(u"TimerObj") = object ? object : call.self;
                 t.Get<ScriptName>(u"FuncName") = name;
                 t.Get<bool>(u"bLoop") = loop;
@@ -244,23 +250,23 @@ namespace Native
                 t.Get<float>(u"TimerTimeDilation") = 1.0f;
             });
             machine.Register(u"Engine.Actor.ClearTimer", [function](NativeCall& call) { // 825ADE70, 826C0D60
-                ForTimers(call, function(call, 0), call.Get<ScriptObject*>(1), false, [](const Timer& t) { return t.Get<float>(u"Rate") = 0.0f, true; });
+                ForTimers(call, function(call, 0), call.Get<ScriptObject*>(1), false, [](const Members& t) { return t.Get<float>(u"Rate") = 0.0f, true; });
             });
             machine.Register(u"Engine.Actor.ClearAllTimers", [](NativeCall& call) { // 825ADF48
-                ForTimers(call, {}, call.Get<ScriptObject*>(0), true, [](const Timer& t) { return t.Get<float>(u"Rate") = 0.0f, true; });
+                ForTimers(call, {}, call.Get<ScriptObject*>(0), true, [](const Members& t) { return t.Get<float>(u"Rate") = 0.0f, true; });
             });
             machine.Register(u"Engine.Actor.PauseTimer", [function](NativeCall& call) { // 825AE030, 826C0DE0
-                ForTimers(call, function(call, 1), call.Get<ScriptObject*>(2), false, [&](const Timer& t) { return t.Get<bool>(u"bPaused") = call.Get<bool>(0), true; });
+                ForTimers(call, function(call, 1), call.Get<ScriptObject*>(2), false, [&](const Members& t) { return t.Get<bool>(u"bPaused") = call.Get<bool>(0), true; });
             });
             machine.Register(u"Engine.Actor.IsTimerActive", [function](NativeCall& call) { // 825AE148
                 bool active = false;
-                ForTimers(call, function(call, 0), call.Get<ScriptObject*>(1), false, [&](const Timer& t) { return active = t.Get<float>(u"Rate") > 0.0f, false; });
+                ForTimers(call, function(call, 0), call.Get<ScriptObject*>(1), false, [&](const Members& t) { return active = t.Get<float>(u"Rate") > 0.0f, false; });
                 call.Return(active);
             });
             for (const auto& [path, value] : { std::pair{ u"Engine.Actor.GetTimerCount", u"Count" }, std::pair{ u"Engine.Actor.GetTimerRate", u"Rate" } }) // 825AE2C8, 825AE428
                 machine.Register(path, [function, value](NativeCall& call) {
                     float result = -1.0f;
-                    ForTimers(call, function(call, 0), call.Get<ScriptObject*>(1), false, [&](const Timer& t) { return result = t.Get<float>(value), false; });
+                    ForTimers(call, function(call, 0), call.Get<ScriptObject*>(1), false, [&](const Members& t) { return result = t.Get<float>(value), false; });
                     call.Return(result);
                 });
         }
@@ -433,6 +439,197 @@ namespace Native
                 });
         }
 
+        // 82689B90 and the kinds of its function 320
+        float Gravity(ScriptMachine& m, const EngineState& state, ScriptObject& o)
+        {
+            const auto is = [&](const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); };
+            if (is(u"Engine.WorldInfo")) // 82689AC0
+            {
+                float& now = Field<float>(m, o, u"WorldGravityZ");
+                if (now == 0.0f)
+                {
+                    const float global = Field<float>(m, o, u"GlobalGravityZ");
+                    now = global != 0.0f ? global : Field<float>(m, o, u"DefaultGravityZ");
+                }
+                return now;
+            }
+            if (is(u"Engine.GravityVolume") || is(u"Engine.FracturedStaticMeshPart"))
+                throw NotWritten("gravity of its own");
+            if (state.levels.empty() || state.levels[0].actors.empty() || !state.levels[0].actors[0])
+                throw NotWritten("gravity without a world");
+            ScriptObject& world = *state.levels[0].actors[0];
+            if (is(u"Engine.PhysicsVolume")) // 82689B48
+                return Gravity(m, state, world);
+            ScriptObject* volume = Field<ScriptObject*>(m, o, u"PhysicsVolume");
+            constexpr uint8_t kRigidBody = 10;
+            if (Field<uint8_t>(m, o, u"Physics") != kRigidBody)
+                return Gravity(m, state, volume ? *volume : world);
+            if (volume)
+                throw NotWritten("gravity of a volume for solid bodies");
+            const float gravity = Gravity(m, state, world);
+            return gravity * Field<float>(m, *Field<ScriptObject*>(m, o, u"WorldInfo"), u"RBPhysicsGravityScaling");
+        }
+
+        // 8267D5C0
+        bool SetDesiredRotation(NativeCall& call)
+        {
+            ScriptMachine& m = call.machine;
+            ScriptObject& o = *call.self;
+            const Rotator to = call.Get<Rotator>(0);
+            const bool lock = call.Get<bool>(1);
+            const float time = call.Get(3, -1.0f);
+            if (Field<bool>(m, o, u"bLockDesiredRotation"))
+                return false;
+            Field<bool>(m, o, u"bLockDesiredRotation") = lock;
+            Field<Rotator>(m, o, u"DesiredRotation") = { to.pitch & 0xFFFF, to.yaw & 0xFFFF, to.roll & 0xFFFF };
+            const Rotator from = Field<Rotator>(m, o, u"Rotation");
+            const bool turns = lock || to != from;
+            Field<bool>(m, o, u"bDesiredRotationSet") = turns;
+            if (!turns)
+                return true;
+            Field<bool>(m, o, u"bUnlockWhenReached") = call.Get<bool>(2);
+            Rotator& rate = Field<Rotator>(m, o, u"RotationRate");
+            if (!(time < 0.0f))
+            {
+                const float times = time > 0.0f ? 1.0f / time : 1000.0f;
+                const auto part = [times](int32_t a, int32_t b) {
+                    const int32_t way = ((b & 0xFFFF) - (a & 0xFFFF)) & 0xFFFF;
+                    return WholeNumber(float(way > 0x7FFF ? way - 0x10000 : way) * times);
+                };
+                rate = { part(from.pitch, to.pitch), part(from.yaw, to.yaw), part(from.roll, to.roll) };
+            }
+            else if (call.Get(4, true))
+            {
+                if (!o.object_template)
+                    throw NotWritten("the turning rate of an object without a template");
+                rate = Field<Rotator>(m, const_cast<ScriptObject&>(*o.object_template), u"RotationRate");
+            }
+            return true;
+        }
+
+        // 826D3E20: the variables that a step of a level script is connected with, of the links with a name or of all.
+        void LoopLinked(NativeCall& call)
+        {
+            ScriptMachine& m = call.machine;
+            const ScriptObject* cls = call.Get<ScriptObject*>(0);
+            const std::u16string wanted = Folded(call.Get<std::u16string>(2));
+            if (!cls)
+            {
+                m.Warn("VarClass of None passed into SequenceOp::LinkedVariables()");
+                m.TakeLoop().End();
+                return;
+            }
+            Loop(call, [&, link = 0, i = 0]() mutable {
+                for (;; link++) // as in the original, `i` goes on from one link to the next
+                {
+                    const ScriptArray& links = Field<ScriptArray>(m, *call.self, u"VariableLinks");
+                    if (link >= links.count)
+                        return static_cast<ScriptObject*>(nullptr);
+                    const Members l = InList(m, *call.self, u"VariableLinks", links, link);
+                    if (!wanted.empty() && Folded(l.Get<std::u16string>(u"LinkDesc")) != wanted)
+                        continue;
+                    const ScriptArray& variables = l.Get<ScriptArray>(u"LinkedVariables");
+                    while (i < variables.count)
+                        if (ScriptObject* o = reinterpret_cast<ScriptObject**>(variables.data)[i++]; o && Fits(m, *o, cls))
+                            return o;
+                }
+            });
+        }
+
+        // 827C88A0: a player's own store of values for menus, else the common one.
+        ScriptObject* FindDataStore(ScriptMachine& m, ScriptObject& client, ScriptName tag, const ScriptObject* player)
+        {
+            if (tag == ScriptName{})
+                return nullptr;
+            const auto in = [&](const ScriptArray& stores) {
+                for (int32_t i = 0; i < stores.count; i++)
+                {
+                    ScriptObject* store = reinterpret_cast<ScriptObject**>(stores.data)[i];
+                    if (!store)
+                        throw ScriptError("an empty place among the data stores");
+                    const bool images = m.Program().IsA(m.Use(store)->type->id, m.Program().Find(u"Engine.UIDataStore_Images")); // 827C5030
+                    if ((images ? ScriptName{ m.World().Names().Index(u"Images"), 0 } : Field<ScriptName>(m, *store, u"Tag")) == tag) // 827C4690
+                        return store;
+                }
+                return static_cast<ScriptObject*>(nullptr);
+            };
+            const ScriptArray& players = Field<ScriptArray>(m, client, u"PlayerDataStores");
+            for (int32_t i = 0; player && i < players.count; i++)
+                if (const Members p = InList(m, client, u"PlayerDataStores", players, i); p.Get<ScriptObject*>(u"PlayerOwner") == player)
+                {
+                    if (ScriptObject* store = in(p.Get<ScriptArray>(u"DataStores")))
+                        return store;
+                    break;
+                }
+            return in(Field<ScriptArray>(m, client, u"GlobalDataStores"));
+        }
+
+        void RegisterMore(ScriptMachine& machine, EngineState& state)
+        {
+            for (const char16_t* path : { u"Engine.Actor.GetGravityZ", u"Engine.WorldInfo.GetGravityZ" }) // 825AEFF0
+                machine.Register(path, [&state](NativeCall& call) { call.Return(Gravity(call.machine, state, *call.self)); });
+            machine.Register(u"Engine.Pawn.SetDesiredRotation", [](NativeCall& call) { call.Return(SetDesiredRotation(call)); }); // 82596E78
+            machine.Register(u"Engine.Pawn.ClearPathStep", [](NativeCall&) {}); // VERIFIED_NOOP: 825984C0 calls function 1020, 82A0BD40, which only returns
+            machine.Register(u"Engine.SequenceOp.LinkedVariables", LoopLinked);
+            machine.Register(u"Engine.DataStoreClient.FindDataStore", [](NativeCall& call) { // 82535578
+                call.Return(FindDataStore(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<ScriptObject*>(1)));
+            });
+            machine.Register(u"Engine.PlayerController.GetViewTarget", [](NativeCall& call) { // 82598148
+                ScriptMachine& m = call.machine;
+                if (!m.Program().IsA(call.self->type->id, m.Program().Find(u"SHGame.SHPlayerController")))
+                    throw NotWritten("what another kind of player sees"); // 82545F78
+                ScriptObject* camera = Field<ScriptObject*>(m, *call.self, u"PlayerCamera"); // 82BF8C08
+                if (!camera)
+                {
+                    call.Return(call.self);
+                    return;
+                }
+                const ObjectVariable& view = *m.Use(camera)->type->by_name.at({ m.World().Names().Index(u"ViewTarget"), 0 });
+                call.Return(Members(m, *view.structure, camera->data + view.offset).Get<ScriptObject*>(u"Target"));
+            });
+            machine.Register(u"GameFramework.GameCrowdAgent.IsPanicked", [](NativeCall& call) { // 8295A178, 82949EF0
+                ScriptObject* behavior = Field<ScriptObject*>(call.machine, *call.self, u"CurrentBehavior");
+                call.Return(behavior && Field<bool>(call.machine, *behavior, u"bIsPanicked"));
+            });
+            machine.Register(u"SHGame.SHPawn.GetDoNotTick", [](NativeCall& call) { call.Return(Field<bool>(call.machine, *call.self, u"m_DoNotTick")); }); // 82B89B08, 82C13420
+            machine.Register(u"SHGame.SHPawn.PawnStateIs", [](NativeCall& call) { // 82B8A048, 82C1A710: one bit for each state
+                struct Bits
+                {
+                    int32_t high, low;
+                };
+                const Bits bits = Field<Bits>(call.machine, *call.self, u"m_PawnState");
+                const uint8_t state = call.Get<uint8_t>(0) & 127; // the processor's shift uses seven bits
+                call.Return(state < 64 && (((uint64_t(uint32_t(bits.high)) << 32) | uint32_t(bits.low)) >> state & 1) != 0);
+            });
+            machine.Register(u"IpDrv.InternetLink.IpAddrToString", [](NativeCall& call) { // 8295A578, 829628C8
+                struct Address
+                {
+                    int32_t address, port;
+                };
+                const Address a = call.Get<Address>(0);
+                std::u16string text;
+                for (int shift = 24; shift >= 0; shift -= 8)
+                    for (const char c : std::to_string(uint32_t(a.address) >> shift & 0xFF) + (shift ? "." : ":"))
+                        text += char16_t(c);
+                for (const char c : std::to_string(a.port))
+                    text += char16_t(c);
+                call.Return(text);
+            });
+            machine.Register(u"OnlineSubsystemLive.OnlineSubsystemLive.IsControllerConnected", [](NativeCall& call) { // 829DD8D0, 829E89C8
+                const int32_t i = call.Get<int32_t>(0) & 63;
+                call.Return(i < 32 && (uint32_t(Field<int32_t>(call.machine, *call.self, u"LastInputDeviceConnectedMask")) >> i & 1) != 0);
+            });
+            machine.Register(u"Engine.PrimitiveComponent.SetHidden", [](NativeCall& call) { SetPart<bool>(call, u"HiddenGame", u"bNeedsReattach"); }); // 8244B8F0, 8244B990
+            machine.Register(u"Engine.PrimitiveComponent.SetOwnerNoSee", [](NativeCall& call) { SetPart<bool>(call, u"bOwnerNoSee", u"bNeedsReattach"); }); // 8244B5D8, 8244B678
+            machine.Register(u"Engine.PrimitiveComponent.SetOnlyOwnerSee", [](NativeCall& call) { SetPart<bool>(call, u"bOnlyOwnerSee", u"bNeedsReattach"); }); // 8244B698, 8244B7E8
+            machine.Register(u"Engine.PrimitiveComponent.SetIgnoreOwnerHidden", [](NativeCall& call) { // 8244B748, 8244B738
+                Field<bool>(call.machine, *call.self, u"bIgnoreOwnerHidden") = call.Get<bool>(0);
+                MarkComponent(call.machine, *call.self, u"bNeedsReattach");
+            });
+            machine.Register(u"Engine.PrimitiveComponent.SetCullDistance", [](NativeCall& call) { SetPart<float>(call, u"CachedMaxDrawDistance", u"bNeedsReattach"); }); // 8244BB30, 8244BBC8
+            machine.Register(u"Engine.PrimitiveComponent.SetDepthPriorityGroup", [](NativeCall& call) { SetPart<uint8_t>(call, u"DepthPriorityGroup", u"bNeedsReattach"); }); // 8244BC70, 8244BD00
+        }
+
         void RegisterSingles(ScriptMachine& machine, EngineState& state)
         {
             for (const auto& [path, font] : { std::pair{ u"Engine.Engine.GetTinyFont", u"TinyFont" }, std::pair{ u"Engine.Engine.GetSmallFont", u"SmallFont" }, std::pair{ u"Engine.Engine.GetMediumFont", u"MediumFont" },
@@ -480,6 +677,7 @@ namespace Native
         RegisterTimers(machine);
         RegisterActors(machine);
         RegisterComponents(machine);
+        RegisterMore(machine, state);
         RegisterSingles(machine, state);
     }
 }

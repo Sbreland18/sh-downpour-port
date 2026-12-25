@@ -38,6 +38,9 @@ add_test(NAME native_package COMMAND NativePackageTest)
 add_executable(NativeMachineTest script/machine_test.cpp)
 target_link_libraries(NativeMachineTest PRIVATE DownpourNative)
 add_test(NAME native_machine COMMAND NativeMachineTest)
+add_executable(NativeEngineTest engine/engine_test.cpp)
+target_link_libraries(NativeEngineTest PRIVATE DownpourNative)
+add_test(NAME native_engine COMMAND NativeEngineTest)
 
 # Lists packages; tools/check_packages.py compares it with tools/upk.py.
 add_executable(NativePackageList package/package_list.cpp)

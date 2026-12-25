@@ -1,6 +1,7 @@
 #include "script_program.h"
 
 #include "byte_reader.h"
+#include "text.h"
 
 #include <algorithm>
 #include <array>
@@ -16,14 +17,6 @@ namespace Native
         }
 
         // The engine's names do not tell capitals from small letters: "Brush" and "BRUSH" are one name.
-        std::u16string Folded(std::u16string text)
-        {
-            for (char16_t& c : text)
-                if (c >= u'A' && c <= u'Z')
-                    c = char16_t(c + 32);
-            return text;
-        }
-
         // The cooker also put copies of what a package needs from others into it. Their outermost object stands for the
         // package they come from and is marked with the export flag 1.
         std::u16string FullPath(const std::u16string& name, const Package& package, ObjectReference object)

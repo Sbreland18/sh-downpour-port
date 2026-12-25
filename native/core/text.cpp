@@ -14,4 +14,12 @@ namespace Native
         const size_t at = std::u16string_view(text).find(wanted);
         return at == std::u16string_view::npos ? nullptr : text + at;
     }
+
+    std::u16string Folded(std::u16string text)
+    {
+        for (char16_t& c : text)
+            if (c >= u'A' && c <= u'Z')
+                c = char16_t(c + 32);
+        return text;
+    }
 }

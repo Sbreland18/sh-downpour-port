@@ -14,6 +14,7 @@
 #include "host_compat.h"
 #include "engine.h"
 #include "machine.h"
+#include "text.h"
 
 #include <ppc_recomp_shared.h>
 
@@ -163,13 +164,8 @@ namespace
         }
         return out;
     }
-    std::u16string Folded(std::u16string s)
-    {
-        for (char16_t& c : s)
-            if (c >= u'A' && c <= u'Z')
-                c = char16_t(c + 32);
-        return s;
-    }
+
+    using Native::Folded;
 
     template <typename T> T& As(std::byte* p) { return *reinterpret_cast<T*>(p); }
 
