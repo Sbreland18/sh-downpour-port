@@ -163,6 +163,9 @@ state = "verified"
 files = ["script/object_functions.cpp"]
 test = "native_layouts"
 functions = [
+    "8233E720", # UObject::execFindObject
+    "8233E270", # UObject::execDynamicLoadObject
+    "8236FA18", # UObject::StaticFindObject
     "8233D1C8", # GotoState
     "8233D7A0", # PushState
     "8233DA68", # PopState
@@ -503,6 +506,19 @@ functions = [
     "825FC958", # AActor::PreBeginPlay
     "825FC840", # AActor::PostBeginPlay
     "8236C428", # UObject::InitExecution
+    "825AD790", # AActor::execSetTickIsDisabled
+    "824A7A98", # AActor::SetTickIsDisabled
+    "825AF568", # AActor::execIsInPersistentLevel
+    "8252E0D8", # USequenceOp::execActivateOutputLink
+    "8293BB18", # USubsystemManager::execGetSubsystem
+    "8293BA98", # USubsystemManager::GetSubsystem
+    "82578868", # the engine's subsystem manager
+    "82597F38", # APawn::execIsHumanControlled
+    "82882AD0", # AActor::GetAPlayerController
+    "8259A328", # APlayerController::execGetPlayerControllerFromNetId
+    "82AB2E50", # AAIControllerCommon::execGetGameBridge
+    "82AB4988", # AAIControllerCommon::GetGameBridge
+    "82B8EDE8", # ASHGameInfo::execGetSpecialEffectsManager
 ]
 # Partly: putting (825F88E8), turning (825F8CD8), removing (825F78F0, 82761F68) and making (825F7170) an actor stop when others are near,
 # at levels with walls, volumes (825FDF98), pushing actors, solid bodies (82771CB8, 82771D78) and at classes with functions of their own for it.

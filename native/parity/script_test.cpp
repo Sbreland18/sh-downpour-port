@@ -422,7 +422,13 @@ namespace
             }
             for (ScriptObject* o : m_defaults)
                 Remember(*o);
+            m_world.is_there = [this](const ScriptObject& o) { return m_to_guest.contains(&o); };
             m_engine.engine = ObjectFrom(kEngine);
+            // 82578868: lwz r3,1436(r3) / 8293BA98: four lists of 44-byte places, the subsystem at 32
+            if (const uint32_t manager = Read32(Read32(kEngine) + 1436))
+                for (uint32_t list = manager + 60; list < manager + 60 + 4 * 16; list += 16)
+                    for (uint32_t i = 0; i < Read32(list + 4); i++)
+                        m_engine.subsystems.push_back(ObjectFrom(Read32(list) + 44 * i + 32));
             m_engine.playing = Read32(0x837A0FEC) != 0; // 824A5958: lis r10,-31878 / lwz r10,4076(r10)
             // 823D0DB0: the world's levels at 68, a level's actors at 60, 296 the first that may move, 676 leaving; a switch
             // for the leaving ones' actors at 0x837A0FF8.
@@ -469,6 +475,14 @@ namespace
         {
             const Native::DefinitionId primitive = m_program.Find(u"Engine.PrimitiveComponent");
             const auto number = [](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
+            // 8267A3F8: each search takes the next number and leaves it in the components that it has seen. The game went on while its
+            // memory was saved, so a component may have a number that is still to come, and the original would pass over it.
+            constexpr uint32_t kSearches = 0x83735E08;
+            uint32_t last = Read32(kSearches);
+            for (const auto& [guest, native] : objects)
+                if (m_program.IsA(native->type->id, primitive))
+                    last = std::max(last, Read32(guest + 204));
+            Write32(kSearches, last);
             for (const auto& [guest, native] : objects)
                 if (m_program.IsA(native->type->id, primitive) && Read32(guest + 304) != 0)
                 {
@@ -833,6 +847,8 @@ namespace
         // Matches the new objects of both sides, so that references to them can be compared.
         std::string PairNewObjects()
         {
+            // The original makes empty packages for the parts of a path that it does not find; nothing uses them.
+            std::erase_if(g_new_objects, [&](uint32_t o) { return Plain(GuestPath(Read32(o + 52))) == "Core.Package"; });
             std::vector<ScriptObject*> made;
             for (const ScriptObject& o : m_world.Made())
                 made.push_back(const_cast<ScriptObject*>(&o));
@@ -901,6 +917,22 @@ namespace
                         it->second.push_back(o);
             return it->second;
         }
+
+        // The path of an object or of a class, now and then in the other ways to write it.
+        std::u16string PathToFind()
+        {
+            const ScriptObject& o = *m_defaults[Pick(uint32_t(m_defaults.size()))];
+            m_to_find = Pick(3) ? &o : nullptr;
+            std::u16string path = m_to_find ? o.path : m_program.Path(o.type->id);
+            if (Pick(4) == 0)
+                for (char16_t& c : path)
+                    c = c >= u'a' && c <= u'z' ? char16_t(c - 32) : c;
+            if (Pick(4) == 0)
+                path = u"Thing'" + path + u"'";
+            return path;
+        }
+
+        const ScriptObject* m_to_find = nullptr;
 
         // Classes at random are mostly ones that a script cannot make; three times out of four it is one that it can.
         void ChooseToMake(size_t parameter, const ObjectVariable& v, std::byte* to)
@@ -1062,6 +1094,7 @@ namespace
             if (m_about_states)
                 ChooseStateNames(self);
             std::string shown;
+            m_to_find = nullptr;
             g_arena = kArena;
             const uint32_t outer = Allocate(0x2000), code = Allocate(0x800), result_at = Allocate(0x800);
             uint32_t at = code;
@@ -1081,6 +1114,15 @@ namespace
                     for (uint32_t k = 0; k < v.count; k++)
                     {
                         Fill(v, block.data + v.offset + size_t(k) * v.element_size, 0);
+                        if (v.type == VariableType::String && (name == "Core.Object.FindObject" || name == "Core.Object.DynamicLoadObject") && Pick(5))
+                            As<std::u16string>(block.data + v.offset) = PathToFind();
+                        if (v.type == VariableType::Class && m_to_find && Pick(4)) // a class that it is of
+                        {
+                            const Native::ObjectType* t = m_to_find->type;
+                            for (uint32_t up = Pick(3); up && t->parent; up--)
+                                t = t->parent;
+                            As<ScriptObject*>(block.data + v.offset) = m_world.Refer(t->id.package, t->id.object);
+                        }
                         if (name == "Engine.Actor.Spawn")
                             ChooseToMake(i, v, block.data + v.offset);
                         Export(v, block.data + v.offset + size_t(k) * v.element_size, outer + Guest(v).offset + k * Guest(v).element_size);
@@ -1167,7 +1209,7 @@ namespace
             if (!failed)
                 failed = run(f, outer, code);
             g_watching = false;
-            if (f.result && name.starts_with("Engine.Actor.") && (name.ends_with("Trace") || name.ends_with("Component")))
+            if (f.result && ((name.starts_with("Engine.Actor.") && (name.ends_with("Trace") || name.ends_with("Component"))) || name.ends_with("Object")))
                 m_met[name] += Read32(result_at) != 0;
 
             bool same = true;

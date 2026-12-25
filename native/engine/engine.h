@@ -43,6 +43,7 @@ namespace Native
     {
         ScriptObject* engine = nullptr;
         std::vector<Level> levels; // the first is the persistent one
+        std::vector<ScriptObject*> subsystems; // in the order in which the engine looks through them
         ScriptObject* current = nullptr; // the level that new actors go to, unless their owner is in another
         bool ticked = false;       // which half of a tick it is, as actors note it (bTicked)
         bool bodies = false;       // there is a world of solid bodies

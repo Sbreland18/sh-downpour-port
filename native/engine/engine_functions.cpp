@@ -478,6 +478,51 @@ namespace Native
             machine.Register(u"Engine.Pawn.SetDesiredRotation", [](NativeCall& call) { call.Return(SetDesiredRotation(call)); }); // 82596E78
             machine.Register(u"Engine.Pawn.ClearPathStep", [](NativeCall&) {}); // VERIFIED_NOOP: 825984C0 calls function 1020, 82A0BD40, which only returns
             machine.Register(u"Engine.SequenceOp.LinkedVariables", LoopLinked);
+            machine.Register(u"Engine.SequenceOp.ActivateOutputLink", [](NativeCall& call) { // 8252E0D8
+                const int32_t i = call.Get<int32_t>(0);
+                const ScriptArray& links = Field<ScriptArray>(call.machine, *call.self, u"OutputLinks");
+                if (i < 0 || i >= links.count)
+                    return call.Return(false);
+                const Members link = InList(call.machine, *call.self, u"OutputLinks", links, i);
+                const bool open = !link.Get<bool>(u"bDisabled");
+                if (open)
+                    link.Get<bool>(u"bHasImpulse") = true;
+                call.Return(open);
+            });
+            machine.Register(u"Engine.SubsystemManager.GetSubsystem", [&state](NativeCall& call) { // 8293BB18, 8293BA98
+                const ScriptObject* cls = call.Get<ScriptObject*>(0);
+                for (ScriptObject* s : state.subsystems)
+                    if (s && (!cls || (cls->stored && call.machine.Program().IsA(call.machine.Use(s)->type->id, cls->stored))))
+                        return call.Return(s);
+                call.Return(static_cast<ScriptObject*>(nullptr));
+            });
+            machine.Register(u"Engine.Pawn.IsHumanControlled", [](NativeCall& call) { // 82597F38; function 732 says whether it is a player's
+                ScriptObject* controller = call.Get<ScriptObject*>(0);
+                if (!controller)
+                    controller = Field<ScriptObject*>(call.machine, *call.self, u"Controller");
+                call.Return(controller && call.machine.Program().IsA(call.machine.Use(controller)->type->id, call.machine.Program().Find(u"Engine.PlayerController")));
+            });
+            machine.Register(u"Engine.PlayerController.GetPlayerControllerFromNetId", [&state](NativeCall& call) { // 8259A328
+                ScriptMachine& m = call.machine;
+                if (state.levels.empty() || state.levels[0].actors.empty() || !state.levels[0].actors[0])
+                    throw NotWritten("players without a world");
+                const auto wanted = call.Get<std::array<uint32_t, 2>>(0);
+                for (ScriptObject* c = Field<ScriptObject*>(m, *state.levels[0].actors[0], u"ControllerList"); c; c = Field<ScriptObject*>(m, *c, u"NextController"))
+                    if (m.Program().IsA(m.Use(c)->type->id, m.Program().Find(u"Engine.PlayerController")))
+                        if (ScriptObject* about = Field<ScriptObject*>(m, *c, u"PlayerReplicationInfo"); about && Field<std::array<uint32_t, 2>>(m, *about, u"UniqueId") == wanted)
+                            return call.Return(c);
+                call.Return(static_cast<ScriptObject*>(nullptr));
+            });
+            machine.Register(u"Engine.Actor.IsInPersistentLevel", [&state](NativeCall& call) { // 825AF568
+                ScriptMachine& m = call.machine;
+                if (!state.levels.empty() && Field<ScriptObject*>(m, *call.self, u"Outer") == state.levels[0].object)
+                    return call.Return(true);
+                if (ScriptObject* world = call.Get<bool>(0) ? Field<ScriptObject*>(m, *call.self, u"WorldInfo") : nullptr; world && Field<ScriptArray>(m, *world, u"StreamingLevels").count > 0)
+                    throw NotWritten("whether an actor is in the first streamed level");
+                call.Return(false);
+            });
+            for (const auto& [path, name] : { std::pair{ u"OurGameAICommon.AIControllerCommon.GetGameBridge", u"m_GameBridge" }, std::pair{ u"SHGame.SHGameInfo.GetSpecialEffectsManager", u"SHSpecialEffects" } }) // 82AB2E50, 82B8EDE8
+                machine.Register(path, [name](NativeCall& call) { call.Return(Field<ScriptObject*>(call.machine, *call.self, name)); });
             machine.Register(u"Engine.DataStoreClient.FindDataStore", [](NativeCall& call) { // 82535578
                 call.Return(FindDataStore(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<ScriptObject*>(1)));
             });
