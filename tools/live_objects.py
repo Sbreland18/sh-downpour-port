@@ -64,6 +64,7 @@ class Memory:
 class Objects:
     def __init__(self, memory):
         self.m = memory
+        self.known = {}
         # Every object knows its own index in the engine's list, so the list is the array where they agree.
         self.table, self.count = self.find()
 
@@ -116,6 +117,79 @@ class Objects:
                 if c.endswith('Property'):
                     yield ' %s %s %d %d %d %08X' % (c, self.name(child), m.word(child + 84), m.word(child + 68), m.word(child + 64), m.word(child + 116) if c == 'BoolProperty' else 0)
                 child = m.word(child + 60)
+
+    def text(self, p):
+        """An engine string: characters, count with the closing zero, room."""
+        data, count = self.m.word(p), self.m.word(p + 4)
+        if not count:
+            return ''
+        at = self.m.at(data, 2 * count)
+        return self.m.data[at:at + 2 * count - 2].decode('utf-16-be', 'replace')
+
+    def variables(self, type_):
+        """(name, kind, offset, element size, count, flags, bit or detail, property) of a type and its parents."""
+        if type_ not in self.known:
+            m, out, t = self.m, [], type_
+            while t:
+                child = m.word(t + 68)
+                while child:
+                    kind = self.kind(child)
+                    if kind.endswith('Property'):
+                        flags = m.word(child + 72) << 32 | m.word(child + 76)
+                        out.append((self.name(child), kind, m.word(child + 84), m.word(child + 68), m.word(child + 64), flags, m.word(child + 116), child))
+                    child = m.word(child + 60)
+                t = m.word(t + 64)
+            self.known[type_] = out
+        return self.known[type_]
+
+    def values(self, type_, p, prefix='', flags=0):
+        """Every value that is not zero, empty or none, as NativePackageList --defaults prints it, with the flags of all
+        variables it is in."""
+        for name, kind, offset, size, count, own, detail, _ in self.variables(type_):
+            for i in range(count):
+                yield from self.value(kind, detail, size, p + offset + i * size, prefix + name + ('[%d]' % i if count > 1 else ''), flags | own)
+
+    def value(self, kind, detail, size, p, at, flags):
+        m = self.m
+        if kind == 'StructProperty':
+            yield from self.values(detail, p, at + '.', flags)
+            return
+        if kind == 'ArrayProperty':
+            data, count = m.word(p), m.word(p + 4)
+            if count:
+                yield at + '#', str(count), flags
+                inner = self.kind(detail)
+                size = m.word(detail + 68)
+                for i in range(count):
+                    yield from self.value(inner, m.word(detail + 116), size, data + i * size, '%s[%d]' % (at, i), flags | m.word(detail + 72) << 32 | m.word(detail + 76))
+            return
+        if kind == 'MapProperty':
+            return
+        zero = ('0', '00000000', 'None', '""', 'None:None')
+        if kind == 'ByteProperty':
+            v = str(m.data[m.at(p, 1)])
+        elif kind == 'IntProperty':
+            v = str(struct.unpack_from('>i', m.data, m.at(p))[0])
+        elif kind == 'BoolProperty':
+            v = str(int(bool(m.word(p) & detail)))
+        elif kind == 'FloatProperty':
+            v = '%08x' % m.word(p)
+        elif kind == 'NameProperty':
+            v = m.name(m.word(p), m.word(p + 4))
+        elif kind == 'StrProperty':
+            v = '"' + ''.join(c if 32 <= ord(c) < 127 else '?' for c in self.text(p)) + '"'
+        elif kind == 'DelegateProperty':
+            v = (self.path(m.word(p)) or 'None') + ':' + m.name(m.word(p + 4), m.word(p + 8))
+        else:
+            v = self.path(m.word(p)) or 'None'
+        if v not in zero:
+            yield at, v, flags
+
+    def defaults(self):
+        for p in self.all():
+            path = self.path(p)
+            if '.Default__' in path:
+                yield path, self.kind(p), self.values(self.m.word(p + 52), p)
 
 
 def main():

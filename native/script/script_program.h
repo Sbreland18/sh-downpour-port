@@ -44,8 +44,16 @@ namespace Native
         // Reads all definitions of the package, named as other packages call it ("Core"). False with a message in `error`.
         bool Add(std::u16string name, Package package, std::string& error);
 
-        // "Core.Object.Vector".
+        // The definition at a path ("Core.Object.Vector"); none for objects that are not definitions.
         DefinitionId Find(const std::u16string& path) const;
+        // Any object of the packages, definition or not.
+        DefinitionId FindObject(const std::u16string& path) const;
+        uint32_t PackageCount() const { return uint32_t(m_packages.size()); }
+        const Package& PackageAt(uint32_t index) const { return m_packages[index]; }
+        // A type's own variables, in declared order.
+        std::vector<DefinitionId> Variables(DefinitionId type) const;
+        // Whether a class is another or comes from it.
+        bool IsA(DefinitionId type, DefinitionId parent) const;
         // What a reference in one of the packages means; none for 0 and for objects that no package declares.
         DefinitionId Resolve(uint32_t package, ObjectReference reference) const;
         const Definition& Get(DefinitionId id) const { return m_definitions.at(id); }

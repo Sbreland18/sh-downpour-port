@@ -214,6 +214,12 @@ namespace Native
         };
     }
 
+    std::optional<VariableType> VariableTypeFromName(std::u16string_view name)
+    {
+        const TypeName* t = FindType(name);
+        return t ? std::optional(t->type) : std::nullopt;
+    }
+
     bool IsDefinition(const Package& package, const PackageExport& object)
     {
         const std::u16string c = package.ClassName(object);

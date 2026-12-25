@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -28,6 +29,9 @@ namespace Native
     {
         Byte, Int, Bool, Float, Object, Component, Class, Interface, Name, String, Array, Map, Structure, Delegate,
     };
+
+    // From the class of the variable's object, "IntProperty" and so on.
+    std::optional<VariableType> VariableTypeFromName(std::u16string_view name);
 
     struct VariableDefinition
     {

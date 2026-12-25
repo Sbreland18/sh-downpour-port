@@ -1,12 +1,13 @@
 // Reads packages and prints one line for each: a check of the native reader against tools/upk.py
 // (tools/check_packages.py), and a quick look at a package. With --objects it lists what is inside.
 //
-// Usage: NativePackageList [--objects] [--scripts] [--layouts] <package or folder>...
+// Usage: NativePackageList [--objects] [--scripts] [--layouts] [--defaults] <package or folder>...
 // --scripts decodes all script code and definitions instead, and prints how much there is and what could not be decoded.
 // --layouts prints where each variable of each type sits, as tools/live_objects.py does for the running original
-// (tools/check_layouts.py compares the two).
+// (tools/check_layouts.py compares the two); --defaults does the same with the values of the classes' default objects.
 
 #include "definitions.h"
+#include "objects.h"
 #include "package.h"
 #include "script_code.h"
 #include "script_program.h"
@@ -143,9 +144,99 @@ namespace
     }
 }
 
+namespace
+{
+    // One line for each value that is not zero, empty or none: "name value", with members as a.b and elements as a[1].
+    void PrintValue(const Native::NameTable& names, const std::string& at, const Native::ObjectVariable& v, const std::byte* p);
+
+    void PrintValues(const Native::NameTable& names, const std::string& at, const Native::ObjectType& type, const std::byte* p)
+    {
+        for (const Native::ObjectType* t = &type; t; t = t->parent)
+            for (const auto& v : t->variables)
+                for (uint32_t i = 0; i < v.count; i++)
+                    PrintValue(names, at + Printable(names.Text(v.name)) + (v.count > 1 ? "[" + std::to_string(i) + "]" : ""), v, p + v.offset + size_t(i) * v.element_size);
+    }
+
+    void PrintValue(const Native::NameTable& names, const std::string& at, const Native::ObjectVariable& v, const std::byte* p)
+    {
+        using Native::VariableType;
+        const auto get = [&]<typename T>(const T*) -> const T& { return *reinterpret_cast<const T*>(p); };
+        std::string value;
+        switch (v.type)
+        {
+        case VariableType::Byte: value = std::to_string(get(static_cast<uint8_t*>(nullptr))); break;
+        case VariableType::Int: value = std::to_string(get(static_cast<int32_t*>(nullptr))); break;
+        case VariableType::Bool: value = get(static_cast<bool*>(nullptr)) ? "1" : "0"; break;
+        case VariableType::Float:
+        {
+            char text[16];
+            std::snprintf(text, sizeof(text), "%08x", get(static_cast<uint32_t*>(nullptr)));
+            value = text;
+            break;
+        }
+        case VariableType::Name: value = Printable(names.Text(get(static_cast<Native::ScriptName*>(nullptr)))); break;
+        case VariableType::String: value = '"' + Printable(get(static_cast<std::u16string*>(nullptr))) + '"'; break;
+        case VariableType::Delegate:
+        {
+            const auto& d = get(static_cast<Native::ScriptDelegate*>(nullptr));
+            value = (d.object ? Printable(d.object->path) : "None") + ":" + Printable(names.Text(d.function));
+            break;
+        }
+        case VariableType::Structure: PrintValues(names, at + ".", *v.structure, p); return;
+        case VariableType::Array:
+        {
+            const auto& a = get(static_cast<Native::ScriptArray*>(nullptr));
+            if (a.count)
+                std::printf(" %s# %d\n", at.c_str(), a.count);
+            for (int32_t i = 0; i < a.count; i++)
+                PrintValue(names, at + "[" + std::to_string(i) + "]", *v.element, a.data + size_t(i) * v.element->element_size);
+            return;
+        }
+        case VariableType::Map: return;
+        default:
+        {
+            const Native::ScriptObject* o = get(static_cast<Native::ScriptObject**>(nullptr));
+            value = o ? Printable(o->path) : "None";
+        }
+        }
+        if (value != "0" && value != "00000000" && value != "None" && value != "\"\"" && value != "None:None")
+            std::printf(" %s %s\n", at.c_str(), value.c_str());
+    }
+
+    // The default objects of all classes and what is inside them.
+    int PrintDefaults(Native::ScriptProgram& program)
+    {
+        int failed = 0;
+        Native::ObjectWorld world(program);
+        for (uint32_t p = 0; p < program.PackageCount(); p++)
+            for (size_t i = 0; i < program.PackageAt(p).Exports().size(); i++)
+            {
+                const std::u16string path = program.Path({ p, Native::ObjectReference(i + 1) });
+                if (path.find(u".Default__") == std::u16string::npos)
+                    continue;
+                try
+                {
+                    const Native::ScriptObject* o = world.Load(path);
+                    if (!o->type)
+                        continue;
+                    std::printf("object %s\n", Printable(path).c_str());
+                    if (o->engine_data)
+                        std::printf(" (engine data) %zu\n", o->engine_data);
+                    PrintValues(world.Names(), "", *o->type, o->data);
+                }
+                catch (const std::exception& e)
+                {
+                    std::fprintf(stderr, "%s: %s\n", Printable(path).c_str(), e.what());
+                    failed++;
+                }
+            }
+        return failed;
+    }
+}
+
 int main(int argc, char** argv)
 {
-    bool objects = false, scripts = false, layouts = false;
+    bool objects = false, scripts = false, layouts = false, defaults = false;
     Native::ScriptProgram program;
     ScriptCount count;
     std::vector<std::filesystem::path> files;
@@ -157,6 +248,8 @@ int main(int argc, char** argv)
             scripts = true;
         else if (!std::strcmp(argv[i], "--layouts"))
             layouts = true;
+        else if (!std::strcmp(argv[i], "--defaults"))
+            defaults = true;
         else if (std::filesystem::is_directory(argv[i]))
         {
             for (const auto& e : std::filesystem::recursive_directory_iterator(argv[i]))
@@ -178,7 +271,7 @@ int main(int argc, char** argv)
             failed++;
             continue;
         }
-        if (layouts)
+        if (layouts || defaults)
         {
             if (!program.Add(file.stem().u16string(), std::move(*package), error))
             {
@@ -215,6 +308,8 @@ int main(int argc, char** argv)
     }
     if (layouts)
         failed += PrintLayouts(program);
+    if (defaults)
+        failed += PrintDefaults(program);
     if (scripts)
     {
         std::printf("%zu blocks of script (%zu not empty), %zu instructions, %zu not decoded\nkinds:", count.blocks, count.with_code, count.instructions, count.failed);

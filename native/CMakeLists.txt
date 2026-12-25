@@ -7,6 +7,7 @@ add_library(DownpourNative STATIC
     core/vector_math.cpp
     package/package.cpp
     script/definitions.cpp
+    script/objects.cpp
     script/script_code.cpp
     script/script_program.cpp
     "${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.cpp" # host code without guest dependencies

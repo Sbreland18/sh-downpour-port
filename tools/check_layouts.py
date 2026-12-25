@@ -9,6 +9,7 @@ here, by a run of ten seconds without a window, and deleted afterwards. Exit 77 
 import os, shutil, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_defaults
 import live_objects
 
 
@@ -73,7 +74,8 @@ def compare(exe, game, memory):
                 break
     print('from', len(paths), 'packages:', same, 'types and', variables, 'variables the same,', len(different), 'types different,', len(missing), 'not in the packages')
     print('not in the packages:', *[' '.join(k) for k in missing[:20]])
-    return 1 if different or out.returncode or not same else 0
+    values = check_defaults.compare(exe, paths, memory)
+    return 1 if different or out.returncode or not same or values else 0
 
 
 if __name__ == '__main__':

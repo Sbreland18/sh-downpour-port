@@ -1,0 +1,529 @@
+#include "objects.h"
+
+#include "byte_reader.h"
+
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <new>
+
+namespace Native
+{
+    namespace
+    {
+        constexpr int kMaximumDepth = 64; // of structures and arrays in each other
+
+        // sub_82323CA0: members of a bare structure that are not stored. Transient ones are, in cooked packages.
+        constexpr uint64_t kNativeOnly = 0x1000;
+
+        std::u16string Folded(std::u16string text)
+        {
+            for (char16_t& c : text)
+                if (c >= u'A' && c <= u'Z')
+                    c = char16_t(c + 32);
+            return text;
+        }
+
+        uint32_t RoundUp(uint32_t value, uint32_t alignment) { return (value + alignment - 1) & ~(alignment - 1); }
+
+        template <typename T> T& As(std::byte* value) { return *std::launder(reinterpret_cast<T*>(value)); }
+        template <typename T> const T& As(const std::byte* value) { return *std::launder(reinterpret_cast<const T*>(value)); }
+
+        // Calls `use` with a null pointer of the type that holds the value; not for Structure.
+        template <typename Use> auto WithType(VariableType type, Use use)
+        {
+            switch (type)
+            {
+            case VariableType::Byte: return use(static_cast<uint8_t*>(nullptr));
+            case VariableType::Int: return use(static_cast<int32_t*>(nullptr));
+            case VariableType::Bool: return use(static_cast<bool*>(nullptr));
+            case VariableType::Float: return use(static_cast<float*>(nullptr));
+            case VariableType::Name: return use(static_cast<ScriptName*>(nullptr));
+            case VariableType::String: return use(static_cast<std::u16string*>(nullptr));
+            case VariableType::Array: return use(static_cast<ScriptArray*>(nullptr));
+            case VariableType::Delegate: return use(static_cast<ScriptDelegate*>(nullptr));
+            case VariableType::Map: return use(static_cast<std::byte*>(nullptr));
+            default: return use(static_cast<ScriptObject**>(nullptr));
+            }
+        }
+
+        std::byte* Allocate(size_t size, size_t alignment) { return static_cast<std::byte*>(::operator new(size, std::align_val_t(alignment))); }
+        void Release(std::byte* memory, size_t alignment) { ::operator delete(memory, std::align_val_t(alignment)); }
+
+        // Values of class and component variables are stored as plain objects.
+        VariableType StoredType(VariableType type)
+        {
+            return type == VariableType::Class || type == VariableType::Component ? VariableType::Object : type;
+        }
+
+        struct DepthError : FormatError
+        {
+            DepthError() : FormatError("values too deep in each other") {}
+        };
+    }
+
+    uint32_t NameTable::Index(const std::u16string& text)
+    {
+        const auto [it, added] = m_index.try_emplace(Folded(text), uint32_t(m_texts.size()));
+        if (added)
+            m_texts.push_back(text);
+        return it->second;
+    }
+
+    std::u16string NameTable::Text(ScriptName name) const
+    {
+        std::u16string text = m_texts[name.index];
+        if (name.number != 0)
+        {
+            text += u'_';
+            for (const char c : std::to_string(name.number - 1))
+                text += char16_t(c);
+        }
+        return text;
+    }
+
+    void ConstructValue(const ObjectVariable& v, std::byte* value)
+    {
+        if (v.type == VariableType::Structure)
+            ConstructValues(*v.structure, value);
+        else
+            WithType(v.type, [&]<typename T>(T*) { ::new (value) T(); });
+    }
+
+    void DestroyValue(const ObjectVariable& v, std::byte* value)
+    {
+        if (v.type == VariableType::Structure)
+            DestroyValues(*v.structure, value);
+        else if (v.type == VariableType::Array)
+        {
+            ResizeArray(*v.element, As<ScriptArray>(value), 0);
+            if (As<ScriptArray>(value).data)
+                Release(As<ScriptArray>(value).data, v.element->alignment);
+        }
+        else
+            WithType(v.type, [&]<typename T>(T*) { std::destroy_at(&As<T>(value)); });
+    }
+
+    void CopyValue(const ObjectVariable& v, std::byte* to, const std::byte* from)
+    {
+        if (v.type == VariableType::Structure)
+            CopyValues(*v.structure, to, from);
+        else if (v.type == VariableType::Array)
+        {
+            const ScriptArray& source = As<ScriptArray>(from);
+            ScriptArray& target = As<ScriptArray>(to);
+            ResizeArray(*v.element, target, source.count);
+            for (int32_t i = 0; i < source.count; i++)
+                CopyValue(*v.element, target.data + size_t(i) * v.element->element_size, source.data + size_t(i) * v.element->element_size);
+        }
+        else
+            WithType(v.type, [&]<typename T>(T*) { As<T>(to) = As<T>(from); });
+    }
+
+    namespace
+    {
+        template <typename Use> void EachValue(const ObjectType& type, Use use)
+        {
+            for (const ObjectType* t = &type; t; t = t->parent)
+                for (const ObjectVariable& v : t->variables)
+                    for (uint32_t i = 0; i < v.count; i++)
+                        use(v, size_t(v.offset) + size_t(i) * v.element_size);
+        }
+    }
+
+    void ConstructValues(const ObjectType& type, std::byte* values)
+    {
+        EachValue(type, [&](const ObjectVariable& v, size_t at) { ConstructValue(v, values + at); });
+    }
+    void DestroyValues(const ObjectType& type, std::byte* values)
+    {
+        EachValue(type, [&](const ObjectVariable& v, size_t at) { DestroyValue(v, values + at); });
+    }
+    void CopyValues(const ObjectType& type, std::byte* to, const std::byte* from)
+    {
+        EachValue(type, [&](const ObjectVariable& v, size_t at) { CopyValue(v, to + at, from + at); });
+    }
+
+    void ResizeArray(const ObjectVariable& element, ScriptArray& array, int32_t count)
+    {
+        const size_t size = element.element_size;
+        while (array.count > count)
+            DestroyValue(element, array.data + size_t(--array.count) * size);
+        if (count > array.capacity)
+        {
+            // Moving by copies keeps this to one set of rules for all types; arrays are sized once when they are loaded.
+            std::byte* data = Allocate(size_t(count) * size, element.alignment);
+            for (int32_t i = 0; i < array.count; i++)
+            {
+                ConstructValue(element, data + size_t(i) * size);
+                CopyValue(element, data + size_t(i) * size, array.data + size_t(i) * size);
+                DestroyValue(element, array.data + size_t(i) * size);
+            }
+            if (array.data)
+                Release(array.data, element.alignment);
+            array.data = data;
+            array.capacity = count;
+        }
+        for (; array.count < count; array.count++)
+            ConstructValue(element, array.data + size_t(array.count) * size);
+    }
+
+    ObjectWorld::~ObjectWorld()
+    {
+        for (ScriptObject& o : m_objects)
+            if (o.data)
+            {
+                DestroyValues(*o.type, o.data);
+                Release(o.data, o.type->alignment);
+            }
+    }
+
+    void ObjectWorld::SetVariable(ObjectVariable& v, uint32_t package, const VariableDefinition& d)
+    {
+        v.type = d.type;
+        v.flags = d.flags;
+        if (d.count < 0 || d.count > 0x10000)
+            throw FormatError("a fixed array of an impossible size");
+        v.count = uint32_t(d.count);
+        if (d.type == VariableType::Structure)
+        {
+            const DefinitionId s = m_program.Resolve(package, d.detail);
+            if (!s)
+                throw FormatError("a structure that no package declares");
+            v.structure = &Type(s);
+            v.alignment = v.structure->alignment;
+            v.element_size = RoundUp(v.structure->size, v.structure->alignment);
+        }
+        else
+            WithType(d.type, [&]<typename T>(T*) {
+                v.element_size = sizeof(T);
+                v.alignment = alignof(T);
+            });
+        if (d.type == VariableType::Array)
+        {
+            const DefinitionId e = m_program.Resolve(package, d.detail);
+            const auto* inner = e ? std::get_if<VariableDefinition>(&m_program.Get(e).what) : nullptr;
+            if (!inner || inner->type == VariableType::Array)
+                throw FormatError("a list without a type for its elements");
+            auto element = std::make_unique<ObjectVariable>();
+            element->id = e;
+            SetVariable(*element, e.package, *inner);
+            element->count = 1;
+            v.element = std::move(element);
+        }
+        if (d.type == VariableType::Byte && d.detail != 0)
+            if (const DefinitionId e = m_program.Resolve(package, d.detail))
+            {
+                v.names = std::get_if<EnumDefinition>(&m_program.Get(e).what);
+                v.names_package = e.package;
+            }
+    }
+
+    const ObjectType& ObjectWorld::Type(DefinitionId id)
+    {
+        if (const auto it = m_types.find(id); it != m_types.end())
+        {
+            if (!it->second)
+                throw FormatError("a type that contains itself");
+            return *it->second;
+        }
+        m_types.emplace(id, nullptr);
+        auto type = std::make_unique<ObjectType>();
+        type->id = id;
+        const Definition& d = m_program.Get(id);
+        if (const auto* s = std::get_if<StructureDefinition>(&d.what))
+            type->flags = s->flags;
+        if (d.parent != 0 && !std::holds_alternative<FunctionDefinition>(d.what))
+        {
+            const DefinitionId parent = m_program.Resolve(id.package, d.parent);
+            if (!parent)
+                throw FormatError("a parent that no package declares");
+            type->parent = &Type(parent);
+            type->size = type->parent->size;
+            type->alignment = type->parent->alignment;
+            type->by_name = type->parent->by_name;
+        }
+        for (const DefinitionId member : m_program.Variables(id))
+        {
+            ObjectVariable v;
+            v.id = member;
+            v.name = Name(member.package, m_program.PackageAt(member.package).Exports()[size_t(member.object) - 1].name);
+            SetVariable(v, id.package, std::get<VariableDefinition>(m_program.Get(member).what));
+            v.offset = RoundUp(type->size, v.alignment);
+            const uint64_t end = v.offset + uint64_t(v.element_size) * v.count;
+            if (end > 0x10000000)
+                throw FormatError("a type of an impossible size");
+            type->size = uint32_t(end);
+            type->alignment = std::max(type->alignment, v.alignment);
+            type->variables.push_back(std::move(v));
+        }
+        for (const ObjectVariable& v : type->variables)
+            type->by_name[v.name] = &v;
+        return *(m_types[id] = std::move(type));
+    }
+
+    ScriptName ObjectWorld::Name(uint32_t package, PackageName name)
+    {
+        if (m_package_names.size() <= package)
+            m_package_names.resize(package + 1);
+        const auto& texts = m_program.PackageAt(package).Names();
+        auto& known = m_package_names[package];
+        if (known.empty())
+            known.resize(texts.size(), ~0u);
+        if (name.index >= known.size())
+            throw FormatError("a name outside the table");
+        if (known[name.index] == ~0u)
+            known[name.index] = m_names.Index(texts[name.index]);
+        return { known[name.index], name.number };
+    }
+
+    ScriptObject* ObjectWorld::Refer(DefinitionId stored, std::u16string path)
+    {
+        ScriptObject*& known = m_by_path[Folded(path)];
+        if (!known)
+        {
+            known = &m_objects.emplace_back();
+            known->stored = stored;
+            known->path = std::move(path);
+        }
+        return known;
+    }
+
+    ScriptObject* ObjectWorld::Refer(uint32_t package, ObjectReference reference)
+    {
+        if (reference == 0)
+            return nullptr;
+        const Package& p = m_program.PackageAt(package);
+        if (reference > 0 ? size_t(reference) > p.Exports().size() : size_t(-int64_t(reference)) > p.Imports().size())
+            throw FormatError("an object outside the tables");
+        if (reference > 0)
+        {
+            const DefinitionId id{ package, reference };
+            return Refer(id, m_program.Path(id));
+        }
+        std::u16string path = p.Path(reference);
+        const DefinitionId id = m_program.FindObject(path);
+        return Refer(id, std::move(path));
+    }
+
+    ScriptObject* ObjectWorld::Load(const std::u16string& path)
+    {
+        const DefinitionId id = m_program.FindObject(path);
+        if (!id)
+            throw FormatError("no such object");
+        ScriptObject* object = Refer(id, m_program.Path(id));
+        Load(*object);
+        return object;
+    }
+
+    void ObjectWorld::LoadAll()
+    {
+        for (size_t i = 0; i < m_objects.size(); i++) // grows while it runs
+            Load(m_objects[i]);
+    }
+
+    void ObjectWorld::Load(ScriptObject& object)
+    {
+        if (object.loaded || !object.stored)
+            return;
+        if (std::find(m_loading.begin(), m_loading.end(), &object) != m_loading.end())
+            throw FormatError("an object that is its own template");
+        if (object.data)
+            throw FormatError("an object that could not be loaded before");
+        m_loading.push_back(&object);
+        struct Leave
+        {
+            std::vector<ScriptObject*>& stack;
+            ~Leave() { stack.pop_back(); }
+        } leave{ m_loading };
+
+        const uint32_t package = object.stored.package;
+        const Package& p = m_program.PackageAt(package);
+        const PackageExport& e = p.Exports()[size_t(object.stored.object) - 1];
+        const DefinitionId cls = e.object_class == 0 ? DefinitionId{} : m_program.Resolve(package, e.object_class);
+        if (!cls)
+        {
+            object.loaded = true; // a class, function or variable itself, or of a class without script
+            return;
+        }
+        const ObjectType& type = Type(cls);
+
+        // The template: the archetype if there is one; a class's default object starts from its parent class's.
+        const ScriptObject* from = nullptr;
+        constexpr uint64_t kClassDefault = 0x200;
+        if (e.archetype != 0)
+        {
+            ScriptObject* t = Refer(package, e.archetype);
+            Load(*t);
+            from = t;
+        }
+        else if (const DefinitionId parent = (e.object_flags & kClassDefault) ? (type.parent ? type.parent->id : DefinitionId{}) : cls)
+        {
+            const auto& c = std::get<ClassDefinition>(m_program.Get(parent).what);
+            if (c.default_object != 0)
+            {
+                ScriptObject* t = Refer(parent.package, c.default_object);
+                Load(*t);
+                from = t;
+            }
+        }
+        object.type = &type;
+        object.object_template = from;
+        object.data = Allocate(std::max<size_t>(type.size, 1), type.alignment);
+        ConstructValues(type, object.data);
+        if (from && from->data)
+            for (const ObjectType* t = from->type; t; t = t->parent)
+                if (m_program.IsA(cls, t->id))
+                {
+                    CopyValues(*t, object.data, from->data);
+                    break;
+                }
+
+        ByteReader in(p.Data(e));
+        // 823BA220, 82482A28: these two store a list of 16-bit numbers (their shadow map) before all else. Of a class's
+        // default object only the variables are stored.
+        if (!(e.object_flags & kClassDefault))
+            for (const char16_t* dominant : { u"Engine.DominantDirectionalLightComponent", u"Engine.DominantSpotLightComponent" })
+                if (const DefinitionId light = m_program.Find(dominant); light && m_program.IsA(cls, light))
+                    in.Skip(size_t(in.Count(2)) * 2);
+        // A component that is not itself a default object says first which class's default object it belongs to, and inside
+        // default objects also under which name.
+        if (!(e.object_flags & kClassDefault) && m_program.IsA(cls, m_program.Find(u"Core.Component")))
+        {
+            Refer(package, in.I32());
+            if (IsInDefaults(package, e.outer))
+                in.Skip(8);
+        }
+        in.U32(); // index for network play
+        ReadValues(in, package, type, object.data, 0);
+        object.engine_data = in.Left();
+        object.loaded = true;
+    }
+
+    // Whether an object is a class's default object or inside one.
+    bool ObjectWorld::IsInDefaults(uint32_t package, ObjectReference object) const
+    {
+        const auto& exports = m_program.PackageAt(package).Exports();
+        for (size_t steps = 0; object > 0 && steps <= exports.size(); steps++)
+        {
+            const PackageExport& e = exports[size_t(object) - 1];
+            if (e.object_flags & 0x200)
+                return true;
+            object = e.outer;
+        }
+        return false;
+    }
+
+    // Named values up to the name None. A value that no variable fits any more is passed over, as the original does.
+    void ObjectWorld::ReadValues(ByteReader& in, uint32_t package, const ObjectType& type, std::byte* to, int depth)
+    {
+        if (depth > kMaximumDepth)
+            throw DepthError();
+        const auto name = [&] {
+            const uint32_t index = in.U32();
+            return Name(package, { index, in.U32() });
+        };
+        for (;;)
+        {
+            const ScriptName n = name();
+            if (n == ScriptName{})
+                return;
+            const std::u16string type_name = m_names.Text(name());
+            const uint32_t size = in.U32(), index = in.U32();
+            ScriptName detail;
+            const auto stored = VariableTypeFromName(type_name);
+            if (!stored)
+                throw FormatError("a value of an unknown type");
+            if (*stored == VariableType::Structure || *stored == VariableType::Byte)
+                detail = name();
+            bool flag = false;
+            if (*stored == VariableType::Bool)
+                flag = in.Take(1)[0] != 0;
+            ByteReader value(in.Take(size));
+            const auto found = type.by_name.find(n);
+            if (found == type.by_name.end())
+                continue;
+            const ObjectVariable& v = *found->second;
+            if (StoredType(v.type) != StoredType(*stored) || index >= v.count)
+                continue;
+            std::byte* place = to + v.offset + size_t(index) * v.element_size;
+            if (v.type == VariableType::Bool)
+                As<bool>(place) = flag;
+            else if (v.type == VariableType::Byte && detail == ScriptName{})
+                As<uint8_t>(place) = value.Take(1)[0];
+            else
+                ReadValue(value, package, v, place, depth + 1);
+        }
+    }
+
+    // All members in the order of the original's list, which has a structure's own members before its parent's.
+    void ObjectWorld::ReadBare(ByteReader& in, uint32_t package, const ObjectType& type, std::byte* to, int depth)
+    {
+        if (depth > kMaximumDepth)
+            throw DepthError();
+        for (const ObjectType* t = &type; t; t = t->parent)
+            for (const ObjectVariable& v : t->variables)
+                if (!(v.flags & kNativeOnly))
+                    for (uint32_t i = 0; i < v.count; i++)
+                        ReadValue(in, package, v, to + v.offset + size_t(i) * v.element_size, depth + 1);
+    }
+
+    void ObjectWorld::ReadValue(ByteReader& in, uint32_t package, const ObjectVariable& v, std::byte* to, int depth)
+    {
+        if (depth > kMaximumDepth)
+            throw DepthError();
+        switch (v.type)
+        {
+        case VariableType::Byte:
+            if (v.names) // 8237B3E0: by name, and the last one (…_MAX) if the enum has no such name
+            {
+                const uint32_t index = in.U32();
+                const ScriptName n = Name(package, { index, in.U32() });
+                const auto& names = v.names->names;
+                size_t i = 0;
+                while (i < names.size() && !(Name(v.names_package, names[i]) == n))
+                    i++;
+                As<uint8_t>(to) = uint8_t(i < names.size() ? i : names.size() - 1);
+            }
+            else
+                As<uint8_t>(to) = in.Take(1)[0];
+            break;
+        case VariableType::Int: As<int32_t>(to) = in.I32(); break;
+        case VariableType::Float: As<float>(to) = std::bit_cast<float>(in.U32()); break;
+        case VariableType::Bool: As<bool>(to) = in.Take(1)[0] != 0; break; // 8237CC58: one byte
+        case VariableType::Name:
+        {
+            const uint32_t index = in.U32();
+            As<ScriptName>(to) = Name(package, { index, in.U32() });
+            break;
+        }
+        case VariableType::String: As<std::u16string>(to) = in.Text(); break;
+        case VariableType::Delegate: // 82384B88: the object, then the function's name
+        {
+            ScriptDelegate& d = As<ScriptDelegate>(to);
+            d.object = Refer(package, in.I32());
+            const uint32_t index = in.U32();
+            d.function = Name(package, { index, in.U32() });
+            break;
+        }
+        case VariableType::Array:
+        {
+            ScriptArray& a = As<ScriptArray>(to);
+            const uint32_t count = in.Count(1);
+            ResizeArray(*v.element, a, 0);
+            ResizeArray(*v.element, a, int32_t(count));
+            for (uint32_t i = 0; i < count; i++)
+                ReadValue(in, package, *v.element, a.data + size_t(i) * v.element->element_size, depth + 1);
+            break;
+        }
+        case VariableType::Structure:
+            if (v.structure->StoredBare())
+                ReadBare(in, package, *v.structure, to, depth + 1);
+            else
+                ReadValues(in, package, *v.structure, to, depth + 1);
+            break;
+        case VariableType::Map: break; // 82A0BD40: nothing is stored
+        default: As<ScriptObject*>(to) = Refer(package, in.I32()); break;
+        }
+    }
+}

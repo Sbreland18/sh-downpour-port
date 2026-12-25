@@ -42,3 +42,10 @@ state = "written"
 files = ["script/definitions.cpp", "script/script_program.cpp"]
 test = "native_layouts"
 functions = [] # compared as a whole: UStruct::Link (8231AE78) and the properties' Link functions
+
+[[subsystem]]
+name = "Objects and their stored values"
+state = "written"
+files = ["script/objects.cpp"]
+test = "native_layouts"
+functions = [] # compared as a whole: the readers of stored values (8231BC18, 8231BAB8) and the properties' own

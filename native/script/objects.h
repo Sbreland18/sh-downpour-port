@@ -1,0 +1,146 @@
+#pragma once
+// Script objects as the native game holds them: ordinary host memory, laid out for this machine (pointers of 8 bytes, a
+// bool for each Bool), described by the types that script_program.h reads. Objects are filled from the packages the way the
+// original fills them: a copy of the object's template, then the values that are stored because they differ.
+
+#include "byte_reader.h"
+#include "script_program.h"
+
+#include <cstddef>
+#include <deque>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace Native
+{
+    class ScriptObject;
+    struct ObjectType;
+
+    // A name in the program's own table, where capitals do not matter; `number` tells copies apart ("Actor_2" is 3).
+    struct ScriptName
+    {
+        uint32_t index = 0; // 0: None
+        uint32_t number = 0;
+        auto operator<=>(const ScriptName&) const = default;
+    };
+
+    class NameTable
+    {
+    public:
+        NameTable() { Index(u"None"); }
+        uint32_t Index(const std::u16string& text); // added if new
+        const std::u16string& Text(uint32_t index) const { return m_texts[index]; }
+        std::u16string Text(ScriptName name) const;
+
+    private:
+        std::unordered_map<std::u16string, uint32_t> m_index; // by the text in small letters
+        std::deque<std::u16string> m_texts;
+    };
+
+    // What the variables of each type are in memory:
+    //   Byte uint8_t, Int int32_t, Bool bool, Float float, Name ScriptName, String std::u16string, Array ScriptArray,
+    //   Object, Component, Class and Interface ScriptObject*, Delegate ScriptDelegate, Structure its members.
+    // The scripts' maps are only used by the engine's own code; the variable is an empty place.
+    struct ScriptArray
+    {
+        std::byte* data = nullptr;
+        int32_t count = 0, capacity = 0;
+    };
+
+    struct ScriptDelegate
+    {
+        ScriptObject* object = nullptr;
+        ScriptName function;
+    };
+
+    struct ObjectVariable
+    {
+        DefinitionId id;
+        ScriptName name;
+        VariableType type = VariableType::Int;
+        uint64_t flags = 0;
+        uint32_t count = 1, offset = 0, element_size = 0, alignment = 1;
+        const ObjectType* structure = nullptr;          // Structure
+        std::unique_ptr<const ObjectVariable> element;  // Array
+        const EnumDefinition* names = nullptr;          // Byte with an enum
+        uint32_t names_package = 0;                     // the package whose names the enum uses
+    };
+
+    struct ObjectType
+    {
+        static constexpr uint32_t kImmutable = 0x20, kImmutableWhenCooked = 0x80;
+
+        DefinitionId id;
+        const ObjectType* parent = nullptr;
+        uint32_t size = 0, alignment = 1;
+        uint32_t flags = 0; // of a structure
+        std::vector<ObjectVariable> variables; // its own; the parent's sit before them at the same offsets
+        std::map<ScriptName, const ObjectVariable*> by_name; // the parents' too
+
+        // Structures that are stored as their bare members, without names.
+        bool StoredBare() const { return (flags & (kImmutable | kImmutableWhenCooked)) != 0; }
+    };
+
+    class ScriptObject
+    {
+    public:
+        // Where the object is stored; `object` is 0 for one that no loaded package has, which is known by its path only.
+        DefinitionId stored;
+        std::u16string path;
+        const ObjectType* type = nullptr;          // null for the few classes that exist only in the engine
+        const ScriptObject* object_template = nullptr; // what it was copied from
+        std::byte* data = nullptr;
+        bool loaded = false;
+        size_t engine_data = 0; // bytes after the variables, which the class's own code reads
+    };
+
+    class ObjectWorld
+    {
+    public:
+        explicit ObjectWorld(ScriptProgram& program) : m_program(program) {}
+        ~ObjectWorld();
+        ObjectWorld(const ObjectWorld&) = delete;
+        ObjectWorld& operator=(const ObjectWorld&) = delete;
+
+        NameTable& Names() { return m_names; }
+        const ObjectType& Type(DefinitionId type);
+
+        // The object at a path ("Engine.Default__Actor"), with its variables loaded. Throws FormatError.
+        ScriptObject* Load(const std::u16string& path);
+        void Load(ScriptObject& object);
+        // Loads everything that loaded objects refer to and that a loaded package has.
+        void LoadAll();
+        const std::deque<ScriptObject>& Objects() const { return m_objects; }
+
+    private:
+        ScriptObject* Refer(uint32_t package, ObjectReference reference);
+        ScriptObject* Refer(DefinitionId stored, std::u16string path);
+        ScriptName Name(uint32_t package, PackageName name);
+        bool IsInDefaults(uint32_t package, ObjectReference object) const;
+        void SetVariable(ObjectVariable& variable, uint32_t package, const VariableDefinition& definition);
+
+        void ReadValues(ByteReader& in, uint32_t package, const ObjectType& type, std::byte* to, int depth);
+        void ReadBare(ByteReader& in, uint32_t package, const ObjectType& type, std::byte* to, int depth);
+        void ReadValue(ByteReader& in, uint32_t package, const ObjectVariable& variable, std::byte* to, int depth);
+
+        ScriptProgram& m_program;
+        NameTable m_names;
+        std::map<DefinitionId, std::unique_ptr<ObjectType>> m_types;
+        std::deque<ScriptObject> m_objects;
+        std::unordered_map<std::u16string, ScriptObject*> m_by_path;
+        std::vector<std::vector<uint32_t>> m_package_names; // each package's names in our table
+        std::vector<ScriptObject*> m_loading;
+    };
+
+    // Values of any type. Construct makes the zero value.
+    void ConstructValue(const ObjectVariable& variable, std::byte* value);
+    void DestroyValue(const ObjectVariable& variable, std::byte* value);
+    void CopyValue(const ObjectVariable& variable, std::byte* to, const std::byte* from);
+    void ConstructValues(const ObjectType& type, std::byte* values);
+    void DestroyValues(const ObjectType& type, std::byte* values);
+    void CopyValues(const ObjectType& type, std::byte* to, const std::byte* from);
+    void ResizeArray(const ObjectVariable& element, ScriptArray& array, int32_t count);
+}

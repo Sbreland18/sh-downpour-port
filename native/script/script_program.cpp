@@ -24,6 +24,18 @@ namespace Native
             return text;
         }
 
+        // The cooker also put copies of what a package needs from others into it. Their outermost object stands for the
+        // package they come from and is marked with the export flag 1.
+        std::u16string FullPath(const std::u16string& name, const Package& package, ObjectReference object)
+        {
+            const auto& exports = package.Exports();
+            ObjectReference root = object;
+            for (size_t steps = 0; steps < exports.size() && exports[size_t(root) - 1].outer > 0; steps++)
+                root = exports[size_t(root) - 1].outer;
+            const std::u16string path = package.Path(object);
+            return exports[size_t(root) - 1].export_flags & 1 ? path : name + u"." + path;
+        }
+
         // Sizes the properties' Link functions store at +68; the alignments are their function 93. A structure's come from
         // the structure itself.
         uint32_t ElementSize(VariableType type)
@@ -55,8 +67,8 @@ namespace Native
                 return false;
             definitions.emplace(DefinitionId{ index, ObjectReference(i + 1) }, std::move(*d));
         }
-        for (const auto& [id, d] : definitions)
-            m_by_path.emplace(Folded(name + u"." + package.Path(id.object)), id);
+        for (size_t i = 0; i < package.Exports().size(); i++)
+            m_by_path.emplace(Folded(FullPath(name, package, ObjectReference(i + 1))), DefinitionId{ index, ObjectReference(i + 1) });
         m_definitions.merge(definitions);
         m_names.push_back(std::move(name));
         m_packages.push_back(std::move(package));
@@ -64,6 +76,40 @@ namespace Native
     }
 
     DefinitionId ScriptProgram::Find(const std::u16string& path) const
+    {
+        const DefinitionId id = FindObject(path);
+        return m_definitions.contains(id) ? id : DefinitionId{};
+    }
+
+    std::vector<DefinitionId> ScriptProgram::Variables(DefinitionId type) const
+    {
+        std::vector<DefinitionId> variables;
+        size_t steps = 0;
+        for (ObjectReference child = Get(type).first_child; child != 0;)
+        {
+            const DefinitionId id = Resolve(type.package, child);
+            if (!id || id.package != type.package || Export(id).outer != type.object || steps++ > m_definitions.size())
+                break; // 8231AF50: cmplw cr6,r9,r20 (the member's owner), else the list has left this type
+            const Definition& member = Get(id);
+            child = member.next;
+            if (std::holds_alternative<VariableDefinition>(member.what))
+                variables.push_back(id);
+        }
+        return variables;
+    }
+
+    bool ScriptProgram::IsA(DefinitionId type, DefinitionId parent) const
+    {
+        for (size_t steps = 0; type && steps <= m_definitions.size(); steps++)
+        {
+            if (type == parent)
+                return true;
+            type = Resolve(type.package, Get(type).parent);
+        }
+        return false;
+    }
+
+    DefinitionId ScriptProgram::FindObject(const std::u16string& path) const
     {
         const auto it = m_by_path.find(Folded(path));
         return it == m_by_path.end() ? DefinitionId{} : it->second;
@@ -77,7 +123,7 @@ namespace Native
         return m_definitions.contains(id) ? id : DefinitionId{};
     }
 
-    std::u16string ScriptProgram::Path(DefinitionId id) const { return m_names[id.package] + u"." + m_packages[id.package].Path(id.object); }
+    std::u16string ScriptProgram::Path(DefinitionId id) const { return FullPath(m_names[id.package], m_packages[id.package], id.object); }
     std::u16string ScriptProgram::Name(DefinitionId id) const { return m_packages[id.package].Text(Export(id).name); }
     std::u16string ScriptProgram::Kind(DefinitionId id) const { return m_packages[id.package].ClassName(Export(id)); }
 
@@ -110,17 +156,9 @@ namespace Native
         }
 
         const VariablePlace* previous_bool = nullptr;
-        size_t steps = 0;
-        for (ObjectReference child = d.first_child; child != 0;)
+        for (const DefinitionId id : Variables(type))
         {
-            const DefinitionId id = Resolve(type.package, child);
-            if (!id || id.package != type.package || Export(id).outer != type.object || steps++ > m_definitions.size())
-                break; // 8231AF50: cmplw cr6,r9,r20 (the member's owner), else the list has left this type
-            const Definition& member = Get(id);
-            child = member.next;
-            const auto* v = std::get_if<VariableDefinition>(&member.what);
-            if (!v)
-                continue;
+            const auto* v = &std::get<VariableDefinition>(Get(id).what);
             VariablePlace place;
             place.variable = id;
             place.count = uint32_t(v->count);
