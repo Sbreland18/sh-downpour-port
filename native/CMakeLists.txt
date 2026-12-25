@@ -11,6 +11,7 @@ add_library(DownpourNative STATIC
     engine/actor_moves.cpp
     engine/actor_tick.cpp
     engine/films.cpp
+    engine/sounds.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
     engine/components.cpp

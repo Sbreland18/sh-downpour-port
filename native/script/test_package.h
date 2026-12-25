@@ -64,18 +64,26 @@ namespace TestPackage
             m_objects.push_back({ "Object", name, outer, flags, {}, cls, made_from });
             return int32_t(m_objects.size());
         }
+        // A class of another package, which must be in the program already. Before Finish, and in the place of a parent or a type.
+        int32_t Import(const std::string& package, const std::string& cls)
+        {
+            m_imports.push_back({ package, 0 });
+            m_imports.push_back({ cls, -1 - int32_t(m_imports.size()) });
+            return -1 - int32_t(m_imports.size());
+        }
         Bytes& Data(int32_t object) { return m_objects[size_t(object) - 1].data; }
         void PutName(Bytes& b, const std::string& n) { b.U32(Name(n)), b.U32(0); }
 
         std::vector<uint8_t> Finish()
         {
             std::vector<std::string> kinds;
-            const auto kind = [&](const std::string& k) -> int32_t { // -1 is the package Core, the classes follow
+            const auto kind = [&](const std::string& k) -> int32_t { // -1 is the package Core; what Import named and the classes of Core follow
+                const int32_t first = -2 - int32_t(m_imports.size());
                 for (size_t i = 0; i < kinds.size(); i++)
                     if (kinds[i] == k)
-                        return -2 - int32_t(i);
+                        return first - int32_t(i);
                 kinds.push_back(k);
-                return -1 - int32_t(kinds.size());
+                return first + 1 - int32_t(kinds.size());
             };
             Bytes exports;
             std::vector<size_t> places;
@@ -94,8 +102,12 @@ namespace TestPackage
                     exports.U32(0);
             }
             Bytes imports;
-            for (int32_t i = -1; i < int32_t(kinds.size()); i++)
-                PutName(imports, "Core"), PutName(imports, i < 0 ? "Package" : "Class"), imports.U32(uint32_t(i < 0 ? 0 : -1)), PutName(imports, i < 0 ? "Core" : kinds[size_t(i)]);
+            const auto import = [&](const std::string& name, int32_t outer) { PutName(imports, "Core"), PutName(imports, outer ? "Class" : "Package"), imports.U32(uint32_t(outer)), PutName(imports, name); };
+            import("Core", 0);
+            for (const auto& [name, outer] : m_imports)
+                import(name, outer);
+            for (const std::string& k : kinds)
+                import(k, -1);
 
             Bytes w;
             w.U32(0x9E2A83C1), w.U32(756), w.U32(0), w.Text("None"), w.U32(0x8);
@@ -112,7 +124,7 @@ namespace TestPackage
             table(0, m_names.size());
             for (const std::string& n : m_names)
                 w.Text(n), w.U32(0), w.U32(0);
-            table(2, kinds.size() + 1);
+            table(2, 1 + m_imports.size() + kinds.size());
             w.Add(imports);
             table(1, m_objects.size());
             const size_t start = w.data.size();
@@ -128,6 +140,7 @@ namespace TestPackage
     private:
         std::vector<std::string> m_names{ "None" };
         std::vector<Object> m_objects;
+        std::vector<std::pair<std::string, int32_t>> m_imports; // name and outer
     };
 
     // Script code; objects take 8 bytes in the original's memory and 4 in the package.
@@ -181,6 +194,8 @@ namespace TestPackage
                 b.U32(1), b.U32(uint32_t(list[i].flags >> 32)), b.U32(uint32_t(list[i].flags)); // one of it
                 if (list[i].detail || std::strcmp(list[i].kind, "ByteProperty") == 0) // a byte says which list of names it takes, or none
                     b.U32(uint32_t(list[i].detail));
+                if (std::strcmp(list[i].kind, "DelegateProperty") == 0) // its function, and where that was declared
+                    b.U32(0), b.U32(0);
             }
             return list.empty() ? after : list[0].object;
         }

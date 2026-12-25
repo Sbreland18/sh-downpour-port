@@ -164,6 +164,8 @@ namespace Native
         ScriptObject* New(DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template = nullptr);
         // The number that the next made-up name of a class tries; one less than it, as the class keeps it.
         int32_t& LastNumber(DefinitionId cls) { return m_last_number.try_emplace(cls, -1).first->second; }
+        // The classes for which names were made up since it was last asked.
+        std::vector<DefinitionId> TakeNamed() { return std::exchange(m_named, {}); }
         // The objects of New, in order, and their end. Nothing may refer to them any more then.
         const std::deque<ScriptObject>& Made() const { return m_made; }
         void ForgetMade();
@@ -212,6 +214,7 @@ namespace Native
         std::map<uint32_t, std::multimap<ObjectReference, ObjectReference>> m_components; // of each package: by the object that they are in
         std::vector<ScriptObject*> m_loading;
         std::map<DefinitionId, int32_t> m_last_number;
+        std::vector<DefinitionId> m_named;
         std::map<const ObjectType*, std::byte*> m_defaults;
         SettingsFiles* m_settings = nullptr;
         size_t m_settings_not_read = 0;

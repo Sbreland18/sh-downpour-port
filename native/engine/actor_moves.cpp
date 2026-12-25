@@ -246,13 +246,6 @@ namespace Native
                     throw NotWritten(what);
         }
 
-        // Bit 61 of the object's flags: nothing refers to it any more when the scripts look.
-        void MarkGone(ScriptMachine& m, ScriptObject& o)
-        {
-            Inside(m, o, u"ObjectFlags").Get<uint32_t>(u"A") |= 1u << 29;
-            o.pending_kill = true;
-        }
-
         void ForList(ScriptMachine& m, ScriptObject& actor, const char16_t* list, const std::function<void(ScriptObject&)>& act)
         {
             for (int32_t i = 0; i < Field<ScriptArray>(m, actor, list).count; i++)

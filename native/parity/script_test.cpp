@@ -446,6 +446,10 @@ namespace
                 Remember(*o);
             m_world.is_there = [this](const ScriptObject& o) { return m_to_guest.contains(&o); };
             m_engine.engine = ObjectFrom(kEngine);
+            // 8250BB88: lwz r10,1116(r11) / its function 312, 82AC8D38: lwz r3,220(r3)
+            if (const uint32_t client = Read32(Read32(kEngine) + 1116))
+                m_engine.audible = Read32(client + 220) != 0;
+            m_engine.sounds = m_sounds = SoundsFrom();
             // 82578868: lwz r3,1436(r3) / 8293BA98: four lists of 44-byte places, the subsystem at 32
             if (const uint32_t manager = Read32(Read32(kEngine) + 1436))
                 for (uint32_t list = manager + 60; list < manager + 60 + 4 * 16; list += 16)
@@ -526,8 +530,19 @@ namespace
         {
             if (!SameActors(m_engine.levels, m_levels))
                 m_engine.levels = m_levels;
+            if (m_engine.sounds != m_sounds)
+                m_engine.sounds = m_sounds;
             if (m_engine.tree.Changes() != m_tree_as_planted)
                 PlantTree();
+        }
+        // The audio device's list of components, at 92 (8250BF20: addi r3,r3,92 / bl 0x82581108)
+        std::vector<ScriptObject*> SoundsFrom()
+        {
+            std::vector<ScriptObject*> sounds;
+            const uint32_t client = Read32(Read32(kEngine) + 1116), device = client ? Read32(client + 220) : 0;
+            for (uint32_t i = 0; device && i < Read32(device + 96); i++)
+                sounds.push_back(ObjectFrom(Read32(device + 92) + 4 * i));
+            return sounds;
         }
         static bool SameActors(const std::vector<Native::Level>& a, const std::vector<Native::Level>& b)
         {
@@ -886,11 +901,10 @@ namespace
         }
         void ForgetNewObjects()
         {
+            for (const Native::DefinitionId cls : m_world.TakeNamed())
+                m_world.LastNumber(cls) = m_last_numbers[cls];
             for (const ScriptObject& o : m_world.Made())
-            {
-                m_world.LastNumber(o.type->id) = m_last_numbers[o.type->id];
                 m_to_guest.erase(&o);
-            }
             for (const uint32_t object : g_new_objects)
                 m_to_native.erase(object);
             g_new_objects.clear();
@@ -1173,6 +1187,7 @@ namespace
             bool in_one_place;
         };
         std::vector<Native::Level> m_levels; // as the original has them
+        std::vector<ScriptObject*> m_sounds;
         std::vector<Planted> m_tree; // as the original has it
         uint64_t m_tree_as_planted = 0;
         std::map<std::string, uint32_t> m_met;
@@ -1804,6 +1819,8 @@ namespace
                 }
                 if (!SameActors(LevelsFrom(), m_engine.levels))
                     differ_at("the levels' lists of actors");
+                if (SoundsFrom() != m_engine.sounds)
+                    differ_at("the list of playing sounds");
                 if (g_warnings != m_machine.Warnings().size())
                     differ("warnings", std::to_string(g_warnings), std::to_string(m_machine.Warnings().size()) + (m_machine.Warnings().empty() ? "" : " (" + m_machine.Warnings()[0] + ")"));
             }

@@ -757,10 +757,16 @@ functions = [
     "82B922A8", # where an actor looks
     "825DEFA8", # UInterpTrackFade
     "825DF090", # its end
+    "825E1380", # UInterpTrackSound
+    "825E11C0", # which sound is on
+    "825D36C8", # a film's group for the player
+    "8250AE70", # a new sound at an actor
+    "8250BF20", # UAudioComponent::Play
+    "8250B968", # UAudioComponent::Attach
 ]
 # Partly: moving an actor (825F8CD8) with what stands on it, where nothing is in the way. Checked by native_films only: switches (825DD320, 825DD478),
-# a camera's lines (8251D210), colour scale (825E3498, 825E3580) and slow motion (825DF218, 825DF370, 825DF420, 825DF470). A sound enters and leaves
-# (8250B968) unless it plays. Not yet: films' animations, sounds and other tracks, looking at something, movement through quaternions,
+# a camera's lines (8251D210), colour scale (825E3498, 825E3580) and slow motion (825DF218, 825DF370, 825DF420, 825DF470). So far only in the tests without game
+# data: halting a sound (8250C080, 825E1A78) and a film's own volume (825D7CC8). Not yet: films' animations, particles and other tracks, looking at something, movement through quaternions,
 # groups of enemies, actors that want to know of a changed value (825D8258), pawns, and moving solid bodies.
 
 [[subsystem]]

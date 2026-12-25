@@ -50,6 +50,8 @@ namespace Native
         bool bodies = false;       // there is a world of solid bodies
         bool playing = false;      // the world's actors have begun to play
         uint32_t scene = 0;        // the renderer's number for this world
+        bool audible = false;      // there is something that plays sounds
+        std::vector<ScriptObject*> sounds; // the components that it plays
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
     };

@@ -2,6 +2,7 @@
 // comparison with the original is native/parity/script_test.cpp.
 
 #include "films.h"
+#include "sounds.h"
 #include "test_package.h"
 
 #include <cmath>
@@ -23,6 +24,7 @@ namespace
 
 int main()
 {
+    constexpr uint64_t kChanged = 0x100; // of a parameter: the caller gets it back
     Maker m;
     Builder build{ m };
     const int32_t root = m.Add("Class", "Object", 0);
@@ -133,12 +135,23 @@ int main()
     add("InterpTrackFloatProp", track, { structured("FloatTrack", real_curve), named("PropertyName") });
     add("InterpTrackVectorProp", track, { structured("VectorTrack", vector_curve), named("PropertyName") }), add("InterpTrackColorProp", track, { structured("VectorTrack", vector_curve), named("PropertyName") });
     add("InterpTrackBoolProp", track, { list("BoolTrack", list_of("BoolKey", { real("Time"), flag("Value") })), named("PropertyName") });
-    add("InterpTrackDirector", track, { list("CutTrack", list_of("CutKey", { real("Time"), real("TransitionTime"), named("TargetCamGroup") })), flag("bSimulateCameraCutsOnClients") }), add("InterpTrackSound", track);
+    add("InterpTrackDirector", track, { list("CutTrack", list_of("CutKey", { real("Time"), real("TransitionTime"), named("TargetCamGroup") })), flag("bSimulateCameraCutsOnClients") }), add("InterpTrackSound", track, { list("Sounds", list_of("SoundTrackKey", { real("Time"), real("Volume"), real("Pitch"), one("Sound") })), structured("VectorTrack", vector_curve), flag("bPlayOnReverse"), flag("bContinueSoundOnMatineeEnd"), flag("bSuppressSubtitles") }), add("InterpTrackAudioMaster", track, { structured("VectorTrack", vector_curve) });
     add("InterpTrackFade", track, { structured("FloatTrack", real_curve), flag("bPersistFade"), whole("FadeColor") }), add("InterpTrackSlomo", track, { structured("FloatTrack", real_curve) }), add("InterpTrackColorScale", track, { structured("VectorTrack", vector_curve) });
     const int32_t instance = add("InterpTrackInst", root), of_property = add("InterpTrackInstProperty", instance, { one("PropertyUpdateCallback"), one("PropertyOuterObjectInst") });
     add("InterpTrackInstMove", instance, { structured("InitialTM", matrix), structured("InitialQuat", row) });
     add("InterpTrackInstEvent", instance, { real("LastUpdatePosition") }), add("InterpTrackInstVisibility", instance, { byte("Action"), real("LastUpdatePosition") }), add("InterpTrackInstFloatProp", of_property);
-    add("InterpTrackInstDirector", instance, { one("OldViewTarget") }), add("InterpTrackInstFade", instance), add("InterpTrackInstColorScale", instance), add("InterpTrackInstSlomo", instance, { real("OldTimeDilation") });
+    add("InterpTrackInstSound", instance, { real("LastUpdatePosition"), one("PlayAudioComp") }), add("InterpTrackInstDirector", instance, { one("OldViewTarget") }), add("InterpTrackInstFade", instance), add("InterpTrackInstColorScale", instance), add("InterpTrackInstSlomo", instance, { real("OldTimeDilation") });
+
+    // Sounds.
+    add("SoundCue", root, { one("FirstNode"), whole("MaxConcurrentPlayCount"), whole("CurrentPlayCount") });
+    std::vector<Member> of_sounds{ one("Owner"), whole("Scene"), one("SoundCue"), one("CueFirstNode"), one("LastOwner"), one("CurrentNotifyBufferFinishedHook"), named("TemplateName"), list("InstanceParameters"), list("WaveInstances"), list("SoundNodeData"),
+        place("ComponentLocation"), structured("LastUpdateTime", structure("Double", { whole("A"), whole("B") })), { "__OnAudioFinished__Delegate", "DelegateProperty" } };
+    for (const char* name : { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform", "bUseOwnerLocation", "bAutoPlay", "bAutoDestroy", "bStopWhenOwnerDestroyed", "bWasPlaying", "bFinished", "bWasOccluded", "bIsUISound", "bAllowSpatialization" })
+        of_sounds.push_back(flag(name));
+    for (const char* name : { "PlaybackTime", "LastOcclusionCheckTime", "OcclusionCheckInterval", "FadeInStartTime", "FadeInStopTime", "FadeInTargetVolume", "FadeOutStartTime", "FadeOutStopTime", "FadeOutTargetVolume", "AdjustVolumeStartTime",
+             "AdjustVolumeStopTime", "AdjustVolumeTargetVolume", "CurrAdjustVolumeTargetVolume", "SourceInteriorVolume", "SourceInteriorLPF", "CurrentInteriorVolume", "CurrentInteriorLPF", "VolumeMultiplier", "PitchMultiplier", "SubtitlePriority" })
+        of_sounds.push_back(real(name));
+    add("AudioComponent", root, of_sounds);
 
     // Actors.
     add("HeightFogComponent", root, { flag("bAttached"), flag("bNeedsReattach"), flag("bNeedsUpdateTransform"), one("Owner"), whole("Scene"), named("TemplateName"), real("Height"), real("Density"), structured("LightColor", color), flag("bEnabled") });
@@ -156,10 +169,10 @@ int main()
     add("MatineeActor", actor, { one("InterpAction"), real("Position") }, { { "Update", {} } });
     add("GameReplicationInfo", actor, {}, { { "ShouldShowGore", {}, false, true } });
     const int32_t settings = structure("PostProcessSettings", { flag("bOverride_EnableDOF"), flag("bEnableDOF"), flag("bOverride_DOF_FocusDistance"), flag("bOverride_AllowAmbientOcclusion"), flag("bAllowAmbientOcclusion"), flag("bOverride_RimShader_Color"), real("DOF_FocusDistance"), place("RimShader_Color") });
-    add("CameraActor", actor, { real("FOVAngle"), real("AspectRatio"), one("DrawFrustum"), structured("CamOverridePostProcess", settings) });
+    add("CameraActor", actor, { real("FOVAngle"), real("AspectRatio"), one("DrawFrustum"), structured("CamOverridePostProcess", settings) }, { { "GetActorEyesViewPoint", { { "At", "StructProperty", kChanged, vector }, { "To", "StructProperty", kChanged, rotator } }, true } });
     const int32_t controller = add("Controller", actor, { one("NextController"), flag("bIsPlayer"), one("Pawn") });
     add("PlayerController", controller, { one("Player"), one("PlayerCamera"), real("Told") }, { { "ClientSetCameraFade", { flag("bOn"), whole("Color"), structured("Alpha", pair), real("Time") }, true } });
-    add("Camera", actor, { real("FadeAmount"), real("FadeTimeRemaining"), whole("FadeColor"), place("ColorScale"), flag("bEnableFading"), flag("bEnableColorScaling"), flag("bEnableColorScaleInterp") }), add("LocalPlayer", root, { one("Actor") }), add("Engine", root, { list("GamePlayers") });
+    add("Camera", actor, { real("FadeAmount"), real("FadeTimeRemaining"), whole("FadeColor"), place("ColorScale"), flag("bEnableFading"), flag("bEnableColorScaling"), flag("bEnableColorScaleInterp") }), add("LocalPlayer", root, { one("Actor") }), add("Engine", root, { list("GamePlayers"), flag("bUseSound") });
     add("Pawn", actor, { one("Controller") });
     add("Level", root, { list("GameSequences") });
 
@@ -170,6 +183,47 @@ int main()
     {
         std::printf("FAIL: %s\n", error.c_str());
         return 1;
+    }
+    // The game's own player and cameras
+    {
+        Maker g;
+        Builder own_build{ g };
+        const int32_t anything = g.Import("Core", "Object"), of_player = g.Import("Engine", "PlayerController"), of_camera = g.Import("Engine", "Camera"), of_view = g.Import("Engine", "CameraActor");
+        const auto shape = [&](const char* name, std::vector<Member> members) {
+            const int32_t object = g.Add("ScriptStruct", name, 0), first = own_build.Variables(object, members, 0);
+            Code none{ g, {} };
+            own_build.Begin(object, false, first, &none);
+            g.Data(object).U32(0), g.PutName(g.Data(object), "None");
+            return object;
+        };
+        const auto a = [&](const char* name) { return Member{ name, "ObjectProperty", 0, anything }; };
+        const auto make_class = [&](const char* name, int32_t parent, std::vector<Member> variables, std::vector<std::pair<const char*, std::vector<Member>>> functions = {}) {
+            const int32_t object = g.Add("Class", name, 0);
+            std::vector<std::pair<const char*, int32_t>> all;
+            for (auto& [function, parameters] : functions)
+                all.push_back({ function, own_build.Add(object, function, 0, kDefined | kNative, parameters, nullptr).object });
+            const Builder::Class c = own_build.AddClass(name, parent, variables, all, 0, "None", object);
+            g.PutName(g.Data(c.defaults), "None");
+        };
+        const int32_t turns = shape("Rotator", { whole("Pitch"), whole("Yaw"), whole("Roll") }), spot = shape("Vector", { real("X"), real("Y"), real("Z") }), target = shape("TViewTarget", { a("Target") });
+        const int32_t blend = shape("CameraBlend", { real("Weight"), real("TargetWeight"), real("BlendTime2Go"), real("BlendExponent"), a("CameraActor"), byte("BlendType"), real("HoldTime"), flag("bCinematicMode") });
+        const int32_t blends = g.Add("StructProperty", "CameraActors_Element", 0);
+        Bytes& b = g.Data(blends);
+        b.U32(0), g.PutName(b, "None"), b.U32(0), b.U32(1), b.U32(0), b.U32(0), b.U32(uint32_t(blend));
+        make_class("SHPlayerController", of_player, { flag("bCinematicMode"), flag("bClientSimulatingViewTarget"), a("ControllingDirTrackInst"), whole("Directed") }, { { "NotifyDirectorControl", { { "bNow", "BoolProperty", kParameter } } } });
+        make_class("SHPlayerCamera", of_camera, { { "ViewTarget", "StructProperty", 0, target }, { "CameraActors", "ArrayProperty", 0, blends }, a("PCOwner"), a("ActiveCameraMode"), flag("bViewRotationCut"), { "ViewRotationCut", "StructProperty", 0, turns } });
+        std::vector<Member> times{ real("BlendOutTimeFromPlayerCamera"), real("BlendOutExponent"), real("BlendInTimeToPlayerCamera"), real("BlendInExponent"), real("HoldTime"), byte("BlendOutType"), byte("BlendInType"), flag("bUseBlendOutType"), flag("bUseBlendInType"),
+            flag("bResetPlayerCamera") };
+        for (const char* part : { "AudioComponent_TurnLeft", "AudioComponent_TurnRight", "AudioComponent_TurnUp", "AudioComponent_TurnDown", "AudioComponent_ZoomIn", "AudioComponent_ZoomOut" })
+            times.push_back(a(part));
+        make_class("SHCameraActor", of_view, times);
+        (void)spot;
+        auto game = Package::Parse(g.Finish(), error);
+        if (!game || !program.Add(u"SHGame", std::move(*game), error))
+        {
+            std::printf("FAIL: %s\n", error.c_str());
+            return 1;
+        }
     }
     try
     {
@@ -570,6 +624,109 @@ int main()
             start(cut), tick(0.1f);
         }), "a cut needs the game's own camera, and says so");
         ResizeArray(ElementOf(machine, main, u"ActiveSequenceOps"), Field<ScriptArray>(machine, main, u"ActiveSequenceOps"), 0);
+
+        // Cuts: to the game's camera with times of its own, to a plain one, and back to the player.
+        const auto made_of = [&](const char16_t* cls) -> ScriptObject& {
+            const std::string number = std::to_string(made++);
+            ScriptObject& o = *world.Create(program.Find(cls), u"thing" + std::u16string(number.begin(), number.end()));
+            in(o, u"Outer") = inside;
+            return o;
+        };
+        machine.Register(u"Engine.CameraActor.GetActorEyesViewPoint", [&](NativeCall& c) { c.Get<Rotator>(1) = Field<Rotator>(machine, *c.self, u"Rotation"); });
+        machine.Register(u"SHGame.SHPlayerController.NotifyDirectorControl", [&](NativeCall& c) { Field<int32_t>(machine, *c.self, u"Directed") += c.Get<bool>(0) ? 1 : 100; });
+        ScriptObject &hero = made_of(u"SHGame.SHPlayerController"), &sight = made_of(u"SHGame.SHPlayerCamera"), &close = made_of(u"SHGame.SHCameraActor"), &wide = actor_of(u"CameraActor");
+        in(hero, u"PlayerCamera") = &sight, in(sight, u"PCOwner") = &hero, in(hero, u"Player") = &local, yes(hero, u"bIsPlayer") = yes(hero, u"bCinematicMode") = true, kind(hero, u"Role") = 3;
+        in(info, u"ControllerList") = &hero, in(local, u"Actor") = &hero, in(close, u"WorldInfo") = &info;
+        ResizeArray(ElementOf(machine, engine, u"GamePlayers"), Field<ScriptArray>(machine, engine, u"GamePlayers"), 1);
+        turned(close) = { 1, 2, 3 }, size(close, u"BlendOutTimeFromPlayerCamera") = 0.5f, size(close, u"BlendOutExponent") = 3.0f, size(close, u"HoldTime") = 4.0f, size(close, u"BlendInTimeToPlayerCamera") = 0.25f, size(close, u"BlendInExponent") = 5.0f;
+        kind(close, u"BlendInType") = 4, yes(close, u"bUseBlendInType") = true;
+        const Film edited = film_of({ { u"Close", { &close } }, { u"Wide", { &wide } } });
+        ScriptObject &cutter = make(u"InterpGroupDirector", &edited.data), &cuts = track_of(cutter, u"InterpTrackDirector", u"InterpTrackInstDirector");
+        put(edited.data, u"InterpGroups", &cutter), in(cutter, u"Outer") = &edited.data;
+        Field<ScriptName>(machine, cutter, u"GroupName") = name(u"Director");
+        const auto cut_to = [&](float time, float takes, const char16_t* to) {
+            const Members k = link(cuts, u"CutTrack");
+            k.Get<float>(u"Time") = time, k.Get<float>(u"TransitionTime") = takes, k.Get<ScriptName>(u"TargetCamGroup") = name(to);
+        };
+        cut_to(0.0f, 0.0f, u"Close"), cut_to(0.5f, 0.75f, u"Wide"), cut_to(1.0f, 1.5f, u"Director");
+        const auto seen = [&] { return Inside(machine, sight, u"ViewTarget").Get<ScriptObject*>(u"Target"); };
+        const auto blend = [&](int32_t i) { return InList(machine, sight, u"CameraActors", Field<ScriptArray>(machine, sight, u"CameraActors"), i); };
+        const auto directed = [&] { return std::exchange(Field<int32_t>(machine, hero, u"Directed"), 0); };
+        start(edited), tick(0.1f), tick(0.1f);
+        Expect(count(sight, u"CameraActors") == 1 && seen() == &close && directed() == 1 && in(hero, u"ControllingDirTrackInst") && yes(sight, u"bViewRotationCut") && Field<Rotator>(machine, sight, u"ViewRotationCut") == Rotator{ 1, 2, 3 }, "a cut to a camera, once");
+        Expect(blend(0).Get<float>(u"TargetWeight") == 1.0f && blend(0).Get<float>(u"BlendTime2Go") == 0.5f && blend(0).Get<float>(u"BlendExponent") == 3.0f && blend(0).Get<uint8_t>(u"BlendType") == 7 && blend(0).Get<float>(u"HoldTime") == 4.0f &&
+                   blend(0).Get<bool>(u"bCinematicMode"),
+               "which says itself how");
+        tick(0.35f);
+        Expect(count(sight, u"CameraActors") == 2 && seen() == &wide && blend(0).Get<float>(u"TargetWeight") == 0.0f && blend(0).Get<float>(u"BlendTime2Go") == 0.25f && blend(0).Get<float>(u"BlendExponent") == 5.0f && blend(0).Get<uint8_t>(u"BlendType") == 4 &&
+                   directed() == 1,
+               "to the next one, away from the first");
+        Expect(blend(1).Get<float>(u"BlendTime2Go") == 0.75f && blend(1).Get<float>(u"BlendExponent") == 2.0f && blend(1).Get<uint8_t>(u"BlendType") == 1, "a plain one comes as the film says");
+        tick(0.5f);
+        Expect(blend(1).Get<float>(u"TargetWeight") == 0.0f && blend(1).Get<float>(u"BlendTime2Go") == 1.5f && directed() == 100 && !in(hero, u"ControllingDirTrackInst"), "and back to the player");
+        over(edited);
+        Expect(directed() == 100, "the end of a film with cuts");
+        yes(close, u"bResetPlayerCamera") = true, in(sight, u"ActiveCameraMode") = &wide;
+        position(edited) = 0.0f;
+        start(edited), tick(0.1f);
+        Expect(refused([&] { over(edited); }), "turning the player's own camera is not written, and says so");
+        yes(close, u"bResetPlayerCamera") = false;
+        ResizeArray(ElementOf(machine, main, u"ActiveSequenceOps"), Field<ScriptArray>(machine, main, u"ActiveSequenceOps"), 0);
+
+        // Sounds: each begins at its time, at the actor, as loud as its track and the whole film say.
+        ScriptObject &bell = actor_of(u"Actor"), &ding = make(u"SoundCue"), &dong = make(u"SoundCue"), &node = make(u"SoundCue");
+        in(ding, u"FirstNode") = &node, in(dong, u"FirstNode") = &node;
+        const Film chime = film_of({ { u"Bell", { &bell } } });
+        ScriptObject &ringing = track_of(group_at(chime, 0), u"InterpTrackSound", u"InterpTrackInstSound"), &mixer = make(u"InterpGroupDirector", &chime.data);
+        const auto note = [&](float time, float volume, float pitch, ScriptObject& cue) {
+            const Members k = link(ringing, u"Sounds");
+            k.Get<float>(u"Time") = time, k.Get<float>(u"Volume") = volume, k.Get<float>(u"Pitch") = pitch, k.Get<ScriptObject*>(u"Sound") = &cue;
+        };
+        note(0.1f, 0.5f, 2.0f, ding), note(1.0f, 0.25f, 1.0f, dong);
+        yes(engine, u"bUseSound") = state.audible = true;
+        state.sounds.clear();
+        const auto heard = [&]() -> ScriptObject* { return state.sounds.empty() ? nullptr : state.sounds.back(); };
+        const auto plays = [&](ScriptObject& cue) { return Field<int32_t>(machine, cue, u"CurrentPlayCount"); };
+        start(chime), tick(0.04f);
+        Expect(state.sounds.empty(), "no sound before its time");
+        tick(0.2f);
+        ScriptObject* const first_sound = heard();
+        Expect(first_sound && count(bell, u"Components") == 1 && in(*first_sound, u"SoundCue") == &ding && in(*first_sound, u"CueFirstNode") == &node && in(*first_sound, u"LastOwner") == &bell && plays(ding) == 1 && yes(*first_sound, u"bWasPlaying"), "a film's sound");
+        Expect(size(*first_sound, u"VolumeMultiplier") == 0.5f && size(*first_sound, u"PitchMultiplier") == 2.0f && size(*first_sound, u"SubtitlePriority") == 10000.0f, "as loud and high as its key says");
+        ScriptObject& master = track_of(mixer, u"InterpTrackAudioMaster", u"InterpTrackInst");
+        put(chime.data, u"InterpGroups", &mixer);
+        key(master, u"VectorTrack", 0.0f, Vector{ 0.5f, 0.5f, 0.0f });
+        yes(ringing, u"bSuppressSubtitles") = true;
+        tick(0.8f);
+        Expect(state.sounds.size() == 1 && heard() == first_sound && in(*first_sound, u"SoundCue") == &dong && plays(ding) == 0 && plays(dong) == 1, "the next one takes its place");
+        Expect(size(*first_sound, u"VolumeMultiplier") == 0.125f && size(*first_sound, u"PitchMultiplier") == 0.5f && size(*first_sound, u"SubtitlePriority") == 0.0f, "with the whole film's volume");
+        Field<ScriptArray>(machine, chime.data, u"InterpGroups").count = 1; // the director's group had no instance
+        over(chime);
+        Expect(state.sounds.empty() && plays(dong) == 0 && !yes(*first_sound, u"bWasPlaying") && yes(*first_sound, u"bFinished") && !yes(*first_sound, u"bAttached") && count(bell, u"Components") == 0 && !first_sound->pending_kill, "the film's end ends it");
+        yes(ringing, u"bContinueSoundOnMatineeEnd") = true;
+        position(chime) = 0.0f;
+        start(chime), tick(0.2f);
+        ScriptObject* const lasting = heard();
+        over(chime);
+        Expect(lasting && heard() == lasting && yes(*lasting, u"bAutoDestroy") && plays(ding) == 1, "one may go on after it");
+        HaltSound(machine, state, *lasting);
+        Expect(state.sounds.empty() && plays(ding) == 0 && lasting->pending_kill && count(bell, u"Components") == 0, "and is gone when it ends");
+        Field<int32_t>(machine, ding, u"MaxConcurrentPlayCount") = 1, Field<int32_t>(machine, ding, u"CurrentPlayCount") = 2;
+        ScriptObject* quiet = MakeSound(machine, state, &ding, &bell, true, true);
+        Expect(quiet && yes(*quiet, u"bAutoDestroy") && yes(*quiet, u"bStopWhenOwnerDestroyed") && state.sounds.empty() && !yes(*quiet, u"bWasPlaying"), "a cue that plays too often already");
+        Field<int32_t>(machine, ding, u"CurrentPlayCount") = 0;
+        StartSound(machine, state, *quiet), size(*quiet, u"FadeOutStopTime") = 3.0f, StartSound(machine, state, *quiet);
+        Expect(state.sounds.size() == 1 && plays(ding) == 1 && size(*quiet, u"FadeOutStopTime") == -1.0f, "a sound that starts again counts once");
+        put(*quiet, u"WaveInstances", &node);
+        Expect(refused([&] { StartSound(machine, state, *quiet); }) && refused([&] { HaltSound(machine, state, *quiet); }), "what is heard already is not written, and says so");
+        Field<ScriptArray>(machine, *quiet, u"WaveInstances").count = 0;
+        Field<ScriptDelegate>(machine, *quiet, u"__OnAudioFinished__Delegate").function = name(u"Ended");
+        Expect(refused([&] { HaltSound(machine, state, *quiet); }), "nor telling of its end");
+        yes(engine, u"bUseSound") = false;
+        Expect(!MakeSound(machine, state, &ding, &bell, true, true) && !MakeSound(machine, state, nullptr, &bell, true, true), "no sound");
+        yes(engine, u"bUseSound") = true;
+        Expect(refused([&] { MakeSound(machine, state, &ding, nullptr, true, true); }), "a sound at no actor is not written, and says so");
+        state.audible = false, state.sounds.clear();
 
         const Film walk = film_of({ { u"Eye", { &eye } } });
         ScriptObject& path = mover(group_at(walk, 0), 0, { 40.0f, 0.0f, 0.0f }, {});
