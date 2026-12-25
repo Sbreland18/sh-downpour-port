@@ -296,6 +296,9 @@ namespace
             std::sort(most.rbegin(), most.rend());
             for (size_t i = 0; i < most.size() && i < m_show; i++)
                 std::printf("not compared: %5u functions: %s\n", most[i].first, most[i].second.c_str());
+            for (const auto& [name, count] : m_met)
+                if (count)
+                    std::printf("%s: %u times not zero\n", name.c_str(), count);
             std::printf("%u functions: %u the same in %llu runs, %u different, %u not compared; %llu runs left out\n", functions, compared,
                         static_cast<unsigned long long>(runs), wrong, untested, static_cast<unsigned long long>(abandoned));
             return wrong || !compared ? 1 : 0;
@@ -425,13 +428,34 @@ namespace
                     l.actors.push_back(ObjectFrom(Read32(level + 60) + 4 * k));
                 l.first_dynamic = Read32(level + 296);
                 l.leaving = Read32(level + 676) != 0 && Read32(0x837A0FF8) == 0;
+                if (const uint32_t model = Read32(level + 144)) // 8261B528: its nodes
+                    l.has_walls = Read32(model + 68) != 0;
             }
+            FillTree(objects);
             // Names to choose from: a few classes and states, and one that nothing has.
             for (const char16_t* name : { u"None", u"Actor", u"Object", u"Pawn", u"Controller", u"Idle", u"Auto", u"Dead", u"Engine", u"NoSuchName" })
                 if (const uint32_t index = GuestIndex(name); index != ~0u)
                     m_names.push_back({ m_world.Names().Index(name), 0 });
             std::printf("%zu objects with variables, %zu of them defaults; %zu left out\n", m_defaults.size(), defaults, failures);
             return !m_defaults.empty();
+        }
+
+        // The components in the original's collision tree (300: the cubes that each is in), and the meshes' shapes.
+        void FillTree(const std::vector<std::pair<uint32_t, ScriptObject*>>& objects)
+        {
+            const Native::DefinitionId primitive = m_program.Find(u"Engine.PrimitiveComponent");
+            const auto number = [](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
+            for (const auto& [guest, native] : objects)
+                if (m_program.IsA(native->type->id, primitive) && Read32(guest + 304) != 0)
+                {
+                    const Native::Box box{ { number(guest + 220), number(guest + 224), number(guest + 228) }, { number(guest + 232), number(guest + 236), number(guest + 240) } };
+                    m_engine.tree.Add(*native, box, (Read32(guest + 296) & 0x10) != 0);
+                    m_places.insert(m_program.IsA(native->type->id, m_program.Find(u"Engine.CylinderComponent")) ? m_places.begin() : m_places.end(), { box, native });
+                }
+            for (const auto& [guest, native] : m_to_native)
+                if (GuestPath(Read32(guest + 52)) == u"Engine.StaticMesh")
+                    m_engine.meshes[native] = { Read32(guest + 140) != 0, Read32(guest + 200) != 0, Read32(guest + 196) != 0, int32_t(Read32(guest + 120)) };
+            std::printf("%zu components to run into, %zu meshes\n", m_engine.tree.Size(), m_engine.meshes.size());
         }
 
         uint32_t GuestIndex(const std::u16string& text)
@@ -888,6 +912,15 @@ namespace
                 break;
             }
             case VariableType::Structure:
+                // Now and then a place near something that can be run into.
+                if (depth == 0 && !m_places.empty() && Pick(3) == 0 && m_program.Path(v.structure->id) == u"Core.Object.Vector" && m_world.Names().Text(v.name.index).find(u"xtent") == std::u16string::npos)
+                {
+                    const Native::Box& box = m_places[Pick(3) ? 0 : Pick(uint32_t(m_places.size()))].first;
+                    std::uniform_real_distribution<float> side(-1.5f, 1.5f);
+                    const float x = side(m_random), y = side(m_random), z = side(m_random);
+                    As<Native::Vector>(to) = { box.centre.x + box.extent.x * x, box.centre.y + box.extent.y * y, box.centre.z + box.extent.z * z };
+                    break;
+                }
                 Each(*v.structure, [&](const ObjectVariable& m, uint32_t i) { Fill(m, to + m.offset + size_t(i) * m.element_size, depth + 1); });
                 break;
             case VariableType::Array:
@@ -902,6 +935,11 @@ namespace
             {
                 if (Pick(4) == 0)
                     break;
+                if (v.type == VariableType::Component && Pick(3) == 0 && !m_places.empty() && m_world.Names().Text(v.name.index) == u"InComponent")
+                {
+                    As<ScriptObject*>(to) = m_places[Pick(3) ? 0 : Pick(uint32_t(m_places.size()))].second;
+                    break;
+                }
                 const auto& d = std::get<Native::VariableDefinition>(m_program.Get(v.id).what);
                 const bool is_class = v.type == VariableType::Class;
                 const Native::DefinitionId cls = m_program.Resolve(v.id.package, is_class ? d.second_detail : d.detail);
@@ -920,6 +958,9 @@ namespace
             default: break; // interfaces, delegates and maps stay empty
             }
         }
+
+        std::vector<std::pair<Native::Box, ScriptObject*>> m_places; // of the components in the collision tree, a cylinder first
+        std::map<std::string, uint32_t> m_met;
 
         // ---- One call on both sides. 1: the same, 0: different, -1: cannot be compared, for the reason `why`. ----
         int Try(const Native::ScriptFunction& f, ScriptObject& self, const std::string& name, uint32_t round, std::string& why)
@@ -1030,6 +1071,8 @@ namespace
             if (!failed)
                 failed = run(f, outer, code);
             g_watching = false;
+            if (f.result && name.starts_with("Engine.Actor.") && (name.ends_with("Trace") || name.ends_with("Component")))
+                m_met[name] += Read32(result_at) != 0;
 
             bool same = true;
             const auto differ_at = [&](const std::string& what) {
@@ -1095,6 +1138,9 @@ namespace
                         differ(Plain(o->path) + " state", expected, native);
                     const bool is_new = !m_before.contains(o);
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
+                        // The number of the last search that came by.
+                        if (m_program.Path(v.id) == u"Engine.PrimitiveComponent.Tag")
+                            return;
                         // Where the original keeps a new object among the others, and pointers of the engine.
                         if (is_new && (m_world.Names().Text(v.name.index) == u"ObjectInternalInteger" || (v.structure && Plain(m_program.Path(v.structure->id)) == "Core.Object.Pointer")))
                             return;

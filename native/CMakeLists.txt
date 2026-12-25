@@ -7,7 +7,9 @@ add_library(DownpourNative STATIC
     core/vector_math.cpp
     engine/actor_collision.cpp
     engine/actor_physics.cpp
+    engine/collision_tree.cpp
     engine/engine_functions.cpp
+    engine/world_checks.cpp
     package/package.cpp
     script/definitions.cpp
     script/machine.cpp
@@ -43,6 +45,9 @@ add_test(NAME native_machine COMMAND NativeMachineTest)
 add_executable(NativeEngineTest engine/engine_test.cpp)
 target_link_libraries(NativeEngineTest PRIVATE DownpourNative)
 add_test(NAME native_engine COMMAND NativeEngineTest)
+add_executable(NativeTreeTest engine/collision_tree_test.cpp)
+target_link_libraries(NativeTreeTest PRIVATE DownpourNative)
+add_test(NAME native_collision_tree COMMAND NativeTreeTest)
 
 # Lists packages; tools/check_packages.py compares it with tools/upk.py.
 add_executable(NativePackageList package/package_list.cpp)

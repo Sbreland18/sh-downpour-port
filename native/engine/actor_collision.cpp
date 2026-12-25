@@ -1,6 +1,6 @@
 // Whether actors block and touch others: the switches, their named kinds, and the end of touching.
 
-#include "fields.h"
+#include "world_checks.h"
 
 namespace Native
 {
@@ -97,19 +97,15 @@ namespace Native
             }
         }
 
-        // 824A6390, for actors with nothing in the world that others could touch
-        void FindTouching(ScriptMachine& m, const EngineState& state, ScriptObject& actor)
+        // 824A6390, for actors that find nothing to touch
+        void FindTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
-            const ScriptObject* main = Field<ScriptObject*>(m, actor, u"CollisionComponent");
-            ForComponents(m, actor, [&](ScriptObject& c) { // 8267AD68
-                if (IsPrimitive(m, c) && Field<bool>(m, c, u"bAttached") && (&c == main || Field<bool>(m, c, u"AlwaysCheckCollision")) && Field<bool>(m, c, u"CollideActors"))
-                    throw NotWritten("a search for touching actors");
-            });
+            RefuseTouching(m, state, actor);
             EndAllTouches(m, state, actor, false);
         }
 
         // 824A5FE8
-        void SetCollision(ScriptMachine& m, const EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore)
+        void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore)
         {
             const bool before = Field<bool>(m, actor, u"bCollideActors");
             if (before == collide && Field<bool>(m, actor, u"bBlockActors") == block && Field<bool>(m, actor, u"bIgnoreEncroachers") == ignore)

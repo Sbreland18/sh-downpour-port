@@ -304,7 +304,7 @@ functions = [
 [[subsystem]]
 name = "The engine's script functions"
 state = "verified"
-files = ["engine/engine_functions.cpp"]
+files = ["engine/engine_functions.cpp", "engine/actor_collision.cpp", "engine/actor_physics.cpp", "engine/world_checks.cpp"]
 test = "native_layouts"
 functions = [
     "826C0E60", # AActor::execAllActors
@@ -413,5 +413,58 @@ functions = [
     "824A8CB0", # APawn::SetBase
     "824A68E0", # AActor::UpdateRelativeRotation
     "824D5510", # AActor::eventUnTouch
+    "824A92D8", # AActor::ShouldTrace
+    "824A93A8", # the same for InterpActor and KAsset
+    "827742E8", # for KActor
+    "824A95A0", # for volumes
+    "824A9670", # for DynamicBlockingVolume
+    "824A9A28", # for physics volumes
+    "8290E300", # for Terrain
+    "82948610", # for GameCameraBlockingVolume
+    "8294A060", # for GameCrowdAgent
+    "8267DA10", # APawn::ShouldTrace
+    "824A88A8", # AActor::IsBlockedBy
+    "824A8A40", # AActor::IgnoreBlockingBy
+    "824A8A98", # ABlockingVolume::IgnoreBlockingBy
+    "824A8AD0", # APawn::IgnoreBlockingBy
+    "8244D650", # UCylinderComponent::LineCheck
+    "8244D390", # UCylinderComponent::PointCheck
+    "8244D200", # whether a circle and a rectangle share a place
+    "82C6F640", # MapCylinderComponent's LineCheck
+    "824A5F48", # AActor::GetBoundingCylinder
+    "82682CE8", # APawn::GetBoundingCylinder
+    "826732D8", # ANavigationPoint::GetBoundingCylinder
+    "824A6B10", # AActor::GetComponentsBoundingBox
+    "824A5EB0", # AActor::GetCylinderExtent
+    "825ADBC8", # AActor::execGetBoundingCylinder
+    "826BF740", # AActor::execTrace
+    "826C02B8", # AActor::execFastTrace
+    "826BFC98", # AActor::execTraceComponent
+    "826C0150", # AActor::execPointCheckComponent
 ]
+# Partly: the line through the world (825FB318, 825FB420), the search for touching actors (8267AD68, 82678A80) and for the ground (8268A130)
+# stop at meshes with a simple shape or triangles, brushes, skeletons, levels with walls, and at two actors that may touch; 827AA320 at materials.
 # Partly: the renewal of components (824AC150, 824AC210, 824AB1B0) stops at actors without ticks; GetAdditionalFont (825AFE98) had no valid index to compare.
+
+[[subsystem]]
+name = "Collision tree"
+state = "verified"
+files = ["engine/collision_tree.cpp"]
+test = "native_collision_tree"
+functions = [
+    "8267A0E0", # FPrimitiveOctree::AddPrimitive
+    "8267A340", # RemovePrimitive
+    "82688F00", # taking one out of its cubes
+    "8267A3F8", # ActorLineCheck
+    "82677FF8", # a cube's part of a line
+    "82677FC8", # the next cube
+    "826786D8", # a cube's part of a thick line
+    "82677460", # a component in one cube
+    "82677570", # a component in several cubes
+    "82677D98", # keeping one, and cutting a full cube
+    "826896A0", # the child that has all of a box
+    "82689550", # the children that a box reaches
+    "826770C8", # a child's bounds
+    "82917600", # whether a line passes through a box
+    "82403400", # whether two boxes share a place
+]

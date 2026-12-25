@@ -4,6 +4,7 @@
 #include "engine.h"
 #include "test_package.h"
 #include "vector_math.h"
+#include "world_checks.h"
 
 #include <cstdio>
 #include <cstring>
@@ -59,7 +60,7 @@ int main()
              { "Location", "StructProperty", 0, vector }, { "RelativeLocation", "StructProperty", 0, vector }, { "Velocity", "StructProperty", 0, vector }, { "Acceleration", "StructProperty", 0, vector },
              { "Rotation", "StructProperty", 0, rotator }, { "RelativeRotation", "StructProperty", 0, rotator }, { "Physics", "ByteProperty", 0 } })
         own.push_back(v);
-    for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled", "bMovable", "bWorldGeometry", "bHardAttach", "bCollideActors", "bBlockActors", "bIgnoreEncroachers" })
+    for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled", "bMovable", "bWorldGeometry", "bHardAttach", "bCollideActors", "bBlockActors", "bIgnoreEncroachers", "bCollideWorld", "bCollideAsEncroacher", "bProjTarget" })
         own.push_back({ flag, "BoolProperty" });
     build.Variables(cls, own, 0);
     const int32_t gained = own[6].object, lost = own[7].object;
@@ -137,6 +138,29 @@ int main()
     for (size_t i = 0; i < functions.size(); i++)
         m.Data(functions[i].object).Set32(12, uint32_t(i + 1 < functions.size() ? functions[i + 1].object : own[0].object));
     m.Data(defaults).U32(0), m.PutName(m.Data(defaults), "None");
+
+    // Components: a cylinder, which is a thing with a place.
+    std::vector<Member> four{ { "X", "FloatProperty" }, { "Y", "FloatProperty" }, { "Z", "FloatProperty" }, { "W", "FloatProperty" } };
+    const int32_t plane = structure("Plane", four);
+    std::vector<Member> rows{ { "XPlane", "StructProperty", 0, plane }, { "YPlane", "StructProperty", 0, plane }, { "ZPlane", "StructProperty", 0, plane }, { "WPlane", "StructProperty", 0, plane } };
+    const int32_t matrix = structure("Matrix", rows);
+    std::vector<Member> ball{ { "Origin", "StructProperty", 0, vector }, { "BoxExtent", "StructProperty", 0, vector }, { "SphereRadius", "FloatProperty" } };
+    const int32_t bounds = structure("BoxSphereBounds", ball);
+    const auto simple_class = [&](const char* class_name, int32_t parent, std::vector<Member> variables) {
+        const int32_t object_of = m.Add("Class", class_name, 0), its_defaults = m.Add("Object", (std::string("Default__") + class_name).c_str(), 0, 0x200);
+        build.Begin(object_of, true, build.Variables(object_of, variables, 0), nullptr);
+        Bytes& b = m.Data(object_of);
+        b.Set32(8, uint32_t(parent));
+        b.U32(0), b.U16(0xFFFF), b.U32(0), b.U32(0);
+        b.U32(0), b.U32(0), m.PutName(b, "None"), b.U32(0), b.U32(0), m.PutName(b, "None"), b.U32(uint32_t(its_defaults));
+        m.Data(its_defaults).U32(0), m.PutName(m.Data(its_defaults), "None");
+        return object_of;
+    };
+    std::vector<Member> of_primitives{ { "Owner", "ObjectProperty", 0, cls }, { "PhysMaterialOverride", "ObjectProperty", 0, cls }, { "LocalToWorld", "StructProperty", 0, matrix }, { "Bounds", "StructProperty", 0, bounds } };
+    for (const char* flag : { "bAttached", "CollideActors", "BlockActors", "BlockZeroExtent", "BlockNonZeroExtent", "AlwaysCheckCollision" })
+        of_primitives.push_back({ flag, "BoolProperty" });
+    const int32_t primitive = simple_class("PrimitiveComponent", 0, of_primitives);
+    simple_class("CylinderComponent", primitive, { { "CollisionRadius", "FloatProperty" }, { "CollisionHeight", "FloatProperty" } });
 
     std::string error;
     auto package = Package::Parse(m.Finish(), error);
@@ -221,6 +245,46 @@ int main()
         touch(rider, { &wagon });
         call(wagon, u"Fade");
         Expect(!flag(wagon, u"bCollideActors") && list(wagon, u"Touching").count == 0 && list(rider, u"Touching").count == 0, "an actor without collision touches nothing");
+
+        // A pillar of radius 50 and half height 100 at (1000, 0, 0), and lines past it.
+        ScriptObject &pillar = *world.Create(program.Find(u"Engine.Actor"), u"Pillar"), &round = *world.Create(program.Find(u"Engine.CylinderComponent"), u"Round");
+        for (const char16_t* n : { u"bCollideActors", u"bBlockActors" })
+            flag(pillar, n) = true;
+        for (const char16_t* n : { u"bAttached", u"CollideActors", u"BlockActors", u"BlockZeroExtent", u"BlockNonZeroExtent" })
+            flag(round, n) = true;
+        value(round, u"Owner", static_cast<ScriptObject**>(nullptr)) = &pillar;
+        value(round, u"CollisionRadius", static_cast<float*>(nullptr)) = 50.0f;
+        value(round, u"CollisionHeight", static_cast<float*>(nullptr)) = 100.0f;
+        reinterpret_cast<float*>(&value(round, u"LocalToWorld", static_cast<Matrix*>(nullptr)))[12] = 1000.0f;
+        const Box pillar_box{ { 1000.0f, 0.0f, 0.0f }, { 50.0f, 50.0f, 100.0f } };
+        std::memcpy(&value(round, u"Bounds", static_cast<std::array<float, 7>*>(nullptr)), &pillar_box, sizeof(pillar_box));
+        InsertInArray(*pillar.type->by_name.at(name(u"Components"))->element, list(pillar, u"Components"), 0, 1);
+        reinterpret_cast<ScriptObject**>(list(pillar, u"Components").data)[0] = &round;
+        value(pillar, u"CollisionComponent", static_cast<ScriptObject**>(nullptr)) = &round;
+        Expect(state.tree.Add(round, pillar_box, true), "a component in the world");
+
+        const uint32_t others = kTraceOthers;
+        LineHit hit = WorldLine(machine, state, &one, {}, { 2000.0f, 0.0f, 0.0f }, {}, others);
+        Expect(hit.actor == &pillar && hit.component == &round && hit.time > 0.473f && hit.time < 0.475f && hit.normal == Vector{ -1.0f, 0.0f, 0.0f }, "a line stops at a pillar");
+        hit = WorldLine(machine, state, &one, { 1000.0f, 0.0f, 500.0f }, { 1000.0f, 0.0f, 0.0f }, {}, others);
+        Expect(hit.actor == &pillar && hit.time > 0.798f && hit.time < 0.8f && hit.normal == Vector{ 0.0f, 0.0f, 1.0f }, "a line from above stops on top");
+        Expect(!WorldLine(machine, state, &one, { 0.0f, 60.0f, 0.0f }, { 2000.0f, 60.0f, 0.0f }, {}, others).actor, "a line beside it goes on");
+        hit = WorldLine(machine, state, &one, { 0.0f, 60.0f, 0.0f }, { 2000.0f, 60.0f, 0.0f }, { 20.0f, 20.0f, 20.0f }, others);
+        Expect(hit.actor == &pillar && hit.normal.y > 0.8f, "a box beside it does not");
+        Expect(!WorldLine(machine, state, &pillar, {}, { 2000.0f, 0.0f, 0.0f }, {}, others).actor, "nothing is in its own way");
+        Expect(!WorldLine(machine, state, &one, {}, { 2000.0f, 0.0f, 0.0f }, {}, kTracePawns | kTraceMovers).actor, "a line that looks for other things");
+        Expect(!WorldLine(machine, state, &one, {}, { 2000.0f, 0.0f, 0.0f }, {}, others | kTraceBlocking).actor, "a source that nothing stops");
+        flag(one, u"bBlockActors") = true;
+        Expect(WorldLine(machine, state, &one, {}, { 2000.0f, 0.0f, 0.0f }, {}, others | kTraceBlocking).actor == &pillar, "a source that it stops");
+        Expect(ComponentOverlaps(machine, state, round, { 1060.0f, 0.0f, 90.0f }, { 20.0f, 20.0f, 20.0f }, 0) && !ComponentOverlaps(machine, state, round, { 1060.0f, 60.0f, 90.0f }, { 20.0f, 20.0f, 20.0f }, 0),
+               "a box at the side, and one past the round corner");
+        const Vector size = ActorExtent(machine, pillar);
+        float radius = 0, height = 0;
+        BoundingCylinder(machine, pillar, radius, height);
+        Expect(size == Vector{ 50.0f, 50.0f, 100.0f } && height == 100.0f && radius > 70.7f && radius < 70.8f, "how large it is");
+        RefuseTouching(machine, state, pillar); // finds only itself
+        flag(pillar, u"bCollideActors") = false;
+        Expect(!WorldLine(machine, state, &one, {}, { 2000.0f, 0.0f, 0.0f }, {}, others).actor, "an actor without collision");
     }
     catch (const std::exception& e)
     {

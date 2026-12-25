@@ -640,6 +640,7 @@ namespace Native
         RegisterComponents(machine);
         RegisterMore(machine, state);
         RegisterCollision(machine, state);
+        RegisterWorldChecks(machine, state);
         RegisterPhysics(machine, state);
         RegisterSingles(machine, state);
     }

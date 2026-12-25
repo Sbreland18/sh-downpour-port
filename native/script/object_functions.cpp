@@ -17,8 +17,6 @@ namespace Native
         constexpr float kSmall = 0x1.5798eep-27f; // 1e-8: shorter squared lengths count as nothing
         constexpr int32_t kNotFound = -1;
 
-        float MulAdd(float a, float b, float c) { return float(double(a) * double(b) + double(c)); }
-        float MulSub(float a, float b, float c) { return float(double(a) * double(b) - double(c)); }
         int32_t Wrap(uint32_t v) { return int32_t(v); }
         int32_t Plus(int32_t a, int32_t b) { return Wrap(uint32_t(a) + uint32_t(b)); }
         int32_t Minus(int32_t a, int32_t b) { return Wrap(uint32_t(a) - uint32_t(b)); }

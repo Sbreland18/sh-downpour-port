@@ -49,5 +49,6 @@ namespace Native
     void SetBase(ScriptMachine& m, ScriptObject& actor, ScriptObject* base, const Vector& floor, const ScriptObject* bones, ScriptName bone, bool notify);
 
     void RegisterCollision(ScriptMachine& machine, EngineState& state);
+    void RegisterWorldChecks(ScriptMachine& machine, EngineState& state);
     void RegisterPhysics(ScriptMachine& machine, EngineState& state);
 }

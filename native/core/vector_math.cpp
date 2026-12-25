@@ -23,17 +23,6 @@ namespace Native
             return table;
         }
 
-        // a * b + c in the console's order: the product is exact, then one rounding to double and one to float.
-        float MulAdd(float a, float b, float c)
-        {
-            return float(double(a) * double(b) + double(c));
-        }
-
-        float MulSub(float a, float b, float c)
-        {
-            return float(double(a) * double(b) - double(c));
-        }
-
         // sub_82350350, from the angle in radians
         int32_t Units(double radians)
         {
