@@ -206,6 +206,7 @@ namespace
             : m_program(program), m_world(program), m_machine(program, m_world), m_rounds(rounds), m_only(std::move(only)), m_show(show), m_list(list)
         {
             Native::RegisterObjectFunctions(m_machine);
+            m_machine.reached = &m_reached_objects;
         }
 
         int Run()
@@ -230,19 +231,20 @@ namespace
                     continue;
                 // The original looks past the end of the text when a search from the right starts there.
                 m_small_numbers = name.ends_with(".InStr");
-                ScriptObject* self = SelfFor(id);
-                if (!self)
+                const std::vector<ScriptObject*> selves = SelvesFor(id);
+                if (selves.empty())
                     continue;
+                m_about_states = name.starts_with("Core.Object.") && (name.ends_with("State") || name.ends_with("able"));
                 functions++;
                 g_running = name;
                 m_shown = 0;
                 uint32_t good = 0, bad = 0;
                 std::string why;
-                const uint32_t rounds = f.parameters.empty() ? 1 : f.IsNative() ? m_rounds * 10 : m_rounds;
+                const uint32_t rounds = f.parameters.empty() ? std::min(uint32_t(selves.size()), m_rounds) : f.IsNative() ? m_rounds * 10 : m_rounds;
                 for (uint32_t i = 0; i < rounds; i++)
                 {
                     g_runs++;
-                    const int outcome = Try(f, *self, name, uint32_t(i), why);
+                    const int outcome = Try(f, *selves[i % selves.size()], name, uint32_t(i), why);
                     good += outcome == 1;
                     if (outcome == 1)
                         for (size_t k = 0; k < m_reached.size(); k++)
@@ -272,6 +274,12 @@ namespace
                     missing[why]++;
                 }
             }
+            for (ScriptObject* o : m_defaults)
+                if (HasChanged(*o))
+                {
+                    std::printf("changed without being noticed: %s\n", Plain(o->path).c_str());
+                    wrong++;
+                }
             for (size_t k = 0; m_list && k < m_reached.size(); k++)
                 if (m_reached[k])
                     std::printf("%s %02zx %llu\n", k < 256 ? "instruction" : "conversion", k & 0xFF, static_cast<unsigned long long>(m_reached[k]));
@@ -327,7 +335,7 @@ namespace
                 std::printf("no list of objects in the memory file\n");
                 return false;
             }
-            std::vector<std::pair<uint32_t, ScriptObject*>> defaults;
+            std::vector<std::pair<uint32_t, ScriptObject*>> objects;
             for (uint32_t i = 0; i < count; i++)
                 if (const uint32_t object = Read32(table + 4 * i))
                 {
@@ -338,20 +346,58 @@ namespace
                         ScriptObject* native = m_world.Refer(id.package, id.object);
                         m_to_native[object] = native;
                         m_to_guest[native] = object;
-                        if (path.find(u".default__") != std::u16string::npos)
-                            defaults.emplace_back(object, native);
                     }
                 }
-            for (const auto& [name, index] : m_guest_name_index)
-                (void)name, (void)index;
-            for (const auto& [guest, native] : defaults)
+            size_t failures = 0;
+            // Everything of a class with script gets its variables: what the packages store, and what the running game made.
+            for (uint32_t i = 0; i < count; i++)
+                if (const uint32_t object = Read32(table + 4 * i))
+                {
+                    const Native::DefinitionId cls = m_program.Find(GuestPath(Read32(object + 52)));
+                    if (!cls || !std::holds_alternative<Native::ClassDefinition>(m_program.Get(cls).what))
+                        continue;
+                    ScriptObject*& native = m_to_native[object];
+                    try
+                    {
+                        if (native)
+                            m_world.Load(*native);
+                    }
+                    catch (const std::exception& e)
+                    {
+                        if (failures++ < m_show)
+                            std::printf("not loaded: %s: %s\n", Plain(native->path).c_str(), e.what());
+                        continue;
+                    }
+                    if (!native)
+                    {
+                        native = m_world.Create(cls, GuestPath(object));
+                        m_to_guest[native] = object;
+                    }
+                    if (native->type && native->type->id == cls)
+                        objects.emplace_back(object, native);
+                }
+            size_t defaults = 0;
+            for (const auto& [guest, native] : objects)
             {
-                m_world.Load(*native);
-                if (!native->type)
+                try
+                {
+                    Import(*native, guest);
+                }
+                catch (const std::exception& e)
+                {
+                    if (failures++ < m_show)
+                        std::printf("not taken over: %s: %s\n", Plain(native->path).c_str(), e.what());
                     continue;
-                Import(*native, guest);
+                }
                 m_by_address[guest] = native;
+                if (const uint32_t frame = Read32(guest + 24))
+                    m_by_address[frame] = native;
                 m_defaults.push_back(native);
+                const bool is_default = native->path.find(u".Default__") != std::u16string::npos;
+                defaults += is_default;
+                if (!is_default)
+                    for (const Native::ObjectType* t = native->type; t; t = t->parent)
+                        m_live[t->id].push_back(native);
             }
             for (ScriptObject* o : m_defaults)
                 Remember(*o);
@@ -359,7 +405,7 @@ namespace
             for (const char16_t* name : { u"None", u"Actor", u"Object", u"Pawn", u"Controller", u"Idle", u"Auto", u"Dead", u"Engine", u"NoSuchName" })
                 if (const uint32_t index = GuestIndex(name); index != ~0u)
                     m_names.push_back({ m_world.Names().Index(name), 0 });
-            std::printf("%zu objects of the snapshot are in the packages, %zu of them defaults\n", m_to_native.size(), m_defaults.size());
+            std::printf("%zu objects with variables, %zu of them defaults; %zu left out\n", m_defaults.size(), defaults, failures);
             return !m_defaults.empty();
         }
 
@@ -459,6 +505,48 @@ namespace
         void Import(ScriptObject& object, uint32_t at)
         {
             Import(*object.type, object.data, at);
+            object.state.reset();
+            if (const uint32_t f = Read32(at + 24))
+                object.state = std::make_unique<Native::StateFrame>(StateFrom(f));
+        }
+        const Native::ScriptState* StateAt(uint32_t node)
+        {
+            return node ? &m_machine.State(m_program.FindObject(Folded(GuestPath(node)))) : nullptr;
+        }
+        size_t Statement(uint32_t node, uint32_t code)
+        {
+            if (!code)
+                return Native::StateFrame::kNoCode;
+            const Native::ScriptState& state = *StateAt(node);
+            m_machine.Prepare(state);
+            const uint32_t at = code - Read32(node + 76);
+            for (size_t i = 0; i < state.body.code.size(); i++)
+                if (state.body.code[i].address == at)
+                    return i;
+            throw Native::ScriptError("a state's code between two statements");
+        }
+        Native::StateFrame StateFrom(uint32_t f)
+        {
+            Native::StateFrame s;
+            s.state = StateAt(Read32(f + 40));
+            s.code = StateAt(Read32(f + 16));
+            s.next = Statement(Read32(f + 16), Read32(f + 24));
+            s.probe_mask = Read32(f + 44);
+            s.latent_action = GuestMemory::Read16(f + 48);
+            s.continued = GuestMemory::Base()[f + 50] != 0;
+            for (uint32_t i = 0, data = Read32(f + 52); i < Read32(f + 56); i++, data += 12)
+                s.stack.push_back({ StateAt(Read32(data)), StateAt(Read32(data + 4)), Statement(Read32(data + 4), Read32(data + 8)) });
+            return s;
+        }
+        std::string Show(const Native::StateFrame& f)
+        {
+            const auto name = [&](const Native::ScriptState* s) { return s ? Plain(m_program.Path(s->id)) : std::string("none"); };
+            char text[96];
+            std::snprintf(text, sizeof(text), " statement %lld events %08x waits for %u%s", static_cast<long long>(f.next), f.probe_mask, f.latent_action, f.continued ? " continued" : "");
+            std::string s = name(f.state) + " code of " + name(f.code) + text;
+            for (const auto& w : f.stack)
+                s += "; over " + name(w.state) + "/" + name(w.code) + " " + std::to_string(static_cast<long long>(w.next));
+            return s;
         }
         template <typename Use> void Each(const Native::ObjectType& type, Use use)
         {
@@ -598,6 +686,7 @@ namespace
             auto& blocks = m_before[&o];
             blocks.clear();
             blocks.emplace_back(o.data, std::vector<std::byte>(o.data, o.data + o.type->size));
+            m_state_before[&o] = o.state ? Show(*o.state) : "";
             Each(*o.type, [&](const ObjectVariable& v, uint32_t i) { RememberParts(v, o.data + v.offset + size_t(i) * v.element_size, blocks); });
         }
         // The memory that lists and long texts have for themselves. An earlier block holds the pointer to a later one.
@@ -619,16 +708,23 @@ namespace
                     RememberParts(*v.element, a.data + size_t(i) * v.element->element_size, blocks);
             }
         }
+        bool HasChanged(ScriptObject& o)
+        {
+            for (const auto& [at, bytes] : m_before[&o])
+                if (std::memcmp(at, bytes.data(), bytes.size()) != 0)
+                    return true;
+            return (o.state ? Show(*o.state) : "") != m_state_before[&o];
+        }
+        // Of the objects that the native machine reached; a look at all of them at the end shows whether that was enough.
         std::vector<ScriptObject*> ChangedNatively()
         {
+            std::sort(m_reached_objects.begin(), m_reached_objects.end());
+            m_reached_objects.erase(std::unique(m_reached_objects.begin(), m_reached_objects.end()), m_reached_objects.end());
             std::vector<ScriptObject*> changed;
-            for (ScriptObject* o : m_defaults)
-                for (const auto& [at, bytes] : m_before[o])
-                    if (std::memcmp(at, bytes.data(), bytes.size()) != 0)
-                    {
-                        changed.push_back(o);
-                        break;
-                    }
+            for (ScriptObject* o : m_reached_objects)
+                if (m_before.contains(o) && HasChanged(*o))
+                    changed.push_back(o);
+            m_reached_objects.clear();
             return changed;
         }
         void Restore(const std::vector<ScriptObject*>& objects)
@@ -644,16 +740,28 @@ namespace
         // ---- Parameters ----
         uint32_t Pick(uint32_t below) { return uint32_t(m_random() % below); }
 
-        ScriptObject* SelfFor(Native::DefinitionId function)
+        // The default object and up to 30 others, those that can be in a state first.
+        std::vector<ScriptObject*> SelvesFor(Native::DefinitionId function)
         {
-            const auto& exports = m_program.PackageAt(function.package).Exports();
-            Native::ObjectReference owner = exports[size_t(function.object) - 1].outer;
-            const Native::DefinitionId id = m_program.Resolve(function.package, owner);
+            const auto owner_of = [&](Native::DefinitionId id) {
+                return m_program.Resolve(id.package, m_program.PackageAt(id.package).Exports()[size_t(id.object) - 1].outer);
+            };
+            Native::DefinitionId id = owner_of(function);
+            const bool in_state = id && std::holds_alternative<Native::StateDefinition>(m_program.Get(id).what);
+            if (in_state)
+                id = owner_of(id);
             const auto* c = id ? std::get_if<Native::ClassDefinition>(&m_program.Get(id).what) : nullptr;
-            if (!c || c->default_object == 0) // in a state, or an interface
-                return nullptr;
-            ScriptObject* o = m_world.Refer(id.package, c->default_object);
-            return m_to_guest.contains(o) && o->type ? o : nullptr;
+            if (!c || c->default_object == 0) // an interface
+                return {};
+            std::vector<ScriptObject*> selves;
+            if (ScriptObject* o = m_world.Refer(id.package, c->default_object); m_before.contains(o))
+                selves.push_back(o);
+            const auto& live = m_live[id];
+            for (const bool with_state : { true, false })
+                for (ScriptObject* o : live)
+                    if ((o->state != nullptr) == with_state && selves.size() < 31)
+                        selves.push_back(o);
+            return selves;
         }
 
         const std::vector<ScriptObject*>& Candidates(Native::DefinitionId cls)
@@ -664,6 +772,28 @@ namespace
                     if (m_program.IsA(o->type->id, cls))
                         it->second.push_back(o);
             return it->second;
+        }
+
+        // The states of the object's class, their labels, and some of the engine's events.
+        void ChooseStateNames(const ScriptObject& self)
+        {
+            m_state_names.clear();
+            m_own_states.clear();
+            for (const auto& [id, d] : m_program.All())
+                    if (std::holds_alternative<Native::StateDefinition>(d.what) &&
+                        m_program.IsA(self.type->id, m_program.Resolve(id.package, m_program.PackageAt(id.package).Exports()[size_t(id.object) - 1].outer)))
+                    {
+                        const Native::ScriptState& s = m_machine.State(id);
+                        m_machine.Prepare(s);
+                        m_state_names.push_back(s.name);
+                        m_own_states.push_back(s.name);
+                        for (const auto& [label, at] : s.labels)
+                            m_state_names.push_back(label);
+                    }
+            for (const char16_t* event : { u"Tick", u"Touch", u"BeginState", u"EndState", u"SeePlayer" })
+                m_state_names.push_back({ m_world.Names().Index(event), 0 });
+            for (auto* names : { &m_state_names, &m_own_states })
+                std::erase_if(*names, [&](ScriptName n) { return GuestIndex(m_world.Names().Text(n.index)) == ~0u; });
         }
 
         void Fill(const ObjectVariable& v, std::byte* to, int depth)
@@ -681,7 +811,15 @@ namespace
                 As<float>(to) = kind == 7 ? kEdges[Pick(8)] : std::uniform_real_distribution<float>(-size, size)(m_random);
                 break;
             }
-            case VariableType::Name: As<ScriptName>(to) = { m_names[Pick(uint32_t(m_names.size()))].index, Pick(5) ? 0 : Pick(3) }; break;
+            case VariableType::Name:
+                if (m_about_states && Pick(4))
+                {
+                    const auto& names = m_state_names;
+                    if (!names.empty())
+                        As<ScriptName>(to) = names[Pick(uint32_t(names.size()))];
+                    break;
+                }
+                As<ScriptName>(to) = { m_names[Pick(uint32_t(m_names.size()))].index, Pick(5) ? 0 : Pick(3) }; break;
             case VariableType::String:
             {
                 static constexpr char16_t kLetters[] = u"aAbBcC12.,- /\x00E4";
@@ -736,6 +874,8 @@ namespace
             if (f.result)
                 result.emplace(*f.result);
             uint64_t left_out = 0;
+            if (m_about_states)
+                ChooseStateNames(self);
             std::string shown;
             g_arena = kArena;
             const uint32_t outer = Allocate(0x2000), code = Allocate(0x800), result_at = Allocate(0x800);
@@ -773,6 +913,23 @@ namespace
                 return -1;
             }
 
+            // Every other time a state is put on top of the present one first, so that there is something to go back to.
+            const bool pushed = m_about_states && round % 2 && self.state && !name.ends_with("PushState") && !m_own_states.empty();
+            const Native::ScriptFunction& push = m_machine.Function(m_program.Find(u"Core.Object.PushState"));
+            Block push_block(*push.type);
+            const uint32_t push_outer = Allocate(0x100), push_code = Allocate(0x40);
+            if (pushed)
+            {
+                const ObjectVariable& v = *push.parameters[0];
+                As<ScriptName>(push_block.data + v.offset) = m_own_states[Pick(uint32_t(m_own_states.size()))];
+                Export(v, push_block.data + v.offset, push_outer + Guest(v).offset);
+                GuestMemory::Base()[push_code] = uint8_t(Native::Op::LocalVariable);
+                Write32(push_code + 5, Guest(v).property);
+                GuestMemory::Base()[push_code + 9] = uint8_t(Native::Op::EmptyParameter);
+                GuestMemory::Base()[push_code + 10] = uint8_t(Native::Op::EndOfParameters);
+                shown += " after PushState(" + Show(v, push_block.data + v.offset) + ")";
+            }
+
             // The native side first: only when it knows everything may the original run.
             m_machine.ClearWarnings();
             m_machine.limit = 100000;
@@ -780,6 +937,8 @@ namespace
             m_machine.ran.fill(0);
             try
             {
+                if (pushed)
+                    m_machine.Call(self, push, push_block.data, nullptr, 2);
                 m_machine.Call(self, f, block.data, result ? result->data : nullptr, left_out);
             }
             catch (const std::exception& e)
@@ -790,25 +949,29 @@ namespace
             }
             const std::vector<ScriptObject*> changed = ChangedNatively();
 
-            const uint32_t function = m_guest_objects.at(Folded(m_program.Path(f.id)));
-            const uint32_t frame = Allocate(64);
-            Write32(frame + 16, function);
-            Write32(frame + 20, m_to_guest.at(&self));
-            Write32(frame + 24, code);
-            Write32(frame + 28, outer);
             g_guest_random.seed = round + 1;
             g_warnings = 0;
-            PPCContext& ctx = *m_ctx;
-            ctx = PPCContext{};
-            ctx.fpscr.loadFromHost();
-            ctx.r1.u64 = kStackTop - 0x100;
-            ctx.r13.u64 = kThreadBlock;
-            ctx.r3.u64 = m_to_guest.at(&self);
-            ctx.r4.u64 = frame;
-            ctx.r5.u64 = result_at;
-            ctx.r6.u64 = function;
+            const auto run = [&](const Native::ScriptFunction& what, uint32_t locals, uint32_t arguments) {
+                const uint32_t function = m_guest_objects.at(Folded(m_program.Path(what.id))), frame = Allocate(64);
+                Write32(frame + 16, function);
+                Write32(frame + 20, m_to_guest.at(&self));
+                Write32(frame + 24, arguments);
+                Write32(frame + 28, locals);
+                PPCContext& ctx = *m_ctx;
+                ctx = PPCContext{};
+                ctx.fpscr.loadFromHost();
+                ctx.r1.u64 = kStackTop - 0x100;
+                ctx.r13.u64 = kThreadBlock;
+                ctx.r3.u64 = m_to_guest.at(&self);
+                ctx.r4.u64 = frame;
+                ctx.r5.u64 = result_at;
+                ctx.r6.u64 = function;
+                return RunOriginal(ctx);
+            };
             g_watching = true;
-            const uint32_t failed = RunOriginal(ctx);
+            uint32_t failed = pushed ? run(push, push_outer, push_code) : 0;
+            if (!failed)
+                failed = run(f, outer, code);
             g_watching = false;
 
             bool same = true;
@@ -863,10 +1026,16 @@ namespace
                     }
                 }
                 for (ScriptObject* o : objects)
+                {
+                    const uint32_t f = Read32(m_to_guest.at(o) + 24);
+                    const std::string expected = f ? Show(StateFrom(f)) : "", native = o->state ? Show(*o->state) : "";
+                    if (expected != native)
+                        differ(Plain(o->path) + " state", expected, native);
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
                         check(v, Plain(o->path) + ":" + Plain(m_world.Names().Text(v.name)), m_to_guest.at(o) + Guest(v).offset + k * Guest(v).element_size,
                               o->data + v.offset + size_t(k) * v.element_size);
                     });
+                }
                 if (g_warnings != m_machine.Warnings().size())
                     differ("warnings", std::to_string(g_warnings), std::to_string(m_machine.Warnings().size()) + (m_machine.Warnings().empty() ? "" : " (" + m_machine.Warnings()[0] + ")"));
             }
@@ -908,7 +1077,8 @@ namespace
         uint32_t m_rounds;
         std::string m_only;
         uint32_t m_show, m_shown = 0;
-        bool m_list, m_small_numbers = false;
+        bool m_list, m_small_numbers = false, m_about_states = false;
+        std::vector<ScriptName> m_state_names, m_own_states;
         std::array<uint64_t, 512> m_reached{};
         std::unique_ptr<PPCContext> m_ctx = std::make_unique<PPCContext>();
         std::mt19937_64 m_random;
@@ -925,6 +1095,9 @@ namespace
         std::unordered_map<const ScriptObject*, std::vector<std::pair<const std::byte*, std::vector<std::byte>>>> m_before;
         std::vector<std::unique_ptr<ScriptObject>> m_foreign;
         std::vector<ScriptName> m_names;
+        std::unordered_map<const ScriptObject*, std::string> m_state_before;
+        std::vector<ScriptObject*> m_reached_objects;
+        std::map<Native::DefinitionId, std::vector<ScriptObject*>> m_live; // by class
     };
 }
 
@@ -1000,7 +1173,15 @@ int main(int argc, char** argv)
             last = g_runs;
         }
     }).detach();
-    const int code = comparison.Run();
+    int code = 1;
+    try
+    {
+        code = comparison.Run();
+    }
+    catch (const std::exception& e)
+    {
+        std::printf("%s\n", e.what());
+    }
     std::fflush(stdout);
     TerminateProcess(GetCurrentProcess(), UINT(code));
 }

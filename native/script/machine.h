@@ -70,6 +70,21 @@ namespace Native
         bool IsNative() const { return definition->native_number != 0 || (definition->flags & kNative) != 0; }
     };
 
+    // A state of a class, or a class as the state its objects are in without another (the original's UState).
+    struct ScriptState
+    {
+        static constexpr uint32_t kAuto = 0x2;
+
+        DefinitionId id;
+        ScriptName name;
+        bool is_class = false;
+        const StateDefinition* definition = nullptr;
+        const ScriptState* parent = nullptr;
+        std::unordered_map<uint64_t, DefinitionId> functions; // by name
+        ScriptFunction body;                                  // its code
+        mutable std::map<ScriptName, uint32_t> labels;        // statements
+    };
+
     // The parameters of a call to a function of the engine itself, already evaluated.
     class NativeCall
     {
@@ -124,12 +139,30 @@ namespace Native
 
         const ScriptFunction& Function(DefinitionId id);
         // The function that a call by name reaches; null if the object's class has none.
-        const ScriptFunction* FindFunction(const ScriptObject& object, ScriptName name);
+        const ScriptFunction* FindFunction(const ScriptObject& object, ScriptName name, bool state = true);
         // Looks up the function's code, which its first run does by itself.
         void Prepare(const ScriptFunction& function);
+        void Prepare(const ScriptState& state);
         // Calls with a block that holds the parameters, laid out as function.type; `result` may be null. A bit of `left_out`
         // stands for an optional parameter that gets its default.
         void Call(ScriptObject& self, const ScriptFunction& function, std::byte* block, std::byte* result, uint64_t left_out = 0);
+
+        // States (states.cpp).
+        enum class StateChange { NotFound, Done, Preempted };
+        const ScriptState& State(DefinitionId id);
+        // The state of that name in an object's class or its parents; null if there is none.
+        const ScriptState* FindState(const ScriptObject& object, ScriptName name);
+        ScriptName StateName(const ScriptObject& object); // the class's name when in no state
+        // Gives the object a place for its state, which is its class at first.
+        void StartStates(ScriptObject& object);
+        StateChange GotoState(ScriptObject& object, ScriptName name, bool force_events, bool keep_stack);
+        bool GotoLabel(ScriptObject& object, ScriptName label);
+        void PushState(ScriptObject& object, ScriptName name, ScriptName label);
+        void PopState(ScriptObject& object, bool all);
+        bool IsInState(const ScriptObject& object, ScriptName name, bool in_stack);
+        void SetProbe(ScriptObject& object, ScriptName event, bool on);
+        // Calls one of the scripts' events as the engine does; nothing happens if the object's state does not want it.
+        void Event(ScriptObject& object, std::u16string_view name, const ScriptName* parameter = nullptr);
 
         // Messages that the original writes to its log from script code: a missing object, a bad index, a division by 0.
         void Warn(std::string text);
@@ -139,6 +172,8 @@ namespace Native
         // Instructions that may still run; ScriptError when they are used up.
         uint64_t limit = ~0ull;
         RandomNumbers random;
+        // If set, collects the objects that scripts reach.
+        std::vector<ScriptObject*>* reached = nullptr;
         // How often each instruction ran, for the tests' account of what they reached. Conversions count from 256 on.
         std::array<uint64_t, 512> ran{};
 
@@ -154,7 +189,7 @@ namespace Native
         struct Frame
         {
             ScriptObject* self = nullptr;
-            const ScriptFunction* function = nullptr;
+            const ScriptFunction* function = nullptr; // or a state's code
             std::byte* locals = nullptr;
             std::vector<std::byte*> places; // where each parameter is
             size_t next = 0;                // statement
@@ -180,13 +215,20 @@ namespace Native
         void Switch(const ScriptNode& node, Frame& frame);
         void Touch();
         ScriptObject* Use(ScriptObject* object);
+        const std::vector<const ScriptState*>& StatesOf(DefinitionId cls);
+        void Enter(ScriptObject& object, const ScriptState& state);
+        uint32_t ProbeBit(ScriptName name);
+        bool IsProbing(const ScriptObject& object, ScriptName event);
+        void TakeStoredState(ScriptObject& object);
         bool Callable(const ScriptDelegate& d, ScriptObject* self);
         ScriptObject* DefaultObject(ScriptObject* cls);
 
         ScriptProgram& m_program;
         ObjectWorld& m_world;
         std::map<DefinitionId, std::unique_ptr<ScriptFunction>> m_functions;
-        std::map<DefinitionId, std::unordered_map<uint64_t, DefinitionId>> m_class_functions; // by name
+        std::map<DefinitionId, std::unique_ptr<ScriptState>> m_states; // classes too
+        std::map<DefinitionId, std::vector<const ScriptState*>> m_class_states;
+        std::unordered_map<uint32_t, uint32_t> m_probes; // bits by name
         std::map<uint32_t, DefinitionId> m_numbered;
         std::map<std::u16string, std::function<void(NativeCall&)>> m_natives;
         std::vector<std::string> m_warnings;

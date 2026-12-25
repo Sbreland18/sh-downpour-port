@@ -57,9 +57,18 @@ functions = [] # compared as a whole: the readers of stored values (8231BC18, 82
 [[subsystem]]
 name = "Script machine"
 state = "verified"
-files = ["script/machine.cpp"]
+files = ["script/machine.cpp", "script/states.cpp"]
 test = "native_layouts"
 functions = [
+    "823295B8", # UObject::GotoState
+    "823299F8", # UObject::IsInState
+    "82329B40", # UObject::GotoLabel
+    "823401C8", # UObject::ProcessEvent
+    "8233D598", # UObject::PushState
+    "8233D858", # UObject::PopState
+    "8233EA18", # UObject::GetStateName
+    "8236CD00", # UObject::FindFunction
+    "8236CF20", # UObject::FindState
     "82329CA8", # LocalVariable
     "82329D48", # InstanceVariable
     "82329DE8", # DefaultVariable
@@ -141,6 +150,14 @@ state = "verified"
 files = ["script/object_functions.cpp"]
 test = "native_layouts"
 functions = [
+    "8233D1C8", # GotoState
+    "8233D7A0", # PushState
+    "8233DA68", # PopState
+    "8233DB18", # Enable
+    "8233DC40", # Disable
+    "8233E808", # IsInState
+    "8233E8D0", # IsChildState
+    "8233E9C0", # GetStateName
     "8232F2C0", # Not_PreBool
     "8232F350", # EqualEqual_BoolBool
     "8232F420", # NotEqual_BoolBool

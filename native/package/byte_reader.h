@@ -31,6 +31,11 @@ namespace Native
             m_at += count;
             return m_bytes.subspan(m_at - count, count);
         }
+        uint16_t U16()
+        {
+            const auto b = Take(2);
+            return uint16_t(b[0] << 8 | b[1]);
+        }
         uint32_t U32()
         {
             const auto b = Take(4);

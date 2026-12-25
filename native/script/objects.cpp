@@ -426,6 +426,37 @@ namespace Native
             Load(m_objects[i]);
     }
 
+    void ObjectWorld::Construct(ScriptObject& object, const ObjectType& type, const ScriptObject* from)
+    {
+        object.type = &type;
+        object.object_template = from;
+        object.data = Allocate(std::max<size_t>(type.size, 1), type.alignment);
+        ConstructValues(type, object.data);
+        if (from && from->data)
+            for (const ObjectType* t = from->type; t; t = t->parent)
+                if (m_program.IsA(type.id, t->id))
+                {
+                    CopyValues(*t, object.data, from->data);
+                    break;
+                }
+    }
+
+    ScriptObject* ObjectWorld::Create(DefinitionId cls, std::u16string path, const ScriptObject* object_template)
+    {
+        if (!object_template)
+            if (const auto& c = std::get<ClassDefinition>(m_program.Get(cls).what); c.default_object != 0)
+            {
+                ScriptObject* t = Refer(cls.package, c.default_object);
+                Load(*t);
+                object_template = t;
+            }
+        ScriptObject& object = m_objects.emplace_back();
+        object.path = std::move(path);
+        object.loaded = true;
+        Construct(object, Type(cls), object_template);
+        return &object;
+    }
+
     void ObjectWorld::Load(ScriptObject& object)
     {
         if (object.loaded || !object.stored)
@@ -471,17 +502,7 @@ namespace Native
                 from = t;
             }
         }
-        object.type = &type;
-        object.object_template = from;
-        object.data = Allocate(std::max<size_t>(type.size, 1), type.alignment);
-        ConstructValues(type, object.data);
-        if (from && from->data)
-            for (const ObjectType* t = from->type; t; t = t->parent)
-                if (m_program.IsA(cls, t->id))
-                {
-                    CopyValues(*t, object.data, from->data);
-                    break;
-                }
+        Construct(object, type, from);
 
         // What every object knows about itself, which is not stored with it.
         const auto set = [&]<typename T>(const char16_t* name, T value) {
@@ -496,6 +517,28 @@ namespace Native
         set(u"ObjectArchetype", const_cast<ScriptObject*>(from));
 
         ByteReader in(p.Data(e));
+        // 8236BB7C: first of all the state that the object is in.
+        if (constexpr uint64_t kHasStates = uint64_t(1) << 57; e.object_flags & kHasStates)
+        {
+            if (p.Version() < 691)
+                throw FormatError("a state stored in an old way");
+            auto state = std::make_unique<StateFrame>();
+            state->is_stored = true;
+            state->stored.code = in.I32();
+            state->stored.state = in.I32();
+            state->probe_mask = in.U32();
+            state->latent_action = in.U16();
+            state->stored_stack.resize(in.Count(12));
+            for (StateFrame::Stored& s : state->stored_stack) // 8236B880
+            {
+                s.state = in.I32();
+                s.code = in.I32();
+                s.offset = in.U32();
+            }
+            if (state->stored.code != 0)
+                state->stored.offset = in.U32();
+            object.state = std::move(state);
+        }
         // 823BA220, 82482A28: these two store a list of 16-bit numbers (their shadow map) before all else. Of a class's
         // default object only the variables are stored.
         if (!(e.object_flags & kClassDefault))

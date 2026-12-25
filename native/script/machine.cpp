@@ -222,19 +222,18 @@ namespace Native
         return *(known = std::move(f));
     }
 
-    const ScriptFunction* ScriptMachine::FindFunction(const ScriptObject& object, ScriptName name)
+    // 8236CD00: the state's functions first, then the class's and its parents'.
+    const ScriptFunction* ScriptMachine::FindFunction(const ScriptObject& object, ScriptName name, bool state)
     {
-        // 8236CD00: the state's functions first (no object has a state yet), then the class's and its parents'.
-        for (const ObjectType* t = object.type; t; t = t->parent)
-        {
-            const auto [known, added] = m_class_functions.try_emplace(t->id);
-            if (added)
-                if (const auto* c = std::get_if<ClassDefinition>(&m_program.Get(t->id).what))
-                    for (const auto& [n, reference] : c->state.functions)
-                        known->second.emplace(Key(m_world.Name(t->id.package, n)), m_program.Resolve(t->id.package, reference));
-            if (const auto it = known->second.find(Key(name)); it != known->second.end())
-                return &Function(it->second);
-        }
+        const uint64_t key = Key(name);
+        if (object.state && state)
+            for (const ScriptState* s = object.state->state; s; s = s->parent)
+                if (const auto it = s->functions.find(key); it != s->functions.end())
+                    return &Function(it->second);
+        if (object.type)
+            for (const ScriptState* s = &State(object.type->id); s; s = s->parent)
+                if (const auto it = s->functions.find(key); it != s->functions.end())
+                    return &Function(it->second);
         return nullptr;
     }
 
@@ -361,6 +360,10 @@ namespace Native
     {
         if (object && !object->loaded)
             m_world.Load(*object);
+        if (object && object->state && object->state->is_stored)
+            TakeStoredState(*object);
+        if (object && reached)
+            reached->push_back(object);
         return object;
     }
 
@@ -419,12 +422,12 @@ namespace Native
             if (node.op == Op::DefaultVariable)
             {
                 // The object's own template, as far as it has the variable. A default object stands for itself.
-                if (m_program.PackageAt(self->stored.package).Exports()[size_t(self->stored.object) - 1].object_flags & 0x200)
+                if (self->stored && m_program.PackageAt(self->stored.package).Exports()[size_t(self->stored.object) - 1].object_flags & 0x200)
                     object = self;
                 else if (const ScriptObject* t = self->object_template; t && t->type && node.variable->offset < t->type->size)
                     object = const_cast<ScriptObject*>(t);
                 else
-                    throw NotWritten("a default value that the template does not have");
+                    object = DefaultObject(m_world.Refer(self->type->id.package, self->type->id.object));
             }
             if (!object->data || uint64_t(node.variable->offset) + uint64_t(node.variable->element_size) * node.variable->count > object->type->size)
                 throw ScriptError("a variable that the object does not have");
@@ -812,10 +815,18 @@ namespace Native
             return;
         case Op::VirtualFunction: case Op::GlobalFunction: // 8232D0D8, 8232D198
         {
-            const ScriptFunction* f = FindFunction(*self, node.name);
+            const ScriptFunction* f = FindFunction(*self, node.name, node.op == Op::VirtualFunction);
             if (!f)
                 throw ScriptError("no function " + Plain(m_world.Names().Text(node.name)) + " in " + Plain(self->path));
             Invoke(*f, node.operands, frame, self, result);
+            return;
+        }
+        case Op::GotoLabel: // 8232CAC0
+        {
+            ScriptName label;
+            Evaluate(node.operands[0], frame, frame.self, reinterpret_cast<std::byte*>(&label));
+            if (!GotoLabel(*self, label))
+                Warn("GotoLabel (" + Plain(m_world.Names().Text(label)) + "): Label not found");
             return;
         }
         case Op::DelegateCall: EvaluateDelegateCall(node, frame, self, result); return;
@@ -1153,7 +1164,7 @@ namespace Native
         const uint32_t flags = frame.function->definition->flags;
         ScriptObject& self = *frame.self;
         const bool singular = (flags & ScriptFunction::kSingular) != 0;
-        if (!(flags & ScriptFunction::kDefined) || (singular && self.singular))
+        if (!(flags & ScriptFunction::kDefined) || (singular && self.singular) || !IsProbing(self, frame.function->name))
         {
             if (const ObjectVariable* v = frame.function->result; v && result)
                 for (uint32_t i = 0; i < v->count; i++)

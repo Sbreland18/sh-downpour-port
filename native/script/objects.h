@@ -84,6 +84,38 @@ namespace Native
         bool StoredBare() const { return (flags & (kImmutable | kImmutableWhenCooked)) != 0; }
     };
 
+    struct ScriptState;
+
+    // Which state an object is in and where that state's code is (the original's FStateFrame at object + 24).
+    struct StateFrame
+    {
+        struct Stored // as a package has it; the machine looks it up when the object is first used
+        {
+            ObjectReference code = 0, state = 0;
+            uint32_t offset = ~0u;
+        };
+        static constexpr size_t kNoCode = ~size_t(0);
+
+        struct Waiting // a state under the present one
+        {
+            const ScriptState* state = nullptr;
+            const ScriptState* code = nullptr;
+            size_t next = kNoCode;
+        };
+
+        const ScriptState* state = nullptr; // the class itself when in no state
+        const ScriptState* code = nullptr;  // whose code runs: the state or one of its parents
+        size_t next = kNoCode;              // statement
+        uint32_t probe_mask = 0;            // which of the engine's events the object gets
+        uint16_t latent_action = 0;         // the engine function that the code waits for
+        bool continued = false;
+        std::vector<Waiting> stack;
+
+        bool is_stored = false;
+        Stored stored;
+        std::vector<Stored> stored_stack;
+    };
+
     class ScriptObject
     {
     public:
@@ -97,6 +129,7 @@ namespace Native
         size_t engine_data = 0; // bytes after the variables, which the class's own code reads
         bool singular = false;       // a singular function runs, and others on this object do nothing meanwhile
         bool pending_kill = false;
+        std::unique_ptr<StateFrame> state; // none for objects that never got one, such as default objects
     };
 
     class ObjectWorld
@@ -113,6 +146,8 @@ namespace Native
         // The object at a path ("Engine.Default__Actor"), with its variables loaded. Throws FormatError.
         ScriptObject* Load(const std::u16string& path);
         void Load(ScriptObject& object);
+        // A new object in memory: a copy of the template, which is the class's default object if none is given.
+        ScriptObject* Create(DefinitionId cls, std::u16string path, const ScriptObject* object_template = nullptr);
         // Loads everything that loaded objects refer to and that a loaded package has.
         void LoadAll();
         const std::deque<ScriptObject>& Objects() const { return m_objects; }
@@ -126,6 +161,7 @@ namespace Native
     private:
         ScriptObject* Refer(DefinitionId stored, std::u16string path);
         bool IsInDefaults(uint32_t package, ObjectReference object) const;
+        void Construct(ScriptObject& object, const ObjectType& type, const ScriptObject* from);
         void SetVariable(ObjectVariable& variable, uint32_t package, const VariableDefinition& definition);
 
         void ReadValues(ByteReader& in, uint32_t package, const ObjectType& type, std::byte* to, int depth);

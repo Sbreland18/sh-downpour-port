@@ -569,6 +569,36 @@ namespace Native
 
     void RegisterObjectFunctions(ScriptMachine& machine)
     {
+        // 8233D1C8
+        machine.Register(u"Core.Object.GotoState", [](NativeCall& call) {
+            ScriptMachine& m = call.machine;
+            const ScriptObject& o = *call.self;
+            const ScriptName old = o.state && o.state->state && !o.state->state->is_class ? o.state->state->name : ScriptName{};
+            const ScriptName name = call.Get<ScriptName>(0, old), label = call.Get<ScriptName>(1);
+            const bool force = call.Get<bool>(2), keep = call.Get<bool>(3);
+            const auto change = name == old && !force ? ScriptMachine::StateChange::Done : m.GotoState(*call.self, name, force, keep);
+            if (change == ScriptMachine::StateChange::Done)
+            {
+                if (!m.GotoLabel(*call.self, label != ScriptName{} ? label : ScriptName{ m.World().Names().Index(u"Begin"), 0 }) && label != ScriptName{})
+                    m.Warn("GotoState: label not found");
+            }
+            else if (change == ScriptMachine::StateChange::NotFound && name != ScriptName{} && name != ScriptName{ m.World().Names().Index(u"Auto"), 0 })
+                m.Warn("GotoState: state not found");
+        });
+        machine.Register(u"Core.Object.PushState", [](NativeCall& call) { call.machine.PushState(*call.self, call.Get<ScriptName>(0), call.Get<ScriptName>(1)); }); // 8233D7A0
+        machine.Register(u"Core.Object.PopState", [](NativeCall& call) { call.machine.PopState(*call.self, call.Get<bool>(0)); }); // 8233DA68
+        machine.Register(u"Core.Object.IsInState", [](NativeCall& call) { call.Return(call.machine.IsInState(*call.self, call.Get<ScriptName>(0), call.Get<bool>(1))); }); // 8233E808
+        machine.Register(u"Core.Object.GetStateName", [](NativeCall& call) { call.Return(call.machine.StateName(*call.self)); }); // 8233E9C0
+        machine.Register(u"Core.Object.IsChildState", [](NativeCall& call) { // 8233E8D0
+            const ScriptState* parent = call.machine.FindState(*call.self, call.Get<ScriptName>(1));
+            const ScriptState* s = parent ? call.machine.FindState(*call.self, call.Get<ScriptName>(0)) : nullptr;
+            while (s && s != parent)
+                s = s->parent;
+            call.Return(s != nullptr);
+        });
+        machine.Register(u"Core.Object.Enable", [](NativeCall& call) { call.machine.SetProbe(*call.self, call.Get<ScriptName>(0), true); }); // 8233DB18
+        machine.Register(u"Core.Object.Disable", [](NativeCall& call) { call.machine.SetProbe(*call.self, call.Get<ScriptName>(0), false); }); // 8233DC40
+
         Registrar add(machine);
         Truths(add);
         Numbers(add);

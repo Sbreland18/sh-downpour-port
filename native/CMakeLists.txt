@@ -12,6 +12,7 @@ add_library(DownpourNative STATIC
     script/objects.cpp
     script/script_code.cpp
     script/script_program.cpp
+    script/states.cpp
     "${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.cpp" # host code without guest dependencies
 )
 target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/package"
@@ -33,6 +34,9 @@ add_test(NAME native_core COMMAND NativeCoreTest)
 add_executable(NativePackageTest package/package_test.cpp)
 target_link_libraries(NativePackageTest PRIVATE DownpourNative)
 add_test(NAME native_package COMMAND NativePackageTest)
+add_executable(NativeMachineTest script/machine_test.cpp)
+target_link_libraries(NativeMachineTest PRIVATE DownpourNative)
+add_test(NAME native_machine COMMAND NativeMachineTest)
 
 # Lists packages; tools/check_packages.py compares it with tools/upk.py.
 add_executable(NativePackageList package/package_list.cpp)
