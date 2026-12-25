@@ -134,9 +134,9 @@ namespace
                              {"Peak brightness", "PeakBrightness", Store::Graphics,
                               {{"Automatic", "auto"}, {"400 nits", "400"}, {"600 nits", "600"}, {"800 nits", "800"}, {"1000 nits", "1000"},
                                {"1500 nits", "1500"}, {"2000 nits", "2000"}, {"4000 nits", "4000"}},
-                              "How far the brightest highlights are expanded in HDR. Automatic: the display's peak."},
+                              "How far the brightest highlights are expanded in HDR. Automatic: the display's peak. Raise it until the disc in the left mark is gone."},
                              {"Black level", "BlackLevel", Store::Graphics, Range(-10, 10, 1),
-                              "HDR black point: below 0 lifts the darkest shades, above 0 crushes them."},
+                              "HDR black point: below 0 lifts the darkest shades, above 0 crushes them. The disc in the right mark should be just visible."},
                          }});
             p.push_back({"Graphics",
                          {
@@ -247,23 +247,25 @@ namespace
                          }});
             p.push_back({"Effects",
                          {
-                             {"Camera shake", "CameraShake", Store::Graphics, kOnOff, "The camera's shake on hits and crashes."},
-                             {"Motion blur", "MotionBlur", Store::Graphics, kOnOff, "The blur at the edges of the picture at speed."},
+                             {"Motion blur", "MotionBlur", Store::Graphics, kOnOff, "The blur of fast movement."},
+                             {"Depth of field", "DepthOfField", Store::Graphics, kOnOff, "The blur of what is out of focus."},
                              {"Bloom", "Bloom", Store::Graphics, kOnOff, "The glow around bright lights."},
-                             {"Depth of field", "DepthOfField", Store::Graphics, kOnOff, "The blur of what is out of focus, in cutscenes."},
+                             {"Ambient occlusion", "AmbientOcclusion", Store::Graphics, kOnOff, "The game's own darkening of corners and creases."},
+                             {"Light shafts", "LightShafts", Store::Graphics, kOnOff, "Beams of light through dust and fog."},
+                             {"Lens flares", "LensFlares", Store::Graphics, kOnOff, "Flares from lamps that face the camera."},
                              {"Accessibility", "", Store::Header, {}, ""},
                              {"Colour filter", "ColorFilter", Store::Graphics,
                               {{"Off", "off"}, {"Protanopia", "protanopia"}, {"Deuteranopia", "deuteranopia"}, {"Tritanopia", "tritanopia"}},
                               "Shifts colours that are hard to tell apart with a colour vision deficiency."},
+                             {"Subtitle size", "SubtitleSize", Store::Graphics,
+                              {{"Normal", "normal"}, {"Large", "large"}, {"Extra large", "extra_large"}},
+                              "The size of the subtitles. The game's own options turn them on.", true},
                              {"Language", "Language", Store::Graphics,
-                              {{"English", "english"}, {"Français", "french"}, {"Deutsch", "german"}, {"Italiano", "italian"}, {"Español", "spanish"},
-                               {"Nederlands", "dutch"}, {"Svenska", "swedish"}, {"Dansk", "danish"}, {"Polski", "polish"}, {"Suomi", "finnish"}},
-                              "The language of the game's text. Speech and movies stay in English.", true},
+                              {{"English", "english"}, {"Français", "french"}, {"Deutsch", "german"}, {"Italiano", "italian"},
+                               {"Español", "spanish"}, {"Português", "portuguese"}},
+                              "The language of the game's text.", true},
                              {"Photo Mode", "PhotoMode", Store::Graphics, kOnOff,
                               "F9, or Back + right stick click, freezes the game and frees the camera."},
-                             {"Menus", "", Store::Header, {}, ""},
-                             {"Hide the Xbox Live menu entry", "HideLiveMenuEntries", Store::Graphics, kOnOff,
-                              "Removes the main menu's Xbox Live entry, which can only say that Xbox Live is not available.", true},
                          }});
             p.push_back({"Audio",
                          {
@@ -286,10 +288,14 @@ namespace
                                 {"2", "2"}, {"2.5", "2.5"}, {"3", "3"}, {"4", "4"}},
                                "How far the camera turns for the same mouse movement."},
                               {"Invert look", "InvertY", Store::Owned, kOnOff, "Photo Mode: mouse up looks down."},
+                              {"Run", "RunMode", Store::Owned, {{"Hold", "hold"}, {"Toggle", "toggle"}},
+                               "Toggle: one press starts running, the next stops. Standing still stops it too."},
+                              {"Aim", "AimMode", Store::Owned, {{"Hold", "hold"}, {"Toggle", "toggle"}},
+                               "Toggle: one press starts aiming, the next stops."},
                               {"Adaptive triggers", "AdaptiveTriggers", Store::Owned, kOnOff, "DualSense trigger resistance."},
                               {"Button prompts", "ButtonPrompts", Store::Owned,
-                               {{"Automatic", "auto"}, {"Xbox", "xbox"}, {"PlayStation", "playstation"}},
-                               "Automatic follows the controller used last."},
+                               {{"Automatic", "auto"}, {"Xbox", "xbox"}, {"PlayStation", "playstation"}, {"Keyboard and mouse", "keyboard"}},
+                               "Automatic follows what you used last. Keyboard and mouse shows the keys you have bound."},
                               {"Keyboard and mouse", "", Store::Header, {}, ""},
                           }};
             // Every control of bindings.ini, with what it does in this game.
@@ -309,7 +315,7 @@ namespace
                              {"In the pause menu", "AchievementsInPauseMenu", Store::Graphics, kOnOff,
                               "An Achievements entry in the pause menu.", true},
                              {"PC Settings in menus", "PcSettingsInOptions", Store::Graphics, kOnOff,
-                              "A PC SETTINGS entry in the Options and pause menus. Off: open this page with F10 or Back+Start.", true},
+                              "A PC SETTINGS entry in the main menu and the pause menu. Off: open this page with F10 or Back+Start.", true},
                          }});
             return p;
         }();
@@ -733,7 +739,7 @@ namespace Port::PcSettings
             const RowDef& row = Row(g_page, g_row);
             // The HDR calibration marks (presenter.cpp) are drawn while an HDR level row is
             // selected, so the level can be set against them.
-            const bool hdr_level = row.store == Store::Graphics && (_stricmp(row.key, "PaperWhite") == 0 ||
+            const bool hdr_level = Port::GetHdrDisplay().active && row.store == Store::Graphics && (_stricmp(row.key, "PaperWhite") == 0 ||
                                                                     _stricmp(row.key, "PeakBrightness") == 0 ||
                                                                     _stricmp(row.key, "BlackLevel") == 0);
             if (Port::HdrCalibrating() != (hdr_level && g_open))

@@ -85,8 +85,21 @@ namespace
                     b.prompts = Bindings::Prompts::Xbox;
                 else if (_stricmp(value.c_str(), "playstation") == 0)
                     b.prompts = Bindings::Prompts::PlayStation;
+                else if (_stricmp(value.c_str(), "keyboard") == 0)
+                    b.prompts = Bindings::Prompts::Keyboard;
                 else
-                    LOG_INPUT(WARN, "%s:%d: ButtonPrompts must be auto, xbox or playstation", source, number);
+                    LOG_INPUT(WARN, "%s:%d: ButtonPrompts must be auto, xbox, playstation or keyboard", source, number);
+                continue;
+            }
+            if (_stricmp(name.c_str(), "RunMode") == 0 || _stricmp(name.c_str(), "AimMode") == 0)
+            {
+                bool& toggle = _stricmp(name.c_str(), "RunMode") == 0 ? b.run_toggle : b.aim_toggle;
+                if (_stricmp(value.c_str(), "hold") == 0)
+                    toggle = false;
+                else if (_stricmp(value.c_str(), "toggle") == 0)
+                    toggle = true;
+                else
+                    LOG_INPUT(WARN, "%s:%d: %s must be hold or toggle", source, number, name.c_str());
                 continue;
             }
             if (_stricmp(name.c_str(), "GyroAim") == 0 || _stricmp(name.c_str(), "AdaptiveTriggers") == 0 ||

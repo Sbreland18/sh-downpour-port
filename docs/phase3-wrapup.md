@@ -12,7 +12,7 @@
 | Focus loss | Clocks stop, sound is muted, both come back | |
 | Full build | 0 warnings, 22 of 22 tests | `build/main` |
 | Windows host-only build | 0 warnings, 15 of 15 tests | `build/host` |
-| Linux host-only build | To be run in the cloud on this commit | |
+| Linux host-only build (767c1f1, cloud, Ubuntu 24.04.5, clang 18.1.3) | 0 errors, 0 warnings, 14 passed, 1 skipped (no game data) | cloud container |
 
 Not done:
 

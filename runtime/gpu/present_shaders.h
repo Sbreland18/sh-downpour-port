@@ -86,8 +86,8 @@ float3 BlackPoint(float3 sdr)
     const float b = g_Color1.w;
     return saturate((sdr - b) / (1.0 - b));
 }
-// The calibration marks (g_Color2.w = 1), on the picture where the menu's photograph is
-// (right of the notepad), each a square in a pale frame like a print's border:
+// The calibration marks (g_Color2.w = 1), below the PC Settings page, which ends
+// higher while they show (achievement_popup.cpp), each a square in a pale frame like a print's border:
 //   - left: a disc at the peak setting on a field at 10000 nits, which the display clips to
 //     its own maximum. Raised to the display's peak, the disc disappears into the field.
 //   - right: a disc at a near-black shade (SDR code 0.03 through the black point) on black.
@@ -95,7 +95,7 @@ float3 BlackPoint(float3 sdr)
 float3 TestMarks(float2 uv, float3 nits)
 {
     const float2 size = float2(0.11, 0.2);
-    const float2 origin[2] = {float2(0.425, 0.6), float2(0.575, 0.6)};
+    const float2 origin[2] = {float2(0.37, 0.72), float2(0.52, 0.72)};
     [unroll] for (int k = 0; k < 2; k++)
     {
         const float2 p = (uv - origin[k]) / size; // 0..1 inside the square

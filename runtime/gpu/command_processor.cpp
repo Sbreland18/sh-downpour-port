@@ -476,7 +476,7 @@ void CommandProcessor::TraceDraw(uint32_t opcode, const uint32_t* data, uint32_t
     snprintf(buf, sizeof(buf), "Draw %llu.%u PS %016llX constants:", static_cast<unsigned long long>(m_frames + 1), m_draw_in_frame,
              static_cast<unsigned long long>(m_ps));
     line = buf;
-    for (uint32_t c = 0; c < 16; c++) // the pixel shader's first constants
+    for (uint32_t c = 0; c < 32; c++) // the pixel shader's first constants
     {
         const uint32_t base = 0x4400 + 4 * c;
         snprintf(buf, sizeof(buf), " | pc%u %g %g %g %g", c, RegFloat(base), RegFloat(base + 1), RegFloat(base + 2), RegFloat(base + 3));
@@ -628,7 +628,7 @@ void CommandProcessor::EndFrame(uint64_t swap_index)
         m_jitter[1] = halton(m_jitter_index, 3) - 0.5f;
         m_jittered = false;
         m_scene_colour_base = 0;
-        m_scene_colour_area = 0;
+        m_frame_depth_taken = false;
         m_scene_resolved = false;
         m_tile_scene_drawn = false;
         m_tile_depth_taken = false;
@@ -655,9 +655,13 @@ void CommandProcessor::EndFrame(uint64_t swap_index)
         m_texture_materials.clear();
         LOG_GPU(INFO, "Material overrides %s", materials ? "on" : "off");
     }
-    // The controller prompts switched (Xbox / PlayStation, button_glyphs.h): the prompt images
-    // are uploaded again, with or without their PlayStation versions.
-    if (const Port::PromptSet set = Port::GetPromptSet(); set != m_prompt_set)
+    // The button prompts switched, or keys were bound anew (button_glyphs.h): the prompt images
+    // are uploaded again.
+    ButtonGlyphs::Labels labels;
+    const bool new_labels = Port::TakePromptLabels(labels);
+    if (new_labels)
+        m_glyphs.SetLabels(std::move(labels));
+    if (const Port::PromptSet set = Port::GetPromptSet(); set != m_prompt_set || (new_labels && set == Port::PromptSet::Keyboard))
     {
         m_prompt_set = set;
         int again = 0;
@@ -665,7 +669,7 @@ void CommandProcessor::EndFrame(uint64_t swap_index)
             if (gt.glyph)
                 gt.uploaded = false, gt.checked_frame = ~0ull, again++;
         LOG_GPU(INFO, "Button prompts: %s (%d prompt textures uploaded again)",
-                ButtonGlyphs::Name(set == Port::PromptSet::PlayStation ? ButtonGlyphs::Set::PlayStation : ButtonGlyphs::Set::Xbox), again);
+                ButtonGlyphs::Name(ButtonGlyphs::Set(set)), again);
     }
     EvictGuestBuffers();
     m_frames++;

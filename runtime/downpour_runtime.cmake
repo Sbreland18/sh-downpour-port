@@ -69,6 +69,7 @@ add_library(${DOWNPOUR_T}Kernel STATIC
     kernel/game_pause.cpp
     kernel/photo_mode.cpp
     kernel/game_archive.cpp
+    kernel/lzx_decoder.cpp
     audio/xma_codec.cpp
     audio/asf_reader.cpp
     audio/wma_stream.cpp
@@ -864,7 +865,7 @@ if(DOWNPOUR_HAS_NTC AND DOWNPOUR_NTC_CUDA)
     add_custom_command(TARGET ntc_pack POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${NTC_BINARY_DIR}/bin/libntc.dll" "$<TARGET_FILE_DIR:ntc_pack>")
 endif()
-# PlayStation button prompts (gpu/button_glyphs.h): the drawn symbols.
+# Button prompts for PlayStation pads and the keyboard (gpu/button_glyphs.h): the drawn pictures.
 add_executable(ButtonGlyphsTest gpu/button_glyphs_test.cpp)
 target_link_libraries(ButtonGlyphsTest PRIVATE ${DOWNPOUR_T}Gpu)
 target_include_directories(ButtonGlyphsTest SYSTEM PRIVATE "${XENOS_RECOMP_DIR}/thirdparty/xxHash")
@@ -917,6 +918,7 @@ if(DOWNPOUR_GAME_CODE)
     endforeach()
     # Windowed runs (docs/phase2-render.md). A frame check wants a number of distinct colours and a share of
     # pixels that are not near black; the title's measured values are in that page.
+    # They count frames, so they run at the title's own 30 a second.
     set(to_level --press START@20 --press A@27 --press A@32 --press A@37 --press A@42 --press A@47)
     foreach(render windowed_presents_swaps title_screen_renders level_renders level_renders_vulkan level_audio_plays)
         set(backend d3d12)
@@ -927,12 +929,12 @@ if(DOWNPOUR_GAME_CODE)
         elseif(render STREQUAL "title_screen_renders")
             set(stop --timeout 60 --check-frame 700 --check-min-colours 5000 --check-min-lit 10)
         else()
-            set(stop ${to_level} --timeout 120 --check-frame 1750 --check-min-colours 10000 --check-min-lit 50)
+            set(stop ${to_level} --timeout 120 --check-frame 1900 --check-min-colours 10000 --check-min-lit 50)
             if(render STREQUAL "level_renders_vulkan")
                 set(backend vulkan)
             endif()
         endif()
-        file(WRITE "${DOWNPOUR_TEST_DIR}/test_config_${render}/graphics.ini" "Backend = ${backend}\nAspectRatio = 16:9\n")
+        file(WRITE "${DOWNPOUR_TEST_DIR}/test_config_${render}/graphics.ini" "Backend = ${backend}\nAspectRatio = 16:9\nFrameRateLimit = 30\n")
         add_test(NAME ${render}
             COMMAND ${DOWNPOUR_GAME_NAME}Recomp "${DOWNPOUR_XEX_FILE}" --game-dir "${DOWNPOUR_DATA_DIR}/game"
                     --save-dir "${DOWNPOUR_TEST_DIR}/test_save_${render}" --mods-dir "${DOWNPOUR_TEST_DIR}/test_mods"
@@ -980,13 +982,21 @@ endif()
 
 # /mods/ loose files (kernel/vfs.h): <mods>\<archive path> wins over the disc; a made-up disc
 # and mods folder in a temporary directory (no game data needed).
-add_executable(VfsModsTest kernel/vfs_mods_test.cpp kernel/game_archive.cpp kernel/vfs.cpp kernel/log.cpp)
+add_executable(VfsModsTest kernel/vfs_mods_test.cpp kernel/game_archive.cpp kernel/lzx_decoder.cpp kernel/vfs.cpp kernel/log.cpp)
 target_compile_definitions(VfsModsTest PRIVATE DOWNPOUR_DISC_ID="host") # vfs.cpp names the default save folder by disc
 target_include_directories(VfsModsTest PRIVATE kernel)
 if(NOT WIN32)
     target_compile_options(VfsModsTest PRIVATE "${DOWNPOUR_HOST_COMPAT}")
 endif()
 add_test(NAME vfs_mods COMMAND VfsModsTest)
+
+# The packages' LZX decoder (kernel/lzx_decoder.h), on streams the test writes itself.
+add_executable(LzxDecoderTest kernel/lzx_decoder_test.cpp kernel/lzx_decoder.cpp)
+target_include_directories(LzxDecoderTest PRIVATE kernel)
+if(NOT WIN32)
+    target_compile_options(LzxDecoderTest PRIVATE "${DOWNPOUR_HOST_COMPAT}")
+endif()
+add_test(NAME lzx_decoder COMMAND LzxDecoderTest)
 
 add_executable(GuestMemoryTest kernel/guest_memory_test.cpp)
 target_link_libraries(GuestMemoryTest PRIVATE ${DOWNPOUR_T}Kernel)

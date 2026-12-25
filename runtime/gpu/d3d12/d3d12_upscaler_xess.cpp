@@ -80,9 +80,9 @@ namespace
                 return false;
             }
             set_log(m_context, XESS_LOGGING_LEVEL_WARNING, Message);
-            // The scene colour is the title's 8-bit picture; depth is not inverted; motion
+            // The scene colour is linear and above 1 in places, without an exposure value; depth is not inverted; motion
             // vectors are at render resolution, in pixels, without jitter (the defaults).
-            const uint32_t flags = XESS_INIT_FLAG_LDR_INPUT_COLOR;
+            const uint32_t flags = XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE;
             build(m_context, nullptr, false, flags); // starts compiling; Init waits for it
             xess_d3d12_init_params_t params{};
             params.outputResolution = {desc.display_width, desc.display_height};

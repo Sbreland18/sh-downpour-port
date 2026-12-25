@@ -49,13 +49,16 @@ MouseCamera = on
 MouseSensitivity = 1.0
 InvertY = false
 
+# Run and aim: hold (while the button is down) or toggle (one press starts, the next stops). Running
+# also stops when you stand still.
+RunMode = hold
+AimMode = hold
+
 # DualSense adaptive triggers: resistance on both triggers, and a vibrating trigger while the
 # game rumbles the controller.
 AdaptiveTriggers = on
-# The mouse in the game's menus: the row under the cursor is selected, a left click picks it,
-# right click goes back, the wheel moves up and down.
-MenuMouse = on
-# Button prompts in the menus and on screen: auto (the symbols of the gamepad last used:
-# PlayStation for a DualShock 4 or DualSense, Xbox for others), xbox or playstation.
+# Button prompts in the menus and on screen: auto (what was used last: PlayStation symbols for a
+# DualShock 4 or DualSense, Xbox letters for other gamepads, your keys for the keyboard and mouse),
+# xbox, playstation or keyboard.
 ButtonPrompts = auto
 )BKBINDINGS"

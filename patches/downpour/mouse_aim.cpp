@@ -29,6 +29,9 @@ namespace
 {
     constexpr uint32_t kRightXName = 0x837C5458, kRightYName = 0x837C5460;
     constexpr float kYawPerSecond = 205.0f, kPitchPerSecond = 174.0f, kDeadZone = 0.2f;
+    // The title rounds each frame's turn down to a whole rotation unit, up to one unit lost a frame: at 150 fps a
+    // slow movement of 2 degrees turned 1.1. Every turn is sent one unit larger.
+    constexpr float kRotationUnit = 360.0f / 65536.0f;
 
     void InputAxis(const PPCContext& at, uint8_t* base, uint32_t viewport, uint64_t key, double value, double seconds)
     {
@@ -62,7 +65,7 @@ PPC_FUNC(sub_829D7DB0)
     const auto axis = [&](uint32_t name, float degrees, float per_second) {
         if (degrees != 0)
             InputAxis(entry, base, viewport, PPC_LOAD_U64(name),
-                      std::copysign(std::abs(degrees) / (per_second * seconds) + kDeadZone, degrees), seconds);
+                      std::copysign((std::abs(degrees) + kRotationUnit) / (per_second * seconds) + kDeadZone, degrees), seconds);
     };
     axis(kRightXName, yaw, kYawPerSecond);
     axis(kRightYName, -pitch, kPitchPerSecond); // the pad code sends stick up as a negative value

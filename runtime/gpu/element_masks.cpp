@@ -68,7 +68,7 @@ void main(uint3 id : SV_DispatchThreadID)
 bool ElementMasks::Ensure(const Rhi::Texture& like)
 {
     const uint32_t w = like.Width(), h = like.Height();
-    if (m_snapshot != nullptr && m_snapshot->Width() == w && m_snapshot->Height() == h)
+    if (m_snapshot != nullptr && m_snapshot->Width() == w && m_snapshot->Height() == h && m_snapshot->GetFormat() == like.GetFormat())
         return true;
     Rhi::TextureDesc td;
     td.width = w;

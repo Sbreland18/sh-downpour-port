@@ -237,7 +237,7 @@ private:
         // Shaders that work from the vertex index (Translation::reads_index): the offset goes to
         // them instead, with the segments of a tessellated patch's edge and one texture per fetch.
         uint32_t index_offset = 0, patch_segments = 0;
-        uint32_t pull[16] = {};
+        uint32_t pull[32] = {};
         // gpu: cached buffers
         struct Stream
         {
@@ -524,7 +524,8 @@ private:
     bool m_jittered = false;           // a draw was jittered this frame
     bool m_logged_jitter = false;
     uint32_t m_scene_colour_base = 0;  // the frame's first full-size colour resolve destination
-    uint64_t m_scene_colour_area = 0;  // pixels of it resolved so far this frame
+    uint32_t m_last_draw_surface = 0;  // RB_SURFACE_INFO of the last draw that was not a resolve
+    bool m_frame_depth_taken = false;  // the scene's depth was resolved this frame
     bool m_scene_resolved = false;     // the scene colour is resolved over the whole screen
     float m_scene_depth_scale = 1.0f, m_scene_depth_offset = 0.0f; // the scene draws' viewport z
     uint32_t m_scene_draws_frame = 0;   // depth-tested draws with the scene camera this frame

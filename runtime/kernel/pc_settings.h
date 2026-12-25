@@ -1,6 +1,6 @@
 #pragma once
 // The PC Settings page (Phase 4 milestone 8): the port's own settings, opened from the game's
-// Options and pause menus (patches/<game>/pc_settings_rows.cpp, graphics.ini PcSettingsInOptions),
+// main and pause menus (patches/downpour/menu_rows.cpp, graphics.ini PcSettingsInOptions),
 // with F10 or Back+Start, and drawn by the
 // overlay (runtime/gpu/achievement_popup.h, PcSettingsPanel) in the style of the game's menus.
 // Seven pages: Display, Graphics (with the preset), Ray Tracing (ray tracing, denoisers, DXR 1.2,

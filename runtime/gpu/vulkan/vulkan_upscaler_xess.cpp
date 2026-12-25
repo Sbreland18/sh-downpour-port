@@ -104,9 +104,9 @@ namespace
                 return false;
             }
             set_log(m_context, XESS_LOGGING_LEVEL_WARNING, Message);
-            // As on D3D12: 8-bit scene colour, depth not inverted, motion at render resolution in
+            // As on D3D12: linear scene colour without an exposure value, depth not inverted, motion at render resolution in
             // pixels without jitter (the defaults).
-            const uint32_t flags = XESS_INIT_FLAG_LDR_INPUT_COLOR;
+            const uint32_t flags = XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE;
             build(m_context, VK_NULL_HANDLE, false, flags); // starts compiling; Init waits for it
             xess_vk_init_params_t params{};
             params.outputResolution = {desc.display_width, desc.display_height};

@@ -541,8 +541,8 @@ namespace
             }
             options.outputWidth = desc.display_width;
             options.outputHeight = desc.display_height;
-            options.colorBuffersHDR = sl::Boolean::eFalse; // the title's 8-bit picture
-            options.useAutoExposure = sl::Boolean::eFalse;
+            options.colorBuffersHDR = sl::Boolean::eTrue; // linear, above 1 in places
+            options.useAutoExposure = sl::Boolean::eTrue;
             // The render size DLSS asks for in this mode.
             sl::DLSSOptimalSettings optimal{};
             if (const sl::Result r = get_optimal(options, optimal); r != sl::Result::eOk || optimal.optimalRenderWidth == 0 ||
@@ -606,7 +606,7 @@ namespace
             }
             m_rr_options.outputWidth = desc.display_width;
             m_rr_options.outputHeight = desc.display_height;
-            m_rr_options.colorBuffersHDR = sl::Boolean::eFalse; // the title's 8-bit picture
+            m_rr_options.colorBuffersHDR = sl::Boolean::eTrue; // linear, above 1 in places
             m_rr_options.normalRoughnessMode = sl::DLSSDNormalRoughnessMode::ePacked;
             sl::DLSSDOptimalSettings optimal{};
             if (const sl::Result r = reinterpret_cast<PFun_slDLSSDGetOptimalSettings*>(get)(m_rr_options, optimal);

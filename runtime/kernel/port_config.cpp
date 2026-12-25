@@ -34,6 +34,8 @@ namespace Port
         FrameGenSupport g_frame_gen_support; // under g_hdr_mutex
         std::atomic<bool> g_hdr_calibrating{false};
         std::atomic<int> g_prompt_set{0};
+        std::map<std::string, std::string> g_prompt_labels; // with g_hdr_mutex
+        bool g_prompt_labels_new = false;
 
         constexpr char kDefaultFile[] = R"(# )" DOWNPOUR_GAME_TITLE R"( PC port graphics and frame-rate options. Edit and restart the game, or change them
 # in the game: Options > PC Settings (saved here).
@@ -62,7 +64,7 @@ AspectRatio = auto
 # The width follows from AspectRatio. Applied at the next start.
 RenderResolution = auto
 
-# Anisotropic filtering, which keeps the road sharp far ahead: 4x, 8x, 16x, or game (the console's).
+# Anisotropic filtering, which keeps floors and walls sharp far ahead: 4x, 8x, 16x, or game (the console's).
 TextureFiltering = 16x
 
 # HDR10 output when Windows HDR is on for the game's display (off: always SDR). The game's
@@ -85,12 +87,15 @@ Borderless = off
 PauseOnFocusLoss = on
 BackgroundFrameRate = 30
 
-# Effects (off removes them; on is the game's own look): the camera's shake on hits and crashes,
-# the blur at speed, the glow around bright lights, and what is out of focus in cutscenes.
-CameraShake = on
+# Effects (off removes them; on is the game's own look): the blur of fast movement, what is out of
+# focus, the glow around bright lights, the darkening of corners and creases, beams of light through
+# the air, and lens flares. Applied at once.
 MotionBlur = on
-Bloom = on
 DepthOfField = on
+Bloom = on
+AmbientOcclusion = on
+LightShafts = on
+LensFlares = on
 
 # Photo Mode: F9 (or a gamepad's Back + right stick click) freezes the game and frees the camera.
 # Keys: mouse to look, WASD to move, E / Q up and down, Shift faster, Ctrl slower, Z / C roll,
@@ -109,20 +114,16 @@ PerformanceOverlay = off
 AchievementPopups = on
 AchievementPosition = bottom_center
 AchievementSound = on
-# A PC SETTINGS entry in the game's Options and pause menus: it opens the port's settings
+# A PC SETTINGS entry in the game's main menu and pause menu: it opens the port's settings
 # (display, graphics, effects, audio, controls with key bindings, achievements), saved to this
 # file, bindings.ini and audio.ini; F10 or Back+Start open them too. off: the original menus.
 PcSettingsInOptions = on
-# An Achievements entry in the pause menu (Start), under Options: it opens the
+# An ACHIEVEMENTS entry in the pause menu (Start), under PC SETTINGS: it opens the
 # achievement list; closing the list returns to the menu. off: the pause menu as on the Xbox 360.
 AchievementsInPauseMenu = on
 
-# Hide the main menu's Xbox Live entry, which can only say that Xbox Live is not available.
-# off: the main menu as on the Xbox 360. Next start.
-HideLiveMenuEntries = on
-
-# The language of the game's text: english, french, german, italian, spanish, dutch, swedish, danish,
-# polish or finnish (speech and movies are English). Applies at the next start.
+# The language of the game's text: english, french, german, italian, spanish (Latin America) or
+# portuguese. Applies at the next start.
 Language = english
 
 # Ray-traced shadows (GPUs with DirectX Raytracing 1.1): the sun's shadows are traced through the
@@ -245,6 +246,10 @@ FrameGeneration = off
 # Colour filter for colour vision deficiency: off, protanopia, deuteranopia or tritanopia.
 # Colours that are hard to tell apart with that deficiency are shifted towards ones that are not.
 ColorFilter = off
+
+# Subtitle size: normal, large or extra_large. Applied at the next start. The game's own options turn
+# subtitles on and off.
+SubtitleSize = normal
 
 # Settings preset: auto (from the GPU, at every start),
 # ultra, high, medium, low, steam_deck or custom. auto and the four levels set the upscaler, the
@@ -439,6 +444,12 @@ Preset = custom
                     ok = ParseBool(value, c.camera_shake);
                 else if (Is(name, "MotionBlur"))
                     ok = ParseBool(value, c.motion_blur);
+                else if (Is(name, "AmbientOcclusion"))
+                    ok = ParseBool(value, c.ambient_occlusion);
+                else if (Is(name, "LightShafts"))
+                    ok = ParseBool(value, c.light_shafts);
+                else if (Is(name, "LensFlares"))
+                    ok = ParseBool(value, c.lens_flares);
                 else if (Is(name, "DepthOfField"))
                     ok = ParseBool(value, c.depth_of_field);
                 else if (Is(name, "DamageBlur"))
@@ -461,8 +472,6 @@ Preset = custom
                     ok = ParseBool(value, c.achievements_in_pause_menu);
                 else if (Is(name, "SystemLinkOffline"))
                     ok = ParseBool(value, c.system_link_offline);
-                else if (Is(name, "HideLiveMenuEntries"))
-                    ok = ParseBool(value, c.hide_live_menu_entries);
                 else if (Is(name, "AchievementPosition"))
                 {
                     using P = Config::PopupPosition;
@@ -690,8 +699,8 @@ Preset = custom
                         c.language = 5;
                     else if (Is(value, "italian"))
                         c.language = 6;
-                    else if (Is(value, "dutch") || Is(value, "swedish") || Is(value, "danish") || Is(value, "polish") || Is(value, "finnish"))
-                        c.language = 1; // the console of 2005 had none of these: the title's text only
+                    else if (Is(value, "portuguese"))
+                        c.language = 9;
                     else
                         ok = false;
                 }
@@ -1040,6 +1049,22 @@ Preset = custom
     PromptSet GetPromptSet()
     {
         return PromptSet(g_prompt_set.load());
+    }
+
+    void SetPromptLabels(std::map<std::string, std::string> labels)
+    {
+        std::lock_guard lock(g_hdr_mutex);
+        g_prompt_labels = std::move(labels);
+        g_prompt_labels_new = true;
+    }
+
+    bool TakePromptLabels(std::map<std::string, std::string>& out)
+    {
+        std::lock_guard lock(g_hdr_mutex);
+        if (!std::exchange(g_prompt_labels_new, false))
+            return false;
+        out = g_prompt_labels;
+        return true;
     }
 
     const Config& Config::Get()

@@ -147,6 +147,23 @@ namespace
         return k > 1.0f ? PictureFit{1.0f / k, 1.0f} : PictureFit{1.0f, k};
     }
 
+    // Downpour draws its HUD and menus into a 1024x720 picture and lays that over the scene with one
+    // full-screen quad (VS 19086831E4AF6FAA, PS F6B806012F8B5822, the picture in fetch constant 0): the only
+    // picture of that size it draws from.
+    bool HudPictureBound()
+    {
+        const uint32_t fetch = Reg::FETCH_CONSTANTS;
+        return (R(fetch) & 3) == 2 && (R(fetch + 2) & 0x3FFFFFF) == ((720u - 1) << 13 | (1024u - 1));
+    }
+
+    // Its opening credits: each a 1024x256 picture (fetch constant 1) laid over the scene through a 2D
+    // material (PS BD12650C6E9856BA).
+    bool CreditPictureBound()
+    {
+        const uint32_t fetch = Reg::FETCH_CONSTANTS + 6;
+        return (R(fetch) & 3) == 2 && (R(fetch + 2) & 0x3FFFFFF) == ((256u - 1) << 13 | (1024u - 1));
+    }
+
     // XXH3 of guest bytes, with AVX2 where the CPU has it (the same value either way).
     uint64_t GuestHash(const uint8_t* data, size_t bytes)
     {
@@ -342,6 +359,8 @@ void CommandProcessor::ExecuteDraw(uint32_t opcode, const uint32_t* data, uint32
 {
     // RB_MODECONTROL.edram_mode (xenos.h ModeControl): 4 color + depth, 5 depth only, 6 copy.
     const uint32_t mode = R(Reg::RB_MODECONTROL) & 7;
+    if (mode != 6)
+        m_last_draw_surface = R(Reg::RB_SURFACE_INFO);
     switch (mode)
     {
     case 4: // colour + depth
@@ -541,6 +560,13 @@ bool CommandProcessor::ConvertVertexElement(const MicrocodeVertexFetch& f, const
         break;
     case 32: // k_16_16_16_16_FLOAT
         out[0] = half(word(0) & 0xFFFF), out[1] = half(word(0) >> 16), out[2] = half(word(1) & 0xFFFF), out[3] = half(word(1) >> 16);
+        break;
+    case 36: case 37: case 57: case 38: // k_32_FLOAT, k_32_32_FLOAT, k_32_32_32_FLOAT, k_32_32_32_32_FLOAT
+        for (uint32_t c = 0; c < VertexElementBytes(f.format) / 4; c++)
+        {
+            const uint32_t v = word(c);
+            memcpy(&out[c], &v, 4);
+        }
         break;
     default:
         return false;
@@ -765,12 +791,14 @@ bool CommandProcessor::GpuGeometry(uint32_t opcode, const uint32_t* data, uint32
             return false;
         }
         const uint64_t end = uint64_t(max_index) * stride + offset + element_bytes;
-        if (end > s->size)
+        // The last vertices' element may reach past the end for components the shader leaves out
+        // (converted below, with zeros there); it has to start inside.
+        if (uint64_t(max_index) * stride + offset >= s->size)
         {
             LogOnce("Draw reads past vertex buffer %u (index %u, stride %u, %u bytes)", s->fetch_constant, max_index, stride, s->size);
             return false;
         }
-        if (f.expAdjust == 0 && VertexFormat(f) != Rhi::Format::Unknown)
+        if (end <= s->size && f.expAdjust == 0 && VertexFormat(f) != Rhi::Format::Unknown)
         {
             s->begin = std::min(s->begin, uint32_t(std::min<uint64_t>(uint64_t(min_index) * stride + offset, s->size)));
             s->end = std::max(s->end, std::min(uint32_t((end + 3) & ~3ull), s->size));
@@ -780,7 +808,8 @@ bool CommandProcessor::GpuGeometry(uint32_t opcode, const uint32_t* data, uint32
     {
         Source* s = source_for(f.fetchConstant);
         const uint32_t stride = f.stride * 4, offset = f.offset * 4, element_bytes = VertexElementBytes(f.format);
-        const Rhi::Format direct = f.expAdjust == 0 ? VertexFormat(f) : Rhi::Format::Unknown;
+        const bool past_end = uint64_t(max_index) * stride + offset + element_bytes > s->size;
+        const Rhi::Format direct = f.expAdjust == 0 && !past_end ? VertexFormat(f) : Rhi::Format::Unknown;
         if (direct != Rhi::Format::Unknown)
         {
             GuestBuffer& e = m_guest_buffers[{1, s->phys, s->size, s->endian, 0}]; e.used_frame = m_frames;
@@ -810,13 +839,13 @@ bool CommandProcessor::GpuGeometry(uint32_t opcode, const uint32_t* data, uint32
         // Converted stream: float4 per vertex for every vertex the guest buffer has room for,
         // in chunks of 256 vertices.
         constexpr uint32_t kChunkVertices = 256;
-        const uint32_t capacity = stride == 0 ? 1 : (s->size - offset - element_bytes) / stride + 1;
+        const uint32_t capacity = stride == 0 ? 1 : (s->size - offset - (past_end ? 1 : element_bytes)) / stride + 1;
         const uint32_t chunks = (capacity + kChunkVertices - 1) / kChunkVertices;
-        const uint32_t key = f.format | (f.isSigned ? 0x100 : 0) | (f.isInteger ? 0x200 : 0) | (uint32_t(f.expAdjust & 0x3F) << 10);
+        const uint32_t key = f.format | (f.isSigned ? 0x100 : 0) | (f.isInteger ? 0x200 : 0) | (uint32_t(f.expAdjust & 0x3F) << 10) | (past_end ? 0x10000 : 0);
         GuestBuffer& e = m_guest_buffers[{2, s->phys, s->size, s->endian | (key << 2), stride | (offset << 16)}]; e.used_frame = m_frames;
         auto chunk_source = [&](uint32_t c) {
             const uint32_t v0 = c * kChunkVertices, v1 = std::min(v0 + kChunkVertices, capacity);
-            const uint32_t at = v0 * stride + offset, end = (v1 - 1) * stride + offset + element_bytes;
+            const uint32_t at = v0 * stride + offset, end = std::min((v1 - 1) * stride + offset + element_bytes, s->size);
             return ChunkSource{s->src + at, end - at, v0 * 16};
         };
         bool converted = true;
@@ -827,7 +856,15 @@ bool CommandProcessor::GpuGeometry(uint32_t opcode, const uint32_t* data, uint32
                                     for (uint32_t v = v0; v < v1; v++)
                                     {
                                         float value[4];
-                                        converted &= ConvertVertexElement(f, s->src + size_t(v) * stride + offset, s->endian, value);
+                                        const uint32_t first = v * stride + offset;
+                                        const uint8_t* element = s->src + first;
+                                        uint8_t padded[16] = {};
+                                        if (first + element_bytes > s->size)
+                                        {
+                                            memcpy(padded, element, s->size - first);
+                                            element = padded;
+                                        }
+                                        converted &= ConvertVertexElement(f, element, s->endian, value);
                                         memcpy(out.data() + size_t(v - v0) * 16, value, 16);
                                     }
                                 }))
@@ -1378,10 +1415,10 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
 
     // Shared constants: texture and sampler indices for s0-s15, then c16-c19
     // (xenos_shader_common.h).
-    uint32_t shared[204] = {}; // c30-c45: texture and sampler indices for s16-s31
-    memcpy(&shared[184], g.pull, sizeof(g.pull)); // c46-c49: g_VertexPull
-    shared[200] = g.index_offset;                 // c50: g_VertexIndexing
-    shared[201] = g.patch_segments;
+    uint32_t shared[220] = {}; // c30-c45: texture and sampler indices for s16-s31
+    memcpy(&shared[184], g.pull, sizeof(g.pull)); // c46-c53: g_VertexPull
+    shared[216] = g.index_offset;                 // c54: g_VertexIndexing
+    shared[217] = g.patch_segments;
     // c20-c27: the 32 loop constants, for loops whose count the shader reads at run time
     // (xenosLoopCount, xenos_shader_common.h).
     for (uint32_t i = 0; i < 32; i++)
@@ -1497,6 +1534,11 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
         fit = TitleScreenFit(RW, RH);
         m_picture_drawn = true;
     }
+    // (Only that quad: the front end also puts the picture on a panel of its 3D scene, which the
+    // widescreen camera already keeps in shape.)
+    const bool hud_picture = m_ps == 0xF6B806012F8B5822ull && m_vs == 0x19086831E4AF6FAAull && HudPictureBound();
+    if (hud_picture || (m_ps == 0xBD12650C6E9856BAull && CreditPictureBound())) // in shape, centred
+        fit = TitleScreenFit(RW, RH);
     ndc_scale[0] *= fit.x;
     ndc_offset[0] *= fit.x;
     ndc_scale[1] *= fit.y;
@@ -1587,11 +1629,13 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     if (m_rt_shadows && m_observer != nullptr)
         RtLightPassDraw(desc, vs_constants, scissor, RW, RH);
     // Element masks: after the scene's resolve, a draw that reads no resolved texture is the
-    // HUD's; the first in a tile copies the picture before it (element_masks.h).
-    if (m_scene_resolved && desc.write_mask != 0 && Port::Config::Get().MasksWanted())
+    // HUD's; the first in a tile copies the picture before it (element_masks.h). The title's post-processing
+    // goes on in its float target (000302D0); the HUD comes after the gamma step, in 8_8_8_8 (000002D0).
+    const bool hud_target = ((R(RB_COLOR_INFO) >> 16) & 0xF) == 0;
+    if (m_scene_resolved && hud_target && desc.write_mask != 0 && Port::Config::Get().MasksWanted())
         m_masks.NoteDraw(*m_rt, scissor, reads_resolved, !vs.translation.texture_fetches.empty() || !ps.translation.texture_fetches.empty());
     // Photo Mode with the HUD hidden: the HUD's draws (as the element masks find them) are left out.
-    if (m_scene_resolved && desc.write_mask != 0 && !reads_resolved && Port::Photo::HideHud())
+    if (m_scene_resolved && hud_target && desc.write_mask != 0 && !reads_resolved && Port::Photo::HideHud())
         return; // VERIFIED_NOOP: Photo Mode hides the HUD; these draws are only the HUD.
     CarryBandClear();
     // A tile counts towards the scene (NoteSceneColourResolve) and its depth is the scene's only
@@ -1646,6 +1690,41 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
         m_device->DrawIndexed(g.count, int32_t(g.base_vertex));
     else
         m_device->Draw(g.count, g.base_vertex);
+    // The HUD picture's outermost column (or row) carried on to the screen's edges: the pause menu's
+    // black banner runs off both sides of a 16:9 screen, and the rest of the picture is clear there.
+    // The quad is drawn so wide that only its edge texel falls inside the strip.
+    if (hud_picture && fit.Fitted())
+    {
+        constexpr float WIDEN = 400.0f;
+        const uint32_t axis = fit.x < 1.0f ? 0 : 1;
+        const float f = axis == 0 ? fit.x : fit.y, size = axis == 0 ? RW : RH;
+        for (const float side : {-1.0f, 1.0f}) // clip space: -1 is the left edge, or the bottom one
+        {
+            float strip_scale[4], strip_offset[4];
+            memcpy(strip_scale, ndc_scale, 16);
+            memcpy(strip_offset, ndc_offset, 16);
+            strip_scale[axis] = ndc_scale[axis] / f * WIDEN;
+            // The quad spans -WIDEN..WIDEN about its offset: its edge put on the screen's edge.
+            strip_offset[axis] = ndc_offset[axis] / f * WIDEN + side - side * WIDEN;
+            memcpy(&shared[72], strip_scale, 16);
+            memcpy(&shared[76], strip_offset, 16);
+            m_device->SetConstants(Rhi::ConstantBlock::Shared, shared, sizeof(shared));
+            const int32_t low = int32_t(std::lround(size * (1.0f - f) / 2)), high = int32_t(std::lround(size * (1.0f + f) / 2));
+            Rhi::Rect strip = scissor;
+            if (axis == 0)
+                (side < 0 ? strip.right : strip.left) = side < 0 ? low : high;
+            else
+                (side < 0 ? strip.top : strip.bottom) = side < 0 ? high : low;
+            m_device->SetScissor(strip.left, strip.top, strip.right, strip.bottom);
+            if (g.indexed)
+                m_device->DrawIndexed(g.count, int32_t(g.base_vertex));
+            else
+                m_device->Draw(g.count, g.base_vertex);
+        }
+        memcpy(&shared[72], ndc_scale, 16);
+        memcpy(&shared[76], ndc_offset, 16);
+        m_device->SetScissor(scissor.left, scissor.top, scissor.right, scissor.bottom);
+    }
     for (const int32_t dx : tile_shifts)
     {
         float shifted[4];
@@ -2482,14 +2561,13 @@ uint32_t CommandProcessor::BindTexture(uint32_t n, uint32_t& sampler, uint32_t& 
                     gt.waiting = e.pending;
                 }
             }
-            // The controller prompts: the PlayStation version while that set is shown (a mod's
-            // replacement wins).
-            if (dimension == 1 && image == nullptr && host_format == Rhi::Format::BC3_UNORM && blocks_w == 8 && blocks_h == 8)
+            // The button prompts: the version for the set that is shown (a mod's replacement wins).
+            if (z == 0 && dimension == 1 && image == nullptr && host_format == Rhi::Format::BC3_UNORM && blocks_w == 16 && blocks_h == 16)
             {
                 ButtonGlyphs::Kind kind;
-                gt.glyph = ButtonGlyphs::Match(MaterialOverrides::Identity(host_format, 32, 32, texels.data(), texels.size()), kind);
-                if (gt.glyph && m_prompt_set == Port::PromptSet::PlayStation)
-                    image = &m_glyphs.PlayStation(kind);
+                gt.glyph = ButtonGlyphs::Match(MaterialOverrides::Identity(host_format, 64, 64, texels.data(), texels.size()), kind);
+                if (gt.glyph)
+                    image = m_glyphs.Get(ButtonGlyphs::Set(m_prompt_set), kind);
             }
             if (z == 0 && image != gt.replacement && !create(image))
                 return 0;
@@ -2752,7 +2830,20 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     // clears the scaled rectangle; the destination texture stays logical-size.
     const bool full_size = pitch == kTitleWidth && height == kTitleHeight;
     const bool scaled = (copy_control & 7) != 1 && m_scaled && m_scaled_drawn && !m_scene_resolved && full_size;
-    const Rhi::Rect read_rect = scaled ? ScaleRect(rect) : rect;
+    // A resolve through another MSAA view of the scene's surface averages its pixels: the light shafts'
+    // half-size copy of the scene is a resolve of (0,0)-(640,360) from surface 0A020280 (pitch 640,
+    // 4xMSAA) with copy control 00100060, over the 1280x720 scene drawn on 14000500. (SurfaceViewScale)
+    int32_t view_x = 1, view_y = 1;
+    if (const uint32_t msaa = std::min((R(RB_SURFACE_INFO) >> 16) & 3, 2u); (copy_control & 7) == 0 && msaa != 0)
+    {
+        const auto it = m_logical_msaa_by_row.find(uint32_t(surface_pitch) * (msaa == 2 ? 2u : 1u));
+        if (it != m_logical_msaa_by_row.end() && it->second == 0)
+            view_x = msaa == 2 ? 2 : 1, view_y = 2;
+    }
+    const bool view = view_x != 1 || view_y != 1;
+    const bool scaled_view = view && m_scaled && m_scaled_drawn && !m_scene_resolved;
+    const Rhi::Rect source_rect = view ? ToHost({lx0 * view_x, ly0 * view_y, lx1 * view_x, ly1 * view_y}, surface_kx, surface_ky) : rect;
+    const Rhi::Rect read_rect = scaled || scaled_view ? ScaleRect(source_rect) : source_rect;
 
     // Copies not supported yet still clear: the clear is independent of the copy (Xenia's
     // IssueCopy clears after any copy command, kNull included). Skipping it would leave e.g.
@@ -2860,7 +2951,8 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
     snprintf(name, sizeof(name), "Resolve (%d,%d)-(%d,%d) to 0x%08X", lx0, ly0, lx1, ly1, base);
     Rhi::ScopedMarker marker(*m_device, name);
     // The band's scene depth, unless its own resolve (this title's comes before the colour's) gave it.
-    if (!depth && full_size && m_tile_scene_drawn && !m_tile_depth_taken && !m_scene_resolved && m_depth != nullptr &&
+    // (Once a frame: this title clears the depth before the scene's last colour resolve.)
+    if (!depth && full_size && m_tile_scene_drawn && !m_tile_depth_taken && !m_frame_depth_taken && !m_scene_resolved && m_depth != nullptr &&
         (m_scene_colour_base == 0 || base == m_scene_colour_base))
         m_scene.CaptureDepth(*m_depth, read_rect, scaled ? m_render_size[0] : RenderWidth(), scaled ? m_render_size[1] : RenderHeight(),
                              m_object_motion ? m_object_motion_rt.get() : nullptr, m_scene_depth_scale, m_scene_depth_offset);
@@ -2892,7 +2984,7 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
         // for the scene buffers export at the swap, at the scene's render resolution.
         if (full_size && m_tile_scene_drawn)
         {
-            m_tile_depth_taken = true;
+            m_tile_depth_taken = m_frame_depth_taken = true;
             m_scene.CaptureDepth(*m_depth, read_rect, scaled ? m_render_size[0] : RenderWidth(), scaled ? m_render_size[1] : RenderHeight(),
                                  m_object_motion ? m_object_motion_rt.get() : nullptr, m_scene_depth_scale, m_scene_depth_offset);
         }
@@ -2913,14 +3005,18 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
         }
         if (rt.low != nullptr)
         {
-            m_device->CopyTexture(*rt.low, uint32_t(read_rect.left), uint32_t(read_rect.top), *m_rt, uint32_t(read_rect.left), uint32_t(read_rect.top),
-                                  uint32_t(read_rect.right - read_rect.left), uint32_t(read_rect.bottom - read_rect.top));
+            // (With the resolve's exponent bias, as in the full-size texture: the upscaler takes this one.)
+            if (exp_bias == 0)
+                m_device->CopyTexture(*rt.low, uint32_t(read_rect.left), uint32_t(read_rect.top), *m_rt, uint32_t(read_rect.left), uint32_t(read_rect.top),
+                                      uint32_t(read_rect.right - read_rect.left), uint32_t(read_rect.bottom - read_rect.top));
+            else
+                Stretch(*rt.low, read_rect, *m_rt, read_rect, false, std::ldexp(1.0f, exp_bias), false);
             const bool was_resolved = m_scene_resolved;
             NoteSceneColourResolve(base, rect.left, rect.top, rect.right, rect.bottom);
             // Other resolves (and the scene texture's own, before its tiles are complete: the
             // tiles' post-processing samples it) are stretched at once.
             if (base != m_scene_colour_base || !m_scene_resolved)
-                Stretch(*rt.texture, rect, *rt.low, read_rect, false, std::ldexp(1.0f, exp_bias), clamp);
+                Stretch(*rt.texture, rect, *rt.low, read_rect, false, 1.0f, clamp);
             else if (!was_resolved && m_scene_resolved && !UpscaleScene(*rt.texture, *rt.low))
                 Stretch(*rt.texture, Rhi::Rect{0, 0, int32_t(RenderWidth()), int32_t(RenderHeight())}, *rt.low,
                         Rhi::Rect{0, 0, int32_t(m_render_size[0]), int32_t(m_render_size[1])});
@@ -2958,7 +3054,9 @@ void CommandProcessor::Resolve(const CompiledShader& vs)
                            (!clamp || from->GetFormat() == Rhi::Format::R8G8B8A8_UNORM);
         if (right > rect.left && bottom > rect.top)
         {
-            if (plain)
+            if (view)
+                Stretch(*rt.texture, rect, *from, read_rect, false, std::ldexp(1.0f, exp_bias), clamp);
+            else if (plain)
                 m_device->CopyTexture(*rt.texture, uint32_t(rect.left), uint32_t(rect.top), *from, uint32_t(rect.left), uint32_t(rect.top),
                                       uint32_t(right - rect.left), uint32_t(bottom - rect.top));
             else
@@ -3020,32 +3118,23 @@ void CommandProcessor::CarryBandClear()
         m_device->ClearTexture(*m_rt, m_band_clear.rgba, &next);
 }
 
-// Where the 3D scene ends (--trace-draws). The DOWNPOUR titles draw the frame in predicated tiles and
-// resolve each tile's scene into one full-size texture before any post-processing:
-//   Big Bumpin' (16:9): four 640x480 / 640x240 quadrants, colour copy control 00100000 (no
-//     clear), each followed by its depth resolve (00000004); the bloom chain and the composite
-//     (resolved over the same texture again) follow.
-//   Pocketbike Racer (21:9): three full-width bands, (0,0)-(1696,256), (0,256)-(1696,512),
-//     (0,512)-(1696,720), copy control 00100360 (colour and depth cleared), no depth resolve;
-//     then the half-size bloom passes (848x360) and the composite into another texture.
-// Big Bumpin' (21:9: six tiles, 640x480 and 416x480 over 640x240 and 416x240) first clears its
-// full-size targets the same way, a clear rectangle and the two resolves per tile, two or three
-// times a frame between its reflection and glow passes; those tiles drew nothing with the scene
-// camera (m_tile_scene_drawn) and do not count.
-// So the scene is complete once resolves of tiles drawn with the scene camera into the frame's
-// first such full-size colour target have covered the whole screen, whatever the tiles' shape:
-// the upscaler takes it there, and the passes before run at the render resolution. (Condemned 2, which this renderer came from,
-// resolved each tile twice, its post-processing in between; that title is not in this repo.)
+// Where the 3D scene ends (--trace-draws). The scene is drawn on one 1280x720 surface (14000500) and its
+// colour is resolved to one texture (0x0AD50000 at the crashed bus) more than once:
+//   - after the fog, the part of the screen that distortion needs, or all of it, for the passes that read
+//     the scene behind them;
+//   - when everything in the world is drawn. Just before, the title clears the depth and leaves the colour
+//     surface: the last draws are D3D's 24 empty points on surface 0A020280, the depth's 4xMSAA view.
+// Then the last picture step reads that texture and is itself resolved over it. The upscaler takes the scene
+// at the second kind, before that step.
 void CommandProcessor::NoteSceneColourResolve(uint32_t base, int32_t left, int32_t top, int32_t right, int32_t bottom)
 {
-    if (m_scene_resolved || !m_tile_scene_drawn || right <= left || bottom <= top)
+    if (m_scene_resolved || m_scene_draws_frame == 0 || right <= left || bottom <= top)
         return;
     if (m_scene_colour_base == 0)
         m_scene_colour_base = base;
-    if (base != m_scene_colour_base)
+    if (base != m_scene_colour_base || m_last_draw_surface == R(Reg::RB_SURFACE_INFO))
         return;
-    m_scene_colour_area += uint64_t(right - left) * uint64_t(bottom - top);
-    m_scene_resolved = m_scene_colour_area >= uint64_t(RenderWidth()) * RenderHeight();
+    m_scene_resolved = left <= 0 && top <= 0 && right >= int32_t(RenderWidth()) && bottom >= int32_t(RenderHeight());
 }
 
 bool CommandProcessor::JitterDraw(uint32_t prim) const
@@ -3475,7 +3564,7 @@ void CommandProcessor::CaptureDraw(const Geometry& g, const CompiledShader& vs, 
     Rhi::ScopedMarker marker(*m_device, "Scene capture");
     // The viewport epilogue as the identity (c18 scale 1, c19 offset 0) and no half-pixel
     // offset (c16.zw): the variant sees the guest's own clip position.
-    uint32_t constants[204];
+    uint32_t constants[220];
     memcpy(constants, shared, sizeof(constants));
     const float one = 1.0f, zero = 0.0f;
     for (uint32_t i = 0; i < 3; i++)

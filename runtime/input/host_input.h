@@ -139,7 +139,12 @@ private:
     bool m_released_for_menu = false;
     uint16_t m_menu_buttons = 0;
     uint64_t m_menu_until_ns = 0;
-    bool m_last_pad_playstation = false, m_pad_used = false; // UpdatePrompts
+    bool m_last_pad_playstation = false, m_pad_used = false, m_keyboard_last = false; // UpdatePrompts
+    void PublishPromptLabels();
+    // Main thread, in Update: RunMode and AimMode = toggle (bindings.h), on player 1's state.
+    void ApplyToggles(Kernel::PadState& pad, uint64_t now_ns);
+    bool m_run_down = false, m_run_on = false, m_aim_down = false, m_aim_on = false;
+    uint64_t m_run_moved_ns = 0;
     int m_prompts_shown = -1;                                // Port::PromptSet set last, -1 none
     int m_just_connected = -1;
 

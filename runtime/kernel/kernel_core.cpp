@@ -1135,8 +1135,8 @@ PPC_FUNC(__imp__XamLoaderLaunchTitle)
                uint32_t(ctx.lr));
     if (path.empty())
     {
-        LOG_KERNEL(ERROR, "XamLoaderLaunchTitle: no path, so the title leaves for the dashboard; exiting");
-        Kernel::EndProcess(6);
+        LOG_KERNEL(INFO, "XamLoaderLaunchTitle: no path, so the title leaves for the dashboard (Quit); exiting");
+        Kernel::EndProcess(0);
     }
     if (LaunchExecutable(path))
         Kernel::EndProcess(0);

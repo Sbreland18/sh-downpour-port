@@ -4,6 +4,7 @@
 // (/patches) and the windowed runner read them through Port::Config::Get(); the headless
 // runner and ctest keep the defaults.
 
+#include <map>
 #include <string>
 
 namespace Port
@@ -51,6 +52,7 @@ namespace Port
         // letterbox are read from the file but have no use here: the title has neither.
         unsigned anisotropy = 16; // TextureFiltering: most taps of anisotropic filtering, 1 = the title's own
         bool head_bob = true, camera_shake = true, motion_blur = true, bloom = true, depth_of_field = true, letterbox = true;
+        bool ambient_occlusion = true, light_shafts = true, lens_flares = true;
         // Photo Mode (runtime/kernel/photo_mode.h): F9, or a gamepad's Back + right stick click,
         // freezes the world for a free camera. Off: the keys do nothing.
         bool photo_mode = true;
@@ -74,14 +76,10 @@ namespace Port
         // it sends is delivered inside this process (no host socket is opened, so nothing
         // leaves the PC). graphics.ini SystemLinkOffline; on by default (the owner's choice).
         bool system_link_offline = true;
-        // Hide the main menu's Xbox Live entry (Phase 3; patches/downpour/
-        // menu_entries.cpp). graphics.ini HideLiveMenuEntries, on by default (CLAUDE.md
-        // "Clean Multiplayer Menu").
-        bool hide_live_menu_entries = true;
         // The console language the title is told (graphics.ini Language; XGetLanguage and
         // ExGetXConfigSetting USER 9 LANGUAGE): Xenia's XLanguage values, 1 English (the
-        // default), 4 French, 5 Spanish, 6 Italian, the four string tables Condemned 2's disc
-        // has (sub_826F9660 / sub_826F9700 pick database_string\<language>\Yeti.strdb from it).
+        // default), 3 German, 4 French, 5 Spanish, 6 Italian, 9 Portuguese, the text packages
+        // on the disc (Loc_*-<language>_SF.xxx).
         // Read once at boot: a change applies at the next start.
         uint32_t language = 1;
         // Ray-traced shadows (Phase 5, docs/phase5-rt.md "Milestone 3"): the shadows of the
@@ -224,9 +222,8 @@ namespace Port
         // towards ones they tell apart. graphics.ini ColorFilter; takes effect at once.
         enum class ColorFilter : unsigned char { Off, Protanopia, Deuteranopia, Tritanopia };
         ColorFilter color_filter = ColorFilter::Off;
-        // Subtitle text size of the earlier port (125% or 150%), graphics.ini SubtitleSize. None
-        // of these three games shows subtitles (no subtitle text in their data), so nothing
-        // reads it; the PC Settings page greys its row.
+        // Subtitle size, graphics.ini SubtitleSize: large is 120%, extra large 135%, which is as wide as
+        // the title's longest lines fit on the screen (patches/downpour/menu_rows.cpp).
         enum class SubtitleSize : unsigned char { Normal, Large, ExtraLarge };
         SubtitleSize subtitle_size = SubtitleSize::Normal;
         // Settings preset (Phase 6 milestone 6), graphics.ini Preset. Choosing one (PC Settings >
@@ -336,15 +333,20 @@ namespace Port
     void SetHdrCalibrating(bool on);
     bool HdrCalibrating();
 
-    // The controller prompts the renderer shows (runtime/gpu/button_glyphs.h): chosen by the
-    // input layer from bindings.ini ButtonPrompts and the gamepad last used.
+    // The button prompts the renderer shows (runtime/gpu/button_glyphs.h): chosen by the input
+    // layer from bindings.ini ButtonPrompts and what was used last.
     enum class PromptSet
     {
         Xbox,
-        PlayStation
+        PlayStation,
+        Keyboard
     };
     void SetPromptSet(PromptSet set);
     PromptSet GetPromptSet();
+    // The first input bound to each control, for the keyboard prompts, by their bindings.ini names
+    // ("A" -> "E"). TakePromptLabels: true, with the labels, if they were set since the last call.
+    void SetPromptLabels(std::map<std::string, std::string> labels);
+    bool TakePromptLabels(std::map<std::string, std::string>& out);
 
     // render_width and render_height from `aspect` and `resolution` (where they are 0, from the
     // display). Call after LoadConfig and before the title starts; the headless runner keeps 1280x720.

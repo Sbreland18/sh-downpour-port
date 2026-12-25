@@ -43,8 +43,8 @@ constexpr char kXenosShaderCommon[] = R"HLSL(
     float4 g_NdcOffset : packoffset(c19); \
     uint4 g_LoopConstants[8] : packoffset(c20); \
     uint4 g_BoolConstants[2] : packoffset(c28); \
-    uint4 g_VertexPull[4] : packoffset(c46); \
-    uint4 g_VertexIndexing : packoffset(c50);
+    uint4 g_VertexPull[8] : packoffset(c46); \
+    uint4 g_VertexIndexing : packoffset(c54);
 
 #ifdef __spirv__
 // The constant blocks' buffer addresses, pushed for each draw (XenosRecomp's SPIR-V branch reads
@@ -69,7 +69,7 @@ struct PushConstants
 #define g_LoopConstant(i) vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 320 + 4 * (i))
 #define g_BoolConstant(i) vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 448 + 4 * (i))
 #define g_VertexPullIndex(i) vk::RawBufferLoad<uint>(g_PushConstants.SharedConstants + 736 + 4 * (i))
-#define g_VertexIndexing vk::RawBufferLoad<uint2>(g_PushConstants.SharedConstants + 800)
+#define g_VertexIndexing vk::RawBufferLoad<uint2>(g_PushConstants.SharedConstants + 864)
 #else
 #define g_LoopConstant(i) g_LoopConstants[(i) / 4][(i) % 4]
 #define g_BoolConstant(i) g_BoolConstants[(i) / 4][(i) % 4]

@@ -8,7 +8,8 @@ The control list the owner gave on 2026-12-24, from
 
 Checked in the game with these keys (Phase 3): move, run, look behind, camera, zoom, aim, block, attack, interact, item
 menu, journal, pause. Not checked: flashlight, quick heal, holster, lighter, throw or fire, cancel and discard,
-shaking off enemies. On-screen prompts show the Xbox symbols.
+shaking off enemies. On-screen prompts follow what was used last: your bound keys, the Xbox symbols or the
+PlayStation symbols (PC Settings, Controls, Button prompts). Prompts that show a stick keep the Xbox picture.
 
 | Xbox 360 | Action | Keyboard and mouse default (the port's choice) |
 | :--- | :--- | :--- |

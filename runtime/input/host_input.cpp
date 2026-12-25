@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 
 namespace
 {
@@ -149,6 +150,7 @@ bool HostInput::Init(SDL_Window* window, const std::string& bindings_path)
     m_window = window;
     m_bindings_path = bindings_path;
     m_bindings = LoadBindings(bindings_path);
+    PublishPromptLabels();
     Port::MenuMouse::SetEnabled(m_bindings.menu_mouse);
     m_owned = m_bindings;
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
@@ -331,6 +333,7 @@ void HostInput::HandleEvent(const SDL_Event& e)
         return;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        m_keyboard_last = true;
         if (Port::PcSettings::IsOpen())
         {
             // PC Settings: a binding takes the button; otherwise left click changes the value,
@@ -400,6 +403,7 @@ void HostInput::HandleEvent(const SDL_Event& e)
             MenuMousePulse(e.wheel.y > 0 ? kUp : kDown); // the game's menus: a row up or down
         return;
     case SDL_EVENT_KEY_DOWN:
+        m_keyboard_last = true;
         if (e.key.scancode == SDL_SCANCODE_F10)
         {
             SetMouseCaptured(false);
@@ -843,6 +847,8 @@ void HostInput::Update()
             s.thumb_rx = Merge(s.thumb_rx, keyboard_mouse.thumb_rx);
             s.thumb_ry = Merge(s.thumb_ry, keyboard_mouse.thumb_ry);
         }
+        if (user == 0)
+            ApplyToggles(s, now_ns);
         m_connected[user] = user == 0 || pad != nullptr; // user 0 always has the keyboard
         m_state[user] = m_connected[user] || user == shift ? s : Kernel::PadState{};
         if (m_connected[user])
@@ -1075,17 +1081,64 @@ void HostInput::UpdatePrompts(const std::array<Kernel::PadState, kUsers>& pads, 
         {
             m_last_pad_playstation = playstation(m_pads[user]);
             m_pad_used |= used;
+            m_keyboard_last = false;
         }
     }
+    if (std::all_of(m_pads.begin(), m_pads.end(), [](const auto& pad) { return pad == nullptr; }))
+        m_keyboard_last = true;
     const Bindings::Prompts setting = m_bindings.prompts;
-    const bool ps = setting == Bindings::Prompts::PlayStation || (setting == Bindings::Prompts::Auto && m_last_pad_playstation);
-    const int set = int(ps ? Port::PromptSet::PlayStation : Port::PromptSet::Xbox);
+    const Port::PromptSet shown = setting == Bindings::Prompts::Xbox          ? Port::PromptSet::Xbox
+                                  : setting == Bindings::Prompts::PlayStation ? Port::PromptSet::PlayStation
+                                  : setting == Bindings::Prompts::Keyboard || m_keyboard_last ? Port::PromptSet::Keyboard
+                                  : m_last_pad_playstation                    ? Port::PromptSet::PlayStation
+                                                                              : Port::PromptSet::Xbox;
+    const int set = int(shown);
     if (set == m_prompts_shown)
         return;
     m_prompts_shown = set;
     Port::SetPromptSet(Port::PromptSet(set));
-    LOG_INPUT(INFO, "Button prompts: %s (%s)", ps ? "PlayStation" : "Xbox",
-              setting == Bindings::Prompts::Auto ? "ButtonPrompts = auto, the gamepad last used" : "ButtonPrompts");
+    LOG_INPUT(INFO, "Button prompts: %s (%s)",
+              shown == Port::PromptSet::Keyboard ? "keyboard" : shown == Port::PromptSet::PlayStation ? "PlayStation" : "Xbox",
+              setting == Bindings::Prompts::Auto ? "ButtonPrompts = auto, what was used last" : "ButtonPrompts");
+}
+
+// Only while the player has the camera: in menus, prompts and cutscenes the buttons are as pressed.
+void HostInput::ApplyToggles(Kernel::PadState& pad, uint64_t now_ns)
+{
+    constexpr uint16_t kRightShoulder = 0x0200; // XINPUT_GAMEPAD_RIGHT_SHOULDER: run
+    constexpr uint8_t kTriggerOn = 30;          // XINPUT_GAMEPAD_TRIGGER_THRESHOLD
+    const bool live = Kernel::DirectLookLive();
+    const bool run = (pad.buttons & kRightShoulder) != 0, aim = pad.left_trigger > kTriggerOn;
+    const bool run_pressed = run && !std::exchange(m_run_down, run), aim_pressed = aim && !std::exchange(m_aim_down, aim);
+    m_run_down = run, m_aim_down = aim;
+    const bool run_was = m_run_on, aim_was = m_aim_on;
+    if (std::abs(int(pad.thumb_lx)) > 8000 || std::abs(int(pad.thumb_ly)) > 8000)
+        m_run_moved_ns = now_ns;
+    if (!live || !m_bindings.run_toggle || now_ns - m_run_moved_ns > 300'000'000ull)
+        m_run_on = false;
+    else if (run_pressed)
+        m_run_on = !m_run_on;
+    if (!live || !m_bindings.aim_toggle)
+        m_aim_on = false;
+    else if (aim_pressed)
+        m_aim_on = !m_aim_on;
+    if (m_run_on != run_was)
+        LOG_INPUT(INFO, "RunMode = toggle: running %s", m_run_on ? "on" : "off");
+    if (m_aim_on != aim_was)
+        LOG_INPUT(INFO, "AimMode = toggle: aiming %s", m_aim_on ? "on" : "off");
+    if (live && m_bindings.run_toggle)
+        pad.buttons = uint16_t(m_run_on ? pad.buttons | kRightShoulder : pad.buttons & ~kRightShoulder);
+    if (live && m_bindings.aim_toggle)
+        pad.left_trigger = m_aim_on ? 255 : 0;
+}
+
+// The keyboard prompts show the first input of each control.
+void HostInput::PublishPromptLabels()
+{
+    std::map<std::string, std::string> labels;
+    for (const Binding& b : m_bindings.list)
+        labels.try_emplace(ControlName(b.control), InputName(b));
+    Port::SetPromptLabels(std::move(labels));
 }
 
 void HostInput::ApplyBindings(Bindings bindings)
@@ -1097,6 +1150,7 @@ void HostInput::ApplyBindings(Bindings bindings)
         if (!m_bindings.gyro_aim)
             m_gyro_yaw = m_gyro_pitch = 0;
     }
+    PublishPromptLabels();
     for (uint32_t user = 0; user < kUsers; user++)
     {
         if (m_pads[user] == nullptr)
@@ -1132,12 +1186,17 @@ namespace
             return b.adaptive_triggers ? "on" : "off";
         else if (_stricmp(name, "MenuMouse") == 0)
             return b.menu_mouse ? "on" : "off";
+        else if (_stricmp(name, "RunMode") == 0)
+            return b.run_toggle ? "toggle" : "hold";
+        else if (_stricmp(name, "AimMode") == 0)
+            return b.aim_toggle ? "toggle" : "hold";
         else if (_stricmp(name, "MouseCamera") == 0)
             return b.mouse_camera ? "on" : "off";
         else if (_stricmp(name, "KeyboardSeparate") == 0)
             return b.keyboard_separate ? "on" : "off";
         else if (_stricmp(name, "ButtonPrompts") == 0)
-            return b.prompts == Bindings::Prompts::Auto ? "auto" : b.prompts == Bindings::Prompts::Xbox ? "xbox" : "playstation";
+            return b.prompts == Bindings::Prompts::Auto ? "auto" : b.prompts == Bindings::Prompts::Xbox ? "xbox"
+                   : b.prompts == Bindings::Prompts::PlayStation ? "playstation" : "keyboard";
         else if (_stricmp(name, "MouseAim") == 0)
             return b.mouse_aim_direct ? "direct" : "stick";
         else

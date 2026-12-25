@@ -51,14 +51,19 @@ struct Bindings
     // On: the keyboard is player 1 alone and every gamepad moves up one, so that Split Screen can
     // be played with the keyboard and one gamepad.
     bool keyboard_separate = false;
-    // Controller prompts (ButtonPrompts): Auto follows the gamepad last used (a DualShock 4 or
-    // DualSense shows the PlayStation symbols, any other the Xbox letters; the keyboard and
-    // mouse change nothing); Xbox or PlayStation always shows that set.
+    // Hold or toggle (RunMode, AimMode = hold, the default, or toggle), for player 1's keyboard, mouse and
+    // gamepad: with toggle one press starts running (RB) or aiming (LT) and the next stops it. Running also
+    // stops when the character stands still.
+    bool run_toggle = false, aim_toggle = false;
+    // Button prompts (ButtonPrompts): Auto follows what was used last (a DualShock 4 or DualSense
+    // shows the PlayStation symbols, another gamepad the Xbox letters, the keyboard or a mouse button
+    // the bound keys); the others always show that set.
     enum class Prompts
     {
         Auto,
         Xbox,
-        PlayStation
+        PlayStation,
+        Keyboard
     };
     Prompts prompts = Prompts::Auto;
 };

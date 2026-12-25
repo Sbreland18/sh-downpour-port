@@ -76,7 +76,7 @@ namespace
             create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
             create.header.pNext = &backend.header;
             // The title's projection: depth = 1 - near / z, 0 at the near plane, 1 at infinity.
-            create.flags = FFX_UPSCALE_ENABLE_DEPTH_INFINITE;
+            create.flags = FFX_UPSCALE_ENABLE_DEPTH_INFINITE | FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE | FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
             render_size[0] = desc.render_width;
             render_size[1] = desc.render_height;
             create.maxRenderSize = {desc.render_width, desc.render_height};
@@ -132,8 +132,6 @@ namespace
             d.cameraFar = FLT_MAX;
             d.cameraFovAngleVertical = p.fov_y;
             d.viewSpaceToMetersFactor = 0.0f; // unknown: FSR's default
-            // The scene colour is the title's gamma-encoded 8-bit picture.
-            d.flags = FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB;
             if (const ffxReturnCode_t rc = m_ffx.Dispatch(&m_context, &d.header); rc != FFX_API_RETURN_OK)
             {
                 if (m_failures++ < 8)

@@ -14,7 +14,7 @@ namespace XenosShader
         std::vector<uint8_t> container;
         if (!buildMicrocodeShaderContainer(microcode, dwords, pixel, interpolator_count, sv_pos_register, container))
         {
-            error = "microcode could not be wrapped in a container (control flow, or more than 16 vertex fetches)";
+            error = "microcode could not be wrapped in a container (control flow, or more than 32 vertex fetches)";
             return false;
         }
         if (!pixel && !findMicrocodeVertexFetches(microcode, dwords, out.vertex_fetches))
