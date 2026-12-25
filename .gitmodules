@@ -1,0 +1,19 @@
+[submodule "tools/XenonRecomp"]
+	path = tools/XenonRecomp
+	url = https://github.com/Sbreland18/XenonRecomp.git
+	branch = downpour
+[submodule "tools/XenosRecomp"]
+	path = tools/XenosRecomp
+	url = https://github.com/Sbreland18/XenosRecomp.git
+	branch = downpour
+[submodule "runtime/thirdparty/SDL"]
+	path = runtime/thirdparty/SDL
+	url = https://github.com/libsdl-org/SDL.git
+[submodule "runtime/thirdparty/FFmpeg"]
+	path = runtime/thirdparty/FFmpeg
+	url = https://github.com/FFmpeg/FFmpeg.git
+	shallow = true
+[submodule "runtime/thirdparty/imgui"]
+	path = runtime/thirdparty/imgui
+	url = https://github.com/ocornut/imgui.git
+	shallow = true
