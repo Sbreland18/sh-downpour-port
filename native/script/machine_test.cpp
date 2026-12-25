@@ -3,6 +3,7 @@
 
 #include "machine.h"
 #include "test_package.h"
+#include "value_text.h"
 
 #include <cstdio>
 #include <cstring>
@@ -128,6 +129,7 @@ int main()
     const Builder::Function make = member(build.Add(cls, "Make", 0, kDefined, { { "ReturnValue", "ObjectProperty", kParameter | kResult, cls } }, [&](Code& c, const auto&) {
         c.Do(Op::Return).Variable(Op::DynamicCast, cls).Do(Op::New).Do(Op::Self).Text("Made_4").Do(Op::IntZero).Variable(Op::ObjectConstant, cls).Do(Op::NoObject);
     }));
+    const Builder::Function finder = member(build.Add(cls, "FindObject", 0, kNative, { { "ObjectName", "StrProperty", kParameter }, { "ObjectClass", "ObjectProperty", kParameter, cls }, { "ReturnValue", "ObjectProperty", kParameter | kResult, cls } }, nullptr));
 
     // state Busy { BeginState: Count = Count + 10; EndState: Count = Count + 100; Begin: Count = 7; }
     const int32_t busy = m.Add("State", "Busy", cls);
@@ -156,7 +158,7 @@ int main()
 
     build.Begin(cls, true, members[0], nullptr);
     state_part(cls, 0xFFFF, { { "Add_IntInt", members[1] }, { "BeginState", members[5] }, { "EndState", members[6] }, { "Sum", members[7] }, { "Deep", members[8] }, { "Enter", members[9] }, { "Read", members[10] },
-                               { "PausedState", members[11] }, { "PushedState", members[12] }, { "PoppedState", members[13] }, { "ContinuedState", members[14] }, { "Lists", lists.object }, { "Make", make.object } });
+                               { "PausedState", members[11] }, { "PushedState", members[12] }, { "PoppedState", members[13] }, { "ContinuedState", members[14] }, { "Lists", lists.object }, { "Make", make.object }, { "FindObject", finder.object } });
     Bytes& c = m.Data(cls);
     c.U32(0), c.U32(0), m.PutName(c, "None"), c.U32(0), c.U32(0), m.PutName(c, "None"), c.U32(uint32_t(defaults));
     // The chain of members: these, then the variables.
@@ -216,6 +218,39 @@ int main()
         std::byte none[16]{};
         machine.Call(other, *machine.FindFunction(other, name(u"Make")), none, reinterpret_cast<std::byte*>(&made));
         Expect(made && made->path == u"Other.Made_4" && number(*made) == 0 && world.Made().size() == 1, "a new object, which takes nothing from its template that the root class declares");
+        const auto find = [&](std::u16string path, ScriptObject* of) -> ScriptObject* {
+            const ScriptFunction& f = *machine.FindFunction(o, name(u"FindObject"));
+            alignas(16) std::byte block[256]{};
+            auto* text = ::new (block + f.parameters[0]->offset) std::u16string(std::move(path));
+            std::memcpy(block + f.parameters[1]->offset, &of, sizeof(of));
+            ScriptObject* found = nullptr;
+            machine.Call(o, f, block, reinterpret_cast<std::byte*>(&found));
+            std::destroy_at(text);
+            return found;
+        };
+        ScriptObject* defaults_of = world.Load(u"Core.Default__Object");
+        Expect(find(u"core.default__object", nullptr) == defaults_of && find(u"Object'Core.Default__Object'", nullptr) == defaults_of && find(u"Core:Default__Object", nullptr) == defaults_of, "a script finds an object, however it writes the path");
+        Expect(!find(u"Core.Nothing", nullptr) && !find(u"", nullptr) && !find(u"Core..Default__Object", nullptr) && !find(u"Core.", nullptr), "and nothing where there is none");
+
+        // Values as text.
+        ValueReader reader(program, world, &o);
+        const auto variable = [&](const char16_t* n) -> const ObjectVariable& { return *other.type->by_name.at(name(n)); };
+        const auto read = [&](const char16_t* n, const char16_t* text) { return reader.Read(variable(n), text, other.data + variable(n).offset) != nullptr; };
+        const auto shown = [&](const char16_t* n) { return ValueText(machine, variable(n), other.data + variable(n).offset, false); };
+        Expect(read(u"Count", u"-12") && number(other) == -12 && shown(u"Count") == u"-12" && read(u"Count", u"0x1F") && number(other) == 31 && read(u"Count", u"010") && number(other) == 8 &&
+                   read(u"Count", u"99999999999") && number(other) == -1 && !read(u"Count", u"x"),
+               "numbers from text, as the console's library reads them");
+        Expect(read(u"Numbers", u"(1, 2,,4 )") && shown(u"Numbers") == u"(1,2,0,4)" && read(u"Numbers", u"()") && shown(u"Numbers").empty() && !read(u"Numbers", u"(1") && !read(u"Numbers", u"1"), "lists from text and back");
+        Expect(read(u"ObjectFlags", u"( B = 7, Unknown=(\"a)\",(1)), A=3)") && shown(u"ObjectFlags") == u"(A=3,B=7)" && !read(u"ObjectFlags", u"(A=1") && !read(u"ObjectFlags", u"(A 1)") && !read(u"ObjectFlags", u"(A[1]=1)"),
+               "structures from text and back; members that do not exist are passed over");
+        Expect(read(u"Label", u"\"a, b") && shown(u"Label") == u"\"a, b", "a text by itself stays as it is");
+        std::u16string word;
+        const std::u16string quoted = u"\"a\\n\\\\\\\"\\41\" rest";
+        const char16_t* rest = ReadWord(quoted.c_str(), word, false);
+        Expect(rest && std::u16string(rest) == u" rest" && word == u"a\n\\\"A" && !ReadWord(u"\"open", word, false), "quoted words");
+        Expect(world.Names().Text(world.Names().Split(u"Door_2")) == u"Door_2" && world.Names().Split(u"Door_2").number == 3 && world.Names().Split(u"Door_02").number == 0 && world.Names().Split(u"Door_").number == 0, "names and their numbers");
+        value(other, u"Numbers", static_cast<ScriptArray*>(nullptr)).count = 0;
+
         size_t types = 0;
         for (const auto& [id, d] : program.All())
             if (std::holds_alternative<ClassDefinition>(d.what) || std::holds_alternative<FunctionDefinition>(d.what) || std::holds_alternative<StructureDefinition>(d.what))

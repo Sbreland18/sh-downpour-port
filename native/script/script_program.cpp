@@ -61,8 +61,11 @@ namespace Native
             definitions.emplace(DefinitionId{ index, ObjectReference(i + 1) }, std::move(*d));
         }
         for (size_t i = 0; i < package.Exports().size(); i++)
+        {
             if (const auto [known, added] = m_by_path.emplace(Folded(FullPath(name, package, ObjectReference(i + 1))), DefinitionId{ index, ObjectReference(i + 1) }); !added && known->second.package == index)
                 m_shared.insert(known->first);
+            m_by_name.emplace(Folded(package.Text(package.Exports()[i].name)), DefinitionId{ index, ObjectReference(i + 1) });
+        }
         m_definitions.merge(definitions);
         m_names.push_back(std::move(name));
         m_packages.push_back(std::move(package));
@@ -119,6 +122,29 @@ namespace Native
     {
         const auto it = m_by_path.find(Folded(path));
         return it == m_by_path.end() ? DefinitionId{} : it->second;
+    }
+
+    std::vector<DefinitionId> ScriptProgram::Named(const std::u16string& name) const
+    {
+        std::vector<DefinitionId> all;
+        const auto [first, last] = m_by_name.equal_range(Folded(name));
+        for (auto it = first; it != last; ++it)
+            all.push_back(it->second);
+        return all;
+    }
+
+    bool ScriptProgram::IsClass(DefinitionId id) const
+    {
+        const auto it = m_definitions.find(id);
+        return it != m_definitions.end() && std::holds_alternative<ClassDefinition>(it->second.what);
+    }
+
+    DefinitionId ScriptProgram::ClassOf(DefinitionId object) const
+    {
+        if (!object)
+            return {};
+        const ObjectReference cls = Export(object).object_class;
+        return cls == 0 ? Find(u"Core.Class") : Resolve(object.package, cls);
     }
 
     bool ScriptProgram::IsShared(const std::u16string& path) const { return m_shared.contains(Folded(path)); }

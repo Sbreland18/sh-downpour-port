@@ -3,6 +3,7 @@
 #include "array_growth.h"
 #include "byte_reader.h"
 #include "text.h"
+#include "value_text.h"
 
 #include <algorithm>
 #include <bit>
@@ -74,6 +75,21 @@ namespace Native
                 text += char16_t(c);
         }
         return text;
+    }
+
+    ScriptName NameTable::Split(const std::u16string& text)
+    {
+        const size_t dash = text.find_last_of(u'_');
+        const size_t digits = dash == std::u16string::npos ? 0 : text.size() - dash - 1;
+        if (dash != 0 && digits > 0 && digits < 10 && (digits == 1 || text[dash + 1] != u'0') &&
+            std::all_of(text.begin() + ptrdiff_t(dash) + 1, text.end(), [](char16_t c) { return c >= u'0' && c <= u'9'; }))
+        {
+            uint32_t number = 0;
+            for (size_t i = dash + 1; i < text.size(); i++)
+                number = number * 10 + (text[i] - u'0');
+            return { Index(text.substr(0, dash)), number + 1 };
+        }
+        return { text.empty() ? 0 : Index(text), 0 };
     }
 
     void ConstructValue(const ObjectVariable& v, std::byte* value)
@@ -640,6 +656,84 @@ namespace Native
         ReadValues(in, package, type, object.data, 0);
         object.engine_data = in.Left();
         object.loaded = true;
+        if (e.object_flags & kClassDefault) // 8234C5B4: only then, each class with its own section; the parents' values came with the copy
+            ReadSettings(object);
+    }
+
+    std::u16string ObjectWorld::SettingsFileOf(DefinitionId cls)
+    {
+        return SettingsFiles::FileFor(m_names.Text(Name(cls.package, std::get<ClassDefinition>(m_program.Get(cls).what).config_name)));
+    }
+
+    bool ObjectWorld::IsClassDefault(const ScriptObject& object) const
+    {
+        return object.stored && (m_program.PackageAt(object.stored.package).Exports()[size_t(object.stored.object) - 1].object_flags & 0x200) != 0;
+    }
+
+    void ObjectWorld::ReadSettings(ScriptObject& object, const std::u16string* file)
+    {
+        constexpr uint32_t kHasSettings = 0x4, kSectionPerObject = 0x400;               // of a class
+        constexpr uint64_t kSetting = 0x4000, kSettingOfOwner = 0x40000, kNever = uint64_t(0x18) << 32; // of a variable
+        const auto& definition = std::get<ClassDefinition>(m_program.Get(object.type->id).what);
+        if (!m_settings || !(definition.flags & kHasSettings))
+            return;
+        // Such objects have a section of their own; only the engine's own code makes them.
+        if ((definition.flags & kSectionPerObject) && !object.is_template)
+            throw FormatError("an object with its own settings");
+
+        const auto section_of = [&](DefinitionId cls) { return m_settings->Find(file ? *file : SettingsFileOf(cls), m_program.Path(cls)); };
+        const SettingsSection* own = section_of(object.type->id);
+        ValueReader reader(m_program, *this, &object);
+        for (const ObjectType* t = object.type; t; t = t->parent)
+            for (const ObjectVariable& v : t->variables)
+            {
+                if (!(v.flags & kSetting) || (v.flags & kNever))
+                    continue;
+                const SettingsSection* section = v.flags & kSettingOfOwner ? section_of(t->id) : own;
+                if (!section)
+                    continue;
+                const std::u16string name = m_names.Text(v.name);
+                const auto read = [&](const ObjectVariable& variable, const std::u16string& text, std::byte* to) {
+                    m_settings_not_read += reader.Read(variable, text.c_str(), to) == nullptr;
+                };
+                if (v.type != VariableType::Array)
+                {
+                    for (uint32_t i = 0; i < v.count; i++)
+                        if (const std::u16string* text = section->Find(v.count == 1 ? name : ValueReader::IndexedName(name, i)))
+                            read(v, *text, object.data + v.offset + size_t(i) * v.element_size);
+                    continue;
+                }
+                ScriptArray& list = As<ScriptArray>(object.data + v.offset);
+                const auto element = [&](int32_t i) { return list.data + size_t(i) * v.element->element_size; };
+                const auto add = [&](int32_t count) {
+                    while (list.count < count)
+                    {
+                        InsertInArray(*v.element, list, list.count, 1);
+                        if (v.element->type == VariableType::Structure)
+                            if (const std::byte* defaults = Defaults(*v.element->structure))
+                                CopyValues(*v.element->structure, element(list.count - 1), defaults);
+                    }
+                };
+                if (const auto values = section->List(name); !values.empty()) // the whole list, one entry for each element
+                {
+                    ResizeArray(*v.element, list, 0);
+                    add(int32_t(values.size()));
+                    for (size_t i = 0; i < values.size(); i++)
+                        read(*v.element, *values[i], element(int32_t(i)));
+                }
+                else // single elements: "Name[2]"
+                    for (int32_t i = 0;; i++)
+                    {
+                        const std::u16string* text = section->Find(ValueReader::IndexedName(name, size_t(i)));
+                        if (text)
+                        {
+                            add(i + 1);
+                            read(*v.element, *text, element(i));
+                        }
+                        else if (i >= list.count)
+                            break;
+                    }
+            }
     }
 
     // Whether an object is a class's default object or inside one.

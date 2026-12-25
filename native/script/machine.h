@@ -284,6 +284,15 @@ namespace Native
     // Core.Object's own functions, as far as they are written.
     void RegisterObjectFunctions(ScriptMachine& machine);
 
+    // The path as the original writes it, with a colon where the inside of an object begins.
+    std::u16string PathOf(ScriptMachine& machine, const ScriptObject* object);
+
+    // settings_functions.cpp
+    void RegisterSettingsFunctions(ScriptMachine& machine); // RegisterObjectFunctions calls it
+    // A value as the settings files have it; `inside` a structure or list texts and names are quoted, and nothing stands for an empty one.
+    std::u16string ValueText(ScriptMachine& machine, const ObjectVariable& variable, const std::byte* value, bool inside);
+    void SaveSettings(ScriptMachine& machine, ScriptObject& object);
+
     // The original's conversions to text and back.
     std::u16string WideText(const std::string& text);
     int32_t ParseInt(const std::u16string& text); // sub_82FE55B8

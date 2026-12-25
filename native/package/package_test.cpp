@@ -4,6 +4,8 @@
 #include "package.h"
 #include "definitions.h"
 #include "script_code.h"
+#include "byte_reader.h"
+#include "settings_files.h"
 
 #include <cstdio>
 #include <random>
@@ -44,6 +46,49 @@ namespace
             U32(number);
         }
     };
+
+    void TestSettings(std::mt19937& random)
+    {
+        Writer w;
+        const auto text = [&](const char16_t* t) {
+            const std::u16string s = t;
+            w.U32(s.empty() ? 0u : 0u - uint32_t(s.size() + 1));
+            for (size_t i = 0; !s.empty() && i <= s.size(); i++)
+                w.bytes.push_back(uint8_t(s.c_str()[i])), w.bytes.push_back(uint8_t(s.c_str()[i] >> 8));
+        };
+        w.U32(1), text(u"A.ini"), w.U32(2);
+        text(u"One"), w.U32(4);
+        text(u"Key"), text(u"first"), text(u"Other"), text(u""), text(u"KEY"), text(u"l\u00E4st"), text(u"Third"), text(u"3");
+        text(u"Two"), w.U32(0);
+        Native::SettingsFiles files = Native::SettingsFiles::Parse(w.bytes);
+        const Native::SettingsSection* one = files.Find(u"a.INI", u"one");
+        Expect(one && *one->Find(u"key") == u"l\u00E4st" && one->List(u"Key").size() == 2 && *one->List(u"Key")[0] == u"first" && one->Find(u"Other")->empty() && !one->Find(u"Fourth"), "settings: the last value, and lists in order");
+        Expect(files.Find(u"A.ini", u"Two") && !files.Find(u"A.ini", u"Three") && !files.Find(u"B.ini", u"One") && !files.Change(u"B.ini", u"One") && files.Changes() == 0, "settings: sections, and no new files");
+        Native::SettingsSection& three = *files.Change(u"A.ini", u"Three");
+        three.Set(u"K", u"True"), three.Set(u"k", u"true"), three.Add(u"L", u"1"), three.Add(u"L", u"2"), three.Remove(u"l"), three.Set(u"M", u"x"), three.Set(u"M", u"y");
+        Expect(files.Changes() == 1 && files.Find(u"A.ini", u"Three")->Entries().size() == 2 && *three.Find(u"K") == u"True" && *three.Find(u"M") == u"y", "settings: changed");
+        size_t refused = 0;
+        const auto parse = [&](const std::vector<uint8_t>& bytes) {
+            try
+            {
+                Native::SettingsFiles::Parse(bytes);
+            }
+            catch (const Native::FormatError&)
+            {
+                refused++;
+            }
+        };
+        for (size_t n = 0; n < w.bytes.size(); n++)
+            parse({ w.bytes.begin(), w.bytes.begin() + ptrdiff_t(n) });
+        Expect(refused == w.bytes.size(), "settings: every shortened file is refused");
+        for (int i = 0; i < 100000; i++)
+        {
+            std::vector<uint8_t> bad = w.bytes;
+            bad[random() % bad.size()] = uint8_t(random());
+            parse(bad);
+        }
+        Expect(true, "settings: 100,000 damaged files are survived");
+    }
 
     // Names Core, Class, Level, None and one in 16-bit text; import Core.Class; exports Level and Level.None_2.
     // The second export's class can be called something else, and have other data.
@@ -217,6 +262,7 @@ int main()
         classes += q && Native::ReadDefinition(*q, q->Exports()[0], error) ? 1 : 0;
     }
     Expect(classes > 0, "200,000 damaged classes are survived");
+    TestSettings(random);
     std::printf("%d failure(s)\n", g_failures);
     return g_failures ? 1 : 0;
 }

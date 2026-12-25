@@ -26,9 +26,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -217,6 +221,14 @@ namespace
             m_machine.reached = &m_reached_objects;
         }
 
+        void ReadSettings(const std::filesystem::path& file)
+        {
+            std::ifstream in(file, std::ios::binary);
+            m_stored_settings = Native::SettingsFiles::Parse(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}));
+            m_settings = m_stored_settings;
+            m_world.UseSettings(&m_settings);
+        }
+
         int Run()
         {
             if (!MapObjects())
@@ -304,6 +316,7 @@ namespace
             for (const auto& [name, count] : m_met)
                 if (count)
                     std::printf("%s: %u times not zero\n", name.c_str(), count);
+            std::printf("settings saved %llu times\n", static_cast<unsigned long long>(m_saved));
             std::printf("%llu actors and %llu components made\n", static_cast<unsigned long long>(m_made_actors), static_cast<unsigned long long>(m_made_parts));
             std::printf("%u functions: %u the same in %llu runs, %u different, %u not compared; %llu runs left out\n", functions, compared,
                         static_cast<unsigned long long>(runs), wrong, untested, static_cast<unsigned long long>(abandoned));
@@ -871,6 +884,66 @@ namespace
             g_new_objects.clear();
             m_world.ForgetMade();
         }
+        void RestoreSettings()
+        {
+            if (m_settings.Changes() != m_stored_settings.Changes())
+                m_settings = m_stored_settings;
+        }
+        std::u16string GuestText(uint32_t at)
+        {
+            std::u16string text;
+            for (uint32_t i = 0; i + 1 < Read32(at + 4); i++)
+                text += char16_t(GuestMemory::Read16(Read32(at) + 2 * i));
+            return text;
+        }
+        // The original's TMap: places at 0, their count at 4, which are used at 12 or, for many, where 28 points to.
+        template <typename Use> void EachPlace(uint32_t map, uint32_t size, Use use)
+        {
+            const uint32_t used = Read32(map + 28) ? Read32(map + 28) : map + 12;
+            for (uint32_t i = 0; i < Read32(map + 4); i++)
+                if (Read32(used + 4 * (i / 32)) >> (i % 32) & 1)
+                    use(Read32(map) + i * size);
+        }
+        // The settings that the original has in memory, against the native ones. The order inside a list is not looked at here: the values
+        // that the default objects read again show it.
+        std::string SettingsDifference()
+        {
+            using Sections = std::map<std::u16string, std::multiset<std::u16string>>;
+            Sections original, native;
+            const uint32_t all = Read32(0x83790704); // 8236D880: lis r15,-31879 / lwz r3,1796(r15)
+            EachPlace(all + 4, 92, [&](uint32_t file) {
+                const std::u16string name = Folded(GuestText(file));
+                if (name.ends_with(u".ini"))
+                    EachPlace(file + 12, 84, [&](uint32_t section) {
+                        auto& entries = original[name + u" [" + Folded(GuestText(section)) + u"]"];
+                        EachPlace(section + 12, 28, [&](uint32_t entry) {
+                            std::u16string key = GuestName(Read32(entry));
+                            if (const uint32_t number = Read32(entry + 4))
+                                key += u'_' + Native::WideText(std::to_string(number - 1));
+                            entries.insert(Folded(key) + u"=" + GuestText(entry + 8));
+                        });
+                    });
+            });
+            for (const auto& file : m_settings.Files())
+                if (const std::u16string name = Folded(file.name); name.ends_with(u".ini"))
+                    for (const auto& [section, s] : file.sections)
+                    {
+                        auto& entries = native[name + u" [" + Folded(section) + u"]"];
+                        for (const auto& [key, value] : s.Entries())
+                            entries.insert(Folded(key) + u"=" + value);
+                    }
+            for (const auto& [a, b, who] : { std::tuple(&original, &native, "original"), std::tuple(&native, &original, "native") })
+                for (const auto& [section, entries] : *a)
+                {
+                    const auto other = b->find(section);
+                    if (other == b->end())
+                        return Plain(section) + ": " + who + " only";
+                    for (const std::u16string& entry : entries)
+                        if (entries.count(entry) != other->second.count(entry))
+                            return Plain(section) + " " + Plain(entry) + ": " + who + " " + std::to_string(entries.count(entry)) + ", other " + std::to_string(other->second.count(entry));
+                }
+            return "";
+        }
         void Restore(const std::vector<ScriptObject*>& objects)
         {
             for (ScriptObject* o : objects)
@@ -905,6 +978,17 @@ namespace
                 for (ScriptObject* o : live)
                     if ((o->state != nullptr) == with_state && selves.size() < 31)
                         selves.push_back(o);
+            // One object of every class with settings, made or default, in any order.
+            if (m_program.Name(function).ends_with(u"SaveConfig"))
+            {
+                std::map<Native::DefinitionId, ScriptObject*> by_class;
+                for (ScriptObject* o : m_defaults)
+                    if (std::get<Native::ClassDefinition>(m_program.Get(o->type->id).what).flags & 4)
+                        by_class[o->type->id] = o;
+                for (const auto& [cls, o] : by_class)
+                    selves.push_back(o);
+                std::shuffle(selves.begin(), selves.end(), m_random);
+            }
             return selves;
         }
 
@@ -1174,6 +1258,7 @@ namespace
             {
                 why = e.what();
                 Restore(ChangedNatively());
+                RestoreSettings();
                 Replant();
                 ForgetNewObjects();
                 return -1;
@@ -1293,6 +1378,12 @@ namespace
                               o->data + v.offset + size_t(k) * v.element_size);
                     });
                 }
+                if (m_settings.Changes() != m_stored_settings.Changes())
+                {
+                    m_saved++;
+                    if (const std::string what = SettingsDifference(); !what.empty())
+                        differ_at("settings: " + what);
+                }
                 if (!SameActors(LevelsFrom(), m_engine.levels))
                     differ_at("the levels' lists of actors");
                 if (g_warnings != m_machine.Warnings().size())
@@ -1300,6 +1391,7 @@ namespace
             }
             PutBack();
             Restore(changed);
+            RestoreSettings();
             Replant();
             ForgetNewObjects();
             return same ? 1 : 0;
@@ -1335,6 +1427,8 @@ namespace
         Native::ScriptProgram& m_program;
         Native::ObjectWorld m_world;
         Native::ScriptMachine m_machine;
+        Native::SettingsFiles m_settings, m_stored_settings; // the second as the title has them
+        uint64_t m_saved = 0;
         Native::EngineState m_engine;
         uint32_t m_rounds;
         std::string m_only;
@@ -1439,6 +1533,7 @@ int main(int argc, char** argv)
     int code = 1;
     try
     {
+        comparison.ReadSettings(std::filesystem::path(files[2]).parent_path() / "Coalesced_INT.bin");
         code = comparison.Run();
     }
     catch (const std::exception& e)

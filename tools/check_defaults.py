@@ -3,8 +3,8 @@
 
   python tools/check_defaults.py PACKAGE_LIST_EXE GAME_FOLDER MEMORY
 
-MEMORY as for tools/check_layouts.py, which runs this too. Variables that the title sets from its settings and language files (config and
-localized) are counted apart: the native code does not read those files yet.
+MEMORY as for tools/check_layouts.py, which runs this too. Variables that the title sets from its settings files are
+counted apart.
 """
 import collections, os, re, subprocess, sys
 
@@ -26,10 +26,14 @@ def main():
     return compare(exe, [files[p.lower() + '.xxx'] for p in packages if p.lower() + '.xxx' in files], memory)
 
 
+def settings_file(paths):
+    return os.path.join(os.path.dirname(paths[0]), 'Coalesced_INT.bin')
+
+
 def compare(exe, paths, memory):
     o = live_objects.Objects(live_objects.Memory(memory))
     _paths.clear()
-    out = subprocess.run([os.path.abspath(exe), '--defaults'] + paths, capture_output=True)
+    out = subprocess.run([os.path.abspath(exe), '--defaults', '--settings', settings_file(paths)] + paths, capture_output=True)
     sys.stderr.write(out.stderr.decode()[-3000:])
     native, now, extra = {}, None, collections.Counter()
     for line in out.stdout.decode('latin-1').splitlines():
@@ -64,7 +68,7 @@ def compare(exe, paths, memory):
             a, b = live.get(name), mine.get(name)
             group = 'set by engine code' if a != b and SET_BY_ENGINE.fullmatch(name) else 'settings' if flags & CONFIG else 'engine' if flags & ENGINE else 'values'
             counts[group + (' same' if a == b else ' different')] += 1
-            if a != b and group == 'values':
+            if a != b and group in ('values', 'settings'):
                 wrong[kind.lower() + '.' + top] += 1
                 shown[top] += 1
                 if shown[top] == 1 and len(shown) <= limit:
@@ -73,11 +77,11 @@ def compare(exe, paths, memory):
     print('not made natively:', sum(missing.values()), dict(missing.most_common(12)))
     print('bytes left for the engine:', dict(extra.most_common(12)))
     print(wrong.most_common(30))
-    return 1 if counts['values different'] or out.returncode or not counts['values same'] else 0
+    return 1 if counts['values different'] or counts['settings different'] or out.returncode or not counts['values same'] else 0
 
 
 # Set when the original has loaded an object, by code of its class that is not native yet.
-SET_BY_ENGINE = re.compile(r'collisiontype|blockrigidbody')
+SET_BY_ENGINE = re.compile(r'collisiontype|blockrigidbody|elementprovidertypes\[\d+\]\.providerclass')
 OBJECT = {'vftableobject', 'objectinternalinteger', 'objectflags', 'hashnext', 'hashouternext', 'stateframe', 'linker', 'linkerindex', 'netindex',
           'outer', 'name', 'class', 'objectarchetype'}
 _paths = {}

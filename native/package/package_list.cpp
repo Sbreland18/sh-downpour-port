@@ -1,7 +1,7 @@
 // Reads packages and prints one line for each: a check of the native reader against tools/upk.py
 // (tools/check_packages.py), and a quick look at a package. With --objects it lists what is inside.
 //
-// Usage: NativePackageList [--objects] [--scripts] [--layouts] [--defaults] [--functions] <package or folder>...
+// Usage: NativePackageList [--objects] [--scripts] [--layouts] [--defaults [--settings FILE]] [--functions] <package or folder>...
 // --scripts decodes all script code and definitions instead, and prints how much there is and what could not be decoded.
 // --layouts prints where each variable of each type sits, as tools/live_objects.py does for the running original
 // (tools/check_layouts.py compares the two); --defaults does the same with the values of the classes' default objects.
@@ -18,6 +18,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 namespace
 {
@@ -207,10 +210,17 @@ namespace
     }
 
     // The default objects of all classes and what is inside them.
-    int PrintDefaults(Native::ScriptProgram& program)
+    int PrintDefaults(Native::ScriptProgram& program, const std::filesystem::path& settings_file)
     {
         int failed = 0;
+        Native::SettingsFiles settings;
+        if (!settings_file.empty())
+        {
+            std::ifstream in(settings_file, std::ios::binary);
+            settings = Native::SettingsFiles::Parse(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}));
+        }
         Native::ObjectWorld world(program);
+        world.UseSettings(&settings);
         for (uint32_t p = 0; p < program.PackageCount(); p++)
             for (size_t i = 0; i < program.PackageAt(p).Exports().size(); i++)
             {
@@ -233,6 +243,7 @@ namespace
                     failed++;
                 }
             }
+        std::fprintf(stderr, "%zu settings that are no value for their variable\n", world.SettingsNotRead());
         return failed;
     }
 
@@ -349,6 +360,7 @@ int main(int argc, char** argv)
 {
     bool objects = false, scripts = false, layouts = false, defaults = false, functions = false;
     std::string code;
+    std::filesystem::path settings;
     Native::ScriptProgram program;
     ScriptCount count;
     std::vector<std::filesystem::path> files;
@@ -366,6 +378,8 @@ int main(int argc, char** argv)
             functions = true;
         else if (!std::strcmp(argv[i], "--code") && i + 1 < argc)
             code = argv[++i];
+        else if (!std::strcmp(argv[i], "--settings") && i + 1 < argc)
+            settings = argv[++i];
         else if (std::filesystem::is_directory(argv[i]))
         {
             for (const auto& e : std::filesystem::recursive_directory_iterator(argv[i]))
@@ -425,7 +439,7 @@ int main(int argc, char** argv)
     if (layouts)
         failed += PrintLayouts(program);
     if (defaults)
-        failed += PrintDefaults(program);
+        failed += PrintDefaults(program, settings);
     if (functions)
         failed += PrintFunctions(program);
     if (!code.empty())

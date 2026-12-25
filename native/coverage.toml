@@ -549,3 +549,43 @@ functions = [
     "82917600", # whether a line passes through a box
     "82403400", # whether two boxes share a place
 ]
+
+[[subsystem]]
+name = "Settings files"
+state = "verified"
+files = ["package/settings_files.cpp", "script/value_text.cpp", "script/settings_functions.cpp"]
+test = "native_layouts"
+functions = [
+    "8236D1C8", # UObject::LoadConfig
+    "8236EFF8", # SaveConfig
+    "8233DD40", # execSaveConfig
+    "8233DD50", # execStaticSaveConfig
+    "82343110", # UClass::GetConfigName
+    "82306228", # FConfigCacheIni::GetString
+    "82306590", # SetString
+    "823051B8", # GetSectionPrivate
+    "8237A550", # reading a word
+    "82368F80", # letters and digits
+    "82357C30", # quoting line ends
+    "8237BAD8", # Int: as text
+    "8237BB30", #      from text
+    "8237C960", # Bool
+    "8237CA08",
+    "8237D060", # Float
+    "8237D0C0",
+    "8237B670", # Byte
+    "8237B7A8",
+    "8237FC28", # Name
+    "8237FD18",
+    "82380080", # String
+    "82380168",
+    "8237DF88", # Object
+    "8237E3A8",
+    "8237EAE8", # Class: from text
+    "823824F0", # Structure
+    "82382128",
+    "82382A90",
+    "82380908", # Array
+    "82380A50",
+]
+# Partly: 8236D008, 8237E178, 8237E428 and 823824F8 without objects that have a section of their own, loading, and places given by name.
