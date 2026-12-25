@@ -1,4 +1,4 @@
-#include "fields.h"
+#include "components.h"
 #include "text.h"
 #include "vector_math.h"
 
@@ -237,30 +237,8 @@ namespace Native
                 });
         }
 
-        // 824AC150, 824AC210: the renderer's copy of a component is out of date; it is renewed with the actor's next tick.
-        void MarkComponent(ScriptMachine& m, ScriptObject& component, const char16_t* mark)
-        {
-            Field<bool>(m, component, mark) = true;
-            ScriptObject* owner = Field<ScriptObject*>(m, component, u"Owner");
-            if (!owner)
-                throw NotWritten("renewing a component without an actor");
-            if ((Field<bool>(m, *owner, u"bStatic") || Field<bool>(m, *owner, u"bTickIsDisabled")) && !Field<bool>(m, *owner, u"bDeleteMe") && !owner->pending_kill)
-                throw NotWritten("renewing the components of an actor without ticks");
-        }
-
-        // 824AB1B0
-        void MarkActor(ScriptMachine& m, ScriptObject& actor, bool only_place)
-        {
-            if (Field<bool>(m, actor, u"bStatic"))
-                throw NotWritten("renewing the components of an actor without ticks");
-            const ScriptArray list = Field<ScriptArray>(m, actor, u"AllComponents");
-            for (int32_t i = 0; i < list.count; i++)
-                if (ScriptObject* c = reinterpret_cast<ScriptObject**>(list.data)[i])
-                    MarkComponent(m, *c, only_place ? u"bNeedsUpdateTransform" : u"bNeedsReattach");
-        }
-
         // 824A7E80: what is seen by, or hidden from, the owner; also for the actors that this one owns.
-        void MarkOwned(ScriptMachine& m, ScriptObject& actor)
+        void MarkOwned(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
             const DefinitionId primitive = m.Program().Find(u"Engine.PrimitiveComponent");
             const ScriptArray& components = Field<ScriptArray>(m, actor, u"AllComponents");
@@ -270,16 +248,16 @@ namespace Native
                 if (!c)
                     continue;
                 if (m.Program().IsA(m.Use(c)->type->id, primitive) && (Field<bool>(m, actor, u"bOnlyOwnerSee") || Field<bool>(m, *c, u"bOnlyOwnerSee") || Field<bool>(m, *c, u"bOwnerNoSee")))
-                    MarkComponent(m, *c, u"bNeedsReattach");
+                    MarkComponent(m, state, *c, Change::Everything);
             }
             const ScriptArray& children = Field<ScriptArray>(m, actor, u"Children");
             for (int32_t i = 0; i < children.count; i++)
                 if (ScriptObject* child = reinterpret_cast<ScriptObject**>(children.data)[i]; child && !Field<bool>(m, *child, u"bDeleteMe") && !child->pending_kill)
-                    MarkOwned(m, *child);
+                    MarkOwned(m, state, *child);
         }
 
         // 824A7F68
-        void SetOwner(ScriptMachine& m, ScriptObject& actor, ScriptObject* owner)
+        void SetOwner(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* owner)
         {
             ScriptObject*& current = Field<ScriptObject*>(m, actor, u"Owner");
             ScriptObject* before = current;
@@ -308,13 +286,13 @@ namespace Native
                 if (current != owner)
                     return;
             }
-            MarkOwned(m, actor);
+            MarkOwned(m, state, actor);
             Field<bool>(m, actor, u"bNetDirty") = true;
         }
 
-        void RegisterActors(ScriptMachine& machine)
+        void RegisterActors(ScriptMachine& machine, EngineState& state)
         {
-            machine.Register(u"Engine.Actor.SetOwner", [](NativeCall& call) { SetOwner(call.machine, *call.self, call.Get<ScriptObject*>(0)); }); // 825ABBE8
+            machine.Register(u"Engine.Actor.SetOwner", [&state](NativeCall& call) { SetOwner(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); }); // 825ABBE8
             machine.Register(u"Engine.Actor.IsOwnedBy", [](NativeCall& call) { // 826C8E78
                 const ScriptObject* wanted = call.Get<ScriptObject*>(0);
                 const ScriptObject* o = call.self;
@@ -322,33 +300,33 @@ namespace Native
                     o = Field<ScriptObject*>(call.machine, const_cast<ScriptObject&>(*o), u"Owner");
                 call.Return(o != nullptr);
             });
-            machine.Register(u"Engine.Actor.SetHidden", [](NativeCall& call) { // 825AD298
+            machine.Register(u"Engine.Actor.SetHidden", [&state](NativeCall& call) { // 825AD298
                 bool& hidden = Field<bool>(call.machine, *call.self, u"bHidden");
                 if (hidden == call.Get<bool>(0))
                     return;
                 hidden = call.Get<bool>(0);
                 Field<bool>(call.machine, *call.self, u"bNetDirty") = true;
-                MarkActor(call.machine, *call.self, false);
+                MarkActor(call.machine, state, *call.self, Change::Everything);
             });
-            machine.Register(u"Engine.Actor.SetOnlyOwnerSee", [](NativeCall& call) { // 825AD348
+            machine.Register(u"Engine.Actor.SetOnlyOwnerSee", [&state](NativeCall& call) { // 825AD348
                 Field<bool>(call.machine, *call.self, u"bOnlyOwnerSee") = call.Get<bool>(0);
-                MarkActor(call.machine, *call.self, false);
+                MarkActor(call.machine, state, *call.self, Change::Everything);
             });
-            machine.Register(u"Engine.Actor.SetDrawScale", [](NativeCall& call) { // 825AB5E8
+            machine.Register(u"Engine.Actor.SetDrawScale", [&state](NativeCall& call) { // 825AB5E8
                 float& scale = Field<float>(call.machine, *call.self, u"DrawScale");
                 if (scale == call.Get<float>(0))
                     return;
                 scale = call.Get<float>(0);
-                MarkActor(call.machine, *call.self, true);
+                MarkActor(call.machine, state, *call.self, Change::Place);
                 Field<bool>(call.machine, *call.self, u"bNetDirty") = true;
             });
-            machine.Register(u"Engine.Actor.SetDrawScale3D", [](NativeCall& call) { // 825AB698, 824A6868
+            machine.Register(u"Engine.Actor.SetDrawScale3D", [&state](NativeCall& call) { // 825AB698, 824A6868
                 Vector& scale = Field<Vector>(call.machine, *call.self, u"DrawScale3D");
                 const Vector to = call.Get<Vector>(0);
                 if (scale == to)
                     return;
                 scale = to;
-                MarkActor(call.machine, *call.self, true);
+                MarkActor(call.machine, state, *call.self, Change::Place);
             });
             machine.Register(u"Engine.Actor.SetForcedInitialReplicatedProperty", [](NativeCall& call) { // 825ABC90, 824A9C98
                 ScriptMachine& m = call.machine;
@@ -369,22 +347,22 @@ namespace Native
         }
 
         // A component's place next to its actor, or another value that the renderer has a copy of.
-        template <typename T> void SetPart(NativeCall& call, const char16_t* name, const char16_t* mark)
+        template <typename T> void SetPart(NativeCall& call, EngineState& state, const char16_t* name, Change change)
         {
             T& value = Field<T>(call.machine, *call.self, name);
             const T to = call.Get<T>(0);
             if (value == to)
                 return;
             value = to;
-            MarkComponent(call.machine, *call.self, mark);
+            MarkComponent(call.machine, state, *call.self, change);
         }
 
-        void RegisterComponents(ScriptMachine& machine)
+        void RegisterComponents(ScriptMachine& machine, EngineState& state)
         {
-            machine.Register(u"Engine.PrimitiveComponent.SetTranslation", [](NativeCall& call) { SetPart<Vector>(call, u"Translation", u"bNeedsUpdateTransform"); }); // 8244C2A8
-            machine.Register(u"Engine.PrimitiveComponent.SetRotation", [](NativeCall& call) { SetPart<Rotator>(call, u"Rotation", u"bNeedsUpdateTransform"); }); // 8244C368
-            machine.Register(u"Engine.PrimitiveComponent.SetScale", [](NativeCall& call) { SetPart<float>(call, u"Scale", u"bNeedsUpdateTransform"); }); // 8244C420
-            machine.Register(u"Engine.LightComponent.SetEnabled", [](NativeCall& call) { SetPart<bool>(call, u"bEnabled", u"bNeedsReattach"); }); // 823FB648
+            machine.Register(u"Engine.PrimitiveComponent.SetTranslation", [&state](NativeCall& call) { SetPart<Vector>(call, state, u"Translation", Change::Place); }); // 8244C2A8
+            machine.Register(u"Engine.PrimitiveComponent.SetRotation", [&state](NativeCall& call) { SetPart<Rotator>(call, state, u"Rotation", Change::Place); }); // 8244C368
+            machine.Register(u"Engine.PrimitiveComponent.SetScale", [&state](NativeCall& call) { SetPart<float>(call, state, u"Scale", Change::Place); }); // 8244C420
+            machine.Register(u"Engine.LightComponent.SetEnabled", [&state](NativeCall& call) { SetPart<bool>(call, state, u"bEnabled", Change::Everything); }); // 823FB648
             machine.Register(u"Engine.ActorComponent.SetTickGroup", [](NativeCall& call) { Field<uint8_t>(call.machine, *call.self, u"TickGroup") = call.Get<uint8_t>(0); }); // 82594F68
             for (const auto& [path, side] : { std::pair{ u"Engine.CoverLink.GetSlotIdxToLeft", -1 }, std::pair{ u"Engine.CoverLink.GetSlotIdxToRight", 1 } }) // 825A74C8, 825A75C0
                 machine.Register(path, [side](NativeCall& call) {
@@ -580,15 +558,15 @@ namespace Native
                 const int32_t i = call.Get<int32_t>(0) & 63;
                 call.Return(i < 32 && (uint32_t(Field<int32_t>(call.machine, *call.self, u"LastInputDeviceConnectedMask")) >> i & 1) != 0);
             });
-            machine.Register(u"Engine.PrimitiveComponent.SetHidden", [](NativeCall& call) { SetPart<bool>(call, u"HiddenGame", u"bNeedsReattach"); }); // 8244B8F0, 8244B990
-            machine.Register(u"Engine.PrimitiveComponent.SetOwnerNoSee", [](NativeCall& call) { SetPart<bool>(call, u"bOwnerNoSee", u"bNeedsReattach"); }); // 8244B5D8, 8244B678
-            machine.Register(u"Engine.PrimitiveComponent.SetOnlyOwnerSee", [](NativeCall& call) { SetPart<bool>(call, u"bOnlyOwnerSee", u"bNeedsReattach"); }); // 8244B698, 8244B7E8
-            machine.Register(u"Engine.PrimitiveComponent.SetIgnoreOwnerHidden", [](NativeCall& call) { // 8244B748, 8244B738
+            machine.Register(u"Engine.PrimitiveComponent.SetHidden", [&state](NativeCall& call) { SetPart<bool>(call, state, u"HiddenGame", Change::Everything); }); // 8244B8F0, 8244B990
+            machine.Register(u"Engine.PrimitiveComponent.SetOwnerNoSee", [&state](NativeCall& call) { SetPart<bool>(call, state, u"bOwnerNoSee", Change::Everything); }); // 8244B5D8, 8244B678
+            machine.Register(u"Engine.PrimitiveComponent.SetOnlyOwnerSee", [&state](NativeCall& call) { SetPart<bool>(call, state, u"bOnlyOwnerSee", Change::Everything); }); // 8244B698, 8244B7E8
+            machine.Register(u"Engine.PrimitiveComponent.SetIgnoreOwnerHidden", [&state](NativeCall& call) { // 8244B748, 8244B738
                 Field<bool>(call.machine, *call.self, u"bIgnoreOwnerHidden") = call.Get<bool>(0);
-                MarkComponent(call.machine, *call.self, u"bNeedsReattach");
+                MarkComponent(call.machine, state, *call.self, Change::Everything);
             });
-            machine.Register(u"Engine.PrimitiveComponent.SetCullDistance", [](NativeCall& call) { SetPart<float>(call, u"CachedMaxDrawDistance", u"bNeedsReattach"); }); // 8244BB30, 8244BBC8
-            machine.Register(u"Engine.PrimitiveComponent.SetDepthPriorityGroup", [](NativeCall& call) { SetPart<uint8_t>(call, u"DepthPriorityGroup", u"bNeedsReattach"); }); // 8244BC70, 8244BD00
+            machine.Register(u"Engine.PrimitiveComponent.SetCullDistance", [&state](NativeCall& call) { SetPart<float>(call, state, u"CachedMaxDrawDistance", Change::Everything); }); // 8244BB30, 8244BBC8
+            machine.Register(u"Engine.PrimitiveComponent.SetDepthPriorityGroup", [&state](NativeCall& call) { SetPart<uint8_t>(call, state, u"DepthPriorityGroup", Change::Everything); }); // 8244BC70, 8244BD00
         }
 
         void RegisterSingles(ScriptMachine& machine, EngineState& state)
@@ -636,10 +614,11 @@ namespace Native
     {
         RegisterLoops(machine, state);
         RegisterTimers(machine);
-        RegisterActors(machine);
-        RegisterComponents(machine);
+        RegisterActors(machine, state);
+        RegisterComponents(machine, state);
         RegisterMore(machine, state);
         RegisterCollision(machine, state);
+        RegisterAttaching(machine, state);
         RegisterWorldChecks(machine, state);
         RegisterPhysics(machine, state);
         RegisterSingles(machine, state);

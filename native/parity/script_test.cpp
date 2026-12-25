@@ -54,6 +54,7 @@ namespace
     constexpr uint32_t kObjects = 0x837BEB38; // the engine's list of objects (tools/live_objects.py finds the same)
     constexpr uint32_t kNames = 0x837BEB08;   // lis r11,-31876 / lwz r11,-5368(r11)
     constexpr uint32_t kEngine = 0x837A9AFC, kWorld = 0x837AA1FC; // GEngine, GWorld: lis r10,-31877 / lwz r11,-25860(r10), -24068
+    constexpr uint32_t kGameThread = 0x837A1024; // its number; 82467E10: lis r11,-31878 / lwz r11,4132(r11)
     constexpr uint32_t kFlags = 0x83790744;   // 8233FB10: lwz r11,1860(r10)
 
     uint32_t g_arena = kArena;
@@ -449,13 +450,29 @@ namespace
                 if (m_program.IsA(native->type->id, primitive) && Read32(guest + 304) != 0)
                 {
                     const Native::Box box{ { number(guest + 220), number(guest + 224), number(guest + 228) }, { number(guest + 232), number(guest + 236), number(guest + 240) } };
-                    m_engine.tree.Add(*native, box, (Read32(guest + 296) & 0x10) != 0);
+                    m_tree.push_back({ native, box, (Read32(guest + 296) & 0x10) != 0 });
                     m_places.insert(m_program.IsA(native->type->id, m_program.Find(u"Engine.CylinderComponent")) ? m_places.begin() : m_places.end(), { box, native });
                 }
             for (const auto& [guest, native] : m_to_native)
                 if (GuestPath(Read32(guest + 52)) == u"Engine.StaticMesh")
-                    m_engine.meshes[native] = { Read32(guest + 140) != 0, Read32(guest + 200) != 0, Read32(guest + 196) != 0, int32_t(Read32(guest + 120)) };
+                    m_engine.meshes[native] = { Read32(guest + 140) != 0, Read32(guest + 200) != 0, Read32(guest + 196) != 0, int32_t(Read32(guest + 120)), Read32(guest + 64) != 0 && int32_t(Read32(Read32(Read32(guest + 60)) + 128)) > 0,
+                                                 { { { number(guest + 144), number(guest + 148), number(guest + 152) }, { number(guest + 156), number(guest + 160), number(guest + 164) } }, number(guest + 168) } };
+            m_engine.scene = Read32(Read32(kWorld) + 64);
+            PlantTree();
             std::printf("%zu components to run into, %zu meshes\n", m_engine.tree.Size(), m_engine.meshes.size());
+        }
+
+        void Replant()
+        {
+            if (m_engine.tree.Changes() != m_tree_as_planted)
+                PlantTree();
+        }
+        void PlantTree()
+        {
+            m_engine.tree.Clear();
+            for (const auto& [component, box, in_one_place] : m_tree)
+                m_engine.tree.Add(*component, box, in_one_place);
+            m_tree_as_planted = m_engine.tree.Changes();
         }
 
         uint32_t GuestIndex(const std::u16string& text)
@@ -960,6 +977,14 @@ namespace
         }
 
         std::vector<std::pair<Native::Box, ScriptObject*>> m_places; // of the components in the collision tree, a cylinder first
+        struct Planted
+        {
+            ScriptObject* component;
+            Native::Box box;
+            bool in_one_place;
+        };
+        std::vector<Planted> m_tree; // as the original has it
+        uint64_t m_tree_as_planted = 0;
         std::map<std::string, uint32_t> m_met;
 
         // ---- One call on both sides. 1: the same, 0: different, -1: cannot be compared, for the reason `why`. ----
@@ -1042,6 +1067,7 @@ namespace
             {
                 why = e.what();
                 Restore(ChangedNatively());
+                Replant();
                 ForgetNewObjects();
                 return -1;
             }
@@ -1066,6 +1092,11 @@ namespace
                 ctx.r6.u64 = function;
                 return RunOriginal(ctx);
             };
+            // The game's own thread, which has done nothing yet, so that a run does not depend on those before it.
+            std::memset(GuestMemory::Base() + kThreadBlock, 0, 0x10000);
+            Write32(kThreadBlock + 256, kThreadBlock + 0x1000); // 82FFE4A0: lwz r11,256(r13) / lwz r3,332(r11)
+            Write32(kThreadBlock + 0x1000 + 332, Read32(kGameThread));
+            std::memset(GuestMemory::Base() + kStackTop - 0x40000, 0, 0x40000);
             g_watching = true;
             uint32_t failed = pushed ? run(push, push_outer, push_code) : 0;
             if (!failed)
@@ -1137,10 +1168,14 @@ namespace
                     if (expected != native)
                         differ(Plain(o->path) + " state", expected, native);
                     const bool is_new = !m_before.contains(o);
+                    if (m_program.IsA(o->type->id, m_program.Find(u"Engine.PrimitiveComponent")) && (Read32(m_to_guest.at(o) + 304) != 0) != m_engine.tree.Has(*o))
+                        differ_at(Plain(o->path) + " in the collision tree: " + (m_engine.tree.Has(*o) ? "native only" : "original only"));
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
-                        // The number of the last search that came by.
-                        if (m_program.Path(v.id) == u"Engine.PrimitiveComponent.Tag")
-                            return;
+                        // The number of the last search that came by, places in the tree, and what the renderer and its thread note down.
+                        for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
+                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence" })
+                            if (m_program.Path(v.id) == name)
+                                return;
                         // Where the original keeps a new object among the others, and pointers of the engine.
                         if (is_new && (m_world.Names().Text(v.name.index) == u"ObjectInternalInteger" || (v.structure && Plain(m_program.Path(v.structure->id)) == "Core.Object.Pointer")))
                             return;
@@ -1153,6 +1188,7 @@ namespace
             }
             PutBack();
             Restore(changed);
+            Replant();
             ForgetNewObjects();
             return same ? 1 : 0;
         }

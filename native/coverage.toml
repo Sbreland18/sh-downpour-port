@@ -441,10 +441,52 @@ functions = [
     "826C02B8", # AActor::execFastTrace
     "826BFC98", # AActor::execTraceComponent
     "826C0150", # AActor::execPointCheckComponent
+    "824ABBD0", # UActorComponent::ConditionalAttach
+    "824ABCD0", # ConditionalDetach
+    "824ABFF0", # DetachFromAny
+    "824AC0A8", # ConditionalUpdateTransform with the reattachment
+    "824ABC68", # the new place of a component
+    "824AC150", # marking a component to be renewed
+    "824AC210", # marking its place
+    "824AB1B0", # marking all components of an actor
+    "824AB420", # AActor::UpdateComponentsInternal
+    "82746F38", # AStaticMeshCollectionActor's version
+    "823A61C0", # AActor::LocalToWorld
+    "823D3330", # FComponentReattachContext, taking out
+    "823D3278", # and putting back
+    "82746120", # UStaticMeshComponent::Attach
+    "827460B8", # IsValidComponent
+    "82745F00", # UStaticMeshComponent::UpdateBounds
+    "8244A208", # UPrimitiveComponent::UpdateBounds
+    "8244D168", # UCylinderComponent::UpdateBounds
+    "8244BF68", # UPrimitiveComponent::SetTransformedToWorld
+    "82464488", # FScaleRotationTranslationMatrix
+    "823D4798", # FMatrix::Determinant
+    "823EF390", # FBoxSphereBounds::TransformBy
+    "824ABB40", # UActorComponent::Attach
+    "824ABB88", # Detach
+    "824ACC50", # TArray::RemoveItem
+    "826C8A30", # AActor::AttachComponent
+    "826C8AD8", # AActor::DetachComponent
+    "826C8B30", # AActor::ReattachComponent
+    "825AD568", # AActor::execAttachComponent
+    "825AD5F0", # AActor::execDetachComponent
+    "825AD688", # AActor::execReattachComponent
+    "82595088", # UActorComponent::execDetachFromAny
+    "824ABD28", # UActorComponent::execForceUpdate
+    "8244C4C0", # UPrimitiveComponent::execSetScale3D
+    "8244C598", # UPrimitiveComponent::execSetAbsolute
+    "8244B3B0", # UPrimitiveComponent::execSetTraceBlocking
+    "8278DF38", # UPrimitiveComponent::execSetBlockRigidBody
+    "82790578", # UPrimitiveComponent::execSetRBChannel
+    "82790410", # UPrimitiveComponent::execSetRBCollidesWithChannel
+    "82744FF8", # UStaticMeshComponent::execSetStaticMesh
+    "82744F10", # UStaticMeshComponent::SetStaticMesh
 ]
 # Partly: the line through the world (825FB318, 825FB420), the search for touching actors (8267AD68, 82678A80) and for the ground (8268A130)
 # stop at meshes with a simple shape or triangles, brushes, skeletons, levels with walls, and at two actors that may touch; 827AA320 at materials.
-# Partly: the renewal of components (824AC150, 824AC210, 824AB1B0) stops at actors without ticks; GetAdditionalFont (825AFE98) had no valid index to compare.
+# Partly: components (attach 8244A420, detach 8244A910, move 8244A740) enter, move and leave without the renderer's part and without solid bodies;
+# decals, fog, lights around actors, skeletons, particles, sounds and meshes with a simple shape stop. GetAdditionalFont (825AFE98) had no valid index to compare.
 
 [[subsystem]]
 name = "Collision tree"

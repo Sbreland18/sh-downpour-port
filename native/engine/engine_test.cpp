@@ -4,6 +4,7 @@
 #include "engine.h"
 #include "test_package.h"
 #include "vector_math.h"
+#include "components.h"
 #include "world_checks.h"
 
 #include <cstdio>
@@ -58,9 +59,9 @@ int main()
     for (const Member& v : { Member{ "Base", "ObjectProperty", 0, cls }, { "PhysicsVolume", "ObjectProperty", 0, cls }, { "BaseSkelComponent", "ObjectProperty", 0, cls }, { "CollisionComponent", "ObjectProperty", 0, cls },
              { "BaseBoneName", "NameProperty" }, { "Attached", "ArrayProperty", 0, of_actors }, { "Components", "ArrayProperty", 0, of_actors }, { "GeneratedEvents", "ArrayProperty", 0, of_actors },
              { "Location", "StructProperty", 0, vector }, { "RelativeLocation", "StructProperty", 0, vector }, { "Velocity", "StructProperty", 0, vector }, { "Acceleration", "StructProperty", 0, vector },
-             { "Rotation", "StructProperty", 0, rotator }, { "RelativeRotation", "StructProperty", 0, rotator }, { "Physics", "ByteProperty", 0 } })
+             { "DrawScale3D", "StructProperty", 0, vector }, { "PrePivot", "StructProperty", 0, vector }, { "Rotation", "StructProperty", 0, rotator }, { "RelativeRotation", "StructProperty", 0, rotator }, { "Physics", "ByteProperty", 0 } })
         own.push_back(v);
-    for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled", "bMovable", "bWorldGeometry", "bHardAttach", "bCollideActors", "bBlockActors", "bIgnoreEncroachers", "bCollideWorld", "bCollideAsEncroacher", "bProjTarget" })
+    for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled", "bMovable", "bWorldGeometry", "bHardAttach", "bCollideActors", "bBlockActors", "bIgnoreEncroachers", "bCollideWorld", "bCollideAsEncroacher", "bProjTarget", "bShadowParented", "bForceOctreeSNFilter", "bComponentOutsideWorld" })
         own.push_back({ flag, "BoolProperty" });
     build.Variables(cls, own, 0);
     const int32_t gained = own[6].object, lost = own[7].object;
@@ -156,9 +157,20 @@ int main()
         m.Data(its_defaults).U32(0), m.PutName(m.Data(its_defaults), "None");
         return object_of;
     };
-    std::vector<Member> of_primitives{ { "Owner", "ObjectProperty", 0, cls }, { "PhysMaterialOverride", "ObjectProperty", 0, cls }, { "LocalToWorld", "StructProperty", 0, matrix }, { "Bounds", "StructProperty", 0, bounds } };
-    for (const char* flag : { "bAttached", "CollideActors", "BlockActors", "BlockZeroExtent", "BlockNonZeroExtent", "AlwaysCheckCollision" })
+    std::vector<Member> lights{ { "bInitialized", "BoolProperty" }, { "Static", "BoolProperty" }, { "Dynamic", "BoolProperty" }, { "CompositeDynamic", "BoolProperty" } };
+    const int32_t channels = structure("LightingChannelContainer", lights);
+    std::vector<Member> of_primitives{ { "Owner", "ObjectProperty", 0, cls }, { "PhysMaterialOverride", "ObjectProperty", 0, cls }, { "LocalToWorld", "StructProperty", 0, matrix }, { "Bounds", "StructProperty", 0, bounds },
+        { "CachedParentToWorld", "StructProperty", 0, matrix }, { "Translation", "StructProperty", 0, vector }, { "Scale3D", "StructProperty", 0, vector }, { "Rotation", "StructProperty", 0, rotator },
+        { "LightingChannels", "StructProperty", 0, channels } };
+    for (const char* flag : { "bAttached", "CollideActors", "BlockActors", "BlockZeroExtent", "BlockNonZeroExtent", "AlwaysCheckCollision", "bNeedsReattach", "bNeedsUpdateTransform", "AbsoluteTranslation", "AbsoluteRotation", "AbsoluteScale",
+                              "bAcceptsLights", "bUsePrecomputedShadows", "bDontForceEnableDynamicChannel", "bHasExplicitShadowParent", "CastShadow", "bCastDynamicShadow", "bWasSNFiltered" })
         of_primitives.push_back({ flag, "BoolProperty" });
+    for (const char* number : { "LocalToWorldDeterminant", "CachedMaxDrawDistance", "MaxDrawDistance", "Scale", "Scene" })
+        of_primitives.push_back({ number, "FloatProperty" });
+    for (const char* object_name : { "FogVolumeComponent", "LightEnvironment", "PreviousLightEnvironment", "ShadowParent", "BodyInstance" })
+        of_primitives.push_back({ object_name, "ObjectProperty", 0, cls });
+    for (const char* list_name : { "DecalList", "DecalsToReattach" })
+        of_primitives.push_back({ list_name, "ArrayProperty", 0, of_actors });
     const int32_t primitive = simple_class("PrimitiveComponent", 0, of_primitives);
     simple_class("CylinderComponent", primitive, { { "CollisionRadius", "FloatProperty" }, { "CollisionHeight", "FloatProperty" } });
 
@@ -285,6 +297,42 @@ int main()
         RefuseTouching(machine, state, pillar); // finds only itself
         flag(pillar, u"bCollideActors") = false;
         Expect(!WorldLine(machine, state, &one, {}, { 2000.0f, 0.0f, 0.0f }, {}, others).actor, "an actor without collision");
+
+        // The same cylinder on a cart that turns: into the world, along with it, and out.
+        ScriptObject& cart = *world.Create(program.Find(u"Engine.Actor"), u"Cart");
+        const auto number = [&](ScriptObject& o, const char16_t* n) -> float& { return value(o, n, static_cast<float*>(nullptr)); };
+        DetachComponent(machine, state, round);
+        Expect(!state.tree.Has(round) && !flag(round, u"bAttached") && !owner(round), "a component out of the world");
+        flag(cart, u"bCollideActors") = true;
+        number(cart, u"DrawScale") = number(round, u"Scale") = 1.0f;
+        place(cart, u"DrawScale3D") = place(round, u"Scale3D") = { 1.0f, 1.0f, 1.0f };
+        place(cart, u"Location") = { 100.0f, 200.0f, 300.0f };
+        turn(cart, u"Rotation") = { 0, 16384, 0 };
+        place(round, u"Translation") = { 10.0f, 0.0f, 0.0f };
+        state.playing = true;
+        AttachComponent(machine, state, round, &cart, ActorToWorld(machine, cart));
+        const auto centre = [&] { return value(round, u"Bounds", static_cast<MeshBounds*>(nullptr)).box.centre; };
+        const auto near = [](const Vector& a, const Vector& b) { return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z) < 0.01f; };
+        Expect(state.tree.Has(round) && owner(round) == &cart && list(cart, u"AllComponents").count == 1 && flag(round, u"bWasSNFiltered") && near(centre(), { 100.0f, 210.0f, 300.0f }) &&
+                   std::abs(number(round, u"LocalToWorldDeterminant") - 1.0f) < 0.001f,
+               "a component in the world, where its actor is");
+        InsertInArray(*cart.type->by_name.at(name(u"Components"))->element, list(cart, u"Components"), 0, 1);
+        reinterpret_cast<ScriptObject**>(list(cart, u"Components").data)[0] = &round;
+        place(cart, u"Location").x = 500.0f;
+        MarkActor(machine, state, cart, Change::Place);
+        Expect(flag(round, u"bNeedsUpdateTransform") && near(centre(), { 100.0f, 210.0f, 300.0f }), "it follows with the next tick");
+        UpdateActorComponents(machine, state, cart);
+        Expect(!flag(round, u"bNeedsUpdateTransform") && near(centre(), { 500.0f, 210.0f, 300.0f }), "and has followed");
+        flag(cart, u"bTickIsDisabled") = true;
+        place(cart, u"Location").x = 600.0f;
+        MarkActor(machine, state, cart, Change::Everything);
+        Expect(!flag(round, u"bNeedsReattach") && near(centre(), { 600.0f, 210.0f, 300.0f }), "without ticks it follows at once");
+        place(cart, u"Location").x = 1.0e6f;
+        MarkActor(machine, state, cart, Change::Place);
+        Expect(!state.tree.Has(round) && flag(cart, u"bComponentOutsideWorld") && flag(round, u"bAttached"), "past the end of the world nobody runs into it");
+        round.pending_kill = true;
+        AttachComponent(machine, state, round, &cart, ActorToWorld(machine, cart));
+        Expect(!flag(round, u"bAttached") && list(cart, u"AllComponents").count == 0, "one that is about to go does not enter");
     }
     catch (const std::exception& e)
     {

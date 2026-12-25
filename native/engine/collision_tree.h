@@ -34,11 +34,14 @@ namespace Native
         CollisionTree& operator=(const CollisionTree&) = delete;
 
         // Puts a component in, or moves it. Things that move sit in one place of the tree only (`in_one_place`), so that they leave it quickly;
-        // others in every cube they reach. False, and not in the tree, for one outside of the world.
-        bool Add(ScriptObject& component, const Box& bounds, bool in_one_place);
+        // others in every cube they reach. False, and not in the tree, for one outside of the world. `gathered` gets those that now sit in one place
+        // because they would have had too many.
+        bool Add(ScriptObject& component, const Box& bounds, bool in_one_place, std::vector<ScriptObject*>* gathered = nullptr);
         void Remove(const ScriptObject& component);
         bool Has(const ScriptObject& component) const { return m_items.contains(&component); }
         size_t Size() const { return m_items.size(); }
+        void Clear();
+        uint64_t Changes() const { return m_changes; } // goes up with each
 
         // The components whose boxes a line meets, roughly from its start on. `test` gives the time (0 start, 1 end) at which the line really
         // meets one; what lies behind the nearest so far is left out. True ends the search in that cube.
@@ -97,5 +100,6 @@ namespace Native
         Node m_root;
         std::unordered_map<const ScriptObject*, std::unique_ptr<Item>> m_items;
         uint32_t m_search = 0;
+        uint64_t m_changes = 0;
     };
 }

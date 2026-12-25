@@ -19,12 +19,21 @@ namespace Native
         bool has_walls = false;            // made of brushes, not of meshes
     };
 
-    // What there is of a mesh to run into.
+    // A box and a ball around the same thing.
+    struct MeshBounds
+    {
+        Box box;
+        float radius = 0;
+    };
+
+    // What there is of a mesh to run into, and how large it is.
     struct MeshShape
     {
         bool has_simple = false;                                 // a few bodies made for it
         bool simple_for_lines = false, simple_for_boxes = false; // and they stand for its triangles
         int32_t triangles = 0;
+        bool can_be_drawn = false;
+        MeshBounds bounds;
     };
 
     // What the original keeps in GEngine and GWorld.
@@ -33,6 +42,7 @@ namespace Native
         ScriptObject* engine = nullptr;
         std::vector<Level> levels; // the first is the persistent one
         bool playing = false;      // the world's actors have begun to play
+        uint32_t scene = 0;        // the renderer's number for this world
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
     };

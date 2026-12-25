@@ -1,5 +1,6 @@
 // Whether actors block and touch others: the switches, their named kinds, and the end of touching.
 
+#include "components.h"
 #include "world_checks.h"
 
 namespace Native
@@ -14,31 +15,6 @@ namespace Native
         }
 
         bool IsPrimitive(ScriptMachine& m, ScriptObject& component) { return m.Program().IsA(m.Use(&component)->type->id, m.Program().Find(u"Engine.PrimitiveComponent")); }
-
-        // 824ABCD0
-        void Detach(ScriptMachine& m, ScriptObject& component)
-        {
-            if (Field<bool>(m, component, u"bAttached"))
-                throw NotWritten("taking a component out of the world");
-            Field<uint32_t>(m, component, u"Scene") = 0;
-            Field<ScriptObject*>(m, component, u"Owner") = nullptr;
-        }
-
-        // 824AB420, for components that have nothing to renew
-        void UpdateComponents(ScriptMachine& m, ScriptObject& actor)
-        {
-            const DefinitionId update = actor.type->id;
-            for (const char16_t* own : { u"Engine.NavigationPoint", u"Engine.ReverbVolume", u"Engine.PortalVolume", u"Engine.PostProcessVolume", u"Engine.StaticMeshCollectionActor", u"Engine.StaticLightCollectionActor",
-                                         u"Engine.EnvironmentVolume", u"Engine.AmbientSound", u"Engine.Landscape", u"Engine.Terrain", u"Engine.SplineLoftActor", u"Engine.CameraActor" })
-                if (m.Program().IsA(update, m.Program().Find(own))) // their function 792 does more
-                    throw NotWritten("renewing the components of a special actor");
-            ForComponents(m, actor, [&](ScriptObject& c) {
-                if (!Field<bool>(m, c, u"bAttached") || Field<bool>(m, c, u"bNeedsReattach") || Field<bool>(m, c, u"bNeedsUpdateTransform"))
-                    throw NotWritten("putting a component into the world");
-                if (m.Program().IsA(c.type->id, m.Program().Find(u"Engine.SkeletalMeshComponent"))) // function 312, 82708038
-                    throw NotWritten("renewing a mesh with bones");
-            });
-        }
 
         // The steps of level scripts that start by touching: 824A7B58, 824A7CF0
         void RefuseTouchSteps(ScriptMachine& m, const EngineState& state, ScriptObject& actor)
@@ -116,13 +92,13 @@ namespace Native
             if (changes)
                 ForComponents(m, actor, [&](ScriptObject& c) {
                     if (IsPrimitive(m, c) && Field<bool>(m, c, u"CollideActors"))
-                        Detach(m, c);
+                        DetachComponent(m, state, c);
                 });
             Field<bool>(m, actor, u"bCollideActors") = collide;
             Field<bool>(m, actor, u"bBlockActors") = block;
             Field<bool>(m, actor, u"bIgnoreEncroachers") = ignore;
             if (changes && !Field<bool>(m, actor, u"bDeleteMe") && !actor.pending_kill && !actor.is_template)
-                UpdateComponents(m, actor);
+                UpdateActorComponents(m, state, actor);
             if (collide && !before)
                 FindTouching(m, state, actor);
             m.Event(actor, u"CollisionChanged");
@@ -169,16 +145,19 @@ namespace Native
             }
         }
 
-        // 824A5A18: the flags of a kind. Components in the world would have to leave it and come back.
-        void ApplyCollisionType(ScriptMachine& m, ScriptObject& actor)
+        // 824A5A18: the flags of a kind. Components in the world leave it and come back.
+        void ApplyCollisionType(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
             using enum CollisionType;
             ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent");
             if (!c)
                 return;
+            std::vector<ScriptObject*> detached;
             ForComponents(m, actor, [&](ScriptObject& one) {
-                if (Field<bool>(m, one, u"bAttached"))
-                    Detach(m, one);
+                if (!Field<bool>(m, one, u"bAttached"))
+                    return;
+                detached.push_back(&one);
+                DetachComponent(m, state, one);
             });
             if (Field<bool>(m, *c, u"bAttached"))
                 throw NotWritten("the solid body of a component");
@@ -233,6 +212,9 @@ namespace Native
                 collide = false;
             }
             Field<bool>(m, actor, u"BlockRigidBody") = flag(u"BlockRigidBody");
+            for (ScriptObject* one : detached)
+                if (!Field<bool>(m, *one, u"bAttached"))
+                    AttachComponent(m, state, *one, &actor, ActorToWorld(m, actor));
         }
     }
 
@@ -250,7 +232,7 @@ namespace Native
             Field<uint8_t>(m, actor, u"CollisionType") = Field<uint8_t>(m, actor, u"ReplicatedCollisionType") = call.Get<uint8_t>(0);
             Field<bool>(m, actor, u"bNetDirty") = true;
             const bool before = Field<bool>(m, actor, u"bCollideActors");
-            ApplyCollisionType(m, actor);
+            ApplyCollisionType(m, state, actor);
             const bool now = Field<bool>(m, actor, u"bCollideActors");
             if (now == before || !state.playing)
                 return;

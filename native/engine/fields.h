@@ -27,6 +27,8 @@ namespace Native
                 throw ScriptError("a structure without its variable");
             return *reinterpret_cast<T*>(m_data + it->second->offset);
         }
+        const ObjectType& Type() const { return m_type; }
+        std::byte* Data() const { return m_data; }
 
     private:
         ScriptMachine& m_machine;
@@ -43,6 +45,15 @@ namespace Native
     inline const ObjectVariable& ElementOf(ScriptMachine& m, const ScriptObject& object, const char16_t* list)
     {
         return *object.type->by_name.at({ m.World().Names().Index(list), 0 })->element;
+    }
+
+    // A structure among an object's variables.
+    inline Members Inside(ScriptMachine& m, ScriptObject& object, const char16_t* name)
+    {
+        const auto it = m.Use(&object)->type->by_name.find({ m.World().Names().Index(name), 0 });
+        if (it == object.type->by_name.end() || !it->second->structure)
+            throw NotWritten("an engine function on an object without its variable");
+        return Members(m, *it->second->structure, object.data + it->second->offset);
     }
 
     // Steps of the engine that the files of this folder have in common.

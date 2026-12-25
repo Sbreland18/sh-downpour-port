@@ -6,16 +6,16 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 19 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 22 |
 | Animation | 1,648 | 1,611 | 1,038 | 6 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 7 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 79 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 11 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 107 |
 | Rendering | 1,669 | 1,258 | 679 | 1 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 2 |
 | Engine source files | 219 | 1,146 | 426 | 5 |
 | Interface (Scaleform) | 891 | 654 | 386 | 3 |
-| World and levels | 524 | 664 | 340 | 5 |
+| World and levels | 524 | 664 | 340 | 7 |
 | Particles | 774 | 540 | 306 | 0 |
 | Input and control | 772 | 419 | 229 | 5 |
 | Online and network | 572 | 411 | 220 | 3 |
@@ -26,8 +26,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Saves | 260 | 193 | 109 | 1 |
 | Editor remains | 243 | 88 | 55 | 0 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 103 |
-| **All** | **18,443** | **47,650** | **16,576** | **397** |
+| Unplaced | 0 | 30,487 | 8,080 | 107 |
+| **All** | **18,443** | **47,650** | **16,576** | **438** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -48,22 +48,25 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 | The object class's script functions (`native/script/object_functions`) | 143 | `native_layouts` (`NativeScriptTest`) | 145 of the 147 written ones called directly with 100 sets of random parameters each, 0 differences. `&&` and `\|\|` only run as part of scripts |
 
 `NativeScriptTest` calls the title's own functions in the original script machine and in the native one, on the objects of a memory file of
-the running game (13,232 objects with variables at the main menu, 4,495 of them default objects), with the same random parameters and the
+the running game (13,233 objects with variables at the main menu, 4,500 of them default objects), with the same random parameters and the
 same random seed. It compares the result, the parameters that come back, every variable and the state of every object that either side
-changed, and the number of warnings; numbers must agree in every bit. Afterwards it puts the original's memory back. Result: of 4,798
-functions (the rest are in interfaces or have no object), **4,214 do the same in all 262,323 runs, none differs**, and 584 are not compared
+changed, and the number of warnings; numbers must agree in every bit. Afterwards it puts the original's memory back. Result: of 4,810
+functions (the rest are in interfaces or have no object), **4,234 do the same in all 269,979 runs, none differs**, and 576 are not compared
 because they need something that is not native yet, mostly engine functions. That is the long run, with 60 parameter sets (600 for engine
 functions); `ctest` does a shorter one. Limits: the main menu
-has few actors, so many runs take the short way through a function; 43,903 single runs were left out because the native side met something
+has few actors, so many runs take the short way through a function; 42,878 single runs were left out because the native side met something
 unwritten. `--list` prints which instructions the runs reached.
 
 The engine's own functions (`native/engine/engine_functions.cpp`): the loops over actors, controllers, pawns, touching and attached
 actors and components run the statements of a `foreach` themselves, as in the original. Timers, owners, visibility, scale and the way to
 the engine's single objects are called directly with random parameters; the loops only run as part of scripts. Not written: a `foreach` on
-an object that is not there (the original then runs the loop's own numbers as code), and the renewal of components without an actor or of
-an actor without ticks. `GetAdditionalFont` is written, but no run had a valid number for it.
-Collision and physics (`actor_collision.cpp`, `actor_physics.cpp`) are written as far as nothing has to enter or leave
-the collision tree; a base with bones and solid bodies end a run as not written.
+an object that is not there (the original then runs the loop's own numbers as code). `GetAdditionalFont` is written, but no run had a valid number for it.
+In collision and physics (`actor_collision.cpp`, `actor_physics.cpp`) a base with bones and solid bodies end a run as not written.
+
+Components (`components.cpp`) enter the world, follow their actor and leave: their place, size, lighting channels, shadow parent, the lists
+that they stand in, and the collision tree. That is written for cylinders, static meshes and the plain kinds. What the renderer keeps about
+them (`SceneInfo`, `LastSubmitTime`, the two `DetachFence`) and the cubes of the tree (`OctreeNodes`) are not compared; whether a component is
+in the tree is. Solid bodies, meshes with a simple shape, decals, fog, lights around actors, skeletons, particles and sounds end a run as not written.
 
 The collision tree (`collision_tree.cpp`) is a cube of the world that is cut into eight as it fills, as in the original. A test without game
 data compares it with a plain search of 3,000 boxes in 4,000 rounds of thin lines, thick lines and places, after some boxes left and others
@@ -73,7 +76,7 @@ places lie near one of them: in 1,000 parameter sets `Trace` met something 154 t
 with the same place, direction and time in every bit. Only cylinders can be met so far. A mesh's simple shape or triangles, brushes, skeletons,
 levels with walls and two actors that may touch end a run as not written. The number that a search leaves in each component (`Tag`) is not kept.
 In the comparison no blocked `FastTrace` came up.
-`native_engine` runs loops, timers, owners, bases, collision switches and lines past a pillar on a small made-up package, so that they are also checked without the game's files.
+`native_engine` runs loops, timers, owners, bases, collision switches, lines past a pillar and a component that enters, follows its actor and leaves on a small made-up package, so that they are also checked without the game's files.
 One class is spelled `BRUSH` in its package and `Brush` in the running game, because the executable names it first; the native name table
 starts with the executable's spelling.
 
@@ -86,6 +89,9 @@ except the engine's own pointers. Not written yet: objects that bring others of 
 players (their constructor makes effect chains), and an object that takes the place of another.
 
 `native_machine` checks the machine without game data, on a small package that it makes itself.
+
+The comparison runs the original on the game's own thread with an empty stack. Before, the original took it for an unknown thread, kept a list at
+address 8 that no run put back, and could stop in a later one.
 
 What the comparison corrected: a loop over a list of objects passes over empty places and leaves its variable empty; a failed assertion
 warns twice; an assignment to a missing object still evaluates its right side; a search for nothing finds the place where it starts; `default.` values come from the object's archetype; a function that the engine

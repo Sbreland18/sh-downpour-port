@@ -63,13 +63,14 @@ namespace Native
     }
 
     // 8267A0E0
-    bool CollisionTree::Add(ScriptObject& component, const Box& bounds, bool in_one_place)
+    bool CollisionTree::Add(ScriptObject& component, const Box& bounds, bool in_one_place, std::vector<ScriptObject*>* gathered)
     {
         Remove(component);
         const Vector low = bounds.Low(), high = bounds.High();
-        for (const auto [least, most] : { std::pair(low.x, high.x), std::pair(low.y, high.y), std::pair(low.z, high.z) })
+        for (const auto& [least, most] : { std::pair(low.x, high.x), std::pair(low.y, high.y), std::pair(low.z, high.z) })
             if (most < -kHalfSize || least > kHalfSize)
                 return false;
+        m_changes++;
         auto& item = m_items[&component] = std::make_unique<Item>();
         item->component = &component;
         item->bounds = bounds;
@@ -82,6 +83,8 @@ namespace Native
         {
             Take(*item);
             item->in_one_place = true;
+            if (gathered)
+                gathered->push_back(&component);
             PutInOne(m_root, *item, world, moved);
         }
         // Those that a cut would have put in too many places.
@@ -89,6 +92,8 @@ namespace Native
         {
             Take(*moved[i]);
             moved[i]->in_one_place = true;
+            if (gathered)
+                gathered->push_back(moved[i]->component);
             PutInOne(m_root, *moved[i], world, moved);
         }
         return true;
@@ -99,9 +104,17 @@ namespace Native
     {
         if (const auto it = m_items.find(&component); it != m_items.end())
         {
+            m_changes++;
             Take(*it->second);
             m_items.erase(it);
         }
+    }
+
+    void CollisionTree::Clear()
+    {
+        m_changes++;
+        m_items.clear();
+        m_root = {};
     }
 
     void CollisionTree::Take(Item& item)
