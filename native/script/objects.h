@@ -191,6 +191,8 @@ namespace Native
         const std::byte* Defaults(const ObjectType& structure);
 
     private:
+        ScriptObject* Make(std::deque<ScriptObject>& where, DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template);
+        void UseOwnComponents(ScriptObject& object);
         bool IsInDefaults(uint32_t package, ObjectReference object) const;
         static void Free(ScriptObject& object);
         const ScriptObject* TemplateFor(DefinitionId cls, const ScriptObject* given);
@@ -207,6 +209,7 @@ namespace Native
         std::deque<ScriptObject> m_objects, m_made;
         std::unordered_map<std::u16string, ScriptObject*> m_by_path;
         std::vector<std::vector<uint32_t>> m_package_names; // each package's names in our table
+        std::map<uint32_t, std::multimap<ObjectReference, ObjectReference>> m_components; // of each package: by the object that they are in
         std::vector<ScriptObject*> m_loading;
         std::map<DefinitionId, int32_t> m_last_number;
         std::map<const ObjectType*, std::byte*> m_defaults;

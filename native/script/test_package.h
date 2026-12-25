@@ -42,6 +42,7 @@ namespace TestPackage
             int32_t outer = 0;
             uint64_t flags = 0;
             Bytes data;
+            int32_t of_class = 0, made_from = 0; // objects of the package, for one that is of another class than the first
         };
 
         uint32_t Name(const std::string& n)
@@ -54,7 +55,13 @@ namespace TestPackage
         }
         int32_t Add(const std::string& kind, const std::string& name, int32_t outer, uint64_t flags = 0)
         {
-            m_objects.push_back({ kind, name, outer, flags, {} });
+            m_objects.push_back({ kind, name, outer, flags, {}, 0, 0 });
+            return int32_t(m_objects.size());
+        }
+        // An object of a class of this package, made from another.
+        int32_t AddOf(int32_t cls, const std::string& name, int32_t outer, uint64_t flags = 0, int32_t made_from = 0)
+        {
+            m_objects.push_back({ "Object", name, outer, flags, {}, cls, made_from });
             return int32_t(m_objects.size());
         }
         Bytes& Data(int32_t object) { return m_objects[size_t(object) - 1].data; }
@@ -77,7 +84,9 @@ namespace TestPackage
                 int32_t cls = o.kind == "Class" ? 0 : 1; // an object of the class Object, which is the first
                 if (o.kind != "Class" && o.kind != "Object")
                     cls = kind(o.kind);
-                exports.U32(uint32_t(cls)), exports.U32(0), exports.U32(uint32_t(o.outer)), PutName(exports, o.name), exports.U32(0);
+                if (o.of_class)
+                    cls = o.of_class;
+                exports.U32(uint32_t(cls)), exports.U32(0), exports.U32(uint32_t(o.outer)), PutName(exports, o.name), exports.U32(uint32_t(o.made_from));
                 exports.U32(uint32_t(o.flags >> 32)), exports.U32(uint32_t(o.flags));
                 exports.U32(uint32_t(o.data.data.size()));
                 places.push_back(exports.data.size());
@@ -191,6 +200,28 @@ namespace TestPackage
             b.U32(code ? code->At() : 0), b.U32(code ? uint32_t(code->bytes.data.size()) : 0);
             if (code)
                 b.Add(code->bytes);
+        }
+        // A class with its default object, whose values are still to be written (after a first U32, and then the name None).
+        struct Class
+        {
+            int32_t object = 0, defaults = 0;
+        };
+        Class AddClass(const char* name, int32_t parent, std::vector<Member>& variables, const std::vector<std::pair<const char*, int32_t>>& functions = {}, uint32_t flags = 0, const char* settings = "None", int32_t object = 0)
+        {
+            Class c{ object ? object : m.Add("Class", name, 0) };
+            c.defaults = m.AddOf(c.object, std::string("Default__") + name, 0, 0x200);
+            const int32_t first = Variables(c.object, variables, 0);
+            for (size_t i = 0; i < functions.size(); i++)
+                m.Data(functions[i].second).Set32(12, uint32_t(i + 1 < functions.size() ? functions[i + 1].second : first));
+            Begin(c.object, true, functions.empty() ? first : functions[0].second, nullptr);
+            Bytes& b = m.Data(c.object);
+            b.Set32(8, uint32_t(parent));
+            b.U32(0), b.U16(0xFFFF), b.U32(0), b.U32(uint32_t(functions.size()));
+            for (const auto& [function, of] : functions)
+                m.PutName(b, function), b.U32(uint32_t(of));
+            b.U32(flags), b.U32(0), m.PutName(b, settings), b.U32(0), b.U32(0), m.PutName(b, "None"), b.U32(uint32_t(c.defaults));
+            m.Data(c.defaults).U32(0);
+            return c;
         }
         Function Add(int32_t owner, const char* name, uint32_t number, uint32_t flags, std::vector<Member> list, const std::function<void(Code&, const std::vector<Member>&)>& write)
         {
