@@ -5,10 +5,13 @@
 // --scripts decodes all script code and definitions instead, and prints how much there is and what could not be decoded.
 // --layouts prints where each variable of each type sits, as tools/live_objects.py does for the running original
 // (tools/check_layouts.py compares the two); --defaults does the same with the values of the classes' default objects.
+// --levels loads every object of the packages that is no definition;
+// with --begin it then does what the engine does before the first tick, with --values it prints them like --defaults (tools/check_levels.py compares them).
 // --functions looks up everything that the code of all functions refers to, and lists the engine's own functions with how
 // many places in the scripts call each and whether it is written yet. --code FUNCTION prints one function's instructions.
 
 #include "definitions.h"
+#include "level_start.h"
 #include "machine.h"
 #include "objects.h"
 #include "package.h"
@@ -247,6 +250,112 @@ namespace
         return failed;
     }
 
+    // Loads every object that is no definition: levels and what they use. Prints what could not be loaded and how much was, by class.
+    int LoadLevels(Native::ScriptProgram& program, bool values, bool begin)
+    {
+        Native::ObjectWorld world(program);
+        size_t loaded = 0, plain = 0, elsewhere = 0, with_state = 0;
+        std::map<std::string, size_t> failures, rest;
+        std::vector<Native::ScriptObject*> objects;
+        for (uint32_t p = 0; p < program.PackageCount(); p++)
+            for (size_t i = 0; i < program.PackageAt(p).Exports().size(); i++)
+            {
+                const Native::DefinitionId id{ p, Native::ObjectReference(i + 1) };
+                if (program.All().contains(id))
+                    continue;
+                const std::string cls = Printable(program.PackageAt(p).ClassName(program.PackageAt(p).Exports()[i]));
+                try
+                {
+                    Native::ScriptObject* o = world.Refer(id, program.Path(id));
+                    if (o->stored != id)
+                    {
+                        elsewhere++; // several packages carry it
+                        continue;
+                    }
+                    world.Load(*o);
+                    (o->type ? loaded : plain)++;
+                    with_state += o->state != nullptr;
+                    if (o->type)
+                        objects.push_back(o);
+                    if (o->engine_data)
+                        rest[cls]++;
+                }
+                catch (const std::exception& e)
+                {
+                    if (failures[cls + ": " + e.what()]++ == 0)
+                        std::fprintf(stderr, "%s %s: %s\n", cls.c_str(), Printable(program.Path(id)).c_str(), e.what());
+                }
+            }
+        if (begin)
+        {
+            Native::ScriptMachine machine(program, world);
+            Native::EngineState state;
+            Native::RegisterObjectFunctions(machine);
+            Native::RegisterEngineFunctions(machine, state);
+            const auto each_one = [&](Native::ScriptObject* o, const auto& use) {
+                try
+                {
+                    use(*o);
+                }
+                catch (const std::exception& e)
+                {
+                    if (failures[std::string("starting: ") + e.what()]++ == 0)
+                        std::fprintf(stderr, "%s: %s\n", Printable(o->path).c_str(), e.what());
+                }
+            };
+            for (Native::ScriptObject* o : objects)
+                each_one(o, [&](Native::ScriptObject& loaded) { Native::AfterLoading(machine, loaded); });
+            struct Level
+            {
+                Native::ScriptObject *graph = nullptr, *info = nullptr;
+                bool added = false;
+            };
+            std::map<std::u16string, Level> all;
+            const std::u16string graph = u".TheWorld.PersistentLevel.Main_Sequence", info = u".TheWorld.PersistentLevel.WorldInfo";
+            for (Native::ScriptObject* o : objects)
+                if (o->path.ends_with(graph))
+                    all[o->path.substr(0, o->path.find(u'.'))].graph = o;
+                else if (o->path.find(info) == o->path.find(u'.'))
+                    all[o->path.substr(0, o->path.find(u'.'))].info = o;
+            const auto world = std::find_if(all.begin(), all.end(), [](const auto& level) { return Printable(level.first) == "SHSuper"; }); // the title's persistent level
+            const auto add = [&](const auto& self, const std::u16string& name, Level& level) -> void {
+                if (level.added || !level.graph)
+                    return;
+                level.added = true;
+                if (world != all.end() && &level != &world->second)
+                {
+                    auto found = std::find_if(all.begin(), all.end(), [&](const auto& by) { return by.second.info && &by.second != &level && Native::Streams(machine, *by.second.info, name); });
+                    if (found == all.end())
+                        found = world;
+                    Level* around = &found->second;
+                    self(self, found->first, *around);
+                    if (around->graph)
+                        Native::JoinSequence(machine, *level.graph, *around->graph);
+                }
+                each_one(level.graph, [&](Native::ScriptObject& o) { Native::StartSequence(machine, o); });
+            };
+            if (world != all.end())
+                add(add, world->first, world->second);
+            for (auto& [name, level] : all)
+                add(add, name, level);
+        }
+        for (const Native::ScriptObject* o : objects)
+            if (values)
+            {
+                std::printf("object %s\n", Printable(o->path).c_str());
+                PrintValues(world.Names(), "", *o->type, o->data);
+            }
+        size_t failed = 0;
+        for (const auto& [what, count] : failures)
+            std::printf("FAILED %s: %zu\n", what.c_str(), count), failed += count;
+        std::printf("%zu objects loaded (%zu in a state), %zu of the engine's own classes, %zu also in another package, %zu failed\nwith data for the engine:", loaded, with_state, plain,
+                    elsewhere, failed);
+        for (const auto& [cls, count] : rest)
+            std::printf(" %s:%zu", cls.c_str(), count);
+        std::printf("\n");
+        return int(failed);
+    }
+
     void CountCalls(const Native::ScriptNode& n, std::map<Native::DefinitionId, size_t>& calls)
     {
         if (n.function)
@@ -358,7 +467,7 @@ namespace
 
 int main(int argc, char** argv)
 {
-    bool objects = false, scripts = false, layouts = false, defaults = false, functions = false;
+    bool objects = false, scripts = false, layouts = false, defaults = false, functions = false, levels = false, values = false, begin = false;
     std::string code;
     std::filesystem::path settings;
     Native::ScriptProgram program;
@@ -374,6 +483,12 @@ int main(int argc, char** argv)
             layouts = true;
         else if (!std::strcmp(argv[i], "--defaults"))
             defaults = true;
+        else if (!std::strcmp(argv[i], "--levels"))
+            levels = true;
+        else if (!std::strcmp(argv[i], "--values"))
+            values = true;
+        else if (!std::strcmp(argv[i], "--begin"))
+            begin = true;
         else if (!std::strcmp(argv[i], "--functions"))
             functions = true;
         else if (!std::strcmp(argv[i], "--code") && i + 1 < argc)
@@ -401,7 +516,7 @@ int main(int argc, char** argv)
             failed++;
             continue;
         }
-        if (layouts || defaults || functions || !code.empty())
+        if (layouts || defaults || functions || levels || !code.empty())
         {
             if (!program.Add(file.stem().u16string(), std::move(*package), error))
             {
@@ -442,6 +557,8 @@ int main(int argc, char** argv)
         failed += PrintDefaults(program, settings);
     if (functions)
         failed += PrintFunctions(program);
+    if (levels)
+        failed += LoadLevels(program, values, begin);
     if (!code.empty())
         failed += PrintCode(program, code);
     if (scripts)

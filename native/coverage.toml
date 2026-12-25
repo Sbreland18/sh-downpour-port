@@ -519,7 +519,22 @@ functions = [
     "82AB2E50", # AAIControllerCommon::execGetGameBridge
     "82AB4988", # AAIControllerCommon::GetGameBridge
     "82B8EDE8", # ASHGameInfo::execGetSpecialEffectsManager
+    "824A4F80", # AActor::PostLoad
+    "8244B1A0", # UPrimitiveComponent::PostLoad
+    "826D4E18", # USequenceObject::PostLoad
+    "82BFE278", # USequenceOp::PostLoad
+    "826DD2F8", # USeqVar_Named, USeqVar_External::PostLoad
+    "826E07A8", # USeqAct_Delay::PostLoad
+    "826D4EE0", # USequence::PostLoad
+    "82746FD8", # AStaticMeshCollectionActor::Serialize
+    "8260DDA8", # AStaticLightCollectionActor::Serialize
+    "826D5088", # USequence::InitializeSequence
+    "826D4B30", # variables that an external one stands for
+    "826D4C88", # variables that a named one stands for
+    "826D8B38", # USequenceEvent::RegisterEvent
+    "82A51A70", # USeqAct_OurAchievementUnlock, function 360
 ]
+# Partly: adding a streamed level (82762E58): its event graph; the beginning of a graph (826D5458) without its events; a film at its start (825D3308).
 # Partly: putting (825F88E8), turning (825F8CD8), removing (825F78F0, 82761F68) and making (825F7170) an actor stop when others are near,
 # at levels with walls, volumes (825FDF98), pushing actors, solid bodies (82771CB8, 82771D78) and at classes with functions of their own for it.
 # Partly: the line through the world (825FB318, 825FB420), the search for touching actors (8267AD68, 82678A80) and for the ground (8268A130)

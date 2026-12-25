@@ -491,6 +491,11 @@ namespace Native
     // 82374580, 8236FD58
     ScriptObject* ObjectWorld::New(DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template)
     {
+        return Make(m_made, cls, outer, name, flags, object_template);
+    }
+
+    ScriptObject* ObjectWorld::Make(std::deque<ScriptObject>& where, DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template)
+    {
         const auto& definition = std::get<ClassDefinition>(m_program.Get(cls).what);
         const auto path_of = [&](ScriptName n) { return (outer ? outer->path + u"." : std::u16string()) + m_names.Text(n); };
         if (name == ScriptName{}) // 823742B0
@@ -504,7 +509,7 @@ namespace Native
             throw FormatError("a new object in the place of another");
         const ObjectType& type = Type(cls);
         const ScriptObject* from = TemplateFor(cls, object_template);
-        ScriptObject& object = m_made.emplace_back();
+        ScriptObject& object = where.emplace_back();
         m_by_path[Folded(path_of(name))] = &object;
         object.path = path_of(name);
         object.loaded = true;
@@ -658,6 +663,55 @@ namespace Native
         object.loaded = true;
         if (e.object_flags & kClassDefault) // 8234C5B4: only then, each class with its own section; the parents' values came with the copy
             ReadSettings(object);
+        else
+            UseOwnComponents(object);
+    }
+
+    // An object's copy of its template still names the template's components; its own ones, which were made from those, take their places.
+    // One that is not stored, because it is the same as in the template, is made now.
+    void ObjectWorld::UseOwnComponents(ScriptObject& object)
+    {
+        const uint32_t package = object.stored.package;
+        const Package& p = m_program.PackageAt(package);
+        auto& components = m_components[package];
+        if (components.empty())
+        {
+            const DefinitionId component = m_program.Find(u"Core.Component");
+            for (size_t i = 0; i < p.Exports().size(); i++)
+                if (const PackageExport& e = p.Exports()[i]; e.outer > 0 && e.archetype != 0 && e.object_class != 0)
+                    if (const DefinitionId cls = m_program.Resolve(package, e.object_class); cls && m_program.IsA(cls, component))
+                        components.emplace(e.outer, ObjectReference(i + 1));
+            components.emplace(0, 0); // looked through
+        }
+        std::map<const ScriptObject*, ScriptObject*> own;
+        for (auto [it, end] = components.equal_range(object.stored.object); it != end; ++it)
+            own.emplace(Refer(package, p.Exports()[size_t(it->second) - 1].archetype), Refer(package, it->second));
+        const auto own_for = [&](ScriptObject* of_template) -> ScriptObject* {
+            const auto [it, added] = own.try_emplace(of_template);
+            if (!added)
+                return it->second;
+            it->second = of_template;
+            if (object.object_template && of_template->path.starts_with(object.object_template->path + u".") && of_template->stored && of_template->stored.package < m_program.PackageCount())
+            {
+                Load(*of_template);
+                if (of_template->type)
+                    it->second = Make(m_objects, of_template->type->id, &object, {}, 0, of_template);
+            }
+            return it->second;
+        };
+        const auto replace = [&](const auto& self, const ObjectVariable& v, std::byte* at) -> void {
+            if (v.type == VariableType::Component)
+            {
+                if (ScriptObject*& c = As<ScriptObject*>(at))
+                    c = own_for(c);
+            }
+            else if (v.type == VariableType::Structure)
+                EachValue(*v.structure, [&](const ObjectVariable& member, size_t offset) { self(self, member, at + offset); });
+            else if (v.type == VariableType::Array && (v.element->type == VariableType::Component || v.element->type == VariableType::Structure))
+                for (int32_t i = 0; i < As<ScriptArray>(at).count; i++)
+                    self(self, *v.element, As<ScriptArray>(at).data + size_t(i) * v.element->element_size);
+        };
+        EachValue(*object.type, [&](const ObjectVariable& v, size_t offset) { replace(replace, v, object.data + offset); });
     }
 
     std::u16string ObjectWorld::SettingsFileOf(DefinitionId cls)

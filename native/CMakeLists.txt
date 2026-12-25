@@ -11,6 +11,7 @@ add_library(DownpourNative STATIC
     engine/actor_moves.cpp
     engine/components.cpp
     engine/engine_functions.cpp
+    engine/level_start.cpp
     engine/world_checks.cpp
     package/package.cpp
     package/settings_files.cpp
@@ -50,6 +51,12 @@ add_test(NAME native_machine COMMAND NativeMachineTest)
 add_executable(NativeEngineTest engine/engine_test.cpp)
 target_link_libraries(NativeEngineTest PRIVATE DownpourNative)
 add_test(NAME native_engine COMMAND NativeEngineTest)
+add_executable(NativeSettingsTest script/settings_test.cpp)
+target_link_libraries(NativeSettingsTest PRIVATE DownpourNative)
+add_test(NAME native_settings COMMAND NativeSettingsTest)
+add_executable(NativeLevelStartTest engine/level_start_test.cpp)
+target_link_libraries(NativeLevelStartTest PRIVATE DownpourNative)
+add_test(NAME native_level_start COMMAND NativeLevelStartTest)
 add_executable(NativeTreeTest engine/collision_tree_test.cpp)
 target_link_libraries(NativeTreeTest PRIVATE DownpourNative)
 add_test(NAME native_collision_tree COMMAND NativeTreeTest)

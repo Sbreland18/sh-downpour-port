@@ -64,7 +64,7 @@ namespace Native
             const ScriptObject* o = As<ScriptObject*>(value);
             if (!o)
                 return u"None";
-            const DefinitionId cls = o->type ? o->type->id : DefinitionId{};
+            const DefinitionId cls = o->type ? o->type->id : o->stored ? m.Program().ClassOf(o->stored) : DefinitionId{};
             if (!cls && !m.Program().IsClass(o->stored))
                 throw NotWritten("the class of an object without variables");
             return (cls ? m.Program().Name(cls) : u"Class") + u"'" + PathOf(m, o) + u"'";

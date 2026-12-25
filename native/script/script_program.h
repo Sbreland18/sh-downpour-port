@@ -50,7 +50,6 @@ namespace Native
         DefinitionId Find(const std::u16string& path) const;
         // Any object of the packages, definition or not.
         DefinitionId FindObject(const std::u16string& path) const;
-        // Whether two objects of one package have this path, such as a sound cue and its wave.
         // All objects with this name, in any package and place.
         std::vector<DefinitionId> Named(const std::u16string& name) const;
         bool IsClass(DefinitionId id) const;
@@ -58,6 +57,7 @@ namespace Native
         DefinitionId ClassOf(DefinitionId object) const;
         // The class, structure or function that a definition is in.
         DefinitionId OwnerOf(DefinitionId definition) const { return { definition.package, std::max(Export(definition).outer, 0) }; }
+        // Whether two objects of one package have this path, such as a sound cue and its wave.
         bool IsShared(const std::u16string& path) const;
         uint32_t PackageCount() const { return uint32_t(m_packages.size()); }
         const Package& PackageAt(uint32_t index) const { return m_packages[index]; }

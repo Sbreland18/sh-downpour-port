@@ -6,16 +6,16 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 33 |
-| Animation | 1,648 | 1,611 | 1,038 | 6 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 34 |
+| Animation | 1,648 | 1,611 | 1,038 | 7 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
 | Downpour gameplay | 2,273 | 1,551 | 780 | 12 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 117 |
-| Rendering | 1,669 | 1,258 | 679 | 1 |
-| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 3 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 120 |
+| Rendering | 1,669 | 1,258 | 679 | 2 |
+| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 8 |
 | Engine source files | 219 | 1,146 | 426 | 7 |
-| Interface (Scaleform) | 891 | 654 | 386 | 3 |
-| World and levels | 524 | 664 | 340 | 7 |
+| Interface (Scaleform) | 891 | 654 | 386 | 4 |
+| World and levels | 524 | 664 | 340 | 8 |
 | Particles | 774 | 540 | 306 | 0 |
 | Input and control | 772 | 419 | 229 | 6 |
 | Online and network | 572 | 411 | 220 | 3 |
@@ -26,8 +26,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Saves | 260 | 193 | 109 | 1 |
 | Editor remains | 243 | 88 | 55 | 0 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 115 |
-| **All** | **18,443** | **47,650** | **16,576** | **505** |
+| Unplaced | 0 | 30,487 | 8,080 | 116 |
+| **All** | **18,443** | **47,650** | **16,576** | **519** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -115,7 +115,8 @@ knows as an event does nothing when the object's state does not want it.
 | Package reader (`native/package/`) | Unpacks the title's `.xxx` packages and reads their names, imports, exports and object data | Opens all 1,293 packages (7.0 GB unpacked, 42 s). `tools/check_packages.py`: same bytes and tables as `tools/upk.py`, which has its own decoder, on all 1,293. `native_package`: 200,000 damaged packages survived, every shortened one refused |
 | Script code reader (`native/script/`) | Turns the bytecode of functions, states, classes and structures into a tree of instructions | `NativePackageList --scripts`: all 12,590 blocks (8,065 not empty, 153,191 instructions) end exactly on both stored sizes, and every jump lands on an instruction. `native_package`: 200,000 damaged functions survived. Whether each instruction *means* what its name says is only shown by running it |
 | Classes and variables (`native/script/definitions`, `script_program`) | Reads what the scripts declare, and works out the size of each type and the place of each variable | All 50,902 definitions read to their last byte; the member lists of all 10,224 owners end. `native_layouts` compares with the running original: all 12,144 types and 35,422 variables of the 17 script packages have the same size, alignment, offset and bit. 89 types exist only in the executable and are not compared |
-| Objects (`native/script/objects`) | Makes script objects in ordinary host memory and fills them from the packages: a copy of the template, then the stored values | `native_layouts` also loads the default objects of all classes in those packages, with the objects inside them, and compares with the running original: 4,477 objects, 64,247 values that are not zero, no difference. The 4,899 values of settings variables are the same too. Apart from that: 67 values of `CollisionType`, `BlockRigidBody` and one `ProviderClass` that the original changes after loading (its code for that is not native yet); variables marked native, which only engine code uses. 100 of the original's default objects come from elsewhere and are not compared. Objects in levels: not tried yet |
+| Objects (`native/script/objects`) | Makes script objects in ordinary host memory and fills them from the packages: a copy of the template, then the stored values | `native_layouts` also loads the default objects of all classes in those packages, with the objects inside them, and compares with the running original: 4,477 objects, 64,247 values that are not zero, no difference. The 4,899 values of settings variables are the same too. Apart from that: 67 values of `CollisionType`, `BlockRigidBody` and one `ProviderClass` that the original changes after loading (its code for that is not native yet); variables marked native, which only engine code uses. 100 of the original's default objects come from elsewhere and are not compared. Objects in levels: every object of the title's 1,293 packages loads; see Start of a level |
+| Start of a level (`native/engine/level_start`) | What the engine does to a level's objects between reading them and the first tick: what each class does after loading (actors, components with a shape, collections of meshes, event graphs), own components in place of the template's, the event graphs of streamed levels inside those around them, variables that stand for others, events that their actors know | `tools/check_levels.py` against the original's memory in the crashed-bus level, 64 s in: 44 packages, 23,654 objects, 1,975,793 values the same, 2,661 different, 49 objects not in memory. All links of all event graphs are the same. What differs is what play has changed since (580 times only that an actor's script has begun), what the renderer keeps or drops (textures, light maps, chunks, films, terrain), decals (hit vectors, tiny differences) and references to streamed levels. The start runs over all 1,293 packages without a failure. `native_level_start` and `native_settings` need no game data. Not written: films that already run, which meshes take no light because of their materials (only the renderer knows), where the lights of a collection are when their class keeps that the other way round, events that begin with the level, their first scripts |
 | Settings files (`native/package/settings_files`, `native/script/value_text`, `settings_functions`) | Reads the title's `.ini` files (all in `Coalesced_<language>.bin`), sets the variables of the default objects from them, and saves an object's settings back into them, in memory as the original does | Reading: see Objects. Saving: `SaveConfig` and `StaticSaveConfig` on an object of every class with settings, 646 runs, leave the same settings and the same default objects as the original. `native_package`: 100,000 damaged files survived, every shortened one refused. Not written: objects with a section of their own, components, interfaces and delegates as text, and the language files |
 
 The first comparison failed in `upk.py`: its decoder expected a padding byte that the console's encoder leaves out after an uncompressed
@@ -132,7 +133,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-505 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+519 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project; how to replace them is an
 open decision.
 
