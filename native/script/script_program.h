@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,8 @@ namespace Native
         DefinitionId Find(const std::u16string& path) const;
         // Any object of the packages, definition or not.
         DefinitionId FindObject(const std::u16string& path) const;
+        // Whether two objects of one package have this path, such as a sound cue and its wave.
+        bool IsShared(const std::u16string& path) const;
         uint32_t PackageCount() const { return uint32_t(m_packages.size()); }
         const Package& PackageAt(uint32_t index) const { return m_packages[index]; }
         // A type's own variables, in declared order.
@@ -75,6 +78,7 @@ namespace Native
         std::vector<Package> m_packages;
         std::map<DefinitionId, Definition> m_definitions;
         std::map<std::u16string, DefinitionId> m_by_path;
+        std::set<std::u16string> m_shared;
         std::map<DefinitionId, TypeLayout> m_layouts;
         std::vector<DefinitionId> m_in_progress;
     };

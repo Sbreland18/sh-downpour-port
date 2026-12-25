@@ -419,6 +419,16 @@ namespace Native
         return object;
     }
 
+    ScriptObject* ObjectWorld::Find(const std::u16string& path)
+    {
+        ScriptObject* object = nullptr;
+        if (const auto it = m_by_path.find(Folded(path)); it != m_by_path.end())
+            object = it->second;
+        else if (const DefinitionId id = m_program.FindObject(path))
+            object = Refer(id, m_program.Path(id));
+        return object && (!is_there || is_there(*object)) ? object : nullptr;
+    }
+
     void ObjectWorld::LoadAll()
     {
         for (size_t i = 0; i < m_objects.size(); i++) // grows while it runs
@@ -457,6 +467,7 @@ namespace Native
         ScriptObject& object = m_objects.emplace_back();
         object.path = std::move(path);
         object.loaded = true;
+        m_by_path.try_emplace(Folded(object.path), &object);
         Construct(object, Type(cls), TemplateFor(cls, object_template));
         return &object;
     }

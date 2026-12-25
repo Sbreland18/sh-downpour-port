@@ -461,6 +461,26 @@ namespace Native
             call.Return(cls ? MakeActor(m, state, cls, call.Get<ScriptObject*>(1), call.Get<ScriptName>(2), at, turned, call.Get<ScriptObject*>(5), call.Get<bool>(6), Field<ScriptObject*>(m, self, u"Instigator"))
                             : static_cast<ScriptObject*>(nullptr));
         });
+        machine.Register(u"Engine.Actor.SetTickIsDisabled", [&state](NativeCall& call) { // 825AD790, 824A7A98
+            ScriptMachine& m = call.machine;
+            ScriptObject& actor = *call.self;
+            const bool to = call.Get<bool>(0);
+            if (bool& now = Field<bool>(m, actor, u"bTickIsDisabled"); now != to && !Field<bool>(m, actor, u"bDeleteMe") && !Field<bool>(m, actor, u"bStatic"))
+            {
+                const auto level = std::find_if(state.levels.begin(), state.levels.end(), [&](const Level& l) { return l.object == Field<ScriptObject*>(m, actor, u"Outer"); });
+                if (level == state.levels.end())
+                    throw NotWritten("the time of an actor that is in no level");
+                // One without time stays in the list of the others until the next tick finds it there.
+                if (to)
+                    level->without_tick.push_back(&actor);
+                else if (std::erase(level->without_tick, &actor) == 0)
+                {
+                    level->with_tick.push_back(&actor);
+                    Field<bool>(m, actor, u"bTicked") = !state.ticked;
+                }
+                now = to;
+            }
+        });
         machine.Register(u"Engine.Actor.Destroy", [&state](NativeCall& call) { call.Return(RemoveActor(call.machine, state, *call.self)); });                                        // 826C0B40
     }
 }

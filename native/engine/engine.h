@@ -15,7 +15,7 @@ namespace Native
     {
         ScriptObject* object = nullptr;
         std::vector<ScriptObject*> actors; // with empty places where one is gone
-        std::vector<ScriptObject*> with_tick, without_tick; // those that may move, by whether time passes for them; the first with empty places too
+        std::vector<ScriptObject*> with_tick{}, without_tick{}; // those that may move, by whether time passes for them; the first with empty places too
         size_t first_dynamic = 0;          // those before it never move
         bool leaving = false;              // about to be unloaded: nobody sees its actors any more
         bool has_walls = false;            // made of brushes, not of meshes
@@ -43,6 +43,7 @@ namespace Native
     {
         ScriptObject* engine = nullptr;
         std::vector<Level> levels; // the first is the persistent one
+        std::vector<ScriptObject*> subsystems; // in the order in which the engine looks through them
         ScriptObject* current = nullptr; // the level that new actors go to, unless their owner is in another
         bool ticked = false;       // which half of a tick it is, as actors note it (bTicked)
         bool bodies = false;       // there is a world of solid bodies

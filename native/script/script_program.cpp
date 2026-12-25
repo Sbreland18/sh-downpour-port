@@ -61,7 +61,8 @@ namespace Native
             definitions.emplace(DefinitionId{ index, ObjectReference(i + 1) }, std::move(*d));
         }
         for (size_t i = 0; i < package.Exports().size(); i++)
-            m_by_path.emplace(Folded(FullPath(name, package, ObjectReference(i + 1))), DefinitionId{ index, ObjectReference(i + 1) });
+            if (const auto [known, added] = m_by_path.emplace(Folded(FullPath(name, package, ObjectReference(i + 1))), DefinitionId{ index, ObjectReference(i + 1) }); !added && known->second.package == index)
+                m_shared.insert(known->first);
         m_definitions.merge(definitions);
         m_names.push_back(std::move(name));
         m_packages.push_back(std::move(package));
@@ -119,6 +120,8 @@ namespace Native
         const auto it = m_by_path.find(Folded(path));
         return it == m_by_path.end() ? DefinitionId{} : it->second;
     }
+
+    bool ScriptProgram::IsShared(const std::u16string& path) const { return m_shared.contains(Folded(path)); }
 
     DefinitionId ScriptProgram::Resolve(uint32_t package, ObjectReference reference) const
     {

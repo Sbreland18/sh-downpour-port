@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -164,6 +165,10 @@ namespace Native
         // The objects of New, in order, and their end. Nothing may refer to them any more then.
         const std::deque<ScriptObject>& Made() const { return m_made; }
         void ForgetMade();
+        // The object at a path that is in memory or in a package; null if there is none. Its variables may not be loaded yet.
+        ScriptObject* Find(const std::u16string& path);
+        // Whether an object of a package counts as being in memory, for a game that has only some of its packages there.
+        std::function<bool(const ScriptObject&)> is_there;
         // Loads everything that loaded objects refer to and that a loaded package has.
         void LoadAll();
         const std::deque<ScriptObject>& Objects() const { return m_objects; }

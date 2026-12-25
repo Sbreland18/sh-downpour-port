@@ -141,6 +141,10 @@ int main()
 
     const int32_t set_location = add("SetLocation", kNative | kDefined, { { "NewLocation", "StructProperty", kParameter, vector }, parameter("ReturnValue", "BoolProperty", kResult) });
     const int32_t set_rotation = add("SetRotation", kNative | kDefined, { { "NewRotation", "StructProperty", kParameter, rotator }, parameter("ReturnValue", "BoolProperty", kResult) });
+    const int32_t stop_time = add("SetTickIsDisabled", kNative | kDefined, { parameter("bInDisabled", "BoolProperty") });
+    add("Freeze", kDefined, { parameter("bOn", "BoolProperty") }, [&](Code& c, const std::vector<Member>& v) {
+        c.Variable(Op::FinalFunction, stop_time).Do(Op::BoolVariable).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing);
+    });
     const int32_t destroy = add("Destroy", kNative | kDefined, { parameter("ReturnValue", "BoolProperty", kResult) });
     const int32_t spawn = add("Spawn", kNative | kDefined, { object("SpawnClass", 0), object("SpawnOwner", kOptional), parameter("SpawnTag", "NameProperty", kOptional), { "SpawnLocation", "StructProperty", kParameter | kOptional, vector },
                                                               { "SpawnRotation", "StructProperty", kParameter | kOptional, rotator }, object("ActorTemplate", kOptional), parameter("bNoCollisionFail", "BoolProperty", kOptional), object("ReturnValue", kResult) });
@@ -411,6 +415,19 @@ int main()
         Expect(refused([&] { act(*made, u"TurnTo", Rotator{ 0, 100, 0 }, false); }), "turning one that carries others is not written, and says so");
         call(rider, u"Ride", nullptr);
         Expect(act(*made, u"TurnTo", Rotator{ 0, 200, 0 }, false) && turn(*made, u"Rotation") == Rotator{ 0, 200, 0 }, "an actor turns");
+
+        value(*made, u"Outer", static_cast<ScriptObject**>(nullptr)) = state.current;
+        flag(*made, u"bTickIsDisabled") = false;
+        const size_t moving = state.levels[0].with_tick.size();
+        act(*made, u"Freeze", true, none);
+        Expect(flag(*made, u"bTickIsDisabled") && state.levels[0].without_tick.size() == 1 && state.levels[0].with_tick.size() == moving, "time stops for an actor");
+        act(*made, u"Freeze", false, none);
+        Expect(!flag(*made, u"bTickIsDisabled") && state.levels[0].without_tick.empty() && state.levels[0].with_tick.size() == moving, "and goes on");
+
+        Expect(world.Find(u"WAGON") == &wagon && world.Find(u"engine.default__actor") == machine.DefaultObject(what) && !world.Find(u"Engine.Nothing") && !program.IsShared(u"Engine.Actor"), "objects are found by their paths, in any letters");
+        world.is_there = [&](const ScriptObject& o) { return &o != &wagon; };
+        Expect(!world.Find(u"Wagon"), "but only those in memory");
+        world.is_there = nullptr;
 
         call(rider, u"Ride", made);
         value(*made, u"Role", static_cast<uint8_t*>(nullptr)) = 1;
