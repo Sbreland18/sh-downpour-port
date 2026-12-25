@@ -1,8 +1,7 @@
-// vfs.h, /mods/ loose files (CLAUDE.md §7.3): <mods>\<archive path> replaces the disc's loose
-// Game folder file of that path and any disc file of the same path; other files and the save
+// vfs.h, /mods/ loose files (CLAUDE.md §7.3): <mods>\<path> replaces the disc's file of the
+// same path (this title's are in SHGame, so <mods>\SHGame\...); other files and the save
 // folder are untouched. Builds a made-up disc and mods folder in a temporary directory (no game
-// data needed). The archive side (patches/mods_archive.cpp) asks Vfs::HasModFile and opens
-// game:\<path>, which is the case checked last. Exit code 0 on success.
+// data needed). Exit code 0 on success.
 
 #include "game_archive.h"
 #include "vfs.h"
@@ -42,10 +41,10 @@ int main()
     std::error_code ec;
     fs::remove_all(root, ec);
     const fs::path disc = root / "disc", mods = root / "mods", save = root / "save";
-    Touch(disc / "Game" / "interface" / "menu" / "movies" / "esrb.vid");
-    Touch(disc / "Game" / "interface" / "menu" / "movies" / "wbglogo2.vid");
+    Touch(disc / "SHGame" / "Movies" / "intro.bik");
+    Touch(disc / "SHGame" / "Movies" / "logo.bik");
     Touch(disc / "autoexec.cfg");
-    Touch(mods / "interface" / "menu" / "movies" / "esrb.vid");
+    Touch(mods / "SHGame" / "Movies" / "intro.bik");
     Touch(mods / "fx" / "tracertest.fxp");
     Touch(mods / "autoexec.cfg");
     fs::create_directories(save);
@@ -55,14 +54,10 @@ int main()
     Vfs::SetModsDirectory(mods);
 
     fs::path host;
-    Expect(Vfs::Resolve("d:\\Game\\interface\\menu\\movies\\esrb.vid", host) &&
-               Same(host, mods / "interface" / "menu" / "movies" / "esrb.vid"),
-           "d:\\Game\\<path> takes <mods>\\<path>");
-    Expect(Vfs::Resolve("d:\\GAME\\Interface\\Menu\\Movies\\ESRB.vid", host) &&
-               Same(host, mods / "interface" / "menu" / "movies" / "esrb.vid"),
-           "case-insensitive");
-    Expect(Vfs::Resolve("d:\\Game\\interface\\menu\\movies\\wbglogo2.vid", host) &&
-               Same(host, disc / "Game" / "interface" / "menu" / "movies" / "wbglogo2.vid"),
+    const fs::path intro = mods / "SHGame" / "Movies" / "intro.bik";
+    Expect(Vfs::Resolve("d:\\SHGame\\Movies\\intro.bik", host) && Same(host, intro), "d:\\<path> takes <mods>\\<path>");
+    Expect(Vfs::Resolve("game:\\SHGAME\\movies\\INTRO.bik", host) && Same(host, intro), "case-insensitive");
+    Expect(Vfs::Resolve("d:\\SHGame\\Movies\\logo.bik", host) && Same(host, disc / "SHGame" / "Movies" / "logo.bik"),
            "a file without a mod stays on the disc");
     Expect(Vfs::Resolve("game:\\autoexec.cfg", host) && Same(host, mods / "autoexec.cfg"),
            "a disc file of the same path is replaced");
@@ -70,7 +65,7 @@ int main()
            "HasModFile finds an archive path ('\\' or '/')");
     Expect(!Vfs::HasModFile("fx\\world.fxp") && !Vfs::HasModFile(""), "HasModFile: no file, no match");
     Expect(Vfs::Resolve("game:\\fx\\tracertest.fxp", host) && Same(host, mods / "fx" / "tracertest.fxp"),
-           "the hook's game:\\<path> opens the mod file");
+           "a mod file the disc does not have opens too");
     bool writable = true;
     Expect(Vfs::Resolve("d:\\Save\\checkpoint.sav", host, &writable) && writable &&
                host.parent_path() == save,

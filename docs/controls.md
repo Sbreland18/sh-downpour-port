@@ -4,7 +4,11 @@ The control list the owner gave on 2026-12-24, from
 [Almar's Guides](https://almarsguides.com/retro/walkthroughs/xbox360/games/silent-hill-downpour/misc/controls/) and
 [IGN](https://www.ign.com/wikis/silent-hill-downpour/Basics). A scan of the manual is at
 [Vimm's Lair](https://vimm.net/manual/3976). It is the base of the Phase 3 defaults
-(`runtime/input/default_bindings_downpour.inc`). Nothing here has been checked in the game yet.
+(`runtime/input/default_bindings_downpour.inc`).
+
+Checked in the game with these keys (Phase 3): move, run, look behind, camera, zoom, aim, block, attack, interact, item
+menu, journal, pause. Not checked: flashlight, quick heal, holster, lighter, throw or fire, cancel and discard,
+shaking off enemies. On-screen prompts show the Xbox symbols.
 
 | Xbox 360 | Action | Keyboard and mouse default (the port's choice) |
 | :--- | :--- | :--- |

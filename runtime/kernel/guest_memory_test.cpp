@@ -39,10 +39,11 @@ int main()
     GuestMemory::Write32(0xFFFFF000, 0xCAFEF00D);
     Expect(GuestMemory::Read32(0xFFFFF000) == 0xCAFEF00D, "last page of 0xE0000000 is writable");
     Expect(GuestMemory::PhysicalFree(e) == 0x10000, "free");
-    Expect(GuestMemory::Read32(0xC0000000 + phys + 0x100) == 0, "free zeroes the shared pages");
+    Expect(GuestMemory::Read32(0xC0000000 + phys + 0x100) == 0x81000000, "the GPU still sees freed memory");
     Expect(GuestMemory::PhysicalToGuest(phys) == 0, "PhysicalToGuest forgets a freed allocation");
     const uint32_t a = GuestMemory::PhysicalAlloc(0xA0000000, 0x1000, 0x1000, phys, phys + 0xFFF);
     Expect(a == 0xA0000000 + phys && GuestMemory::PhysicalToGuest(phys + 0x10) == a + 0x10, "PhysicalToGuest finds the new view");
+    Expect(GuestMemory::Read32(a + 0x100) == 0, "a new allocation is zeroed");
     Expect(GuestMemory::PhysicalToGuest(phys + 0x1000) == 0, "PhysicalToGuest stops at the allocation's end");
 
     // 4 KB and 64 KB virtual pages in separate ranges.

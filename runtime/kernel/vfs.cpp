@@ -247,19 +247,10 @@ namespace Vfs
             else
             {
                 host = Join(g_game_dir, rest);
-                // The disc's Game folder is the engine's loose-file root (default.archcfg lists
-                // d:\Game before the archives), so d:\Game\<path> takes <mods>\<path>, the
-                // same file name a mod of an archive file uses; <mods>\<rest> also wins.
                 std::error_code ec;
                 std::filesystem::path mod;
-                if (!g_mods_dir.empty() && !rest.empty())
-                {
-                    if (Lower(rest).rfind("game\\", 0) == 0 && rest.size() > 5 &&
-                        std::filesystem::is_regular_file(Join(g_mods_dir, rest.substr(5)), ec))
-                        mod = Join(g_mods_dir, rest.substr(5));
-                    else if (std::filesystem::is_regular_file(Join(g_mods_dir, rest), ec))
-                        mod = Join(g_mods_dir, rest);
-                }
+                if (!g_mods_dir.empty() && !rest.empty() && std::filesystem::is_regular_file(Join(g_mods_dir, rest), ec))
+                    mod = Join(g_mods_dir, rest);
                 if (!mod.empty())
                 {
                     host = mod;

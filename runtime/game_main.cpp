@@ -51,6 +51,8 @@
 //                      Hold:NAME:SECONDS@S holds a key (SDL name) or a mouse button (Mouse
 //                      Left / Right / Middle) for SECONDS, through the bindings as the keyboard
 //                      and mouse would; Move:DX:DY@S moves the captured mouse by DX, DY counts
+//   --chapter NAME     New Game starts chapter NAME instead of the first one, for testing later
+//                      areas (patches/downpour/start_chapter.cpp)
 //   --virtual-pad      attach a gamepad of SDL's own that nobody touches, as if one were plugged in
 //                      (with --host-key Pad: it stands in for a real one, e.g. KeyboardSeparate)
 //   --unfocus A,B      act as if the window lost focus A seconds after it opens and got it back
@@ -101,6 +103,12 @@
 #define NOGDI // wingdi.h defines ERROR, which collides with LogSeverity::ERROR
 #include <windows.h>
 #endif
+
+// patches/downpour/start_chapter.cpp
+namespace Port
+{
+    void SetStartChapter(const char* name);
+}
 
 namespace
 {
@@ -248,6 +256,11 @@ int main(int argc, char** argv)
         {
             if (!RtScene::ParseDebugView(argv[i + 1], rt_view))
                 LOG_RT(WARN, "--rt-view %s: not off, normals, depth, draws, lights, cache, behind, nrc or sun; ignored", argv[i + 1]);
+            consumed = 2;
+        }
+        else if (strcmp(argv[i], "--chapter") == 0 && i + 1 < argc)
+        {
+            Port::SetStartChapter(argv[i + 1]);
             consumed = 2;
         }
         else if (strcmp(argv[i], "--mute") == 0)

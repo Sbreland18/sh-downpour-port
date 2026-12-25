@@ -86,6 +86,8 @@ namespace GuestMemory
     // through the others.
     constexpr uint32_t kPhysicalSize = 0x20000000;
     // Returns the guest address, 0 on failure. min/max bound the physical address.
+    // The block is zeroed here, not when freed: the GPU may still use memory the title has just freed
+    // (WriteMemory in kernel_video.cpp).
     uint32_t PhysicalAlloc(uint32_t view_base, uint32_t size, uint32_t align, uint32_t min_phys, uint32_t max_phys);
     uint32_t PhysicalFree(uint32_t guest_addr);  // size freed, 0 if not an allocation start
     uint32_t PhysicalSize(uint32_t guest_addr);  // size of the containing allocation, 0 if none

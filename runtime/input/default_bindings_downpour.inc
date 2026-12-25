@@ -1,5 +1,5 @@
 // Default bindings.ini, from the owner's Xbox 360 control list (docs/controls.md). Which key does what is
-// the port's choice, to be checked in the game in Phase 3. Included by bindings.cpp.
+// the port's choice; docs/controls.md lists what was checked in the game. Included by bindings.cpp.
 R"BKBINDINGS(# Silent Hill: Downpour keyboard and mouse bindings (user 0). Edit and restart the game.
 # Each line: Control = input[, input...]. Inputs are SDL key names (W, Space, Left Ctrl,
 # Left Shift, Return, Escape, Up, ...) or Mouse Left / Mouse Right / Mouse Middle / Mouse X1 /
@@ -43,8 +43,8 @@ Start = Escape
 Back = Tab, J
 MenuBack = Escape
 
-# Moving the mouse turns the camera, through the right stick: full deflection at
-# 1500 / MouseSensitivity counts per second. off: the mouse does nothing during play.
+# Moving the mouse turns the camera: 90 degrees for 1364 counts at sensitivity 1.
+# off: the mouse does nothing during play.
 MouseCamera = on
 MouseSensitivity = 1.0
 InvertY = false

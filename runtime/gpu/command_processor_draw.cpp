@@ -4330,7 +4330,11 @@ bool CommandProcessor::EnsureTargets()
     // A surface that is not the screen's width and is wider than the logical target, or could be
     // taller (no register holds a surface's height; a square one is allowed for), gets a texture of
     // its own size (the menu's 1040-pixel surface).
-    const uint32_t own = pitch != kTitleWidth && pitch > std::min(kTitleWidth, kTitleHeight) ? pitch : 0;
+    // Its rows are counted in samples: D3D clears the 800-pixel shadow maps through a 400-pixel 4xMSAA
+    // view (surface 06420190; SurfaceViewScale scales the rectangle), and by its pitch alone that clear
+    // went to the scene's target and left pieces of the last light's shadow map.
+    const uint32_t row = SurfaceRow();
+    const uint32_t own = row != kTitleWidth && row > std::min(kTitleWidth, kTitleHeight) ? row : 0;
     const uint32_t mode = R(RB_MODECONTROL) & 7, copy = R(RB_COPY_CONTROL), depth_control = R(RB_DEPTHCONTROL);
     const bool resolve = mode == 6;
     const bool uses_colour = resolve ? (copy & 7) != 4 || (copy & 0x100) != 0 : mode == 4 && (R(RB_COLOR_MASK) & 0xF) != 0;

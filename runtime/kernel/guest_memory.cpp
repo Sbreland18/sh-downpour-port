@@ -405,6 +405,7 @@ namespace GuestMemory
             min_phys = view_offset;
         if (size == 0 || min_phys > max_phys || !g_physical.Alloc(size, align, min_phys, max_phys, &phys))
             return 0;
+        memset(g_base + view_base + phys - view_offset, 0, size);
         std::lock_guard lock(g_views_mutex);
         g_physical_views[phys] = view_base;
         g_physical_changes.fetch_add(1, std::memory_order_release);
@@ -415,8 +416,6 @@ namespace GuestMemory
     {
         const uint32_t size = g_physical.Free(GuestToPhysical(guest_addr));
         g_physical_changes.fetch_add(1, std::memory_order_release);
-        if (size != 0)
-            memset(g_base + guest_addr, 0, size);
         return size;
     }
 

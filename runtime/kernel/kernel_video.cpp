@@ -43,7 +43,6 @@
 #include <mutex>
 #include <set>
 #include <thread>
-#include <unordered_set>
 #include <vector>
 
 namespace
@@ -246,10 +245,7 @@ namespace
                 if ((GuestMemory::Read32(kRegisterBase + kRegScratchUmsk * 4) & (1u << n)) != 0)
                 {
                     const uint32_t phys = GuestMemory::Read32(kRegisterBase + kRegScratchAddr * 4) + n * 4;
-                    if (const uint32_t guest = GuestMemory::PhysicalToGuest(phys); guest != 0)
-                        GuestMemory::Write32(guest, value); // big-endian, read by the CPU with lwz
-                    else
-                        LOG_GPU(WARN, "null GPU: scratch %u write-back to unallocated physical 0x%08X", n, phys);
+                    GuestMemory::Write32(RawPhysical(phys), value); // big-endian, read by the CPU with lwz
                 }
             }
         }
@@ -307,21 +303,19 @@ namespace
 
         uint32_t zpass_samples = 0; // EVENT_WRITE_ZPD
 
+        // The console's 512 MB are always there for the GPU, whether or not the title has them allocated.
+        // The title counts on it: it frees pages of occlusion query counters with their last queries still
+        // to come, and such a query stores 0xFFFFFEED and then waits to read it back (sub_82D14A40's
+        // block, see EVENT_WRITE_ZPD): MEM_WRITE 09A7D612 FFFFFEED, WAIT_REG_MEM 13 09A7D612 FFFFFEED.
+        static uint32_t RawPhysical(uint32_t address)
+        {
+            return 0xA0000000 + (address & (GuestMemory::kPhysicalSize - 1) & ~3u);
+        }
+
         void WriteMemory(uint32_t address_and_endian, uint32_t value)
         {
             const uint32_t endian = address_and_endian & 3;
-            const uint32_t guest = GuestMemory::PhysicalToGuest(address_and_endian & ~3u);
-            if (guest == 0)
-            {
-                {
-                    // Seen when the title frees a page of occlusion query counters with their last queries still
-                    // to come: one line per page.
-                    static std::unordered_set<uint32_t> logged;
-                    if (logged.insert(address_and_endian >> 12).second)
-                        LOG_GPU(WARN, "GPU write to unallocated physical 0x%08X ignored (logged once per page)", address_and_endian & ~3u);
-                }
-                return;
-            }
+            const uint32_t guest = RawPhysical(address_and_endian);
             uint32_t v = value;
             switch (endian)
             {
@@ -335,10 +329,7 @@ namespace
 
         uint32_t ReadMemory(uint32_t address_and_endian)
         {
-            const uint32_t guest = GuestMemory::PhysicalToGuest(address_and_endian & ~3u);
-            if (guest == 0)
-                return 0;
-            const uint32_t v = GuestMemory::Read32(guest);
+            const uint32_t v = GuestMemory::Read32(RawPhysical(address_and_endian));
             switch (address_and_endian & 3)
             {
             case 0: return _byteswap_ulong(v);
@@ -563,12 +554,7 @@ namespace
                 // pixels, then min z 0, max z 1, stored 8-in-16 (big-endian halves).
                 WriteRegister(kRegVgtEventInitiator, rd(at + 1) & 0x3F);
                 const uint32_t address = rd(at + 2);
-                const uint32_t guest = GuestMemory::PhysicalToGuest(address & ~3u);
-                if (guest == 0)
-                {
-                    LOG_GPU(WARN, "null GPU: EVENT_WRITE_EXT to unallocated physical 0x%08X ignored", address & ~3u);
-                    break;
-                }
+                const uint32_t guest = RawPhysical(address);
                 constexpr uint16_t kExtents[] = {0, 8192 >> 3, 0, 8192 >> 3, 0, 1};
                 for (uint32_t k = 0; k < 6; k++)
                     GuestMemory::Write16(guest + 2 * k, kExtents[k]);
