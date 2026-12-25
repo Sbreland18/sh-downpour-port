@@ -742,9 +742,25 @@ functions = [
     "8234FBF0", # a box in another place
     "827575A0", # bounds large enough for more
     "823F2B78", # UHeightFogComponent::SetParentToWorld
+    "8250BEE8", # the same for a sound
+    "8250BA90", # UAudioComponent::Detach, of one that does not play
+    "8250BB88", # its values start again
+    "825DEAB0", # UInterpTrackDirector
+    "825DED68", # which camera is on
+    "825D66E8", # a group's instance by its name
+    "825DEEC8", # its end
+    "82BF8C08", # ASHPlayerController::GetViewTarget
+    "82BF8B68", # the camera goes over to an actor
+    "82BF8BB8", # and leaves it
+    "82B48FA8", # the same in ASHPlayerCamera
+    "82B490F8",
+    "82B922A8", # where an actor looks
+    "825DEFA8", # UInterpTrackFade
+    "825DF090", # its end
 ]
 # Partly: moving an actor (825F8CD8) with what stands on it, where nothing is in the way. Checked by native_films only: switches (825DD320, 825DD478),
-# a camera's lines (8251D210). Not yet: films' animations, sounds, camera cuts, fades and other tracks, looking at something, movement through quaternions,
+# a camera's lines (8251D210), colour scale (825E3498, 825E3580) and slow motion (825DF218, 825DF370, 825DF420, 825DF470). A sound enters and leaves
+# (8250B968) unless it plays. Not yet: films' animations, sounds and other tracks, looking at something, movement through quaternions,
 # groups of enemies, actors that want to know of a changed value (825D8258), pawns, and moving solid bodies.
 
 [[subsystem]]

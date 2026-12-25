@@ -224,6 +224,15 @@ int main()
     const int32_t primitive = simple_class("PrimitiveComponent", 0, of_primitives);
     simple_class("CylinderComponent", primitive, { { "CollisionRadius", "FloatProperty" }, { "CollisionHeight", "FloatProperty" } });
 
+    std::vector<Member> parts_of_time{ { "A", "IntProperty" }, { "B", "IntProperty" } };
+    std::vector<Member> of_sounds{ { "Owner", "ObjectProperty", 0, cls }, { "Scene", "FloatProperty" }, { "LastUpdateTime", "StructProperty", 0, structure("Double", parts_of_time) }, { "ComponentLocation", "StructProperty", 0, vector } };
+    for (const char* flag : { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform", "bAutoPlay", "bWasPlaying", "bStopWhenOwnerDestroyed" })
+        of_sounds.push_back({ flag, "BoolProperty" });
+    for (const char* number : { "PlaybackTime", "LastOcclusionCheckTime", "OcclusionCheckInterval", "FadeInStartTime", "FadeInStopTime", "FadeInTargetVolume", "FadeOutStartTime", "FadeOutStopTime", "FadeOutTargetVolume", "AdjustVolumeStartTime",
+                                "AdjustVolumeStopTime", "AdjustVolumeTargetVolume", "CurrAdjustVolumeTargetVolume", "SourceInteriorVolume", "SourceInteriorLPF", "CurrentInteriorVolume", "CurrentInteriorLPF" })
+        of_sounds.push_back({ number, "FloatProperty" });
+    simple_class("AudioComponent", 0, of_sounds);
+
     std::string error;
     auto package = Package::Parse(m.Finish(), error);
     ScriptProgram program;
@@ -383,6 +392,38 @@ int main()
         round.pending_kill = true;
         AttachComponent(machine, state, round, &cart, ActorToWorld(machine, cart));
         Expect(!flag(round, u"bAttached") && list(cart, u"AllComponents").count == 0, "one that is about to go does not enter");
+
+        // A sound at an actor: when it leaves for good, it is as if it had never been played.
+        ScriptObject &speaker = *world.Create(program.Find(u"Engine.Actor"), u"Speaker"), &sound = *world.Create(program.Find(u"Engine.AudioComponent"), u"Sound");
+        place(speaker, u"DrawScale3D") = { 1.0f, 1.0f, 1.0f }, number(speaker, u"DrawScale") = 1.0f;
+        place(speaker, u"Location") = { 7.0f, 8.0f, 9.0f };
+        const auto enters = [&] { AttachComponent(machine, state, sound, &speaker, ActorToWorld(machine, speaker)), number(sound, u"PlaybackTime") = 5.0f; };
+        flag(sound, u"bStopWhenOwnerDestroyed") = true;
+        enters();
+        Expect(flag(sound, u"bAttached") && place(sound, u"ComponentLocation") == Vector{ 7.0f, 8.0f, 9.0f }, "a sound where its actor is");
+        DetachComponent(machine, state, sound, true);
+        Expect(!flag(sound, u"bAttached") && number(sound, u"PlaybackTime") == 5.0f, "one that comes back at once goes on");
+        enters(), DetachComponent(machine, state, sound);
+        Expect(number(sound, u"PlaybackTime") == 0.0f && number(sound, u"FadeOutStopTime") == -1.0f && number(sound, u"CurrentInteriorLPF") == 1.0f, "one that leaves starts again");
+        flag(sound, u"bStopWhenOwnerDestroyed") = false;
+        enters(), DetachComponent(machine, state, sound);
+        Expect(number(sound, u"PlaybackTime") == 5.0f, "one that may outlast its actor does not");
+        const auto unwritten = [](const std::function<void()>& f) {
+            try
+            {
+                f();
+            }
+            catch (const NotWritten&)
+            {
+                return true;
+            }
+            return false;
+        };
+        flag(sound, u"bWasPlaying") = flag(sound, u"bStopWhenOwnerDestroyed") = true;
+        enters();
+        Expect(unwritten([&] { DetachComponent(machine, state, sound); }), "halting one that plays is not written, and says so");
+        flag(sound, u"bAutoPlay") = true, flag(sound, u"bAttached") = false;
+        Expect(unwritten(enters), "nor one that plays when it enters");
 
         // An actor that is made, put somewhere, turned and removed.
         const auto act = [&]<typename A, typename R>(ScriptObject& o, const char16_t* n, const A& argument, R result) {

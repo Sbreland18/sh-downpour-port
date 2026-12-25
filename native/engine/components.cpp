@@ -22,13 +22,14 @@ namespace Native
         {
             Plain,    // is only known to its actor
             Fog,      // the renderer's matter too, but for its height
+            Sound,    // plays, or only has a place
             Lights,   // the light around an actor; the renderer's matter
             Picture,  // can be drawn, without a size of its own
             Cylinder, // only for collisions
             Mesh,
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
-        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Fog; }
+        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Fog || kind == Kind::Sound; }
         Kind KindOf(ScriptMachine& m, ScriptObject& c)
         {
             if (Is(m, c, u"Engine.CylinderComponent"))
@@ -45,6 +46,8 @@ namespace Native
                 return Kind::Plain;
             if (IsExactly(m, c, u"Engine.HeightFogComponent"))
                 return Kind::Fog;
+            if (IsExactly(m, c, u"Engine.AudioComponent"))
+                return Kind::Sound;
             const std::u16string name = m.Program().Name(c.type->id);
             throw NotWritten("the component " + std::string(name.begin(), name.end()) + " entering, moving or leaving");
         }
@@ -335,6 +338,8 @@ namespace Native
                 Field<bool>(m, c, u"bAttached") = true;
                 if (owner)
                     Add(m, *owner, u"AllComponents", c);
+                if (kind == Kind::Sound && Field<bool>(m, c, u"bAutoPlay")) // 8250B968
+                    throw NotWritten("a sound that plays when it enters");
                 return;
             }
             if (kind == Kind::Mesh)
@@ -397,7 +402,24 @@ namespace Native
         }
 
         // Function 300: 8244A910, 824ABB88
-        void Leave(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
+        // 8250BB88: a sound is as if it had never been played.
+        void Rewind(ScriptMachine& m, ScriptObject& c)
+        {
+            if (Field<bool>(m, c, u"bWasPlaying"))
+                throw NotWritten("halting a playing sound");
+            for (const char16_t* zero : { u"PlaybackTime", u"LastOcclusionCheckTime", u"OcclusionCheckInterval", u"FadeInStartTime", u"FadeOutStartTime", u"AdjustVolumeStartTime" })
+                Field<float>(m, c, zero) = 0.0f;
+            for (const char16_t* never : { u"FadeInStopTime", u"FadeOutStopTime", u"AdjustVolumeStopTime" })
+                Field<float>(m, c, never) = -1.0f;
+            for (const char16_t* full : { u"FadeInTargetVolume", u"FadeOutTargetVolume", u"AdjustVolumeTargetVolume", u"CurrAdjustVolumeTargetVolume", u"SourceInteriorVolume", u"SourceInteriorLPF",
+                                          u"CurrentInteriorVolume", u"CurrentInteriorLPF" })
+                Field<float>(m, c, full) = 1.0f;
+            const Members updated = Inside(m, c, u"LastUpdateTime");
+            updated.Get<int32_t>(u"A") = updated.Get<int32_t>(u"B") = 0;
+        }
+
+        // `returns`: only while something about it changes.
+        void Leave(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind, bool returns)
         {
             RefuseLights(m, c, kind);
             ScriptObject* owner = OwnerOf(m, c);
@@ -418,6 +440,8 @@ namespace Native
                 else if (ScriptObject* lights = Field<ScriptObject*>(m, c, u"LightEnvironment"))
                     Remove(m, *lights, u"AffectedComponents", c);
             }
+            if (kind == Kind::Sound && !returns && (!owner || Field<bool>(m, c, u"bStopWhenOwnerDestroyed"))) // 8250BA90
+                Rewind(m, c);
             Field<bool>(m, c, u"bAttached") = false;
             if (owner)
                 Remove(m, *owner, u"AllComponents", c);
@@ -444,6 +468,8 @@ namespace Native
         {
             if (kind == Kind::Fog) // 823F2B78
                 Field<float>(m, c, u"Height") = parent.m[3][2];
+            else if (kind == Kind::Sound) // 8250BEE8
+                Field<Vector>(m, c, u"ComponentLocation") = { parent.m[3][0], parent.m[3][1], parent.m[3][2] };
             else if (!OnlyKnown(kind))
                 Field<Matrix>(m, c, u"CachedParentToWorld") = parent;
         }
@@ -460,7 +486,7 @@ namespace Native
                 if (!m_active)
                     return;
                 if (attached)
-                    Leave(m, state, c, m_kind);
+                    Leave(m, state, c, m_kind, true);
                 m_owner = OwnerOf(m, c);
                 OwnerOf(m, c) = nullptr;
                 Field<uint32_t>(m, c, u"Scene") = 0;
@@ -512,7 +538,7 @@ namespace Native
                 AttachComponent(m, state, c, &owner, parent);
             else if (Field<bool>(m, c, u"bNeedsReattach"))
             {
-                DetachComponent(m, state, c);
+                DetachComponent(m, state, c, true);
                 AttachComponent(m, state, c, &owner, parent);
             }
             else if (Field<bool>(m, c, u"bNeedsUpdateTransform"))
@@ -573,10 +599,10 @@ namespace Native
             Enter(m, state, c, kind);
     }
 
-    void DetachComponent(ScriptMachine& m, EngineState& state, ScriptObject& c)
+    void DetachComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, bool returns)
     {
         if (Field<bool>(m, c, u"bAttached"))
-            Leave(m, state, c, KindOf(m, c));
+            Leave(m, state, c, KindOf(m, c), returns);
         Field<uint32_t>(m, c, u"Scene") = 0;
         OwnerOf(m, c) = nullptr;
     }
@@ -644,7 +670,7 @@ namespace Native
             if (!c)
                 return;
             if (Remove(call.machine, *call.self, u"Components", *c) > 0)
-                DetachComponent(call.machine, state, *c);
+                DetachComponent(call.machine, state, *c, true);
             AttachToActor(call.machine, state, *call.self, c);
         });
         machine.Register(u"Engine.ActorComponent.DetachFromAny", [&state](NativeCall& call) { DetachFromAny(call.machine, state, *call.self); }); // 82595088

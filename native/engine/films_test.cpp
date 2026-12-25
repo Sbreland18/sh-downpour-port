@@ -84,6 +84,7 @@ int main()
         return c.object;
     };
 
+    const int32_t pair = structure("Vector2D", { real("X"), real("Y") });
     const int32_t rotator = structure("Rotator", { whole("Pitch"), whole("Yaw"), whole("Roll") }), color = structure("Color", { byte("B"), byte("G"), byte("R"), byte("A") });
     const int32_t row = structure("Plane", { real("X"), real("Y"), real("Z"), real("W") });
     const int32_t matrix = structure("Matrix", { { "XPlane", "StructProperty", 0, row }, { "YPlane", "StructProperty", 0, row }, { "ZPlane", "StructProperty", 0, row }, { "WPlane", "StructProperty", 0, row } });
@@ -132,10 +133,12 @@ int main()
     add("InterpTrackFloatProp", track, { structured("FloatTrack", real_curve), named("PropertyName") });
     add("InterpTrackVectorProp", track, { structured("VectorTrack", vector_curve), named("PropertyName") }), add("InterpTrackColorProp", track, { structured("VectorTrack", vector_curve), named("PropertyName") });
     add("InterpTrackBoolProp", track, { list("BoolTrack", list_of("BoolKey", { real("Time"), flag("Value") })), named("PropertyName") });
-    add("InterpTrackDirector", track, { list("CutTrack", list_of("CutKey", { real("Time"), real("TransitionTime"), named("TargetCamGroup") })) }), add("InterpTrackSound", track);
+    add("InterpTrackDirector", track, { list("CutTrack", list_of("CutKey", { real("Time"), real("TransitionTime"), named("TargetCamGroup") })), flag("bSimulateCameraCutsOnClients") }), add("InterpTrackSound", track);
+    add("InterpTrackFade", track, { structured("FloatTrack", real_curve), flag("bPersistFade"), whole("FadeColor") }), add("InterpTrackSlomo", track, { structured("FloatTrack", real_curve) }), add("InterpTrackColorScale", track, { structured("VectorTrack", vector_curve) });
     const int32_t instance = add("InterpTrackInst", root), of_property = add("InterpTrackInstProperty", instance, { one("PropertyUpdateCallback"), one("PropertyOuterObjectInst") });
     add("InterpTrackInstMove", instance, { structured("InitialTM", matrix), structured("InitialQuat", row) });
     add("InterpTrackInstEvent", instance, { real("LastUpdatePosition") }), add("InterpTrackInstVisibility", instance, { byte("Action"), real("LastUpdatePosition") }), add("InterpTrackInstFloatProp", of_property);
+    add("InterpTrackInstDirector", instance, { one("OldViewTarget") }), add("InterpTrackInstFade", instance), add("InterpTrackInstColorScale", instance), add("InterpTrackInstSlomo", instance, { real("OldTimeDilation") });
 
     // Actors.
     add("HeightFogComponent", root, { flag("bAttached"), flag("bNeedsReattach"), flag("bNeedsUpdateTransform"), one("Owner"), whole("Scene"), named("TemplateName"), real("Height"), real("Density"), structured("LightColor", color), flag("bEnabled") });
@@ -146,7 +149,7 @@ int main()
         list("Touching"), list("Children"), list("GeneratedEvents"), list("LatentActions"), place("Location"), place("RelativeLocation"), place("Velocity"), place("AngularVelocity"), place("Acceleration"), place("DrawScale3D"), place("PrePivot"), turn("Rotation"), turn("RelativeRotation"),
         byte("Physics"), byte("RemoteRole"), byte("Role"), byte("CollisionType"), real("DrawScale"), real("CreationTime"), real("LastRenderTime"), real("Glow"), place("Way"), flag("bOpen"), structured("Tint", vector) };
     for (const char* name : { "bStatic", "bHidden", "bDeleteMe", "bNoDelete", "bTicked", "bNetDirty", "bMovable", "bWorldGeometry", "bHardAttach", "bIgnoreBaseRotation", "bCollideActors", "bCollideWorld", "bCollideWhenPlacing", "bBlockActors", "bNoEncroachCheck",
-             "bCollideAsEncroacher", "bIgnoreEncroachers", "bShouldBaseAtStartup", "bTearOff", "bPendingDelete", "bForceAllowKismetModification", "bIsMoving", "bTickIsDisabled", "bShadowParented", "bAlwaysEncroachCheck" })
+             "bCollideAsEncroacher", "bIgnoreEncroachers", "bShouldBaseAtStartup", "bTearOff", "bPendingDelete", "bForceAllowKismetModification", "bIsMoving", "bTickIsDisabled", "bShadowParented", "bAlwaysEncroachCheck", "bForceNetUpdate" })
         own.push_back(flag(name));
     const int32_t actor = add("Actor", root, own, hears);
     add("WorldInfo", actor, { one("ControllerList"), one("PawnList"), one("GRI"), real("TimeSeconds"), real("TimeDilation"), byte("NetMode"), flag("bBegunPlay") });
@@ -155,7 +158,8 @@ int main()
     const int32_t settings = structure("PostProcessSettings", { flag("bOverride_EnableDOF"), flag("bEnableDOF"), flag("bOverride_DOF_FocusDistance"), flag("bOverride_AllowAmbientOcclusion"), flag("bAllowAmbientOcclusion"), flag("bOverride_RimShader_Color"), real("DOF_FocusDistance"), place("RimShader_Color") });
     add("CameraActor", actor, { real("FOVAngle"), real("AspectRatio"), one("DrawFrustum"), structured("CamOverridePostProcess", settings) });
     const int32_t controller = add("Controller", actor, { one("NextController"), flag("bIsPlayer"), one("Pawn") });
-    add("PlayerController", controller, { one("Player") }), add("LocalPlayer", root), add("Engine", root, { list("GamePlayers") });
+    add("PlayerController", controller, { one("Player"), one("PlayerCamera"), real("Told") }, { { "ClientSetCameraFade", { flag("bOn"), whole("Color"), structured("Alpha", pair), real("Time") }, true } });
+    add("Camera", actor, { real("FadeAmount"), real("FadeTimeRemaining"), whole("FadeColor"), place("ColorScale"), flag("bEnableFading"), flag("bEnableColorScaling"), flag("bEnableColorScaleInterp") }), add("LocalPlayer", root, { one("Actor") }), add("Engine", root, { list("GamePlayers") });
     add("Pawn", actor, { one("Controller") });
     add("Level", root, { list("GameSequences") });
 
@@ -511,23 +515,66 @@ int main()
         yes(one_player, u"bIsPlayer") = yes(two, u"bIsPlayer") = true;
         in(one_player, u"Player") = &local, in(two, u"Player") = &other_local;
         put(engine, u"GamePlayers", &local), put(engine, u"GamePlayers", &other_local);
+        in(local, u"Actor") = &one_player, in(other_local, u"Actor") = &two;
+        machine.Register(u"Engine.PlayerController.ClientSetCameraFade", [&](NativeCall& c) { size(*c.self, u"Told") += c.Get<bool>(0) ? 100.0f : 1.0f; });
         const Film cut = film_of({ { u"Eye", { &eye } } });
         ScriptObject &director = make(u"InterpGroupDirector", &cut.data), &folder = make(u"InterpGroup", &cut.data);
         yes(folder, u"bIsFolder") = true;
         put(cut.data, u"InterpGroups", &director), put(cut.data, u"InterpGroups", &folder);
-        ScriptObject& path = mover(group_at(cut, 0), 0, { 40.0f, 0.0f, 0.0f }, {});
-        const auto begin_again = [&] {
-            ResizeArray(ElementOf(machine, main, u"ActiveSequenceOps"), Field<ScriptArray>(machine, main, u"ActiveSequenceOps"), 0);
-            yes(cut.film, u"bIsPlaying") = yes(cut.film, u"bActive") = false;
-        };
-        Expect(refused([&] { start(cut), tick(0.1f); }) && count(cut.film, u"GroupInst") == 3, "a film for every player; mixing their animations is not written, and says so");
-        begin_again();
+        const auto over = [&](const Film& f) { start(f, 2), tick(0.1f), tick(0.1f); };
+        start(cut), tick(0.1f);
+        const int32_t everyone = count(cut.film, u"GroupInst");
+        over(cut);
         Field<int32_t>(machine, cut.film, u"PreferredSplitScreenNum") = 2;
-        Expect(refused([&] { start(cut), tick(0.1f); }) && count(cut.film, u"GroupInst") == 2, "or for the second one");
-        begin_again();
-        ResizeArray(ElementOf(machine, cut.data, u"InterpGroups"), Field<ScriptArray>(machine, cut.data, u"InterpGroups"), 1);
-        start(cut), tick(0.1f), moves(eye, 0.1f);
-        Expect(near(at(eye).x, 20.0f * position(cut)), "a movement in the world");
+        start(cut), tick(0.1f);
+        Expect(everyone == 3 && count(cut.film, u"GroupInst") == 2, "a film for every player, or for the second one");
+        over(cut);
+
+        // What a player sees: fades, colours, and the speed of the world, which only the first player's film changes.
+        Field<int32_t>(machine, cut.film, u"PreferredSplitScreenNum") = 0;
+        ScriptObject &view = make(u"Camera"), &fade = track_of(director, u"InterpTrackFade", u"InterpTrackInst"), &colors = track_of(director, u"InterpTrackColorScale", u"InterpTrackInst"), &slow = track_of(director, u"InterpTrackSlomo", u"InterpTrackInstSlomo");
+        in(fade, u"TrackInstClass") = class_of(u"InterpTrackInstFade"), in(colors, u"TrackInstClass") = class_of(u"InterpTrackInstColorScale");
+        in(one_player, u"PlayerCamera") = &view;
+        key(fade, u"FloatTrack", 0.0f, -1.0f), key(fade, u"FloatTrack", 2.0f, 3.0f);
+        Field<uint32_t>(machine, fade, u"FadeColor") = 0x11223344;
+        key(colors, u"VectorTrack", 0.0f, Vector{ 0.5f, 0.25f, 2.0f });
+        key(slow, u"FloatTrack", 0.0f, 0.0f, 2), key(slow, u"FloatTrack", 1.0f, 0.5f);
+        size(info, u"TimeDilation") = 0.75f, size(view, u"FadeTimeRemaining") = 9.0f, yes(view, u"bEnableColorScaleInterp") = true;
+        start(cut), tick(0.25f);
+        Expect(yes(view, u"bEnableFading") && size(view, u"FadeAmount") == 0.0f && Field<uint32_t>(machine, view, u"FadeColor") == 0x11223344 && size(view, u"FadeTimeRemaining") == 0.0f && size(info, u"TimeDilation") == 0.1f, "a film darkens the picture and slows down the world, within bounds");
+        Expect(yes(view, u"bEnableColorScaling") && !yes(view, u"bEnableColorScaleInterp") && Field<Vector>(machine, view, u"ColorScale") == Vector{ 0.5f, 0.25f, 2.0f }, "and colours it");
+        tick(0.5f);
+        const bool half = near(size(view, u"FadeAmount"), 2.0f * position(cut) - 1.0f);
+        tick(0.75f);
+        Expect(half && size(view, u"FadeAmount") == 1.0f && size(info, u"TimeDilation") == 0.5f && yes(info, u"bNetDirty"), "further on");
+        over(cut);
+        Expect(!yes(view, u"bEnableFading") && size(view, u"FadeAmount") == 0.0f && !yes(view, u"bEnableColorScaling") && Field<Vector>(machine, view, u"ColorScale") == Vector{ 1.0f, 1.0f, 1.0f } && size(info, u"TimeDilation") == 0.75f, "and leaves it all as it was");
+        yes(fade, u"bPersistFade") = true, size(info, u"TimeDilation") = 0.0f;
+        start(cut), tick(0.25f), over(cut);
+        Expect(yes(view, u"bEnableFading") && size(info, u"TimeDilation") == 1.0f, "but for a fade that stays, and a world that stood still");
+        yes(fade, u"bPersistFade") = false, in(one_player, u"Player") = nullptr;
+        start(cut), tick(0.25f), over(cut);
+        Expect(size(one_player, u"Told") == 1.0f, "a player on another machine is told of the end of a fade");
+        in(one_player, u"Player") = &local;
+        yes(view, u"bDeleteMe") = true, kind(info, u"NetMode") = 3, size(view, u"FadeAmount") = 7.0f, size(info, u"TimeDilation") = 0.75f;
+        start(cut), tick(0.25f);
+        Expect(size(view, u"FadeAmount") == 7.0f && size(info, u"TimeDilation") == 0.75f, "without a camera, and on such a machine, nothing happens");
+        over(cut);
+        kind(info, u"NetMode") = 0;
+        Expect(refused([&] {
+            ScriptObject& cuts = track_of(director, u"InterpTrackDirector", u"InterpTrackInstDirector");
+            const Members k = link(cuts, u"CutTrack");
+            k.Get<ScriptName>(u"TargetCamGroup") = name(u"Eye");
+            for (ScriptObject* p : { &one_player, &two })
+                kind(*p, u"Role") = 3;
+            start(cut), tick(0.1f);
+        }), "a cut needs the game's own camera, and says so");
+        ResizeArray(ElementOf(machine, main, u"ActiveSequenceOps"), Field<ScriptArray>(machine, main, u"ActiveSequenceOps"), 0);
+
+        const Film walk = film_of({ { u"Eye", { &eye } } });
+        ScriptObject& path = mover(group_at(walk, 0), 0, { 40.0f, 0.0f, 0.0f }, {});
+        start(walk), tick(0.1f), moves(eye, 0.1f);
+        Expect(near(at(eye).x, 20.0f * position(walk)), "a movement in the world");
         kind(path, u"RotMode") = 1;
         Expect(refused([&] { moves(eye, 0.1f); }), "looking at something is not written, and says so");
     }
