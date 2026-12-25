@@ -20,7 +20,7 @@
 //   and written byte-reversed (lwbrx / stwbrx). 0x600 holds the context array's physical
 //   address; 0x650-0x659 kick (enable), 0x690-0x699 lock (disable) and 0x6A0-0x6A9 clear
 //   contexts, bit b of register base + n standing for context 32 * n + b. The writes reach
-//   this file through Kernel::XmaRegisterWrite (patches/xma_apu.cpp says how they are caught).
+//   this file through DOWNPOURApuStore (patches/downpour/xma_apu.cpp says how they are caught).
 // Decoding runs on one host worker thread, as in Xenia, over every enabled context.
 // Frames are split out of the packets here (15-bit length, "more frames" trailing bit,
 // frames and their length headers may span packets and input buffers) and decoded one at a
@@ -612,6 +612,15 @@ void Kernel::XmaRegisterWrite(uint32_t reg, uint32_t mask)
         }
         }
     }
+}
+
+// recomp/indirect_call.h. The decoder's registers are byte-reversed (stwbrx).
+extern "C" void DOWNPOURApuStore(uint32_t address, uint32_t value)
+{
+    const uint32_t reg = (address - kApuRegisterBase) / 4;
+    if (reg == 0x601)
+        return; // VERIFIED_NOOP: Xenia's WriteRegister leaves it unhandled (written around locking every voice)
+    Kernel::XmaRegisterWrite(reg, __builtin_bswap32(value));
 }
 
 PPC_FUNC(__imp__XMACreateContext)

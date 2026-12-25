@@ -1,5 +1,5 @@
 // XMA decoder registers (kernel_xma.cpp): the interface titles of the XAudio2-era XDK use
-// instead of the XMA* kernel calls. See kernel_xma.cpp's top comment and patches/xma_apu.cpp.
+// instead of the XMA* kernel calls. See kernel_xma.cpp's top comment and patches/downpour/xma_apu.cpp.
 #pragma once
 
 #include <cstdint>

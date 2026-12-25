@@ -918,10 +918,12 @@ if(DOWNPOUR_GAME_CODE)
     # Windowed runs (docs/phase2-render.md). A frame check wants a number of distinct colours and a share of
     # pixels that are not near black; the title's measured values are in that page.
     set(to_level --press START@20 --press A@27 --press A@32 --press A@37 --press A@42 --press A@47)
-    foreach(render windowed_presents_swaps title_screen_renders level_renders level_renders_vulkan)
+    foreach(render windowed_presents_swaps title_screen_renders level_renders level_renders_vulkan level_audio_plays)
         set(backend d3d12)
         if(render STREQUAL "windowed_presents_swaps")
             set(stop --timeout 60 --exit-after-swaps 120)
+        elseif(render STREQUAL "level_audio_plays") # what the game mixes, whatever the PC plays (docs/phase3-audio.md)
+            set(stop ${to_level} --timeout 120 --check-audio 60:15)
         elseif(render STREQUAL "title_screen_renders")
             set(stop --timeout 60 --check-frame 700 --check-min-colours 5000 --check-min-lit 10)
         else()

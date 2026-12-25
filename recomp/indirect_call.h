@@ -19,6 +19,20 @@ extern "C" uint64_t DOWNPOURGuestTimebase();
 #undef PPC_QUERY_TIMEBASE
 #define PPC_QUERY_TIMEBASE() DOWNPOURGuestTimebase()
 
+// Stores followed by eieio go to device registers (XenonRecomp emits PPC_MM_STORE_*). The audio
+// decoder's registers (0x7FEA0000-0x7FEAFFFF) act on every write (runtime/kernel/kernel_xma.cpp); `y`
+// is the word as the title's big-endian view holds it.
+extern "C" void DOWNPOURApuStore(uint32_t address, uint32_t value);
+#undef PPC_MM_STORE_U32
+#define PPC_MM_STORE_U32(x, y)                                                                         \
+    do                                                                                                 \
+    {                                                                                                  \
+        const uint32_t mm_address = (x), mm_value = (y);                                               \
+        PPC_STORE_U32(mm_address, mm_value);                                                           \
+        if ((mm_address >> 16) == 0x7FEA)                                                              \
+            DOWNPOURApuStore(mm_address, mm_value);                                                    \
+    } while (false)
+
 struct PPCContext;
 extern "C" void (*g_downpour_unmapped_indirect)(PPCContext& ctx, uint8_t* base);
 

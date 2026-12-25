@@ -17,7 +17,7 @@ build/main/runtime/DownpourRecomp.exe source/downpour/default_unpacked.xex --gam
 
 * 1280x720, no MSAA and no predicated tiling. Lighting is one additive pass per light, with 800x800 shadow maps drawn at eDRAM depth base
   `5A0` and copied to `0x0B480000`.
-* Shaders come as bare microcode (`IM_LOAD`); none of 366 failed to compile in the longest run.
+* Shaders come as bare microcode (`IM_LOAD`); none failed to compile (366 in one run).
 * The scene uses reversed, floating-point depth (`D24FS8`).
 
 ## What had to be added
