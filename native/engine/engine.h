@@ -36,6 +36,7 @@ namespace Native
         int32_t triangles = 0;
         bool can_be_drawn = false;
         MeshBounds bounds;
+        ScriptObject* bodies = nullptr; // an Engine.KMeshProps with the few bodies
     };
 
     // What the original keeps in GEngine and GWorld.
@@ -60,7 +61,7 @@ namespace Native
     void RunState(ScriptMachine& machine, ScriptObject& actor, float seconds);
 
     // Runs the steps of a level's event graph that are due, and of those inside it.
-    void UpdateSequence(ScriptMachine& machine, const EngineState& state, ScriptObject& graph, float seconds);
+    void UpdateSequence(ScriptMachine& machine, EngineState& state, ScriptObject& graph, float seconds);
 
     // `state` must outlive the machine.
     void RegisterEngineFunctions(ScriptMachine& machine, EngineState& state);

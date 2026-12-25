@@ -1,0 +1,540 @@
+// Films at work, on a small package made here (no game data): their course, what their tracks do to actors, and who is told. The
+// comparison with the original is native/parity/script_test.cpp.
+
+#include "films.h"
+#include "test_package.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace
+{
+    using namespace Native;
+    using namespace TestPackage;
+
+    int g_failures = 0;
+    void Expect(bool ok, const char* what)
+    {
+        std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            g_failures++;
+    }
+}
+
+int main()
+{
+    Maker m;
+    Builder build{ m };
+    const int32_t root = m.Add("Class", "Object", 0);
+    const auto element = [&](const char* kind, const std::string& name, int32_t detail) {
+        const int32_t object = m.Add(kind, name, root);
+        Bytes& b = m.Data(object);
+        b.U32(0), m.PutName(b, "None"), b.U32(0), b.U32(1), b.U32(0), b.U32(0);
+        if (detail || std::strcmp(kind, "ByteProperty") == 0)
+            b.U32(uint32_t(detail));
+        return object;
+    };
+    const auto structure = [&](const char* name, std::vector<Member> members) {
+        const int32_t object = m.Add("ScriptStruct", name, root);
+        build.Begin(object, false, build.Variables(object, members, 0), nullptr);
+        m.Data(object).U32(0), m.PutName(m.Data(object), "None");
+        return object;
+    };
+    const int32_t objects = element("ObjectProperty", "Objects_Element", root);
+    const auto one = [&](const char* name) { return Member{ name, "ObjectProperty", 0, root }; };
+    const auto list = [&](const char* name, int32_t of = 0) { return Member{ name, "ArrayProperty", 0, of ? of : objects }; };
+    const auto flag = [](const char* name) { return Member{ name, "BoolProperty" }; };
+    const auto whole = [](const char* name) { return Member{ name, "IntProperty" }; };
+    const auto real = [](const char* name) { return Member{ name, "FloatProperty" }; };
+    const auto text = [](const char* name) { return Member{ name, "StrProperty" }; };
+    const auto named = [](const char* name) { return Member{ name, "NameProperty" }; };
+    const auto byte = [](const char* name) { return Member{ name, "ByteProperty" }; };
+    const auto list_of = [&](const char* name, std::vector<Member> members) { return element("StructProperty", std::string(name) + "_Element", structure(name, std::move(members))); };
+    const int32_t vector = structure("Vector", { real("X"), real("Y"), real("Z") });
+    const auto place = [&](const char* name) { return Member{ name, "StructProperty", 0, vector }; };
+
+    struct Function
+    {
+        const char* name;
+        std::vector<Member> parameters;
+        bool native = false, answers = false;
+        int32_t calls = 0; // a function that gets its parameter
+    };
+    const auto add = [&](const char* name, int32_t parent, std::vector<Member> variables = {}, std::vector<Function> functions = {}, int32_t object = 0) {
+        if (!object)
+            object = m.Add("Class", name, 0);
+        std::vector<std::pair<const char*, int32_t>> all;
+        int32_t last = 0;
+        for (Function& f : functions)
+        {
+            for (Member& p : f.parameters)
+                p.flags |= kParameter;
+            if (f.answers)
+                f.parameters.push_back({ "ReturnValue", "BoolProperty", kParameter | kResult });
+            const int32_t calls = f.calls ? last : 0;
+            last = build.Add(object, f.name, 0, kDefined | (f.native ? kNative : 0), f.parameters, [&](Code& c, const std::vector<Member>& v) {
+                if (calls)
+                    c.Variable(Op::FinalFunction, calls).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters);
+                c.Do(Op::Return).Do(f.answers ? Op::False : Op::Nothing);
+            }).object;
+            all.push_back({ f.name, last });
+        }
+        const Builder::Class c = build.AddClass(name, parent, variables, all, 0, "None", object);
+        m.PutName(m.Data(c.defaults), "None");
+        return c.object;
+    };
+
+    const int32_t rotator = structure("Rotator", { whole("Pitch"), whole("Yaw"), whole("Roll") }), color = structure("Color", { byte("B"), byte("G"), byte("R"), byte("A") });
+    const int32_t row = structure("Plane", { real("X"), real("Y"), real("Z"), real("W") });
+    const int32_t matrix = structure("Matrix", { { "XPlane", "StructProperty", 0, row }, { "YPlane", "StructProperty", 0, row }, { "ZPlane", "StructProperty", 0, row }, { "WPlane", "StructProperty", 0, row } });
+    const auto turn = [&](const char* name) { return Member{ name, "StructProperty", 0, rotator }; };
+    const auto structured = [&](const char* name, int32_t of) { return Member{ name, "StructProperty", 0, of }; };
+
+    add("Object", 0, { one("Outer"), one("Class"), named("Name"), structured("ObjectFlags", structure("QWord", { whole("A"), whole("B") })) }, {}, root);
+    const int32_t part = add("SequenceObject", root, { one("ParentSequence"), text("ObjComment"), whole("ObjInstanceVersion"), flag("bOutputObjCommentToScreen") }, { { "GetObjClassVersion", { { "ReturnValue", "IntProperty", kResult } }, true } });
+    const int32_t follow = list_of("SeqOpOutputInputLink", { one("LinkedOp"), whole("InputLinkIdx") });
+    const int32_t inputs = list_of("SeqOpInputLink", { text("LinkDesc"), flag("bHasImpulse"), flag("bDisabled"), whole("QueuedActivations"), one("LinkedOp"), real("ActivateDelay") });
+    const int32_t outputs = list_of("SeqOpOutputLink", { list("Links", follow), text("LinkDesc"), flag("bHasImpulse"), flag("bDisabled"), one("LinkedOp"), real("ActivateDelay") });
+    const int32_t variables = list_of("SeqVarLink", { one("ExpectedType"), list("LinkedVariables"), text("LinkDesc"), named("LinkVar"), named("PropertyName"), flag("bAllowAnyType"), flag("bModifiesLinkedObject") });
+    const int32_t events = list_of("SeqEventLink", { list("LinkedEvents"), text("LinkDesc") });
+    const int32_t op = add("SequenceOp", part,
+        { flag("bActive"), flag("bLatentExecution"), flag("bAutoActivateOutputLinks"), whole("ActivateCount"), whole("PlayerIndex"), byte("GamepadID"), list("InputLinks", inputs), list("OutputLinks", outputs), list("VariableLinks", variables), list("EventLinks", events) },
+        { { "Activated", {} }, { "Deactivated", {} } });
+    const int32_t later = list_of("ActivateOp", { one("ActivatorOp"), one("Op"), whole("InputIdx"), real("RemainingDelay") });
+    const int32_t numbers = element("IntProperty", "Ints_Element", 0);
+    const int32_t queued = list_of("QueuedActivationInfo", { one("ActivatedEvent"), one("InOriginator"), one("InInstigator"), list("ActivateIndices", numbers), flag("bPushTop") });
+    add("Sequence", op, { flag("bEnabled"), list("SequenceObjects"), list("NestedSequences"), list("ActiveSequenceOps"), list("UnregisteredEvents"), list("DelayedActivatedOps", later), list("QueuedActivations", queued) });
+    const int32_t variable = add("SequenceVariable", part, { named("VarName") });
+    add("SeqVar_Object", variable, { one("ObjValue") }), add("SeqVar_External", variable), add("SeqVar_Named", variable, { named("FindVarName") });
+    add("InterpData", variable, { real("InterpLength"), list("InterpGroups") });
+    const int32_t action = add("SequenceAction", op, { named("HandlerName"), flag("bCallHandler"), list("Targets") });
+    const int32_t latent = add("SeqAct_Latent", action, { list("LatentActors"), flag("bAborted") });
+    add("SeqAct_Interp", latent,
+        { real("PlayRate"), real("Position"), real("ForceStartPosition"), flag("bIsPlaying"), flag("bPaused"), flag("bLooping"), flag("bRewindOnPlay"), flag("bNoResetOnRewind"), flag("bRewindIfAlreadyPlaying"), flag("bReversePlayback"),
+            flag("bInterpForPathBuilding"), flag("bForceStartPos"), flag("bClientSideOnly"), flag("bSkipUpdateIfNotVisible"), flag("bShouldShowGore"), flag("bSyncToAudioTrack"), one("InterpData"), list("GroupInst"), one("ReplicatedActorClass"),
+            one("ReplicatedActor"), whole("PreferredSplitScreenNum"), list("CameraCuts", list_of("CameraCutInfo", { place("Location"), real("TimeStamp") })), real("TerminationTime"), one("SyncAudioComp"), real("PrevPlaybackTime") });
+
+    // Groups, tracks and their instances.
+    const int32_t group = add("InterpGroup", root, { list("InterpTracks"), named("GroupName"), flag("bIsFolder") });
+    add("InterpGroupDirector", group), add("InterpGroupAI", group);
+    const int32_t group_instance = add("InterpGroupInst", root, { one("Group"), one("GroupActor"), list("TrackInst") });
+    add("InterpGroupInstDirector", group_instance), add("InterpGroupInstAI", group_instance);
+    const int32_t track = add("InterpTrack", root, { one("TrackInstClass"), byte("ActiveCondition"), flag("bDisableTrack"), flag("bIsAnimControlTrack"), flag("bIsRecording") });
+    const std::vector<Member> when{ flag("bFireEventsWhenForwards"), flag("bFireEventsWhenBackwards"), flag("bFireEventsWhenJumpingForwards") };
+    const auto with = [](std::vector<Member> a, const std::vector<Member>& b) { return a.insert(a.end(), b.begin(), b.end()), a; };
+    const int32_t vector_point = list_of("VectorPoint", { real("InVal"), place("OutVal"), place("ArriveTangent"), place("LeaveTangent"), byte("InterpMode") });
+    const int32_t real_point = list_of("FloatPoint", { real("InVal"), real("OutVal"), real("ArriveTangent"), real("LeaveTangent"), byte("InterpMode") });
+    const int32_t vector_curve = structure("VectorCurve", { list("Points", vector_point), byte("InterpMethod") }), real_curve = structure("FloatCurve", { list("Points", real_point), byte("InterpMethod") });
+    const int32_t lookup = structure("LookupCurve", { list("Points", list_of("LookupPoint", { named("GroupName"), real("Time") })) });
+    add("InterpTrackMove", track, { structured("PosTrack", vector_curve), structured("EulerTrack", vector_curve), structured("LookupTrack", lookup), flag("bUseQuatInterpolation"), byte("MoveFrame"), byte("RotMode") });
+    add("InterpTrackEvent", track, with(when, { list("EventTrack", list_of("EventKey", { real("Time"), named("EventName") })) }));
+    add("InterpTrackVisibility", track, with(when, { list("VisibilityTrack", list_of("VisibilityKey", { real("Time"), byte("Action"), byte("ActiveCondition") })) }));
+    add("InterpTrackFloatProp", track, { structured("FloatTrack", real_curve), named("PropertyName") });
+    add("InterpTrackVectorProp", track, { structured("VectorTrack", vector_curve), named("PropertyName") }), add("InterpTrackColorProp", track, { structured("VectorTrack", vector_curve), named("PropertyName") });
+    add("InterpTrackBoolProp", track, { list("BoolTrack", list_of("BoolKey", { real("Time"), flag("Value") })), named("PropertyName") });
+    add("InterpTrackDirector", track, { list("CutTrack", list_of("CutKey", { real("Time"), real("TransitionTime"), named("TargetCamGroup") })) }), add("InterpTrackSound", track);
+    const int32_t instance = add("InterpTrackInst", root), of_property = add("InterpTrackInstProperty", instance, { one("PropertyUpdateCallback"), one("PropertyOuterObjectInst") });
+    add("InterpTrackInstMove", instance, { structured("InitialTM", matrix), structured("InitialQuat", row) });
+    add("InterpTrackInstEvent", instance, { real("LastUpdatePosition") }), add("InterpTrackInstVisibility", instance, { byte("Action"), real("LastUpdatePosition") }), add("InterpTrackInstFloatProp", of_property);
+
+    // Actors.
+    add("HeightFogComponent", root, { flag("bAttached"), flag("bNeedsReattach"), flag("bNeedsUpdateTransform"), one("Owner"), whole("Scene"), named("TemplateName"), real("Height"), real("Density"), structured("LightColor", color), flag("bEnabled") });
+    const std::vector<Function> hears{ { "InterpolationStarted", { one("Film"), one("Group") } }, { "InterpolationChanged", { one("Film") }, false, false }, { "InterpolationFinished", { one("Film") } }, { "ForceNetRelevant", {} }, { "BeginAnimControl", { one("Group") } },
+        { "FinishAnimControl", { one("Group") } }, { "Attach", { one("Other") } }, { "Detach", { one("Other") } }, { "ActorEnteredVolume", { one("Other") } }, { "ActorLeavingVolume", { one("Other") } }, { "PhysicsVolumeChange", { one("NewVolume") } },
+        { "PreBeginPlay", {} }, { "PostBeginPlay", {} }, { "SetInitialState", {} } };
+    std::vector<Member> own{ one("Owner"), one("Base"), one("BaseSkelComponent"), one("CollisionComponent"), one("PhysicsVolume"), one("PendingTouch"), one("WorldInfo"), one("Instigator"), named("Tag"), named("BaseBoneName"), list("Attached"), list("Components", element("ComponentProperty", "Components_Element", root)), list("AllComponents"),
+        list("Touching"), list("Children"), list("GeneratedEvents"), list("LatentActions"), place("Location"), place("RelativeLocation"), place("Velocity"), place("AngularVelocity"), place("Acceleration"), place("DrawScale3D"), place("PrePivot"), turn("Rotation"), turn("RelativeRotation"),
+        byte("Physics"), byte("RemoteRole"), byte("Role"), byte("CollisionType"), real("DrawScale"), real("CreationTime"), real("LastRenderTime"), real("Glow"), place("Way"), flag("bOpen"), structured("Tint", vector) };
+    for (const char* name : { "bStatic", "bHidden", "bDeleteMe", "bNoDelete", "bTicked", "bNetDirty", "bMovable", "bWorldGeometry", "bHardAttach", "bIgnoreBaseRotation", "bCollideActors", "bCollideWorld", "bCollideWhenPlacing", "bBlockActors", "bNoEncroachCheck",
+             "bCollideAsEncroacher", "bIgnoreEncroachers", "bShouldBaseAtStartup", "bTearOff", "bPendingDelete", "bForceAllowKismetModification", "bIsMoving", "bTickIsDisabled", "bShadowParented", "bAlwaysEncroachCheck" })
+        own.push_back(flag(name));
+    const int32_t actor = add("Actor", root, own, hears);
+    add("WorldInfo", actor, { one("ControllerList"), one("PawnList"), one("GRI"), real("TimeSeconds"), real("TimeDilation"), byte("NetMode"), flag("bBegunPlay") });
+    add("MatineeActor", actor, { one("InterpAction"), real("Position") }, { { "Update", {} } });
+    add("GameReplicationInfo", actor, {}, { { "ShouldShowGore", {}, false, true } });
+    const int32_t settings = structure("PostProcessSettings", { flag("bOverride_EnableDOF"), flag("bEnableDOF"), flag("bOverride_DOF_FocusDistance"), flag("bOverride_AllowAmbientOcclusion"), flag("bAllowAmbientOcclusion"), flag("bOverride_RimShader_Color"), real("DOF_FocusDistance"), place("RimShader_Color") });
+    add("CameraActor", actor, { real("FOVAngle"), real("AspectRatio"), one("DrawFrustum"), structured("CamOverridePostProcess", settings) });
+    const int32_t controller = add("Controller", actor, { one("NextController"), flag("bIsPlayer"), one("Pawn") });
+    add("PlayerController", controller, { one("Player") }), add("LocalPlayer", root), add("Engine", root, { list("GamePlayers") });
+    add("Pawn", actor, { one("Controller") });
+    add("Level", root, { list("GameSequences") });
+
+    std::string error;
+    auto package = Package::Parse(m.Finish(), error);
+    ScriptProgram program;
+    if (!package || !program.Add(u"Engine", std::move(*package), error))
+    {
+        std::printf("FAIL: %s\n", error.c_str());
+        return 1;
+    }
+    try
+    {
+        ObjectWorld world(program);
+        ScriptMachine machine(program, world);
+        EngineState state;
+        RegisterEngineFunctions(machine, state);
+        const auto name = [&](const char16_t* n) { return ScriptName{ world.Names().Index(n), 0 }; };
+        const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(machine, o, n); };
+        const auto yes = [&](ScriptObject& o, const char16_t* n) -> bool& { return Field<bool>(machine, o, n); };
+        const auto size = [&](ScriptObject& o, const char16_t* n) -> float& { return Field<float>(machine, o, n); };
+        const auto kind = [&](ScriptObject& o, const char16_t* n) -> uint8_t& { return Field<uint8_t>(machine, o, n); };
+        const auto at = [&](ScriptObject& o) -> Vector& { return Field<Vector>(machine, o, u"Location"); };
+        const auto turned = [&](ScriptObject& o) -> Rotator& { return Field<Rotator>(machine, o, u"Rotation"); };
+        const auto class_of = [&](const char16_t* cls) { const DefinitionId id = program.Find(std::u16string(u"Engine.") + cls); return world.Refer(id.package, id.object); };
+        int made = 0;
+        ScriptObject* inside = nullptr;
+        const auto make = [&](const char16_t* cls, ScriptObject* outer = nullptr) -> ScriptObject& {
+            const std::string number = std::to_string(made++);
+            ScriptObject& o = *world.Create(program.Find(std::u16string(u"Engine.") + cls), u"thing" + std::u16string(number.begin(), number.end()));
+            in(o, u"Outer") = outer ? outer : inside;
+            return o;
+        };
+        const auto put = [&]<typename T>(ScriptObject& o, const char16_t* n, T what) {
+            ScriptArray& a = Field<ScriptArray>(machine, o, n);
+            InsertInArray(ElementOf(machine, o, n), a, a.count, 1);
+            reinterpret_cast<T*>(a.data)[a.count - 1] = what;
+        };
+        const auto count = [&](ScriptObject& o, const char16_t* n) { return Field<ScriptArray>(machine, o, n).count; };
+        const auto link = [&](ScriptObject& o, const char16_t* n) {
+            ScriptArray& a = Field<ScriptArray>(machine, o, n);
+            InsertInArray(ElementOf(machine, o, n), a, a.count, 1);
+            return InList(machine, o, n, a, a.count - 1);
+        };
+        const auto more = [&](const Members& of, const char16_t* n) -> std::byte* {
+            ScriptArray& a = of.Get<ScriptArray>(n);
+            const ObjectVariable& e = *of.Type().by_name.at(name(n))->element;
+            InsertInArray(e, a, a.count, 1);
+            return a.data + size_t(a.count - 1) * e.element_size;
+        };
+        const auto refused = [&](const auto& what) {
+            try
+            {
+                what();
+            }
+            catch (const NotWritten&)
+            {
+                return true;
+            }
+            catch (const ScriptError&)
+            {
+                return true;
+            }
+            return false;
+        };
+        const auto near = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+
+        // The world.
+        ScriptObject &level = make(u"Level"), &info = make(u"WorldInfo", &level), &gore = make(u"GameReplicationInfo", &level), &engine = make(u"Engine");
+        inside = &level;
+        Level first;
+        first.object = &level, first.actors = { &info };
+        state.levels.push_back(first);
+        state.engine = &engine, state.current = &level, state.playing = true;
+        in(info, u"PhysicsVolume") = &info;
+        const auto actor_of = [&](const char16_t* cls, const Vector& where = {}) -> ScriptObject& {
+            ScriptObject& o = make(cls);
+            yes(o, u"bMovable") = true, kind(o, u"Physics") = 7, size(o, u"DrawScale") = 1.0f;
+            Field<Vector>(machine, o, u"DrawScale3D") = { 1.0f, 1.0f, 1.0f };
+            in(o, u"WorldInfo") = &info, at(o) = where;
+            return o;
+        };
+
+        ScriptObject& main = make(u"Sequence");
+        yes(main, u"bEnabled") = true;
+        const auto tick = [&](float seconds) {
+            size(info, u"TimeSeconds") += seconds;
+            UpdateSequence(machine, state, main, seconds);
+        };
+        // A film of 2 seconds for some actors, and its data.
+        struct Film
+        {
+            ScriptObject &film, &data;
+        };
+        const auto film_of = [&](std::vector<std::pair<const char16_t*, std::vector<ScriptObject*>>> groups) {
+            ScriptObject &film = make(u"SeqAct_Interp", &main), &data = make(u"InterpData", &main);
+            for (int i = 0; i < 5; i++)
+                link(film, u"InputLinks");
+            for (const char16_t* n : { u"Completed", u"Reversed", u"Bang" })
+                link(film, u"OutputLinks").Get<std::u16string>(u"LinkDesc") = n;
+            put(main, u"SequenceObjects", &film), in(film, u"ParentSequence") = &main;
+            size(film, u"PlayRate") = 1.0f, size(data, u"InterpLength") = 2.0f;
+            yes(film, u"bLatentExecution") = true;
+            const Members l = link(film, u"VariableLinks");
+            l.Get<ScriptObject*>(u"ExpectedType") = class_of(u"InterpData"), l.Get<std::u16string>(u"LinkDesc") = u"Data";
+            *reinterpret_cast<ScriptObject**>(more(l, u"LinkedVariables")) = &data;
+            for (const auto& [title, actors] : groups)
+            {
+                ScriptObject& g = make(u"InterpGroup", &data);
+                Field<ScriptName>(machine, g, u"GroupName") = name(title);
+                put(data, u"InterpGroups", &g);
+                const Members v = link(film, u"VariableLinks");
+                v.Get<ScriptObject*>(u"ExpectedType") = class_of(u"SeqVar_Object"), v.Get<std::u16string>(u"LinkDesc") = title;
+                for (ScriptObject* a : actors)
+                {
+                    ScriptObject& o = make(u"SeqVar_Object", &main);
+                    in(o, u"ObjValue") = a;
+                    *reinterpret_cast<ScriptObject**>(more(v, u"LinkedVariables")) = &o;
+                }
+            }
+            return Film{ film, data };
+        };
+        const auto group_at = [&](const Film& f, int32_t i) -> ScriptObject& { return *Steps::At(Field<ScriptArray>(machine, f.data, u"InterpGroups"), i); };
+        const auto track_of = [&](ScriptObject& g, const char16_t* cls, const char16_t* instance_class) -> ScriptObject& {
+            ScriptObject& t = make(cls, &g);
+            in(t, u"TrackInstClass") = class_of(instance_class);
+            put(g, u"InterpTracks", &t);
+            return t;
+        };
+        const auto key = [&](ScriptObject& t, const char16_t* curve, float time, const auto& value, uint8_t mode = 0) {
+            const Members c = Inside(machine, t, curve);
+            const Members p(machine, *c.Type().by_name.at(name(u"Points"))->element->structure, more(c, u"Points"));
+            p.Get<float>(u"InVal") = time, p.Get<std::remove_cvref_t<decltype(value)>>(u"OutVal") = value, p.Get<uint8_t>(u"InterpMode") = mode;
+        };
+        const auto start = [&](const Film& f, int32_t input = 0) {
+            Steps::Input(machine, f.film, input).Get<bool>(u"bHasImpulse") = true;
+            const ScriptArray& active = Field<ScriptArray>(machine, main, u"ActiveSequenceOps");
+            bool there = false;
+            for (int32_t i = 0; i < active.count; i++)
+                there = there || Steps::At(active, i) == &f.film;
+            if (!there)
+                put(main, u"ActiveSequenceOps", &f.film);
+        };
+        const auto position = [&](const Film& f) -> float& { return size(f.film, u"Position"); };
+        const auto moves = [&](ScriptObject& a, float seconds) { PerformPhysics(machine, state, a, seconds); };
+        const auto mover = [&](ScriptObject& g, uint8_t frame, const Vector& to, const Vector& angles) -> ScriptObject& {
+            ScriptObject& t = track_of(g, u"InterpTrackMove", u"InterpTrackInstMove");
+            kind(t, u"MoveFrame") = frame;
+            key(t, u"PosTrack", 0.0f, Vector{}), key(t, u"PosTrack", 2.0f, to), key(t, u"EulerTrack", 0.0f, Vector{}), key(t, u"EulerTrack", 2.0f, angles);
+            return t;
+        };
+        // Counts how often an output fired: it leads to a step that does nothing.
+        const auto follower = [&](const Film& f, int32_t output) -> ScriptObject& {
+            ScriptObject& o = make(u"SequenceAction", &main);
+            link(o, u"InputLinks"), in(o, u"ParentSequence") = &main;
+            put(main, u"SequenceObjects", &o);
+            const Members from = Steps::Output(machine, f.film, output);
+            const Members to(machine, *from.Type().by_name.at(name(u"Links"))->element->structure, more(from, u"Links"));
+            to.Get<ScriptObject*>(u"LinkedOp") = &o;
+            return o;
+        };
+        const auto fired = [&](ScriptObject& o) { return Field<int32_t>(machine, o, u"ActivateCount"); };
+
+        // From its beginning to its end, with something that moves, and something else that stands on that.
+        ScriptObject &lift = actor_of(u"Actor", { 10.0f, 0.0f, 0.0f }), &rider = actor_of(u"Actor", { 10.0f, 5.0f, 0.0f }), &nail = actor_of(u"Actor", { 13.0f, 0.0f, 0.0f });
+        put(lift, u"Attached", &rider), put(lift, u"Attached", &nail);
+        in(rider, u"Base") = in(nail, u"Base") = &lift, kind(rider, u"Physics") = 0;
+        Field<Vector>(machine, rider, u"RelativeLocation") = { 0.0f, 5.0f, 0.0f }, Field<Vector>(machine, nail, u"RelativeLocation") = { 3.0f, 0.0f, 0.0f };
+        const Film up = film_of({ { u"Lift", { &lift } } });
+        mover(group_at(up, 0), 1, { 0.0f, 0.0f, 100.0f }, { 0.0f, 0.0f, 90.0f });
+        ScriptObject &completed = follower(up, 0), &reversed = follower(up, 1);
+        in(up.film, u"ReplicatedActorClass") = class_of(u"MatineeActor");
+        start(up), tick(0.5f);
+        ScriptObject* copy = in(up.film, u"ReplicatedActor");
+        Expect(yes(up.film, u"bIsPlaying") && count(up.film, u"GroupInst") == 1 && count(lift, u"LatentActions") == 1 && copy && in(*copy, u"InterpAction") == &up.film, "a film starts, with an actor of its own for other machines");
+        tick(0.5f), moves(lift, 0.5f);
+        const bool first_place = near(at(lift).x, 10.0f) && position(up) > 0.4f && near(at(lift).z, position(up) * 50.0f);
+        Expect(first_place && size(*copy, u"Position") == position(up) && near(float(turned(lift).yaw), position(up) * 8192.0f) && Field<Vector>(machine, lift, u"Velocity").z > 0.0f, "it moves and turns an actor along a track");
+        Expect(near(at(nail).z, at(lift).z) && at(nail).y > 0.5f && turned(nail).yaw == turned(lift).yaw && at(rider).x < 9.5f && std::abs(turned(rider).yaw - turned(lift).yaw) < 4, "and with it what stands on it or is fixed to it");
+        const float before = position(up);
+        start(up, 3), tick(0.25f);
+        const bool halted = position(up) == before && yes(up.film, u"bPaused");
+        start(up, 3), tick(0.25f);
+        Expect(halted && near(position(up), before + 0.25f), "a pause, and on again");
+        start(up, 4), tick(0.1f);
+        Expect(yes(up.film, u"bReversePlayback") && position(up) < before + 0.25f, "turned round");
+        tick(3.0f), tick(0.1f), tick(0.1f);
+        Expect(position(up) == 0.0f && fired(reversed) == 1 && fired(completed) == 0 && count(up.film, u"GroupInst") == 0 && count(lift, u"LatentActions") == 0 && !in(up.film, u"InterpData"), "back at its beginning it is over");
+        moves(lift, 0.1f);
+        const bool stops = !yes(lift, u"bIsMoving") && Field<Vector>(machine, lift, u"Velocity") == Vector{};
+        start(up), tick(5.0f), tick(0.1f), tick(0.1f), tick(0.1f);
+        Expect(stops && position(up) == 2.0f && fired(completed) == 1, "and also at its end");
+        start(up, 1), tick(0.5f);
+        const bool from_end = near(position(up), 1.5f);
+        start(up, 2), tick(0.5f), tick(0.5f);
+        Expect(from_end && near(position(up), 1.5f) && !yes(up.film, u"bIsPlaying"), "backwards, and stopped in the middle");
+        yes(up.film, u"bRewindOnPlay") = yes(up.film, u"bNoResetOnRewind") = yes(up.film, u"bLooping") = true;
+        start(up), tick(0.25f);
+        const bool rewound = near(position(up), 0.25f);
+        tick(2.0f);
+        const bool again = near(position(up), 0.25f) && yes(up.film, u"bIsPlaying");
+        start(up, 1), tick(0.5f);
+        Expect(rewound && again && near(position(up), 1.75f), "round and round, both ways");
+        start(up, 2), tick(0.1f), tick(0.1f);
+        yes(up.film, u"bLooping") = yes(up.film, u"bRewindOnPlay") = false, yes(up.film, u"bForceStartPos") = true;
+        size(up.film, u"ForceStartPosition") = 1.0f;
+        start(up), tick(0.25f);
+        Expect(near(position(up), 1.25f), "from a place in the middle");
+        size(up.film, u"PlayRate") = 0.0f;
+        yes(lift, u"bDeleteMe") = true;
+        start(up, 2), tick(0.1f), tick(0.1f);
+        yes(up.film, u"bClientSideOnly") = true, kind(info, u"NetMode") = 1;
+        start(up), tick(0.1f);
+        Expect(count(up.film, u"GroupInst") == 0, "a film for players only does not run on a server without any");
+        kind(info, u"NetMode") = 0;
+
+        // One that nobody sees waits.
+        ScriptObject& lamp = actor_of(u"Actor");
+        const Film unseen = film_of({ { u"Lamp", { &lamp } } });
+        yes(unseen.film, u"bClientSideOnly") = yes(unseen.film, u"bSkipUpdateIfNotVisible") = true;
+        size(lamp, u"LastRenderTime") = -100.0f;
+        start(unseen), tick(0.1f), tick(0.1f);
+        const bool waits = position(unseen) == 0.0f;
+        size(lamp, u"LastRenderTime") = size(info, u"TimeSeconds");
+        tick(0.1f);
+        Expect(waits && near(position(unseen), 0.1f) && !in(unseen.film, u"ReplicatedActor"), "a film that nobody sees waits");
+        start(unseen, 2), tick(0.1f), tick(0.1f);
+
+        // Values: of the actor, inside a structure, of a component by its name, and of any component that has it.
+        ScriptObject &fog = make(u"HeightFogComponent", &lamp), &camera = actor_of(u"CameraActor");
+        Field<ScriptName>(machine, fog, u"TemplateName") = name(u"Fog0");
+        put(lamp, u"Components", &fog);
+        yes(fog, u"bAttached") = true, in(fog, u"Owner") = &lamp;
+        put(lamp, u"AllComponents", &fog);
+        at(lamp) = { 0.0f, 0.0f, 33.0f };
+        const Film shine = film_of({ { u"Lamp", { &lamp } }, { u"Camera", { &camera } } });
+        const auto value_track = [&](ScriptObject& g, const char16_t* cls, const char16_t* property) -> ScriptObject& {
+            ScriptObject& t = track_of(g, cls, u"InterpTrackInstFloatProp");
+            Field<ScriptName>(machine, t, u"PropertyName") = name(property);
+            return t;
+        };
+        ScriptObject &lamp_group = group_at(shine, 0), &camera_group = group_at(shine, 1);
+        ScriptObject &glow = value_track(lamp_group, u"InterpTrackFloatProp", u"Glow"), &density = value_track(lamp_group, u"InterpTrackFloatProp", u"Density");
+        key(glow, u"FloatTrack", 0.0f, 0.0f, 1), key(glow, u"FloatTrack", 1.0f, 8.0f, 2), key(glow, u"FloatTrack", 1.5f, 2.0f);
+        key(density, u"FloatTrack", 0.0f, 4.0f);
+        ScriptObject &way = value_track(lamp_group, u"InterpTrackVectorProp", u"Way"), &tint = value_track(lamp_group, u"InterpTrackColorProp", u"Fog0.LightColor"), &open = value_track(lamp_group, u"InterpTrackBoolProp", u"bOpen");
+        key(way, u"VectorTrack", 0.0f, Vector{ 1.0f, 2.0f, 3.0f }, 1), key(way, u"VectorTrack", 2.0f, Vector{ 3.0f, 6.0f, 9.0f });
+        key(tint, u"VectorTrack", 0.0f, Vector{ 1.0f, 0.0f, 0.21952f });
+        for (const auto& [time, value] : { std::pair{ 0.5f, true }, { 1.0f, false }, { 3.0f, true } })
+        {
+            const Members k = link(open, u"BoolTrack");
+            k.Get<float>(u"Time") = time, k.Get<bool>(u"Value") = value;
+        }
+        key(value_track(lamp_group, u"InterpTrackFloatProp", u"NotThere"), u"FloatTrack", 0.0f, 1.0f), key(value_track(lamp_group, u"InterpTrackFloatProp", u"Tint.X"), u"FloatTrack", 0.0f, 6.0f), key(value_track(lamp_group, u"InterpTrackFloatProp", u"Gone.X"), u"FloatTrack", 0.0f, 6.0f);
+        key(value_track(camera_group, u"InterpTrackFloatProp", u"CamOverridePostProcess.DOF_FocusDistance"), u"FloatTrack", 0.0f, 50.0f);
+        value_track(camera_group, u"InterpTrackBoolProp", u"CamOverridePostProcess.bAllowAmbientOcclusion"), value_track(camera_group, u"InterpTrackVectorProp", u"CamOverridePostProcess.RimShader_Color");
+        key(value_track(camera_group, u"InterpTrackFloatProp", u"FOVAngle"), u"FloatTrack", 0.0f, 65.0f);
+        start(shine), tick(0.5f);
+        const Members light = Inside(machine, fog, u"LightColor");
+        Expect(size(lamp, u"Glow") == 4.0f && size(fog, u"Density") == 4.0f && Field<Vector>(machine, lamp, u"Tint").x == 6.0f && size(fog, u"Height") == 33.0f, "values along a curve, of an actor and of what belongs to it");
+        Expect(light.Get<uint8_t>(u"R") == 255 && light.Get<uint8_t>(u"G") == 0 && std::abs(light.Get<uint8_t>(u"B") - 128) <= 1 && light.Get<uint8_t>(u"A") == 255, "and a colour");
+        const Vector quarter = Field<Vector>(machine, lamp, u"Way");
+        const bool opened = yes(lamp, u"bOpen");
+        tick(0.75f);
+        Expect(size(lamp, u"Glow") == 8.0f && opened && !yes(lamp, u"bOpen") && quarter.y == 2.0f * quarter.x && quarter.x > 1.0f && quarter.x < 1.5f, "one that stays until the next key, a switch, and a vector");
+        tick(0.5f);
+        const Members picture = Inside(machine, camera, u"CamOverridePostProcess");
+        Expect(size(lamp, u"Glow") == 2.0f && picture.Get<bool>(u"bOverride_EnableDOF") && picture.Get<bool>(u"bEnableDOF") && picture.Get<bool>(u"bOverride_DOF_FocusDistance") && picture.Get<float>(u"DOF_FocusDistance") == 50.0f && size(camera, u"FOVAngle") == 65.0f, "a camera's settings, and that they count");
+        Expect(picture.Get<bool>(u"bOverride_AllowAmbientOcclusion") && picture.Get<bool>(u"bOverride_RimShader_Color") && !picture.Get<bool>(u"bAllowAmbientOcclusion"), "those without a switch too");
+        start(shine, 2), tick(0.1f), tick(0.1f);
+
+        // Moments.
+        ScriptObject& door = actor_of(u"Actor");
+        const Film scene = film_of({ { u"Door", { &door } } });
+        ScriptObject &bangs = track_of(group_at(scene, 0), u"InterpTrackEvent", u"InterpTrackInstEvent"), &shows = track_of(group_at(scene, 0), u"InterpTrackVisibility", u"InterpTrackInstVisibility");
+        for (ScriptObject* t : { &bangs, &shows })
+            yes(*t, u"bFireEventsWhenForwards") = yes(*t, u"bFireEventsWhenBackwards") = true;
+        const auto moment = [&](float time, uint8_t action, uint8_t condition = 0) {
+            const Members k = link(shows, u"VisibilityTrack");
+            k.Get<float>(u"Time") = time, k.Get<uint8_t>(u"Action") = action, k.Get<uint8_t>(u"ActiveCondition") = condition;
+        };
+        for (const float time : { 0.0f, 1.0f, 2.0f })
+        {
+            const Members k = link(bangs, u"EventTrack");
+            k.Get<float>(u"Time") = time, k.Get<ScriptName>(u"EventName") = name(time == 1.0f ? u"Nothing" : u"bang");
+        }
+        moment(0.0f, 0), moment(0.6f, 0, 2), moment(1.0f, 1), moment(1.5f, 2);
+        ScriptObject& bang = follower(scene, 2);
+        in(info, u"GRI") = &gore;
+        start(scene), tick(0.25f);
+        const bool hides = yes(door, u"bHidden") && yes(door, u"bNetDirty");
+        tick(0.25f), tick(0.4f), tick(0.2f);
+        const bool shown = !yes(door, u"bHidden") && fired(bang) == 1;
+        tick(0.6f);
+        const bool toggled = yes(door, u"bHidden");
+        tick(0.5f), tick(0.1f);
+        Expect(hides && shown && toggled && fired(bang) == 2, "a film hides, shows and toggles an actor, and sets off events by name");
+        yes(door, u"bHidden") = false;
+        start(scene, 1), tick(0.6f), tick(0.2f), tick(0.1f);
+        const bool back = !yes(door, u"bHidden"); // showing and hiding only begins to look at the time
+        tick(0.3f);
+        Expect(back && yes(door, u"bHidden") && fired(bang) == 3, "and the other way round when it runs back");
+        tick(2.0f), tick(0.1f), tick(0.1f);
+        yes(bangs, u"bFireEventsWhenJumpingForwards") = yes(scene.film, u"bForceStartPos") = true;
+        size(scene.film, u"ForceStartPosition") = 1.5f;
+        const int32_t so_far = fired(bang);
+        start(scene), tick(0.1f), tick(0.1f);
+        Expect(fired(bang) == so_far + 1, "a jump counts for tracks that want that");
+        kind(bangs, u"ActiveCondition") = 1, yes(shows, u"bDisableTrack") = true;
+        start(scene, 2), tick(0.1f), tick(0.1f);
+        start(scene), tick(0.6f), tick(0.1f);
+        Expect(fired(bang) == so_far + 1, "tracks for those who want to see blood only");
+        tick(0.1f), tick(0.1f);
+
+        // A film finds its data and its actors through names, and through the links of the graph around it.
+        ScriptObject &whole_level = make(u"Sequence"), &hidden_door = make(u"SeqVar_Object", &whole_level), &by_name = make(u"SeqVar_Named", &main), &outside = make(u"SeqVar_External", &main), &data_name = make(u"SeqVar_Named", &main);
+        in(main, u"ParentSequence") = &whole_level;
+        in(main, u"Outer") = &whole_level;
+        yes(whole_level, u"bEnabled") = true;
+        ScriptObject &here = actor_of(u"Actor"), &there = actor_of(u"Actor"), &there_variable = make(u"SeqVar_Object", &whole_level);
+        in(hidden_door, u"ObjValue") = &here, in(there_variable, u"ObjValue") = &there;
+        Field<ScriptName>(machine, hidden_door, u"VarName") = Field<ScriptName>(machine, by_name, u"FindVarName") = name(u"TheDoor");
+        put(whole_level, u"SequenceObjects", &main), put(whole_level, u"SequenceObjects", &hidden_door), put(level, u"GameSequences", &whole_level);
+        const Members way_out = link(main, u"VariableLinks");
+        way_out.Get<ScriptName>(u"LinkVar") = Field<ScriptName>(machine, outside, u"Name");
+        *reinterpret_cast<ScriptObject**>(more(way_out, u"LinkedVariables")) = &there_variable;
+        const Film named_film = film_of({ { u"Doors", {} } });
+        const Members doors = InList(machine, named_film.film, u"VariableLinks", Field<ScriptArray>(machine, named_film.film, u"VariableLinks"), 1), its_data = InList(machine, named_film.film, u"VariableLinks", Field<ScriptArray>(machine, named_film.film, u"VariableLinks"), 0);
+        for (ScriptObject* v : { &by_name, &outside })
+            *reinterpret_cast<ScriptObject**>(more(doors, u"LinkedVariables")) = v;
+        const auto data_link = [&]() -> ScriptObject*& { return *reinterpret_cast<ScriptObject**>(its_data.Get<ScriptArray>(u"LinkedVariables").data); };
+        data_link() = &data_name;
+        put(whole_level, u"SequenceObjects", &named_film.data);
+        Field<ScriptName>(machine, named_film.data, u"VarName") = Field<ScriptName>(machine, data_name, u"FindVarName") = name(u"TheFilm");
+        start(named_film), tick(0.1f);
+        const auto group_actor = [&](int32_t i) { return in(*Steps::At(Field<ScriptArray>(machine, named_film.film, u"GroupInst"), i), u"GroupActor"); };
+        Expect(in(named_film.film, u"InterpData") == &named_film.data && count(named_film.film, u"GroupInst") == 2 && group_actor(0) == &here && group_actor(1) == &there, "a film's data and actors by name, and through the graph around it");
+        start(named_film, 2), tick(0.1f), tick(0.1f);
+        *reinterpret_cast<ScriptObject**>(way_out.Get<ScriptArray>(u"LinkedVariables").data) = &named_film.data;
+        data_link() = &outside;
+        ResizeArray(*doors.Type().by_name.at(name(u"LinkedVariables"))->element, doors.Get<ScriptArray>(u"LinkedVariables"), 0);
+        start(named_film), tick(0.1f);
+        Expect(in(named_film.film, u"InterpData") == &named_film.data && count(named_film.film, u"GroupInst") == 1 && !group_actor(0), "also its data; a group without an actor gets an instance too");
+        start(named_film, 2), tick(0.1f), tick(0.1f);
+        data_link() = &by_name;
+        start(named_film), tick(0.1f);
+        Expect(!in(named_film.film, u"InterpData") && count(named_film.film, u"GroupInst") == 0, "something else is not a film's data");
+        start(named_film, 2), tick(0.1f), tick(0.1f);
+
+        // Cameras, and players.
+        ScriptObject &one_player = actor_of(u"PlayerController"), &two = actor_of(u"PlayerController"), &local = make(u"LocalPlayer"), &other_local = make(u"LocalPlayer"), &eye = actor_of(u"CameraActor");
+        in(info, u"ControllerList") = &one_player, in(one_player, u"NextController") = &two;
+        yes(one_player, u"bIsPlayer") = yes(two, u"bIsPlayer") = true;
+        in(one_player, u"Player") = &local, in(two, u"Player") = &other_local;
+        put(engine, u"GamePlayers", &local), put(engine, u"GamePlayers", &other_local);
+        const Film cut = film_of({ { u"Eye", { &eye } } });
+        ScriptObject &director = make(u"InterpGroupDirector", &cut.data), &folder = make(u"InterpGroup", &cut.data);
+        yes(folder, u"bIsFolder") = true;
+        put(cut.data, u"InterpGroups", &director), put(cut.data, u"InterpGroups", &folder);
+        ScriptObject& path = mover(group_at(cut, 0), 0, { 40.0f, 0.0f, 0.0f }, {});
+        const auto begin_again = [&] {
+            ResizeArray(ElementOf(machine, main, u"ActiveSequenceOps"), Field<ScriptArray>(machine, main, u"ActiveSequenceOps"), 0);
+            yes(cut.film, u"bIsPlaying") = yes(cut.film, u"bActive") = false;
+        };
+        Expect(refused([&] { start(cut), tick(0.1f); }) && count(cut.film, u"GroupInst") == 3, "a film for every player; mixing their animations is not written, and says so");
+        begin_again();
+        Field<int32_t>(machine, cut.film, u"PreferredSplitScreenNum") = 2;
+        Expect(refused([&] { start(cut), tick(0.1f); }) && count(cut.film, u"GroupInst") == 2, "or for the second one");
+        begin_again();
+        ResizeArray(ElementOf(machine, cut.data, u"InterpGroups"), Field<ScriptArray>(machine, cut.data, u"InterpGroups"), 1);
+        start(cut), tick(0.1f), moves(eye, 0.1f);
+        Expect(near(at(eye).x, 20.0f * position(cut)), "a movement in the world");
+        kind(path, u"RotMode") = 1;
+        Expect(refused([&] { moves(eye, 0.1f); }), "looking at something is not written, and says so");
+    }
+    catch (const std::exception& e)
+    {
+        Expect(false, e.what());
+    }
+    std::printf("%d failure(s)\n", g_failures);
+    return g_failures ? 1 : 0;
+}

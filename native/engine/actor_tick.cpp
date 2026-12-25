@@ -1,6 +1,7 @@
 // What time does to an actor: its Tick event, the code of its state and what that waits for, its timers, and its end.
 
 #include "components.h"
+#include "films.h"
 #include "fields.h"
 
 #include <algorithm>
@@ -149,40 +150,40 @@ namespace Native
         }
 
         // 82696928 (function 568)
-        void Interpolate(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+        void Interpolate(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
         {
-            const auto runs = [&](ScriptObject& o) {
-                const ScriptArray& actions = Field<ScriptArray>(m, o, u"LatentActions");
-                for (int32_t i = 0; i < actions.count; i++)
-                    if (ScriptObject* a = At(actions, i); a && Is(m, *a, u"Engine.SeqAct_Interp"))
-                        return true;
-                return false;
-            };
-            ScriptObject* controller = Is(m, actor, u"Engine.Pawn") ? Field<ScriptObject*>(m, actor, u"Controller") : nullptr; // 825D30D0
-            if (runs(actor) || (controller && runs(*controller)))
-                throw NotWritten("moving an actor along a track");
-            Field<Vector>(m, actor, u"Velocity") = {};
-            if (!Field<bool>(m, actor, u"bIsMoving"))
-                return;
-            MarkActor(m, state, actor, Change::Place); // 824AB558, 8271BB58
-            if (!Gone(m, actor) && !actor.pending_kill && !m.World().IsClassDefault(actor))
-                UpdateActorComponents(m, state, actor);
-            Field<bool>(m, actor, u"bIsMoving") = false;
+            bool moved = false;
+            if (!Steps::MoveByFilm(m, state, actor, seconds, moved))
+                Field<Vector>(m, actor, u"Velocity") = {};
+            bool& moving = Field<bool>(m, actor, u"bIsMoving");
+            if (moving && !moved)
+            {
+                MarkActor(m, state, actor, Change::Place); // 824AB558, 8271BB58
+                if (!Gone(m, actor) && !actor.pending_kill && !actor.is_template)
+                    UpdateActorComponents(m, state, actor);
+            }
+            moving = moved;
         }
+    }
 
-        // 8268A568 (function 496)
-        void Move(ScriptMachine& m, EngineState& state, ScriptObject& actor)
-        {
-            Refuse(m, actor, { u"Engine.Pawn", u"GameFramework.GameCrowdAgent" }, "moving a pawn");
-            if (!Field<ScriptObject*>(m, actor, u"PhysicsVolume"))
-                throw NotWritten("an actor in no volume that is to move");
-            if (Field<uint8_t>(m, actor, u"Physics") != kInterpolating)
-                throw NotWritten("moving an actor by physics");
-            Interpolate(m, state, actor);
-            if (!Gone(m, actor) && Field<ScriptObject*>(m, actor, u"PendingTouch"))
-                throw NotWritten("an actor that is to be told of a touch later");
-        }
+    // 8268A568
+    void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+    {
+        Refuse(m, actor, { u"Engine.Pawn", u"GameFramework.GameCrowdAgent" }, "moving a pawn");
+        if (!Field<ScriptObject*>(m, actor, u"PhysicsVolume"))
+            AfterMove(m, state, actor);
+        const uint8_t physics = Field<uint8_t>(m, actor, u"Physics");
+        if (physics == kNone)
+            return;
+        if (physics != kInterpolating)
+            throw NotWritten("moving an actor by physics");
+        Interpolate(m, state, actor, seconds);
+        if (!Gone(m, actor) && Field<ScriptObject*>(m, actor, u"PendingTouch"))
+            throw NotWritten("an actor that is to be told of a touch later");
+    }
 
+    namespace
+    {
         // 82616EB0
         void TickEvent(ScriptMachine& m, ScriptObject& actor, float seconds) { m.Event(actor, u"Tick", seconds); }
 
@@ -204,7 +205,7 @@ namespace Native
                 }
             }
             if (!Gone(m, actor) && Field<uint8_t>(m, actor, u"Physics") != kNone && Field<uint8_t>(m, actor, u"Role") != kAutonomousProxy)
-                Move(m, state, actor);
+                PerformPhysics(m, state, actor, seconds);
         }
 
         // Function 456: what the classes of the engine do besides.
@@ -247,7 +248,7 @@ namespace Native
             else if (role == kSimulatedProxy)
                 throw NotWritten("an actor that another machine moves");
             else if (const uint8_t physics = Field<uint8_t>(m, actor, u"Physics"); !Gone(m, actor) && (physics == kFalling || (physics >= kRotating && physics <= kInterpolating)))
-                Move(m, state, actor);
+                PerformPhysics(m, state, actor, seconds);
             if (Gone(m, actor))
                 return true;
             TickSpecial(m, actor);

@@ -43,11 +43,11 @@ namespace Native
 
         ScriptObject*& Parent(ScriptMachine& m, ScriptObject& o) { return Field<ScriptObject*>(m, o, u"ParentSequence"); }
 
-        ScriptObject* WorldInfo(const EngineState& state)
+        ScriptObject* WorldInfo(EngineState& state)
         {
             return state.levels.empty() || state.levels[0].actors.empty() ? nullptr : state.levels[0].actors[0];
         }
-        float Now(ScriptMachine& m, const EngineState& state)
+        float Now(ScriptMachine& m, EngineState& state)
         {
             ScriptObject* info = WorldInfo(state);
             if (!info)
@@ -55,7 +55,7 @@ namespace Native
             return Field<float>(m, *info, u"TimeSeconds");
         }
 
-        std::vector<ScriptObject*> Players(ScriptMachine& m, const EngineState& state)
+        std::vector<ScriptObject*> Players(ScriptMachine& m, EngineState& state)
         {
             std::vector<ScriptObject*> players;
             ScriptObject* info = WorldInfo(state);
@@ -66,7 +66,7 @@ namespace Native
         }
 
         // The remark that a step may show on the screen when it is set off.
-        void ShowComment(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        void ShowComment(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             if (!Field<bool>(m, op, u"bOutputObjCommentToScreen") || !state.engine || !Field<bool>(m, *state.engine, u"bOnScreenKismetWarnings"))
                 return;
@@ -207,7 +207,7 @@ namespace Native
         std::vector<std::u16string*> Texts(ScriptMachine& m, ScriptObject& op, const std::u16string* name) { return Values<std::u16string>(m, op, u"Engine.SeqVar_String", u"StrValue", name); }
 
         // Function 372 of a variable: the place of its object, or of one of its objects; null when there are no more
-        ScriptObject** ObjectOf(ScriptMachine& m, const EngineState& state, ScriptObject& v, int32_t i)
+        ScriptObject** ObjectOf(ScriptMachine& m, EngineState& state, ScriptObject& v, int32_t i)
         {
             if (!Is(m, v, u"Engine.SeqVar_Object")) // 82882AD0
                 return nullptr;
@@ -261,7 +261,7 @@ namespace Native
         }
 
         // 826D32B0
-        std::vector<ScriptObject**> Objects(ScriptMachine& m, const EngineState& state, ScriptObject& op, const std::u16string* name)
+        std::vector<ScriptObject**> Objects(ScriptMachine& m, EngineState& state, ScriptObject& op, const std::u16string* name)
         {
             std::vector<ScriptObject**> objects;
             const ScriptArray& links = Links(m, op, u"VariableLinks");
@@ -338,7 +338,7 @@ namespace Native
         }
 
         // Functions 384 and 388 of a variable: a step's property gets the value of the link's variables, or gives them its own.
-        void Exchange(ScriptMachine& m, const EngineState& state, ScriptObject& op, ScriptObject& first, const ObjectVariable& property, const std::u16string* name, bool give)
+        void Exchange(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject& first, const ObjectVariable& property, const std::u16string* name, bool give)
         {
             std::byte* const at = op.data + property.offset;
             const ObjectVariable* element = ElementIf(property);
@@ -424,10 +424,10 @@ namespace Native
         }
 
         // Functions 376 (826D48F0) and 372 (826D49E8) of a step
-        void ExchangeAll(ScriptMachine& m, const EngineState& state, ScriptObject& op, bool give)
+        void ExchangeAll(ScriptMachine& m, EngineState& state, ScriptObject& op, bool give)
         {
-            if (!give && Is(m, op, u"Engine.SeqAct_Interp")) // 825D4C78
-                throw NotWritten("a film in a level script");
+            const bool film = !give && Is(m, op, u"Engine.SeqAct_Interp");
+            const float rate = film ? Field<float>(m, op, u"PlayRate") : 0.0f;
             const ScriptArray& links = Links(m, op, u"VariableLinks");
             for (int32_t i = 0; i < links.count; i++)
             {
@@ -446,10 +446,13 @@ namespace Native
                         break;
                     }
             }
+            if (film && Field<float>(m, op, u"PlayRate") != rate) // 825D4C78
+                if (ScriptObject* copy = Field<ScriptObject*>(m, op, u"ReplicatedActor"))
+                    m.Event(*copy, u"Update");
         }
 
         // Function 400: 826D3158, and 826D9128 of an event
-        void NameThoseInvolved(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        void NameThoseInvolved(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             const int32_t player = Field<int32_t>(m, op, u"PlayerIndex");
             for (int32_t* v : Named(Ints, m, op, u"Player Index"))
@@ -524,8 +527,15 @@ namespace Native
             throw NotWritten("the level scripts' step " + std::string(name.begin(), name.end()));
         }
 
+        // 826D9FB0 (function 436)
+        void Remember(ScriptMachine& m, ScriptObject& op, ScriptObject& actor)
+        {
+            Append(m, op, u"LatentActors", &actor);
+            Append(m, actor, u"LatentActions", &op);
+        }
+
         // 826D9C20: an action calls the function of that name in each of its targets
-        void CallTargets(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        void CallTargets(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             NameThoseInvolved(m, state, op);
             if (!Field<bool>(m, op, u"bCallHandler"))
@@ -575,16 +585,8 @@ namespace Native
                     if (changes_targets && ((Field<bool>(m, *target, u"bStatic") && Field<uint8_t>(m, *target, u"RemoteRole") == 0 && !Field<bool>(m, *target, u"bForceAllowKismetModification")) ||
                                             Field<bool>(m, *target, u"bTearOff")))
                         continue;
-                    if (Is(m, op, u"Engine.SeqAct_Latent")) // 826D9FB0 (function 436)
-                    {
-                        const auto add = [&](ScriptObject& to, const char16_t* list, ScriptObject* o) {
-                            ScriptArray& all = Field<ScriptArray>(m, to, list);
-                            InsertInArray(ElementOf(m, to, list), all, all.count, 1);
-                            reinterpret_cast<ScriptObject**>(all.data)[all.count - 1] = o;
-                        };
-                        add(op, u"LatentActors", target);
-                        add(*target, u"LatentActions", &op);
-                    }
+                    if (Is(m, op, u"Engine.SeqAct_Latent"))
+                        Remember(m, op, *target);
                 }
                 if (handler.number != 0)
                     throw NotWritten("a level script's event with a number in its name");
@@ -592,10 +594,10 @@ namespace Native
             }
         }
 
-        void ActivateEvent(ScriptMachine& m, const EngineState& state, ScriptObject& event, ScriptObject* originator, ScriptObject* instigator, const std::vector<int32_t>* outputs, bool first, bool queued);
-        bool CheckActivate(ScriptMachine& m, const EngineState& state, ScriptObject& event, ScriptObject* originator, ScriptObject* instigator, bool test, const std::vector<int32_t>* outputs, bool first);
+        void ActivateEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* originator, ScriptObject* instigator, const std::vector<int32_t>* outputs, bool first, bool queued);
+        bool CheckActivate(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* originator, ScriptObject* instigator, bool test, const std::vector<int32_t>* outputs, bool first);
 
-        void RunStep(ScriptMachine& m, const EngineState& state, ScriptObject& graph, ScriptObject& op, float seconds, std::vector<ScriptObject*>& go_on);
+        void RunStep(ScriptMachine& m, EngineState& state, ScriptObject& graph, ScriptObject& op, float seconds, std::vector<ScriptObject*>& go_on);
 
         // The five results of comparing two numbers
         template <typename T> void FireComparison(ScriptMachine& m, ScriptObject& op, T a, T b)
@@ -607,7 +609,7 @@ namespace Native
         }
 
         // Function 384: a step is switched on
-        void Activated(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        void Activated(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             const uint32_t own = FunctionsOf(m, op).activated;
             const auto flag = [&](const char16_t* name) -> bool& { return Field<bool>(m, op, name); };
@@ -806,7 +808,7 @@ namespace Native
         }
 
         // Function 380: whether a step is done
-        bool Update(ScriptMachine& m, const EngineState& state, ScriptObject& op, float seconds)
+        bool Update(ScriptMachine& m, EngineState& state, ScriptObject& op, float seconds)
         {
             const uint32_t own = FunctionsOf(m, op).update;
             switch (own)
@@ -869,7 +871,7 @@ namespace Native
         }
 
         // Function 388
-        void Deactivated(ScriptMachine& m, ScriptObject& op)
+        void Deactivated(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             const uint32_t own = FunctionsOf(m, op).deactivated;
             switch (own)
@@ -888,12 +890,12 @@ namespace Native
                 aborted = false;
                 return;
             }
-            default: return DeactivateStep(m, op, own);
+            default: return DeactivateStep(m, state, op, own);
             }
         }
 
         // 826D8C00 (function 448 of an event)
-        void ActivateEvent(ScriptMachine& m, const EngineState& state, ScriptObject& event, ScriptObject* originator, ScriptObject* instigator, const std::vector<int32_t>* outputs, bool first, bool queued)
+        void ActivateEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* originator, ScriptObject* instigator, const std::vector<int32_t>* outputs, bool first, bool queued)
         {
             Field<ScriptObject*>(m, event, u"Originator") = originator;
             Field<ScriptObject*>(m, event, u"Instigator") = instigator;
@@ -948,7 +950,7 @@ namespace Native
         }
 
         // 826D8F48 (function 436 of an event)
-        bool CheckActivate(ScriptMachine& m, const EngineState& state, ScriptObject& event, ScriptObject* originator, ScriptObject* instigator, bool test, const std::vector<int32_t>* outputs, bool first)
+        bool CheckActivate(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* originator, ScriptObject* instigator, bool test, const std::vector<int32_t>* outputs, bool first)
         {
             if (Is(m, event, u"Engine.SeqEvent_Touch")) // 826D93E0
             {
@@ -988,7 +990,7 @@ namespace Native
         }
 
         // 826D5A80: all steps that are due, and those that follow from them
-        void RunSteps(ScriptMachine& m, const EngineState& state, ScriptObject& graph, float seconds)
+        void RunSteps(ScriptMachine& m, EngineState& state, ScriptObject& graph, float seconds)
         {
             ScriptArray& later = Field<ScriptArray>(m, graph, u"DelayedActivatedOps");
             for (int32_t i = 0; i < later.count; i++)
@@ -1035,7 +1037,7 @@ namespace Native
                     Queue(m, &graph, *go_on.back(), true);
         }
 
-        void RunStep(ScriptMachine& m, const EngineState& state, ScriptObject& graph, ScriptObject& op, float seconds, std::vector<ScriptObject*>& go_on)
+        void RunStep(ScriptMachine& m, EngineState& state, ScriptObject& graph, ScriptObject& op, float seconds, std::vector<ScriptObject*>& go_on)
         {
             bool& active = Field<bool>(m, op, u"bActive");
             const bool& latent = Field<bool>(m, op, u"bLatentExecution");
@@ -1058,7 +1060,7 @@ namespace Native
                 active = !Update(m, state, op, seconds);
                 if (!active)
                 {
-                    Deactivated(m, op);
+                    Deactivated(m, state, op);
                     m.Event(op, u"Deactivated");
                     ExchangeAll(m, state, op, true);
                 }
@@ -1116,7 +1118,7 @@ namespace Native
     }
 
     // 826D63B8 (function 380 of a graph)
-    void UpdateSequence(ScriptMachine& m, const EngineState& state, ScriptObject& graph, float seconds)
+    void UpdateSequence(ScriptMachine& m, EngineState& state, ScriptObject& graph, float seconds)
     {
         using namespace Steps;
         if (Field<ScriptArray>(m, graph, u"UnregisteredEvents").count > 0)

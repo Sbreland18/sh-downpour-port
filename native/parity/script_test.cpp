@@ -13,6 +13,7 @@
 #include "guest_memory.h"
 #include "host_compat.h"
 #include "engine.h"
+#include "fields.h"
 #include "machine.h"
 #include "text.h"
 
@@ -514,7 +515,8 @@ namespace
             for (const auto& [guest, native] : m_to_native)
                 if (GuestPath(Read32(guest + 52)) == u"Engine.StaticMesh")
                     m_engine.meshes[native] = { Read32(guest + 140) != 0, Read32(guest + 200) != 0, Read32(guest + 196) != 0, int32_t(Read32(guest + 120)), Read32(guest + 64) != 0 && int32_t(Read32(Read32(Read32(guest + 60)) + 128)) > 0,
-                                                 { { { number(guest + 144), number(guest + 148), number(guest + 152) }, { number(guest + 156), number(guest + 160), number(guest + 164) } }, number(guest + 168) } };
+                                                 { { { number(guest + 144), number(guest + 148), number(guest + 152) }, { number(guest + 156), number(guest + 160), number(guest + 164) } }, number(guest + 168) },
+                                                 m_to_native.contains(Read32(guest + 140)) ? m_to_native.at(Read32(guest + 140)) : nullptr };
             m_engine.scene = Read32(Read32(kWorld) + 64);
             PlantTree();
             std::printf("%zu components to run into, %zu meshes\n", m_engine.tree.Size(), m_engine.meshes.size());
@@ -1482,6 +1484,7 @@ namespace
         }
 
         // The steps of the event graphs: each with every input, first for itself and then with all that follows from it.
+        // Each film also runs along with the physics of its actors, from other positions and with other settings.
         void RunSteps(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
             struct Count
@@ -1489,6 +1492,7 @@ namespace
                 uint32_t good = 0, bad = 0, left = 0;
                 std::map<std::string, uint32_t> why;
             };
+            constexpr uint32_t kFilms = 6;
             std::map<std::string, Count> classes;
             const auto place = [&]<typename T>(ScriptObject& o, const char16_t* name, T) -> T& {
                 return As<T>(o.data + o.type->by_name.at({ m_world.Names().Index(name), 0 })->offset);
@@ -1505,19 +1509,47 @@ namespace
                     steps.push_back(o);
             uint32_t round = 0;
             for (ScriptObject* op : steps)
-                for (uint32_t alone = 2; info && alone-- > 0;)
+                for (uint32_t way = 2 + (m_program.IsA(op->type->id, kind(u"Engine.SeqAct_Interp")) ? kFilms : 0); info && way-- > 0;)
                     for (int32_t input = 0; input < std::max(1, list(*op, u"InputLinks").second.count); input++)
                     {
+                        const uint32_t alone = way > 0, film = way > 1 ? way - 1 : 0;
                         ScriptObject& graph = *place(*op, u"ParentSequence", (ScriptObject*)nullptr);
                         if (!graph.type)
                             continue;
-                        const std::string cls = (alone ? "step " : "steps from ") + Plain(m_program.Path(op->type->id));
+                        const std::string cls = (film ? "film as " : alone ? "step " : "steps from ") + Plain(m_program.Path(op->type->id));
                         Count& c = classes[cls];
                         g_runs++;
                         m_shown = c.bad ? m_show : 0;
                         g_running = cls;
                         g_arena = kArena;
-                        const uint32_t times = alone ? 3 : 8;
+                        const uint32_t times = film ? 6 : alone ? 3 : 8;
+                        // What a film is set to: where it is, how fast it goes, some of its flags, and its second input.
+                        ScriptObject* data = nullptr;
+                        if (film)
+                            if (const auto links = list(*op, u"VariableLinks"); links.second.count > 0)
+                            {
+                                const ScriptArray& v = As<ScriptArray>(links.second.data + links.first.structure->by_name.at({ m_world.Names().Index(u"LinkedVariables"), 0 })->offset);
+                                ScriptObject* o = v.count > 0 ? As<ScriptObject*>(v.data) : nullptr;
+                                data = o && o->type && m_program.IsA(o->type->id, kind(u"Engine.InterpData")) ? o : nullptr;
+                            }
+                        const float length = data ? place(*data, u"InterpLength", 0.0f) : 1.0f;
+                        const struct
+                        {
+                            float at, rate;
+                            bool looping, rewind, keep_places, force, back;
+                            int32_t then;
+                        } set[kFilms + 1] = {
+                            {},
+                            { 0.0f, 1.0f, false, false, false, false, false, 3 },
+                            { length * 0.35f, length * 0.2f, false, false, false, false, false, 4 },
+                            { length * 0.8f, length * 0.3f, true, false, true, false, false, -1 },
+                            { length * 0.6f, length * 0.4f, true, true, false, false, true, -1 },
+                            { length * 0.5f, length * 0.7f, false, false, false, true, false, 0 },
+                            { length * 0.9f, length * 0.05f, false, true, true, false, false, 2 },
+                        };
+                        constexpr const char16_t* kSettings[] = { u"bLooping", u"bRewindOnPlay", u"bNoResetOnRewind", u"bForceStartPos", u"bReversePlayback" };
+                        constexpr uint32_t kSettingBits[] = { 0x10000000, 0x8000000, 0x4000000, 0x400000, 0x1000000 };
+                        const bool settings[] = { set[film].looping, set[film].rewind, set[film].keep_places, set[film].force, set[film].back };
                         const float seconds = round % 3 ? 0.033f : 0.6f;
                         const auto later = [&](float& time) { time += seconds; };
                         const auto native = [&] {
@@ -1544,10 +1576,24 @@ namespace
                                 const auto [v, at] = member(outputs, i, u"Links");
                                 Native::ResizeArray(*v.element, As<ScriptArray>(at), 0);
                             }
+                            if (film)
+                            {
+                                place(*op, u"Position", 0.0f) = set[film].at;
+                                place(*op, u"ForceStartPosition", 0.0f) = length * 0.25f;
+                                place(*op, u"PlayRate", 0.0f) = set[film].rate;
+                                for (size_t i = 0; i < std::size(settings); i++)
+                                    place(*op, kSettings[i], false) = settings[i];
+                            }
                             for (uint32_t k = 0; k < times; k++)
                             {
+                                if (film && k == 3 && set[film].then >= 0)
+                                    As<bool>(member(list(*op, u"InputLinks"), set[film].then, u"bHasImpulse").second) = true;
                                 later(place(*info, u"TimeSeconds", 0.0f));
                                 Native::UpdateSequence(m_machine, m_engine, graph, seconds);
+                                if (const auto actors = film ? list(*op, u"LatentActors").second : ScriptArray{}; actors.count > 0)
+                                    for (int32_t i = 0; i < list(*op, u"LatentActors").second.count; i++)
+                                        if (ScriptObject* actor = reinterpret_cast<ScriptObject**>(list(*op, u"LatentActors").second.data)[i])
+                                            Native::PerformPhysics(m_machine, m_engine, *actor, seconds);
                             }
                         };
                         const auto original = [&] {
@@ -1561,9 +1607,19 @@ namespace
                                 Write32(Read32(at + 144) + 40 * input + 12, Read32(Read32(at + 144) + 40 * input + 12) | 0x80000000);
                             for (uint32_t i = 0; alone && i < Read32(at + 160); i++)
                                 Write32(Read32(at + 156) + 48 * i + 4, 0);
+                            if (film)
+                            {
+                                Write32(at + 372, std::bit_cast<uint32_t>(set[film].at));
+                                Write32(at + 376, std::bit_cast<uint32_t>(length * 0.25f));
+                                Write32(at + 368, std::bit_cast<uint32_t>(set[film].rate));
+                                for (size_t i = 0; i < std::size(settings); i++)
+                                    Write32(at + 380, (Read32(at + 380) & ~kSettingBits[i]) | (settings[i] ? kSettingBits[i] : 0));
+                            }
                             uint32_t failed = 0;
                             for (uint32_t k = 0; k < times && !failed; k++)
                             {
+                                if (film && k == 3 && set[film].then >= 0)
+                                    Write32(Read32(at + 144) + 40 * set[film].then + 12, Read32(Read32(at + 144) + 40 * set[film].then + 12) | 0x80000000);
                                 float now = std::bit_cast<float>(Read32(time));
                                 later(now);
                                 Write32(time, std::bit_cast<uint32_t>(now));
@@ -1571,6 +1627,14 @@ namespace
                                 ctx.r3.u64 = g;
                                 ctx.f1.f64 = seconds;
                                 failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(g) + 380)));
+                                for (uint32_t i = 0; film && !failed && i < Read32(at + 236); i++)
+                                    if (const uint32_t actor = Read32(Read32(at + 232) + 4 * i))
+                                    {
+                                        PPCContext& moving = NewContext();
+                                        moving.r3.u64 = actor;
+                                        moving.f1.f64 = seconds;
+                                        failed = RunOriginal(moving, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(actor) + 496)));
+                                    }
                             }
                             return failed;
                         };
@@ -1591,7 +1655,11 @@ namespace
                 else
                     untested++, missing[most->first]++;
                 if (m_list)
-                    std::printf("%s: %u the same, %u different, %u left out%s%s\n", cls.c_str(), c.good, c.bad, c.left, c.left ? ": " : "", c.left ? most->first.c_str() : "");
+                {
+                    std::printf("%s: %u the same, %u different, %u left out\n", cls.c_str(), c.good, c.bad, c.left);
+                    for (const auto& [reason, count] : c.why)
+                        std::printf("    %u left out: %s\n", count, reason.c_str());
+                }
             }
         }
 

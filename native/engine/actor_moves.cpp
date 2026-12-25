@@ -28,11 +28,9 @@ namespace Native
             return (Field<bool>(m, actor, u"bStatic") || !Field<bool>(m, actor, u"bMovable")) && world && Field<bool>(m, *world, u"bBegunPlay");
         }
 
-        // Function 284: 824AB558
+        // Function 284: 824AB558. 8271BB58 does the same unless components are renewed later, which nothing here does.
         void FollowActor(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
-            if (Is(m, actor, u"Engine.SkeletalMeshActor")) // 8271BB58
-                throw NotWritten("moving an actor of a skeletal mesh");
             MarkActor(m, state, actor, Change::Place);
             if (!Field<bool>(m, actor, u"bDeleteMe") && !actor.pending_kill && !actor.is_template)
                 UpdateActorComponents(m, state, actor);
@@ -78,34 +76,37 @@ namespace Native
             });
             return everywhere;
         }
+    }
 
-        // Function 472: 825FBDB0, 825FBEC0
-        void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    // Function 472: 825FBDB0, 825FBEC0
+    void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    {
+        if (Is(m, actor, u"Engine.WorldInfo") || Is(m, actor, u"Engine.ProcBuilding"))
+            return;
+        if (Is(m, actor, u"Engine.Pawn")) // 825FBED8
+            throw NotWritten("the volumes of a pawn");
+        if (Field<bool>(m, actor, u"bDeleteMe"))
+            return;
+        ScriptObject*& current = Field<ScriptObject*>(m, actor, u"PhysicsVolume");
+        if (Is(m, actor, u"Engine.PhysicsVolume"))
         {
-            if (Is(m, actor, u"Engine.WorldInfo") || Is(m, actor, u"Engine.ProcBuilding"))
-                return;
-            if (Is(m, actor, u"Engine.Pawn")) // 825FBED8
-                throw NotWritten("the volumes of a pawn");
-            if (Field<bool>(m, actor, u"bDeleteMe"))
-                return;
-            ScriptObject*& current = Field<ScriptObject*>(m, actor, u"PhysicsVolume");
-            if (Is(m, actor, u"Engine.PhysicsVolume"))
-            {
-                current = &actor;
-                return;
-            }
-            ScriptObject* now = VolumeOf(m, state, actor);
-            if (now == current)
-                return;
-            if (current)
-            {
-                m.Event(*current, u"ActorLeavingVolume", &actor);
-                m.Event(actor, u"PhysicsVolumeChange", now);
-            }
-            current = now;
-            m.Event(*now, u"ActorEnteredVolume", &actor);
+            current = &actor;
+            return;
         }
+        ScriptObject* now = VolumeOf(m, state, actor);
+        if (now == current)
+            return;
+        if (current)
+        {
+            m.Event(*current, u"ActorLeavingVolume", &actor);
+            m.Event(actor, u"PhysicsVolumeChange", now);
+        }
+        current = now;
+        m.Event(*now, u"ActorEnteredVolume", &actor);
+    }
 
+    namespace
+    {
         // 825F88E8. `carried`: along with the actor that it stands on.
         bool PutActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector to, bool carried)
         {
@@ -151,48 +152,90 @@ namespace Native
             return true;
         }
 
-        // 825F8CD8 without a way to go
-        bool TurnActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Rotator to)
+        // Whether something that could be in the way of an actor is in a box. The actor and what it carries are not, nor what
+        // carries it if `carried`.
+        bool SomethingInTheWay(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& low, const Vector& high, bool carried)
         {
-            if (Field<bool>(m, actor, u"bDeleteMe") || Fixed(m, state, actor))
+            const auto on = [&](ScriptObject* o, const ScriptObject& base) {
+                while (o && o != &base)
+                    o = Field<ScriptObject*>(m, *o, u"Base");
+                return o != nullptr;
+            };
+            bool found = false;
+            state.tree.Within(low, high, [&](ScriptObject& c) {
+                ScriptObject* o = Field<ScriptObject*>(m, c, u"Owner");
+                return found = found || !(o && (on(o, actor) || (carried && on(&actor, *o))));
+            });
+            return found;
+        }
+
+        bool IsZero(const Vector& v) { return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f; }
+
+        // Whether an actor could stop what it carries (824A88A8, but for its rare exceptions).
+        bool Stops(ScriptMachine& m, ScriptObject& actor, ScriptObject& other)
+        {
+            if (Field<bool>(m, actor, u"bNoEncroachCheck") && Field<bool>(m, other, u"bNoEncroachCheck"))
                 return false;
-            Rotator& rotation = Field<Rotator>(m, actor, u"Rotation");
-            const Rotator before = rotation;
-            if (to == before && !Field<bool>(m, actor, u"bWorldGeometry"))
-                return true;
-            if (Pushes(m, actor) && !Field<bool>(m, actor, u"bNoEncroachCheck"))
-                throw NotWritten("an actor that pushes others away");
-            if (Is(m, actor, u"Engine.Pawn")) // function 612
-                throw NotWritten("turning a pawn");
-            Vector& location = Field<Vector>(m, actor, u"Location");
-            location = { location.x + 0.0f, location.y + 0.0f, location.z + 0.0f }; // 825F8F84 adds the way of no length: -0 becomes 0
-            rotation = to;
-            FollowActor(m, state, actor);
-            const ScriptArray& attached = Field<ScriptArray>(m, actor, u"Attached");
-            for (int32_t i = 0; i < attached.count; i++)
-                if (ScriptObject* o = reinterpret_cast<ScriptObject**>(attached.data)[i]; o && !Field<ScriptObject*>(m, *o, u"BaseSkelComponent"))
-                    throw NotWritten("turning an actor that carries others");
-            if (ScriptObject* base = Field<ScriptObject*>(m, actor, u"Base"); base && !Field<bool>(m, actor, u"bHardAttach") && Field<uint8_t>(m, actor, u"Physics") != 7 && !Field<ScriptObject*>(m, actor, u"BaseSkelComponent"))
+            if (ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent"); c && !Field<bool>(m, *c, u"BlockActors"))
+                return false;
+            const bool blocks = Field<bool>(m, actor, u"bBlockActors"), other_blocks = Field<bool>(m, other, u"bBlockActors");
+            return (blocks && (other_blocks || Field<bool>(m, other, u"bCollideWorld"))) || (other_blocks && Field<bool>(m, actor, u"bCollideWorld"));
+        }
+
+        // The part of 825F8CD8 for what stands on an actor or is fixed to it
+        void MoveAttached(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& before)
+        {
+            for (int32_t i = 0, count = Field<ScriptArray>(m, actor, u"Attached").count; i < count; i++)
             {
-                const Vector at = Field<Vector>(m, actor, u"Location"), from = Field<Vector>(m, *base, u"Location");
-                Field<Vector>(m, actor, u"RelativeLocation") = { at.x - from.x, at.y - from.y, at.z - from.z };
-                if (!Field<bool>(m, *base, u"bWorldGeometry") && !(before == rotation) && Field<ScriptName>(m, actor, u"BaseBoneName") == ScriptName{})
-                    TurnRelative(m, actor, *base);
+                const ScriptArray& attached = Field<ScriptArray>(m, actor, u"Attached");
+                if (i >= attached.count)
+                    throw ScriptError("an actor that others leave while it moves"); // the original reads past the end
+                ScriptObject* o = reinterpret_cast<ScriptObject**>(attached.data)[i];
+                if (!o || Field<ScriptObject*>(m, *o, u"BaseSkelComponent"))
+                    continue;
+                const bool keeps_turn = Field<bool>(m, *o, u"bIgnoreBaseRotation");
+                Rotator to = Field<Rotator>(m, *o, u"Rotation");
+                if (Field<uint8_t>(m, *o, u"Physics") == 7 || (Field<bool>(m, *o, u"bHardAttach") && !Field<bool>(m, *o, u"bBlockActors")))
+                {
+                    const Matrix now = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *o, u"RelativeRotation"), Field<Vector>(m, *o, u"RelativeLocation")) *
+                                       Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"Rotation"), Field<Vector>(m, actor, u"Location"));
+                    if (!keeps_turn)
+                        to = now.ToRotator();
+                    const Vector at = Field<Vector>(m, *o, u"Location");
+                    MoveActor(m, state, *o, { now.m[3][0] - at.x, now.m[3][1] - at.y, now.m[3][2] - at.z }, to, true);
+                }
+                else
+                {
+                    Vector further = way;
+                    if (!keeps_turn)
+                    {
+                        for (const char16_t* cls : { u"Engine.Pawn", u"Engine.Controller" }) // function 576
+                            if (Is(m, *o, cls))
+                                throw NotWritten("turning a pawn on an actor");
+                        // It goes round with the actor, except for the smallest parts of a turn.
+                        const Rotator& now = Field<Rotator>(m, actor, u"Rotation");
+                        const auto turn = [](int32_t& angle, int32_t from, int32_t by) { angle = int32_t(uint32_t(angle) + (uint32_t(by) & 0xFFFC) - (uint32_t(from) & 0xFFFC)); };
+                        turn(to.pitch, before.pitch, now.pitch);
+                        turn(to.yaw, before.yaw, now.yaw);
+                        turn(to.roll, before.roll, now.roll);
+                        if (!(before == now))
+                        {
+                            const auto a = Matrix::FromRotationAndOrigin(before, {}).m, b = Matrix::FromRotationAndOrigin(now, {}).m;
+                            const Vector r = Field<Vector>(m, *o, u"RelativeLocation");
+                            const float x = MulAdd(r.y, a[0][1], MulAdd(a[0][0], r.x, r.z * a[0][2])) + a[0][3];
+                            const float y = MulAdd(a[1][0], r.x, MulAdd(r.z, a[1][2], r.y * a[1][1])) + a[1][3];
+                            const float z = MulAdd(a[2][0], r.x, MulAdd(r.z, a[2][2], r.y * a[2][1])) + a[2][3];
+                            const auto along = [&](size_t i) { return MulAdd(x, b[0][i], MulAdd(y, b[1][i], z * b[2][i])) + b[3][i]; };
+                            further = { (along(0) - r.x) + way.x, (along(1) - r.y) + way.y, (along(2) - r.z) + way.z };
+                        }
+                    }
+                    MoveActor(m, state, *o, further, to, true);
+                }
+                if (!(Field<Rotator>(m, *o, u"Rotation") == to))
+                    throw NotWritten("an actor that cannot take along what it carries");
+                if (Stops(m, actor, *o))
+                    throw NotWritten("an actor that may run into what it carries");
             }
-            if (Field<bool>(m, actor, u"bCollideActors"))
-            {
-                const ScriptArray& components = Field<ScriptArray>(m, actor, u"Components");
-                for (int32_t i = 0; i < components.count; i++)
-                    if (ScriptObject* c = reinterpret_cast<ScriptObject**>(components.data)[i]; c && c != Field<ScriptObject*>(m, actor, u"CollisionComponent") && Is(m, *c, u"Engine.PrimitiveComponent") &&
-                                                                                              Field<bool>(m, *c, u"bAttached") && Field<bool>(m, *c, u"CollideActors") && Field<bool>(m, *c, u"AlwaysCheckCollision"))
-                        throw NotWritten("a second component that others can touch");
-            }
-            const ScriptArray& touching = Field<ScriptArray>(m, actor, u"Touching");
-            for (int32_t i = 0; i < touching.count; i++) // 824A62F8
-                if (reinterpret_cast<ScriptObject**>(touching.data)[i])
-                    throw NotWritten("whether two actors still touch");
-            AfterMove(m, state, actor);
-            return true;
         }
 
         // Classes whose own functions for this moment do more than an actor's.
@@ -238,6 +281,63 @@ namespace Native
             }
             throw NotWritten("removing an actor that is in no level");
         }
+    }
+
+    // 825F8CD8, where nothing is in the way
+    bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, bool carried)
+    {
+        if (Field<bool>(m, actor, u"bDeleteMe") || Fixed(m, state, actor))
+            return false;
+        Rotator& rotation = Field<Rotator>(m, actor, u"Rotation");
+        Vector& location = Field<Vector>(m, actor, u"Location");
+        const Rotator before = rotation;
+        if (IsZero(way) && to == before && !Field<bool>(m, actor, u"bWorldGeometry"))
+            return true;
+        if (Is(m, actor, u"Engine.Pawn")) // function 612
+            throw NotWritten("moving a pawn");
+        ScriptObject* main = Field<ScriptObject*>(m, actor, u"CollisionComponent");
+        const bool pushes = Pushes(m, actor);
+        if (!pushes && main && !IsZero(way) && (Field<bool>(m, actor, u"bCollideActors") || Field<bool>(m, actor, u"bCollideWorld")))
+        {
+            if (Field<bool>(m, actor, u"bCollideWorld"))
+                for (const Level& level : state.levels)
+                    if (level.has_walls)
+                        throw NotWritten("moving in a level with walls");
+            const Vector size = ActorExtent(m, actor), at = Field<bool>(m, *main, u"bAttached") ? Inside(m, *main, u"Bounds").Get<Vector>(u"Origin") : location;
+            const auto low = [](float a, float by, float extent) { return std::min(a, a + by) - extent * 1.01f - 2.0f; };
+            const auto high = [](float a, float by, float extent) { return std::max(a, a + by) + extent * 1.01f + 2.0f; };
+            if (SomethingInTheWay(m, state, actor, { low(at.x, way.x, size.x), low(at.y, way.y, size.y), low(at.z, way.z, size.z) },
+                                  { high(at.x, way.x, size.x), high(at.y, way.y, size.y), high(at.z, way.z, size.z) }, carried))
+                throw NotWritten("moving an actor near others");
+        }
+        location = { way.x + location.x, way.y + location.y, way.z + location.z }; // even for no way: -0 becomes 0
+        rotation = to;
+        FollowActor(m, state, actor);
+        if (pushes && !Field<bool>(m, actor, u"bNoEncroachCheck")) // 825FA338
+            ForList(m, actor, u"Components", [&](ScriptObject& c) {
+                if (!Is(m, c, u"Engine.PrimitiveComponent") || !Field<bool>(m, c, u"bAttached") || !Field<bool>(m, c, u"CollideActors"))
+                    return;
+                const Members bounds = Inside(m, c, u"Bounds");
+                const Vector at = bounds.Get<Vector>(u"Origin"), size = bounds.Get<Vector>(u"BoxExtent");
+                if (SomethingInTheWay(m, state, actor, { at.x - size.x, at.y - size.y, at.z - size.z }, { at.x + size.x, at.y + size.y, at.z + size.z }, false))
+                    throw NotWritten("an actor that pushes others away");
+            });
+        MoveAttached(m, state, actor, way, before);
+        if (ScriptObject* base = Field<ScriptObject*>(m, actor, u"Base"); base && !Field<bool>(m, actor, u"bHardAttach") && Field<uint8_t>(m, actor, u"Physics") != 7 && !Field<ScriptObject*>(m, actor, u"BaseSkelComponent"))
+        {
+            const Vector at = Field<Vector>(m, actor, u"Location"), from = Field<Vector>(m, *base, u"Location");
+            Field<Vector>(m, actor, u"RelativeLocation") = { at.x - from.x, at.y - from.y, at.z - from.z };
+            if (!Field<bool>(m, *base, u"bWorldGeometry") && !(before == rotation))
+                TurnRelative(m, actor, *base);
+        }
+        if (Field<bool>(m, actor, u"bCollideActors"))
+            ForList(m, actor, u"Components", [&](ScriptObject& c) {
+                if (&c != main && Is(m, c, u"Engine.PrimitiveComponent") && Field<bool>(m, c, u"bAttached") && Field<bool>(m, c, u"CollideActors") && Field<bool>(m, c, u"AlwaysCheckCollision"))
+                    throw NotWritten("a second component that others can touch");
+            });
+        ForList(m, actor, u"Touching", [](ScriptObject&) { throw NotWritten("whether two actors still touch"); }); // 824A62F8
+        AfterMove(m, state, actor);
+        return true;
     }
 
     // 825F78F0, while the world's actors play
@@ -337,124 +437,124 @@ namespace Native
                 throw NotWritten("the solid body of a component");
             });
         }
+    }
 
-        // 825F7170. `anywhere`: even where others are in the way.
-        ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator)
+    // 825F7170. `anywhere`: even where others are in the way.
+    ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator)
+    {
+        constexpr uint32_t kAbstract = 0x1, kDeprecated = 0x2000000;
+        ScriptObject* world = World(state);
+        const bool begun = world && Field<bool>(m, *world, u"bBegunPlay");
+        const auto* definition = cls->stored ? std::get_if<ClassDefinition>(&m.Program().Get(cls->stored).what) : nullptr;
+        if (!definition)
+            throw NotWritten("an actor of a class without scripts");
+        if ((definition->flags & (kAbstract | kDeprecated)) || !m.Program().IsA(cls->stored, m.Program().Find(u"Engine.Actor")))
+            return nullptr;
+        ScriptObject& plain = *m.DefaultObject(cls);
+        if (begun && (Field<bool>(m, plain, u"bStatic") || Field<bool>(m, plain, u"bNoDelete")))
+            return nullptr;
+        if (like && Field<ScriptObject*>(m, *like, u"Class") != cls)
+            return nullptr;
+        ScriptObject& first = like ? *like : plain;
+        Refuse(m, first, { u"Engine.AmbientSound", u"Engine.CameraActor", u"Engine.Controller", u"Engine.DirectionalLight", u"Engine.Emitter", u"Engine.InteractiveFoliageActor", u"Engine.Landscape",
+                           u"Engine.LevelStreamingVolume", u"Engine.NavigationPoint", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.Pawn", u"Engine.PhysXDestructiblePart", u"Engine.PointLight",
+                           u"Engine.Pylon", u"Engine.RB_ConstraintActor", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.SceneCaptureCubeMapActor", u"Engine.SceneCaptureReflectActor", u"Engine.SpotLight",
+                           u"Engine.StaticMeshActorBase", u"Engine.Terrain", u"GameFramework.GameCrowdAgent", u"OurEngine.OurEngineGameInfo", u"SHGame.ActionPoint2", u"SHGame.EntityBase", u"SHGame.HiddenSoundObject",
+                           u"SHGame.ObjectCaster", u"SHGame.PlaneVolumeFogActor", u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHCameraActor", u"SHGame.SHDamageVolume", u"SHGame.SHDecalManager",
+                           u"SHGame.SHDynamicSoundBase", u"SHGame.SHGameInfo", u"SHGame.SHMaterialModifyingVolume", u"SHGame.SHPickupFactory", u"SHGame.SHPickupStack", u"SHGame.SHPoliceCarBase",
+                           u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker", u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSkeletalMeshActor", u"SHGame.SHSunActor", u"SHGame.SHTrigger",
+                           u"SHGame.SHTriggerVolume", u"SHGame.SHUVLightActor", u"SHGame.SHVolumetricActor" },
+               "making a special actor"); // functions 388, 484, 488, 592
+        if (!anywhere && (Field<bool>(m, first, u"bCollideWorld") || Field<bool>(m, first, u"bCollideWhenPlacing")))
+            throw NotWritten("looking for a place for a new actor");
+
+        ScriptObject* place = owner ? Field<ScriptObject*>(m, *owner, u"Outer") : state.current;
+        const auto level = std::find_if(state.levels.begin(), state.levels.end(), [&](const Level& l) { return l.object == place; });
+        if (level == state.levels.end())
+            throw NotWritten("a new actor outside of the levels");
+        constexpr uint64_t kTransactional = uint64_t(1) << 32;
+        ScriptObject* made = m.MakeObject(cls->stored, place, {}, &first, kTransactional, nullptr, true);
+        if (!made)
+            return nullptr;
+        ScriptObject& actor = *made;
+        const auto gone = [&] { return Field<bool>(m, actor, u"bDeleteMe"); };
+        level->actors.push_back(&actor);
+        if (!Field<bool>(m, actor, u"bStatic") && !Field<bool>(m, actor, u"bTickIsDisabled"))
+            level->with_tick.push_back(&actor);
+        if (ScriptObject* main = Field<ScriptObject*>(m, actor, u"CollisionComponent"); main && begun)
         {
-            constexpr uint32_t kAbstract = 0x1, kDeprecated = 0x2000000;
-            ScriptObject* world = World(state);
-            const bool begun = world && Field<bool>(m, *world, u"bBegunPlay");
-            const auto* definition = cls->stored ? std::get_if<ClassDefinition>(&m.Program().Get(cls->stored).what) : nullptr;
-            if (!definition)
-                throw NotWritten("an actor of a class without scripts");
-            if ((definition->flags & (kAbstract | kDeprecated)) || !m.Program().IsA(cls->stored, m.Program().Find(u"Engine.Actor")))
-                return nullptr;
-            ScriptObject& plain = *m.DefaultObject(cls);
-            if (begun && (Field<bool>(m, plain, u"bStatic") || Field<bool>(m, plain, u"bNoDelete")))
-                return nullptr;
-            if (like && Field<ScriptObject*>(m, *like, u"Class") != cls)
-                return nullptr;
-            ScriptObject& first = like ? *like : plain;
-            Refuse(m, first, { u"Engine.AmbientSound", u"Engine.CameraActor", u"Engine.Controller", u"Engine.DirectionalLight", u"Engine.Emitter", u"Engine.InteractiveFoliageActor", u"Engine.Landscape",
-                               u"Engine.LevelStreamingVolume", u"Engine.NavigationPoint", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.Pawn", u"Engine.PhysXDestructiblePart", u"Engine.PointLight",
-                               u"Engine.Pylon", u"Engine.RB_ConstraintActor", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.SceneCaptureCubeMapActor", u"Engine.SceneCaptureReflectActor", u"Engine.SpotLight",
-                               u"Engine.StaticMeshActorBase", u"Engine.Terrain", u"GameFramework.GameCrowdAgent", u"OurEngine.OurEngineGameInfo", u"SHGame.ActionPoint2", u"SHGame.EntityBase", u"SHGame.HiddenSoundObject",
-                               u"SHGame.ObjectCaster", u"SHGame.PlaneVolumeFogActor", u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHCameraActor", u"SHGame.SHDamageVolume", u"SHGame.SHDecalManager",
-                               u"SHGame.SHDynamicSoundBase", u"SHGame.SHGameInfo", u"SHGame.SHMaterialModifyingVolume", u"SHGame.SHPickupFactory", u"SHGame.SHPickupStack", u"SHGame.SHPoliceCarBase",
-                               u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker", u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSkeletalMeshActor", u"SHGame.SHSunActor", u"SHGame.SHTrigger",
-                               u"SHGame.SHTriggerVolume", u"SHGame.SHUVLightActor", u"SHGame.SHVolumetricActor" },
-                   "making a special actor"); // functions 388, 484, 488, 592
-            if (!anywhere && (Field<bool>(m, first, u"bCollideWorld") || Field<bool>(m, first, u"bCollideWhenPlacing")))
-                throw NotWritten("looking for a place for a new actor");
-
-            ScriptObject* place = owner ? Field<ScriptObject*>(m, *owner, u"Outer") : state.current;
-            const auto level = std::find_if(state.levels.begin(), state.levels.end(), [&](const Level& l) { return l.object == place; });
-            if (level == state.levels.end())
-                throw NotWritten("a new actor outside of the levels");
-            constexpr uint64_t kTransactional = uint64_t(1) << 32;
-            ScriptObject* made = m.MakeObject(cls->stored, place, {}, &first, kTransactional, nullptr, true);
-            if (!made)
-                return nullptr;
-            ScriptObject& actor = *made;
-            const auto gone = [&] { return Field<bool>(m, actor, u"bDeleteMe"); };
-            level->actors.push_back(&actor);
-            if (!Field<bool>(m, actor, u"bStatic") && !Field<bool>(m, actor, u"bTickIsDisabled"))
-                level->with_tick.push_back(&actor);
-            if (ScriptObject* main = Field<ScriptObject*>(m, actor, u"CollisionComponent"); main && begun)
-            {
-                bool known = false;
-                ForList(m, actor, u"Components", [&](ScriptObject& c) { known = known || &c == main; });
-                if (!known)
-                    throw ScriptError("an actor that collides with something it does not have"); // the original stops here
-            }
-            ScriptName& own_tag = Field<ScriptName>(m, actor, u"Tag");
-            if (own_tag == ScriptName{})
-                own_tag = Field<ScriptName>(m, *made, u"Name").number == 0 ? Field<ScriptName>(m, *made, u"Name") : ScriptName{ Field<ScriptName>(m, *made, u"Name").index, 0 };
-            Field<bool>(m, actor, u"bTicked") = !state.ticked;
-            Field<float>(m, actor, u"CreationTime") = world ? Field<float>(m, *world, u"TimeSeconds") : 0.0f;
-            Field<ScriptObject*>(m, actor, u"WorldInfo") = world;
-            Field<Vector>(m, actor, u"Location") = at;
-            Field<Rotator>(m, actor, u"Rotation") = turned;
-            if (!gone() && !actor.pending_kill && !actor.is_template) // 824AB5E0
-                UpdateActorComponents(m, state, actor);
-            Field<ScriptObject*>(m, actor, u"PhysicsVolume") = world ? Field<ScriptObject*>(m, *world, u"PhysicsVolume") : nullptr;
-            SetOwner(m, state, actor, owner);
-            Field<ScriptObject*>(m, actor, u"Instigator") = instigator;
-            if (begun)
-                MakeBodies(m, state, actor);
-            m.StartStates(actor); // 8236C428, which also notes in the object's flags that there is a state
-            Inside(m, actor, u"ObjectFlags").Get<uint32_t>(u"A") |= 1u << 25;
-            NameCollisionType(m, actor);
-            if (begun) // 825FC958
-            {
-                m.Event(actor, u"PreBeginPlay");
-                if (!gone())
-                {
-                    AfterMove(m, state, actor);
-                    if (uint8_t& mode = Field<uint8_t>(m, actor, u"RemoteRole"); Field<uint8_t>(m, actor, u"Physics") == 10 && mode != 2)
-                        throw NotWritten("a new actor that the solid bodies move");
-                }
-                if (gone())
-                    return nullptr;
-                ForList(m, actor, u"Components", [&](ScriptObject& c) { // function 304
-                    if (Field<bool>(m, c, u"bAttached") && (Is(m, c, u"Engine.DecalComponent") || Is(m, c, u"Engine.DynamicLightEnvironmentComponent") || Is(m, c, u"Engine.SkeletalMeshComponent") || Is(m, c, u"SHGame.SHMapComponent")))
-                        throw NotWritten("a component that begins to play");
-                });
-            }
-            if (Field<bool>(m, actor, u"bCollideActors"))
-            {
-                if (anywhere)
-                {
-                    FindTouching(m, state, actor); // 824A6390
-                    if (gone())
-                        return nullptr;
-                }
-                else if (Pushes(m, actor) || SomethingNear(m, state, &actor, at, ActorExtent(m, actor)))
-                    throw NotWritten("a new actor near others");
-            }
-            if (begun) // 825FC840
-            {
-                m.Event(actor, u"PostBeginPlay");
-                if (!gone())
-                {
-                    m.Event(actor, u"SetInitialState");
-                    const uint8_t physics = Field<uint8_t>(m, actor, u"Physics");
-                    if (!Field<ScriptObject*>(m, actor, u"Base") && Field<bool>(m, actor, u"bCollideWorld") && Field<bool>(m, actor, u"bShouldBaseAtStartup") && (physics == 0 || physics == 5))
-                        FindBase(m, state, actor);
-                }
-                if (gone())
-                    return nullptr;
-            }
-            if (tag != ScriptName{}) // 826C0B20
-                Field<ScriptName>(m, actor, u"Tag") = tag;
-            return &actor;
+            bool known = false;
+            ForList(m, actor, u"Components", [&](ScriptObject& c) { known = known || &c == main; });
+            if (!known)
+                throw ScriptError("an actor that collides with something it does not have"); // the original stops here
         }
+        ScriptName& own_tag = Field<ScriptName>(m, actor, u"Tag");
+        if (own_tag == ScriptName{})
+            own_tag = Field<ScriptName>(m, *made, u"Name").number == 0 ? Field<ScriptName>(m, *made, u"Name") : ScriptName{ Field<ScriptName>(m, *made, u"Name").index, 0 };
+        Field<bool>(m, actor, u"bTicked") = !state.ticked;
+        Field<float>(m, actor, u"CreationTime") = world ? Field<float>(m, *world, u"TimeSeconds") : 0.0f;
+        Field<ScriptObject*>(m, actor, u"WorldInfo") = world;
+        Field<Vector>(m, actor, u"Location") = at;
+        Field<Rotator>(m, actor, u"Rotation") = turned;
+        if (!gone() && !actor.pending_kill && !actor.is_template) // 824AB5E0
+            UpdateActorComponents(m, state, actor);
+        Field<ScriptObject*>(m, actor, u"PhysicsVolume") = world ? Field<ScriptObject*>(m, *world, u"PhysicsVolume") : nullptr;
+        SetOwner(m, state, actor, owner);
+        Field<ScriptObject*>(m, actor, u"Instigator") = instigator;
+        if (begun)
+            MakeBodies(m, state, actor);
+        m.StartStates(actor); // 8236C428, which also notes in the object's flags that there is a state
+        Inside(m, actor, u"ObjectFlags").Get<uint32_t>(u"A") |= 1u << 25;
+        NameCollisionType(m, actor);
+        if (begun) // 825FC958
+        {
+            m.Event(actor, u"PreBeginPlay");
+            if (!gone())
+            {
+                AfterMove(m, state, actor);
+                if (uint8_t& mode = Field<uint8_t>(m, actor, u"RemoteRole"); Field<uint8_t>(m, actor, u"Physics") == 10 && mode != 2)
+                    throw NotWritten("a new actor that the solid bodies move");
+            }
+            if (gone())
+                return nullptr;
+            ForList(m, actor, u"Components", [&](ScriptObject& c) { // function 304
+                if (Field<bool>(m, c, u"bAttached") && (Is(m, c, u"Engine.DecalComponent") || Is(m, c, u"Engine.DynamicLightEnvironmentComponent") || Is(m, c, u"Engine.SkeletalMeshComponent") || Is(m, c, u"SHGame.SHMapComponent")))
+                    throw NotWritten("a component that begins to play");
+            });
+        }
+        if (Field<bool>(m, actor, u"bCollideActors"))
+        {
+            if (anywhere)
+            {
+                FindTouching(m, state, actor); // 824A6390
+                if (gone())
+                    return nullptr;
+            }
+            else if (Pushes(m, actor) || SomethingNear(m, state, &actor, at, ActorExtent(m, actor)))
+                throw NotWritten("a new actor near others");
+        }
+        if (begun) // 825FC840
+        {
+            m.Event(actor, u"PostBeginPlay");
+            if (!gone())
+            {
+                m.Event(actor, u"SetInitialState");
+                const uint8_t physics = Field<uint8_t>(m, actor, u"Physics");
+                if (!Field<ScriptObject*>(m, actor, u"Base") && Field<bool>(m, actor, u"bCollideWorld") && Field<bool>(m, actor, u"bShouldBaseAtStartup") && (physics == 0 || physics == 5))
+                    FindBase(m, state, actor);
+            }
+            if (gone())
+                return nullptr;
+        }
+        if (tag != ScriptName{}) // 826C0B20
+            Field<ScriptName>(m, actor, u"Tag") = tag;
+        return &actor;
     }
 
     void RegisterMoves(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.Actor.SetLocation", [&state](NativeCall& call) { call.Return(PutActor(call.machine, state, *call.self, call.Get<Vector>(0), false)); }); // 825AB798
-        machine.Register(u"Engine.Actor.SetRotation", [&state](NativeCall& call) { call.Return(TurnActor(call.machine, state, *call.self, call.Get<Rotator>(0))); }); // 825AB830
+        machine.Register(u"Engine.Actor.SetRotation", [&state](NativeCall& call) { call.Return(MoveActor(call.machine, state, *call.self, {}, call.Get<Rotator>(0), false)); }); // 825AB830
         machine.Register(u"Engine.Actor.Spawn", [&state](NativeCall& call) { // 826C0898
             ScriptMachine& m = call.machine;
             ScriptObject& self = *call.self;
