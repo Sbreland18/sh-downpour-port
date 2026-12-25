@@ -43,7 +43,15 @@ The build needs clang 18+, CMake 3.25+, Ninja, Python 3, Git, pkg-config and the
 section 5. The launcher's window needs `libxkbcommon-x11`. `make-appimage.sh` takes only the pinned appimagetool 1.9.1 and uses the
 AppImage runtime inside it.
 
+Run in the cloud at `2795aba` (Ubuntu 24.04.5, Clang 18.1.3, Rust 1.100.1), as reported by that run: launcher 0 warnings, 31 tests passed
+and 3 ignored; AppImage 12,155,384 bytes with the licence list of 423 crates inside; the six pages and About fit at 1120x700 and 900x600
+under Xvfb, also with only DejaVu Sans installed. Headings are sans-serif there. The port's host-only build: 0 warnings, 0 with
+`-Wall -Wextra`, 16 tests passed and 1 skipped.
+
 ## Limits
+
+* On Linux: no graphics card was present, so This PC said that the game cannot run. Get source, Install, Add to Steam, a build of the
+  game and mounting the AppImage with FUSE were not tried. About names `docs/third-party-licenses.md`, which is not in the AppImage.
 
 * The buttons were driven by command-line options and pictures, not by hand. Cancel, drag and drop, a controller, and creating or
   deleting a profile in the window were not tried. `--uninstall --remove-profiles` is covered by a unit test only.

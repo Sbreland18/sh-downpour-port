@@ -10,7 +10,7 @@ Details: [phase7-launcher.md](phase7-launcher.md).
 | Install, portable, uninstall, profiles, mods, modules, logs, updates | Working in scratch folders | `launcher/src/` |
 | Add to Steam | Working on a made-up list | `launcher/src/steam.rs` |
 | Download page | Written, not hosted | `launcher/web/` |
-| Linux launcher and AppImage | Scripts ready, not built for this title yet | `launcher/packaging/linux/` |
+| Linux launcher and AppImage | Built and started in the cloud; no game build on Linux yet | `launcher/packaging/linux/` |
 
 **Needs the owner's approval**
 
