@@ -1,20 +1,13 @@
 // Kinds of steps in the levels' event graphs beyond the plain ones: the picture's fading, sounds, and parts of the world that
 // come and go.
 
-#include "sequences.h"
+#include "films.h"
 #include "text.h"
 
 namespace Native::Steps
 {
     namespace
     {
-        void Append(ScriptMachine& m, ScriptObject& o, const char16_t* list, ScriptObject* what)
-        {
-            ScriptArray& all = Field<ScriptArray>(m, o, list);
-            InsertInArray(ElementOf(m, o, list), all, all.count, 1);
-            reinterpret_cast<ScriptObject**>(all.data)[all.count - 1] = what;
-        }
-
         // 825CE4A8: the version that a step made today would have
         int32_t ClassVersion(ScriptMachine& m, ScriptObject& op)
         {
@@ -35,7 +28,7 @@ namespace Native::Steps
         };
 
         // 826E6718: CameraFade
-        void FadePicture(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        void FadePicture(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             float& opacity = Field<float>(m, op, u"FadeOpacity");
             Fade fade{ 0, opacity };
@@ -85,7 +78,7 @@ namespace Native::Steps
         }
 
         // 826E1578: where a sound comes from; none if the step names nobody
-        std::vector<ScriptObject*> Sources(ScriptMachine& m, const EngineState& state, ScriptObject& op, bool& named)
+        std::vector<ScriptObject*> Sources(ScriptMachine& m, EngineState& state, ScriptObject& op, bool& named)
         {
             const std::u16string name = u"Target";
             std::vector<ScriptObject*> sources;
@@ -125,7 +118,7 @@ namespace Native::Steps
         }
 
         // 826E1938
-        void StopSound(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        void StopSound(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             bool named = false;
             const std::vector<ScriptObject*> sources = Sources(m, state, op, named);
@@ -144,7 +137,7 @@ namespace Native::Steps
         }
 
         // 826E1658: PlaySound
-        void PlaySound(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        void PlaySound(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             Field<bool>(m, op, u"bStopped") = false;
             ScriptObject* sound = Field<ScriptObject*>(m, op, u"PlaySound");
@@ -176,7 +169,7 @@ namespace Native::Steps
         }
 
         // 826E3630: a part of the world by its package's name, unless it is known already
-        ScriptObject* FindPart(ScriptMachine& m, const EngineState& state, ScriptObject*& part, ScriptName name)
+        ScriptObject* FindPart(ScriptMachine& m, EngineState& state, ScriptObject*& part, ScriptName name)
         {
             if (part || name == ScriptName{})
                 return part;
@@ -191,7 +184,7 @@ namespace Native::Steps
         }
 
         // Tells every player's machine how a part of the world shall be (825CC538).
-        void Announce(ScriptMachine& m, const EngineState& state, ScriptObject& part)
+        void Announce(ScriptMachine& m, EngineState& state, ScriptObject& part)
         {
             for (ScriptObject* player : Players(m, state))
                 m.Tell(*player, u"LevelStreamingStatusChanged", &part, Field<bool>(m, part, u"bShouldBeLoaded"), Field<bool>(m, part, u"bShouldBeVisible"), Field<bool>(m, part, u"bShouldBlockOnLoad"));
@@ -204,7 +197,7 @@ namespace Native::Steps
         }
 
         // 826E3788
-        void LoadOrDrop(ScriptMachine& m, const EngineState& state, ScriptObject& op, ScriptObject* part)
+        void LoadOrDrop(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject* part)
         {
             if (!part)
                 return;
@@ -220,7 +213,7 @@ namespace Native::Steps
         }
 
         // 826E3878: whether a part of the world is as it shall be
-        bool IsSettled(ScriptMachine& m, const EngineState& state, ScriptObject& op, ScriptObject* part)
+        bool IsSettled(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject* part)
         {
             if (!part)
                 return true;
@@ -246,7 +239,7 @@ namespace Native::Steps
         }
 
         // 826E3AD0: MultiLevelStreaming
-        void StreamParts(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        void StreamParts(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             EachPart(m, op, [&](const Members& part) {
                 LoadOrDrop(m, state, op, FindPart(m, state, part.Get<ScriptObject*>(u"Level"), part.Get<ScriptName>(u"LevelName")));
@@ -271,7 +264,7 @@ namespace Native::Steps
         }
 
         // 826E41B0: whether all the parts of the world that a step names are there
-        bool AreThere(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        bool AreThere(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             const ScriptArray& names = Field<ScriptArray>(m, op, u"LevelNames");
             ScriptObject* info = WorldInfo(state);
@@ -305,7 +298,7 @@ namespace Native::Steps
         }
 
         // 82C0EAA0: SetWeather
-        void SetWeather(ScriptMachine& m, const EngineState& state, ScriptObject& op)
+        void SetWeather(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             const bool on = Links(m, op, u"InputLinks").count > 0 && HasImpulse(m, op, 0);
             ScriptObject* emitter = on ? Field<ScriptObject*>(m, op, u"WeatherEmitter") : nullptr;
@@ -316,11 +309,12 @@ namespace Native::Steps
         }
     }
 
-    void ActivateStep(ScriptMachine& m, const EngineState& state, ScriptObject& op, uint32_t function)
+    void ActivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
         switch (function)
         {
         case 0x826E6718: return FadePicture(m, state, op);
+        case 0x825D4920: return StartFilm(m, state, op);
         case 0x826E1658: return PlaySound(m, state, op);
         case 0x826E3918: // LevelStreaming
             return LoadOrDrop(m, state, op, FindPart(m, state, Field<ScriptObject*>(m, op, u"Level"), Field<ScriptName>(m, op, u"LevelName")));
@@ -342,11 +336,12 @@ namespace Native::Steps
         }
     }
 
-    bool UpdateStep(ScriptMachine& m, const EngineState& state, ScriptObject& op, uint32_t function, float seconds)
+    bool UpdateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds)
     {
         switch (function)
         {
         case 0x826E6A18: return FadeOn(m, op, seconds);
+        case 0x825D4CD0: return RunFilm(m, state, op, seconds);
         case 0x826E1B50: // PlaySound
         {
             float& left = Field<float>(m, op, u"SoundDuration");
@@ -375,11 +370,12 @@ namespace Native::Steps
         }
     }
 
-    void DeactivateStep(ScriptMachine& m, ScriptObject& op, uint32_t function)
+    void DeactivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
         switch (function)
         {
         case 0x826E1BE8: return FireIf(m, op, Field<bool>(m, op, u"bStopped") ? 2 : 1); // PlaySound
+        case 0x825D4E50: return EndFilm(m, state, op);
         default: Missing(m, op);
         }
     }

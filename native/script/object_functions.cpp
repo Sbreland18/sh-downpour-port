@@ -26,11 +26,6 @@ namespace Native
         Rotator Plus(const Rotator& a, const Rotator& b) { return { Plus(a.pitch, b.pitch), Plus(a.yaw, b.yaw), Plus(a.roll, b.roll) }; }
         Rotator Minus(const Rotator& a, const Rotator& b) { return { Minus(a.pitch, b.pitch), Minus(a.yaw, b.yaw), Minus(a.roll, b.roll) }; }
 
-        struct alignas(16) Quaternion
-        {
-            float x = 0, y = 0, z = 0, w = 0;
-        };
-
         // The direction, or nothing for a vector that is too short. `square` is its squared length.
         Vector Direction(const Vector& v, float square)
         {
@@ -50,53 +45,6 @@ namespace Native
         Rotator Shortest(const Rotator& r) { return { Shortest(r.pitch), Shortest(r.yaw), Shortest(r.roll) }; }
 
         Matrix Axes(const Rotator& r) { return Matrix::FromRotationAndOrigin(r, {}); }
-
-        // sub_82343478
-        Matrix ToMatrix(const Quaternion& q)
-        {
-            const float x2 = q.x * 2.0f, y2 = q.y * 2.0f, z2 = q.z * 2.0f;
-            const float xx = q.x * x2, xy = q.x * y2, xz = q.x * z2, yy = q.y * y2, yz = q.y * z2, zz = q.z * z2;
-            const float wx = q.w * x2, wy = q.w * y2, wz = q.w * z2;
-            Matrix m;
-            m.m[0] = { 1.0f - (zz + yy), wz + xy, xz - wy, 0.0f };
-            m.m[1] = { xy - wz, 1.0f - (zz + xx), wx + yz, 0.0f };
-            m.m[2] = { wy + xz, yz - wx, 1.0f - (yy + xx), 0.0f };
-            m.m[3] = { 0.0f, 0.0f, 0.0f, 1.0f };
-            return m;
-        }
-
-        // UObject::execQuatFromRotator, 82339210
-        Quaternion ToQuaternion(const Matrix& a)
-        {
-            const auto& m = a.m;
-            bool nothing = true;
-            for (int i = 0; i < 9; i++)
-                nothing = nothing && std::fabs(m[size_t(i) / 3][size_t(i) % 3]) < 0x1.a36e2ep-14f;
-            if (nothing)
-                return { 0, 0, 0, 1 };
-            const float trace = (m[2][2] + m[1][1]) + m[0][0];
-            std::array<float, 4> q{};
-            if (trace > 0.0f)
-            {
-                const float inverse = float(1.0 / std::sqrt(double(trace + 1.0f)));
-                const float s = inverse * 0.5f;
-                q = { (m[1][2] - m[2][1]) * s, (m[2][0] - m[0][2]) * s, (m[0][1] - m[1][0]) * s, (1.0f / inverse) * 0.5f };
-            }
-            else
-            {
-                size_t i = m[1][1] > m[0][0] ? 1 : 0;
-                if (m[2][2] > m[i][i])
-                    i = 2;
-                const size_t j = (i + 1) % 3, k = (j + 1) % 3;
-                const float inverse = float(1.0 / std::sqrt(double(((m[i][i] - m[j][j]) - m[k][k]) + 1.0f)));
-                const float s = inverse * 0.5f;
-                q[i] = (1.0f / inverse) * 0.5f;
-                q[3] = (m[j][k] - m[k][j]) * s;
-                q[j] = (m[i][j] + m[j][i]) * s;
-                q[k] = (m[i][k] + m[k][i]) * s;
-            }
-            return { q[0], q[1], q[2], q[3] };
-        }
 
         // Text. sub_8230CD50 and sub_8230CBA8: the letters of Windows' western code page.
         char16_t Capital(char16_t c)

@@ -21,11 +21,14 @@ namespace Native
         enum class Kind
         {
             Plain,    // is only known to its actor
+            Fog,      // the renderer's matter too, but for its height
             Lights,   // the light around an actor; the renderer's matter
             Picture,  // can be drawn, without a size of its own
             Cylinder, // only for collisions
             Mesh,
         };
+        // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
+        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Fog; }
         Kind KindOf(ScriptMachine& m, ScriptObject& c)
         {
             if (Is(m, c, u"Engine.CylinderComponent"))
@@ -40,7 +43,10 @@ namespace Native
                 return Kind::Lights;
             if (IsExactly(m, c, u"SHGame.SocketDataInstanceComponent"))
                 return Kind::Plain;
-            throw NotWritten("a component of a special kind entering, moving or leaving");
+            if (IsExactly(m, c, u"Engine.HeightFogComponent"))
+                return Kind::Fog;
+            const std::u16string name = m.Program().Name(c.type->id);
+            throw NotWritten("the component " + std::string(name.begin(), name.end()) + " entering, moving or leaving");
         }
 
         void Add(ScriptMachine& m, ScriptObject& to, const char16_t* list, ScriptObject& c)
@@ -138,6 +144,119 @@ namespace Native
             return r;
         }
 
+        struct Corners
+        {
+            Vector low, high;
+            bool any = false;
+            void Add(const Vector& a, const Vector& b) // 823D46D8
+            {
+                const auto less = [](float x, float y) { return x - y >= 0.0f ? y : x; };
+                low = any ? Vector{ less(low.x, a.x), less(low.y, a.y), less(low.z, a.z) } : a;
+                high = any ? Vector{ Greatest(high.x, b.x), Greatest(high.y, b.y), Greatest(high.z, b.z) } : b;
+                any = true;
+            }
+            MeshBounds Around() const // 823D4C38
+            {
+                MeshBounds r;
+                r.box.extent = { (high.x - low.x) * 0.5f, (high.y - low.y) * 0.5f, (high.z - low.z) * 0.5f };
+                r.box.centre = { r.box.extent.x + low.x, r.box.extent.y + low.y, r.box.extent.z + low.z };
+                r.radius = std::sqrt(MulAdd(r.box.extent.z, r.box.extent.z, MulAdd(r.box.extent.x, r.box.extent.x, r.box.extent.y * r.box.extent.y)));
+                return r;
+            }
+        };
+
+        // 8277E7F8: around the bodies that stand for a mesh when something runs into it
+        Corners BodiesOf(ScriptMachine& m, const MeshShape& shape, ScriptObject& c)
+        {
+            if (!shape.bodies)
+                throw NotWritten("the bodies of a mesh");
+            // 8244A048: the scale goes to the bodies themselves instead of the matrix.
+            const Vector& each = Field<Vector>(m, c, u"Scale3D");
+            const float all = Field<float>(m, c, u"Scale");
+            Vector scale{ each.x * all, all * each.y, each.z * all };
+            if (ScriptObject* owner = OwnerOf(m, c); owner && !Field<bool>(m, c, u"AbsoluteScale"))
+            {
+                const Vector& further = Field<Vector>(m, *owner, u"DrawScale3D");
+                const float by = Field<float>(m, *owner, u"DrawScale");
+                scale = { scale.x * (further.x * by), scale.y * (further.y * by), scale.z * (further.z * by) };
+            }
+            constexpr float kNothing = 0x1.a36e2ep-14f;
+            Matrix world;
+            if (std::fabs(scale.x) < kNothing && std::fabs(scale.y) < kNothing && std::fabs(scale.z) < kNothing)
+                world.m[0][0] = world.m[1][1] = world.m[2][2] = world.m[3][3] = 1.0f;
+            else
+            {
+                world = Field<Matrix>(m, c, u"LocalToWorld");
+                const float back[] = { 1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z };
+                for (size_t i = 0; i < 3; i++)
+                    for (size_t k = 0; k < 3; k++)
+                        world.m[i][k] *= back[i];
+            }
+
+            const Members bodies = Inside(m, *shape.bodies, u"AggGeom");
+            const auto each_of = [&](const char16_t* list, const auto& use) {
+                const ObjectVariable& v = *bodies.Type().by_name.at({ m.World().Names().Index(list), 0 });
+                const auto& a = *reinterpret_cast<const ScriptArray*>(bodies.Data() + v.offset);
+                for (int32_t i = 0; i < a.count; i++)
+                    use(Members(m, *v.element->structure, a.data + size_t(i) * v.element->element_size));
+            };
+            Corners r;
+            if (std::fabs(scale.x - scale.y) < kNothing && std::fabs(scale.y - scale.z) < kNothing)
+            {
+                each_of(u"SphereElems", [&](const Members& ball) { // 82782628
+                    Matrix at = ball.Get<Matrix>(u"TM");
+                    for (size_t k = 0; k < 3; k++)
+                        at.m[3][k] *= scale.x;
+                    at = at * world;
+                    const float radius = ball.Get<float>(u"Radius") * scale.x;
+                    r.Add({ at.m[3][0] - radius, at.m[3][1] - radius, at.m[3][2] - radius }, { at.m[3][0] + radius, at.m[3][1] + radius, at.m[3][2] + radius });
+                });
+                each_of(u"BoxElems", [](const Members&) { throw NotWritten("how large a mesh with a box for its shape is"); });
+                each_of(u"SphylElems", [](const Members&) { throw NotWritten("how large a mesh with a capsule for its shape is"); });
+            }
+            Matrix sizes;
+            sizes.m[0][0] = scale.x, sizes.m[1][1] = scale.y, sizes.m[2][2] = scale.z, sizes.m[3][3] = 1.0f;
+            const Matrix sized = sizes * world;
+            each_of(u"ConvexElems", [&](const Members& hull) { // 82784E48, 8234FBF0
+                const Members box = hull.Inside(u"ElemBox");
+                if (!box.Get<uint8_t>(u"IsValid"))
+                    return;
+                const Vector &a = box.Get<Vector>(u"Min"), &b = box.Get<Vector>(u"Max");
+                for (const float x : { a.x, b.x })
+                    for (const float y : { a.y, b.y })
+                        for (const float z : { a.z, b.z })
+                        {
+                            const auto along = [&](size_t k) { return ((x * sized.m[0][k] + y * sized.m[1][k]) + z * sized.m[2][k]) + sized.m[3][k]; };
+                            const Vector corner{ along(0), along(1), along(2) };
+                            r.Add(corner, corner);
+                        }
+            });
+            return r;
+        }
+
+        // 827575A0: makes a box and ball large enough for more. The ball need not reach around it, as in the original.
+        void Include(MeshBounds& now, const Corners& more)
+        {
+            if (!more.any)
+                return;
+            const MeshBounds other = more.Around();
+            Corners both;
+            for (const MeshBounds* b : { &std::as_const(now), &other })
+                for (const float side : { -1.0f, 1.0f })
+                {
+                    const Vector corner{ b->box.centre.x + side * b->box.extent.x, b->box.centre.y + side * b->box.extent.y, b->box.centre.z + side * b->box.extent.z };
+                    both.Add(corner, corner);
+                }
+            MeshBounds r = both.Around();
+            const Vector &n = r.box.centre, &a = now.box.centre, &b = other.box.centre;
+            const Vector to_a{ a.x - n.x, a.y - n.y, a.z - n.z }, to_b{ b.x - n.x, b.y - n.y, b.z - n.z };
+            const float first = std::sqrt(MulAdd(to_a.y, to_a.y, MulAdd(to_a.x, to_a.x, to_a.z * to_a.z))) + now.radius;
+            const float second = std::sqrt(MulAdd(to_b.z, to_b.z, MulAdd(to_b.y, to_b.y, to_b.x * to_b.x)));
+            const float reach = Greatest(first, second);
+            r.radius = r.radius - reach >= 0.0f ? reach : r.radius;
+            now = r;
+        }
+
         // Function 360: how large it is.
         void Measure(ScriptMachine& m, const EngineState& state, ScriptObject& c, Kind kind)
         {
@@ -153,9 +272,9 @@ namespace Native
                 const auto it = state.meshes.find(mesh);
                 if (it == state.meshes.end())
                     throw NotWritten("the shape of a mesh");
-                if (it->second.has_simple)
-                    throw NotWritten("how large a mesh with a simple shape is");
                 now = Moved(it->second.bounds, Field<Matrix>(m, c, u"LocalToWorld"));
+                if (it->second.has_simple)
+                    Include(now, BodiesOf(m, it->second, c));
                 const float by = Field<float>(m, c, u"BoundsScale");
                 for (float* v : { &now.box.extent.x, &now.box.extent.y, &now.box.extent.z, &now.radius })
                     *v = (*v + 1.0f) * by;
@@ -199,14 +318,20 @@ namespace Native
             return it->second.can_be_drawn;
         }
 
+        // Moving a light environment that is switched on changes nothing here, but it makes and drops its lights when it enters and leaves.
+        void RefuseLights(ScriptMachine& m, ScriptObject& c, Kind kind)
+        {
+            if (kind == Kind::Lights && Field<bool>(m, c, u"bEnabled"))
+                throw NotWritten("a light environment entering or leaving");
+        }
+
         // Function 292: 8244A420, 82746120, 824ABB40
         void Enter(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
+            RefuseLights(m, c, kind);
             ScriptObject* owner = OwnerOf(m, c);
-            if (kind == Kind::Plain || kind == Kind::Lights)
+            if (OnlyKnown(kind))
             {
-                if (kind == Kind::Lights && Field<bool>(m, c, u"bEnabled"))
-                    throw NotWritten("the light around an actor");
                 Field<bool>(m, c, u"bAttached") = true;
                 if (owner)
                     Add(m, *owner, u"AllComponents", c);
@@ -274,8 +399,9 @@ namespace Native
         // Function 300: 8244A910, 824ABB88
         void Leave(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
+            RefuseLights(m, c, kind);
             ScriptObject* owner = OwnerOf(m, c);
-            if (kind != Kind::Plain && kind != Kind::Lights)
+            if (!OnlyKnown(kind))
             {
                 if (Field<ScriptArray>(m, c, u"DecalList").count > 0)
                     throw NotWritten("decals on a component");
@@ -292,8 +418,6 @@ namespace Native
                 else if (ScriptObject* lights = Field<ScriptObject*>(m, c, u"LightEnvironment"))
                     Remove(m, *lights, u"AffectedComponents", c);
             }
-            if (kind == Kind::Lights && Field<bool>(m, c, u"bEnabled"))
-                throw NotWritten("the light around an actor");
             Field<bool>(m, c, u"bAttached") = false;
             if (owner)
                 Remove(m, *owner, u"AllComponents", c);
@@ -302,7 +426,7 @@ namespace Native
         // Functions 288 and 296 (824ABC68): it is somewhere else now.
         void Move(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
-            if (!Field<bool>(m, c, u"bAttached") || kind == Kind::Plain || kind == Kind::Lights)
+            if (!Field<bool>(m, c, u"bAttached") || OnlyKnown(kind))
                 return;
             if (Field<ScriptObject*>(m, c, u"BodyInstance"))
                 throw NotWritten("moving a solid body");
@@ -318,7 +442,9 @@ namespace Native
 
         void SetParent(ScriptMachine& m, ScriptObject& c, Kind kind, const Matrix& parent) // function 288
         {
-            if (kind != Kind::Plain && kind != Kind::Lights)
+            if (kind == Kind::Fog) // 823F2B78
+                Field<float>(m, c, u"Height") = parent.m[3][2];
+            else if (!OnlyKnown(kind))
                 Field<Matrix>(m, c, u"CachedParentToWorld") = parent;
         }
 
@@ -455,11 +581,11 @@ namespace Native
         OwnerOf(m, c) = nullptr;
     }
 
-    // 824AB420, 82746F38
+    // 824AB420, 82746F38, 8251D210
     void UpdateActorComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor)
     {
         for (const char16_t* own : { u"Engine.NavigationPoint", u"Engine.ReverbVolume", u"Engine.PortalVolume", u"Engine.PostProcessVolume", u"Engine.StaticLightCollectionActor", u"Engine.EnvironmentVolume",
-                                     u"Engine.AmbientSound", u"Engine.Landscape", u"Engine.Terrain", u"Engine.SplineLoftActor", u"Engine.CameraActor", u"Engine.Pylon" })
+                                     u"Engine.AmbientSound", u"Engine.Landscape", u"Engine.Terrain", u"Engine.SplineLoftActor", u"Engine.Pylon" })
             if (Is(m, actor, own)) // their function 792 does more
                 throw NotWritten("renewing the components of a special actor");
         const Matrix place = ActorToWorld(m, actor);
@@ -468,6 +594,14 @@ namespace Native
         for (int32_t i = 0; i < list.count; i++)
             if (ScriptObject* c = reinterpret_cast<ScriptObject**>(list.data)[i])
                 Renew(m, state, *c, actor, collection && Is(m, *c, u"Engine.StaticMeshComponent") ? Matrix(Field<Matrix>(m, *c, u"CachedParentToWorld")) : place);
+        if (Is(m, actor, u"Engine.CameraActor")) // 8251D210: the lines that show its view in an editor
+            if (ScriptObject* lines = Field<ScriptObject*>(m, actor, u"DrawFrustum"))
+            {
+                Field<float>(m, *lines, u"FrustumAngle") = Field<float>(m, actor, u"FOVAngle");
+                Field<float>(m, *lines, u"FrustumStartDist") = 10.0f;
+                Field<float>(m, *lines, u"FrustumEndDist") = 1000.0f;
+                Field<float>(m, *lines, u"FrustumAspectRatio") = Field<float>(m, actor, u"AspectRatio");
+            }
     }
 
     void MarkComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, Change change)

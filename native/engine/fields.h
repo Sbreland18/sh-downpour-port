@@ -27,6 +27,11 @@ namespace Native
                 throw ScriptError("a structure without its variable");
             return *reinterpret_cast<T*>(m_data + it->second->offset);
         }
+        Members Inside(const char16_t* name) const
+        {
+            const ObjectVariable& v = *m_type.by_name.at({ m_machine.World().Names().Index(name), 0 });
+            return Members(m_machine, *v.structure, m_data + v.offset);
+        }
         const ObjectType& Type() const { return m_type; }
         std::byte* Data() const { return m_data; }
 
@@ -68,6 +73,11 @@ namespace Native
     void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to);
     void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore);
     bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor);
+    void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor); // finds the volume that an actor is in now
+    // `carried`: along with the actor that it stands on.
+    bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, bool carried);
+    ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator);
+    void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // function 496
 
     bool IsLeaving(ScriptMachine& m, ScriptObject& object); // function 48: whether it is about to go
 

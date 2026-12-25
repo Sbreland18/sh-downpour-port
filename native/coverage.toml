@@ -568,7 +568,7 @@ functions = [
     "825BEAB8", # FractureManager, function 456
 ]
 # Partly: AActor::Tick (82606E68), TickAuthoritative (82606190) and TickSpecial (826068A0) stop at actors that another machine moves, at physics
-# other than following a film, at films themselves (82696928, 825D2A38), at a tick at intervals, and at classes with functions of their own.
+# other than following a film, at a tick at intervals, and at classes with functions of their own.
 # So do InterpActor (825D2F00) and SkeletalMeshActor (8271BAA0) with something to watch, Emitter (828A6008) and SHTriggerVolume (82C3CD98) with
 # level scripts that wait for them, ActionPoint2 (82B1C8C8) in use, and 825D2E80.
 
@@ -672,6 +672,80 @@ functions = [
 # (826DB170), places by description (826E8508, 826E8638), events of touching (826D93E0), steps that wait for actors (826D9FB0, 826DA080), halting a
 # sound (826E1938, 826E9358), an event that happens again before its graph runs, LevelStreaming (826E3918, 826E39F0) and LevelVisibility
 # (826E3ED0, 826E4188).
+
+[[subsystem]]
+name = "Films"
+state = "verified"
+files = ["engine/films.cpp"]
+test = "native_layouts"
+functions = [
+    "825D4920", # USeqAct_Interp::Activated
+    "825D4CD0", # its end
+    "825D4E50", # its update
+    "825D50F8", # StepInterp, function 444
+    "825D6240", # SetPosition, function 448
+    "825D65A8", # what an actor counts its movement from, once more
+    "825D5018", # Play
+    "825D3F10", # finding the film's data
+    "825D3B68", # all objects of a group
+    "826D78D0", # variables by name
+    "825D55F0", # which player a film is for
+    "825D5D38", # where the cameras are at the cuts
+    "825D5828", # InitInterp
+    "825D5FE0", # TermInterp
+    "825D6650", # telling the actors that a film begins
+    "825EB380", # the actor that stands for the film on other machines
+    "825D4BC0", # telling an actor that a film is over
+    "825D4C78", # a new speed
+    "825D7738", # the actor of a group
+    "825D7830", # UInterpGroupInst::InitGroupInst
+    "825D7A28", # TermGroupInst
+    "825D6E48", # UInterpGroup::UpdateGroup
+    "82341140", # between two numbers of a curve
+    "823412F8", # between two places of a curve
+    "825D8660", # what a movement is relative to
+    "825DA060", # a place along a movement
+    "825DA390", # an angle along a movement
+    "825DA6C0", # where a movement takes an actor
+    "825DA998", # from the track's space into the world
+    "825D8578", # turning by whole rounds
+    "825DB0B0", # UInterpTrackInstMove::InitTrackInst
+    "825DAC78", # the rotation to a time
+    "8236C358", # a structure's part by its name
+    "826D1A78", # a variable by its name
+    "826D1940", # a variable of the right kind
+    "825D29B8", # a camera's picture settings
+    "825DCA70", # UInterpTrackFloatProp
+    "825DCC08", # its beginning
+    "825DCD28", # UInterpTrackVectorProp
+    "825DCEF8", # its beginning
+    "825DD768", # UInterpTrackColorProp
+    "825DD980", # its beginning
+    "8230EEA8", # a colour of numbers
+    "825DE288", # UInterpTrackEvent
+    "825D6B88", # NotifyEventTriggered
+    "825E6148", # UInterpTrackVisibility
+    "825D2A38", # the movement that an actor follows
+    "82696338", # following it
+    "82696928", # AActor::physInterpolating
+    "826897F8", # how fast something turns
+    "8268A568", # AActor::performPhysics, for no physics and films
+    "82355C50", # FQuat::ToAxisAndAngle
+    "82343618", # FMatrix::Inverse
+    "823A5AC8", # axes of length one
+    "82350350", # FMatrix::Rotator
+    "825D87B8", # the same for films
+    "8277E7F8", # around the simple bodies of a mesh
+    "8244A048", # with the component's scale
+    "82782628", # around a ball
+    "82784E48", # around a body of planes
+    "8234FBF0", # a box in another place
+    "827575A0", # bounds large enough for more
+    "823F2B78", # UHeightFogComponent::SetParentToWorld
+]
+# Partly: moving an actor (825F8CD8) with what stands on it, where nothing is in the way. Checked by native_films only: switches (825DD320, 825DD478),
+# a camera's lines (8251D210). Not yet: films' animations, sounds, camera cuts, fades and other tracks, looking at something, movement through quaternions,
+# groups of enemies, actors that want to know of a changed value (825D8258), pawns, and moving solid bodies.
 
 [[subsystem]]
 name = "Collision tree"

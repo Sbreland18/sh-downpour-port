@@ -10,6 +10,7 @@ add_library(DownpourNative STATIC
     engine/collision_tree.cpp
     engine/actor_moves.cpp
     engine/actor_tick.cpp
+    engine/films.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
     engine/components.cpp
@@ -63,6 +64,9 @@ add_test(NAME native_level_start COMMAND NativeLevelStartTest)
 add_executable(NativeSequencesTest engine/sequences_test.cpp)
 target_link_libraries(NativeSequencesTest PRIVATE DownpourNative)
 add_test(NAME native_sequences COMMAND NativeSequencesTest)
+add_executable(NativeFilmsTest engine/films_test.cpp)
+target_link_libraries(NativeFilmsTest PRIVATE DownpourNative)
+add_test(NAME native_films COMMAND NativeFilmsTest)
 add_executable(NativeTreeTest engine/collision_tree_test.cpp)
 target_link_libraries(NativeTreeTest PRIVATE DownpourNative)
 add_test(NAME native_collision_tree COMMAND NativeTreeTest)

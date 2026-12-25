@@ -35,19 +35,31 @@ namespace Native::Steps
     std::vector<int32_t*> Bools(ScriptMachine& m, ScriptObject& op, const std::u16string* name);
     std::vector<int32_t*> Ints(ScriptMachine& m, ScriptObject& op, const std::u16string* name);
     std::vector<float*> Floats(ScriptMachine& m, ScriptObject& op, const std::u16string* name);
-    std::vector<ScriptObject**> Objects(ScriptMachine& m, const EngineState& state, ScriptObject& op, const std::u16string* name);
+    std::vector<ScriptObject**> Objects(ScriptMachine& m, EngineState& state, ScriptObject& op, const std::u16string* name);
     template <typename T> std::vector<T> Named(std::vector<T> (*list)(ScriptMachine&, ScriptObject&, const std::u16string*), ScriptMachine& m, ScriptObject& op, const std::u16string& name) { return list(m, op, &name); }
 
-    ScriptObject* WorldInfo(const EngineState& state);
-    std::vector<ScriptObject*> Players(ScriptMachine& m, const EngineState& state); // their controllers
+    // One more object at the end of a list
+    inline void Append(ScriptMachine& m, ScriptObject& o, const char16_t* list, ScriptObject* what)
+    {
+        ScriptArray& all = Field<ScriptArray>(m, o, list);
+        InsertInArray(ElementOf(m, o, list), all, all.count, 1);
+        reinterpret_cast<ScriptObject**>(all.data)[all.count - 1] = what;
+    }
+
+    ScriptObject* Root(ScriptMachine& m, ScriptObject& o); // the graph around all others
+    ScriptObject** ObjectOf(ScriptMachine& m, EngineState& state, ScriptObject& variable, int32_t i); // the place of a variable's object; null when there are no more
+    void Remember(ScriptMachine& m, ScriptObject& op, ScriptObject& actor); // that a step still does something with an actor
+
+    ScriptObject* WorldInfo(EngineState& state);
+    std::vector<ScriptObject*> Players(ScriptMachine& m, EngineState& state); // their controllers
 
     // What an action does that has nothing of its own: it calls a function in its targets.
-    void CallTargets(ScriptMachine& m, const EngineState& state, ScriptObject& op);
+    void CallTargets(ScriptMachine& m, EngineState& state, ScriptObject& op);
 
     [[noreturn]] void Missing(ScriptMachine& m, ScriptObject& op);
 
     // sequence_steps.cpp: the kinds of steps by the original's functions, or Missing
-    void ActivateStep(ScriptMachine& m, const EngineState& state, ScriptObject& op, uint32_t function);
-    bool UpdateStep(ScriptMachine& m, const EngineState& state, ScriptObject& op, uint32_t function, float seconds);
-    void DeactivateStep(ScriptMachine& m, ScriptObject& op, uint32_t function);
+    void ActivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
+    bool UpdateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);
+    void DeactivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
 }
