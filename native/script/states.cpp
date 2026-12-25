@@ -9,9 +9,11 @@ namespace Native
     {
         constexpr uint32_t kOptional = 0x10;
 
-        // Two of the object's own flags, in the lower (B) and the upper word (A) of the variable ObjectFlags.
+        // Some of the object's own flags, in the lower (B) and the upper word (A) of the variable ObjectFlags.
         constexpr uint32_t kStateChanged = 0x4;      // B: an event has gone to another state
         constexpr uint32_t kInEndState = 1 << 13;    // A: 1 << 45 in all
+        constexpr uint32_t kHasStates = 1 << 25;     // A: 1 << 57
+        constexpr uint32_t kClassDefault = 0x200;    // B
 
         uint32_t& FlagWord(ScriptMachine& m, ScriptObject& object, const char16_t* word)
         {
@@ -138,6 +140,10 @@ namespace Native
     // 8236C428, 82377850
     void ScriptMachine::StartStates(ScriptObject& object)
     {
+        uint32_t &low = FlagWord(*this, object, u"B"), &high = FlagWord(*this, object, u"A");
+        if (low & kClassDefault)
+            return;
+        high |= kHasStates;
         object.state = std::make_unique<StateFrame>();
         object.state->state = object.state->code = &State(object.type->id);
         object.state->probe_mask = object.state->state->definition->probe_mask;
@@ -309,6 +315,52 @@ namespace Native
         }
     }
 
+    // The loop of 826C4F60. A statement may take the object elsewhere: to another state, a label, or a state on top of this one.
+    void ScriptMachine::RunStateCode(ScriptObject& object, const std::function<bool()>& gone)
+    {
+        constexpr size_t kInside = StateFrame::kNoCode - 1; // the code goes on, from within a statement
+        Use(&object);
+        if (!object.state)
+            return;
+        if (m_depth == 0) // an earlier call may have ended with an exception
+            m_left_out = m_no_growth = false;
+        StateFrame& f = *object.state;
+        const ScriptState* code = f.code;
+        size_t next = f.next, under = f.stack.size();
+        const auto again = [&] { code = f.code, next = f.next, under = f.stack.size(); };
+        for (int elsewhere = 0; !gone() && next != StateFrame::kNoCode && f.latent_action == 0;)
+        {
+            Prepare(*code);
+            if (next >= code->body.code.size())
+                throw ScriptError("a state's code without an end");
+            f.continued = false;
+            f.next = kInside;
+            if (code->body.code[next].op == Op::Stop) // 8232C6D0
+                next = StateFrame::kNoCode;
+            else
+            {
+                Frame frame;
+                frame.self = &object;
+                frame.function = &code->body;
+                frame.next = next;
+                Step(frame);
+                next = frame.next;
+            }
+            if (f.stack.size() > under)
+                f.stack[under].next = next;
+            if (f.code != code)
+            {
+                if (++elsewhere > 4) // the rest is for the next tick
+                    return;
+                again();
+            }
+            else if (f.next != kInside)
+                again();
+            else
+                f.next = next;
+        }
+    }
+
     // 823299F8. The class and its parents count as states here.
     bool ScriptMachine::IsInState(const ScriptObject& object, ScriptName name, bool in_stack)
     {
@@ -349,21 +401,52 @@ namespace Native
         CallEvent(object, name, &node);
     }
 
+    void ScriptMachine::Event(ScriptObject& object, std::u16string_view name, float parameter)
+    {
+        ScriptNode node;
+        node.op = Op::FloatConstant;
+        node.vector[0] = parameter;
+        CallEvent(object, name, &node);
+    }
+
+    void ScriptMachine::Event(ScriptObject& object, const ScriptFunction& f)
+    {
+        Use(&object);
+        if (!Wants(object, f, m_world.Name(f.id.package, m_program.PackageAt(f.id.package).Exports()[size_t(f.id.object) - 1].name)))
+            return;
+        if (f.result)
+            throw NotWritten("an event with a result");
+        std::vector<std::byte> block(f.type->size + f.type->alignment);
+        void* at = block.data();
+        size_t space = block.size();
+        std::byte* values = static_cast<std::byte*>(std::align(f.type->alignment, f.type->size, at, space));
+        ConstructValues(*f.type, values);
+        struct End
+        {
+            const ObjectType& type;
+            std::byte* values;
+            ~End() { DestroyValues(type, values); }
+        } end{ *f.type, values };
+        Call(object, f, values, nullptr);
+    }
+
+    // 823401C8
+    bool ScriptMachine::Wants(const ScriptObject& object, const ScriptFunction& f, ScriptName event)
+    {
+        if (!(f.definition->flags & (ScriptFunction::kNative | ScriptFunction::kDefined)) || !IsProbing(object, event) || object.pending_kill)
+            return false;
+        // 823A6148: an actor that is about to go gets no events either.
+        const auto it = object.type->by_name.find({ m_world.Names().Index(u"bDeleteMe"), 0 });
+        return it == object.type->by_name.end() || it->second->type != VariableType::Bool || !*reinterpret_cast<const bool*>(object.data + it->second->offset);
+    }
+
     void ScriptMachine::CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter)
     {
         const ScriptName event{ m_world.Names().Index(std::u16string(name)), 0 };
         const ScriptFunction* f = FindFunction(object, event);
         if (!f)
             throw ScriptError("no event " + std::string(name.begin(), name.end()));
-        if (!(f->definition->flags & (ScriptFunction::kNative | ScriptFunction::kDefined)))
-            return;
-        if (!IsProbing(object, event))
-            return;
-        if (object.pending_kill)
-            return;
-        // 823A6148: an actor that is about to go gets no events either.
-        if (const auto it = object.type->by_name.find({ m_world.Names().Index(u"bDeleteMe"), 0 });
-            it != object.type->by_name.end() && it->second->type == VariableType::Bool && *reinterpret_cast<const bool*>(object.data + it->second->offset))
+        if (!Wants(object, *f, event))
             return;
         if (f->IsNative())
             throw NotWritten("an event that is the engine's own");
@@ -372,7 +455,7 @@ namespace Native
         std::vector<ScriptNode> arguments(parameter ? 2 : 1);
         if (parameter)
         {
-            if (f->parameters[0]->type != (parameter->op == Op::NameConstant ? VariableType::Name : VariableType::Object) || (f->parameters[0]->flags & kOptional) != 0)
+            if (f->parameters[0]->type != (parameter->op == Op::NameConstant ? VariableType::Name : parameter->op == Op::FloatConstant ? VariableType::Float : VariableType::Object) || (f->parameters[0]->flags & kOptional) != 0)
                 throw ScriptError("an event with other parameters");
             arguments[0] = *parameter;
         }

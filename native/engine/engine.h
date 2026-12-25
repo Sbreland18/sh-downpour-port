@@ -53,6 +53,12 @@ namespace Native
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
     };
 
+    // Time passes for an actor (function 380) while the game is not paused; false if it is not the actor's turn.
+    bool TickActor(ScriptMachine& machine, EngineState& state, ScriptObject& actor, float seconds);
+
+    // 826C4F60 (function 256 of an actor): what its state's code waits for, and the code itself.
+    void RunState(ScriptMachine& machine, ScriptObject& actor, float seconds);
+
     // `state` must outlive the machine.
     void RegisterEngineFunctions(ScriptMachine& machine, EngineState& state);
 }

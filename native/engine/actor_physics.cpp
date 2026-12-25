@@ -43,34 +43,38 @@ namespace Native
 
     namespace
     {
-        // 8268A2E0, 8268AA88, 8275AB10
-        void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to)
-        {
-            uint8_t& physics = Field<uint8_t>(m, actor, u"Physics");
-            const uint8_t before = physics;
-            if (Is(m, actor, u"Engine.ApexDestructibleActor")) // 82A0BD40
-                return;
-            if (Is(m, actor, u"Engine.SVehicle") && to != kRigidBody && to != kNone && to != kInterpolating)
-                return;
-            if (Is(m, actor, u"Engine.Pawn") && before != kWalking && to == kWalking)
-                Field<bool>(m, actor, u"bForceFloorCheck") = true;
-            if (before == to)
-                return;
-            physics = to;
-            if (to == kNone || to == kWalking || to == kRotating || to == kSpider)
-                FindBase(m, state, actor);
-            else if (to != kInterpolating && Field<ScriptObject*>(m, actor, u"Base"))
-                SetBase(m, actor, nullptr, { 0.0f, 0.0f, 1.0f }, nullptr, {}, true);
-            if (physics == kNone || physics == kRotating)
-                Field<Vector>(m, actor, u"Velocity") = Field<Vector>(m, actor, u"Acceleration") = {};
-            if (ScriptObject* volume = Field<ScriptObject*>(m, actor, u"PhysicsVolume"))
-                m.Event(*volume, u"PhysicsChangedFor", &actor);
-            // Its solid body moves with the actor, or the actor with it.
-            if (physics == kRigidBody || before == kRigidBody)
-                if (ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent"); c && (Field<bool>(m, *c, u"bAttached") || Is(m, *c, u"Engine.SkeletalMeshComponent")))
-                    throw NotWritten("the solid body of a component");
-        }
+    }
 
+    // 8268A2E0, 8268AA88, 8275AB10
+    void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to)
+    {
+        uint8_t& physics = Field<uint8_t>(m, actor, u"Physics");
+        const uint8_t before = physics;
+        if (Is(m, actor, u"Engine.ApexDestructibleActor")) // 82A0BD40
+            return;
+        if (Is(m, actor, u"Engine.SVehicle") && to != kRigidBody && to != kNone && to != kInterpolating)
+            return;
+        if (Is(m, actor, u"Engine.Pawn") && before != kWalking && to == kWalking)
+            Field<bool>(m, actor, u"bForceFloorCheck") = true;
+        if (before == to)
+            return;
+        physics = to;
+        if (to == kNone || to == kWalking || to == kRotating || to == kSpider)
+            FindBase(m, state, actor);
+        else if (to != kInterpolating && Field<ScriptObject*>(m, actor, u"Base"))
+            SetBase(m, actor, nullptr, { 0.0f, 0.0f, 1.0f }, nullptr, {}, true);
+        if (physics == kNone || physics == kRotating)
+            Field<Vector>(m, actor, u"Velocity") = Field<Vector>(m, actor, u"Acceleration") = {};
+        if (ScriptObject* volume = Field<ScriptObject*>(m, actor, u"PhysicsVolume"))
+            m.Event(*volume, u"PhysicsChangedFor", &actor);
+        // Its solid body moves with the actor, or the actor with it.
+        if (physics == kRigidBody || before == kRigidBody)
+            if (ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent"); c && (Field<bool>(m, *c, u"bAttached") || Is(m, *c, u"Engine.SkeletalMeshComponent")))
+                throw NotWritten("the solid body of a component");
+    }
+
+    namespace
+    {
         void RemoveAttached(ScriptMachine& m, ScriptObject& base, const ScriptObject* actor)
         {
             ScriptArray& list = Field<ScriptArray>(m, base, u"Attached");

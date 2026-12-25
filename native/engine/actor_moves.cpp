@@ -238,90 +238,93 @@ namespace Native
             }
             throw NotWritten("removing an actor that is in no level");
         }
+    }
 
-        // 825F78F0, while the world's actors play
-        bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor)
-        {
-            ScriptObject* world = World(state);
-            if (!world || !Field<bool>(m, *world, u"bBegunPlay"))
-                throw NotWritten("removing an actor before the world plays");
-            if (Field<bool>(m, actor, u"bStatic") || Field<bool>(m, actor, u"bNoDelete"))
-                return false;
-            const auto gone = [&] { return Field<bool>(m, actor, u"bDeleteMe"); };
-            if (gone())
-                return true;
-            constexpr uint8_t kAuthority = 3;
-            if (Field<uint8_t>(m, actor, u"Role") != kAuthority && !Field<bool>(m, actor, u"bNetTemporary"))
-                return false;
-            Refuse(m, actor, { u"Engine.PlayerController", u"SHGame.EntityBase", u"Engine.Pawn", u"Engine.NavigationPoint", u"Engine.Controller", u"SHGame.SHPickupFactory", u"IpDrv.WebConnection", u"IpDrv.WebServer",
-                               u"IpDrv.TcpLink", u"Engine.SplineActor", u"GameFramework.GameCrowdAgent", u"SHGame.SHPickupStack", u"Engine.ProcBuilding", u"SHGame.SHPickup", u"SHGame.SHTrigger", u"SHGame.SHTriggerVolume",
-                               u"Engine.RB_ConstraintActor", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.PhysXDestructiblePart", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.Terrain", u"Engine.ReverbVolume", u"Engine.PortalVolume",
-                               u"Engine.PostProcessVolume", u"Engine.EnvironmentVolume" },
-                   "removing a special actor"); // functions 416, 600, 732, 780, 800
-            Field<bool>(m, actor, u"bPendingDelete") = true;
-            ForList(m, actor, u"GeneratedEvents", [&](ScriptObject& e) {
-                if (Is(m, e, u"Engine.SeqEvent_Destroyed"))
-                    throw NotWritten("a level script that starts when an actor goes");
-            });
-            ForList(m, actor, u"Components", [&](ScriptObject& c) { // 82771D78
-                if (Is(m, c, u"Engine.RB_Handle") || Is(m, c, u"Engine.RB_Spring") || Is(m, c, u"Engine.SkeletalMeshComponent") || Is(m, c, u"Engine.ApexStaticDestructibleComponent") ||
-                    (Is(m, c, u"Engine.PrimitiveComponent") && Field<ScriptObject*>(m, c, u"BodyInstance")))
-                    throw NotWritten("the solid body of a component");
-            });
-            if (actor.state && actor.state->state)
-            {
-                m.Event(actor, u"EndState", ScriptName{}); // 823444E8
-                if (gone())
-                    return true;
-            }
-            m.Event(actor, u"Destroyed");
-
-            const Vector up{ 0.0f, 0.0f, 1.0f };
-            if (Field<ScriptObject*>(m, actor, u"Base"))
-            {
-                SetBase(m, actor, nullptr, up, nullptr, {}, true);
-                if (gone())
-                    return true;
-            }
-            std::vector<ScriptObject*> attached;
-            ForList(m, actor, u"Attached", [&](ScriptObject& o) { attached.push_back(&o); });
-            for (ScriptObject* o : attached)
-                if (Field<ScriptObject*>(m, *o, u"Base") == &actor && !Field<bool>(m, *o, u"bDeleteMe"))
-                    SetBase(m, *o, nullptr, up, nullptr, {}, true);
-            ResizeArray(ElementOf(m, actor, u"Attached"), Field<ScriptArray>(m, actor, u"Attached"), 0);
-            if (gone())
-                return true;
-
-            for (int32_t i = 0; i < Field<ScriptArray>(m, actor, u"Touching").count; i++)
-                if (ScriptObject* o = reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, actor, u"Touching").data)[i])
-                {
-                    bool mutual = false;
-                    ForList(m, *o, u"Touching", [&](ScriptObject& t) { mutual = mutual || &t == &actor; });
-                    if (!mutual)
-                        continue;
-                    EndTouch(m, state, actor, *o);
-                    i--;
-                    if (gone())
-                        return true;
-                }
-            if (Field<ScriptObject*>(m, actor, u"Owner"))
-            {
-                SetOwner(m, state, actor, nullptr);
-                if (gone())
-                    return true;
-            }
-            RemoveFromLevel(m, state, actor);
-            Field<bool>(m, actor, u"bDeleteMe") = true;
-            for (const char16_t* list : { u"Components", u"AllComponents" }) // 824AB0B8
-                ForList(m, actor, list, [&](ScriptObject& c) {
-                    if (Is(m, c, u"Engine.AudioComponent")) // function 336
-                        throw NotWritten("a sound whose actor goes");
-                    MarkGone(m, c);
-                });
-            ForList(m, actor, u"Components", [&](ScriptObject& c) { DetachComponent(m, state, c); }); // 824AB030
+    // 825F78F0, while the world's actors play
+    bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    {
+        ScriptObject* world = World(state);
+        if (!world || !Field<bool>(m, *world, u"bBegunPlay"))
+            throw NotWritten("removing an actor before the world plays");
+        if (Field<bool>(m, actor, u"bStatic") || Field<bool>(m, actor, u"bNoDelete"))
+            return false;
+        const auto gone = [&] { return Field<bool>(m, actor, u"bDeleteMe"); };
+        if (gone())
             return true;
+        constexpr uint8_t kAuthority = 3;
+        if (Field<uint8_t>(m, actor, u"Role") != kAuthority && !Field<bool>(m, actor, u"bNetTemporary"))
+            return false;
+        Refuse(m, actor, { u"Engine.PlayerController", u"SHGame.EntityBase", u"Engine.Pawn", u"Engine.NavigationPoint", u"Engine.Controller", u"SHGame.SHPickupFactory", u"IpDrv.WebConnection", u"IpDrv.WebServer",
+                           u"IpDrv.TcpLink", u"Engine.SplineActor", u"GameFramework.GameCrowdAgent", u"SHGame.SHPickupStack", u"Engine.ProcBuilding", u"SHGame.SHPickup", u"SHGame.SHTrigger", u"SHGame.SHTriggerVolume",
+                           u"Engine.RB_ConstraintActor", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.PhysXDestructiblePart", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.Terrain", u"Engine.ReverbVolume", u"Engine.PortalVolume",
+                           u"Engine.PostProcessVolume", u"Engine.EnvironmentVolume" },
+               "removing a special actor"); // functions 416, 600, 732, 780, 800
+        Field<bool>(m, actor, u"bPendingDelete") = true;
+        ForList(m, actor, u"GeneratedEvents", [&](ScriptObject& e) {
+            if (Is(m, e, u"Engine.SeqEvent_Destroyed"))
+                throw NotWritten("a level script that starts when an actor goes");
+        });
+        ForList(m, actor, u"Components", [&](ScriptObject& c) { // 82771D78
+            if (Is(m, c, u"Engine.RB_Handle") || Is(m, c, u"Engine.RB_Spring") || Is(m, c, u"Engine.SkeletalMeshComponent") || Is(m, c, u"Engine.ApexStaticDestructibleComponent") ||
+                (Is(m, c, u"Engine.PrimitiveComponent") && Field<ScriptObject*>(m, c, u"BodyInstance")))
+                throw NotWritten("the solid body of a component");
+        });
+        if (actor.state && actor.state->state)
+        {
+            m.Event(actor, u"EndState", ScriptName{}); // 823444E8
+            if (gone())
+                return true;
         }
+        m.Event(actor, u"Destroyed");
 
+        const Vector up{ 0.0f, 0.0f, 1.0f };
+        if (Field<ScriptObject*>(m, actor, u"Base"))
+        {
+            SetBase(m, actor, nullptr, up, nullptr, {}, true);
+            if (gone())
+                return true;
+        }
+        std::vector<ScriptObject*> attached;
+        ForList(m, actor, u"Attached", [&](ScriptObject& o) { attached.push_back(&o); });
+        for (ScriptObject* o : attached)
+            if (Field<ScriptObject*>(m, *o, u"Base") == &actor && !Field<bool>(m, *o, u"bDeleteMe"))
+                SetBase(m, *o, nullptr, up, nullptr, {}, true);
+        ResizeArray(ElementOf(m, actor, u"Attached"), Field<ScriptArray>(m, actor, u"Attached"), 0);
+        if (gone())
+            return true;
+
+        for (int32_t i = 0; i < Field<ScriptArray>(m, actor, u"Touching").count; i++)
+            if (ScriptObject* o = reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, actor, u"Touching").data)[i])
+            {
+                bool mutual = false;
+                ForList(m, *o, u"Touching", [&](ScriptObject& t) { mutual = mutual || &t == &actor; });
+                if (!mutual)
+                    continue;
+                EndTouch(m, state, actor, *o);
+                i--;
+                if (gone())
+                    return true;
+            }
+        if (Field<ScriptObject*>(m, actor, u"Owner"))
+        {
+            SetOwner(m, state, actor, nullptr);
+            if (gone())
+                return true;
+        }
+        RemoveFromLevel(m, state, actor);
+        Field<bool>(m, actor, u"bDeleteMe") = true;
+        for (const char16_t* list : { u"Components", u"AllComponents" }) // 824AB0B8
+            ForList(m, actor, list, [&](ScriptObject& c) {
+                if (Is(m, c, u"Engine.AudioComponent")) // function 336
+                    throw NotWritten("a sound whose actor goes");
+                MarkGone(m, c);
+            });
+        ForList(m, actor, u"Components", [&](ScriptObject& c) { DetachComponent(m, state, c); }); // 824AB030
+        return true;
+    }
+
+    namespace
+    {
         // Function 592 (82771CB8): the solid bodies of a new actor's components
         void MakeBodies(ScriptMachine& m, const EngineState& state, ScriptObject& actor)
         {

@@ -12,7 +12,7 @@ namespace Native
         if (m.Use(&object)->type)
             if (const auto it = object.type->by_name.find({ m.World().Names().Index(name), 0 }); it != object.type->by_name.end() && it->second->element_size == sizeof(T))
                 return *reinterpret_cast<T*>(object.data + it->second->offset);
-        throw NotWritten("an engine function on an object without its variable");
+        throw NotWritten("an engine function on an object without its variable " + std::string(name, name + std::char_traits<char16_t>::length(name)));
     }
 
     // The variables of a structure by name, for one inside a list or an object.
@@ -65,8 +65,13 @@ namespace Native
     void SetOwner(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* owner);       // 824A7F68
     void FindTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor);            // 824A6390, for actors that find nothing to touch
 
+    void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to);
+    void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore);
+    bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor);
+
     void RegisterCollision(ScriptMachine& machine, EngineState& state);
     void RegisterWorldChecks(ScriptMachine& machine, EngineState& state);
     void RegisterPhysics(ScriptMachine& machine, EngineState& state);
     void RegisterMoves(ScriptMachine& machine, EngineState& state);
+    void RegisterWaiting(ScriptMachine& machine);
 }

@@ -1,0 +1,351 @@
+// What time does to an actor: its Tick event, the code of its state and what that waits for, its timers, and its end.
+
+#include "components.h"
+#include "fields.h"
+
+#include <algorithm>
+
+namespace Native
+{
+    namespace
+    {
+        // The numbers of the engine functions that see whether the wait is over, in the original's table of instructions.
+        constexpr uint16_t kSleeping = 384, kFinishingAnimation = 385, kTurning = 509, kLanding = 528;
+        constexpr uint8_t kNone = 0, kFalling = 2, kInterpolating = 7, kRotating = 5; // of Actor.EPhysics
+        constexpr uint8_t kSimulatedProxy = 1, kAutonomousProxy = 2, kAuthority = 3;                   // of Actor.ENetRole
+        constexpr uint32_t kSimulatedState = 0x4;
+
+        StateFrame& Frame(ScriptObject& o)
+        {
+            if (!o.state)
+                throw ScriptError("an object without states waits");
+            return *o.state;
+        }
+
+        // Goes on waiting, or lets the code run on.
+        void Wait(ScriptMachine& m, ScriptObject& actor, float seconds)
+        {
+            StateFrame& f = Frame(actor);
+            switch (f.latent_action)
+            {
+            case kSleeping: // 826BE940
+            {
+                float& left = Field<float>(m, actor, u"LatentFloat");
+                left -= seconds;
+                if (double(left) < double(seconds) * 0.5)
+                    f.latent_action = 0;
+                return;
+            }
+            case kFinishingAnimation: // 824E8328
+            {
+                ScriptObject*& animation = Field<ScriptObject*>(m, actor, u"LatentSeqNode");
+                if (animation && Field<bool>(m, *animation, u"bPlaying") && Field<bool>(m, *animation, u"bRelevant"))
+                    return;
+                animation = nullptr;
+                f.latent_action = 0;
+                return;
+            }
+            case kLanding: // 82542B20
+            {
+                ScriptObject* pawn = Field<ScriptObject*>(m, actor, u"Pawn");
+                if (pawn && Field<uint8_t>(m, *pawn, u"Physics") != kFalling)
+                {
+                    f.latent_action = 0;
+                    return;
+                }
+                float& left = Field<float>(m, actor, u"LatentFloat");
+                left -= seconds;
+                if (!(left > 0.0f))
+                    m.Event(actor, u"LongFall");
+                return;
+            }
+            default: throw NotWritten("waiting for the engine function " + std::to_string(f.latent_action));
+            }
+        }
+    }
+
+    namespace
+    {
+        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+
+        void Refuse(ScriptMachine& m, ScriptObject& o, std::initializer_list<const char16_t*> special, const char* what)
+        {
+            for (const char16_t* cls : special)
+                if (Is(m, o, cls))
+                    throw NotWritten(what);
+        }
+
+        bool Gone(ScriptMachine& m, ScriptObject& actor) { return Field<bool>(m, actor, u"bDeleteMe"); }
+
+        // Function 48
+        bool IsLeaving(ScriptMachine& m, ScriptObject& o)
+        {
+            if (Is(m, o, u"Core.Component") || Is(m, o, u"Engine.SequenceObject")) // 82326E80, 826D2208: they leave with what has them
+                throw NotWritten("the timer of a component or a level script");
+            return o.pending_kill || (Is(m, o, u"Engine.Actor") && Gone(m, o)); // 823133B0, 823A6148
+        }
+
+        ScriptObject* At(const ScriptArray& list, int32_t i) { return reinterpret_cast<ScriptObject**>(list.data)[i]; }
+
+        // 82607A20
+        void RunTimers(ScriptMachine& m, ScriptObject& actor, float seconds)
+        {
+            ScriptArray& timers = Field<ScriptArray>(m, actor, u"Timers");
+            const auto timer = [&](int32_t i) { return InList(m, actor, u"Timers", timers, i); };
+            for (int32_t i = 0; i < timers.count; i++)
+                if (const Members t = timer(i); !t.Get<bool>(u"bPaused"))
+                    t.Get<float>(u"Count") = MulAdd(t.Get<float>(u"TimerTimeDilation"), seconds, t.Get<float>(u"Count"));
+            for (int32_t i = 0; i < timers.count; i++)
+            {
+                if (IsLeaving(m, actor))
+                    return;
+                bool over = true;
+                const Members t = timer(i);
+                ScriptObject* object = m.Use(t.Get<ScriptObject*>(u"TimerObj"));
+                const float rate = t.Get<float>(u"Rate");
+                if (rate != 0.0f && object && !IsLeaving(m, *object))
+                {
+                    float& count = t.Get<float>(u"Count");
+                    if (rate >= count)
+                        continue;
+                    const bool loop = t.Get<bool>(u"bLoop");
+                    int32_t calls = 1;
+                    if (loop)
+                        calls = int32_t(std::clamp(double(count / rate), -2147483648.0, 2147483647.0));
+                    const ScriptFunction* function = m.FindFunction(*object, t.Get<ScriptName>(u"FuncName"));
+                    if (function && loop)
+                    {
+                        count = float(double(count) - double(rate) * float(calls));
+                        over = false;
+                    }
+                    for (; function && calls > 0; calls--)
+                    {
+                        m.Event(*object, *function);
+                        if (IsLeaving(m, actor))
+                            continue;
+                        // The function may have changed the list.
+                        if (i >= timers.count)
+                            throw NotWritten("a timer that takes itself out of the list");
+                        if (timer(i).Get<float>(u"Rate") == 0.0f)
+                        {
+                            over = true;
+                            break;
+                        }
+                        if (timer(i).Get<float>(u"Count") == 0.0f) // set again
+                            over = false;
+                    }
+                }
+                if (over && !IsLeaving(m, actor))
+                    RemoveFromArray(ElementOf(m, actor, u"Timers"), timers, i--, 1);
+            }
+        }
+
+        // 82696928 (function 568)
+        void Interpolate(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+        {
+            const auto runs = [&](ScriptObject& o) {
+                const ScriptArray& actions = Field<ScriptArray>(m, o, u"LatentActions");
+                for (int32_t i = 0; i < actions.count; i++)
+                    if (ScriptObject* a = At(actions, i); a && Is(m, *a, u"Engine.SeqAct_Interp"))
+                        return true;
+                return false;
+            };
+            ScriptObject* controller = Is(m, actor, u"Engine.Pawn") ? Field<ScriptObject*>(m, actor, u"Controller") : nullptr; // 825D30D0
+            if (runs(actor) || (controller && runs(*controller)))
+                throw NotWritten("moving an actor along a track");
+            Field<Vector>(m, actor, u"Velocity") = {};
+            if (!Field<bool>(m, actor, u"bIsMoving"))
+                return;
+            MarkActor(m, state, actor, Change::Place); // 824AB558, 8271BB58
+            if (!Gone(m, actor) && !actor.pending_kill && !m.World().IsClassDefault(actor))
+                UpdateActorComponents(m, state, actor);
+            Field<bool>(m, actor, u"bIsMoving") = false;
+        }
+
+        // 8268A568 (function 496)
+        void Move(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+        {
+            Refuse(m, actor, { u"Engine.Pawn", u"GameFramework.GameCrowdAgent" }, "moving a pawn");
+            if (!Field<ScriptObject*>(m, actor, u"PhysicsVolume"))
+                throw NotWritten("an actor in no volume that is to move");
+            if (Field<uint8_t>(m, actor, u"Physics") != kInterpolating)
+                throw NotWritten("moving an actor by physics");
+            Interpolate(m, state, actor);
+            if (!Gone(m, actor) && Field<ScriptObject*>(m, actor, u"PendingTouch"))
+                throw NotWritten("an actor that is to be told of a touch later");
+        }
+
+        // 82616EB0
+        void TickEvent(ScriptMachine& m, ScriptObject& actor, float seconds) { m.Event(actor, u"Tick", seconds); }
+
+        // 82606190 (function 448)
+        void TickHere(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+        {
+            Refuse(m, actor, { u"Engine.SVehicle" }, "the tick of a vehicle");
+            TickEvent(m, actor, seconds);
+            RunState(m, actor, seconds);
+            RunTimers(m, actor, seconds);
+            float& life = Field<float>(m, actor, u"LifeSpan");
+            if (life != 0.0f)
+            {
+                life -= seconds;
+                if (life <= 0x1.a36e2ep-14f)
+                {
+                    RemoveActor(m, state, actor);
+                    return;
+                }
+            }
+            if (!Gone(m, actor) && Field<uint8_t>(m, actor, u"Physics") != kNone && Field<uint8_t>(m, actor, u"Role") != kAutonomousProxy)
+                Move(m, state, actor);
+        }
+
+        // Function 456: what the classes of the engine do besides.
+        void TickSpecial(ScriptMachine& m, ScriptObject& actor)
+        {
+            Refuse(m, actor,
+                   { u"Engine.EmitterPool", u"Engine.DynamicAnchor", u"Engine.PortalTeleporter", u"Engine.DecalManager", u"Engine.FracturedStaticMeshActor", u"Engine.KActor", u"Engine.Pawn", u"Engine.NxForceField",
+                     u"Engine.NxGenericForceFieldBrush", u"Engine.RB_CylindricalForceActor", u"Engine.RB_RadialForceActor", u"Engine.InteractiveFoliageActor", u"Engine.FluidSurfaceActor", u"GameFramework.GameCrowdAgent",
+                     u"GameFramework.GameCrowdForcePoint", u"GameFramework.GamePlayerController", u"OurGameFramework.OurGameReplicationInfo", u"SHGame.SHPoliceCarBase", u"SHGame.SHSimplePhysObject",
+                     u"SHGame.SkeletalMeshSocketDataActor", u"SHGame.SHPawnFootStepsManager", u"SHGame.SHPickup", u"SHGame.SHTrigger" },
+                   "the special tick of a class");
+            if (Field<bool>(m, actor, u"bCallRigidBodyWakeEvents") && Field<ScriptObject*>(m, actor, u"CollisionComponent")) // 826068A0
+                throw NotWritten("a solid body that falls asleep");
+            if (Is(m, actor, u"Engine.MatineeActor")) // 825D2E80
+            {
+                if (Field<uint8_t>(m, actor, u"Role") < kAuthority)
+                    throw NotWritten("a film that another machine plays");
+            }
+            else if (Is(m, actor, u"Engine.InterpActor")) // 825D2F00
+            {
+                if (Field<bool>(m, actor, u"bMonitorMover"))
+                    throw NotWritten("an elevator that paths wait for");
+                Field<float>(m, actor, u"MaxZVelocity") = 0.0f;
+            }
+            else if (Is(m, actor, u"Engine.SkeletalMeshActor") && Field<ScriptArray>(m, actor, u"ControlTargets").count > 0) // 8271BAA0
+                throw NotWritten("a skeleton that turns towards something");
+        }
+
+        // 82606E68
+        bool Tick(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+        {
+            Field<bool>(m, actor, u"bTicked") = state.ticked;
+            if (state.engine && Field<bool>(m, *state.engine, u"HACK_UseTickFrequency") && (Field<float>(m, actor, u"TickFrequency") != 0.0f || Field<float>(m, actor, u"TickFrequencyAtEndDistance") > 0.0f))
+                throw NotWritten("an actor that is not ticked every time");
+            if (Field<uint8_t>(m, actor, u"RemoteRole") == kAutonomousProxy)
+                throw NotWritten("an actor that a player on another machine moves");
+            const uint8_t role = Field<uint8_t>(m, actor, u"Role");
+            if (role > kSimulatedProxy)
+                TickHere(m, state, actor, seconds);
+            else if (role == kSimulatedProxy)
+                throw NotWritten("an actor that another machine moves");
+            else if (const uint8_t physics = Field<uint8_t>(m, actor, u"Physics"); !Gone(m, actor) && (physics == kFalling || (physics >= kRotating && physics <= kInterpolating)))
+                Move(m, state, actor);
+            if (Gone(m, actor))
+                return true;
+            TickSpecial(m, actor);
+            if (bool& outside = Field<bool>(m, actor, u"bComponentOutsideWorld"))
+            {
+                m.Event(actor, u"OutsideWorldBounds");
+                SetCollision(m, state, actor, false, false, Field<bool>(m, actor, u"bIgnoreEncroachers"));
+                SetPhysics(m, state, actor, kNone);
+                outside = false;
+            }
+            return true;
+        }
+
+        // 82B2C320 and its function 908
+        void TickEntity(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+        {
+            Refuse(m, actor, { u"SHGame.Door", u"SHGame.EdgeActor_Fall", u"SHGame.PushableObject", u"SHGame.SmashableActor", u"SHGame.ObjectCaster", u"SHGame.Radio", u"SHGame.TalkPrompt" }, "the tick of a thing to use");
+            if (Is(m, actor, u"SHGame.ActionPoint2")) // 82B1C8C8
+            {
+                if (Field<int32_t>(m, actor, u"m_ActiveCompIndex") != -1)
+                    throw NotWritten("the tick of an action in use");
+            }
+            else if (Is(m, actor, u"SHGame.SHMapEntity")) // 82ACE248
+            {
+                ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent");
+                if (!c || !Is(m, *c, u"Engine.CylinderComponent"))
+                    throw ScriptError("a thing on the map without its cylinder");
+                if (bool& hidden = Field<bool>(m, *c, u"HiddenEditor"); !hidden)
+                {
+                    hidden = true;
+                    MarkComponent(m, state, *c, Change::Everything);
+                }
+            }
+        }
+
+        // Whether one of the actor's events is of a class and may still happen.
+        bool Expects(ScriptMachine& m, ScriptObject& actor, const char16_t* cls)
+        {
+            const ScriptArray& events = Field<ScriptArray>(m, actor, u"GeneratedEvents");
+            for (int32_t i = 0; i < events.count; i++)
+                if (ScriptObject* e = At(events, i); e && Is(m, *e, cls) && Field<bool>(m, *e, u"bEnabled"))
+                    if (const int32_t most = Field<int32_t>(m, *e, u"MaxTriggerCount"); most == 0 || Field<int32_t>(m, *e, u"TriggerCount") < most)
+                        return true;
+            return false;
+        }
+    }
+
+    bool TickActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+    {
+        Refuse(m, actor,
+               { u"Engine.Controller", u"Engine.Pawn", u"Engine.RB_Thruster", u"GameFramework.GameCrowdAgent", u"GameFramework.GameCrowdPopulationManager", u"IpDrv.InternetLink", u"OurGameFramework.EmitterSound",
+                 u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHGameInfo", u"SHGame.SHNavigationPointDoor", u"SHGame.SHPointLightSpawnable", u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker",
+                 u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSceneRainActor", u"SHGame.SHSunActor", u"SHGame.SHUVLightActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume", u"SHGame.SHMaterialModifyingVolume",
+                 u"SHGame.SHRainOcclusionActor", u"SHGame.SHShowerVolume", u"SHGame.SHMenuFluidSurfaceActor", u"SHGame.SHVolumetricActor", u"SHGame.SHFlamableActorBase", u"SHGame.SHFlamableActor" },
+               "the tick of a class");
+        if (!Tick(m, state, actor, seconds))
+            return false;
+        if (Is(m, actor, u"SHGame.EntityBase"))
+            TickEntity(m, state, actor);
+        else if (Is(m, actor, u"SHGame.SHTriggerVolume")) // 82C3CD98
+        {
+            if (ScriptObject* director = Field<ScriptObject*>(m, actor, u"m_Director"))
+                Field<Rotator>(m, actor, u"m_Rot") = Field<Rotator>(m, *director, u"Rotation");
+            if (Expects(m, actor, u"SHGame.SeqEvent_LineOfSight")) // 82C119D8
+                throw NotWritten("whether a player sees a place");
+        }
+        else if (Is(m, actor, u"Engine.Emitter") && Field<ScriptObject*>(m, actor, u"ParticleSystemComponent")) // 828A6008
+        {
+            const ScriptArray& events = Field<ScriptArray>(m, actor, u"GeneratedEvents");
+            for (int32_t i = 0; i < events.count; i++)
+                if (ScriptObject* e = At(events, i); e && Is(m, *e, u"Engine.SeqEvent_ParticleEvent"))
+                    throw NotWritten("a level script that waits for particles");
+        }
+        return true;
+    }
+
+    void RunState(ScriptMachine& m, ScriptObject& actor, float seconds)
+    {
+        m.Use(&actor);
+        if (!actor.state || actor.state->next == StateFrame::kNoCode)
+            return;
+        if (Field<uint8_t>(m, actor, u"Role") < kAuthority && !(actor.state->state->definition->flags & kSimulatedState))
+            return;
+        const bool& gone = Field<bool>(m, actor, u"bDeleteMe");
+        if (gone || actor.pending_kill)
+            return;
+        if (actor.state->latent_action != 0)
+            Wait(m, actor, seconds);
+        m.RunStateCode(actor, [&] { return gone; });
+    }
+
+    void RegisterWaiting(ScriptMachine& machine)
+    {
+        machine.Register(u"Engine.Actor.Sleep", [](NativeCall& call) { // 825AB388
+            Frame(*call.self).latent_action = kSleeping;
+            Field<float>(call.machine, *call.self, u"LatentFloat") = call.Get<float>(0);
+        });
+        machine.Register(u"Engine.Actor.FinishAnim", [](NativeCall& call) { // 825AB420
+            Frame(*call.self).latent_action = kFinishingAnimation;
+            Field<ScriptObject*>(call.machine, *call.self, u"LatentSeqNode") = call.Get<ScriptObject*>(0);
+        });
+        machine.Register(u"Engine.Controller.FinishRotation", [](NativeCall& call) { Frame(*call.self).latent_action = kTurning; }); // 8259B138
+        machine.Register(u"Engine.Controller.WaitForLanding", [](NativeCall& call) { // 82542A60
+            Field<float>(call.machine, *call.self, u"LatentFloat") = call.Get<float>(0, 4.0f);
+            if (ScriptObject* pawn = Field<ScriptObject*>(call.machine, *call.self, u"Pawn"); pawn && Field<uint8_t>(call.machine, *pawn, u"Physics") == kFalling)
+                Frame(*call.self).latent_action = kLanding;
+        });
+    }
+}
