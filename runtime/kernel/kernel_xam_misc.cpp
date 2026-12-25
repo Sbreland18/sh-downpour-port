@@ -909,3 +909,42 @@ PPC_FUNC(__imp__XamVoiceSubmitPacket)
     IMPORT_ENTER(XamVoiceSubmitPacket);
     ctx.r3.u64 = 0;
 }
+
+// HRESULT XamUserGetDeviceContext(u32 user, u32 device type, u32* context), as Xenia: the context
+// is 0, with success for user 0 and "not connected" for the others. sub_83043A20 asks for the
+// voice device (type 1) of each user and takes a failure as 0.
+PPC_FUNC(__imp__XamUserGetDeviceContext)
+{
+    (void)base;
+    IMPORT_ENTER(XamUserGetDeviceContext);
+    if (ctx.r5.u32 != 0)
+        GuestMemory::Write32(ctx.r5.u32, 0);
+    const uint32_t user = ctx.r3.u32;
+    ctx.r3.u64 = user == 0 || (user & 0xFF) == 0xFF ? 0 : 0x8007048F;
+}
+
+// BOOL XamVoiceIsActiveProcess() -> 0: this title does not own a voice device (Xenia); see
+// XamVoiceCreate.
+PPC_FUNC(__imp__XamVoiceIsActiveProcess)
+{
+    (void)base;
+    IMPORT_ENTER(XamVoiceIsActiveProcess);
+    ctx.r3.u64 = 0;
+}
+
+// VERIFIED_NOOP: XNotifyPositionUI(position) places the console's own pop-ups, which do not exist
+// here. The caller (0x829E6340) does not read a result.
+PPC_FUNC(__imp__XNotifyPositionUI)
+{
+    (void)base;
+    IMPORT_ENTER(XNotifyPositionUI);
+}
+
+// u32 XGetVideoCapabilities() -> 0: no stereoscopic 3D output. sub_829CB288 tests bit 0
+// (829CB36C clrlwi r7,r3,31) and bit 4 (829CB390 rlwinm r11,r3,0,27,27) for its 3D modes.
+PPC_FUNC(__imp__XGetVideoCapabilities)
+{
+    (void)base;
+    IMPORT_ENTER(XGetVideoCapabilities);
+    ctx.r3.u64 = 0;
+}

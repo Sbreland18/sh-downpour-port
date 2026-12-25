@@ -4,7 +4,7 @@
 // import stubs, and the watchdog report.
 //
 // Options: [path\to\default_unpacked.xex] [--log boot.log] [--timeout seconds] [--trace]
-//          [--game-dir source/extracted] [--save-dir dir] [--mods-dir dir] [--watch hexaddr] [--dump [*]hexaddr[+off][:count]]...
+//          [--game-dir source/downpour/game] [--save-dir dir] [--mods-dir dir] [--watch hexaddr] [--dump [*]hexaddr[+off][:count]]...
 //          [--trace-call hexaddr]... [--trace-lr hexaddr]... [--trace-lr-unique] [--exit-after-swaps N] [--exit-on-open text] [--census-registers]
 //          [--press [PLAYER:]BUTTON[+BUTTON]@seconds[:hold]]... (debug input script, kernel_input.cpp)
 //          [--mouse DX,DY@seconds[:over]]... (debug mouse motion in counts, kernel_input.cpp)
@@ -164,7 +164,7 @@ int Runner::Load(int argc, char** argv, const char* runner_name, uint32_t defaul
     std::string xex = "source/default_unpacked.xex";
     std::string log_path;
     uint32_t timeout_s = default_timeout_s;
-    std::string game_dir = "source/extracted";
+    std::string game_dir = "source/downpour/game";
     std::filesystem::path mods_dir; // default: mods\<disc>\ next to the executable, if it exists
     uint32_t watch = 0;
     std::string launch_data; // --launch-data FILE: what the previous executable passed (XamLoaderLaunchTitle)

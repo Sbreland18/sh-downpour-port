@@ -415,3 +415,23 @@ PPC_FUNC(__imp__XAudioGetVoiceCategoryVolume)
         GuestMemory::Write32(ctx.r4.u32, std::bit_cast<uint32_t>(1.0f));
     ctx.r3.u64 = STATUS_SUCCESS;
 }
+
+// NTSTATUS XAudioGetSpeakerConfig(u32* config) -> 0x00010001, as Xenia (5.1). sub_82D742C0 tests
+// only bit 31 of it (82D7430C rlwinm r11,r11,0,0,0) to pick the driver's channel format.
+PPC_FUNC(__imp__XAudioGetSpeakerConfig)
+{
+    (void)base;
+    IMPORT_ENTER(XAudioGetSpeakerConfig);
+    if (ctx.r3.u32 != 0)
+        GuestMemory::Write32(ctx.r3.u32, 0x00010001);
+    ctx.r3.u64 = STATUS_SUCCESS;
+}
+
+// VERIFIED_NOOP: XAudioEnableDucker(enable) lowers the game's sound under voice chat, which the
+// port does not have. The caller (0x83046274) does not read a result.
+PPC_FUNC(__imp__XAudioEnableDucker)
+{
+    (void)base;
+    IMPORT_ENTER(XAudioEnableDucker);
+    ctx.r3.u64 = STATUS_SUCCESS;
+}

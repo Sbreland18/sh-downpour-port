@@ -44,5 +44,16 @@ int main()
     const uint32_t a = GuestMemory::PhysicalAlloc(0xA0000000, 0x1000, 0x1000, phys, phys + 0xFFF);
     Expect(a == 0xA0000000 + phys && GuestMemory::PhysicalToGuest(phys + 0x10) == a + 0x10, "PhysicalToGuest finds the new view");
     Expect(GuestMemory::PhysicalToGuest(phys + 0x1000) == 0, "PhysicalToGuest stops at the allocation's end");
+
+    // 4 KB and 64 KB virtual pages in separate ranges.
+    const uint32_t s4 = GuestMemory::AllocSmallPages(0x5000), s64 = GuestMemory::Alloc(0x10000, 0x10000);
+    uint32_t start = 0, size = 0;
+    Expect(s4 >= GuestMemory::kSmallPageBegin && s4 + 0x5000 <= 0x40000000 && (s4 & 0xFFF) == 0, "4 KB pages lie below 0x40000000");
+    Expect((s64 & 0xC0000000) == 0x40000000, "64 KB pages lie at 0x40000000");
+    Expect(GuestMemory::FindAllocation(s4 + 0x4FFF, &start, &size) && start == s4 && size == 0x5000, "4 KB pages are found");
+    Expect(!GuestMemory::AllocAt(s4 + 0x1000, 0x1000), "4 KB pages in use are not handed out again");
+    GuestMemory::Write32(s4, 1);
+    Expect(GuestMemory::Free(s4) == 0x5000 && GuestMemory::Read32(s4) == 0, "4 KB pages are freed and zeroed");
+    Expect(GuestMemory::AllocAt(s4, 0x1000) && GuestMemory::Free(s4) == 0x1000, "4 KB pages at a given address");
     return g_failures == 0 ? 0 : 1;
 }

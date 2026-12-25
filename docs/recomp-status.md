@@ -36,4 +36,4 @@ Windows 11, clang-cl 23.1.5, CMake 4.4.4, `RelWithDebInfo`:
 | Windows host-only (`build/host`) | 0 | 15 of 15 |
 | Linux host-only | not run yet | not run yet |
 
-No test runs the game yet. The recompiled code compiles and links; it has not been executed.
+These are the results at the end of Phase 0. The code has since run up to the main menu: [phase1-boot.md](phase1-boot.md).

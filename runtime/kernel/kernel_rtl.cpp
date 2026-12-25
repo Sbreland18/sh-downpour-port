@@ -403,6 +403,23 @@ PPC_FUNC(__imp__XexGetModuleHandle)
     ctx.r3.u64 = handle != 0 ? 0 : 0xC0000135; // STATUS_DLL_NOT_FOUND for any named module
 }
 
+// NTSTATUS XexLoadImage(const char* name, u32 flags, u32 min version, HANDLE* module): no other
+// module can be loaded -> *module = 0 and STATUS_DLL_NOT_FOUND, as XexGetModuleHandle. The title asks
+// for "xam.xex" (sub_8303F0E0, optional functions by ordinal): 8303F114 cmplwi r3,0 / 8303F118 beq
+// skips them all when there is no module; sub_82D30078 and sub_82D30608 only do so to leave 3D output.
+PPC_FUNC(__imp__XexLoadImage)
+{
+    (void)base;
+    IMPORT_ENTER(XexLoadImage);
+    std::string name;
+    for (uint32_t a = ctx.r3.u32; a != 0 && name.size() < 64 && GuestMemory::Base()[a] != 0; a++)
+        name += char(GuestMemory::Base()[a]);
+    LOG_KERNEL(INFO, "XexLoadImage \"%s\": not available (lr=%08X)", name.c_str(), uint32_t(ctx.lr));
+    if (ctx.r6.u32 != 0)
+        GuestMemory::Write32(ctx.r6.u32, 0);
+    ctx.r3.u64 = 0xC0000135;
+}
+
 // NTSTATUS XexGetModuleSection(HANDLE module, const char* name, void** data, u32* size), after
 // Xenia (UserModule::GetSection): the title module's XEX_HEADER_RESOURCE_INFO entry whose
 // 8-character name matches -> *data = its guest address, *size = its size, STATUS_SUCCESS;

@@ -115,6 +115,8 @@ namespace
     constexpr uint32_t PM4_REG_TO_MEM = 0x3E;
     constexpr uint32_t PM4_EVENT_WRITE = 0x46;
     constexpr uint32_t PM4_EVENT_WRITE_EXT = 0x5A;
+    constexpr uint32_t PM4_EVENT_WRITE_ZPD = 0x5B;
+    constexpr uint32_t kRegRbSampleCountAddr = 0x2325; // Xenia register_table.inc; see EVENT_WRITE_ZPD
     constexpr uint32_t PM4_SET_BIN_MASK_LO = 0x60;
     constexpr uint32_t PM4_SET_BIN_MASK_HI = 0x61;
     constexpr uint32_t PM4_SET_BIN_SELECT_LO = 0x62;
@@ -301,6 +303,8 @@ namespace
                             (d3 >> 1) & 0xFFF, signed6(d3 >> 13), d1 & 0xFFFFF000, draw);
             }
         }
+
+        uint32_t zpass_samples = 0; // EVENT_WRITE_ZPD
 
         void WriteMemory(uint32_t address_and_endian, uint32_t value)
         {
@@ -567,6 +571,23 @@ namespace
                 for (uint32_t k = 1; k < n; k++)
                     WriteMemory(rd(at + 1) + 4 * (k - 1), rd(at + 1 + k));
                 break;
+            case PM4_EVENT_WRITE_ZPD:
+            {
+                // Occlusion query sample. sub_82D2B370 sets register 0x2325 to the physical address
+                // of a 32-byte counter block and sends (0xC0005B00, 21): block + 32 at the start of
+                // a query, block + 0 at its end, where D3D first stores 0xFFFFFEED at +16 and +20.
+                // sub_82D14A40 polls until those change (82D14B70 cmpwi cr6,r10,-275), then takes
+                // (+16) + (+20) - (+48) - (+52), little-endian. Samples are not counted yet: the
+                // counter only rises by a fixed step, so every query reports "visible".
+                WriteRegister(kRegVgtEventInitiator, rd(at + 1) & 0x3F);
+                const uint32_t block = ReadRegister(kRegRbSampleCountAddr) & ~3u;
+                zpass_samples += 1000;
+                // total A/B, z fail A/B, z pass A/B, stencil fail A/B
+                const uint32_t counts[8] = {zpass_samples, 0, 0, 0, zpass_samples, 0, 0, 0};
+                for (uint32_t k = 0; k < 8; k++)
+                    WriteMemory(block + 4 * k, counts[k]);
+                break;
+            }
             case PM4_EVENT_WRITE_SHD:
                 WriteMemory(rd(at + 2), rd(at + 3));
                 g_fences.fetch_add(1);

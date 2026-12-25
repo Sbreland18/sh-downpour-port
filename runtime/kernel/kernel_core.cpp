@@ -108,7 +108,8 @@ PPC_FUNC(__imp__NtAllocateVirtualMemory)
     }
     else
     {
-        addr = GuestMemory::Alloc(size, page);
+        // 4 KB and 64 KB pages come from separate address ranges, as on the console.
+        addr = (type & MEM_LARGE_PAGES_X) ? GuestMemory::Alloc(size, page) : GuestMemory::AllocSmallPages(size, page);
     }
 
     if (addr == 0)
@@ -721,7 +722,7 @@ PPC_FUNC(__imp__NtQueryVirtualMemory)
     }
     else if (GuestMemory::FindAllocation(addr, &start, &size))
         found = true;
-    else if (addr >= GuestMemory::kHeapBegin && addr < GuestMemory::kHeapEnd)
+    else if (addr >= GuestMemory::kSmallPageBegin && addr < GuestMemory::kHeapEnd)
     {
         start = addr & ~0xFFFu, size = 0x1000, protect = 0, state = 0x10000;
         found = true;
@@ -1141,4 +1142,105 @@ PPC_FUNC(__imp__XamLoaderLaunchTitle)
         Kernel::EndProcess(0);
     LOG_KERNEL(ERROR, "XamLoaderLaunchTitle: the other executable could not be started; exiting");
     Kernel::EndProcess(6);
+}
+
+// ---------------------------------------------------------------------------------------
+// Interlocked singly linked lists. The push is compiled into the title (sub_8326E9B0), which
+// gives the 8-byte header: be32 next, be16 depth, be16 sequence.
+//   8326E9BC ldarx r6,0,r5 / rldicl r3,r6,32,32 (old next) / stw r3,0(r4) (entry->next)
+//   addis r7,r6,1 (depth + 1) / addi r6,r6,1 (sequence + 1) / rldimi r6,r4,32,0 / stdcx.
+// The recompiled ldarx/stdcx. is a host compare-and-swap on the same 8 bytes, so these are too.
+// ---------------------------------------------------------------------------------------
+
+namespace
+{
+    std::atomic_ref<uint64_t> SListHeader(uint32_t list)
+    {
+        return std::atomic_ref<uint64_t>(*reinterpret_cast<uint64_t*>(GuestMemory::Base() + list));
+    }
+}
+
+// SLIST_ENTRY* InterlockedPopEntrySList(SLIST_HEADER* list) -> first entry, or 0 when empty.
+PPC_FUNC(__imp__InterlockedPopEntrySList)
+{
+    (void)base;
+    IMPORT_ENTER(InterlockedPopEntrySList);
+    const std::atomic_ref<uint64_t> header = SListHeader(ctx.r3.u32);
+    uint64_t raw = header.load(std::memory_order_acquire);
+    for (;;)
+    {
+        const uint64_t value = __builtin_bswap64(raw);
+        const uint32_t entry = uint32_t(value >> 32);
+        if (entry == 0)
+        {
+            ctx.r3.u64 = 0;
+            return;
+        }
+        // The sequence changes with every pop as well, so an entry that was popped and pushed
+        // back between the load and the swap cannot be mistaken for the old list.
+        const uint32_t depth = uint32_t(value >> 16) & 0xFFFF, sequence = uint32_t(value) & 0xFFFF;
+        const uint64_t next = (uint64_t(GuestMemory::Read32(entry)) << 32) | (uint64_t((depth - 1) & 0xFFFF) << 16) |
+                              ((sequence + 1) & 0xFFFF);
+        if (header.compare_exchange_weak(raw, __builtin_bswap64(next), std::memory_order_acq_rel, std::memory_order_acquire))
+        {
+            ctx.r3.u64 = entry;
+            return;
+        }
+    }
+}
+
+// SLIST_ENTRY* InterlockedFlushSList(SLIST_HEADER* list) -> the whole chain; the list is left empty.
+PPC_FUNC(__imp__InterlockedFlushSList)
+{
+    (void)base;
+    IMPORT_ENTER(InterlockedFlushSList);
+    const std::atomic_ref<uint64_t> header = SListHeader(ctx.r3.u32);
+    uint64_t raw = header.load(std::memory_order_acquire);
+    uint64_t value;
+    do
+        value = __builtin_bswap64(raw);
+    while (!header.compare_exchange_weak(raw, __builtin_bswap64((value + 1) & 0xFFFF), std::memory_order_acq_rel,
+                                         std::memory_order_acquire));
+    ctx.r3.u64 = value >> 32;
+}
+
+// void KeInitializeDpc(KDPC* dpc, routine, context), after Xenia: be16 type 0x13, two processor
+// bytes, a list entry (+4), routine (+0xC), context (+0x10), two arguments (+0x14, +0x18).
+// sub_82D2B178 passes `addi r3,r30,-36` and then stores the processor itself:
+// 82D2B2F0 stb r11,-33(r30), byte +3.
+PPC_FUNC(__imp__KeInitializeDpc)
+{
+    (void)base;
+    IMPORT_ENTER(KeInitializeDpc);
+    const uint32_t dpc = ctx.r3.u32;
+    for (uint32_t k = 0; k < 0x1C; k += 4)
+        GuestMemory::Write32(dpc + k, 0);
+    GuestMemory::Write16(dpc, 0x13);
+    GuestMemory::Write32(dpc + 0x0C, ctx.r4.u32);
+    GuestMemory::Write32(dpc + 0x10, ctx.r5.u32);
+}
+
+// VERIFIED_NOOP: FscSetCacheElementCount(device type, count) sizes the console's file cache;
+// the host's file system does its own caching. 0 = success, as Xenia.
+PPC_FUNC(__imp__FscSetCacheElementCount)
+{
+    (void)base;
+    IMPORT_ENTER(FscSetCacheElementCount);
+    ctx.r3.u64 = X_STATUS_SUCCESS;
+}
+
+// void* MmMapIoSpace(u32 kind, physical address, u32 size, u32 protect) -> an address for the same
+// memory. sub_82D4E880 maps each XMA context uncached: 82D4E904 lwz r3,0(r30) (the context) /
+// bl MmGetPhysicalAddress / 82D4E910 li r6,1028 / li r5,64 / li r3,2 / bl MmMapIoSpace /
+// 82D4E920 stw r3,92(r31). Host memory is coherent, so the normal view serves (Xenia returns the
+// address it was given).
+PPC_FUNC(__imp__MmMapIoSpace)
+{
+    (void)base;
+    IMPORT_ENTER(MmMapIoSpace);
+    const uint32_t phys = ctx.r4.u32;
+    const uint32_t guest = GuestMemory::PhysicalToGuest(phys);
+    if (guest == 0)
+        LOG_KERNEL(WARN, "MmMapIoSpace: physical 0x%08X is not allocated (lr=%08X)", phys, uint32_t(ctx.lr));
+    ctx.r3.u64 = guest;
 }

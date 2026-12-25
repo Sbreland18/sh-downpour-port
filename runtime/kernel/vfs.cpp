@@ -12,7 +12,7 @@
 
 namespace
 {
-    std::filesystem::path g_game_dir = "source/extracted";
+    std::filesystem::path g_game_dir = "source/downpour/game";
     std::filesystem::path g_save_dir;
     std::filesystem::path g_mods_dir;
     std::mutex g_mods_mutex;

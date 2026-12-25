@@ -40,6 +40,7 @@ namespace
     constexpr uint32_t X_STATUS_INVALID_INFO_CLASS = 0xC0000003;
     constexpr uint32_t X_STATUS_INFO_LENGTH_MISMATCH = 0xC0000004;
     constexpr uint32_t X_STATUS_INVALID_HANDLE = 0xC0000008;
+    constexpr uint32_t X_STATUS_INVALID_PARAMETER = 0xC000000D;
     constexpr uint32_t X_STATUS_END_OF_FILE = 0xC0000011;
     constexpr uint32_t X_STATUS_ACCESS_DENIED = 0xC0000022;
     constexpr uint32_t X_STATUS_OBJECT_NAME_NOT_FOUND = 0xC0000034;
@@ -470,6 +471,10 @@ PPC_FUNC(__imp__NtQueryInformationFile)
     case X_FileNetworkOpenInformation: needed = 0x38; break;
     case X_FileStandardInformation: needed = 0x18; break;
     case X_FilePositionInformation: needed = 0x08; break;
+    case 26: // XFileSectorInformation: a host file has no disc sector. The caller (sub_83000148)
+             // turns a failure into -1, "unknown", which only drops the sort by disc position.
+        ctx.r3.u64 = X_STATUS_INVALID_PARAMETER;
+        return;
     default:
         LOG_KERNEL(WARN, "NtQueryInformationFile %s: class %u not implemented (lr=%08X)", file->guest_path.c_str(),
                    info_class, uint32_t(ctx.lr));

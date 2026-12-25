@@ -63,6 +63,12 @@ namespace GuestMemory
     constexpr uint32_t kHeapBegin = 0x40000000;
     constexpr uint32_t kHeapEnd = 0x7F000000;
     uint32_t Alloc(uint32_t size, uint32_t align = 16);
+    // Virtual memory in 4 KB pages, in [kSmallPageBegin, kHeapBegin): the console keeps 4 KB and
+    // 64 KB virtual pages in separate ranges, and Downpour's allocator tells them apart by address
+    // (sub_829C56B0: 829C56DC rlwinm r11,r4,0,0,1; 829C56E0 lis r10,16384; 829C56E4 cmplw).
+    // AllocAt, Free and FindAllocation serve both ranges. The first 64 KB stay unused.
+    constexpr uint32_t kSmallPageBegin = 0x00010000;
+    uint32_t AllocSmallPages(uint32_t size, uint32_t align = 0x1000);
     // Allocate exactly [addr, addr+size) if it is entirely free. Returns false otherwise.
     bool AllocAt(uint32_t addr, uint32_t size);
     // Free the allocation starting at `addr`; returns its size (0 if `addr` is not an allocation start).

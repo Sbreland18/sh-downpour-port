@@ -26,6 +26,11 @@ namespace
 {
     uint8_t* g_base = nullptr;
     RangeHeap g_virtual(GuestMemory::kHeapBegin, GuestMemory::kHeapEnd);
+    RangeHeap g_virtual_small(GuestMemory::kSmallPageBegin, GuestMemory::kHeapBegin);
+    RangeHeap& VirtualHeapFor(uint32_t addr)
+    {
+        return addr < GuestMemory::kHeapBegin ? g_virtual_small : g_virtual;
+    }
     // Physical memory offsets [0, 512 MB). 0xA0000000/0xC0000000 alias each other (Init);
     // the 0xE0000000 view maps the same memory one page on (guest 0xE0000000 + x = physical x + 0x1000).
     RangeHeap g_physical(0, GuestMemory::kPhysicalSize);
@@ -358,14 +363,27 @@ namespace GuestMemory
         return addr;
     }
 
+    uint32_t AllocSmallPages(uint32_t size, uint32_t align)
+    {
+        if (size == 0)
+            size = 1;
+        uint32_t addr = 0;
+        if (!g_virtual_small.Alloc(size, align, kSmallPageBegin, kHeapBegin - 1, &addr))
+        {
+            LOG_KERNEL(ERROR, "Guest 4 KB page range exhausted (request 0x%X, align 0x%X)", size, align);
+            return 0;
+        }
+        return addr;
+    }
+
     bool AllocAt(uint32_t addr, uint32_t size)
     {
-        return g_virtual.AllocAt(addr, size);
+        return VirtualHeapFor(addr).AllocAt(addr, size);
     }
 
     uint32_t Free(uint32_t addr)
     {
-        const uint32_t size = g_virtual.Free(addr);
+        const uint32_t size = VirtualHeapFor(addr).Free(addr);
         if (size != 0)
             memset(g_base + addr, 0, size);
         return size;
@@ -373,7 +391,7 @@ namespace GuestMemory
 
     bool FindAllocation(uint32_t addr, uint32_t* start, uint32_t* size)
     {
-        return g_virtual.Find(addr, start, size);
+        return VirtualHeapFor(addr).Find(addr, start, size);
     }
 
     uint32_t PhysicalAlloc(uint32_t view_base, uint32_t size, uint32_t align, uint32_t min_phys, uint32_t max_phys)

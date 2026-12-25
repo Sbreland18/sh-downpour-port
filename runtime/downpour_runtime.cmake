@@ -896,10 +896,26 @@ if(Python3_Interpreter_FOUND)
 endif()
 endif() # DOWNPOUR_FIRST_INSTANCE
 
-# The tests that run the title (boot_reaches_main_loop, boot_reaches_front_end, title_screen_renders,
-# level_renders, level_renders_vulkan) come with Phases 1 and 2, from this title's own files, swap
-# numbers and menu presses. Each needs its own scratch save, mods and config folders (CLAUDE.md 2) and
-# SKIP_RETURN_CODE 77 for a machine without the game data.
+# Tests that run the title. They need the local game data (never committed); without it the runner
+# exits with 77 and ctest reports them as skipped. Each has its own scratch save folder, so they can
+# run at the same time. title_screen_renders, level_renders and level_renders_vulkan come with Phase 2.
+if(DOWNPOUR_GAME_CODE)
+    set(DOWNPOUR_TEST_DIR "${CMAKE_CURRENT_BINARY_DIR}/${DOWNPOUR_GAME}")
+    file(MAKE_DIRECTORY "${DOWNPOUR_TEST_DIR}/test_mods") # scratch, empty
+    foreach(milestone main_loop front_end)
+        if(milestone STREQUAL "main_loop")
+            set(stop --timeout 60 --exit-after-swaps 300)
+        else()
+            set(stop --timeout 90 --exit-on-open "01_front_start") # the main menu's level (docs/phase1-boot.md)
+        endif()
+        add_test(NAME boot_reaches_${milestone}
+            COMMAND ${DOWNPOUR_GAME_NAME}Headless "${DOWNPOUR_XEX_FILE}" --game-dir "${DOWNPOUR_DATA_DIR}/game"
+                    --save-dir "${DOWNPOUR_TEST_DIR}/test_save_${milestone}" --mods-dir "${DOWNPOUR_TEST_DIR}/test_mods"
+                    --log "${DOWNPOUR_TEST_DIR}/test_boot_${milestone}.log" ${stop})
+        set_tests_properties(boot_reaches_${milestone} PROPERTIES
+            SKIP_RETURN_CODE 77 TIMEOUT 150 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    endforeach()
+endif()
 if(DOWNPOUR_FIRST_INSTANCE)
 
 # Dynamic-range presets (audio/dynamic_range.h): portable, no game data needed.
