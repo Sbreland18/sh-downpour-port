@@ -423,6 +423,13 @@ int main()
         Expect(flag(*made, u"bTickIsDisabled") && state.levels[0].without_tick.size() == 1 && state.levels[0].with_tick.size() == moving, "time stops for an actor");
         act(*made, u"Freeze", false, none);
         Expect(!flag(*made, u"bTickIsDisabled") && state.levels[0].without_tick.empty() && state.levels[0].with_tick.size() == moving, "and goes on");
+        flag(*made, u"bTickIsDisabled") = true;
+        std::erase(state.levels[0].with_tick, made);
+        act(*made, u"Freeze", false, none);
+        Expect(state.levels[0].with_tick.size() == moving && state.levels[0].with_tick.back() == made && flag(*made, u"bTicked"), "also for one that the next tick had already left out");
+        value(*made, u"Outer", static_cast<ScriptObject**>(nullptr)) = &info;
+        Expect(refused([&] { act(*made, u"Freeze", true, none); }), "but not without a level");
+        value(*made, u"Outer", static_cast<ScriptObject**>(nullptr)) = state.current;
 
         Expect(world.Find(u"WAGON") == &wagon && world.Find(u"engine.default__actor") == machine.DefaultObject(what) && !world.Find(u"Engine.Nothing") && !program.IsShared(u"Engine.Actor"), "objects are found by their paths, in any letters");
         world.is_there = [&](const ScriptObject& o) { return &o != &wagon; };

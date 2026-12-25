@@ -590,8 +590,11 @@ namespace Native
         }
     }
 
+    std::u16string PathOf(ScriptMachine& machine, const ScriptObject* object) { return FullPath(machine, object); }
+
     void RegisterObjectFunctions(ScriptMachine& machine)
     {
+        RegisterSettingsFunctions(machine);
         machine.Register(u"Core.Object.FindObject", [](NativeCall& call) { // 8233E720
             call.Return(FindObject(call.machine, call.Get<std::u16string>(0), call.Get<ScriptObject*>(1), false));
         });

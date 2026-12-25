@@ -13,13 +13,16 @@ add_library(DownpourNative STATIC
     engine/engine_functions.cpp
     engine/world_checks.cpp
     package/package.cpp
+    package/settings_files.cpp
     script/definitions.cpp
     script/machine.cpp
     script/object_functions.cpp
     script/objects.cpp
     script/script_code.cpp
     script/script_program.cpp
+    script/settings_functions.cpp
     script/states.cpp
+    script/value_text.cpp
     "${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.cpp" # host code without guest dependencies
 )
 target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/engine" "${CMAKE_CURRENT_SOURCE_DIR}/package"

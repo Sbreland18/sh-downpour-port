@@ -5,6 +5,7 @@
 #include "definitions.h"
 #include "package.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -50,6 +51,13 @@ namespace Native
         // Any object of the packages, definition or not.
         DefinitionId FindObject(const std::u16string& path) const;
         // Whether two objects of one package have this path, such as a sound cue and its wave.
+        // All objects with this name, in any package and place.
+        std::vector<DefinitionId> Named(const std::u16string& name) const;
+        bool IsClass(DefinitionId id) const;
+        // The class of any object of the packages; none if no package declares it.
+        DefinitionId ClassOf(DefinitionId object) const;
+        // The class, structure or function that a definition is in.
+        DefinitionId OwnerOf(DefinitionId definition) const { return { definition.package, std::max(Export(definition).outer, 0) }; }
         bool IsShared(const std::u16string& path) const;
         uint32_t PackageCount() const { return uint32_t(m_packages.size()); }
         const Package& PackageAt(uint32_t index) const { return m_packages[index]; }
@@ -79,6 +87,7 @@ namespace Native
         std::map<DefinitionId, Definition> m_definitions;
         std::map<std::u16string, DefinitionId> m_by_path;
         std::set<std::u16string> m_shared;
+        std::multimap<std::u16string, DefinitionId> m_by_name;
         std::map<DefinitionId, TypeLayout> m_layouts;
         std::vector<DefinitionId> m_in_progress;
     };

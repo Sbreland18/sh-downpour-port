@@ -5,6 +5,7 @@
 
 #include "byte_reader.h"
 #include "script_program.h"
+#include "settings_files.h"
 
 #include <cstddef>
 #include <deque>
@@ -41,6 +42,7 @@ namespace Native
         uint32_t Index(const std::u16string& text); // added if new
         const std::u16string& Text(uint32_t index) const { return m_texts[index]; }
         std::u16string Text(ScriptName name) const;
+        ScriptName Split(const std::u16string& text); // "Door_2" is Door with the number 3; added if new
 
     private:
         std::unordered_map<std::u16string, uint32_t> m_index; // by the text in small letters
@@ -169,6 +171,14 @@ namespace Native
         ScriptObject* Find(const std::u16string& path);
         // Whether an object of a package counts as being in memory, for a game that has only some of its packages there.
         std::function<bool(const ScriptObject&)> is_there;
+        // The title's settings files, which set variables of the classes' default objects when these are loaded.
+        void UseSettings(SettingsFiles* settings) { m_settings = settings; }
+        SettingsFiles* Settings() const { return m_settings; }
+        std::u16string SettingsFileOf(DefinitionId cls);
+        bool IsClassDefault(const ScriptObject& object) const;
+        // 8236D1C8: sets the variables that a class may take from its settings file, or all of them from the given one.
+        void ReadSettings(ScriptObject& object, const std::u16string* file = nullptr);
+        size_t SettingsNotRead() const { return m_settings_not_read; } // values that are no value of their variable's type
         // Loads everything that loaded objects refer to and that a loaded package has.
         void LoadAll();
         const std::deque<ScriptObject>& Objects() const { return m_objects; }
@@ -200,6 +210,8 @@ namespace Native
         std::vector<ScriptObject*> m_loading;
         std::map<DefinitionId, int32_t> m_last_number;
         std::map<const ObjectType*, std::byte*> m_defaults;
+        SettingsFiles* m_settings = nullptr;
+        size_t m_settings_not_read = 0;
     };
 
     // Values of any type. Construct makes the zero value.
