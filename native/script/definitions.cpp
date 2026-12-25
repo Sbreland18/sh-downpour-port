@@ -66,6 +66,7 @@ namespace Native
                     {
                         StructureDefinition s;
                         s.flags = m_in.U32();
+                        s.defaults_offset = m_object.offset + uint32_t(m_in.At());
                         s.defaults = Values();
                         d.what = std::move(s);
                     }

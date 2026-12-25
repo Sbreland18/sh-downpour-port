@@ -28,11 +28,15 @@ REFERENCE(823013D8);
 REFERENCE(82343A08);
 REFERENCE(82343A70);
 REFERENCE(82FE49E8);
+REFERENCE(82FE4AC8);
 REFERENCE(82FE4C88);
 REFERENCE(82FE5098);
 REFERENCE(82FE5408);
+REFERENCE(82FE5960);
 REFERENCE(82FE62E8);
 REFERENCE(82FE63C8);
+REFERENCE(82FE65A0);
+REFERENCE(82FE6668);
 REFERENCE(82FE6748);
 REFERENCE(82FE97A0);
 REFERENCE(82FE9CD0);
@@ -212,6 +216,23 @@ int main(int argc, char** argv)
     CompareMath("Sin", rounds * 5, __imp__sub_82FE62E8, Native::Sin, -40, 28);
     CompareMath("Cos", rounds * 5, __imp__sub_82FE63C8, Native::Cos, -40, 28);
     CompareMath("Exp", rounds * 5, __imp__sub_82FE49E8, Native::Exp, -40, 10);
+    CompareMath("Log", rounds * 5, __imp__sub_82FE4AC8, Native::Log, -40, 40);
+    CompareMath("Asin", rounds * 5, __imp__sub_82FE65A0, Native::Asin, -40, 1);
+    CompareMath("Acos", rounds * 5, __imp__sub_82FE6668, Native::Acos, -40, 1);
+    Compare("Atan2", rounds * 5, [](uint32_t i)
+    {
+        const double edges[] = { 0.0, -0.0, 1.0, -1.0, 1e-300, 1e300, INFINITY, -INFINITY, NAN };
+        constexpr uint32_t n = std::size(edges);
+        const double y = i < n * n ? edges[i / n] : AnyDouble(-20, 20), x = i < n * n ? edges[i % n] : AnyDouble(-20, 20);
+        g_ctx->f2.f64 = x;
+        const double expected = CallMath(__imp__sub_82FE5960, y), result = Native::Atan2(y, x);
+        if (Same(expected, result))
+            return true;
+        static int shown = 0;
+        if (shown++ < 10)
+            std::printf("  Atan2(%a, %a): reference %a, native %a\n", y, x, expected, result);
+        return false;
+    });
     CompareMath("Floor", rounds, __imp__sub_82FE4C88, Native::Floor, -20, 62);
     CompareMath("Ceil", rounds, __imp__sub_82FE6748, Native::Ceil, -20, 62);
 

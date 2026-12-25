@@ -95,6 +95,8 @@ namespace Native
         std::byte* data = nullptr;
         bool loaded = false;
         size_t engine_data = 0; // bytes after the variables, which the class's own code reads
+        bool singular = false;       // a singular function runs, and others on this object do nothing meanwhile
+        bool pending_kill = false;
     };
 
     class ObjectWorld
@@ -115,10 +117,14 @@ namespace Native
         void LoadAll();
         const std::deque<ScriptObject>& Objects() const { return m_objects; }
 
-    private:
+        // The object that a reference in a package means; not loaded yet. Null for 0.
         ScriptObject* Refer(uint32_t package, ObjectReference reference);
-        ScriptObject* Refer(DefinitionId stored, std::u16string path);
         ScriptName Name(uint32_t package, PackageName name);
+        // What a new value of the structure starts with; null if that is all zero.
+        const std::byte* Defaults(const ObjectType& structure);
+
+    private:
+        ScriptObject* Refer(DefinitionId stored, std::u16string path);
         bool IsInDefaults(uint32_t package, ObjectReference object) const;
         void SetVariable(ObjectVariable& variable, uint32_t package, const VariableDefinition& definition);
 
@@ -133,6 +139,7 @@ namespace Native
         std::unordered_map<std::u16string, ScriptObject*> m_by_path;
         std::vector<std::vector<uint32_t>> m_package_names; // each package's names in our table
         std::vector<ScriptObject*> m_loading;
+        std::map<const ObjectType*, std::byte*> m_defaults;
     };
 
     // Values of any type. Construct makes the zero value.
@@ -142,5 +149,15 @@ namespace Native
     void ConstructValues(const ObjectType& type, std::byte* values);
     void DestroyValues(const ObjectType& type, std::byte* values);
     void CopyValues(const ObjectType& type, std::byte* to, const std::byte* from);
+    // Leaves `from` a value that may only be destroyed or assigned to.
+    void MoveValue(const ObjectVariable& variable, std::byte* to, std::byte* from);
+    // As the scripts' == compares: text without regard to capitals, structures and lists member by member.
+    bool EqualValues(const ObjectVariable& variable, const std::byte* a, const std::byte* b);
+    bool EqualStructures(const ObjectType& type, const std::byte* a, const std::byte* b);
     void ResizeArray(const ObjectVariable& element, ScriptArray& array, int32_t count);
+    // Grows like the original, with room to spare.
+    void InsertInArray(const ObjectVariable& element, ScriptArray& array, int32_t at, int32_t count);
+    void RemoveFromArray(const ObjectVariable& element, ScriptArray& array, int32_t at, int32_t count);
+    // All `count` values of a variable.
+    void CopyWhole(const ObjectVariable& variable, std::byte* to, const std::byte* from);
 }

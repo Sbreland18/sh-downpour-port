@@ -11,11 +11,15 @@ functions = [
     "82343A08", # Vector::Normalize
     "82343A70", # Matrix::FromRotationAndOrigin
     "82FE49E8", # Exp
+    "82FE4AC8", # Log
     "82FE4C88", # Floor
     "82FE5098", # TextLength
     "82FE5408", # FindText
+    "82FE5960", # Atan2
     "82FE62E8", # Sin
     "82FE63C8", # Cos
+    "82FE65A0", # Asin
+    "82FE6668", # Acos
     "82FE6748", # Ceil
     "82FE97A0", # memcpy: std::memcpy
     "82FE9CD0", # memset: std::memset
@@ -49,3 +53,227 @@ state = "written"
 files = ["script/objects.cpp"]
 test = "native_layouts"
 functions = [] # compared as a whole: the readers of stored values (8231BC18, 8231BAB8) and the properties' own
+
+[[subsystem]]
+name = "Script machine"
+state = "verified"
+files = ["script/machine.cpp"]
+test = "native_layouts"
+functions = [
+    "82329CA8", # LocalVariable
+    "82329D48", # InstanceVariable
+    "82329DE8", # DefaultVariable
+    "82329ED8", # LocalOutVariable
+    "8232A068", # InterfaceContext
+    "8232A0D8", # ClassContext
+    "8232A270", # ArrayElement
+    "8232A430", # DynamicArrayElement
+    "8232A708", # DynamicArrayLength
+    "8232A7B0", # DynamicArrayInsert
+    "8232AA20", # DynamicArrayAdd
+    "8232ABD8", # DynamicArrayAddItem
+    "8232AF98", # DynamicArrayRemoveItem
+    "8232B188", # DynamicArrayRemove
+    "8232B438", # DynamicArrayFind
+    "8232B650", # DynamicArrayFindStruct
+    "8232BD70", # BoolVariable
+    "8232BE48", # StructMember
+    "8232C250", # ReturnNothing
+    "8232C3E0", # EmptyParameter
+    "8232C540", # Switch
+    "8232C760", # Case
+    "8232C7E8", # Jump
+    "8232C820", # JumpIfNot
+    "8232C8B0", # Conditional
+    "8232C9A0", # Assert
+    "8232CB88", # Let
+    "8232CDD0", # LetBool
+    "8232CF38", # Self
+    "8232CF40", # Context
+    "8232D0D8", # VirtualFunction
+    "8232D148", # FinalFunction
+    "8232D208", # DelegateCall
+    "8232D3F0", # DelegateProperty
+    "8232D4D8", # LetDelegate
+    "8232DA08", # DelegatesNotEqual
+    "8232DB28", # IntConstant
+    "8232DB68", # FloatConstant
+    "8232DBA8", # StringConstant
+    "8232DCE8", # ObjectConstant
+    "8232DD58", # NameConstant
+    "8232DD90", # ByteConstant
+    "8232DDB0", # IntOne
+    "8232DDC0", # IntZero
+    "8232DDD0", # EmptyDelegate
+    "8232DDF0", # SmallIntConstant
+    "8232DE10", # DynamicCast
+    "8232DF30", # MetaCast
+    "8232E038", # Cast
+    "8232E080", # conversion 3a
+    "8232E158", # conversion 3c
+    "8232E1D0", # conversion 52
+    "8232E300", # conversion 3d
+    "8232E368", # conversion 3e
+    "8232E3D8", # conversion 3f
+    "8232E458", # conversion 53
+    "8232E558", # conversion 41
+    "8232E648", # conversion 54
+    "8232E6D8", # conversion 43
+    "8232E758", # conversion 44
+    "8232E860", # conversion 55
+    "8232E9F8", # conversion 56
+    "8232ED90", # conversion 57
+    "82333618", # RotationConstant
+    "823336D0", # VectorConstant
+    "82334220", # conversion 58
+    "82334418", # conversion 39
+    "823344C8", # conversion 59
+    "823398D8", # DiscardReturnValue
+    "8233CA98", # NativeCall
+    "8233F598", # DynamicArrayIterator
+    "8233FAD0", # UObject::CallFunction
+    "8233FFE0", # UObject::ProcessInternal
+]
+
+[[subsystem]]
+name = "The object class's script functions"
+state = "verified"
+files = ["script/object_functions.cpp"]
+test = "native_layouts"
+functions = [
+    "8232F2C0", # Not_PreBool
+    "8232F350", # EqualEqual_BoolBool
+    "8232F420", # NotEqual_BoolBool
+    "8232F600", # XorXor_BoolBool
+    "8232F8C8", # MultiplyEqual_ByteFloat
+    "8232FAE0", # AddEqual_ByteByte
+    "8232FBD0", # SubtractEqual_ByteByte
+    "8232FE30", # AddAdd_Byte
+    "823300C8", # Subtract_PreInt
+    "82330150", # Multiply_IntInt
+    "823301F0", # Divide_IntInt
+    "823302C8", # Percent_IntInt
+    "823303A8", # Add_IntInt
+    "82330448", # Subtract_IntInt
+    "823304E8", # LessLess_IntInt
+    "82330588", # GreaterGreater_IntInt
+    "82330628", # Less_IntInt
+    "823306D8", # Greater_IntInt
+    "82330788", # LessEqual_IntInt
+    "82330838", # GreaterEqual_IntInt
+    "823308E8", # And_IntInt
+    "82330988", # Xor_IntInt
+    "82330A28", # Or_IntInt
+    "82330AC8", # MultiplyEqual_IntFloat
+    "82330D00", # AddEqual_IntInt
+    "82330DE8", # SubtractEqual_IntInt
+    "82330ED0", # AddAdd_PreInt
+    "82330F80", # SubtractSubtract_PreInt
+    "82331030", # AddAdd_Int
+    "823310E8", # SubtractSubtract_Int
+    "823311A0", # Rand
+    "82331238", # Min
+    "823312E8", # Max
+    "82331398", # Clamp
+    "82331538", # Subtract_PreFloat
+    "823315C8", # MultiplyMultiply_FloatFloat
+    "82331688", # Multiply_FloatFloat
+    "82331738", # Divide_FloatFloat
+    "82331910", # Add_FloatFloat
+    "823319C0", # Subtract_FloatFloat
+    "82331A70", # Less_FloatFloat
+    "82331B30", # Greater_FloatFloat
+    "82331BF0", # LessEqual_FloatFloat
+    "82331CB0", # GreaterEqual_FloatFloat
+    "82331D70", # EqualEqual_FloatFloat
+    "82331E30", # NotEqual_FloatFloat
+    "82331EF0", # ComplementEqual_FloatFloat
+    "82331FB8", # MultiplyEqual_FloatFloat
+    "823320B8", # DivideEqual_FloatFloat
+    "823321D8", # AddEqual_FloatFloat
+    "823322D8", # SubtractEqual_FloatFloat
+    "823323D8", # Abs
+    "82332468", # Sin
+    "82332590", # Cos
+    "82332620", # Acos
+    "823329B0", # Sqrt
+    "82332A70", # Square
+    "82332B00", # Round
+    "82332CB8", # FRand
+    "82332D18", # FMin
+    "82332DD0", # FMax
+    "82332E88", # FClamp
+    "82332F88", # Lerp
+    "82333070", # FCubicInterp
+    "82333200", # FInterpEaseInOut
+    "82333318", # FInterpTo
+    "82333780", # PointDistToLine
+    "82334560", # Subtract_PreVector
+    "82334610", # Multiply_VectorFloat
+    "823346E8", # Multiply_FloatVector
+    "823347C0", # Multiply_VectorVector
+    "82334890", # Divide_VectorFloat
+    "82334998", # Add_VectorVector
+    "82334A68", # Subtract_VectorVector
+    "82334B38", # LessLess_VectorRotator
+    "82334C70", # GreaterGreater_VectorRotator
+    "82334DB0", # EqualEqual_VectorVector
+    "82334E70", # NotEqual_VectorVector
+    "82334F30", # Dot_VectorVector
+    "82334FE0", # Cross_VectorVector
+    "823350B8", # MultiplyEqual_VectorFloat
+    "823352E8", # DivideEqual_VectorFloat
+    "82335430", # AddEqual_VectorVector
+    "82335650", # VSize
+    "823356E0", # VSize2D
+    "82335768", # VSizeSq
+    "823357F8", # VSizeSq2D
+    "82335880", # Normal
+    "82335998", # VLerp
+    "82335F48", # VRand
+    "82336158", # RotRand
+    "823364E8", # IsZero
+    "82336598", # EqualEqual_RotatorRotator
+    "82336DB0", # Add_RotatorRotator
+    "82336E68", # Subtract_RotatorRotator
+    "82336F20", # AddEqual_RotatorRotator
+    "82337140", # GetAxes
+    "823376F0", # Normalize
+    "82337788", # RLerp
+    "82337EB0", # NormalizeRotAxis
+    "82338960", # MakeRotationMatrix
+    "82338CB8", # QuatProduct
+    "82339210", # QuatFromRotator
+    "82339520", # QuatToRotator
+    "8233A1F0", # Concat_StrStr
+    "8233A338", # At_StrStr
+    "8233A488", # Less_StrStr
+    "8233A598", # Greater_StrStr
+    "8233A6B8", # LessEqual_StrStr
+    "8233A7D8", # GreaterEqual_StrStr
+    "8233A8F0", # EqualEqual_StrStr
+    "8233AA08", # NotEqual_StrStr
+    "8233AB20", # ComplementEqual_StrStr
+    "8233AC38", # ConcatEqual_StrStr
+    "8233B280", # Len
+    "8233B318", # InStr
+    "8233B500", # Mid
+    "8233B638", # Left
+    "8233B720", # Right
+    "8233B808", # Caps
+    "8233B8C0", # Locs
+    "8233B978", # Chr
+    "8233B9F0", # Asc
+    "8233BA98", # Repl
+    "8233C0E8", # ParseStringIntoArray
+    "8233C2A8", # EqualEqual_NameName
+    "8233C378", # NotEqual_NameName
+    "8233C448", # EqualEqual_ObjectObject
+    "8233C4F0", # NotEqual_ObjectObject
+    "8233C598", # EqualEqual_InterfaceInterface
+    "8233C680", # NotEqual_InterfaceInterface
+    "8233D0F0", # ClassIsChildOf
+    "8233ED00", # IsA
+    "8233EDF0", # PathName
+    "8233EED0", # IsPendingKill
+]

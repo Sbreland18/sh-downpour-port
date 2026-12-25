@@ -1,0 +1,211 @@
+#pragma once
+// Runs the game's script code (script_code.h) on the objects of an ObjectWorld, instruction by instruction the way the
+// original does: its handlers are the table at 0x83776A38 (lis r9,-31881 / addi r9,r9,27192), a call is sub_8233FAD0 and a
+// function's body sub_8233FFE0. What is not written yet throws NotWritten, never a made-up result.
+
+#include "objects.h"
+#include "scalar_math.h"
+#include "script_code.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace Native
+{
+    class ScriptMachine;
+    class NativeCall;
+    struct ScriptFunction;
+
+    // The script asks for something that this code cannot do yet; the message says what.
+    struct NotWritten : std::runtime_error
+    {
+        using std::runtime_error::runtime_error;
+    };
+    // The code or the objects do not fit together, or the limit on instructions is reached.
+    struct ScriptError : std::runtime_error
+    {
+        using std::runtime_error::runtime_error;
+    };
+
+    // An instruction with its objects, names, variables and functions looked up.
+    struct ScriptNode
+    {
+        Op op = Op::Nothing;
+        uint32_t address = 0, number = 0;
+        uint32_t target = 0;                        // a jump's statement
+        bool has_target = false;
+        bool missing = false;                       // its variable is not in the game (a few functions nobody reaches)
+        const ObjectVariable* variable = nullptr;
+        const ObjectType* structure = nullptr;
+        const ScriptFunction* function = nullptr;
+        ScriptObject* object = nullptr;
+        ScriptName name;
+        std::array<float, 3> vector{};
+        std::array<int32_t, 3> rotation{};
+        std::u16string text;
+        std::vector<ScriptNode> operands;
+    };
+
+    struct ScriptFunction
+    {
+        static constexpr uint32_t kDefined = 0x2, kSingular = 0x20, kNative = 0x400, kStatic = 0x2000;
+
+        DefinitionId id;
+        ScriptName name;
+        const FunctionDefinition* definition = nullptr;
+        const ObjectType* type = nullptr;           // parameters and other variables
+        std::vector<const ObjectVariable*> parameters; // without the result
+        const ObjectVariable* result = nullptr;
+        std::function<void(NativeCall&)> native;    // empty for one that is not written
+        mutable std::vector<ScriptNode> code;       // looked up when first run
+        mutable bool ready = false;
+
+        bool IsNative() const { return definition->native_number != 0 || (definition->flags & kNative) != 0; }
+    };
+
+    // The parameters of a call to a function of the engine itself, already evaluated.
+    class NativeCall
+    {
+    public:
+        NativeCall(ScriptMachine& m, const ScriptFunction& f, ScriptObject* s, const std::vector<std::byte*>& p, uint64_t given, std::byte* r)
+            : machine(m), function(f), self(s), m_places(p), m_given(given), m_result(r)
+        {
+        }
+
+        ScriptMachine& machine;
+        const ScriptFunction& function;
+        ScriptObject* self;
+
+        // Whether the caller wrote the parameter; the others hold zero values.
+        bool Given(size_t i) const { return (m_given >> i & 1) != 0; }
+        // A parameter's value; for one that the function changes, the caller's own variable.
+        template <typename T> T& Get(size_t i) const
+        {
+            if (i >= function.parameters.size() || function.parameters[i]->element_size != sizeof(T))
+                Mismatch(i);
+            return *reinterpret_cast<T*>(m_places[i]);
+        }
+        template <typename T> T Get(size_t i, T otherwise) const { return Given(i) ? Get<T>(i) : otherwise; }
+        std::byte* Place(size_t i) const { return m_places[i]; }
+        template <typename T> void Return(const T& value) const
+        {
+            if (!function.result || function.result->element_size != sizeof(T))
+                Mismatch(~size_t(0));
+            if (m_result)
+                *reinterpret_cast<T*>(m_result) = value;
+        }
+        std::byte* Result() const { return m_result; }
+
+    private:
+        [[noreturn]] void Mismatch(size_t i) const;
+
+        const std::vector<std::byte*>& m_places;
+        uint64_t m_given;
+        std::byte* m_result;
+    };
+
+    class ScriptMachine
+    {
+    public:
+        ScriptMachine(ScriptProgram& program, ObjectWorld& world);
+
+        ObjectWorld& World() { return m_world; }
+        ScriptProgram& Program() { return m_program; }
+
+        // Functions of the engine itself, by path ("Core.Object.Add_IntInt").
+        void Register(std::u16string_view path, std::function<void(NativeCall&)> native);
+
+        const ScriptFunction& Function(DefinitionId id);
+        // The function that a call by name reaches; null if the object's class has none.
+        const ScriptFunction* FindFunction(const ScriptObject& object, ScriptName name);
+        // Looks up the function's code, which its first run does by itself.
+        void Prepare(const ScriptFunction& function);
+        // Calls with a block that holds the parameters, laid out as function.type; `result` may be null. A bit of `left_out`
+        // stands for an optional parameter that gets its default.
+        void Call(ScriptObject& self, const ScriptFunction& function, std::byte* block, std::byte* result, uint64_t left_out = 0);
+
+        // Messages that the original writes to its log from script code: a missing object, a bad index, a division by 0.
+        void Warn(std::string text);
+        const std::vector<std::string>& Warnings() const { return m_warnings; }
+        void ClearWarnings() { m_warnings.clear(); }
+
+        // Instructions that may still run; ScriptError when they are used up.
+        uint64_t limit = ~0ull;
+        RandomNumbers random;
+        // How often each instruction ran, for the tests' account of what they reached. Conversions count from 256 on.
+        std::array<uint64_t, 512> ran{};
+
+        // The value conversions of the instruction Cast, for whoever needs the same (not a part of a script).
+        std::u16string NameOf(const ScriptObject* object);
+
+    private:
+        struct Place
+        {
+            std::byte* address = nullptr;
+            bool is_length = false; // the length of the list at `address`, which can be assigned
+        };
+        struct Frame
+        {
+            ScriptObject* self = nullptr;
+            const ScriptFunction* function = nullptr;
+            std::byte* locals = nullptr;
+            std::vector<std::byte*> places; // where each parameter is
+            size_t next = 0;                // statement
+        };
+        class Temporary;
+
+        ScriptNode Bind(uint32_t package, const Instruction& instruction, const std::map<uint32_t, uint32_t>& statements, bool top);
+        const ObjectVariable* Variable(uint32_t package, ObjectReference reference);
+
+        void Evaluate(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result);
+        Place Locate(const ScriptNode& node, Frame& frame, ScriptObject* self);
+        void EvaluateContext(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result, Place* place);
+        void EvaluateMember(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result, Place* place);
+        void EvaluateCast(const ScriptNode& node, Frame& frame, std::byte* result);
+        void EvaluateList(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result);
+        void EvaluateDelegateCall(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result);
+        ScriptObject* EvaluateObject(const ScriptNode& node, Frame& frame, ScriptObject* self);
+        void ZeroResult(const ScriptNode& context, std::byte* result);
+        void Invoke(const ScriptFunction& function, const std::vector<ScriptNode>& arguments, Frame& frame, ScriptObject* self, std::byte* result);
+        void Run(Frame& frame, std::byte* result);
+        void Step(Frame& frame);
+        void Iterate(const ScriptNode& node, Frame& frame);
+        void Switch(const ScriptNode& node, Frame& frame);
+        void Touch();
+        ScriptObject* Use(ScriptObject* object);
+        bool Callable(const ScriptDelegate& d, ScriptObject* self);
+        ScriptObject* DefaultObject(ScriptObject* cls);
+
+        ScriptProgram& m_program;
+        ObjectWorld& m_world;
+        std::map<DefinitionId, std::unique_ptr<ScriptFunction>> m_functions;
+        std::map<DefinitionId, std::unordered_map<uint64_t, DefinitionId>> m_class_functions; // by name
+        std::map<uint32_t, DefinitionId> m_numbered;
+        std::map<std::u16string, std::function<void(NativeCall&)>> m_natives;
+        std::vector<std::string> m_warnings;
+
+        // The original's globals: the variable that was found last and its object, whether a parameter was left out, and
+        // whether a list may not grow (a member of an element is meant).
+        const ObjectVariable* m_variable = nullptr; // 0x83790724
+        ScriptObject* m_owner = nullptr;            // 0x83790740
+        bool m_left_out = false, m_no_growth = false; // 0x83790744, bits 2 and 4
+        int m_depth = 0;
+    };
+
+    // Core.Object's own functions, as far as they are written.
+    void RegisterObjectFunctions(ScriptMachine& machine);
+
+    // The original's conversions to text and back.
+    std::u16string WideText(const std::string& text);
+    int32_t WholeNumber(float value);           // fctiwz: towards zero, and the nearest end for what does not fit
+    int32_t ParseInt(const std::u16string& text); // sub_82FE55B8
+    float ParseFloat(const std::u16string& text); // sub_82FE5648
+    int CompareText(const std::u16string& a, const std::u16string& b); // sub_82FE52B8: capitals do not matter
+}

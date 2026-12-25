@@ -1,5 +1,6 @@
 #include "objects.h"
 
+#include "array_growth.h"
 #include "byte_reader.h"
 
 #include <algorithm>
@@ -144,32 +145,119 @@ namespace Native
         EachValue(type, [&](const ObjectVariable& v, size_t at) { CopyValue(v, to + at, from + at); });
     }
 
+    void CopyWhole(const ObjectVariable& v, std::byte* to, const std::byte* from)
+    {
+        for (uint32_t i = 0; i < v.count; i++)
+            CopyValue(v, to + size_t(i) * v.element_size, from + size_t(i) * v.element_size);
+    }
+
+    void MoveValue(const ObjectVariable& v, std::byte* to, std::byte* from)
+    {
+        if (v.type == VariableType::Structure)
+            EachValue(*v.structure, [&](const ObjectVariable& member, size_t at) { MoveValue(member, to + at, from + at); });
+        else if (v.type == VariableType::Array)
+            std::swap(As<ScriptArray>(to), As<ScriptArray>(from));
+        else
+            WithType(v.type, [&]<typename T>(T*) { As<T>(to) = std::move(As<T>(from)); });
+    }
+
+    bool EqualValues(const ObjectVariable& v, const std::byte* a, const std::byte* b)
+    {
+        switch (v.type)
+        {
+        case VariableType::Byte: return As<uint8_t>(a) == As<uint8_t>(b);
+        case VariableType::Int: return As<int32_t>(a) == As<int32_t>(b);
+        case VariableType::Bool: return As<bool>(a) == As<bool>(b);
+        case VariableType::Float: return As<float>(a) == As<float>(b);
+        case VariableType::Name: return As<ScriptName>(a) == As<ScriptName>(b);
+        case VariableType::String: return Folded(As<std::u16string>(a)) == Folded(As<std::u16string>(b));
+        case VariableType::Delegate:
+            return As<ScriptDelegate>(a).object == As<ScriptDelegate>(b).object && As<ScriptDelegate>(a).function == As<ScriptDelegate>(b).function;
+        case VariableType::Array:
+        {
+            const ScriptArray &x = As<ScriptArray>(a), &y = As<ScriptArray>(b);
+            bool same = x.count == y.count;
+            for (int32_t i = 0; same && i < x.count; i++)
+                same = EqualValues(*v.element, x.data + size_t(i) * v.element->element_size, y.data + size_t(i) * v.element->element_size);
+            return same;
+        }
+        case VariableType::Structure: return EqualStructures(*v.structure, a, b);
+        case VariableType::Map: return true;
+        default: return As<ScriptObject*>(a) == As<ScriptObject*>(b);
+        }
+    }
+
+    bool EqualStructures(const ObjectType& type, const std::byte* a, const std::byte* b)
+    {
+        bool same = true;
+        EachValue(type, [&](const ObjectVariable& v, size_t at) { same = same && EqualValues(v, a + at, b + at); });
+        return same;
+    }
+
+    namespace
+    {
+        void Reserve(const ObjectVariable& element, ScriptArray& array, int32_t capacity)
+        {
+            const size_t size = element.element_size;
+            std::byte* data = Allocate(size_t(capacity) * size, element.alignment);
+            for (int32_t i = 0; i < array.count; i++)
+            {
+                ConstructValue(element, data + size_t(i) * size);
+                MoveValue(element, data + size_t(i) * size, array.data + size_t(i) * size);
+                DestroyValue(element, array.data + size_t(i) * size);
+            }
+            if (array.data)
+                Release(array.data, element.alignment);
+            array.data = data;
+            array.capacity = capacity;
+        }
+    }
+
     void ResizeArray(const ObjectVariable& element, ScriptArray& array, int32_t count)
     {
         const size_t size = element.element_size;
         while (array.count > count)
             DestroyValue(element, array.data + size_t(--array.count) * size);
         if (count > array.capacity)
-        {
-            // Moving by copies keeps this to one set of rules for all types; arrays are sized once when they are loaded.
-            std::byte* data = Allocate(size_t(count) * size, element.alignment);
-            for (int32_t i = 0; i < array.count; i++)
-            {
-                ConstructValue(element, data + size_t(i) * size);
-                CopyValue(element, data + size_t(i) * size, array.data + size_t(i) * size);
-                DestroyValue(element, array.data + size_t(i) * size);
-            }
-            if (array.data)
-                Release(array.data, element.alignment);
-            array.data = data;
-            array.capacity = count;
-        }
+            Reserve(element, array, count);
         for (; array.count < count; array.count++)
             ConstructValue(element, array.data + size_t(array.count) * size);
     }
 
+    void InsertInArray(const ObjectVariable& element, ScriptArray& array, int32_t at, int32_t count)
+    {
+        const size_t size = element.element_size;
+        const int32_t before = array.count;
+        if (count > INT32_MAX - before)
+            throw FormatError("a list of an impossible length");
+        if (before + count > array.capacity)
+            Reserve(element, array, std::max(before + count, ArrayCapacityFor(before + count, array.capacity, int32_t(size))));
+        ResizeArray(element, array, before + count);
+        for (int32_t i = before - 1; i >= at; i--)
+        {
+            std::byte* from = array.data + size_t(i) * size;
+            MoveValue(element, from + size_t(count) * size, from);
+            DestroyValue(element, from);
+            ConstructValue(element, from);
+        }
+    }
+
+    void RemoveFromArray(const ObjectVariable& element, ScriptArray& array, int32_t at, int32_t count)
+    {
+        const size_t size = element.element_size;
+        for (int32_t i = at; i + count < array.count; i++)
+            MoveValue(element, array.data + size_t(i) * size, array.data + size_t(i + count) * size);
+        ResizeArray(element, array, array.count - count);
+    }
+
     ObjectWorld::~ObjectWorld()
     {
+        for (const auto& [type, values] : m_defaults)
+            if (values)
+            {
+                DestroyValues(*type, values);
+                Release(values, type->alignment);
+            }
         for (ScriptObject& o : m_objects)
             if (o.data)
             {
@@ -217,6 +305,22 @@ namespace Native
                 v.names = std::get_if<EnumDefinition>(&m_program.Get(e).what);
                 v.names_package = e.package;
             }
+    }
+
+    const std::byte* ObjectWorld::Defaults(const ObjectType& structure)
+    {
+        if (const auto it = m_defaults.find(&structure); it != m_defaults.end())
+            return it->second;
+        const auto& d = std::get<StructureDefinition>(m_program.Get(structure.id).what);
+        if (d.defaults.empty())
+            return m_defaults[&structure] = nullptr;
+        std::byte* values = Allocate(std::max<size_t>(structure.size, 1), structure.alignment);
+        ConstructValues(structure, values);
+        m_defaults[&structure] = values;
+        ByteReader in(m_program.PackageAt(structure.id.package).Bytes());
+        in.Skip(d.defaults_offset);
+        ReadValues(in, structure.id.package, structure, values, 0);
+        return values;
     }
 
     const ObjectType& ObjectWorld::Type(DefinitionId id)
@@ -378,6 +482,18 @@ namespace Native
                     CopyValues(*t, object.data, from->data);
                     break;
                 }
+
+        // What every object knows about itself, which is not stored with it.
+        const auto set = [&]<typename T>(const char16_t* name, T value) {
+            const auto it = type.by_name.find({ m_names.Index(name), 0 });
+            if (it != type.by_name.end() && it->second->element_size == sizeof(T))
+                As<T>(object.data + it->second->offset) = value;
+        };
+        const auto dot = object.path.find_last_of(u'.');
+        set(u"Outer", e.outer != 0 ? Refer(package, e.outer) : dot == std::u16string::npos ? nullptr : Refer(DefinitionId{}, object.path.substr(0, dot)));
+        set(u"Class", Refer(package, e.object_class));
+        set(u"Name", Name(package, e.name));
+        set(u"ObjectArchetype", const_cast<ScriptObject*>(from));
 
         ByteReader in(p.Data(e));
         // 823BA220, 82482A28: these two store a list of 16-bit numbers (their shadow map) before all else. Of a class's

@@ -1,8 +1,10 @@
 #pragma once
-// The title's own sine, cosine, exponential and rounding. The host's C library gives other last digits, and the
+// The title's own sine, cosine, exponential, their inverses and rounding. The host's C library gives other last digits, and the
 // game's movement and animation are built on these.
 //
 // Every multiply-add here rounds twice, as in the reference build. The console rounds once (docs/phase8-baseline.md).
+
+#include <cstdint>
 
 namespace Native
 {
@@ -11,4 +13,21 @@ namespace Native
     double Exp(double x); // infinity above 709.78, 0 below -708.39, a tiny negative number for NaN
     double Floor(double x);
     double Ceil(double x); // +0 for -1 < x < 0, where the C library gives -0
+    double Log(double x); // natural; -infinity for 0, NaN below
+    double Asin(double x);
+    double Acos(double x);
+    double Atan2(double y, double x);
+
+    // The C library's generator: 15 bits at a time. Every thread of the original has its own, which starts at 1.
+    class RandomNumbers
+    {
+    public:
+        explicit RandomNumbers(uint32_t start = 1) : seed(start) {}
+        int32_t Next() // sub_82FE5058
+        {
+            seed = seed * 214013 + 2531011;
+            return int32_t(seed >> 16 & 0x7FFF);
+        }
+        uint32_t seed;
+    };
 }

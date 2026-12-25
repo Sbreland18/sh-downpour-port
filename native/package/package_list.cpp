@@ -1,12 +1,15 @@
 // Reads packages and prints one line for each: a check of the native reader against tools/upk.py
 // (tools/check_packages.py), and a quick look at a package. With --objects it lists what is inside.
 //
-// Usage: NativePackageList [--objects] [--scripts] [--layouts] [--defaults] <package or folder>...
+// Usage: NativePackageList [--objects] [--scripts] [--layouts] [--defaults] [--functions] <package or folder>...
 // --scripts decodes all script code and definitions instead, and prints how much there is and what could not be decoded.
 // --layouts prints where each variable of each type sits, as tools/live_objects.py does for the running original
 // (tools/check_layouts.py compares the two); --defaults does the same with the values of the classes' default objects.
+// --functions looks up everything that the code of all functions refers to, and lists the engine's own functions with how
+// many places in the scripts call each and whether it is written yet. --code FUNCTION prints one function's instructions.
 
 #include "definitions.h"
+#include "machine.h"
 #include "objects.h"
 #include "package.h"
 #include "script_code.h"
@@ -232,11 +235,120 @@ namespace
             }
         return failed;
     }
+
+    void CountCalls(const Native::ScriptNode& n, std::map<Native::DefinitionId, size_t>& calls)
+    {
+        if (n.function)
+            calls[n.function->id]++;
+        for (const auto& operand : n.operands)
+            CountCalls(operand, calls);
+    }
+
+    void PrintNode(Native::ScriptProgram& program, Native::ObjectWorld& world, const Native::ScriptNode& n)
+    {
+        std::printf("%02x", unsigned(n.op));
+        if (n.variable)
+            std::printf(":%s", Printable(world.Names().Text(n.variable->name)).c_str());
+        if (n.function)
+            std::printf(":%s", Printable(program.Path(n.function->id)).c_str());
+        if (n.object)
+            std::printf(":%s", Printable(n.object->path).c_str());
+        if (n.name.index)
+            std::printf(":'%s'", Printable(world.Names().Text(n.name)).c_str());
+        if (n.number)
+            std::printf("#%x", n.number);
+        if (n.has_target)
+            std::printf("->%u", n.target);
+        if (n.missing)
+            std::printf("?");
+        if (n.operands.empty())
+            return;
+        std::printf("(");
+        for (size_t i = 0; i < n.operands.size(); i++)
+        {
+            std::printf(i ? ", " : "");
+            PrintNode(program, world, n.operands[i]);
+        }
+        std::printf(")");
+    }
+
+    // One function's statements, for a look at what differs from the original.
+    int PrintCode(Native::ScriptProgram& program, const std::string& name)
+    {
+        Native::ObjectWorld world(program);
+        Native::ScriptMachine machine(program, world);
+        const Native::DefinitionId id = program.FindObject(std::u16string(name.begin(), name.end()));
+        const Native::ScriptFunction& f = machine.Function(id);
+        std::printf("%s flags %x\n", name.c_str(), f.definition->flags);
+        machine.Prepare(f);
+        for (size_t i = 0; i < f.code.size(); i++)
+        {
+            std::printf("%4zu ", i);
+            PrintNode(program, world, f.code[i]);
+            std::printf("\n");
+        }
+        return 0;
+    }
+
+    int PrintFunctions(Native::ScriptProgram& program)
+    {
+        Native::ObjectWorld world(program);
+        Native::ScriptMachine machine(program, world);
+        Native::RegisterObjectFunctions(machine);
+        std::map<Native::DefinitionId, size_t> calls;
+        std::map<std::string, size_t> failures;
+        size_t scripted = 0, natives = 0, written = 0;
+        int failed = 0;
+        std::vector<Native::DefinitionId> ids;
+        for (const auto& [id, d] : program.All())
+            if (std::holds_alternative<Native::FunctionDefinition>(d.what))
+                ids.push_back(id);
+        for (const auto id : ids)
+            try
+            {
+                const Native::ScriptFunction& f = machine.Function(id);
+                calls.try_emplace(id);
+                if (f.IsNative())
+                    continue;
+                scripted++;
+                machine.Prepare(f);
+                for (const auto& n : f.code)
+                    CountCalls(n, calls);
+            }
+            catch (const Native::NotWritten& e)
+            {
+                failures[e.what()]++;
+            }
+            catch (const std::exception& e)
+            {
+                std::fprintf(stderr, "%s: %s\n", Printable(program.Path(id)).c_str(), e.what());
+                failed++;
+            }
+        for (const auto& [id, count] : calls)
+        {
+            const Native::ScriptFunction& f = machine.Function(id);
+            if (!f.IsNative())
+                continue;
+            natives++;
+            written += f.native ? 1 : 0;
+            std::printf("%s %s %zu", f.native ? "+" : "-", Printable(program.Path(id)).c_str(), count);
+            for (const auto* v : f.parameters)
+                std::printf(" %s:%u%s", Printable(program.Kind(v->id)).c_str(), v->element_size, v->flags & 0x100 ? "&" : v->flags & 0x10 ? "?" : "");
+            if (f.result)
+                std::printf(" -> %s:%u", Printable(program.Kind(f.result->id)).c_str(), f.result->element_size);
+            std::printf("\n");
+        }
+        for (const auto& [what, count] : failures)
+            std::printf("not written: %s (%zu functions)\n", what.c_str(), count);
+        std::printf("%zu functions of script, %d wrong; %zu of the engine, %zu written\n", scripted, failed, natives, written);
+        return failed;
+    }
 }
 
 int main(int argc, char** argv)
 {
-    bool objects = false, scripts = false, layouts = false, defaults = false;
+    bool objects = false, scripts = false, layouts = false, defaults = false, functions = false;
+    std::string code;
     Native::ScriptProgram program;
     ScriptCount count;
     std::vector<std::filesystem::path> files;
@@ -250,6 +362,10 @@ int main(int argc, char** argv)
             layouts = true;
         else if (!std::strcmp(argv[i], "--defaults"))
             defaults = true;
+        else if (!std::strcmp(argv[i], "--functions"))
+            functions = true;
+        else if (!std::strcmp(argv[i], "--code") && i + 1 < argc)
+            code = argv[++i];
         else if (std::filesystem::is_directory(argv[i]))
         {
             for (const auto& e : std::filesystem::recursive_directory_iterator(argv[i]))
@@ -271,7 +387,7 @@ int main(int argc, char** argv)
             failed++;
             continue;
         }
-        if (layouts || defaults)
+        if (layouts || defaults || functions || !code.empty())
         {
             if (!program.Add(file.stem().u16string(), std::move(*package), error))
             {
@@ -310,6 +426,10 @@ int main(int argc, char** argv)
         failed += PrintLayouts(program);
     if (defaults)
         failed += PrintDefaults(program);
+    if (functions)
+        failed += PrintFunctions(program);
+    if (!code.empty())
+        failed += PrintCode(program, code);
     if (scripts)
     {
         std::printf("%zu blocks of script (%zu not empty), %zu instructions, %zu not decoded\nkinds:", count.blocks, count.with_code, count.instructions, count.failed);

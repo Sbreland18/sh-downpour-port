@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Compares where the native code puts each variable with where the running original has it.
+"""Compares where the native code puts each variable with where the running original has it, then the values of the default
+objects, then what the game's script functions do (NativeScriptTest).
 
-  python tools/check_layouts.py PACKAGE_LIST_EXE GAME_FOLDER MEMORY [HEADLESS_EXE XEX]
+  python tools/check_layouts.py PACKAGE_LIST_EXE GAME_FOLDER MEMORY [HEADLESS_EXE XEX [SCRIPT_TEST_EXE]]
 
-MEMORY is a file that the reference build wrote with --save-memory once the front end is up. With the last two it is made
+MEMORY is a file that the reference build wrote with --save-memory once the front end is up. With the next two it is made
 here, by a run of ten seconds without a window, and deleted afterwards. Exit 77 without game data.
 """
 import os, shutil, subprocess, sys
@@ -26,7 +27,7 @@ def parse(lines):
 
 def main():
     exe, game, memory = sys.argv[1:4]
-    run = sys.argv[4:6]
+    run, script_test = sys.argv[4:6], sys.argv[6:7]
     if not os.path.isdir(game) or not os.path.exists(run[1] if run else memory):
         print('no game data')
         return 77
@@ -36,7 +37,7 @@ def main():
         subprocess.run([os.path.abspath(run[0]), run[1], '--game-dir', game, '--timeout', '10', '--log', folder + '/log.txt', '--save-dir', folder + '/saves',
                         '--mods-dir', folder + '/mods', '--save-memory', memory], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            return compare(exe, game, memory)
+            return compare(exe, game, memory, [os.path.abspath(p) for p in script_test] + [run[1]])
         finally:
             shutil.rmtree(folder, ignore_errors=True)
             if os.path.exists(memory):
@@ -44,7 +45,7 @@ def main():
     return compare(exe, game, memory)
 
 
-def compare(exe, game, memory):
+def compare(exe, game, memory, script_test=()):
     live = parse(live_objects.Objects(live_objects.Memory(memory)).layouts())
     packages = sorted({p.split('.')[0] for k, p in live if k == 'class' and '.' in p})
     files = {}
@@ -74,7 +75,12 @@ def compare(exe, game, memory):
                 break
     print('from', len(paths), 'packages:', same, 'types and', variables, 'variables the same,', len(different), 'types different,', len(missing), 'not in the packages')
     print('not in the packages:', *[' '.join(k) for k in missing[:20]])
+    sys.stdout.flush()
+    # Both only read the memory file.
+    scripts = subprocess.Popen([*script_test, memory] + paths) if len(script_test) == 2 else None
     values = check_defaults.compare(exe, paths, memory)
+    if scripts and scripts.wait():
+        values = True
     return 1 if different or out.returncode or not same or values else 0
 
 

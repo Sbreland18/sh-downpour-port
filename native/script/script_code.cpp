@@ -142,11 +142,14 @@ namespace Native
                 case Op::Return: case Op::GotoLabel: case Op::BoolVariable: case Op::DynamicArrayLength: case Op::InterfaceContext:
                     Operands(i, 1);
                     break;
-                case Op::Let: case Op::LetBool: case Op::LetDelegate: case Op::DynamicArrayElement: case Op::ArrayElement: case Op::DynamicArrayAdd:
+                case Op::Let: case Op::LetBool: case Op::LetDelegate: case Op::DynamicArrayElement: case Op::ArrayElement:
                     Operands(i, 2);
                     break;
-                case Op::DynamicArrayInsert: case Op::DynamicArrayRemove:
+                case Op::DynamicArrayAdd: // the last one ends the parameters, here and below
                     Operands(i, 3);
+                    break;
+                case Op::DynamicArrayInsert: case Op::DynamicArrayRemove:
+                    Operands(i, 4);
                     break;
                 case Op::New: // outer, name, flags, class, template
                     Operands(i, 5);

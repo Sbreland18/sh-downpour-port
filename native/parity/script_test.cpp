@@ -1,0 +1,1006 @@
+// Runs the game's script functions in the original (recompiled) script machine and in the native one, on the same objects with
+// the same parameters, and compares results, parameters that come back, the objects' variables and the number of warnings.
+// The original works on a snapshot of the running game's memory; what a call changes there is put back afterwards.
+//
+// Usage: NativeScriptTest <default_unpacked.xex> <memory file of the reference build> [--rounds N] [--only TEXT] [--show N] [--list] <package>...
+// --list also prints which instructions the runs that agree went through, and why each other function is not compared.
+// tools/check_layouts.py makes the memory file and calls this. Inputs come from a fixed seed.
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+#include "guest_memory.h"
+#include "host_compat.h"
+#include "machine.h"
+
+#include <ppc_recomp_shared.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <random>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+extern "C" void __imp__sub_8233FAD0(PPCContext& ctx, uint8_t* base); // UObject::CallFunction
+
+namespace
+{
+    using GuestMemory::Read32;
+    using GuestMemory::Write32;
+    using Native::ObjectVariable;
+    using Native::ScriptArray;
+    using Native::ScriptDelegate;
+    using Native::ScriptName;
+    using Native::ScriptObject;
+    using Native::VariableType;
+
+    // Guest addresses above the heap that nothing in the snapshot uses.
+    constexpr uint32_t kThreadBlock = 0x7F000000, kStackTop = 0x7F400000, kArena = 0x7F800000, kArenaEnd = 0x80000000;
+    constexpr uint32_t kObjects = 0x837BEB38; // the engine's list of objects (tools/live_objects.py finds the same)
+    constexpr uint32_t kNames = 0x837BEB08;   // lis r11,-31876 / lwz r11,-5368(r11)
+    constexpr uint32_t kFlags = 0x83790744;   // 8233FB10: lwz r11,1860(r10)
+
+    uint32_t g_arena = kArena;
+    uint32_t g_warnings = 0;
+    Native::RandomNumbers g_guest_random;
+    std::atomic<uint64_t> g_runs = 0;
+    std::string g_running;
+
+    uint32_t Allocate(uint32_t size)
+    {
+        const uint32_t at = g_arena;
+        g_arena = (g_arena + size + 31) & ~15u;
+        if (g_arena > kArenaEnd)
+            RaiseException(0xE0000001, 0, 0, nullptr);
+        std::memset(GuestMemory::Base() + at, 0, size);
+        return at;
+    }
+}
+
+// The original's allocator, its warnings and its random numbers, for one thread and without anything to give back.
+PPC_FUNC(sub_829FD1A0) { (void)base; ctx.r3.u64 = Allocate(ctx.r4.u32); }
+PPC_FUNC(sub_829FD210)
+{
+    const uint32_t from = ctx.r4.u32, size = ctx.r5.u32;
+    const uint32_t to = size ? Allocate(size) : 0;
+    if (from && to)
+        std::memcpy(base + to, base + from, size); // reads past a shorter old block, which is harmless here
+    ctx.r3.u64 = to;
+}
+PPC_FUNC(sub_829FD288) { (void)ctx, (void)base; }
+PPC_FUNC(sub_82FE61C8) { (void)base; ctx.r3.u64 = Allocate(ctx.r3.u32); } // malloc and free of the C library
+PPC_FUNC(sub_82FE6168) { (void)ctx, (void)base; }
+PPC_FUNC(sub_82356AC0) { (void)ctx, (void)base; g_warnings++; }
+PPC_FUNC(sub_82356B70) { (void)ctx, (void)base; g_warnings++; }
+PPC_FUNC(sub_82FE5058) { (void)base; ctx.r3.s64 = g_guest_random.Next(); }
+
+namespace
+{
+    // What the original writes: pages are read-only until the first write, which keeps their old content.
+    constexpr uint32_t kPage = 0x1000;
+    std::unordered_map<uint32_t, std::vector<uint8_t>> g_changed;
+    bool g_watching = false;
+
+    LONG CALLBACK OnFault(EXCEPTION_POINTERS* e)
+    {
+        const auto& r = *e->ExceptionRecord;
+        if (!g_watching || r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r.ExceptionInformation[0] != 1)
+            return EXCEPTION_CONTINUE_SEARCH;
+        const uint64_t at = r.ExceptionInformation[1] - reinterpret_cast<uint64_t>(GuestMemory::Base());
+        if (at >= GuestMemory::kSize)
+            return EXCEPTION_CONTINUE_SEARCH;
+        const uint32_t page = uint32_t(at) & ~(kPage - 1);
+        uint8_t* host = GuestMemory::Base() + page;
+        auto& old = g_changed[page];
+        if (!old.empty())
+            return EXCEPTION_CONTINUE_SEARCH;
+        old.assign(host, host + kPage);
+        DWORD before;
+        return VirtualProtect(host, kPage, PAGE_READWRITE, &before) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    void PutBack()
+    {
+        for (const auto& [page, old] : g_changed)
+        {
+            DWORD before;
+            std::memcpy(GuestMemory::Base() + page, old.data(), kPage);
+            VirtualProtect(GuestMemory::Base() + page, kPage, PAGE_READONLY, &before);
+        }
+        g_changed.clear();
+    }
+
+    void Unmapped(PPCContext& ctx, uint8_t*)
+    {
+        std::fprintf(stderr, "  call to no function, from %08X\n", uint32_t(ctx.lr));
+        RaiseException(0xE0000002, 0, 0, nullptr);
+    }
+
+    // The exception's code, or 0.
+    uint32_t RunOriginal(PPCContext& ctx)
+    {
+        __try
+        {
+            __imp__sub_8233FAD0(ctx, GuestMemory::Base());
+            return 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return GetExceptionCode();
+        }
+    }
+
+    std::string Plain(const std::u16string& s)
+    {
+        std::string out;
+        for (const char16_t c : s)
+        {
+            char text[8];
+            std::snprintf(text, sizeof(text), c >= 32 && c < 127 ? "%c" : "\\x%x", c);
+            out += text;
+        }
+        return out;
+    }
+    std::u16string Folded(std::u16string s)
+    {
+        for (char16_t& c : s)
+            if (c >= u'A' && c <= u'Z')
+                c = char16_t(c + 32);
+        return s;
+    }
+
+    template <typename T> T& As(std::byte* p) { return *reinterpret_cast<T*>(p); }
+
+    // A value of the native machine, outside of any object.
+    class Block
+    {
+    public:
+        explicit Block(const Native::ObjectType& t) : m_type(&t) { Get(t.size, t.alignment), Native::ConstructValues(t, data); }
+        explicit Block(const ObjectVariable& v) : m_variable(&v)
+        {
+            Get(v.element_size * v.count, v.alignment);
+            for (uint32_t i = 0; i < v.count; i++)
+                Native::ConstructValue(v, data + size_t(i) * v.element_size);
+        }
+        ~Block()
+        {
+            if (m_type)
+                Native::DestroyValues(*m_type, data);
+            else
+                for (uint32_t i = 0; i < m_variable->count; i++)
+                    Native::DestroyValue(*m_variable, data + size_t(i) * m_variable->element_size);
+            ::operator delete(data, std::align_val_t(m_alignment));
+        }
+        Block(const Block&) = delete;
+        Block& operator=(const Block&) = delete;
+        std::byte* data = nullptr;
+
+    private:
+        void Get(size_t size, size_t alignment)
+        {
+            m_alignment = std::max<size_t>(alignment, 16);
+            data = static_cast<std::byte*>(::operator new(std::max<size_t>(size, 1), std::align_val_t(m_alignment)));
+            std::memset(data, 0, size);
+        }
+        size_t m_alignment = 16;
+        const Native::ObjectType* m_type = nullptr;
+        const ObjectVariable* m_variable = nullptr;
+    };
+
+    class Comparison
+    {
+    public:
+        Comparison(Native::ScriptProgram& program, uint32_t rounds, std::string only, uint32_t show, bool list)
+            : m_program(program), m_world(program), m_machine(program, m_world), m_rounds(rounds), m_only(std::move(only)), m_show(show), m_list(list)
+        {
+            Native::RegisterObjectFunctions(m_machine);
+        }
+
+        int Run()
+        {
+            if (!MapObjects())
+                return 1;
+            std::vector<uint32_t> regions;
+            Protect();
+            std::map<std::string, uint32_t> missing;
+            uint32_t functions = 0, compared = 0, untested = 0, wrong = 0;
+            uint64_t runs = 0, abandoned = 0;
+            for (const auto& [id, d] : m_program.All())
+            {
+                if (!std::holds_alternative<Native::FunctionDefinition>(d.what))
+                    continue;
+                const std::string name = Plain(m_program.Path(id));
+                if (!m_only.empty() && name.find(m_only) == std::string::npos)
+                    continue;
+                const Native::ScriptFunction& f = m_machine.Function(id);
+                // && and || need an instruction in front of their second operand; the scripts' own calls of them are compared.
+                if (f.IsNative() && (!f.native || name.ends_with(".AndAnd_BoolBool") || name.ends_with(".OrOr_BoolBool")))
+                    continue;
+                // The original looks past the end of the text when a search from the right starts there.
+                m_small_numbers = name.ends_with(".InStr");
+                ScriptObject* self = SelfFor(id);
+                if (!self)
+                    continue;
+                functions++;
+                g_running = name;
+                m_shown = 0;
+                uint32_t good = 0, bad = 0;
+                std::string why;
+                const uint32_t rounds = f.parameters.empty() ? 1 : f.IsNative() ? m_rounds * 10 : m_rounds;
+                for (uint32_t i = 0; i < rounds; i++)
+                {
+                    g_runs++;
+                    const int outcome = Try(f, *self, name, uint32_t(i), why);
+                    good += outcome == 1;
+                    if (outcome == 1)
+                        for (size_t k = 0; k < m_reached.size(); k++)
+                            m_reached[k] += m_machine.ran[k];
+                    bad += outcome == 0;
+                    if (bad > 3)
+                        break;
+                }
+                runs += good;
+                abandoned += rounds - good - bad;
+                if (bad)
+                {
+                    wrong++;
+                    std::printf("DIFFERENT: %s (%u the same)\n", name.c_str(), good);
+                }
+                else if (good)
+                {
+                    compared++;
+                    if (m_list && f.IsNative())
+                        std::printf("engine function %s %u\n", name.c_str(), good);
+                }
+                else
+                {
+                    untested++;
+                    if (m_list)
+                        std::printf("not compared %s: %s\n", name.c_str(), why.c_str());
+                    missing[why]++;
+                }
+            }
+            for (size_t k = 0; m_list && k < m_reached.size(); k++)
+                if (m_reached[k])
+                    std::printf("%s %02zx %llu\n", k < 256 ? "instruction" : "conversion", k & 0xFF, static_cast<unsigned long long>(m_reached[k]));
+            std::vector<std::pair<uint32_t, std::string>> most;
+            for (const auto& [what, count] : missing)
+                most.emplace_back(count, what);
+            std::sort(most.rbegin(), most.rend());
+            for (size_t i = 0; i < most.size() && i < m_show; i++)
+                std::printf("not compared: %5u functions: %s\n", most[i].first, most[i].second.c_str());
+            std::printf("%u functions: %u the same in %llu runs, %u different, %u not compared; %llu runs left out\n", functions, compared,
+                        static_cast<unsigned long long>(runs), wrong, untested, static_cast<unsigned long long>(abandoned));
+            return wrong || !compared ? 1 : 0;
+        }
+
+    private:
+        // ---- The snapshot's objects ----
+        const std::u16string& GuestName(uint32_t index)
+        {
+            auto [it, added] = m_guest_names.try_emplace(index);
+            if (added)
+            {
+                const uint32_t entry = Read32(Read32(kNames) + 4 * index);
+                const bool wide = (Read32(entry) & 1) != 0;
+                for (uint32_t at = entry + 8;; at += wide ? 2 : 1)
+                {
+                    const char16_t c = wide ? char16_t(GuestMemory::Read16(at)) : char16_t(GuestMemory::Base()[at]);
+                    if (!c)
+                        break;
+                    it->second += c;
+                }
+            }
+            return it->second;
+        }
+        std::u16string GuestPath(uint32_t object)
+        {
+            std::u16string path;
+            for (int depth = 0; object && depth < 32; object = Read32(object + 40), depth++)
+            {
+                std::u16string name = GuestName(Read32(object + 44));
+                if (const uint32_t number = Read32(object + 48))
+                    for (const char c : "_" + std::to_string(number - 1))
+                        name += char16_t(c);
+                path = path.empty() ? name : name + u"." + path;
+            }
+            return path;
+        }
+
+        bool MapObjects()
+        {
+            const uint32_t table = Read32(kObjects), count = Read32(kObjects + 4);
+            if (count < 1000 || count > 1000000)
+            {
+                std::printf("no list of objects in the memory file\n");
+                return false;
+            }
+            std::vector<std::pair<uint32_t, ScriptObject*>> defaults;
+            for (uint32_t i = 0; i < count; i++)
+                if (const uint32_t object = Read32(table + 4 * i))
+                {
+                    const std::u16string path = Folded(GuestPath(object));
+                    m_guest_objects.emplace(path, object);
+                    if (const Native::DefinitionId id = m_program.FindObject(path))
+                    {
+                        ScriptObject* native = m_world.Refer(id.package, id.object);
+                        m_to_native[object] = native;
+                        m_to_guest[native] = object;
+                        if (path.find(u".default__") != std::u16string::npos)
+                            defaults.emplace_back(object, native);
+                    }
+                }
+            for (const auto& [name, index] : m_guest_name_index)
+                (void)name, (void)index;
+            for (const auto& [guest, native] : defaults)
+            {
+                m_world.Load(*native);
+                if (!native->type)
+                    continue;
+                Import(*native, guest);
+                m_by_address[guest] = native;
+                m_defaults.push_back(native);
+            }
+            for (ScriptObject* o : m_defaults)
+                Remember(*o);
+            // Names to choose from: a few classes and states, and one that nothing has.
+            for (const char16_t* name : { u"None", u"Actor", u"Object", u"Pawn", u"Controller", u"Idle", u"Auto", u"Dead", u"Engine", u"NoSuchName" })
+                if (const uint32_t index = GuestIndex(name); index != ~0u)
+                    m_names.push_back({ m_world.Names().Index(name), 0 });
+            std::printf("%zu objects of the snapshot are in the packages, %zu of them defaults\n", m_to_native.size(), m_defaults.size());
+            return !m_defaults.empty();
+        }
+
+        uint32_t GuestIndex(const std::u16string& text)
+        {
+            if (m_guest_name_index.empty())
+                for (uint32_t i = 0, count = Read32(kNames + 4); i < count; i++)
+                    if (Read32(Read32(kNames) + 4 * i))
+                        m_guest_name_index.emplace(Folded(GuestName(i)), i);
+            const auto it = m_guest_name_index.find(Folded(text));
+            return it == m_guest_name_index.end() ? ~0u : it->second;
+        }
+
+        struct GuestVariable
+        {
+            uint32_t property = 0, offset = 0, element_size = 0, mask = 0;
+        };
+        const GuestVariable& Guest(const ObjectVariable& v)
+        {
+            GuestVariable& g = m_variables[v.id];
+            if (!g.property)
+            {
+                const auto it = m_guest_objects.find(Folded(m_program.Path(v.id)));
+                if (it == m_guest_objects.end())
+                    throw Native::ScriptError("the original has no " + Plain(m_program.Path(v.id)));
+                g.property = it->second;
+                g.offset = Read32(g.property + 84);
+                g.element_size = Read32(g.property + 68);
+                g.mask = v.type == VariableType::Bool ? Read32(g.property + 116) : 0;
+            }
+            return g;
+        }
+
+        ScriptName NameFrom(uint32_t at)
+        {
+            const uint32_t index = Read32(at);
+            auto [it, added] = m_name_to_native.try_emplace(index);
+            if (added)
+                it->second = m_world.Names().Index(GuestName(index));
+            return { it->second, Read32(at + 4) };
+        }
+        ScriptObject* ObjectFrom(uint32_t at)
+        {
+            const uint32_t object = Read32(at);
+            if (!object)
+                return nullptr;
+            ScriptObject*& native = m_to_native[object];
+            if (!native)
+            {
+                // Made while the game runs. It can be passed on and compared, nothing else.
+                m_foreign.emplace_back(std::make_unique<ScriptObject>());
+                native = m_foreign.back().get();
+                native->path = GuestPath(object);
+                native->loaded = true;
+                m_to_guest[native] = object;
+            }
+            return native;
+        }
+        std::u16string TextFrom(uint32_t at)
+        {
+            std::u16string text;
+            const uint32_t data = Read32(at), count = Read32(at + 4);
+            for (uint32_t i = 0; i + 1 < count && count < 0x100000; i++)
+                text += char16_t(GuestMemory::Read16(data + 2 * i));
+            return text;
+        }
+
+        // One value from the original's memory; `at` is where the element is.
+        void Import(const ObjectVariable& v, std::byte* to, uint32_t at)
+        {
+            switch (v.type)
+            {
+            case VariableType::Byte: As<uint8_t>(to) = GuestMemory::Base()[at]; break;
+            case VariableType::Int: As<int32_t>(to) = int32_t(Read32(at)); break;
+            case VariableType::Float: As<float>(to) = std::bit_cast<float>(Read32(at)); break;
+            case VariableType::Bool: As<bool>(to) = (Read32(at) & Guest(v).mask) != 0; break;
+            case VariableType::Name: As<ScriptName>(to) = NameFrom(at); break;
+            case VariableType::String: As<std::u16string>(to) = TextFrom(at); break;
+            case VariableType::Map: break;
+            case VariableType::Delegate: As<ScriptDelegate>(to) = { ObjectFrom(at), NameFrom(at + 4) }; break;
+            case VariableType::Structure: Import(*v.structure, to, at); break;
+            case VariableType::Array:
+            {
+                const uint32_t data = Read32(at), count = Read32(at + 4), size = Guest(*v.element).element_size;
+                Native::ResizeArray(*v.element, As<ScriptArray>(to), int32_t(count));
+                for (uint32_t i = 0; i < count; i++)
+                    Import(*v.element, As<ScriptArray>(to).data + size_t(i) * v.element->element_size, data + i * size);
+                break;
+            }
+            default: As<ScriptObject*>(to) = ObjectFrom(at); break;
+            }
+        }
+        void Import(const Native::ObjectType& type, std::byte* to, uint32_t at)
+        {
+            Each(type, [&](const ObjectVariable& v, uint32_t i) { Import(v, to + v.offset + size_t(i) * v.element_size, at + Guest(v).offset + i * Guest(v).element_size); });
+        }
+        void Import(ScriptObject& object, uint32_t at)
+        {
+            Import(*object.type, object.data, at);
+        }
+        template <typename Use> void Each(const Native::ObjectType& type, Use use)
+        {
+            for (const Native::ObjectType* t = &type; t; t = t->parent)
+                for (const ObjectVariable& v : t->variables)
+                    for (uint32_t i = 0; i < v.count; i++)
+                        use(v, i);
+        }
+
+        void Export(const ObjectVariable& v, std::byte* from, uint32_t at)
+        {
+            const auto put_name = [&](ScriptName n, uint32_t to) {
+                Write32(to, GuestIndex(m_world.Names().Text(n.index)));
+                Write32(to + 4, n.number);
+            };
+            const auto address = [&](ScriptObject* o) { return o ? m_to_guest.at(o) : 0; };
+            switch (v.type)
+            {
+            case VariableType::Byte: GuestMemory::Base()[at] = As<uint8_t>(from); break;
+            case VariableType::Int: Write32(at, uint32_t(As<int32_t>(from))); break;
+            case VariableType::Float: Write32(at, std::bit_cast<uint32_t>(As<float>(from))); break;
+            case VariableType::Bool: Write32(at, (Read32(at) & ~Guest(v).mask) | (As<bool>(from) ? Guest(v).mask : 0)); break;
+            case VariableType::Name: put_name(As<ScriptName>(from), at); break;
+            case VariableType::String:
+                if (const std::u16string& s = As<std::u16string>(from); !s.empty())
+                {
+                    const uint32_t count = uint32_t(s.size()) + 1, data = Allocate(2 * count);
+                    for (uint32_t i = 0; i < count; i++)
+                        GuestMemory::Write16(data + 2 * i, uint16_t(s.c_str()[i]));
+                    Write32(at, data), Write32(at + 4, count), Write32(at + 8, count);
+                }
+                break;
+            case VariableType::Map: break;
+            case VariableType::Delegate:
+                Write32(at, address(As<ScriptDelegate>(from).object));
+                put_name(As<ScriptDelegate>(from).function, at + 4);
+                break;
+            case VariableType::Structure:
+                Each(*v.structure, [&](const ObjectVariable& m, uint32_t i) { Export(m, from + m.offset + size_t(i) * m.element_size, at + Guest(m).offset + i * Guest(m).element_size); });
+                break;
+            case VariableType::Array:
+                if (const ScriptArray& a = As<ScriptArray>(from); a.count)
+                {
+                    const uint32_t size = Guest(*v.element).element_size, data = Allocate(size * uint32_t(a.count));
+                    for (int32_t i = 0; i < a.count; i++)
+                        Export(*v.element, a.data + size_t(i) * v.element->element_size, data + uint32_t(i) * size);
+                    Write32(at, data), Write32(at + 4, uint32_t(a.count)), Write32(at + 8, uint32_t(a.count));
+                }
+                break;
+            default: Write32(at, address(As<ScriptObject*>(from))); break;
+            }
+        }
+
+        std::string Show(const ObjectVariable& v, std::byte* p)
+        {
+            char text[96];
+            switch (v.type)
+            {
+            case VariableType::Byte: return std::to_string(As<uint8_t>(p));
+            case VariableType::Int: return std::to_string(As<int32_t>(p));
+            case VariableType::Bool: return As<bool>(p) ? "true" : "false";
+            case VariableType::Float: std::snprintf(text, sizeof(text), "%.9g(%a)", double(As<float>(p)), double(As<float>(p))); return text;
+            case VariableType::Name: return "'" + Plain(m_world.Names().Text(As<ScriptName>(p))) + "'";
+            case VariableType::String: return "\"" + Plain(As<std::u16string>(p)) + "\"";
+            case VariableType::Delegate: return "delegate " + Plain(m_world.Names().Text(As<ScriptDelegate>(p).function));
+            case VariableType::Map: return "map";
+            case VariableType::Array:
+            {
+                std::string s = "[";
+                for (int32_t i = 0; i < As<ScriptArray>(p).count && i < 8; i++)
+                    s += (i ? ", " : "") + Show(*v.element, As<ScriptArray>(p).data + size_t(i) * v.element->element_size);
+                return s + "]";
+            }
+            case VariableType::Structure:
+            {
+                std::string s = "{";
+                Each(*v.structure, [&](const ObjectVariable& m, uint32_t i) { s += (s.size() > 1 ? ", " : "") + Show(m, p + m.offset + size_t(i) * m.element_size); });
+                return s + "}";
+            }
+            default: return As<ScriptObject*>(p) ? Plain(As<ScriptObject*>(p)->path) : "None";
+            }
+        }
+
+        // Where two values part.
+        std::string Difference(const ObjectVariable& v, std::byte* a, std::byte* b)
+        {
+            if (v.type == VariableType::Structure)
+            {
+                std::string s;
+                Each(*v.structure, [&](const ObjectVariable& m, uint32_t i) {
+                    const size_t at = m.offset + size_t(i) * m.element_size;
+                    if (s.empty() && !Same(m, a + at, b + at))
+                        s = "." + Plain(m_world.Names().Text(m.name)) + Difference(m, a + at, b + at);
+                });
+                return s;
+            }
+            if (v.type == VariableType::Array && As<ScriptArray>(a).count == As<ScriptArray>(b).count)
+                for (int32_t i = 0; i < As<ScriptArray>(a).count; i++)
+                    if (std::byte *x = As<ScriptArray>(a).data + size_t(i) * v.element->element_size, *y = As<ScriptArray>(b).data + size_t(i) * v.element->element_size;
+                        !Same(*v.element, x, y))
+                        return "[" + std::to_string(i) + "]" + Difference(*v.element, x, y);
+            return ": original " + Show(v, a) + ", native " + Show(v, b);
+        }
+
+        // Every bit of a number must be the same; text with its capitals.
+        bool Same(const ObjectVariable& v, std::byte* a, std::byte* b)
+        {
+            switch (v.type)
+            {
+            case VariableType::Float:
+                return std::bit_cast<uint32_t>(As<float>(a)) == std::bit_cast<uint32_t>(As<float>(b)) || (std::isnan(As<float>(a)) && std::isnan(As<float>(b)));
+            case VariableType::String: return As<std::u16string>(a) == As<std::u16string>(b);
+            case VariableType::Structure:
+            {
+                bool same = true;
+                Each(*v.structure, [&](const ObjectVariable& m, uint32_t i) {
+                    const size_t at = m.offset + size_t(i) * m.element_size;
+                    same = same && Same(m, a + at, b + at);
+                });
+                return same;
+            }
+            case VariableType::Array:
+            {
+                const ScriptArray &x = As<ScriptArray>(a), &y = As<ScriptArray>(b);
+                bool same = x.count == y.count;
+                for (int32_t i = 0; same && i < x.count; i++)
+                    same = Same(*v.element, x.data + size_t(i) * v.element->element_size, y.data + size_t(i) * v.element->element_size);
+                return same;
+            }
+            default: return Native::EqualValues(v, a, b);
+            }
+        }
+
+        // ---- What native calls change ----
+        void Remember(ScriptObject& o)
+        {
+            auto& blocks = m_before[&o];
+            blocks.clear();
+            blocks.emplace_back(o.data, std::vector<std::byte>(o.data, o.data + o.type->size));
+            Each(*o.type, [&](const ObjectVariable& v, uint32_t i) { RememberParts(v, o.data + v.offset + size_t(i) * v.element_size, blocks); });
+        }
+        // The memory that lists and long texts have for themselves. An earlier block holds the pointer to a later one.
+        void RememberParts(const ObjectVariable& v, std::byte* p, std::vector<std::pair<const std::byte*, std::vector<std::byte>>>& blocks)
+        {
+            const auto add = [&](const void* data, size_t size) {
+                const auto* bytes = static_cast<const std::byte*>(data);
+                blocks.emplace_back(bytes, std::vector<std::byte>(bytes, bytes + size));
+            };
+            if (v.type == VariableType::Structure)
+                Each(*v.structure, [&](const ObjectVariable& m, uint32_t i) { RememberParts(m, p + m.offset + size_t(i) * m.element_size, blocks); });
+            else if (v.type == VariableType::String && As<std::u16string>(p).size() > 7)
+                add(As<std::u16string>(p).data(), As<std::u16string>(p).size() * 2);
+            else if (v.type == VariableType::Array && As<ScriptArray>(p).count > 0)
+            {
+                const ScriptArray& a = As<ScriptArray>(p);
+                add(a.data, size_t(a.count) * v.element->element_size);
+                for (int32_t i = 0; i < a.count; i++)
+                    RememberParts(*v.element, a.data + size_t(i) * v.element->element_size, blocks);
+            }
+        }
+        std::vector<ScriptObject*> ChangedNatively()
+        {
+            std::vector<ScriptObject*> changed;
+            for (ScriptObject* o : m_defaults)
+                for (const auto& [at, bytes] : m_before[o])
+                    if (std::memcmp(at, bytes.data(), bytes.size()) != 0)
+                    {
+                        changed.push_back(o);
+                        break;
+                    }
+            return changed;
+        }
+        void Restore(const std::vector<ScriptObject*>& objects)
+        {
+            for (ScriptObject* o : objects)
+            {
+                Import(*o, m_to_guest.at(o));
+                Remember(*o);
+                o->singular = false;
+            }
+        }
+
+        // ---- Parameters ----
+        uint32_t Pick(uint32_t below) { return uint32_t(m_random() % below); }
+
+        ScriptObject* SelfFor(Native::DefinitionId function)
+        {
+            const auto& exports = m_program.PackageAt(function.package).Exports();
+            Native::ObjectReference owner = exports[size_t(function.object) - 1].outer;
+            const Native::DefinitionId id = m_program.Resolve(function.package, owner);
+            const auto* c = id ? std::get_if<Native::ClassDefinition>(&m_program.Get(id).what) : nullptr;
+            if (!c || c->default_object == 0) // in a state, or an interface
+                return nullptr;
+            ScriptObject* o = m_world.Refer(id.package, c->default_object);
+            return m_to_guest.contains(o) && o->type ? o : nullptr;
+        }
+
+        const std::vector<ScriptObject*>& Candidates(Native::DefinitionId cls)
+        {
+            const auto [it, added] = m_candidates.try_emplace(cls);
+            if (added)
+                for (ScriptObject* o : m_defaults)
+                    if (m_program.IsA(o->type->id, cls))
+                        it->second.push_back(o);
+            return it->second;
+        }
+
+        void Fill(const ObjectVariable& v, std::byte* to, int depth)
+        {
+            switch (v.type)
+            {
+            case VariableType::Byte: As<uint8_t>(to) = uint8_t(Pick(4) ? Pick(6) : Pick(256)); break;
+            case VariableType::Int: As<int32_t>(to) = m_small_numbers || Pick(3) ? int32_t(Pick(14)) - 3 : Pick(2) ? int32_t(Pick(200000)) - 100000 : int32_t(m_random()); break;
+            case VariableType::Bool: As<bool>(to) = Pick(2) != 0; break;
+            case VariableType::Float:
+            {
+                static constexpr float kEdges[] = { 0.0f, -0.0f, 1.0f, -1.0f, 0.5f, 2.0f, 1e-5f, 1e9f };
+                const uint32_t kind = Pick(8);
+                const float size = kind < 3 ? 1.0f : kind < 5 ? 10.0f : 5000.0f;
+                As<float>(to) = kind == 7 ? kEdges[Pick(8)] : std::uniform_real_distribution<float>(-size, size)(m_random);
+                break;
+            }
+            case VariableType::Name: As<ScriptName>(to) = { m_names[Pick(uint32_t(m_names.size()))].index, Pick(5) ? 0 : Pick(3) }; break;
+            case VariableType::String:
+            {
+                static constexpr char16_t kLetters[] = u"aAbBcC12.,- /\x00E4";
+                std::u16string& s = As<std::u16string>(to);
+                for (uint32_t i = Pick(4) ? Pick(4) : Pick(12); i > 0; i--)
+                    s += kLetters[Pick(uint32_t(std::size(kLetters)) - 1)];
+                if (Pick(6) == 0)
+                    for (const char c : std::to_string(int32_t(Pick(3000)) - 1000) + (Pick(2) ? ".25" : ""))
+                        s += char16_t(c);
+                break;
+            }
+            case VariableType::Structure:
+                Each(*v.structure, [&](const ObjectVariable& m, uint32_t i) { Fill(m, to + m.offset + size_t(i) * m.element_size, depth + 1); });
+                break;
+            case VariableType::Array:
+                if (depth < 3)
+                {
+                    Native::ResizeArray(*v.element, As<ScriptArray>(to), int32_t(Pick(4)));
+                    for (int32_t i = 0; i < As<ScriptArray>(to).count; i++)
+                        Fill(*v.element, As<ScriptArray>(to).data + size_t(i) * v.element->element_size, depth + 1);
+                }
+                break;
+            case VariableType::Object: case VariableType::Component: case VariableType::Class:
+            {
+                if (Pick(4) == 0)
+                    break;
+                const auto& d = std::get<Native::VariableDefinition>(m_program.Get(v.id).what);
+                const bool is_class = v.type == VariableType::Class;
+                const Native::DefinitionId cls = m_program.Resolve(v.id.package, is_class ? d.second_detail : d.detail);
+                if (!cls)
+                    break;
+                const auto& all = Candidates(cls);
+                if (all.empty())
+                    break;
+                ScriptObject* o = all[Pick(uint32_t(all.size()))];
+                if (is_class)
+                    o = m_world.Refer(o->type->id.package, o->type->id.object);
+                if (m_to_guest.contains(o))
+                    As<ScriptObject*>(to) = o;
+                break;
+            }
+            default: break; // interfaces, delegates and maps stay empty
+            }
+        }
+
+        // ---- One call on both sides. 1: the same, 0: different, -1: cannot be compared, for the reason `why`. ----
+        int Try(const Native::ScriptFunction& f, ScriptObject& self, const std::string& name, uint32_t round, std::string& why)
+        {
+            m_random.seed(std::hash<std::string>()(name) * 31 + round);
+            Block block(*f.type);
+            std::optional<Block> result;
+            if (f.result)
+                result.emplace(*f.result);
+            uint64_t left_out = 0;
+            std::string shown;
+            g_arena = kArena;
+            const uint32_t outer = Allocate(0x2000), code = Allocate(0x800), result_at = Allocate(0x800);
+            uint32_t at = code;
+            try
+            {
+                for (size_t i = 0; i < f.parameters.size(); i++)
+                {
+                    const ObjectVariable& v = *f.parameters[i];
+                    const auto put = [&](uint8_t byte) { GuestMemory::Base()[at++] = byte; };
+                    if ((v.flags & 0x10) != 0 && Pick(3) == 0)
+                    {
+                        left_out |= uint64_t(1) << i;
+                        put(uint8_t(Native::Op::EmptyParameter));
+                        shown += (i ? ", -" : "-");
+                        continue;
+                    }
+                    for (uint32_t k = 0; k < v.count; k++)
+                    {
+                        Fill(v, block.data + v.offset + size_t(k) * v.element_size, 0);
+                        Export(v, block.data + v.offset + size_t(k) * v.element_size, outer + Guest(v).offset + k * Guest(v).element_size);
+                    }
+                    shown += (i ? ", " : "") + Show(v, block.data + v.offset);
+                    if (v.type == VariableType::Bool)
+                        put(uint8_t(Native::Op::BoolVariable));
+                    put(uint8_t(Native::Op::LocalVariable));
+                    for (int shift = 56; shift >= 0; shift -= 8) // 82329CD0: eight bytes in memory, of which the last four count
+                        put(uint8_t(uint64_t(Guest(v).property) >> shift));
+                }
+                GuestMemory::Base()[at] = uint8_t(Native::Op::EndOfParameters);
+            }
+            catch (const std::exception& e)
+            {
+                why = e.what();
+                return -1;
+            }
+
+            // The native side first: only when it knows everything may the original run.
+            m_machine.ClearWarnings();
+            m_machine.limit = 100000;
+            m_machine.random.seed = round + 1;
+            m_machine.ran.fill(0);
+            try
+            {
+                m_machine.Call(self, f, block.data, result ? result->data : nullptr, left_out);
+            }
+            catch (const std::exception& e)
+            {
+                why = e.what();
+                Restore(ChangedNatively());
+                return -1;
+            }
+            const std::vector<ScriptObject*> changed = ChangedNatively();
+
+            const uint32_t function = m_guest_objects.at(Folded(m_program.Path(f.id)));
+            const uint32_t frame = Allocate(64);
+            Write32(frame + 16, function);
+            Write32(frame + 20, m_to_guest.at(&self));
+            Write32(frame + 24, code);
+            Write32(frame + 28, outer);
+            g_guest_random.seed = round + 1;
+            g_warnings = 0;
+            PPCContext& ctx = *m_ctx;
+            ctx = PPCContext{};
+            ctx.fpscr.loadFromHost();
+            ctx.r1.u64 = kStackTop - 0x100;
+            ctx.r13.u64 = kThreadBlock;
+            ctx.r3.u64 = m_to_guest.at(&self);
+            ctx.r4.u64 = frame;
+            ctx.r5.u64 = result_at;
+            ctx.r6.u64 = function;
+            g_watching = true;
+            const uint32_t failed = RunOriginal(ctx);
+            g_watching = false;
+
+            bool same = true;
+            const auto differ_at = [&](const std::string& what) {
+                if (same && m_shown++ < m_show)
+                    std::printf("  %s(%s) on %s:\n", name.c_str(), shown.c_str(), Plain(self.path).c_str());
+                if (m_shown <= m_show)
+                    std::printf("    %s\n", what.c_str());
+                same = false;
+            };
+            const auto differ = [&](const std::string& what, const std::string& original, const std::string& native) {
+                differ_at(what + ": original " + original + ", native " + native);
+            };
+            if (failed)
+            {
+                char text[32];
+                std::snprintf(text, sizeof(text), "%08X", failed);
+                differ("it ends with", text, "an ordinary return");
+            }
+            else
+            {
+                const auto check = [&](const ObjectVariable& v, const std::string& what, uint32_t guest, std::byte* native) {
+                    if (v.type == VariableType::Map)
+                        return;
+                    Block expected(v);
+                    Import(v, expected.data, guest);
+                    if (!Same(v, expected.data, native))
+                        differ_at(what + Difference(v, expected.data, native));
+                };
+                if (result && f.result->type == VariableType::Bool)
+                {
+                    if ((Read32(result_at) != 0) != As<bool>(result->data))
+                        differ("result", Read32(result_at) ? "true" : "false", Show(*f.result, result->data));
+                }
+                else if (result)
+                    for (uint32_t k = 0; k < f.result->count; k++)
+                        check(*f.result, "result", result_at + k * Guest(*f.result).element_size, result->data + size_t(k) * f.result->element_size);
+                for (size_t i = 0; i < f.parameters.size(); i++)
+                    if (const ObjectVariable& v = *f.parameters[i]; (v.flags & 0x100) != 0 && !(left_out >> i & 1))
+                        for (uint32_t k = 0; k < v.count; k++)
+                            check(v, "parameter " + std::to_string(i), outer + Guest(v).offset + k * Guest(v).element_size, block.data + v.offset + size_t(k) * v.element_size);
+                std::unordered_set<ScriptObject*> objects(changed.begin(), changed.end());
+                for (const auto& [page, old] : g_changed)
+                {
+                    auto it = m_by_address.upper_bound(page + kPage - 1);
+                    while (it != m_by_address.begin())
+                    {
+                        --it;
+                        objects.insert(it->second);
+                        if (it->first <= page) // the one that begins before the page is the last that can reach into it
+                            break;
+                    }
+                }
+                for (ScriptObject* o : objects)
+                    Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
+                        check(v, Plain(o->path) + ":" + Plain(m_world.Names().Text(v.name)), m_to_guest.at(o) + Guest(v).offset + k * Guest(v).element_size,
+                              o->data + v.offset + size_t(k) * v.element_size);
+                    });
+                if (g_warnings != m_machine.Warnings().size())
+                    differ("warnings", std::to_string(g_warnings), std::to_string(m_machine.Warnings().size()) + (m_machine.Warnings().empty() ? "" : " (" + m_machine.Warnings()[0] + ")"));
+            }
+            PutBack();
+            Restore(changed);
+            return same ? 1 : 0;
+        }
+
+        void Protect()
+        {
+            DWORD before;
+            for (const auto& [address, size] : m_blocks)
+                VirtualProtect(GuestMemory::Base() + (address & ~(kPage - 1)), size + (address & (kPage - 1)), PAGE_READONLY, &before);
+        }
+
+    public:
+        bool LoadMemory(const char* path)
+        {
+            FILE* f = nullptr;
+            if (fopen_s(&f, path, "rb") != 0 || !f)
+                return false;
+            uint8_t head[8];
+            bool ok = true;
+            while (ok && std::fread(head, 1, sizeof(head), f) == sizeof(head))
+            {
+                const auto word = [&](int i) { return uint32_t(head[i]) << 24 | uint32_t(head[i + 1]) << 16 | uint32_t(head[i + 2]) << 8 | head[i + 3]; };
+                const uint32_t address = word(0), size = word(4);
+                ok = uint64_t(address) + size <= GuestMemory::kSize && std::fread(GuestMemory::Base() + address, 1, size, f) == size;
+                m_blocks.emplace_back(address, size);
+            }
+            std::fclose(f);
+            return ok && !m_blocks.empty();
+        }
+
+    private:
+        Native::ScriptProgram& m_program;
+        Native::ObjectWorld m_world;
+        Native::ScriptMachine m_machine;
+        uint32_t m_rounds;
+        std::string m_only;
+        uint32_t m_show, m_shown = 0;
+        bool m_list, m_small_numbers = false;
+        std::array<uint64_t, 512> m_reached{};
+        std::unique_ptr<PPCContext> m_ctx = std::make_unique<PPCContext>();
+        std::mt19937_64 m_random;
+        std::vector<std::pair<uint32_t, uint32_t>> m_blocks;
+        std::unordered_map<uint32_t, std::u16string> m_guest_names;
+        std::unordered_map<std::u16string, uint32_t> m_guest_name_index, m_guest_objects;
+        std::unordered_map<uint32_t, uint32_t> m_name_to_native;
+        std::unordered_map<uint32_t, ScriptObject*> m_to_native;
+        std::unordered_map<const ScriptObject*, uint32_t> m_to_guest;
+        std::map<uint32_t, ScriptObject*> m_by_address;
+        std::map<Native::DefinitionId, GuestVariable> m_variables;
+        std::map<Native::DefinitionId, std::vector<ScriptObject*>> m_candidates;
+        std::vector<ScriptObject*> m_defaults;
+        std::unordered_map<const ScriptObject*, std::vector<std::pair<const std::byte*, std::vector<std::byte>>>> m_before;
+        std::vector<std::unique_ptr<ScriptObject>> m_foreign;
+        std::vector<ScriptName> m_names;
+    };
+}
+
+int main(int argc, char** argv)
+{
+    uint32_t rounds = 10, show = 20;
+    std::string only;
+    bool list = false;
+    std::vector<std::string> files;
+    for (int i = 1; i < argc; i++)
+    {
+        if (!std::strcmp(argv[i], "--rounds") && i + 1 < argc)
+            rounds = uint32_t(std::strtoul(argv[++i], nullptr, 10));
+        else if (!std::strcmp(argv[i], "--show") && i + 1 < argc)
+            show = uint32_t(std::strtoul(argv[++i], nullptr, 10));
+        else if (!std::strcmp(argv[i], "--only") && i + 1 < argc)
+            only = argv[++i];
+        else if (!std::strcmp(argv[i], "--list"))
+            list = true;
+        else
+            files.emplace_back(argv[i]);
+    }
+    if (files.size() < 3)
+    {
+        std::printf("usage: NativeScriptTest <xex> <memory file> <package>...\n");
+        return 77;
+    }
+    std::setvbuf(stdout, nullptr, _IOLBF, 4096);
+    Native::ScriptProgram program;
+    for (size_t i = 2; i < files.size(); i++)
+    {
+        std::string error;
+        const std::filesystem::path path(files[i]);
+        auto package = Native::Package::Load(path, error);
+        if (!package || !program.Add(path.stem().u16string(), std::move(*package), error))
+        {
+            std::printf("%s: %s\n", files[i].c_str(), error.c_str());
+            return 1;
+        }
+    }
+    if (!GuestMemory::Init() || !GuestMemory::LoadXex(files[0]))
+        return 1;
+    GuestMemory::InstallFunctionTable(PPCFuncMappings, Unmapped);
+    Comparison comparison(program, rounds, only, show, list);
+    if (!comparison.LoadMemory(files[1].c_str()))
+    {
+        std::printf("cannot read %s\n", files[1].c_str());
+        return 1;
+    }
+    AddVectoredExceptionHandler(1, OnFault);
+    SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* e) -> LONG {
+        const auto& r = *e->ExceptionRecord;
+        std::printf("access %llu at guest %llX, %s\n", static_cast<unsigned long long>(r.ExceptionInformation[0]),
+                    static_cast<unsigned long long>(r.ExceptionInformation[1] - reinterpret_cast<uint64_t>(GuestMemory::Base())), g_watching ? "in the original" : "outside of it");
+        std::printf("crash %08lX at +%llX in %s\n", e->ExceptionRecord->ExceptionCode,
+                    static_cast<unsigned long long>(reinterpret_cast<uint64_t>(e->ExceptionRecord->ExceptionAddress) - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr))),
+                    g_running.c_str());
+        std::fflush(stdout);
+        TerminateProcess(GetCurrentProcess(), 1);
+        return EXCEPTION_EXECUTE_HANDLER;
+    });
+    // A call that never returns ends the test.
+    std::thread([] {
+        for (uint64_t last = ~0ull;;)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(20));
+            if (g_runs == last)
+            {
+                std::printf("no end: %s\n", g_running.c_str());
+                std::fflush(stdout);
+                TerminateProcess(GetCurrentProcess(), 1);
+            }
+            last = g_runs;
+        }
+    }).detach();
+    const int code = comparison.Run();
+    std::fflush(stdout);
+    TerminateProcess(GetCurrentProcess(), UINT(code));
+}

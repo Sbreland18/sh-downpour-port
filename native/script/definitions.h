@@ -80,6 +80,7 @@ namespace Native
     struct StructureDefinition
     {
         uint32_t flags = 0;
+        uint32_t defaults_offset = 0; // in the package, of the values below
         std::vector<PropertyValue> defaults;
     };
 

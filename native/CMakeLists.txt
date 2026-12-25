@@ -7,6 +7,8 @@ add_library(DownpourNative STATIC
     core/vector_math.cpp
     package/package.cpp
     script/definitions.cpp
+    script/machine.cpp
+    script/object_functions.cpp
     script/objects.cpp
     script/script_code.cpp
     script/script_program.cpp
@@ -43,12 +45,18 @@ if(NOT DOWNPOUR_HOST_ONLY AND TARGET DownpourRecompLib)
     add_test(NAME native_parity COMMAND NativeParityTest "${DOWNPOUR_SOURCE_ROOT}/downpour/default_unpacked.xex")
     set_tests_properties(native_parity PROPERTIES SKIP_RETURN_CODE 77)
 
+    # The script machine against the original one, on a snapshot of the running game (tools/check_layouts.py runs it).
+    if(WIN32)
+        add_executable(NativeScriptTest parity/script_test.cpp)
+        target_link_libraries(NativeScriptTest PRIVATE DownpourNative DownpourKernel)
+    endif()
+
     # Where the variables sit, against the running original.
     find_package(Python3 COMPONENTS Interpreter)
     if(Python3_FOUND AND TARGET DownpourHeadless)
         add_test(NAME native_layouts COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/check_layouts.py" $<TARGET_FILE:NativePackageList>
             "${DOWNPOUR_SOURCE_ROOT}/downpour/game" "${CMAKE_CURRENT_BINARY_DIR}/layouts.mem" $<TARGET_FILE:DownpourHeadless>
-            "${DOWNPOUR_SOURCE_ROOT}/downpour/default_unpacked.xex")
-        set_tests_properties(native_layouts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+            "${DOWNPOUR_SOURCE_ROOT}/downpour/default_unpacked.xex" $<$<TARGET_EXISTS:NativeScriptTest>:$<TARGET_FILE:NativeScriptTest>>)
+        set_tests_properties(native_layouts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
     endif()
 endif()
