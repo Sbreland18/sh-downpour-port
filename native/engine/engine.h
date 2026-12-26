@@ -141,6 +141,14 @@ namespace Native
         std::unordered_map<const ScriptObject*, std::vector<std::pair<int32_t, int32_t>>> apart; // of an Engine.PhysicsAsset: which of its bodies ignore each other
         bool ticking = false;      // the world's actors are ticking now, or have just done so and what depends on them follows
         bool ticked_late = false;  // the latter
+        // Who has their turn in one of the later groups of a frame (frame.h), as it was found while the frame went on
+        struct Later
+        {
+            std::vector<ScriptObject*> actors, components;
+        };
+        std::array<Later, 4> later{};
+        std::vector<ScriptObject*> made_meanwhile; // new actors, which get their first turn after the others of the group
+        uint8_t tick_group = 0;    // the group that has its turn
         bool playing = false;      // the world's actors have begun to play
         uint32_t scene = 0;        // the renderer's number for this world
         bool audible = false;      // there is something that plays sounds

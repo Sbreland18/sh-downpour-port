@@ -737,6 +737,8 @@ namespace Native
         }
         if (tag != ScriptName{}) // 826C0B20
             Field<ScriptName>(m, actor, u"Tag") = tag;
+        if (state.ticking) // 825F783C
+            state.made_meanwhile.push_back(&actor);
         return &actor;
     }
 

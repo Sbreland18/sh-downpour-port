@@ -36,7 +36,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp
     engine/solid_bodies.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp

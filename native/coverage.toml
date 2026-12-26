@@ -1892,3 +1892,27 @@ functions = [
     "82482838", # GetDirectIntensity
 ]
 # Partly: the strongest lights of a level (823E2098, Engine.Dominant...LightComponent) and lights that only shine inside volumes stop.
+
+[[subsystem]]
+name = "A frame of the world"
+state = "verified"
+files = ["engine/frame.cpp"]
+test = "native_engine"
+functions = [
+    "82605FC0", # nobody waits for a later group
+    "826152E0", # the first group of actors
+    "826154D0", # while the bodies move
+    "826156C8", # after them
+    "826158C0", # after the components are renewed
+    "82615AB8", # effects
+    "8260A908", # the turn of an actor's components
+    "8260AAE0", # new actors
+    "8260AC18", # new actors while the bodies move
+    "82616F38", # every actor for which time passes
+    "82C69110", # USHAudioComponent::Tick
+    "82C69B28", # USHGradedAudioComponent::Tick
+    "82C69A30", # a sound on its way to another loudness
+]
+# Partly: UWorld::Tick (8260B890) itself, which also has the event graphs, solid bodies, the players' view and the loading of levels between the groups,
+# and a world in which only the players move. Meshes with bones (82709100, 82A97980, 82BADBA8), particles (828AAA08), water (828EA8D0, 828F1380),
+# lines that are drawn for a while (826028D8) and the light around particles once nobody uses it (823E2BE0: written, but never seen in the saved moments).

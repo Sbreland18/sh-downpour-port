@@ -23,6 +23,7 @@
 #include "solid_bodies.h"
 #include "world_checks.h"
 #include "fields.h"
+#include "frame.h"
 #include "light_environments.h"
 #include "sequences.h"
 #include "machine.h"
@@ -345,6 +346,8 @@ namespace
                 RunLooseSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("lights")) && mine())
                 RunLights(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "frame") && mine())
+                RunFrames(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("solid")) && mine())
                 RunSolids(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("moves")) && mine())
@@ -3874,6 +3877,227 @@ namespace
                         reasons[way][why]++;
                 }
             }
+            m_vectors = false;
+            for (size_t i = 0; i < kWays; i++)
+                Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // The turn of an actor's components, and whole frames with only a few actors: all five groups and what follows them, without
+        // the solid bodies, the player's view and the rest of 8260B890.
+        void RunFrames(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            enum Way { kParts, kAlone, kTogether, kNew, kSound, kWays };
+            static constexpr const char* kNames[] = { "the turns of components", "frames with one actor", "frames with several actors", "the first turns of new actors", "sounds that slide" };
+            uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
+            std::map<std::string, uint32_t> reasons[kWays];
+            const uint32_t world = Read32(kWorld), world_ticked = Read32(world + 328);
+            const auto is = [&](const ScriptObject& o, const char16_t* cls) { return m_program.IsA(o.type->id, m_program.Find(cls)); };
+            const auto list_of = [&](ScriptObject& o, const char16_t* name) {
+                const ScriptArray& list = Native::Field<ScriptArray>(m_machine, o, name);
+                return std::vector<ScriptObject*>(reinterpret_cast<ScriptObject**>(list.data), reinterpret_cast<ScriptObject**>(list.data) + list.count);
+            };
+            std::vector<ScriptObject*> all, known;
+            for (const Native::Level& level : m_levels)
+                for (ScriptObject* actor : level.with_tick)
+                    if (actor && actor->type && m_to_guest.contains(actor))
+                        all.push_back(actor);
+            constexpr uint32_t kLists = 0x837C5610; // who waits, 24 bytes for each group: the actors, and at 12 the components
+            m_vectors = true;
+            const auto run = [&](Way way, std::vector<ScriptObject*> actors, uint32_t i) {
+                m_shown = bad[way] ? m_show : 0;
+                g_running = kNames[way] + std::string(" ") + Plain(actors[0]->path);
+                g_arena = kArena;
+                std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                m_random.seed(round);
+                g_runs++;
+                const float seconds = i ? 0.001f * float(1 + Pick(100)) : 1.0f / 30.0f;
+                std::vector<Put> puts;
+                const auto put = [&](ScriptObject& to, const char16_t* name) -> std::byte* {
+                    const ObjectVariable& v = *to.type->by_name.at({ m_world.Names().Index(name), 0 });
+                    puts.push_back({ &to, &v, std::make_unique<Block>(v) });
+                    Native::CopyValue(v, puts.back().value->data, to.data + v.offset);
+                    return puts.back().value->data;
+                };
+                if (i && way != kSound)
+                    for (ScriptObject* actor : actors)
+                    {
+                        if (way != kParts)
+                        {
+                            if (Pick(12) == 0)
+                                As<bool>(put(*actor, u"bDeleteMe")) = true;
+                            if (Pick(2))
+                                As<uint8_t>(put(*actor, u"TickGroup")) = uint8_t(Pick(5));
+                            if (Pick(3) == 0)
+                                As<float>(put(*actor, u"CustomTimeDilation")) = 0.25f * float(1 + Pick(8));
+                            if (Pick(6) == 0) // it had its turn already
+                                As<bool>(put(*actor, u"bTicked")) = world_ticked != 0;
+                        }
+                        for (ScriptObject* c : list_of(*actor, u"AllComponents"))
+                        {
+                            if (!c || !m_to_guest.contains(c))
+                                continue;
+                            m_machine.Use(c);
+                            if (Pick(3) == 0)
+                                As<uint8_t>(put(*c, u"TickGroup")) = uint8_t(Pick(5));
+                            if (Pick(10) == 0)
+                                As<bool>(put(*c, Pick(2) ? u"bNeedsUpdateTransform" : u"bNeedsReattach")) = true;
+                            if (Pick(12) == 0)
+                                As<bool>(put(*c, u"bAttached")) = false;
+                        }
+                    }
+                if (way == kSound)
+                {
+                    puts.clear();
+                    if (is(*actors[0], u"SHGame.SHAudioComponent"))
+                    {
+                        for (const char16_t* name : { u"PlaybackTime", u"m_SrcPitchValue", u"m_SrcPitchTime", u"m_DstPitchValue", u"m_DstPitchTime" })
+                            As<float>(put(*actors[0], name)) = 0.25f * float(Pick(9));
+                        if (Pick(6) == 0)
+                            As<float>(put(*actors[0], u"m_DstPitchTime")) = -1.0f;
+                    }
+                    else
+                        for (const char16_t* name : { u"ActualGrade", u"LastGrade" })
+                        {
+                            const auto& sounds = m_live[m_program.Find(u"Engine.AudioComponent")];
+                            const Native::Members grade(m_machine, Native::Inside(m_machine, *actors[0], name).Type(), put(*actors[0], name));
+                            grade.Get<ScriptObject*>(u"Sound") = Pick(8) && !sounds.empty() ? sounds[Pick(uint32_t(sounds.size()))] : nullptr;
+                            grade.Get<float>(u"FinalBlendVolume") = 0.1f * float(Pick(11)), grade.Get<float>(u"RemainingBlendTime") = 0.02f * float(Pick(8)), grade.Get<bool>(u"bFadeOutAnhdStop") = Pick(2);
+                        }
+                }
+                const uint32_t new_in = Pick(5), scratch = Allocate(64), list = Allocate(uint32_t(4 * actors.size() + 256));
+                const auto native = [&] {
+                    PutNatively(puts);
+                    if (way == kParts)
+                        return Native::TickComponents(m_machine, m_engine, *actors[0], seconds, nullptr);
+                    if (way == kSound)
+                        return Native::TickComponent(m_machine, m_engine, *actors[0], seconds);
+                    for (Native::Level& level : m_engine.levels)
+                        level.with_tick.clear();
+                    m_engine.levels[0].with_tick = actors;
+                    Native::BeginFrame(m_engine);
+                    if (way == kNew)
+                    {
+                        m_engine.tick_group = uint8_t(new_in), m_engine.made_meanwhile = actors;
+                        return Native::TickNewActors(m_machine, m_engine, seconds);
+                    }
+                    for (const Native::TickTurn turn : { Native::TickTurn::Before, Native::TickTurn::During, Native::TickTurn::AfterBodies })
+                        Native::TickGroup(m_machine, m_engine, turn, seconds);
+                    Native::RenewComponents(m_machine, m_engine);
+                    for (const Native::TickTurn turn : { Native::TickTurn::AfterUpdate, Native::TickTurn::Effects })
+                        Native::TickGroup(m_machine, m_engine, turn, seconds);
+                };
+                const auto original = [&]() -> uint32_t {
+                    PutInOriginal(puts);
+                    uint32_t failed = 0;
+                    uint64_t result = 0;
+                    const auto call = [&](uint32_t function, uint32_t self, uint32_t second, uint32_t third) {
+                        if (failed)
+                            return;
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = self, ctx.r4.u64 = second, ctx.r5.u64 = third, ctx.r6.u64 = 0, ctx.f1.f64 = double(seconds);
+                        failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                        result = ctx.r3.u64;
+                    };
+                    if (way == kParts)
+                    {
+                        call(0x8260A908, m_to_guest.at(actors[0]), 0, 2);
+                        return failed;
+                    }
+                    if (way == kSound)
+                    {
+                        const uint32_t c = m_to_guest.at(actors[0]);
+                        call(Read32(Read32(c) + 308), c, 0, 0);
+                        return failed;
+                    }
+                    for (uint32_t k = 0; k < Read32(world + 72); k++)
+                        Write32(Read32(Read32(world + 68) + 4 * k) + 588, 0);
+                    const uint32_t level = Read32(Read32(world + 68));
+                    Write32(level + 584, list), Write32(level + 588, uint32_t(actors.size())), Write32(level + 592, uint32_t(actors.size()) + 64);
+                    for (size_t k = 0; k < actors.size(); k++)
+                        Write32(list + uint32_t(4 * k), m_to_guest.at(actors[k]));
+                    Write32(world + 324, 1);
+                    call(0x82605FC0, scratch, 0, 0);
+                    if (way == kNew)
+                    {
+                        Write32(world + 332, new_in), Write32(world + 312, list), Write32(world + 316, uint32_t(actors.size())), Write32(world + 320, 0);
+                        call(new_in == 1 ? 0x8260AC18 : 0x8260AAE0, world, 0, 2);
+                        Write32(world + 312, 0), Write32(world + 324, 0), Write32(world + 332, 0);
+                        return failed;
+                    }
+                    constexpr uint32_t kGroups[] = { 0x826152E0, 0x826154D0, 0x826156C8, 0x826158C0, 0x82615AB8 };
+                    for (uint32_t group = 0; group < 5 && !failed; group++)
+                    {
+                        if (group == 3) // 8260C330
+                        {
+                            Write32(world + 336, 1);
+                            for (uint32_t k = 0; k < Read32(level + 588) && !failed; k++)
+                                if (const uint32_t actor = Read32(Read32(level + 584) + 4 * k); actor && !(Read32(actor + 176) >> 28 & 1) && !(Read32(actor + 8) >> 29 & 1) && !(Read32(actor + 12) & 0x600))
+                                    call(Read32(Read32(actor) + 792), actor, 0, 0);
+                            Write32(world + 336, 0);
+                        }
+                        Write32(world + 332, group);
+                        call(kGroups[group], world, 0, 2);
+                        const uint32_t components = kLists + 24 * (group - 1) + 12;
+                        for (uint32_t k = 0; group && k < Read32(components + 4) && !failed; k++)
+                        {
+                            const uint32_t c = Read32(Read32(components) + 4 * k);
+                            call(Read32(Read32(c) + 48), c, 0, 0);
+                            if (!uint32_t(result) && Read32(c + 80) >> 31)
+                                call(Read32(Read32(c) + 308), c, 0, 0);
+                        }
+                    }
+                    Write32(world + 324, 0), Write32(world + 332, 0);
+                    return failed;
+                };
+                std::string why;
+                const int outcome = Both(kNames[way], std::to_string(actors.size()) + " actors, round " + std::to_string(round), *actors[0], round, why, native, original,
+                                         way == kParts || way == kSound ? std::function<void(const Check&, const Differ&)>() : [&](const Check&, const Differ& differ) {
+                                             for (uint32_t k = 0; k < 8; k++)
+                                             {
+                                                 const std::vector<ScriptObject*>& own = k % 2 ? m_engine.later[k / 2].components : m_engine.later[k / 2].actors;
+                                                 std::string theirs, ours;
+                                                 for (uint32_t n = 0, at = kLists + 12 * k; n < Read32(at + 4); n++)
+                                                     theirs += Plain(ObjectFrom(Read32(at) + 4 * n)->path) + " ";
+                                                 for (const ScriptObject* o : own)
+                                                     ours += Plain(o->path) + " ";
+                                                 if (theirs != ours)
+                                                     differ(std::string(k % 2 ? "components" : "actors") + " that wait for group " + std::to_string(k / 2 + 1), theirs, ours);
+                                             }
+                                         });
+                m_engine.ticking = m_engine.ticked_late = false, m_engine.tick_group = 0, m_engine.made_meanwhile.clear();
+                for (auto& later : m_engine.later)
+                    later = {};
+                good[way] += outcome == 1, bad[way] += outcome == 0, left[way] += outcome < 0;
+                if (outcome < 0)
+                    reasons[way][why]++;
+                return outcome;
+            };
+            for (ScriptObject* actor : all)
+            {
+                bool always = true; // whether nothing in its turns was left out
+                for (uint32_t i = 0; i < std::max(2u, m_rounds / 5); i++, round++)
+                {
+                    if (round % g_parts != g_part)
+                        continue;
+                    run(kParts, { actor }, i);
+                    always &= run(kAlone, { actor }, i) == 1;
+                }
+                if (always)
+                    known.push_back(actor);
+            }
+            for (uint32_t i = 0; i < 4 * m_rounds && known.size() > 1; i++, round++)
+            {
+                m_random.seed(round);
+                std::vector<ScriptObject*> some = known;
+                std::shuffle(some.begin(), some.end(), m_random);
+                some.resize(std::min<size_t>(some.size(), 2 + i % 30));
+                run(kTogether, some, i % 5);
+                run(kNew, some, 1 + i);
+            }
+            for (const auto& [address, object] : m_by_address)
+                if (object->type && m_to_guest.contains(object) && m_to_guest.at(object) == address && (is(*object, u"SHGame.SHAudioComponent") || is(*object, u"SHGame.SHGradedAudioComponent")))
+                    for (uint32_t i = 0; i < 4 * m_rounds; i++, round++)
+                        run(kSound, { m_machine.Use(object) }, 1 + i);
             m_vectors = false;
             for (size_t i = 0; i < kWays; i++)
                 Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);

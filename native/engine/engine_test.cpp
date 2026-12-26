@@ -2,7 +2,8 @@
 // changes what it goes through. The comparison with the original is NativeScriptTest.
 
 #include "engine.h"
-#include "test_package.h"
+#include "test_types.h"
+#include "frame.h"
 #include "vector_math.h"
 #include "components.h"
 #include "world_checks.h"
@@ -68,7 +69,7 @@ int main()
     for (const Member& v : { Member{ "Outer", "ObjectProperty", 0, cls }, { "Class", "ObjectProperty", 0, cls }, { "Name", "NameProperty" }, { "ObjectFlags", "StructProperty", 0, qword }, { "Tag", "NameProperty" },
              { "WorldInfo", "ObjectProperty", 0, cls }, { "Instigator", "ObjectProperty", 0, cls }, { "CreationTime", "FloatProperty" }, { "TimeSeconds", "FloatProperty" }, { "NetMode", "ByteProperty" },
              { "Role", "ByteProperty" }, { "RemoteRole", "ByteProperty" }, { "CollisionType", "ByteProperty" },
-             { "LifeSpan", "FloatProperty" }, { "LatentFloat", "FloatProperty" }, { "Ticks", "FloatProperty" }, { "LatentActions", "ArrayProperty", 0, of_actors }, { "PendingTouch", "ObjectProperty", 0, cls } })
+             { "LifeSpan", "FloatProperty" }, { "CustomTimeDilation", "FloatProperty" }, { "TickGroup", "ByteProperty" }, { "bPlayersOnly", "BoolProperty" }, { "LatentFloat", "FloatProperty" }, { "Ticks", "FloatProperty" }, { "LatentActions", "ArrayProperty", 0, of_actors }, { "PendingTouch", "ObjectProperty", 0, cls } })
         own.push_back(v);
     for (const char* flag : { "bBegunPlay", "bJustTeleported", "bCollideWhenPlacing", "bNoEncroachCheck", "bNetTemporary", "bNoDelete", "bPendingDelete", "bTicked", "bShouldBaseAtStartup", "bComponentOutsideWorld", "bCallRigidBodyWakeEvents", "bIsMoving" })
         own.push_back({ flag, "BoolProperty" });
@@ -163,6 +164,8 @@ int main()
     add("Make", kDefined, { object("What", 0), object("ReturnValue", kResult) },
         [&](Code& c, const std::vector<Member>& v) { c.Do(Op::Return).Variable(Op::FinalFunction, spawn).Variable(Op::LocalVariable, v[0].object).Do(Op::Self).Do(Op::EndOfParameters); });
 
+    add("Breed", kDefined, {}, [&](Code& c, const auto&) { c.Variable(Op::FinalFunction, spawn).Variable(Op::ObjectConstant, cls).Do(Op::Self).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); });
+
     // Tick(DeltaTime) { Ticks = DeltaTime; }  Alarm() { Lost = 1; }  state Waiting { Begin: Sleep(0.5); Gained = 5; }
     const int32_t sleep = add("Sleep", kNative | kDefined, { parameter("Seconds", "FloatProperty") });
     add("Tick", kDefined, { parameter("DeltaTime", "FloatProperty") },
@@ -240,6 +243,27 @@ int main()
     {
         std::printf("FAIL: %s\n", error.c_str());
         return 1;
+    }
+    { // Sounds that slide, which are the simplest components with something to do in each frame
+        Maker game;
+        Builder makes{ game };
+        const int32_t thing = game.Add("Class", "Thing", 0);
+        Types t{ game, makes, thing };
+        t.Class("Thing", 0, { One("Sound", thing), Real("VolumeMultiplier") }, thing);
+        std::vector<Member> slides{ One("Owner", thing), Byte("TickGroup"), Flag("bAttached"), Flag("bNeedsReattach"), Flag("bNeedsUpdateTransform") }, blends = slides;
+        for (const char* number : { "PlaybackTime", "PitchMultiplier", "m_SrcPitchValue", "m_SrcPitchTime", "m_DstPitchValue", "m_DstPitchTime" })
+            slides.push_back(Real(number));
+        t.Class("SHAudioComponent", 0, slides);
+        const int32_t grade = t.Structure("SoundGradeInstance", { Whole("GradeIndex"), One("Sound", thing), Real("FinalBlendVolume"), Real("RemainingBlendTime"), Flag("bFadeOutAnhdStop") });
+        for (const char* name : { "ActualGrade", "LastGrade" })
+            blends.push_back({ name, "StructProperty", 0, grade });
+        t.Class("SHGradedAudioComponent", 0, blends);
+        auto second = Package::Parse(game.Finish(), error);
+        if (!second || !program.Add(u"SHGame", std::move(*second), error))
+        {
+            std::printf("FAIL: %s\n", error.c_str());
+            return 1;
+        }
     }
     try
     {
@@ -522,18 +546,19 @@ int main()
         passes(0.25f);
         Expect(clock.state->latent_action == 0 && clock.state->next == StateFrame::kNoCode && whole(clock, u"Gained") == 5, "it wakes up, and its code ends");
 
-        const auto set_alarm = [&](float rate, bool again) {
+        const auto set_alarm = [&](float rate, bool again, ScriptObject* whose = nullptr, const char16_t* what_then = u"Alarm") {
+            ScriptObject& of = whose ? *whose : clock;
             struct
             {
                 float rate;
                 bool again;
             } given{ rate, again };
-            const ScriptFunction* f = machine.FindFunction(clock, name(u"SetTimer"));
+            const ScriptFunction* f = machine.FindFunction(of, name(u"SetTimer"));
             alignas(16) std::byte block[256]{};
             *reinterpret_cast<float*>(block + f->parameters[0]->offset) = given.rate;
             *reinterpret_cast<bool*>(block + f->parameters[1]->offset) = given.again;
-            *reinterpret_cast<ScriptName*>(block + f->parameters[2]->offset) = name(u"Alarm");
-            machine.Call(clock, *f, block, nullptr, 8);
+            *reinterpret_cast<ScriptName*>(block + f->parameters[2]->offset) = name(what_then);
+            machine.Call(of, *f, block, nullptr, 8);
         };
         const auto rang = [&] { return std::exchange(value(clock, u"Lost", static_cast<int32_t*>(nullptr)), 0) == 1; };
         set_alarm(0.5f, false);
@@ -564,6 +589,96 @@ int main()
         const bool lives = !flag(clock, u"bDeleteMe");
         passes(0.125f);
         Expect(lives && flag(clock, u"bDeleteMe"), "an actor's time is up");
+
+        // A frame: who has a turn, when, and how long it is.
+        int sounds = 0;
+        const auto slider = [&](ScriptObject& of, uint8_t group) -> ScriptObject& {
+            ScriptObject& s = *world.Create(program.Find(u"SHGame.SHAudioComponent"), u"Sound" + std::u16string(1, char16_t(u'A' + sounds++)));
+            Field<uint8_t>(machine, s, u"TickGroup") = group, Field<bool>(machine, s, u"bAttached") = true;
+            Field<float>(machine, s, u"m_SrcPitchValue") = 1.0f, Field<float>(machine, s, u"m_DstPitchValue") = 3.0f, Field<float>(machine, s, u"m_SrcPitchTime") = 1.0f, Field<float>(machine, s, u"m_DstPitchTime") = 2.0f;
+            ScriptArray& all = list(of, u"AllComponents");
+            const int32_t count = all.count;
+            ResizeArray(*of.type->by_name.at(name(u"AllComponents"))->element, all, count + 1);
+            reinterpret_cast<ScriptObject**>(all.data)[count] = &s;
+            return s;
+        };
+        const auto pitch = [&](ScriptObject& s) { return std::exchange(Field<float>(machine, s, u"PitchMultiplier"), 0.0f); };
+        const auto fresh = [&](uint8_t group, float own) -> ScriptObject& {
+            ScriptObject& a = *act(info, u"Make", what, none);
+            value(a, u"Role", static_cast<uint8_t*>(nullptr)) = 3, value(a, u"TickGroup", static_cast<uint8_t*>(nullptr)) = group, value(a, u"CustomTimeDilation", static_cast<float*>(nullptr)) = own;
+            value(a, u"Ticks", static_cast<float*>(nullptr)) = 0.0f, flag(a, u"bTicked") = !state.ticked;
+            machine.GotoState(a, name(u"Waiting"), false, false); // only an actor in a state hears of the time
+            return a;
+        };
+        const auto took = [&](ScriptObject& a) { return std::exchange(value(a, u"Ticks", static_cast<float*>(nullptr)), 0.0f); };
+        const auto group_turn = [&](TickTurn which) { TickGroup(machine, state, which, 0.5f); };
+        ScriptObject &soon = fresh(0, 2.0f), &late = fresh(2, 1.0f), &removed = fresh(0, 1.0f);
+        ScriptObject &here = slider(soon, 0), &after = slider(soon, 3), &out = slider(soon, 0), &with_late = slider(late, 1), &with_gone = slider(removed, 0);
+        Field<bool>(machine, out, u"bAttached") = false, flag(removed, u"bDeleteMe") = true;
+        state.levels[0].with_tick = { &soon, nullptr, &late, &removed };
+        state.later[1].actors = { &removed }, state.later[2].components = { &out };
+        BeginFrame(state);
+        Expect(state.ticking && state.later[1].actors.empty() && state.later[2].components.empty(), "a frame begins, and nobody waits");
+        group_turn(TickTurn::Before);
+        Expect(took(soon) == 1.0f && flag(soon, u"bTicked") == state.ticked && pitch(here) == 1.0f && pitch(out) == 0.0f, "an actor in its own time, and its components that are in the world");
+        Expect(took(late) == 0.0f && state.later[1].actors == std::vector{ &late } && state.later[2].components == std::vector{ &after } && pitch(after) == 0.0f, "others wait for their group");
+        Expect(took(removed) == 0.0f && pitch(with_gone) == 0.0f, "one that is gone has no turn");
+        group_turn(TickTurn::During);
+        Expect(took(late) == 0.0f && pitch(with_late) == 0.0f, "not yet");
+        group_turn(TickTurn::AfterBodies);
+        Expect(took(late) == 0.5f && pitch(with_late) == 1.0f && pitch(after) == 0.0f, "a component whose group is over has its turn with its actor");
+        group_turn(TickTurn::AfterUpdate);
+        Expect(pitch(after) == 1.0f && took(soon) == 0.0f, "and one of a later group in that group, without its actor");
+        flag(soon, u"bTickIsDisabled") = true;
+        state.levels[0].without_tick = { &late };
+        EndFrame(state);
+        Expect(!state.ticking && flag(soon, u"bTicked") != state.ticked && state.levels[0].without_tick.empty() && state.levels[0].with_tick == std::vector<ScriptObject*>{ &soon, nullptr, &removed }, "it ends, and those without time leave");
+        flag(soon, u"bTickIsDisabled") = false;
+
+        // Those that are made meanwhile
+        BeginFrame(state);
+        state.made_meanwhile.clear(), state.tick_group = 0;
+        ScriptObject& born = fresh(0, 2.0f);
+        Expect(state.made_meanwhile == std::vector{ &born }, "who is made during a frame is noted down");
+        ScriptObject& of_born = slider(born, 3);
+        TickNewActors(machine, state, 0.5f);
+        Expect(took(born) == 1.0f && pitch(of_born) == 1.0f && state.made_meanwhile.empty() && state.later[2].components.empty(), "and has its first turn after the others, with all its components");
+        state.tick_group = 1;
+        ScriptObject &waits = fresh(0, 1.0f), &twice = fresh(3, 1.0f), &had_it = fresh(0, 1.0f);
+        flag(had_it, u"bTicked") = state.ticked;
+        TickNewActors(machine, state, 0.5f);
+        Expect(took(waits) == 0.0f && state.later[1].actors == std::vector{ &waits, &twice } && state.later[2].actors == std::vector{ &twice }, "while the bodies move it waits until they are done");
+        EndFrame(state);
+        ScriptObject& between = fresh(0, 1.0f);
+        Expect(state.made_meanwhile.empty() && took(between) == 0.0f, "between frames nobody is noted down");
+        ScriptObject& mother = fresh(0, 1.0f);
+        set_alarm(0.25f, false, &mother, u"Breed");
+        state.levels[0].with_tick = { &mother };
+        BeginFrame(state);
+        const size_t there = state.levels[0].actors.size();
+        group_turn(TickTurn::Before);
+        ScriptObject* const child = state.levels[0].actors.back();
+        Expect(state.levels[0].actors.size() == there + 1 && child && flag(*child, u"bTicked") == state.ticked && state.made_meanwhile.empty(), "an actor that another makes in its turn has one in the same group");
+        EndFrame(state);
+        flag(info, u"bPlayersOnly") = true;
+        Expect(refused([&] { group_turn(TickTurn::Before); }), "a world in which only the players move is not written, and says so");
+        flag(info, u"bPlayersOnly") = false;
+
+        // What the sounds do
+        const auto slides = [&](float now, float until) {
+            Field<float>(machine, here, u"PlaybackTime") = now, Field<float>(machine, here, u"m_DstPitchTime") = until;
+            TickComponent(machine, state, here, 0.5f);
+            return pitch(here);
+        };
+        Expect(slides(1.25f, 2.0f) == 1.5f && slides(0.5f, 2.0f) == 1.0f && slides(5.0f, 2.0f) == 3.0f && slides(1.5f, -1.0f) == 0.0f, "a pitch slides, between its two ends, or not at all");
+        ScriptObject &graded = *world.Create(program.Find(u"SHGame.SHGradedAudioComponent"), u"Graded"), &heard = *world.Create(program.Find(u"SHGame.Thing"), u"Heard");
+        const Members grade = Inside(machine, graded, u"ActualGrade");
+        grade.Get<ScriptObject*>(u"Sound") = &heard, grade.Get<float>(u"FinalBlendVolume") = 1.0f, grade.Get<float>(u"RemainingBlendTime") = 1.0f;
+        TickComponent(machine, state, graded, 0.25f);
+        const float quiet = Field<float>(machine, heard, u"VolumeMultiplier");
+        Expect(quiet == 0.25f && grade.Get<float>(u"RemainingBlendTime") == 0.75f, "a loudness on its way");
+        TickComponent(machine, state, graded, 2.0f);
+        Expect(Field<float>(machine, heard, u"VolumeMultiplier") == 1.0f && grade.Get<float>(u"RemainingBlendTime") == 0.0f, "and there");
     }
     catch (const std::exception& e)
     {
