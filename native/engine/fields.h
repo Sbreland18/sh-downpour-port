@@ -24,7 +24,7 @@ namespace Native
         {
             const auto it = m_type.by_name.find({ m_machine.World().Names().Index(name), 0 });
             if (it == m_type.by_name.end() || it->second->element_size != sizeof(T))
-                throw ScriptError("a structure without its variable");
+                throw ScriptError("a structure without its variable " + std::string(name, name + std::char_traits<char16_t>::length(name)));
             return *reinterpret_cast<T*>(m_data + it->second->offset);
         }
         Members Inside(const char16_t* name) const

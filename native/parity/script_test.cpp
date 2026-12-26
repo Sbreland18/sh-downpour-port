@@ -17,6 +17,8 @@
 #include "animation_poses.h"
 #include "animation_trees.h"
 #include "tree_copies.h"
+#include "bone_meshes.h"
+#include "components.h"
 #include "poses.h"
 #include "fields.h"
 #include "machine.h"
@@ -316,6 +318,8 @@ namespace
                 RunStarts(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "copy")
                 RunCopies(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "attach")
+                RunMeshes(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "sequence")
                 RunSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             for (ScriptObject* o : m_defaults)
@@ -347,7 +351,7 @@ namespace
 
     private:
         // ---- The snapshot's objects ----
-        const char16_t* m_unset = nullptr; // a variable that is not compared now
+        const char16_t *m_unset = nullptr, *m_unset_too = nullptr; // variables that are not compared now
         bool m_vectors = false; // numbers too small for the vector unit count as zero
         const std::u16string& GuestName(uint32_t index)
         {
@@ -2394,6 +2398,267 @@ namespace
                 Report(names[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
+        // Meshes with bones: out of the world, in again, their pose now and what hangs on them.
+        void RunMeshes(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            constexpr size_t kWays = 5;
+            std::vector<ScriptObject*> meshes, actors, parts;
+            for (const auto& [address, o] : m_by_address)
+                if (o->type && !m_world.IsClassDefault(*o) && address == m_to_guest.at(o))
+                {
+                    const auto is = [&](const char16_t* cls) { return m_program.IsA(o->type->id, m_program.Find(cls)); };
+                    if (is(u"Engine.SkeletalMeshComponent") && Read32(address + 496) && Read32(address + 604))
+                        meshes.push_back(o);
+                    if (is(u"Engine.SkeletalMeshComponent") || is(u"Engine.StaticMeshComponent"))
+                        parts.push_back(o);
+                    if (is(u"Engine.Actor") && Read32(address + 160) && std::ranges::any_of(m_engine.levels, [&](const Native::Level& l) { return std::ranges::find(l.actors, o) != l.actors.end(); }))
+                        actors.push_back(o);
+                }
+            const char* const names[kWays] = { "meshes with bones that leave", "meshes with bones that enter", "whole poses", "meshes with bones that are renewed", "meshes with bones that move" };
+            uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
+            std::map<std::string, uint32_t> reasons[kWays];
+            for (const auto& [address, object] : m_by_address)
+            {
+                const uint32_t at = address;
+                if (!object->type || m_world.IsClassDefault(*object) || at != m_to_guest.at(object) || !m_program.IsA(object->type->id, m_program.Find(u"Engine.SkeletalMeshComponent")) || !Read32(at + 496) || !Read32(at + 76))
+                    continue;
+                for (uint32_t i = 0; i < 100; i++, round++)
+                {
+                    if (round % g_parts != g_part)
+                        continue;
+                    const size_t way = i % kWays;
+                    m_shown = bad[way] ? m_show : 0;
+                    g_running = names[way] + std::string(" ") + Plain(object->path);
+                    g_arena = kArena;
+                    std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                    m_random.seed(round);
+                    g_runs++;
+                    const uint32_t choice = i / kWays, matrix = Allocate(64), owner = Read32(at + 76), scene = Read32(at + 72);
+                    // From somewhere else, or where its parent is now.
+                    Native::Matrix parent;
+                    for (uint32_t k = 0; k < 16; k++)
+                    {
+                        const uint32_t bits = Read32(at + 352 + 4 * k);
+                        parent.m[k / 4][k % 4] = std::bit_cast<float>(bits) + (choice % 2 && k >= 12 && k < 15 ? float(Pick(200)) - 100.0f : 0.0f);
+                        Write32(matrix + 4 * k, std::bit_cast<uint32_t>(parent.m[k / 4][k % 4]));
+                    }
+                    const bool seen = Pick(2) != 0, ignores = Pick(4) == 0, again = Pick(3) == 0, resized = way == 2 && Pick(4) == 0;
+                    const float seconds = choice == 0 ? 0.0f : 1.0f / float(20 + Pick(100));
+                    ScriptObject* const o = m_machine.Use(object);
+                    const auto set = [&](const char16_t* flag, uint32_t word, uint32_t bit, bool value, bool is_native) {
+                        if (is_native)
+                            Native::Field<bool>(m_machine, *o, flag) = value;
+                        else
+                            Write32(at + word, value ? Read32(at + word) | bit : Read32(at + word) & ~bit);
+                    };
+                    // The memory holds few kinds of meshes, so that most of what matters is made up: the same on both sides.
+                    std::vector<std::function<void(bool)>> changes;
+                    const auto give = [&](ScriptObject& to, const char16_t* name, uint32_t offset, auto value) {
+                        const uint32_t there = m_to_guest.at(&to) + offset;
+                        changes.push_back([this, &to, name, there, value](bool is_native) {
+                            using T = std::remove_const_t<decltype(value)>;
+                            if (is_native)
+                                Native::Field<T>(m_machine, to, name) = value;
+                            else if constexpr (std::is_same_v<T, uint8_t>)
+                                GuestMemory::Base()[there] = value;
+                            else if constexpr (std::is_pointer_v<T>)
+                                Write32(there, value ? m_to_guest.at(value) : 0);
+                            else
+                            {
+                                std::array<uint32_t, sizeof(T) / 4> words;
+                                std::memcpy(words.data(), &value, sizeof(T));
+                                for (uint32_t k = 0; k < words.size(); k++)
+                                    Write32(there + 4 * k, words[k]);
+                            }
+                        });
+                    };
+                    const auto flag = [&](ScriptObject& to, const char16_t* name, uint32_t offset, uint32_t bit, bool value) {
+                        const uint32_t there = m_to_guest.at(&to) + offset;
+                        changes.push_back([this, &to, name, there, bit, value](bool is_native) {
+                            if (is_native)
+                                Native::Field<bool>(m_machine, to, name) = value;
+                            else
+                                Write32(there, value ? Read32(there) | bit : Read32(there) & ~bit);
+                        });
+                    };
+                    const auto real = [&](float most) { return (float(Pick(20001)) / 10000.0f - 1.0f) * most; };
+                    const uint32_t mesh = Read32(at + 496), bones = Read32(mesh + 140);
+                    const auto bone_name = [&](uint32_t bone) { return m_engine.skeletons.at(m_to_native.at(mesh)).bones[bone]; };
+                    const auto name_there = [&](uint32_t to, uint32_t bone) { std::memcpy(GuestMemory::Base() + to, GuestMemory::Base() + Read32(mesh + 136) + 80 * bone, 8); };
+                    const auto turn = [&] { return Native::Rotator{ int32_t(Pick(65536)), int32_t(Pick(65536)), int32_t(Pick(65536)) }; };
+                    if (choice > 3)
+                    {
+                        const auto maybe = [&](uint32_t one_of) { return Pick(one_of) == 0; };
+                        if (maybe(2))
+                        {
+                            give(*o, u"ForcedLodModel", 848, int32_t(Pick(4)));
+                            give(*o, u"MinLodModel", 852, int32_t(Pick(4)));
+                            give(*o, u"PredictedLODLevel", 856, int32_t(0));
+                            give(*o, u"OldPredictedLODLevel", 860, int32_t(Pick(3)));
+                        }
+                        give(*o, u"MaxDistanceFactor", 864, real(1.0f));
+                        give(*o, u"MinDistFactorForKinematicUpdate", 928, maybe(2) ? 0.0f : real(1.0f));
+                        flag(*o, u"bUpdateSkelWhenNotRendered", 940, 0x20000000, maybe(2));
+                        flag(*o, u"bNotUpdatingKinematicDueToDistance", 940, 0x04000000, maybe(2));
+                        flag(*o, u"HiddenGame", 292, 0x20000000, maybe(3));
+                        flag(*o, u"bIgnoreOwnerHidden", 292, 0x02000000, maybe(2));
+                        flag(*o, u"bCastHiddenShadow", 292, 0x20, maybe(3));
+                        flag(*m_to_native.at(owner), u"bHidden", 176, 0x40000000, maybe(3));
+                        flag(*o, u"bHasHadPhysicsBlendedIn", 940, 0x8000, maybe(2));
+                        flag(*o, u"bUpdatedFixedClothVerts", 956, 0x400000, maybe(2));
+                        flag(*o, u"bForceDiscardRootMotion", 940, 0x02000000, maybe(4));
+                        flag(*o, u"bSkipAllUpdateWhenPhysicsAsleep", 940, 0x80000000, maybe(4));
+                        flag(*o, u"bAlwaysUseInstanceWeights", 956, 0x10000, maybe(2));
+                        give(*o, u"FramesPhysicsAsleep", 932, int32_t(4 + Pick(4)));
+                        give(*o, u"DetailMode", 282, uint8_t(Pick(4)));
+                        give(*o, u"bForceRefpose", 872, int32_t(maybe(4)));
+                        if (maybe(2))
+                            give(*o, u"InitTag", 912, int32_t(Read32(at + 912) + 1));
+                        if (maybe(2))
+                        {
+                            give(*o, u"RootMotionMode", 1412, uint8_t(Pick(5)));
+                            give(*o, u"PreviousRMM", 1413, uint8_t(Pick(5)));
+                            give(*o, u"PendingRMM", 1414, uint8_t(Pick(5)));
+                            give(*o, u"OldPendingRMM", 1415, uint8_t(Pick(5)));
+                            give(*o, u"bRMMOneFrameDelay", 1416, int32_t(Pick(2)));
+                            give(*o, u"RootMotionVelocity", 1376, Native::Vector{ real(9), real(9), real(9) });
+                            const uint32_t there = at + 1344;
+                            const Native::Quaternion q{ 0.6f, 0.0f, 0.8f, 0.0f };
+                            changes.push_back([this, there, o, q](bool is_native) {
+                                if (is_native)
+                                    Native::Inside(m_machine, *o, u"RootMotionDelta").Get<Native::Quaternion>(u"Rotation") = q, Native::Inside(m_machine, *o, u"RootMotionDelta").Get<Native::Vector>(u"Translation") = { 1, 2, 3 };
+                                else
+                                    for (uint32_t k = 0; k < 7; k++)
+                                        Write32(there + 4 * k, std::bit_cast<uint32_t>(std::array<float, 7>{ q.x, q.y, q.z, q.w, 1, 2, 3 }[k]));
+                            });
+                        }
+                        if (maybe(3)) // these are made anew
+                            changes.push_back([this, at, o](bool is_native) {
+                                is_native ? void(Native::Field<Native::ScriptArray>(m_machine, *o, u"BoneVisibility").count = 0) : Write32(at + 1436, 0);
+                                is_native ? void(Native::Field<Native::ScriptArray>(m_machine, *o, u"LODInfo").count = 0) : Write32(at + 976, 0);
+                            });
+                        if (maybe(3))
+                        {
+                            ScriptObject* other = meshes[Pick(uint32_t(meshes.size()))];
+                            for (uint32_t k = 0; k < 50 && maybe(2) && Read32(m_to_guest.at(other) + 496) != mesh; k++)
+                                other = meshes[Pick(uint32_t(meshes.size()))];
+                            if (other != object)
+                                give(*o, u"ParentAnimComponent", 676, m_machine.Use(other));
+                        }
+                        if (maybe(2) && !actors.empty() && bones) // an actor that stands on a bone
+                        {
+                            ScriptObject* const rider = m_machine.Use(actors[Pick(uint32_t(actors.size()))]);
+                            const uint32_t list = Allocate(4), there = m_to_guest.at(rider), bone = Pick(bones);
+                            if (there != owner)
+                            {
+                                give(*rider, u"Base", 160, m_to_native.at(owner));
+                                give(*rider, u"BaseSkelComponent", 356, o);
+                                give(*rider, u"RelativeLocation", 380, Native::Vector{ real(50), real(50), real(50) });
+                                give(*rider, u"RelativeRotation", 392, turn());
+                                flag(*rider, u"bIgnoreBaseRotation", 180, 0x200000, maybe(2));
+                                changes.push_back([this, rider, list, there, bone, owner, name = bone_name(bone), name_there](bool is_native) {
+                                    if (is_native)
+                                    {
+                                        ScriptObject& on = *m_machine.Use(m_to_native.at(owner));
+                                        Native::ScriptArray& all = Native::Field<Native::ScriptArray>(m_machine, on, u"Attached");
+                                        Native::ResizeArray(Native::ElementOf(m_machine, on, u"Attached"), all, 1);
+                                        *reinterpret_cast<ScriptObject**>(all.data) = rider;
+                                        Native::Field<ScriptName>(m_machine, *rider, u"BaseBoneName") = name;
+                                        return;
+                                    }
+                                    Write32(list, there), Write32(owner + 368, list), Write32(owner + 372, 1), Write32(owner + 376, 1);
+                                    name_there(there + 360, bone);
+                                });
+                            }
+                        }
+                        if (maybe(2) && bones) // something that hangs on a bone
+                        {
+                            ScriptObject* const part = m_machine.Use(parts[Pick(uint32_t(parts.size()))]);
+                            const uint32_t list = Allocate(48), there = m_to_guest.at(part), bone = Pick(bones);
+                            const Native::Vector place{ real(50), real(50), real(50) }, scale = maybe(3) ? Native::Vector{} : Native::Vector{ 1.0f + real(0.5f), 1.0f, 2.0f };
+                            const Native::Rotator turned = turn();
+                            if (part != o)
+                                changes.push_back([this, o, at, part, there, list, bone, place, scale, turned, name = bone_name(bone), name_there](bool is_native) {
+                                    if (is_native)
+                                    {
+                                        Native::ScriptArray& all = Native::Field<Native::ScriptArray>(m_machine, *o, u"Attachments");
+                                        Native::ResizeArray(Native::ElementOf(m_machine, *o, u"Attachments"), all, 1);
+                                        const Native::Members one = Native::InList(m_machine, *o, u"Attachments", all, 0);
+                                        one.Get<ScriptObject*>(u"Component") = part, one.Get<ScriptName>(u"BoneName") = name;
+                                        one.Get<Native::Vector>(u"RelativeLocation") = place, one.Get<Native::Vector>(u"RelativeScale") = scale, one.Get<Native::Rotator>(u"RelativeRotation") = turned;
+                                        return;
+                                    }
+                                    Write32(at + 812, list), Write32(at + 816, 1), Write32(at + 820, 1), Write32(list, there);
+                                    name_there(list + 4, bone);
+                                    const std::array<float, 3> p{ place.x, place.y, place.z }, by{ scale.x, scale.y, scale.z };
+                                    const std::array<int32_t, 3> r{ turned.pitch, turned.yaw, turned.roll };
+                                    for (uint32_t k = 0; k < 3; k++)
+                                        Write32(list + 12 + 4 * k, std::bit_cast<uint32_t>(p[k])), Write32(list + 24 + 4 * k, uint32_t(r[k])), Write32(list + 36 + 4 * k, std::bit_cast<uint32_t>(by[k]));
+                                });
+                        }
+                    }
+                    const auto prepare = [&](bool is_native) {
+                        for (const auto& change : changes)
+                            change(is_native);
+                        const float now = seen ? 1.0e6f : -1.0e6f;
+                        is_native ? void(Native::Field<float>(m_machine, *o, u"LastRenderTime") = now) : Write32(at + 464, std::bit_cast<uint32_t>(now));
+                        is_native ? void(Native::Field<int32_t>(m_machine, *o, u"bIgnoreControllers") = ignores) : Write32(at + 900, ignores);
+                        if (again)
+                            is_native ? void(Native::Field<int32_t>(m_machine, *o, u"bRequiredBonesUpToDate") = 0) : Write32(at + 924, 0);
+                        if (resized)
+                            is_native ? void(Native::Field<Native::ScriptArray>(m_machine, *o, u"SpaceBases").count = 0) : Write32(at + 604, 0);
+                        if (way >= 3)
+                            set(u"bNeedsUpdateTransform", 80, 0x10000000, way == 4 || choice > 1, is_native), set(u"bNeedsReattach", 80, 0x20000000, way == 3 && choice % 2, is_native);
+                    };
+                    const auto native = [&] {
+                        m_engine.search = int32_t(Read32(0x837B99EC));
+                        prepare(true);
+                        ScriptObject* const actor = Native::Field<ScriptObject*>(m_machine, *o, u"Owner");
+                        if (way < 2)
+                            Native::DetachComponent(m_machine, m_engine, *o, choice > 1);
+                        if (way == 1)
+                            Native::AttachComponent(m_machine, m_engine, *o, actor, parent);
+                        if (way == 2)
+                            Native::PoseMesh(m_machine, m_engine, *o, seconds);
+                        if (way > 2)
+                            Native::RenewComponent(m_machine, m_engine, *o, actor, parent);
+                    };
+                    const auto original = [&] {
+                        const auto call = [&](uint32_t function, std::initializer_list<uint32_t> values) {
+                            PPCContext& ctx = NewContext();
+                            PPCRegister* const registers[] = { &ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7 };
+                            size_t n = 0;
+                            for (const uint32_t value : values)
+                                registers[n++]->u64 = value;
+                            ctx.f1.f64 = seconds;
+                            return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                        };
+                        prepare(false);
+                        uint32_t failed = way < 2 ? call(0x824ABCD0, { at, choice > 1 }) : 0;
+                        if (way == 1 && !failed)
+                            failed = call(0x824ABBD0, { at, scene, owner, matrix });
+                        if (way == 2)
+                            failed = call(0x8270EBF8, { at, 0, 1 });
+                        if (way > 2)
+                            failed = call(0x824AC0A8, { at, scene, owner, matrix, 0 });
+                        return failed;
+                    };
+                    std::string why;
+                    m_vectors = true;
+                    m_unset = u"Engine.SkeletalMeshComponent.LocalAtoms"; // the original leaves those of bones that are not needed as they were in memory
+                    m_unset_too = u"Engine.AnimNode.CachedBoneAtoms";
+                    const int outcome = Both(names[way], "way " + std::to_string(i), *o, round, why, native, original, nullptr);
+                    m_vectors = false;
+                    m_unset = m_unset_too = nullptr;
+                    good[way] += outcome == 1, bad[way] += outcome == 0, left[way] += outcome < 0;
+                    if (outcome < 0)
+                        reasons[way][why]++;
+                }
+            }
+            for (size_t i = 0; i < kWays; i++)
+                Report(names[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
         void Report(const char* what, uint32_t good, uint32_t bad, uint32_t left, const std::map<std::string, uint32_t>& reasons, uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong,
                     uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
@@ -2715,9 +2980,17 @@ namespace
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
-                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", m_unset })
+                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", m_unset, m_unset_too })
                             if (name && m_program.Path(v.id) == name)
                                 return;
+                        // The renderer's copy of a mesh, which only the original has: whether there is one.
+                        if (m_program.Path(v.id) == u"Engine.SkeletalMeshComponent.MeshObject")
+                        {
+                            const bool original = Read32(m_to_guest.at(o) + Guest(v).offset) != 0, native = *reinterpret_cast<const uint32_t*>(o->data + v.offset) != 0;
+                            if (original != native)
+                                differ_at(Plain(o->path) + (native ? " is drawn" : " is not drawn") + " by the native side only");
+                            return;
+                        }
                         // Where the original keeps a new object among the others, and pointers of the engine.
                         if (is_new && (m_world.Names().Text(v.name.index) == u"ObjectInternalInteger" || (v.structure && Plain(m_program.Path(v.structure->id)) == "Core.Object.Pointer")))
                             return;

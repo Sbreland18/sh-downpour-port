@@ -20,6 +20,7 @@ add_library(DownpourNative STATIC
     engine/animation_trees.cpp
     engine/ik_skeletons.cpp
     engine/tree_copies.cpp
+    engine/bone_meshes.cpp
     engine/animations.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
@@ -90,6 +91,9 @@ add_test(NAME native_poses COMMAND NativePosesTest)
 add_executable(NativeAnimationTreesTest engine/animation_trees_test.cpp)
 target_link_libraries(NativeAnimationTreesTest PRIVATE DownpourNative)
 add_test(NAME native_animation_trees COMMAND NativeAnimationTreesTest)
+add_executable(NativeBoneMeshesTest engine/bone_meshes_test.cpp)
+target_link_libraries(NativeBoneMeshesTest PRIVATE DownpourNative)
+add_test(NAME native_bone_meshes COMMAND NativeBoneMeshesTest)
 add_executable(NativeTreeTest engine/collision_tree_test.cpp)
 target_link_libraries(NativeTreeTest PRIVATE DownpourNative)
 add_test(NAME native_collision_tree COMMAND NativeTreeTest)

@@ -13,7 +13,11 @@ namespace Native
     void DetachComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, bool returns = false);                                           // 824ABCD0
     void DetachFrom(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& component); // 826C8AD8: if it is one of the actor's
     void DetachFromAny(ScriptMachine& m, EngineState& state, ScriptObject& component); // 824ABFF0
-    void PutInPlace(ScriptMachine& m, ScriptObject& mesh); // 82A98670: a mesh that moves its bones, where its actor is now, without telling anyone
+    void MoveComponent(ScriptMachine& m, EngineState& state, ScriptObject& component); // function 296: its parent is somewhere else now
+    void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* owner, const Matrix& parent); // 824AC0A8: enters, or what was marked
+    Matrix ScaledPlace(const Vector& scale, const Rotator& rotation, const Vector& place); // 82464488
+    Matrix BoneInWorld(ScriptMachine& m, ScriptObject& mesh, int32_t bone);                // 8270F928
+    void PutInPlace(ScriptMachine& m, const EngineState& state, ScriptObject& mesh); // 82A98670: a mesh that moves its bones, where its actor is now, without telling anyone
     void UpdateActorComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor);                                         // function 792
 
     // Something about it changed: it is renewed with its actor's next tick, or now if the actor has none. 824AC150, 824AC210

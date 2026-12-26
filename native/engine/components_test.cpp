@@ -290,13 +290,11 @@ int main()
             reset();
             return r;
         };
-        ScriptObject& rider = make(u"Engine.Actor");
-        in(rider, u"BaseSkelComponent") = &figure;
-        Expect(says_so([&] { in(figure, u"PhysicsAssetInstance") = &asset; }, [&] { in(figure, u"PhysicsAssetInstance") = nullptr; }) && says_so([&] { put(figure, u"Attachments", &plain); }, [&] { list_in(figure, u"Attachments").count = 0; }) &&
-                   says_so([&] { put(cart, u"Attached", &rider); }, [&] { list_in(cart, u"Attached").count = 0; }) && says_so([&] { state.skeletons[&skin].each_with_triangles = true; }, [&] { state.skeletons[&skin].each_with_triangles = false; }) &&
+        Expect(says_so([&] { in(figure, u"PhysicsAssetInstance") = &asset; }, [&] { in(figure, u"PhysicsAssetInstance") = nullptr; }) &&
+                   says_so([&] { state.skeletons[&skin].each_with_triangles = true; }, [&] { state.skeletons[&skin].each_with_triangles = false; }) &&
                    says_so([&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 1; }, [&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 0; }) &&
                    says_so([&] { state.skeletons.clear(); }, [] {}),
-               "solid bodies, riders, triangles of bones and cloth are not written, and say so");
+               "solid bodies, triangles of bones and cloth are not written, and say so");
         in(figure, u"SkeletalMesh") = nullptr;
         moves(figure);
         Expect(around(figure).box.extent.x == 262144.0f, "without a mesh it is everywhere");

@@ -1,4 +1,6 @@
 #include "components.h"
+
+#include "bone_meshes.h"
 #include "poses.h"
 #include "sequences.h"
 #include "sounds.h"
@@ -53,8 +55,9 @@ namespace Native
                 return Kind::Fog;
             if (IsExactly(m, c, u"Engine.AudioComponent"))
                 return Kind::Sound;
-            if (IsExactly(m, c, u"Engine.SkeletalMeshComponent"))
-                return Kind::Bones;
+            for (const char16_t* one : { u"Engine.SkeletalMeshComponent", u"OurGameAnim.AnimSkelMeshComponent", u"SHGame.SHAnimSkelMeshComponent" })
+                if (IsExactly(m, c, one))
+                    return Kind::Bones;
             const std::u16string name = m.Program().Name(c.type->id);
             throw NotWritten("the component " + std::string(name.begin(), name.end()) + " entering, moving or leaving");
         }
@@ -75,6 +78,16 @@ namespace Native
                 if (reinterpret_cast<ScriptObject**>(a.data)[i] == &c)
                     RemoveFromArray(ElementOf(m, from, list), a, i, 1), removed++;
             return removed;
+        }
+
+        // 823FD870: the last one takes its place
+        void RemoveQuickly(ScriptMachine& m, ScriptObject& from, const char16_t* list, const ScriptObject& c)
+        {
+            ScriptArray& a = Field<ScriptArray>(m, from, list);
+            ScriptObject** all = reinterpret_cast<ScriptObject**>(a.data);
+            for (int32_t i = 0; i < a.count; i++)
+                while (i < a.count && all[i] == &c)
+                    all[i] = all[a.count - 1], a.count--;
         }
 
         // 823D4798
@@ -477,8 +490,6 @@ namespace Native
         {
             if (kind == Kind::Lights && Field<bool>(m, c, u"bEnabled"))
                 throw NotWritten("a light environment entering or leaving");
-            if (kind == Kind::Bones)
-                throw NotWritten("a mesh with bones entering or leaving");
         }
 
         // Function 292: 8244A420, 82746120, 824ABB40
@@ -502,6 +513,8 @@ namespace Native
                 uint8_t& group = Field<uint8_t>(m, c, u"TickGroup");
                 group = group < 2 ? !Field<bool>(m, c, u"BlockActors") : 2;
             }
+            if (kind == Kind::Bones)
+                PrepareDetails(m, state, c);
             if (Field<ScriptObject*>(m, c, u"FogVolumeComponent"))
                 throw NotWritten("a component with fog of its own");
             if (Field<ScriptArray>(m, c, u"DecalsToReattach").count > 0)
@@ -552,6 +565,8 @@ namespace Native
                             parent = o;
                 }
             }
+            if (kind == Kind::Bones)
+                WakeMesh(m, state, c);
         }
 
         // Function 300: 8244A910, 824ABB88
@@ -559,6 +574,8 @@ namespace Native
         void Leave(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind, bool returns)
         {
             RefuseLights(m, c, kind);
+            if (kind == Kind::Bones && !returns && Field<bool>(m, c, u"bNeedsToDeleteHitMask"))
+                throw NotWritten("the marks of hits on a mesh");
             ScriptObject* owner = OwnerOf(m, c);
             if (!OnlyKnown(kind))
             {
@@ -571,34 +588,27 @@ namespace Native
                 state.tree.Remove(c);
                 if (ScriptObject*& before = Field<ScriptObject*>(m, c, u"PreviousLightEnvironment"))
                 {
-                    Remove(m, *before, u"AffectedComponents", c);
+                    RemoveQuickly(m, *before, u"AffectedComponents", c);
                     before = nullptr;
                 }
                 else if (ScriptObject* lights = Field<ScriptObject*>(m, c, u"LightEnvironment"))
-                    Remove(m, *lights, u"AffectedComponents", c);
+                    RemoveQuickly(m, *lights, u"AffectedComponents", c);
             }
             if (kind == Kind::Sound && !returns && (!owner || Field<bool>(m, c, u"bStopWhenOwnerDestroyed"))) // 8250BA90
                 RewindSound(m, state, c);
             Field<bool>(m, c, u"bAttached") = false;
             if (owner)
                 Remove(m, *owner, u"AllComponents", c);
+            if (kind == Kind::Bones)
+                PutMeshAway(m, state, c, returns);
         }
 
         // 82707AC0: what is not written of moving a mesh with bones
-        void RefuseWithBones(ScriptMachine& m, const EngineState& state, ScriptObject& c)
+        void RefuseWithBones(ScriptMachine& m, ScriptObject& c)
         {
             ScriptObject* parent = Field<ScriptObject*>(m, c, u"ParentAnimComponent");
             if (Field<ScriptObject*>(m, c, u"PhysicsAssetInstance") || Field<int32_t>(m, c, u"bUseSingleBodyPhysics") || (parent && Field<ScriptObject*>(m, *parent, u"PhysicsAssetInstance")))
                 throw NotWritten("moving the solid bodies of a mesh with bones");
-            if (Field<ScriptArray>(m, c, u"Attachments").count > 0)
-                throw NotWritten("moving what is attached to a mesh with bones");
-            ScriptObject* owner = OwnerOf(m, c);
-            if (!owner || !state.playing)
-                return;
-            const ScriptArray& on = Field<ScriptArray>(m, *owner, u"Attached");
-            for (int32_t i = 0; i < on.count; i++)
-                if (ScriptObject* o = reinterpret_cast<ScriptObject**>(on.data)[i]; o && Field<ScriptObject*>(m, *o, u"BaseSkelComponent") == &c)
-                    throw NotWritten("moving an actor that stands on a bone");
         }
 
         void BeforeBones(ScriptMachine& m, EngineState& state, ScriptObject& c)
@@ -617,7 +627,7 @@ namespace Native
             if (Field<ScriptObject*>(m, c, u"BodyInstance"))
                 throw NotWritten("moving a solid body");
             if (kind == Kind::Bones)
-                RefuseWithBones(m, state, c), BeforeBones(m, state, c);
+                BeforeMeshMoves(m, state, c), RefuseWithBones(m, c), BeforeBones(m, state, c);
             Place(m, c, kind);
             Measure(m, state, c, kind);
             ScriptObject* owner = OwnerOf(m, c);
@@ -626,6 +636,8 @@ namespace Native
                 state.tree.Remove(c);
                 PutInTree(m, state, c);
             }
+            if (kind == Kind::Bones)
+                CarryWithBones(m, state, c), AfterMeshMoved(m, state, c);
         }
 
         void SetParent(ScriptMachine& m, ScriptObject& c, Kind kind, const Matrix& parent) // function 288
@@ -676,14 +688,14 @@ namespace Native
         };
 
         // 824AC0A8
-        void Renew(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject& owner, const Matrix& parent)
+        void Renew(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent)
         {
             if (!Field<bool>(m, c, u"bAttached"))
-                AttachComponent(m, state, c, &owner, parent);
+                AttachComponent(m, state, c, owner, parent);
             else if (Field<bool>(m, c, u"bNeedsReattach"))
             {
                 DetachComponent(m, state, c, true);
-                AttachComponent(m, state, c, &owner, parent);
+                AttachComponent(m, state, c, owner, parent);
             }
             else if (Field<bool>(m, c, u"bNeedsUpdateTransform"))
             {
@@ -692,8 +704,8 @@ namespace Native
                 SetParent(m, c, kind, parent);
                 Move(m, state, c, kind);
             }
-            if (Is(m, c, u"Engine.SkeletalMeshComponent") && Field<ScriptArray>(m, c, u"Attachments").count > 0) // function 312, 82708038
-                throw NotWritten("renewing a mesh with bones");
+            if (Is(m, c, u"Engine.SkeletalMeshComponent")) // function 312
+                RenewParts(m, state, c);
         }
 
         void RefuseBody(ScriptMachine& m, ScriptObject& c)
@@ -710,16 +722,33 @@ namespace Native
             AttachComponent(m, state, *c, &actor, ActorToWorld(m, actor));
             Add(m, actor, u"Components", *c);
         }
+
+        // 824ABF58: off the bones of a mesh, or of what hangs on it. Whether it is out of the world then.
+        bool TakeOffBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& c)
+        {
+            TakeOffMesh(m, state, mesh, c);
+            if (!Field<bool>(m, c, u"bAttached"))
+                return true;
+            for (int32_t i = 0; i < Field<ScriptArray>(m, mesh, u"Attachments").count; i++)
+                if (ScriptObject* part = InList(m, mesh, u"Attachments", Field<ScriptArray>(m, mesh, u"Attachments"), i).Get<ScriptObject*>(u"Component"))
+                    if (Is(m, *part, u"Engine.SkeletalMeshComponent") && TakeOffBones(m, state, *part, c))
+                        return true;
+            return false;
+        }
     }
 
-    void PutInPlace(ScriptMachine& m, ScriptObject& c)
+    void MoveComponent(ScriptMachine& m, EngineState& state, ScriptObject& c) { Move(m, state, c, KindOf(m, c)); }
+    void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent) { Renew(m, state, c, owner, parent); }
+    Matrix ScaledPlace(const Vector& scale, const Rotator& rotation, const Vector& place) { return Transform(scale, rotation, place); }
+    Matrix BoneInWorld(ScriptMachine& m, ScriptObject& mesh, int32_t bone) { return BoneToWorld(m, mesh, bone); }
+
+    void PutInPlace(ScriptMachine& m, const EngineState& state, ScriptObject& c)
     {
         ScriptObject* const owner = OwnerOf(m, c);
         if (!owner)
             return;
-        if (Field<ScriptObject*>(m, c, u"AttachedToSkelComponent"))
-            throw NotWritten("the place of a mesh on another mesh's bone"); // 82707568
-        SetParent(m, c, Kind::Bones, ActorToWorld(m, *owner));
+        ScriptObject* on = Field<ScriptObject*>(m, c, u"AttachedToSkelComponent");
+        SetParent(m, c, Kind::Bones, on ? PlaceOnMesh(m, state, *on, c) : ActorToWorld(m, *owner));
         Place(m, c, Kind::Bones);
     }
 
@@ -783,8 +812,8 @@ namespace Native
             throw ScriptError("a component in the world without its actor");
         const ScriptArray& all = Field<ScriptArray>(m, *owner, u"AllComponents");
         for (int32_t i = 0; i < all.count; i++)
-            if (ScriptObject* o = reinterpret_cast<ScriptObject**>(all.data)[i]; o && Is(m, *o, u"Engine.SkeletalMeshComponent"))
-                throw NotWritten("a component on a mesh with bones");
+            if (ScriptObject* o = reinterpret_cast<ScriptObject**>(all.data)[i]; o && Is(m, *o, u"Engine.SkeletalMeshComponent") && TakeOffBones(m, state, *o, c))
+                return;
     }
 
     // 824AB420, 82746F38, 8251D210
@@ -799,7 +828,7 @@ namespace Native
         const ScriptArray& list = Field<ScriptArray>(m, actor, u"Components");
         for (int32_t i = 0; i < list.count; i++)
             if (ScriptObject* c = reinterpret_cast<ScriptObject**>(list.data)[i])
-                Renew(m, state, *c, actor, collection && Is(m, *c, u"Engine.StaticMeshComponent") ? Matrix(Field<Matrix>(m, *c, u"CachedParentToWorld")) : place);
+                Renew(m, state, *c, &actor, collection && Is(m, *c, u"Engine.StaticMeshComponent") ? Matrix(Field<Matrix>(m, *c, u"CachedParentToWorld")) : place);
         if (Is(m, actor, u"Engine.CameraActor")) // 8251D210: the lines that show its view in an editor
             if (ScriptObject* lines = Field<ScriptObject*>(m, actor, u"DrawFrustum"))
             {
@@ -869,7 +898,7 @@ namespace Native
             MarkComponent(m, state, c, call.Get<bool>(0) ? Change::Place : Change::Everything);
             if (!(owner = OwnerOf(m, c)))
                 throw ScriptError("a component that lost its actor");
-            Renew(m, state, c, *owner, ActorToWorld(m, *owner));
+            Renew(m, state, c, owner, ActorToWorld(m, *owner));
         });
         machine.Register(u"Engine.PrimitiveComponent.SetScale3D", [&state](NativeCall& call) { // 8244C4C0
             Vector& scale = Field<Vector>(call.machine, *call.self, u"Scale3D");
