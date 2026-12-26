@@ -125,6 +125,7 @@ int main()
     add("SeqAct_Gate", action, { flag("bOpen"), whole("AutoCloseCount"), whole("CurrentCloseCount") }), add("SeqAct_Switch", action, { list("Indices", numbers), whole("IncrementAmount"), flag("bLooping"), flag("bAutoDisableLinks") });
     add("SeqAct_Values", action, { real("Sum"), list("Reals", reals), text("Words"), place("Where"), one("Thing"), list("Things"), flag("bAll"), whole("Count") });
     const int32_t latent = add("SeqAct_Latent", action, { list("LatentActors"), flag("bAborted") }, { { "Update", { real("DeltaTime") }, false, true } });
+    add("SeqAct_ActorFactory", latent, { flag("bEnabled"), flag("bIsSpawning"), one("Factory"), list("SpawnPoints"), list("SpawnLocations"), whole("SpawnCount"), whole("SpawnedCount"), real("RemainingDelay") });
     add("SeqAct_CameraFade", action, { whole("FadeColor"), { "FadeAlpha", "StructProperty", 0, pair }, real("FadeOpacity"), real("FadeTime"), flag("bPersistFade"), real("FadeTimeRemaining"), list("CachedPCs") });
     add("SeqAct_PlaySound", latent, { one("PlaySound"), real("ExtraDelay"), real("SoundDuration"), real("FadeInTime"), real("FadeOutTime"), real("VolumeMultiplier"), real("PitchMultiplier"), flag("bSuppressSubtitles"), flag("bStopped") });
     for (const char* name : { "SeqAct_LevelStreaming", "SeqAct_LevelVisibility" })
@@ -608,6 +609,25 @@ int main()
         Expect(asks_for_it && not_joined && !yes(all_there, u"bActive"), "waiting until a part of the world is there");
         put(all_there, u"LevelNames", name(u"Moon"));
         Expect(refused([&] { start(all_there), tick(); }), "a part that this world does not have");
+        Field<ScriptArray>(machine, main, u"ActiveSequenceOps").count = 0;
+
+        // A step that makes actors, as far as it is written
+        ScriptObject& maker = step(&main, u"SeqAct_ActorFactory", 4);
+        yes(maker, u"bLatentExecution") = true, count(maker, u"SpawnCount") = 1;
+        start(maker, 1), tick();
+        const bool made_on = yes(maker, u"bEnabled");
+        start(maker, 3), tick();
+        const bool made_over = yes(maker, u"bEnabled"); // twice, once more in the first tick: the original does so too
+        start(maker, 1), tick(), start(maker, 2), tick();
+        Expect(made_on && made_over && !yes(maker, u"bEnabled"), "a step that makes actors is switched on and off");
+        start(maker, 1), tick();
+        in(maker, u"Factory") = &box, count(maker, u"SpawnedCount") = 5;
+        start(maker), tick();
+        Expect(!yes(maker, u"bActive") && !yes(maker, u"bIsSpawning") && count(maker, u"SpawnedCount") == 0, "and is done at once without places");
+        put(maker, u"SpawnPoints", &box);
+        Expect(refused([&] { start(maker), tick(); }), "making one is not written, and says so");
+        size(maker, u"RemainingDelay") = 0.5f, Field<ScriptArray>(machine, main, u"ActiveSequenceOps").count = 0, put(main, u"ActiveSequenceOps", &maker), tick();
+        Expect(yes(maker, u"bActive") && size(maker, u"RemainingDelay") == 0.25f, "waiting for the next one");
         Field<ScriptArray>(machine, main, u"ActiveSequenceOps").count = 0;
 
         call_it(player, u"ClientUpdateLevelStreamingStatus", name(u"Cave"), true, false, true);
