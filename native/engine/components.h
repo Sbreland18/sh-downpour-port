@@ -29,5 +29,7 @@ namespace Native
     void MarkComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, Change change);
     void MarkActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, Change change); // 824AB1B0
 
+    // A component of an actor from now on. 826C8A30
+    void AttachToActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* c);
     void RegisterAttaching(ScriptMachine& machine, EngineState& state);
 }

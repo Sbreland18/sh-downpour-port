@@ -791,7 +791,8 @@ int main()
         yes(engine, u"bUseSound") = false;
         Expect(!MakeSound(machine, state, &ding, &bell, true, true) && !MakeSound(machine, state, nullptr, &bell, true, true), "no sound");
         yes(engine, u"bUseSound") = true;
-        Expect(refused([&] { MakeSound(machine, state, &ding, nullptr, true, true); }), "a sound at no actor is not written, and says so");
+        const ScriptObject* free = MakeSound(machine, state, &ding, nullptr, false, true);
+        Expect(free && !yes(*const_cast<ScriptObject*>(free), u"bUseOwnerLocation") && !in(*const_cast<ScriptObject*>(free), u"Owner") && yes(*const_cast<ScriptObject*>(free), u"bAttached"), "a sound at no actor");
         state.audible = false, state.sounds.clear();
 
         // Animations. First how the track asks for them, then what the nodes do.

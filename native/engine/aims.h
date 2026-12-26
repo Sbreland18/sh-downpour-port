@@ -2,9 +2,12 @@
 // Where a person looks and aims, for the nodes of an animation tree that turn the head or a weapon there.
 
 #include "engine.h"
+#include "vector_math.h"
 
 namespace Native
 {
+    Rotator ToRotator(const Vector& v); // the angles that turn forwards to where a vector points. 8234EF90
+
     // Two angles: to the side and up.
     struct Aim
     {

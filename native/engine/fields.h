@@ -57,7 +57,7 @@ namespace Native
     {
         const auto it = m.Use(&object)->type->by_name.find({ m.World().Names().Index(name), 0 });
         if (it == object.type->by_name.end() || !it->second->structure)
-            throw NotWritten("an engine function on an object without its variable");
+            throw NotWritten("an engine function on an object without its variable " + std::string(name, name + std::char_traits<char16_t>::length(name)));
         return Members(m, *it->second->structure, object.data + it->second->offset);
     }
 
@@ -82,6 +82,7 @@ namespace Native
     bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor);
     void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor); // finds the volume that an actor is in now
     // `carried`: along with the actor that it stands on.
+    bool PlaceActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to); // puts it somewhere else, not along the way there. 825F88E8
     bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, bool carried);
     ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator);
     void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // function 496

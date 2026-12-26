@@ -4,6 +4,7 @@
 #include "sequences.h"
 #include "text.h"
 
+#include <string>
 #include <algorithm>
 #include <unordered_map>
 
@@ -40,6 +41,17 @@ namespace Native
         Members Input(ScriptMachine& m, ScriptObject& op, int32_t i) { return Link(m, op, u"InputLinks", i); }
         Members Output(ScriptMachine& m, ScriptObject& op, int32_t i) { return Link(m, op, u"OutputLinks", i); }
         int32_t Outputs(ScriptMachine& m, ScriptObject& op) { return Links(m, op, u"OutputLinks").count; }
+
+        bool FireNamed(ScriptMachine& m, ScriptObject& op, const std::u16string& name)
+        {
+            for (int32_t i = 0; i < Outputs(m, op); i++)
+                if (const Members out = Output(m, op, i); Folded(out.Get<std::u16string>(u"LinkDesc")) == Folded(name))
+                {
+                    Fire(out);
+                    return !out.Get<bool>(u"bDisabled");
+                }
+            return false;
+        }
 
         ScriptObject*& Parent(ScriptMachine& m, ScriptObject& o) { return Field<ScriptObject*>(m, o, u"ParentSequence"); }
 
@@ -326,6 +338,17 @@ namespace Native
                 throw NotWritten("an object of an unknown class in a level script");
             return m.Program().IsA(object.type->id, wanted);
         }
+        // A remark on the screen, for who builds the level, that a step got something of the wrong class. 823D12E0
+        void Complain(ScriptMachine& m, EngineState& state, const std::u16string& who, const std::u16string* link, size_t i, ScriptObject& object, const ObjectVariable& v)
+        {
+            if (!state.engine || !Field<bool>(m, *state.engine, u"bOnScreenKismetWarnings"))
+                return;
+            const std::string digits = std::to_string(i);
+            const std::u16string text = who + u" linked to VariableLink '" + (link ? *link : std::u16string()) + u" (" + std::u16string(digits.begin(), digits.end()) + u")'.  Value is '" + m.Program().Name(object.type->id) + u" " + PathOf(m, &object) +
+                                        u"', required type is '" + m.Program().Path(m.Program().Resolve(v.id.package, std::get<VariableDefinition>(m.Program().Get(v.id).what).detail)) + u"'";
+            for (ScriptObject* player : Players(m, state))
+                m.Tell(*player, u"ClientMessage", text);
+        }
         const ObjectVariable* ElementIf(const ObjectVariable& v) { return v.type == VariableType::Array ? v.element.get() : nullptr; }
 
         // A list with a new size, all zero.
@@ -365,6 +388,7 @@ namespace Native
             };
             const auto is = [&](VariableType type) { return property.type == type; };
             const auto list_of = [&](VariableType type) { return element && element->type == type; };
+            const auto called = [&](ScriptObject& o) { return m.World().Names().Text(Field<ScriptName>(m, o, u"Name")); };
             const auto vectors = [&] { numbers(Vectors(m, op, name), IsVector(m, property), element && IsVector(m, *element)); };
             if (Is(m, first, u"Engine.SeqVar_Bool")) // 826DA648, 826DA750
             {
@@ -372,9 +396,11 @@ namespace Native
                 bool& own = *reinterpret_cast<bool*>(at);
                 if (!is(VariableType::Bool))
                     return;
-                if (give) // as the original's words have it: the property's own bit, not 1
-                    throw NotWritten("a step's flag as the value of a variable");
-                own = std::all_of(values.begin(), values.end(), [](const int32_t* v) { return *v != 0; });
+                if (give) // the original gives the property's own bit, whichever that is; a variable is only asked whether it is 0
+                    for (int32_t* v : values)
+                        *v = own;
+                else
+                    own = std::all_of(values.begin(), values.end(), [](const int32_t* v) { return *v != 0; });
             }
             else if (Is(m, first, u"Engine.SeqVar_Float")) // 826DA820, 826DA9D8
                 numbers(Floats(m, op, name), is(VariableType::Float), list_of(VariableType::Float));
@@ -393,12 +419,15 @@ namespace Native
                         *o = *reinterpret_cast<ScriptObject**>(at);
                 else if (one)
                 {
-                    for (ScriptObject** o : objects)
-                        if (*o)
+                    for (size_t i = 0; i < objects.size(); i++)
+                        if (ScriptObject* o = *objects[i])
                         {
-                            if (!Allowed(m, property, **o))
-                                throw NotWritten("a complaint about an object that a level script's step does not take");
-                            *reinterpret_cast<ScriptObject**>(at) = *o;
+                            if (!Allowed(m, property, *o))
+                            {
+                                Complain(m, state, called(op) + u": Invalid value " + called(first), name, i, *o, property);
+                                continue;
+                            }
+                            *reinterpret_cast<ScriptObject**>(at) = o;
                             break;
                         }
                 }
@@ -410,11 +439,12 @@ namespace Native
                         ScriptObject*& entry = reinterpret_cast<ScriptObject**>(list.data)[i];
                         if (give)
                             *objects[i] = entry;
-                        else if (*objects[i])
+                        else if (ScriptObject* o = *objects[i])
                         {
-                            if (!Allowed(m, *element, **objects[i]))
-                                throw NotWritten("a complaint about an object that a level script's step does not take");
-                            entry = *objects[i];
+                            if (Allowed(m, *element, *o))
+                                entry = o;
+                            else
+                                Complain(m, state, called(first) + u": Invalid value", name, i, *o, *element);
                         }
                     }
                 }
@@ -1157,13 +1187,7 @@ namespace Native
             }
         });
         machine.Register(u"Engine.SequenceOp.ActivateNamedOutputLink", [](NativeCall& call) { // 8252E1A8, 826D4208: the first of that name
-            for (int32_t i = 0; i < Outputs(call.machine, *call.self); i++)
-                if (const Members out = Output(call.machine, *call.self, i); Folded(out.Get<std::u16string>(u"LinkDesc")) == Folded(call.Get<std::u16string>(0)))
-                {
-                    Fire(out);
-                    return call.Return(!out.Get<bool>(u"bDisabled"));
-                }
-            call.Return(false);
+            call.Return(FireNamed(call.machine, *call.self, call.Get<std::u16string>(0)));
         });
         machine.Register(u"Engine.SequenceOp.PopulateLinkedVariableValues", [&state](NativeCall& call) { ExchangeAll(call.machine, state, *call.self, true); }); // 8252E240
         machine.Register(u"Engine.SequenceOp.PublishLinkedVariableValues", [&state](NativeCall& call) { ExchangeAll(call.machine, state, *call.self, false); }); // 8252E260

@@ -90,18 +90,19 @@ namespace Native
     Matrix Matrix::Inverse() const
     {
         const auto& a = m;
-        const auto minor = [&](size_t i, size_t j, size_t c) { return a[i][c] * a[j][c + 1] - a[j][c] * a[i][c + 1]; };
+        const auto less = [](float from, float x, float y) { return -(x * y - from); }; // -0 if nothing is left
+        const auto minor = [&](size_t i, size_t j, size_t c) { return less(a[i][c] * a[j][c + 1], a[j][c], a[i][c + 1]); };
         const float p01 = minor(0, 1, 2), p02 = minor(0, 2, 2), p03 = minor(0, 3, 2), p12 = minor(1, 2, 2), p13 = minor(1, 3, 2), p23 = minor(2, 3, 2);
         const float q01 = minor(0, 1, 0), q02 = minor(0, 2, 0), q03 = minor(0, 3, 0), q12 = minor(1, 2, 0), q13 = minor(1, 3, 0), q23 = minor(2, 3, 0);
         Matrix r;
-        r.m[0] = { a[3][1] * p12 + (a[1][1] * p23 - a[2][1] * p13), (a[2][1] * p03 - a[3][1] * p02) - a[0][1] * p23,
-                   a[3][1] * p01 + (a[0][1] * p13 - a[1][1] * p03), (a[1][1] * p02 - a[2][1] * p01) - a[0][1] * p12 };
-        r.m[1] = { (a[2][0] * p13 - a[3][0] * p12) - a[1][0] * p23, a[3][0] * p02 + (a[0][0] * p23 - a[2][0] * p03),
-                   (a[1][0] * p03 - a[3][0] * p01) - a[0][0] * p13, a[2][0] * p01 + (a[0][0] * p12 - a[1][0] * p02) };
-        r.m[2] = { a[3][3] * q12 + (a[1][3] * q23 - a[2][3] * q13), (a[2][3] * q03 - a[3][3] * q02) - a[0][3] * q23,
-                   a[3][3] * q01 + (a[0][3] * q13 - a[1][3] * q03), (a[1][3] * q02 - a[2][3] * q01) - a[0][3] * q12 };
-        r.m[3] = { (a[2][2] * q13 - a[3][2] * q12) - a[1][2] * q23, a[3][2] * q02 + (a[0][2] * q23 - a[2][2] * q03),
-                   (a[1][2] * q03 - a[3][2] * q01) - a[0][2] * q13, a[2][2] * q01 + (a[0][2] * q12 - a[1][2] * q02) };
+        r.m[0] = { a[3][1] * p12 + less(a[1][1] * p23, a[2][1], p13), less(a[2][1] * p03, a[3][1], p02) - a[0][1] * p23,
+                   a[3][1] * p01 + less(a[0][1] * p13, a[1][1], p03), less(a[1][1] * p02, a[2][1], p01) - a[0][1] * p12 };
+        r.m[1] = { less(a[2][0] * p13, a[3][0], p12) - a[1][0] * p23, a[3][0] * p02 + less(a[0][0] * p23, a[2][0], p03),
+                   less(a[1][0] * p03, a[3][0], p01) - a[0][0] * p13, a[2][0] * p01 + less(a[0][0] * p12, a[1][0], p02) };
+        r.m[2] = { a[3][3] * q12 + less(a[1][3] * q23, a[2][3], q13), less(a[2][3] * q03, a[3][3], q02) - a[0][3] * q23,
+                   a[3][3] * q01 + less(a[0][3] * q13, a[1][3], q03), less(a[1][3] * q02, a[2][3], q01) - a[0][3] * q12 };
+        r.m[3] = { less(a[2][2] * q13, a[3][2], q12) - a[1][2] * q23, a[3][2] * q02 + less(a[0][2] * q23, a[2][2], q03),
+                   less(a[1][2] * q03, a[3][2], q01) - a[0][2] * q13, a[2][2] * q01 + less(a[0][2] * q12, a[1][2], q02) };
         const float determinant = (r.m[0][3] * a[3][0] + r.m[0][2] * a[2][0]) + (r.m[0][1] * a[1][0] + r.m[0][0] * a[0][0]);
         const float first = 1.0f / determinant;
         const auto closer = [&](float e) { return e * (1.0f - determinant * e) + e; };

@@ -35,5 +35,5 @@ namespace Native
     // a * b + c and a * b - c in the console's order: the product is exact, then one rounding to double and one to float.
     inline float MulAdd(float a, float b, float c) { return float(double(a) * double(b) + double(c)); }
     inline float MulSub(float a, float b, float c) { return float(double(a) * double(b) - double(c)); }
-    inline float LessMul(float a, float b, float c) { return float(double(c) - double(a) * double(b)); } // c without a * b
+    inline float LessMul(float a, float b, float c) { return float(-(double(a) * double(b) - double(c))); } // c without a * b; nothing left is -0
 }

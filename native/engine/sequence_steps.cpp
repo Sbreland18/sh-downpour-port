@@ -1,8 +1,11 @@
 // Kinds of steps in the levels' event graphs beyond the plain ones: the picture's fading, sounds, and parts of the world that
 // come and go.
 
+#include "ai_orders.h"
 #include "films.h"
 #include "input_sets.h"
+#include "level_steps.h"
+#include "speech.h"
 #include "text.h"
 
 namespace Native::Steps
@@ -89,10 +92,7 @@ namespace Native::Steps
             {
                 ScriptObject* controller = As(m, *o, u"Engine.Controller");
                 ScriptObject* pawn = controller ? Field<ScriptObject*>(m, *controller, u"Pawn") : nullptr;
-                if (!pawn)
-                    sources.push_back(*o);
-                else if (std::find(sources.begin(), sources.end(), pawn) == sources.end())
-                    sources.push_back(pawn);
+                sources.push_back(pawn ? pawn : *o);
             }
             return sources;
         }
@@ -193,7 +193,7 @@ namespace Native::Steps
 
         void Drop(ScriptMachine& m, ScriptObject& part)
         {
-            for (const char16_t* flag : { u"bShouldBeLoaded", u"bShouldBeVisible", u"bShouldBlockOnLoad" })
+            for (const char16_t* flag : { u"bShouldBeLoaded", u"bShouldBeVisible" })
                 Field<bool>(m, part, flag) = false;
         }
 
@@ -369,7 +369,11 @@ namespace Native::Steps
             return FireIf(m, op, Folded(Field<std::u16string>(m, op, u"m_StrA")) == Folded(Field<std::u16string>(m, op, u"m_StrB")) ? 0 : 1);
         case 0x82C0EAA0: return SetWeather(m, state, op);
         case 0x82A46A30: return ActivateCommandSetStep(m, op);
-        default: Missing(m, op);
+        case 0x82C0D638: return StartSpeech(m, state, op);
+        case 0x82CDA870: return StartOrders(m, state, op);
+        default:
+            if (!ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function))
+                Missing(m, op);
         }
     }
 
@@ -404,7 +408,14 @@ namespace Native::Steps
             return !part || Field<bool>(m, *part, u"bIsVisible") == Field<bool>(m, *part, u"bShouldBeVisible");
         }
         case 0x826E41B0: return AreThere(m, state, op);
-        default: Missing(m, op);
+        case 0x82C0D8F0: return GoOnSpeaking(m, state, op, seconds);
+        case 0x82CDA9F0: return FollowOrders(m, op);
+        default:
+            if (const std::optional<bool> done = UpdateValueStep(m, state, op, function, seconds))
+                return *done;
+            if (const std::optional<bool> done = UpdateLevelStep(m, state, op, function, seconds))
+                return *done;
+            Missing(m, op);
         }
     }
 
@@ -414,8 +425,11 @@ namespace Native::Steps
         {
         case 0x826E1BE8: return FireIf(m, op, Field<bool>(m, op, u"bStopped") ? 2 : 1); // PlaySound
         case 0x825D4E50: return EndFilm(m, state, op);
+        case 0x82CDAB20: return EndOrders(m, op);
         case 0x826DE448: Field<bool>(m, op, u"bIsSpawning") = false; return; // ActorFactory
-        default: Missing(m, op);
+        default:
+            if (!DeactivateValueStep(m, op, function) && !DeactivateLevelStep(m, op, function))
+                Missing(m, op);
         }
     }
 }

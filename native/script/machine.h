@@ -170,6 +170,7 @@ namespace Native
         void Event(ScriptObject& object, std::u16string_view name, ScriptObject* parameter);
         void Event(ScriptObject& object, std::u16string_view name, float parameter);
         bool Ask(ScriptObject& object, std::u16string_view name);
+        bool Ask(ScriptObject& object, std::u16string_view name, ScriptObject* parameter);
         bool Ask(ScriptObject& object, std::u16string_view name, float parameter); // an event that answers yes or no; no if it is not wanted
         void Event(ScriptObject& object, const ScriptFunction& function, const std::function<void(std::byte*)>& fill = {}, const std::function<void(const std::byte*)>& read = {}); // with 0 for its parameters that `fill` does not set; `read` sees them afterwards
 

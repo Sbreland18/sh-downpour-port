@@ -1,0 +1,372 @@
+#include "ai_orders.h"
+#include "sequences.h"
+
+namespace Native
+{
+    using namespace Steps;
+
+    namespace
+    {
+        enum Status : uint8_t { kWaiting = 0, kDone = 1, kFailed = 2 }; // of a request
+
+        ScriptObject* Manager(ScriptMachine& m, EngineState& state) { return As(m, state.thoughts, u"SHGameAI.SHAIManager"); }
+
+        // 82CD9ED8: whether nobody uses it any longer
+        bool IsFree(ScriptMachine& m, ScriptObject& thought)
+        {
+            constexpr uint8_t kGone = 4;
+            if (Is(m, thought, u"OurGameAI.AIBaseLivingObject"))
+                return Field<uint8_t>(m, thought, u"m_Status") == kGone;
+            return Is(m, thought, u"OurGameAI.AICommand") && Field<int32_t>(m, thought, u"m_ReferencersNumber") == 0;
+        }
+
+        // 82A6A320: a request, or another command, uses a command
+        void Hold(ScriptMachine& m, const Members& place, ScriptObject& command)
+        {
+            place.Get<ScriptObject*>(u"m_AICommand") = &command;
+            place.Get<uint8_t>(u"m_Status") = 0;
+            if (place.Get<bool>(u"m_ReferenceCountingEnabled") = Field<bool>(m, command, u"m_ReferenceCountingEnabled"); place.Get<bool>(u"m_ReferenceCountingEnabled"))
+                Field<int32_t>(m, command, u"m_ReferencersNumber")++;
+        }
+
+        // 8236FC10: a used one is as if it had just been made
+        void Renew(ScriptMachine& m, ScriptObject& thought)
+        {
+            constexpr uint64_t kPart = 0x80000;
+            const ScriptObject& like = *m.DefaultObject(m.World().Refer(thought.type->id.package, thought.type->id.object));
+            for (const ObjectType* t = thought.type; t && t->parent; t = t->parent) // all but its name and owner
+                for (const ObjectVariable& v : t->variables)
+                {
+                    if (v.flags & kPart)
+                        throw NotWritten("a used command with parts of its own");
+                    CopyValue(v, thought.data + v.offset, like.data + v.offset);
+                }
+            Field<bool>(m, thought, u"m_ReferenceCountingEnabled") = true;
+        }
+
+        ScriptObject* Controller(ScriptMachine& m, ScriptObject* target)
+        {
+            if (target && Is(m, *target, u"Engine.Pawn"))
+                target = Field<ScriptObject*>(m, *target, u"Controller");
+            return target && m.Program().Implements(m.Use(target)->type->id, m.Program().Find(u"SHGame.SHCommonAIControllerInterface")) ? target : nullptr;
+        }
+
+        ScriptObject* PersonOf(ScriptMachine& m, ScriptObject* target)
+        {
+            if (target && Is(m, *target, u"Engine.Controller"))
+                target = Field<ScriptObject*>(m, *target, u"Pawn");
+            return As(m, target, u"SHGame.SHPawn");
+        }
+
+        // 82C680A0, 82BF7B38: from the controller to the service that the request is for. 82A75D78, 82A7AE50, 82CE0958
+        void Pass(ScriptMachine& m, ScriptObject& controller, ScriptObject& request)
+        {
+            const auto fails = [&] { Field<uint8_t>(m, request, u"m_Status") = kFailed; };
+            ScriptObject* brain = Field<ScriptObject*>(m, controller, u"m_BrainWrapper");
+            if (!brain)
+            {
+                if (Is(m, request, u"SHGameAI.AIServiceRequestScriptControlCommand") && Inside(m, request, u"m_ScriptCommand").Get<ScriptObject*>(u"m_AICommand"))
+                    throw NotWritten("a command that is given up");
+                return fails();
+            }
+            ScriptObject& services = *m.Use(Field<ScriptObject*>(m, *brain, u"m_Services"));
+            if (!Is(m, services, u"OurGameAI.AIServiceLayerSimple"))
+                throw NotWritten("other layers of services");
+            const ScriptArray& names = Field<ScriptArray>(m, services, u"m_ServiceNameBackup");
+            const ScriptArray& all = Field<ScriptArray>(m, services, u"m_ServiceBackup");
+            const ScriptName wanted = Field<ScriptName>(m, request, u"m_ServiceID");
+            for (int32_t i = 0; i < std::min(names.count, all.count); i++)
+                if (reinterpret_cast<const ScriptName*>(names.data)[i] == wanted && At(all, i))
+                {
+                    ScriptObject& service = *At(all, i);
+                    if (Is(m, service, u"SHGameAI.SHAIServiceInput")) // 82CE1D80
+                        return AppendNew(m, service, Is(m, request, u"SHGame.SHAIServiceRequestInput") ? u"m_InputRequests" : u"m_OtherRequests", &request);
+                    if (!Is(m, service, u"SHGameAI.AIServiceScriptControl"))
+                        throw NotWritten("a request for another service");
+                    if (!Is(m, request, u"SHGameAI.AIServiceRequestScriptControl"))
+                        return fails();
+                    return Append(m, service, u"m_NewRequests", &request);
+                }
+            fails();
+        }
+
+        // What a service is to remember of a person: something under a name, or that there is nothing. 82C1EC18
+        ScriptObject& Remembered(ScriptMachine& m, EngineState& state, ScriptName name, ScriptObject* what)
+        {
+            ScriptObject& request = MakeThought(m, state, u"SHGameAI.SHAIServiceRequestMemoryInsert");
+            Field<ScriptName>(m, request, u"m_ServiceID") = m.NameFrom(u"Memory");
+            Field<ScriptName>(m, request, u"m_IndexToInsert") = name;
+            Field<ScriptObject*>(m, request, u"m_ObjectToInsert") = what;
+            return request;
+        }
+
+        // 82D0ABD0: the places that a step names; none if it names none
+        ScriptObject* PointsOf(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            const ScriptArray& points = Field<ScriptArray>(m, op, u"m_Points");
+            if (points.count <= 0)
+                return nullptr;
+            std::vector<ScriptObject*> agents;
+            for (int32_t i = 0; i < points.count; i++)
+            {
+                ScriptObject* point = As(m, At(points, i), u"Engine.Actor");
+                if (point && m.Program().Implements(m.Use(point)->type->id, m.Program().Find(u"SHGame.SHInteractionInterface")))
+                    throw NotWritten("a place where a character does something");
+                agents.push_back(As(m, AgentOf(m, state, point), u"SHGameAI.AIAgentActor"));
+            }
+            ScriptObject& list = MakeThought(m, state, u"SHGameAI.UtilArrayOfAgents");
+            for (ScriptObject* agent : agents)
+                Append(m, list, u"m_Array", agent);
+            return &list;
+        }
+
+        ScriptObject* AgentOfPerson(ScriptMachine& m, EngineState& state, ScriptObject* person) { return As(m, AgentOf(m, state, person), u"SHGameAI.AIAgentPawn"); }
+
+        struct Ability
+        {
+            const char16_t* setting; // of the step: 0 leaves the ability, 1 takes it away, 2 says nothing about it
+            const char16_t* name;
+        };
+        constexpr Ability kHuman[] = { { u"m_FireAttacks", u"AI_FireAttacksDisabled" }, { u"m_MeleeAttacks", u"AI_MeleeAttacksDisabled" }, { u"m_ThrowAttacks", u"AI_ThrowAttacksDisabled" },
+            { u"m_BarehandAttacks", u"AI_BarehandAttacksDisabled" }, { u"m_AlwaysRun", u"AI_AlwaysRunDisabled" }, { u"m_AlwaysWalk", u"AI_AlwaysWalkDisabled" },
+            { u"m_StaminaUnlimited", u"AI_StaminaUnlimitedDisabled" }, { u"m_Strafe", u"AI_StrafeDisabled" }, { u"m_DrainingProhibited", u"AI_DrainingProhibited" }, { u"m_Block", u"AI_BlockDisabled" },
+            { u"m_DropProhibited", u"AI_DropDisabled" }, { u"m_JournalProhibited", u"AI_JournalDisabled" }, { u"m_InventoryProhibited", u"AI_InventoryDisabled" } };
+        constexpr Ability kMiner[] = { { u"m_CeilingProhibited", u"AI_CeilingProhibited" }, { u"m_FloorProhibited", u"AI_FloorProhibited" },
+            { u"m_BatsSpawningProhibited", u"AI_BatsSpawningProhibited" }, { u"m_FrequentJumperProhibited", u"FrequentJumperProhibited" } };
+        constexpr Ability kGeneral[] = { { u"m_TemporaryFallProhibited", u"TemporaryFallDisabled" } };
+
+        // 82D0AB20: one command that remembers all of them at once
+        template <size_t N> ScriptObject* Abilities(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject* person, const Ability (&abilities)[N])
+        {
+            constexpr uint8_t kEverything = 1; // it has to do all of its commands
+            constexpr uint8_t kPriority = 3;
+            if (!person)
+                return nullptr;
+            ScriptObject* agent = AgentOfPerson(m, state, person);
+            ScriptObject& together = MakeThought(m, state, u"OurGameAI.AICommandParallel");
+            Field<uint8_t>(m, together, u"m_ParallelType") = kEverything;
+            for (const Ability& ability : abilities)
+            {
+                const uint8_t setting = Field<uint8_t>(m, op, ability.setting);
+                if (setting == 2)
+                    continue;
+                ScriptObject& request = Remembered(m, state, m.NameFrom(ability.name), setting == 1 ? agent : nullptr);
+                ScriptObject& command = MakeThought(m, state, u"SHGameAI.SHAICommandRequest");
+                Field<ScriptObject*>(m, command, u"m_ServiceRequest") = &request;
+                Field<uint8_t>(m, command, u"m_TargetType") = 0; // its own person
+                ScriptArray& commands = Field<ScriptArray>(m, together, u"m_InputCommands"); // 82A77ED8
+                InsertInArray(ElementOf(m, together, u"m_InputCommands"), commands, commands.count, 1);
+                const Members one = InList(m, together, u"m_InputCommands", commands, commands.count - 1);
+                Hold(m, one.Inside(u"m_Command"), command);
+                one.Get<bool>(u"m_Master") = false;
+            }
+            return &RequestFor(m, state, together, kPriority);
+        }
+
+        // Function 440 of a step: what it asks of a person; nothing if it cannot
+        ScriptObject* Order(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject* person)
+        {
+            const auto is = [&](const char16_t* cls) { return Is(m, op, cls); };
+            const auto make = [&](const char16_t* cls) -> ScriptObject& { return MakeThought(m, state, cls); };
+            const auto about = [&](const char16_t* cls, const char16_t* who, ScriptObject* other) -> ScriptObject* {
+                ScriptObject& request = make(cls);
+                Field<ScriptObject*>(m, request, who) = other;
+                Field<ScriptObject*>(m, request, u"m_AffectedPawn") = nullptr;
+                return &request;
+            };
+            if (is(u"SHGameAI.ScriptControl_TurnAIOff") || is(u"SHGameAI.ScriptControl_TurnAIOn")) // 82CDE428, 82CDE438
+            {
+                ScriptObject& request = make(u"SHGameAI.AIServiceRequestScriptControlSetAI");
+                Field<bool>(m, request, u"m_Value") = is(u"SHGameAI.ScriptControl_TurnAIOn");
+                Field<ScriptObject*>(m, request, u"m_AffectedPawn") = nullptr;
+                return &request;
+            }
+            if (is(u"SHGameAI.ScriptControl_SetEnemy")) // 82CDCDB0
+            {
+                ScriptObject* enemy = PersonOf(m, Field<ScriptObject*>(m, op, u"m_Enemy"));
+                if (!enemy)
+                    return nullptr;
+                if (Field<bool>(m, op, u"m_VisibleImmediatelly"))
+                    if (ScriptObject* controller = As(m, Field<ScriptObject*>(m, *m.Use(person), u"Controller"), u"OurGameAI.AIControllerBase"))
+                        m.Event(*controller, u"SeePlayer", enemy); // 825B1A20
+                return about(u"SHGameAI.AIServiceRequestScriptControlSetEnemy", u"m_Enemy", AgentOfPerson(m, state, enemy));
+            }
+            if (is(u"SHGameAI.ScriptControl_SetFriend") || is(u"SHGameAI.ScriptControl_SetLeader")) // 82CDCE48, 82CDD288
+            {
+                const bool leader = is(u"SHGameAI.ScriptControl_SetLeader");
+                ScriptObject* other = Field<ScriptObject*>(m, op, leader ? u"m_Leader" : u"m_Friend");
+                ScriptObject* agent = PersonOf(m, other) ? AgentOfPerson(m, state, PersonOf(m, other)) : nullptr;
+                if (!PersonOf(m, other))
+                    return nullptr;
+                return leader ? about(u"SHGameAI.AIServiceRequestScriptControlSetLeader", u"m_Leader", agent) : about(u"SHGameAI.AIServiceRequestScriptControlSetFriend", u"m_Friend", agent);
+            }
+            if (is(u"SHGameAI.ScriptControl_SetHearRange") || is(u"SHGameAI.ScriptControl_SetSightRange")) // 82CDCEC8, 82CDDE00
+            {
+                ScriptObject& request = make(is(u"SHGameAI.ScriptControl_SetHearRange") ? u"SHGameAI.AIServiceRequestScriptControlSetHearRange" : u"SHGameAI.AIServiceRequestScriptControlSetSightRange");
+                Field<float>(m, request, u"m_Range") = Field<float>(m, op, u"m_Range");
+                Field<ScriptObject*>(m, request, u"m_AffectedPawn") = nullptr;
+                return &request;
+            }
+            if (is(u"SHGameAI.ScriptControl_SetMaximalSpeed")) // 82CDD400
+            {
+                ScriptObject& speed = make(u"SHGameAI.SHAIHolderFloat");
+                Field<float>(m, speed, u"m_Value") = Field<float>(m, op, u"m_Range");
+                return &Remembered(m, state, m.NameFrom(u"AI_MaximalRelativeSpeed"), &speed);
+            }
+            if (is(u"SHGameAI.ScriptControl_SetPatrolPoints") || is(u"SHGameAI.ScriptControl_SetLeavePoints") || is(u"SHGameAI.ScriptControl_SetPoints")) // 82CDD5F8, 82CDD388, 82CDD690
+            {
+                constexpr const char16_t* kUses[] = { u"PatrolPoints", u"AI_LeavePoints", u"SpawnPoints", u"HoldPoints", u"HoldPointsWatchEnemy" };
+                const size_t use = is(u"SHGameAI.ScriptControl_SetPatrolPoints") ? 0 : is(u"SHGameAI.ScriptControl_SetLeavePoints") ? 1 : Field<uint8_t>(m, op, u"m_PointsFunction");
+                if (use >= std::size(kUses))
+                    return nullptr;
+                ScriptObject* points = PointsOf(m, state, op);
+                return &Remembered(m, state, m.NameFrom(kUses[use]), points);
+            }
+            if (is(u"SHGameAI.ScriptControl_SetState")) // 82CDDEB8
+            {
+                const ScriptName name = Field<ScriptName>(m, op, u"m_MemTag");
+                if (name == ScriptName{})
+                    return nullptr;
+                ScriptObject* agent = Field<uint8_t>(m, op, u"m_MemOperation") == 0 ? AgentOfPerson(m, state, person) : nullptr;
+                return &Remembered(m, state, name, agent);
+            }
+            if (is(u"SHGameAI.ScriptControl_Reset")) // 82D0AE60
+            {
+                if (!person || !Field<bool>(m, op, u"m_ResetKnowledgeAboutAllPawns"))
+                    return nullptr;
+                ScriptObject* agent = AgentOfPerson(m, state, person);
+                return &Remembered(m, state, m.NameFrom(u"ResetPawnKnowledge"), agent);
+            }
+            if (is(u"SHGameAI.ScriptControl_SetHumanAbilities")) // 82CDCF80
+                return Abilities(m, state, op, person, kHuman);
+            if (is(u"SHGameAI.ScriptControl_SetMinerAbilities")) // 82CDD460
+                return Abilities(m, state, op, person, kMiner);
+            if (is(u"SHGameAI.ScriptControl_SetGeneralAbilities")) // 82D0AF08
+                return Abilities(m, state, op, person, kGeneral);
+            Missing(m, op);
+        }
+    }
+
+    ScriptObject& MakeThought(ScriptMachine& m, EngineState& state, const char16_t* cls)
+    {
+        const auto& kind = m.Program().Find(cls);
+        ScriptObject* manager = Manager(m, state);
+        bool keeps = false;
+        if (manager && Field<bool>(m, *manager, u"m_MainAIObjectConstructor"))
+        {
+            const ScriptArray& kept = Field<ScriptArray>(m, *manager, u"m_PooledObjects");
+            for (int32_t i = 0; i < kept.count && !keeps; i++)
+                keeps = At(kept, i) && m.Program().IsA(kind, m.Use(At(kept, i))->stored);
+        }
+        if (keeps)
+        {
+            const ScriptArray& pool = Field<ScriptArray>(m, *manager, u"m_ObjectPool");
+            for (int32_t i = 0; i < pool.count; i++)
+                if (ScriptObject* one = At(pool, i); one && m.Use(one)->type->id == kind && IsFree(m, *one))
+                {
+                    Renew(m, *one);
+                    return *one;
+                }
+        }
+        ScriptObject* made = m.MakeObject(kind, state.transient, {}, nullptr);
+        if (keeps)
+        {
+            Append(m, *manager, u"m_ObjectPool", made);
+            Field<bool>(m, *made, u"m_ReferenceCountingEnabled") = true;
+        }
+        return *made;
+    }
+
+    ScriptObject* AgentOf(ScriptMachine& m, EngineState& state, ScriptObject* of)
+    {
+        if (!of)
+            return nullptr;
+        ScriptObject* manager = Manager(m, state);
+        if (!manager)
+            throw NotWritten("an artificial intelligence without a manager");
+        const ScriptArray& agents = Field<ScriptArray>(m, *manager, u"m_ObjectAgents"); // 82CDA360
+        for (int32_t i = 0; i < agents.count; i++)
+        {
+            constexpr uint8_t kPlayer = 1;
+            const auto plays = [&](ScriptObject& person) { // 8267D490
+                ScriptObject* controller = Field<ScriptObject*>(m, person, u"Controller");
+                return controller && Field<bool>(m, *controller, u"bIsPlayer");
+            };
+            ScriptObject& one = *m.Use(At(agents, i));
+            const bool player = Is(m, one, u"SHGameAI.AIAgentPawn") && Field<uint8_t>(m, one, u"m_AgentPawnType") == kPlayer && Is(m, *of, u"SHGame.SHPawn"); // whoever the player is now
+            if (player ? !plays(*of) : Field<ScriptObject*>(m, one, u"m_WrappedObject") != of)
+                continue;
+            if (i > 0) // the ones asked for most come first
+                std::swap(reinterpret_cast<ScriptObject**>(agents.data)[i], reinterpret_cast<ScriptObject**>(agents.data)[i - 1]);
+            return &one;
+        }
+        throw NotWritten("a character or place that the artificial intelligence meets for the first time");
+    }
+
+    ScriptObject& RequestFor(ScriptMachine& m, EngineState& state, ScriptObject& command, uint8_t priority)
+    {
+        ScriptObject& request = MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlCommand");
+        Hold(m, Inside(m, request, u"m_ScriptCommand"), command);
+        Field<uint8_t>(m, request, u"m_CommandPriority") = priority;
+        return request;
+    }
+
+    void GiveOrder(ScriptMachine& m, ScriptObject& pawn, ScriptObject& request)
+    {
+        ScriptObject* controller = Controller(m, &pawn);
+        if (controller && Field<ScriptObject*>(m, *controller, u"m_BrainWrapper"))
+            Pass(m, *controller, request);
+        else
+            Field<uint8_t>(m, request, u"m_Status") = kFailed;
+    }
+
+    void StartOrders(ScriptMachine& m, EngineState& state, ScriptObject& op)
+    {
+        if (!HasImpulse(m, op, 0))
+            return;
+        for (int32_t i = 0; i < Field<ScriptArray>(m, op, u"Targets").count; i++)
+        {
+            ScriptObject* controller = Controller(m, At(Field<ScriptArray>(m, op, u"Targets"), i));
+            ScriptObject* request = controller ? Order(m, state, op, As(m, Field<ScriptObject*>(m, *controller, u"Pawn"), u"SHGame.SHPawn")) : nullptr;
+            const bool given = request;
+            if (!given)
+                request = &MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlCommand");
+            Append(m, op, u"m_Requests", request);
+            if (given)
+                Pass(m, *controller, *request);
+            else
+                Field<uint8_t>(m, *request, u"m_Status") = kFailed;
+        }
+        Field<uint8_t>(m, op, u"m_Status") = Field<ScriptArray>(m, op, u"m_Requests").count ? 1 : 2;
+    }
+
+    bool FollowOrders(ScriptMachine& m, ScriptObject& op)
+    {
+        ScriptArray& requests = Field<ScriptArray>(m, op, u"m_Requests");
+        const auto status = [&](int32_t i) -> uint8_t& {
+            if (!At(requests, i))
+                throw ScriptError("orders without one of its requests");
+            return Field<uint8_t>(m, *m.Use(At(requests, i)), u"m_Status");
+        };
+        if (Links(m, op, u"InputLinks").count > 1 && HasImpulse(m, op, 1))
+            for (int32_t i = 0; i < requests.count; i++)
+                status(i) = kFailed;
+        int32_t done = 0, failed = 0;
+        for (int32_t i = 0; i < requests.count; i++)
+            done += status(i) == kDone, failed += status(i) == kFailed;
+        uint8_t& now = Field<uint8_t>(m, op, u"m_Status"); // 1: under way, 2: all did it, 3: some did not
+        if (now == 1 && done + failed == requests.count)
+        {
+            now = failed > 0 ? 3 : 2;
+            ResizeArray(ElementOf(m, op, u"m_Requests"), requests, 0);
+        }
+        return now != 1;
+    }
+
+    void EndOrders(ScriptMachine& m, ScriptObject& op)
+    {
+        uint8_t& now = Field<uint8_t>(m, op, u"m_Status");
+        FireNamed(m, op, Field<uint8_t>(m, op, u"m_Behaviour") != 0 || now == 2 ? u"Completed" : u"Failed");
+        now = 0;
+    }
+}

@@ -164,6 +164,22 @@ namespace Native
         return { a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z };
     }
 
+    Quaternion PartOfTurn(const Quaternion& from, const Quaternion& to, float part)
+    {
+        const float dot = MulAdd(from.w, to.w, MulAdd(from.y, to.y, MulAdd(from.x, to.x, from.z * to.z)));
+        const float along = dot >= 0.0f ? dot : -dot;
+        float a = 1.0f - part, b = part;
+        if (along < 0x1.fff2e4p-1f)
+        {
+            const float angle = float(Acos(double(along)));
+            const float by = 1.0f / float(Sin(double(angle)));
+            a = float(Sin(double((1.0f - part) * angle))) * by, b = float(Sin(double(angle * part))) * by;
+        }
+        if (!(dot >= 0.0f))
+            b = -b;
+        return { MulAdd(from.x, a, to.x * b), MulAdd(from.y, a, b * to.y), MulAdd(from.z, a, b * to.z), MulAdd(to.w, b, a * from.w) };
+    }
+
     Vector Turned(const Quaternion& q, const Vector& v)
     {
         const float squares = MulAdd(q.x, q.x, MulAdd(q.y, q.y, q.z * q.z)), along = MulAdd(v.x, q.x, MulAdd(v.y, q.y, v.z * q.z)) * 2.0f, twice = q.w * 2.0f;

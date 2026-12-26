@@ -46,7 +46,7 @@ namespace Native
         }
 
         // 825FDF98: the volume whose gravity and fluid count for an actor
-        ScriptObject* VolumeOf(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+        ScriptObject* VolumeOf(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at)
         {
             ScriptObject* world = World(state);
             ScriptObject* everywhere = world ? Field<ScriptObject*>(m, *world, u"PhysicsVolume") : nullptr;
@@ -69,7 +69,7 @@ namespace Native
                         throw NotWritten("an actor in a volume");
                 return everywhere;
             }
-            state.tree.Within(Field<Vector>(m, actor, u"Location"), Field<Vector>(m, actor, u"Location"), [&](ScriptObject& c) -> bool {
+            state.tree.Within(at, at, [&](ScriptObject& c) -> bool {
                 if (ScriptObject* o = Field<ScriptObject*>(m, c, u"Owner"); o && Is(m, *o, u"Engine.PhysicsVolume"))
                     throw NotWritten("an actor in a volume");
                 return false;
@@ -83,17 +83,41 @@ namespace Native
     {
         if (Is(m, actor, u"Engine.WorldInfo") || Is(m, actor, u"Engine.ProcBuilding"))
             return;
-        if (Is(m, actor, u"Engine.Pawn")) // 825FBED8
-            throw NotWritten("the volumes of a pawn");
         if (Field<bool>(m, actor, u"bDeleteMe"))
             return;
+        const Vector at = Field<Vector>(m, actor, u"Location");
         ScriptObject*& current = Field<ScriptObject*>(m, actor, u"PhysicsVolume");
         if (Is(m, actor, u"Engine.PhysicsVolume"))
         {
             current = &actor;
             return;
         }
-        ScriptObject* now = VolumeOf(m, state, actor);
+        ScriptObject* now = VolumeOf(m, state, actor, at);
+        if (Is(m, actor, u"Engine.Pawn")) // 825FBED8: where its feet are and where its head is
+        {
+            ScriptObject* head = VolumeOf(m, state, actor, { at.x, at.y, at.z + Field<float>(m, actor, u"BaseEyeHeight") });
+            ScriptObject*& controller = Field<ScriptObject*>(m, actor, u"Controller");
+            if (ScriptObject* before = current; now != before)
+            {
+                if (before)
+                {
+                    m.Event(*before, u"PawnLeavingVolume", &actor);
+                    m.Event(actor, u"PhysicsVolumeChange", now);
+                }
+                if (controller)
+                    m.Event(*controller, u"NotifyPhysicsVolumeChange", now);
+                current = now;
+                m.Event(*now, u"PawnEnteredVolume", &actor);
+            }
+            ScriptObject*& of_head = Field<ScriptObject*>(m, actor, u"HeadVolume");
+            if (head != of_head)
+            {
+                if (!controller || !m.Ask(*controller, u"NotifyHeadVolumeChange", head))
+                    m.Event(actor, u"HeadVolumeChange", head);
+                of_head = head;
+            }
+            return;
+        }
         if (now == current)
             return;
         if (current)
@@ -286,8 +310,6 @@ namespace Native
         const Rotator before = rotation;
         if (IsZero(way) && to == before && !Field<bool>(m, actor, u"bWorldGeometry"))
             return true;
-        if (Is(m, actor, u"Engine.Pawn")) // function 612
-            throw NotWritten("moving a pawn");
         ScriptObject* main = Field<ScriptObject*>(m, actor, u"CollisionComponent");
         const bool pushes = Pushes(m, actor);
         if (!pushes && main && !IsZero(way) && (Field<bool>(m, actor, u"bCollideActors") || Field<bool>(m, actor, u"bCollideWorld")))
@@ -330,6 +352,9 @@ namespace Native
             });
         ForList(m, actor, u"Touching", [](ScriptObject&) { throw NotWritten("whether two actors still touch"); }); // 824A62F8
         AfterMove(m, state, actor);
+        if (Is(m, actor, u"Engine.Pawn")) // function 612: 827737E8, 82C16DF8
+            if (ScriptObject* push = main && Field<bool>(m, *main, u"bAttached") ? Field<ScriptObject*>(m, actor, u"PhysicsPushBody") : nullptr; push && Inside(m, *push, u"BodyData").Get<int32_t>(u"Dummy"))
+                throw NotWritten("moving the solid body with which a pawn pushes others");
         return true;
     }
 
@@ -543,6 +568,8 @@ namespace Native
             Field<ScriptName>(m, actor, u"Tag") = tag;
         return &actor;
     }
+
+    bool PlaceActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to) { return PutActor(m, state, actor, to, false); }
 
     void RegisterMoves(ScriptMachine& machine, EngineState& state)
     {

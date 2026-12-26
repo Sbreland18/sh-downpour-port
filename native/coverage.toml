@@ -614,6 +614,7 @@ functions = [
     "826DBFE8", # USeqVar_String into a step
     "826DC158", # and out of it
     "826DB568", # USeqVar_Object into a step
+    "826DA750", # a step's flag into variables
     "826DBE60", # and out of it
     "826D8C00", # USequenceEvent::ActivateEvent
     "826D8F48", # CheckActivate
@@ -669,7 +670,7 @@ functions = [
     "82599F88", # its exec function
     "82C3D130", # SHTriggerVolume, DisableTrigger
 ]
-# Partly: 826D7518 without a list of its own kind, variables that are groups or volumes, flags of steps that go into variables (826DA750), events with
+# Partly: 826D7518 without a list of its own kind, variables that are groups or volumes, events with
 # conditions of their own, and events that wait for what sets them off. Checked by native_sequences only, as no compared run gets there: a throw of
 # dice (826D01D0), lists of objects (826DC930), characters (826E7970), flags and places into steps (826DA648, 826DAE98) and places out of them
 # (826DB170), places by description (826E8508, 826E8638), events of touching (826D93E0), steps that wait for actors (826D9FB0, 826DA080), halting a
@@ -801,7 +802,7 @@ functions = [
 # data: halting a sound (8250C080, 825E1A78) a film's own volume (825D7CC8), a node that comes from
 # one sequence to the next slowly (82A8EF68), slots (824F75B0, 824F76E8), what is set off backwards (824E77E0) and the end of an
 # animation (825E0930). Not yet: films' particles and other tracks, looking at something, movement through quaternions,
-# groups of enemies, actors that want to know of a changed value (825D8258), pawns, and moving solid bodies.
+# groups of enemies, actors that want to know of a changed value (825D8258), and moving solid bodies.
 
 [[subsystem]]
 name = "Input layers and sets of commands"
@@ -1115,3 +1116,374 @@ functions = [
     "82A86040", # the stage below a node
     "823FD870", # out of a list, the last one takes its place
 ]
+
+[[subsystem]]
+name = "Orders to characters"
+state = "verified"
+files = ["engine/ai_orders.cpp"]
+test = "native_orders"
+functions = [
+    "82CD9F68", # a thought for the AI, used again when it is free
+    "8236FC10", # an object made anew in its place
+    "82CD9ED8", # whether nobody needs it any more
+    "82A6A320", # somebody needs it
+    "82C680A0", # a request to a character's controller
+    "82BF7B38", # to the player's
+    "82A75D78",
+    "82A7AE50",
+    "82CE0958",
+    "82C1EC18", # what a character remembers under a name
+    "82D0ABD0", # points on a way
+    "82D0AB20",
+    "82A77ED8",
+    "82CDE428", # the command of each kind of step
+    "82CDE438",
+    "82CDCDB0",
+    "82CDCE48",
+    "82CDD288",
+    "82CDCEC8",
+    "82CDDE00",
+    "82CDD400",
+    "82CDD5F8",
+    "82CDD388",
+    "82CDD690",
+    "82CDDEB8",
+    "82D0AE60",
+    "82CDCF80",
+    "82CDD460",
+    "82D0AF08",
+    "82B12628", # who is meant
+    "82CDA360",
+    "82B12998",
+    "82C19700", # a character takes a request
+    "82CDA870", # the steps begin
+    "82CDA9F0", # go on
+    "82CDAB20", # and end
+]
+
+[[subsystem]]
+name = "Speech and sounds from scripts"
+state = "verified"
+files = ["engine/speech.cpp", "engine/sound_functions.cpp"]
+test = "native_orders"
+functions = [
+    "82C53288", # a line by its name
+    "82C53A78",
+    "82C142E0", # how long a character speaks
+    "82C0D638", # speech begins
+    "82C0D8F0", # goes on
+    "82C0DB80", # what makes everything else quieter
+    "82C075E0",
+    "8250D3D0", # Play
+    "8250D3E0", # Stop
+    "8250D3F0", # IsPlaying
+    "8250D580", # FadeIn
+    "8250D048",
+    "8250D630", # FadeOut
+    "8250D0E8",
+    "8250D6E0", # AdjustVolume
+    "8250D428", # SetFloatParameter
+    "8250CE58",
+    "8250D4D8", # SetWaveParameter
+    "8250CF20",
+    "82594F58", # ResetToDefaults
+    "8250CB90",
+    "8250D1C0",
+    "8250D230",
+    "825AE818", # CreateAudioComponent
+    "826C3F68", # PlaySound
+    "826C4180",
+    "826C43D8",
+    "82514838", # whether somebody hears it
+    "82514760", # how far a cue is heard
+    "8250F170", # the nodes of a cue
+    "82512C08",
+    "82504780", # how far each kind of node is heard
+    "82504E98",
+    "8250FB68",
+    "825997D8", # GetPooledAudioComponent
+    "826C4560",
+    "825AFF68", # GetAudioDevice
+]
+
+[[subsystem]]
+name = "Sound modes"
+state = "verified"
+files = ["engine/sound_modes.cpp"]
+test = "native_orders"
+functions = [
+    "8253DE10", # SetSoundMode
+    "8250A100",
+    "8253DE88", # ClearSoundMode
+    "8250A320",
+    "8253DD68", # SetIsOtherWorld
+    "8253DF00", # UpdateSoundModeSlots
+    "8253DF40", # FindSoundClass
+    "8250A3D8", # the mode that counts now
+    "82509450", # it begins
+    "825090D8", # how loud each class is
+    "82508FB8", # those below a class
+    "82509348", # what the mode changes
+    "82509218",
+    "825092E0", # and its effects
+    "82C6AB48", # the other world's
+    "8250E860", # the equaliser
+    "8250E208", # within its limits
+]
+
+[[subsystem]]
+name = "Event graphs: steps with values"
+state = "verified"
+files = ["engine/value_steps.cpp"]
+test = "native_steps"
+functions = [
+    "826CCAF8", # SetFloat
+    "826CCF28", # SetString
+    "826E1E78", # SetObject
+    "826CBF98", # AddFloat
+    "826CCFC8", # SubtractFloat
+    "826CC760", # MultiplyFloat
+    "826CC418", # DivideFloat
+    "826CC0B8", # AddInt
+    "826CD0E8", # SubtractInt
+    "826CC880", # MultiplyInt
+    "826CC550", # DivideInt
+    "826CC1F0", # CastToFloat
+    "826CC2D0", # CastToInt
+    "82C22140", # AddVector
+    "826CA180", # GetVectorComponents
+    "826CD220", # SetVectorComponents
+    "826CE108", # IncrementFloat
+    "82C0B260", # CompareBools
+    "82C22A78", # CompareVector
+    "826DFBA8", # CompareObject
+    "826E7650", # RandomSwitch
+    "82A58B98", # OurSwitch
+    "826CBC10", # RangeSwitch
+    "826CA928", # DelaySwitch
+    "82A65570", # InterpolateVariable
+    "826DCB98", # ModifyObjectList
+    "826DCE88", # AccessObjectList
+    "826DCFC8", # IsInObjectList
+    "826E1EC8", # SetLocation
+    "826E2A08", # GetVelocity
+    "82C21F98", # GetVelocityVector
+    "826E2760", # GetDistance
+    "826CD778", # Timer
+    "82A65668", # InterpolateVariable, its update
+    "826CA9F8", # DelaySwitch, its update
+    "826CD7B0", # Timer, its update
+    "82A65658", # InterpolateVariable, its end
+    "826DCE38", # AccessObjectList, its end
+    "826DD2B8", # IsInObjectList, its end
+    "826DCC50",
+]
+
+[[subsystem]]
+name = "Event graphs: steps that change something in the game"
+state = "verified"
+files = ["engine/level_steps.cpp", "engine/level_steps.h"]
+test = "native_steps"
+functions = [
+    "826E6F20", # ModifyHealth
+    "82C01F18", # Scare
+    "82C01FC0", # ScareLevel
+    "82BFD7F8", # ToggleWeapon
+    "82BFCC88", # HasInventory
+    "82BFE330", # ToggleEntity
+    "82C0B5F0", # IsInVolume
+    "82C02088", # IsPawnInVolume
+    "826EF820", # PlayMusicTrack
+    "82C0CF40", # IsGameLoading
+    "82C0CAB8", # BlendMatInstScalarParam
+    "82BFA390", # SHSequenceAction
+    "826E66E8", # SetMatInstScalarParam
+    "82A0EAC0", # SetVectorParam
+    "82A0EAF0", # SetTextureParam
+    "82C0CE90", # GetDifficulty
+    "82C12F38", # AP2GetActiveComponent
+    "82C0D008", # IsGameLoading, its update
+    "82C0CC78", # BlendMatInstScalarParam, its update
+    "82C0CB88", # BlendMatInstScalarParam, its end
+    "82BF8718", # a fright
+    "82AF10B0", # showing what somebody carries
+    "82AFFF28",
+    "82AF56E8", # a thing in a bag
+    "8276AB38", # the music that plays
+    "82C0CB98", # turning a change round
+    "82B9D930", # telling friends
+    "82C11F90", # where the player is
+    "82C11D58", # what the player does
+    "82B67528", # how hard the game is
+    "82B67658",
+]
+
+[[subsystem]]
+name = "Values of materials"
+state = "verified"
+files = ["engine/material_values.cpp"]
+test = "native_steps"
+functions = [
+    "824224B8", # a number
+    "82422398", # a colour
+    "82422580", # a texture
+    "82421658",
+    "82421A88",
+    "82421E30",
+    "825969B0", # SetScalarParameterValue
+    "825968C0", # SetVectorParameterValue
+    "82596B80", # SetTextureParameterValue
+]
+
+[[subsystem]]
+name = "Things in a level that are on or off"
+state = "verified"
+files = ["engine/entities.cpp"]
+test = "native_steps"
+functions = [
+    "82B82350", # EnableEntity
+    "82B823B0", # DisableEntity
+    "82B2C5A0",
+    "82ACE310", # into a list
+    "82B2CAD0",
+    "82B39148",
+    "82B18558", # out of it
+    "82B2CB58",
+    "82B391A8",
+    "82B1EDD0", # whether a place shows effects
+    "82B1C750", # each kind of thing, on
+    "82B2D760",
+    "82B30E90",
+    "82B2CF38",
+    "82B1C820", # and off
+    "82B2D7E8",
+    "82B30F18",
+    "82B2CF48",
+    "82B8F038", # RegisterAmbientSound
+    "82B8F190", # UnregisterAmbientSound
+    "82B6A4E8", # the same sound
+    "825A5F48", # HeightFogComponent.SetEnabled
+]
+
+[[subsystem]]
+name = "The player's camera"
+state = "verified"
+files = ["engine/player_camera.cpp"]
+test = "native_player_camera"
+functions = [
+    "823438B8", # an angle within half a turn
+    "8251BD00", # Camera function 896: plays a film
+    "8251BF40", # Camera.StopAllCameraAnims
+    "8251C008", # Camera.StopCameraAnim
+    "8251D620", # a film goes on in another way
+    "8251D698", # it stops
+    "8251D800", # it begins
+    "82595428", # CameraAnimInst.Play
+    "82595680", # CameraAnimInst.Update
+    "82595898", # CameraAnimInst.Stop
+    "82595DC8", # Camera.PlayCameraAnim
+    "82596098", # Camera.StopAllCameraAnims
+    "82596210", # Camera.StopCameraAnim
+    "825E6428", # points of a path
+    "826E80C0",
+    "8295ABB8", # SHPlayerCamera.GetActiveCameraMode
+    "8295AC00", # SHPlayerCamera.GetPreviousCameraMode
+    "82B3D3A8", # SHPlayerCamera.SetActiveCameraMode
+    "82B3D478", # SHPlayerCamera.GetCameraMode
+    "82B3D4F8", # SHPlayerCamera.FreezeCameraState
+    "82B3D598", # SHPlayerCamera.IsCameraStateFrozen
+    "82B3D5E0", # SHPlayerCamera.PlayShakeAnim
+    "82B3D660", # SHPlayerCamera.OnPlayerTeleport
+    "82B3D710", # SHPlayerCamera.SetZoom
+    "82B3DA30", # SHPlayerCamera.GetCameraLocation
+    "82B3DA98", # SHPlayerCamera.GetCameraRotation
+    "82B3DB00", # SHPlayerCamera.SetRollAngle
+    "82B3DBC0", # SHPlayerCamera.Reset
+    "82B3DBE0",
+    "82B3E050", # its tracks
+    "82B3E0E0",
+    "82B3E170", # its moments
+    "82B432B0",
+    "82B45708", # zoom
+    "82B458C0",
+    "82B45A70", # reset
+    "82B45BE8", # follows a path
+    "82B45D98", # leaves it
+    "82B46128", # function 320 of a way to look
+    "82B462C0", # shakes
+    "82B46778", # SHPlayerCamera.PlayShakeAnim
+    "82B468C8", # moved at once
+    "82B46A48", # function 956 of a way to look
+    "82B46AD0", # distance modifier
+    "82B46B70",
+    "82B46C10", # width modifier
+    "82B48648",
+    "82B48918",
+    "82B49398", # function 292 of a way to look
+    "82B49408",
+    "82B495A0", # function 312 of a way to look
+    "82B495B8",
+    "82B49C70", # function 368 of a way to look
+    "82B49D50", # function 952 of a way to look
+    "82B4A180",
+    "82B4A2D8",
+    "82B4B550",
+    "82B4BC60", # places to see a struggle from
+    "82B4C1D8", # function 292 of a way to look
+    "82B4C210",
+    "82B4C7A0",
+    "82B4C848",
+    "82B4CCA0",
+    "82B4CD80", # function 368 of a way to look
+    "82B4CFD8",
+    "82B4D278",
+    "82B4DD08", # function 292 of a way to look
+    "82B4DD88",
+    "82B4DF78",
+    "82B4EDA8",
+    "82B4F168", # function 384 of a way to look
+    "82B4F328",
+    "82B4F498",
+    "82B4F598",
+    "82B4F818",
+    "82B4F920",
+    "82B4FAA8",
+    "82B50240",
+    "82B50340",
+    "82B503E0",
+    "82B50C18",
+    "82B513B0",
+    "82B51578",
+    "82B51C60",
+    "82B51E30",
+    "82B52128",
+    "82B525D0",
+    "82B527A0", # function 312 of a way to look
+    "82B697F0",
+    "82B91E78",
+    "82C08020", # first camera
+    "82C080A0", # SeqAct_PlayerCamera
+]
+# Only in the test without game data: a film that goes on after it had begun to end (8251D620), one that ends slowly, points of a path in one place,
+# and going on from another path on the same line. Partly: struggles (82B4BC60) stop at meshes with a simple shape and at brushes.
+# Not yet: the camera's work of each frame.
+
+[[subsystem]]
+name = "Teleporting"
+state = "verified"
+files = ["engine/teleport.cpp"]
+test = "native_teleport"
+functions = [
+    "82B35FC8",
+    "82B360A0",
+    "82BAE7C8", # function 732 of a way to look
+    "82BC3780",
+    "82BF7060",
+    "82C0ECE8",
+    "82C0EF40",
+    "82C0F290",
+    "82C0F928",
+]
+# In a level's saved moment the step is compared with things that nothing else is near to. Only in the test without game data: people with their mesh
+# and camera, what stands on something, and what is in a volume.
+# Partly: solid bodies (82BB4240, 82BB41F0) and somebody in the middle of an action (82BBE3D8) stop.

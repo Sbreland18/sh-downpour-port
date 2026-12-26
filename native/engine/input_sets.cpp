@@ -363,8 +363,8 @@ namespace Native
         ScriptObject* controller = targets.count > 0 ? As(m, At(targets, 0), u"OurGameInput.OurInputController") : nullptr;
         const ScriptName layer = Field<ScriptName>(m, op, u"LayerName"), set = Field<ScriptName>(m, op, u"CommandSetName");
         const bool on = Field<ScriptArray>(m, op, u"InputLinks").count > 0 && Steps::HasImpulse(m, op, 0);
-        if (!controller || IsNone(set) || (on && !SwitchInputLayer(m, *controller, layer, true, &op)) || !SwitchCommandSet(m, *controller, layer, set, on, false))
-            m.Warn("a level script could not switch the set of commands");
+        const bool done = controller && !IsNone(set) && (!on || SwitchInputLayer(m, *controller, layer, true, &op)) && SwitchCommandSet(m, *controller, layer, set, on, false);
+        Steps::FireNamed(m, op, done ? u"Success" : u"Failed"); // 826D4208
     }
 
     void RegisterInputSets(ScriptMachine& machine)
