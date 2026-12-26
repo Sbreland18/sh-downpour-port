@@ -429,7 +429,10 @@ int main()
         call_it(gives, u"PopulateLinkedVariableValues");
         Expect(size(half, u"FloatValue") == 9 && in(where_box, u"ObjValue") == &beast && Steps::At(Field<ScriptArray>(machine, crowd, u"ObjList"), 0) == &enemy && Field<Vector>(machine, there, u"VectValue").z == 9, "a step gives its values to variables");
         use(gives, u"g", u"SeqVar_Bool", { &on }, u"bAll");
-        Expect(refused([&] { call_it(gives, u"PopulateLinkedVariableValues"); }), "a flag that the original gives as something else than 1 is not guessed");
+        count(on, u"bValue") = 1, yes(gives, u"bAll") = false, call_it(gives, u"PopulateLinkedVariableValues");
+        const bool cleared = count(on, u"bValue") == 0;
+        yes(gives, u"bAll") = true, call_it(gives, u"PopulateLinkedVariableValues");
+        Expect(cleared && count(on, u"bValue") != 0, "and its flags");
 
         ScriptObject &players = make(u"SeqVar_Player"), &character = make(u"SeqVar_Character"), &group = make(u"SeqVar_Group"), &asks = step(&main, u"SequenceOp");
         yes(players, u"bAllPlayers") = true, in(character, u"PawnClass") = class_of(u"Engine.Pawn");
@@ -551,10 +554,10 @@ int main()
         use(play, u"Target", u"SeqVar_Object", { &thing(&player), &thing(&pawn), &thing(&box), &thing(&player), &thing(nullptr) });
         sources.clear(), sounds.clear();
         start(play), tick();
-        const bool from_there = sources == std::vector<ScriptObject*>{ &pawn, &pawn, &box } && sounds.back().back() == 0;
+        const bool from_there = sources == std::vector<ScriptObject*>{ &pawn, &pawn, &box, &pawn } && sounds.back().back() == 0;
         sources.clear(), sounds.clear();
         start(play, 1), tick();
-        Expect(from_there && sources.size() == 3 && sounds.back() == std::vector<float>{ 4 } && fired(halted) == 1 && fired(over) == 1, "sounds from somewhere, and stopped");
+        Expect(from_there && sources.size() == 4 && sounds.back() == std::vector<float>{ 4 } && fired(halted) == 1 && fired(over) == 1, "sounds from somewhere, and stopped");
         Expect(refused([&] { call_it(sound, u"GetCueDuration"); }), "the length of a sound that has not been measured");
         size(sound, u"Duration") = 1.5f;
         const uint64_t length = call_it(sound, u"GetCueDuration");

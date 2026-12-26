@@ -1,0 +1,36 @@
+#include "level_steps.h"
+#include "sequences.h"
+
+namespace Native
+{
+    namespace
+    {
+        // 82421658, 82421A88, 82421E30: the value of that name in a list, a new one if there is none yet
+        template <typename T> void SetValue(ScriptMachine& m, ScriptObject& material, const char16_t* list, ScriptName name, const T& value)
+        {
+            if (!Steps::Is(m, material, u"Engine.MaterialInstanceConstant"))
+                throw NotWritten("a value for a material that is no instance with constant values"); // among them those that change with time
+            ScriptArray& values = Field<ScriptArray>(m, material, list);
+            int32_t i = 0;
+            while (i < values.count && InList(m, material, list, values, i).Get<ScriptName>(u"ParameterName") != name)
+                i++;
+            if (i == values.count)
+            {
+                InsertInArray(ElementOf(m, material, list), values, i, 1);
+                InList(m, material, list, values, i).Get<ScriptName>(u"ParameterName") = name;
+            }
+            InList(m, material, list, values, i).Get<T>(u"ParameterValue") = value;
+        }
+    }
+
+    void SetMaterialNumber(ScriptMachine& m, ScriptObject& material, ScriptName name, float value) { SetValue(m, material, u"ScalarParameterValues", name, value); }
+    void SetMaterialColour(ScriptMachine& m, ScriptObject& material, ScriptName name, const std::array<float, 4>& value) { SetValue(m, material, u"VectorParameterValues", name, value); }
+    void SetMaterialTexture(ScriptMachine& m, ScriptObject& material, ScriptName name, ScriptObject* value) { SetValue(m, material, u"TextureParameterValues", name, value); }
+
+    void RegisterMaterials(ScriptMachine& machine)
+    {
+        machine.Register(u"Engine.MaterialInstanceConstant.SetScalarParameterValue", [](NativeCall& call) { SetMaterialNumber(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<float>(1)); }); // 825969B0
+        machine.Register(u"Engine.MaterialInstanceConstant.SetVectorParameterValue", [](NativeCall& call) { SetMaterialColour(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<std::array<float, 4>>(1)); }); // 825968C0
+        machine.Register(u"Engine.MaterialInstanceConstant.SetTextureParameterValue", [](NativeCall& call) { SetMaterialTexture(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<ScriptObject*>(1)); }); // 82596B80
+    }
+}

@@ -87,7 +87,7 @@ int main()
         { { "ActivateInputLayer", { named("LayerName"), flag("State"), one("Disabler"), result(flag("ReturnValue")) } },
             { "ActivateInputCommandSet", { named("LayerName"), named("SetName"), flag("State"), flag("bForceFlushInput"), result(flag("ReturnValue")) } },
             { "GetActiveInputCommandSet", { named("LayerName"), result(named("ReturnValue")) } } });
-    add(m, build, "Step", root, { list("Targets"), list("InputLinks", list_of("SeqOpInputLink", { flag("bHasImpulse"), flag("bDisabled") })), named("LayerName"), named("CommandSetName") });
+    add(m, build, "Step", root, { list("Targets"), list("InputLinks", list_of("SeqOpInputLink", { flag("bHasImpulse"), flag("bDisabled") })), list("OutputLinks", list_of("SeqOpOutputLink", { { "LinkDesc", "StrProperty" }, flag("bHasImpulse"), flag("bDisabled") })), named("LayerName"), named("CommandSetName") });
 
     std::string error;
     ScriptProgram program;
@@ -278,6 +278,8 @@ int main()
         // The step of a level's graph
         ScriptObject& op = make(u"OurGameInput.Step");
         link(op, u"InputLinks").Get<bool>(u"bHasImpulse") = true;
+        link(op, u"OutputLinks").Get<std::u16string>(u"LinkDesc") = u"Success", link(op, u"OutputLinks").Get<std::u16string>(u"LinkDesc") = u"Failed";
+        const auto fired = [&](int32_t output) { return std::exchange(InList(machine, op, u"OutputLinks", list_in(op, u"OutputLinks"), output).Get<bool>(u"bHasImpulse"), false); };
         put(op, u"Targets", &player), Field<ScriptName>(machine, op, u"LayerName") = name(u"Rules"), Field<ScriptName>(machine, op, u"CommandSetName") = name(u"Quiet");
         set_of(rules, u"Quiet", nullptr, u"Plain"), set_of(rules, u"Loud", nullptr, u"Plain"), Field<ScriptName>(machine, rules, u"DefaultCommandSetName") = name(u"Loud");
         layer_shall(u"Rules", false, &op), list_in(player, u"GameLayerCommandSetStack").count = 0;
@@ -285,10 +287,10 @@ int main()
         const bool switched = now(rules) == name(u"Quiet") && yes(rules, u"bEnabled");
         InList(machine, op, u"InputLinks", list_in(op, u"InputLinks"), 0).Get<bool>(u"bHasImpulse") = false;
         ActivateCommandSetStep(machine, op), RenewInput(machine, input);
-        Expect(switched && now(rules) == name(u"Loud"), "a level script switches a layer's set, and back");
-        machine.ClearWarnings(), list_in(op, u"Targets").count = 0;
+        Expect(switched && fired(0) && !fired(1) && now(rules) == name(u"Loud"), "a level script switches a layer's set, and back");
+        list_in(op, u"Targets").count = 0;
         ActivateCommandSetStep(machine, op);
-        Expect(machine.Warnings().size() == 1, "but not without a player");
+        Expect(!fired(0) && fired(1), "but not without a player");
 
         // The lamp
         ScriptObject &pawn = make(u"SHGame.SHPlayerPawn"), &hands = make(u"SHGame.SHInventoryController"), &pockets = make(u"SHGame.SHInventoryManager"), &lamp = make(u"SHGame.SHInventory_GadgetFlashUV");

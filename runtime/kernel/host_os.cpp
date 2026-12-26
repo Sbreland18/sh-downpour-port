@@ -116,7 +116,12 @@ HostOs::Thread::~Thread()
 }
 
 bool HostOs::Thread::Wait(uint32_t timeout_ms) { return WaitForSingleObject(m_state->handle, timeout_ms) != WAIT_TIMEOUT; }
-void HostOs::Thread::Suspend() { SuspendThread(m_state->handle); }
+void HostOs::Thread::Suspend()
+{
+    SuspendThread(m_state->handle);
+    CONTEXT context{ .ContextFlags = CONTEXT_CONTROL };
+    GetThreadContext(m_state->handle, &context); // returns once the thread really stands still
+}
 void HostOs::Thread::Resume() { ResumeThread(m_state->handle); }
 
 namespace

@@ -40,40 +40,6 @@ namespace Native
             Field<float>(m, sound, fade.start) = start, Field<float>(m, sound, fade.stop) = stop, Field<float>(m, sound, fade.volume) = volume;
         }
 
-        // 8250D048
-        void FadeIn(ScriptMachine& m, EngineState& state, ScriptObject& sound, float seconds, float volume)
-        {
-            const float now = Field<float>(m, sound, u"PlaybackTime");
-            if (!(now < Field<float>(m, sound, u"FadeOutStopTime")))
-            {
-                if (!(seconds < 0.0f))
-                    SetFade(m, sound, kIn, now, now + seconds, volume);
-                return StartSound(m, state, sound);
-            }
-            if (!(seconds < 0.0f)) // it was fading out: on from there
-            {
-                const float start = LessMul(FadedOut(m, sound), seconds, now);
-                SetFade(m, sound, kIn, start, start + seconds, volume);
-            }
-            SetFade(m, sound, kOut, 0.0f, -1.0f, 1.0f);
-        }
-
-        // 8250D0E8
-        void FadeOut(ScriptMachine& m, EngineState& state, ScriptObject& sound, float seconds, float volume)
-        {
-            const float now = Field<float>(m, sound, u"PlaybackTime");
-            const bool fades_in = now < Field<float>(m, sound, u"FadeInStopTime");
-            if (seconds < 0.0f)
-                HaltSound(m, state, sound);
-            else
-            {
-                const float start = fades_in ? LessMul(1.0f - FadedIn(m, sound), seconds, now) : now;
-                SetFade(m, sound, kOut, start, start + seconds, volume);
-            }
-            if (fades_in)
-                SetFade(m, sound, kIn, 0.0f, -1.0f, 1.0f);
-        }
-
         // 8250CE58, 8250CF20: a named setting of a sound; a new one if it is not there yet
         void SetParameter(ScriptMachine& m, ScriptObject& sound, ScriptName name, const std::function<void(const Members&)>& set)
         {
@@ -252,6 +218,40 @@ namespace Native
         }
     }
 
+    // 8250D048
+    void FadeSoundIn(ScriptMachine& m, EngineState& state, ScriptObject& sound, float seconds, float volume)
+    {
+        const float now = Field<float>(m, sound, u"PlaybackTime");
+        if (!(now < Field<float>(m, sound, u"FadeOutStopTime")))
+        {
+            if (!(seconds < 0.0f))
+                SetFade(m, sound, kIn, now, now + seconds, volume);
+            return StartSound(m, state, sound);
+        }
+        if (!(seconds < 0.0f)) // it was fading out: on from there
+        {
+            const float start = LessMul(FadedOut(m, sound), seconds, now);
+            SetFade(m, sound, kIn, start, start + seconds, volume);
+        }
+        SetFade(m, sound, kOut, 0.0f, -1.0f, 1.0f);
+    }
+
+    // 8250D0E8
+    void FadeSoundOut(ScriptMachine& m, EngineState& state, ScriptObject& sound, float seconds, float volume)
+    {
+        const float now = Field<float>(m, sound, u"PlaybackTime");
+        const bool fades_in = now < Field<float>(m, sound, u"FadeInStopTime");
+        if (seconds < 0.0f)
+            HaltSound(m, state, sound);
+        else
+        {
+            const float start = fades_in ? LessMul(1.0f - FadedIn(m, sound), seconds, now) : now;
+            SetFade(m, sound, kOut, start, start + seconds, volume);
+        }
+        if (fades_in)
+            SetFade(m, sound, kIn, 0.0f, -1.0f, 1.0f);
+    }
+
     void RegisterSounds(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.AudioComponent.Play", [&state](NativeCall& call) { StartSound(call.machine, state, *call.self); }); // 8250D3D0
@@ -259,8 +259,8 @@ namespace Native
         machine.Register(u"Engine.AudioComponent.IsPlaying", [](NativeCall& call) { // 8250D3F0
             call.Return(Field<bool>(call.machine, *call.self, u"bWasPlaying") && !Field<bool>(call.machine, *call.self, u"bFinished"));
         });
-        machine.Register(u"Engine.AudioComponent.FadeIn", [&state](NativeCall& call) { FadeIn(call.machine, state, *call.self, call.Get<float>(0), call.Get<float>(1)); });   // 8250D580
-        machine.Register(u"Engine.AudioComponent.FadeOut", [&state](NativeCall& call) { FadeOut(call.machine, state, *call.self, call.Get<float>(0), call.Get<float>(1)); }); // 8250D630
+        machine.Register(u"Engine.AudioComponent.FadeIn", [&state](NativeCall& call) { FadeSoundIn(call.machine, state, *call.self, call.Get<float>(0), call.Get<float>(1)); });   // 8250D580
+        machine.Register(u"Engine.AudioComponent.FadeOut", [&state](NativeCall& call) { FadeSoundOut(call.machine, state, *call.self, call.Get<float>(0), call.Get<float>(1)); }); // 8250D630
         machine.Register(u"Engine.AudioComponent.AdjustVolume", [](NativeCall& call) { // 8250D6E0
             const float seconds = call.Get<float>(0), now = Field<float>(call.machine, *call.self, u"PlaybackTime");
             if (!(seconds < 0.0f))

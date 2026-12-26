@@ -39,7 +39,11 @@ namespace Native::Steps
     std::vector<int32_t*> Ints(ScriptMachine& m, ScriptObject& op, const std::u16string* name);
     std::vector<float*> Floats(ScriptMachine& m, ScriptObject& op, const std::u16string* name);
     std::vector<ScriptObject**> Objects(ScriptMachine& m, EngineState& state, ScriptObject& op, const std::u16string* name);
+    std::vector<Vector*> Vectors(ScriptMachine& m, ScriptObject& op, const std::u16string* name); // those of objects are where the objects are
     template <typename T> std::vector<T> Named(std::vector<T> (*list)(ScriptMachine&, ScriptObject&, const std::u16string*), ScriptMachine& m, ScriptObject& op, const std::u16string& name) { return list(m, op, &name); }
+
+    // Functions 376 and 372 of a step: its properties get the values of the variables at its links, or give them its own.
+    void ExchangeAll(ScriptMachine& m, EngineState& state, ScriptObject& op, bool give);
 
     // One more object at the end of a list
     inline void Append(ScriptMachine& m, ScriptObject& o, const char16_t* list, ScriptObject* what)
@@ -49,10 +53,21 @@ namespace Native::Steps
         reinterpret_cast<ScriptObject**>(all.data)[all.count - 1] = what;
     }
 
+    // The same, if it is not there yet
+    inline void AppendNew(ScriptMachine& m, ScriptObject& o, const char16_t* list, ScriptObject* what)
+    {
+        const ScriptArray& all = Field<ScriptArray>(m, o, list);
+        for (int32_t i = 0; i < all.count; i++)
+            if (At(all, i) == what)
+                return;
+        Append(m, o, list, what);
+    }
+
     ScriptObject* Root(ScriptMachine& m, ScriptObject& o); // the graph around all others
     ScriptObject** ObjectOf(ScriptMachine& m, EngineState& state, ScriptObject& variable, int32_t i); // the place of a variable's object; null when there are no more
     void Remember(ScriptMachine& m, ScriptObject& op, ScriptObject& actor); // that a step still does something with an actor
 
+    float Now(ScriptMachine& m, EngineState& state); // the world's time
     ScriptObject* WorldInfo(const EngineState& state);
     std::vector<ScriptObject*> Players(ScriptMachine& m, EngineState& state); // their controllers
 

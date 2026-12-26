@@ -416,6 +416,16 @@ namespace Native
         return answer;
     }
 
+    bool ScriptMachine::Ask(ScriptObject& object, std::u16string_view name, ScriptObject* parameter)
+    {
+        ScriptNode node;
+        node.op = Op::ObjectConstant;
+        node.object = parameter;
+        bool answer = false;
+        CallEvent(object, name, &node, &answer);
+        return answer;
+    }
+
     bool ScriptMachine::Ask(ScriptObject& object, std::u16string_view name, float parameter)
     {
         ScriptNode node;

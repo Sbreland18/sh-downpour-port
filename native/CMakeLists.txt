@@ -27,6 +27,12 @@ add_library(DownpourNative STATIC
     engine/sequence_steps.cpp
     engine/ai_orders.cpp
     engine/speech.cpp
+    engine/entities.cpp
+    engine/level_steps.cpp
+    engine/player_camera.cpp
+    engine/teleport.cpp
+    engine/material_values.cpp
+    engine/value_steps.cpp
     engine/components.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -88,6 +94,15 @@ add_test(NAME native_input_sets COMMAND NativeInputSetsTest)
 add_executable(NativeOrdersTest engine/orders_test.cpp)
 target_link_libraries(NativeOrdersTest PRIVATE DownpourNative)
 add_test(NAME native_orders COMMAND NativeOrdersTest)
+add_executable(NativeStepsTest engine/steps_test.cpp)
+target_link_libraries(NativeStepsTest PRIVATE DownpourNative)
+add_test(NAME native_steps COMMAND NativeStepsTest)
+add_executable(NativePlayerCameraTest engine/player_camera_test.cpp)
+target_link_libraries(NativePlayerCameraTest PRIVATE DownpourNative)
+add_test(NAME native_player_camera COMMAND NativePlayerCameraTest)
+add_executable(NativeTeleportTest engine/teleport_test.cpp)
+target_link_libraries(NativeTeleportTest PRIVATE DownpourNative)
+add_test(NAME native_teleport COMMAND NativeTeleportTest)
 add_executable(NativeComponentsTest engine/components_test.cpp)
 target_link_libraries(NativeComponentsTest PRIVATE DownpourNative)
 add_test(NAME native_components COMMAND NativeComponentsTest)

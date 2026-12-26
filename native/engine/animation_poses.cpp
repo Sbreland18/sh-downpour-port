@@ -640,23 +640,7 @@ namespace Native
             Remember(m, node, needed, pose);
         }
 
-        // Part of a turn, at an even speed. 82351088
-        Quaternion PartOfTurn(const Quaternion& to, float part)
-        {
-            const Quaternion from{ 0.0f, 0.0f, 0.0f, 1.0f };
-            const float dot = MulAdd(from.w, to.w, MulAdd(from.y, to.y, MulAdd(from.x, to.x, from.z * to.z)));
-            const float along = dot >= 0.0f ? dot : -dot;
-            float a = 1.0f - part, b = part;
-            if (along < 0x1.fff2e4p-1f)
-            {
-                const float angle = float(Acos(double(along)));
-                const float by = 1.0f / float(Sin(double(angle)));
-                a = float(Sin(double((1.0f - part) * angle))) * by, b = float(Sin(double(angle * part))) * by;
-            }
-            if (!(dot >= 0.0f))
-                b = -b;
-            return { MulAdd(from.x, a, to.x * b), MulAdd(from.y, a, b * to.y), MulAdd(from.z, a, b * to.z), MulAdd(to.w, b, a * from.w) };
-        }
+        Quaternion PartOfTurn(const Quaternion& to, float part) { return Native::PartOfTurn({ 0.0f, 0.0f, 0.0f, 1.0f }, to, part); }
 
         // Whether one of the branches of a tree has a say about a bone. 82AA0EA8
         bool IsInBranch(ScriptMachine& m, const Skeleton& skeleton, ScriptObject& tree, const Members& branch, int32_t bone)

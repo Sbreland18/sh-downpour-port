@@ -776,6 +776,18 @@ namespace Kernel
         }
     }
 
+    void WhileAllThreadsStop(const std::function<void()>& what)
+    {
+        std::lock_guard lock(g_table_mutex);
+        for (const auto& [id, t] : g_threads)
+            if (t->host)
+                t->host->Suspend();
+        what();
+        for (const auto& [id, t] : g_threads)
+            if (t->host)
+                t->host->Resume();
+    }
+
     uint32_t StartRuntimeThread(const char* name, std::function<void(PPCContext&, uint8_t*)> body)
     {
         auto t = CreateThreadObject(0, 0, 0, 0, true, kHostStackSize);

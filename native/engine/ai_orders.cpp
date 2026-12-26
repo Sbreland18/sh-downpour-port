@@ -79,6 +79,8 @@ namespace Native
                 if (reinterpret_cast<const ScriptName*>(names.data)[i] == wanted && At(all, i))
                 {
                     ScriptObject& service = *At(all, i);
+                    if (Is(m, service, u"SHGameAI.SHAIServiceInput")) // 82CE1D80
+                        return AppendNew(m, service, Is(m, request, u"SHGame.SHAIServiceRequestInput") ? u"m_InputRequests" : u"m_OtherRequests", &request);
                     if (!Is(m, service, u"SHGameAI.AIServiceScriptControl"))
                         throw NotWritten("a request for another service");
                     if (!Is(m, request, u"SHGameAI.AIServiceRequestScriptControl"))
@@ -341,7 +343,11 @@ namespace Native
     bool FollowOrders(ScriptMachine& m, ScriptObject& op)
     {
         ScriptArray& requests = Field<ScriptArray>(m, op, u"m_Requests");
-        const auto status = [&](int32_t i) -> uint8_t& { return Field<uint8_t>(m, *m.Use(At(requests, i)), u"m_Status"); };
+        const auto status = [&](int32_t i) -> uint8_t& {
+            if (!At(requests, i))
+                throw ScriptError("orders without one of its requests");
+            return Field<uint8_t>(m, *m.Use(At(requests, i)), u"m_Status");
+        };
         if (Links(m, op, u"InputLinks").count > 1 && HasImpulse(m, op, 1))
             for (int32_t i = 0; i < requests.count; i++)
                 status(i) = kFailed;

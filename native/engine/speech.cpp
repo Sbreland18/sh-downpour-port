@@ -101,7 +101,10 @@ namespace Native
         CallTargets(m, state, op);
         const ScriptArray& targets = Field<ScriptArray>(m, op, u"Targets");
         if (!targets.count)
+        {
+            m.Warn("speech without anybody who could speak"); // 82C0D68C
             return void(FireNamed(m, op, u"Out"));
+        }
         const ScriptName line = Line(m, op, Stops(m, op));
         QuietenFor(m, state, op, line);
         ScriptObject* player = As(m, At(targets, 0), u"SHGame.SHPlayerController");

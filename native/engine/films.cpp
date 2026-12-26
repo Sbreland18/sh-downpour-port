@@ -4,6 +4,8 @@
 #include "films.h"
 #include "components.h"
 #include "animations.h"
+#include "poses.h"
+#include "scalar_math.h"
 #include "sounds.h"
 #include "text.h"
 
@@ -1798,5 +1800,43 @@ namespace Native::Steps
         UpdateCopy(m, film);
         Empty(m, film, u"LatentActors");
         Forget(m, state, film);
+    }
+
+    void PlayGroup(ScriptMachine& m, EngineState& state, ScriptObject& group, ScriptObject& definition, ScriptObject* actor) { StartGroup(m, state, group, definition, actor); }
+    void HaltGroup(ScriptMachine& m, EngineState& state, ScriptObject& group) { EndGroup(m, state, group); }
+
+    int32_t CameraPoints(ScriptMachine& m, ScriptObject& track) { return CurveOf<Vector>(m, track, u"PosTrack").points.count; }
+    float CameraPointTime(ScriptMachine& m, ScriptObject& track, int32_t i)
+    {
+        const auto points = CurveOf<Vector>(m, track, u"PosTrack").points;
+        return i >= 0 && i < points.count ? points[i].time : 0.0f;
+    }
+    Vector CameraPoint(ScriptMachine& m, ScriptObject& track, int32_t i)
+    {
+        const auto points = CurveOf<Vector>(m, track, u"PosTrack").points;
+        return i >= 0 && i < points.count ? points[i].value : Vector{};
+    }
+    Vector AlongCamera(ScriptMachine& m, ScriptObject& track, float time) { return At(CurveOf<Vector>(m, track, u"PosTrack"), time, Vector{}); }
+    Quaternion TurnAlongCamera(ScriptMachine& m, ScriptObject& track, float time)
+    {
+        const auto points = CurveOf<Vector>(m, track, u"EulerTrack").points;
+        if (points.count == 0)
+            return { 0, 0, 0, 1 };
+        const auto turn = [&](int32_t i) { // 82350730
+            constexpr float kUnits = 0x1.6c16c2p+7f; // 65,536 / 360
+            const Vector& v = points[i].value;
+            return ToQuaternion(Matrix::FromRotationAndOrigin({ WholeNumber(v.y * kUnits), WholeNumber(v.z * kUnits), WholeNumber(v.x * kUnits) }, {}));
+        };
+        int32_t i = 0;
+        while (i < points.count && !(time < points[i].time))
+            i++;
+        if (points.count == 1 || i == 0)
+            return turn(0);
+        if (i == points.count)
+            return turn(i - 1);
+        const auto &from = points[i - 1], &to = points[i];
+        if (from.mode == kConstant)
+            return turn(i - 1);
+        return PartOfTurn(turn(i - 1), turn(i), to.time > from.time ? (time - from.time) / (to.time - from.time) : 0.0f);
     }
 }

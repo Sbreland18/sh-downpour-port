@@ -2,6 +2,7 @@
 // comparison with the original is native/parity/script_test.cpp.
 
 #include "ai_orders.h"
+#include "level_steps.h"
 #include "sequences.h"
 #include "sounds.h"
 #include "speech.h"
@@ -77,7 +78,8 @@ namespace
             f.Add("PlaySound", { Given(One("Cue", root)), Given(Flag("bNotReplicated")), Given(Flag("bNoRepToOwner")), Given(Flag("bStops")), Given(Of("SoundLocation", place)), Given(Flag("bNoRepToRelevant")) });
             f.Tell("ModifyHearSoundComponent", { Given(One("Sound", root)) }, 0, asked);
         });
-        t.Class("WorldInfo", actor, { Byte("NetMode"), t.Things("PortalVolumes"), One("ControllerList", root) });
+        const int32_t track = t.Structure("MusicTrackStruct", { One("TheSoundCue", root), Flag("bAutoPlay"), Flag("bPersistentAcrossLevels"), Real("FadeInTime"), Real("FadeInVolumeLevel"), Real("FadeOutTime"), Real("FadeOutVolumeLevel") });
+        t.Class("WorldInfo", actor, { Of("CurrentMusicTrack", track), Of("ReplicatedMusicTrack", track), One("MusicComp", root), Flag("bNetDirty"), Byte("NetMode"), t.Things("PortalVolumes"), One("ControllerList", root) });
         t.Class("Pawn", actor, { One("Controller", root) });
         const int32_t controller = t.Class("Controller", actor, { One("Pawn", root), One("NextController", root), Flag("bIsPlayer") });
         add("PlayerController", controller, { One("ViewTarget", root), Flag("bCheckSoundOcclusion"), Flag("bCinematicMode"), t.Things("HearSoundPoolComponents"), t.Things("HearSoundActiveComponents"), Whole("MaxConcurrentHearSounds") }, [&](Functions& f) {
@@ -112,7 +114,7 @@ namespace
         const int32_t component = t.Class("ActorComponent", root, { One("Owner", root), { "Scene", "IntProperty", 0x1000 }, Flag("bAttached"), Flag("bNeedsReattach"), Flag("bNeedsUpdateTransform"), Byte("TickGroup") });
         std::vector<Member> own{ One("SoundCue", root), One("CueFirstNode", root), One("LastOwner", root), One("CurrentNotifyBufferFinishedHook", root), t.List("InstanceParameters", "StructProperty", setting), t.Things("WaveInstances"), t.Things("SoundNodeData"),
             Of("Location", place), Of("ComponentLocation", place), Of("LastUpdateTime", number), { "__OnAudioFinished__Delegate", "DelegateProperty" } };
-        for (const char* n : { "bUseOwnerLocation", "bAutoPlay", "bAutoDestroy", "bStopWhenOwnerDestroyed", "bWasOccluded", "bWasPlaying", "bFinished", "bIsUISound" })
+        for (const char* n : { "bUseOwnerLocation", "bAutoPlay", "bAutoDestroy", "bStopWhenOwnerDestroyed", "bWasOccluded", "bWasPlaying", "bFinished", "bIsUISound", "bAllowSpatialization", "bShouldRemainActiveIfDropped", "bIsMusic", "bIgnoreForFlushing" })
             own.push_back(Flag(n));
         for (const char* n : { "PlaybackTime", "FadeInStartTime", "FadeInStopTime", "FadeInTargetVolume", "FadeOutStartTime", "FadeOutStopTime", "FadeOutTargetVolume", "AdjustVolumeStartTime", "AdjustVolumeStopTime", "AdjustVolumeTargetVolume", "CurrAdjustVolumeTargetVolume",
                                "SourceInteriorVolume", "SourceInteriorLPF", "CurrentInteriorVolume", "CurrentInteriorLPF", "OcclusionCheckInterval", "LastOcclusionCheckTime" })
@@ -128,6 +130,7 @@ namespace
         const int32_t link = t.Structure("SeqVarLink", { t.Things("LinkedVariables"), Text("LinkDesc"), Named("PropertyName"), Flag("bModifiesLinkedObject") });
         const int32_t input = t.Structure("SeqOpInputLink", { Text("LinkDesc"), Flag("bHasImpulse"), Flag("bDisabled") }), output = t.Structure("SeqOpOutputLink", { Text("LinkDesc"), Flag("bHasImpulse"), Flag("bDisabled") });
         t.Class("SequenceOp", root, { t.List("InputLinks", "StructProperty", input), t.List("OutputLinks", "StructProperty", output), t.List("VariableLinks", "StructProperty", link), t.Things("Targets"), Flag("bCallHandler"), Named("HandlerName"), Whole("PlayerIndex"), Byte("GamepadID"), Flag("bOutputObjCommentToScreen") });
+        t.Class("SeqAct_PlayMusicTrack", root, { Of("MusicTrack", track) });
         return m.Finish();
     }
 
@@ -605,6 +608,7 @@ int main()
         }
         const auto sways = [&](double at) { return mixer.clock = at, sets(u"Default_OW"), sets(u"Loud"), loud(u"Alone").second; };
         Expect(sways(101) == 1.5f && yes(device, u"bTimeDependentSoundModeAdjuster") && std::abs(sways(103) - 1 / 1.5f) < 1e-6f && sways(100) == 1, "where the pitch goes up and down");
+        Expect(std::abs(sways(100003.3) - 1 / (1 - 0.5 * std::sin(0.825 * 2 * 3.14159265358979))) < 1e-5, "after hours too");
         real(sway, u"LoopTime") = 0;
         Expect(sways(101) == 1, "or not");
         reinterpret_cast<ScriptObject**>(InList(machine, loud_there, u"SoundClassEffects", list(loud_there, u"SoundClassEffects"), 0).Get<ScriptArray>(u"SpecialEffects").data)[0] = &other;
@@ -796,6 +800,25 @@ int main()
         Expect(refused([&] { take(nullptr, false, false, {}); }), "more than a player can hear is not written, and says so");
         Field<int32_t>(machine, cue, u"MaxConcurrentPlayCount") = 1, Field<int32_t>(machine, cue, u"CurrentPlayCount") = 2;
         Expect(!take(nullptr, false, false, {}), "a cue that plays too often already");
+
+        // Music
+        {
+            ScriptObject &op = make(u"Engine.SeqAct_PlayMusicTrack"), &song = make(u"Engine.SoundCue"), &next = make(u"Engine.SoundCue");
+            in(song, u"FirstNode") = in(next, u"FirstNode") = in(cue, u"FirstNode"), real(song, u"Duration") = real(next, u"Duration") = 100;
+            const Members track = Inside(machine, op, u"MusicTrack");
+            const auto play = [&](ScriptObject* what) { track.Get<ScriptObject*>(u"TheSoundCue") = what, ActivateLevelStep(machine, state, op, 0x826EF820); return in(info, u"MusicComp"); };
+            track.Get<float>(u"FadeInTime") = 2, track.Get<float>(u"FadeInVolumeLevel") = 0.5f, track.Get<float>(u"FadeOutTime") = 3, track.Get<float>(u"FadeOutVolumeLevel") = 0.25f, track.Get<bool>(u"bAutoPlay") = true;
+            ScriptObject* first = play(&song);
+            Expect(first && in(*first, u"SoundCue") == &song && yes(*first, u"bIsMusic") && yes(*first, u"bAutoDestroy") && yes(*first, u"bAutoPlay") && yes(*first, u"bAttached") && !yes(*first, u"bIsUISound") && !yes(*first, u"bAllowSpatialization") && !yes(*first, u"bIgnoreForFlushing") && fades(*first, u"FadeIn") == Three{ 0, 2, 0.5f } && std::ranges::count(state.sounds, first) == 1, "music begins");
+            Expect(yes(info, u"bNetDirty") && Inside(machine, info, u"CurrentMusicTrack").Get<ScriptObject*>(u"TheSoundCue") == &song && Inside(machine, info, u"ReplicatedMusicTrack").Get<float>(u"FadeOutTime") == 3, "and the world knows it");
+            Expect(play(&song) == first, "the same music goes on");
+            SetFadesFor(machine, *first, u"FadeIn", 0, -1, 1), real(*first, u"PlaybackTime") = 10;
+            track.Get<float>(u"FadeOutTime") = 9, track.Get<bool>(u"bPersistentAcrossLevels") = true;
+            ScriptObject* second = play(&next);
+            Expect(second && second != first && fades(*first, u"FadeOut") == Three{ 10, 13, 0.25f } && in(*second, u"SoundCue") == &next && yes(*second, u"bIgnoreForFlushing") && !yes(*second, u"bAttached"), "other music takes its place, and stays from level to level");
+            track.Get<bool>(u"bPersistentAcrossLevels") = false, real(*second, u"PlaybackTime") = 50;
+            Expect(!play(nullptr) && fades(*second, u"FadeOut") == Three{ 50, 59, 0.25f }, "and silence");
+        }
 
         // Back to how it began
         ScriptObject& like = make(u"Engine.AudioComponent");

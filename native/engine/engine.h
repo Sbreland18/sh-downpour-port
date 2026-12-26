@@ -83,11 +83,15 @@ namespace Native
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
         std::unordered_map<const ScriptObject*, Skeleton> skeletons;
+        ScriptObject* entities = nullptr;  // SHGame.ActorLists: what a person may use, hear or find
+        ScriptObject* presence = nullptr;  // SHGame.RichPresenceManager, which says where in the game the player is
         ScriptObject* thoughts = nullptr;  // SHGameAI.SHAIManager, which keeps the artificial intelligence's objects
         ScriptObject* transient = nullptr; // the package of what is only there for the time being
         ScriptObject* audio = nullptr;     // Engine.AudioDevice, if there is one
         SoundMixer mixer;                  // and what it keeps besides
         std::vector<std::pair<std::u16string, ScriptObject*>> texts; // SHGame.LocalizedPackageInfo by name, in the order in which they are looked through
+        float near_plane = 10.0f; // how close to the eye something may be to be drawn
+        bool clear_up = false;    // the game wants what nobody needs any more to be removed
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 

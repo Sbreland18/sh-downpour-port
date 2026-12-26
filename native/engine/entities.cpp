@@ -1,0 +1,182 @@
+#include "components.h"
+#include "level_steps.h"
+#include "sequences.h"
+#include "text.h"
+
+namespace Native
+{
+    namespace
+    {
+        using Steps::Is;
+
+        // 82ACE310, 82B2CAD0, 82B39148: into one of the lists of SHGame.ActorLists, which is looked through at once
+        void Enlist(ScriptMachine& m, EngineState& state, const char16_t* list, ScriptObject& entity)
+        {
+            if (!state.entities)
+                return;
+            Steps::AppendNew(m, *state.entities, list, &entity);
+            Field<float>(m, *state.entities, u"m_TimeToUpdate") = 0.0f;
+        }
+        // 82B18558, 82B2CB58, 82B391A8: out of it; the last takes its place
+        void Dismiss(ScriptMachine& m, EngineState& state, const char16_t* list, ScriptObject& entity)
+        {
+            if (!state.entities)
+                return;
+            ScriptArray& all = Field<ScriptArray>(m, *state.entities, list);
+            bool found = false;
+            for (int32_t i = 0; i < all.count; i++)
+                if (Steps::At(all, i) == &entity)
+                {
+                    reinterpret_cast<ScriptObject**>(all.data)[i--] = Steps::At(all, all.count - 1);
+                    RemoveFromArray(ElementOf(m, *state.entities, list), all, all.count - 1, 1);
+                    found = true;
+                }
+            if (found)
+                Field<float>(m, *state.entities, u"m_TimeToUpdate") = 0.0f;
+        }
+
+        // 82B1EDD0: whether a place for actions shows effects around some mesh
+        bool HasEffects(ScriptMachine& m, ScriptObject& place)
+        {
+            const ScriptArray& actors = Field<ScriptArray>(m, place, u"m_Act4Effects");
+            for (int32_t i = 0; i < actors.count; i++)
+                if (ScriptObject* actor = Steps::At(actors, i))
+                {
+                    const ScriptArray& parts = Field<ScriptArray>(m, *actor, u"Components");
+                    for (int32_t k = 0; k < parts.count; k++)
+                        if (Steps::As(m, Steps::At(parts, k), u"Engine.MeshComponent"))
+                            return true;
+                }
+            return false;
+        }
+
+        // Function 932: whether it is on now
+        bool TurnOn(ScriptMachine& m, EngineState& state, ScriptObject& e)
+        {
+            if (Is(m, e, u"SHGame.ActionPoint2")) // 82B1C750
+            {
+                if (!Field<bool>(m, e, u"m_Valid"))
+                    return false;
+                if (HasEffects(m, e))
+                    throw NotWritten("the effects of a place for actions");
+            }
+            else if (Is(m, e, u"SHGame.EdgeActor_Fall")) // 82B2D760
+            {
+                if (Field<ScriptArray>(m, e, u"m_Volumes").count < 1)
+                    return false;
+            }
+            else if (Is(m, e, u"SHGame.PushableObject")) // 82B30E90
+            {
+                if (Field<ScriptArray>(m, e, u"m_EntryPoints").count == 0)
+                    return false;
+            }
+            else if (Is(m, e, u"SHGame.HiddenSoundObject")) // 82B2CAD0
+            {
+                const bool valid = Field<bool>(m, e, u"m_Valid");
+                if (valid)
+                    Enlist(m, state, u"m_HiddenSounds", e);
+                return valid;
+            }
+            else if (Is(m, e, u"SHGame.WalkieTalkieTarget")) // 82B39148
+            {
+                Enlist(m, state, u"m_WTTargets", e);
+                return true;
+            }
+            else if (Is(m, e, u"SHGame.ObjectCaster")) // 82B2CF38
+                return Field<bool>(m, e, u"m_Valid");
+            else if (Is(m, e, u"SHGame.Radio")) // 82B2F258
+                throw NotWritten("a radio that is switched on");
+            else if (!Is(m, e, u"SHGame.SHMapEntity") && !Is(m, e, u"SHGame.SmashableActor"))
+                return true; // 82A84CA8
+            Enlist(m, state, u"m_Interactions", e);
+            return true;
+        }
+
+        // Function 936: whether it is off now, which it always is but for a radio
+        void TurnOff(ScriptMachine& m, EngineState& state, ScriptObject& e)
+        {
+            if (Is(m, e, u"SHGame.ActionPoint2")) // 82B1C820
+            {
+                if (Field<bool>(m, e, u"m_Reg4Effects"))
+                    throw NotWritten("the effects of a place for actions");
+                Dismiss(m, state, u"m_Interactions", e);
+            }
+            else if (Is(m, e, u"SHGame.EdgeActor_Fall")) // 82B2D7E8
+            {
+                if (Field<ScriptArray>(m, e, u"m_Volumes").count > 0)
+                    Dismiss(m, state, u"m_Interactions", e);
+            }
+            else if (Is(m, e, u"SHGame.PushableObject")) // 82B30F18: at its next tick
+                Field<bool>(m, e, u"m_WasDisabled") = true;
+            else if (Is(m, e, u"SHGame.HiddenSoundObject")) // 82B2CB58
+            {
+                if (Field<bool>(m, e, u"m_Valid"))
+                    Dismiss(m, state, u"m_HiddenSounds", e);
+            }
+            else if (Is(m, e, u"SHGame.WalkieTalkieTarget")) // 82B391A8
+                Dismiss(m, state, u"m_WTTargets", e);
+            else if (Is(m, e, u"SHGame.ObjectCaster")) // 82B2CF48
+                Field<float>(m, e, u"m_TimeToCast") = -1.0f;
+            else if (Is(m, e, u"SHGame.Radio")) // 82B2F298
+                throw NotWritten("a radio that is switched off");
+            else if (Is(m, e, u"SHGame.SHMapEntity") || Is(m, e, u"SHGame.SmashableActor")) // 82B18558
+                Dismiss(m, state, u"m_Interactions", e);
+        }
+
+        // 82B6A4E8: whether two notes about a sound that is played in the level are about the same one
+        bool SameSound(const Members& a, const Members& b)
+        {
+            const auto text = [](const Members& of, const char16_t* name) { return Folded(of.Get<std::u16string>(name)); };
+            return a.Get<uint8_t>(u"PlaySoundType") == b.Get<uint8_t>(u"PlaySoundType") && text(a, u"TheSoundCue") == text(b, u"TheSoundCue") && text(a, u"TheActor") == text(b, u"TheActor");
+        }
+        // 82B8F038, 82B8F190: the sounds that a saved game has to start again
+        void NoteSound(NativeCall& call, bool plays)
+        {
+            constexpr const char16_t* kList = u"AmbientSoundInfo";
+            ScriptMachine& m = call.machine;
+            ScriptArray& all = Field<ScriptArray>(m, *call.self, kList);
+            const ObjectVariable& element = ElementOf(m, *call.self, kList);
+            std::byte* const given = call.Place(0);
+            const Members sound(m, *element.structure, given);
+            int32_t i = 0;
+            while (i < all.count && !SameSound(InList(m, *call.self, kList, all, i), sound))
+                i++;
+            if (plays && i == all.count)
+            {
+                InsertInArray(element, all, i, 1);
+                CopyValue(element, all.data + size_t(i) * element.element_size, given);
+            }
+            else if (!plays && i < all.count)
+                RemoveFromArray(element, all, i, 1);
+        }
+    }
+
+    void EnableEntity(ScriptMachine& m, EngineState& state, ScriptObject& entity)
+    {
+        if (!Field<bool>(m, entity, u"m_IsEnabled"))
+            Field<bool>(m, entity, u"m_IsEnabled") = TurnOn(m, state, entity);
+    }
+    void DisableEntity(ScriptMachine& m, EngineState& state, ScriptObject& entity)
+    {
+        if (!Field<bool>(m, entity, u"m_IsEnabled"))
+            return;
+        TurnOff(m, state, entity);
+        Field<bool>(m, entity, u"m_IsEnabled") = false;
+    }
+
+    void RegisterEntities(ScriptMachine& machine, EngineState& state)
+    {
+        machine.Register(u"SHGame.EntityBase.EnableEntity", [&state](NativeCall& call) { EnableEntity(call.machine, state, *call.self); });   // 82B82350
+        machine.Register(u"SHGame.EntityBase.DisableEntity", [&state](NativeCall& call) { DisableEntity(call.machine, state, *call.self); }); // 82B823B0
+        machine.Register(u"SHGame.SHGameInfo.RegisterAmbientSound", [](NativeCall& call) { NoteSound(call, true); });    // 82B8F038
+        machine.Register(u"SHGame.SHGameInfo.UnregisterAmbientSound", [](NativeCall& call) { NoteSound(call, false); }); // 82B8F190
+        machine.Register(u"Engine.HeightFogComponent.SetEnabled", [&state](NativeCall& call) { // 825A5F48
+            bool& on = Field<bool>(call.machine, *call.self, u"bEnabled");
+            if (const bool wanted = call.Get<bool>(0); on != wanted)
+            {
+                on = wanted;
+                MarkComponent(call.machine, state, *call.self, Change::Everything);
+            }
+        });
+    }
+}

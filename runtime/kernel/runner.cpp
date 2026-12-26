@@ -171,18 +171,9 @@ namespace
             LOG_KERNEL(ERROR, "--save-memory: cannot write %s", path.c_str());
             return;
         }
-        bool ok = true;
-        uint64_t total = 0;
-        const auto put = [&](uint32_t address, uint32_t size) {
-            uint8_t head[8];
-            for (int i = 0; i < 4; i++)
-            {
-                head[i] = uint8_t(address >> (24 - 8 * i));
-                head[4 + i] = uint8_t(size >> (24 - 8 * i));
-            }
-            ok = ok && fwrite(head, 1, sizeof(head), f) == sizeof(head) && fwrite(GuestMemory::Base() + address, 1, size, f) == size;
-            total += size;
-        };
+        // Copied while the game stands still: a file written while it runs would hold older parts next to newer ones.
+        std::vector<std::pair<uint32_t, uint32_t>> parts; // address and size
+        const auto put = [&](uint32_t address, uint32_t size) { parts.push_back({ address, size }); };
         put(GuestMemory::XexImageInfo().base, GuestMemory::XexImageInfo().size);
         for (uint64_t a = GuestMemory::kSmallPageBegin; a < GuestMemory::kHeapEnd;)
         {
@@ -202,6 +193,31 @@ namespace
             const uint8_t* p = GuestMemory::Base() + 0xA0000000u + a;
             if (p[0] != 0 || memcmp(p, p + 1, kRun - 1) != 0)
                 put(0xA0000000u + a, kRun);
+        }
+        size_t total = 0;
+        for (const auto& [address, size] : parts)
+            total += size;
+        std::vector<uint8_t> copy(total);
+        Kernel::WhileAllThreadsStop([&] {
+            uint8_t* to = copy.data();
+            for (const auto& [address, size] : parts)
+            {
+                memcpy(to, GuestMemory::Base() + address, size);
+                to += size;
+            }
+        });
+        bool ok = true;
+        const uint8_t* from = copy.data();
+        for (const auto& [address, size] : parts)
+        {
+            uint8_t head[8];
+            for (int i = 0; i < 4; i++)
+            {
+                head[i] = uint8_t(address >> (24 - 8 * i));
+                head[4 + i] = uint8_t(size >> (24 - 8 * i));
+            }
+            ok = ok && fwrite(head, 1, sizeof(head), f) == sizeof(head) && fwrite(from, 1, size, f) == size;
+            from += size;
         }
         ok = fclose(f) == 0 && ok;
         LOG_KERNEL(INFO, "--save-memory: %llu MB to %s%s", static_cast<unsigned long long>(total >> 20), path.c_str(), ok ? "" : " FAILED");

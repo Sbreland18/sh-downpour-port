@@ -40,6 +40,7 @@ int main()
     Expect(worst < 1e-14, "sine, cosine and exponential near the C library's");
     Expect(std::isnan(Sin(2.2e8)) && std::isnan(Cos(-3e8)) && std::isinf(Exp(710)) && Exp(-709) == 0.0, "limits");
     Expect(!std::signbit(Ceil(-0.5)) && std::signbit(Ceil(-0.0)) && Floor(-0.5) == -1.0, "rounding and the sign of zero");
+    Expect(std::signbit(LessMul(2.0f, 3.0f, 6.0f)) && LessMul(2.0f, 3.0f, 7.0f) == 1.0f && !std::signbit(MulSub(2.0f, 3.0f, 6.0f)), "nothing left after taking a product away is -0");
 
     Vector v{ 3, 0, 4 };
     Expect(v.Normalize() && std::fabs(v.x - 0.6f) < 1e-6f && std::fabs(v.z - 0.8f) < 1e-6f, "normalize");
@@ -48,6 +49,12 @@ int main()
     Expect(!none.Normalize() && !bad.Normalize(), "normalize refuses zero and NaN");
     const Matrix quarter = Matrix::FromRotationAndOrigin({ 0, 16384, 0 }, { 1, 2, 3 });
     Expect(std::fabs(quarter.m[0][1] - 1.0f) < 1e-6f && std::fabs(quarter.m[1][0] + 1.0f) < 1e-6f && quarter.m[3][2] == 3.0f, "a quarter turn");
+    Matrix same;
+    for (size_t i = 0; i < 4; i++)
+        same.m[i][i] = 1.0f;
+    same = same.Inverse();
+    const auto minus = [&](size_t r) { return int(std::signbit(same.m[r][0])) * 8 + int(std::signbit(same.m[r][1])) * 4 + int(std::signbit(same.m[r][2])) * 2 + int(std::signbit(same.m[r][3])); };
+    Expect(same.m[0][0] == 1.0f && same.m[3][3] == 1.0f && minus(0) == 6 && minus(1) == 9, "zeros of an inverse have the original's signs");
     std::printf("%d failure(s)\n", g_failures);
     return g_failures ? 1 : 0;
 }

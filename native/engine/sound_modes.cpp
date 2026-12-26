@@ -78,8 +78,8 @@ namespace Native
             const float period = Field<float>(m, effect, u"LoopTime");
             if (!(period > kShortest))
                 return;
-            const float loops = float(clock / period);
-            const float part = float(double(loops) - double(float(double(int64_t(loops)))));
+            const double loops = clock / period;
+            const float part = float(loops - double(float(double(int64_t(float(loops))))));
             const float way = float(Sin(double(float(double(part * 2.0f) * kPi))));
             const float most = Field<float>(m, effect, u"PitchAdd");
             if (std::signbit(way))

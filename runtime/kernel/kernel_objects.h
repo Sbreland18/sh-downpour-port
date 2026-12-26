@@ -62,6 +62,8 @@ namespace Kernel
 
     // Log every guest thread's state (watchdog / crash reports).
     void LogAllThreads();
+    // Does `what` while every guest thread stands still. A thread may be stopped inside of a host lock: `what` must not take any or use the heap.
+    void WhileAllThreadsStop(const std::function<void()>& what);
 
     // Set the hardware-thread number (PCR + 268) seen by guest code on the calling thread,
     // e.g. before the null GPU delivers an interrupt aimed at a given CPU.

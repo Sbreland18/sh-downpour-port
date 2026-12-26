@@ -561,6 +561,11 @@ namespace Native
         m_made.clear();
     }
 
+    void ObjectWorld::FreeNames(const std::function<bool(const ScriptObject&)>& in_use)
+    {
+        std::erase_if(m_by_path, [&](const auto& named) { return named.second && !named.second->stored && !in_use(*named.second); });
+    }
+
     void ObjectWorld::Load(ScriptObject& object)
     {
         if (object.loaded || !object.stored)
