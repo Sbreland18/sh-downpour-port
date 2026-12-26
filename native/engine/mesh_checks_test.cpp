@@ -156,7 +156,7 @@ namespace
         };
         const auto empty = [&] {
             for (const char16_t* kind : { u"SphereElems", u"BoxElems", u"SphylElems", u"ConvexElems" })
-                bodies.Get<ScriptArray>(kind).count = 0;
+                ResizeArray(*bodies.Type().by_name.at({ world.Names().Index(kind), 0 })->element, bodies.Get<ScriptArray>(kind), 0);
         };
         const Matrix here = Matrix::FromRotationAndOrigin({}, {});
         const auto line = [&](const Vector& scale, const Vector& from, const Vector& to, const Vector& extent = {}, bool any = false, const Matrix* at = nullptr) -> std::optional<ShapeHit> {
