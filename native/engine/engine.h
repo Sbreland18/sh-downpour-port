@@ -52,7 +52,7 @@ namespace Native
     struct SkeletonDetail
     {
         std::vector<uint8_t> bones;                   // in order
-        std::vector<std::vector<uint8_t>> of_weights; // with each of the other sets of weights
+        std::vector<std::vector<uint8_t>> of_weights{}; // with each of the other sets of weights
         bool whole_weights = false;                   // those sets take the place of all of the mesh's own, not of a part of them
     };
 
