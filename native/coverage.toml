@@ -1115,3 +1115,117 @@ functions = [
     "82A86040", # the stage below a node
     "823FD870", # out of a list, the last one takes its place
 ]
+
+[[subsystem]]
+name = "Orders to characters"
+state = "verified"
+files = ["engine/ai_orders.cpp"]
+test = "native_orders"
+functions = [
+    "82CD9F68", # a thought for the AI, used again when it is free
+    "8236FC10", # an object made anew in its place
+    "82CD9ED8", # whether nobody needs it any more
+    "82A6A320", # somebody needs it
+    "82C680A0", # a request to a character's controller
+    "82BF7B38", # to the player's
+    "82A75D78",
+    "82A7AE50",
+    "82CE0958",
+    "82C1EC18", # what a character remembers under a name
+    "82D0ABD0", # points on a way
+    "82D0AB20",
+    "82A77ED8",
+    "82CDE428", # the command of each kind of step
+    "82CDE438",
+    "82CDCDB0",
+    "82CDCE48",
+    "82CDD288",
+    "82CDCEC8",
+    "82CDDE00",
+    "82CDD400",
+    "82CDD5F8",
+    "82CDD388",
+    "82CDD690",
+    "82CDDEB8",
+    "82D0AE60",
+    "82CDCF80",
+    "82CDD460",
+    "82D0AF08",
+    "82B12628", # who is meant
+    "82CDA360",
+    "82B12998",
+    "82C19700", # a character takes a request
+    "82CDA870", # the steps begin
+    "82CDA9F0", # go on
+    "82CDAB20", # and end
+]
+
+[[subsystem]]
+name = "Speech and sounds from scripts"
+state = "verified"
+files = ["engine/speech.cpp", "engine/sound_functions.cpp"]
+test = "native_orders"
+functions = [
+    "82C53288", # a line by its name
+    "82C53A78",
+    "82C142E0", # how long a character speaks
+    "82C0D638", # speech begins
+    "82C0D8F0", # goes on
+    "82C0DB80", # what makes everything else quieter
+    "82C075E0",
+    "8250D3D0", # Play
+    "8250D3E0", # Stop
+    "8250D3F0", # IsPlaying
+    "8250D580", # FadeIn
+    "8250D048",
+    "8250D630", # FadeOut
+    "8250D0E8",
+    "8250D6E0", # AdjustVolume
+    "8250D428", # SetFloatParameter
+    "8250CE58",
+    "8250D4D8", # SetWaveParameter
+    "8250CF20",
+    "82594F58", # ResetToDefaults
+    "8250CB90",
+    "8250D1C0",
+    "8250D230",
+    "825AE818", # CreateAudioComponent
+    "826C3F68", # PlaySound
+    "826C4180",
+    "826C43D8",
+    "82514838", # whether somebody hears it
+    "82514760", # how far a cue is heard
+    "8250F170", # the nodes of a cue
+    "82512C08",
+    "82504780", # how far each kind of node is heard
+    "82504E98",
+    "8250FB68",
+    "825997D8", # GetPooledAudioComponent
+    "826C4560",
+    "825AFF68", # GetAudioDevice
+]
+
+[[subsystem]]
+name = "Sound modes"
+state = "verified"
+files = ["engine/sound_modes.cpp"]
+test = "native_orders"
+functions = [
+    "8253DE10", # SetSoundMode
+    "8250A100",
+    "8253DE88", # ClearSoundMode
+    "8250A320",
+    "8253DD68", # SetIsOtherWorld
+    "8253DF00", # UpdateSoundModeSlots
+    "8253DF40", # FindSoundClass
+    "8250A3D8", # the mode that counts now
+    "82509450", # it begins
+    "825090D8", # how loud each class is
+    "82508FB8", # those below a class
+    "82509348", # what the mode changes
+    "82509218",
+    "825092E0", # and its effects
+    "82C6AB48", # the other world's
+    "8250E860", # the equaliser
+    "8250E208", # within its limits
+]

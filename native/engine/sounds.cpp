@@ -103,20 +103,18 @@ namespace Native
     {
         if (!cue || !state.engine || !Field<bool>(m, *state.engine, u"bUseSound") || (actor && IsLeaving(m, *actor)))
             return nullptr;
-        if (!actor)
-            throw NotWritten("a sound at no actor");
-        ScriptObject* sound = m.MakeObject(m.Program().Find(u"Engine.AudioComponent"), actor, {}, nullptr);
+        ScriptObject* sound = m.MakeObject(m.Program().Find(u"Engine.AudioComponent"), actor ? actor : state.transient, {}, nullptr);
         if (!sound)
             throw ScriptError("a sound that cannot be made");
         Field<ScriptObject*>(m, *sound, u"SoundCue") = cue;
-        Field<bool>(m, *sound, u"bUseOwnerLocation") = true;
+        Field<bool>(m, *sound, u"bUseOwnerLocation") = actor;
         Field<bool>(m, *sound, u"bAutoPlay") = Field<bool>(m, *sound, u"bIsUISound") = false;
         Field<bool>(m, *sound, u"bAutoDestroy") = plays;
         Field<bool>(m, *sound, u"bStopWhenOwnerDestroyed") = stops_with_actor;
-        AttachComponent(m, state, *sound, actor, ActorToWorld(m, *actor));
-        ScriptArray& all = Field<ScriptArray>(m, *actor, u"Components");
-        InsertInArray(ElementOf(m, *actor, u"Components"), all, all.count, 1);
-        reinterpret_cast<ScriptObject**>(all.data)[all.count - 1] = sound;
+        if (actor)
+            AttachToActor(m, state, *actor, sound);
+        else
+            AttachComponent(m, state, *sound, nullptr, ToMatrix(Quaternion{ 0, 0, 0, 1 }, {}));
         if (plays)
             StartSound(m, state, *sound);
         return sound;

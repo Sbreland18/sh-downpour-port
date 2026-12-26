@@ -13,6 +13,7 @@ add_library(DownpourNative STATIC
     engine/films.cpp
     engine/input_sets.cpp
     engine/sounds.cpp
+    engine/sound_functions.cpp engine/sound_modes.cpp
     engine/aims.cpp
     engine/animation_keys.cpp
     engine/animation_poses.cpp
@@ -24,6 +25,8 @@ add_library(DownpourNative STATIC
     engine/animations.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
+    engine/ai_orders.cpp
+    engine/speech.cpp
     engine/components.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -82,6 +85,9 @@ add_test(NAME native_films COMMAND NativeFilmsTest)
 add_executable(NativeInputSetsTest engine/input_sets_test.cpp)
 target_link_libraries(NativeInputSetsTest PRIVATE DownpourNative)
 add_test(NAME native_input_sets COMMAND NativeInputSetsTest)
+add_executable(NativeOrdersTest engine/orders_test.cpp)
+target_link_libraries(NativeOrdersTest PRIVATE DownpourNative)
+add_test(NAME native_orders COMMAND NativeOrdersTest)
 add_executable(NativeComponentsTest engine/components_test.cpp)
 target_link_libraries(NativeComponentsTest PRIVATE DownpourNative)
 add_test(NAME native_components COMMAND NativeComponentsTest)

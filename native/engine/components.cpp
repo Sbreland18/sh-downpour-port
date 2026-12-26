@@ -714,15 +714,6 @@ namespace Native
                 throw NotWritten("the solid body of a component");
         }
 
-        // 826C8A30
-        void AttachToActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* c)
-        {
-            if (!c || Field<bool>(m, actor, u"bDeleteMe") || actor.pending_kill)
-                return;
-            AttachComponent(m, state, *c, &actor, ActorToWorld(m, actor));
-            Add(m, actor, u"Components", *c);
-        }
-
         // 824ABF58: off the bones of a mesh, or of what hangs on it. Whether it is out of the world then.
         bool TakeOffBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& c)
         {
@@ -735,6 +726,14 @@ namespace Native
                         return true;
             return false;
         }
+    }
+
+    void AttachToActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* c)
+    {
+        if (!c || Field<bool>(m, actor, u"bDeleteMe") || actor.pending_kill)
+            return;
+        AttachComponent(m, state, *c, &actor, ActorToWorld(m, actor));
+        Add(m, actor, u"Components", *c);
     }
 
     void MoveComponent(ScriptMachine& m, EngineState& state, ScriptObject& c) { Move(m, state, c, KindOf(m, c)); }

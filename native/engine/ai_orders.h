@@ -1,0 +1,26 @@
+#pragma once
+// How event graphs give orders to characters: a step makes a request (SHGameAI.AIServiceRequest...) for each of its targets and
+// hands it to the character's controller; that gives it to a service of its artificial intelligence and says when it is done.
+
+#include "fields.h"
+
+namespace Native
+{
+    // A new object of the artificial intelligence. The manager keeps commands and actions, counts who uses them, and gives out old
+    // ones again. 82CD9F68
+    ScriptObject& MakeThought(ScriptMachine& m, EngineState& state, const char16_t* cls);
+
+    // What the artificial intelligence knows an object by. 82B12628
+    ScriptObject* AgentOf(ScriptMachine& m, EngineState& state, ScriptObject* of);
+
+    // A request that carries out `command`, which it keeps in use. 82B12998
+    ScriptObject& RequestFor(ScriptMachine& m, EngineState& state, ScriptObject& command, uint8_t priority);
+
+    // Gives a request to a person: their controller passes it on, or it has failed at once. 82C19700
+    void GiveOrder(ScriptMachine& m, ScriptObject& pawn, ScriptObject& request);
+
+    // SHGameAI.ScriptControl_Base: 82CDA870, 82CDA9F0 (returns whether all requests are done), 82CDAB20
+    void StartOrders(ScriptMachine& m, EngineState& state, ScriptObject& op);
+    bool FollowOrders(ScriptMachine& m, ScriptObject& op);
+    void EndOrders(ScriptMachine& m, ScriptObject& op);
+}

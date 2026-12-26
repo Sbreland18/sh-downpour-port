@@ -57,7 +57,7 @@ namespace Native
     {
         const auto it = m.Use(&object)->type->by_name.find({ m.World().Names().Index(name), 0 });
         if (it == object.type->by_name.end() || !it->second->structure)
-            throw NotWritten("an engine function on an object without its variable");
+            throw NotWritten("an engine function on an object without its variable " + std::string(name, name + std::char_traits<char16_t>::length(name)));
         return Members(m, *it->second->structure, object.data + it->second->offset);
     }
 

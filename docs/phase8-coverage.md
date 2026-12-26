@@ -6,28 +6,28 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 43 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 73 |
 | Animation | 1,648 | 1,611 | 1,038 | 188 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 27 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 139 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 30 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 142 |
 | Rendering | 1,669 | 1,258 | 679 | 3 |
-| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 109 |
+| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 110 |
 | Engine source files | 219 | 1,146 | 426 | 12 |
 | Interface (Scaleform) | 891 | 654 | 386 | 13 |
 | World and levels | 524 | 664 | 340 | 14 |
 | Particles | 774 | 540 | 306 | 0 |
-| Input and control | 772 | 419 | 229 | 35 |
+| Input and control | 772 | 419 | 229 | 41 |
 | Online and network | 572 | 411 | 220 | 3 |
 | Objects and scripts | 532 | 286 | 185 | 186 |
-| Sound | 385 | 275 | 136 | 16 |
+| Sound | 385 | 275 | 136 | 58 |
 | Physics | 260 | 159 | 126 | 3 |
 | Camera | 327 | 153 | 125 | 4 |
 | Saves | 260 | 193 | 109 | 1 |
 | Editor remains | 243 | 88 | 55 | 0 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 148 |
-| **All** | **18,443** | **47,650** | **16,576** | **944** |
+| Unplaced | 0 | 30,487 | 8,080 | 153 |
+| **All** | **18,443** | **47,650** | **16,576** | **1,034** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -124,6 +124,8 @@ knows as an event does nothing when the object's state does not want it.
 | Start of an animation tree (`native/engine/animation_trees`, `animation_stages`) | What happens when a mesh gets its tree: which nodes it has and in which order they work, who their parents are, which bones the branches of the body take, first animations and random choices, the states of the stages of the body with their first animations, controls that take hold of a bone or let go, the left hand on a weapon and the look | `NativeScriptTest --only start` with the memory of the crashed-bus level: 7,116 starts of nodes and whole trees with random settings are the same, none is different and none was left out. `native_animation_trees` needs no game data, and notices 94 of 95 deliberate errors; the other changes nothing yet. Not written: some of the nodes for mixtures, slots and mirrors, animations of cameras, and the beginnings of the states that no tree of the level starts in |
 | Copies of animation trees (`native/engine/tree_copies`, `ik_skeletons`) | A mesh gets a tree of its own: a copy of the tree that its template names, with all nodes, controls and the states of its stages, in place of the one it had, and then the start of that tree. Also the start of the node that puts hands and feet on objects: its bones find theirs in the mesh, and its tasks remember where they are | `NativeScriptTest --only copy` with the memory of the crashed-bus level: copies of all 12 trees and 296 meshes that get a tree or none are the same, none is different; 24 were left out because of states, controls and places on other meshes that are not written yet. New objects are compared one by one with those of the original. `native_animation_trees` notices 86 of 89 deliberate errors; the others change nothing or only the last digit of a sum. Not written: trees that change the shape of a mesh, aiming by profiles, animations of cameras, and tasks that turn a bone or limits for bones, which no level read so far has |
 | Meshes with bones in the world (`native/engine/bone_meshes`) | A mesh with bones enters the world: its level of detail, its tree, which bones of another mesh lead it, and its first pose. Its whole pose at a moment: from its tree or as it was built, put together from the root outwards. What hangs on its bones, or on what hangs there, enters, follows and leaves with it; actors that stand on its bones are carried. The two kinds of the title, which characters and weapons use, enter and move too. Scripts hang things on bones and sockets and take them off | `NativeScriptTest --only attach` with the memory of the crashed-bus level: every mesh with bones leaves, enters, is posed, renewed and moved in 20 situations each, most of them made up (hidden, other levels of detail, a rider and an object on a random bone, another mesh that leads): 3,815 comparisons are the same, none is different; 685 were left out. Deliberate errors: of the first 69 the comparison notices 58; the test `native_bone_meshes` and the comparison together all of 98 but 5 that change nothing. Not written: solid bodies, faces, shapes that animations change, cloth, animations that move their actor, how high a person's mesh is, how fast sockets move, three states that place their person |
+| Orders, speech and sounds from event graphs and scripts (`native/engine/ai_orders`, `speech`, `sound_functions`) | A step of an event graph orders a character to do something and waits until it is done, called off or has failed. Lines are found by name in the language tables, spoken for as long as they last, and everything else gets quieter for thoughts. Scripts play, stop, fade and change sounds; who hears one, and how far it is heard | `NativeScriptTest` with the memory of the crashed-bus level: the steps SetEnemy, SetHumanAbilities, SetPatrolPoints and PlaySpeech (46 runs, none left out), 17 functions of the sound component, `PlaySound` and its like in 600 runs: none differs. `native_orders` notices all 131 deliberate errors. Not written: orders for scripted input and for looking at something, sounds heard at a place, other players' ears |
+| Sound modes (`native/engine/sound_modes`) | Which of the modes counts, how loud and high each class of sounds becomes, with those above it and with what the mode changes, when that is reached, the equaliser's aims, and the sway of the other world | The 6 script functions in 803 runs and the step SetSoundMode, with all tables of the sound device compared: none differs. `native_orders` notices 66 of 67 deliberate errors; the other one leaves out a shortcut for a name that no line has. Not written: the passage from one mode to the next in every frame |
 | Start of a level (`native/engine/level_start`) | What the engine does to a level's objects between reading them and the first tick: what each class does after loading (actors, components with a shape, collections of meshes, event graphs), own components in place of the template's, the event graphs of streamed levels inside those around them, variables that stand for others, events that their actors know | `tools/check_levels.py` against the original's memory in the crashed-bus level, 64 s in: 44 packages, 23,654 objects, 1,975,793 values the same, 2,661 different, 49 objects not in memory. All links of all event graphs are the same. What differs is what play has changed since (580 times only that an actor's script has begun), what the renderer keeps or drops (textures, light maps, chunks, films, terrain), decals (hit vectors, tiny differences) and references to streamed levels. The start runs over all 1,293 packages without a failure. `native_level_start` and `native_settings` need no game data. Not written: films that already run, which meshes take no light because of their materials (only the renderer knows), where the lights of a collection are when their class keeps that the other way round, events that begin with the level, their first scripts |
 | Settings files (`native/package/settings_files`, `native/script/value_text`, `settings_functions`) | Reads the title's `.ini` files (all in `Coalesced_<language>.bin`), sets the variables of the default objects from them, and saves an object's settings back into them, in memory as the original does | Reading: see Objects. Saving: `SaveConfig` and `StaticSaveConfig` on an object of every class with settings, 646 runs, leave the same settings and the same default objects as the original. `native_package`: 100,000 damaged files survived, every shortened one refused. Not written: objects with a section of their own, components, interfaces and delegates as text, and the language files |
 

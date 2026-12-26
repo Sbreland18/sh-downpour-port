@@ -3,6 +3,7 @@
 // world's objects, timers, and the way to the engine's few single objects.
 
 #include "collision_tree.h"
+#include "sound_modes.h"
 #include "machine.h"
 #include "vector_math.h"
 
@@ -82,6 +83,11 @@ namespace Native
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
         std::unordered_map<const ScriptObject*, Skeleton> skeletons;
+        ScriptObject* thoughts = nullptr;  // SHGameAI.SHAIManager, which keeps the artificial intelligence's objects
+        ScriptObject* transient = nullptr; // the package of what is only there for the time being
+        ScriptObject* audio = nullptr;     // Engine.AudioDevice, if there is one
+        SoundMixer mixer;                  // and what it keeps besides
+        std::vector<std::pair<std::u16string, ScriptObject*>> texts; // SHGame.LocalizedPackageInfo by name, in the order in which they are looked through
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 

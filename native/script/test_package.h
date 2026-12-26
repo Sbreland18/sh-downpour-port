@@ -222,7 +222,7 @@ namespace TestPackage
         {
             int32_t object = 0, defaults = 0;
         };
-        Class AddClass(const char* name, int32_t parent, std::vector<Member>& variables, const std::vector<std::pair<const char*, int32_t>>& functions = {}, uint32_t flags = 0, const char* settings = "None", int32_t object = 0)
+        Class AddClass(const char* name, int32_t parent, std::vector<Member>& variables, const std::vector<std::pair<const char*, int32_t>>& functions = {}, uint32_t flags = 0, const char* settings = "None", int32_t object = 0, const std::vector<int32_t>& interfaces = {})
         {
             Class c{ object ? object : m.Add("Class", name, 0) };
             c.defaults = m.AddOf(c.object, std::string("Default__") + name, 0, 0x200);
@@ -235,7 +235,10 @@ namespace TestPackage
             b.U32(0), b.U16(0xFFFF), b.U32(0), b.U32(uint32_t(functions.size()));
             for (const auto& [function, of] : functions)
                 m.PutName(b, function), b.U32(uint32_t(of));
-            b.U32(flags), b.U32(0), m.PutName(b, settings), b.U32(0), b.U32(0), m.PutName(b, "None"), b.U32(uint32_t(c.defaults));
+            b.U32(flags), b.U32(0), m.PutName(b, settings), b.U32(0), b.U32(uint32_t(interfaces.size()));
+            for (const int32_t one : interfaces)
+                b.U32(uint32_t(one)), b.U32(0);
+            m.PutName(b, "None"), b.U32(uint32_t(c.defaults));
             m.Data(c.defaults).U32(0);
             return c;
         }

@@ -41,6 +41,17 @@ namespace Native
         Members Output(ScriptMachine& m, ScriptObject& op, int32_t i) { return Link(m, op, u"OutputLinks", i); }
         int32_t Outputs(ScriptMachine& m, ScriptObject& op) { return Links(m, op, u"OutputLinks").count; }
 
+        bool FireNamed(ScriptMachine& m, ScriptObject& op, const std::u16string& name)
+        {
+            for (int32_t i = 0; i < Outputs(m, op); i++)
+                if (const Members out = Output(m, op, i); Folded(out.Get<std::u16string>(u"LinkDesc")) == Folded(name))
+                {
+                    Fire(out);
+                    return !out.Get<bool>(u"bDisabled");
+                }
+            return false;
+        }
+
         ScriptObject*& Parent(ScriptMachine& m, ScriptObject& o) { return Field<ScriptObject*>(m, o, u"ParentSequence"); }
 
         ScriptObject* WorldInfo(const EngineState& state)
@@ -1157,13 +1168,7 @@ namespace Native
             }
         });
         machine.Register(u"Engine.SequenceOp.ActivateNamedOutputLink", [](NativeCall& call) { // 8252E1A8, 826D4208: the first of that name
-            for (int32_t i = 0; i < Outputs(call.machine, *call.self); i++)
-                if (const Members out = Output(call.machine, *call.self, i); Folded(out.Get<std::u16string>(u"LinkDesc")) == Folded(call.Get<std::u16string>(0)))
-                {
-                    Fire(out);
-                    return call.Return(!out.Get<bool>(u"bDisabled"));
-                }
-            call.Return(false);
+            call.Return(FireNamed(call.machine, *call.self, call.Get<std::u16string>(0)));
         });
         machine.Register(u"Engine.SequenceOp.PopulateLinkedVariableValues", [&state](NativeCall& call) { ExchangeAll(call.machine, state, *call.self, true); }); // 8252E240
         machine.Register(u"Engine.SequenceOp.PublishLinkedVariableValues", [&state](NativeCall& call) { ExchangeAll(call.machine, state, *call.self, false); }); // 8252E260

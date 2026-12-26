@@ -31,6 +31,9 @@ namespace Native::Steps
             Fire(Output(m, op, i));
     }
 
+    // The first output of that name; whether there is one that is open. 826D4208
+    bool FireNamed(ScriptMachine& m, ScriptObject& op, const std::u16string& name);
+
     // The variables of the links with a name, or of all links. The places are the variables' own: writing there changes them.
     std::vector<int32_t*> Bools(ScriptMachine& m, ScriptObject& op, const std::u16string* name);
     std::vector<int32_t*> Ints(ScriptMachine& m, ScriptObject& op, const std::u16string* name);

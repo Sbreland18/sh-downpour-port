@@ -1,5 +1,6 @@
 #include "animations.h"
 #include "input_sets.h"
+#include "sounds.h"
 #include "sequences.h"
 #include "components.h"
 #include "tree_copies.h"
@@ -700,5 +701,7 @@ namespace Native
         RegisterTrees(machine, state);
         RegisterBoneMeshes(machine, state);
         RegisterInputSets(machine);
+        RegisterSounds(machine, state);
+        RegisterSoundModes(machine, state);
     }
 }

@@ -393,6 +393,7 @@ namespace
                 return false;
             }
             std::vector<std::pair<uint32_t, ScriptObject*>> objects;
+            std::unordered_set<const ScriptObject*> shared; // by objects of the same name: a sound and what plays it, for example
             for (uint32_t i = 0; i < count; i++)
                 if (const uint32_t object = Read32(table + 4 * i))
                 {
@@ -402,7 +403,8 @@ namespace
                     {
                         ScriptObject* native = m_world.Refer(id.package, id.object);
                         m_to_native[object] = native;
-                        m_to_guest[native] = object;
+                        if (!m_to_guest.emplace(native, object).second)
+                            shared.insert(native);
                     }
                 }
             for (const auto& [id, d] : m_program.All())
@@ -414,7 +416,9 @@ namespace
             for (uint32_t i = 0; i < count; i++)
                 if (const uint32_t object = Read32(table + 4 * i))
                 {
-                    const Native::DefinitionId cls = m_program.Find(GuestPath(Read32(object + 52)));
+                    // What plays the sounds is of a class that no package has; scripts see nothing of it but the engine's class.
+                    const std::u16string kind = GuestPath(Read32(object + 52));
+                    const Native::DefinitionId cls = m_program.Find(kind == u"XAudio2.XAudio2Device" ? u"Engine.AudioDevice" : kind);
                     if (!cls || !std::holds_alternative<Native::ClassDefinition>(m_program.Get(cls).what))
                         continue;
                     ScriptObject*& native = m_to_native[object];
@@ -428,6 +432,13 @@ namespace
                         if (failures++ < m_show)
                             std::printf("not loaded: %s: %s\n", Plain(native->path).c_str(), e.what());
                         continue;
+                    }
+                    if (native && shared.contains(native))
+                    {
+                        if (native->type && native->type->id == cls)
+                            m_to_guest[native] = object;
+                        else
+                            native = nullptr;
                     }
                     if (!native)
                     {
@@ -469,6 +480,15 @@ namespace
             if (const uint32_t client = Read32(Read32(kEngine) + 1116))
                 m_engine.audible = Read32(client + 220) != 0;
             m_engine.sounds = m_sounds = SoundsFrom();
+            // 82C0DDB4: lwz r3,-16356(r31) / 60: its packages, 24 bytes each, the name first and the package at 12
+            if (const uint32_t texts = Read32(0x837AC01C))
+                for (uint32_t i = 0; i < Read32(texts + 64); i++)
+                    m_engine.texts.push_back({ TextFrom(Read32(texts + 60) + 24 * i), ObjectFrom(Read32(texts + 60) + 24 * i + 12) });
+            m_engine.thoughts = ObjectFrom(0x837AB0A8); // 82CD9F4C: lwz r11,-20312(r11)
+            m_engine.transient = ObjectFrom(0x837A9130); // 82D02B58: lwz r4,-28368(r6)
+            if (const uint32_t client = Read32(Read32(kEngine) + 1116))
+                m_engine.audio = ObjectFrom(client + 220);
+            m_engine.mixer = m_mixer = MixerFrom();
             // 82578868: lwz r3,1436(r3) / 8293BA98: four lists of 44-byte places, the subsystem at 32
             if (const uint32_t manager = Read32(Read32(kEngine) + 1436))
                 for (uint32_t list = manager + 60; list < manager + 60 + 4 * 16; list += 16)
@@ -577,10 +597,54 @@ namespace
                 m_engine.levels = m_levels;
             if (m_engine.sounds != m_sounds)
                 m_engine.sounds = m_sounds;
+            if (m_engine.mixer != m_mixer)
+                m_engine.mixer = m_mixer;
             if (m_engine.tree.Changes() != m_tree_as_planted)
                 PlantTree();
         }
         // The audio device's list of components, at 92 (8250BF20: addi r3,r3,92 / bl 0x82581108)
+        // What the thing that plays sounds keeps in maps (20 or 44 bytes for each thing, bits for those that are there at 12, or
+        // elsewhere if there are many) and in its effects. 82509450, 8250E860
+        Native::SoundMixer MixerFrom()
+        {
+            Native::SoundMixer mixer;
+            const uint32_t client = Read32(Read32(kEngine) + 1116), device = client ? Read32(client + 220) : 0;
+            if (!device)
+                return mixer;
+            const auto real = [](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
+            const auto seconds = [](uint32_t at) { return std::bit_cast<double>(uint64_t(Read32(at)) << 32 | Read32(at + 4)); };
+            const auto each = [&](uint32_t map, uint32_t size, const auto& what) {
+                const uint32_t bits = Read32(map + 28) ? Read32(map + 28) : map + 12;
+                for (uint32_t i = 0; i < Read32(map + 4); i++)
+                    if (Read32(bits + 4 * (i / 32)) >> (i % 32) & 1)
+                        what(NameFrom(Read32(map) + size * i), Read32(map) + size * i + 8);
+            };
+            const auto sounds = [&](uint32_t map) {
+                Native::ClassSounds all;
+                each(map, 44, [&](ScriptName name, uint32_t at) {
+                    const uint32_t flags = Read32(at + 24);
+                    all[name] = { real(at), real(at + 4), real(at + 8), real(at + 12), real(at + 16), real(at + 20), (flags >> 31) != 0, (flags >> 30 & 1) != 0, (flags >> 29 & 1) != 0,
+                        (flags >> 28 & 1) != 0, (flags >> 27 & 1) != 0, (flags >> 26 & 1) != 0 };
+                });
+                return all;
+            };
+            const auto equaliser = [&](uint32_t at) {
+                Native::Equaliser eq{ seconds(at), {} };
+                for (uint32_t i = 0; i < eq.settings.size(); i++)
+                    eq.settings[i] = real(at + 8 + 4 * i);
+                return eq;
+            };
+            each(device + 212, 20, [&](ScriptName name, uint32_t at) { mixer.classes[name] = ObjectFrom(at); });
+            each(device + 512, 20, [&](ScriptName name, uint32_t at) { mixer.modes[name] = ObjectFrom(at); });
+            mixer.before = sounds(device + 272), mixer.now = sounds(device + 332), mixer.plain = sounds(device + 392), mixer.aimed = sounds(device + 452);
+            if (const uint32_t effects = Read32(device + 572))
+            {
+                mixer.eq_mode = ObjectFrom(effects + 196);
+                mixer.eq_before = equaliser(effects + 200), mixer.eq_now = equaliser(effects + 236), mixer.eq_aimed = equaliser(effects + 272);
+            }
+            mixer.clock = seconds(0x837A0FB8); // 82509510: lis r10,-31878 / lfd f0,4024(r10)
+            return mixer;
+        }
         std::vector<ScriptObject*> SoundsFrom()
         {
             std::vector<ScriptObject*> sounds;
@@ -946,7 +1010,8 @@ namespace
         std::string PairNewObjects()
         {
             // The original makes empty packages for the parts of a path that it does not find; nothing uses them.
-            std::erase_if(g_new_objects, [&](uint32_t o) { return Plain(GuestPath(Read32(o + 52))) == "Core.Package"; });
+            // One that is made anew in the place of an old one is no new one.
+            std::erase_if(g_new_objects, [&](uint32_t o) { return m_by_address.contains(o) || Plain(GuestPath(Read32(o + 52))) == "Core.Package"; });
             std::vector<ScriptObject*> made;
             for (const ScriptObject& o : m_world.Made())
                 made.push_back(const_cast<ScriptObject*>(&o));
@@ -957,10 +1022,14 @@ namespace
             }
             return made.size() == g_new_objects.size() ? "" : "original " + std::to_string(g_new_objects.size()) + ", native " + std::to_string(made.size());
         }
-        void ForgetNewObjects()
+        void CountNamesAgain()
         {
             for (const Native::DefinitionId cls : m_world.TakeNamed())
                 m_world.LastNumber(cls) = m_last_numbers[cls];
+        }
+        void ForgetNewObjects()
+        {
+            CountNamesAgain();
             for (const ScriptObject& o : m_world.Made())
                 m_to_guest.erase(&o);
             for (const uint32_t object : g_new_objects)
@@ -1253,6 +1322,7 @@ namespace
         };
         std::vector<Native::Level> m_levels; // as the original has them
         std::vector<ScriptObject*> m_sounds;
+        Native::SoundMixer m_mixer;
         std::vector<Planted> m_tree; // as the original has it
         uint64_t m_tree_as_planted = 0;
         std::map<std::string, uint32_t> m_met;
@@ -2893,6 +2963,7 @@ namespace
             m_machine.limit = 100000;
             m_machine.random.seed = round + 1;
             m_machine.ran.fill(0);
+            CountNamesAgain(); // what the comparison made before the first run
             try
             {
                 run_native();
@@ -2978,9 +3049,9 @@ namespace
                     if (m_program.IsA(o->type->id, m_program.Find(u"Engine.PrimitiveComponent")) && (Read32(m_to_guest.at(o) + 304) != 0) != m_engine.tree.Has(*o))
                         differ_at(Plain(o->path) + " in the collision tree: " + (m_engine.tree.Has(*o) ? "native only" : "original only"));
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
-                        // The number of the last search that came by, places in the tree, and what the renderer and its thread note down.
+                        // The number of the last search that came by, places in the tree, and what the renderer and its thread note down; the playing sounds are compared below.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
-                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", m_unset, m_unset_too })
+                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents", m_unset, m_unset_too })
                             if (name && m_program.Path(v.id) == name)
                                 return;
                         // The renderer's copy of a mesh, which only the original has: whether there is one.
@@ -3008,6 +3079,13 @@ namespace
                     differ_at("the levels' lists of actors");
                 if (SoundsFrom() != m_engine.sounds)
                     differ_at("the list of playing sounds");
+                if (const Native::SoundMixer mixer = MixerFrom(); mixer != m_engine.mixer)
+                {
+                    const Native::SoundMixer& own = m_engine.mixer;
+                    differ_at(std::string("how sounds are mixed:") + (mixer.before != own.before ? " before" : "") + (mixer.now != own.now ? " now" : "") + (mixer.plain != own.plain ? " plain" : "") +
+                              (mixer.aimed != own.aimed ? " aimed" : "") + (mixer.eq_before != own.eq_before ? " eq before" : "") + (mixer.eq_now != own.eq_now ? " eq now" : "") +
+                              (mixer.eq_aimed != own.eq_aimed ? " eq aimed" : "") + (mixer.eq_mode != own.eq_mode ? " eq mode" : ""));
+                }
                 if (g_warnings != m_machine.Warnings().size())
                     differ("warnings", std::to_string(g_warnings), std::to_string(m_machine.Warnings().size()) + (m_machine.Warnings().empty() ? "" : " (" + m_machine.Warnings()[0] + ")"));
             }
