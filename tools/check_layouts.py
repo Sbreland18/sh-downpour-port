@@ -34,8 +34,17 @@ def main():
     if run:
         folder = memory + '.run'
         os.makedirs(folder, exist_ok=True)
-        subprocess.run([os.path.abspath(run[0]), run[1], '--game-dir', game, '--timeout', '10', '--log', folder + '/log.txt', '--save-dir', folder + '/saves',
-                        '--mods-dir', folder + '/mods', '--save-memory', memory], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # The memory is written at a moment that has nothing to do with the game's own steps. In the middle of a tick there is a
+        # second list of new actors (GWorld + 324), and no run could start from there: such a file is made again.
+        for _ in range(5):
+            subprocess.run([os.path.abspath(run[0]), run[1], '--game-dir', game, '--timeout', '10', '--log', folder + '/log.txt', '--save-dir', folder + '/saves',
+                            '--mods-dir', folder + '/mods', '--save-memory', memory], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            words = live_objects.Memory(memory)
+            world = words.word(0x837AA1FC)
+            if not world or not words.word(world + 324):
+                break
+            print('a memory file from the middle of a tick; another one')
+            del words
         try:
             return compare(exe, game, memory, [os.path.abspath(p) for p in script_test] + [run[1]])
         finally:

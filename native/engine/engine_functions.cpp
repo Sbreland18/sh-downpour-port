@@ -2,6 +2,7 @@
 #include "input_sets.h"
 #include "sequences.h"
 #include "components.h"
+#include "tree_copies.h"
 #include "text.h"
 #include "vector_math.h"
 
@@ -695,6 +696,7 @@ namespace Native
         RegisterSequences(machine, state);
         RegisterSingles(machine, state);
         RegisterAnimations(machine, state);
+        RegisterTrees(machine, state);
         RegisterInputSets(machine);
     }
 }

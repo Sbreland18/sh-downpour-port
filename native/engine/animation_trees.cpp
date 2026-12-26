@@ -5,6 +5,7 @@
 #include "animation_stages.h"
 #include "animations.h"
 #include "components.h"
+#include "ik_skeletons.h"
 #include "poses.h"
 #include "sequences.h"
 
@@ -269,6 +270,38 @@ namespace Native
             }
             next = PickNext(m, node);
         }
+        void StartBlendRandom(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) // 82A8D320
+        {
+            StartList(m, state, mesh, node);
+            // 82A8D580: a new child counts once and takes a quarter of a second
+            const float roll = float(m.random.Next()) * 0x1.0002p-15f;
+            const Children children(m, node);
+            ScriptArray& infos = Field<ScriptArray>(m, node, u"RandomInfo");
+            const int32_t known = infos.count;
+            if (known != children.Count())
+                Resize(m, node, u"RandomInfo", children.Count());
+            const auto info = [&](int32_t i) { return InList(m, node, u"RandomInfo", infos, i); };
+            for (int32_t i = known; i < infos.count; i++)
+                info(i).Get<float>(u"Chance") = 1.0f, info(i).Get<float>(u"BlendTime") = 0.25f;
+            float sums[2] = {}, last = 0.0f;
+            for (int32_t i = 0; i < infos.count; i++)
+                if (i == infos.count - 1 && i % 2 == 0)
+                    last = info(i).Get<float>(u"Chance");
+                else
+                    sums[i % 2] = info(i).Get<float>(u"Chance") + sums[i % 2];
+            const float all = sums[0] + sums[1] + last;
+            int32_t next = infos.count - 1;
+            if (!(all > kTiny))
+                throw ScriptError("a choice between animations none of which is ever chosen");
+            float sum = 0.0f;
+            for (int32_t i = 0; i < infos.count; i++)
+                if (sum = MulAdd(info(i).Get<float>(u"Chance"), 1.0f / all, sum); !(roll > sum))
+                {
+                    next = i;
+                    break;
+                }
+            Choose(m, state, node, next, info(next).Get<float>(u"BlendTime"));
+        }
         void StartRandom(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) // 824F63B8
         {
             StartList(m, state, mesh, node);
@@ -399,30 +432,12 @@ namespace Native
             ScriptArray& infos = Field<ScriptArray>(m, node, u"SubTreeInfos");
             if (infos.count < children.Count())
                 Resize(m, node, u"SubTreeInfos", children.Count());
-            // 82AA0A30: first none of the branches leads back to a stage
             for (int32_t i = children.Count(); i-- > 0;)
-                if (children.Node(i))
-                    for (ScriptObject* below : NodesBelow(m, children.Node(i)))
-                        if (Branches(m, below))
-                        {
-                            const Children inner(m, *below);
-                            for (int32_t k = inner.Count(); k-- > 0;)
-                                if (inner.Node(k) && Is(m, *inner.Node(k), u"OurGameAnim.AnimStageNode"))
-                                    inner.Node(k) = nullptr;
-                        }
+                TakeOffStage(m, node, i); // first none of the branches leads back to a stage
             StartAnyNode(m, mesh, node);
-            // 82AA0930: then the free places of those that want it do
-            ScriptObject* const stage = FirstParent(m, node);
             for (int32_t i = children.Count(); i-- > 0;)
-                if (InList(m, node, u"SubTreeInfos", infos, i).Get<bool>(u"bConnectFreeInputs") && stage && Is(m, *stage, u"OurGameAnim.AnimStageNode") && children.Node(i))
-                    for (ScriptObject* below : NodesBelow(m, children.Node(i)))
-                        if (Branches(m, below))
-                        {
-                            const Children inner(m, *below);
-                            for (int32_t k = inner.Count(); k-- > 0;)
-                                if (!inner.Node(k))
-                                    inner.Node(k) = stage;
-                        }
+                if (InList(m, node, u"SubTreeInfos", infos, i).Get<bool>(u"bConnectFreeInputs"))
+                    PutOnStage(m, node, i); // then those that want it do
             Field<int32_t>(m, node, u"ActiveChildIndex") = -1;
             // 82A9E398: where the bones are in this mesh
             ScriptObject* const model = Field<ScriptObject*>(m, mesh, u"SkeletalMesh");
@@ -671,7 +686,7 @@ namespace Native
             { u"Engine.AnimNodeCrossfader", nullptr },
             { u"Engine.AnimNodeBlendByProperty", nullptr },
             { u"Engine.AnimNodeRandom", StartRandom },
-            { u"OurGameAnim.AnimNodeBlendRandom", nullptr },
+            { u"OurGameAnim.AnimNodeBlendRandom", StartBlendRandom },
             { u"OurGameAnim.AnimNodeBlendSequence", nullptr },
             { u"Engine.AnimNodeBlendList", StartList },
             { u"Engine.AnimNodeBlendMultiBone", nullptr },
@@ -700,7 +715,12 @@ namespace Native
                   KeepRootMotion(m, node);
               } },
             { u"OurGameAnim.AnimNodeProcessTurn", [](ScriptMachine& m, EngineState&, ScriptObject& mesh, ScriptObject& node) { StartAnyNode(m, mesh, node), KeepRootMotion(m, node); } }, // 82A932D0
-            { u"OurGameAnim.AnimNodeIK", nullptr },
+            { u"OurGameAnim.AnimNodeIK", // 82AA5D78
+              [](ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) {
+                  StartAnyNode(m, mesh, node);
+                  if (ScriptObject* skeleton = Field<ScriptObject*>(m, node, u"Skeleton"))
+                      StartSkeleton(m, state, *skeleton, mesh);
+              } },
             { u"OurGameAnim.AnimNodeUV", StartSquare },
             { u"OurGameAnim.AnimNodeUVMulti", StartFan },
             { u"OurGameAnim.AnimStageNode", StartStage },
@@ -764,6 +784,37 @@ namespace Native
             }
         return all;
     }
+    void TakeOffStage(ScriptMachine& m, ScriptObject& node, int32_t branch)
+    {
+        const Children children(m, node);
+        if (branch >= children.Count() || !children.Node(branch))
+            return;
+        for (ScriptObject* below : NodesBelow(m, children.Node(branch)))
+            if (Branches(m, below))
+            {
+                const Children inner(m, *below);
+                for (int32_t k = inner.Count(); k-- > 0;)
+                    if (inner.Node(k) && Is(m, *inner.Node(k), u"OurGameAnim.AnimStageNode"))
+                        inner.Node(k) = nullptr;
+            }
+    }
+
+    void PutOnStage(ScriptMachine& m, ScriptObject& node, int32_t branch)
+    {
+        ScriptObject* const stage = FirstParent(m, node);
+        const Children children(m, node);
+        if (!stage || !Is(m, *stage, u"OurGameAnim.AnimStageNode") || branch >= children.Count() || !children.Node(branch))
+            return;
+        for (ScriptObject* below : NodesBelow(m, children.Node(branch)))
+            if (Branches(m, below))
+            {
+                const Children inner(m, *below);
+                for (int32_t k = inner.Count(); k-- > 0;)
+                    if (!inner.Node(k))
+                        inner.Node(k) = stage;
+            }
+    }
+
     void StartAnyNode(ScriptMachine& m, ScriptObject& mesh, ScriptObject& node)
     {
         Field<int32_t>(m, node, u"NodeTickTag") = Field<int32_t>(m, mesh, u"TickTag");

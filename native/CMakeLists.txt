@@ -18,6 +18,8 @@ add_library(DownpourNative STATIC
     engine/animation_poses.cpp
     engine/animation_stages.cpp
     engine/animation_trees.cpp
+    engine/ik_skeletons.cpp
+    engine/tree_copies.cpp
     engine/animations.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp

@@ -203,6 +203,8 @@ namespace Native
             int depth = 0;
         };
         ScriptObject* MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template, uint64_t flags = 0, Parts* parts = nullptr, bool actor = false);
+        // A copy of an object, which is no template of it. Its parts stay those of the first one. `whole`: also what is only meant for the time being.
+        ScriptObject& CopyObject(const ScriptObject& from, ScriptObject* outer, bool whole);
         ScriptName NameFrom(const std::u16string& text);
         void ClearWarnings() { m_warnings.clear(); }
 
@@ -263,6 +265,7 @@ namespace Native
         void EvaluateList(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result);
         void EvaluateDelegateCall(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result);
         ScriptObject* EvaluateObject(const ScriptNode& node, Frame& frame, ScriptObject* self);
+        void ResetPassing(ScriptObject& object, const ScriptObject& from);
         void MakeParts(const ObjectType& type, std::byte* data, const std::byte* defaults, ScriptObject& owner, Parts& parts);
         void MakePart(const ObjectVariable& variable, std::byte* value, const std::byte* before, ScriptObject& owner, Parts& parts);
         bool IsWanted(ScriptObject& component);

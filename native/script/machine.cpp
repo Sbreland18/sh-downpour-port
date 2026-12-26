@@ -1345,14 +1345,37 @@ namespace Native
         parts.objects[from] = object;
         if (++parts.depth > 32)
             throw ScriptError("parts of an object that contain each other");
-        if (given) // 8236FD58: a part does not take over what is only meant for the time being
-            if (const ScriptObject* plain = DefaultObject(m_world.Refer(cls.package, cls.object)); plain != from)
-                for (const ObjectType* t = &type; t->parent; t = t->parent)
-                    for (const ObjectVariable& v : t->variables)
-                        if (v.flags & (kResetWithTemplate | kNotCopied))
-                            CopyWhole(v, object->data + v.offset, plain->data + v.offset);
+        if (given)
+            ResetPassing(*object, *from);
         MakeParts(type, object->data, from->data, *object, parts);
         parts.depth--;
+        return object;
+    }
+
+    // 8236FD58: a part or copy does not take over what is only meant for the time being.
+    void ScriptMachine::ResetPassing(ScriptObject& object, const ScriptObject& from)
+    {
+        const DefinitionId cls = object.type->id;
+        if (const ScriptObject* plain = DefaultObject(m_world.Refer(cls.package, cls.object)); plain != &from)
+            for (const ObjectType* t = object.type; t->parent; t = t->parent)
+                for (const ObjectVariable& v : t->variables)
+                    if (v.flags & (kResetWithTemplate | kNotCopied))
+                        CopyWhole(v, object.data + v.offset, plain->data + v.offset);
+    }
+
+    ScriptObject& ScriptMachine::CopyObject(const ScriptObject& from, ScriptObject* outer, bool whole)
+    {
+        const DefinitionId cls = from.type->id;
+        ScriptObject& object = *Use(m_world.New(cls, outer ? outer : m_world.Refer(DefinitionId{}, u"Transient"), {}, 0, &from));
+        if (!whole)
+        {
+            ResetPassing(object, from);
+            return object;
+        }
+        // Function 240: its template is the default object of its class.
+        ScriptObject* const plain = DefaultObject(m_world.Refer(cls.package, cls.object));
+        object.object_template = plain;
+        As<ScriptObject*>(object.data + object.type->by_name.at({ m_world.Names().Index(u"ObjectArchetype"), 0 })->offset) = plain;
         return object;
     }
 

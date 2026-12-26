@@ -3,6 +3,7 @@
 
 #include "animation_stages.h"
 #include "test_types.h"
+#include "tree_copies.h"
 
 #include <algorithm>
 #include <array>
@@ -50,7 +51,7 @@ namespace
         const int32_t root = m.Add("Class", "Object", 0);
         Types t{ m, build, root };
         const int32_t note = build.Add(root, "Note", 0, kDefined | kNative, { { "Number", "IntProperty", kParameter } }, nullptr).object;
-        std::vector<Member> own{ One("Outer", root), Named("Name") };
+        std::vector<Member> own{ One("Outer", root), Named("Name"), One("ObjectArchetype", root) };
         m.PutName(m.Data(build.AddClass("Object", 0, own, { { "Note", note } }, 0, "None", root).defaults), "None");
         const int32_t turns = t.Structure("Rotator", { Whole("Pitch"), Whole("Yaw"), Whole("Roll") }), place = t.Structure("Vector", { Real("X"), Real("Y"), Real("Z") }), four = t.Structure("Quat", { Real("X"), Real("Y"), Real("Z"), Real("W") });
         const int32_t atom = t.Structure("BoneAtom", { Of("Rotation", four), Of("Translation", place), Real("Scale") }), guid = t.Structure("QWord", { Whole("A"), Whole("B") });
@@ -59,12 +60,15 @@ namespace
         const int32_t linkup = t.Structure("AnimSetMeshLinkup", { Of("SkelMeshLinkupRUID", guid), t.List("BoneToTrackTable", "IntProperty") });
         const int32_t notify = t.Structure("AnimNotifyEvent", { One("Notify", root) });
         const int32_t actor = Telling(t, "Actor", root, { Of("Rotation", turns), Of("Location", place), Of("DrawScale3D", place), Of("PrePivot", place), Real("DrawScale"), Flag("bStatic"), Flag("bTickIsDisabled"), Flag("bDeleteMe"), Flag("bCollideWorld"), Flag("bBlockActors"), One("Mesh", root) },
-            { { "PostInitAnimTree", 1 }, { "OnAnimPlay", 2 } }, note, true);
-        t.Class("Pawn", actor, {});
+            { { "PostInitAnimTree", 1 }, { "OnAnimPlay", 2 }, { "AnimTreeUpdated", 4 } }, note, true);
+        const int32_t pawn = m.Add("Class", "Pawn", 0);
+        std::vector<Member> slots{ t.Things("SlotNodes") };
+        const int32_t cache = build.Add(pawn, "CacheAnimNodes", 0, kDefined | kNative, {}, nullptr).object;
+        m.PutName(m.Data(build.AddClass("Pawn", actor, slots, { { "CacheAnimNodes", cache } }, 0, "None", pawn).defaults), "None");
         t.Class("SkeletalMesh", root, { Of("SkelMeshRUID", guid), Of("Origin", place), Of("RotOrigin", turns) });
         const int32_t plane = t.Structure("Plane", { Real("X"), Real("Y"), Real("Z"), Real("W") }), matrix = t.Structure("Matrix", { Of("XPlane", plane), Of("YPlane", plane), Of("ZPlane", plane), Of("WPlane", plane) });
         t.Class("SkeletalMeshComponent", root, { One("Owner", root), Of("LocalToWorld", matrix), Of("CachedParentToWorld", matrix), Of("LocalToWorldBoneAtom", atom), Of("Scale3D", place), Of("Translation", place), Of("Rotation", turns), Real("Scale"), Real("LocalToWorldDeterminant"),
-            Flag("AbsoluteTranslation"), Flag("AbsoluteRotation"), Flag("AbsoluteScale"), Whole("bForceRawOffset"), Whole("bTransformFromAnimParent"), One("AttachedToSkelComponent", root), One("ParentAnimComponent", root), One("SkeletalMesh", root), One("Animations", root), t.Things("AnimSets"), t.Things("AnimTickArray"), t.Things("AnimAlwaysTickArray"),
+            Flag("AbsoluteTranslation"), Flag("AbsoluteRotation"), Flag("AbsoluteScale"), Whole("bForceRawOffset"), Whole("bTransformFromAnimParent"), One("AttachedToSkelComponent", root), One("ParentAnimComponent", root), One("SkeletalMesh", root), One("Animations", root), One("AnimTreeTemplate", root), t.Things("ActiveMorphs"), t.Things("ActiveCurveMorphs"), t.List("SpaceBases", "StructProperty", atom), t.Things("AnimSets"), t.Things("AnimTickArray"), t.Things("AnimAlwaysTickArray"),
             t.List("AnimTickRelevancyArray", "IntProperty"), t.List("AnimTickWeightsArray", "FloatProperty"), t.Things("SkelControlTickArray"), t.Bytes_("SkelControlIndex"), t.Bytes_("PostPhysSkelControlIndex"),
             Flag("bAnimTreeInitialised"), Flag("bNeedsInstanceWeightUpdate"), Flag("bRecentlyRendered"), Flag("bUseRawData"), Flag("bNeedsReattach"), Whole("bForceRefpose"), Whole("TickTag"), Whole("InitTag"), Byte("RootMotionMode"), Byte("RootMotionRotationMode") });
         const int32_t control = t.Class("SkelControlBase", root, { Named("ControlName"), One("NextControl", root), Real("ControlStrength"), Real("StrengthTarget"), Real("BlendInTime"), Real("BlendOutTime"), Real("BlendTimeToGo"), Whole("ControlTickTag"),
@@ -74,7 +78,7 @@ namespace
         t.Class("AnimSequence", root, { Named("SequenceName"), Real("SequenceLength"), Flag("bIsAdditive"), Real("RateScale"), Whole("NumFrames"), Flag("bNoLoopingInterpolation"), Byte("TranslationCompressionFormat"), Byte("RotationCompressionFormat"), Byte("KeyEncodingFormat"),
             t.List("CompressedTrackOffsets", "IntProperty"), t.Bytes_("CompressedByteStream"), t.Things("CurveData"), t.Things("MetaData"), t.List("Notifies", "StructProperty", notify) });
         const int32_t node = Telling(t, "AnimNode", root, { One("SkelComponent", root), t.Things("ParentNodes"), Named("NodeName"), t.List("CachedBoneAtoms", "StructProperty", atom), Byte("CachedNumDesiredBones"), Real("NodeTotalWeight"),
-            Whole("NodeTickTag"), Whole("TickArrayIndex"), Whole("SearchTag"), Flag("bJustBecameRelevant"), Flag("bCallScriptEventOnInit") }, { { "OnInit", 3 } }, note, false);
+            Whole("NodeTickTag"), Whole("TickArrayIndex"), { "Passing", "IntProperty", 0x2000 }, Whole("SearchTag"), Flag("bJustBecameRelevant"), Flag("bCallScriptEventOnInit") }, { { "OnInit", 3 } }, note, false);
         t.Class("AnimNodeSequence", node, { Named("AnimSeqName"), One("AnimSeq", root), Whole("AnimLinkupIndex"), Real("CurrentTime"), Real("PreviousTime"), Real("Rate"), Named("SynchGroupName"), Flag("bPlaying"), Flag("bLooping"), Flag("bIsIssuingNotifies"),
             Flag("bForceRefposeWhenNotPlaying"), Flag("bCauseActorAnimPlay"), One("CameraAnim", root), One("ActiveCameraAnimInstance", root) });
         const int32_t blend = t.Class("AnimNodeBlendBase", node, { t.List("Children", "StructProperty", child), Byte("BlendType") });
@@ -85,7 +89,11 @@ namespace
         const int32_t range = t.Structure("Vector2D", { Real("X"), Real("Y") });
         const int32_t chance = t.Structure("RandomAnimInfo", { Real("Chance"), Byte("LoopCountMin"), Byte("LoopCountMax"), Of("PlayRateRange", range), Flag("bStillFrame"), Byte("LoopCount") });
         t.Class("AnimNodeRandom", list, { t.List("RandomInfo", "StructProperty", chance), One("PlayingSeqNode", root), Whole("PendingChildIndex"), Flag("bPickedPendingChildIndex") });
-        t.Class("AnimTree", blend, { t.Things("AnimTickArray"), t.Things("RootMorphNodes"), t.List("SkelControlLists", "StructProperty", controls), Flag("bParentNodeArrayBuilt") });
+        const int32_t slot = t.Class("AnimNodeSlot", blend, {});
+        t.Class("AnimNodeSpecialSlot", slot, {});
+        t.Class("AnimNodeAimOffset", blend, {});
+        const int32_t group = t.Structure("AnimGroup", { t.Things("SeqNodes"), One("SynchMaster", root), One("NotifyMaster", root), Real("RateScale") });
+        t.Class("AnimTree", blend, { { "Passing2", "IntProperty", 0x2000 }, t.List("AnimGroups", "StructProperty", group), t.Things("AnimTickArray"), t.Things("RootMorphNodes"), t.List("SkelControlLists", "StructProperty", controls), Flag("bParentNodeArrayBuilt") });
         return m.Finish();
     }
 
@@ -123,7 +131,18 @@ namespace
         t.Class("AnimStageNode", blend, { One("m_AnimGraph", anything), One("m_ActiveState", anything), One("m_TransitionState", anything), One("m_PendingState", anything), One("m_PreviousState", anything), One("m_ActiveAction", anything), t.List("ActiveChild", "StructProperty", active) });
         t.Class("CustomAnimTree", m.Import("Engine", "AnimTree"), {});
         t.Class("AnimSkelMeshComponent", m.Import("Engine", "SkeletalMeshComponent"), {});
-        t.Class("AnimNodeIK", m.Import("Engine", "AnimNode"), {});
+        t.Class("AnimNodeIK", m.Import("Engine", "AnimNode"), { One("Skeleton", anything) });
+        const int32_t matrix = m.Import("Engine", "Matrix"), place = m.Import("Engine", "Vector");
+        t.Class("IKSkeleton", anything, { One("Solver", anything), t.Things("Bones"), t.Things("Tasks") });
+        t.Class("IKBone", anything, { One("Skeleton", anything), One("Parent", anything), t.Things("Children"), Whole("TaskMask"), Named("MeshBoneName"), Of("FrameMatrix", matrix), Of("WorldMatrix", matrix), t.Things("Limits"), Whole("MeshBoneIdx"), Of("TransformToMeshBone", matrix) });
+        const int32_t task = t.Class("IKTask", anything, { Flag("bEnabled"), Whole("Index"), Whole("IdMask"), One("Skeleton", anything) });
+        t.Class("IKTaskPosition", task, { Named("BoneName"), Of("RelativeLocation", place), Of("GoalLocation", place), One("Bone", anything) });
+        t.Class("IKTaskRotation", task, {});
+        t.Class("IKTaskBalance", task, {});
+        const int32_t solver = t.Class("IKSolver", anything, { Flag("bInitialized"), Real("VecF"), Whole("LDof"), Whole("RDof") });
+        t.Class("IKSolverAnal", solver, {});
+        const int32_t likely = t.Structure("AnimNodeBlendRandomInfo", { Real("Chance"), Real("BlendTime") });
+        t.Class("AnimNodeBlendRandom", m.Import("Engine", "AnimNodeBlendList"), { t.List("RandomInfo", "StructProperty", likely) });
         return m.Finish();
     }
 
@@ -149,8 +168,8 @@ namespace
         t.Class("AnimNodeLook", m.Import("OurGameAnim", "AnimNodeUV"), { Byte("LookType"), Named("ReferenceBoneName"), Real("LeftRightLookAngle"), Real("UpDownLookAngle"), Real("StoredLeftRightLookAngle"), Real("StoredUpDownLookAngle"), Real("TargetU"), Real("TargetV"),
             Real("PreviousLongitude"), Real("PreviousAltitude"), Flag("bAimFlipInProgress") });
         t.Class("AnimNodeLookMulti", m.Import("OurGameAnim", "AnimNodeUVMulti"), { Byte("LookType"), Named("ReferenceBoneName"), Real("TargetYaw"), Real("TargetPitch"), Real("ActualYaw"), Real("ActualPitch"), Real("PreviousYaw"), Real("PreviousPitch") });
-        const int32_t turn = t.Structure("TurnInfo", { Byte("TurnState") });
-        t.Class("AnimStateStand", wait, { One("StandTreeNode", anything), Of("StandTurnInfo", turn), Flag("bTurnEndNotify"), Real("PawnMovingTime") });
+        const int32_t stand = m.Add("Class", "AnimStateStand", 0), turn = t.Structure("TurnInfo", { Byte("TurnState"), Real("TurnAngle") }, stand);
+        t.Class("AnimStateStand", wait, { One("StandTreeNode", anything), Of("StandTurnInfo", turn), Of("TurnParams", t.Structure("TurnParams", { Real("TurnAngle") }, stand)), Flag("bTurnEndNotify"), Real("PawnMovingTime") }, stand);
         t.Class("AnimStateLocomotion", wait, { Byte("PawnState"), Byte("LocomotionState"), One("LocomotionTreeNode", anything), One("AttackAction", anything), Flag("CanChangeState"), Flag("ShouldClearPawnState") });
         t.Class("AnimStateLocomotionStyle", over, {});
         t.Class("AnimStateTrajectory", over, {});
@@ -297,7 +316,7 @@ int main()
         start(own), start(own);
         Expect(most && size(own, u"AnimEndPct") == 0 && list(mesh, u"AnimAlwaysTickArray", object) == Objects{ &own }, "the title's own kind, and one that always ticks");
         size(own, u"AnimEndPct") = 0.75f, start(own);
-        Expect(size(own, u"AnimEndPct") == 0.75f && refused([&] { start(make(u"OurGameAnim.AnimNodeIK")); }) == 1 && refused([&] { start(make(u"Engine.AnimNodeCrossfader")); }) == 1 && refused([&] { StartNode(machine, state, mesh, skin); }) == 2, "what is not written or is no node");
+        Expect(size(own, u"AnimEndPct") == 0.75f && refused([&] { start(make(u"Engine.AnimNodeCrossfader")); }) == 1 && refused([&] { StartNode(machine, state, mesh, skin); }) == 2, "what is not written or is no node");
 
         ScriptObject& added = make(u"Engine.AnimNodeAdditiveBlending");
         children(added, { &one, &own }), weigh(added, { 0.2f, 0.3f }), start(added);
@@ -772,6 +791,167 @@ int main()
         const bool no_first = !in(scene, u"m_ActiveState") && !in(scene, u"m_TransitionState");
         in(scene, u"m_AnimGraph") = nullptr, start(scene);
         Expect(no_first && !in(scene, u"m_ActiveState"), "a stage without states");
+
+        // ---- Hands and feet on objects ----
+        {
+            const auto places = [&](ScriptObject& o, const char16_t* n) -> Matrix& { return Field<Matrix>(machine, o, n); };
+            const auto place = [&](ScriptObject& o, const char16_t* n) -> Vector& { return Field<Vector>(machine, o, n); };
+            const auto moved = [](Vector v) { return ToMatrix({ 0, 0, 0, 1 }, v); };
+            const auto is_at = [](const Matrix& a, float x, float y, float z) { return a.m[3][0] == x && a.m[3][1] == y && a.m[3][2] == z; };
+            ScriptObject &reach = make(u"OurGameAnim.AnimNodeIK"), &frame = make(u"OurGameAnim.IKSkeleton"), &hand = make(u"OurGameAnim.IKBone"), &trunk = make(u"OurGameAnim.IKBone"), &foot = make(u"OurGameAnim.IKBone"), &stray = make(u"OurGameAnim.IKBone"), &nameless = make(u"OurGameAnim.IKBone");
+            ScriptObject &grip = make(u"OurGameAnim.IKTaskPosition"), &lost = make(u"OurGameAnim.IKTaskPosition"), &balance = make(u"OurGameAnim.IKTaskBalance"), &solver = make(u"OurGameAnim.IKSolverAnal");
+            start(reach);
+            in(reach, u"Skeleton") = &frame, in(frame, u"Solver") = &solver;
+            fill(frame, u"Bones", Objects{ &trunk, &hand, &foot, &stray, &nameless }), fill(frame, u"Tasks", Objects{ nullptr, &grip, &lost, &balance });
+            named(trunk, u"MeshBoneName") = name(u"root"), named(hand, u"MeshBoneName") = name(u"arm"), named(foot, u"MeshBoneName") = name(u"leg"), named(stray, u"MeshBoneName") = name(u"tail");
+            for (ScriptObject* bone : { &trunk, &hand, &foot, &stray })
+                places(*bone, u"TransformToMeshBone") = moved({ 0, 0, 0 });
+            places(hand, u"TransformToMeshBone") = moved({ 0, 1, 0 }), places(foot, u"TransformToMeshBone").m[0][0] = 3, count(nameless, u"MeshBoneIdx") = 5;
+            in(hand, u"Parent") = &foot, places(foot, u"WorldMatrix") = moved({ 0, 0, 0 }), fill(hand, u"Children", Objects{ &trunk });
+            named(grip, u"BoneName") = name(u"arm"), place(grip, u"RelativeLocation") = { 1, 2, 3 }, yes(grip, u"bEnabled") = yes(lost, u"bEnabled") = true, named(lost, u"BoneName") = name(u"tail2");
+            size(solver, u"VecF") = 2, count(solver, u"LDof") = count(solver, u"RDof") = 3, count(foot, u"TaskMask") = 64;
+            places(mesh, u"LocalToWorld") = moved({ 100, 0, 0 });
+            fill(mesh, u"SpaceBases", std::vector<BoneAtom>{ { { 0, 0, 0, 1 }, { 0, 0, 1 }, 1 }, { { 0, 0, 0, 1 }, { 0, 0, 5 }, 1 }, { { 0, 0, 0, 1 }, { 3, 0, 5 }, 2 } });
+            start(reach);
+            Expect(count(hand, u"MeshBoneIdx") == 2 && count(stray, u"MeshBoneIdx") == -1 && count(nameless, u"MeshBoneIdx") == -1 && in(hand, u"Parent") == nullptr && in(stray, u"Skeleton") == &frame && list(hand, u"Children", object).empty(), "the bones find theirs in the mesh; the root carries none");
+            Expect(is_at(places(trunk, u"WorldMatrix"), 100, 0, 1) && is_at(places(hand, u"WorldMatrix"), 103, 2, 5) && places(hand, u"WorldMatrix").m[0][0] == 2 && is_at(places(hand, u"FrameMatrix"), 103, 2, 5), "where the pose has them");
+            Expect(is_at(places(foot, u"FrameMatrix"), 0, 0, -5) && places(foot, u"WorldMatrix").m[3][3] == 0, "or the rest, if the pose does not know the bone");
+            Expect(places(foot, u"FrameMatrix").m[0][0] == 3, "with its own turn and size");
+            const Vector goal = place(grip, u"GoalLocation");
+            Expect(goal.x == 105 && goal.y == 6 && goal.z == 11 && in(grip, u"Bone") == &hand && yes(grip, u"bEnabled") && !yes(lost, u"bEnabled") && !in(lost, u"Bone") && in(lost, u"Skeleton") == &frame, "the tasks hold on to where their bones are");
+            Expect(count(grip, u"Index") == 1 && count(grip, u"IdMask") == 2 && count(hand, u"TaskMask") == 10 && count(foot, u"TaskMask") == 8, "and each bone knows its tasks");
+            Expect(yes(solver, u"bInitialized") && size(solver, u"VecF") == 0 && count(solver, u"LDof") == 0 && count(solver, u"RDof") == 0, "the solver");
+            // A chain: the body carries the arm
+            skeleton.parents = { 0, 0, 1, 2 }, named(trunk, u"MeshBoneName") = name(u"body"), size(solver, u"VecF") = 4;
+            fill(frame, u"Bones", Objects{ &trunk, &foot });
+            start(reach);
+            Expect(in(foot, u"Parent") == &trunk && list(trunk, u"Children", object) == Objects{ &foot } && is_at(places(foot, u"FrameMatrix"), 0, 0, -5) && size(solver, u"VecF") == 4, "a bone above that is not the nearest");
+            named(grip, u"BoneName") = name(u"leg");
+            start(reach);
+            Expect(is_at(places(foot, u"WorldMatrix"), 100, 0, 0) && place(grip, u"GoalLocation").z == 3 && count(trunk, u"TaskMask") == 10 && count(foot, u"TaskMask") == 10, "a place worked out from the bone above, and a task for both");
+            fill(mesh, u"SpaceBases", std::vector<BoneAtom>{ {}, { { 0, 0, 0, 1 }, { 0, 0, 5 }, 1 }, {}, { { 0, 0, 0, 1 }, { 1, 0, 0 }, 1 } });
+            start(reach);
+            Expect(is_at(places(foot, u"WorldMatrix"), 101, 0, 0) && is_at(places(foot, u"FrameMatrix"), 1, 0, -5), "as the bone above sees it");
+            ScriptObject& turned = make(u"OurGameAnim.IKTaskRotation");
+            fill(frame, u"Tasks", Objects{ &turned });
+            const int turning = refused([&] { start(reach); });
+            fill(frame, u"Tasks", Objects{}), fill(foot, u"Limits", Objects{ &turned });
+            Expect(turning == 1 && refused([&] { start(reach); }) == 1, "what no skeleton of the title has");
+            in(mesh, u"SkeletalMesh") = nullptr, count(foot, u"MeshBoneIdx") = 77, start(reach);
+            Expect(count(foot, u"MeshBoneIdx") == 77, "not without a mesh");
+            in(mesh, u"SkeletalMesh") = &skin, skeleton.parents = { 0, 0, 1, 0 };
+        }
+
+        // ---- Choices ----
+        {
+            ScriptObject& maybe = make(u"OurGameAnim.AnimNodeBlendRandom");
+            children(maybe, { nullptr, nullptr, nullptr });
+            {
+                const Members first = more(maybe, u"RandomInfo");
+                first.Get<float>(u"Chance") = 2, first.Get<float>(u"BlendTime") = 0;
+            }
+            const auto chosen = [&](float least, float most) { // with a roll in this part of 0..1
+                for (machine.random.seed = 1;; machine.random.seed++)
+                {
+                    const auto seed = machine.random.seed;
+                    const float roll = float(machine.random.Next()) * 0x1.0002p-15f;
+                    machine.random.seed = seed;
+                    if (roll > least && roll < most)
+                        break;
+                }
+                start(maybe);
+                return count(maybe, u"ActiveChildIndex");
+            };
+            const int32_t first_of = chosen(0.1f, 0.45f), second_of = chosen(0.55f, 0.7f), third_of = chosen(0.8f, 0.95f);
+            const Members new_one = at(maybe, u"RandomInfo", 2);
+            Expect(first_of == 0 && second_of == 1 && third_of == 2 && new_one.Get<float>(u"Chance") == 1 && new_one.Get<float>(u"BlendTime") == 0.25f, "one of several, by their chances");
+            for (int32_t i = 0; i < 3; i++)
+                at(maybe, u"RandomInfo", i).Get<float>(u"Chance") = 0;
+            Expect(refused([&] { start(maybe); }) == 2, "but not without any");
+        }
+
+        // ---- Copies ----
+        {
+            ScriptObject &first_tree = make(u"OurGameAnim.CustomAnimTree"), &play_stage = make(u"OurGameAnim.AnimStageNode"), &body_parts = make(u"OurGameAnim.AnimSubTreeNode"), &last_stage = make(u"OurGameAnim.AnimStageNode"), &mix = make(u"Engine.AnimNodeAdditiveBlending");
+            ScriptObject &stands = playing(u"Engine.AnimNodeSequence", u"walk"), &slot = make(u"Engine.AnimNodeSpecialSlot"), &outside = playing(u"Engine.AnimNodeSequence", u"run"), &shared = make(u"Engine.AnimNodeAdditiveBlending");
+            children(first_tree, { &play_stage }), children(play_stage, { &body_parts, &last_stage }), children(body_parts, { &mix, nullptr, &shared }), children(shared, { nullptr }), children(mix, { &stands, nullptr, nullptr }), children(last_stage, { &slot, &shared });
+            more(body_parts, u"SubTreeInfos").Get<bool>(u"bConnectFreeInputs") = true, more(body_parts, u"SubTreeInfos"), more(body_parts, u"SubTreeInfos");
+            fill(play_stage, u"ParentNodes", Objects{ &first_tree }), fill(body_parts, u"ParentNodes", Objects{ &play_stage }), fill(stands, u"ParentNodes", Objects{ &mix, &outside });
+            fill(first_tree, u"AnimTickArray", Objects{ &play_stage, &stands, &outside }), yes(first_tree, u"bParentNodeArrayBuilt") = true;
+            count(stands, u"Passing") = 5, count(first_tree, u"Passing2") = 6, count(first_tree, u"Passing") = 6;
+            {
+                const Members group = more(first_tree, u"AnimGroups");
+                group.Get<ScriptObject*>(u"SynchMaster") = group.Get<ScriptObject*>(u"NotifyMaster") = &stands, group.Get<float>(u"RateScale") = 3;
+                ResizeArray(*group.Type().by_name.at({ world.Names().Index(u"SeqNodes"), 0 })->element, group.Get<ScriptArray>(u"SeqNodes"), 2);
+            }
+            ScriptObject &wrist = make(u"Engine.SkelControlBase"), &elbow = make(u"Engine.SkelControlBase"), &shoulder = make(u"Engine.SkelControlBase");
+            in(wrist, u"NextControl") = &elbow, in(elbow, u"NextControl") = &shoulder;
+            more(first_tree, u"SkelControlLists").Get<ScriptObject*>(u"ControlHead") = &wrist, more(first_tree, u"SkelControlLists").Get<ScriptObject*>(u"ControlHead") = &elbow, more(first_tree, u"SkelControlLists");
+            ScriptObject &plan = make(u"OurGameAnim.AnimGraph"), &standing = make(u"SHGame.AnimStateStand"), &going = make(u"OurGameAnim.AnimStateTransition"), &there = make(u"OurGameAnim.AnimStateVolatile");
+            in(play_stage, u"m_AnimGraph") = &plan, in(plan, u"m_InitialState") = &standing, fill(standing, u"m_OutputStates", Objects{ &going, nullptr }), in(going, u"m_NextState") = &there, fill(there, u"m_OutputStates", Objects{ &standing });
+            Inside(machine, standing, u"StandTurnInfo").Get<float>(u"TurnAngle") = 9, size(standing, u"PawnMovingTime") = 8, Inside(machine, standing, u"TurnParams").Get<float>(u"TurnAngle") = 7;
+            ScriptObject &plan_too = make(u"OurGameAnim.AnimGraph"), &alone = make(u"OurGameAnim.AnimStateVolatile");
+            in(last_stage, u"m_AnimGraph") = &plan_too, in(plan_too, u"m_InitialState") = &alone;
+
+            const size_t before_copy = world.Made().size();
+            ScriptObject& copy = CopyTree(machine, state, first_tree, nullptr);
+            const auto below = [&](ScriptObject& node, int32_t i) -> ScriptObject& { return *at(node, u"Children", i).Get<ScriptObject*>(u"Anim"); };
+            ScriptObject &new_stage = below(copy, 0), &new_parts = below(new_stage, 0), &new_mix = below(new_parts, 0), &new_stands = below(new_mix, 0), &new_last = below(new_stage, 1);
+            const auto is_new = [&](ScriptObject& o, ScriptObject& of, ScriptObject& outer) { return &o != &of && o.type == of.type && in(o, u"Outer") == &outer && o.object_template && o.object_template == in(o, u"ObjectArchetype") && o.object_template != &of; };
+            Expect(world.Made().size() - before_copy == 8 + 3 + 6 && copy.object_template == &first_tree && in(copy, u"ObjectArchetype") == &first_tree && in(copy, u"Outer") && in(copy, u"Outer") != &first_tree, "a new tree with all that belongs to it");
+            Expect(is_new(new_stage, play_stage, copy) && is_new(new_parts, body_parts, copy) && is_new(new_mix, mix, copy) && is_new(new_stands, stands, copy) && is_new(new_last, last_stage, copy) && is_new(below(new_last, 0), slot, copy), "each node once");
+            Expect(&below(new_parts, 2) == &below(new_last, 1) && !at(below(new_parts, 2), u"Children", 0).Get<ScriptObject*>(u"Anim"), "also one with two parents; its place stays free");
+            Expect(&below(new_mix, 1) == &new_stage && &below(new_mix, 2) == &new_stage && at(mix, u"Children", 2).Get<ScriptObject*>(u"Anim") == &play_stage && !at(new_parts, u"Children", 1).Get<ScriptObject*>(u"Anim"), "with branches that lead to the new stage");
+            Expect(named(new_stands, u"AnimSeqName") == name(u"walk") && count(new_stands, u"Passing") == 5 && count(copy, u"Passing") == 0 && count(copy, u"Passing2") == 0, "the tree starts afresh and its nodes do not");
+            Expect(list(new_stage, u"ParentNodes", object) == Objects{ &copy } && list(new_stands, u"ParentNodes", object) == Objects{ &new_mix, nullptr } && list(copy, u"AnimTickArray", object) == Objects{ &new_stage, &new_stands, nullptr } && yes(copy, u"bParentNodeArrayBuilt"), "parents and order");
+            const Members new_group = at(copy, u"AnimGroups", 0);
+            Expect(!new_group.Get<ScriptObject*>(u"SynchMaster") && !new_group.Get<ScriptObject*>(u"NotifyMaster") && new_group.Get<ScriptArray>(u"SeqNodes").count == 0 && new_group.Get<float>(u"RateScale") == 3, "nobody leads a group yet");
+            const auto head = [&](ScriptObject& tree, int32_t i) { return at(tree, u"SkelControlLists", i).Get<ScriptObject*>(u"ControlHead"); };
+            Expect(is_new(*head(copy, 0), wrist, copy) && in(*head(copy, 0), u"NextControl") == head(copy, 1) && is_new(*head(copy, 1), elbow, copy) && is_new(*in(*head(copy, 1), u"NextControl"), shoulder, copy) && !head(copy, 2) && head(first_tree, 0) == &wrist && in(wrist, u"NextControl") == &elbow, "controls");
+            ScriptObject &new_plan = *in(new_stage, u"m_AnimGraph"), &new_standing = *in(new_plan, u"m_InitialState");
+            const Objects out = list(new_standing, u"m_OutputStates", object);
+            Expect(is_new(new_plan, plan, new_stage) && is_new(new_standing, standing, new_stage) && out.size() == 2 && !out[1] && is_new(*out[0], going, new_stage) && list(*in(*out[0], u"m_NextState"), u"m_OutputStates", object) == Objects{ &new_standing }, "states, in a circle");
+            Expect(Inside(machine, new_standing, u"StandTurnInfo").Get<float>(u"TurnAngle") == 0 && size(new_standing, u"PawnMovingTime") == 8 && Inside(machine, new_standing, u"TurnParams").Get<float>(u"TurnAngle") == 7 && Inside(machine, standing, u"StandTurnInfo").Get<float>(u"TurnAngle") == 9, "which forget only how the person was turning");
+            Expect(is_new(*in(new_last, u"m_AnimGraph"), plan_too, new_last) && is_new(*in(*in(new_last, u"m_AnimGraph"), u"m_InitialState"), alone, new_last), "also those of the stage at the end");
+            yes(first_tree, u"bParentNodeArrayBuilt") = false;
+            Expect(!yes(CopyTree(machine, state, first_tree, &mesh), u"bParentNodeArrayBuilt") && refused([&] { fill(first_tree, u"RootMorphNodes", Objects{ &outside }), CopyTree(machine, state, first_tree, nullptr); }) == 1, "no shapes yet");
+            fill(first_tree, u"RootMorphNodes", Objects{ nullptr });
+            Expect(refused([&] { CopyTree(machine, state, first_tree, nullptr); }) == 0, "but a place without one");
+            ScriptObject& aims = make(u"Engine.AnimNodeAimOffset");
+            at(mix, u"Children", 2).Get<ScriptObject*>(u"Anim") = &aims;
+            Expect(refused([&] { CopyTree(machine, state, first_tree, nullptr); }) == 1, "and no aiming by profiles");
+            ScriptObject& plain = make(u"Engine.AnimTree");
+            children(plain, { &play_stage }), at(mix, u"Children", 2).Get<ScriptObject*>(u"Anim") = nullptr;
+            Expect(in(below(CopyTree(machine, state, plain, nullptr), 0), u"m_AnimGraph") == &plan, "a plain tree does not look after states");
+
+            // The slots of a person's tree
+            RegisterTrees(machine, state);
+            fill(mesh, u"AnimTickArray", Objects{ &slot, &mix, nullptr });
+            for (int i = 0; i < 2; i++)
+            {
+                std::byte block[16] = {};
+                machine.Call(person, *machine.FindFunction(person, name(u"CacheAnimNodes")), block, nullptr);
+            }
+            Expect(list(person, u"SlotNodes", object) == Objects{ &slot, nullptr, &slot, nullptr }, "slots");
+
+            // A mesh gets one
+            ScriptObject &small = make(u"Engine.AnimTree"), &waits = playing(u"Engine.AnimNodeSequence", u"walk"), &gap = make(u"Engine.AnimNodeSpecialSlot");
+            children(small, { &waits }), in(waits, u"AnimSeq") = &walk;
+            const char16_t* const lists[] = { u"AnimTickArray", u"AnimAlwaysTickArray", u"SkelControlTickArray", u"ActiveMorphs", u"ActiveCurveMorphs" };
+            for (const char16_t* n : lists)
+                fill(mesh, n, Objects{ &gap });
+            in(mesh, u"Animations") = &first_tree, yes(mesh, u"bAnimTreeInitialised") = true, heard.clear();
+            GiveTree(machine, state, mesh, &small);
+            ScriptObject* const given = in(mesh, u"Animations");
+            Expect(given && is_new(below(*given, 0), waits, *given) && in(*given, u"Outer") == &mesh && in(mesh, u"AnimTreeTemplate") == &small && yes(mesh, u"bAnimTreeInitialised") && in(below(*given, 0), u"SkelComponent") == &mesh && !in(below(*given, 0), u"AnimSeq") && in(waits, u"AnimSeq") == &walk, "a mesh gets a tree of its own, which has started");
+            Expect(list(mesh, u"AnimTickArray", object).size() == 2 && list(mesh, u"AnimAlwaysTickArray", object).empty() && list(mesh, u"ActiveMorphs", object).empty() && list(mesh, u"ActiveCurveMorphs", object).empty() && !heard.empty() && heard.back() == 4, "nothing is left of the one before, and its owner hears of it");
+            fill(mesh, u"SkelControlTickArray", Objects{ &gap }), heard.clear();
+            GiveTree(machine, state, mesh, nullptr);
+            Expect(!in(mesh, u"Animations") && !in(mesh, u"AnimTreeTemplate") && !yes(mesh, u"bAnimTreeInitialised") && list(mesh, u"AnimTickArray", object).empty() && list(mesh, u"SkelControlTickArray", object).empty() && heard == std::vector<int32_t>{ 4 }, "or none");
+            in(mesh, u"Owner") = nullptr, heard.clear(), GiveTree(machine, state, mesh, nullptr), in(mesh, u"Owner") = &person;
+            in(waits, u"ActiveCameraAnimInstance") = &person, fill(mesh, u"AnimTickArray", Objects{ &gap, nullptr, &waits });
+            Expect(heard.empty() && refused([&] { GiveTree(machine, state, mesh, nullptr); }) == 1, "nobody to tell, and a camera");
+        }
     }
     catch (const std::exception& e)
     {

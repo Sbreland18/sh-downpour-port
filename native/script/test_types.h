@@ -19,9 +19,9 @@ namespace TestPackage
         Builder& build;
         int32_t anything = 0; // the class Object
 
-        int32_t Structure(const char* name, std::vector<Member> members)
+        int32_t Structure(const char* name, std::vector<Member> members, int32_t outer = 0)
         {
-            const int32_t object = m.Add("ScriptStruct", name, 0), first = build.Variables(object, members, 0);
+            const int32_t object = m.Add("ScriptStruct", name, outer), first = build.Variables(object, members, 0);
             Code none{ m, {} };
             build.Begin(object, false, first, &none);
             m.Data(object).U32(0), m.PutName(m.Data(object), "None");

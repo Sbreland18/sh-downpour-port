@@ -1046,3 +1046,37 @@ functions = [
     "82BB18A8", # looking around
     "826F1F00", # USkelControlBase::SetSkelControlActive
 ]
+
+[[subsystem]]
+name = "Copies of animation trees"
+state = "verified"
+files = ["engine/tree_copies.cpp", "engine/ik_skeletons.cpp"]
+test = "native_animation_trees"
+functions = [
+    "82AA5008", # UCustomAnimTree::CopyAnimTree
+    "824F1BF0", # UAnimTree::CopyAnimTree
+    "824F14D0", # copies of its nodes
+    "824F0F58", # its controls
+    "824F1728", # and their copies
+    "824F0580", # what a new tree does not know yet
+    "824E9B10", # all nodes below one
+    "824E9BD0",
+    "824EA510",
+    "82AA0658",
+    "82A8AB08", # copies of states
+    "82706EF8", # USkeletalMeshComponent::DeleteAnimTree
+    "827118A0", # USkeletalMeshComponent::SetAnimTreeTemplate
+    "8267DAA0", # the slots of a person's tree
+    "82A8D320", # UAnimNodeBlendRandom
+    "82AA5D78", # UAnimNodeIK
+    "82AA8248", # UIKSkeleton
+    "82AA63B8", # where its bones are
+    "82AA61F8",
+    "82AA60A8",
+    "82AA5F88",
+    "82AA6A90", # which tasks a bone serves
+    "82AAD0E8", # UIKTaskPosition
+    "82AAD2C8",
+    "82AA8138",
+    "82AA9880", # UIKSolverAnal
+]

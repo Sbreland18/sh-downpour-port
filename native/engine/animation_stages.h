@@ -7,6 +7,8 @@ namespace Native
 {
     // 82A98D18: a stage begins in the first state of its graph.
     void StartStage(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& stage);
+    // 82A8A930: all states that can be reached from the first one of a graph, which comes first.
+    std::vector<ScriptObject*> StatesOf(ScriptMachine& m, ScriptObject& graph);
     // 82A9A310: the branch of a stage with a name, or null.
     ScriptObject* BranchNamed(ScriptMachine& m, ScriptObject& stage, ScriptName name);
     // 82A9A550: goes over to a child of a branch within `seconds`, if its description or an animation says no other time. `plays`: its animations begin,
