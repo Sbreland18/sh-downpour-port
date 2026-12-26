@@ -63,6 +63,38 @@ namespace Native
         std::vector<MeshPart> parts{};
     };
 
+    // A piece of ground: heights on a grid of places, each square of it two triangles.
+    struct Ground
+    {
+        struct Layer
+        {
+            ScriptObject* material = nullptr; // an Engine.TerrainMaterial
+            int32_t width = 0;
+            std::vector<uint8_t> weights{}; // for each place
+        };
+        int32_t width = 0, height = 0; // in places
+        int32_t detail = 1;            // how many squares have their holes together
+        std::vector<uint8_t> places{}; // for each: 1 a hole, 2 the square is cut the other way
+        std::vector<Layer> layers{};
+    };
+    // A box in the world around a part of it, with up to four smaller ones, or with squares
+    struct GroundNode
+    {
+        static constexpr uint16_t kNone = 0xFFFF;
+        Vector low, high;
+        bool leaf = false;
+        std::array<uint16_t, 4> parts{}; // the smaller ones, or the first square in x and y and how many
+    };
+    // What a component holds of it
+    struct GroundPart
+    {
+        const Ground* ground = nullptr;
+        int32_t x = 0, y = 0;          // its first place
+        int32_t width = 0;             // in squares
+        std::vector<GroundNode> nodes{}; // the first holds all
+        std::vector<Vector> points{};    // in the world, a row of width + 1 after the other
+    };
+
     // How a bone is turned, where it is and how large, all as something else sees it.
     struct BoneAtom
     {
@@ -104,6 +136,9 @@ namespace Native
         std::vector<ScriptObject*> sounds; // the components that it plays
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
+        std::unordered_map<const ScriptObject*, std::vector<Vector>> brushes; // of an Engine.Model with polygons: all their corners
+        std::unordered_map<const ScriptObject*, Ground> grounds;              // of an Engine.Terrain
+        std::unordered_map<const ScriptObject*, GroundPart> ground_parts;     // of an Engine.TerrainComponent
         std::unordered_map<const ScriptObject*, Skeleton> skeletons;
         ScriptObject* entities = nullptr;  // SHGame.ActorLists: what a person may use, hear or find
         ScriptObject* presence = nullptr;  // SHGame.RichPresenceManager, which says where in the game the player is

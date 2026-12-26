@@ -535,10 +535,9 @@ functions = [
     "82A51A70", # USeqAct_OurAchievementUnlock, function 360
 ]
 # Partly: adding a streamed level (82762E58): its event graph; the beginning of a graph (826D5458) without its events; a film at its start (825D3308).
-# Partly: putting (825F88E8), turning (825F8CD8), removing (825F78F0, 82761F68) and making (825F7170) an actor stop when others are near,
-# at levels with walls, volumes (825FDF98), pushing actors, solid bodies (82771CB8, 82771D78) and at classes with functions of their own for it.
-# Partly: the line through the world (825FB318, 825FB420), the search for touching actors (8267AD68, 82678A80) and for the ground (8268A130)
-# stop at meshes with a simple shape or triangles, brushes, skeletons, levels with walls, and at two actors that may touch; 827AA320 at materials.
+# Partly: removing (825F78F0, 82761F68) and making (825F7170) an actor stop at volumes (825FDF98), solid bodies (82771CB8, 82771D78) and at classes
+# with functions of their own for it. The line through the world (825FB318) and the search for the ground (8268A130) stop at skeletons and levels
+# with walls; 827AA320 at materials.
 # Only in the test without game data (native_components): a mesh whose own place or turn is not nothing, a root bone that has moved, capsules,
 # and bones that another mesh leads.
 # Partly: components (attach 8244A420, detach 8244A910, move 8244A740) enter, move and leave without the renderer's part and without solid bodies;
@@ -908,6 +907,91 @@ functions = [
     "82786168", # the axes of these
     "82785EF0", # one of them
 ]
+
+[[subsystem]]
+name = "Collisions with the ground"
+state = "verified"
+files = ["engine/mesh_checks.cpp", "engine/world_checks.cpp"]
+test = "native_mesh_checks"
+functions = [
+    "82917E30", # a piece of ground in the way of a line
+    "82917480", # ground where a box is
+    "82916DE0", # the search, with the line in the ground's own space
+    "829171F8", # the same for a box that moves or stands
+    "82916C28", # the search from the box around all
+    "82915C80", # a line and the boxes in the tree
+    "82915DA0", # a line and the squares of a leaf
+    "82916030", # a line and a triangle
+    "82916330", # a moving box and the boxes in the tree
+    "829164C0", # a moving box and the squares of a leaf
+    "82916750", # a moving box and a triangle
+    "82916D08", # the search for a box at rest
+    "82916830", # a box at rest and the boxes in the tree
+    "82916938", # a box at rest and the squares of a leaf
+    "82916B78", # a box at rest and a triangle
+    "829170B0", # the way the triangle looks, in the world
+    "82912908", # the layer of the ground that counts most at a place
+]
+# Partly: without its tree of boxes, only while the game is played. Ground that enters the world or moves (8291DF90, 82938778, 8291E020,
+# its bounds 82912A08) is not written.
+
+[[subsystem]]
+name = "Moving, touching and pushing"
+state = "verified"
+files = ["engine/actor_moves.cpp", "engine/placing.cpp", "engine/world_checks.cpp", "engine/actor_collision.cpp"]
+test = "native_moves"
+functions = [
+    "825FB420", # the first thing on a line through the world
+    "825FB958", # the same, among all of them
+    "826058B0", # which of two things on a line comes first
+    "82FE5DE0", # qsort
+    "825FB018", # the world where a box is
+    "8267AA90", # the tree where a box is
+    "82678DF8", # one cube of it
+    "8267AD68", # all actors that one meets at a place
+    "82678A80", # one cube of it
+    "824A6E80", # whether two actors share a place
+    "824A6DE0", # whether two cylinders do
+    "824D5650", # AActor::IsEncroacher
+    "8251A020", # UBrushComponent::LineCheck
+    "8251A1D0", # UBrushComponent::PointCheck
+    "8251A288", # UBrushComponent::UpdateBounds
+    "82519FD8", # UBrushComponent::IsValidComponent
+    "825283B8", # the bounds of many points
+    "824A8C00", # AProjectile::IgnoreBlockingBy
+    "82C19FA8", # ASHPawn::IgnoreBlockingBy
+    "82B31240", # APushableObject::IgnoreBlockingBy
+    "82A98710", # UAnimSkelMeshComponent, function 688: whom it lets through
+    "823A66A0", # AActor::WorldToLocal
+    "825FAF40", # whether a place is taken
+    "825F8148", # a free place above or below
+    "825F8528", # a free place close by
+    "825FA338", # pushing away who is in the way
+    "824A5FE8", # AActor::SetCollision
+    "824A7B58", # AActor::BeginTouch
+    "824A7CF0", # AActor::EndTouch
+    "824A62F8", # the ends of all touches that are over
+    "824A6390", # AActor::FindTouchingActors
+    "82687100", # APawn, function 576: turning with what it stands on
+    "826871C8", # APawn, function 580: turning back
+    "825FA1F0", # AActor::NotifyBump
+    "825FA200", # APawn::NotifyBump
+    "82C1B3B0", # ASHPawn::NotifyBump
+    "826722B0", # the way along two walls
+    "8268A088", # AActor, function 544: meeting a wall
+    "8268A0A0", # APawn, function 544
+    "82689C88", # AActor::execMoveSmooth
+    "825AB720", # AActor::execMove
+    "826A37E8", # AController::eventNotifyHitWall
+    "826A3898", # AActor::eventHitWall
+    "82605910", # AActor::eventBump
+    "82605A50", # APawn::eventUpdatePawnRotation
+    "826059C0", # AActor::eventEncroachingOn
+]
+# Partly: putting (825F88E8), moving (825F8CD8) and making (825F7170) an actor stop at solid bodies, and sliding (82689D00) at things to step over.
+# Meshes that break, skeletons and water stop all of these when they are met.
+# Checked by native_sequences only: the events of level scripts that wait for a touch (826D93E0, 826D9860, 826D96F0, 826D99B0, 826D97A0, 82BFEF70,
+# 82BFEFC0, 82BFF010).
 
 [[subsystem]]
 name = "Settings files"

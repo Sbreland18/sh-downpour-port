@@ -326,8 +326,12 @@ namespace
                 RunSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only.starts_with("loose"))
                 RunLooseSteps(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only.starts_with("moves"))
+                RunMoves(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "lines")
-                RunLines(functions, compared, untested, wrong, runs, abandoned, missing);
+                RunLines(false, functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "lines" || m_only == "ground")
+                RunLines(true, functions, compared, untested, wrong, runs, abandoned, missing);
             for (ScriptObject* o : m_defaults)
                 if (HasChanged(*o))
                 {
@@ -624,9 +628,64 @@ namespace
                     }
                     s.each_with_triangles = Read32(guest + 328) != 0;
                 }
+            for (const auto& [guest, native] : m_to_native)
+                if (GuestPath(Read32(guest + 52)) == u"Engine.Model") // 60: its Engine.Polys, with a list of polygons at 60, 328 bytes each
+                    if (const uint32_t polygons = Read32(guest + 60); polygons && Read32(polygons + 64) != 0)
+                    {
+                        std::vector<Native::Vector>& corners = m_engine.brushes[native];
+                        for (uint32_t i = 0; i < Read32(polygons + 64); i++)
+                        {
+                            const uint32_t polygon = Read32(polygons + 60) + 328 * i; // its corners at 48, or elsewhere if they are many
+                            const uint32_t first = Read32(polygon + 240) ? Read32(polygon + 240) : polygon + 48;
+                            for (uint32_t k = 0; k < Read32(polygon + 244); k++)
+                                corners.push_back({ number(first + 12 * k), number(first + 12 * k + 4), number(first + 12 * k + 8) });
+                        }
+                    }
+            FillGrounds();
             m_engine.scene = Read32(Read32(kWorld) + 64);
             PlantTree();
             std::printf("%zu components to run into, %zu meshes\n", m_engine.tree.Size(), m_engine.meshes.size());
+        }
+
+        // An Engine.Terrain: a byte for each place at 480, layers of 56 bytes at 552. An Engine.TerrainComponent: boxes of 40 bytes at 564, corners at 576
+        void FillGrounds()
+        {
+            const auto number = [](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
+            const auto vector = [&](uint32_t at) { return Native::Vector{ number(at), number(at + 4), number(at + 8) }; };
+            const auto bytes = [](uint32_t list) {
+                const uint8_t* first = GuestMemory::Base() + Read32(list);
+                return std::vector<uint8_t>(first, first + Read32(list + 4));
+            };
+            for (const auto& [guest, native] : m_to_native)
+                if (GuestPath(Read32(guest + 52)) == u"Engine.Terrain")
+                {
+                    Native::Ground& g = m_engine.grounds[native];
+                    g.width = int32_t(Read32(guest + 620)), g.height = int32_t(Read32(guest + 624)), g.detail = int32_t(Read32(guest + 576));
+                    g.places = bytes(guest + 480);
+                    for (uint32_t i = 0; i < Read32(guest + 556); i++)
+                    {
+                        const uint32_t layer = Read32(guest + 552) + 56 * i;
+                        g.layers.push_back({ ObjectFrom(layer + 44), int32_t(Read32(layer + 16)), bytes(layer + 4) });
+                    }
+                }
+            for (const auto& [guest, native] : m_to_native)
+                if (GuestPath(Read32(guest + 52)) == u"Engine.TerrainComponent")
+                {
+                    Native::GroundPart& part = m_engine.ground_parts[native];
+                    if (const auto ground = m_engine.grounds.find(ObjectFrom(guest + 40)); ground != m_engine.grounds.end())
+                        part.ground = &ground->second;
+                    part.x = int32_t(Read32(guest + 508)), part.y = int32_t(Read32(guest + 512)), part.width = int32_t(Read32(guest + 524));
+                    for (uint32_t i = 0; i < Read32(guest + 568); i++)
+                    {
+                        const uint32_t node = Read32(guest + 564) + 40 * i;
+                        Native::GroundNode& made = part.nodes.emplace_back(Native::GroundNode{ vector(node), vector(node + 12), Read32(node + 28) != 0 });
+                        for (uint32_t k = 0; k < 4; k++)
+                            made.parts[k] = GuestMemory::Read16(node + 32 + 2 * k);
+                    }
+                    for (uint32_t i = 0; i < Read32(guest + 580); i++)
+                        part.points.push_back(vector(Read32(guest + 576) + 12 * i));
+                }
+            std::printf("%zu pieces of ground in %zu parts\n", m_engine.grounds.size(), m_engine.ground_parts.size());
         }
 
         void Replant()
@@ -1845,8 +1904,8 @@ namespace
             RunNodes(functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
-        // Lines, moving boxes and boxes at rest against every mesh that something can run into.
-        void RunLines(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        // Lines, moving boxes and boxes at rest against every mesh, or all ground, that something can run into.
+        void RunLines(bool of_ground, uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
             struct Case
             {
@@ -1856,6 +1915,7 @@ namespace
                 Native::LineHit hit;
             };
             constexpr size_t kCases = 40;
+            const char *const lines = of_ground ? "ground: lines" : "lines", *const boxes = of_ground ? "ground: boxes" : "boxes";
             for (const bool whole : { true, false }) // a line or a box that moves, a box at rest
             {
                 uint32_t good = 0, bad = 0, left = 0, round = 0;
@@ -1864,12 +1924,13 @@ namespace
                 for (const auto& [box, place] : m_places)
                 {
                     ScriptObject& component = *place;
-                    if (!m_program.IsA(component.type->id, m_program.Find(u"Engine.StaticMeshComponent")))
+                    if (!m_program.IsA(component.type->id, m_program.Find(of_ground ? u"Engine.TerrainComponent" : u"Engine.StaticMeshComponent")))
                         continue;
-                    for (uint32_t i = 0; i < (m_rounds + 9) / 10; i++)
+                    const std::vector<Native::Vector>* ground = of_ground ? &m_engine.ground_parts.at(&component).points : nullptr;
+                    for (uint32_t i = 0; i < (of_ground ? m_rounds * 4 : (m_rounds + 9) / 10); i++)
                     {
                         g_runs++;
-                        g_running = whole ? "lines" : "boxes";
+                        g_running = whole ? lines : boxes;
                         g_arena = kArena;
                         m_random.seed(round + 1);
                         std::vector<Case> cases(kCases);
@@ -1877,6 +1938,12 @@ namespace
                         for (Case& c : cases)
                         {
                             const auto somewhere = [&] {
+                                if (ground && !ground->empty() && Pick(6) != 0)
+                                {
+                                    const Native::Vector p = (*ground)[Pick(uint32_t(ground->size()))];
+                                    const float reach = Pick(3) ? 100.0f : 1000.0f;
+                                    return Native::Vector{ p.x + number(-reach, reach), p.y + number(-reach, reach), p.z + number(-reach, reach) };
+                                }
                                 const auto one = [&](float middle, float half) { return middle + number(-1.3f, 1.3f) * (half + 5.0f); };
                                 return Native::Vector{ one(box.centre.x, box.extent.x), one(box.centre.y, box.extent.y), one(box.centre.z, box.extent.z) };
                             };
@@ -1893,6 +1960,8 @@ namespace
                             for (const uint32_t flag : { 0x200u, 0x20000u, 0x80000u, 0x100u })
                                 if (Pick(3) == 0)
                                     c.flags |= flag;
+                            if (ground && Pick(2))
+                                c.flags |= 0x800;
                         }
                         const auto native = [&] {
                             for (Case& c : cases)
@@ -1924,7 +1993,7 @@ namespace
                             return 0;
                         };
                         std::string why;
-                        const int outcome = Both(whole ? "lines" : "boxes", "round " + std::to_string(round), component, round, why, native, original, [&](const Check&, const Differ& differ) {
+                        const int outcome = Both(whole ? lines : boxes, "round " + std::to_string(round), component, round, why, native, original, [&](const Check&, const Differ& differ) {
                             for (uint32_t k = 0; k < kCases; k++)
                             {
                                 const uint32_t to = block + k * kSize;
@@ -1956,12 +2025,184 @@ namespace
                             reasons[why]++;
                     }
                 }
-                std::printf("%s met a mesh %llu times\n", whole ? "lines" : "boxes", static_cast<unsigned long long>(met));
-                Report(whole ? "lines" : "boxes", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+                std::printf("%s met something %llu times\n", whole ? lines : boxes, static_cast<unsigned long long>(met));
+                Report(whole ? lines : boxes, good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
             }
         }
 
         // Every stored animation: some of its tracks at a few moments.
+        // Actors that go somewhere, are put somewhere, push others and touch them
+        void RunMoves(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const auto variable = [&](const Native::ObjectType& type, const char16_t* name) -> const ObjectVariable& { return *type.by_name.at({ m_world.Names().Index(name), 0 }); };
+            const auto place_of = [](uint32_t there, const Native::Vector& v) { Write32(there, std::bit_cast<uint32_t>(v.x)), Write32(there + 4, std::bit_cast<uint32_t>(v.y)), Write32(there + 8, std::bit_cast<uint32_t>(v.z)); };
+            std::vector<std::pair<Native::Box, ScriptObject*>> special; // near which there is more to do than near walls
+            for (const auto& one : m_places)
+                if (ScriptObject* owner = As<ScriptObject*>(one.second->data + variable(*one.second->type, u"Owner").offset))
+                    for (const char16_t* cls : { u"Engine.Pawn", u"Engine.Volume", u"Engine.Trigger", u"Engine.InterpActor", u"Engine.DynamicSMActor" })
+                        if (const auto id = m_program.Find(cls); id && m_program.IsA(owner->type->id, id))
+                            special.push_back(one);
+            enum Kind { kMove, kPut, kSlide, kSpot, kTouch, kPlace, kLine, kKinds };
+            static constexpr const char* kNames[] = { "moves of actors", "moves to a place", "moves with sliding", "moves: free places", "moves: touching", "moves: what is at a place", "moves: lines" };
+            uint32_t round = 0;
+            for (uint32_t which = 0; which < kKinds; which++)
+            {
+                uint32_t good = 0, bad = 0, left = 0;
+                uint64_t met = 0;
+                std::map<std::string, uint32_t> reasons;
+                for (uint32_t n = 0; n < m_rounds * 20; n++)
+                {
+                    g_runs++;
+                    g_running = kNames[which];
+                    m_shown = bad >= 3 ? m_show : 0; // three rounds in full
+                    g_arena = kArena;
+                    m_random.seed(++round);
+                    if (m_only.size() > 6 && std::to_string(round) != m_only.substr(6))
+                        continue;
+                    static constexpr const char16_t* kMovers[] = { u"Engine.Pawn", u"SHGame.SHPawn", u"Engine.InterpActor", u"Engine.StaticMeshActor", u"Engine.Actor", u"Engine.DynamicSMActor", u"Engine.Trigger", u"Engine.Volume" };
+                    const auto& all = m_live[m_program.Find(kMovers[Pick(uint32_t(std::size(kMovers)))])];
+                    ScriptObject* actor = all.empty() ? nullptr : all[Pick(uint32_t(all.size()))];
+                    if (!actor || !m_to_guest.contains(actor) || actor == m_engine.levels[0].actors[0])
+                        continue;
+                    const auto number = [&](float low, float high) { return low + (high - low) * (float(Pick(10001)) / 10000.0f); };
+                    const auto& near_to = Pick(2) && !special.empty() ? special : m_places;
+                    const Native::Box& box = near_to[Pick(uint32_t(near_to.size()))].first;
+                    const float reach = Pick(2) ? 1.0f : 1.3f, further = Pick(2) ? 0.0f : 60.0f;
+                    const auto one = [&](float middle, float half) { return middle + number(-reach, reach) * (half + further); };
+                    const Native::Vector there{ one(box.centre.x, box.extent.x), one(box.centre.y, box.extent.y), one(box.centre.z, box.extent.z) };
+                    // What it is like, on both sides
+                    std::vector<std::pair<const ObjectVariable*, uint8_t>> puts;
+                    const auto set = [&](const char16_t* name, bool to) { puts.push_back({ &variable(*actor->type, name), uint8_t(to) }); };
+                    set(u"bStatic", false), set(u"bMovable", true);
+                    for (const char16_t* flag : { u"bCollideActors", u"bCollideWorld", u"bBlockActors" })
+                        if (Pick(2))
+                            set(flag, Pick(3) != 0);
+                    for (const char16_t* flag : { u"bCollideComplex", u"bNoEncroachCheck", u"bCollideAsEncroacher", u"bIgnoreEncroachers", u"bAlwaysEncroachCheck", u"bCollideWhenPlacing", u"bMoveIgnoresDestruction" })
+                        if (Pick(5) == 0)
+                            set(flag, Pick(3) != 0);
+                    if (Pick(3) == 0)
+                    {
+                        static constexpr uint8_t kPhysics[] = { 0, 1, 2, 5, 7, 7, 7 };
+                        puts.push_back({ &variable(*actor->type, u"Physics"), kPhysics[Pick(uint32_t(std::size(kPhysics)))] });
+                    }
+                    const Native::Vector location = As<Native::Vector>(actor->data + variable(*actor->type, u"Location").offset);
+                    Native::Rotator turned = As<Native::Rotator>(actor->data + variable(*actor->type, u"Rotation").offset);
+                    if (Pick(3) == 0)
+                        turned.yaw += int32_t(Pick(65536)) - 32768;
+                    if (Pick(8) == 0)
+                        turned.pitch += int32_t(Pick(9000)) - 4500, turned.roll += int32_t(Pick(9000)) - 4500;
+                    Native::Vector way{ there.x - location.x, there.y - location.y, there.z - location.z };
+                    if (const uint32_t how = Pick(4); how == 0)
+                        way = { number(-90.0f, 90.0f), number(-90.0f, 90.0f), number(-90.0f, 90.0f) };
+                    else if (how == 1)
+                        way = { 0.0f, 0.0f, Pick(3) ? 0.0f : number(-100.0f, 100.0f) };
+                    const Native::Vector extent = Pick(8) ? Native::Vector{ number(1.0f, 60.0f), number(1.0f, 60.0f), number(1.0f, 100.0f) } : Native::Vector{};
+                    const uint32_t flags = Pick(3) ? 0 : Pick(16), also = Pick(8);
+                    const bool first = Pick(2) != 0;
+                    const uint32_t kinds = (also > 3 ? 0x22C6 : 0x209F) | (first ? 0x20000 : 0) | (also == 0 ? 0x200 : 0);
+                    const Native::Vector end{ there.x + (Pick(3) ? 0.0f : way.x), there.y, there.z + number(-200.0f, 200.0f) };
+                    bool answer = false;
+                    Native::LineHit hit;
+                    Native::Vector place = there;
+                    const auto native = [&] {
+                        m_machine.Use(actor);
+                        for (const auto& [v, to] : puts)
+                            *reinterpret_cast<uint8_t*>(actor->data + v->offset) = to;
+                        switch (which)
+                        {
+                        case kMove: answer = Native::MoveActor(m_machine, m_engine, *actor, way, turned, flags, hit); break;
+                        case kPut: answer = Native::PutActor(m_machine, m_engine, *actor, there, also == 0, also < 3); break;
+                        case kSlide: answer = Native::SlideActor(m_machine, m_engine, *actor, way); break;
+                        case kSpot: answer = Native::FindSpot(m_machine, m_engine, extent, place, first); break;
+                        case kTouch: Native::FindTouching(m_machine, m_engine, *actor); break;
+                        case kPlace: hit = Native::WorldPlace(m_machine, m_engine, there, extent, kinds), answer = hit.actor != nullptr; break;
+                        case kLine: hit = Native::WorldLine(m_machine, m_engine, nullptr, there, end, first ? extent : Native::Vector{}, 0x2086), answer = hit.actor != nullptr; break;
+                        }
+                    };
+                    uint32_t block = 0, result = 0;
+                    const auto original = [&]() -> uint32_t {
+                        const uint32_t at = m_to_guest.at(actor);
+                        for (const auto& [v, to] : puts)
+                            if (const auto& guest = Guest(*v); v->type == VariableType::Bool)
+                                Write32(at + guest.offset, to ? Read32(at + guest.offset) | guest.mask : Read32(at + guest.offset) & ~guest.mask);
+                            else
+                                GuestMemory::Base()[at + guest.offset] = to;
+                        block = Allocate(256);
+                        std::memset(GuestMemory::Base() + block, 0, 256);
+                        Write32(block + 32, 0x3F800000), Write32(block + 36, ~0u), Write32(block + 68, ~0u);
+                        place_of(block + 80, which == kPut || which == kSpot || which == kPlace ? there : way), place_of(block + 104, extent);
+                        Write32(block + 92, uint32_t(turned.pitch)), Write32(block + 96, uint32_t(turned.yaw)), Write32(block + 100, uint32_t(turned.roll));
+                        PPCContext& ctx = NewContext();
+                        const uint32_t world = Read32(0x837AA1FC);
+                        uint32_t function = 0;
+                        ctx.r3.u64 = world, ctx.r4.u64 = at, ctx.r5.u64 = block + 80;
+                        switch (which)
+                        {
+                        case kMove: function = 0x825F8CD8, ctx.r6.u64 = block + 92, ctx.r7.u64 = flags, ctx.r8.u64 = block; break;
+                        case kPut: function = 0x825F88E8, ctx.r6.u64 = 0, ctx.r7.u64 = also == 0, ctx.r8.u64 = also < 3; break;
+                        case kSlide: function = 0x82689D00, ctx.r3.u64 = at, ctx.r4.u64 = block + 80; break;
+                        case kSpot: function = 0x825F8528, ctx.r4.u64 = block + 104, ctx.r6.u64 = first; break;
+                        case kTouch: function = 0x824A6390, ctx.r3.u64 = at; break;
+                        case kLine:
+                            place_of(block + 80, there), place_of(block + 116, end), place_of(block + 104, first ? extent : Native::Vector{});
+                            function = 0x825FB318, ctx.r4.u64 = block, ctx.r5.u64 = 0, ctx.r6.u64 = block + 116, ctx.r7.u64 = block + 80, ctx.r8.u64 = 0x2086, ctx.r9.u64 = block + 104, ctx.r10.u64 = 0;
+                            break;
+                        case kPlace:
+                        {
+                            // A place on the engine's stack for passing memory, as 825FAF40 makes it
+                            constexpr uint32_t kStack = 0x837376EC; // -31885:30444
+                            const uint32_t mark = block + 128;
+                            Write32(mark, kStack), Write32(mark + 4, Read32(kStack)), Write32(mark + 8, Read32(kStack + 12)), Write32(mark + 16, Read32(kStack + 16));
+                            Write32(kStack + 24, Read32(kStack + 24) + 1), Write32(kStack + 16, mark);
+                            function = 0x825FB018, ctx.r4.u64 = block + 80, ctx.r5.u64 = block + 104, ctx.r6.u64 = kinds;
+                            break;
+                        }
+                        }
+                        const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                        result = ctx.r3.u32;
+                        return failed;
+                    };
+                    std::string why;
+                    const int outcome = Both(kNames[which], "round " + std::to_string(round), *actor, round, why, native, original, [&](const Check&, const Differ& differ) {
+                        const auto text = [](uint32_t bits) { return std::format("{:08X} {}", bits, std::bit_cast<float>(bits)); };
+                        const auto same = [&](const char* what, uint32_t from, const Native::Vector& v) {
+                            const float numbers[] = { v.x, v.y, v.z };
+                            for (uint32_t i = 0; i < 3; i++)
+                                if (Read32(from + i * 4) != std::bit_cast<uint32_t>(numbers[i]))
+                                    differ(std::string(what) + " " + std::to_string(i), text(Read32(from + i * 4)), text(std::bit_cast<uint32_t>(numbers[i])));
+                        };
+                        if (which != kTouch && which != kLine && (result != 0) != answer)
+                            differ("the answer", std::to_string(result), std::to_string(answer));
+                        if (which == kSpot)
+                            same("place", block + 80, place);
+                        const uint32_t from = which == kPlace ? result : block;
+                        if ((which == kMove || which == kPlace || which == kLine) && from && Read32(from + 4))
+                        {
+                            met++;
+                            if (Read32(from + 32) != std::bit_cast<uint32_t>(hit.time))
+                                differ("the time", text(Read32(from + 32)), text(std::bit_cast<uint32_t>(hit.time)));
+                            same("where", from + 8, hit.location), same("normal", from + 20, hit.normal);
+                            if (ObjectFrom(from + 48) != hit.component)
+                                differ("the component", std::to_string(Read32(from + 48)), hit.component ? Plain(hit.component->path) : "none");
+                        }
+                        if ((which == kMove || which == kPlace || which == kLine) && (from ? ObjectFrom(from + 4) : nullptr) != hit.actor)
+                            differ("whom it meets", from && ObjectFrom(from + 4) ? Plain(ObjectFrom(from + 4)->path) : "none", hit.actor ? Plain(hit.actor->path) : "none");
+                    });
+                    good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                    if (outcome < 0)
+                        reasons[why]++;
+                    if (outcome == 0 && bad <= 3)
+                    {
+                        std::printf("    round %u: %s of class %s, way %g %g %g, to %g %g %g, flags %u %u\n", round, Plain(actor->path).c_str(), Plain(m_program.Path(actor->type->id)).c_str(), way.x, way.y, way.z, there.x, there.y, there.z, flags, also);
+                        for (const auto& [v, to] : puts)
+                            std::printf("    set: %s = %u\n", Plain(m_world.Names().Text(v->name.index)).c_str(), to);
+                    }
+                }
+                std::printf("%s: met %llu\n", kNames[which], static_cast<unsigned long long>(met));
+                Report(kNames[which], good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+            }
+        }
+
         void RunKeys(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
             uint32_t good = 0, bad = 0, left = 0, round = 0;

@@ -172,24 +172,12 @@ namespace Native
         bool Ask(ScriptObject& object, std::u16string_view name);
         bool Ask(ScriptObject& object, std::u16string_view name, ScriptObject* parameter);
         bool Ask(ScriptObject& object, std::u16string_view name, float parameter); // an event that answers yes or no; no if it is not wanted
-        void Event(ScriptObject& object, const ScriptFunction& function, const std::function<void(std::byte*)>& fill = {}, const std::function<void(const std::byte*)>& read = {}); // with 0 for its parameters that `fill` does not set; `read` sees them afterwards
+        void Event(ScriptObject& object, const ScriptFunction& function, const std::function<void(std::byte*)>& fill = {}, const std::function<void(const std::byte*)>& read = {}, std::byte* result = nullptr); // with 0 for its parameters that `fill` does not set; `read` sees them afterwards
 
         // Calls an event by name with values for its first parameters, which must have their sizes.
-        template <typename... T> void Tell(ScriptObject& object, std::u16string_view name, const T&... values)
-        {
-            const ScriptFunction* f = FindFunction(object, { World().Names().Index(std::u16string(name)), 0 });
-            if (!f)
-                throw ScriptError("no event " + std::string(name.begin(), name.end()));
-            Event(object, *f, [&](std::byte* block) {
-                size_t i = 0;
-                const auto set = [&]<typename V>(const V& value) {
-                    if (i >= f->parameters.size() || f->parameters[i]->element_size != sizeof(V))
-                        throw ScriptError("an event with other parameters");
-                    *reinterpret_cast<V*>(block + f->parameters[i++]->offset) = value;
-                };
-                (set(values), ...);
-            });
-        }
+        template <typename... T> void Tell(ScriptObject& object, std::u16string_view name, const T&... values) { TellFor(object, name, false, values...); }
+        // The same for an event that answers yes or no; no if it is not wanted.
+        template <typename... T> bool AskWith(ScriptObject& object, std::u16string_view name, const T&... values) { return TellFor(object, name, true, values...); }
 
         // Messages that the original writes to its log from script code: a missing object, a bad index, a division by 0.
         void Warn(std::string text);
@@ -276,6 +264,25 @@ namespace Native
         void Run(Frame& frame, std::byte* result);
         void Step(Frame& frame);
         void Iterate(const ScriptNode& node, Frame& frame);
+        template <typename... T> bool TellFor(ScriptObject& object, std::u16string_view name, bool answers, const T&... values)
+        {
+            const ScriptFunction* f = FindFunction(object, { World().Names().Index(std::u16string(name)), 0 });
+            if (!f)
+                throw ScriptError("no event " + std::string(name.begin(), name.end()));
+            if (answers != (f->result != nullptr) || (answers && f->result->type != VariableType::Bool))
+                throw ScriptError("an event with another answer");
+            bool answer = false;
+            Event(object, *f, [&](std::byte* block) {
+                size_t i = 0;
+                const auto set = [&]<typename V>(const V& value) {
+                    if (i >= f->parameters.size() || f->parameters[i]->element_size != sizeof(V))
+                        throw ScriptError("an event with other parameters");
+                    *reinterpret_cast<V*>(block + f->parameters[i++]->offset) = value;
+                };
+                (set(values), ...);
+            }, {}, answers ? reinterpret_cast<std::byte*>(&answer) : nullptr);
+            return answer;
+        }
         void CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter, bool* answer = nullptr);
         bool Wants(const ScriptObject& object, const ScriptFunction& event, ScriptName name);
         void IterateEngine(const ScriptNode& node, Frame& frame);

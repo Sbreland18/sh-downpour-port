@@ -109,7 +109,7 @@ int main()
         { one("Originator"), one("Instigator"), whole("TriggerCount"), whole("MaxTriggerCount"), real("ActivationTime"), real("ReTriggerDelay"), flag("bEnabled"), flag("bPlayerOnly"), flag("bClientSideOnly"), list("DuplicateEvts") },
         { { "Toggled", {} }, { "CheckActivate", { one("InOriginator"), one("InInstigator"), flag("bTest"), out(list("ActivateIndices", numbers)), flag("bPushTop") }, true, true } });
     add("SeqEvent_SequenceActivated", event), add("SeqEvent_RemoteEvent", event, { named("EventName") });
-    add("SeqEvent_Touch", event, { list("ClassProximityTypes"), list("IgnoredClassProximityTypes") }), add("SeqEvent_Used", event);
+    add("SeqEvent_Touch", event, { list("ClassProximityTypes"), list("IgnoredClassProximityTypes"), list("TouchedList"), flag("bForceOverlapping"), flag("bUseInstigator"), flag("bAllowDeadPawns") }), add("SeqEvent_Used", event);
 
     const int32_t variable = add("SequenceVariable", part);
     add("SeqVar_Bool", variable, { whole("bValue") });
@@ -145,7 +145,7 @@ int main()
             { "Kismet_ClientPlaySound", { one("Sound"), one("Source"), real("Volume"), real("Pitch"), real("FadeIn"), flag("bQuiet"), flag("bEverywhere") }, true },
             { "Kismet_ClientStopSound", { one("Sound"), one("Source"), real("FadeOut") }, true }, { "LevelStreamingStatusChanged", status, true },
             { "ClientUpdateLevelStreamingStatus", { named("PackageName"), flag("bLoaded"), flag("bVisible"), flag("bBlock") }, true } });
-    add("Pawn", actor, { one("Controller"), one("NextPawn"), one("DrivenVehicle") }), add("Camera", actor, { real("FadeAmount") });
+    add("Projectile", actor, { one("Instigator") }), add("Pawn", actor, { one("Controller"), one("NextPawn"), one("DrivenVehicle"), whole("Health") }), add("Camera", actor, { real("FadeAmount") });
     add("WorldInfo", actor, { one("ControllerList"), one("PawnList"), real("TimeSeconds"), real("TimeDilation"), byte("NetMode"), flag("bBegunPlay"), flag("bRequestedBlockOnAsyncLoading"), list("StreamingLevels") });
     const int32_t engine = add("Engine", root, { list("GamePlayers"), flag("bOnScreenKismetWarnings"), flag("bUseBackgroundLevelStreaming") });
     add("GameEngine", engine, { flag("bShouldCommitPendingMapChange") }), add("LocalPlayer", root, { one("Actor"), whole("ControllerId") });
@@ -343,6 +343,44 @@ int main()
         const bool wanted = happens(near_by, &pawn, true);
         put(near_by, u"IgnoredClassProximityTypes", class_of(u"Engine.Pawn"));
         Expect(anyone && !not_wanted && wanted && !happens(near_by, &pawn, true) && !happens(near_by, nullptr) && refused([&] { happens(used, &pawn); }), "whom an event of touching takes");
+        // Touching for real: who, and what the end does
+        {
+            ScriptObject &gate = make(u"Actor"), &door = step(&main, u"SeqEvent_Touch", 0, 3), &shot = make(u"Projectile"), &corpse = make(u"Pawn");
+            yes(door, u"bEnabled") = true;
+            ScriptObject* after[3];
+            for (int32_t i = 0; i < 3; i++)
+                lead(door, i, *(after[i] = &step(&main, u"SeqAct_SetInt")));
+            const auto begins = [&](ScriptObject& who) { Steps::TouchBegins(machine, state, door, gate, who), tick(); };
+            const auto ends = [&](ScriptObject& who) { Steps::TouchEnds(machine, state, door, gate, who), tick(); };
+            const auto were = [&](int32_t a, int32_t b, int32_t c) { return fired(*after[0]) == a && fired(*after[1]) == b && fired(*after[2]) == c; };
+            const auto inside = [&] { return Field<ScriptArray>(machine, door, u"TouchedList").count; };
+            count(pawn, u"Health") = count(beast, u"Health") = 1;
+            begins(pawn), begins(beast);
+            Expect(were(2, 0, 0) && inside() == 2 && in(door, u"Originator") == &gate && in(door, u"Instigator") == &beast, "two touch it");
+            const float time = size(info, u"TimeSeconds");
+            size(info, u"TimeSeconds") = 100, size(door, u"ActivationTime") = 99, size(door, u"ReTriggerDelay") = 5, yes(door, u"bPlayerOnly") = true;
+            ends(beast);
+            Expect(were(2, 1, 0) && inside() == 1 && yes(door, u"bPlayerOnly"), "one lets go, however soon and whoever it is");
+            size(info, u"TimeSeconds") = time, size(door, u"ReTriggerDelay") = 0, yes(door, u"bPlayerOnly") = false;
+            ends(beast);
+            Expect(were(2, 1, 0), "it can only let go once");
+            ends(pawn);
+            Expect(were(2, 2, 1) && inside() == 0, "after the last one a third way opens");
+            in(shot, u"Instigator") = &pawn;
+            begins(shot);
+            const bool itself = in(door, u"Instigator") == &shot;
+            ends(shot), yes(door, u"bUseInstigator") = true, begins(shot);
+            Expect(itself && in(door, u"Instigator") == &pawn, "a shot stands for who fired it, if wanted");
+            ends(shot);
+            Expect(inside() == 0 && were(4, 4, 3), "also when it lets go");
+            begins(corpse);
+            const bool dead = inside() == 0;
+            yes(door, u"bAllowDeadPawns") = true, begins(corpse);
+            Expect(dead && inside() == 1, "the dead only count if wanted");
+            yes(door, u"bEnabled") = false, ends(corpse);
+            Expect(inside() == 1, "nothing happens when it is switched off");
+        }
+
         // The same event twice before the graph runs, the second for one output only.
         yes(enter, u"bPlayerOnly") = false;
         ScriptObject& twice = step(&main, u"SeqAct_SetInt");

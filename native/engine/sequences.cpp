@@ -2,6 +2,7 @@
 // they read and write (the original's USequence, USequenceOp, USequenceEvent and USequenceVariable).
 
 #include "sequences.h"
+#include "world_checks.h"
 #include "text.h"
 
 #include <string>
@@ -982,8 +983,9 @@ namespace Native
         // 826D8F48 (function 436 of an event)
         bool CheckActivate(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* originator, ScriptObject* instigator, bool test, const std::vector<int32_t>* outputs, bool first)
         {
-            if (Is(m, event, u"Engine.SeqEvent_Touch")) // 826D93E0
+            if (Is(m, event, u"Engine.SeqEvent_Touch")) // 826D93E0: it only ever looks
             {
+                test = true;
                 const auto any = [&](const char16_t* list) {
                     const ScriptArray& classes = Field<ScriptArray>(m, event, list);
                     for (int32_t i = 0; i < classes.count; i++)
@@ -1017,6 +1019,35 @@ namespace Native
             if (!test && Field<bool>(m, event, u"bEnabled"))
                 ActivateEvent(m, state, event, originator, instigator, outputs, first, false);
             return true;
+        }
+
+        // Who counts as touching: for some events the one who shot a projectile
+        ScriptObject* WhoTouches(ScriptMachine& m, ScriptObject& event, ScriptObject& other)
+        {
+            if (Field<bool>(m, event, u"bUseInstigator") && Is(m, other, u"Engine.Projectile"))
+                if (ScriptObject* who = Field<ScriptObject*>(m, other, u"Instigator"))
+                    return who;
+            return &other;
+        }
+
+        // 82BFF010, in front of 82BFEF70 and 82BFEFC0
+        bool IsAwaited(ScriptMachine& m, ScriptObject& event, ScriptObject& other)
+        {
+            const DefinitionId named = m.Program().Find(u"SHGame.SeqEvent_TouchNamed"), entity = m.Program().Find(u"SHGame.EntityBase");
+            if (!named || !m.Program().IsA(m.Use(&event)->type->id, named))
+                return true;
+            const std::u16string name = entity && m.Program().IsA(m.Use(&other)->type->id, entity) ? Folded(Field<std::u16string>(m, other, u"m_Name")) : std::u16string{};
+            const ScriptArray& names = Field<ScriptArray>(m, event, u"m_Names");
+            for (int32_t i = 0; i < names.count; i++)
+                if (Folded(reinterpret_cast<const std::u16string*>(names.data)[i]) == name)
+                    return true;
+            return false;
+        }
+
+        void RefuseSides(ScriptMachine& m, ScriptObject& event)
+        {
+            if (const DefinitionId sides = m.Program().Find(u"SHGame.SeqEvent_Touch2Sided"); sides && m.Program().IsA(m.Use(&event)->type->id, sides))
+                throw NotWritten("from which side something is touched"); // 82BFEDE8, 82BFEEB8
         }
 
         // 826D5A80: all steps that are due, and those that follow from them
@@ -1148,6 +1179,57 @@ namespace Native
     }
 
     // 826D63B8 (function 380 of a graph)
+    // 826D9860, 826D96F0, 82BFEF70
+    void Steps::TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other)
+    {
+        if (!IsAwaited(m, event, other))
+            return;
+        ScriptObject* who = WhoTouches(m, event, other);
+        if (!Field<bool>(m, event, u"bAllowDeadPawns") && Is(m, *who, u"Engine.Pawn") && Field<int32_t>(m, *who, u"Health") <= 0)
+            if (ScriptObject* controller = Field<ScriptObject*>(m, *who, u"Controller"); !controller || Field<bool>(m, *controller, u"bDeleteMe"))
+                return;
+        if (!CheckActivate(m, state, event, &actor, who, false, nullptr, false))
+            return;
+        if (LineHit hit; Field<bool>(m, event, u"bForceOverlapping") && !ActorsOverlap(m, state, *who, actor, hit, nullptr, nullptr, {}))
+            return;
+        RefuseSides(m, event);
+        const std::vector<int32_t> touched{ 0 };
+        ActivateEvent(m, state, event, &actor, who, &touched, false, false);
+        Append(m, event, u"TouchedList", who);
+    }
+
+    // 826D99B0, 826D97A0, 82BFEFC0
+    void Steps::TouchEnds(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other)
+    {
+        if (!IsAwaited(m, event, other))
+            return;
+        ScriptObject* who = WhoTouches(m, event, other);
+        ScriptArray& touched = Field<ScriptArray>(m, event, u"TouchedList");
+        int32_t at = 0;
+        while (at < touched.count && At(touched, at) != who)
+            at++;
+        if (at == touched.count)
+            return;
+        // The end counts even right after the beginning, and for others than players.
+        float& last = Field<float>(m, event, u"ActivationTime");
+        bool& only_players = Field<bool>(m, event, u"bPlayerOnly");
+        const float last_before = last;
+        const bool only_players_before = only_players;
+        last = 0.0f;
+        only_players = false;
+        const bool goes = CheckActivate(m, state, event, &actor, who, false, nullptr, false);
+        last = last_before;
+        only_players = only_players_before;
+        if (!goes)
+            return;
+        RefuseSides(m, event);
+        RemoveFromArray(ElementOf(m, event, u"TouchedList"), touched, at, 1);
+        std::vector<int32_t> outputs{ 1 };
+        if (touched.count == 0)
+            outputs.push_back(2);
+        ActivateEvent(m, state, event, &actor, who, &outputs, false, false);
+    }
+
     void UpdateSequence(ScriptMachine& m, EngineState& state, ScriptObject& graph, float seconds)
     {
         using namespace Steps;

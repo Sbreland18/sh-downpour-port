@@ -171,7 +171,7 @@ namespace Native
             if (!towards.empty())
                 Field<Rotator>(m, op, u"RotationValue") = ToRotator(*towards[0]);
             if (!towards.empty() || turns)
-                MoveActor(m, state, *target, {}, Field<Rotator>(m, op, u"RotationValue"), false);
+                MoveActor(m, state, *target, {}, Field<Rotator>(m, op, u"RotationValue"));
         }
 
         // 826E2A08

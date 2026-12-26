@@ -39,6 +39,7 @@ add_library(DownpourNative STATIC
     engine/level_start.cpp
     engine/mesh_checks.cpp
     engine/world_checks.cpp
+    engine/placing.cpp
     package/package.cpp
     package/settings_files.cpp
     script/definitions.cpp
@@ -107,6 +108,9 @@ add_test(NAME native_teleport COMMAND NativeTeleportTest)
 add_executable(NativeMeshChecksTest engine/mesh_checks_test.cpp)
 target_link_libraries(NativeMeshChecksTest PRIVATE DownpourNative)
 add_test(NAME native_mesh_checks COMMAND NativeMeshChecksTest)
+add_executable(NativeMovesTest engine/moves_test.cpp)
+target_link_libraries(NativeMovesTest PRIVATE DownpourNative)
+add_test(NAME native_moves COMMAND NativeMovesTest)
 add_executable(NativeComponentsTest engine/components_test.cpp)
 target_link_libraries(NativeComponentsTest PRIVATE DownpourNative)
 add_test(NAME native_components COMMAND NativeComponentsTest)

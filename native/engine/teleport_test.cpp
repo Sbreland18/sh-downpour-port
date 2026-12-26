@@ -35,7 +35,7 @@ namespace
         std::vector<Member> own{ One("Owner", root), One("Base", root), One("BaseSkelComponent", root), One("CollisionComponent", root), One("PhysicsVolume", root), One("PendingTouch", root), One("WorldInfo", root), Named("BaseBoneName"), t.Things("Attached"),
             t.Things("Components"), t.Things("AllComponents"), t.Things("Touching"), t.Things("Children"), t.Things("GeneratedEvents"), t.Things("LatentActions"), Of("Location", place), Of("RelativeLocation", place), Of("Velocity", place), Of("AngularVelocity", place),
             Of("Acceleration", place), Of("Floor", place), Of("DrawScale3D", place), Of("PrePivot", place), Of("Rotation", turns), Of("RelativeRotation", turns), Byte("Physics"), Byte("RemoteRole"), Byte("Role"), Byte("CollisionType"), Real("DrawScale"), Real("LastRenderTime") };
-        for (const char* name : { "bStatic", "bHidden", "bDeleteMe", "bNoDelete", "bNetDirty", "bMovable", "bWorldGeometry", "bHardAttach", "bIgnoreBaseRotation", "bCollideActors", "bCollideWorld", "bCollideWhenPlacing", "bBlockActors", "bNoEncroachCheck",
+        for (const char* name : { "bStatic", "bHidden", "bDeleteMe", "bNoDelete", "bNetDirty", "bMovable", "bCollideComplex", "bWorldGeometry", "bHardAttach", "bIgnoreBaseRotation", "bCollideActors", "bCollideWorld", "bCollideWhenPlacing", "bBlockActors", "bNoEncroachCheck",
                  "bCollideAsEncroacher", "bIgnoreEncroachers", "bJustTeleported", "bTearOff", "bPendingDelete", "bIsMoving", "bTickIsDisabled", "bShadowParented", "bAlwaysEncroachCheck", "bForceNetUpdate", "bStationary", "bProjTarget" })
             own.push_back(Flag(name));
         std::vector<std::pair<const char*, int32_t>> events;

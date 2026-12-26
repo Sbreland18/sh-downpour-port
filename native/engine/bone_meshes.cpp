@@ -7,6 +7,7 @@
 #include "poses.h"
 #include "sequences.h"
 #include "tree_copies.h"
+#include "world_checks.h"
 
 #include <algorithm>
 #include <cstring>
@@ -308,7 +309,7 @@ namespace Native
             on.NormalizeAxes();
             const Matrix to = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *one, u"RelativeRotation"), Field<Vector>(m, *one, u"RelativeLocation")) * on;
             const Vector at = Field<Vector>(m, *one, u"Location");
-            MoveActor(m, state, *one, { to.m[3][0] - at.x, to.m[3][1] - at.y, to.m[3][2] - at.z }, Field<bool>(m, *one, u"bIgnoreBaseRotation") ? Field<Rotator>(m, *one, u"Rotation") : to.ToRotator(), true);
+            MoveActor(m, state, *one, { to.m[3][0] - at.x, to.m[3][1] - at.y, to.m[3][2] - at.z }, Field<bool>(m, *one, u"bIgnoreBaseRotation") ? Field<Rotator>(m, *one, u"Rotation") : to.ToRotator(), kMoveWithoutBase);
             owner = Field<ScriptObject*>(m, c, u"Owner");
             if (!owner || Field<bool>(m, *owner, u"bDeleteMe"))
                 return;

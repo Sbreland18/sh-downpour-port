@@ -6,16 +6,16 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 74 |
-| Animation | 1,648 | 1,611 | 1,038 | 192 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 84 |
+| Animation | 1,648 | 1,611 | 1,038 | 193 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 55 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 143 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 58 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 153 |
 | Rendering | 1,669 | 1,258 | 679 | 18 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 181 |
-| Engine source files | 219 | 1,146 | 426 | 13 |
+| Engine source files | 219 | 1,146 | 426 | 16 |
 | Interface (Scaleform) | 891 | 654 | 386 | 13 |
-| World and levels | 524 | 664 | 340 | 14 |
+| World and levels | 524 | 664 | 340 | 35 |
 | Particles | 774 | 540 | 306 | 0 |
 | Input and control | 772 | 419 | 229 | 41 |
 | Online and network | 572 | 411 | 220 | 3 |
@@ -26,8 +26,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Saves | 260 | 193 | 109 | 1 |
 | Editor remains | 243 | 88 | 55 | 2 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 196 |
-| **All** | **18,443** | **47,650** | **16,576** | **1,280** |
+| Unplaced | 0 | 30,487 | 8,080 | 211 |
+| **All** | **18,443** | **47,650** | **16,576** | **1,343** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -46,6 +46,8 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 | The engine's script functions (`native/engine`) | 202 | `native_layouts` (`NativeScriptTest`), `native_engine` | See below |
 | Collision tree (`native/engine/collision_tree`) | 15 | `native_collision_tree`, `native_layouts` (`NativeScriptTest`) | See below |
 | Collisions with meshes (`native/engine/mesh_checks`, `world_checks`) | 42 | `native_mesh_checks`, `native_layouts` (`NativeScriptTest`) | See below |
+| Collisions with the ground (`native/engine/mesh_checks`, `world_checks`) | 17 | `native_mesh_checks`, `native_layouts` (`NativeScriptTest`) | See below |
+| Moving, touching and pushing (`native/engine/placing`, `actor_moves`, `actor_collision`, `world_checks`) | 45 | `native_moves`, `native_layouts` (`NativeScriptTest`) | See below |
 | The object class's script functions (`native/script/object_functions`) | 146 | `native_layouts` (`NativeScriptTest`) | 147 of the 149 written ones called directly with 100 sets of random parameters each, 0 differences. `&&` and `\|\|` only run as part of scripts |
 
 `NativeScriptTest` calls the title's own functions in the original script machine and in the native one, on the objects of a memory file of
@@ -74,9 +76,22 @@ in the tree is. Solid bodies, meshes with a box or capsule for a shape, decals, 
 Actors (`actor_moves.cpp`) are put somewhere (`SetLocation`), turned (`SetRotation`), removed (`Destroy`) and made (`Spawn`). A new object
 gets its own copies of its template's components, by the rules of the original: which ones it needs, what they are called and which values
 come from the class. The comparison of `Spawn` picks classes that scripts can make three times out of four; in 1,212 runs 287 actors with 29
-components were made, and the levels' lists of actors are compared too. Not written, and ending a run: anything with others close by, levels
-with walls, volumes, actors that push others, solid bodies, and the classes that do more at these moments
-(pawns, controllers, emitters, triggers, pickups and others).
+components were made, and the levels' lists of actors are compared too. Not written, and ending a run: levels with walls, solid bodies, and the
+classes that do more at these moments (pawns, controllers, emitters, triggers, pickups and others).
+
+An actor on its way (`MoveActor`) stops at what blocks it, touches what does not, and tells both. What stands on it comes along and is turned with
+it; if something cannot, all goes back. One that pushes moves others out of its way (`placing.cpp`), and may refuse to be where somebody is. An
+actor that is put somewhere looks for a free place close by first: up, down, or towards the free quarters of the place. Sliding follows one or two
+walls. The comparison does each of these with random actors near pawns, volumes, triggers and films' movers in three saved moments: 3,300 moves,
+places, slides, touches and searches, and none differs. Not written, and ending a run: stepping over something, solid bodies, water, skeletons
+and meshes that break. `NativeMovesTest` has about 80 checks on actors made there. 
+Of 143 errors put in on purpose the tests notice 55, and a short comparison (10 to 30 rounds) 37 more. The other 51 are open: some change nothing that shows,
+because the same is checked or done again elsewhere, but that was not proven for each.
+
+The ground of a level (Unreal's terrain) is a grid of heights cut into parts, each with a tree of boxes. Lines, moving boxes and boxes at rest go through that
+tree and meet the two triangles of each square, except where the ground has a hole. The bus level has ten such parts: 64,000 lines and 64,000 boxes at rest,
+47,000 of which meet something, give the same result as the original in every bit, with the material of the layer that counts most at that place. Of 33 errors
+put in on purpose the tests notice 18 and the comparison 11 more; the other 4 only leave out shortcuts.
 
 `DynamicLoadObject` reads nothing from the disc while the game plays: a level's packages are loaded as wholes, and the original only looks for
 what is there. The comparison gives it and `FindObject` paths of real objects most of the time (found in 501 of 1,999 and 1,006 of 1,997 runs).
@@ -87,8 +102,8 @@ data compares it with a plain search of 3,000 boxes in 4,000 rounds of thin line
 moved. Lines through the world (`world_checks.cpp`: `Trace`, `FastTrace`, `TraceComponent`, `PointCheckComponent`), the size of an actor and
 the searches for the ground and for touching actors use it. For the comparison it holds the 72 components of the main menu, and a third of the
 places lie near one of them: in 1,000 parameter sets `Trace` met something 154 times, `TraceComponent` 157 times and `PointCheckComponent` 103 times,
-with the same place, direction and time in every bit. Besides cylinders they meet meshes without bones.
-Brushes, skeletons, meshes that break, levels with walls and two actors that may touch end a run as not written. The number that a search leaves in each component (`Tag`) is not kept.
+with the same place, direction and time in every bit. Besides cylinders they meet meshes without bones and the
+shapes of volumes. Skeletons, meshes that break and levels with walls end a run as not written. The number that a search leaves in each component (`Tag`) is not kept.
 
 Meshes (`mesh_checks.cpp`) are met at their triangles, which lie in a tree of boxes, or at a few simple bodies made for them: balls, boxes,
 capsules and hulls. Lines have no width or are moving boxes; a box at rest gets the shortest way out. The comparison sends 40 of these at a time

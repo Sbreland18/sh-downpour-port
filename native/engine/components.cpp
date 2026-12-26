@@ -32,15 +32,21 @@ namespace Native
             Lights,   // the light around an actor; the renderer's matter
             Picture,  // can be drawn, without a size of its own
             Cylinder, // only for collisions
+            Brush,    // the shape of a volume
+            Mark,     // on the map, which does not follow it
             Mesh,
             Bones,    // a mesh with bones
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
-        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Fog || kind == Kind::Sound; }
+        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark; }
         Kind KindOf(ScriptMachine& m, ScriptObject& c)
         {
             if (Is(m, c, u"Engine.CylinderComponent"))
                 return Kind::Cylinder;
+            if (IsExactly(m, c, u"Engine.BrushComponent"))
+                return Kind::Brush;
+            if (Is(m, c, u"SHGame.SHMapComponent"))
+                return Kind::Mark;
             for (const char16_t* one : { u"Engine.StaticMeshComponent", u"Engine.BillboardMeshComponent", u"SHGame.SHFxLightningBoltComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Mesh;
@@ -417,6 +423,22 @@ namespace Native
             return true;
         }
 
+        // 825283B8
+        MeshBounds Around(const std::vector<Vector>& points)
+        {
+            Corners all;
+            for (const Vector& p : points)
+                all.Add(p, p);
+            MeshBounds r = all.any ? all.Around() : MeshBounds{};
+            r.radius = 0.0f;
+            for (const Vector& p : points)
+            {
+                const Vector away{ p.x - r.box.centre.x, p.y - r.box.centre.y, p.z - r.box.centre.z };
+                r.radius = Greatest(r.radius, std::sqrt(MulAdd(away.x, away.x, MulAdd(away.z, away.z, away.y * away.y))));
+            }
+            return r;
+        }
+
         // Function 360: how large it is.
         void Measure(ScriptMachine& m, const EngineState& state, ScriptObject& c, Kind kind)
         {
@@ -426,6 +448,12 @@ namespace Native
                 const Matrix& world = Field<Matrix>(m, c, u"LocalToWorld");
                 const float r = Field<float>(m, c, u"CollisionRadius"), h = Field<float>(m, c, u"CollisionHeight");
                 now = { { { world.m[3][0], world.m[3][1], world.m[3][2] }, { r, r, h } }, std::sqrt(MulAdd(r, r, MulAdd(h, h, r * r))) };
+            }
+            else if (kind == Kind::Brush) // 8251A288
+            {
+                const ScriptObject* model = Field<ScriptObject*>(m, c, u"Brush");
+                if (const auto it = state.brushes.find(model); it != state.brushes.end())
+                    now = Moved(Around(it->second), Field<Matrix>(m, c, u"LocalToWorld"));
             }
             else if (kind == Kind::Bones)
             {
@@ -474,6 +502,11 @@ namespace Native
                 return false;
             if (kind == Kind::Bones) // 8270A8F8
                 return Field<ScriptObject*>(m, c, u"SkeletalMesh") != nullptr;
+            if (kind == Kind::Brush) // 82519FD8
+            {
+                const ScriptObject* model = Field<ScriptObject*>(m, c, u"Brush");
+                return model && !model->pending_kill;
+            }
             if (kind != Kind::Mesh) // 824ABB08
                 return true;
             const ScriptObject* mesh = Field<ScriptObject*>(m, c, u"StaticMesh"); // 827460B8
@@ -490,6 +523,8 @@ namespace Native
         {
             if (kind == Kind::Lights && Field<bool>(m, c, u"bEnabled"))
                 throw NotWritten("a light environment entering or leaving");
+            if (kind == Kind::Mark)
+                throw NotWritten("a mark entering or leaving the map"); // 82ACDD58, 82ACDED0
         }
 
         // Function 292: 8244A420, 82746120, 824ABB40
@@ -741,6 +776,8 @@ namespace Native
     Matrix ScaledPlace(const Vector& scale, const Rotator& rotation, const Vector& place) { return Transform(scale, rotation, place); }
     Matrix BoneInWorld(ScriptMachine& m, ScriptObject& mesh, int32_t bone) { return BoneToWorld(m, mesh, bone); }
 
+    bool CanEnter(ScriptMachine& m, const EngineState& state, ScriptObject& component) { return Valid(m, state, component, KindOf(m, component)); }
+
     void PutInPlace(ScriptMachine& m, const EngineState& state, ScriptObject& c)
     {
         ScriptObject* const owner = OwnerOf(m, c);
@@ -768,6 +805,22 @@ namespace Native
         r.m[3] = { MulAdd(side, sw, less(y * cw * sp, sr, MulAdd(z * cw * cr, sp, less(x * cw, cp, at.x)))),
                    at.y - MulAdd(y * sw * sp, sr, less(z * cr * sw, sp, MulAdd(x * cp, sw, side * cw))), at.z - less(y * cp, sr, MulAdd(z * cp, cr, x * sp)), 1.0f };
         return r;
+    }
+
+    Matrix WorldToActor(ScriptMachine& m, ScriptObject& actor)
+    {
+        const Rotator& turn = Field<Rotator>(m, actor, u"Rotation");
+        const Vector &at = Field<Vector>(m, actor, u"Location"), &each = Field<Vector>(m, actor, u"DrawScale3D"), &pivot = Field<Vector>(m, actor, u"PrePivot");
+        const float all = 1.0f / Field<float>(m, actor, u"DrawScale");
+        const float sp = SinOfAngle(turn.pitch), cp = CosOfAngle(turn.pitch), sw = SinOfAngle(turn.yaw), cw = CosOfAngle(turn.yaw), sr = SinOfAngle(turn.roll), cr = CosOfAngle(turn.roll);
+        Matrix from, yaw, pitch, roll, scale, to;
+        from.m = { { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { -at.x, -at.y, -at.z, 1.0f } } };
+        yaw.m = { { { cw, -sw, 0.0f, 0.0f }, { sw, cw, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } }; // 823A63B0
+        pitch.m = { { { cp, 0.0f, -sp, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { sp, 0.0f, cp, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
+        roll.m = { { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, cr, sr, 0.0f }, { 0.0f, -sr, cr, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
+        scale.m = { { { all * (1.0f / each.x), 0.0f, 0.0f, 0.0f }, { 0.0f, (1.0f / each.y) * all, 0.0f, 0.0f }, { 0.0f, 0.0f, (1.0f / each.z) * all, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
+        to.m = { { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { pivot.x, pivot.y, pivot.z, 1.0f } } };
+        return from * (yaw * pitch * roll) * scale * to;
     }
 
     void AttachComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent)

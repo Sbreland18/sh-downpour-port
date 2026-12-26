@@ -76,6 +76,10 @@ namespace Native::Steps
 
     [[noreturn]] void Missing(ScriptMachine& m, ScriptObject& op);
 
+    // Functions 452 and 456 of an event that waits for a touch: `other` begins to touch the event's actor, or no longer does.
+    void TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other);
+    void TouchEnds(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other);
+
     // sequence_steps.cpp: the kinds of steps by the original's functions, or Missing
     void ActivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
     bool UpdateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);

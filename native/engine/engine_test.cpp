@@ -72,7 +72,7 @@ int main()
         own.push_back(v);
     for (const char* flag : { "bBegunPlay", "bJustTeleported", "bCollideWhenPlacing", "bNoEncroachCheck", "bNetTemporary", "bNoDelete", "bPendingDelete", "bTicked", "bShouldBaseAtStartup", "bComponentOutsideWorld", "bCallRigidBodyWakeEvents", "bIsMoving" })
         own.push_back({ flag, "BoolProperty" });
-    for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled", "bMovable", "bWorldGeometry", "bHardAttach", "bCollideActors", "bBlockActors", "bIgnoreEncroachers", "bCollideWorld", "bCollideAsEncroacher", "bProjTarget", "bShadowParented", "bForceOctreeSNFilter", "bComponentOutsideWorld" })
+    for (const char* flag : { "bStatic", "bHidden", "bDeleteMe", "bNetDirty", "bOnlyOwnerSee", "bTickIsDisabled", "bMovable", "bCollideComplex", "bWorldGeometry", "bHardAttach", "bCollideActors", "bBlockActors", "bIgnoreEncroachers", "bCollideWorld", "bCollideAsEncroacher", "bProjTarget", "bShadowParented", "bForceOctreeSNFilter", "bComponentOutsideWorld" })
         own.push_back({ flag, "BoolProperty" });
     build.Variables(cls, own, 0);
     int32_t ticks = 0;
@@ -353,7 +353,6 @@ int main()
         float radius = 0, height = 0;
         BoundingCylinder(machine, pillar, radius, height);
         Expect(size == Vector{ 50.0f, 50.0f, 100.0f } && height == 100.0f && radius > 70.7f && radius < 70.8f, "how large it is");
-        RefuseTouching(machine, state, pillar); // finds only itself
         flag(pillar, u"bCollideActors") = false;
         Expect(!WorldLine(machine, state, &one, {}, { 2000.0f, 0.0f, 0.0f }, {}, others).actor, "an actor without collision");
 

@@ -85,6 +85,8 @@ int main()
     for (const char* n : { "FogVolumeComponent", "LightEnvironment", "PreviousLightEnvironment", "ShadowParent", "BodyInstance" })
         own.push_back(one(n));
     const int32_t primitive = add("PrimitiveComponent", root, own);
+    add("Model", root, {});
+    add("BrushComponent", primitive, { one("Brush") });
     add("StaticMeshComponent", primitive, { one("StaticMesh"), list("LODData") });
     add("SkeletalMeshComponent", primitive, { one("SkeletalMesh"), one("PhysicsAsset"), one("PhysicsAssetInstance"), one("ParentAnimComponent"), list_of("SpaceBases", atom), list("ParentBoneMap", numbers), list("Attachments"),
                                                 whole("bForceRawOffset"), whole("bTransformFromAnimParent"), whole("bUseSingleBodyPhysics"), whole("FramesPhysicsAsleep"), flag("bRecentlyRendered"), flag("bConsiderAllBodiesForBounds"),
@@ -170,6 +172,24 @@ int main()
             yes(c, u"bNeedsUpdateTransform") = true;
             UpdateActorComponents(machine, state, cart);
         };
+
+        // The shape of a volume
+        {
+            ScriptObject &brush = component(u"Engine.BrushComponent"), &model = make(u"Engine.Model"), &yard = make(u"Engine.Actor");
+            at(yard, u"DrawScale3D") = { 1, 1, 1 }, size(yard, u"DrawScale") = 1.0f, at(yard, u"Location") = { 0, 50, 0 };
+            put(yard, u"Components", &brush);
+            AttachComponent(machine, state, brush, &yard, ActorToWorld(machine, yard));
+            Expect(!yes(brush, u"bAttached") && !CanEnter(machine, state, brush), "a volume without a shape stays out");
+            in(brush, u"Brush") = &model;
+            AttachComponent(machine, state, brush, &yard, ActorToWorld(machine, yard));
+            Expect(yes(brush, u"bAttached") && around(brush).box.extent.x == 262144.0f, "one without corners is everywhere");
+            state.brushes[&model] = { { -10, 0, 0 }, { 30, 0, 0 }, { 10, 40, 8 } };
+            yes(brush, u"bNeedsUpdateTransform") = true;
+            UpdateActorComponents(machine, state, yard);
+            Expect(is(brush, { 10, 70, 4 }, { 20, 20, 4 }, std::sqrt(816.0f)), "one with corners is around them");
+            model.pending_kill = true;
+            Expect(!CanEnter(machine, state, brush), "nor one whose shape is gone");
+        }
 
         // A mesh without bones, with bodies made for it
         ScriptObject &plain = component(u"Engine.StaticMeshComponent"), &mesh = make(u"Engine.StaticMesh"), &shape = make(u"Engine.KMeshProps");

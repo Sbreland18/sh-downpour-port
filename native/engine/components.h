@@ -7,6 +7,7 @@ namespace Native
 {
     // From an actor's space to the world's (823A61C0).
     Matrix ActorToWorld(ScriptMachine& m, ScriptObject& actor);
+    Matrix WorldToActor(ScriptMachine& m, ScriptObject& actor); // function 412: 823A66A0
 
     // Puts a component into the world for an actor, out of it, or where it belongs now. Each does nothing more than its kind needs.
     void AttachComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* owner, const Matrix& parent); // 824ABBD0
@@ -17,6 +18,7 @@ namespace Native
     void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* owner, const Matrix& parent); // 824AC0A8: enters, or what was marked
     Matrix ScaledPlace(const Vector& scale, const Rotator& rotation, const Vector& place); // 82464488
     Matrix BoneInWorld(ScriptMachine& m, ScriptObject& mesh, int32_t bone);                // 8270F928
+    bool CanEnter(ScriptMachine& m, const EngineState& state, ScriptObject& component); // function 316: whether there is anything of it to put into the world
     void PutInPlace(ScriptMachine& m, const EngineState& state, ScriptObject& mesh); // 82A98670: a mesh that moves its bones, where its actor is now, without telling anyone
     void UpdateActorComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor);                                         // function 792
 
@@ -31,5 +33,6 @@ namespace Native
 
     // A component of an actor from now on. 826C8A30
     void AttachToActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* c);
+    void FollowActor(ScriptMachine& m, EngineState& state, ScriptObject& actor); // function 284, 824AB558: its components are where it is now
     void RegisterAttaching(ScriptMachine& machine, EngineState& state);
 }

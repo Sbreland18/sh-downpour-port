@@ -187,7 +187,7 @@ int main()
     std::vector<Member> own{ one("Owner"), one("Base"), one("BaseSkelComponent"), one("CollisionComponent"), one("PhysicsVolume"), one("PendingTouch"), one("WorldInfo"), one("Instigator"), named("Tag"), named("BaseBoneName"), list("Attached"), list("Components", element("ComponentProperty", "Components_Element", root)), list("AllComponents"),
         list("Touching"), list("Children"), list("GeneratedEvents"), list("LatentActions"), place("Location"), place("RelativeLocation"), place("Velocity"), place("AngularVelocity"), place("Acceleration"), place("DrawScale3D"), place("PrePivot"), turn("Rotation"), turn("RelativeRotation"),
         byte("Physics"), byte("RemoteRole"), byte("Role"), byte("CollisionType"), real("DrawScale"), real("CreationTime"), real("LastRenderTime"), real("Glow"), place("Way"), flag("bOpen"), structured("Tint", vector) };
-    for (const char* name : { "bStatic", "bHidden", "bDeleteMe", "bNoDelete", "bTicked", "bNetDirty", "bMovable", "bWorldGeometry", "bHardAttach", "bIgnoreBaseRotation", "bCollideActors", "bCollideWorld", "bCollideWhenPlacing", "bBlockActors", "bNoEncroachCheck",
+    for (const char* name : { "bStatic", "bHidden", "bDeleteMe", "bNoDelete", "bTicked", "bNetDirty", "bMovable", "bCollideComplex", "bWorldGeometry", "bHardAttach", "bIgnoreBaseRotation", "bCollideActors", "bCollideWorld", "bCollideWhenPlacing", "bBlockActors", "bNoEncroachCheck",
              "bCollideAsEncroacher", "bIgnoreEncroachers", "bShouldBaseAtStartup", "bTearOff", "bPendingDelete", "bForceAllowKismetModification", "bIsMoving", "bTickIsDisabled", "bShadowParented", "bAlwaysEncroachCheck", "bForceNetUpdate" })
         own.push_back(flag(name));
     const int32_t actor = add("Actor", root, own, hears);

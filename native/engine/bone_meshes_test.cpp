@@ -57,7 +57,7 @@ namespace
 
         const int32_t actor = t.Class("Actor", root, with({ Of("Rotation", turns), Of("Location", place), Of("DrawScale3D", place), Of("PrePivot", place), Of("RelativeLocation", place), Of("RelativeRotation", turns), Of("Velocity", place), Real("DrawScale"), Byte("Physics"),
                 Named("BaseBoneName"), Byte("CollisionType") },
-            { "bStatic", "bTickIsDisabled", "bDeleteMe", "bCollideWorld", "bBlockActors", "bHidden", "bCollideActors", "bShadowParented", "bForceOctreeSNFilter", "bComponentOutsideWorld", "bIgnoreBaseRotation", "bHardAttach", "bMovable", "bWorldGeometry", "bNetDirty",
+            { "bStatic", "bTickIsDisabled", "bDeleteMe", "bCollideWorld", "bBlockActors", "bHidden", "bCollideActors", "bShadowParented", "bForceOctreeSNFilter", "bComponentOutsideWorld", "bIgnoreBaseRotation", "bHardAttach", "bMovable", "bCollideComplex", "bWorldGeometry", "bNetDirty",
               "bJustTeleported", "bNoEncroachCheck", "bCollideAsEncroacher", "bIsMoving", "bIgnoreEncroachers", "bProjTarget", "bCallRigidBodyWakeEvents" },
             { "Base", "BaseSkelComponent", "CollisionComponent", "PhysicsVolume", "WorldInfo", "Owner", "PendingTouch" }, { "Components", "AllComponents", "Attached", "Touching", "GeneratedEvents" }));
         const int32_t pawn = m.Add("Class", "Pawn", 0);

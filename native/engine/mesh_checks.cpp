@@ -2,6 +2,7 @@
 
 #include "scalar_math.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace Native
@@ -133,9 +134,10 @@ namespace Native
 
         // --- Triangles ---
 
+        using Corners = std::array<Vector, 3>;
+
         struct TriangleSearch
         {
-            const MeshShape& mesh;
             const Vector start, end, way, per; // in the mesh's own space
             const Vector extent;               // the box, in the world's
             Vector reach{};                    // half of the box around it in the mesh's
@@ -183,15 +185,14 @@ namespace Native
                 return between(start.x + way.x * when, low.x, high.x) && between(start.y + way.y * when, low.y, high.y) && between(start.z + way.z * when, low.z, high.z);
             }
 
-            Box Wider(const MeshNode& node) const { return { node.low - reach, node.high + reach }; }
-            const Vector& Corner(const MeshTriangle& t, size_t i) const { return mesh.points[t.corners[i]]; }
+            template<class Node>
+            Box Wider(const Node& node) const { return { node.low - reach, node.high + reach }; }
 
-            // 82754AD8
-            bool LineThrough(const MeshTriangle& t)
+            // 82754AD8; 82916030 for the ground
+            bool LineThrough(const Corners& v, uint16_t of, Order order = Order::YZX)
             {
-                const std::array<Vector, 3> v{ Corner(t, 0), Corner(t, 1), Corner(t, 2) };
                 const Vector n = Unit(Order::YZX, Cross(v[1] - v[2], v[0] - v[2]));
-                const float plane = Dot(Order::YZX, v[0], n), before = Dot(Order::YZX, start, n) - plane, after = Dot(Order::YZX, end, n) - plane;
+                const float plane = Dot(Order::YZX, v[0], n), before = Dot(order, start, n) - plane, after = Dot(Order::YZX, end, n) - plane;
                 if (before == after || (before < -0.001f && after < -0.001f) || (before > 0.001f && after > 0.001f))
                     return false;
                 const float when = -(before / (after - before));
@@ -206,14 +207,13 @@ namespace Native
                 }
                 time = when;
                 normal = n;
-                material = t.material;
+                material = of;
                 return true;
             }
 
             // 82520DA8, 82520C40
-            bool BoxThrough(const MeshTriangle& t)
+            bool BoxThrough(const Corners& v, uint16_t of)
             {
-                const std::array<Vector, 3> v{ Corner(t, 0), Corner(t, 1), Corner(t, 2) };
                 const std::array<Vector, 3> edges{ Unit(Order::ZXY, v[1] - v[0]), Unit(Order::YZX, v[2] - v[1]), Unit(Order::YZX, v[0] - v[2]) };
                 Meeting meeting;
                 const auto along = [&](const Vector& a, const Vector& b) {
@@ -257,14 +257,13 @@ namespace Native
                     return false;
                 time = when;
                 normal = n;
-                material = t.material;
+                material = of;
                 return true;
             }
 
             // 825CC348, 825CBCE8, 825CBC30, 825CBAB0
-            bool BoxTouches(const MeshTriangle& t)
+            bool BoxTouches(const Corners& v, uint16_t of)
             {
-                const std::array<Vector, 3> v{ Corner(t, 0), Corner(t, 1), Corner(t, 2) };
                 const std::array<Vector, 3> edges{ v[1] - v[0], v[2] - v[1], v[0] - v[2] };
                 float best = depth;
                 Vector way_out;
@@ -285,7 +284,7 @@ namespace Native
                     return false;
                 depth = best;
                 normal = way_out;
-                material = t.material;
+                material = of;
                 return true;
             }
 
@@ -303,6 +302,21 @@ namespace Native
                 return true;
             }
 
+            // 82667C68
+            template<class Node>
+            bool Has(const Node& node) const
+            {
+                const Box b = Wider(node);
+                const auto between = [](float p, float low, float high) { return !(p < low) && !(p > high); };
+                return between(start.x, b.centre.x, b.extent.x) && between(start.y, b.centre.y, b.extent.y) && between(start.z, b.centre.z, b.extent.z);
+            }
+        };
+
+        struct MeshSearch : TriangleSearch
+        {
+            const MeshShape& mesh;
+            Corners Of(const MeshTriangle& t) const { return { mesh.points[t.corners[0]], mesh.points[t.corners[1]], mesh.points[t.corners[2]] }; }
+
             // 82750488, 82750688
             bool Follow(const MeshNode& node, bool thin)
             {
@@ -310,7 +324,10 @@ namespace Native
                 if (node.leaf)
                 {
                     for (uint32_t i = node.second; i < uint32_t(node.second) + node.first && !(found && any); i++)
-                        found |= thin ? LineThrough(mesh.triangles[i]) : BoxThrough(mesh.triangles[i]);
+                    {
+                        const MeshTriangle& t = mesh.triangles[i];
+                        found |= thin ? LineThrough(Of(t), t.material) : BoxThrough(Of(t), t.material);
+                    }
                     return found;
                 }
                 struct Child
@@ -332,19 +349,13 @@ namespace Native
                 return found;
             }
 
-            // 82667C68, 82750AC0
-            bool Has(const MeshNode& node) const
-            {
-                const Box b = Wider(node);
-                const auto between = [](float p, float low, float high) { return !(p < low) && !(p > high); };
-                return between(start.x, b.centre.x, b.extent.x) && between(start.y, b.centre.y, b.extent.y) && between(start.z, b.centre.z, b.extent.z);
-            }
+            // 82750AC0
             bool Visit(const MeshNode& node)
             {
                 bool found = false;
                 if (node.leaf)
                     for (uint32_t i = node.second; i < uint32_t(node.second) + node.first; i++)
-                        found |= BoxTouches(mesh.triangles[i]);
+                        found |= BoxTouches(Of(mesh.triangles[i]), mesh.triangles[i].material);
                 else
                     for (const MeshNode* child : { &mesh.nodes[node.first], &mesh.nodes[node.second] })
                         if (Has(*child))
@@ -353,13 +364,93 @@ namespace Native
             }
         };
 
+        // The two triangles of each square are in a tree of boxes.
+        struct GroundSearch : TriangleSearch
+        {
+            const GroundPart& part;
+
+            // 82915DA0, 829164C0, 82916938. `test` for each triangle; the first that is found ends it if `one_will_do`.
+            template<class Test>
+            bool Squares(const GroundNode& node, bool one_will_do, const Test& test) const
+            {
+                const Ground& g = *part.ground;
+                const auto about = [&](int32_t x, int32_t y) { return g.places[size_t(std::clamp(y, 0, g.height - 1)) * size_t(g.width) + size_t(std::clamp(x, 0, g.width - 1))]; };
+                bool found = false;
+                for (int32_t y = node.parts[1]; y < node.parts[1] + node.parts[3]; y++)
+                    for (int32_t x = node.parts[0]; x < node.parts[0] + node.parts[2]; x++)
+                    {
+                        const int32_t at_x = part.x + x, at_y = part.y + y;
+                        if ((about(at_x - at_x % g.detail, at_y - at_y % g.detail) & 1) != 0)
+                            continue;
+                        const auto corner = [&](int32_t right, int32_t down) -> const Vector& { return part.points[size_t(y + down) * size_t(part.width + 1) + size_t(x + right)]; };
+                        const bool other_way = (about(at_x, at_y) & 2) != 0;
+                        found |= test(Corners{ corner(0, 0), corner(0, 1), other_way ? corner(1, 0) : corner(1, 1) });
+                        if (found && one_will_do)
+                            return true;
+                        found |= test(other_way ? Corners{ corner(1, 0), corner(0, 1), corner(1, 1) } : Corners{ corner(0, 0), corner(1, 1), corner(1, 0) });
+                        if (found && one_will_do)
+                            return true;
+                    }
+                return found;
+            }
+
+            // 82915C80, 82916330: the smaller boxes from the side that the line comes from
+            bool Follow(const GroundNode& node, bool thin)
+            {
+                if (node.leaf)
+                    return Squares(node, any, [&](const Corners& v) { return thin ? LineThrough(v, 0, Order::ZXY) : BoxThrough(v, 0); });
+                using Way = std::array<size_t, 4>;
+                const Way order = way.x > 0.0f ? (way.y > 0.0f ? Way{ 0, 1, 2, 3 } : Way{ 2, 0, 3, 1 }) : (way.y > 0.0f ? Way{ 1, 3, 0, 2 } : Way{ 3, 2, 1, 0 });
+                bool found = false;
+                float best = kFar;
+                for (const size_t i : order)
+                {
+                    if (node.parts[i] == GroundNode::kNone)
+                        continue;
+                    const GroundNode& child = part.nodes[node.parts[i]];
+                    if (float when; LineMeets(thin ? Box{ child.low, child.high } : Wider(child), when) && when < best && Follow(child, thin))
+                    {
+                        found = true;
+                        best = Least(best, time);
+                    }
+                    if (found && any)
+                        return true;
+                }
+                return found;
+            }
+
+            // 82916830
+            bool Visit(const GroundNode& node)
+            {
+                if (node.leaf)
+                    return Squares(node, false, [&](const Corners& v) { return BoxTouches(v, 0); });
+                bool found = false;
+                for (const uint16_t i : node.parts)
+                    if (i != GroundNode::kNone && Has(part.nodes[i]))
+                        found |= Visit(part.nodes[i]);
+                return found;
+            }
+        };
+
+        Vector Over(const Vector& way)
+        {
+            const auto over = [](float x) { return x == 0.0f ? 0.0f : 1.0f / x; };
+            return { over(way.x), over(way.y), over(way.z) };
+        }
+
+        // 82916DE0, 829171F8
+        GroundSearch SearchIn(const GroundPart& part, const Vector& start, const Vector& end, const Vector& extent, bool any)
+        {
+            const Vector way = end - start;
+            return { { start, end, way, Over(way), extent, extent, { Vector{ 1, 0, 0 }, Vector{ 0, 1, 0 }, Vector{ 0, 0, 1 } }, any }, part };
+        }
+
         // 8274FDD8, 8274FFF0
-        TriangleSearch SearchIn(const MeshShape& mesh, const Matrix& world, const Vector& start, const Vector& end, const Vector& extent, bool thin, bool any)
+        MeshSearch SearchIn(const MeshShape& mesh, const Matrix& world, const Vector& start, const Vector& end, const Vector& extent, bool thin, bool any)
         {
             const Matrix own = world.Inverse();
             const Vector from = Put(own, start, Order::YZX, Order::YZX, Order::YZX), to = Put(own, end, Order::YZX, Order::YZX, Order::YZX), way = to - from;
-            const auto over = [](float x) { return x == 0.0f ? 0.0f : 1.0f / x; };
-            TriangleSearch s{ mesh, from, to, way, { over(way.x), over(way.y), over(way.z) }, extent };
+            MeshSearch s{ { from, to, way, Over(way), extent }, mesh };
             s.any = any;
             if (!thin)
             {
@@ -377,6 +468,15 @@ namespace Native
             const float squared = Dot(length, turned, turned);
             const Vector r = squared > kSmall ? turned * float(1.0 / std::sqrt(double(squared))) : Vector{};
             return determinant < 0.0f ? -r : r;
+        }
+
+        // 829170B0: goes through a matrix that changes nothing but the sign of a zero
+        Vector GroundNormal(const Vector& n)
+        {
+            Matrix same;
+            for (size_t i = 0; i < 4; i++)
+                same.m[i][i] = 1.0f;
+            return WorldNormal(same, 1.0f, n, Order::YXZ, Order::YZX);
         }
 
         // --- Bodies ---
@@ -849,7 +949,7 @@ namespace Native
     bool TrianglesOnLine(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit)
     {
         const bool thin = IsZero(extent);
-        TriangleSearch s = SearchIn(mesh, world, start, end, extent, thin, any);
+        MeshSearch s = SearchIn(mesh, world, start, end, extent, thin, any);
         const MeshNode& root = mesh.nodes.front();
         float when = 0.0f;
         if (!s.LineMeets(thin ? Box{ root.low, root.high } : s.Wider(root), when) || !s.Follow(root, thin))
@@ -862,7 +962,7 @@ namespace Native
 
     bool TrianglesInBox(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& centre, const Vector& extent, Vector& place, Vector& normal, int32_t& material)
     {
-        TriangleSearch s = SearchIn(mesh, world, centre, centre, extent, false, false);
+        MeshSearch s = SearchIn(mesh, world, centre, centre, extent, false, false);
         const MeshNode& root = mesh.nodes.front();
         if (!s.Has(root) || !s.Visit(root))
             return false;
@@ -871,6 +971,51 @@ namespace Native
         normal.Normalize(kSmall);
         material = s.material;
         return true;
+    }
+
+    // The part of 82917E30 for a tree of boxes
+    bool GroundOnLine(const GroundPart& part, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit)
+    {
+        if (part.nodes.empty())
+            return false;
+        const bool thin = IsZero(extent);
+        GroundSearch s = SearchIn(part, start, end, extent, any);
+        const GroundNode& root = part.nodes.front();
+        float when = 0.0f;
+        if (!s.LineMeets(thin ? Box{ root.low, root.high } : s.Wider(root), when) || !s.Follow(root, thin))
+            return false;
+        hit.time = s.time;
+        hit.normal = GroundNormal(s.normal);
+        return true;
+    }
+
+    // 82917480
+    bool GroundInBox(const GroundPart& part, const Vector& centre, const Vector& extent, Vector& place, Vector& normal)
+    {
+        if (part.nodes.empty())
+            return false;
+        GroundSearch s = SearchIn(part, centre, centre, extent, false);
+        const GroundNode& root = part.nodes.front();
+        if (!s.Has(root) || !s.Visit(root))
+            return false;
+        place = centre + s.normal * s.depth;
+        normal = GroundNormal(s.normal);
+        return true;
+    }
+
+    const Ground::Layer* LayerAt(const GroundPart& part, const Vector& place)
+    {
+        const Ground& g = *part.ground;
+        const size_t x = size_t(std::clamp(WholeNumber(place.x + 0.5f) + part.x, 0, g.width - 1)), y = size_t(std::clamp(WholeNumber(place.y + 0.5f) + part.y, 0, g.height - 1));
+        const Ground::Layer* most = nullptr;
+        uint8_t weight = 0;
+        for (const Ground::Layer& layer : g.layers)
+            if (const uint8_t own = layer.weights[y * size_t(layer.width) + x]; own > weight)
+            {
+                weight = own;
+                most = &layer;
+            }
+        return most;
     }
 
     bool BodiesOnLine(ScriptMachine& m, const Members& bodies, const Matrix& world, const Vector& scale, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit)

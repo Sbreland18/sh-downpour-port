@@ -2,6 +2,7 @@
 
 #include "mesh_checks.h"
 #include "scalar_math.h"
+#include "sorting.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,47 +19,92 @@ namespace Native
         bool IsZero(const Vector& v) { return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f; }
         float Limited(float t) { return t < 0.0f ? 0.0f : t < 1.0f ? t : 1.0f; }
 
-        // An actor that pushes others out of its way.
-        bool Pushes(ScriptMachine& m, ScriptObject& a)
-        {
-            const uint8_t physics = Field<uint8_t>(m, a, u"Physics");
-            return Field<bool>(m, a, u"bCollideActors") && (physics == kRigidBody || physics == kInterpolating || Field<bool>(m, a, u"bCollideAsEncroacher"));
-        }
-
-        // Function 368 of an actor: 824A8A40, 824A8A98, 824A8AD0, 824A8B40
+        // Function 368 of an actor: 824A8A40, 824A8A98, 824A8AD0, 824A8B40, 824A8C00, 82C19FA8, 82B31240, 82B48D30
         bool Ignores(ScriptMachine& m, ScriptObject& a, ScriptObject& other)
         {
             if (Is(m, a, u"Engine.BlockingVolume") && !Is(m, a, u"GameFramework.GameCameraBlockingVolume"))
                 return Is(m, other, u"Engine.Projectile");
-            for (const char16_t* own : { u"Engine.Projectile", u"Engine.KActorFromStatic", u"Engine.KAsset", u"GameFramework.GameCameraBlockingVolume", u"SHGame.PushableObject", u"SHGame.SHPlayerCamera", u"SHGame.SHPawn" })
-                if (const DefinitionId id = m.Program().Find(own); id && m.Program().IsA(a.type->id, id))
+            const auto is = [&](const char16_t* cls) {
+                const DefinitionId id = m.Program().Find(cls);
+                return id && m.Program().IsA(m.Use(&a)->type->id, id);
+            };
+            for (const char16_t* own : { u"Engine.KActorFromStatic", u"Engine.KAsset", u"GameFramework.GameCameraBlockingVolume", u"SHGame.SHPawnMinerBase" })
+                if (is(own))
                     throw NotWritten("whether a special actor blocks another");
+            if (is(u"SHGame.PushableObject"))
+                return Field<ScriptObject*>(m, a, u"m_Manipulator") == &other;
+            if (is(u"SHGame.SHPlayerCamera"))
+                if (ScriptObject* player = Field<ScriptObject*>(m, a, u"PCOwner"); !player || Field<ScriptObject*>(m, *player, u"Pawn") == &other)
+                {
+                    if (!player)
+                        throw ScriptError("a player's camera without a player");
+                    return true;
+                }
+            if (is(u"SHGame.SHPawn"))
+            {
+                const auto thinks = [&](ScriptObject& pawn) {
+                    ScriptObject* controller = Field<ScriptObject*>(m, pawn, u"Controller");
+                    return controller && Is(m, *controller, u"SHGame.SHAIController");
+                };
+                if (Is(m, other, u"SHGame.SHPawn") && thinks(a) && thinks(other)) // function 1416
+                    throw NotWritten("whether two characters know each other");
+                if (ScriptObject* mesh = Field<ScriptObject*>(m, a, u"Mesh"); mesh && Is(m, *mesh, u"OurGameAnim.AnimSkelMeshComponent")) // 82A98710
+                {
+                    if (Field<bool>(m, *mesh, u"bTerminated") && Is(m, other, u"Engine.Pawn"))
+                        return true;
+                    const ScriptArray &actors = Field<ScriptArray>(m, *mesh, u"IgnoreBlockingActors"), &classes = Field<ScriptArray>(m, *mesh, u"IgnoreBlockingClasses");
+                    for (int32_t i = 0; i < actors.count; i++)
+                        if (reinterpret_cast<ScriptObject**>(actors.data)[i] == &other)
+                            return true;
+                    for (int32_t i = 0; i < classes.count; i++)
+                        if (ScriptObject* cls = reinterpret_cast<ScriptObject**>(classes.data)[i]; cls && m.Program().IsA(m.Use(&other)->type->id, cls->stored))
+                            return true;
+                }
+            }
             const bool body = Field<uint8_t>(m, a, u"Physics") == kRigidBody, other_body = Field<uint8_t>(m, other, u"Physics") == kRigidBody;
             if (body && Is(m, a, u"Engine.Pawn") && Field<bool>(m, other, u"bIgnoreRigidBodyPawns"))
                 return true;
             if (other_body && Is(m, a, u"Engine.PlayerController") && !Is(m, other, u"Engine.Pawn"))
                 throw NotWritten("whether a player's camera ignores a solid body");
-            return Field<bool>(m, a, u"bIgnoreEncroachers") && Pushes(m, other);
+            if (Field<bool>(m, a, u"bIgnoreEncroachers") && Pushes(m, other))
+                return true;
+            return is(u"Engine.Projectile") && !Field<bool>(m, a, u"bBlockedByInstigator") && Field<ScriptObject*>(m, a, u"Instigator") == &other;
         }
+    }
 
-        // 824A88A8: whether `b`, met at `component`, stops `a`.
-        bool Stops(ScriptMachine& m, ScriptObject& a, ScriptObject& b, ScriptObject* component)
+    bool Pushes(ScriptMachine& m, ScriptObject& a)
+    {
+        const uint8_t physics = Field<uint8_t>(m, a, u"Physics");
+        return Field<bool>(m, a, u"bCollideActors") && (physics == kRigidBody || physics == kInterpolating || Field<bool>(m, a, u"bCollideAsEncroacher"));
+    }
+
+    bool Stops(ScriptMachine& m, ScriptObject& a, ScriptObject& b, ScriptObject* component)
+    {
+        if (component && !Field<bool>(m, *component, u"BlockActors"))
+            return false;
+        const auto world = [&](ScriptObject& o) { return Is(m, o, u"Engine.Brush"); }; // function 716
+        const auto blocks = [&](ScriptObject& o) { return Field<bool>(m, o, u"bBlockActors"); };
+        const auto in_world = [&](ScriptObject& o) { return Field<bool>(m, o, u"bCollideWorld"); };
+        if (!Field<bool>(m, b, u"bWorldGeometry"))
         {
-            if (component && !Field<bool>(m, *component, u"BlockActors"))
+            if (Ignores(m, b, a) || Ignores(m, a, b))
                 return false;
-            const auto world = [&](ScriptObject& o) { return Is(m, o, u"Engine.Brush"); }; // function 716
-            const auto blocks = [&](ScriptObject& o) { return Field<bool>(m, o, u"bBlockActors"); };
-            const auto in_world = [&](ScriptObject& o) { return Field<bool>(m, o, u"bCollideWorld"); };
-            if (!Field<bool>(m, b, u"bWorldGeometry"))
-            {
-                if (Ignores(m, b, a) || Ignores(m, a, b))
-                    return false;
-                if (!world(b) && !Pushes(m, b))
-                    return world(a) || Pushes(m, a) ? in_world(b) && blocks(a) : blocks(b) && blocks(a);
-            }
-            return in_world(a) && blocks(b);
+            if (!world(b) && !Pushes(m, b))
+                return world(a) || Pushes(m, a) ? in_world(b) && blocks(a) : blocks(b) && blocks(a);
         }
+        return in_world(a) && blocks(b);
+    }
 
+    bool StandsOn(ScriptMachine& m, ScriptObject* actor, const ScriptObject* base)
+    {
+        for (; actor; actor = Field<ScriptObject*>(m, *actor, u"Base"))
+            if (actor == base)
+                return true;
+        return false;
+    }
+
+    namespace
+    {
         // Function 420 of an actor: whether a line with these flags looks at it at all.
         bool Looks(ScriptMachine& m, ScriptObject& actor, ScriptObject& component, ScriptObject* source, uint32_t flags)
         {
@@ -206,9 +252,10 @@ namespace Native
         }
 
         // 8244D390, 8244D200: whether a box and an upright cylinder share a place.
-        bool CylinderOverlaps(ScriptMachine& m, ScriptObject& component, const Vector& centre, const Vector& extent)
+        bool CylinderOverlaps(ScriptMachine& m, ScriptObject& component, const Vector& centre, const Vector& extent, LineHit* hit)
         {
-            if (!Field<ScriptObject*>(m, component, u"Owner"))
+            ScriptObject* owner = Field<ScriptObject*>(m, component, u"Owner");
+            if (!owner)
                 return false;
             const Vector c = Origin(m, component);
             const float z = c.z - centre.z, height = extent.z + Field<float>(m, component, u"CollisionHeight"), radius = Field<float>(m, component, u"CollisionRadius");
@@ -216,7 +263,126 @@ namespace Native
                 return false;
             const auto beyond = [](float at, float low, float high) { return at < low ? at - low : at > high ? at - high : 0.0f; };
             const float x = beyond(c.x, centre.x - extent.x, extent.x + centre.x), y = beyond(c.y, centre.y - extent.y, extent.y + centre.y);
-            return !(std::sqrt(MulAdd(y, y, x * x)) > radius);
+            const bool in_x = !(c.x < centre.x - extent.x) && !(c.x > extent.x + centre.x), in_y = !(c.y < centre.y - extent.y) && !(c.y > extent.y + centre.y);
+            float depth = 0x1.ff933cp127f;
+            Vector out;
+            if (in_x && in_y) // the axis is in the box: the nearest side
+            {
+                const auto side = [&](float far, const Vector& way) {
+                    if (far < depth)
+                    {
+                        depth = far;
+                        out = way;
+                    }
+                };
+                side(extent.x + centre.x - c.x, { 1.0f, 0.0f, 0.0f });
+                side(c.x - (centre.x - extent.x), { -1.0f, 0.0f, 0.0f });
+                side(extent.y + centre.y - c.y, { 0.0f, 1.0f, 0.0f });
+                side(c.y - (centre.y - extent.y), { 0.0f, -1.0f, 0.0f });
+                depth += radius;
+            }
+            else
+            {
+                const float far = std::sqrt(MulAdd(y, y, x * x)), scale = 1.0f / far;
+                if (far > radius)
+                    return false;
+                depth = radius - far;
+                out = { scale * x, scale * y, 0.0f };
+            }
+            if (!hit)
+                return true;
+            hit->actor = owner;
+            hit->component = &component;
+            const Vector from{ centre.x - c.x, centre.y - c.y, centre.z - c.z };
+            const float squared = MulAdd(from.x, from.x, MulAdd(from.z, from.z, from.y * from.y));
+            float up = from.z;
+            if (squared != 1.0f)
+                up = squared < kSmall ? 0.0f : float(1.0 / std::sqrt(double(squared))) * from.z;
+            if (up < -0.5f)
+            {
+                hit->normal = { 0.0f, 0.0f, -1.0f };
+                hit->location = { centre.x, centre.y, centre.z + (-from.z - height) };
+            }
+            else if (up > 0.5f)
+            {
+                hit->normal = { 0.0f, 0.0f, 1.0f };
+                hit->location = { centre.x, centre.y, centre.z - (from.z - height) };
+            }
+            else
+            {
+                hit->normal = out;
+                hit->location = { centre.x - out.x * depth, centre.y - out.y * depth, centre.z - out.z * depth };
+            }
+            return true;
+        }
+
+        // 8244A048: a component's scale, and its matrix without it
+        Vector TakeOwnScale(ScriptMachine& m, ScriptObject& component, Matrix& world)
+        {
+            const float all = Field<float>(m, component, u"Scale");
+            const Vector each = Field<Vector>(m, component, u"Scale3D");
+            Vector scale{ each.x * all, each.y * all, each.z * all };
+            if (ScriptObject* owner = Field<ScriptObject*>(m, component, u"Owner"); owner && !Field<bool>(m, component, u"AbsoluteScale"))
+            {
+                const float draw = Field<float>(m, *owner, u"DrawScale");
+                const Vector draw3 = Field<Vector>(m, *owner, u"DrawScale3D");
+                scale = { scale.x * (draw3.x * draw), scale.y * (draw3.y * draw), scale.z * (draw3.z * draw) };
+            }
+            constexpr float kNone = 0x1.a36e2ep-14f; // 0.0001
+            world = {};
+            if (std::fabs(scale.x) < kNone && std::fabs(scale.y) < kNone && std::fabs(scale.z) < kNone)
+            {
+                for (size_t i = 0; i < 4; i++)
+                    world.m[i][i] = 1.0f;
+                return scale;
+            }
+            world = Field<Matrix>(m, component, u"LocalToWorld");
+            const float by[3] = { 1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z };
+            for (size_t row = 0; row < 3; row++)
+                for (size_t i = 0; i < 3; i++)
+                    world.m[row][i] *= by[row];
+            return scale;
+        }
+
+        // 8251A020
+        bool BrushLine(ScriptMachine& m, ScriptObject& component, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit)
+        {
+            if ((flags & kTraceComplex) != 0 && !Field<bool>(m, component, u"bBlockComplexCollisionTrace"))
+                return false;
+            Matrix world;
+            const Vector scale = TakeOwnScale(m, component, world);
+            ShapeHit met;
+            if (!BodiesOnLine(m, Inside(m, component, u"BrushAggGeom"), world, scale, start, end, extent, (flags & kTraceStopAtAnyHit) != 0, met))
+                return false;
+            const Vector way{ end.x - start.x, end.y - start.y, end.z - start.z };
+            const float a_little = 1.0f / std::sqrt(MulAdd(way.x, way.x, MulAdd(way.y, way.y, way.z * way.z)));
+            hit = {};
+            hit.time = Limited((flags & kTraceExactTime) != 0 ? met.time : met.time - (a_little * 0.1f > 0.1f ? a_little * 0.1f : a_little > 0.1f ? 0.1f : a_little));
+            hit.normal = met.normal;
+            hit.inside = met.inside;
+            hit.location = { way.x * hit.time + start.x, way.y * hit.time + start.y, way.z * hit.time + start.z };
+            hit.actor = Field<ScriptObject*>(m, component, u"Owner");
+            hit.component = &component;
+            hit.phys_material = Field<ScriptObject*>(m, component, u"PhysMaterialOverride");
+            return true;
+        }
+
+        // 8251A1D0
+        bool BrushOverlaps(ScriptMachine& m, ScriptObject& component, const Vector& centre, const Vector& extent, uint32_t flags, LineHit* hit)
+        {
+            if ((flags & kTraceComplex) != 0)
+                return false;
+            Matrix world;
+            const Vector scale = TakeOwnScale(m, component, world);
+            LineHit met;
+            if (!BodiesInBox(m, Inside(m, component, u"BrushAggGeom"), world, scale, centre, extent, met.location, met.normal))
+                return false;
+            met.component = &component;
+            met.actor = Field<ScriptObject*>(m, component, u"Owner");
+            met.phys_material = Field<ScriptObject*>(m, component, u"PhysMaterialOverride");
+            if (hit)
+                *hit = met;
+            return true;
         }
 
         // 82745870: the material of one of a mesh's parts
@@ -343,22 +509,87 @@ namespace Native
         }
 
         // The kinds of components that something can run into.
+        const GroundPart& GroundOf(const EngineState& state, const ScriptObject& component)
+        {
+            const auto part = state.ground_parts.find(&component);
+            if (part == state.ground_parts.end())
+                throw NotWritten("ground that is not loaded");
+            return part->second;
+        }
+
+        // 82917E30. Ground without a tree of boxes is met by nothing while the game is played.
+        bool GroundLine(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit)
+        {
+            const GroundPart& part = GroundOf(state, component);
+            if (part.nodes.empty() && IsZero(extent) && !state.playing)
+                throw NotWritten("ground without its tree of boxes in the editor");
+            ShapeHit met;
+            if (!GroundOnLine(part, start, end, extent, (flags & kTraceStopAtAnyHit) != 0, met))
+                return false;
+            const Vector way{ end.x - start.x, end.y - start.y, end.z - start.z };
+            const float length = std::sqrt(MulAdd(way.y, way.y, MulAdd(way.x, way.x, way.z * way.z)));
+            const float a_tenth = 0.1f / length, four = 4.0f / length;
+            hit = {};
+            hit.time = Limited((flags & kTraceExactTime) != 0 ? met.time : met.time - (a_tenth > 0.1f ? a_tenth : four > 0.1f ? 0.1f : four));
+            hit.normal = met.normal;
+            hit.location = { way.x * hit.time + start.x, way.y * hit.time + start.y, way.z * hit.time + start.z };
+            hit.actor = Field<ScriptObject*>(m, component, u"Owner");
+            hit.component = &component;
+            if ((flags & kTraceMaterial) != 0)
+            {
+                const Matrix own = Field<Matrix>(m, component, u"LocalToWorld").Inverse();
+                const auto along = [&](size_t k) { return MulAdd(own.m[1][k], hit.location.y, MulAdd(own.m[0][k], hit.location.x, own.m[2][k] * hit.location.z)) + own.m[3][k]; };
+                if (const Ground::Layer* layer = LayerAt(part, { along(0), along(1), along(2) }); layer && layer->material)
+                    if (ScriptObject* material = Field<ScriptObject*>(m, *layer->material, u"Material"))
+                    {
+                        hit.material = material;
+                        hit.phys_material = Is(m, *material, u"Engine.Material") ? Field<ScriptObject*>(m, *material, u"PhysMaterial") : nullptr; // 8241A528
+                    }
+            }
+            return true;
+        }
+
+        bool GroundOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, LineHit* hit)
+        {
+            LineHit met;
+            if (!GroundInBox(GroundOf(state, component), centre, extent, met.location, met.normal))
+                return false;
+            met.time = std::numeric_limits<float>::max(); // left from the search
+            met.actor = Field<ScriptObject*>(m, component, u"Owner");
+            met.component = &component;
+            if (hit)
+                *hit = met;
+            return true;
+        }
+
         enum class Shape
         {
             Nothing,
             Cylinder,
             Mesh,
+            Brush,
+            Ground,
             Other,
         };
         Shape ShapeOf(ScriptMachine& m, ScriptObject& component)
         {
             if (Is(m, component, u"Engine.CylinderComponent"))
                 return Shape::Cylinder;
-            for (const char16_t* own : { u"Engine.FracturedStaticMeshComponent", u"Engine.InstancedStaticMeshComponent", u"Engine.SkeletalMeshComponent", u"Engine.BrushComponent", u"Engine.FluidSurfaceComponent",
-                                         u"Engine.TerrainComponent", u"Engine.ModelComponent", u"Engine.LandscapeHeightfieldCollisionComponent", u"Engine.ApexStaticDestructibleComponent" })
+            if (Is(m, component, u"Engine.BrushComponent"))
+                return Shape::Brush;
+            if (Is(m, component, u"Engine.TerrainComponent"))
+                return Shape::Ground;
+            for (const char16_t* own : { u"Engine.FracturedStaticMeshComponent", u"Engine.InstancedStaticMeshComponent", u"Engine.SkeletalMeshComponent", u"Engine.FluidSurfaceComponent",
+                                         u"Engine.ModelComponent", u"Engine.LandscapeHeightfieldCollisionComponent", u"Engine.ApexStaticDestructibleComponent" })
                 if (Is(m, component, own))
                     return Shape::Other;
             return Is(m, component, u"Engine.StaticMeshComponent") ? Shape::Mesh : Shape::Nothing;
+        }
+
+        std::string KindName(ScriptMachine& m, ScriptObject& component)
+        {
+            const std::u16string name = m.Program().Name(m.Use(&component)->type->id);
+            return std::string(name.begin(), name.end());
         }
 
         Box BoundsOf(ScriptMachine& m, ScriptObject& component)
@@ -438,8 +669,10 @@ namespace Native
             if ((flags & kTraceMapCylinders) == 0 && Is(m, component, u"SHGame.MapCylinderComponent")) // 82C6F640
                 return false;
             return CylinderLine(m, component, start, end, extent, flags, hit);
+        case Shape::Brush: return BrushLine(m, component, start, end, extent, flags, hit);
         case Shape::Mesh: return MeshLine(m, state, component, start, end, extent, flags, hit);
-        case Shape::Other: throw NotWritten("a line through a special component");
+        case Shape::Ground: return GroundLine(m, state, component, start, end, extent, flags, hit);
+        case Shape::Other: throw NotWritten("a line through a special component: " + KindName(m, component));
         default: return false; // 82A84CA8
         }
     }
@@ -448,39 +681,48 @@ namespace Native
     {
         switch (ShapeOf(m, component))
         {
-        case Shape::Cylinder:
-            if (hit)
-                throw NotWritten("the way out of a cylinder");
-            return CylinderOverlaps(m, component, centre, extent);
+        case Shape::Cylinder: return CylinderOverlaps(m, component, centre, extent, hit);
+        case Shape::Brush: return BrushOverlaps(m, component, centre, extent, flags, hit);
         case Shape::Mesh: return MeshOverlaps(m, state, component, centre, extent, flags, hit);
-        case Shape::Other: throw NotWritten("a place in a special component");
+        case Shape::Ground: return GroundOverlaps(m, state, component, centre, extent, hit);
+        case Shape::Other: throw NotWritten("a place in a special component: " + KindName(m, component));
         default: return false;
         }
     }
 
-    // 825FB420, 825FB958, 82677FF8, 826786D8
+    namespace
+    {
+        void RefuseWalls(const EngineState& state, uint32_t flags, const char* what)
+        {
+            if ((flags & kTraceLevel) != 0)
+                for (const Level& level : state.levels)
+                    if (level.has_walls)
+                        throw NotWritten(what);
+        }
+
+        // Whether a line meets something that counts: 82677FF8, 826786D8
+        std::optional<LineHit> Meets(ScriptMachine& m, EngineState& state, ScriptObject* source, ScriptObject& c, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags)
+        {
+            ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
+            if (!owner || !Field<bool>(m, c, IsZero(extent) ? u"BlockZeroExtent" : u"BlockNonZeroExtent") || !Field<bool>(m, c, u"CollideActors") || !Field<bool>(m, *owner, u"bCollideActors") ||
+                Belong(m, source, owner) || !Looks(m, *owner, c, source, flags))
+                return {};
+            LineHit hit;
+            return ComponentLine(m, state, c, start, end, extent, flags, hit) ? std::optional(hit) : std::nullopt;
+        }
+    }
+
+    // 825FB420, 825FB958
     LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags)
     {
         if ((flags & kTraceShadowCast) != 0)
             throw NotWritten("a line for shadows");
-        if ((flags & kTraceLevel) != 0)
-            for (const Level& level : state.levels)
-                if (level.has_walls)
-                    throw NotWritten("a line through a level's walls");
-        const bool thin = IsZero(extent);
+        RefuseWalls(state, flags, "a line through a level's walls");
         std::optional<LineHit> first;
-        const auto test = [&](ScriptObject& c) -> std::optional<LineHit> {
-            ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
-            if (!owner || !Field<bool>(m, c, thin ? u"BlockZeroExtent" : u"BlockNonZeroExtent") || !Field<bool>(m, c, u"CollideActors") || !Field<bool>(m, *owner, u"bCollideActors") || Belong(m, source, owner) ||
-                !Looks(m, *owner, c, source, flags))
-                return {};
-            LineHit hit;
-            return ComponentLine(m, state, c, start, end, extent, flags, hit) ? std::optional(hit) : std::nullopt;
-        };
         const bool any = (flags & kTraceStopAtAnyHit) != 0;
-        if (thin)
+        if (IsZero(extent))
             state.tree.AlongLine(start, end, [&](ScriptObject& c) -> CollisionTree::Answer {
-                const auto hit = test(c);
+                const auto hit = Meets(m, state, source, c, start, end, extent, flags);
                 if (!hit)
                     return {};
                 if (!first || hit->time < first->time)
@@ -489,7 +731,7 @@ namespace Native
             });
         else
             state.tree.AlongLine(start, end, extent, [&](ScriptObject& c) {
-                const auto hit = test(c);
+                const auto hit = Meets(m, state, source, c, start, end, extent, flags);
                 if (hit && (!first || hit->time <= first->time)) // of two at the same time the original takes the later one
                     first = hit;
                 return hit && any;
@@ -499,11 +741,177 @@ namespace Native
         return first.value_or(LineHit{});
     }
 
-    // 8267AD68, 82678A80: what the actor's components would touch.
-    void RefuseTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags)
     {
-        constexpr uint32_t kFlags = 0x209F;
+        constexpr uint32_t kAnyObject = 0x209B;
+        if ((flags & (kTraceShadowCast | kTraceStopAtAnyHit)) != 0)
+            throw NotWritten("all that is along a special line");
+        RefuseWalls(state, flags, "all that is along a line through a level's walls");
+        std::vector<LineHit> hits;
+        if ((flags & kAnyObject) == 0)
+            return hits;
+        const auto test = [&](ScriptObject& c) {
+            if (const auto hit = Meets(m, state, source, c, start, end, extent, flags))
+                hits.push_back(*hit);
+        };
+        if (IsZero(extent))
+            state.tree.AlongLine(start, end, [&](ScriptObject& c) -> CollisionTree::Answer {
+                test(c);
+                return {};
+            });
+        else
+            state.tree.AlongLine(start, end, extent, [&](ScriptObject& c) {
+                test(c);
+                return false;
+            });
+        std::reverse(hits.begin(), hits.end()); // the original puts each in front
+        constexpr size_t kMost = 64;
+        if (hits.size() > kMost)
+            hits.resize(kMost);
+        SortAsOriginal(hits, 0, std::ptrdiff_t(hits.size()) - 1, [](const LineHit& a, const LineHit& b) { // 826058B0
+            return a.time < b.time ? -1 : a.time > b.time ? 1 : int(b.inside) - int(a.inside);
+        });
+        return hits;
+    }
+
+    // Also 8267AA90, 82678DF8. The original also asks the solid bodies for the newer kind of ground (829044E8), which the game does not have.
+    LineHit WorldPlace(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags)
+    {
+        RefuseWalls(state, flags, "a place in a level with walls");
+        LineHit last; // it is the first in the original's list
+        const char16_t* blocks = IsZero(extent) ? u"BlockZeroExtent" : u"BlockNonZeroExtent";
+        state.tree.Within({ centre.x - extent.x, centre.y - extent.y, centre.z - extent.z }, { centre.x + extent.x, centre.y + extent.y, centre.z + extent.z }, [&](ScriptObject& c) {
+            ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
+            if (!owner || !Field<bool>(m, c, blocks) || !Field<bool>(m, c, u"CollideActors") || !Field<bool>(m, *owner, u"bCollideActors") || !Looks(m, *owner, c, nullptr, flags))
+                return false;
+            LineHit hit;
+            if (!ComponentOverlaps(m, state, c, centre, extent, flags, &hit))
+                return false;
+            last = hit;
+            return (flags & kTraceStopAtAnyHit) != 0;
+        });
+        return last;
+    }
+
+    namespace
+    {
+        // A box somewhere else, by its corners as the original does it: 823D2888, 823D4B88
+        Box Shifted(const Box& box, const Vector& by, bool back)
+        {
+            Vector low = box.Low(), high{ box.extent.x + box.centre.x, box.extent.y + box.centre.y, box.extent.z + box.centre.z };
+            const auto shift = [&](float& a, float b) { a = back ? a - b : a + b; };
+            shift(low.x, by.x), shift(low.y, by.y), shift(low.z, by.z);
+            shift(high.x, by.x), shift(high.y, by.y), shift(high.z, by.z);
+            const Vector half{ (high.x - low.x) * 0.5f, (high.y - low.y) * 0.5f, (high.z - low.z) * 0.5f };
+            return { { half.x + low.x, half.y + low.y, half.z + low.z }, half };
+        }
+        float Volume(const Box& box)
+        {
+            const Vector low = box.Low(), high = box.High();
+            return ((high.z - low.z) * (high.y - low.y)) * (high.x - low.x);
+        }
+
+        // 824A6DE0: two upright cylinders
+        bool CylindersMeet(ScriptMachine& m, ScriptObject& a, ScriptObject& b, const Vector& shift, LineHit& hit)
+        {
+            const Vector p = Origin(m, a), q = Origin(m, b);
+            const auto sum = [&](const char16_t* size) { return Field<float>(m, a, size) + Field<float>(m, b, size); };
+            const float height = sum(u"CollisionHeight"), z = p.z + shift.z - q.z;
+            if (!(z * z < height * height))
+                return false;
+            const float radius = sum(u"CollisionRadius"), x = shift.x + p.x - q.x, y = p.y + shift.y - q.y;
+            if (!(MulAdd(y, y, x * x) < radius * radius))
+                return false;
+            hit.component = &b;
+            return true;
+        }
+    }
+
+    bool ActorsOverlap(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& other, LineHit& hit, ScriptObject* theirs, ScriptObject* own, const Vector& shift)
+    {
+        const auto collides = [&](ScriptObject& o) { return Field<bool>(m, o, u"bCollideActors"); };
+        if (&actor == &other || (Is(m, actor, u"Engine.Brush") && Is(m, other, u"Engine.Brush")))
+            return false;
+        if (!state.levels.empty() && !state.levels[0].actors.empty() && &other == state.levels[0].actors[0])
+            return false;
+        if ((Pushes(m, actor) && Pushes(m, other)) || StandsOn(m, &actor, &other) || StandsOn(m, &other, &actor) || !collides(actor) || !collides(other))
+            return false;
+        const auto touchable = [&](ScriptObject& c) { return Field<bool>(m, c, u"CollideActors") && Field<bool>(m, c, u"BlockNonZeroExtent"); };
+        const auto complex = [&](ScriptObject& a) { return Field<bool>(m, a, u"bCollideComplex") ? uint32_t(kTraceComplex) : 0; };
+        const auto main_of = [&](ScriptObject& a) { return Field<ScriptObject*>(m, a, u"CollisionComponent"); };
+        // Primitive components of an actor until one does
+        const auto any = [&](ScriptObject& a, const auto& act) {
+            const ScriptArray list = Field<ScriptArray>(m, a, u"Components");
+            for (int32_t i = 0; i < list.count; i++)
+                if (ScriptObject* c = reinterpret_cast<ScriptObject**>(list.data)[i]; c && Is(m, *c, u"Engine.PrimitiveComponent") && touchable(*c) && act(*c))
+                    return true;
+            return false;
+        };
+
+        // One of the two gives its shapes, the other is a box.
+        const auto volume = [&](ScriptObject& a) { return Is(m, a, u"Engine.Volume"); };                               // function 752
+        const auto water = [&](ScriptObject& a) { return Is(m, a, u"Engine.FluidSurfaceActor"); };                     // function 728
+        const bool of_volume = volume(actor) || volume(other);
+        ScriptObject* shape = volume(actor)   ? &actor
+                              : volume(other) ? &other
+                              : water(actor)  ? &actor
+                              : water(other)  ? &other
+                              : Pushes(m, actor) ? &actor
+                              : Pushes(m, other) ? &other
+                                                 : nullptr;
+        if (shape)
+        {
+            ScriptObject& mover = shape == &actor ? other : actor;
+            ScriptObject* main = main_of(mover);
+            if (!main)
+                return false;
+            const Box box = Shifted(BoundsOf(m, *main), shift, &mover != &actor);
+            const uint32_t flags = of_volume ? 0 : complex(mover);
+            const auto at = [&](ScriptObject& c) {
+                if (!ComponentOverlaps(m, state, c, box.centre, box.extent, flags, &hit))
+                    return false;
+                hit.component = &c;
+                return true;
+            };
+            if (theirs && shape == &other)
+                return touchable(*theirs) && at(*theirs);
+            return any(*shape, at);
+        }
+
+        const auto pair = [&](ScriptObject& mine, ScriptObject& its) { // the smaller of the two is the box
+            const Box a = BoundsOf(m, mine), b = BoundsOf(m, its);
+            const bool small = Volume(b) < Volume(a);
+            const Box box = small ? Shifted(b, shift, true) : Shifted(a, shift, false);
+            if (!ComponentOverlaps(m, state, small ? mine : its, box.centre, box.extent, complex(small ? other : actor), &hit))
+                return false;
+            hit.component = &its;
+            hit.own = &mine;
+            return true;
+        };
+        if (theirs && own && Field<bool>(m, *theirs, u"CollideActors") && Field<bool>(m, *own, u"CollideActors"))
+            return pair(*own, *theirs);
+        const auto round = [&](ScriptObject* c) { return c && Is(m, *c, u"Engine.CylinderComponent"); };
+        ScriptObject *main = main_of(actor), *other_main = main_of(other);
+        if (round(main) && round(other_main) && CylindersMeet(m, *main, *other_main, shift, hit))
+            return true;
+        return any(actor, [&](ScriptObject& mine) {
+            return Field<bool>(m, mine, u"bAttached") && any(other, [&](ScriptObject& its) {
+                       if (!Field<bool>(m, its, u"bAttached"))
+                           return false;
+                       if (round(&mine) && round(&its))
+                           return !(&mine == main && &its == other_main) && CylindersMeet(m, mine, its, shift, hit);
+                       return pair(mine, its);
+                   });
+        });
+    }
+
+    // Also 82678A80
+    std::vector<LineHit> WorldOverlaps(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at, uint32_t flags)
+    {
+        std::vector<LineHit> hits;
+        const Vector from = Field<Vector>(m, actor, u"Location"), shift{ at.x - from.x, at.y - from.y, at.z - from.z };
         const ScriptObject* main = Field<ScriptObject*>(m, actor, u"CollisionComponent");
+        const bool in_film = Field<uint8_t>(m, actor, u"Physics") == kInterpolating;
         const ScriptArray components = Field<ScriptArray>(m, actor, u"Components");
         for (int32_t i = 0; i < components.count; i++)
         {
@@ -511,18 +919,24 @@ namespace Native
             if (!c || !Is(m, *c, u"Engine.PrimitiveComponent") || !Field<bool>(m, *c, u"bAttached") || (c != main && !Field<bool>(m, *c, u"AlwaysCheckCollision")) || !Field<bool>(m, *c, u"CollideActors"))
                 continue;
             const Box box = BoundsOf(m, *c);
-            state.tree.Within(box.Low(), box.High(), [&](ScriptObject& other) {
+            const Vector low = box.Low(), high{ box.extent.x + box.centre.x, box.extent.y + box.centre.y, box.extent.z + box.centre.z };
+            std::vector<ScriptObject*> met; // each once
+            state.tree.Within({ low.x + shift.x, low.y + shift.y, low.z + shift.z }, { high.x + shift.x, high.y + shift.y, high.z + shift.z }, [&](ScriptObject& other) {
                 ScriptObject* owner = Field<ScriptObject*>(m, other, u"Owner");
-                if (!owner || !Field<bool>(m, other, u"CollideActors") || !Field<bool>(m, *owner, u"bCollideActors"))
+                if (!owner || std::find(met.begin(), met.end(), owner) != met.end() || !Field<bool>(m, other, u"CollideActors") || !Field<bool>(m, *owner, u"bCollideActors") || StandsOn(m, owner, &actor) ||
+                    !Looks(m, *owner, other, &actor, flags) || (in_film && Field<bool>(m, *owner, u"bWorldGeometry")))
                     return false;
-                for (ScriptObject* o = owner; o; o = Field<ScriptObject*>(m, *o, u"Base"))
-                    if (o == &actor)
-                        return false;
-                if (Looks(m, *owner, other, &actor, kFlags))
-                    throw NotWritten("whether two actors touch");
+                LineHit hit;
+                if (!ActorsOverlap(m, state, actor, *owner, hit, &other, c, shift))
+                    return false;
+                hit.actor = owner;
+                hits.push_back(hit);
+                met.push_back(owner);
                 return false;
             });
         }
+        std::reverse(hits.begin(), hits.end()); // the original puts each in front
+        return hits;
     }
 
     void BoundingCylinder(ScriptMachine& m, ScriptObject& actor, float& radius, float& height)

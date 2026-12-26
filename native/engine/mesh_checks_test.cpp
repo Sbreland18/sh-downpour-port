@@ -49,7 +49,8 @@ namespace
         for (const char* name : { "CollideActors", "BlockActors", "BlockZeroExtent", "BlockNonZeroExtent" })
             own.push_back(Flag(name));
         const int32_t mesh = t.Class("MeshComponent", t.Class("PrimitiveComponent", root, own), { t.Things("Materials") });
-        t.Class("StaticMeshComponent", mesh, { One("StaticMesh", root) }), t.Class("SkeletalMeshComponent", mesh, {});
+        t.Class("StaticMeshComponent", mesh, { One("StaticMesh", root) }), t.Class("SkeletalMeshComponent", mesh, {}), t.Class("TerrainComponent", mesh, {});
+        t.Class("TerrainMaterial", root, { One("Material", root) });
         return m.Finish();
     }
 
@@ -123,6 +124,70 @@ namespace
         Expect(TrianglesInBox(room, here, 1.0f, { 50, 40, 5 }, cube, place, normal, material) && Near(place, { 50, 40, 10 }, 0.01f) && Near(normal, { 0, 0, 1 }) && material == 3, "the way out of the floor");
         Expect(TrianglesInBox(room, there, 8.0f, { 900, 193, 100 }, cube, place, normal, material) && Near(place, { 900, 190, 100 }, 0.01f) && Near(normal, { 0, -1, 0 }) && material == 7, "the way out of the larger wall");
         Expect(!TrianglesInBox(room, here, 1.0f, { 50, 40, 11 }, cube, place, normal, material) && !TrianglesInBox(room, here, 1.0f, { 50, 40, 500 }, cube, place, normal, material), "a place that is free");
+    }
+
+    // Four by four squares of 100, with a top of 50 in the middle and one beside it that is lower, in four leaves. It begins at the second place of its ground.
+    void MakeGround(Ground& ground, GroundPart& part)
+    {
+        ground.width = 6, ground.height = 5;
+        ground.places.assign(30, 0);
+        part.ground = &ground, part.x = 1, part.width = 4;
+        for (int y = 0; y < 5; y++)
+            for (int x = 0; x < 5; x++)
+                part.points.push_back({ float(x) * 100, float(y) * 100, x == 2 && y == 2 ? 50.0f : x == 1 && y == 1 ? 20.0f : 0.0f });
+        part.nodes.push_back({ { 0, 0, 0 }, { 400, 400, 50 }, false, { 1, 2, 3, 4 } });
+        for (int i = 0; i < 4; i++)
+        {
+            const float x = i % 2 ? 200.0f : 0.0f, y = i / 2 ? 200.0f : 0.0f;
+            part.nodes.push_back({ { x, y, 0 }, { x + 200, y + 200, 50 }, true, { uint16_t(i % 2 * 2), uint16_t(i / 2 * 2), 2, 2 } });
+        }
+    }
+
+    void OfGround()
+    {
+        Ground ground;
+        GroundPart part;
+        MakeGround(ground, part);
+        ShapeHit hit;
+        const auto down = [&](float x, float y, const Vector& extent = {}) { return GroundOnLine(part, { x, y, 100 }, { x, y, -100 }, extent, false, hit) ? 100 - 200 * hit.time : -1000.0f; };
+        Expect(Near(down(350, 350), 0) && Near(hit.normal, { 0, 0, 1 }) && Near(down(50, 50), 10, 0.01f) && Near(down(150, 150), 35, 0.01f) && Near(down(250, 250), 25, 0.01f), "straight down onto each quarter of the ground");
+        Expect(Near(down(250, 150), 0, 0.01f) && Near(down(230, 190), 30, 0.01f) && Near(down(210, 170), 30, 0.01f), "each square has two sides");
+        ground.places[1 * 6 + 3] = 2;
+        Expect(Near(down(250, 150), 25, 0.01f) && Near(down(210, 110), 5, 0.01f) && Near(down(290, 190), 5, 0.01f), "one that is cut the other way");
+        ground.places[1 * 6 + 3] = 1;
+        Expect(down(250, 150) == -1000 && Near(down(250, 250), 25, 0.01f), "one that is a hole");
+        ground.places[1 * 6 + 3] = 0, ground.places[2 * 6 + 2] = 1, ground.detail = 2;
+        Expect(down(150, 250) == -1000 && down(250, 250) == -1000 && down(150, 350) == -1000 && down(50, 250) != -1000 && down(350, 350) != -1000, "holes of four squares");
+        ground.places[2 * 6 + 2] = 0, ground.detail = 1;
+        ground.places[1 * 6 + 3] = 2;
+        Expect(Near(down(290, 190), 5, 0.01f) && hit.normal.z > 0.8f, "its second side looks up too");
+        ground.places[1 * 6 + 3] = 0, part.y = 1, ground.places[2 * 6 + 3] = 1;
+        Expect(down(250, 150) == -1000 && down(250, 250) != -1000, "a part that begins further down in its ground");
+        ground.places[2 * 6 + 3] = 0, part.x = part.y = 0, ground.places[0] = 1;
+        Expect(down(50, 50) == -1000 && down(150, 50) != -1000 && down(50, 150) != -1000, "a hole in the first square");
+        ground.places[0] = 0, part.x = 3, part.y = 2, ground.places[4 * 6 + 5] = 1;
+        Expect(down(250, 250) == -1000 && down(350, 350) == -1000 && down(150, 350) != -1000 && down(350, 150) != -1000, "past the last place the last one counts");
+        ground.places[4 * 6 + 5] = 0, part.x = 1, part.y = 0;
+        Expect(down(-5, 50) == -1000 && Near(down(-5, 350, { 10, 10, 10 }), 10, 0.01f) && down(-15, 350, { 10, 10, 10 }) == -1000, "beside it, and a box on its edge");
+        const auto across = [&](const Vector& from, const Vector& to, const Vector& extent = {}) { return GroundOnLine(part, from, to, extent, false, hit) ? hit.time : -1.0f; };
+        Expect(Near(across({ 0, 200, 25 }, { 400, 200, 25 }), 0.375f) && Near(across({ 400, 200, 25 }, { 0, 200, 25 }), 0.375f) && Near(across({ 200, 0, 25 }, { 200, 400, 25 }), 0.375f) && Near(across({ 200, 400, 25 }, { 200, 0, 25 }), 0.375f),
+               "from every side the near slope comes first");
+        Expect(hit.normal.y > 0.4f && hit.normal.z > 0.8f && Near(across({ 0, 300, 25 }, { 400, 300, 25 }), -1), "the way that a slope looks, and a line past the top");
+        Expect(GroundOnLine(part, { 0, 200, 25 }, { 400, 200, 25 }, {}, true, hit) && GroundOnLine(part, { 0, 200, 25 }, { 400, 200, 25 }, { 5, 5, 5 }, true, hit), "any will do");
+        Vector place, normal;
+        Expect(GroundInBox(part, { 350, 350, 5 }, { 10, 10, 10 }, place, normal) && Near(place, { 350, 350, 10 }, 0.01f) && Near(normal, { 0, 0, 1 }) && !GroundInBox(part, { 350, 350, 12 }, { 10, 10, 10 }, place, normal) &&
+                   !GroundInBox(part, { 350, 350, 80 }, { 10, 10, 10 }, place, normal) && GroundInBox(part, { 200, 200, 55 }, { 10, 10, 10 }, place, normal),
+               "a box in the ground, and one above it");
+
+        ScriptObject* const grass = reinterpret_cast<ScriptObject*>(16);
+        ScriptObject* const sand = reinterpret_cast<ScriptObject*>(32);
+        ground.layers = { { grass, 6, std::vector<uint8_t>(30, 100) }, { sand, 6, std::vector<uint8_t>(30, 0) } };
+        ground.layers[1].weights[2 * 6 + 3] = 101, ground.layers[1].weights[29] = 101, ground.layers[1].weights[2 * 6 + 1] = 100;
+        const auto of = [&](float x, float y) { const Ground::Layer* l = LayerAt(part, { x, y, 0 }); return l ? l->material : nullptr; };
+        Expect(of(0, 0) == grass && of(1.6f, 2.4f) == sand && of(2.6f, 2) == grass && of(0, 2) == grass && of(40, 40) == sand && of(-40, -40) == grass, "the layer that counts most at the nearest place");
+        ground.layers.clear();
+        const GroundPart nothing{ &ground };
+        Expect(!of(0, 0) && !GroundOnLine(nothing, {}, { 1, 1, 1 }, {}, false, hit) && !GroundInBox(nothing, {}, { 1, 1, 1 }, place, normal), "ground without layers, and without squares");
     }
 
     void InTheWorld(ScriptProgram& program)
@@ -341,6 +406,33 @@ namespace
         Expect(ComponentOverlaps(machine, state, room, { 30, 60, 23 }, cube, 0, &hit) && Near(hit.location, { 30, 60, 25 }, 0.01f) && hit.component == &room && hit.phys_material == &stone && !ComponentOverlaps(machine, state, room, { 30, 60, 26 }, cube, 0) &&
                    !ComponentOverlaps(machine, state, room, { 30, 60, 23 }, cube, kTraceComplex),
                "a place in the simple body");
+
+        ScriptObject &meadow = make(u"Engine.TerrainComponent"), &green = make(u"Engine.TerrainMaterial");
+        in(meadow, u"Owner") = in(room, u"Owner");
+        Field<Matrix>(machine, meadow, u"LocalToWorld") = Sized({ 100, 100, 1 });
+        const auto falls = [&](uint32_t flags) { return hit = {}, ComponentLine(machine, state, meadow, { 200, 200, 100 }, { 200, 200, 0 }, {}, flags, hit); };
+        bool unknown = false;
+        try
+        {
+            falls(0);
+        }
+        catch (const NotWritten&)
+        {
+            unknown = true;
+        }
+        Ground& ground = state.grounds[&meadow];
+        MakeGround(ground, state.ground_parts[&meadow]);
+        Expect(unknown && falls(0) && Near(hit.time, 0.46f) && Near(hit.location, { 200, 200, 54 }, 0.01f) && hit.component == &meadow && hit.actor == in(room, u"Owner") && !hit.material && falls(kTraceExactTime) && Near(hit.time, 0.5f), "a line onto the ground");
+        in(green, u"Material") = &paint, in(paint, u"PhysMaterial") = &wood;
+        ground.layers = { { &green, 6, std::vector<uint8_t>(30, 1) } };
+        Expect(falls(kTraceMaterial) && hit.material == &paint && hit.phys_material == &wood, "what it is made of there");
+        in(green, u"Material") = &copy;
+        Expect(falls(kTraceMaterial) && hit.material == &copy && !hit.phys_material, "a copy of a material does not say it");
+        Expect(ComponentOverlaps(machine, state, meadow, { 200, 200, 55 }, cube, 0, &hit) && hit.component == &meadow && !ComponentOverlaps(machine, state, meadow, { 200, 200, 65 }, cube, 0), "a place in the ground");
+        state.ground_parts[&meadow].nodes.clear(), state.playing = true;
+        const bool nothing = !falls(0);
+        state.playing = false;
+        Expect(nothing, "ground without boxes");
     }
 }
 
@@ -357,6 +449,7 @@ int main()
     try
     {
         OfTriangles();
+        OfGround();
         InTheWorld(program);
     }
     catch (const std::exception& e)

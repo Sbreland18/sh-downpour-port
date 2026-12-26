@@ -1678,7 +1678,7 @@ namespace Native::Steps
         const Place to = InWorld(m, *by.track, *by.instance, KeyPlace(m, *by.track, time));
         const auto now = [&] { return Place{ Field<Vector>(m, actor, u"Location"), Field<Rotator>(m, actor, u"Rotation") }; };
         const Place before = now();
-        MoveActor(m, state, actor, { to.at.x - before.at.x, to.at.y - before.at.y, to.at.z - before.at.z }, to.turned, false);
+        MoveActor(m, state, actor, { to.at.x - before.at.x, to.at.y - before.at.y, to.at.z - before.at.z }, to.turned);
         const Place after = now();
         Vector speed, turning;
         if (double(seconds) > 0x1.a36e2eb1c432dp-14)

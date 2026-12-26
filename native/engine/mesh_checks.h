@@ -25,6 +25,12 @@ namespace Native
     // Whether a box touches a triangle, and the shortest way out.
     bool TrianglesInBox(const MeshShape& mesh, const Matrix& world, float determinant, const Vector& centre, const Vector& extent, Vector& place, Vector& normal, int32_t& material);
 
+    // The same for a part of the ground, which is in its place already.
+    bool GroundOnLine(const GroundPart& part, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit);
+    bool GroundInBox(const GroundPart& part, const Vector& centre, const Vector& extent, Vector& place, Vector& normal);
+    // 82912908: which of its layers counts most at a place, seen from the part's corner. Null: none.
+    const Ground::Layer* LayerAt(const GroundPart& part, const Vector& place);
+
     // 8277E9D0, 8277F760: a few bodies (an Object.KAggregateGeom).
     bool BodiesOnLine(ScriptMachine& m, const Members& bodies, const Matrix& world, const Vector& scale, const Vector& start, const Vector& end, const Vector& extent, bool any, ShapeHit& hit);
     bool BodiesInBox(ScriptMachine& m, const Members& bodies, const Matrix& world, const Vector& scale, const Vector& centre, const Vector& extent, Vector& place, Vector& normal);

@@ -121,7 +121,7 @@ namespace Native
         }
         void TurnTo(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Rotator& turned)
         {
-            MoveActor(m, state, actor, {}, turned, false);
+            MoveActor(m, state, actor, {}, turned);
             MeshFollows(m, state, actor);
         }
 

@@ -1,7 +1,10 @@
 // Whether actors block and touch others: the switches, their named kinds, and the end of touching.
 
 #include "components.h"
+#include "sequences.h"
 #include "world_checks.h"
+
+#include <algorithm>
 
 namespace Native
 {
@@ -16,13 +19,12 @@ namespace Native
 
         bool IsPrimitive(ScriptMachine& m, ScriptObject& component) { return m.Program().IsA(m.Use(&component)->type->id, m.Program().Find(u"Engine.PrimitiveComponent")); }
 
-        // The steps of level scripts that start by touching: 824A7B58, 824A7CF0
-        void RefuseTouchSteps(ScriptMachine& m, const EngineState& state, ScriptObject& actor)
+        // The events of level scripts that wait for something to touch an actor
+        void TellEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& other, bool begins)
         {
-            const ScriptArray events = Field<ScriptArray>(m, actor, u"GeneratedEvents");
-            for (int32_t i = 0; state.playing && i < events.count; i++)
-                if (ScriptObject* e = reinterpret_cast<ScriptObject**>(events.data)[i]; e && m.Program().IsA(m.Use(e)->type->id, m.Program().Find(u"Engine.SeqEvent_Touch")))
-                    throw NotWritten("a level script that starts by touching");
+            for (int32_t i = 0; state.playing && i < Field<ScriptArray>(m, actor, u"GeneratedEvents").count; i++)
+                if (ScriptObject* e = Steps::As(m, Steps::At(Field<ScriptArray>(m, actor, u"GeneratedEvents"), i), u"Engine.SeqEvent_Touch"))
+                    begins ? Steps::TouchBegins(m, state, *e, actor, other) : Steps::TouchEnds(m, state, *e, actor, other);
         }
 
         bool ListHas(const ScriptArray& list, const ScriptObject* o)
@@ -42,14 +44,37 @@ namespace Native
         }
     }
 
+    // The original also asks whether the levels of a player's actors are to be seen. What is in the world always is.
+    bool BeginTouch(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& other, ScriptObject* component, const Vector& at, const Vector& normal)
+    {
+        if (ListHas(Field<ScriptArray>(m, actor, u"Touching"), &other))
+            return true;
+        TellEvents(m, state, actor, other, true);
+        Steps::Append(m, actor, u"Touching", &other);
+        m.Tell(actor, u"Touch", &other, component, at, normal);
+        return ListHas(Field<ScriptArray>(m, actor, u"Touching"), &other);
+    }
+
+    void EndTouches(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    {
+        for (int32_t i = 0; i < Field<ScriptArray>(m, actor, u"Touching").count;)
+        {
+            ScriptObject* other = Steps::At(Field<ScriptArray>(m, actor, u"Touching"), i);
+            if (LineHit hit; other && !ActorsOverlap(m, state, actor, *other, hit, nullptr, nullptr, {}))
+                EndTouch(m, state, actor, *other);
+            else
+                i++;
+        }
+    }
+
     // 824A7CF0
-    void EndTouch(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject& other)
+    void EndTouch(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& other)
     {
         if (ListHas(Field<ScriptArray>(m, actor, u"Touching"), &other))
             m.Event(actor, u"UnTouch", &other);
         RemoveTouching(m, actor, &other);
-        RefuseTouchSteps(m, state, actor);
-        RefuseTouchSteps(m, state, other);
+        TellEvents(m, state, actor, other, false);
+        TellEvents(m, state, other, actor, false);
         if (ListHas(Field<ScriptArray>(m, other, u"Touching"), &actor))
         {
             m.Event(other, u"UnTouch", &actor);
@@ -59,8 +84,8 @@ namespace Native
 
     namespace
     {
-        // The others are told first when the actor itself stops to collide, and the actor when it has moved away.
-        void EndAllTouches(ScriptMachine& m, const EngineState& state, ScriptObject& actor, bool others_first)
+        // When the actor itself stops to collide
+        void EndAllTouches(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
             for (int32_t i = 0; i < Field<ScriptArray>(m, actor, u"Touching").count;)
             {
@@ -70,7 +95,7 @@ namespace Native
                     i++;
                     continue;
                 }
-                others_first ? EndTouch(m, state, *other, actor) : EndTouch(m, state, actor, *other);
+                EndTouch(m, state, *other, actor);
                 if (ListHas(Field<ScriptArray>(m, actor, u"Touching"), other))
                     throw ScriptError("actors that touch each other without an end"); // the original never comes back
             }
@@ -84,7 +109,7 @@ namespace Native
         if (before == collide && Field<bool>(m, actor, u"bBlockActors") == block && Field<bool>(m, actor, u"bIgnoreEncroachers") == ignore)
             return;
         if (before && !collide)
-            EndAllTouches(m, state, actor, true);
+            EndAllTouches(m, state, actor);
         const bool changes = Field<bool>(m, actor, u"bCollideActors") != collide;
         if (changes)
             ForComponents(m, actor, [&](ScriptObject& c) {
@@ -222,8 +247,35 @@ namespace Native
 
     void FindTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor)
     {
-        RefuseTouching(m, state, actor);
-        EndAllTouches(m, state, actor, false);
+        constexpr uint32_t kFlags = 0x209F;
+        float radius = 0, height = 0;
+        BoundingCylinder(m, actor, radius, height);
+        const char16_t* blocks = radius == 0.0f && height == 0.0f ? u"BlockZeroExtent" : u"BlockNonZeroExtent";
+        const auto zero = [](const Vector& v) { return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f; };
+        ScriptObject* world = Steps::WorldInfo(state);
+        std::vector<ScriptObject*> here;
+        for (const LineHit& hit : WorldOverlaps(m, state, actor, Field<Vector>(m, actor, u"Location"), kFlags))
+        {
+            if (StandsOn(m, hit.actor, &actor) || hit.actor == world || Stops(m, actor, *hit.actor, hit.component) || (hit.component && !Field<bool>(m, *hit.component, blocks)))
+                continue;
+            const Vector own = Field<Vector>(m, actor, u"Location"), at = zero(hit.location) ? own : hit.location;
+            Vector normal = zero(hit.normal) ? Vector{ own.x - at.x, own.y - at.y, own.z - at.z } : hit.normal;
+            if (zero(normal))
+                normal = { 0.0f, 0.0f, 1.0f };
+            else
+                normal.Normalize(0x1.5798eep-27f);
+            here.push_back(hit.actor);
+            if (BeginTouch(m, state, actor, *hit.actor, hit.component, at, normal))
+                BeginTouch(m, state, *hit.actor, actor, hit.own ? hit.own : Field<ScriptObject*>(m, actor, u"CollisionComponent"), at, normal);
+        }
+        for (int32_t i = 0; i < Field<ScriptArray>(m, actor, u"Touching").count;)
+        {
+            ScriptObject* other = Steps::At(Field<ScriptArray>(m, actor, u"Touching"), i);
+            if (other && std::find(here.begin(), here.end(), other) == here.end())
+                EndTouch(m, state, actor, *other);
+            else
+                i++;
+        }
     }
 
     void RegisterCollision(ScriptMachine& machine, EngineState& state)
@@ -247,7 +299,7 @@ namespace Native
             if (now)
                 FindTouching(m, state, actor);
             else
-                EndAllTouches(m, state, actor, true);
+                EndAllTouches(m, state, actor);
         });
     }
 }

@@ -3,6 +3,8 @@
 
 #include "fields.h"
 
+#include <vector>
+
 namespace Native
 {
     // What a line looks for and how, as the scripts' and the engine's numbers have it.
@@ -34,20 +36,53 @@ namespace Native
         float time = 1.0f; // 0 start, 1 end
         int32_t item = -1, level = -1;
         ScriptObject *material = nullptr, *phys_material = nullptr, *component = nullptr;
+        ScriptObject* own = nullptr; // the component of the actor that asks, if that was asked for
         ScriptName bone;
         bool inside = false; // it starts in a mesh's simple shape
     };
 
     // 825FB318: the first thing in the way. `source` and what belongs to it do not count.
     LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
+    // 825FB420: all that is along the way, the nearest first, 64 at most.
+    std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
+    // 825FB018: something at a place. A `hit` without an actor if it is free.
+    LineHit WorldPlace(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags);
+    // Function 28 of the original's tree, 8267AD68: what an actor would share a place with if it were at `at`.
+    std::vector<LineHit> WorldOverlaps(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at, uint32_t flags);
+    // Function 424 of an actor, 824A6E80: whether it shares a place with another. `theirs` and `own` are the components to look at, or null for all.
+    // `shift`: how far the actor would be from where it is.
+    bool ActorsOverlap(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& other, LineHit& hit, ScriptObject* theirs, ScriptObject* own, const Vector& shift);
+
+    bool Pushes(ScriptMachine& m, ScriptObject& actor);                                               // 824D5650: whether it pushes others out of its way
+    bool Stops(ScriptMachine& m, ScriptObject& a, ScriptObject& b, ScriptObject* component); // 824A88A8: whether `b`, met at `component`, stops `a`
+    bool StandsOn(ScriptMachine& m, ScriptObject* actor, const ScriptObject* base);                    // itself, or through others
+
     // One component alone. False if the line passes it.
     bool ComponentLine(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit);
-    // Whether a box touches a component. `hit` gets the place where it would not, the direction to there and what it touches; not from a cylinder so far.
+    // Whether a box touches a component. `hit` gets the place where it would not, the direction to there and what it touches.
     bool ComponentOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, uint32_t flags, LineHit* hit = nullptr);
-    // 824A6390, as far as nothing is there
-    void RefuseTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor);
 
     // 824A5F48 and its versions for pawns and the marks of the ways
     void BoundingCylinder(ScriptMachine& m, ScriptObject& actor, float& radius, float& height);
     Vector ActorExtent(ScriptMachine& m, ScriptObject& actor); // 824A5EB0
+
+    // The rest of the title's movement: numbers for MoveActor.
+    enum MoveFlags : uint32_t
+    {
+        kMoveWithoutBase = 0x1,   // what it stands on is not in its way
+        kMoveRegardless = 0x2,    // what it carries may stay behind
+        kMoveForMaterial = 0x4,
+        kMoveCarried = 0x8,       // along with others on the same base
+    };
+    // 825F8CD8: goes as far as nothing is in the way. `hit` gets what was. False if it does not go at all.
+    bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, uint32_t flags, LineHit& hit);
+    bool PutActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to, bool anywhere, bool carried); // 825F88E8
+    bool SlideActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way);                            // 82689D00, MoveSmooth
+
+    // placing.cpp
+    bool FindSpot(ScriptMachine& m, EngineState& state, const Vector& extent, Vector& place, bool complex); // 825F8528: a free place close by
+    // 825FA338: pushes others away. True if something does not let the actor be there, and then it is back. `touch`: touches what it can share a place with.
+    bool Encroaches(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at, const Rotator& turned, bool touch);
+    bool BeginTouch(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& other, ScriptObject* component, const Vector& at, const Vector& normal); // 824A7B58
+    void EndTouches(ScriptMachine& m, EngineState& state, ScriptObject& actor); // 824A62F8: with those that it no longer shares a place with
 }

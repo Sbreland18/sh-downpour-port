@@ -436,12 +436,12 @@ namespace Native
         return answer;
     }
 
-    void ScriptMachine::Event(ScriptObject& object, const ScriptFunction& f, const std::function<void(std::byte*)>& fill, const std::function<void(const std::byte*)>& read)
+    void ScriptMachine::Event(ScriptObject& object, const ScriptFunction& f, const std::function<void(std::byte*)>& fill, const std::function<void(const std::byte*)>& read, std::byte* result)
     {
         Use(&object);
         if (!Wants(object, f, m_world.Name(f.id.package, m_program.PackageAt(f.id.package).Exports()[size_t(f.id.object) - 1].name)))
             return;
-        if (f.result)
+        if (f.result && !result)
             throw NotWritten("an event with a result");
         std::vector<std::byte> block(f.type->size + f.type->alignment);
         void* at = block.data();
@@ -456,7 +456,7 @@ namespace Native
         } end{ *f.type, values };
         if (fill)
             fill(values);
-        Call(object, f, values, nullptr);
+        Call(object, f, values, result);
         if (read)
             read(values);
     }

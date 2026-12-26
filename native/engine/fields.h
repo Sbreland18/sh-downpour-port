@@ -66,9 +66,9 @@ namespace Native
     void TurnRelative(ScriptMachine& m, ScriptObject& actor, ScriptObject& base);            // 824A68E0: how it is turned as its base sees it
     void NameCollisionType(ScriptMachine& m, ScriptObject& first);                                       // 824A57A0
     void FindBase(ScriptMachine& m, EngineState& state, ScriptObject& actor);                            // function 300
-    void EndTouch(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject& other); // 824A7CF0
+    void EndTouch(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& other); // 824A7CF0
     void SetOwner(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* owner);       // 824A7F68
-    void FindTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor);            // 824A6390, for actors that find nothing to touch
+    void FindTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor);            // 824A6390
 
     // Bit 61 of the object's flags: nothing refers to it any more when the scripts look.
     inline void MarkGone(ScriptMachine& m, ScriptObject& o)
@@ -81,9 +81,8 @@ namespace Native
     void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore);
     bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor);
     void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor); // finds the volume that an actor is in now
-    // `carried`: along with the actor that it stands on.
     bool PlaceActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to); // puts it somewhere else, not along the way there. 825F88E8
-    bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, bool carried);
+    bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, uint32_t flags = 0); // MoveFlags
     ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator);
     void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // function 496
 
