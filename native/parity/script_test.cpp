@@ -24,7 +24,9 @@
 #include "world_checks.h"
 #include "fields.h"
 #include "frame.h"
+#include "level_steps.h"
 #include "light_environments.h"
+#include "map_marks.h"
 #include "sequences.h"
 #include "machine.h"
 #include "text.h"
@@ -82,6 +84,7 @@ namespace
     uint32_t g_warnings = 0, g_warned_from = 0;
     Native::RandomNumbers g_guest_random;
     std::atomic<uint64_t> g_runs = 0;
+    std::atomic<uint64_t> g_map_pairs = 0, g_map_shown = 0, g_map_missed = 0;
     std::string g_running;
 
     uint32_t Allocate(uint32_t size)
@@ -382,6 +385,8 @@ namespace
                     std::printf("%s: %u times not zero\n", name.c_str(), count);
             std::printf("settings saved %llu times\n", static_cast<unsigned long long>(m_saved));
             std::printf("%llu actors and %llu components made, %llu solid bodies compared, %llu of them led somewhere\n", static_cast<unsigned long long>(m_made_actors), static_cast<unsigned long long>(m_made_parts), static_cast<unsigned long long>(m_bodies_compared), static_cast<unsigned long long>(m_bodies_led));
+            if (g_map_pairs)
+                std::printf("the player's map: %llu marks in areas compared, %llu shown, and %llu that the original misses\n", static_cast<unsigned long long>(g_map_pairs), static_cast<unsigned long long>(g_map_shown), static_cast<unsigned long long>(g_map_missed));
             std::printf("%u functions: %u the same in %llu runs, %u different, %u not compared; %llu runs left out\n", functions, compared,
                         static_cast<unsigned long long>(runs), wrong, untested, static_cast<unsigned long long>(abandoned));
             return wrong || !compared ? 1 : 0;
@@ -3888,6 +3893,53 @@ namespace
                 Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
+        // Whether the original finds a place in an area. What it writes stays until PutBack.
+        bool OriginalIsInside(uint32_t area, const Native::Vector& at)
+        {
+            const uint32_t place = Allocate(16);
+            g_watching = true;
+            Write32(place, std::bit_cast<uint32_t>(at.x)), Write32(place + 4, std::bit_cast<uint32_t>(at.y)), Write32(place + 8, std::bit_cast<uint32_t>(at.z));
+            PPCContext& ctx = NewContext();
+            ctx.r3.u64 = area, ctx.r4.u64 = place;
+            const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82ACE4E0));
+            g_watching = false;
+            if (failed)
+                throw std::runtime_error("the original's check of an area failed");
+            return ctx.r3.u32 != 0;
+        }
+
+        // Which places are in an area of the map. The original gives up on a few that are inside, mostly where two of their distances from the middle
+        // are the same part of the box: its steps towards the place (82788EF8) go round in circles there. 23 of 445,503 in two levels.
+        void RunMapAreas(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            uint32_t good = 0, bad = 0, inside = 0, missed = 0;
+            for (const auto& [address, object] : m_by_address)
+            {
+                if (!object->type || m_world.IsClassDefault(*object) || !m_to_guest.contains(object) || m_to_guest.at(object) != address || !m_program.IsA(object->type->id, m_program.Find(u"SHGame.SHMapVolume")))
+                    continue;
+                ScriptObject& area = *m_machine.Use(object);
+                const Native::Members bounds = Native::Inside(m_machine, *m_machine.Use(Native::Field<ScriptObject*>(m_machine, area, u"BrushComponent")), u"Bounds");
+                const Native::Vector middle = bounds.Get<Native::Vector>(u"Origin"), extent = bounds.Get<Native::Vector>(u"BoxExtent");
+                m_random.seed(address);
+                for (uint32_t i = 0; i < 1000 * m_rounds; i++)
+                {
+                    const auto part = [&] { return 1.1f * (float(Pick(2000001)) * 0.000001f - 1.0f); };
+                    const Native::Vector at{ middle.x + extent.x * part(), middle.y + extent.y * part(), middle.z + extent.z * part() };
+                    g_arena = kArena;
+                    const bool mine = Native::IsInside(m_machine, area, at), expected = OriginalIsInside(address, at);
+                    PutBack();
+                    inside += expected;
+                    good += mine == expected, bad += expected && !mine, missed += mine && !expected;
+                    if (mine != expected && bad + missed <= m_show)
+                        std::printf("  %s: original %d, native %d at %.3f %.3f %.3f of %.1f %.1f %.1f\n", Plain(object->path).c_str(), expected, mine, (at.x - middle.x) / extent.x, (at.y - middle.y) / extent.y, (at.z - middle.z) / extent.z, extent.x, extent.y, extent.z);
+                }
+            }
+            std::printf("places in areas of the map: %u the same (%u inside), %u different, and %u inside that the original misses\n", good, inside, bad, missed);
+            if (missed > 1 + inside / 5000) // more than that is a mistake here
+                bad += missed;
+            Report("the areas of the map", good, bad, 0, {}, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
         // Classes with work of their own in each frame, a few frames in a row, in states that the saved moments don't have.
         void RunTurns(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
@@ -3934,6 +3986,8 @@ namespace
                     const uint32_t times = 1 + Pick(6);
                     ScriptObject* squeak = nullptr;
                     float map_time = 0;
+                    std::vector<uint32_t> map_flags; // of each area: explored, how it gets so, loaded
+                    bool other_world = false;
                     float speeds[6]{}, light[6]{}, visible[6]{};
                     uint8_t states[6]{};
                     if (way == kDoor)
@@ -4038,6 +4092,50 @@ namespace
                         if (ScriptObject* maps = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"MapWorker")))
                             As<float>(put(*maps, u"UpdateDelay")) = 0.5f + part();
                         map_time = part();
+                        if (ScriptObject* maps = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"MapWorker")))
+                        {
+                            const Native::Members areas = Native::Inside(m_machine, *maps, u"Volumes"), marks = Native::Inside(m_machine, *maps, u"Components");
+                            for (int32_t k = 0; k < areas.Get<ScriptArray>(u"Infos").count; k++)
+                                map_flags.push_back((Pick(8) ? 1 : 2 * Pick(2)) | (Pick(6) ? 4 : 0));
+                            const ScriptArray& known = areas.Get<ScriptArray>(u"Registered");
+                            const auto somewhere = [&](Native::Vector& at) { // in or near one of the areas
+                                if (!known.count)
+                                    return;
+                                ScriptObject& area = *m_machine.Use(reinterpret_cast<ScriptObject**>(known.data)[Pick(uint32_t(known.count))]);
+                                const Native::Members bounds = Native::Inside(m_machine, *m_machine.Use(Native::Field<ScriptObject*>(m_machine, area, u"BrushComponent")), u"Bounds");
+                                const Native::Vector &middle = bounds.Get<Native::Vector>(u"Origin"), &extent = bounds.Get<Native::Vector>(u"BoxExtent");
+                                at = { middle.x + extent.x * (2.2f * part() - 1.1f), middle.y + extent.y * (2.2f * part() - 1.1f), middle.z + extent.z * (2.2f * part() - 1.1f) };
+                            };
+                            for (int32_t k = 0; k < known.count; k++)
+                                if (ScriptObject* area = m_machine.Use(reinterpret_cast<ScriptObject**>(known.data)[k]); area && Pick(6) == 0)
+                                    As<bool>(put(*area, u"bHidden")) = true;
+                            const ScriptArray& present = marks.Get<ScriptArray>(u"Registered");
+                            for (int32_t k = 0; k < present.count; k++)
+                            {
+                                ScriptObject* const mark = m_machine.Use(reinterpret_cast<ScriptObject**>(present.data)[k]);
+                                if (!mark || Pick(2))
+                                    continue;
+                                As<bool>(put(*mark, u"bIsExplored")) = Pick(3), As<bool>(put(*mark, u"bIsHidden")) = Pick(4) == 0;
+                                As<uint8_t>(put(*mark, u"Visibility")) = uint8_t(Pick(3)), As<uint8_t>(put(*mark, u"DisplayIn")) = uint8_t(Pick(2));
+                                if (is(*mark, u"SHGame.SHMapComponent_Door"))
+                                {
+                                    ScriptArray& when = As<ScriptArray>(put(*mark, u"ShowOnMapWhen"));
+                                    for (int32_t n = 0; n < when.count; n++)
+                                        reinterpret_cast<uint8_t*>(when.data)[n] = uint8_t(Pick(5));
+                                }
+                                if (ScriptObject* owner = m_machine.Use(Native::Field<ScriptObject*>(m_machine, *mark, u"Owner")))
+                                {
+                                    As<bool>(put(*owner, u"bHidden")) = Pick(5) == 0;
+                                    if (Pick(2) && !is(*owner, u"SHGame.Door"))
+                                        somewhere(As<Native::Vector>(put(*owner, u"Location")));
+                                }
+                            }
+                            if (ScriptObject* player = Native::FirstPlayer(m_machine, m_engine); player && Pick(3))
+                                if (ScriptObject* body = m_machine.Use(Native::Field<ScriptObject*>(m_machine, *player, u"Pawn")))
+                                    somewhere(As<Native::Vector>(put(*body, u"Location")));
+                            other_world = Pick(4) == 0;
+                            As<uint8_t>(put(o, u"SHGameDifficulty")) = uint8_t(Pick(3));
+                        }
                         if (ScriptObject* effects = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"SHSpecialEffects")))
                         {
                             const float now = Native::Field<float>(m_machine, *Native::Steps::WorldInfo(m_engine), u"TimeSeconds");
@@ -4186,8 +4284,40 @@ namespace
                             }
                         }
                     }
+                    // What the original keeps in SHMapVolumeInfo.Components (at 76 of 136 bytes): its pairs of 28 bytes, how many
+                    using Contents = decltype(m_engine.map_contents);
+                    const auto contents = [&] {
+                        Contents all;
+                        ScriptObject* maps = way == kGame ? Native::Field<ScriptObject*>(m_machine, o, u"MapWorker") : nullptr;
+                        if (!maps)
+                            return all;
+                        const uint32_t areas = m_to_guest.at(maps) + Guest(*maps->type->by_name.at({ m_world.Names().Index(u"Volumes"), 0 })).offset;
+                        for (uint32_t k = 0; k < Read32(areas + 4); k++)
+                        {
+                            const uint32_t area = Read32(areas) + 136 * k;
+                            const auto number = [](uint32_t from) { return Native::EngineState::MapNumber{ int32_t(Read32(from)), int32_t(Read32(from + 4)), int32_t(Read32(from + 8)), int32_t(Read32(from + 12)) }; };
+                            auto& pairs = all[number(area)];
+                            for (uint32_t n = 0; n < Read32(area + 80); n++)
+                                pairs.push_back({ number(Read32(area + 76) + 28 * n), int32_t(Read32(Read32(area + 76) + 28 * n + 16)) });
+                        }
+                        return all;
+                    };
                     const auto native = [&] {
+                        m_engine.map_contents = contents(), m_engine.followed = nullptr;
+                        for (auto& [area, pairs] : m_engine.map_contents)
+                            for (auto& [mark, shown] : pairs)
+                                shown = mark[0] >> 3 & 1;
                         PutNatively(puts);
+                        if (!map_flags.empty())
+                        {
+                            const Native::Members areas = Native::Inside(m_machine, *Native::Field<ScriptObject*>(m_machine, o, u"MapWorker"), u"Volumes");
+                            for (size_t k = 0; k < map_flags.size(); k++)
+                            {
+                                const Native::Members area = areas.InList(u"Infos", int32_t(k));
+                                area.Get<bool>(u"bIsExplored") = map_flags[k] & 1, area.Get<uint8_t>(u"ExploreType") = map_flags[k] >> 1 & 1, area.Get<bool>(u"bIsLoaded") = map_flags[k] >> 2 & 1;
+                            }
+                            Native::Inside(m_machine, *m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"WorldState")), u"WorldType").Get<uint8_t>(u"Current") = other_world;
+                        }
                         m_engine.map_time = map_time;
                         for (uint32_t k = 0; k < times; k++)
                         {
@@ -4204,6 +4334,19 @@ namespace
                     };
                     const auto original = [&]() -> uint32_t {
                         PutInOriginal(puts);
+                        if (!map_flags.empty())
+                        {
+                            const uint32_t areas = Read32(offset(*Native::Field<ScriptObject*>(m_machine, o, u"MapWorker"), u"Volumes"));
+                            for (uint32_t k = 0; k < map_flags.size(); k++)
+                            {
+                                const uint32_t area = areas + 136 * k, pairs = Read32(area + 76);
+                                Write32(area + 16, (map_flags[k] & 4) << 29 | (map_flags[k] & 1) << 30);
+                                GuestMemory::Base()[area + 64] = uint8_t(map_flags[k] >> 1 & 1);
+                                for (uint32_t n = 0; n < Read32(area + 80); n++)
+                                    Write32(pairs + 28 * n + 16, Read32(pairs + 28 * n) >> 3 & 1);
+                            }
+                            GuestMemory::Base()[offset(*Native::Field<ScriptObject*>(m_machine, o, u"WorldState"), u"WorldType")] = other_world;
+                        }
                         Write32(kMapTime, std::bit_cast<uint32_t>(map_time)), Write32(kMapTime + 4, 1);
                         uint32_t failed = 0;
                         for (uint32_t k = 0; k < times && !failed; k++)
@@ -4226,12 +4369,49 @@ namespace
                     const int outcome = Both(kNames[way], std::to_string(times) + " times", o, round, why, native, original, [&](const auto&, const auto& differ) {
                         if (const float now = std::bit_cast<float>(Read32(kMapTime)); way == kGame && now != *m_engine.map_time)
                             differ("since the map was up to date", std::to_string(now), std::to_string(*m_engine.map_time));
+                        const Contents expected = contents();
+                        for (const auto& [area, pairs] : expected)
+                        {
+                            const auto& mine = m_engine.map_contents[area];
+                            g_map_pairs += pairs.size(), g_map_shown += std::ranges::count(pairs, 1, [](const auto& one) { return one.second; });
+                            const auto text = [](const auto& all) {
+                                std::string s = std::to_string(all.size()) + ":";
+                                for (const auto& [mark, shown] : all)
+                                    s += " " + std::to_string(uint32_t(mark[0])) + "=" + std::to_string(shown);
+                                return s;
+                            };
+                            // One that the original gave up on: not an error if only such ones are more
+                            auto found = mine;
+                            ScriptObject* const maps = Native::Field<ScriptObject*>(m_machine, o, u"MapWorker");
+                            const Native::Members areas = Native::Inside(m_machine, *maps, u"Volumes"), marks = Native::Inside(m_machine, *maps, u"Components");
+                            const size_t missed = mine == pairs ? 0 : std::erase_if(found, [&](const auto& one) {
+                                if (std::ranges::find(pairs, one) != pairs.end())
+                                    return false;
+                                const ScriptArray& known = areas.Get<ScriptArray>(u"Registered");
+                                for (int32_t n = 0; n < marks.Get<ScriptArray>(u"Infos").count; n++)
+                                    for (int32_t j = 0; j < known.count; j++)
+                                    {
+                                        const Native::Members entry = marks.InList(u"Infos", n);
+                                        ScriptObject* const there = reinterpret_cast<ScriptObject**>(known.data)[j];
+                                        if (entry.Get<Native::EngineState::MapNumber>(u"ComponentID") != one.first || !there || Native::Field<Native::EngineState::MapNumber>(m_machine, *m_machine.Use(there), u"VolumeID") != area)
+                                            continue;
+                                        const Native::Vector& at = entry.Get<Native::Vector>(u"Location");
+                                        return entry.Get<uint8_t>(u"DisplayIn") != 0 && Native::IsInside(m_machine, *there, at) && !OriginalIsInside(m_to_guest.at(there), at);
+                                    }
+                                return false;
+                            });
+                            g_map_missed += missed;
+                            if (found != pairs)
+                                differ("the marks in an area of the map", text(pairs), text(mine));
+                        }
                     });
                     good[way] += outcome == 1, bad[way] += outcome == 0, left[way] += outcome < 0;
                     if (outcome < 0)
                         reasons[way][why]++;
                 }
             }
+            if (m_only.size() <= 6 || std::string("the areas of the map").find(m_only.substr(6)) != std::string::npos)
+                RunMapAreas(functions, compared, untested, wrong, runs, abandoned, missing);
             for (size_t i = 0; i < kWays; i++)
                 Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
         }

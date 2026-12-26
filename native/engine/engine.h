@@ -8,6 +8,7 @@
 #include "machine.h"
 #include "vector_math.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -182,6 +183,11 @@ namespace Native
             bool shows;
         };
         std::vector<WaitingCamera> cameras;
+        // Of an area of the player's map, by its number: the marks in it, by theirs, and whether each has been shown. SHMapVolumeInfo.Components, which
+        // the script has no way to read.
+        using MapNumber = std::array<int32_t, 4>;
+        std::map<MapNumber, std::vector<std::pair<MapNumber, int32_t>>> map_contents;
+        ScriptObject* followed = nullptr;  // the mark whose place says in which area the player is, if it isn't the player. 837AB3D4
         std::optional<float> map_time; // since the player's map was last brought up to date. 837D7720
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
         LightList still_lights, moving_lights; // what does not belong to one light environment; the first never change
