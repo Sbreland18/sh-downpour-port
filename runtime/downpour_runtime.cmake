@@ -1006,6 +1006,11 @@ add_executable(GuestMemoryTest kernel/guest_memory_test.cpp)
 target_link_libraries(GuestMemoryTest PRIVATE ${DOWNPOUR_T}Kernel)
 add_test(NAME guest_memory_views COMMAND GuestMemoryTest)
 
+# Stopping and resuming host threads (kernel/host_os.h).
+add_executable(HostThreadsTest kernel/host_threads_test.cpp)
+target_link_libraries(HostThreadsTest PRIVATE ${DOWNPOUR_T}Kernel)
+add_test(NAME host_threads COMMAND HostThreadsTest)
+
 # The rendering-tier choice (gpu/render_caps.h); no GPU needed.
 add_executable(RenderCapsTest gpu/render_caps_test.cpp gpu/render_caps.cpp gpu/dlss5_slot.cpp)
 if(NOT WIN32)

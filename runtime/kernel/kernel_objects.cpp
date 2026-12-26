@@ -780,6 +780,7 @@ namespace Kernel
     {
         std::lock_guard lock(g_table_mutex);
         std::vector<Thread*> stopped;
+        stopped.reserve(g_threads.size()); // now: a stopped thread may hold the heap's lock
         {
             // Under the lock, so that no thread stops while it holds it. One that the game has stopped already is left alone: off Windows a
             // thread's stops are not counted, and our resume would wake it.

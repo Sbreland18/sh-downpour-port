@@ -271,6 +271,9 @@ namespace
             struct sigaction sa{};
             sa.sa_handler = OnSuspend;
             sigemptyset(&sa.sa_mask);
+            // Held back outside sigsuspend: a resume between the handler's look at its flag and
+            // sigsuspend would otherwise be lost, and the thread would stay stopped.
+            sigaddset(&sa.sa_mask, kResumeSignal);
             sa.sa_flags = SA_RESTART;
             sigaction(kSuspendSignal, &sa, nullptr);
             sa.sa_handler = OnResume;
@@ -299,6 +302,11 @@ namespace
         auto* s = static_cast<HostOs::Thread::State*>(param);
         t_suspend = &s->suspend;
         InstallAltStack();
+        // Start held it back: a stop that came before t_suspend was set takes effect here.
+        sigset_t stops;
+        sigemptyset(&stops);
+        sigaddset(&stops, kSuspendSignal);
+        pthread_sigmask(SIG_UNBLOCK, &stops, nullptr);
         s->body();
         {
             std::lock_guard lock(s->mutex);
@@ -321,7 +329,13 @@ std::unique_ptr<HostOs::Thread> HostOs::Thread::Start(size_t stack_size, std::fu
     if (stack_size != 0)
         pthread_attr_setstacksize(&attr, stack_size);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    // The new thread inherits the mask, and ThreadMain lifts it.
+    sigset_t stops, before;
+    sigemptyset(&stops);
+    sigaddset(&stops, kSuspendSignal);
+    pthread_sigmask(SIG_BLOCK, &stops, &before);
     const int rc = pthread_create(&t->m_state->thread, &attr, ThreadMain, t->m_state.get());
+    pthread_sigmask(SIG_SETMASK, &before, nullptr);
     pthread_attr_destroy(&attr);
     if (rc != 0)
     {
@@ -354,11 +368,11 @@ bool HostOs::Thread::Wait(uint32_t timeout_ms)
 
 void HostOs::Thread::Suspend()
 {
-    {
-        std::lock_guard lock(m_state->mutex);
-        if (m_state->done)
-            return;
-    }
+    // The lock is held until the thread has stopped: it cannot end in between (it is detached,
+    // so its pthread_t is gone then), nor stop while it holds the lock itself.
+    std::lock_guard lock(m_state->mutex);
+    if (m_state->done)
+        return;
     if (pthread_kill(m_state->thread, kSuspendSignal) == 0)
         while (sem_wait(&m_state->suspend.stopped) != 0 && errno == EINTR)
         {
@@ -367,6 +381,9 @@ void HostOs::Thread::Suspend()
 
 void HostOs::Thread::Resume()
 {
+    std::lock_guard lock(m_state->mutex);
+    if (m_state->done)
+        return; // it had ended before Suspend
     m_state->suspend.resume = 1;
     pthread_kill(m_state->thread, kResumeSignal);
 }
