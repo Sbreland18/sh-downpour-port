@@ -237,6 +237,26 @@ int main()
         whole_of(system, u"PendingOrder") = 9, Field<uint8_t>(machine, system, u"PendingOpacity") = 1, yes(input, u"bIsDirty") = true;
         RenewInput(machine, input);
         Expect(whole_of(system, u"Order") == 9 && Field<uint8_t>(machine, system, u"Opacity") == 1 && now(system) == name(u"Only"), "a layer without a usual set takes its first");
+        // As scripts ask for them
+        const auto by_script = [&](const char16_t* what, std::vector<ScriptName> of_names, std::vector<bool> flags) {
+            const ScriptFunction& f = *machine.FindFunction(player, name(what));
+            alignas(16) std::byte block[64]{};
+            for (size_t i = 0; i < of_names.size(); i++)
+                std::memcpy(block + f.parameters.at(i)->offset, &of_names[i], sizeof(ScriptName));
+            for (size_t i = 0; i < flags.size(); i++)
+                *reinterpret_cast<bool*>(block + f.parameters.at(of_names.size() + i)->offset) = flags[i];
+            ScriptName answer;
+            machine.Call(player, f, block, reinterpret_cast<std::byte*>(&answer));
+            return answer;
+        };
+        by_script(u"ActivateInputCommandSet", { name(u"Game"), name(u"Cinematic") }, { true, true });
+        const bool cinematic = by_script(u"GetActiveInputCommandSet", { name(u"Game") }, {}) == name(u"Cinematic");
+        by_script(u"ActivateInputCommandSet", { name(u"Game"), name(u"Cinematic") }, { false, true });
+        by_script(u"ActivateInputLayer", { name(u"Rules") }, { false }), RenewInput(machine, input);
+        const bool layer_off = !yes(rules, u"bEnabled");
+        by_script(u"ActivateInputLayer", { name(u"Rules") }, { true }), RenewInput(machine, input);
+        Expect(cinematic && now(game) == name(u"Default") && layer_off && yes(rules, u"bEnabled"), "a script switches them too");
+
         // Keys that are held
         put(input, u"PressedKeys", name(u"Jump"));
         yes(input, u"bIsDirty") = true;

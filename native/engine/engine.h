@@ -39,6 +39,13 @@ namespace Native
         ScriptObject* bodies = nullptr; // an Engine.KMeshProps with the few bodies
     };
 
+    // The bones of an Engine.SkeletalMesh.
+    struct Skeleton
+    {
+        std::vector<ScriptName> bones;
+        bool each_with_triangles = false; // some of its bones have triangles of their own to run into
+    };
+
     // What the original keeps in GEngine and GWorld.
     struct EngineState
     {
@@ -54,6 +61,7 @@ namespace Native
         std::vector<ScriptObject*> sounds; // the components that it plays
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
+        std::unordered_map<const ScriptObject*, Skeleton> skeletons;
     };
 
     // Time passes for an actor (function 380) while the game is not paused; false if it is not the actor's turn.

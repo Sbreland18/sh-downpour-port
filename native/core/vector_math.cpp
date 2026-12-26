@@ -137,16 +137,16 @@ namespace Native
     }
 
     // sub_82343478
-    Matrix ToMatrix(const Quaternion& q)
+    Matrix ToMatrix(const Quaternion& q, const Vector& place, float scale)
     {
-        const float x2 = q.x * 2.0f, y2 = q.y * 2.0f, z2 = q.z * 2.0f;
+        const float x2 = q.x * 2.0f * scale, y2 = q.y * 2.0f * scale, z2 = q.z * 2.0f * scale;
         const float xx = q.x * x2, xy = q.x * y2, xz = q.x * z2, yy = q.y * y2, yz = q.y * z2, zz = q.z * z2;
         const float wx = q.w * x2, wy = q.w * y2, wz = q.w * z2;
         Matrix m;
-        m.m[0] = { 1.0f - (zz + yy), wz + xy, xz - wy, 0.0f };
-        m.m[1] = { xy - wz, 1.0f - (zz + xx), wx + yz, 0.0f };
-        m.m[2] = { wy + xz, yz - wx, 1.0f - (yy + xx), 0.0f };
-        m.m[3] = { 0.0f, 0.0f, 0.0f, 1.0f };
+        m.m[0] = { scale - (zz + yy), wz + xy, xz - wy, 0.0f };
+        m.m[1] = { xy - wz, scale - (zz + xx), wx + yz, 0.0f };
+        m.m[2] = { wy + xz, yz - wx, scale - (yy + xx), 0.0f };
+        m.m[3] = { place.x, place.y, place.z, 1.0f };
         return m;
     }
 

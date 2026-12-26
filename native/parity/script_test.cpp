@@ -521,6 +521,14 @@ namespace
                     m_engine.meshes[native] = { Read32(guest + 140) != 0, Read32(guest + 200) != 0, Read32(guest + 196) != 0, int32_t(Read32(guest + 120)), Read32(guest + 64) != 0 && int32_t(Read32(Read32(Read32(guest + 60)) + 128)) > 0,
                                                  { { { number(guest + 144), number(guest + 148), number(guest + 152) }, { number(guest + 156), number(guest + 160), number(guest + 164) } }, number(guest + 168) },
                                                  m_to_native.contains(Read32(guest + 140)) ? m_to_native.at(Read32(guest + 140)) : nullptr };
+            for (const auto& [guest, native] : m_to_native)
+                if (GuestPath(Read32(guest + 52)) == u"Engine.SkeletalMesh") // 136: its bones, 80 bytes each, with the name first
+                {
+                    Native::Skeleton& s = m_engine.skeletons[native];
+                    for (uint32_t i = 0; i < Read32(guest + 140); i++)
+                        s.bones.push_back(NameFrom(Read32(guest + 136) + 80 * i));
+                    s.each_with_triangles = Read32(guest + 328) != 0;
+                }
             m_engine.scene = Read32(Read32(kWorld) + 64);
             PlantTree();
             std::printf("%zu components to run into, %zu meshes\n", m_engine.tree.Size(), m_engine.meshes.size());
