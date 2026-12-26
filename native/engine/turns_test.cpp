@@ -392,7 +392,8 @@ int main()
         const auto refuses = [&](ScriptObject& what) {
             use(&what, 1, 1), more(touched, u"m_Actors"), uses(0, { 0 });
             const bool answer = refused([&] { turn(after, 0.5f); });
-            list(touched, u"m_Meshes").count = list(touched, u"m_Actors").count = 0;
+            for (const char16_t* all : { u"m_Meshes", u"m_Actors" })
+                ResizeArray(ElementOf(machine, touched, all), list(touched, all), 0);
             return answer;
         };
         list(bones, u"Materials").count = 0;
