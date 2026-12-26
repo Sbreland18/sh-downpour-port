@@ -535,12 +535,12 @@ functions = [
     "82A51A70", # USeqAct_OurAchievementUnlock, function 360
 ]
 # Partly: adding a streamed level (82762E58): its event graph; the beginning of a graph (826D5458) without its events; a film at its start (825D3308).
-# Partly: removing (825F78F0, 82761F68) and making (825F7170) an actor stop at volumes (825FDF98), solid bodies (82771CB8, 82771D78) and at classes
+# Partly: removing (825F78F0, 82761F68) and making (825F7170) an actor stop at volumes (825FDF98) and at classes
 # with functions of their own for it. The line through the world (825FB318) and the search for the ground (8268A130) stop at skeletons and levels
 # with walls; 827AA320 at materials.
 # Only in the test without game data (native_components): a mesh whose own place or turn is not nothing, a root bone that has moved, capsules,
 # and bones that another mesh leads.
-# Partly: components (attach 8244A420, detach 8244A910, move 8244A740) enter, move and leave without the renderer's part and without solid bodies;
+# Partly: components (attach 8244A420, detach 8244A910, move 8244A740) enter, move and leave without the renderer's part;
 # decals, fog, lights around actors, skeletons, particles, sounds and meshes with a simple shape stop. GetAdditionalFont (825AFE98) had no valid index to compare.
 
 [[subsystem]]
@@ -740,7 +740,7 @@ functions = [
     "825D87B8", # the same for films
     "8277E7F8", # around the simple bodies of a mesh
     "827832A8", # around a box
-    "82707AC0", # USkeletalMeshComponent::UpdateTransform, without solid bodies and what is attached
+    "82707AC0", # USkeletalMeshComponent::UpdateTransform
     "82709DB0", # USkeletalMeshComponent::SetParentToWorld
     "8270A510", # USkeletalMeshComponent::SetTransformedToWorld
     "82709F68", # its own place and turn in it
@@ -1003,7 +1003,7 @@ functions = [
     "82605A50", # APawn::eventUpdatePawnRotation
     "826059C0", # AActor::eventEncroachingOn
 ]
-# Partly: putting (825F88E8), moving (825F8CD8) and making (825F7170) an actor stop at solid bodies, and sliding (82689D00) at things to step over.
+# Partly: putting (825F88E8), moving (825F8CD8) and making (825F7170) an actor stop at bodies that fall as bones, and sliding (82689D00) at things to step over.
 # Meshes that break, skeletons and water stop all of these when they are met.
 # Checked by native_sequences only: the events of level scripts that wait for a touch (826D93E0, 826D9860, 826D96F0, 826D99B0, 826D97A0, 82BFEF70,
 # 82BFEFC0, 82BFF010).
@@ -1734,7 +1734,7 @@ functions = [
     "82B34790",
     "82BFDFA0", # SeqAct_Door
 ]
-# Partly: solid bodies of a door (82777F98) stop. Not yet: what a door does each frame (82B28BD0), beginning to use one (82B2AEE8), the pitch of its
+# Not yet: what a door does each frame (82B28BD0), beginning to use one (82B2AEE8), the pitch of its
 # sounds (82C69110), what a map shows of it (82B2BEB0, 82B29CE8).
 
 [[subsystem]]
@@ -1765,3 +1765,62 @@ functions = [
     "82C2CA98",
 ]
 # Partly: a camera that takes the player's controls (82C0A798) and one with its own effects on the picture stop.
+
+[[subsystem]]
+name = "Solid bodies"
+state = "verified"
+files = ["engine/solid_bodies.cpp", "engine/solid_world.cpp", "engine/solid_steps.cpp"]
+test = "native_solid_bodies"
+functions = [
+    "82771CB8", # AActor::InitRBPhys
+    "82773A78", # of a pawn
+    "82C16608", # of SHPawn
+    "827732E0", # of ATerrain
+    "82771D78", # AActor::TermRBPhys
+    "82773AC0", # of a pawn
+    "82773438", # of ATerrain
+    "827734A0", # a pawn's body that pushes others
+    "82C16768", # of SHPawn
+    "82C16B50",
+    "827737E8", # moves it
+    "82C16DF8", # of SHPawn
+    "8278FE28", # UPrimitiveComponent::InitComponentRBPhys
+    "82798C38", # of a mesh
+    "82799430", # of a brush
+    "82795DB0", # of a mesh with bones
+    "82799AB0", # of a piece of ground
+    "8278FED0", # SetComponentRBFixed
+    "82795F38", # of a mesh with bones
+    "8278FEE8", # TermComponentRBPhys
+    "82795FF8", # of a mesh with bones
+    "8278DC80", # wakes it
+    "82790610", # of a mesh with bones
+    "8278DE88", # SetBlockRigidBody
+    "82790890", # of a mesh with bones
+    "8278FC68", # UpdateRBKinematicData
+    "827917C8", # of a mesh with bones
+    "82798B08", # GetRBBodySetup of a mesh
+    "82795D18", # of a mesh with bones
+    "82791548", # a mesh's own bodies and joints
+    "8277AC98", # URB_BodyInstance::InitBody
+    "8277C5B0", # its mass
+    "8277C830", # UPhysicsAssetInstance::InitInstance
+    "827914A8",
+    "8277CEA8", # its end
+    "8277B330", # URB_BodyInstance::TermBody
+    "8277B4F0", # SetFixed
+    "8277B5C8",
+    "82777F98", # USkeletalMeshComponent::UpdateRBBonesFromSpaceBases
+    "82778950", # its script function
+    "82781890", # shapes from an aggregate
+    "827815D0", # convex hulls
+    "827A5AA0", # body instances that are used again
+    "827A5BF8", # and joints
+    "827A5B88",
+    "827706D0", # kinds of bodies
+    "82770318", # whether two places are the same
+    "8278C0F8", # whether a matrix is broken
+]
+# How bodies fall, rest and push each other is Jolt Physics' (native_solid_world), so it is not the same number by number as PhysX's; the steps of
+# time (827A7740) are written, but the world does not tick yet. Partly: joints (8279C680) are made without a body that falls. Bones that fall or follow
+# their bodies (827771E0), springs, cloth and destructible things stop.

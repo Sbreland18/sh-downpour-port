@@ -36,6 +36,7 @@ add_library(DownpourNative STATIC
     engine/material_values.cpp
     engine/value_steps.cpp
     engine/components.cpp
+    engine/solid_bodies.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
     engine/level_start.cpp
@@ -60,6 +61,21 @@ target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/co
 # The decoder's header alone, not the folder with the kernel shims.
 configure_file("${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.h" "${CMAKE_CURRENT_BINARY_DIR}/include/lzx_decoder.h" COPYONLY)
 target_include_directories(DownpourNative PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/include")
+# Jolt Physics, which solid_world.cpp alone uses. Without its source (tools/fetch_sdks.py) a world of solid bodies cannot be made, and says so.
+if(EXISTS "${PROJECT_SOURCE_DIR}/runtime/thirdparty/jolt/Build/CMakeLists.txt")
+    # Only what every x86-64 processor has, so that results are the same on all of them.
+    foreach(option GENERATE_DEBUG_SYMBOLS OVERRIDE_CXX_FLAGS INTERPROCEDURAL_OPTIMIZATION FLOATING_POINT_EXCEPTIONS_ENABLED USE_AVX USE_AVX2 USE_LZCNT USE_TZCNT USE_F16C USE_FMADD
+            ENABLE_ALL_WARNINGS DEBUG_RENDERER_IN_DEBUG_AND_RELEASE PROFILER_IN_DEBUG_AND_RELEASE ENABLE_OBJECT_STREAM ENABLE_INSTALL USE_STATIC_MSVC_RUNTIME_LIBRARY JPH_USE_DX12 JPH_USE_VK JPH_USE_MTL
+            JPH_USE_CPU_COMPUTE)
+        set(${option} OFF CACHE BOOL "Jolt Physics" FORCE)
+    endforeach()
+    add_subdirectory("${PROJECT_SOURCE_DIR}/runtime/thirdparty/jolt/Build" "${CMAKE_CURRENT_BINARY_DIR}/jolt" EXCLUDE_FROM_ALL SYSTEM)
+    target_link_libraries(DownpourNative PRIVATE Jolt)
+    target_sources(DownpourNative PRIVATE engine/solid_world.cpp)
+else()
+    target_sources(DownpourNative PRIVATE engine/solid_world_missing.cpp)
+    message(STATUS "Jolt Physics is not there: the native code has no solid bodies")
+endif()
 # Results must not depend on the compiler joining a multiplication and an addition.
 if(MSVC) # clang-cl
     target_compile_options(DownpourNative PRIVATE /W4 /clang:-ffp-contract=off)
@@ -110,6 +126,13 @@ add_test(NAME native_teleport COMMAND NativeTeleportTest)
 add_executable(NativeDoorsTest engine/doors_test.cpp)
 target_link_libraries(NativeDoorsTest PRIVATE DownpourNative)
 add_test(NAME native_doors COMMAND NativeDoorsTest)
+add_executable(NativeSolidWorldTest engine/solid_world_test.cpp)
+target_link_libraries(NativeSolidWorldTest PRIVATE DownpourNative)
+add_test(NAME native_solid_world COMMAND NativeSolidWorldTest)
+add_executable(NativeSolidBodiesTest engine/solid_bodies_test.cpp)
+target_link_libraries(NativeSolidBodiesTest PRIVATE DownpourNative)
+add_test(NAME native_solid_bodies COMMAND NativeSolidBodiesTest)
+set_tests_properties(native_solid_world native_solid_bodies PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(NativeScenesTest engine/scenes_test.cpp)
 target_link_libraries(NativeScenesTest PRIVATE DownpourNative)
@@ -159,6 +182,6 @@ if(NOT DOWNPOUR_HOST_ONLY AND TARGET DownpourRecompLib)
         add_test(NAME native_layouts COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/check_layouts.py" $<TARGET_FILE:NativePackageList>
             "${DOWNPOUR_SOURCE_ROOT}/downpour/game" "${CMAKE_CURRENT_BINARY_DIR}/layouts.mem" $<TARGET_FILE:DownpourHeadless>
             "${DOWNPOUR_SOURCE_ROOT}/downpour/default_unpacked.xex" $<$<TARGET_EXISTS:NativeScriptTest>:$<TARGET_FILE:NativeScriptTest>>)
-        set_tests_properties(native_layouts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+        set_tests_properties(native_layouts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 PROCESSORS 8)
     endif()
 endif()

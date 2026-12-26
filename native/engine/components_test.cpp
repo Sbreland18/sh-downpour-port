@@ -80,7 +80,7 @@ int main()
     std::vector<Member> own{ one("Owner"), of("LocalToWorld", matrix), of("CachedParentToWorld", matrix), of("Bounds", bounds), of("Translation", vector), of("Scale3D", vector), of("Rotation", rotator), of("LightingChannels", channels),
         real("Scale"), real("BoundsScale"), real("LocalToWorldDeterminant"), real("CachedMaxDrawDistance"), real("MaxDrawDistance"), real("LastRenderTime"), whole("Scene"), list("DecalList"), list("DecalsToReattach"), byte("TickGroup") };
     for (const char* n : { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform", "CollideActors", "BlockActors", "AbsoluteTranslation", "AbsoluteRotation", "AbsoluteScale", "bAcceptsLights", "bUsePrecomputedShadows",
-                           "bDontForceEnableDynamicChannel", "bHasExplicitShadowParent", "CastShadow", "bCastDynamicShadow", "bWasSNFiltered" })
+                           "bDontForceEnableDynamicChannel", "bHasExplicitShadowParent", "CastShadow", "bCastDynamicShadow", "bWasSNFiltered", "BlockRigidBody" })
         own.push_back(flag(n));
     for (const char* n : { "FogVolumeComponent", "LightEnvironment", "PreviousLightEnvironment", "ShadowParent", "BodyInstance" })
         own.push_back(one(n));
@@ -90,7 +90,7 @@ int main()
     add("DynamicLightEnvironmentComponent", root, { one("Owner"), flag("bEnabled"), flag("bAttached"), flag("bNeedsReattach"), flag("bNeedsUpdateTransform"), whole("Scene") });
     add("StaticMeshComponent", primitive, { one("StaticMesh"), list("LODData") });
     add("SkeletalMeshComponent", primitive, { one("SkeletalMesh"), one("PhysicsAsset"), one("PhysicsAssetInstance"), one("ParentAnimComponent"), list_of("SpaceBases", atom), list("ParentBoneMap", numbers), list("Attachments"),
-                                                whole("bForceRawOffset"), whole("bTransformFromAnimParent"), whole("bUseSingleBodyPhysics"), whole("FramesPhysicsAsleep"), flag("bRecentlyRendered"), flag("bConsiderAllBodiesForBounds"),
+                                                whole("bForceRawOffset"), whole("bTransformFromAnimParent"), whole("bUseSingleBodyPhysics"), whole("FramesPhysicsAsleep"), flag("bRecentlyRendered"), flag("bConsiderAllBodiesForBounds"), flag("bHasHadPhysicsBlendedIn"), flag("bForceUpdateAttachmentsInTick"),
                                                 of("ClothSim", pointer), of("SoftBodySim", pointer), of("RootBoneTranslation", vector), of("LocalToWorldBoneAtom", atom) });
 
     std::string error;
@@ -195,7 +195,7 @@ int main()
         // A mesh without bones, with bodies made for it
         ScriptObject &plain = component(u"Engine.StaticMeshComponent"), &mesh = make(u"Engine.StaticMesh"), &shape = make(u"Engine.KMeshProps");
         in(plain, u"StaticMesh") = &mesh;
-        state.meshes[&mesh] = { false, false, false, true, { { {}, { 10, 10, 10 } }, 17.0f }, &shape };
+        state.meshes[&mesh] = { false, false, false, false, true, { { {}, { 10, 10, 10 } }, 17.0f }, &shape };
         put(cart, u"Components", &plain);
         at(cart, u"Location") = { 100, 0, 0 };
         AttachComponent(machine, state, plain, &cart, ActorToWorld(machine, cart));
@@ -311,11 +311,10 @@ int main()
             reset();
             return r;
         };
-        Expect(says_so([&] { in(figure, u"PhysicsAssetInstance") = &asset; }, [&] { in(figure, u"PhysicsAssetInstance") = nullptr; }) &&
-                   says_so([&] { state.skeletons[&skin].each_with_triangles = true; }, [&] { state.skeletons[&skin].each_with_triangles = false; }) &&
+        Expect(says_so([&] { state.skeletons[&skin].each_with_triangles = true; }, [&] { state.skeletons[&skin].each_with_triangles = false; }) &&
                    says_so([&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 1; }, [&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 0; }) &&
                    says_so([&] { state.skeletons.clear(); }, [] {}),
-               "solid bodies, triangles of bones and cloth are not written, and say so");
+               "triangles of bones and cloth are not written, and say so");
         ScriptObject& lamp = make(u"Engine.DynamicLightEnvironmentComponent");
         const auto comes = [&] { AttachComponent(machine, state, lamp, &cart, ActorToWorld(machine, cart)); };
         const auto goes = [&] { DetachComponent(machine, state, lamp); };

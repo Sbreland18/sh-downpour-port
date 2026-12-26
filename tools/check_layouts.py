@@ -13,6 +13,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_defaults
 import live_objects
 
+SHARES = 8
+
 
 def parse(lines):
     types, now = {}, None
@@ -88,10 +90,17 @@ def compare(exe, game, memory, script_test=()):
     # Both only read the memory file.
     # SHGameContent's classes have no package of their own; those of the main menu's player character are in these two.
     content = [files[p] for p in ('startup_int.xxx', 'parchetype_charlesempty_sf.xxx') if p in files]
-    scripts = subprocess.Popen([*script_test, memory] + paths + content) if len(script_test) == 2 else None
+    # Several processes share what there is to compare; together they do all of it.
+    shares = SHARES if len(script_test) == 2 else 0
+    scripts = [subprocess.Popen([*script_test, memory] + paths + content + ['--share', str(k), str(shares)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors='replace') for k in range(shares)]
     values = check_defaults.compare(exe, paths, memory)
-    if scripts and scripts.wait():
-        values = True
+    for k, script in enumerate(scripts):
+        said = script.communicate()[0]
+        print(f'share {k + 1} of {shares}:', *(line for line in said.splitlines() if '[KERNEL]' not in line), sep='\n  ')
+        if script.returncode:
+            print(f'  failed: {script.returncode}')
+            values = True
     return 1 if different or out.returncode or not same or values else 0
 
 

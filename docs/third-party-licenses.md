@@ -342,8 +342,9 @@ and `tools/` are pinned to a commit; none of them is modified unless stated.
 |---|---|---|---|
 | Jolt Physics | 5.7.0 (`cf16769b`) | f612cdaca369a5ba75bb08819486d2f62703f224a17e0c10d4846e4f4105a549 | MIT (`LICENSE`) |
 
-- **Used by.** Nothing yet. It will move the solid bodies of the native game code, in place of
-  the original's PhysX. Its notice must ship with a build once it is linked.
+- **Used by.** `native/engine/solid_world.cpp`, which moves the solid bodies of the native game code
+  in place of the original's PhysX. So far only the tests of the native code link it. The game
+  that players run does not, so its notice does not ship yet; it must once the game links it.
 
 ## Vulkan validation layer (Phase 6, development only)
 

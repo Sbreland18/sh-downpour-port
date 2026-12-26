@@ -3,6 +3,7 @@
 #include "components.h"
 #include "player_camera.h"
 #include "sequences.h"
+#include "solid_bodies.h"
 #include "text.h"
 #include "world_checks.h"
 
@@ -38,12 +39,6 @@ namespace Native
             return nullptr;
         }
 
-        // 82BB4240: the solid bodies of a mesh go along
-        void MoveBodies(ScriptMachine& m, ScriptObject& mesh, const Vector& by, const Rotator& turn)
-        {
-            if (Field<ScriptObject*>(m, mesh, u"PhysicsAssetInstance") && (turn.pitch || turn.yaw || turn.roll || by.x != 0.0f || by.y != 0.0f || by.z != 0.0f))
-                throw NotWritten("teleporting the solid bodies of a mesh");
-        }
         template <typename F> void EachComponent(ScriptMachine& m, ScriptObject& actor, const F& what)
         {
             const ScriptArray& all = Field<ScriptArray>(m, actor, u"Components");
@@ -98,9 +93,9 @@ namespace Native
             if (Field<uint8_t>(m, actor, u"Physics") == kRigidBody)
                 EachComponent(m, actor, [&](ScriptObject& c) {
                     if (Is(m, c, u"SHGame.SHAnimSkelMeshComponent")) // function 736: 82BB41F0
-                        throw NotWritten("teleporting the solid bodies of a character");
+                        PutInPlace(m, state, c), LeadBones(m, state, c, true, true);
                     if (Is(m, c, u"Engine.SkeletalMeshComponent"))
-                        MoveBodies(m, c, by, turn);
+                        CarryBodies(m, state, c, by, turn);
                 });
             const ScriptArray& attached = Field<ScriptArray>(m, actor, u"Attached");
             for (int32_t i = 0; i < attached.count; i++)
@@ -149,7 +144,7 @@ namespace Native
                 TurnTo(m, state, *actor, there.ToRotator());
                 EachComponent(m, *actor, [&](ScriptObject& c) {
                     if (Is(m, c, u"Engine.SkeletalMeshComponent"))
-                        MoveBodies(m, c, by, turn);
+                        CarryBodies(m, state, c, by, turn);
                 });
             }
         }

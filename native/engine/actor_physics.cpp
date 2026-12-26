@@ -1,6 +1,7 @@
 // How an actor moves by itself, and the actor that it stands on or is fastened to.
 
 #include "world_checks.h"
+#include "solid_bodies.h"
 
 namespace Native
 {
@@ -69,8 +70,12 @@ namespace Native
             m.Event(*volume, u"PhysicsChangedFor", &actor);
         // Its solid body moves with the actor, or the actor with it.
         if (physics == kRigidBody || before == kRigidBody)
-            if (ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent"); c && (Field<bool>(m, *c, u"bAttached") || Is(m, *c, u"Engine.SkeletalMeshComponent")))
-                throw NotWritten("the solid body of a component");
+            if (ScriptObject* c = Field<ScriptObject*>(m, actor, u"CollisionComponent"))
+            {
+                HoldBody(m, state, *c, physics != kRigidBody);
+                if (physics == kRigidBody)
+                    WakeBodies(m, state, *c);
+            }
     }
 
     namespace

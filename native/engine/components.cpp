@@ -7,6 +7,7 @@
 #include "sounds.h"
 
 #include "scalar_math.h"
+#include "solid_bodies.h"
 
 #include <algorithm>
 #include <cmath>
@@ -274,28 +275,8 @@ namespace Native
         {
             if (!shape.bodies)
                 throw NotWritten("the bodies of a mesh");
-            // 8244A048: the scale goes to the bodies themselves instead of the matrix.
-            const Vector& each = Field<Vector>(m, c, u"Scale3D");
-            const float all = Field<float>(m, c, u"Scale");
-            Vector scale{ each.x * all, all * each.y, each.z * all };
-            if (ScriptObject* owner = OwnerOf(m, c); owner && !Field<bool>(m, c, u"AbsoluteScale"))
-            {
-                const Vector& further = Field<Vector>(m, *owner, u"DrawScale3D");
-                const float by = Field<float>(m, *owner, u"DrawScale");
-                scale = { scale.x * (further.x * by), scale.y * (further.y * by), scale.z * (further.z * by) };
-            }
-            Matrix world;
-            if (std::fabs(scale.x) < kNothing && std::fabs(scale.y) < kNothing && std::fabs(scale.z) < kNothing)
-                world.m[0][0] = world.m[1][1] = world.m[2][2] = world.m[3][3] = 1.0f;
-            else
-            {
-                world = Field<Matrix>(m, c, u"LocalToWorld");
-                const float back[] = { 1.0f / scale.x, 1.0f / scale.y, 1.0f / scale.z };
-                for (size_t i = 0; i < 3; i++)
-                    for (size_t k = 0; k < 3; k++)
-                        world.m[i][k] *= back[i];
-            }
-
+            Vector scale;
+            const Matrix world = WithoutScale(m, c, scale);
             return BodiesAt(m, Inside(m, *shape.bodies, u"AggGeom"), world, scale);
         }
 
@@ -641,20 +622,20 @@ namespace Native
                 PutMeshAway(m, state, c, returns);
         }
 
-        // 82707AC0: what is not written of moving a mesh with bones
-        void RefuseWithBones(ScriptMachine& m, ScriptObject& c)
-        {
-            ScriptObject* parent = Field<ScriptObject*>(m, c, u"ParentAnimComponent");
-            if (Field<ScriptObject*>(m, c, u"PhysicsAssetInstance") || Field<int32_t>(m, c, u"bUseSingleBodyPhysics") || (parent && Field<ScriptObject*>(m, *parent, u"PhysicsAssetInstance")))
-                throw NotWritten("moving the solid bodies of a mesh with bones");
-        }
-
+        // 82707AC0
         void BeforeBones(ScriptMachine& m, EngineState& state, ScriptObject& c)
         {
             ScriptObject* world = Steps::WorldInfo(state);
             Field<bool>(m, c, u"bRecentlyRendered") = Field<float>(m, c, u"LastRenderTime") > Field<float>(m, *world, u"TimeSeconds") - 1.0f;
             if (FollowsParent(m, c))
                 Field<Matrix>(m, c, u"CachedParentToWorld") = Field<Matrix>(m, *Field<ScriptObject*>(m, c, u"ParentAnimComponent"), u"LocalToWorld");
+            // While what depends on the world's actors follows them, solid bodies move the bones
+            if (bool& blended = Field<bool>(m, c, u"bHasHadPhysicsBlendedIn"); Field<ScriptObject*>(m, c, u"PhysicsAssetInstance") && !blended && state.ticking && state.ticked_late)
+            {
+                if (Field<bool>(m, c, u"bRecentlyRendered") || Field<bool>(m, c, u"bUpdateSkelWhenNotRendered"))
+                    BlendBones(m, c);
+                blended = true;
+            }
         }
 
         // Functions 288 and 296 (824ABC68): it is somewhere else now.
@@ -662,10 +643,8 @@ namespace Native
         {
             if (!Field<bool>(m, c, u"bAttached") || OnlyKnown(kind))
                 return;
-            if (Field<ScriptObject*>(m, c, u"BodyInstance"))
-                throw NotWritten("moving a solid body");
             if (kind == Kind::Bones)
-                BeforeMeshMoves(m, state, c), RefuseWithBones(m, c), BeforeBones(m, state, c);
+                BeforeMeshMoves(m, state, c), BeforeBones(m, state, c);
             Place(m, c, kind);
             Measure(m, state, c, kind);
             ScriptObject* owner = OwnerOf(m, c);
@@ -674,8 +653,18 @@ namespace Native
                 state.tree.Remove(c);
                 PutInTree(m, state, c);
             }
-            if (kind == Kind::Bones)
-                CarryWithBones(m, state, c), AfterMeshMoved(m, state, c);
+            LeadBody(m, state, c);
+            if (kind != Kind::Bones)
+                return;
+            // While the actors tick, its bodies may still move the bones: what hangs on them follows later.
+            ScriptObject* parent = Field<ScriptObject*>(m, c, u"ParentAnimComponent");
+            const bool solid = Field<ScriptObject*>(m, c, u"PhysicsAssetInstance") || (parent && Field<ScriptObject*>(m, *parent, u"PhysicsAssetInstance"));
+            const bool later = solid && state.ticking && !state.ticked_late;
+            if (later)
+                Field<bool>(m, c, u"bNeedsUpdateTransform") = true;
+            if (!later || Field<bool>(m, c, u"bForceUpdateAttachmentsInTick"))
+                CarryWithBones(m, state, c);
+            AfterMeshMoved(m, state, c);
         }
 
         void SetParent(ScriptMachine& m, ScriptObject& c, Kind kind, const Matrix& parent) // function 288
@@ -744,12 +733,6 @@ namespace Native
             }
             if (Is(m, c, u"Engine.SkeletalMeshComponent")) // function 312
                 RenewParts(m, state, c);
-        }
-
-        void RefuseBody(ScriptMachine& m, ScriptObject& c)
-        {
-            if (Field<ScriptObject*>(m, c, u"BodyInstance") || (Is(m, c, u"Engine.SkeletalMeshComponent") && Field<ScriptObject*>(m, c, u"PhysicsAssetInstance")))
-                throw NotWritten("the solid body of a component");
         }
 
         // 824ABF58: off the bones of a mesh, or of what hangs on it. Whether it is out of the world then.
@@ -1002,28 +985,28 @@ namespace Native
             ScriptObject* owner = OwnerOf(m, c);
             if ((to == mesh && !call.Get(1, false)) || (owner && Field<bool>(m, *owner, u"bStatic")))
                 return call.Return(false);
-            RefuseBody(m, c);
+            EndBody(m, state, c);
             OutOfWorld out(m, state, c);
             mesh = to;
             out.Return();
-            if (to && Field<bool>(m, c, u"bAttached") && !Field<bool>(m, c, u"bDisableAllRigidBody")) // function 324, 82798C38
-                throw NotWritten("the solid body of a component");
+            constexpr uint8_t kRigidBody = 10;
+            if (Field<bool>(m, c, u"bAttached"))
+                MakeBody(m, state, c, (owner = OwnerOf(m, c)) && Field<uint8_t>(m, *owner, u"Physics") != kRigidBody);
             call.Return(true);
         });
-        machine.Register(u"Engine.PrimitiveComponent.SetBlockRigidBody", [](NativeCall& call) { // 8278DF38, 8278DE88, 82790890
-            RefuseBody(call.machine, *call.self);
-            Field<bool>(call.machine, *call.self, u"BlockRigidBody") = call.Get<bool>(0);
+        machine.Register(u"Engine.PrimitiveComponent.SetBlockRigidBody", [&state](NativeCall& call) { // 8278DF38
+            SetBlockBodies(call.machine, state, *call.self, call.Get<bool>(0));
         });
-        machine.Register(u"Engine.PrimitiveComponent.SetRBChannel", [](NativeCall& call) { // 82790578
-            RefuseBody(call.machine, *call.self);
+        machine.Register(u"Engine.PrimitiveComponent.SetRBChannel", [&state](NativeCall& call) { // 82790578
             Field<uint8_t>(call.machine, *call.self, u"RBChannel") = call.Get<uint8_t>(0);
+            RenewBodyKind(call.machine, state, *call.self);
         });
-        machine.Register(u"Engine.PrimitiveComponent.SetRBCollidesWithChannel", [](NativeCall& call) { // 82790410
-            RefuseBody(call.machine, *call.self);
+        machine.Register(u"Engine.PrimitiveComponent.SetRBCollidesWithChannel", [&state](NativeCall& call) { // 82790410
             const Members channels = Inside(call.machine, *call.self, u"RBCollideWithChannels");
             // slw with 31 - i: what is left of the number are its last six bits.
             if (const int i = 31 - ((31 - call.Get<uint8_t>(0)) & 63); i >= 0 && size_t(i) < channels.Type().variables.size())
                 *reinterpret_cast<bool*>(channels.Data() + channels.Type().variables[size_t(i)].offset) = call.Get<bool>(1);
+            RenewBodyKind(call.machine, state, *call.self);
         });
         machine.Register(u"Engine.PrimitiveComponent.SetTraceBlocking", [](NativeCall& call) { // 8244B3B0
             Field<bool>(call.machine, *call.self, u"BlockZeroExtent") = call.Get<bool>(0);

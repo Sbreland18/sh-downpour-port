@@ -2,6 +2,7 @@
 
 #include "components.h"
 #include "sequences.h"
+#include "solid_bodies.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -186,8 +187,6 @@ namespace Native
                 detached.push_back(&one);
                 DetachComponent(m, state, one, true);
             });
-            if (Field<bool>(m, *c, u"bAttached"))
-                throw NotWritten("the solid body of a component");
             bool& collide = Field<bool>(m, actor, u"bCollideActors");
             bool& block = Field<bool>(m, actor, u"bBlockActors");
             const auto flag = [&](const char16_t* name) -> bool& { return Field<bool>(m, *c, name); };
@@ -202,12 +201,13 @@ namespace Native
                 if (ScriptObject* from = Field<ScriptObject*>(m, base, u"CollisionComponent"))
                     for (const char16_t* name : { u"CollideActors", u"BlockActors", u"BlockNonZeroExtent", u"BlockZeroExtent", u"BlockRigidBody" })
                         flag(name) = Field<bool>(m, *from, name);
+                SetBlockBodies(m, state, *c, flag(u"BlockRigidBody"));
                 break;
             }
             case None:
                 collide = false;
                 flag(u"CollideActors") = false;
-                flag(u"BlockRigidBody") = false;
+                SetBlockBodies(m, state, *c, false);
                 break;
             case BlockAll:
             case BlockWeapons:
@@ -231,7 +231,8 @@ namespace Native
                 collide = true;
                 block = false;
                 flag(u"CollideActors") = true;
-                flag(u"BlockActors") = flag(u"BlockRigidBody") = false;
+                flag(u"BlockActors") = false;
+                SetBlockBodies(m, state, *c, false);
                 flag(u"BlockNonZeroExtent") = type != TouchWeapons;
                 flag(u"BlockZeroExtent") = type != TouchAllButWeapons;
                 break;

@@ -2,6 +2,7 @@
 
 #include "components.h"
 #include "scalar_math.h"
+#include "solid_bodies.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -498,9 +499,8 @@ namespace Native
             }
         EndTouches(m, state, actor);
         AfterMove(m, state, actor);
-        if (Is(m, actor, u"Engine.Pawn")) // function 612: 827737E8, 82C16DF8
-            if (ScriptObject* push = main && Field<bool>(m, *main, u"bAttached") ? Field<ScriptObject*>(m, actor, u"PhysicsPushBody") : nullptr; push && Inside(m, *push, u"BodyData").Get<int32_t>(u"Dummy"))
-                throw NotWritten("moving the solid body with which a pawn pushes others");
+        if (Is(m, actor, u"Engine.Pawn")) // function 612
+            LeadPushBody(m, state, actor);
         return hit.time > 0.0f;
     }
 
@@ -560,11 +560,11 @@ namespace Native
             if (Is(m, e, u"Engine.SeqEvent_Destroyed"))
                 throw NotWritten("a level script that starts when an actor goes");
         });
-        ForList(m, actor, u"Components", [&](ScriptObject& c) { // 82771D78
-            if (Is(m, c, u"Engine.RB_Handle") || Is(m, c, u"Engine.RB_Spring") || Is(m, c, u"Engine.SkeletalMeshComponent") || Is(m, c, u"Engine.ApexStaticDestructibleComponent") ||
-                (Is(m, c, u"Engine.PrimitiveComponent") && Field<ScriptObject*>(m, c, u"BodyInstance")))
-                throw NotWritten("the solid body of a component");
+        ForList(m, actor, u"Components", [&](ScriptObject& c) {
+            if (Is(m, c, u"Engine.RB_Handle") || Is(m, c, u"Engine.RB_Spring") || Is(m, c, u"Engine.ApexStaticDestructibleComponent"))
+                throw NotWritten("what holds the solid body of a component");
         });
+        EndBodies(m, state, actor);
         if (actor.state && actor.state->state)
         {
             m.Event(actor, u"EndState", ScriptName{}); // 823444E8
@@ -621,18 +621,6 @@ namespace Native
 
     namespace
     {
-        // Function 592 (82771CB8): the solid bodies of a new actor's components
-        void MakeBodies(ScriptMachine& m, const EngineState& state, ScriptObject& actor)
-        {
-            if (!state.bodies || Field<bool>(m, actor, u"bDeleteMe"))
-                return;
-            const bool only_main = Field<uint8_t>(m, actor, u"Physics") == 10;
-            ForList(m, actor, u"Components", [&](ScriptObject& c) {
-                if (!Field<bool>(m, c, u"bAttached") || (only_main && &c != Field<ScriptObject*>(m, actor, u"CollisionComponent")) || !Is(m, c, u"Engine.PrimitiveComponent"))
-                    return;
-                throw NotWritten("the solid body of a component");
-            });
-        }
     }
 
     // 825F7170. `anywhere`: even where others are in the way.

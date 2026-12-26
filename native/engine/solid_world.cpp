@@ -1,0 +1,490 @@
+#include "solid_world.h"
+
+#include <Jolt/Jolt.h>
+
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+
+namespace Native
+{
+    namespace
+    {
+        constexpr float kMetres = 0x1.47ae14p-6f, kUnits = 50.0f; // of one unit, and units in a metre
+        constexpr uint32_t kMostBodies = 16384, kMostPairs = 65536, kMostContacts = 16384;
+        constexpr size_t kWorkingMemory = 32 * 1024 * 1024;
+
+        // Jolt's own tables, once for the whole program
+        struct Library
+        {
+            Library()
+            {
+                JPH::RegisterDefaultAllocator();
+                JPH::Factory::sInstance = new JPH::Factory;
+                JPH::RegisterTypes();
+            }
+            ~Library()
+            {
+                JPH::UnregisterTypes();
+                delete JPH::Factory::sInstance;
+                JPH::Factory::sInstance = nullptr;
+            }
+        };
+
+        JPH::Vec3 In(const Vector& v) { return { v.x * kMetres, v.y * kMetres, v.z * kMetres }; }
+        Vector Out(JPH::Vec3Arg v) { return { v.GetX() * kUnits, v.GetY() * kUnits, v.GetZ() * kUnits }; }
+        JPH::Quat TurnOf(const Matrix& a)
+        {
+            const Quaternion q = ToQuaternion(a);
+            return JPH::Quat(q.x, q.y, q.z, q.w).Normalized();
+        }
+        Vector OriginOf(const Matrix& a) { return { a.m[3][0], a.m[3][1], a.m[3][2] }; }
+
+        // Bodies of a kind meet those that they want to meet, or that want to meet them
+        class Kinds final : public JPH::ObjectLayerPairFilter, public JPH::BroadPhaseLayerInterface, public JPH::ObjectVsBroadPhaseLayerFilter
+        {
+        public:
+            JPH::ObjectLayer Find(uint32_t is, uint32_t meets, bool still)
+            {
+                const Kind kind{ is, meets, still };
+                const auto at = std::find(m_all.begin(), m_all.end(), kind);
+                if (at != m_all.end())
+                    return JPH::ObjectLayer(at - m_all.begin());
+                if (m_all.size() >= JPH::cObjectLayerInvalid)
+                    throw std::runtime_error("too many kinds of solid bodies");
+                m_all.push_back(kind);
+                return JPH::ObjectLayer(m_all.size() - 1);
+            }
+            bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override
+            {
+                const Kind &x = m_all[a], &y = m_all[b];
+                return !(x.still && y.still) && ((x.is & y.meets) || (y.is & x.meets));
+            }
+            JPH::uint GetNumBroadPhaseLayers() const override { return 2; }
+            JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override { return JPH::BroadPhaseLayer(m_all[layer].still ? 0 : 1); }
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+            const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override { return layer == JPH::BroadPhaseLayer(0) ? "still" : "moving"; }
+#endif
+            bool ShouldCollide(JPH::ObjectLayer a, JPH::BroadPhaseLayer b) const override { return !m_all[a].still || b == JPH::BroadPhaseLayer(1); }
+
+        private:
+            struct Kind
+            {
+                uint32_t is, meets;
+                bool still;
+                bool operator==(const Kind&) const = default;
+            };
+            std::vector<Kind> m_all;
+        };
+
+        class Families final : public JPH::GroupFilter
+        {
+        public:
+            bool CanCollide(const JPH::CollisionGroup& a, const JPH::CollisionGroup& b) const override
+            {
+                return a.GetGroupID() != b.GetGroupID() || !ignoring.contains(Pair(a.GetGroupID(), a.GetSubGroupID(), b.GetSubGroupID()));
+            }
+            static std::tuple<uint32_t, uint32_t, uint32_t> Pair(uint32_t family, uint32_t a, uint32_t b) { return { family, std::min(a, b), std::max(a, b) }; }
+            std::set<std::tuple<uint32_t, uint32_t, uint32_t>> ignoring;
+        };
+
+        // How round Jolt may make the edges of a shape whose smallest half size is this
+        float Edges(float least) { return std::min(JPH::cDefaultConvexRadius, least * 0.25f); }
+
+        JPH::ShapeRefC Made(const JPH::ShapeSettings& settings)
+        {
+            const JPH::ShapeSettings::ShapeResult result = settings.Create();
+            return result.IsValid() ? result.Get() : JPH::ShapeRefC();
+        }
+
+        JPH::ShapeRefC MakeShape(const SolidBody& body)
+        {
+            struct Part
+            {
+                JPH::Vec3 place;
+                JPH::Quat turn;
+                JPH::ShapeRefC shape;
+            };
+            std::vector<Part> parts;
+            const float density = std::max(body.density, 0x1.0p-20f);
+            const auto add = [&](const Matrix* place, JPH::Vec3Arg at, JPH::ConvexShapeSettings& settings) {
+                settings.SetDensity(density);
+                settings.SetEmbedded();
+                if (JPH::ShapeRefC shape = Made(settings))
+                    parts.push_back({ at, place ? TurnOf(*place) : JPH::Quat::sIdentity(), shape });
+            };
+            for (const SolidShape::Ball& ball : body.shape.balls)
+                if (ball.radius > 0.0f)
+                {
+                    JPH::SphereShapeSettings settings(ball.radius * kMetres);
+                    add(nullptr, In(ball.centre), settings);
+                }
+            for (const SolidShape::Block& block : body.shape.blocks)
+                if (const float least = std::min({ block.extent.x, block.extent.y, block.extent.z }) * kMetres; least > 0.0f)
+                {
+                    JPH::BoxShapeSettings settings(In(block.extent), Edges(least));
+                    add(&block.place, In(OriginOf(block.place)), settings);
+                }
+            for (const SolidShape::Capsule& capsule : body.shape.capsules)
+                if (capsule.radius > 0.0f)
+                {
+                    if (!(capsule.length > 0.0f))
+                    {
+                        JPH::SphereShapeSettings settings(capsule.radius * kMetres);
+                        add(nullptr, In(OriginOf(capsule.place)), settings);
+                        continue;
+                    }
+                    JPH::CapsuleShapeSettings settings(capsule.length * kMetres * 0.5f, capsule.radius * kMetres);
+                    add(&capsule.place, In(OriginOf(capsule.place)), settings);
+                    if (!parts.empty()) // Jolt's go along Y
+                        parts.back().turn = parts.back().turn * JPH::Quat::sRotation(JPH::Vec3::sAxisX(), 0.5f * JPH::JPH_PI);
+                }
+            for (const SolidShape::Hull& hull : body.shape.hulls)
+            {
+                JPH::Array<JPH::Vec3> points;
+                points.reserve(hull.size());
+                for (const Vector& p : hull)
+                    points.push_back(In(p));
+                JPH::ConvexHullShapeSettings settings(points, JPH::cDefaultConvexRadius);
+                add(nullptr, JPH::Vec3::sZero(), settings);
+            }
+            if (!body.shape.triangles.corners.empty())
+            {
+                JPH::VertexList points;
+                points.reserve(body.shape.triangles.points.size());
+                for (const Vector& p : body.shape.triangles.points)
+                {
+                    const JPH::Vec3 at = In(p);
+                    points.push_back({ at.GetX(), at.GetY(), at.GetZ() });
+                }
+                JPH::IndexedTriangleList triangles;
+                const std::vector<uint32_t>& corners = body.shape.triangles.corners;
+                for (size_t i = 0; i + 2 < corners.size(); i += 3)
+                {
+                    if (corners[i] >= points.size() || corners[i + 1] >= points.size() || corners[i + 2] >= points.size())
+                        throw std::runtime_error("a solid body with a triangle whose corners it does not have");
+                    triangles.push_back({ corners[i], corners[i + 1], corners[i + 2], 0 });
+                }
+                JPH::MeshShapeSettings settings(std::move(points), std::move(triangles));
+                settings.SetEmbedded();
+                if (JPH::ShapeRefC shape = Made(settings))
+                    parts.push_back({ JPH::Vec3::sZero(), JPH::Quat::sIdentity(), shape });
+            }
+
+            JPH::ShapeRefC shape;
+            if (parts.empty())
+                return shape;
+            if (parts.size() == 1)
+            {
+                shape = parts[0].shape;
+                if (parts[0].place != JPH::Vec3::sZero() || parts[0].turn != JPH::Quat::sIdentity())
+                    shape = new JPH::RotatedTranslatedShape(parts[0].place, parts[0].turn, shape);
+            }
+            else
+            {
+                JPH::StaticCompoundShapeSettings settings;
+                settings.SetEmbedded();
+                for (const Part& part : parts)
+                    settings.AddShape(part.place, part.turn, part.shape);
+                shape = Made(settings);
+            }
+            if (shape && body.kind != SolidBody::Kind::Still && body.mass_centre != Vector{})
+                shape = new JPH::OffsetCenterOfMassShape(shape, In(body.mass_centre));
+            return shape;
+        }
+    }
+
+    struct SolidWorld::Inside
+    {
+        struct Body
+        {
+            JPH::BodyID id;
+            uint32_t is = 0, meets = 0;
+            bool still = false, solid = true;
+            std::optional<Matrix> goal{};
+        };
+
+        static void Prepare() { static Library library; }
+
+        JPH::TempAllocatorImpl memory{ kWorkingMemory };
+        JPH::JobSystemSingleThreaded jobs{ JPH::cMaxPhysicsJobs };
+        Kinds kinds;
+        JPH::Ref<Families> families = new Families;
+        JPH::PhysicsSystem system;
+        std::unordered_map<Id, Body> bodies;
+        Id last = 0;
+        bool settled = true; // the tree of still bodies
+
+        JPH::ObjectLayer Layer(const Body& body) { return kinds.Find(body.solid ? body.is : 0, body.solid ? body.meets : 0, body.still); }
+        JPH::BodyInterface& Bodies() { return system.GetBodyInterfaceNoLock(); }
+        Body& Find(Id id)
+        {
+            const auto at = bodies.find(id);
+            if (at == bodies.end())
+                throw std::runtime_error("a solid body that is not there");
+            return at->second;
+        }
+    };
+
+    SolidWorld::SolidWorld()
+    {
+        Inside::Prepare();
+        m_inside = std::make_unique<Inside>();
+        m_inside->system.Init(kMostBodies, 0, kMostPairs, kMostContacts, m_inside->kinds, m_inside->kinds, m_inside->kinds);
+    }
+    SolidWorld::~SolidWorld()
+    {
+        for (const auto& [id, body] : m_inside->bodies)
+        {
+            m_inside->Bodies().RemoveBody(body.id);
+            m_inside->Bodies().DestroyBody(body.id);
+        }
+    }
+
+    // Of a convex body whose faces all move outwards by `skin`; exact for a box.
+    static float ThickVolume(const JPH::ConvexHullShape& hull, float skin)
+    {
+        float area = 0.0f, edges = 0.0f;
+        std::map<std::pair<JPH::uint, JPH::uint>, JPH::uint> sides; // the face to the left of each edge
+        for (JPH::uint face = 0; face < hull.GetNumFaces(); face++)
+        {
+            std::vector<JPH::uint> corners(hull.GetNumVerticesInFace(face));
+            hull.GetFaceVertices(face, JPH::uint(corners.size()), corners.data());
+            JPH::Vec3 twice = JPH::Vec3::sZero();
+            for (size_t i = 0; i < corners.size(); i++)
+            {
+                const JPH::uint a = corners[i], b = corners[(i + 1) % corners.size()];
+                twice += (hull.GetPoint(a) - hull.GetPoint(corners[0])).Cross(hull.GetPoint(b) - hull.GetPoint(corners[0]));
+                sides[{ a, b }] = face;
+            }
+            area += twice.Length() * 0.5f;
+        }
+        for (const auto& [edge, face] : sides)
+            if (const auto other = sides.find({ edge.second, edge.first }); edge.first < edge.second && other != sides.end())
+            {
+                const JPH::Vec3 a = hull.GetPlanes()[face].GetNormal(), b = hull.GetPlanes()[other->second].GetNormal();
+                edges += (hull.GetPoint(edge.first) - hull.GetPoint(edge.second)).Length() * a.Cross(b).Length() / std::max(1.0f + a.Dot(b), 0.05f);
+            }
+        return hull.GetVolume() + skin * (area + skin * (edges + skin * float(hull.GetNumPoints())));
+    }
+
+    // In cubic metres. The original's shapes count with a skin of 25 mm all around, which is a lot for a finger.
+    static float VolumeOf(const SolidShape& shape)
+    {
+        constexpr float kSkin = 0.025f, kBall = 4.0f / 3.0f * JPH::JPH_PI;
+        float r = 0.0f;
+        for (const SolidShape::Ball& ball : shape.balls)
+            r += kBall * std::pow(ball.radius * kMetres + kSkin, 3.0f);
+        for (const SolidShape::Block& block : shape.blocks)
+            r += 8.0f * (block.extent.x * kMetres + kSkin) * (block.extent.y * kMetres + kSkin) * (block.extent.z * kMetres + kSkin);
+        for (const SolidShape::Capsule& capsule : shape.capsules)
+        {
+            const float wide = capsule.radius * kMetres + kSkin;
+            r += JPH::JPH_PI * wide * wide * capsule.length * kMetres + kBall * wide * wide * wide;
+        }
+        for (const SolidShape::Hull& hull : shape.hulls)
+        {
+            JPH::Array<JPH::Vec3> points;
+            for (const Vector& p : hull)
+                points.push_back(In(p));
+            JPH::ConvexHullShapeSettings settings(points, 0.0f);
+            settings.SetEmbedded();
+            if (const JPH::ShapeRefC made = Made(settings))
+                r += ThickVolume(static_cast<const JPH::ConvexHullShape&>(*made), kSkin);
+        }
+        return r;
+    }
+
+    std::optional<SolidWorld::Id> SolidWorld::Add(const SolidBody& body)
+    {
+        const bool still = body.kind == SolidBody::Kind::Still, free = body.kind == SolidBody::Kind::Free;
+        if (free && !body.shape.triangles.corners.empty())
+            throw std::runtime_error("a mesh of triangles cannot move freely");
+        const JPH::ShapeRefC shape = MakeShape(body);
+        if (!shape)
+            return {};
+        JPH::BodyCreationSettings settings(shape, In(OriginOf(body.place)), TurnOf(body.place), still ? JPH::EMotionType::Static : free ? JPH::EMotionType::Dynamic : JPH::EMotionType::Kinematic,
+            m_inside->Layer({ {}, body.is, body.meets, still, body.solid }));
+        settings.mFriction = body.friction, settings.mRestitution = body.bounce;
+        settings.mLinearDamping = body.linear_damping, settings.mAngularDamping = body.angular_damping;
+        settings.mIsSensor = body.ghost;
+        settings.mMotionQuality = body.fast ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
+        settings.mCollisionGroup = JPH::CollisionGroup(m_inside->families, body.family, body.member);
+        if (free)
+            settings.mLinearVelocity = In(body.velocity);
+        if (!still)
+        {
+            const float whole = body.shape.triangles.corners.empty() ? VolumeOf(body.shape) * body.density : 1.0f;
+            settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+            if (body.shape.triangles.corners.empty())
+                settings.mMassPropertiesOverride = shape->GetMassProperties();
+            else // it never moves freely, so this only has to be something
+                settings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(JPH::Vec3::sReplicate(1.0f), 1.0f);
+            settings.mMassPropertiesOverride.ScaleToMass(body.mass > 0.0f ? body.mass : std::pow(whole, 0.75f) * std::clamp(body.mass_scale, 0x1.47ae14p-7f, 100.0f));
+        }
+        const JPH::BodyID made = m_inside->Bodies().CreateAndAddBody(settings, free && body.awake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        if (made.IsInvalid())
+            throw std::runtime_error("too many solid bodies");
+        m_inside->settled = false;
+        m_inside->bodies.emplace(++m_inside->last, Inside::Body{ made, body.is, body.meets, still, body.solid });
+        return m_inside->last;
+    }
+    void SolidWorld::Remove(Id id)
+    {
+        const Inside::Body body = m_inside->Find(id);
+        // What rests on it has to notice
+        m_inside->Bodies().ActivateBodiesInAABox(m_inside->Bodies().GetTransformedShape(body.id).GetWorldSpaceBounds(), JPH::BroadPhaseLayerFilter(), JPH::ObjectLayerFilter());
+        m_inside->Bodies().RemoveBody(body.id);
+        m_inside->Bodies().DestroyBody(body.id);
+        m_inside->bodies.erase(id);
+    }
+    bool SolidWorld::Has(Id id) const { return m_inside->bodies.contains(id); }
+    size_t SolidWorld::Count() const { return m_inside->bodies.size(); }
+    void SolidWorld::Ignore(uint32_t family, uint32_t a, uint32_t b, bool ignore)
+    {
+        if (ignore)
+            m_inside->families->ignoring.insert(Families::Pair(family, a, b));
+        else
+            m_inside->families->ignoring.erase(Families::Pair(family, a, b));
+    }
+    void SolidWorld::Forget(uint32_t family)
+    {
+        std::erase_if(m_inside->families->ignoring, [&](const auto& pair) { return std::get<0>(pair) == family; });
+    }
+    void SolidWorld::SetKind(Id id, uint32_t is, uint32_t meets)
+    {
+        Inside::Body& body = m_inside->Find(id);
+        body.is = is, body.meets = meets;
+        m_inside->Bodies().SetObjectLayer(body.id, m_inside->Layer(body));
+    }
+    std::pair<uint32_t, uint32_t> SolidWorld::KindOf(Id id) const
+    {
+        const Inside::Body& body = m_inside->Find(id);
+        return { body.is, body.meets };
+    }
+    void SolidWorld::SetSolid(Id id, bool solid)
+    {
+        Inside::Body& body = m_inside->Find(id);
+        body.solid = solid;
+        m_inside->Bodies().SetObjectLayer(body.id, m_inside->Layer(body));
+    }
+    bool SolidWorld::IsSolid(Id id) const { return m_inside->Find(id).solid; }
+
+    Matrix SolidWorld::PlaceOf(Id id) const
+    {
+        JPH::RVec3 place;
+        JPH::Quat turn;
+        m_inside->Bodies().GetPositionAndRotation(m_inside->Find(id).id, place, turn);
+        return ToMatrix({ turn.GetX(), turn.GetY(), turn.GetZ(), turn.GetW() }, Out(JPH::Vec3(place)));
+    }
+    void SolidWorld::Put(Id id, const Matrix& place)
+    {
+        const Inside::Body& body = m_inside->Find(id);
+        m_inside->Find(id).goal.reset();
+        m_inside->Bodies().SetPositionAndRotation(body.id, In(OriginOf(place)), TurnOf(place), IsFree(id) ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+    }
+    void SolidWorld::Lead(Id id, const Matrix& place)
+    {
+        const Inside::Body& body = m_inside->Find(id);
+        if (body.still || IsFree(id))
+            throw std::runtime_error("a solid body that cannot be led");
+        m_inside->Find(id).goal = place;
+    }
+    std::optional<Matrix> SolidWorld::GoalOf(Id id) const { return m_inside->Find(id).goal; }
+    void SolidWorld::SetFree(Id id, bool free)
+    {
+        const Inside::Body& body = m_inside->Find(id);
+        if (body.still)
+            throw std::runtime_error("a solid body that never moves cannot be set free");
+        if (IsFree(id) == free)
+            return;
+        m_inside->Find(id).goal.reset();
+        m_inside->Bodies().SetMotionType(body.id, free ? JPH::EMotionType::Dynamic : JPH::EMotionType::Kinematic, free ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        if (!free)
+            m_inside->Bodies().SetLinearAndAngularVelocity(body.id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+    }
+    bool SolidWorld::IsFree(Id id) const { return m_inside->Bodies().GetMotionType(m_inside->Find(id).id) == JPH::EMotionType::Dynamic; }
+    bool SolidWorld::IsStill(Id id) const { return m_inside->Find(id).still; }
+    bool SolidWorld::IsAwake(Id id) const { return m_inside->Bodies().IsActive(m_inside->Find(id).id); }
+    void SolidWorld::Wake(Id id, bool awake)
+    {
+        if (!IsFree(id))
+            return;
+        if (awake)
+            m_inside->Bodies().ActivateBody(m_inside->Find(id).id);
+        else
+            m_inside->Bodies().DeactivateBody(m_inside->Find(id).id);
+    }
+    float SolidWorld::MassOf(Id id) const
+    {
+        const JPH::BodyLockRead lock(m_inside->system.GetBodyLockInterfaceNoLock(), m_inside->Find(id).id);
+        const JPH::Body& body = lock.GetBody();
+        return body.IsStatic() ? 0.0f : 1.0f / body.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
+    }
+    Vector SolidWorld::VelocityOf(Id id) const { return Out(m_inside->Bodies().GetLinearVelocity(m_inside->Find(id).id)); }
+    Vector SolidWorld::SpinOf(Id id) const
+    {
+        const JPH::Vec3 spin = m_inside->Bodies().GetAngularVelocity(m_inside->Find(id).id);
+        return { spin.GetX(), spin.GetY(), spin.GetZ() };
+    }
+    void SolidWorld::SetVelocity(Id id, const Vector& velocity, const Vector& spin)
+    {
+        if (IsFree(id))
+            m_inside->Bodies().SetLinearAndAngularVelocity(m_inside->Find(id).id, In(velocity), { spin.x, spin.y, spin.z });
+    }
+    void SolidWorld::Push(Id id, const Vector& impulse, const std::optional<Vector>& place)
+    {
+        if (!IsFree(id))
+            return;
+        const JPH::BodyID body = m_inside->Find(id).id;
+        if (place)
+            m_inside->Bodies().AddImpulse(body, In(impulse), In(*place));
+        else
+            m_inside->Bodies().AddImpulse(body, In(impulse));
+    }
+    void SolidWorld::SetGravity(const Vector& gravity) { m_inside->system.SetGravity(In(gravity)); }
+    void SolidWorld::Step(float seconds, float longest, int32_t most)
+    {
+        if (!(seconds > 0.0f))
+            return;
+        if (!m_inside->settled)
+        {
+            m_inside->system.OptimizeBroadPhase();
+            m_inside->settled = true;
+        }
+        const SolidSteps steps = StepsFor(seconds, longest, most);
+        const float whole = steps.seconds * float(steps.count);
+        for (auto& [id, body] : m_inside->bodies)
+            if (body.goal)
+                m_inside->Bodies().MoveKinematic(body.id, In(OriginOf(*body.goal)), TurnOf(*body.goal), whole);
+        m_inside->system.Update(whole, steps.count, &m_inside->memory, &m_inside->jobs);
+        for (auto& [id, body] : m_inside->bodies)
+            if (body.goal) // it is there, and stops
+            {
+                m_inside->Bodies().SetPositionAndRotation(body.id, In(OriginOf(*body.goal)), TurnOf(*body.goal), JPH::EActivation::DontActivate);
+                m_inside->Bodies().SetLinearAndAngularVelocity(body.id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+                body.goal.reset();
+            }
+    }
+}

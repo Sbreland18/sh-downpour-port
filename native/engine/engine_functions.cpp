@@ -3,6 +3,7 @@
 #include "level_steps.h"
 #include "doors.h"
 #include "player_camera.h"
+#include "solid_bodies.h"
 #include "sounds.h"
 #include "sequences.h"
 #include "components.h"
@@ -704,6 +705,7 @@ namespace Native
         RegisterAnimations(machine, state);
         RegisterTrees(machine, state);
         RegisterBoneMeshes(machine, state);
+        RegisterSolidBodies(machine, state);
         RegisterInputSets(machine);
         RegisterSounds(machine, state);
         RegisterSoundModes(machine, state);

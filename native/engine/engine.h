@@ -7,6 +7,7 @@
 #include "machine.h"
 #include "vector_math.h"
 
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -53,7 +54,7 @@ namespace Native
     struct MeshShape
     {
         bool has_simple = false;                                 // a few bodies made for it
-        bool simple_for_lines = false, simple_for_boxes = false; // and they stand for its triangles
+        bool simple_for_lines = false, simple_for_boxes = false, simple_for_solids = false; // and they stand for its triangles
         bool can_be_drawn = false;
         MeshBounds bounds;
         ScriptObject* bodies = nullptr;                          // an Engine.KMeshProps with the few bodies
@@ -122,6 +123,8 @@ namespace Native
     };
 
     // What the original keeps in GEngine and GWorld.
+    struct SolidBodies;
+
     struct EngineState
     {
         ScriptObject* engine = nullptr;
@@ -130,6 +133,12 @@ namespace Native
         ScriptObject* current = nullptr; // the level that new actors go to, unless their owner is in another
         bool ticked = false;       // which half of a tick it is, as actors note it (bTicked)
         bool bodies = false;       // there is a world of solid bodies
+        std::shared_ptr<SolidBodies> solid; // and these are in it (solid_bodies.h)
+        int32_t solid_scene = 0;   // its number
+        std::vector<ScriptObject*> spare_bodies, spare_joints; // the Engine.RB_BodyInstance and RB_ConstraintInstance that are done with and used again
+        std::unordered_map<const ScriptObject*, std::vector<std::pair<int32_t, int32_t>>> apart; // of an Engine.PhysicsAsset: which of its bodies ignore each other
+        bool ticking = false;      // the world's actors are ticking now, or have just done so and what depends on them follows
+        bool ticked_late = false;  // the latter
         bool playing = false;      // the world's actors have begun to play
         uint32_t scene = 0;        // the renderer's number for this world
         bool audible = false;      // there is something that plays sounds
@@ -143,6 +152,7 @@ namespace Native
         ScriptObject* entities = nullptr;  // SHGame.ActorLists: what a person may use, hear or find
         ScriptObject* presence = nullptr;  // SHGame.RichPresenceManager, which says where in the game the player is
         ScriptObject* thoughts = nullptr;  // SHGameAI.SHAIManager, which keeps the artificial intelligence's objects
+        ScriptObject* world = nullptr;     // the Engine.World itself
         ScriptObject* transient = nullptr; // the package of what is only there for the time being
         ScriptObject* audio = nullptr;     // Engine.AudioDevice, if there is one
         SoundMixer mixer;                  // and what it keeps besides

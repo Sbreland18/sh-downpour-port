@@ -72,7 +72,7 @@ namespace
         const int32_t primitive = t.Class("PrimitiveComponent", root,
             with({ Of("LocalToWorld", matrix), Of("CachedParentToWorld", matrix), Of("Bounds", bounds), Of("Translation", place), Of("Scale3D", place), Of("Rotation", turns), Of("LightingChannels", channels), Whole("Scene"), Byte("TickGroup"), Byte("DetailMode") },
                 { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform", "CollideActors", "BlockActors", "AbsoluteTranslation", "AbsoluteRotation", "AbsoluteScale", "bAcceptsLights", "bUsePrecomputedShadows", "bDontForceEnableDynamicChannel", "bHasExplicitShadowParent",
-                  "CastShadow", "bCastDynamicShadow", "bWasSNFiltered", "HiddenGame", "bIgnoreOwnerHidden", "bCastHiddenShadow" },
+                  "CastShadow", "bCastDynamicShadow", "bWasSNFiltered", "HiddenGame", "bIgnoreOwnerHidden", "bCastHiddenShadow", "BlockRigidBody" },
                 { "Owner", "FogVolumeComponent", "LightEnvironment", "PreviousLightEnvironment", "ShadowParent", "BodyInstance" }, { "DecalList", "DecalsToReattach" },
                 { "Scale", "BoundsScale", "LocalToWorldDeterminant", "CachedMaxDrawDistance", "MaxDrawDistance", "LastRenderTime" }));
         std::vector<Member> own = with({ Of("ClothSim", pointer), Of("SoftBodySim", pointer), Of("MeshObject", pointer), Of("FaceFXActorInstance", pointer), Of("RootBoneTranslation", place), Of("RootMotionVelocity", place), Of("RootMotionDelta", atom), Of("LocalToWorldBoneAtom", atom),
@@ -527,9 +527,9 @@ int main()
             reset();
             return r;
         };
-        Expect(stops([&] { in(body, u"PhysicsAssetInstance") = &ring; }, [&] { in(body, u"PhysicsAssetInstance") = nullptr; }) && stops([&] { count(body, u"LowUpdateFrameRate") = 1; }, [&] { count(body, u"LowUpdateFrameRate") = 0; }) &&
+        Expect(stops([&] { count(body, u"LowUpdateFrameRate") = 1; }, [&] { count(body, u"LowUpdateFrameRate") = 0; }) &&
                    stops([&] { in(skin, u"FaceFXAsset") = &ring; }, [&] { in(skin, u"FaceFXAsset") = nullptr; }) && stops([&] { size(body, u"LastRenderTime") = 100, fill(*own, u"RootMorphNodes", Objects{ &ring }); }, [&] { list(*own, u"RootMorphNodes").count = 0; }),
-            "solid bodies, fewer poses, faces and shapes are not written, and say so");
+            "fewer poses, faces and shapes are not written, and say so");
         in(skin, u"FaceFXAsset") = &ring;
         const bool face = refused([&] { enters(); });
         in(skin, u"FaceFXAsset") = nullptr, pointer(body, u"ClothSim") = 1;

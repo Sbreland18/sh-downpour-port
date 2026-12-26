@@ -54,7 +54,7 @@ namespace
 
         const std::vector<Member> in_world = with({ One("Owner", root), Whole("Scene") }, { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform" });
         const int32_t component = t.Class("ActorComponent", root, in_world);
-        t.Class("SkeletalMeshComponent", component, { One("SkeletalMesh", root), One("ParentAnimComponent", root), One("Animations", root), One("AnimTreeTemplate", root), One("PhysicsAssetInstance", root), t.Things("AnimTickArray"), t.Things("AnimSets"),
+        t.Class("SkeletalMeshComponent", component, { One("SkeletalMesh", root), One("ParentAnimComponent", root), One("Animations", root), One("AnimTreeTemplate", root), One("PhysicsAssetInstance", root), One("PhysicsAsset", root), t.Things("AnimTickArray"), t.Things("AnimSets"),
             Whole("InitTag"), Flag("bRecentlyRendered"), Of("LocalToWorld", matrix), t.List("SpaceBases", "StructProperty", atom), t.List("ParentBoneMap", "IntProperty") });
         t.Class("SkeletalMesh", root, { t.Things("Sockets"), Of("SkelMeshRUID", number) });
         t.Class("SkeletalMeshSocket", root, { Named("SocketName"), Named("BoneName"), Of("RelativeLocation", place), Of("RelativeRotation", turns) });
@@ -475,10 +475,8 @@ int main()
         byte(squeak, u"CurrentState") = 2, byte(squeak, u"DesiredState") = 9;
         call(door, u"StopPeeking");
         Expect(slowly == 2 && at_once == 1 && byte(squeak, u"DesiredState") == 9 && !yes(door, u"IsPeeking"), "and that ends");
-        in(mesh, u"PhysicsAssetInstance") = &set;
-        const bool solid = refused([&] { call(door, u"SetAnimationProgress", 0.1f, true, false); });
-        in(mesh, u"PhysicsAssetInstance") = nullptr, in(door, u"SoundEffectDoorPeek") = nullptr, yes(door, u"IsPeeking") = true;
-        Expect(solid && refused([&] { call(door, u"SetAnimationProgress", 0.1f, true, false); }) && refused([&] { call(door, u"StartPeeking"); }) && refused([&] { call(door, u"StopPeeking"); }), "solid bodies are not written, and say so");
+        in(door, u"SoundEffectDoorPeek") = nullptr, yes(door, u"IsPeeking") = true;
+        Expect(refused([&] { call(door, u"SetAnimationProgress", 0.1f, true, false); }) && refused([&] { call(door, u"StartPeeking"); }) && refused([&] { call(door, u"StopPeeking"); }), "a door that is looked through without its sound is not written, and says so");
         yes(door, u"IsPeeking") = false;
 
         // Saved and loaded

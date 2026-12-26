@@ -10,6 +10,7 @@
 #include "poses.h"
 #include "scalar_math.h"
 #include "sequences.h"
+#include "solid_bodies.h"
 #include "sounds.h"
 #include "tree_copies.h"
 
@@ -342,8 +343,7 @@ namespace Native
             SetSequencePosition(m, state, *node, now, notifies);
             Field<float>(m, *node, u"PreviousTime") = before;
             StopAnimation(m, *node);
-            if (Field<ScriptObject*>(m, mesh, u"PhysicsAssetInstance")) // 82777F98
-                throw NotWritten("the solid bodies of a door");
+            LeadBones(m, state, mesh, true, true);
         }
         void Go(ScriptMachine& m, EngineState& state, ScriptObject& door, float progress, bool now, bool notifies) // 82B27418
         {

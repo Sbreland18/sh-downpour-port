@@ -6,6 +6,7 @@
 #include "components.h"
 #include "poses.h"
 #include "sequences.h"
+#include "solid_bodies.h"
 #include "tree_copies.h"
 #include "world_checks.h"
 
@@ -350,9 +351,18 @@ namespace Native
         }
 
         const float near_enough = Field<float>(m, c, u"MinDistFactorForKinematicUpdate");
-        Field<bool>(m, c, u"bNotUpdatingKinematicDueToDistance") = near_enough > 0.0f && (Field<float>(m, c, u"MaxDistanceFactor") < near_enough || (!seen && !Field<bool>(m, c, u"bUpdateSkelWhenNotRendered")));
-        if (Field<ScriptObject*>(m, c, u"PhysicsAssetInstance")) // 82790890, 82777F98, 82778A10
-            throw NotWritten("a pose with solid bodies");
+        bool& apart = Field<bool>(m, c, u"bNotUpdatingKinematicDueToDistance");
+        const bool was_apart = apart;
+        apart = near_enough > 0.0f && (Field<float>(m, c, u"MaxDistanceFactor") < near_enough || (!seen && !Field<bool>(m, c, u"bUpdateSkelWhenNotRendered")));
+        if (apart != was_apart)
+            SetBlockBodies(m, state, c, Field<bool>(m, c, u"BlockRigidBody"));
+        if (ScriptObject* solid = Field<ScriptObject*>(m, c, u"PhysicsAssetInstance"); solid && Field<bool>(m, c, u"bUpdateJointsFromAnimation")) // 82778A10
+        {
+            const ScriptArray& joints = Field<ScriptArray>(m, *solid, u"Constraints");
+            for (int32_t i = 0; i < joints.count; i++)
+                if (ScriptObject* one = reinterpret_cast<ScriptObject**>(joints.data)[i]; one && (Field<bool>(m, *one, u"bSwingPositionDrive") || Field<bool>(m, *one, u"bTwistPositionDrive")))
+                    throw NotWritten("joints that follow an animation");
+        }
         if (Field<int32_t>(m, c, u"LowUpdateFrameRate") > 0)
             throw NotWritten("a mesh that moves its bones less often");
         if (int32_t& known = Field<int32_t>(m, c, u"bRequiredBonesUpToDate"); !known)
@@ -402,6 +412,8 @@ namespace Native
         if (Field<ScriptObject*>(m, *mesh, u"FaceFXAsset"))
             throw NotWritten("a face that moves");
         ComposePose(m, state, c);
+        if (was_apart && !apart)
+            LeadBones(m, state, c, true, true);
         Field<bool>(m, c, u"bHasHadPhysicsBlendedIn") = false;
         without_controls = before;
     }
