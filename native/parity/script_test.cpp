@@ -532,6 +532,10 @@ namespace
             m_engine.presence = ObjectFrom(0x837AB8C4); // 82C11F90: lwz r31,-18236(r11)
             m_engine.thoughts = ObjectFrom(0x837AB0A8); // 82CD9F4C: lwz r11,-20312(r11)
             m_engine.world = ObjectFrom(kWorld);
+            m_engine.touched = ObjectFrom(0x837AB5D4), m_engine.pickups = ObjectFrom(0x837ABF50); // 82B9580C: lwz r3,-18988(r11), 82B67478: lwz r31,-16560(r10)
+            m_engine.impacts = ObjectFrom(0x837AB7E0), m_engine.noises = ObjectFrom(0x837AC114);  // 82B67440: lwz r3,-18464(r11), 82B67458: lwz r3,-16108(r11)
+            if (const uint32_t world = Read32(kWorld))
+                m_engine.lines = ObjectFrom(world + 352); // 82B95904: lwz r3,352(r11)
             m_engine.transient = ObjectFrom(0x837A9130); // 82D02B58: lwz r4,-28368(r6)
             if (const uint32_t client = Read32(Read32(kEngine) + 1116))
                 m_engine.audio = ObjectFrom(client + 220);
@@ -3887,9 +3891,12 @@ namespace
         // Classes with work of their own in each frame, a few frames in a row, in states that the saved moments don't have.
         void RunTurns(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
-            enum Way { kDoor, kPlaceAtDoor, kSmashable, kUltraviolet, kWays };
-            static constexpr const char* kNames[] = { "the turns of doors", "the turns of places at doors", "the turns of things to smash", "the turns of things in ultraviolet light" };
-            static constexpr const char16_t* kClasses[] = { u"SHGame.Door", u"SHGame.SHNavigationPointDoor", u"SHGame.SmashableActor", u"SHGame.SHUVLightActor" };
+            enum Way { kDoor, kPlaceAtDoor, kSmashable, kUltraviolet, kAction, kGame, kGlow, kEnd, kWays };
+            static constexpr const char* kNames[] = { "the turns of doors", "the turns of places at doors", "the turns of things to smash", "the turns of things in ultraviolet light",
+                                                      "the turns of actions in use", "the turns of the game", "the turns of what glows", "the end of a turn" };
+            static constexpr const char16_t* kClasses[] = { u"SHGame.Door", u"SHGame.SHNavigationPointDoor", u"SHGame.SmashableActor", u"SHGame.SHUVLightActor",
+                                                             u"SHGame.ActionPoint2", u"SHGame.SHGameInfo", u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker" };
+            constexpr uint32_t kMapTime = 0x837D7720; // 82ACED98: lfs f0,30496(r9)
             uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
             std::map<std::string, uint32_t> reasons[kWays];
             const auto is = [&](const ScriptObject& o, const char16_t* cls) { return m_program.IsA(o.type->id, m_program.Find(cls)); };
@@ -3904,7 +3911,7 @@ namespace
                 if (way == kWays || (m_only.size() > 6 && std::string(kNames[way]).find(m_only.substr(6)) == std::string::npos))
                     continue;
                 const uint32_t at = address;
-                for (uint32_t i = 0; i < 4 * m_rounds; i++, round++)
+                for (uint32_t i = 0; i < (way < kAction ? 4 : way == kAction ? 1 : 40) * m_rounds; i++, round++)
                 {
                     if (round % g_parts != g_part)
                         continue;
@@ -3926,6 +3933,7 @@ namespace
                     const float seconds = i % 2 ? 1.0f / 30.0f : 0.2f * part();
                     const uint32_t times = 1 + Pick(6);
                     ScriptObject* squeak = nullptr;
+                    float map_time = 0;
                     float speeds[6]{}, light[6]{}, visible[6]{};
                     uint8_t states[6]{};
                     if (way == kDoor)
@@ -3994,8 +4002,193 @@ namespace
                         for (uint32_t k = 0; k < 6; k++)
                             light[k] = Pick(5) ? part() : 0.0002f * part(), visible[k] = part();
                     }
+                    // A list with room for so many more
+                    const auto longer = [&](ScriptObject& to, const char16_t* name, int32_t count) -> ScriptArray& {
+                        ScriptArray& list = As<ScriptArray>(put(to, name));
+                        Native::ResizeArray(Native::ElementOf(m_machine, to, name), list, count);
+                        return list;
+                    };
+                    const auto any_of = [&](const char16_t* cls) -> ScriptObject* {
+                        const auto& there = m_live[m_program.Find(cls)];
+                        return there.empty() ? nullptr : m_machine.Use(there[Pick(uint32_t(there.size()))]);
+                    };
+                    if (way == kAction)
+                    {
+                        const ScriptArray& parts = Native::Field<ScriptArray>(m_machine, o, u"m_CompList");
+                        const int32_t which = int32_t(Pick(uint32_t(parts.count) + 1)) - 1;
+                        As<int32_t>(put(o, u"m_ActiveCompIndex")) = which;
+                        if (which >= 0)
+                        {
+                            ScriptObject& condition = *m_world.Find(Pick(8) ? u"SHGame.Default__ActionPoint2Condition_PlayerMovesForward" : u"SHGame.Default__ActionPoint2Condition_CurrentItem");
+                            As<ScriptObject*>(put(*m_machine.Use(reinterpret_cast<ScriptObject**>(parts.data)[which]), u"m_Condition")) = &condition;
+                            if (condition.type->by_name.contains({ m_world.Names().Index(u"m_Records"), 0 }))
+                            {
+                                const ScriptArray& records = longer(condition, u"m_Records", int32_t(Pick(6)));
+                                for (int32_t k = 0; k < records.count; k++)
+                                {
+                                    const Native::Members one = Native::InList(m_machine, condition, u"m_Records", records, k);
+                                    one.Get<float>(u"m_Duration") = part(), one.Get<bool>(u"m_Valid") = Pick(2);
+                                }
+                            }
+                        }
+                    }
+                    if (way == kGame)
+                    {
+                        As<ScriptObject*>(put(o, u"m_AIManager")) = nullptr;
+                        if (ScriptObject* maps = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"MapWorker")))
+                            As<float>(put(*maps, u"UpdateDelay")) = 0.5f + part();
+                        map_time = part();
+                        if (ScriptObject* effects = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"SHSpecialEffects")))
+                        {
+                            const float now = Native::Field<float>(m_machine, *Native::Steps::WorldInfo(m_engine), u"TimeSeconds");
+                            ScriptObject& wind = *m_machine.Use(Native::Field<ScriptObject*>(m_machine, *effects, u"SceneWindEffect"));
+                            if (Pick(3))
+                                As<float>(put(wind, u"TransitionBlendDuration")) = 5.0f * part(), As<float>(put(wind, u"CurrentTransitionStartTime")) = now - 7.0f * part();
+                            for (const char16_t* name : { u"CurrentState", u"DesiredState" })
+                                Native::Members(m_machine, Native::Inside(m_machine, wind, name).Type(), put(wind, name)).Get<float>(u"WindStrength") = part();
+                            for (const char16_t* name : { u"Dissolve_StartValue", u"Dissolve_EndValue" })
+                                if (Pick(2))
+                                    As<float>(put(*effects, name)) = float(Pick(2)) + 0.2f * part();
+                            if (Pick(2))
+                                As<float>(put(*effects, u"Dissolve_Time")) = part();
+                            const ScriptArray& numbers = As<ScriptArray>(put(*effects, u"GlobalParameterValues"));
+                            for (int32_t k = 0; k < numbers.count; k++)
+                                Native::InList(m_machine, *effects, u"GlobalParameterValues", numbers, k).Get<std::array<float, 4>>(u"Data")[3] = part(), Native::InList(m_machine, *effects, u"GlobalParameterValues", numbers, k).Get<int32_t>(u"NumAttemptsToChange") = int32_t(Pick(3));
+                        }
+                        As<float>(put(o, u"LastRealTickTime")) = 100.0f * part();
+                        if (ScriptObject* pickups = m_engine.pickups)
+                        {
+                            As<float>(put(*pickups, u"m_TimeToSpawnAttempt")) = Pick(4) ? 0.2f * part() : -1.0f, As<float>(put(*pickups, u"m_TimeToGroundCheck")) = Pick(4) ? 0.2f * part() : 0.0f;
+                            longer(*pickups, u"m_RemovedLevels", int32_t(Pick(3)));
+                            const ScriptArray& later = longer(*pickups, u"m_SpawnRecords", int32_t(Pick(5)));
+                            const float now = Native::Field<float>(m_machine, *Native::Steps::WorldInfo(m_engine), u"TimeSeconds");
+                            for (int32_t k = 0; k < later.count; k++)
+                            {
+                                const Native::Members one = Native::InList(m_machine, *pickups, u"m_SpawnRecords", later, k);
+                                ScriptObject* factory = Pick(5) ? any_of(u"SHGame.SHPickupFactory") : nullptr;
+                                one.Get<ScriptObject*>(u"m_Factory") = factory, one.Get<float>(u"m_Time") = now - 30.0f * part();
+                                if (factory && Pick(3))
+                                    As<Native::Vector>(put(*factory, u"Location")).z = -1.0e6f;
+                                if (factory && Pick(6) == 0)
+                                    As<bool>(put(*factory, u"bDeleteMe")) = true;
+                            }
+                        }
+                        if (ScriptObject* lists = m_engine.entities)
+                        {
+                            As<float>(put(*lists, u"m_TimeToUpdate")) = 0.2f * part();
+                            for (const char16_t* name : { u"m_Interactions", u"m_HiddenSounds", u"m_Pickups", u"m_WTTargets" })
+                            {
+                                const int32_t before = Native::Field<ScriptArray>(m_machine, *lists, name).count;
+                                const ScriptArray& list = longer(*lists, name, before + int32_t(Pick(6)));
+                                for (int32_t k = 0; k < list.count; k++)
+                                {
+                                    ScriptObject*& one = reinterpret_cast<ScriptObject**>(list.data)[k];
+                                    if (k >= before)
+                                        one = Pick(4) ? any_of(name[2] == u'P' ? u"SHGame.SHPickup" : u"SHGame.ActionPoint2") : nullptr;
+                                    if (one && Pick(4) == 0)
+                                        As<bool>(put(*m_machine.Use(one), u"bDeleteMe")) = true;
+                                    if (one && is(*one, u"SHGame.SHPickup"))
+                                    {
+                                        As<bool>(put(*one, u"m_Dynamic")) = Pick(3);
+                                        if (Pick(2))
+                                            As<Native::Vector>(put(*one, u"Location")).z = -1.0e6f;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (ScriptObject* touched = m_engine.touched; touched && way == kGlow)
+                    {
+                        static constexpr const char16_t* kGlows[] = { u"SHGame.Default__SHInteractionEffect_Pulsation", u"SHGame.Default__SHInteractionEffect_WeaponWearOut", u"SHGame.Default__SHInteractionEffect_InteractionSelection",
+                                                                      u"SHGame.Default__SHInteractionEffect_EnvironmentHighlighting" };
+                        std::vector<ScriptObject*> glows;
+                        for (const char16_t* name : kGlows)
+                            if (ScriptObject* glow = m_world.Find(name))
+                                glows.push_back(m_machine.Use(glow));
+                        std::ranges::shuffle(glows, m_random);
+                        for (size_t k = 0; k < glows.size(); k++)
+                        {
+                            ScriptObject& glow = *glows[k];
+                            As<bool>(put(glow, u"m_Active")) = Pick(3), As<ScriptObject*>(put(glow, u"m_PrevEffect")) = k + 1 < glows.size() && Pick(2) ? glows[k + 1] : nullptr;
+                            const ScriptArray& materials = longer(glow, u"m_Materials", int32_t(Pick(3)));
+                            for (int32_t n = 0; n < materials.count; n++)
+                                reinterpret_cast<ScriptObject**>(materials.data)[n] = any_of(u"Engine.MaterialInstanceConstant");
+                            for (const char16_t* name : { u"m_ColorMin", u"m_ColorMax" })
+                                for (float& x : As<std::array<float, 4>>(put(glow, name)))
+                                    x = 2.0f * part();
+                            if (is(glow, u"SHGame.SHInteractionEffect_Pulsation"))
+                                As<float>(put(glow, u"m_Duration")) = 0.01f + 0.4f * part(), As<float>(put(glow, u"m_Time")) = 0.5f * part() - 0.05f, As<int32_t>(put(glow, u"m_Phase")) = int32_t(Pick(2)), As<bool>(put(glow, u"m_Pulsate")) = Pick(2);
+                            else
+                                As<bool>(put(glow, u"m_Pickable")) = Pick(2), As<ScriptObject*>(put(glow, u"m_Instigator")) = Pick(2) ? any_of(u"SHGame.SHPawn") : nullptr;
+                        }
+                        const int32_t before = Native::Field<ScriptArray>(m_machine, *touched, u"m_Actors").count, meshes_before = Native::Field<ScriptArray>(m_machine, *touched, u"m_Meshes").count;
+                        const ScriptArray& all = longer(*touched, u"m_Actors", before + int32_t(Pick(3)));
+                        const ScriptArray& meshes = longer(*touched, u"m_Meshes", meshes_before + all.count - before);
+                        for (int32_t k = 0; k < meshes.count; k++)
+                        {
+                            const Native::Members one = Native::InList(m_machine, *touched, u"m_Meshes", meshes, k);
+                            if (k >= meshes_before)
+                                one.Get<ScriptObject*>(u"m_Mesh") = any_of(u"Engine.StaticMeshComponent"), one.Get<int32_t>(u"m_RefCounter") = 1 + int32_t(Pick(2));
+                            uint32_t mask = 0;
+                            if (ScriptObject* mesh = one.Get<ScriptObject*>(u"m_Mesh"))
+                            {
+                                const ScriptArray& own = Native::Field<ScriptArray>(m_machine, *mesh, u"Materials");
+                                for (int32_t n = 0; n < own.count; n++)
+                                    if (reinterpret_cast<ScriptObject**>(own.data)[n] && Pick(2))
+                                        mask |= 1u << n;
+                            }
+                            one.Get<int32_t>(u"m_Mask") = int32_t(mask);
+                        }
+                        for (int32_t k = 0, used = 0; k < all.count; k++)
+                        {
+                            const Native::Members one = Native::InList(m_machine, *touched, u"m_Actors", all, k);
+                            if (k >= before)
+                            {
+                                one.Get<ScriptObject*>(u"m_Actor") = Pick(3) ? any_of(u"SHGame.EntityBase") : nullptr;
+                                ScriptArray& own = one.Get<ScriptArray>(u"m_Components");
+                                Native::ResizeArray(one.ElementOf(u"m_Components"), own, 1);
+                                reinterpret_cast<int32_t*>(own.data)[0] = meshes_before + k - before;
+                            }
+                            if (ScriptObject* actor = one.Get<ScriptObject*>(u"m_Actor"); actor && Pick(4) == 0)
+                                As<bool>(put(*m_machine.Use(actor), u"bDeleteMe")) = true;
+                            if (used < int32_t(glows.size()) && Pick(3))
+                                one.Get<ScriptObject*>(u"m_Effect") = glows[size_t(used++)];
+                        }
+                    }
+                    if (way == kEnd && m_engine.entities)
+                    {
+                        const ScriptArray& people = Native::Field<ScriptArray>(m_machine, *m_engine.entities, u"m_Pawns");
+                        for (int32_t k = 0; k < people.count; k++)
+                        {
+                            ScriptObject* const body = m_machine.Use(reinterpret_cast<ScriptObject**>(people.data)[k]);
+                            ScriptObject* const model = body && is(*body, u"SHGame.SHPawn") ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *body, u"m_DmgModel")) : nullptr;
+                            if (!model)
+                                continue;
+                            ScriptObject& mesh = *m_machine.Use(Native::Field<ScriptObject*>(m_machine, *model, u"m_SkelMesh"));
+                            if (Pick(2))
+                                As<float>(put(mesh, u"Scale")) = 0.5f + part();
+                            if (Pick(2))
+                                As<float>(put(*body, u"DrawScale")) = 0.5f + part();
+                            if (Pick(6) == 0)
+                                As<Native::Vector>(put(mesh, u"Scale3D")) = { 1.0f, Pick(2) ? 1.0f : 1.2f, 1.1f };
+                            if (Pick(6) == 0)
+                                As<Native::Vector>(put(*body, u"DrawScale3D")) = { 1.0f, Pick(2) ? 1.0f : 1.2f, 1.1f };
+                            for (float (&row)[4] : As<float[4][4]>(put(mesh, u"LocalToWorld")))
+                                for (float& x : row)
+                                    x += Pick(3) ? 0.0f : 0.2f * part() - 0.1f;
+                            const ScriptArray& hits = As<ScriptArray>(put(*model, u"m_Data"));
+                            for (int32_t n = 0; n < hits.count; n++)
+                            {
+                                const Native::Members one = Native::InList(m_machine, *model, u"m_Data", hits, n);
+                                one.Get<bool>(u"m_Valid") = Pick(2);
+                                if (Pick(3) == 0)
+                                    one.Get<int32_t>(u"m_BoneIndex") = int32_t(Pick(60)) - 1;
+                            }
+                        }
+                    }
                     const auto native = [&] {
                         PutNatively(puts);
+                        m_engine.map_time = map_time;
                         for (uint32_t k = 0; k < times; k++)
                         {
                             if (squeak)
@@ -4011,6 +4204,7 @@ namespace
                     };
                     const auto original = [&]() -> uint32_t {
                         PutInOriginal(puts);
+                        Write32(kMapTime, std::bit_cast<uint32_t>(map_time)), Write32(kMapTime + 4, 1);
                         uint32_t failed = 0;
                         for (uint32_t k = 0; k < times && !failed; k++)
                         {
@@ -4029,7 +4223,10 @@ namespace
                         return failed;
                     };
                     std::string why;
-                    const int outcome = Both(kNames[way], std::to_string(times) + " times", o, round, why, native, original, nullptr);
+                    const int outcome = Both(kNames[way], std::to_string(times) + " times", o, round, why, native, original, [&](const auto&, const auto& differ) {
+                        if (const float now = std::bit_cast<float>(Read32(kMapTime)); way == kGame && now != *m_engine.map_time)
+                            differ("since the map was up to date", std::to_string(now), std::to_string(*m_engine.map_time));
+                    });
                     good[way] += outcome == 1, bad[way] += outcome == 0, left[way] += outcome < 0;
                     if (outcome < 0)
                         reasons[way][why]++;

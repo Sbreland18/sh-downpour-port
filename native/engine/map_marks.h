@@ -7,4 +7,5 @@ namespace Native
 {
     void EnterMap(ScriptMachine& m, EngineState& state, ScriptObject& mark); // the end of 82ACDBB8: when the mark enters the world
     void LeaveMap(ScriptMachine& m, EngineState& state, ScriptObject& mark); // 82ACDED0: before it leaves
+    void RegisterMap(ScriptMachine& machine, EngineState& state);
 }

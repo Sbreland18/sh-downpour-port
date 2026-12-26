@@ -9,6 +9,7 @@
 #include "vector_math.h"
 
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -161,6 +162,11 @@ namespace Native
         std::unordered_map<const ScriptObject*, Skeleton> skeletons;
         ScriptObject* entities = nullptr;  // SHGame.ActorLists: what a person may use, hear or find
         ScriptObject* presence = nullptr;  // SHGame.RichPresenceManager, which says where in the game the player is
+        ScriptObject* pickups = nullptr;   // SHGame.SHPickupsManager: what lies around and appears later
+        ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
+        ScriptObject* impacts = nullptr;   // SHGame.SHPhysEffectsManager: the sounds and sparks of things that fall and slide
+        ScriptObject* noises = nullptr;    // SHGame.SHSoundAnimNotifyManager: the sounds that belong to what somebody does
+        ScriptObject* lines = nullptr;     // the Engine.LineBatchComponent for lines that stay
         ScriptObject* thoughts = nullptr;  // SHGameAI.SHAIManager, which keeps the artificial intelligence's objects
         ScriptObject* world = nullptr;     // the Engine.World itself
         ScriptObject* transient = nullptr; // the package of what is only there for the time being
@@ -176,6 +182,7 @@ namespace Native
             bool shows;
         };
         std::vector<WaitingCamera> cameras;
+        std::optional<float> map_time; // since the player's map was last brought up to date. 837D7720
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
         LightList still_lights, moving_lights; // what does not belong to one light environment; the first never change
         std::unordered_map<const ScriptObject*, Surroundings> surroundings; // of a light environment

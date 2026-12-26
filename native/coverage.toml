@@ -576,7 +576,45 @@ functions = [
 # Partly: AActor::Tick (82606E68), TickAuthoritative (82606190) and TickSpecial (826068A0) stop at actors that another machine moves, at physics
 # other than following a film, at a tick at intervals, and at classes with functions of their own.
 # So do InterpActor (825D2F00) and SkeletalMeshActor (8271BAA0) with something to watch, Emitter (828A6008) and SHTriggerVolume (82C3CD98) with
-# level scripts that wait for them, ActionPoint2 (82B1C8C8) in use, 825D2E80, and a thing to smash that was saved (82B18610).
+# level scripts that wait for them, 825D2E80, and a thing to smash that was saved (82B18610).
+
+[[subsystem]]
+name = "The game's own turn in each frame"
+state = "verified"
+files = ["engine/game_turn.cpp", "engine/weather.cpp"]
+test = "native_turns"
+functions = [
+    "82B957D0", # SHPostAsyncTicker, function 380
+    "82B16118", # what glows because it can be used
+    "82B156E0", # a thing no longer does
+    "82B23558", # a colour of its materials
+    "82B14DC0", # what pulsates stops
+    "82B14E70", # its turn
+    "82B14FB8", # its colour
+    "82B14CC0", # what is lit stops
+    "82B14D00", # its turn
+    "82B14D28", # whether anybody lights it
+    "82745830", # how many parts a mesh has
+    "82B95880", # SHPostUpdateTicker, function 380
+    "82C236C0", # where a character can be hit
+    "82602748", # lines that stay are drawn again
+    "82B1C8C8", # ActionPoint2, function 908
+    "82B26DA0", # how long the player has been going forward
+    "82B53358", # the lists of what a person may use lose what is gone
+    "82C3AA78", # whether there is ground below
+    "82C3B0E0", # what was dropped and has none
+    "82B8C398", # USHSpecialEffectsManager::execTick
+    "82C4A040", # function 284
+    "82C4A150", # where the camera looks, and how far things have dissolved
+    "82C4B7C0", # the numbers for all materials
+    "82C4B600", # the player's camera
+    "82C452F0", # SHFxSceneWind, function 284
+    "82C45150", # from one wind to another
+    "82A0EB20", # between two numbers at a moment
+]
+# Partly: ASHGameInfo::Tick (82B67330) without changed settings, what the characters think, and sounds of what falls or of what somebody does;
+# what is to appear (82C3AF00) without its appearing; what gets its own materials back (82B15BC0) when it had some; 82C4A088 without rain on the
+# screen, lightning and a camera below the water; and the player's map (82ACED60) while it is not due.
 
 [[subsystem]]
 name = "Event graphs"

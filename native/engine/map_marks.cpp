@@ -241,4 +241,20 @@ namespace Native
         Field<bool>(m, *maps, u"bForceUpdate") = true;
         marks.Get<bool>(u"bDirty") = true;
     }
+
+    void RegisterMap(ScriptMachine& machine, EngineState& state)
+    {
+        machine.Register(u"SHGame.SHMapWorker.Tick", [&state](NativeCall& call) { // 82ACED60
+            ScriptMachine& m = call.machine;
+            ScriptObject& maps = *call.self;
+            const float& delay = Field<float>(m, maps, u"UpdateDelay");
+            float& time = state.map_time ? *state.map_time : state.map_time.emplace(delay);
+            bool& now = Field<bool>(m, maps, u"bForceUpdate");
+            for (const char16_t* what : { u"Volumes", u"Components" })
+                now |= Inside(m, maps, what).Get<bool>(u"bDirty");
+            time += call.Get<float>(0);
+            if (now || !(time < delay)) // 82ACF190, 82ACF8B0, 82AD0080, 82ACEF98
+                throw NotWritten("bringing the player's map up to date");
+        });
+    }
 }

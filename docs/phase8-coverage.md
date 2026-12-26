@@ -9,15 +9,15 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | AI and navigation | 2,924 | 1,971 | 1,083 | 89 |
 | Animation | 1,648 | 1,611 | 1,038 | 214 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 121 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 175 |
-| Rendering | 1,669 | 1,258 | 679 | 46 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 136 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 176 |
+| Rendering | 1,669 | 1,258 | 679 | 50 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 209 |
 | Engine source files | 219 | 1,146 | 426 | 16 |
 | Interface (Scaleform) | 891 | 654 | 386 | 13 |
 | World and levels | 524 | 664 | 340 | 41 |
 | Particles | 774 | 540 | 306 | 0 |
-| Input and control | 772 | 419 | 229 | 41 |
+| Input and control | 772 | 419 | 229 | 48 |
 | Online and network | 572 | 411 | 220 | 3 |
 | Objects and scripts | 532 | 286 | 185 | 186 |
 | Sound | 385 | 275 | 136 | 66 |
@@ -27,7 +27,7 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Editor remains | 243 | 88 | 55 | 2 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
 | Unplaced | 0 | 30,487 | 8,080 | 254 |
-| **All** | **18,443** | **47,650** | **16,576** | **1,569** |
+| **All** | **18,443** | **47,650** | **16,576** | **1,596** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -180,7 +180,8 @@ knows as an event does nothing when the object's state does not want it.
 | Cameras of a level (`native/engine/static_cameras`) | A script shows another camera, or ties the player's to a thing and plays films with it. Several wait in a line; each enters, shows for a time, leaves, and says so at its exits. The player's person can fade away meanwhile | The step `SeqAct_StaticCamera`: 1,121 of 1,200 runs in two levels, none different, the rest left out. `native_player_camera` and the comparison notice all 86 deliberate errors. Not written: cameras that take the player's controls, and those with their own effects on the picture |
 | Lights, and the light around actors (`native/core/light_waves`, `native/engine/light_environments`) | Lamps, torches, suns and skies enter the world's lists, move and leave; what each reaches, and how strong it is at a point. A light environment gathers the light around an actor that moves, from lights that never change, from those that may, and from the light stored in a level, looks from several points whether something is in the way, and makes a few simple lights of it: one for the strongest, one for the rest, one for the shadow. As time passes it looks again now and then, and turns slowly to what it found | `NativeScriptTest --only lights`: every light and light environment of the main menu and two levels, with random settings, places and times: 2,037 runs, none different, none left out, all numbers alike. `native_light_environments`. This test and the comparison notice 47 of 49 deliberate errors; the other two change nothing. Not written: the strongest lights of a level, which none of the three saved moments has in use, and lights that only shine inside volumes. |
 | A frame of the world (`native/engine/frame`) | Actors have their turns in five groups: before, while and after the solid bodies move, after what moved is renewed, and effects. Each in its own time, with its components, which may wait for a later group; actors that are made meanwhile come last; whose time was stopped leaves the lists at the end. Of the components: the light around actors, and sounds whose pitch or loudness slides | `NativeScriptTest --only frame`: whole frames with one actor or up to 31 at once, with random groups, times and components, and also who waits for which group: 13,975 runs in the main menu and two levels, none different; 2,265 left out, because an actor or component in them is not written. `native_engine`. This test and the comparison notice all 23 deliberate errors. Not written: the turns of meshes with bones, particles and water, a world in which only the players move, and the parts of a frame between the groups as one whole (event graphs, solid bodies, the players' view, loading) |
-| Classes with work of their own in each frame (`native/engine/actor_tick`, `native/engine/doors`) | Doors (above), things to smash that break after their last step, things that only show in ultraviolet light and tell a level's script when they were lit for long enough, and places at doors, where paths are closed while the door is | `NativeScriptTest --only turns`: 9,920 runs of up to 6 frames in two levels, in random states, none different, none left out. The comparison notices all 44 deliberate errors in these and in what squeaks at a door. Not written: action points in use, the player and characters, the game's clocks, rain, pools of particles, decals, footsteps |
+| Classes with work of their own in each frame (`native/engine/actor_tick`, `native/engine/doors`) | Doors (above), things to smash that break after their last step, things that only show in ultraviolet light and tell a level's script when they were lit for long enough, and places at doors, where paths are closed while the door is | `NativeScriptTest --only turns`: 9,920 runs of up to 6 frames in two levels, in random states, none different, none left out. The comparison notices all 44 deliberate errors in these and in what squeaks at a door. Not written: the player and characters, rain, pools of particles, decals, footsteps |
+| The game's own turn in each frame (`native/engine/game_turn`, `native/engine/weather`) | The game's clocks, the lists of what a person may use, what lies around and waits for ground below it, things that glow because they can be used, where characters can be hit, action points that wait until the player goes forward, the wind, how far things have dissolved, and where the camera looks, which materials know | `NativeScriptTest --only turns`: 6,650 runs in three levels, in random states, none different. Of 4,080 of the game's own turn 1,398 were left out, most of them because the player's map was due. The comparison notices 62 of 65 deliberate errors, and `native_turns`, 68 checks on small packages made here, the other three. Not written: bringing the player's map up to date, what the characters think, something to pick up that appears, sounds of what falls and of what somebody does, rain on the screen, lightning, a camera below the water |
 | Start of a level (`native/engine/level_start`) | What the engine does to a level's objects between reading them and the first tick: what each class does after loading (actors, components with a shape, collections of meshes, event graphs), own components in place of the template's, the event graphs of streamed levels inside those around them, variables that stand for others, events that their actors know | `tools/check_levels.py` against the original's memory in the crashed-bus level, 64 s in: 44 packages, 23,654 objects, 1,975,793 values the same, 2,661 different, 49 objects not in memory. All links of all event graphs are the same. What differs is what play has changed since (580 times only that an actor's script has begun), what the renderer keeps or drops (textures, light maps, chunks, films, terrain), decals (hit vectors, tiny differences) and references to streamed levels. The start runs over all 1,293 packages without a failure. `native_level_start` and `native_settings` need no game data. Not written: films that already run, which meshes take no light because of their materials (only the renderer knows), where the lights of a collection are when their class keeps that the other way round, events that begin with the level, their first scripts |
 | Settings files (`native/package/settings_files`, `native/script/value_text`, `settings_functions`) | Reads the title's `.ini` files (all in `Coalesced_<language>.bin`), sets the variables of the default objects from them, and saves an object's settings back into them, in memory as the original does | Reading: see Objects. Saving: `SaveConfig` and `StaticSaveConfig` on an object of every class with settings, 646 runs, leave the same settings and the same default objects as the original. `native_package`: 100,000 damaged files survived, every shortened one refused. Not written: objects with a section of their own, components, interfaces and delegates as text, and the language files |
 
@@ -198,7 +199,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-1,569 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+1,596 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project; how to replace them is
 open. PhysX is replaced by Jolt Physics 5.7.0 (MIT), which Spencer approved.
 

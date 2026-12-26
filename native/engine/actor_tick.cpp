@@ -4,6 +4,7 @@
 #include "doors.h"
 #include "films.h"
 #include "fields.h"
+#include "game_turn.h"
 #include "sequences.h"
 
 #include <algorithm>
@@ -328,8 +329,8 @@ namespace Native
                 TickSmashable(m, state, actor);
             else if (Is(m, actor, u"SHGame.ActionPoint2")) // 82B1C8C8
             {
-                if (Field<int32_t>(m, actor, u"m_ActiveCompIndex") != -1)
-                    throw NotWritten("the tick of an action in use");
+                if (state.playing)
+                    TickAction(m, actor, seconds);
             }
             else if (Is(m, actor, u"SHGame.SHMapEntity")) // 82ACE248
             {
@@ -360,13 +361,23 @@ namespace Native
     {
         Refuse(m, actor,
                { u"Engine.Controller", u"Engine.Pawn", u"Engine.RB_Thruster", u"GameFramework.GameCrowdAgent", u"GameFramework.GameCrowdPopulationManager", u"IpDrv.InternetLink", u"OurGameFramework.EmitterSound",
-                 u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHGameInfo", u"SHGame.SHPointLightSpawnable", u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker",
+                 u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHPointLightSpawnable",
                  u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSceneRainActor", u"SHGame.SHSunActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume", u"SHGame.SHMaterialModifyingVolume",
                  u"SHGame.SHRainOcclusionActor", u"SHGame.SHShowerVolume", u"SHGame.SHMenuFluidSurfaceActor", u"SHGame.SHVolumetricActor", u"SHGame.SHFlamableActorBase", u"SHGame.SHFlamableActor" },
                "the tick of a class");
-        if (!Tick(m, state, actor, seconds))
+        const bool game = Is(m, actor, u"SHGame.SHGameInfo");
+        if (game)
+            BeginGameTurn(m, state, actor, seconds);
+        const bool ticked = Tick(m, state, actor, seconds);
+        if (game)
+            EndGameTurn(m, state, actor, seconds, ticked);
+        if (!ticked)
             return false;
-        if (Is(m, actor, u"SHGame.EntityBase"))
+        if (Is(m, actor, u"SHGame.SHPostAsyncTicker")) // 82B957D0
+            TickTouched(m, state, seconds);
+        else if (Is(m, actor, u"SHGame.SHPostUpdateTicker")) // 82B95880
+            FinishTurn(m, state);
+        else if (Is(m, actor, u"SHGame.EntityBase"))
             TickEntity(m, state, actor, seconds);
         else if (Is(m, actor, u"SHGame.SHUVLightActor")) // 82C32C88
             TickUltraviolet(m, state, actor, seconds);

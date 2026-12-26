@@ -1,6 +1,8 @@
 #include "animations.h"
 #include "input_sets.h"
 #include "level_steps.h"
+#include "map_marks.h"
+#include "weather.h"
 #include "doors.h"
 #include "player_camera.h"
 #include "solid_bodies.h"
@@ -712,6 +714,8 @@ namespace Native
         RegisterMaterials(machine);
         RegisterEntities(machine, state);
         RegisterDoors(machine, state);
+        RegisterMap(machine, state);
+        RegisterEffects(machine, state);
         RegisterPlayerCamera(machine, state);
     }
 }

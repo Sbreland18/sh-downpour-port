@@ -36,7 +36,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/weather.cpp
     engine/solid_bodies.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -129,6 +129,9 @@ add_test(NAME native_teleport COMMAND NativeTeleportTest)
 add_executable(NativeDoorsTest engine/doors_test.cpp)
 target_link_libraries(NativeDoorsTest PRIVATE DownpourNative)
 add_test(NAME native_doors COMMAND NativeDoorsTest)
+add_executable(NativeTurnsTest engine/turns_test.cpp)
+target_link_libraries(NativeTurnsTest PRIVATE DownpourNative)
+add_test(NAME native_turns COMMAND NativeTurnsTest)
 add_executable(NativeSolidWorldTest engine/solid_world_test.cpp)
 target_link_libraries(NativeSolidWorldTest PRIVATE DownpourNative)
 add_test(NAME native_solid_world COMMAND NativeSolidWorldTest)

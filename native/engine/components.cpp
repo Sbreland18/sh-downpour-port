@@ -772,6 +772,13 @@ namespace Native
     void MoveComponent(ScriptMachine& m, EngineState& state, ScriptObject& c) { Move(m, state, c, KindOf(m, c)); }
     void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent) { Renew(m, state, c, owner, parent); }
     Matrix ScaledPlace(const Vector& scale, const Rotator& rotation, const Vector& place) { return Transform(scale, rotation, place); }
+    bool AroundBodies(ScriptMachine& m, const Members& bodies, const Matrix& world, const Vector& scale, Vector& low, Vector& high)
+    {
+        const Corners r = BodiesAt(m, bodies, world, scale);
+        low = r.low, high = r.high;
+        return r.any;
+    }
+
     Matrix BoneInWorld(ScriptMachine& m, ScriptObject& mesh, int32_t bone) { return BoneToWorld(m, mesh, bone); }
 
     bool CanEnter(ScriptMachine& m, const EngineState& state, ScriptObject& component) { return Valid(m, state, component, KindOf(m, component)); }
