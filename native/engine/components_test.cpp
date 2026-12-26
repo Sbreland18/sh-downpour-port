@@ -1,0 +1,311 @@
+// Meshes in the world and how large they are, on a small package made here (no game data). The comparison with the original is
+// native/parity/script_test.cpp.
+
+#include "components.h"
+#include "vector_math.h"
+#include "test_package.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace
+{
+    using namespace Native;
+    using namespace TestPackage;
+
+    int g_failures = 0;
+    void Expect(bool ok, const char* what)
+    {
+        std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            g_failures++;
+    }
+}
+
+int main()
+{
+    constexpr uint64_t kChanged = 0x100; // of a parameter: the caller gets it back
+    Maker m;
+    Builder build{ m };
+    const int32_t root = m.Add("Class", "Object", 0);
+    const auto element = [&](const char* kind, const std::string& name, int32_t detail) {
+        const int32_t object = m.Add(kind, name, root);
+        Bytes& b = m.Data(object);
+        b.U32(0), m.PutName(b, "None"), b.U32(0), b.U32(1), b.U32(0), b.U32(0);
+        if (detail || std::strcmp(kind, "ByteProperty") == 0)
+            b.U32(uint32_t(detail));
+        return object;
+    };
+    const auto structure = [&](const char* name, std::vector<Member> members) {
+        const int32_t object = m.Add("ScriptStruct", name, root);
+        build.Begin(object, false, build.Variables(object, members, 0), nullptr);
+        m.Data(object).U32(0), m.PutName(m.Data(object), "None");
+        return object;
+    };
+    const int32_t objects = element("ObjectProperty", "Objects_Element", root);
+    const auto one = [&](const char* name) { return Member{ name, "ObjectProperty", 0, root }; };
+    const auto list = [&](const char* name, int32_t of = 0) { return Member{ name, "ArrayProperty", 0, of ? of : objects }; };
+    const auto flag = [](const char* name) { return Member{ name, "BoolProperty" }; };
+    const auto whole = [](const char* name) { return Member{ name, "IntProperty" }; };
+    const auto real = [](const char* name) { return Member{ name, "FloatProperty" }; };
+    const auto named = [](const char* name) { return Member{ name, "NameProperty" }; };
+    const auto byte = [](const char* name) { return Member{ name, "ByteProperty" }; };
+    const auto of = [](const char* name, int32_t kind) { return Member{ name, "StructProperty", 0, kind }; };
+    const auto add = [&](const char* name, int32_t parent, std::vector<Member> variables, int32_t object = 0) {
+        if (!object)
+            object = m.Add("Class", name, 0);
+        const Builder::Class c = build.AddClass(name, parent, variables, {}, 0, "None", object);
+        m.PutName(m.Data(c.defaults), "None");
+        return c.object;
+    };
+    add("Object", 0, { one("Outer"), named("Name") }, root);
+    const int32_t vector = structure("Vector", { real("X"), real("Y"), real("Z") }), rotator = structure("Rotator", { whole("Pitch"), whole("Yaw"), whole("Roll") });
+    const int32_t four = structure("Plane", { real("X"), real("Y"), real("Z"), real("W") }), matrix = structure("Matrix", { of("X", four), of("Y", four), of("Z", four), of("W", four) });
+    const int32_t bounds = structure("BoxSphereBounds", { of("Origin", vector), of("BoxExtent", vector), real("SphereRadius") }), pointer = structure("Pointer", { whole("Dummy") });
+    const int32_t atom = structure("BoneAtom", { of("Rotation", four), of("Translation", vector), real("Scale") });
+    const int32_t channels = structure("LightingChannelContainer", { flag("bInitialized"), flag("Static"), flag("Dynamic"), flag("CompositeDynamic") });
+    const auto list_of = [&](const char* name, int32_t kind) { return Member{ name, "ArrayProperty", 0, element("StructProperty", std::string(name) + "_Element", kind) }; };
+    const int32_t numbers = element("IntProperty", "Numbers_Element", 0);
+
+    const int32_t shapes = structure("KAggregateGeom", { list_of("SphereElems", structure("KSphereElem", { of("TM", matrix), real("Radius") })), list_of("BoxElems", structure("KBoxElem", { of("TM", matrix), real("X"), real("Y"), real("Z") })),
+                                                           list_of("SphylElems", structure("KSphylElem", { of("TM", matrix), real("Radius"), real("Length") })),
+                                                           list_of("ConvexElems", structure("KConvexElem", { of("ElemBox", structure("Box", { of("Min", vector), of("Max", vector), byte("IsValid") })) })) });
+    const int32_t bodies = add("KMeshProps", root, { of("AggGeom", shapes) });
+    add("RB_BodySetup", bodies, { named("BoneName") });
+    add("PhysicsAsset", root, { list("BodySetup"), list("BoundsBodies", numbers) });
+    add("StaticMesh", root, {});
+    add("SkeletalMesh", root, { of("Bounds", bounds), of("Origin", vector), of("RotOrigin", rotator), one("BoundsPreviewAsset") });
+    const int32_t actor = add("Actor", root, { of("Location", vector), of("Rotation", rotator), of("DrawScale3D", vector), of("PrePivot", vector), real("DrawScale"), byte("Physics"), one("Base"), one("BaseSkelComponent"),
+                                                 list("Components"), list("AllComponents"), list("Attached"), flag("bDeleteMe"), flag("bStatic"), flag("bCollideActors"), flag("bShadowParented"), flag("bForceOctreeSNFilter"), flag("bComponentOutsideWorld") });
+    add("WorldInfo", actor, { real("TimeSeconds") });
+    std::vector<Member> own{ one("Owner"), of("LocalToWorld", matrix), of("CachedParentToWorld", matrix), of("Bounds", bounds), of("Translation", vector), of("Scale3D", vector), of("Rotation", rotator), of("LightingChannels", channels),
+        real("Scale"), real("BoundsScale"), real("LocalToWorldDeterminant"), real("CachedMaxDrawDistance"), real("MaxDrawDistance"), real("LastRenderTime"), whole("Scene"), list("DecalList"), list("DecalsToReattach"), byte("TickGroup") };
+    for (const char* n : { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform", "CollideActors", "BlockActors", "AbsoluteTranslation", "AbsoluteRotation", "AbsoluteScale", "bAcceptsLights", "bUsePrecomputedShadows",
+                           "bDontForceEnableDynamicChannel", "bHasExplicitShadowParent", "CastShadow", "bCastDynamicShadow", "bWasSNFiltered" })
+        own.push_back(flag(n));
+    for (const char* n : { "FogVolumeComponent", "LightEnvironment", "PreviousLightEnvironment", "ShadowParent", "BodyInstance" })
+        own.push_back(one(n));
+    const int32_t primitive = add("PrimitiveComponent", root, own);
+    add("StaticMeshComponent", primitive, { one("StaticMesh"), list("LODData") });
+    add("SkeletalMeshComponent", primitive, { one("SkeletalMesh"), one("PhysicsAsset"), one("PhysicsAssetInstance"), one("ParentAnimComponent"), list_of("SpaceBases", atom), list("ParentBoneMap", numbers), list("Attachments"),
+                                                whole("bForceRawOffset"), whole("bTransformFromAnimParent"), whole("bUseSingleBodyPhysics"), whole("FramesPhysicsAsleep"), flag("bRecentlyRendered"), flag("bConsiderAllBodiesForBounds"),
+                                                of("ClothSim", pointer), of("SoftBodySim", pointer), of("RootBoneTranslation", vector), of("LocalToWorldBoneAtom", atom) });
+
+    std::string error;
+    ScriptProgram program;
+    auto package = Package::Parse(m.Finish(), error);
+    if (!package || !program.Add(u"Engine", std::move(*package), error))
+    {
+        std::printf("FAIL: %s\n", error.c_str());
+        return 1;
+    }
+    try
+    {
+        ObjectWorld world(program);
+        ScriptMachine machine(program, world);
+        EngineState state;
+        const auto name = [&](const char16_t* n) { return ScriptName{ world.Names().Index(n), 0 }; };
+        const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(machine, o, n); };
+        const auto yes = [&](ScriptObject& o, const char16_t* n) -> bool& { return Field<bool>(machine, o, n); };
+        const auto count = [&](ScriptObject& o, const char16_t* n) -> int32_t& { return Field<int32_t>(machine, o, n); };
+        const auto size = [&](ScriptObject& o, const char16_t* n) -> float& { return Field<float>(machine, o, n); };
+        const auto at = [&](ScriptObject& o, const char16_t* n) -> Vector& { return Field<Vector>(machine, o, n); };
+        const auto list_in = [&](ScriptObject& o, const char16_t* n) -> ScriptArray& { return Field<ScriptArray>(machine, o, n); };
+        int made = 0;
+        const auto make = [&](const char16_t* cls) -> ScriptObject& {
+            const std::string number = std::to_string(made++);
+            return *world.Create(program.Find(cls), u"thing" + std::u16string(number.begin(), number.end()));
+        };
+        const auto put = [&]<typename T>(ScriptObject& o, const char16_t* n, T what) {
+            ScriptArray& a = list_in(o, n);
+            InsertInArray(ElementOf(machine, o, n), a, a.count, 1);
+            reinterpret_cast<T*>(a.data)[a.count - 1] = what;
+        };
+        const auto refused = [&](const auto& what) {
+            try
+            {
+                what();
+            }
+            catch (const NotWritten&)
+            {
+                return true;
+            }
+            return false;
+        };
+        const auto near = [](const Vector& a, const Vector& b) { return std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) < 0.01f; };
+        const auto same = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+        const auto around = [&](ScriptObject& c) -> MeshBounds& { return Field<MeshBounds>(machine, c, u"Bounds"); };
+        const auto is = [&](ScriptObject& c, const Vector& centre, const Vector& extent, float radius) {
+            const MeshBounds& b = around(c);
+            const bool ok = near(b.box.centre, centre) && near(b.box.extent, extent) && same(b.radius, radius);
+            if (!ok)
+                std::printf("      at %g %g %g, half %g %g %g, radius %g\n", double(b.box.centre.x), double(b.box.centre.y), double(b.box.centre.z), double(b.box.extent.x), double(b.box.extent.y), double(b.box.extent.z), double(b.radius));
+            return ok;
+        };
+        // A new body of a list of an Object.KAggregateGeom, turned by `turn` and at `place`
+        const auto body = [&](ScriptObject& of_bodies, const char16_t* kind, const Vector& place, const Rotator& turn = {}) {
+            const Members all = Inside(machine, of_bodies, u"AggGeom");
+            const ObjectVariable& v = *all.Type().by_name.at(name(kind));
+            ScriptArray& a = *reinterpret_cast<ScriptArray*>(all.Data() + v.offset);
+            InsertInArray(*v.element, a, a.count, 1);
+            const Members b(machine, *v.element->structure, a.data + size_t(a.count - 1) * v.element->element_size);
+            if (std::u16string_view(kind) != u"ConvexElems")
+                b.Get<Matrix>(u"TM") = Matrix::FromRotationAndOrigin(turn, place);
+            return b;
+        };
+        const auto empty = [&](ScriptObject& of_bodies) {
+            for (const char16_t* kind : { u"SphereElems", u"BoxElems", u"SphylElems", u"ConvexElems" })
+                Inside(machine, of_bodies, u"AggGeom").Get<ScriptArray>(kind).count = 0;
+        };
+
+        ScriptObject &info = make(u"Engine.WorldInfo"), &cart = make(u"Engine.Actor");
+        state.levels.push_back({ nullptr, { &info } });
+        size(info, u"TimeSeconds") = 100.0f;
+        at(cart, u"DrawScale3D") = { 1, 1, 1 }, size(cart, u"DrawScale") = 1.0f;
+        const auto component = [&](const char16_t* cls) -> ScriptObject& {
+            ScriptObject& c = make(cls);
+            at(c, u"Scale3D") = { 1, 1, 1 }, size(c, u"Scale") = size(c, u"BoundsScale") = 1.0f;
+            return c;
+        };
+        const auto moves = [&](ScriptObject& c) {
+            yes(c, u"bNeedsUpdateTransform") = true;
+            UpdateActorComponents(machine, state, cart);
+        };
+
+        // A mesh without bones, with bodies made for it
+        ScriptObject &plain = component(u"Engine.StaticMeshComponent"), &mesh = make(u"Engine.StaticMesh"), &shape = make(u"Engine.KMeshProps");
+        in(plain, u"StaticMesh") = &mesh;
+        state.meshes[&mesh] = { false, false, false, 0, true, { { {}, { 10, 10, 10 } }, 17.0f }, &shape };
+        put(cart, u"Components", &plain);
+        at(cart, u"Location") = { 100, 0, 0 };
+        AttachComponent(machine, state, plain, &cart, ActorToWorld(machine, cart));
+        Expect(yes(plain, u"bAttached") && is(plain, { 100, 0, 0 }, { 11, 11, 11 }, 18), "a mesh in the world, a little larger than it is");
+        state.meshes[&mesh].has_simple = true;
+        body(shape, u"SphereElems", { 20, 0, 0 }).Get<float>(u"Radius") = 5.0f;
+        moves(plain);
+        Expect(is(plain, { 107.5f, 0, 0 }, { 18.5f, 11, 11 }, std::sqrt(17.5f * 17.5f + 200.0f) + 1.0f), "a ball beside it makes it larger");
+        empty(shape);
+        size(cart, u"DrawScale") = 2.0f;
+        const Members box = body(shape, u"BoxElems", { 0, 0, 20 }, { 0, 16384, 0 });
+        box.Get<float>(u"X") = 40.0f, box.Get<float>(u"Y") = 10.0f, box.Get<float>(u"Z") = 2.0f;
+        moves(plain);
+        Expect(is(plain, { 100, 0, 11 }, { 21, 41, 32 }, around(plain).radius), "a box that is turned, in an actor of twice the size");
+        empty(shape), size(cart, u"DrawScale") = 1.0f;
+        const Members capsule = body(shape, u"SphylElems", { 0, 0, 0 }, { 16384, 0, 0 });
+        capsule.Get<float>(u"Radius") = 3.0f, capsule.Get<float>(u"Length") = 40.0f;
+        moves(plain);
+        Expect(is(plain, { 100, 0, 0 }, { 24, 11, 11 }, around(plain).radius), "a capsule that lies down");
+        const Members hull = body(shape, u"ConvexElems", {});
+        hull.Inside(u"ElemBox").Get<Vector>(u"Min") = { 0, 0, -50 }, hull.Inside(u"ElemBox").Get<Vector>(u"Max") = { 5, 5, 0 };
+        moves(plain);
+        const bool unused = near(around(plain).box.extent, { 24, 11, 11 });
+        hull.Inside(u"ElemBox").Get<uint8_t>(u"IsValid") = 1;
+        at(plain, u"Scale3D") = { 1, 1, 2 };
+        moves(plain);
+        Expect(unused && is(plain, { 100, 0, -40 }, { 11, 11, 61 }, around(plain).radius), "a mesh that isn't scaled evenly has only its hulls");
+        at(plain, u"Scale3D") = { 1, 1, 1 };
+        yes(plain, u"AbsoluteScale") = true, size(cart, u"DrawScale") = 3.0f;
+        moves(plain);
+        Expect(near(around(plain).box.extent, { 24, 11, 31 }), "a size of its own, whatever its actor's");
+        size(cart, u"DrawScale") = 1.0f, list_in(cart, u"Components").count = 0;
+
+        // A mesh with bones. It can't enter yet, so it is put there.
+        ScriptObject &figure = component(u"Engine.SkeletalMeshComponent"), &skin = make(u"Engine.SkeletalMesh"), &asset = make(u"Engine.PhysicsAsset"), &foot = make(u"Engine.RB_BodySetup"), &head = make(u"Engine.RB_BodySetup");
+        Expect(refused([&] { in(figure, u"SkeletalMesh") = &skin, AttachComponent(machine, state, figure, &cart, ActorToWorld(machine, cart)); }), "a mesh with bones that enters is not written, and says so");
+        in(figure, u"Owner") = &cart, yes(figure, u"bAttached") = true, put(cart, u"Components", &figure);
+        state.skeletons[&skin].bones = { name(u"Foot"), name(u"Head") };
+        Field<MeshBounds>(machine, skin, u"Bounds") = { { { 0, 0, 5 }, { 1, 2, 3 } }, 4.0f };
+        const auto pose = [&](ScriptObject& c, const Quaternion& turn, const Vector& place, float scale = 1.0f) {
+            ScriptArray& a = list_in(c, u"SpaceBases");
+            InsertInArray(ElementOf(machine, c, u"SpaceBases"), a, a.count, 1);
+            const Members b = InList(machine, c, u"SpaceBases", a, a.count - 1);
+            b.Get<Quaternion>(u"Rotation") = turn, b.Get<Vector>(u"Translation") = place, b.Get<float>(u"Scale") = scale;
+        };
+        at(figure, u"RootBoneTranslation") = { 7, 0, 0 }, size(figure, u"BoundsScale") = 2.0f, size(figure, u"LastRenderTime") = 99.5f;
+        moves(figure);
+        Expect(is(figure, { 107, 0, 5 }, { 2, 4, 6 }, 8) && yes(figure, u"bRecentlyRendered"), "a mesh with bones, as its root has moved");
+        size(figure, u"LastRenderTime") = 98.5f, size(figure, u"BoundsScale") = 1.0f, at(figure, u"RootBoneTranslation") = {};
+        at(skin, u"Origin") = { 0, 10, 0 }, Field<Rotator>(machine, skin, u"RotOrigin") = { 0, 16384, 0 }, size(cart, u"DrawScale") = 2.0f;
+        moves(figure);
+        const Members now = Inside(machine, figure, u"LocalToWorldBoneAtom");
+        const Quaternion turned = now.Get<Quaternion>(u"Rotation");
+        Expect(is(figure, { 80, 0, 10 }, { 4, 2, 6 }, 8) && !yes(figure, u"bRecentlyRendered") && near(now.Get<Vector>(u"Translation"), { 80, 0, 0 }) && same(now.Get<float>(u"Scale"), 2) && same(std::fabs(turned.z), 0.7071f) &&
+                   same(std::fabs(turned.w), 0.7071f),
+               "with a place, a turn and a size of its own");
+        count(figure, u"bForceRawOffset") = 1, size(cart, u"DrawScale") = 1.0f;
+        moves(figure);
+        Expect(is(figure, { 100, 0, 5 }, { 1, 2, 3 }, 4), "and without them");
+
+        // Its bones have bodies: a foot at the actor, and a head above it, turned by a quarter
+        pose(figure, { 0, 0, 0, 1 }, {}), pose(figure, { 0, 0, std::sqrt(0.5f), std::sqrt(0.5f) }, { 0, 0, 100 });
+        in(figure, u"PhysicsAsset") = &asset;
+        for (ScriptObject* o : { &foot, &head })
+            put(asset, u"BodySetup", o);
+        put(asset, u"BoundsBodies", int32_t(1));
+        Field<ScriptName>(machine, foot, u"BoneName") = name(u"Foot"), Field<ScriptName>(machine, head, u"BoneName") = name(u"Head");
+        body(foot, u"SphereElems", {}).Get<float>(u"Radius") = 10.0f;
+        body(head, u"SphereElems", { 20, 0, 0 }).Get<float>(u"Radius") = 10.0f;
+        moves(figure);
+        Expect(is(figure, { 100, 20, 100 }, { 10, 10, 10 }, std::sqrt(300.0f)), "as large as the bodies of its bones that count");
+        yes(figure, u"bConsiderAllBodiesForBounds") = true;
+        moves(figure);
+        Expect(is(figure, { 100, 10, 50 }, { 10, 20, 60 }, std::sqrt(4100.0f)), "or as all of them");
+        InList(machine, figure, u"SpaceBases", list_in(figure, u"SpaceBases"), 1).Get<float>(u"Scale") = 0.0f;
+        moves(figure);
+        const bool hidden = is(figure, { 100, 0, 0 }, { 10, 10, 10 }, std::sqrt(300.0f));
+        Field<ScriptName>(machine, foot, u"BoneName") = name(u"Tail"), Field<ScriptName>(machine, head, u"BoneName") = ScriptName{};
+        moves(figure);
+        Expect(hidden && is(figure, { 100, 0, 0 }, {}, 0), "bones that are hidden or missing count for nothing");
+        Field<ScriptName>(machine, foot, u"BoneName") = name(u"Foot"), Field<ScriptName>(machine, head, u"BoneName") = name(u"Head");
+        in(figure, u"PhysicsAsset") = nullptr, in(skin, u"BoundsPreviewAsset") = &asset;
+        moves(figure);
+        Expect(is(figure, { 100, 0, 0 }, { 10, 10, 10 }, std::sqrt(300.0f)), "the mesh's own bodies come first");
+        in(skin, u"BoundsPreviewAsset") = nullptr;
+
+        // Another mesh leads it
+        ScriptObject& leader = component(u"Engine.SkeletalMeshComponent");
+        in(figure, u"ParentAnimComponent") = &leader, in(leader, u"PhysicsAsset") = &asset;
+        pose(leader, { 0, 0, 0, 1 }, { 0, 0, 30 });
+        for (const int32_t bone : { 0, -1 })
+            put(figure, u"ParentBoneMap", bone);
+        Field<Matrix>(machine, leader, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { 500, 0, 0 });
+        moves(figure);
+        Expect(is(figure, { 60, 0, 15 }, { 50, 10, 25 }, around(figure).radius),
+               "bones as another mesh has them; one that it lacks is at the world's origin");
+        list_in(figure, u"ParentBoneMap").count = 1, count(figure, u"bTransformFromAnimParent") = 1;
+        moves(figure);
+        Expect(near({ Field<Matrix>(machine, figure, u"LocalToWorld").m[3][0], 0, 0 }, { 500, 0, 0 }), "and in its place");
+        in(figure, u"ParentAnimComponent") = nullptr;
+
+        // At rest
+        state.playing = true, count(figure, u"FramesPhysicsAsleep") = 6, Field<uint8_t>(machine, cart, u"Physics") = 10;
+        const MeshBounds before = around(figure);
+        moves(figure);
+        Expect(near(before.box.centre, around(figure).box.centre), "a body at rest is not measured again");
+        Field<uint8_t>(machine, cart, u"Physics") = 0;
+
+        // What is not written
+        const auto says_so = [&](const auto& set, const auto& reset) {
+            set();
+            const bool r = refused([&] { moves(figure); });
+            reset();
+            return r;
+        };
+        ScriptObject& rider = make(u"Engine.Actor");
+        in(rider, u"BaseSkelComponent") = &figure;
+        Expect(says_so([&] { in(figure, u"PhysicsAssetInstance") = &asset; }, [&] { in(figure, u"PhysicsAssetInstance") = nullptr; }) && says_so([&] { put(figure, u"Attachments", &plain); }, [&] { list_in(figure, u"Attachments").count = 0; }) &&
+                   says_so([&] { put(cart, u"Attached", &rider); }, [&] { list_in(cart, u"Attached").count = 0; }) && says_so([&] { state.skeletons[&skin].each_with_triangles = true; }, [&] { state.skeletons[&skin].each_with_triangles = false; }) &&
+                   says_so([&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 1; }, [&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 0; }) &&
+                   says_so([&] { state.skeletons.clear(); }, [] {}),
+               "solid bodies, riders, triangles of bones and cloth are not written, and say so");
+        in(figure, u"SkeletalMesh") = nullptr;
+        moves(figure);
+        Expect(around(figure).box.extent.x == 262144.0f, "without a mesh it is everywhere");
+    }
+    catch (const std::exception& e)
+    {
+        Expect(false, e.what());
+    }
+    std::printf("%d failure(s)\n", g_failures);
+    return g_failures ? 1 : 0;
+}

@@ -1,8 +1,10 @@
 #include "components.h"
+#include "sequences.h"
 #include "sounds.h"
 
 #include "scalar_math.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -28,6 +30,7 @@ namespace Native
             Picture,  // can be drawn, without a size of its own
             Cylinder, // only for collisions
             Mesh,
+            Bones,    // a mesh with bones
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
         bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Fog || kind == Kind::Sound; }
@@ -49,6 +52,8 @@ namespace Native
                 return Kind::Fog;
             if (IsExactly(m, c, u"Engine.AudioComponent"))
                 return Kind::Sound;
+            if (IsExactly(m, c, u"Engine.SkeletalMeshComponent"))
+                return Kind::Bones;
             const std::u16string name = m.Program().Name(c.type->id);
             throw NotWritten("the component " + std::string(name.begin(), name.end()) + " entering, moving or leaving");
         }
@@ -95,8 +100,11 @@ namespace Native
             return r;
         }
 
+        // Whether another mesh that moves its bones gives its place too.
+        bool FollowsParent(ScriptMachine& m, ScriptObject& c) { return Field<int32_t>(m, c, u"bTransformFromAnimParent") && Field<ScriptObject*>(m, c, u"ParentAnimComponent"); }
+
         // Function 492 (8244BF68): from the actor's place and its own to the world's.
-        void Place(ScriptMachine& m, ScriptObject& c)
+        void Place(ScriptMachine& m, ScriptObject& c, Kind kind)
         {
             Matrix parent = Field<Matrix>(m, c, u"CachedParentToWorld");
             if (Field<bool>(m, c, u"AbsoluteTranslation"))
@@ -119,7 +127,21 @@ namespace Native
             const float scale = Field<float>(m, c, u"Scale");
             const Vector& each = Field<Vector>(m, c, u"Scale3D");
             Matrix& world = Field<Matrix>(m, c, u"LocalToWorld");
-            world = Transform({ scale * each.x, each.y * scale, each.z * scale }, Field<Rotator>(m, c, u"Rotation"), Field<Vector>(m, c, u"Translation")) * parent;
+            Matrix own = Transform({ scale * each.x, each.y * scale, each.z * scale }, Field<Rotator>(m, c, u"Rotation"), Field<Vector>(m, c, u"Translation"));
+            if (kind == Kind::Bones) // 8270A510, 82709F68: a mesh with bones has its own place and turn too
+                if (ScriptObject* mesh = Field<ScriptObject*>(m, c, u"SkeletalMesh"); mesh && !Field<int32_t>(m, c, u"bForceRawOffset") && !FollowsParent(m, c))
+                    own = (Matrix::FromRotationAndOrigin({}, Field<Vector>(m, *mesh, u"Origin")) * Matrix::FromRotationAndOrigin(Field<Rotator>(m, *mesh, u"RotOrigin"), {})) * own;
+            world = own * parent;
+            if (kind == Kind::Bones)
+            {
+                const auto length = [&](size_t i, size_t last, size_t first) { return MulAdd(world.m[i][last], world.m[i][last], MulAdd(world.m[i][2], world.m[i][2], world.m[i][first] * world.m[i][first])); };
+                const Members atom = Inside(m, c, u"LocalToWorldBoneAtom");
+                Matrix turn = world;
+                turn.NormalizeAxes();
+                atom.Get<Quaternion>(u"Rotation") = ToQuaternion(turn);
+                atom.Get<Vector>(u"Translation") = { world.m[3][0], world.m[3][1], world.m[3][2] };
+                atom.Get<float>(u"Scale") = std::sqrt(Greatest(length(0, 0, 1), Greatest(length(1, 1, 0), length(2, 0, 1))));
+            }
             Field<float>(m, c, u"LocalToWorldDeterminant") = Determinant(world);
         }
 
@@ -169,7 +191,64 @@ namespace Native
             }
         };
 
-        // 8277E7F8: around the bodies that stand for a mesh when something runs into it
+        constexpr float kNothing = 0x1.a36e2ep-14f;
+
+        // 8277E7F8: around a few bodies (an Object.KAggregateGeom) at `world`
+        Corners BodiesAt(ScriptMachine& m, const Members& bodies, const Matrix& world, const Vector& scale)
+        {
+            const auto each_of = [&](const char16_t* list, const auto& use) {
+                const ObjectVariable& v = *bodies.Type().by_name.at({ m.World().Names().Index(list), 0 });
+                const auto& a = *reinterpret_cast<const ScriptArray*>(bodies.Data() + v.offset);
+                for (int32_t i = 0; i < a.count; i++)
+                    use(Members(m, *v.element->structure, a.data + size_t(i) * v.element->element_size));
+            };
+            Corners r;
+            const auto add_box = [&](const Vector& a, const Vector& b, const Matrix& at) { // 8234FBF0
+                for (const float x : { a.x, b.x })
+                    for (const float y : { a.y, b.y })
+                        for (const float z : { a.z, b.z })
+                        {
+                            const auto along = [&](size_t k) { return ((x * at.m[0][k] + y * at.m[1][k]) + z * at.m[2][k]) + at.m[3][k]; };
+                            const Vector corner{ along(0), along(1), along(2) };
+                            r.Add(corner, corner);
+                        }
+            };
+            if (std::fabs(scale.x - scale.y) < kNothing && std::fabs(scale.y - scale.z) < kNothing)
+            {
+                const auto place = [&](const Members& body) {
+                    Matrix at = body.Get<Matrix>(u"TM");
+                    for (size_t k = 0; k < 3; k++)
+                        at.m[3][k] *= scale.x;
+                    return at * world;
+                };
+                each_of(u"SphereElems", [&](const Members& ball) { // 82782628
+                    const Matrix at = place(ball);
+                    const float radius = ball.Get<float>(u"Radius") * scale.x;
+                    r.Add({ at.m[3][0] - radius, at.m[3][1] - radius, at.m[3][2] - radius }, { at.m[3][0] + radius, at.m[3][1] + radius, at.m[3][2] + radius });
+                });
+                each_of(u"BoxElems", [&](const Members& box) { // 827832A8
+                    const Vector half{ box.Get<float>(u"X") * scale.x * 0.5f, box.Get<float>(u"Y") * scale.x * 0.5f, box.Get<float>(u"Z") * scale.x * 0.5f };
+                    add_box({ -half.x, -half.y, -half.z }, half, place(box));
+                });
+                each_of(u"SphylElems", [&](const Members& capsule) { // 82784530
+                    const Matrix at = place(capsule);
+                    const float radius = capsule.Get<float>(u"Radius") * scale.x, half = capsule.Get<float>(u"Length") * scale.x * 0.5f;
+                    const Vector reach{ std::fabs(at.m[2][0]) * half, std::fabs(at.m[2][1]) * half, std::fabs(at.m[2][2]) * half };
+                    r.Add({ at.m[3][0] - reach.x - radius, at.m[3][1] - reach.y - radius, at.m[3][2] - reach.z - radius }, { at.m[3][0] + reach.x + radius, at.m[3][1] + reach.y + radius, at.m[3][2] + reach.z + radius });
+                });
+            }
+            Matrix sizes;
+            sizes.m[0][0] = scale.x, sizes.m[1][1] = scale.y, sizes.m[2][2] = scale.z, sizes.m[3][3] = 1.0f;
+            const Matrix sized = sizes * world;
+            each_of(u"ConvexElems", [&](const Members& hull) { // 82784E48
+                const Members box = hull.Inside(u"ElemBox");
+                if (box.Get<uint8_t>(u"IsValid"))
+                    add_box(box.Get<Vector>(u"Min"), box.Get<Vector>(u"Max"), sized);
+            });
+            return r;
+        }
+
+        // Around the bodies that stand for a mesh when something runs into it
         Corners BodiesOf(ScriptMachine& m, const MeshShape& shape, ScriptObject& c)
         {
             if (!shape.bodies)
@@ -184,7 +263,6 @@ namespace Native
                 const float by = Field<float>(m, *owner, u"DrawScale");
                 scale = { scale.x * (further.x * by), scale.y * (further.y * by), scale.z * (further.z * by) };
             }
-            constexpr float kNothing = 0x1.a36e2ep-14f;
             Matrix world;
             if (std::fabs(scale.x) < kNothing && std::fabs(scale.y) < kNothing && std::fabs(scale.z) < kNothing)
                 world.m[0][0] = world.m[1][1] = world.m[2][2] = world.m[3][3] = 1.0f;
@@ -197,45 +275,7 @@ namespace Native
                         world.m[i][k] *= back[i];
             }
 
-            const Members bodies = Inside(m, *shape.bodies, u"AggGeom");
-            const auto each_of = [&](const char16_t* list, const auto& use) {
-                const ObjectVariable& v = *bodies.Type().by_name.at({ m.World().Names().Index(list), 0 });
-                const auto& a = *reinterpret_cast<const ScriptArray*>(bodies.Data() + v.offset);
-                for (int32_t i = 0; i < a.count; i++)
-                    use(Members(m, *v.element->structure, a.data + size_t(i) * v.element->element_size));
-            };
-            Corners r;
-            if (std::fabs(scale.x - scale.y) < kNothing && std::fabs(scale.y - scale.z) < kNothing)
-            {
-                each_of(u"SphereElems", [&](const Members& ball) { // 82782628
-                    Matrix at = ball.Get<Matrix>(u"TM");
-                    for (size_t k = 0; k < 3; k++)
-                        at.m[3][k] *= scale.x;
-                    at = at * world;
-                    const float radius = ball.Get<float>(u"Radius") * scale.x;
-                    r.Add({ at.m[3][0] - radius, at.m[3][1] - radius, at.m[3][2] - radius }, { at.m[3][0] + radius, at.m[3][1] + radius, at.m[3][2] + radius });
-                });
-                each_of(u"BoxElems", [](const Members&) { throw NotWritten("how large a mesh with a box for its shape is"); });
-                each_of(u"SphylElems", [](const Members&) { throw NotWritten("how large a mesh with a capsule for its shape is"); });
-            }
-            Matrix sizes;
-            sizes.m[0][0] = scale.x, sizes.m[1][1] = scale.y, sizes.m[2][2] = scale.z, sizes.m[3][3] = 1.0f;
-            const Matrix sized = sizes * world;
-            each_of(u"ConvexElems", [&](const Members& hull) { // 82784E48, 8234FBF0
-                const Members box = hull.Inside(u"ElemBox");
-                if (!box.Get<uint8_t>(u"IsValid"))
-                    return;
-                const Vector &a = box.Get<Vector>(u"Min"), &b = box.Get<Vector>(u"Max");
-                for (const float x : { a.x, b.x })
-                    for (const float y : { a.y, b.y })
-                        for (const float z : { a.z, b.z })
-                        {
-                            const auto along = [&](size_t k) { return ((x * sized.m[0][k] + y * sized.m[1][k]) + z * sized.m[2][k]) + sized.m[3][k]; };
-                            const Vector corner{ along(0), along(1), along(2) };
-                            r.Add(corner, corner);
-                        }
-            });
-            return r;
+            return BodiesAt(m, Inside(m, *shape.bodies, u"AggGeom"), world, scale);
         }
 
         // 827575A0: makes a box and ball large enough for more. The ball need not reach around it, as in the original.
@@ -261,6 +301,119 @@ namespace Native
             now = r;
         }
 
+        // 8271B728
+        int32_t BoneNamed(const EngineState& state, const ScriptObject* mesh, ScriptName name)
+        {
+            const auto it = state.skeletons.find(mesh);
+            if (it == state.skeletons.end())
+                throw NotWritten("the bones of a mesh");
+            const auto& all = it->second.bones;
+            const auto at = name.index || name.number ? std::find(all.begin(), all.end(), name) : all.end();
+            return at == all.end() ? -1 : int32_t(at - all.begin());
+        }
+
+        // 8270F928: where a bone is in the world. One that isn't there is at the world's own origin.
+        Matrix BoneToWorld(ScriptMachine& m, ScriptObject& c, int32_t bone)
+        {
+            Matrix nowhere;
+            nowhere.m[0][0] = nowhere.m[1][1] = nowhere.m[2][2] = nowhere.m[3][3] = 1.0f;
+            ScriptObject* from = &c;
+            if (ScriptObject* parent = Field<ScriptObject*>(m, c, u"ParentAnimComponent"))
+            {
+                const ScriptArray& map = Field<ScriptArray>(m, c, u"ParentBoneMap");
+                if (uint32_t(bone) >= uint32_t(map.count))
+                    return nowhere;
+                bone = reinterpret_cast<const int32_t*>(map.data)[bone];
+                from = parent;
+            }
+            const ScriptArray& all = Field<ScriptArray>(m, *from, u"SpaceBases");
+            if (bone < 0 || bone >= all.count)
+                return nowhere;
+            const Members atom = InList(m, *from, u"SpaceBases", all, bone);
+            return ToMatrix(atom.Get<Quaternion>(u"Rotation"), atom.Get<Vector>(u"Translation"), atom.Get<float>(u"Scale")) * Field<Matrix>(m, c, u"LocalToWorld");
+        }
+
+        // 8277A018: around the solid bodies that an Engine.PhysicsAsset gives a mesh's bones
+        Corners BodiesOfBones(ScriptMachine& m, const EngineState& state, ScriptObject& asset, ScriptObject& c, const Vector& scale)
+        {
+            Corners r;
+            const ScriptArray &bodies = Field<ScriptArray>(m, asset, u"BodySetup"), &chosen = Field<ScriptArray>(m, asset, u"BoundsBodies");
+            const bool every = Field<bool>(m, c, u"bConsiderAllBodiesForBounds");
+            for (int32_t i = 0; i < (every ? bodies.count : chosen.count); i++)
+            {
+                ScriptObject& body = *m.Use(reinterpret_cast<ScriptObject**>(bodies.data)[every ? i : reinterpret_cast<const int32_t*>(chosen.data)[i]]);
+                const int32_t bone = BoneNamed(state, Field<ScriptObject*>(m, c, u"SkeletalMesh"), Field<ScriptName>(m, body, u"BoneName"));
+                if (bone < 0)
+                    continue;
+                Matrix at = BoneToWorld(m, c, bone);
+                const auto& a = at.m;
+                const float size = MulAdd(MulSub(a[0][1], a[1][2], a[1][1] * a[0][2]), a[2][0], MulSub(MulSub(a[2][2], a[1][1], a[2][1] * a[1][2]), a[0][0], MulSub(a[2][2], a[0][1], a[2][1] * a[0][2]) * a[1][0]));
+                if (!(std::fabs(size) > kNothing))
+                    continue;
+                at.NormalizeAxes();
+                if (const Corners more = BodiesAt(m, Inside(m, body, u"AggGeom"), at, scale); more.any)
+                    r.Add(more.low, more.high);
+            }
+            if (!r.any)
+            {
+                const Matrix& world = Field<Matrix>(m, c, u"LocalToWorld");
+                const Vector here{ world.m[3][0], world.m[3][1], world.m[3][2] };
+                r.Add(here, here);
+            }
+            return r;
+        }
+
+        // 8270F420; false if it stays as it is
+        bool MeasureBones(ScriptMachine& m, const EngineState& state, ScriptObject& c, MeshBounds& now)
+        {
+            ScriptObject* owner = OwnerOf(m, c);
+            if (state.playing && Field<int32_t>(m, c, u"FramesPhysicsAsleep") > 5 && owner && Field<uint8_t>(m, *owner, u"Physics") == 10)
+                return false;
+            ScriptObject* mesh = Field<ScriptObject*>(m, c, u"SkeletalMesh");
+            if (!mesh)
+                return true;
+            const auto skeleton = state.skeletons.find(mesh);
+            if (skeleton == state.skeletons.end())
+                throw NotWritten("the bones of a mesh");
+            const Vector& each = Field<Vector>(m, c, u"Scale3D");
+            const float all = Field<float>(m, c, u"Scale");
+            Vector scale{ each.x * all, each.y * all, each.z * all };
+            if (owner)
+            {
+                const Vector& further = Field<Vector>(m, *owner, u"DrawScale3D");
+                const float by = Field<float>(m, *owner, u"DrawScale");
+                scale = { further.x * by * scale.x, further.y * by * scale.y, further.z * by * scale.z };
+            }
+            const int32_t posed = Field<ScriptArray>(m, c, u"SpaceBases").count;
+            ScriptObject* asset = nullptr;
+            if (std::fabs(scale.x - scale.y) < kNothing && std::fabs(scale.y - scale.z) < kNothing && size_t(posed) == skeleton->second.bones.size())
+            {
+                ScriptObject* parent = Field<ScriptObject*>(m, c, u"ParentAnimComponent");
+                asset = Field<ScriptObject*>(m, *mesh, u"BoundsPreviewAsset");
+                if (!asset)
+                    asset = Field<ScriptObject*>(m, c, u"PhysicsAsset");
+                if (!asset && parent)
+                    asset = Field<ScriptObject*>(m, *parent, u"PhysicsAsset");
+            }
+            if (asset)
+                now = BodiesOfBones(m, state, *asset, c, scale).Around();
+            else
+            {
+                MeshBounds own = Field<MeshBounds>(m, *mesh, u"Bounds");
+                const Vector& root = Field<Vector>(m, c, u"RootBoneTranslation");
+                own.box.centre = { root.x + own.box.centre.x, root.y + own.box.centre.y, root.z + own.box.centre.z };
+                now = Moved(own, Field<Matrix>(m, c, u"LocalToWorld"));
+            }
+            if (posed > 0 && skeleton->second.each_with_triangles)
+                throw NotWritten("how large the triangles of a mesh's bones are");
+            const float by = Field<float>(m, c, u"BoundsScale");
+            for (float* v : { &now.box.extent.x, &now.box.extent.y, &now.box.extent.z, &now.radius })
+                *v *= by;
+            if (Inside(m, c, u"ClothSim").Get<int32_t>(u"Dummy") || Inside(m, c, u"SoftBodySim").Get<int32_t>(u"Dummy")) // 82797600
+                throw NotWritten("how large cloth is");
+            return true;
+        }
+
         // Function 360: how large it is.
         void Measure(ScriptMachine& m, const EngineState& state, ScriptObject& c, Kind kind)
         {
@@ -270,6 +423,11 @@ namespace Native
                 const Matrix& world = Field<Matrix>(m, c, u"LocalToWorld");
                 const float r = Field<float>(m, c, u"CollisionRadius"), h = Field<float>(m, c, u"CollisionHeight");
                 now = { { { world.m[3][0], world.m[3][1], world.m[3][2] }, { r, r, h } }, std::sqrt(MulAdd(r, r, MulAdd(h, h, r * r))) };
+            }
+            else if (kind == Kind::Bones)
+            {
+                if (!MeasureBones(m, state, c, now))
+                    return;
             }
             else if (const ScriptObject* mesh = kind == Kind::Mesh ? Field<ScriptObject*>(m, c, u"StaticMesh") : nullptr) // 82745F00
             {
@@ -311,6 +469,8 @@ namespace Native
         {
             if (c.pending_kill)
                 return false;
+            if (kind == Kind::Bones) // 8270A8F8
+                return Field<ScriptObject*>(m, c, u"SkeletalMesh") != nullptr;
             if (kind != Kind::Mesh) // 824ABB08
                 return true;
             const ScriptObject* mesh = Field<ScriptObject*>(m, c, u"StaticMesh"); // 827460B8
@@ -327,6 +487,8 @@ namespace Native
         {
             if (kind == Kind::Lights && Field<bool>(m, c, u"bEnabled"))
                 throw NotWritten("a light environment entering or leaving");
+            if (kind == Kind::Bones)
+                throw NotWritten("a mesh with bones entering or leaving");
         }
 
         // Function 292: 8244A420, 82746120, 824ABB40
@@ -378,7 +540,7 @@ namespace Native
             Field<bool>(m, c, u"bAttached") = true;
             if (owner)
                 Add(m, *owner, u"AllComponents", c);
-            Place(m, c);
+            Place(m, c, kind);
             Measure(m, state, c, kind);
             PutInTree(m, state, c);
             if (ScriptObject* lights = Field<ScriptObject*>(m, c, u"LightEnvironment"))
@@ -432,6 +594,31 @@ namespace Native
                 Remove(m, *owner, u"AllComponents", c);
         }
 
+        // 82707AC0: what is not written of moving a mesh with bones
+        void RefuseWithBones(ScriptMachine& m, const EngineState& state, ScriptObject& c)
+        {
+            ScriptObject* parent = Field<ScriptObject*>(m, c, u"ParentAnimComponent");
+            if (Field<ScriptObject*>(m, c, u"PhysicsAssetInstance") || Field<int32_t>(m, c, u"bUseSingleBodyPhysics") || (parent && Field<ScriptObject*>(m, *parent, u"PhysicsAssetInstance")))
+                throw NotWritten("moving the solid bodies of a mesh with bones");
+            if (Field<ScriptArray>(m, c, u"Attachments").count > 0)
+                throw NotWritten("moving what is attached to a mesh with bones");
+            ScriptObject* owner = OwnerOf(m, c);
+            if (!owner || !state.playing)
+                return;
+            const ScriptArray& on = Field<ScriptArray>(m, *owner, u"Attached");
+            for (int32_t i = 0; i < on.count; i++)
+                if (ScriptObject* o = reinterpret_cast<ScriptObject**>(on.data)[i]; o && Field<ScriptObject*>(m, *o, u"BaseSkelComponent") == &c)
+                    throw NotWritten("moving an actor that stands on a bone");
+        }
+
+        void BeforeBones(ScriptMachine& m, EngineState& state, ScriptObject& c)
+        {
+            ScriptObject* world = Steps::WorldInfo(state);
+            Field<bool>(m, c, u"bRecentlyRendered") = Field<float>(m, c, u"LastRenderTime") > Field<float>(m, *world, u"TimeSeconds") - 1.0f;
+            if (FollowsParent(m, c))
+                Field<Matrix>(m, c, u"CachedParentToWorld") = Field<Matrix>(m, *Field<ScriptObject*>(m, c, u"ParentAnimComponent"), u"LocalToWorld");
+        }
+
         // Functions 288 and 296 (824ABC68): it is somewhere else now.
         void Move(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
@@ -439,7 +626,9 @@ namespace Native
                 return;
             if (Field<ScriptObject*>(m, c, u"BodyInstance"))
                 throw NotWritten("moving a solid body");
-            Place(m, c);
+            if (kind == Kind::Bones)
+                RefuseWithBones(m, state, c), BeforeBones(m, state, c);
+            Place(m, c, kind);
             Measure(m, state, c, kind);
             ScriptObject* owner = OwnerOf(m, c);
             if (Field<bool>(m, c, u"CollideActors") && (!owner || Field<bool>(m, *owner, u"bCollideActors")))
@@ -455,7 +644,7 @@ namespace Native
                 Field<float>(m, c, u"Height") = parent.m[3][2];
             else if (kind == Kind::Sound) // 8250BEE8
                 Field<Vector>(m, c, u"ComponentLocation") = { parent.m[3][0], parent.m[3][1], parent.m[3][2] };
-            else if (!OnlyKnown(kind))
+            else if (!OnlyKnown(kind) && !(kind == Kind::Bones && FollowsParent(m, c))) // 82709DB0
                 Field<Matrix>(m, c, u"CachedParentToWorld") = parent;
         }
 
@@ -513,7 +702,7 @@ namespace Native
                 SetParent(m, c, kind, parent);
                 Move(m, state, c, kind);
             }
-            if (Is(m, c, u"Engine.SkeletalMeshComponent")) // function 312, 82708038
+            if (Is(m, c, u"Engine.SkeletalMeshComponent") && Field<ScriptArray>(m, c, u"Attachments").count > 0) // function 312, 82708038
                 throw NotWritten("renewing a mesh with bones");
         }
 

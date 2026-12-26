@@ -539,6 +539,8 @@ functions = [
 # at levels with walls, volumes (825FDF98), pushing actors, solid bodies (82771CB8, 82771D78) and at classes with functions of their own for it.
 # Partly: the line through the world (825FB318, 825FB420), the search for touching actors (8267AD68, 82678A80) and for the ground (8268A130)
 # stop at meshes with a simple shape or triangles, brushes, skeletons, levels with walls, and at two actors that may touch; 827AA320 at materials.
+# Only in the test without game data (native_components): a mesh whose own place or turn is not nothing, a root bone that has moved, capsules,
+# and bones that another mesh leads.
 # Partly: components (attach 8244A420, detach 8244A910, move 8244A740) enter, move and leave without the renderer's part and without solid bodies;
 # decals, fog, lights around actors, skeletons, particles, sounds and meshes with a simple shape stop. GetAdditionalFont (825AFE98) had no valid index to compare.
 
@@ -737,6 +739,15 @@ functions = [
     "82350350", # FMatrix::Rotator
     "825D87B8", # the same for films
     "8277E7F8", # around the simple bodies of a mesh
+    "827832A8", # around a box
+    "82707AC0", # USkeletalMeshComponent::UpdateTransform, without solid bodies and what is attached
+    "82709DB0", # USkeletalMeshComponent::SetParentToWorld
+    "8270A510", # USkeletalMeshComponent::SetTransformedToWorld
+    "82709F68", # its own place and turn in it
+    "8270F420", # USkeletalMeshComponent::UpdateBounds, without triangles of bones and cloth
+    "8277A018", # around the bodies of its bones
+    "8270F928", # USkeletalMeshComponent::GetBoneMatrix
+    "8271B728", # USkeletalMesh::MatchRefBone
     "8244A048", # with the component's scale
     "82782628", # around a ball
     "82784E48", # around a body of planes

@@ -41,7 +41,7 @@ namespace Native
     {
         float x = 0, y = 0, z = 0, w = 0;
     };
-    Matrix ToMatrix(const Quaternion& q);
+    Matrix ToMatrix(const Quaternion& q, const Vector& place = {}, float scale = 1.0f);
     Quaternion ToQuaternion(const Matrix& a);
     // The axis of a turn, and its angle in radians.
     Vector ToAxis(const Quaternion& q, float& angle);
