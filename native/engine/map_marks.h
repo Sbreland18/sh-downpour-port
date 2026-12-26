@@ -7,5 +7,6 @@ namespace Native
 {
     void EnterMap(ScriptMachine& m, EngineState& state, ScriptObject& mark); // the end of 82ACDBB8: when the mark enters the world
     void LeaveMap(ScriptMachine& m, EngineState& state, ScriptObject& mark); // 82ACDED0: before it leaves
+    bool IsInside(ScriptMachine& m, ScriptObject& area, const Vector& place); // 82ACE4E0: whether a place is in the brush of a volume
     void RegisterMap(ScriptMachine& machine, EngineState& state);
 }

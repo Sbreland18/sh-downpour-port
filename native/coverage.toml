@@ -614,7 +614,7 @@ functions = [
 ]
 # Partly: ASHGameInfo::Tick (82B67330) without changed settings, what the characters think, and sounds of what falls or of what somebody does;
 # what is to appear (82C3AF00) without its appearing; what gets its own materials back (82B15BC0) when it had some; 82C4A088 without rain on the
-# screen, lightning and a camera below the water; and the player's map (82ACED60) while it is not due.
+# screen, lightning and a camera below the water; and a map that the player gets by going there.
 
 [[subsystem]]
 name = "Event graphs"
@@ -1727,13 +1727,43 @@ functions = [
     "82AD0528",
     "82AD06C8",
     "82ADB348",
+    "82ACB840", # whether a map shows it: of a task
+    "82ACD8D8",
+    "82C13188", # of a person
+    "82B2BCE0", # of a door
+    "82ACD868",
+    "82ACD960", # whether its owner is out of sight
+    "82ACE208", # whether it says where the player is
+    "82ACE230", # it says so from now on
     "82B17E68", # which picture: of something that can break
     "82B2BE78", # whether it is saved: of a door
     "82C131A0", # how it is turned: of a person
     "82C131F8", # whether it is saved: of a person
 ]
-# Partly: what a map shows of a door (82B2BEB0, 82B29CE8), a mark that gets a number of its own, and the difficulty from the player's settings
-# (82A5A508) stop.
+# Partly: a mark that gets a number of its own, and the difficulty from the player's settings (82A5A508) stop.
+
+[[subsystem]]
+name = "Bringing the player's map up to date"
+state = "verified"
+files = ["engine/map_marks.cpp"]
+test = "native_map"
+functions = [
+    "82ACED60", # SHMapWorker.Tick
+    "82ACF190", # in which area each mark is
+    "82AD02E0", # a mark by its number
+    "82ACF8B0", # an area by its number
+    "82ACF9E8", # the smallest area around a place
+    "82ACFAD0", # whether an area counts
+    "82ACE4E0", # whether a place is in it
+    "82ACE890", # what the list says of an area
+    "82AD0080", # which marks are in an area
+    "82ACEF98", # in which area the player is
+    "82B931D0", # which world it is
+    "82ACD6F8", # the diary turns its page
+    "82B59898",
+]
+# Partly: a map that the player gets by going there (82ACF2A0) stops. Whether a place is in a brush is asked of the brush's faces; the original's
+# steps towards it (82788EF8 and what it calls) stay for other callers.
 
 [[subsystem]]
 name = "Doors"

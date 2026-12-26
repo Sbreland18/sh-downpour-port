@@ -1,16 +1,61 @@
-#include <array>
-
 #include "map_marks.h"
 
 #include "doors.h"
+#include "level_steps.h"
 #include "scalar_math.h"
 #include "sequences.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 
 namespace Native
 {
     using namespace Steps;
+
+    // 82ACE4E0. The original comes closer to each convex part step by step (82788EF8), and stops when it is 0.002 away. This asks on which side
+    // of the part's faces the place is; the original misses about 1 place in 19,000 inside, as its steps go round in circles there.
+    bool IsInside(ScriptMachine& m, ScriptObject& area, const Vector& place)
+    {
+        ScriptObject& brush = *m.Use(Field<ScriptObject*>(m, area, u"BrushComponent"));
+        const Members bounds = Inside(m, brush, u"Bounds");
+        const Vector &centre = bounds.Get<Vector>(u"Origin"), &extent = bounds.Get<Vector>(u"BoxExtent");
+        if (!(place.x > centre.x - extent.x && place.x < centre.x + extent.x && place.y > centre.y - extent.y && place.y < centre.y + extent.y && place.z > centre.z - extent.z && place.z < centre.z + extent.z))
+            return false; // 82463CF8
+        const Matrix& at = Field<Matrix>(m, brush, u"LocalToWorld");
+        const Members shape = Inside(m, brush, u"BrushAggGeom");
+        for (int32_t i = shape.Get<ScriptArray>(u"ConvexElems").count; i-- > 0;)
+        {
+            const Members part = shape.InList(u"ConvexElems", i);
+            const ScriptArray &points = part.Get<ScriptArray>(u"VertexData"), &faces = part.Get<ScriptArray>(u"FaceTriData");
+            std::vector<Vector> corners;
+            Vector middle;
+            for (int32_t k = 0; k < points.count; k++)
+            {
+                const Vector& p = reinterpret_cast<const Vector*>(points.data)[k];
+                const auto along = [&](size_t n) { return p.x * at.m[0][n] + p.y * at.m[1][n] + p.z * at.m[2][n] + at.m[3][n]; };
+                corners.push_back({ along(0), along(1), along(2) });
+                middle = middle + corners.back();
+            }
+            const float share = 1.0f / float(corners.size());
+            middle = { middle.x * share, middle.y * share, middle.z * share };
+            bool inside = faces.count >= 3;
+            for (int32_t k = 0; k + 2 < faces.count && inside; k += 3)
+            {
+                const auto corner = [&](int32_t n) { return corners.at(size_t(reinterpret_cast<const int32_t*>(faces.data)[k + n])); };
+                const Vector a = corner(0), b = corner(1), c = corner(2), u{ b.x - a.x, b.y - a.y, b.z - a.z }, v{ c.x - a.x, c.y - a.y, c.z - a.z };
+                Vector out{ u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x };
+                if (!out.Normalize())
+                    continue;
+                const auto beyond = [&](const Vector& p) { return out.x * (p.x - a.x) + out.y * (p.y - a.y) + out.z * (p.z - a.z); };
+                inside = (beyond(middle) > 0.0f ? -beyond(place) : beyond(place)) <= 0.002f;
+            }
+            if (inside)
+                return true;
+        }
+        return false;
+    }
 
     namespace
     {
@@ -87,7 +132,7 @@ namespace Native
             {
                 if (ScriptObject* game = GameOf(m, state))
                 {
-                    const uint8_t difficulty = Field<uint8_t>(m, *game, u"SHAdventureDifficulty");
+                    const uint8_t difficulty = Field<uint8_t>(m, *game, u"SHGameDifficulty");
                     if (difficulty == 3)
                         throw NotWritten("how hard the player's settings say that the game is");
                     if (difficulty == 2)
@@ -111,19 +156,31 @@ namespace Native
             return Field<ScriptArray>(m, mark, u"Resources").count > 0 ? 0 : -1; // 82ACDA90
         }
 
-        // 82ACE928: what the list says of a mark that is in the world
-        void Describe(ScriptMachine& m, EngineState& state, const Members& entry, ScriptObject& mark)
+        // Function 372
+        Vector PlaceOf(ScriptMachine& m, EngineState& state, ScriptObject& mark)
+        {
+            if (ScriptObject* const door = Is(m, mark, u"SHGame.SHMapComponent_Door") ? DoorOf(m, mark) : nullptr)
+                return IconOfDoor(m, state, *door); // 82B2BD90
+            ScriptObject* owner = Field<ScriptObject*>(m, mark, u"Owner");
+            if (!owner)
+                throw NotWritten("the place of a mark that nobody has");
+            return Field<Vector>(m, *owner, u"Location"); // 82ACDA28
+        }
+
+        // 82ACE928: what the list says of a mark that is in the world. Whether it has moved.
+        bool Describe(ScriptMachine& m, EngineState& state, const Members& entry, ScriptObject& mark)
         {
             if (!Field<bool>(m, mark, u"bAttached"))
-                return;
-            ScriptObject* const door = Is(m, mark, u"SHGame.SHMapComponent_Door") ? DoorOf(m, mark) : nullptr;
+                return false;
             const ScriptArray& pictures = Field<ScriptArray>(m, mark, u"Resources");
             const int32_t which = PictureOf(m, state, mark);
             const bool any = which >= 0 && which < pictures.count;
             ScriptObject* owner = Field<ScriptObject*>(m, mark, u"Owner");
             if (!owner)
                 throw NotWritten("the place of a mark that nobody has");
-            entry.Get<Vector>(u"Location") = door ? IconOfDoor(m, state, *door) : Field<Vector>(m, *owner, u"Location"); // 82B2BD90, 82ACDA28
+            Vector& place = entry.Get<Vector>(u"Location");
+            const Vector before = place;
+            place = PlaceOf(m, state, mark);
             using Two = std::array<float, 2>;
             using Colour = std::array<uint8_t, 4>;
             if (any)
@@ -145,9 +202,9 @@ namespace Native
                 turn = MulAdd(float(Field<Rotator>(m, *owner, u"Rotation").yaw), 0x1.680168p-8f, turn);
             if (Is(m, mark, u"SHGame.SHMapComponent_Door")) // 82B2BDF0
             {
-                PictureOf(m, state, mark), DoorOf(m, mark); // it looks for both again, and may remark on the owner again
+                PictureOf(m, state, mark); // it looks for both again, and may remark on the owner again
                 turn = any ? InList(m, mark, u"Resources", pictures, which).Get<float>(u"Rotation") : 0.0f;
-                if (door)
+                if (ScriptObject* const door = DoorOf(m, mark))
                     turn = MulAdd(float(Field<Rotator>(m, *door, u"Rotation").yaw), 0x1.680168p-8f, turn) + 90.0f;
             }
             entry.Get<float>(u"Rotation") = turn;
@@ -155,6 +212,7 @@ namespace Native
             entry.Get<bool>(u"bExplored") = Shows(m, mark, u"bIsExplored", false);
             entry.Get<bool>(u"bHidden") = Shows(m, mark, u"bIsHidden", true);
             entry.Get<bool>(u"bNeedsSave") = IsSaved(m, mark);
+            return !(place == before);
         }
 
         int32_t Find(const Members& marks, const Number& number)
@@ -163,6 +221,169 @@ namespace Native
                 if (marks.InList(u"Infos", i).Get<Number>(u"ComponentID") == number)
                     return i;
             return -1;
+        }
+
+        // 82B931D0: which of the game's worlds it is now; 1 is the other one
+        uint8_t WorldNow(ScriptMachine& m, EngineState& state)
+        {
+            ScriptObject* game = GameOf(m, state);
+            return game ? Inside(m, *m.Use(Field<ScriptObject*>(m, *game, u"WorldState")), u"WorldType").Get<uint8_t>(u"Current") : uint8_t(0);
+        }
+
+        // Function 360, of a mark that is in the world: whether nobody would see its owner
+        bool IsAway(ScriptMachine& m, ScriptObject& mark) // 82ACD960
+        {
+            ScriptObject* owner = Field<ScriptObject*>(m, mark, u"Owner");
+            return !owner || m.StateName(*m.Use(owner)) == m.NameFrom(u"Dying") || Field<bool>(m, *owner, u"bHidden");
+        }
+
+        // Function 340: whether a map of a kind shows the mark
+        bool ShowsOn(ScriptMachine& m, EngineState& state, ScriptObject& mark, uint8_t world)
+        {
+            if (Is(m, mark, u"SHGame.SHMapComponent_SHPawn") && world == 1) // 82C13188
+                return false;
+            if (Is(m, mark, u"SHGame.SHMapComponent_Objective")) // 82ACB840
+                if (ScriptObject* task = TaskOf(m, mark); !task || StateOf(m, *task) >= 2)
+                    return false;
+            constexpr uint8_t kAlways = 2;
+            if (Shows(m, mark, u"bIsHidden", true) || (Field<uint8_t>(m, mark, u"Visibility") != kAlways && !Field<bool>(m, mark, u"bIsExplored"))) // 82ACD8D8
+                return false;
+            if (!Is(m, mark, u"SHGame.SHMapComponent_Door")) // 82B2BCE0
+                return true;
+            if (!DoorOf(m, mark))
+                return false;
+            const ScriptArray& when = Field<ScriptArray>(m, mark, u"ShowOnMapWhen");
+            const auto* first = reinterpret_cast<const uint8_t*>(when.data);
+            return std::find(first, first + when.count, uint8_t(PictureOf(m, state, mark))) != first + when.count;
+        }
+
+        // 82ACF8B0: an area of the map, if its level is there
+        ScriptObject* AreaNumbered(ScriptMachine& m, const Members& areas, const Number& number)
+        {
+            const ScriptArray& known = areas.Get<ScriptArray>(u"Registered");
+            for (int32_t i = 0; i < known.count; i++)
+                if (ScriptObject* one = m.Use(At(known, i)); one && Field<Number>(m, *one, u"VolumeID") == number)
+                    return one;
+            return nullptr;
+        }
+
+        // 82ACFAD0: whether an area that the player knows, or that all may know, reaches around a place
+        bool Reaches(ScriptMachine& m, const Members& areas, const Members& area, const Vector& place, bool any)
+        {
+            constexpr uint8_t kByEntering = 1;
+            if (!area.Get<bool>(u"bIsExplored") && !any && area.Get<uint8_t>(u"ExploreType") != kByEntering)
+                return false;
+            ScriptObject* there = AreaNumbered(m, areas, area.Get<Number>(u"VolumeID"));
+            return there && !Field<bool>(m, *there, u"bHidden") && IsInside(m, *there, place);
+        }
+
+        // 82ACF9E8: the smallest area around a place, -1 if there is none
+        int32_t AreaAround(ScriptMachine& m, const Members& areas, const Vector& place, bool any)
+        {
+            int32_t best = -1;
+            const auto size = [&](int32_t i) {
+                const Members box = areas.InList(u"Infos", i).Inside(u"Boundaries");
+                const Vector &low = box.Get<Vector>(u"Min"), &high = box.Get<Vector>(u"Max");
+                return (high.z - low.z) * (high.y - low.y) * (high.x - low.x);
+            };
+            for (int32_t i = 0; i < areas.Get<ScriptArray>(u"Infos").count; i++)
+                if (Reaches(m, areas, areas.InList(u"Infos", i), place, any) && (best < 0 || !(size(best) < size(i))))
+                    best = i;
+            return best;
+        }
+
+        // 82ACE890: what the list says of an area whose level is there
+        void DescribeArea(ScriptMachine& m, const Members& entry, ScriptObject& area)
+        {
+            const Members bounds = Inside(m, *m.Use(Field<ScriptObject*>(m, area, u"BrushComponent")), u"Bounds"), box = entry.Inside(u"Boundaries");
+            const Vector &centre = bounds.Get<Vector>(u"Origin"), &extent = bounds.Get<Vector>(u"BoxExtent");
+            box.Get<Vector>(u"Min") = { centre.x - extent.x, centre.y - extent.y, centre.z - extent.z };
+            box.Get<Vector>(u"Max") = centre + extent;
+            box.Get<uint8_t>(u"IsValid") = 1;
+            entry.Get<ScriptObject*>(u"Map") = Field<ScriptObject*>(m, area, u"Map");
+            entry.Get<uint8_t>(u"MapType") = Field<uint8_t>(m, area, u"MapType");
+            entry.Get<ScriptName>(u"MapBoundaries") = Field<ScriptName>(m, area, u"MapBoundaries");
+            for (const char16_t* name : { u"IconScale", u"DirectionOffset" })
+                entry.Get<float>(name) = Field<float>(m, area, name);
+        }
+
+        ScriptObject* MarkNumbered(ScriptMachine& m, const Members& marks, const Number& number) // 82AD02E0
+        {
+            const ScriptArray& known = marks.Get<ScriptArray>(u"Registered");
+            for (int32_t i = 0; i < known.count; i++)
+                if (ScriptObject* one = m.Use(At(known, i)); one && Field<Number>(m, *one, u"ComponentID") == number)
+                    return one;
+            return nullptr;
+        }
+
+        // 82AD0080: which marks are in an area. Those in only one area have it already; the others are in each that the player knows.
+        void Gather(ScriptMachine& m, EngineState& state, const Members& areas, const Members& marks, const Members& area)
+        {
+            const Number number = area.Get<Number>(u"VolumeID");
+            ScriptObject* there = AreaNumbered(m, areas, number);
+            const uint8_t world = WorldNow(m, state);
+            auto& contents = state.map_contents[number];
+            const auto before = std::exchange(contents, {});
+            for (int32_t i = 0; i < marks.Get<ScriptArray>(u"Infos").count; i++)
+            {
+                const Members entry = marks.InList(u"Infos", i);
+                if (entry.Get<uint8_t>(u"DisplayIn") == 0 ? entry.Get<Number>(u"BestVolumeID") != number
+                                                         : !area.Get<bool>(u"bIsExplored") || !there || Field<bool>(m, *there, u"bHidden") || !IsInside(m, *there, entry.Get<Vector>(u"Location")))
+                    continue;
+                const Number& own = entry.Get<Number>(u"ComponentID");
+                const auto is_own = [&](const auto& one) { return one.first == own; };
+                const auto known = std::ranges::find_if(before, is_own);
+                int32_t shown = known == before.end() ? 0 : known->second;
+                if (ScriptObject* mark = MarkNumbered(m, marks, own); mark && Field<bool>(m, *mark, u"bAttached"))
+                    shown = IsAway(m, *mark) ? 0 : shown | int32_t(ShowsOn(m, state, *mark, world)); // 82ACD868
+                if (const auto twice = std::ranges::find_if(contents, is_own); twice != contents.end())
+                    twice->second = shown;
+                else
+                    contents.push_back({ own, shown });
+            }
+        }
+
+        // 82ACEF98: in which area the player is, and who wants to know
+        void FindPlayer(ScriptMachine& m, EngineState& state, ScriptObject& maps)
+        {
+            const Members areas = Inside(m, maps, u"Volumes");
+            Number& active = areas.Get<Number>(u"ActiveVolumeID");
+            if (WorldNow(m, state) == 1)
+            {
+                active = kNone;
+                return;
+            }
+            Vector place;
+            if (state.followed)
+                place = PlaceOf(m, state, *m.Use(state.followed));
+            else
+            {
+                ScriptObject* player = FirstPlayer(m, state);
+                ScriptObject* body = player ? Field<ScriptObject*>(m, *player, u"Pawn") : nullptr;
+                if (!body)
+                    return;
+                place = Field<Vector>(m, *m.Use(body), u"Location");
+            }
+            const int32_t which = AreaAround(m, areas, place, false);
+            if (which < 0)
+                return;
+            const Members area = areas.InList(u"Infos", which);
+            if (!area.Get<bool>(u"bIsExplored") && area.Get<ScriptObject*>(u"Map")) // 82ACF2A0
+                throw NotWritten("a map that the player gets by going there");
+            Number number = area.Get<Number>(u"VolumeID");
+            const ScriptDelegate wanted = Field<ScriptDelegate>(m, maps, u"__OnMapVolumeTouched__Delegate");
+            ScriptObject* const who = wanted.object ? m.Use(wanted.object) : &maps;
+            if (number != active && wanted.function != ScriptName{} && !who->pending_kill) // 82344120
+            {
+                const ScriptFunction* f = m.FindFunction(*who, wanted.function);
+                if (!f || f->parameters.size() != 2)
+                    throw ScriptError("nobody hears where the player is");
+                m.Event(*who, *f, [&](std::byte* values) {
+                    std::memcpy(values + f->parameters[0]->offset, &number, sizeof(number));
+                    *reinterpret_cast<ScriptObject**>(values + f->parameters[1]->offset) = AreaNumbered(m, areas, number);
+                });
+            }
+            active = number;
         }
 
         void RemoveQuickly(const ObjectVariable& element, ScriptArray& list, int32_t i) // the last one takes its place
@@ -218,6 +439,8 @@ namespace Native
     void LeaveMap(ScriptMachine& m, EngineState& state, ScriptObject& mark)
     {
         ScriptObject* maps = IsUsed(m, state, mark) ? Maps(m, state) : nullptr;
+        if (maps && state.followed == &mark)
+            state.followed = nullptr;
         const Number number = Field<Number>(m, mark, u"ComponentID");
         if (!maps || number == kNone)
             return;
@@ -253,8 +476,36 @@ namespace Native
             for (const char16_t* what : { u"Volumes", u"Components" })
                 now |= Inside(m, maps, what).Get<bool>(u"bDirty");
             time += call.Get<float>(0);
-            if (now || !(time < delay)) // 82ACF190, 82ACF8B0, 82AD0080, 82ACEF98
-                throw NotWritten("bringing the player's map up to date");
+            if (!now && time < delay)
+                return;
+            const Members areas = Inside(m, maps, u"Volumes"), marks = Inside(m, maps, u"Components");
+            now = areas.Get<bool>(u"bDirty") = marks.Get<bool>(u"bDirty") = false;
+            time = 0.0f;
+            for (int32_t i = 0; i < marks.Get<ScriptArray>(u"Infos").count; i++) // 82ACF190
+            {
+                const Members entry = marks.InList(u"Infos", i);
+                ScriptObject* mark = MarkNumbered(m, marks, entry.Get<Number>(u"ComponentID"));
+                Number& area = entry.Get<Number>(u"BestVolumeID");
+                if (!(mark && Describe(m, state, entry, *mark)) && area != kNone)
+                    continue;
+                const int32_t best = entry.Get<uint8_t>(u"DisplayIn") == 0 ? AreaAround(m, areas, entry.Get<Vector>(u"Location"), true) : -1;
+                area = best < 0 ? kNone : areas.InList(u"Infos", best).Get<Number>(u"VolumeID");
+            }
+            for (int32_t i = 0; i < areas.Get<ScriptArray>(u"Infos").count; i++)
+            {
+                const Members area = areas.InList(u"Infos", i);
+                if (!area.Get<bool>(u"bIsLoaded"))
+                    continue;
+                if (ScriptObject* there = AreaNumbered(m, areas, area.Get<Number>(u"VolumeID")))
+                    DescribeArea(m, area, *there);
+                Gather(m, state, areas, marks, area);
+            }
+            FindPlayer(m, state, maps);
         });
+        machine.Register(u"SHGame.SHMap.OnMapVolumeTouched", [](NativeCall& call) { // 82ACD6F8: the diary's page turns to the map of that place
+            Field<bool>(call.machine, *call.self, u"bNeedDeduceCurrentMap") = Field<bool>(call.machine, *call.self, u"bDirty") = true;
+        });
+        machine.Register(u"SHGame.SHMapComponent.Follow", [&state](NativeCall& call) { state.followed = call.self; });                 // 82ACE230
+        machine.Register(u"SHGame.SHMapComponent.IsTracker", [&state](NativeCall& call) { call.Return(state.followed == call.self); }); // 82ACE208
     }
 }

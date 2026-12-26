@@ -3,7 +3,6 @@
 // The comparison with the original is native/parity/script_test.cpp.
 
 #include "game_turn.h"
-#include "map_marks.h"
 #include "sequences.h"
 #include "test_types.h"
 #include "weather.h"
@@ -101,7 +100,7 @@ namespace
     {
         Maker m;
         Builder build{ m };
-        const int32_t anything = m.Import("Engine", "Object"), actor = m.Import("Engine", "Actor"), component = m.Import("Engine", "ActorComponent"), event = m.Import("Engine", "SequenceEvent");
+        const int32_t anything = m.Import("Engine", "Object"), actor = m.Import("Engine", "Actor"), event = m.Import("Engine", "SequenceEvent");
         Types t{ m, build, anything };
         const auto things = [&](std::initializer_list<const char*> names) {
             std::vector<Member> all;
@@ -172,11 +171,6 @@ namespace
         std::vector<Member> none;
         std::vector<std::pair<const char*, int32_t>> functions{ { "GetTouchingSHWaterVolume", build.Add(camera, "GetTouchingSHWaterVolume", 0, kDefined, { result(One("ReturnValue", anything)) }, [&](Code& c, const std::vector<Member>&) { c.Do(Op::Return).Variable(Op::InstanceVariable, eye[0].object); }).object } };
         m.PutName(m.Data(build.AddClass("SHPlayerCamera", wet.object, none, functions, 0, "None", camera).defaults), "None");
-
-        // The player's map
-        const int32_t part = t.Structure("MapPart", { Flag("bDirty") });
-        with_function("SHMapWorker", anything, { Of("Volumes", part), Of("Components", part), Flag("bForceUpdate"), Real("UpdateDelay") }, "Tick", kDefined | kNative, { given(Real("DeltaTime")) }, nullptr);
-        t.Class("SHMapComponent", component, {});
         return m.Finish();
     }
 }
@@ -205,7 +199,7 @@ int main()
         ObjectWorld world(program);
         ScriptMachine machine(program, world);
         EngineState state;
-        RegisterEffects(machine, state), RegisterMap(machine, state);
+        RegisterEffects(machine, state);
         const auto name = [&](const char16_t* n) { return machine.NameFrom(n); };
         const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(machine, o, n); };
         const auto yes = [&](ScriptObject& o, const char16_t* n) -> bool& { return Field<bool>(machine, o, n); };
@@ -536,16 +530,6 @@ int main()
         Expect(refused([&] { frame(0.5f); }), "nor is rain on the screen");
         yes(rain, u"bEnable") = false, in(effects, u"LethalLightning") = &thing;
         Expect(refused([&] { frame(0.5f); }), "nor is lightning that kills");
-
-        // When the player's map is due
-        ScriptObject& maps = make(u"SHGame.SHMapWorker");
-        real(maps, u"UpdateDelay") = 0.2f;
-        const auto look = [&](float seconds) { machine.Call(maps, *machine.FindFunction(maps, name(u"Tick")), reinterpret_cast<std::byte*>(&seconds), nullptr); };
-        Expect(refused([&] { look(0.0f); }), "the player's map is due at first");
-        state.map_time = 0.05f, look(0.1f);
-        Expect(near_to(*state.map_time, 0.15f), "and after a while");
-        yes(maps, u"bForceUpdate") = true;
-        Expect(refused([&] { look(0.0f); }), "or when something changed");
     }
     catch (const std::exception& e)
     {

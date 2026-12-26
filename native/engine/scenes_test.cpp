@@ -104,7 +104,7 @@ namespace
         t.Class("SHObjective", actor, { Of("Record", t.Structure("ObjectiveRecord", { Byte("State") })) }), t.Class("SmashableActor", actor, { Byte("State") });
         const int32_t info = t.Structure("SHMapComponentInfo", { Of("ComponentID", guid), Byte("DisplayIn"), Of("Location", place), One("Resource", anything), Of("Scale", two), Byte("ZOrder"), Real("Rotation"), Of("Color", colour), Flag("bExplored"), Flag("bHidden"), Flag("bNeedsSave") });
         t.Class("SHMapWorker", anything, { Of("Components", t.Structure("SHMapComponents", { t.List("Infos", "StructProperty", info), t.Things("Registered"), Flag("bDirty") })), Flag("bForceUpdate") });
-        t.Class("SHGameInfo", actor, { One("MapWorker", anything), Byte("SHAdventureDifficulty") });
+        t.Class("SHGameInfo", actor, { One("MapWorker", anything), Byte("SHGameDifficulty") });
         return m.Finish();
     }
 
@@ -477,7 +477,7 @@ int main()
             Expect(machine.Warnings().size() == said + 1 && entries.count == 1 && has(known, { &bare }), "one that is not there, and the list is tidied");
 
             ScriptObject &task = make(u"SHGame.SHObjective"), &goal = mark(u"SHGame.SHMapComponent_Objective", task, 8, 2), &crate = make(u"SHGame.SmashableActor"), &crack = mark(u"SHGame.SHMapComponent_SmashableActor", crate, 9, 2);
-            uint8_t &done = Inside(machine, task, u"Record").Get<uint8_t>(u"State"), &hard = byte(game, u"SHAdventureDifficulty");
+            uint8_t &done = Inside(machine, task, u"Record").Get<uint8_t>(u"State"), &hard = byte(game, u"SHGameDifficulty");
             yes(goal, u"bNeedsSave") = true;
             const auto shown = [&](ScriptObject& c) { EnterMap(machine, state, c); return std::pair(entry(entries.count - 1).Get<ScriptObject*>(u"Resource"), entry(entries.count - 1).Get<bool>(u"bNeedsSave")); };
             const auto fresh = shown(goal);
