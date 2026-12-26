@@ -24,7 +24,6 @@ namespace
 
 int main()
 {
-    constexpr uint64_t kChanged = 0x100; // of a parameter: the caller gets it back
     Maker m;
     Builder build{ m };
     const int32_t root = m.Add("Class", "Object", 0);
