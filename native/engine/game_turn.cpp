@@ -5,6 +5,7 @@
 #include "components.h"
 #include "level_steps.h"
 #include "sequences.h"
+#include "thinking.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -278,8 +279,8 @@ namespace Native
 
     void EndGameTurn(ScriptMachine& m, EngineState& state, ScriptObject& game, float seconds, bool ticked)
     {
-        if (Field<ScriptObject*>(m, game, u"m_AIManager")) // 82CDA580
-            throw NotWritten("what the characters think");
+        if (ScriptObject* thoughts = Field<ScriptObject*>(m, game, u"m_AIManager"))
+            Think(m, state, *m.Use(thoughts));
         if (!ticked)
             return;
         for (ScriptObject* who : { state.impacts, state.noises }) // 82B94DD8, 82C6A878
