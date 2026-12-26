@@ -13,6 +13,7 @@ namespace Native
     void DetachComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, bool returns = false);                                           // 824ABCD0
     void DetachFrom(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& component); // 826C8AD8: if it is one of the actor's
     void DetachFromAny(ScriptMachine& m, EngineState& state, ScriptObject& component); // 824ABFF0
+    void PutInPlace(ScriptMachine& m, ScriptObject& mesh); // 82A98670: a mesh that moves its bones, where its actor is now, without telling anyone
     void UpdateActorComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor);                                         // function 792
 
     // Something about it changed: it is renewed with its actor's next tick, or now if the actor has none. 824AC150, 824AC210

@@ -13,6 +13,9 @@
 #include "guest_memory.h"
 #include "host_compat.h"
 #include "engine.h"
+#include "animation_keys.h"
+#include "animation_poses.h"
+#include "poses.h"
 #include "fields.h"
 #include "machine.h"
 #include "text.h"
@@ -213,6 +216,8 @@ namespace
         const ObjectVariable* m_variable = nullptr;
     };
 
+    uint32_t g_part = 0, g_parts = 1;
+
     class Comparison
     {
     public:
@@ -303,6 +308,8 @@ namespace
                 RunStates(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "tick")
                 RunTicks(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "pose")
+                RunPoses(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "sequence")
                 RunSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             for (ScriptObject* o : m_defaults)
@@ -334,6 +341,8 @@ namespace
 
     private:
         // ---- The snapshot's objects ----
+        const char16_t* m_unset = nullptr; // a variable that is not compared now
+        bool m_vectors = false; // numbers too small for the vector unit count as zero
         const std::u16string& GuestName(uint32_t index)
         {
             auto [it, added] = m_guest_names.try_emplace(index);
@@ -525,8 +534,26 @@ namespace
                 if (GuestPath(Read32(guest + 52)) == u"Engine.SkeletalMesh") // 136: its bones, 80 bytes each, with the name first
                 {
                     Native::Skeleton& s = m_engine.skeletons[native];
+                    const auto bytes = [](uint32_t list) {
+                        const uint8_t* first = GuestMemory::Base() + Read32(list);
+                        return std::vector<uint8_t>(first, first + Read32(list + 4));
+                    };
                     for (uint32_t i = 0; i < Read32(guest + 140); i++)
-                        s.bones.push_back(NameFrom(Read32(guest + 136) + 80 * i));
+                    {
+                        const uint32_t bone = Read32(guest + 136) + 80 * i;
+                        s.bones.push_back(NameFrom(bone));
+                        s.rest.push_back({ { number(bone + 16), number(bone + 20), number(bone + 24), number(bone + 28) }, { number(bone + 32), number(bone + 36), number(bone + 40) }, 1.0f });
+                        s.parents.push_back(int32_t(Read32(bone + 64)));
+                    }
+                    for (uint32_t i = 0; i < Read32(guest + 216); i++) // its levels of detail; their other sets of weights are 144 bytes each
+                    {
+                        const uint32_t detail = Read32(Read32(guest + 212) + 4 * i);
+                        s.details.push_back({ bytes(detail + 36), {}, false });
+                        for (uint32_t k = 0; k < Read32(detail + 240); k++)
+                            s.details.back().of_weights.push_back(bytes(Read32(detail + 236) + 144 * k + 128));
+                        // 827090CC: lwz r6,140(r11) / stw r6,16(r8). The component's copy is a whole word, of which the scripts see the first byte.
+                        s.details.back().whole_weights = Read32(detail + 240) && Read32(Read32(detail + 236) + 140) == 1;
+                    }
                     s.each_with_triangles = Read32(guest + 328) != 0;
                 }
             m_engine.scene = Read32(Read32(kWorld) + 64);
@@ -824,12 +851,16 @@ namespace
         }
 
         // Every bit of a number must be the same; text with its capitals.
+        // The console's vector unit has no numbers below 1.2e-38: they become zero, and the native code keeps them. What they add to others
+        // is the only difference that is let through, and only where the original works with vectors.
+        static bool BothNothing(float a, float b) { return std::fabs(a - b) < 1e-36f; }
+
         bool Same(const ObjectVariable& v, std::byte* a, std::byte* b)
         {
             switch (v.type)
             {
             case VariableType::Float:
-                return std::bit_cast<uint32_t>(As<float>(a)) == std::bit_cast<uint32_t>(As<float>(b)) || (std::isnan(As<float>(a)) && std::isnan(As<float>(b)));
+                return std::bit_cast<uint32_t>(As<float>(a)) == std::bit_cast<uint32_t>(As<float>(b)) || (m_vectors && BothNothing(As<float>(a), As<float>(b))) || (std::isnan(As<float>(a)) && std::isnan(As<float>(b)));
             case VariableType::String: return As<std::u16string>(a) == As<std::u16string>(b);
             case VariableType::Structure:
             {
@@ -1524,6 +1555,596 @@ namespace
 
         // The steps of the event graphs: each with every input, first for itself and then with all that follows from it.
         // Each film also runs along with the physics of its actors, from other positions and with other settings.
+        // Which bones a mesh needs, and where they are, from a pose of random turns, places and sizes.
+        void RunPoses(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const Native::DefinitionId kind = m_program.Find(u"Engine.SkeletalMeshComponent");
+            constexpr uint32_t kRounds = 6;
+            uint32_t good = 0, bad = 0, left = 0, round = 0;
+            std::map<std::string, uint32_t> reasons;
+            for (const auto& [address, o] : m_by_address)
+            {
+                if (!o->type || !m_program.IsA(o->type->id, kind) || m_world.IsClassDefault(*o))
+                    continue;
+                const uint32_t at = address, mesh = Read32(at + 496);
+                const auto skeleton = mesh && m_to_native.contains(mesh) ? m_engine.skeletons.find(m_to_native.at(mesh)) : m_engine.skeletons.end();
+                if (skeleton == m_engine.skeletons.end() || skeleton->second.details.empty() || skeleton->second.bones.empty())
+                    continue;
+                const uint32_t bones = uint32_t(skeleton->second.bones.size()), details = uint32_t(skeleton->second.details.size());
+                for (uint32_t i = 0; i < kRounds; i++)
+                {
+                    g_runs++;
+                    m_shown = bad ? m_show : 0;
+                    g_running = "poses";
+                    g_arena = kArena;
+                    const uint32_t detail = i % details;
+                    const bool rest = i == 1, without_controls = i >= 2;
+                    m_random.seed(round);
+                    std::vector<Native::BoneAtom> pose(bones);
+                    std::vector<uint8_t> visible(bones, 1);
+                    // In the later rounds fewer bones than the mesh asks for, others that a mirrored pose needs, some that come first or last,
+                    // and a set of weights of its own.
+                    std::vector<uint8_t> few;
+                    std::vector<uint32_t> mirror, first, last;
+                    for (uint32_t k = 0; i >= 3 && k < bones; k++)
+                    {
+                        if (Pick(4) == 0)
+                            few.push_back(uint8_t(k));
+                        if (i == 3)
+                            mirror.push_back(Pick(bones));
+                    }
+                    for (uint32_t k = 0; i >= 4 && k < 3; k++)
+                        first.push_back(Pick(bones)), last.push_back(Pick(bones));
+                    ScriptObject* skin = m_to_native.at(mesh);
+                    const uint32_t tree = Read32(at + 508), model = Read32(Read32(mesh + 212) + 4 * detail);
+                    const bool branches = i >= 4 && tree && m_program.IsA(m_to_native.at(tree)->type->id, m_program.Find(u"Engine.AnimTree"));
+                    const bool own_weights = i == 5 && detail < Read32(at + 976);
+                    const auto any = [&](float size) { return (float(Pick(20001)) / 10000.0f - 1.0f) * size; };
+                    for (uint32_t k = 0; k < bones; k++)
+                    {
+                        pose[k] = { { any(1), any(1), any(1), any(1) }, { any(50), any(50), any(50) }, i >= 4 ? 1.0f + any(0.5f) : 1.0f };
+                        visible[k] = i != 5 || Pick(12) != 0;
+                    }
+                    const auto make = [&](ScriptObject& of, const char16_t* name, size_t count) -> std::pair<const ObjectVariable&, ScriptArray&> {
+                        const ObjectVariable& v = *m_machine.Use(&of)->type->by_name.at({ m_world.Names().Index(name), 0 });
+                        ScriptArray& a = As<ScriptArray>(of.data + v.offset);
+                        Native::ResizeArray(*v.element, a, int32_t(count));
+                        return { *v.element, a };
+                    };
+                    const auto list = [&](const char16_t* name, const void* from, size_t size) {
+                        ScriptArray& a = make(*o, name, bones).second;
+                        std::memcpy(a.data, from, size);
+                    };
+                    const auto native = [&] {
+                        m_machine.Use(o);
+                        list(u"LocalAtoms", pose.data(), pose.size() * sizeof(pose[0]));
+                        list(u"SpaceBases", pose.data(), pose.size() * sizeof(pose[0]));
+                        list(u"BoneVisibility", visible.data(), visible.size());
+                        if (without_controls)
+                            As<int32_t>(o->data + o->type->by_name.at({ m_world.Names().Index(u"bIgnoreControllers"), 0 })->offset) = 1;
+                        if (!mirror.empty())
+                        {
+                            const auto [element, a] = make(*skin, u"SkelMirrorTable", bones);
+                            for (uint32_t k = 0; k < bones; k++)
+                                Native::InList(m_machine, *skin, u"SkelMirrorTable", a, int32_t(k)).Get<int32_t>(u"SourceIndex") = int32_t(mirror[k]);
+                        }
+                        for (const auto& [name, chosen] : { std::pair{ u"ComposePrePassBoneNames", &first }, std::pair{ u"ComposePostPassBoneNames", &last } })
+                            for (size_t k = 0; branches && k < chosen->size(); k++)
+                                As<ScriptName>(make(*m_to_native.at(tree), name, k + 1).second.data + k * sizeof(ScriptName)) = skeleton->second.bones[(*chosen)[k]];
+                        if (own_weights)
+                        {
+                            const Native::Members one = Native::InList(m_machine, *o, u"LODInfo", Native::Field<ScriptArray>(m_machine, *o, u"LODInfo"), int32_t(detail));
+                            one.Get<bool>(u"bAlwaysUseInstanceWeights") = true;
+                            one.Get<int32_t>(u"InstanceWeightIdx") = 1;
+                        }
+                        Native::ChooseBones(m_machine, m_engine, *o, int32_t(detail));
+                        if (rest)
+                            Native::RestPose(m_machine, m_engine, *o);
+                        Native::ComposePose(m_machine, m_engine, *o);
+                    };
+                    const auto original = [&] {
+                        for (const uint32_t to : { 612u, 600u })
+                        {
+                            const uint32_t atoms = Allocate(32 * bones);
+                            for (uint32_t k = 0; k < 8 * bones; k++)
+                                Write32(atoms + 4 * k, std::bit_cast<uint32_t>(reinterpret_cast<const float*>(pose.data())[k]));
+                            Write32(at + to, atoms), Write32(at + to + 4, bones), Write32(at + to + 8, bones);
+                        }
+                        const uint32_t seen = Allocate(bones);
+                        std::memcpy(GuestMemory::Base() + seen, visible.data(), bones);
+                        Write32(at + 1432, seen), Write32(at + 1436, bones), Write32(at + 1440, bones);
+                        if (without_controls)
+                            Write32(at + 900, 1);
+                        const auto words = [&](uint32_t to, const std::vector<uint32_t>& what, uint32_t size, const std::function<void(uint32_t, uint32_t)>& write) {
+                            const uint32_t there = Allocate(size * uint32_t(what.size()));
+                            std::memset(GuestMemory::Base() + there, 0, size * what.size());
+                            for (uint32_t k = 0; k < what.size(); k++)
+                                write(there + size * k, what[k]);
+                            Write32(to, there), Write32(to + 4, uint32_t(what.size())), Write32(to + 8, uint32_t(what.size()));
+                        };
+                        const auto bone_name = [&](uint32_t to, uint32_t bone) { std::memcpy(GuestMemory::Base() + to, GuestMemory::Base() + Read32(mesh + 136) + 80 * bone, 8); };
+                        const auto bytes = [&](uint32_t to) {
+                            const uint32_t there = Allocate(uint32_t(few.size()) + 1);
+                            std::memcpy(GuestMemory::Base() + there, few.data(), few.size());
+                            Write32(to, there), Write32(to + 4, uint32_t(few.size())), Write32(to + 8, uint32_t(few.size()));
+                        };
+                        if (i >= 3 && !own_weights)
+                            bytes(model + 36);
+                        if (own_weights)
+                        {
+                            const uint32_t weights = Allocate(288), one = Read32(at + 972) + 24 * detail;
+                            std::memset(GuestMemory::Base() + weights, 0, 288);
+                            bytes(weights + 144 + 128);
+                            Write32(model + 236, weights), Write32(model + 240, 2);
+                            Write32(one + 12, Read32(one + 12) | 0x40000000), Write32(one + 16, 1), Write32(one + 20, 1);
+                        }
+                        if (!mirror.empty())
+                            words(mesh + 236, mirror, 8, [](uint32_t to, uint32_t bone) { Write32(to, bone); });
+                        if (branches)
+                            words(tree + 280, first, 8, bone_name), words(tree + 292, last, 8, bone_name);
+                        const auto call = [&](uint32_t function, uint32_t r3, uint32_t r4, uint32_t r5) {
+                            PPCContext& ctx = NewContext();
+                            ctx.r3.u64 = r3, ctx.r4.u64 = r4, ctx.r5.u64 = r5;
+                            return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                        };
+                        uint32_t failed = call(0x8270D8D8, at, detail, 0);
+                        if (rest && !failed)
+                            failed = call(0x824E9640, at + 612, at + 652, mesh + 136);
+                        return failed ? failed : call(0x8270BE00, at, 0, 0);
+                    };
+                    const std::vector<Native::SkeletonDetail> before = skeleton->second.details;
+                    if (own_weights)
+                        skeleton->second.details[detail].of_weights = { {}, few }, skeleton->second.details[detail].whole_weights = true;
+                    else if (i >= 3)
+                        skeleton->second.details[detail].bones = few;
+                    std::string why;
+                    const int outcome = Both("poses", "round " + std::to_string(i), *o, round++, why, native, original, nullptr);
+                    skeleton->second.details = before;
+                    good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                    if (outcome < 0)
+                        reasons[why]++;
+                }
+            }
+            Report("poses", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+            RunKeys(functions, compared, untested, wrong, runs, abandoned, missing);
+            RunNodes(functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // Every stored animation: some of its tracks at a few moments.
+        void RunKeys(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            uint32_t good = 0, bad = 0, left = 0, round = 0;
+            std::map<std::string, uint32_t> reasons;
+            for (const auto& [address, o] : m_by_address)
+            {
+                if (!o->type || !m_program.IsA(o->type->id, m_program.Find(u"Engine.AnimSequence")) || m_world.IsClassDefault(*o))
+                    continue;
+                const uint32_t at = address, tracks = Read32(at + 192) / 4;
+                const float length = std::bit_cast<float>(Read32(at + 104));
+                for (uint32_t i = 0; i < 12 && tracks; i++)
+                {
+                    m_shown = bad ? m_show : 0;
+                    g_running = "keys";
+                    g_arena = kArena;
+                    m_random.seed(round);
+                    std::vector<std::tuple<uint32_t, float, bool>> moments;
+                    for (uint32_t k = 0; k < 25; k++)
+                    {
+                        const uint32_t kind = Pick(20);
+                        moments.emplace_back(Pick(tracks), kind == 0 ? 0.0f : kind == 1 ? length : kind == 2 ? -1.0f : float(Pick(100001)) / 100000.0f * length, Pick(2) != 0);
+                    }
+                    std::vector<Native::BoneAtom> atoms;
+                    const uint32_t there = Allocate(32);
+                    std::vector<std::array<uint32_t, 8>> originals;
+                    const auto native = [&] {
+                        const Native::AnimationKeys keys(m_machine, *m_machine.Use(o));
+                        for (const auto& [track, seconds, loops] : moments)
+                            atoms.push_back(keys.At(int32_t(track), seconds, loops));
+                    };
+                    const auto original = [&] {
+                        uint32_t failed = 0;
+                        for (const auto& [track, seconds, loops] : moments)
+                        {
+                            PPCContext& ctx = NewContext();
+                            ctx.r3.u64 = there, ctx.r4.u64 = at, ctx.r5.u64 = track, ctx.r7.u64 = loops;
+                            ctx.f1.f64 = seconds;
+                            failed = failed ? failed : RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x8238D240));
+                            std::array<uint32_t, 8> words;
+                            for (uint32_t k = 0; k < 8; k++)
+                                words[k] = Read32(there + 4 * k);
+                            originals.push_back(words);
+                        }
+                        return failed;
+                    };
+                    std::string why;
+                    const int outcome = Both("keys", "round " + std::to_string(i), *o, round++, why, native, original, [&](const Check&, const Differ& differ) {
+                        for (size_t k = 0; k < atoms.size(); k++)
+                            if (std::memcmp(&atoms[k], originals[k].data(), 32) != 0)
+                            {
+                                const auto show = [](const void* p) {
+                                    std::string s;
+                                    for (uint32_t n = 0; n < 8; n++)
+                                        s += std::to_string(static_cast<const float*>(p)[n]) + " ";
+                                    return s;
+                                };
+                                differ("track " + std::to_string(std::get<0>(moments[k])) + " at " + std::to_string(std::get<1>(moments[k])), show(originals[k].data()), show(&atoms[k]));
+                            }
+                    });
+                    good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                    if (outcome < 0)
+                        reasons[why]++;
+                }
+            }
+            Report("keys of animations", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // Every node of an animation tree: its pose, with all the sequences of its mesh at other moments and other weights in the later rounds.
+        void RunNodes(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const auto is = [&](const ScriptObject* o, const char16_t* cls) { return o->type && m_program.IsA(o->type->id, m_program.Find(cls)); };
+            struct Kind
+            {
+                uint32_t good = 0, bad = 0, left = 0;
+                std::map<std::string, uint32_t> reasons;
+            };
+            std::map<std::string, Kind> kinds;
+            std::map<uint32_t, std::vector<std::pair<uint32_t, ScriptObject*>>> nodes; // by mesh
+            for (const auto& [address, o] : m_by_address)
+                if (is(o, u"Engine.AnimNode") && !m_world.IsClassDefault(*o) && Read32(address + 92) && address == m_to_guest.at(o))
+                    nodes[Read32(address + 92)].emplace_back(address, o);
+            uint32_t round = 0;
+            for (const auto& [part, all] : nodes)
+            {
+                const auto mesh = m_to_native.find(Read32(part + 496));
+                const auto skeleton = mesh == m_to_native.end() ? m_engine.skeletons.end() : m_engine.skeletons.find(mesh->second);
+                if (skeleton == m_engine.skeletons.end() || skeleton->second.bones.empty())
+                    continue;
+                ScriptObject* const component = m_to_native.at(part);
+                const uint32_t bones = uint32_t(skeleton->second.bones.size());
+                for (const auto& node : all)
+                    for (uint32_t i = 0; i < (is(node.second, u"SHGame.AnimNodeLook") || is(node.second, u"SHGame.AnimNodeLookMulti") ? 60u : 6u); i++)
+                    {
+                        if (round % g_parts != g_part) // another process does it
+                        {
+                            round++;
+                            continue;
+                        }
+                        const uint32_t at = node.first;
+                        ScriptObject* const o = node.second;
+                        const std::string cls = Plain(m_program.Path(o->type->id));
+                        Kind& kind = kinds[cls];
+                        g_runs++;
+                        m_shown = kind.bad ? m_show : 0;
+                        g_running = "nodes";
+                        g_arena = kArena;
+                        std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                        m_random.seed(round);
+                        std::vector<uint8_t> needed;
+                        for (uint32_t k = 0; k < bones; k++)
+                            if (i != 3 || Pick(3))
+                                needed.push_back(uint8_t(k));
+                        // What to write where, the same on both sides.
+                        struct Change
+                        {
+                            uint32_t of, offset;
+                            const char16_t* name;
+                            uint32_t value;
+                            enum class As { Word, Byte, Bit, Object, Three } as = As::Word; // of a bit, the offset's upper half says which
+                        };
+                        std::vector<Change> changes;
+                        const auto set = [&](uint32_t of, uint32_t offset, const char16_t* name, uint32_t value, Change::As as = Change::As::Word) { changes.push_back({ of, offset, name, value, as }); };
+                        std::vector<std::array<float, 5>> queue; // of the node itself: the sequences that it plays one after another
+                        const auto flip = [&](uint32_t of, uint32_t offset, uint32_t bit, const char16_t* name) { set(of, offset | bit << 16, name, Pick(2), Change::As::Bit); };
+                        const auto some = [&](float most) { return std::bit_cast<uint32_t>(float(Pick(10001)) / 10000.0f * most); };
+                        if (i)
+                            set(part, 916, u"CachedAtomsTag", Read32(part + 916) + 1); // nobody remembers a pose
+                        for (const auto& [one, what] : all)
+                            if (i && is(what, u"Engine.AnimNodeSequence") && Read32(one + 248))
+                            {
+                                const float length = std::bit_cast<float>(Read32(Read32(one + 248) + 104));
+                                const uint32_t changes_time = some(length);
+                                set(one, 240, u"CurrentTime", changes_time);
+                                if (i < 2)
+                                    continue;
+                                if (i & 1)
+                                    set(one, 152, u"CachedNumDesiredBones", 0, Change::As::Byte); // not even one that stands still
+                                flip(one, 236, 0, u"bPlaying"), flip(one, 236, 1, u"bLooping");
+                                if (i < 4)
+                                    continue;
+                                flip(one, 236, 4, u"bZeroRootRotation"), flip(one, 236, 5, u"bZeroRootTranslation"), flip(one, 96, 3, u"bDisableCaching");
+                                // What moves its actor
+                                if (Pick(2))
+                                    for (const auto& [there, options] : { std::pair{ 296u, u"RootBoneOption" }, std::pair{ 299u, u"RootRotationOption" } })
+                                    {
+                                        const uint32_t all_axes = Pick(3), same = Pick(2);
+                                        set(one, there, options, same ? all_axes * 0x10101 : Pick(3) | Pick(3) << 8 | Pick(3) << 16, Change::As::Three);
+                                    }
+                                if (Pick(4))
+                                    set(one, 244, u"PreviousTime", some(length));
+                                else
+                                    set(one, 244, u"PreviousTime", changes_time);
+                                if (Pick(3) == 0)
+                                    set(one, 232, u"Rate", std::bit_cast<uint32_t>(-1.5f));
+                                if (!is(what, u"OurGameAnim.AnimNodeCustomSequence"))
+                                    continue;
+                                flip(one, 332, 7, u"bKeepPreviousTime"), flip(one, 332, 1, u"bAbsoluteRootMotion"), flip(one, 332, 9, u"bAdditiveSequence");
+                                if (Pick(2) && int32_t(Read32(one + 252)) >= 0)
+                                {
+                                    set(one, 356, u"OldAnimSeq", Read32(one + 248), Change::As::Object);
+                                    set(one, 360, u"OldAnimLinkupIndex", Read32(one + 252));
+                                    set(one, 336, u"SwitchAnimBlendTime", std::bit_cast<uint32_t>(0.4f)), set(one, 364, u"SwitchAnimBlendTime2Go", some(0.4f));
+                                }
+                                if (Pick(8) == 0)
+                                    set(one, 252, u"AnimLinkupIndex", ~0u);
+                                if (Pick(2) || one != at)
+                                    continue;
+                                set(one, 332 | 14 << 16, u"bUseBlendingQueue", 1, Change::As::Bit), set(one, 236 | 1 << 16, u"bLooping", 0, Change::As::Bit);
+                                for (uint32_t k = Pick(4); k; k--)
+                                    queue.push_back({ Pick(4) ? 0.5f : 0.0f, std::bit_cast<float>(some(0.5f)), std::bit_cast<float>(some(length)), std::bit_cast<float>(some(length)), Pick(2) ? 1.0f : 0.0f });
+                            }
+                        // A node that looks somewhere has no animations at this moment: some of the mesh's others take their place.
+                        std::vector<std::pair<uint32_t, ScriptObject*>> donors; // of one set
+                        const bool looks = is(o, u"SHGame.AnimNodeLook"), aims = is(o, u"SHGame.AnimNodeLookMulti");
+                        int32_t donors_linkup = -1;
+                        if (i && (looks || aims))
+                            for (uint32_t k = 0, first = Pick(uint32_t(all.size())); k < all.size(); k++)
+                            {
+                                const auto& [one, what] = all[(first + k) % all.size()];
+                                const uint32_t sequence = is(what, u"Engine.AnimNodeSequence") ? Read32(one + 248) : 0;
+                                if (!sequence || int32_t(Read32(one + 252)) < 0 || !m_to_native.contains(sequence) || (!donors.empty() && Read32(sequence + 40) != Read32(donors[0].first + 40)))
+                                    continue;
+                                donors_linkup = int32_t(Read32(one + 252)), donors.emplace_back(sequence, m_to_native.at(sequence));
+                            }
+                        std::vector<Native::BoneAtom> square; // nine poses
+                        std::vector<std::array<uint32_t, 9>> fan;   // yaw, down, up, three animations, their linkups
+                        std::vector<uint32_t> nine;
+                        ScriptName measured{};
+                        const uint32_t person = Read32(part + 76);
+                        if (!donors.empty())
+                        {
+                            const auto number = [&](float least, float most) { return std::bit_cast<uint32_t>(least + (most - least) * float(Pick(10001)) / 10000.0f); };
+                            const auto donor = [&] { return donors[Pick(uint32_t(donors.size()))].first; };
+                            set(at, 116, u"NodeTotalWeight", number(Pick(4) ? 0.1f : 0.0f, Pick(4) ? 1.0f : 0.0f));
+                            if (Pick(2))
+                                measured = skeleton->second.bones[Pick(bones)];
+                            if (looks)
+                            {
+                                set(at, 304 | 4 << 16, u"m_Valid", Pick(8) != 0, Change::As::Bit), flip(at, 304, 2, u"bAdditiveBlend"), flip(at, 304, 7, u"bEnableCaching"), flip(at, 304, 3, u"bPosesOnly");
+                                flip(at, 408, 0, u"bSetToZeroIfLimitExceeded"), flip(at, 408, 1, u"bAimFlipInProgress"), set(at, 384, u"LookType", Pick(2), Change::As::Byte);
+                                set(at, 296, u"U", number(-1.1f, 1.1f)), set(at, 300, u"V", number(-1.1f, 1.1f)), set(at, 368, u"DeltaTime", number(0, 0.1f)), set(at, 404, u"InterpolationSpeed", number(0, 0.4f));
+                                set(at, 388, u"LeftRightLookAngle", number(20, 170)), set(at, 392, u"UpDownLookAngle", number(20, 90)), set(at, 428, u"PreviousLongitude", number(-3, 3)), set(at, 432, u"PreviousAltitude", number(-1, 1));
+                                set(at, 420, u"MaxAllowedHorizontalAngleChange", Pick(2) ? 0 : number(0, 180)), set(at, 424, u"MaxAllowedVerticalAngleChange", Pick(2) ? 0 : number(0, 90));
+                                set(at, 356, u"m_AnimLinkupIndex", uint32_t(donors_linkup)), set(at, 360, u"m_MaxAnimSeqTime", number(1, 2)), set(at, 364, u"m_Time", number(0, 2));
+                                for (uint32_t k = 0; k < 9; k++)
+                                    nine.push_back(donor());
+                                for (uint32_t k = 0; k < 9 * bones; k++)
+                                {
+                                    Native::BoneAtom a;
+                                    const auto f = [&](float most) { return std::bit_cast<float>(number(-most, most)); };
+                                    a.turn = { f(1), f(1), f(1), f(1) };
+                                    const float by = 1.0f / std::sqrt(a.turn.x * a.turn.x + a.turn.y * a.turn.y + a.turn.z * a.turn.z + a.turn.w * a.turn.w + 0.0001f);
+                                    a.turn = { a.turn.x * by, a.turn.y * by, a.turn.z * by, a.turn.w * by }, a.place = { f(50), f(50), f(50) }, a.scale = 1.0f + f(0.5f);
+                                    square.push_back(a);
+                                }
+                            }
+                            else
+                            {
+                                set(at, 236 | 2 << 16, u"bValid", Pick(8) != 0, Change::As::Bit), flip(at, 236, 4, u"bEnableCaching"), flip(at, 236, 5, u"bAdditive");
+                                flip(at, 320, 0, u"bSetToZeroIfLimitExceeded"), flip(at, 320, 1, u"bAimFlipInProgress"), set(at, 304, u"LookType", Pick(2), Change::As::Byte);
+                                set(at, 264, u"YawMin", number(-170, -20)), set(at, 268, u"YawMax", number(20, 170)), set(at, 272, u"PitchMin", number(-90, -10)), set(at, 276, u"PitchMax", number(10, 90));
+                                set(at, 296, u"ValueU", number(-1, 1)), set(at, 300, u"ValueV", number(-1, 1)), set(at, 240, u"Time", number(0, 2)), set(at, 248, u"MaxAnimSeqLength", Pick(6) ? number(1, 2) : 0), set(at, 244, u"DeltaTime", number(0, 0.1f));
+                                set(at, 316, u"InterpolationTime", number(0, 0.2f)), set(at, 332, u"MaxAllowedYawChange", Pick(2) ? 0 : number(0, 180)), set(at, 336, u"MaxAllowedPitchChange", Pick(2) ? 0 : number(0, 90));
+                                set(at, 340, u"ActualYaw", number(-170, 170)), set(at, 344, u"ActualPitch", number(-90, 90)), set(at, 348, u"PreviousYaw", number(-170, 170)), set(at, 352, u"PreviousPitch", number(-90, 90));
+                                set(at, 288, u"ReferenceAnimSeq", donor(), Change::As::Object), set(at, 292, u"ReferenceAnimLinkupIndex", Pick(4) ? uint32_t(donors_linkup) : ~0u);
+                                float yaw = -150;
+                                for (uint32_t k = 1 + Pick(5); k; k--)
+                                {
+                                    fan.push_back({ std::bit_cast<uint32_t>(yaw), Pick(6) ? number(-90, -10) : 0, Pick(6) ? number(10, 90) : 0, donor(), donor(), donor(), uint32_t(donors_linkup), uint32_t(donors_linkup), uint32_t(donors_linkup) });
+                                    yaw += Pick(6) ? float(Pick(100)) : 0.0f;
+                                }
+                            }
+                        }
+                        const std::array<Native::Vector, 2> ways{ Native::Vector{ float(Pick(2001)) - 1000, float(Pick(2001)) - 1000, float(Pick(2001)) - 1000 }, Native::Vector{ float(Pick(3)) - 1, float(Pick(3)) - 1, float(Pick(3)) - 1 } };
+                        const auto prepare_native = [&] {
+                            if (donors.empty())
+                                return;
+                            Native::Field<ScriptName>(m_machine, *o, u"ReferenceBoneName") = measured;
+                            if (ScriptObject& to = *m_to_native.at(person); is(&to, u"SHGame.SHPawn"))
+                                Native::Field<Native::Vector>(m_machine, to, u"LookDirection") = ways[0], Native::Field<Native::Vector>(m_machine, to, u"AimDirection") = ways[1];
+                            if (looks)
+                            {
+                                const auto& v = *o->type->by_name.at({ m_world.Names().Index(u"m_AnimSequences"), 0 });
+                                for (uint32_t k = 0; k < 9; k++)
+                                    *reinterpret_cast<ScriptObject**>(o->data + v.offset + k * v.element_size) = m_to_native.at(nine[k]);
+                                ScriptArray& a = Native::Field<ScriptArray>(m_machine, *o, u"m_BoneAtoms");
+                                Native::ResizeArray(Native::ElementOf(m_machine, *o, u"m_BoneAtoms"), a, int32_t(square.size()));
+                                std::memcpy(a.data, square.data(), square.size() * sizeof(Native::BoneAtom));
+                                return;
+                            }
+                            ScriptArray &a = Native::Field<ScriptArray>(m_machine, *o, u"Animations"), &sorted = Native::Field<ScriptArray>(m_machine, *o, u"SortedAnimations");
+                            Native::ResizeArray(Native::ElementOf(m_machine, *o, u"Animations"), a, 0);
+                            Native::ResizeArray(Native::ElementOf(m_machine, *o, u"Animations"), a, int32_t(fan.size())), Native::ResizeArray(Native::ElementOf(m_machine, *o, u"SortedAnimations"), sorted, int32_t(fan.size()));
+                            for (size_t k = 0; k < fan.size(); k++)
+                            {
+                                reinterpret_cast<int32_t*>(sorted.data)[k] = int32_t(fan.size() - 1 - k); // the first is the last in the list
+                                const Native::Members item = Native::InList(m_machine, *o, u"Animations", a, int32_t(fan.size() - 1 - k));
+                                item.Get<uint32_t>(u"Yaw") = fan[k][0], item.Get<uint32_t>(u"PitchDown") = fan[k][1], item.Get<uint32_t>(u"PitchUp") = fan[k][2];
+                                item.Get<ScriptObject*>(u"AnimSeqUp") = m_to_native.at(fan[k][3]), item.Get<ScriptObject*>(u"AnimSeqCenter") = m_to_native.at(fan[k][4]), item.Get<ScriptObject*>(u"AnimSeqDown") = m_to_native.at(fan[k][5]);
+                                item.Get<uint32_t>(u"AnimLinkupIndexUp") = fan[k][6], item.Get<uint32_t>(u"AnimLinkupIndexCenter") = fan[k][7], item.Get<uint32_t>(u"AnimLinkupIndexDown") = fan[k][8];
+                            }
+                        };
+                        const auto prepare_original = [&] {
+                            if (donors.empty())
+                                return;
+                            const uint32_t there = at + (looks ? 412 : 324);
+                            Write32(there, 0), Write32(there + 4, 0);
+                            for (uint32_t k = 0; k < bones; k++)
+                                if (skeleton->second.bones[k] == measured)
+                                    std::memcpy(GuestMemory::Base() + there, GuestMemory::Base() + Read32(Read32(part + 496) + 136) + 80 * k, 8);
+                            if (is(m_to_native.at(person), u"SHGame.SHPawn"))
+                                for (uint32_t k = 0; k < 6; k++)
+                                    Write32(person + 1744 + 4 * k, std::bit_cast<uint32_t>(k < 3 ? (&ways[0].x)[k] : (&ways[1].x)[k - 3]));
+                            const auto list = [&](uint32_t to, uint32_t size, size_t count) {
+                                const uint32_t items = Allocate(size * uint32_t(count));
+                                std::memset(GuestMemory::Base() + items, 0, size * count);
+                                Write32(to, items), Write32(to + 4, uint32_t(count)), Write32(to + 8, uint32_t(count));
+                                return items;
+                            };
+                            if (looks)
+                            {
+                                for (uint32_t k = 0; k < 9; k++)
+                                    Write32(at + 308 + 4 * k, nine[k]);
+                                const uint32_t atoms_of = list(at + 344, 32, square.size());
+                                for (uint32_t k = 0; k < 8 * square.size(); k++)
+                                    Write32(atoms_of + 4 * k, std::bit_cast<uint32_t>(reinterpret_cast<const float*>(square.data())[k]));
+                                return;
+                            }
+                            const uint32_t items = list(at + 224, 60, fan.size()), order = list(at + 252, 4, fan.size());
+                            for (uint32_t k = 0; k < fan.size(); k++)
+                            {
+                                Write32(order + 4 * k, uint32_t(fan.size()) - 1 - k);
+                                const uint32_t item = items + 60 * (uint32_t(fan.size()) - 1 - k);
+                                for (uint32_t n = 0; n < 9; n++)
+                                    Write32(item + (n < 3 ? 4 * n : 36 + 4 * (n - 3)), fan[k][n]);
+                            }
+                        };
+                        std::vector<std::pair<uint32_t, float>> weights;
+                        for (const auto& [one, what] : all)
+                            if (i >= 2 && is(what, u"Engine.AnimNodeBlendBase"))
+                                // The first always counts: without any the bones are left as they were in memory.
+                                for (uint32_t k = 0; k < Read32(one + 228); k++)
+                                    weights.emplace_back(Read32(one + 224) + 80 * k + 12, Pick(3) || !k ? float(Pick(1000) + 1) / 1000.0f : 0.0f);
+                        const uint8_t eased = uint8_t(i >= 2 && is(o, u"Engine.AnimNodeBlendBase") ? Pick(7) : 0);
+                        Native::Pose pose(bones);
+                        pose.root = { { 0.5f, 0, 0, 0 }, {}, 2.0f }; // which some leave as it is
+                        const auto native = [&] {
+                            for (const auto& [of, offset, name, value, as] : changes)
+                                if (ScriptObject& to = *m_to_native.at(of); as == Change::As::Byte)
+                                    Native::Field<uint8_t>(m_machine, to, name) = uint8_t(value);
+                                else if (as == Change::As::Three)
+                                {
+                                    const auto& v = *to.type->by_name.at({ m_world.Names().Index(name), 0 });
+                                    for (uint32_t k = 0; k < 3; k++)
+                                        reinterpret_cast<uint8_t*>(to.data)[v.offset + k * v.element_size] = uint8_t(value >> (8 * k));
+                                }
+                                else if (as == Change::As::Bit)
+                                    Native::Field<bool>(m_machine, to, name) = value != 0;
+                                else if (as == Change::As::Object)
+                                    Native::Field<ScriptObject*>(m_machine, to, name) = m_to_native.at(value);
+                                else
+                                    Native::Field<uint32_t>(m_machine, to, name) = value;
+                            if (!queue.empty())
+                            {
+                                ScriptArray& a = Native::Field<ScriptArray>(m_machine, *o, u"CustomSequenceQueue");
+                                Native::ResizeArray(Native::ElementOf(m_machine, *o, u"CustomSequenceQueue"), a, int32_t(queue.size()));
+                                for (size_t k = 0; k < queue.size(); k++)
+                                {
+                                    const Native::Members item = Native::InList(m_machine, *o, u"CustomSequenceQueue", a, int32_t(k));
+                                    item.Get<float>(u"BlendTime") = queue[k][0], item.Get<float>(u"BlendTime2Go") = queue[k][1], item.Get<float>(u"CurrentTime") = queue[k][2];
+                                    item.Get<float>(u"PreviousTime") = queue[k][3], item.Get<bool>(u"bPlaying") = queue[k][4] != 0;
+                                }
+                            }
+                            size_t next = 0;
+                            for (const auto& [one, what] : all)
+                                if (i >= 2 && is(what, u"Engine.AnimNodeBlendBase"))
+                                    for (uint32_t k = 0; k < Read32(one + 228); k++)
+                                        Native::InList(m_machine, *m_machine.Use(what), u"Children", Native::Field<ScriptArray>(m_machine, *what, u"Children"), int32_t(k)).Get<float>(u"Weight") = weights[next++].second;
+                            if (eased)
+                                Native::Field<uint8_t>(m_machine, *o, u"BlendType") = eased;
+                            prepare_native();
+                            Native::PoseOf(m_machine, m_engine, *o, needed, pose);
+                        };
+                        const uint32_t block = Allocate(64), atoms = Allocate(32 * bones), root = Allocate(32), list = Allocate(bones);
+                        const auto original = [&] {
+                            for (const auto& [of, offset, name, value, as] : changes)
+                                if (as == Change::As::Byte)
+                                    GuestMemory::Base()[of + offset] = uint8_t(value);
+                                else if (as == Change::As::Three)
+                                    for (uint32_t k = 0; k < 3; k++)
+                                        GuestMemory::Base()[of + offset + k] = uint8_t(value >> (8 * k));
+                                else if (as == Change::As::Bit)
+                                {
+                                    const uint32_t there = of + (offset & 0xFFFF), mask = 0x80000000u >> (offset >> 16);
+                                    Write32(there, value ? Read32(there) | mask : Read32(there) & ~mask);
+                                }
+                                else
+                                    Write32(of + offset, value);
+                            if (!queue.empty())
+                            {
+                                const uint32_t items = Allocate(20 * uint32_t(queue.size()));
+                                for (uint32_t k = 0; k < queue.size(); k++)
+                                    for (uint32_t n = 0; n < 5; n++)
+                                        Write32(items + 20 * k + 4 * n, n < 4 ? std::bit_cast<uint32_t>(queue[k][n]) : queue[k][n] != 0 ? 0x80000000u : 0);
+                                Write32(at + 392, items), Write32(at + 396, uint32_t(queue.size())), Write32(at + 400, uint32_t(queue.size()));
+                            }
+                            for (const auto& [there, value] : weights)
+                                Write32(there, std::bit_cast<uint32_t>(value));
+                            if (eased)
+                                GuestMemory::Base()[at + 240] = eased;
+                            prepare_original();
+                            Write32(root, 0x3F000000), Write32(root + 28, 0x40000000);
+                            std::memcpy(GuestMemory::Base() + list, needed.data(), needed.size());
+                            Write32(block, atoms), Write32(block + 4, bones), Write32(block + 8, bones);
+                            Write32(block + 12, list), Write32(block + 16, uint32_t(needed.size())), Write32(block + 20, bones);
+                            PPCContext& ctx = NewContext();
+                            ctx.r3.u64 = at, ctx.r4.u64 = block, ctx.r5.u64 = block + 12, ctx.r6.u64 = root, ctx.r7.u64 = block + 24, ctx.r8.u64 = block + 28;
+                            return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(at) + 356)));
+                        };
+                        std::string why;
+                        // With fewer bones, what is remembered of the others has never been set.
+                        m_unset = needed.size() == bones ? nullptr : u"Engine.AnimNode.CachedBoneAtoms";
+                        m_vectors = true;
+                        const int outcome = Both(cls, "round " + std::to_string(i), *o, round++, why, native, original, [&](const Check&, const Differ& differ) {
+                            const auto compare = [&](const std::string& what, uint32_t there, const Native::BoneAtom& mine) {
+                                std::string theirs, ours;
+                                bool same = true;
+                                for (uint32_t n = 0; n < 8; n++)
+                                {
+                                    const float a = std::bit_cast<float>(Read32(there + 4 * n)), b = reinterpret_cast<const float*>(&mine)[n];
+                                    same = same && (std::memcmp(&a, &b, 4) == 0 || BothNothing(a, b));
+                                    char text[40];
+                                    std::snprintf(text, sizeof(text), "%.9g ", a), theirs += text;
+                                    std::snprintf(text, sizeof(text), "%.9g ", b), ours += text;
+                                }
+                                if (!same)
+                                    differ(what, theirs, ours);
+                            };
+                            for (const uint8_t bone : needed)
+                                compare("bone " + std::to_string(bone), Read32(block) + 32 * bone, pose.bones[bone]);
+                            compare("root", root, pose.root);
+                            if ((Read32(block + 24) != 0) != pose.moves_root)
+                                differ("moves the root", std::to_string(Read32(block + 24)), std::to_string(pose.moves_root));
+                        });
+                        m_unset = nullptr, m_vectors = false;
+                        kind.good += outcome == 1, kind.bad += outcome == 0, kind.left += outcome < 0;
+                        if (outcome < 0)
+                            kind.reasons[why]++;
+                    }
+            }
+            for (const auto& [cls, kind] : kinds)
+                Report(("poses of " + cls).c_str(), kind.good, kind.bad, kind.left, kind.reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        void Report(const char* what, uint32_t good, uint32_t bad, uint32_t left, const std::map<std::string, uint32_t>& reasons, uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong,
+                    uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            if (!(good + bad + left))
+                return;
+            functions++, runs += good, abandoned += left;
+            if (bad)
+                wrong++, std::printf("DIFFERENT: %s (%u the same)\n", what, good);
+            else if (good)
+                compared++;
+            else
+                untested++, missing[reasons.begin()->first]++;
+            if (m_list)
+            {
+                std::printf("%s: %u the same, %u different, %u left out\n", what, good, bad, left);
+                for (const auto& [reason, count] : reasons)
+                    std::printf("    %u left out: %s\n", count, reason.c_str());
+            }
+        }
+
         void RunSteps(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
             struct Count
@@ -1825,8 +2446,8 @@ namespace
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
-                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Core.Object.StateFrame" })
-                            if (m_program.Path(v.id) == name)
+                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", m_unset })
+                            if (name && m_program.Path(v.id) == name)
                                 return;
                         // Where the original keeps a new object among the others, and pointers of the engine.
                         if (is_new && (m_world.Names().Text(v.name.index) == u"ObjectInternalInteger" || (v.structure && Plain(m_program.Path(v.structure->id)) == "Core.Object.Pointer")))
@@ -1931,6 +2552,8 @@ int main(int argc, char** argv)
             show = uint32_t(std::strtoul(argv[++i], nullptr, 10));
         else if (!std::strcmp(argv[i], "--only") && i + 1 < argc)
             only = argv[++i];
+        else if (!std::strcmp(argv[i], "--part") && i + 2 < argc) // K N: every Nth pose of a node from the Kth on
+            g_part = uint32_t(std::strtoul(argv[++i], nullptr, 10)), g_parts = std::max(1u, uint32_t(std::strtoul(argv[++i], nullptr, 10)));
         else if (!std::strcmp(argv[i], "--list"))
             list = true;
         else

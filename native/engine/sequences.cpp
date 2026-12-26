@@ -43,7 +43,7 @@ namespace Native
 
         ScriptObject*& Parent(ScriptMachine& m, ScriptObject& o) { return Field<ScriptObject*>(m, o, u"ParentSequence"); }
 
-        ScriptObject* WorldInfo(EngineState& state)
+        ScriptObject* WorldInfo(const EngineState& state)
         {
             return state.levels.empty() || state.levels[0].actors.empty() ? nullptr : state.levels[0].actors[0];
         }

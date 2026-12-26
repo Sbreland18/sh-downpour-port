@@ -897,3 +897,76 @@ functions = [
     "82380A50",
 ]
 # Partly: 8236D008, 8237E178, 8237E428 and 823824F8 without objects that have a section of their own, loading, and places given by name.
+
+[[subsystem]]
+name = "Poses of meshes with bones"
+state = "verified"
+files = ["engine/poses.cpp", "engine/animation_keys.cpp", "engine/animation_poses.cpp", "engine/aims.cpp"]
+test = "native_poses"
+functions = [
+    "8270D8D8", # USkeletalMeshComponent::RecalcRequiredBones
+    "824E9640", # the bones as the mesh was built
+    "8270BE00", # ComposeSkeleton: from parent to child
+    "8270AA00", # in which order
+    "8270D7D0", # branches that go first or last
+    "824E96E8", # those that carry the needed ones
+    "8270A940", # which level of detail's
+    "824FF400", # sorted
+    "8238D240", # a bone of a compressed animation at a moment
+    "8238D3B8", # its keys at uneven times
+    "82387E20", # turns
+    "82387AE8", # places
+    "826FFC70", # UAnimSequence::GetBoneAtom, compressed
+    "824E4CA8", # UAnimNodeSequence::GetBoneAtoms
+    "824E4D40", # one animation
+    "82A901C0", # the title's own kind
+    "82A90798",
+    "824E5480", # an animation that moves its actor
+    "82A91030", # the same for the title's own kind
+    "824EA5A8", # UAnimNodeBlendBase::GetBoneAtoms
+    "824EB478", # a child's
+    "82353370", # weights that go up slowly at first
+    "824F11D8", # UAnimTree, also with a pose of its own
+    "824E97C0", # a node that plays nothing
+    "824E9800", # what a node remembers
+    "824E40F0",
+    "82A8EE50",
+    "824E98B8", # whether it is worth it
+    "824E41D8",
+    "824E8148", # how fast its group goes
+    "824E99C8", # and keeping it
+    "82A9FA58", # whether it is in a branch that is added
+    "824F8970", # UAnimNodeAdditiveBlending
+    "824F9050",
+    "824EE468", # UAnimNodeBlendPerBone
+    "82AA0C78", # UAnimSubTreeNode
+    "82AA0C98", # what a branch adds
+    "82AA0EA8", # to which bones
+    "82AA13B8", # as a whole
+    "82AA0F68", # in part
+    "82AA1E00", # on top of the others
+    "82AA14E0", # and that in part
+    "82351088", # part of a turn
+    "82A9B198", # UAnimStageNode
+    "82AB2098", # a bone in the mesh
+    "82AA53F8", # UCustomAnimTree
+    "82A8B908", # to the left or to the right
+    "82A8BFE0", # only a part of what the animations say
+    "82A8D318", # by speed
+    "82A8E0F0", # turning on the spot
+    "82A933E0", # what turns the hip turns the actor
+    "82C71020", # walking to a side
+    "82C71620",
+    "82A93B28", # nine animations or poses around a middle
+    "82A95A70", # any number of them side by side, with others for up and down
+    "82A96180",
+    "82A96CC0", # what such a node shows
+    "82A9A420", # how the stage turns the actor
+    "82BF3A00", # following where a person looks or aims
+    "82BF3F40",
+    "82BF3260", # as a bone or the mesh sees it
+    "82BF4388",
+    "82BC3A40", # as two angles
+    "8234EF90", # a direction as angles
+    "82343550", # a place turned
+]

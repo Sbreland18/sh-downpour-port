@@ -1,0 +1,265 @@
+#include "poses.h"
+
+#include <algorithm>
+
+namespace Native
+{
+    namespace
+    {
+        using Bones = std::vector<uint8_t>; // places of bones in their mesh
+
+        bool Has(const Bones& all, uint8_t bone) { return std::find(all.begin(), all.end(), bone) != all.end(); }
+        void AddOnce(Bones& all, uint8_t bone)
+        {
+            if (!Has(all, bone))
+                all.push_back(bone);
+        }
+
+        // A list of bytes among the component's variables.
+        Bones Read(ScriptMachine& m, ScriptObject& c, const char16_t* name)
+        {
+            const ScriptArray& a = Field<ScriptArray>(m, c, name);
+            const uint8_t* first = reinterpret_cast<const uint8_t*>(a.data);
+            return a.count > 0 ? Bones(first, first + a.count) : Bones();
+        }
+        void Write(ScriptMachine& m, ScriptObject& c, const char16_t* name, const Bones& bones)
+        {
+            ScriptArray& a = Field<ScriptArray>(m, c, name);
+            ResizeArray(ElementOf(m, c, name), a, int32_t(bones.size()));
+            std::copy(bones.begin(), bones.end(), reinterpret_cast<uint8_t*>(a.data));
+        }
+
+        BoneAtom* Atoms(ScriptMachine& m, ScriptObject& c, const char16_t* name, size_t count)
+        {
+            const ScriptArray& a = Field<ScriptArray>(m, c, name);
+            if (size_t(a.count) < count || ElementOf(m, c, name).element_size != sizeof(BoneAtom))
+                throw ScriptError("a mesh without places for all of its bones");
+            return reinterpret_cast<BoneAtom*>(a.data);
+        }
+
+        // 8270D7D0: `more` goes into `all`; both are in order.
+        void Merge(Bones& all, const Bones& more)
+        {
+            for (size_t i = 0, k = 0; k < more.size(); i++)
+                if (i == all.size())
+                    all.push_back(more[k++]);
+                else if (all[i] >= more[k])
+                {
+                    if (all[i] != more[k])
+                        all.insert(all.begin() + ptrdiff_t(i), more[k]);
+                    k++;
+                }
+        }
+
+        // 824E96E8: puts in front of each bone the one that carries it, if it isn't there.
+        void WithCarriers(Bones& all, const Skeleton& skeleton)
+        {
+            for (size_t i = 0; i < all.size();)
+                if (const uint8_t carrier = all[i] ? uint8_t(skeleton.parents.at(all[i])) : uint8_t(0); all[i] && !Has(all, carrier))
+                    all.insert(all.begin() + ptrdiff_t(i), carrier);
+                else
+                    i++;
+        }
+
+        // 8270A940: those in both; both are in order.
+        Bones InBoth(const Bones& a, const Bones& b)
+        {
+            Bones r;
+            for (size_t i = 0, k = 0; i < a.size() && k < b.size();)
+                if (b[k] < a[i])
+                    k++;
+                else if (b[k] > a[i])
+                    i++;
+                else
+                    r.push_back(a[i]), i++, k++;
+            return r;
+        }
+
+        ScriptObject* TreeOf(ScriptMachine& m, ScriptObject& c)
+        {
+            ScriptObject* tree = Field<ScriptObject*>(m, c, u"Animations");
+            return tree && m.Program().IsA(m.Use(tree)->type->id, m.Program().Find(u"Engine.AnimTree")) ? tree : nullptr;
+        }
+
+        // 8270AA00: an animation tree may want some branches of the skeleton done before the others, and some after them.
+        Bones InOrder(ScriptMachine& m, const EngineState& state, ScriptObject& c, const Bones& needed)
+        {
+            ScriptObject* tree = TreeOf(m, c);
+            if (!tree)
+                return needed;
+            const ScriptObject* mesh = Field<ScriptObject*>(m, c, u"SkeletalMesh");
+            const Skeleton& skeleton = SkeletonOf(state, mesh);
+            Bones first; // with those that carry them
+            const auto branches = [&](const char16_t* list, const Bones& but) {
+                Bones r;
+                const ScriptArray& names = Field<ScriptArray>(m, *tree, list);
+                for (int32_t i = 0; i < names.count; i++)
+                {
+                    const int32_t bone = BoneNamed(state, mesh, reinterpret_cast<const ScriptName*>(names.data)[i]);
+                    if (bone < 0 || Has(but, uint8_t(bone)))
+                        continue;
+                    AddOnce(r, uint8_t(bone));
+                    for (size_t k = size_t(bone) + 1; k < skeleton.bones.size() && skeleton.parents[k] >= bone; k++)
+                        AddOnce(r, uint8_t(k));
+                }
+                std::sort(r.begin(), r.end());
+                if (&but != &first)
+                    WithCarriers(r, skeleton);
+                return InBoth(r, needed);
+            };
+            first = branches(u"ComposePrePassBoneNames", {});
+            const Bones last = branches(u"ComposePostPassBoneNames", first);
+            Bones r = first;
+            size_t i = 0, k = 0;
+            for (const uint8_t bone : needed)
+                if (i < first.size() && first[i] == bone)
+                    i++;
+                else if (k < last.size() && last[k] == bone)
+                    k++;
+                else
+                    r.push_back(bone);
+            r.insert(r.end(), last.begin(), last.end());
+            return r;
+        }
+
+        // The beginning of 8270AF70: whether something moves this bone besides the animations.
+        void RefuseControls(ScriptMachine& m, ScriptObject& c, ScriptObject& tree, uint8_t bone, bool seen)
+        {
+            const Bones places = Read(m, c, u"SkelControlIndex");
+            if (places.empty() || places.at(bone) == 255)
+                return;
+            const ScriptArray& lists = Field<ScriptArray>(m, tree, u"SkelControlLists");
+            if (places[bone] >= lists.count)
+                throw ScriptError("a bone with controls that its tree does not have");
+            const bool has_bodies = Field<ScriptObject*>(m, c, u"PhysicsAssetInstance");
+            for (ScriptObject* one = InList(m, tree, u"SkelControlLists", lists, places[bone]).Get<ScriptObject*>(u"ControlHead"); one; one = Field<ScriptObject*>(m, *one, u"NextControl"))
+            {
+                float strength = Field<float>(m, *one, u"ControlStrength");
+                if (Field<bool>(m, *one, u"bControlledByAnimMetada"))
+                    strength *= Field<float>(m, *one, u"AnimMetadataWeight");
+                if ((!has_bodies || !Field<bool>(m, *one, u"bPostPhysicsController")) && (seen || !Field<bool>(m, *one, u"bIgnoreWhenNotRendered")) &&
+                    Field<int32_t>(m, c, u"PredictedLODLevel") < Field<int32_t>(m, *one, u"IgnoreAtOrAboveLOD") && strength > 0x1.4f8b58p-17f)
+                    throw NotWritten("something that moves a bone besides the animations");
+            }
+        }
+    }
+
+    const Skeleton& SkeletonOf(const EngineState& state, const ScriptObject* mesh)
+    {
+        const auto it = state.skeletons.find(mesh);
+        if (it == state.skeletons.end())
+            throw NotWritten("the bones of a mesh");
+        return it->second;
+    }
+
+    int32_t BoneNamed(const EngineState& state, const ScriptObject* mesh, ScriptName name)
+    {
+        const auto& all = SkeletonOf(state, mesh).bones;
+        const auto at = name.index || name.number ? std::find(all.begin(), all.end(), name) : all.end();
+        return at == all.end() ? -1 : int32_t(at - all.begin());
+    }
+
+    // The order of the sums is the original's.
+    Quaternion Turned(const Quaternion& a, const Quaternion& b)
+    {
+        return { a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z };
+    }
+
+    Vector Turned(const Quaternion& q, const Vector& v)
+    {
+        const float squares = MulAdd(q.x, q.x, MulAdd(q.y, q.y, q.z * q.z)), along = MulAdd(v.x, q.x, MulAdd(v.y, q.y, v.z * q.z)) * 2.0f, twice = q.w * 2.0f;
+        const Vector cross{ MulSub(v.z, q.y, v.y * q.z) * twice, MulSub(q.z, v.x, v.z * q.x) * twice, MulSub(v.y, q.x, q.y * v.x) * twice };
+        const float left = MulSub(q.w, q.w, squares);
+        return { (cross.x + along * q.x) + left * v.x, (cross.y + along * q.y) + v.y * left, (cross.z + along * q.z) + v.z * left };
+    }
+
+    BoneAtom Carried(const BoneAtom& by, const BoneAtom& bone)
+    {
+        const Quaternion &q = by.turn, back{ -q.x, -q.y, -q.z, q.w };
+        const Quaternion at = Turned(Turned(q, { by.scale * bone.place.x, by.scale * bone.place.y, by.scale * bone.place.z, 0.0f }), back);
+        return { Turned(q, bone.turn), { at.x + by.place.x, at.y + by.place.y, at.z + by.place.z }, bone.scale * by.scale };
+    }
+
+    void ChooseBones(ScriptMachine& m, const EngineState& state, ScriptObject& c, int32_t detail)
+    {
+        ScriptObject& mesh = *Field<ScriptObject*>(m, c, u"SkeletalMesh");
+        const Skeleton& skeleton = SkeletonOf(state, &mesh);
+        const SkeletonDetail& all = skeleton.details.at(size_t(detail));
+        Bones needed = all.bones;
+        if (const ScriptArray& details = Field<ScriptArray>(m, c, u"LODInfo"); detail >= 0 && detail < details.count)
+            if (const Members one = InList(m, c, u"LODInfo", details, detail); all.whole_weights && one.Get<bool>(u"bAlwaysUseInstanceWeights"))
+                needed = all.of_weights.at(size_t(one.Get<int32_t>(u"InstanceWeightIdx")));
+
+        // Bones that a mirrored pose is taken from.
+        if (const ScriptArray& mirror = Field<ScriptArray>(m, mesh, u"SkelMirrorTable"); mirror.count == Field<ScriptArray>(m, c, u"LocalAtoms").count)
+        {
+            Bones others;
+            for (const uint8_t bone : needed)
+                others.push_back(uint8_t(InList(m, mesh, u"SkelMirrorTable", mirror, bone).Get<int32_t>(u"SourceIndex")));
+            std::sort(others.begin(), others.end());
+            Merge(needed, others);
+        }
+        // Those with solid bodies, and those with triangles to run into.
+        const auto add = [&](const std::vector<ScriptName>& names) {
+            Bones r;
+            for (const ScriptName name : names)
+                if (const int32_t bone = BoneNamed(state, &mesh, name); bone >= 0)
+                    r.push_back(uint8_t(bone));
+            std::sort(r.begin(), r.end());
+            Merge(needed, r);
+        };
+        std::vector<ScriptName> names;
+        if (ScriptObject* asset = Field<ScriptObject*>(m, c, u"PhysicsAsset"))
+        {
+            const ScriptArray& bodies = Field<ScriptArray>(m, *asset, u"BodySetup");
+            for (int32_t i = 0; i < bodies.count; i++)
+                names.push_back(Field<ScriptName>(m, *reinterpret_cast<ScriptObject**>(bodies.data)[i], u"BoneName"));
+            add(names);
+        }
+        if (const ScriptArray& solid = Field<ScriptArray>(m, mesh, u"PerPolyCollisionBones"); solid.count > 0)
+        {
+            const ScriptName* first = reinterpret_cast<const ScriptName*>(solid.data);
+            add(std::vector<ScriptName>(first, first + solid.count));
+        }
+        WithCarriers(needed, skeleton);
+        Write(m, c, u"RequiredBones", needed);
+        // The original's bit for "their order is to be found again" is this one by the scripts' count.
+        Field<bool>(m, c, u"bNeedsInstanceWeightUpdate") = true;
+    }
+
+    void RestPose(ScriptMachine& m, const EngineState& state, ScriptObject& c)
+    {
+        const Skeleton& skeleton = SkeletonOf(state, Field<ScriptObject*>(m, c, u"SkeletalMesh"));
+        BoneAtom* local = Atoms(m, c, u"LocalAtoms", skeleton.bones.size());
+        for (const uint8_t bone : Read(m, c, u"RequiredBones"))
+            local[bone] = skeleton.rest.at(bone);
+    }
+
+    void ComposePose(ScriptMachine& m, const EngineState& state, ScriptObject& c)
+    {
+        ScriptObject* mesh = Field<ScriptObject*>(m, c, u"SkeletalMesh");
+        if (!mesh)
+            return;
+        const Skeleton& skeleton = SkeletonOf(state, mesh);
+        if (bool& again = Field<bool>(m, c, u"bNeedsInstanceWeightUpdate"))
+        {
+            Write(m, c, u"ComposeOrderedRequiredBones", InOrder(m, state, c, Read(m, c, u"RequiredBones")));
+            again = false;
+        }
+        const bool seen = state.playing && Field<float>(m, *state.levels[0].actors[0], u"TimeSeconds") - Field<float>(m, c, u"LastRenderTime") < 1.0f;
+        ScriptObject* tree = TreeOf(m, c);
+        if (tree && (Field<int32_t>(m, c, u"bIgnoreControllers") || (state.playing && Field<bool>(m, c, u"bIgnoreControllersWhenNotRendered") && !seen)))
+            tree = nullptr;
+        const size_t count = skeleton.bones.size();
+        BoneAtom *local = Atoms(m, c, u"LocalAtoms", count), *placed = Atoms(m, c, u"SpaceBases", count);
+        const Bones visible = Read(m, c, u"BoneVisibility");
+        for (const uint8_t bone : Read(m, c, u"ComposeOrderedRequiredBones"))
+        {
+            if (!visible.at(bone))
+                local[bone].scale = 0.0f;
+            placed[bone] = bone ? Carried(placed[skeleton.parents.at(bone)], local[bone]) : local[0];
+            if (tree)
+                RefuseControls(m, c, *tree, bone, seen);
+        }
+    }
+}
