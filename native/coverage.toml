@@ -612,9 +612,66 @@ functions = [
     "82C45150", # from one wind to another
     "82A0EB20", # between two numbers at a moment
 ]
-# Partly: ASHGameInfo::Tick (82B67330) without changed settings, what the characters think, and sounds of what falls or of what somebody does;
+# Partly: ASHGameInfo::Tick (82B67330) without changed settings and without sounds of what falls or of what somebody does;
 # what is to appear (82C3AF00) without its appearing; what gets its own materials back (82B15BC0) when it had some; 82C4A088 without rain on the
 # screen, lightning and a camera below the water; and a map that the player gets by going there.
+
+[[subsystem]]
+name = "How characters think: what all share"
+state = "verified"
+files = ["engine/thinking.cpp"]
+test = "native_thinking"
+functions = [
+    "82CDA580", # the manager's turn
+    "82A75CC0", # its brain, between its services
+    "82A7B150", # the services before the brain
+    "82A7B1A8", # and after it
+    "82A7AF58", # a service by its name
+    "82D05520", # agents that stand for nothing go
+    "82D076E0",
+    "82A79FE0", # AITacticalLayerSimple, function 328
+    "82A75AA8", # something in a brain has its turn: function 332
+    "82A75708", # it ends
+    "82A776D8", # function 320
+    "82A750A8", # function 324
+    "82A7B8B8", # AIBehaviourBehaviourHolder, function 320
+    "82A7BB90", # function 324
+    "82A7B9B8", # function 328
+    "82A82EC0", # all of them have their turn
+    "82A82F18", # those that have ended leave
+    "82CD9018", # SHAIBehaviourGlobalSetDamageMultipliers, function 320
+    "82CD90F0", # SHAIBehaviourGlobalWeaponDurabilityMultipliers, function 320
+    "82CF5FE0", # who may attack
+    "82CF64C0", # a new request to attack
+    "82CF5E78", # requests that are answered go
+    "82D056B0",
+    "82AB24A0", # a number that is drawn once or each time
+    "82CF9380", # a new request for a place around somebody
+    "82AF6B88", # a group without requests goes
+    "82CF8C38", # which searches for a way go on
+    "82CBAC18", # whether two agents are the same
+    "82CBA998", # function 296 of the agents
+    "82CBB918",
+    "82CBB340",
+    "82CBB408",
+    "82CBB4E8",
+    "82CBAEA0", # function 300: whether what they stand for is there
+    "82CBB8B0",
+    "82CBB598",
+    "82CBB6D8",
+    "82CBBBE8", # AIAgentPawn, function 304
+    "82CBAAB8", # it stands for somebody else
+    "82CF8B20", # which areas concern somebody
+    "82D00150", # whom an area is meant for
+    "82D001F0", # whether somebody is in it
+    "82CB7F68", # a sphere
+    "82CB7D28", # a cylinder
+    "82CB8180", # a volume
+]
+# Partly: the brain (82A79068) and its actions (82A7A590) stop at commands and actions; the common memory (82CF83E8) at something new to remember
+# and at commands that go on; the room around somebody (82CF8E58) at sharing it; characters that appear on their own (82CF6890, 82CF6CB8) at
+# their settings; whether an attack goes on (82CBB2C0); the turns of interesting points (82CBB738) and of custom actions (82CBB610); and settings
+# that a character gives to its behaviour (82A759E8).
 
 [[subsystem]]
 name = "Event graphs"

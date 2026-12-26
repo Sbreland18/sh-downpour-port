@@ -1,0 +1,701 @@
+#include "thinking.h"
+#include "level_steps.h"
+#include "sequences.h"
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <string>
+
+namespace Native
+{
+    using namespace Steps;
+
+    namespace
+    {
+        enum Life : uint8_t { kBegins = 1, kGoesOn = 2, kEnds = 3, kGone = 4 }; // m_Status of what a brain consists of
+        enum Answer : uint8_t { kWaiting = 0, kDone = 1, kFailed = 2 };         // m_Status of a request
+        enum Kind : uint8_t { kUnknown = 0, kPlayer = 1, kSomebody = 2 };       // m_AgentPawnType
+        constexpr uint8_t kCustomAction = 21;                                   // m_InteractionId
+
+        // An object that has to be there: the original reads on behind nothing
+        ScriptObject& The(ScriptMachine& m, ScriptObject* o)
+        {
+            if (!o)
+                throw ScriptError("something that thinking needs is not there");
+            return *m.Use(o);
+        }
+
+        // Whether an object is of just this class, not of one that is made from it
+        bool IsJust(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Use(&o)->type->id == m.Program().Find(cls); }
+
+        std::string KindOf(ScriptMachine& m, ScriptObject& o)
+        {
+            const std::u16string name = m.Program().Name(m.Use(&o)->type->id);
+            return std::string(name.begin(), name.end());
+        }
+
+        uint8_t& Status(ScriptMachine& m, ScriptObject& o) { return Field<uint8_t>(m, o, u"m_Status"); }
+        ScriptObject& Needed(ScriptMachine& m, ScriptObject& o, const char16_t* name) { return The(m, Field<ScriptObject*>(m, o, name)); }
+
+        ScriptObject& LastOf(ScriptMachine& m, const ScriptArray& list)
+        {
+            if (list.count <= 0)
+                throw ScriptError("the last request of a group without any");
+            return The(m, At(list, list.count - 1));
+        }
+
+        // 82D056B0, 82CF5E78: requests that are answered go, and the others stay in order
+        void ForgetAnswered(ScriptMachine& m, const ObjectVariable& element, ScriptArray& requests)
+        {
+            for (int32_t i = requests.count; i-- > 0;)
+                if (Status(m, The(m, At(requests, i))) != kWaiting)
+                    RemoveFromArray(element, requests, i, 1);
+        }
+        void ForgetAnswered(ScriptMachine& m, ScriptObject& o, const char16_t* list) { ForgetAnswered(m, ElementOf(m, o, list), Field<ScriptArray>(m, o, list)); }
+
+        // 82D05520, 82D076E0: agents without what they stood for go
+        void ForgetLost(ScriptMachine& m, ScriptObject& o, const char16_t* list)
+        {
+            ScriptArray& agents = Field<ScriptArray>(m, o, list);
+            for (int32_t i = agents.count; i-- > 0;)
+                if (!IsThere(m, The(m, At(agents, i))))
+                    RemoveFromArray(ElementOf(m, o, list), agents, i, 1);
+        }
+
+        void Empty(ScriptMachine& m, ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), 0); }
+
+        // 82AB24A0: a number that is drawn anew each time, or only once
+        float Draw(ScriptMachine& m, const Members& chance)
+        {
+            float& drawn = chance.Get<float>(u"m_TossedValue");
+            if (!chance.Get<bool>(u"m_TossOnce") || !chance.Get<bool>(u"m_Tossed"))
+            {
+                const float most = chance.Get<float>(u"m_PM"), least = -most;
+                drawn = MulAdd(float(m.random.Next()) * (most - least), 0x1.0002p-15f, least) + chance.Get<float>(u"m_Value"); // 82463C90
+                chance.Get<bool>(u"m_Tossed") = true;
+            }
+            return drawn;
+        }
+
+        // What an agent stands for, as an actor. 82D04078
+        ScriptObject* ActorOf(ScriptMachine& m, ScriptObject& agent) { return As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"Engine.Actor"); }
+        ScriptObject* PersonOf(ScriptMachine& m, ScriptObject& agent) { return As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"SHGame.SHPawn"); }
+
+        // 82CBA998: whether an agent is of the class of the other one, or of one made from it, and stands for the same
+        bool StandsForSame(ScriptMachine& m, ScriptObject& agent, ScriptObject& other)
+        {
+            return m.Program().IsA(m.Use(&agent)->type->id, m.Use(&other)->type->id) && Field<ScriptObject*>(m, agent, u"m_WrappedObject") == Field<ScriptObject*>(m, other, u"m_WrappedObject");
+        }
+
+        // Function 296 of an agent
+        bool IsSame(ScriptMachine& m, ScriptObject& agent, ScriptObject& other)
+        {
+            if (Is(m, agent, u"SHGameAI.AIAgentPawn")) // 82CBB918
+            {
+                if (!Is(m, other, u"SHGameAI.AIAgentPawn"))
+                    return false;
+                const bool players = Field<uint8_t>(m, agent, u"m_AgentPawnType") == kPlayer && Field<uint8_t>(m, other, u"m_AgentPawnType") == kPlayer;
+                if (!players && !StandsForSame(m, agent, other))
+                    return false;
+                if (!IsJust(m, agent, u"SHGameAI.AIAgentAttacker"))
+                    return true;
+                if (!Is(m, other, u"SHGameAI.AIAgentAttacker")) // 82CBB340 reads on behind an agent that is no attacker
+                    throw ScriptError("the attack of somebody who does not attack");
+                return Field<ScriptObject*>(m, agent, u"m_AttackAction") == Field<ScriptObject*>(m, other, u"m_AttackAction");
+            }
+            if (!StandsForSame(m, agent, other))
+                return false;
+            if (Is(m, agent, u"SHGameAI.AIAgentInteract")) // 82CBB408
+            {
+                if (!Is(m, other, u"SHGameAI.AIAgentInteract") || Field<uint8_t>(m, agent, u"m_InteractionId") != Field<uint8_t>(m, other, u"m_InteractionId"))
+                    return false;
+                if (Is(m, agent, u"SHGameAI.AIAgentInteractCustomAction")) // 82CBB4E8
+                {
+                    if (!Is(m, other, u"SHGameAI.AIAgentInteractCustomAction"))
+                        return false;
+                    ScriptObject *user = Field<ScriptObject*>(m, agent, u"m_User"), *another = Field<ScriptObject*>(m, other, u"m_User");
+                    return user == another || (user && AreSame(m, The(m, user), another));
+                }
+            }
+            return true;
+        }
+
+        // 82CF8B20: the areas that have a say about somebody: for whom they are meant, where they are, and both
+        void FindAreas(ScriptMachine& m, ScriptObject& memory, ScriptObject& agent)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, memory, u"m_InfluenceAgents");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                ScriptObject& one = The(m, At(all, i));
+                if (!IsThere(m, one))
+                    continue;
+                ScriptObject& area = The(m, As(m, Field<ScriptObject*>(m, one, u"m_WrappedObject"), u"SHGameAI.SHAISphereOfInfluence"));
+                bool concerns = false, covers = false;
+                if (Field<bool>(m, area, u"m_IsEnabled"))
+                {
+                    ScriptObject& person = Needed(m, agent, u"m_WrappedObject");
+                    const ScriptArray& kinds = Field<ScriptArray>(m, area, u"m_AffectedMonsters"); // 82D00150
+                    for (int32_t k = 0; k < kinds.count && !concerns; k++)
+                        concerns = !At(kinds, k) || m.Program().IsA(person.type->id, m.Use(At(kinds, k))->stored);
+                    ScriptObject* actor = &The(m, As(m, &person, u"Engine.Actor")); // 82D001F0
+                    ScriptObject& shape = Needed(m, area, u"m_AreaCovering");
+                    const Vector &there = Field<Vector>(m, *actor, u"Location"), &here = Field<Vector>(m, area, u"Location");
+                    const Vector way{ here.x - there.x, here.y - there.y, here.z - there.z };
+                    if (IsJust(m, shape, u"SHGameAI.SHAIAreaCoveringVolume")) // 82CB8180
+                    {
+                        if (ScriptObject* volume = Field<ScriptObject*>(m, shape, u"m_CoveringVolume"))
+                        {
+                            const ScriptArray& touching = Field<ScriptArray>(m, The(m, volume), u"Touching");
+                            for (int32_t k = 0; k < touching.count; k++)
+                                covers |= At(touching, k) == actor;
+                        }
+                    }
+                    else if (IsJust(m, shape, u"SHGameAI.SHAIAreaCoveringSphere")) // 82CB7F68
+                    {
+                        const float radius = Field<float>(m, shape, u"m_Radius");
+                        covers = MulAdd(way.y, way.y, MulAdd(way.z, way.z, way.x * way.x)) < radius * radius;
+                    }
+                    else if (IsJust(m, shape, u"SHGameAI.SHAIAreaCoveringCylinder")) // 82CB7D28
+                    {
+                        const float radius = Field<float>(m, shape, u"m_Radius");
+                        covers = !(MulAdd(way.y, way.y, way.x * way.x) >= radius * radius) && std::fabs(way.z) < Field<float>(m, shape, u"m_Height");
+                    }
+                    else
+                        throw NotWritten("another shape of an area: " + KindOf(m, shape));
+                }
+                if (concerns)
+                    AppendNew(m, agent, u"m_PotencialSpheresOfInfluence", &one);
+                if (covers)
+                    AppendNew(m, agent, u"m_AllSpheresThatCoverMe", &one);
+                if (covers && concerns)
+                    AppendNew(m, agent, u"m_SpheresOfInfluence", &one);
+            }
+        }
+
+        // A service by its name, if there is one. 82A7AF58
+        ScriptObject* ServiceOf(ScriptMachine& m, ScriptObject& services, const char16_t* name)
+        {
+            const ScriptArray &names = Field<ScriptArray>(m, services, u"m_ServiceNameBackup"), &all = Field<ScriptArray>(m, services, u"m_ServiceBackup");
+            const ScriptName wanted = m.NameFrom(name);
+            for (int32_t i = 0; i < std::min(names.count, all.count); i++)
+                if (reinterpret_cast<const ScriptName*>(names.data)[i] == wanted)
+                    return At(all, i);
+            return nullptr;
+        }
+
+        // 82CBBBE8: who the agent stands for; which areas concern them, now and then; and where they will soon be
+        void TickPerson(ScriptMachine& m, EngineState& state, ScriptObject& agent, ScriptObject& manager)
+        {
+            const auto played = [&](ScriptObject& person) { // 8267D490
+                ScriptObject* controller = Field<ScriptObject*>(m, person, u"Controller");
+                return controller && Field<bool>(m, The(m, controller), u"bIsPlayer");
+            };
+            ScriptObject* person = PersonOf(m, agent);
+            uint8_t& kind = Field<uint8_t>(m, agent, u"m_AgentPawnType");
+            if (kind == kUnknown)
+            {
+                if (person)
+                    kind = played(*person) ? kPlayer : kSomebody;
+            }
+            else if (kind == kPlayer && !(person && played(*person)))
+            {
+                // The player is somebody else now. The original also asks to hear when that one is removed.
+                ScriptObject* controller = FirstPlayer(m, state);
+                if (ScriptObject* now = controller ? Field<ScriptObject*>(m, *controller, u"Pawn") : nullptr)
+                {
+                    Field<ScriptObject*>(m, agent, u"m_WrappedObject") = now;
+                    person = As(m, now, u"SHGame.SHPawn");
+                }
+            }
+            const float now = Now(m, state);
+            if (float& next = Field<float>(m, agent, u"m_SphereOfInfluenceRecalculationTime"); !(next >= now))
+            {
+                next = Field<float>(m, agent, u"m_SphereOfInfluenceRecalculationDelay") + now;
+                for (const char16_t* list : { u"m_SpheresOfInfluence", u"m_PotencialSpheresOfInfluence", u"m_AllSpheresThatCoverMe" })
+                    Empty(m, agent, list);
+                if (person)
+                    if (ScriptObject* memory = As(m, ServiceOf(m, Needed(m, manager, u"m_Services"), u"Memory"), u"SHGameAI.SHAIGlobalServiceMemory"))
+                        FindAreas(m, *memory, agent);
+            }
+            ScriptObject* controller = person ? Field<ScriptObject*>(m, *person, u"Controller") : nullptr;
+            if (!controller || !m.Program().Implements(m.Use(controller)->type->id, m.Program().Find(u"SHGame.SHCommonAIControllerInterface")))
+                return;
+            if (ScriptObject* brain = Field<ScriptObject*>(m, *controller, u"m_BrainWrapper"))
+            {
+                ScriptObject* memory = As(m, ServiceOf(m, Needed(m, *brain, u"m_Services"), u"Memory"), u"SHGameAI.SHAIServiceMemory");
+                Field<Vector>(m, agent, u"m_FuturePosition") = Field<Vector>(m, The(m, memory), u"m_FuturePosition");
+            }
+        }
+
+        // Function 304 of an agent
+        void TickAgent(ScriptMachine& m, EngineState& state, ScriptObject& agent, ScriptObject& manager)
+        {
+            if (Is(m, agent, u"SHGameAI.AIAgentPawn"))
+                TickPerson(m, state, agent, manager);
+            else if (Is(m, agent, u"SHGameAI.AIAgentInterestingPoint") || Is(m, agent, u"SHGameAI.AIAgentInteractCustomAction")) // 82CBB738, 82CBB610
+                throw NotWritten("the turn of an agent for " + KindOf(m, agent));
+        }
+
+        // Function 340 of the services that weigh requests against each other: 82CF64C0, 82CF9380. All requests of the same person
+        // are together, the newest last.
+        void AddToGroup(ScriptMachine& m, EngineState& state, ScriptObject& service, ScriptObject& request, const char16_t* cls, const char16_t* groups, const char16_t* requests)
+        {
+            if (!Is(m, request, cls))
+            {
+                Status(m, request) = kFailed;
+                return;
+            }
+            ScriptObject& who = Needed(m, request, u"m_Me");
+            if (!IsThere(m, who))
+                return;
+            ScriptArray& all = Field<ScriptArray>(m, service, groups);
+            int32_t which = 0;
+            while (which < all.count && !AreSame(m, who, Field<ScriptObject*>(m, LastOf(m, InList(m, service, groups, all, which).Get<ScriptArray>(requests)), u"m_Me")))
+                which++;
+            const bool attack = Is(m, service, u"SHGameAI.SHAIGlobalServiceAttackerSelection");
+            if (which == all.count)
+            {
+                InsertInArray(ElementOf(m, service, groups), all, which, 1);
+                if (attack)
+                    InList(m, service, groups, all, which).Get<float>(u"m_LastTimeStamp") = Now(m, state);
+            }
+            const Members group = InList(m, service, groups, all, which);
+            ScriptArray& list = group.Get<ScriptArray>(requests);
+            InsertInArray(group.ElementOf(requests), list, list.count, 1);
+            reinterpret_cast<ScriptObject**>(list.data)[list.count - 1] = &request;
+            (attack ? group.Get<bool>(u"m_UpdateNeeded") : Field<bool>(m, service, u"m_ForcedUpdate")) = true;
+        }
+
+        void AddNew(ScriptMachine& m, EngineState& state, ScriptObject& service, const char16_t* cls, const char16_t* groups, const char16_t* requests)
+        {
+            ForgetAnswered(m, service, u"m_NewRequests");
+            const ScriptArray& all = Field<ScriptArray>(m, service, u"m_NewRequests");
+            for (int32_t i = 0; i < all.count; i++)
+                AddToGroup(m, state, service, The(m, At(all, i)), cls, groups, requests);
+            Empty(m, service, u"m_NewRequests");
+        }
+
+        // How much somebody wants to attack: more with the time since they last could
+        float WeightOf(ScriptMachine& m, const Members& group, float now)
+        {
+            ScriptObject& request = LastOf(m, group.Get<ScriptArray>(u"m_GroupAttackerRequests"));
+            const float least = Field<float>(m, request, u"m_WeightBase"), most = Field<float>(m, request, u"m_WeightMax");
+            const float weight = MulAdd(now - group.Get<float>(u"m_LastTimeStamp"), Field<float>(m, request, u"m_WeightIncrementPerSecond"), least);
+            return std::fabs(weight < least ? least : !(weight >= most) ? weight : most);
+        }
+
+        // 82CF5FE0: who may attack now
+        void SelectAttacker(ScriptMachine& m, EngineState& state, ScriptObject& service)
+        {
+            constexpr const char16_t *kGroups = u"m_AttackerRequests", *kRequests = u"m_GroupAttackerRequests";
+            AddNew(m, state, service, u"SHGameAI.SHAIServiceRequestGroupAttacker", kGroups, kRequests);
+            ScriptArray& groups = Field<ScriptArray>(m, service, kGroups);
+            ScriptObject*& attacker = Field<ScriptObject*>(m, service, u"m_ActiveAttacker");
+            bool forced = false;
+            int32_t active = -1;
+            for (int32_t i = 0; i < groups.count;)
+            {
+                const Members group = InList(m, service, kGroups, groups, i);
+                ScriptArray& requests = group.Get<ScriptArray>(kRequests); // 82CF5E78
+                const ScriptObject* before = &LastOf(m, requests);
+                ForgetAnswered(m, group.ElementOf(kRequests), requests);
+                if (requests.count <= 0)
+                {
+                    RemoveFromArray(ElementOf(m, service, kGroups), groups, i, 1);
+                    continue;
+                }
+                ScriptObject& newest = LastOf(m, requests);
+                if (group.Get<bool>(u"m_UpdateNeeded") || &newest != before)
+                {
+                    group.Get<float>(u"m_ExclusiveTime") = Draw(m, Inside(m, newest, u"m_ExclusiveTimeWhenSelected"));
+                    group.Get<float>(u"m_NormalTime") = Draw(m, Inside(m, newest, u"m_TimeAfterExclusive"));
+                    group.Get<bool>(u"m_Forced") = Field<bool>(m, newest, u"m_ForcedChange");
+                }
+                if (AreSame(m, Needed(m, newest, u"m_Me"), attacker))
+                    active = i;
+                forced |= group.Get<bool>(u"m_Forced");
+                i++;
+            }
+            const float now = Now(m, state);
+            float& since = Field<float>(m, service, u"m_StartingTime");
+            if (active >= 0)
+            {
+                const Members group = InList(m, service, kGroups, groups, active);
+                const float normal = group.Get<float>(u"m_NormalTime");
+                if (since + normal < now || (forced && group.Get<float>(u"m_ExclusiveTime") + since + normal < now))
+                    group.Get<float>(u"m_LastTimeStamp") = now, active = -1;
+            }
+            if (active < 0)
+            {
+                attacker = nullptr;
+                if (groups.count > 0)
+                {
+                    float sum = 0.0f;
+                    for (int32_t i = 0; i < groups.count; i++)
+                        sum = WeightOf(m, InList(m, service, kGroups, groups, i), now) + sum;
+                    float left = float(m.random.Next()) * sum * 0x1.0002p-15f;
+                    int32_t next = 0;
+                    for (; next < groups.count - 1; next++)
+                        if (!((left -= WeightOf(m, InList(m, service, kGroups, groups, next), now)) > 0.0f))
+                            break;
+                    since = now;
+                    attacker = Field<ScriptObject*>(m, LastOf(m, InList(m, service, kGroups, groups, next).Get<ScriptArray>(kRequests)), u"m_Me");
+                }
+            }
+            ScriptObject* player = FirstPlayer(m, state);
+            if (ScriptObject* cheats = player ? As(m, Field<ScriptObject*>(m, *player, u"CheatManager"), u"SHGame.SHCheatManager") : nullptr; cheats && Field<bool>(m, *cheats, u"m_AIDebugGroup") && attacker)
+                throw NotWritten("a mark above who may attack");
+        }
+
+        // 82CF8E58: how those around somebody share the room
+        void ShareRoom(ScriptMachine& m, EngineState& state, ScriptObject& service, ScriptObject& services)
+        {
+            constexpr const char16_t *kGroups = u"m_PositionRequests", *kRequests = u"m_GroupPositionRequests";
+            AddNew(m, state, service, u"SHGameAI.SHAIServiceRequestGroupPosition", kGroups, kRequests);
+            ScriptArray& groups = Field<ScriptArray>(m, service, kGroups);
+            for (int32_t i = 0; i < groups.count; i++) // the one after a group that goes has to wait for the next time
+            {
+                const Members group = InList(m, service, kGroups, groups, i);
+                ForgetAnswered(m, group.ElementOf(kRequests), group.Get<ScriptArray>(kRequests));
+                if (group.Get<ScriptArray>(kRequests).count <= 0)
+                    RemoveFromArray(ElementOf(m, service, kGroups), groups, i, 1);
+            }
+            if (groups.count > 0)
+            {
+                ScriptObject& first = LastOf(m, InList(m, service, kGroups, groups, 0).Get<ScriptArray>(kRequests));
+                ScriptObject* leader = Field<ScriptObject*>(m, first, u"m_Me");
+                if (ScriptObject* attackers = As(m, ServiceOf(m, services, u"AttackerSelection"), u"SHGameAI.SHAIGlobalServiceAttackerSelection"))
+                    if (ScriptObject* attacker = Field<ScriptObject*>(m, *attackers, u"m_ActiveAttacker"))
+                        leader = attacker;
+                const ScriptArray& ways = Field<ScriptArray>(m, service, u"m_Divisions");
+                for (int32_t i = 0; i < ways.count; i++) // function 296
+                {
+                    ScriptObject& way = The(m, At(ways, i));
+                    if (Is(m, way, u"SHGameAI.SHAIGroupSpaceDivisionGeneral"))
+                        break;
+                    if (!Is(m, way, u"SHGameAI.SHAIGroupSpaceDivisionNonmovables"))
+                        throw NotWritten("how to share the room as " + KindOf(m, way));
+                    ScriptObject* enemy = Field<ScriptObject*>(m, first, u"m_Enemy"); // 82CF9908
+                    if (!enemy || !IsThere(m, The(m, enemy)) || !leader || !IsThere(m, The(m, leader)))
+                        continue;
+                    if (Field<float>(m, way, u"m_NextRecalculationTime") < Now(m, state) || Field<bool>(m, service, u"m_ForcedUpdate"))
+                        throw NotWritten("how those around an enemy share the room");
+                    break;
+                }
+                ScriptObject* player = FirstPlayer(m, state);
+                if (ScriptObject* cheats = player ? As(m, Field<ScriptObject*>(m, *player, u"CheatManager"), u"SHGame.SHCheatManager") : nullptr; cheats && Field<bool>(m, *cheats, u"m_AIDebugGroup"))
+                    throw NotWritten("lines that show how the room is shared");
+            }
+            Field<bool>(m, service, u"m_ForcedUpdate") = false;
+        }
+
+        // 82CF8C38: which searches for a way may go on now
+        void AllowSearches(ScriptMachine& m, ScriptObject& service)
+        {
+            ForgetAnswered(m, service, u"m_Requests");
+            const ScriptArray& all = Field<ScriptArray>(m, service, u"m_Requests");
+            const int32_t most = Field<int32_t>(m, service, u"m_MaxPathFinds");
+            for (int32_t i = 0; i < most && i != all.count; i++)
+                Field<bool>(m, The(m, At(all, i)), u"m_Suspended") = false;
+        }
+
+        // 82CF83E8: what all characters remember together
+        void TidyMemory(ScriptMachine& m, ScriptObject& memory)
+        {
+            if (Field<ScriptArray>(m, memory, u"m_NewRequests").count > 0) // 82CF5BA8, 82CF8688
+                throw NotWritten("something that all characters are to remember");
+            ForgetAnswered(m, memory, u"m_Reservation");
+            const ScriptArray& together = Field<ScriptArray>(m, memory, u"m_SynchroRequest");
+            for (int32_t i = 0; i < together.count; i++)
+            {
+                // Commands of several characters at once: the request lasts as long as one of them does
+                const Members all = Inside(m, The(m, At(together, i)), u"m_Commands");
+                bool busy = false;
+                for (int32_t k = 0; k < all.Get<ScriptArray>(u"m_Commands").count && !busy; k++)
+                {
+                    const Members command = all.InList(u"m_Commands", k).Inside(u"m_Command");
+                    if (command.Get<ScriptObject*>(u"m_AICommand")) // 82A6A450
+                        throw NotWritten("whether a command still goes on");
+                    busy = command.Get<uint8_t>(u"m_Status") == 1 || command.Get<uint8_t>(u"m_Status") == 2;
+                }
+                if (!busy)
+                    Status(m, *At(together, i)) = kDone;
+            }
+            ForgetAnswered(m, memory, u"m_SynchroRequest");
+            ForgetLost(m, memory, u"m_InfluenceAgents");
+        }
+
+        // 82CF6890, 82CF6CB8: characters that appear and go on their own. No level of the three that are compared has any.
+        void SpawnCharacters(ScriptMachine& m, ScriptObject& service, bool late)
+        {
+            if (!late)
+            {
+                ForgetAnswered(m, service, u"m_NewRequests");
+                if (Field<ScriptArray>(m, service, u"m_NewRequests").count > 0) // 82CF72C0
+                    throw NotWritten("a new area in which characters appear");
+                if (Field<ScriptArray>(m, service, u"m_SpawnedGroups").count > 0)
+                    throw NotWritten("characters that have appeared on their own");
+            }
+            else if (Field<ScriptArray>(m, service, u"m_WeatherLevelSetting").count > 0)
+                throw NotWritten("characters that appear on their own");
+        }
+
+        // Functions 328 and 332 of a service: before and after the brain
+        void TickService(ScriptMachine& m, EngineState& state, ScriptObject& service, ScriptObject& services, bool late)
+        {
+            if (Is(m, service, u"SHGameAI.SHAIGlobalServiceDynamicSpawning"))
+                return SpawnCharacters(m, service, late);
+            const auto is = [&](const char16_t* cls) { return Is(m, service, cls); };
+            if (is(u"SHGameAI.SHAIGlobalServiceMemory"))
+                return late ? void() : TidyMemory(m, service);
+            if (is(u"SHGameAI.SHAIGlobalServiceAttackerSelection"))
+                return late ? void() : SelectAttacker(m, state, service);
+            if (is(u"SHGameAI.SHAIGlobalServiceSpaceDivision"))
+                return late ? void() : ShareRoom(m, state, service, services);
+            if (is(u"SHGameAI.SHAIGlobalServiceNavigation"))
+                return late ? void() : AllowSearches(m, service);
+            throw NotWritten("the turn of the service " + KindOf(m, service));
+        }
+
+        // 82A7B150, 82A7B1A8
+        void TickServices(ScriptMachine& m, EngineState& state, ScriptObject& services, bool late)
+        {
+            if (!Is(m, services, u"OurGameAI.AIServiceLayerSimple"))
+                throw NotWritten("other layers of services");
+            const ScriptArray& all = Field<ScriptArray>(m, services, u"m_ServiceBackup");
+            for (int32_t i = 0; i < all.count; i++)
+                TickService(m, state, The(m, At(all, i)), services, late);
+        }
+
+        // 82A759E8: settings of the brain's owner that replace some of a thing's own
+        void Override(ScriptMachine& m, ScriptObject& thought)
+        {
+            if (Field<ScriptArray>(m, thought, u"m_PropertyOverride").count > 0)
+                throw NotWritten("settings that a character gives to its behaviour");
+        }
+
+        // What m_Operation makes of the behaviours in a holder
+        enum Operation : uint8_t { kAll, kAllLeaving, kAllStaying, kWithFirst, kWithFirstLeaving, kInTurn, kFirstEnds };
+
+        ScriptObject* GameOf(ScriptMachine& m, EngineState& state)
+        {
+            ScriptObject* info = WorldInfo(state);
+            return info ? As(m, Field<ScriptObject*>(m, *info, u"Game"), u"SHGame.SHGameInfo") : nullptr;
+        }
+
+        // Function 320
+        void Begin(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+        {
+            uint8_t& life = Status(m, thought);
+            const auto settings = [&](std::initializer_list<const char16_t*> names) { // each for three difficulties; it tries again until there is a game
+                ScriptObject* game = GameOf(m, state);
+                for (const char16_t* name : names)
+                    if (game)
+                        std::copy_n(&Field<float>(m, thought, name), 3, &Field<float>(m, *game, name));
+                life = game ? kEnds : kBegins;
+            };
+            if (IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty")) // 82A776D8
+                life = kGoesOn;
+            else if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7B8B8
+            {
+                life = kGoesOn;
+                const ScriptArray& all = Field<ScriptArray>(m, thought, u"m_SubBehaviours");
+                CopyValue(*thought.type->by_name.at({ m.World().Names().Index(u"m_SubBehavioursForTicking"), 0 }), reinterpret_cast<std::byte*>(&Field<ScriptArray>(m, thought, u"m_SubBehavioursForTicking")),
+                          reinterpret_cast<const std::byte*>(&all));
+                if (const uint8_t how = Field<uint8_t>(m, thought, u"m_Operation"); (how == kWithFirst || how == kWithFirstLeaving) && all.count == 0)
+                    life = kEnds;
+            }
+            else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers")) // 82CD9018
+                settings({ u"m_ReceivedDamageMultiplierPlayer", u"m_ReceivedDamageMultiplierAIMelee", u"m_ReceivedDamageMultiplierAIThrown", u"m_ReceivedDamageMultiplierAIGunshot" });
+            else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers")) // 82CD90F0
+                settings({ u"m_WeaponDurabilityMultiplier" });
+            else
+                throw NotWritten("how " + KindOf(m, thought) + " begins");
+        }
+
+        // 82A7B9B8: a holder of behaviours, which have their turn at the same time or one after the other
+        void TickHolder(ScriptMachine& m, EngineState& state, ScriptObject& holder)
+        {
+            const uint8_t how = Field<uint8_t>(m, holder, u"m_Operation");
+            const ScriptArray& all = Field<ScriptArray>(m, holder, u"m_SubBehaviours");
+            ScriptArray& on = Field<ScriptArray>(m, holder, u"m_SubBehavioursForTicking");
+            const auto gone = [&](const ScriptArray& list, int32_t i) {
+                if (i >= list.count)
+                    throw ScriptError("the first behaviour of a holder without any");
+                return Status(m, The(m, At(list, i))) == kGone;
+            };
+            if (how > kFirstEnds)
+                return;
+            if (how == kInTurn || how == kFirstEnds)
+            {
+                for (bool next = true; next;)
+                {
+                    if (on.count <= 0)
+                        throw ScriptError("the first behaviour of a holder without any");
+                    TakeTurn(m, state, The(m, At(on, 0)));
+                    next = gone(on, 0);
+                    if (next)
+                        RemoveFromArray(ElementOf(m, holder, u"m_SubBehavioursForTicking"), on, 0, 1), next = on.count > 0;
+                }
+                if (on.count <= 0)
+                    Status(m, holder) = kEnds;
+                return;
+            }
+            for (int32_t i = 0; i < on.count; i++) // 82A82EC0
+                TakeTurn(m, state, The(m, At(on, i)));
+            if (how == kAllLeaving || how == kWithFirstLeaving) // 82A82F18
+                for (int32_t i = on.count; i-- > 0;)
+                    if (gone(on, i))
+                        RemoveFromArray(ElementOf(m, holder, u"m_SubBehavioursForTicking"), on, i, 1);
+            bool ends = false;
+            if (how == kAllLeaving)
+                ends = on.count == 0;
+            else if (how == kAllStaying)
+            {
+                int32_t count = 0;
+                for (int32_t i = 0; i < on.count; i++)
+                    count += gone(on, i);
+                ends = all.count == count;
+            }
+            else if (how != kAll)
+                ends = gone(all, 0);
+            if (ends)
+                Status(m, holder) = kEnds;
+        }
+
+        // Function 328
+        void Continue(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+        {
+            if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder"))
+                TickHolder(m, state, thought);
+            else if (!IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty") && !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers") &&
+                     !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers"))
+                throw NotWritten("how " + KindOf(m, thought) + " goes on");
+        }
+
+        // Function 324
+        void End(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+        {
+            if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7BB90
+            {
+                const uint8_t how = Field<uint8_t>(m, thought, u"m_Operation");
+                const ScriptArray& on = Field<ScriptArray>(m, thought, u"m_SubBehavioursForTicking");
+                for (int32_t i = 0; i < on.count && how <= kFirstEnds; i++)
+                {
+                    ScriptObject& one = The(m, At(on, i));
+                    if (how == kFirstEnds)
+                    {
+                        if (i > 0) // the others get one more turn
+                            TakeTurn(m, state, one);
+                        Finish(m, state, one);
+                    }
+                    else if (Status(m, one) == kEnds || Status(m, one) == kGoesOn)
+                        Finish(m, state, one);
+                }
+                if (how <= kFirstEnds)
+                    Empty(m, thought, u"m_SubBehavioursForTicking");
+            }
+            else if (!IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty") && !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers") &&
+                     !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers")) // 82A750A8
+                throw NotWritten("how " + KindOf(m, thought) + " ends");
+            Status(m, thought) = kGone;
+        }
+
+        // 82A79FE0: the main behaviour of a layer; the commands that it gives are for the layer below
+        void TickLayer(ScriptMachine& m, EngineState& state, ScriptObject& layer)
+        {
+            if (!IsJust(m, layer, u"OurGameAI.AITacticalLayerSimple"))
+                throw NotWritten("the turn of the layer " + KindOf(m, layer));
+            Override(m, layer);
+            ScriptObject& behaviour = Needed(m, layer, u"m_MainBehaviour");
+            Override(m, behaviour);
+            Continue(m, state, behaviour);
+        }
+    }
+
+    bool IsThere(ScriptMachine& m, ScriptObject& agent)
+    {
+        const auto exists = [&] { // 82CBAEA0
+            return Field<ScriptObject*>(m, agent, u"m_WrappedObject") && !Field<bool>(m, The(m, ActorOf(m, agent)), u"bPendingDelete");
+        };
+        if (IsJust(m, agent, u"SHGameAI.AIAgentPseudoActor"))
+            return true;
+        if (const bool attacks = IsJust(m, agent, u"SHGameAI.AIAgentAttacker"); attacks || IsJust(m, agent, u"SHGameAI.AIAgentPawn")) // 82CBB8B0
+        {
+            const bool lives = Field<uint8_t>(m, agent, u"m_AgentPawnType") == kPlayer || (exists() && Field<int32_t>(m, The(m, PersonOf(m, agent)), u"Health") > 0);
+            if (attacks && lives && Field<ScriptObject*>(m, agent, u"m_AttackAction")) // 82CBB2C0
+                throw NotWritten("whether an attack still goes on");
+            return lives && !attacks;
+        }
+        if (IsJust(m, agent, u"SHGameAI.AIAgentInteractCustomAction")) // 82CBB598
+        {
+            ScriptObject* user = Field<ScriptObject*>(m, agent, u"m_User");
+            return exists() && Field<uint8_t>(m, agent, u"m_InteractionId") == kCustomAction && user && IsThere(m, The(m, user));
+        }
+        if (IsJust(m, agent, u"SHGameAI.AIAgentInterestingPoint")) // 82CBB6D8
+            return exists() && Field<bool>(m, *ActorOf(m, agent), u"m_IsEnabled");
+        for (const char16_t* cls : { u"SHGameAI.AIAgentActor", u"SHGameAI.AIAgentDoor", u"SHGameAI.AIAgentInteract", u"SHGameAI.AIAgentZone", u"SHGameAI.AIAgentSpawningZone" })
+            if (IsJust(m, agent, cls))
+                return exists();
+        throw NotWritten("whether there still is what an agent stands for: " + KindOf(m, agent));
+    }
+
+    bool AreSame(ScriptMachine& m, ScriptObject& a, ScriptObject* b) { return b && IsSame(m, a, The(m, b)) && IsSame(m, *b, a); }
+
+    void Finish(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+    {
+        uint8_t& life = Status(m, thought);
+        if (life != kEnds && life != kGoesOn)
+        {
+            life = kGone;
+            return;
+        }
+        Override(m, thought);
+        End(m, state, thought);
+    }
+
+    void TakeTurn(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+    {
+        uint8_t& life = Status(m, thought);
+        if (life == kGone)
+            life = kBegins;
+        if (life == kBegins)
+            Override(m, thought), Begin(m, state, thought);
+        if (life == kGoesOn)
+            Override(m, thought), Continue(m, state, thought);
+        if (life == kEnds)
+            Finish(m, state, thought);
+    }
+
+    void TickBrain(ScriptMachine& m, EngineState& state, ScriptObject& brain)
+    {
+        TickLayer(m, state, Needed(m, brain, u"m_StrategicLayer")); // its commands go nowhere
+        ScriptObject &tactics = Needed(m, brain, u"m_TacticalLayer"), &actions = Needed(m, brain, u"m_ActionLayer");
+        TickLayer(m, state, tactics);
+        if (Field<ScriptArray>(m, tactics, u"m_TAICommandContainer").count > 0) // 82A79EF8, 82A7A068
+            throw NotWritten("the commands of a behaviour");
+        if (!IsJust(m, actions, u"OurGameAI.AIActionLayerSimpleMapping")) // 82A7A590
+            throw NotWritten("the turn of the layer " + KindOf(m, actions));
+        Override(m, actions);
+        if (Field<ScriptArray>(m, actions, u"m_InputCommands").count > 0 || Field<ScriptArray>(m, actions, u"m_ActionsBeingProcessed").count > 0)
+            throw NotWritten("the actions of a character");
+    }
+
+    void Think(ScriptMachine& m, EngineState& state, ScriptObject& manager)
+    {
+        // 82A75CC0
+        ScriptObject &services = Needed(m, manager, u"m_Services"), &brain = Needed(m, manager, u"m_Brain");
+        TickServices(m, state, services, false);
+        Override(m, brain);
+        if (!IsJust(m, brain, u"OurGameAI.AIBrain"))
+            throw NotWritten("the turn of the brain " + KindOf(m, brain));
+        TickBrain(m, state, brain);
+        TickServices(m, state, services, true);
+        ForgetLost(m, manager, u"m_ObjectAgents");
+        const ScriptArray& agents = Field<ScriptArray>(m, manager, u"m_ObjectAgents");
+        for (int32_t i = 0; i < agents.count; i++)
+            if (ScriptObject& agent = The(m, At(agents, i)); IsThere(m, agent))
+                TickAgent(m, state, agent, manager);
+    }
+}

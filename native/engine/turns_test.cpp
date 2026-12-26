@@ -309,7 +309,17 @@ int main()
         list(noises, u"m_Records").count = 0, yes(game, u"bConfigChanged") = true;
         Expect(refused([&] { turn(game, 0.5f); }), "nor are changed settings");
         yes(game, u"bConfigChanged") = false, in(game, u"m_AIManager") = &thing;
-        Expect(refused([&] { turn(game, 0.5f); }), "nor what characters think");
+        bool thought = false;
+        try
+        {
+            turn(game, 0.5f);
+        }
+        catch (const std::exception&) // this is no manager
+        {
+            thought = true;
+        }
+        Expect(thought, "the characters think too");
+        in(game, u"m_AIManager") = nullptr;
 
         // What glows
         ScriptObject &after = actor(u"SHGame.SHPostAsyncTicker"), &touched = make(u"SHGame.SHInteractionEffectManager");

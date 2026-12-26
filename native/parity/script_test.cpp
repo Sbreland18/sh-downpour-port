@@ -28,6 +28,7 @@
 #include "light_environments.h"
 #include "map_marks.h"
 #include "sequences.h"
+#include "thinking.h"
 #include "machine.h"
 #include "text.h"
 
@@ -45,6 +46,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <functional>
 #include <map>
 #include <memory>
 #include <random>
@@ -3941,13 +3943,215 @@ namespace
         }
 
         // Classes with work of their own in each frame, a few frames in a row, in states that the saved moments don't have.
+        // Requests, agents and behaviours for the manager of the artificial intelligence, which has none of its own in the snapshots
+        void MixThoughts(ScriptObject& manager, const std::function<std::byte*(ScriptObject&, const char16_t*)>& put)
+        {
+            const auto part = [&] { return float(Pick(1001)) * 0.001f; };
+            const float now = Native::Field<float>(m_machine, *Native::Steps::WorldInfo(m_engine), u"TimeSeconds");
+            const auto of = [&](const char16_t* cls) -> const std::vector<ScriptObject*>& { // those that only show what a class is like too
+                auto& all = m_examples[cls];
+                if (all.empty())
+                    for (const auto& [address, object] : m_by_address)
+                        if (object->type && m_program.IsA(object->type->id, m_program.Find(cls)) && m_to_guest.contains(object) && m_to_guest.at(object) == address)
+                            all.push_back(object);
+                return all;
+            };
+            const auto any = [&](const char16_t* cls) -> ScriptObject* {
+                const auto& all = of(cls);
+                return all.empty() ? nullptr : m_machine.Use(all[Pick(uint32_t(all.size()))]);
+            };
+            const auto there = [&](const char16_t* cls) -> ScriptObject* { // one that the level has
+                const auto& all = m_live[m_program.Find(cls)];
+                return all.empty() ? nullptr : m_machine.Use(all[Pick(uint32_t(all.size()))]);
+            };
+            const auto fill = [&](const Native::ObjectVariable& element, ScriptArray& list, int32_t count, const auto& make) {
+                const int32_t before = list.count;
+                Native::ResizeArray(element, list, std::max(before, count));
+                for (int32_t i = before; i < count; i++)
+                    reinterpret_cast<ScriptObject**>(list.data)[i] = make();
+            };
+            const auto list = [&](ScriptObject& to, const char16_t* name, int32_t count, const auto& make) {
+                ScriptArray& all = As<ScriptArray>(put(to, name));
+                fill(Native::ElementOf(m_machine, to, name), all, count, make);
+            };
+            const auto draw = [&](ScriptObject& to, const char16_t* name) {
+                const Native::ObjectVariable& v = *to.type->by_name.at({ m_world.Names().Index(name), 0 });
+                const Native::Members chance(m_machine, *v.structure, put(to, name));
+                chance.Get<float>(u"m_Value") = 2.0f * part(), chance.Get<float>(u"m_PM") = part(), chance.Get<bool>(u"m_TossOnce") = Pick(2), chance.Get<bool>(u"m_Tossed") = Pick(2), chance.Get<float>(u"m_TossedValue") = part();
+            };
+            const auto services = [&](const char16_t* cls) -> ScriptObject& {
+                const ScriptArray& all = Native::Field<ScriptArray>(m_machine, *Native::Field<ScriptObject*>(m_machine, manager, u"m_Services"), u"m_ServiceBackup");
+                for (int32_t i = 0; i < all.count; i++)
+                    if (ScriptObject* one = Native::Steps::As(m_machine, reinterpret_cast<ScriptObject**>(all.data)[i], cls))
+                        return *one;
+                throw Native::ScriptError("a service that is not there");
+            };
+            static constexpr const char16_t* kAgents[] = { u"SHGameAI.AIAgentPawn", u"SHGameAI.AIAgentZone", u"SHGameAI.AIAgentPseudoActor", u"SHGameAI.AIAgentActor" };
+            const auto agent = [&]() -> ScriptObject* { // the title has none of its own
+                const char16_t* cls = kAgents[Pick(4)];
+                ScriptObject* one = there(cls);
+                return one && Pick(8) ? one : any(cls);
+            };
+
+            // The same for requests, of all kinds
+            static constexpr const char16_t* kOthers[] = { u"SHGameAI.AIAgentDoor", u"SHGameAI.AIAgentInteract", u"SHGameAI.AIAgentInteractCustomAction", u"SHGameAI.AIAgentInterestingPoint", u"SHGameAI.AIAgentAttacker", u"SHGameAI.AIAgentSpawningZone" };
+            const auto anybody = [&]() -> ScriptObject* { return Pick(3) ? agent() : any(kOthers[Pick(6)]); };
+            for (const char16_t* cls : kOthers)
+                for (ScriptObject* one : of(cls))
+                {
+                    const auto has = [&](const char16_t* name) { return m_machine.Use(one)->type->by_name.contains({ m_world.Names().Index(name), 0 }); };
+                    As<ScriptObject*>(put(*one, u"m_WrappedObject")) = Pick(5) == 0 ? nullptr : there(has(u"m_ForLookAt") ? u"SHGame.InterestingPoint" : u"SHGame.SHPawn");
+                    if (has(u"m_InteractionId"))
+                        As<uint8_t>(put(*one, u"m_InteractionId")) = uint8_t(20 + Pick(2));
+                    if (has(u"m_User"))
+                        As<ScriptObject*>(put(*one, u"m_User")) = Pick(4) ? agent() : nullptr;
+                    if (has(u"m_AttackAction"))
+                        As<ScriptObject*>(put(*one, u"m_AttackAction")) = Pick(3) ? nullptr : any(u"OurGameAI.AIAction");
+                }
+
+            // Whom an agent stands for: the player, or the only other body there is
+            for (ScriptObject* one : of(u"SHGameAI.AIAgentPawn"))
+                if (m_machine.Use(one)->type->id == m_program.Find(u"SHGameAI.AIAgentPawn") && (m_world.IsClassDefault(*one) || Pick(3) == 0))
+                {
+                    As<ScriptObject*>(put(*one, u"m_WrappedObject")) = Pick(3) ? m_world.Find(u"SHGame.Default__SHPawn") : there(u"SHGame.SHPawn");
+                    As<uint8_t>(put(*one, u"m_AgentPawnType")) = uint8_t(Pick(3));
+                }
+
+            // People, things and places
+            list(manager, u"m_ObjectAgents", Native::Field<ScriptArray>(m_machine, manager, u"m_ObjectAgents").count + int32_t(Pick(4)), agent);
+            for (const char16_t* cls : { u"SHGameAI.AIAgentPawn", u"SHGameAI.AIAgentZone", u"SHGameAI.AIAgentActor" })
+                for (ScriptObject* one : m_live[m_program.Find(cls)])
+                    if (ScriptObject* actor = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(one), u"m_WrappedObject"); actor && m_machine.Use(actor)->type)
+                    {
+                        if (Pick(5) == 0)
+                            As<bool>(put(*actor, u"bPendingDelete")) = true;
+                        if (Native::Steps::Is(m_machine, *one, u"SHGameAI.AIAgentPawn"))
+                        {
+                            As<uint8_t>(put(*one, u"m_AgentPawnType")) = uint8_t(Pick(3));
+                            As<float>(put(*one, u"m_SphereOfInfluenceRecalculationTime")) = now + (Pick(3) ? -part() : part());
+                            if (Pick(4) == 0)
+                                As<int32_t>(put(*actor, u"Health")) = int32_t(Pick(3)) - 1;
+                            if (ScriptObject* controller = Native::Field<ScriptObject*>(m_machine, *actor, u"Controller"); controller && Pick(4) == 0)
+                                As<bool>(put(*controller, u"bIsPlayer")) = Pick(2);
+                        }
+                    }
+            const ScriptObject* somebody = there(u"SHGame.SHPawn");
+            for (ScriptObject* area : m_live[m_program.Find(u"SHGameAI.SHAISphereOfInfluence")])
+            {
+                m_machine.Use(area);
+                As<bool>(put(*area, u"m_IsEnabled")) = Pick(5);
+                const int32_t kinds = int32_t(Pick(3));
+                ScriptArray& affected = As<ScriptArray>(put(*area, u"m_AffectedMonsters"));
+                Native::ResizeArray(Native::ElementOf(m_machine, *area, u"m_AffectedMonsters"), affected, kinds);
+                for (int32_t i = 0; i < kinds; i++)
+                    reinterpret_cast<ScriptObject**>(affected.data)[i] = Pick(4) ? m_world.Find(Pick(2) ? u"SHGame.SHPawn" : u"SHGame.SHPickup") : nullptr;
+                if (Pick(2))
+                {
+                    static constexpr const char16_t* kShapes[] = { u"SHGameAI.SHAIAreaCoveringSphere", u"SHGameAI.SHAIAreaCoveringCylinder" };
+                    ScriptObject& shape = *any(kShapes[Pick(2)]);
+                    As<ScriptObject*>(put(*area, u"m_AreaCovering")) = &shape;
+                    As<float>(put(shape, u"m_Radius")) = 200.0f * part();
+                    if (shape.type->by_name.contains({ m_world.Names().Index(u"m_Height"), 0 }))
+                        As<float>(put(shape, u"m_Height")) = 200.0f * part();
+                    if (somebody)
+                    {
+                        const Native::Vector& at = *reinterpret_cast<const Native::Vector*>(somebody->data + somebody->type->by_name.at({ m_world.Names().Index(u"Location"), 0 })->offset);
+                        As<Native::Vector>(put(*area, u"Location")) = { at.x + 200.0f * (part() - 0.5f), at.y + 200.0f * (part() - 0.5f), at.z + 200.0f * (part() - 0.5f) };
+                    }
+                }
+                else if (ScriptObject* shape = Native::Field<ScriptObject*>(m_machine, *area, u"m_AreaCovering"); shape && somebody && Pick(2))
+                    if (ScriptObject* volume = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(shape), u"m_CoveringVolume"))
+                        list(*m_machine.Use(volume), u"Touching", Native::Field<ScriptArray>(m_machine, *volume, u"Touching").count + 1, [&] { return const_cast<ScriptObject*>(somebody); });
+            }
+
+            // Requests. Some are answered already.
+            const auto requests = [&](const char16_t* cls, uint32_t open) {
+                for (ScriptObject* one : of(cls))
+                    As<uint8_t>(put(*m_machine.Use(one), u"m_Status")) = uint8_t(Pick(open) ? 0 : 1 + Pick(2));
+            };
+            for (const char16_t* cls : { u"SHGameAI.SHAIServiceRequestGroupAttacker", u"SHGameAI.SHAIServiceRequestGroupPosition", u"SHGameAI.AIRequestPath", u"SHGameAI.SHAIServiceRequestReserve", u"SHGameAI.SHAIServiceRequestSynchronizedCommands", u"SHGameAI.SHAIServiceRequestInformation", u"SHGameAI.SHAIServiceRequestAllowedInteractions" })
+                requests(cls, 4);
+            for (ScriptObject* one : of(u"SHGameAI.SHAIServiceRequestGroupBase"))
+                As<ScriptObject*>(put(*one, u"m_Me")) = anybody(), As<ScriptObject*>(put(*one, u"m_Enemy")) = Pick(3) ? nullptr : anybody();
+            for (ScriptObject* one : of(u"SHGameAI.SHAIServiceRequestGroupAttacker"))
+            {
+                As<float>(put(*one, u"m_WeightBase")) = part() - 0.3f, As<float>(put(*one, u"m_WeightIncrementPerSecond")) = part() - 0.3f, As<float>(put(*one, u"m_WeightMax")) = 2.0f * part(), As<bool>(put(*one, u"m_ForcedChange")) = Pick(2);
+                draw(*one, u"m_ExclusiveTimeWhenSelected"), draw(*one, u"m_TimeAfterExclusive");
+            }
+            const auto other = [&] { return any(Pick(2) ? u"SHGameAI.SHAIServiceRequestReserve" : u"SHGameAI.SHAIServiceRequestInformationEntities"); };
+            const auto groups = [&](ScriptObject& service, const char16_t* name, const char16_t* inner, const char16_t* cls) {
+                list(service, u"m_NewRequests", int32_t(Pick(3)), [&] { return Pick(5) ? any(cls) : other(); });
+                ScriptArray& all = As<ScriptArray>(put(service, name));
+                Native::ResizeArray(Native::ElementOf(m_machine, service, name), all, int32_t(Pick(4)));
+                for (int32_t i = 0; i < all.count; i++)
+                {
+                    const Native::Members group = Native::InList(m_machine, service, name, all, i);
+                    fill(group.ElementOf(inner), group.Get<ScriptArray>(inner), 1 + int32_t(Pick(3)), [&] { return any(cls); });
+                    if (cls[std::char_traits<char16_t>::length(cls) - 1] == u'r')
+                        group.Get<float>(u"m_LastTimeStamp") = now - 3.0f * part(), group.Get<float>(u"m_ExclusiveTime") = part() - 0.5f, group.Get<float>(u"m_NormalTime") = 2.0f * part(), group.Get<bool>(u"m_UpdateNeeded") = Pick(2), group.Get<bool>(u"m_Forced") = Pick(2);
+                }
+            };
+            ScriptObject &attack = services(u"SHGameAI.SHAIGlobalServiceAttackerSelection"), &room = services(u"SHGameAI.SHAIGlobalServiceSpaceDivision"), &memory = services(u"SHGameAI.SHAIGlobalServiceMemory"), &ways = services(u"SHGameAI.SHAIGlobalServiceNavigation");
+            if (Pick(4))
+                groups(attack, u"m_AttackerRequests", u"m_GroupAttackerRequests", u"SHGameAI.SHAIServiceRequestGroupAttacker");
+            As<ScriptObject*>(put(attack, u"m_ActiveAttacker")) = Pick(5) ? anybody() : nullptr, As<float>(put(attack, u"m_StartingTime")) = now - 2.0f * part();
+            if (Pick(2))
+                groups(room, u"m_PositionRequests", u"m_GroupPositionRequests", u"SHGameAI.SHAIServiceRequestGroupPosition");
+            As<bool>(put(room, u"m_ForcedUpdate")) = Pick(3) == 0;
+            for (ScriptObject* one : m_live[m_program.Find(u"SHGameAI.SHAIGroupSpaceDivisionNonmovables")])
+                As<float>(put(*m_machine.Use(one), u"m_NextRecalculationTime")) = now + part() - 0.1f;
+            list(ways, u"m_Requests", int32_t(Pick(5)), [&] { return any(u"SHGameAI.AIRequestPath"); });
+            As<int32_t>(put(ways, u"m_MaxPathFinds")) = int32_t(Pick(4));
+            for (ScriptObject* one : of(u"SHGameAI.AIRequestPath"))
+                As<bool>(put(*one, u"m_Suspended")) = true;
+            list(memory, u"m_Reservation", int32_t(Pick(5)), [&] { return any(u"SHGameAI.SHAIServiceRequestReserve"); });
+            list(memory, u"m_SynchroRequest", int32_t(Pick(3)), [&] { return any(u"SHGameAI.SHAIServiceRequestSynchronizedCommands"); });
+            for (ScriptObject* one : of(u"SHGameAI.SHAIServiceRequestSynchronizedCommands"))
+            {
+                const Native::Members together(m_machine, *one->type->by_name.at({ m_world.Names().Index(u"m_Commands"), 0 })->structure, put(*one, u"m_Commands"));
+                Native::ResizeArray(together.ElementOf(u"m_Commands"), together.Get<ScriptArray>(u"m_Commands"), int32_t(Pick(4)));
+                for (int32_t i = 0; i < together.Get<ScriptArray>(u"m_Commands").count; i++)
+                    together.InList(u"m_Commands", i).Inside(u"m_Command").Get<uint8_t>(u"m_Status") = uint8_t(Pick(3) ? 0 : Pick(5));
+            }
+
+            // Behaviours
+            ScriptObject& brain = *Native::Field<ScriptObject*>(m_machine, manager, u"m_Brain");
+            ScriptObject& holder = *Native::Field<ScriptObject*>(m_machine, *Native::Field<ScriptObject*>(m_machine, brain, u"m_TacticalLayer"), u"m_MainBehaviour");
+            As<uint8_t>(put(holder, u"m_Operation")) = uint8_t(Pick(9)), As<uint8_t>(put(holder, u"m_Status")) = uint8_t(Pick(3) ? 2 : 1 + Pick(4));
+            const ScriptArray& all = Native::Field<ScriptArray>(m_machine, holder, u"m_SubBehaviours");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                ScriptObject& one = *m_machine.Use(reinterpret_cast<ScriptObject**>(all.data)[i]);
+                As<uint8_t>(put(one, u"m_Status")) = uint8_t(Pick(6));
+                for (const Native::ObjectVariable& v : one.type->variables)
+                    for (uint32_t k = 0; k < v.count; k++)
+                        reinterpret_cast<float*>(put(one, std::u16string(m_world.Names().Text(v.name)).c_str()))[k] = part();
+            }
+            const auto some = [&](ScriptObject& whose, const char16_t* name, int32_t count, ScriptObject* first) {
+                ScriptArray& list = As<ScriptArray>(put(whose, name));
+                Native::ResizeArray(Native::ElementOf(m_machine, whose, name), list, count + (first != nullptr));
+                for (int32_t i = 0; i < list.count; i++)
+                    reinterpret_cast<ScriptObject**>(list.data)[i] = i < count ? reinterpret_cast<ScriptObject**>(all.data)[i] : first;
+                if (first && count && Pick(2))
+                    std::swap(reinterpret_cast<ScriptObject**>(list.data)[0], reinterpret_cast<ScriptObject**>(list.data)[count]);
+            };
+            const auto amount = [&] { return int32_t(Pick(12) && all.count ? 1 + Pick(uint32_t(all.count)) : 0); };
+            ScriptObject* const inner = Pick(2) ? m_world.Find(u"OurGameAI.Default__AIBehaviourBehaviourHolder") : nullptr; // a holder in the holder, which also begins and ends
+            some(holder, u"m_SubBehavioursForTicking", amount(), inner);
+            if (inner)
+            {
+                As<uint8_t>(put(*inner, u"m_Operation")) = uint8_t(Pick(9)), As<uint8_t>(put(*inner, u"m_Status")) = uint8_t(Pick(6));
+                some(*inner, u"m_SubBehaviours", amount(), nullptr), some(*inner, u"m_SubBehavioursForTicking", amount(), nullptr);
+            }
+        }
+
         void RunTurns(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
-            enum Way { kDoor, kPlaceAtDoor, kSmashable, kUltraviolet, kAction, kGame, kGlow, kEnd, kWays };
+            enum Way { kDoor, kPlaceAtDoor, kSmashable, kUltraviolet, kAction, kGame, kGlow, kEnd, kThoughts, kWays };
             static constexpr const char* kNames[] = { "the turns of doors", "the turns of places at doors", "the turns of things to smash", "the turns of things in ultraviolet light",
-                                                      "the turns of actions in use", "the turns of the game", "the turns of what glows", "the end of a turn" };
+                                                      "the turns of actions in use", "the turns of the game", "the turns of what glows", "the end of a turn", "how characters think" };
             static constexpr const char16_t* kClasses[] = { u"SHGame.Door", u"SHGame.SHNavigationPointDoor", u"SHGame.SmashableActor", u"SHGame.SHUVLightActor",
-                                                             u"SHGame.ActionPoint2", u"SHGame.SHGameInfo", u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker" };
+                                                             u"SHGame.ActionPoint2", u"SHGame.SHGameInfo", u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker", u"SHGameAI.SHAIManager" };
             constexpr uint32_t kMapTime = 0x837D7720; // 82ACED98: lfs f0,30496(r9)
             uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
             std::map<std::string, uint32_t> reasons[kWays];
@@ -3960,7 +4164,7 @@ namespace
                 uint32_t way = 0;
                 while (way < kWays && !is(*object, kClasses[way]))
                     way++;
-                if (way == kWays || (m_only.size() > 6 && std::string(kNames[way]).find(m_only.substr(6)) == std::string::npos))
+                if (way == kWays || (way == kThoughts && object != m_engine.thoughts) || (m_only.size() > 6 && std::string(kNames[way]).find(m_only.substr(6)) == std::string::npos))
                     continue;
                 const uint32_t at = address;
                 for (uint32_t i = 0; i < (way < kAction ? 4 : way == kAction ? 1 : 40) * m_rounds; i++, round++)
@@ -4088,7 +4292,8 @@ namespace
                     }
                     if (way == kGame)
                     {
-                        As<ScriptObject*>(put(o, u"m_AIManager")) = nullptr;
+                        if (Pick(2))
+                            As<ScriptObject*>(put(o, u"m_AIManager")) = nullptr;
                         if (ScriptObject* maps = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"MapWorker")))
                             As<float>(put(*maps, u"UpdateDelay")) = 0.5f + part();
                         map_time = part();
@@ -4253,6 +4458,8 @@ namespace
                                 one.Get<ScriptObject*>(u"m_Effect") = glows[size_t(used++)];
                         }
                     }
+                    if (way == kThoughts)
+                        MixThoughts(o, put);
                     if (way == kEnd && m_engine.entities)
                     {
                         const ScriptArray& people = Native::Field<ScriptArray>(m_machine, *m_engine.entities, u"m_Pawns");
@@ -4329,7 +4536,10 @@ namespace
                             }
                             if (way == kUltraviolet)
                                 Native::Field<float>(m_machine, o, u"UVLightIntensity") = light[k], Native::Field<float>(m_machine, o, u"UVLightVisibility") = visible[k];
-                            Native::TickActor(m_machine, m_engine, o, seconds);
+                            if (way == kThoughts)
+                                Native::Think(m_machine, m_engine, o);
+                            else
+                                Native::TickActor(m_machine, m_engine, o, seconds);
                         }
                     };
                     const auto original = [&]() -> uint32_t {
@@ -4361,7 +4571,7 @@ namespace
                                 Write32(offset(o, u"UVLightIntensity"), std::bit_cast<uint32_t>(light[k])), Write32(offset(o, u"UVLightVisibility"), std::bit_cast<uint32_t>(visible[k]));
                             PPCContext& ctx = NewContext();
                             ctx.r3.u64 = at, ctx.f1.f64 = double(seconds), ctx.r5.u64 = 2;
-                            failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(at) + 380)));
+                            failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), way == kThoughts ? 0x82CDA580 : Read32(Read32(at) + 380)));
                         }
                         return failed;
                     };
@@ -5811,6 +6021,7 @@ namespace
         std::unordered_map<const ScriptObject*, std::string> m_state_before;
         std::vector<ScriptObject*> m_reached_objects;
         std::map<Native::DefinitionId, std::vector<ScriptObject*>> m_live; // by class
+        std::map<std::u16string, std::vector<ScriptObject*>> m_examples; // by class, with the default objects
     };
 }
 
