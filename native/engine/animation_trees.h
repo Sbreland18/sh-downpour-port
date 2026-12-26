@@ -13,6 +13,9 @@ namespace Native
     void StopAnimation(ScriptMachine& m, ScriptObject& node);
     // 82A9E098: a node and all below it, but for what stages carry.
     std::vector<ScriptObject*> NodesBelow(ScriptMachine& m, ScriptObject* node);
+    // 82AA0A30: nothing below a branch of the body leads back to a stage any more. 82AA0930: all free places below it do.
+    void TakeOffStage(ScriptMachine& m, ScriptObject& node, int32_t branch);
+    void PutOnStage(ScriptMachine& m, ScriptObject& node, int32_t branch);
     // 824E95B8: what the start of every node begins with.
     void StartAnyNode(ScriptMachine& m, ScriptObject& mesh, ScriptObject& node);
     // Function 316: what one node does then.

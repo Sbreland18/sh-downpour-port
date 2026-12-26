@@ -23,29 +23,6 @@ namespace Native
             return mesh && As(m, Field<ScriptObject*>(m, *mesh, u"Owner"), person) ? mesh : nullptr;
         }
 
-        // 82A8A930: all states that can be reached from the first one of a graph
-        std::vector<ScriptObject*> StatesOf(ScriptMachine& m, ScriptObject& graph)
-        {
-            const int32_t tag = ++Field<int32_t>(m, graph, u"m_TraverseTag");
-            std::vector<ScriptObject*> all{ &graph };
-            const auto add = [&](ScriptObject* one) {
-                if (one && Field<int32_t>(m, *one, u"m_TraverseTag") != tag)
-                    Field<int32_t>(m, *one, u"m_TraverseTag") = tag, all.push_back(one);
-            };
-            for (size_t i = 0; i < all.size(); i++)
-                if (Is(m, *all[i], u"OurGameAnim.AnimStateVolatile"))
-                {
-                    const ScriptArray& next = Field<ScriptArray>(m, *all[i], u"m_OutputStates");
-                    for (int32_t k = 0; k < next.count; k++)
-                        add(At(next, k));
-                }
-                else if (Is(m, *all[i], u"OurGameAnim.AnimStateTransition"))
-                    add(Field<ScriptObject*>(m, *all[i], u"m_NextState"));
-                else if (Is(m, *all[i], u"OurGameAnim.AnimGraph"))
-                    add(Field<ScriptObject*>(m, *all[i], u"m_InitialState"));
-            return all;
-        }
-
         // Function 304 of a state
         void Join(ScriptMachine& m, ScriptObject& state, ScriptObject& stage)
         {
@@ -212,6 +189,28 @@ namespace Native
                 return EnterLocomotion(m, state);
             throw NotWritten("the beginning of an " + std::string(cls.begin() + ptrdiff_t(cls.find(u'.') + 1), cls.end()));
         }
+    }
+
+    std::vector<ScriptObject*> StatesOf(ScriptMachine& m, ScriptObject& graph)
+    {
+        const int32_t tag = ++Field<int32_t>(m, graph, u"m_TraverseTag");
+        std::vector<ScriptObject*> all{ &graph };
+        const auto add = [&](ScriptObject* one) {
+            if (one && Field<int32_t>(m, *one, u"m_TraverseTag") != tag)
+                Field<int32_t>(m, *one, u"m_TraverseTag") = tag, all.push_back(one);
+        };
+        for (size_t i = 0; i < all.size(); i++)
+            if (Is(m, *all[i], u"OurGameAnim.AnimStateVolatile"))
+            {
+                const ScriptArray& next = Field<ScriptArray>(m, *all[i], u"m_OutputStates");
+                for (int32_t k = 0; k < next.count; k++)
+                    add(At(next, k));
+            }
+            else if (Is(m, *all[i], u"OurGameAnim.AnimStateTransition"))
+                add(Field<ScriptObject*>(m, *all[i], u"m_NextState"));
+            else if (Is(m, *all[i], u"OurGameAnim.AnimGraph"))
+                add(Field<ScriptObject*>(m, *all[i], u"m_InitialState"));
+        return all;
     }
 
     ScriptObject* BranchNamed(ScriptMachine& m, ScriptObject& stage, ScriptName name)

@@ -16,6 +16,7 @@
 #include "animation_keys.h"
 #include "animation_poses.h"
 #include "animation_trees.h"
+#include "tree_copies.h"
 #include "poses.h"
 #include "fields.h"
 #include "machine.h"
@@ -313,6 +314,8 @@ namespace
                 RunPoses(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "start")
                 RunStarts(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "copy")
+                RunCopies(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "sequence")
                 RunSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             for (ScriptObject* o : m_defaults)
@@ -1353,7 +1356,11 @@ namespace
                         for (uint32_t k = 0; k < v.count; k++)
                             check(v, "parameter " + std::to_string(i), outer + Guest(v).offset + k * Guest(v).element_size, block.data + v.offset + size_t(k) * v.element_size);
             };
-            return Both(name, shown, self, round, why, native, original, results);
+            // The original does not set the places of a mesh's new nodes (RunCopies).
+            m_unset = name == "Engine.SkeletalMeshComponent.SetAnimTreeTemplate" ? u"Engine.SkeletalMeshComponent.AnimTickWeightsArray" : nullptr;
+            const int outcome = Both(name, shown, self, round, why, native, original, results);
+            m_unset = nullptr;
+            return outcome;
         }
 
         // The parameters in the original's memory, and the code that hands them over.
@@ -2320,6 +2327,71 @@ namespace
                 }
             for (const auto& [cls, kind] : kinds)
                 Report(cls.c_str(), kind.good, kind.bad, kind.left, kind.reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // Copies of all animation trees, and meshes that get one: that of their own template, another one or none.
+        void RunCopies(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const auto is = [&](const ScriptObject* o, const char16_t* cls) { return o->type && m_program.IsA(o->type->id, m_program.Find(cls)); };
+            std::vector<std::pair<uint32_t, ScriptObject*>> trees, meshes;
+            for (const auto& [address, o] : m_by_address)
+                if (o->type && !m_world.IsClassDefault(*o) && address == m_to_guest.at(o))
+                {
+                    if (is(o, u"Engine.AnimTree"))
+                        trees.emplace_back(address, o);
+                    if (is(o, u"Engine.SkeletalMeshComponent") && Read32(address + 496) && Read32(address + 76))
+                        meshes.emplace_back(address, o);
+                }
+            uint32_t round = 0;
+            uint32_t good[2] = {}, bad[2] = {}, left[2] = {};
+            std::map<std::string, uint32_t> reasons[2];
+            const auto run = [&](size_t what, uint32_t at, ScriptObject* object, uint32_t from, ScriptObject* tree) {
+                if (round % g_parts != g_part)
+                {
+                    round++;
+                    return;
+                }
+                m_shown = bad[what] ? m_show : 0;
+                g_running = "copies";
+                g_arena = kArena;
+                std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                m_random.seed(round);
+                g_runs++;
+                ScriptObject* const o = m_machine.Use(object);
+                const auto native = [&] {
+                    m_engine.search = int32_t(Read32(0x837B99EC));
+                    what == 0 ? void(Native::CopyTree(m_machine, m_engine, *o, nullptr)) : Native::GiveTree(m_machine, m_engine, *o, tree);
+                };
+                const auto original = [&] {
+                    PPCContext& ctx = NewContext();
+                    ctx.r3.u64 = at, ctx.r4.u64 = what == 0 ? 0xFFFFFFFFu : from, ctx.r5.u64 = 0;
+                    return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), what == 0 ? Read32(Read32(at) + 464) : 0x827118A0));
+                };
+                std::string why;
+                m_vectors = true;
+                m_unset = u"Engine.SkeletalMeshComponent.AnimTickWeightsArray"; // the original does not set the new ones
+                const int outcome = Both(what == 0 ? "copy of a tree" : "a tree for a mesh", tree ? Plain(tree->path) : "none", *o, round++, why, native, original, nullptr);
+                m_vectors = false;
+                m_unset = nullptr;
+                good[what] += outcome == 1, bad[what] += outcome == 0, left[what] += outcome < 0;
+                if (outcome < 0)
+                    reasons[what][why]++;
+            };
+            for (const auto& [at, o] : trees)
+                run(0, at, o, 0, o);
+            for (const auto& [at, o] : meshes)
+            {
+                const uint32_t own = Read32(at + 504);
+                run(1, at, o, 0, nullptr);
+                for (const auto& [from, tree] : trees)
+                    if (from == own || Read32(at + 508) == from || round % 2 == 0)
+                        run(1, at, o, from, tree);
+                    else
+                        round++;
+            }
+            const char* const names[] = { "copies of animation trees", "meshes that get an animation tree" };
+            for (size_t i = 0; i < 2; i++)
+                Report(names[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
         void Report(const char* what, uint32_t good, uint32_t bad, uint32_t left, const std::map<std::string, uint32_t>& reasons, uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong,
