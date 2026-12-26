@@ -54,7 +54,6 @@ int main()
     {
         const char* name;
         std::vector<Member> parameters;
-        bool answers;
     };
     const auto add = [&](Maker& maker, Builder& builder, const char* name, int32_t parent, std::vector<Member> variables = {}, std::vector<Function> functions = {}, int32_t object = 0) {
         if (!object)
@@ -118,7 +117,7 @@ int main()
     };
     add(g, more, "SHInventory_GadgetFlashUV", anything), add(g, more, "SHInventoryController", anything, { things("m_AttachPoints") }), add(g, more, "SHInventoryManager", anything, { things("m_Slots") });
     add(g, more, "SHPlayerPawn", anything, { { "m_InventoryController", "ObjectProperty", 0, anything }, { "m_InventoryManager", "ObjectProperty", 0, anything } },
-        { { "GetFlashUV", { { "IsInHand", "IntProperty", 0x100 }, result({ "ReturnValue", "ObjectProperty", 0, anything }) } } });
+        { { "GetFlashUV", { { "IsInHand", "IntProperty", kChanged }, result({ "ReturnValue", "ObjectProperty", 0, anything }) } } });
     if (!use(u"SHGame", g))
         return 1;
 
