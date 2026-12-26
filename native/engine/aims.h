@@ -1,0 +1,22 @@
+#pragma once
+// Where a person looks and aims, for the nodes of an animation tree that turn the head or a weapon there.
+
+#include "engine.h"
+
+namespace Native
+{
+    // Two angles: to the side and up.
+    struct Aim
+    {
+        float yaw = 0, pitch = 0;
+    };
+    // Where its person looks or aims, as the mesh or a bone of it sees it; straight ahead without a person.
+    Aim LookedAt(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Quaternion* turned); // for AnimNodeLook, in radians (function 448)
+    Aim AimedAt(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Quaternion* turned);  // for AnimNodeLookMulti, in degrees
+
+    // Lets a SHGame.AnimNodeLook or SHGame.AnimNodeLookMulti follow its person for `seconds` (function 440).
+    // `turned` is how the stage that the node is on turns the actor at this moment, or null.
+    void FollowLook(ScriptMachine& m, const EngineState& state, ScriptObject& node, float seconds, const Quaternion* turned);
+    // What a OurGameAnim.AnimNodeUVMulti shows.
+    Aim FollowAim(ScriptMachine& m, const EngineState& state, ScriptObject& node, float seconds, const Quaternion* turned);
+}

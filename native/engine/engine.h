@@ -4,6 +4,7 @@
 
 #include "collision_tree.h"
 #include "machine.h"
+#include "vector_math.h"
 
 #include <unordered_map>
 #include <vector>
@@ -39,10 +40,29 @@ namespace Native
         ScriptObject* bodies = nullptr; // an Engine.KMeshProps with the few bodies
     };
 
+    // How a bone is turned, where it is and how large, all as something else sees it.
+    struct BoneAtom
+    {
+        Quaternion turn{ 0, 0, 0, 1 };
+        Vector place;
+        float scale = 1.0f;
+    };
+
+    // What one of a mesh's levels of detail needs.
+    struct SkeletonDetail
+    {
+        std::vector<uint8_t> bones;                   // in order
+        std::vector<std::vector<uint8_t>> of_weights; // with each of the other sets of weights
+        bool whole_weights = false;                   // those sets take the place of all of the mesh's own, not of a part of them
+    };
+
     // The bones of an Engine.SkeletalMesh.
     struct Skeleton
     {
         std::vector<ScriptName> bones;
+        std::vector<int32_t> parents;        // which bone carries each
+        std::vector<BoneAtom> rest;          // as that one sees it, before anything moves
+        std::vector<SkeletonDetail> details; // the first is the finest
         bool each_with_triangles = false; // some of its bones have triangles of their own to run into
     };
 
@@ -62,6 +82,7 @@ namespace Native
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
         std::unordered_map<const ScriptObject*, Skeleton> skeletons;
+        int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 
     // Time passes for an actor (function 380) while the game is not paused; false if it is not the actor's turn.

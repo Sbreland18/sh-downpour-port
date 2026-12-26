@@ -1,4 +1,5 @@
 #include "components.h"
+#include "poses.h"
 #include "sequences.h"
 #include "sounds.h"
 
@@ -299,17 +300,6 @@ namespace Native
             const float reach = Greatest(first, second);
             r.radius = r.radius - reach >= 0.0f ? reach : r.radius;
             now = r;
-        }
-
-        // 8271B728
-        int32_t BoneNamed(const EngineState& state, const ScriptObject* mesh, ScriptName name)
-        {
-            const auto it = state.skeletons.find(mesh);
-            if (it == state.skeletons.end())
-                throw NotWritten("the bones of a mesh");
-            const auto& all = it->second.bones;
-            const auto at = name.index || name.number ? std::find(all.begin(), all.end(), name) : all.end();
-            return at == all.end() ? -1 : int32_t(at - all.begin());
         }
 
         // 8270F928: where a bone is in the world. One that isn't there is at the world's own origin.
@@ -720,6 +710,17 @@ namespace Native
             AttachComponent(m, state, *c, &actor, ActorToWorld(m, actor));
             Add(m, actor, u"Components", *c);
         }
+    }
+
+    void PutInPlace(ScriptMachine& m, ScriptObject& c)
+    {
+        ScriptObject* const owner = OwnerOf(m, c);
+        if (!owner)
+            return;
+        if (Field<ScriptObject*>(m, c, u"AttachedToSkelComponent"))
+            throw NotWritten("the place of a mesh on another mesh's bone"); // 82707568
+        SetParent(m, c, Kind::Bones, ActorToWorld(m, *owner));
+        Place(m, c, Kind::Bones);
     }
 
     Matrix ActorToWorld(ScriptMachine& m, ScriptObject& actor)

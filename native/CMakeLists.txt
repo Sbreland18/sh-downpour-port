@@ -13,10 +13,16 @@ add_library(DownpourNative STATIC
     engine/films.cpp
     engine/input_sets.cpp
     engine/sounds.cpp
+    engine/aims.cpp
+    engine/animation_keys.cpp
+    engine/animation_poses.cpp
+    engine/animation_stages.cpp
+    engine/animation_trees.cpp
     engine/animations.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
     engine/components.cpp
+    engine/poses.cpp
     engine/engine_functions.cpp
     engine/level_start.cpp
     engine/world_checks.cpp
@@ -76,6 +82,12 @@ add_test(NAME native_input_sets COMMAND NativeInputSetsTest)
 add_executable(NativeComponentsTest engine/components_test.cpp)
 target_link_libraries(NativeComponentsTest PRIVATE DownpourNative)
 add_test(NAME native_components COMMAND NativeComponentsTest)
+add_executable(NativePosesTest engine/poses_test.cpp)
+target_link_libraries(NativePosesTest PRIVATE DownpourNative)
+add_test(NAME native_poses COMMAND NativePosesTest)
+add_executable(NativeAnimationTreesTest engine/animation_trees_test.cpp)
+target_link_libraries(NativeAnimationTreesTest PRIVATE DownpourNative)
+add_test(NAME native_animation_trees COMMAND NativeAnimationTreesTest)
 add_executable(NativeTreeTest engine/collision_tree_test.cpp)
 target_link_libraries(NativeTreeTest PRIVATE DownpourNative)
 add_test(NAME native_collision_tree COMMAND NativeTreeTest)

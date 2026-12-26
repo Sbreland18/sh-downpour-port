@@ -476,7 +476,8 @@ namespace Native
         std::vector<ScriptNode> arguments(parameter ? 2 : 1);
         if (parameter)
         {
-            if (f->parameters[0]->type != (parameter->op == Op::NameConstant ? VariableType::Name : parameter->op == Op::FloatConstant ? VariableType::Float : VariableType::Object) || (f->parameters[0]->flags & kOptional) != 0)
+            const VariableType wanted = f->parameters[0]->type == VariableType::Component ? VariableType::Object : f->parameters[0]->type;
+            if (wanted != (parameter->op == Op::NameConstant ? VariableType::Name : parameter->op == Op::FloatConstant ? VariableType::Float : VariableType::Object) || (f->parameters[0]->flags & kOptional) != 0)
                 throw ScriptError("an event with other parameters");
             arguments[0] = *parameter;
         }

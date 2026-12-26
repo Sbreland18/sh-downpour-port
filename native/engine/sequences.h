@@ -50,7 +50,7 @@ namespace Native::Steps
     ScriptObject** ObjectOf(ScriptMachine& m, EngineState& state, ScriptObject& variable, int32_t i); // the place of a variable's object; null when there are no more
     void Remember(ScriptMachine& m, ScriptObject& op, ScriptObject& actor); // that a step still does something with an actor
 
-    ScriptObject* WorldInfo(EngineState& state);
+    ScriptObject* WorldInfo(const EngineState& state);
     std::vector<ScriptObject*> Players(ScriptMachine& m, EngineState& state); // their controllers
 
     // What an action does that has nothing of its own: it calls a function in its targets.
