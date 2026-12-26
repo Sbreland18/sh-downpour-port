@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 
 namespace
@@ -424,7 +425,7 @@ int main()
                 std::byte none[8]{};
                 std::copy(numbers.begin(), numbers.end(), block);
                 if (numbers.size() == 0)
-                    *reinterpret_cast<bool*>(block) = at_once;
+                    std::memcpy(block, &at_once, sizeof(at_once));
                 machine.Call(film, *machine.FindFunction(film, machine.NameFrom(name)), reinterpret_cast<std::byte*>(block), none);
             };
             real(film, u"BlendOutTime") = 2, real(film, u"CurBlendOutTime") = 1, yes(film, u"bBlendingIn") = false;

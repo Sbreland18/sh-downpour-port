@@ -4,6 +4,7 @@
 #include "sequences.h"
 
 #include <bit>
+#include <cmath>
 
 namespace Native
 {

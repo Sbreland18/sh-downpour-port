@@ -8,6 +8,7 @@
 #include "text.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace Native
 {
