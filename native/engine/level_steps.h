@@ -23,6 +23,15 @@ namespace Native
     std::optional<bool> UpdateSceneStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);
     bool DeactivateSceneStep(ScriptMachine& m, ScriptObject& op, uint32_t function);
 
+    // Whether something is close enough and in front of somebody: closer than one distance within one angle, or than another within another
+    struct LookRange
+    {
+        float near_by, angle_near_by, further, angle_further, height;
+    };
+    bool IsInRange(const LookRange& range, const Vector& what, const Vector& eye, const Vector& ahead, bool flat); // 82B145A0; `flat`: 82B14398
+
+    ScriptObject* FirstPlayer(ScriptMachine& m, EngineState& state);                    // 82ADA550: the controller, if it is of this game's kind
+
     // material_values.cpp: a value that a material instance has of its own, and the scripts' functions for them
     void SetMaterialNumber(ScriptMachine& m, ScriptObject& material, ScriptName name, float value);                        // 824224B8
     void SetMaterialColour(ScriptMachine& m, ScriptObject& material, ScriptName name, const std::array<float, 4>& value);  // 82422398

@@ -2,6 +2,7 @@
 // they read and write (the original's USequence, USequenceOp, USequenceEvent and USequenceVariable).
 
 #include "sequences.h"
+#include "static_cameras.h"
 #include "world_checks.h"
 #include "text.h"
 
@@ -913,6 +914,7 @@ namespace Native
             switch (own)
             {
             case kNothing: return;
+            case 0x82C09238: EndCamera(m, state, op); [[fallthrough]]; // StaticCamera, then as below
             case 0: // 826D4858
             case 0x82C00350: // the same, for TogglePawn
                 if (Field<bool>(m, op, u"bAutoActivateOutputLinks"))
@@ -1187,6 +1189,19 @@ namespace Native
 
     // 826D63B8 (function 380 of a graph)
     // 826D9860, 826D96F0, 82BFEF70
+    void Steps::RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output)
+    {
+        std::vector<ScriptObject*> waiting; // 82B34D68: all of them are found before the first one happens
+        const ScriptArray& events = Field<ScriptArray>(m, actor, u"GeneratedEvents");
+        for (int32_t i = 0; i < events.count; i++)
+            if (ScriptObject* event = At(events, i); event && Is(m, *event, kind) && Field<bool>(m, *event, u"bEnabled"))
+                if (const int32_t most = Field<int32_t>(m, *event, u"MaxTriggerCount"); most == 0 || Field<int32_t>(m, *event, u"TriggerCount") < most)
+                    waiting.push_back(event);
+        const std::vector<int32_t> outputs{ output };
+        for (ScriptObject* event : waiting)
+            CheckActivate(m, state, *event, &actor, who, false, &outputs, false);
+    }
+
     void Steps::TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other)
     {
         if (!IsAwaited(m, event, other))

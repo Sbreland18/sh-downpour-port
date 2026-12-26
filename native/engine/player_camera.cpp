@@ -5,6 +5,7 @@
 #include "poses.h"
 #include "scalar_math.h"
 #include "sequences.h"
+#include "sounds.h"
 #include "world_checks.h"
 
 #include <cmath>
@@ -1223,6 +1224,86 @@ namespace Native
             Fire(Output(m, op, 0));
         }
     }
+
+    // 82B48FA8
+    void LookThrough(ScriptMachine& m, ScriptObject& camera, ScriptObject* actor, const Passage& how)
+    {
+        actor = As(m, actor, u"Engine.CameraActor");
+        if (!actor)
+            return;
+        ScriptArray& through = Field<ScriptArray>(m, camera, u"CameraActors");
+        if (through.count > 0)
+            if (const Members last = InList(m, camera, u"CameraActors", through, through.count - 1); last.Get<ScriptObject*>(u"CameraActor") == actor && last.Get<float>(u"TargetWeight") > 0.0f)
+                return;
+        InsertInArray(ElementOf(m, camera, u"CameraActors"), through, through.count, 1);
+        const Members now = InList(m, camera, u"CameraActors", through, through.count - 1);
+        now.Get<float>(u"TargetWeight") = 1.0f;
+        now.Get<ScriptObject*>(u"CameraActor") = actor;
+        if (Is(m, *actor, u"SHGame.SHCameraActor"))
+        {
+            now.Get<float>(u"BlendTime2Go") = Field<float>(m, *actor, u"BlendOutTimeFromPlayerCamera");
+            now.Get<float>(u"BlendExponent") = Field<float>(m, *actor, u"BlendOutExponent");
+            now.Get<uint8_t>(u"BlendType") = Field<bool>(m, *actor, u"bUseBlendOutType") ? Field<uint8_t>(m, *actor, u"BlendOutType") : 7;
+            now.Get<float>(u"HoldTime") = Field<float>(m, *actor, u"HoldTime");
+        }
+        else
+            now.Get<float>(u"BlendTime2Go") = how.seconds, now.Get<float>(u"BlendExponent") = how.exponent, now.Get<uint8_t>(u"BlendType") = how.kind;
+        ScriptObject* player = Field<ScriptObject*>(m, camera, u"PCOwner");
+        now.Get<bool>(u"bCinematicMode") = player && Field<bool>(m, *player, u"bCinematicMode");
+        Field<bool>(m, camera, u"bViewRotationCut") = true;
+        // 82B922A8: where it looks
+        const ScriptFunction* f = m.FindFunction(*actor, m.NameFrom(u"GetActorEyesViewPoint"));
+        if (!f || f->parameters.size() < 2)
+            throw ScriptError("a camera that does not know where it looks");
+        const uint32_t at = f->parameters[1]->offset;
+        m.Event(*actor, *f, [&](std::byte* values) { *reinterpret_cast<Rotator*>(values + at) = Field<Rotator>(m, camera, u"ViewRotationCut"); },
+            [&](const std::byte* values) { Field<Rotator>(m, camera, u"ViewRotationCut") = *reinterpret_cast<const Rotator*>(values + at); });
+        Inside(m, camera, u"ViewTarget").Get<ScriptObject*>(u"Target") = actor;
+    }
+
+    // 82B490F8
+    void LookAway(ScriptMachine& m, EngineState& state, ScriptObject& camera, ScriptObject* actor, const Passage& how)
+    {
+        actor = As(m, actor, u"Engine.CameraActor");
+        if (!actor)
+            return;
+        const ScriptArray& through = Field<ScriptArray>(m, camera, u"CameraActors");
+        const bool own = Is(m, *actor, u"SHGame.SHCameraActor");
+        for (int32_t i = 0; i < through.count; i++)
+        {
+            const Members one = InList(m, camera, u"CameraActors", through, i);
+            if (one.Get<ScriptObject*>(u"CameraActor") != actor || !(one.Get<float>(u"TargetWeight") > 0.0f))
+                continue;
+            one.Get<float>(u"TargetWeight") = 0.0f;
+            if (!own)
+            {
+                one.Get<float>(u"BlendTime2Go") = how.seconds, one.Get<uint8_t>(u"BlendType") = how.kind, one.Get<float>(u"BlendExponent") = how.exponent;
+                continue;
+            }
+            one.Get<float>(u"BlendTime2Go") = Field<float>(m, *actor, u"BlendInTimeToPlayerCamera");
+            one.Get<float>(u"BlendExponent") = Field<float>(m, *actor, u"BlendInExponent");
+            one.Get<uint8_t>(u"BlendType") = Field<bool>(m, *actor, u"bUseBlendInType") ? Field<uint8_t>(m, *actor, u"BlendInType") : 7;
+            if (Field<bool>(m, *actor, u"bResetPlayerCamera"))
+                if (ScriptObject* mode = ActiveMode(m, camera))
+                {
+                    const Rotator& as = Field<Rotator>(m, *actor, u"Rotation");
+                    constexpr float kDegree = 0x1.6c16c2p+7f;
+                    TurnMode(m, *mode, Field<bool>(m, *actor, u"bSetCameraActorAnglesToPlayerCamera")
+                        ? Rotator{ as.pitch, as.yaw, 0 }
+                        : Rotator{ WholeNumber(Field<float>(m, *actor, u"ResetPlayerCameraVerAngle") * kDegree), WholeNumber(Field<float>(m, *actor, u"ResetPlayerCameraHorAngle") * kDegree), 0 });
+                }
+            // 82B45050: what is heard while it turns
+            for (const char16_t* name : { u"TurnRight", u"TurnLeft", u"TurnUp", u"TurnDown", u"ZoomIn", u"ZoomOut" })
+                if (ScriptObject* sound = Field<ScriptObject*>(m, *actor, (std::u16string(u"AudioComponent_") + name).c_str()); sound && Field<ScriptObject*>(m, *sound, u"SoundCue") && Field<bool>(m, *sound, u"bWasPlaying") && !Field<bool>(m, *sound, u"bFinished"))
+                    HaltSound(m, state, *sound);
+        }
+    }
+
+    ScriptObject* PlayCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& camera, const CameraFilm& how)
+    {
+        return PlayFilm(m, state, camera, how.film, { .blend_in = how.blend_in, .blend_out = how.blend_out, .loops = how.loops, .lasts = how.lasts }, true);
+    }
+    void StopCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& film) { Stop(m, state, film, true); }
 
     void RegisterPlayerCamera(ScriptMachine& machine, EngineState& state)
     {

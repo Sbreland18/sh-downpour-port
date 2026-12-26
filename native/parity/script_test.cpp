@@ -274,7 +274,7 @@ namespace
                 m_shown = 0;
                 uint32_t good = 0, bad = 0;
                 std::string why;
-                const uint32_t rounds = f.parameters.empty() ? std::min(uint32_t(selves.size()), m_rounds) : f.IsNative() ? m_rounds * 10 : m_rounds;
+                const uint32_t rounds = f.parameters.empty() && !(f.IsNative() && Plain(m_program.Path(f.id)).starts_with("SHGame.Door.")) ? std::min(uint32_t(selves.size()), m_rounds) : f.IsNative() ? m_rounds * 10 : m_rounds;
                 for (uint32_t i = 0; i < rounds; i++)
                 {
                     g_runs++;
@@ -1488,6 +1488,10 @@ namespace
                                 t = t->parent;
                             As<ScriptObject*>(block.data + v.offset) = m_world.Refer(t->id.package, t->id.object);
                         }
+                        if ((name == "SHGame.Door.Save" || name == "SHGame.Door.Load") && Pick(8))
+                            for (ScriptObject* o : m_defaults)
+                                if (o->type->id == m_program.Find(u"SHGame.DoorSaveData"))
+                                    As<ScriptObject*>(block.data + v.offset) = o;
                         if (name == "Engine.Actor.Spawn")
                             ChooseToMake(i, v, block.data + v.offset);
                         Export(v, block.data + v.offset + size_t(k) * v.element_size, outer + Guest(v).offset + k * Guest(v).element_size);
@@ -1507,6 +1511,10 @@ namespace
                 return -1;
             }
 
+            std::vector<Put> puts;
+            if (name.starts_with("SHGame.Door.") && !m_world.IsClassDefault(self) && round % 4)
+                VaryDoor(self, puts);
+
             // Every other time a state is put on top of the present one first, so that there is something to go back to.
             const bool pushed = m_about_states && round % 2 && self.state && !name.ends_with("PushState") && !m_own_states.empty();
             const Native::ScriptFunction& push = m_machine.Function(m_program.Find(u"Core.Object.PushState"));
@@ -1525,11 +1533,13 @@ namespace
             }
 
             const auto native = [&] {
+                PutNatively(puts);
                 if (pushed)
                     m_machine.Call(self, push, push_block.data, nullptr, 2);
                 m_machine.Call(self, f, block.data, result ? result->data : nullptr, left_out);
             };
             const auto original = [&] {
+                PutInOriginal(puts);
                 const uint32_t failed = pushed ? CallOriginal(self, push, push_outer, push_code, result_at) : 0;
                 return failed ? failed : CallOriginal(self, f, outer, code, result_at);
             };
@@ -3152,6 +3162,85 @@ namespace
                 Report(names[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
+        // What a comparison changes on both sides before it begins
+        struct Put
+        {
+            ScriptObject* object;
+            const ObjectVariable* variable;
+            std::unique_ptr<Block> value;
+        };
+        void PutNatively(const std::vector<Put>& puts)
+        {
+            for (const Put& p : puts)
+            {
+                m_machine.Use(p.object);
+                for (uint32_t i = 0; i < p.variable->count; i++)
+                    Native::CopyValue(*p.variable, p.object->data + p.variable->offset + size_t(i) * p.variable->element_size, p.value->data + size_t(i) * p.variable->element_size);
+            }
+        }
+        void PutInOriginal(const std::vector<Put>& puts)
+        {
+            for (const Put& p : puts)
+            {
+                const auto& guest = Guest(*p.variable);
+                for (uint32_t i = 0; i < p.variable->count; i++)
+                {
+                    const uint32_t to = m_to_guest.at(p.object) + guest.offset + i * guest.element_size;
+                    if (p.variable->type != VariableType::Bool)
+                        std::memset(GuestMemory::Base() + to, 0, guest.element_size);
+                    Export(*p.variable, p.value->data + size_t(i) * p.variable->element_size, to);
+                }
+            }
+        }
+        // A door in any state, what may be done with it, and now and then the player near it
+        void VaryDoor(ScriptObject& door, std::vector<Put>& puts)
+        {
+            const auto put = [&](ScriptObject& o, const char16_t* name) -> std::byte* {
+                const ObjectVariable& v = *o.type->by_name.at({ m_world.Names().Index(name), 0 });
+                puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                return puts.back().value->data;
+            };
+            const auto part = [&] { return float(Pick(1001)) * 0.001f; };
+            const auto live = [&](const char16_t* cls) -> ScriptObject* {
+                const auto& all = m_live[m_program.Find(cls)];
+                ScriptObject* o = all.empty() ? nullptr : all[Pick(uint32_t(all.size()))];
+                return o && m_to_guest.contains(o) ? o : nullptr;
+            };
+            for (const char16_t* flag : { u"AllowCheck", u"AllowPeek", u"AllowOpen", u"AllowClose", u"AllowLock", u"AllowUnlock", u"WasChecked", u"PlayerInteracted", u"OpenToMin", u"UsedByPlayer", u"PeekingForward", u"IsPeeking", u"Autoclose" })
+                As<bool>(put(door, flag)) = Pick(2) != 0;
+            As<uint8_t>(put(door, u"WingState")) = uint8_t(Pick(3) ? 2 : Pick(4)), As<uint8_t>(put(door, u"LockState")) = uint8_t(Pick(2));
+            As<float>(put(door, u"AnimationProgress")) = part(), As<float>(put(door, u"AutocloseTimeout")) = part();
+            As<float>(put(door, u"TimeNotifyPlayDoorLatch")) = part(), As<float>(put(door, u"TimeNotifyPlayDoorClose")) = part(), As<float>(put(door, u"LastAnimTime")) = 2.0f * part();
+            As<ScriptObject*>(put(door, u"m_CurrInteraction")) = Pick(4) ? nullptr : live(u"SHGame.SHInteraction");
+            for (const char16_t* sound : { u"SoundLatch", u"SoundClose", u"SoundLock", u"SoundUnlock" })
+                if (Pick(2))
+                    As<ScriptObject*>(put(door, sound)) = Pick(4) ? live(u"Engine.SoundCue") : nullptr;
+            if (Pick(4) == 0) // one sound for two occasions
+            {
+                ScriptObject* const cue = live(u"Engine.SoundCue");
+                As<ScriptObject*>(put(door, u"SoundRelease")) = As<ScriptObject*>(put(door, Pick(2) ? u"SoundLock" : u"SoundUnlock")) = cue;
+            }
+            if (ScriptObject* mesh = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(&door), u"SkeletalMeshComponent"); mesh && m_to_guest.contains(mesh) && Pick(3) == 0) // one that leans
+            {
+                Native::Matrix& place = As<Native::Matrix>(put(*mesh, u"LocalToWorld"));
+                place = Native::Field<Native::Matrix>(m_machine, *m_machine.Use(mesh), u"LocalToWorld");
+                place.m[2][0] = part() * 0.3f, place.m[2][1] = part() * 0.3f;
+            }
+            for (const char16_t* sound : { u"AudioComponent", u"AudioComponentLatch", u"AudioComponentClose", u"AudioComponentRelease" }) // not made yet
+                if (Pick(6) == 0)
+                    As<ScriptObject*>(put(door, sound)) = nullptr;
+            if (ScriptObject* squeak = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(&door), u"SoundEffectDoorPeek"); squeak && m_to_guest.contains(squeak))
+                As<uint8_t>(put(*squeak, u"CurrentState")) = uint8_t(Pick(4)), As<float>(put(*squeak, u"StopTimeInterval")) = Pick(2) ? part() : 0.0f;
+            if (Pick(3))
+                for (ScriptObject* person : m_live[m_program.Find(u"SHGame.SHPlayerPawn")])
+                    if (m_to_guest.contains(person) && !m_world.IsClassDefault(*person))
+                    {
+                        const Native::Vector& at = Native::Field<Native::Vector>(m_machine, door, u"Location");
+                        const auto away = [&](float most) { return (2.0f * part() - 1.0f) * most; };
+                        As<Native::Vector>(put(*person, u"Location")) = { at.x + away(250.0f), at.y + away(250.0f), at.z + away(130.0f) };
+                    }
+        }
+
         // Marks on the player's map: out of the world, and in again, with what they say of themselves made up.
         void RunMarks(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
@@ -3203,9 +3292,13 @@ namespace
                         if (m_program.IsA(actor->type->id, m_program.Find(u"SHGame.SmashableActor")))
                             change(*actor, u"State", Pick(4));
                     }
+                    std::vector<Put> puts;
+                    if (i > 1 && m_program.IsA(actor->type->id, m_program.Find(u"SHGame.Door")))
+                        VaryDoor(*actor, puts), change(*o, u"bShowEvenNotUsedByPlayer", Pick(2));
                     const bool returns = Pick(3) == 0;
                     const auto native = [&] {
                         m_engine.search = int32_t(Read32(0x837A99EC));
+                        PutNatively(puts);
                         for (const auto& one : changes)
                             one(true);
                         Native::DetachComponent(m_machine, m_engine, *o, returns);
@@ -3213,6 +3306,7 @@ namespace
                             Native::AttachComponent(m_machine, m_engine, *o, actor, parent);
                     };
                     const auto original = [&] {
+                        PutInOriginal(puts);
                         for (const auto& one : changes)
                             one(false);
                         PPCContext& ctx = NewContext();
@@ -3439,12 +3533,6 @@ namespace
         // values at random, variables of the snapshot at its links, and something arriving at some of its inputs.
         void RunLooseSteps(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
-            struct Put
-            {
-                ScriptObject* object;
-                const ObjectVariable* variable;
-                std::unique_ptr<Block> value;
-            };
             const auto kind = [&](const char16_t* cls) { return m_program.Find(cls); };
             const auto variable = [&](const Native::ObjectType& type, const char16_t* name) -> const ObjectVariable* {
                 const auto it = type.by_name.find({ m_world.Names().Index(name), 0 });
@@ -3593,6 +3681,123 @@ namespace
                                 std::memcpy(set(*eye, u"Rotation"), turns, sizeof turns);
                             }
                     }
+                    std::vector<std::u16string> exits; // of a step whose template has no inputs and exits
+                    if (op->type->id == kind(u"SHGame.SeqAct_StaticCamera"))
+                    {
+                        const auto set = [&](ScriptObject& o, const char16_t* name) { return put(o, *variable(*o.type, name), false); };
+                        const auto inside = [&](std::byte* at, const ObjectVariable& v, const char16_t* name) { return at + variable(*v.structure, name)->offset; };
+                        const uint8_t state = uint8_t(Pick(3) ? 0 : Pick(6));
+                        As<uint8_t>(set(*op, u"State")) = state, As<uint8_t>(set(*op, u"PendingState")) = Pick(3) ? state : uint8_t(Pick(6)), As<uint8_t>(set(*op, u"Mode")) = uint8_t(state ? Pick(4) : 0);
+                        As<bool>(set(*op, u"bCaptureInput")) = Pick(12) == 0, As<bool>(set(*op, u"bHidePlayerPawn")) = Pick(2) != 0;
+                        As<float>(set(*op, u"AutoDeactivateDelay")) = Pick(2) ? float(Pick(20)) * 0.01f : 0.0f;
+                        const ObjectVariable& picture = *variable(*op->type, u"PostProcess");
+                        As<ScriptObject*>(inside(put(*op, picture, false), picture, u"Chain")) = nullptr;
+                        // A camera to look through, which another step may look through already
+                        ScriptObject *camera = live(kind(u"SHGame.SHPlayerCamera")), *through = live(kind(u"SHGame.SHCameraActor"));
+                        if (!through)
+                            for (ScriptObject* o : m_defaults)
+                                if (o->type->id == kind(u"SHGame.SHCameraActor") && m_to_guest.contains(o))
+                                    through = o;
+                        if (Pick(3) == 0)
+                            through = Pick(2) ? live(kind(u"Engine.Actor")) : nullptr;
+                        As<ScriptObject*>(set(*op, u"Observer")) = through;
+                        if (through && m_program.IsA(through->type->id, kind(u"SHGame.SHCameraActor")))
+                            for (const char16_t* name : { u"bUseBlendOutType", u"bUseBlendInType", u"bResetPlayerCamera", u"bSetCameraActorAnglesToPlayerCamera", u"BlendOutTimeFromPlayerCamera", u"BlendOutExponent", u"BlendOutType", u"BlendInType", u"BlendInTimeToPlayerCamera", u"BlendInExponent",
+                                                          u"HoldTime", u"ResetPlayerCameraHorAngle", u"ResetPlayerCameraVerAngle" })
+                                if (const ObjectVariable* v = variable(*through->type, name); v && Pick(2))
+                                    choose(choose, *v, put(*through, *v, false), 0);
+                        if (camera && through && Pick(2))
+                        {
+                            const ObjectVariable& v = *variable(*camera->type, u"CameraActors");
+                            ScriptArray& list = As<ScriptArray>(put(*camera, v, false));
+                            Native::ResizeArray(*v.element, list, int32_t(Pick(4)));
+                            for (int32_t i = 0; i < list.count; i++)
+                            {
+                                std::byte* const at = list.data + size_t(i) * v.element->element_size;
+                                for (const char16_t* number : { u"Weight", u"TargetWeight", u"BlendTime2Go" })
+                                    As<float>(at + variable(*v.element->structure, number)->offset) = float(Pick(3)) * 0.5f;
+                                As<ScriptObject*>(at + variable(*v.element->structure, u"CameraActor")->offset) = Pick(3) && m_program.IsA(through->type->id, kind(u"Engine.CameraActor")) ? through : nullptr;
+                            }
+                        }
+                        if (camera)
+                            As<bool>(set(*camera, u"bCameraStateFrozen")) = Pick(6) == 0;
+                        const auto part_of = [&](ScriptObject* o, const char16_t* name) { return o ? As<ScriptObject*>(o->data + variable(*o->type, name)->offset) : nullptr; };
+                        if (through && m_program.IsA(through->type->id, kind(u"SHGame.SHCameraActor")))
+                        {
+                            const int32_t turn[] = { int32_t(Pick(20000)), int32_t(Pick(60000)), int32_t(Pick(2)) * 100 };
+                            std::memcpy(set(*through, u"Rotation"), turn, sizeof turn);
+                            for (const char16_t* name : { u"AudioComponent_TurnRight", u"AudioComponent_TurnLeft", u"AudioComponent_TurnUp", u"AudioComponent_TurnDown", u"AudioComponent_ZoomIn", u"AudioComponent_ZoomOut" })
+                                if (ScriptObject* sound = Pick(3) ? nullptr : live(kind(u"Engine.AudioComponent")))
+                                {
+                                    As<ScriptObject*>(set(*through, name)) = sound;
+                                    As<bool>(set(*sound, u"bWasPlaying")) = Pick(3) != 0, As<bool>(set(*sound, u"bFinished")) = Pick(3) == 0;
+                                    As<ScriptObject*>(set(*sound, u"SoundCue")) = Pick(5) ? live(kind(u"Engine.SoundCue")) : nullptr;
+                                }
+                        }
+                        if (ScriptObject* player = live(kind(u"SHGame.SHPlayerController")))
+                            As<bool>(set(*player, u"bCinematicMode")) = Pick(2) != 0;
+                        // What the player's person is made of, for its fading
+                        if (ScriptObject *person = live(kind(u"SHGame.SHPlayerPawn")), *fading = part_of(person, u"DitherEffect"); fading && m_to_guest.contains(fading))
+                            for (ScriptObject* o : { fading, part_of(person, u"Mesh") })
+                                if (o && Pick(2))
+                                {
+                                    const ObjectVariable& v = *variable(*o->type, u"Materials");
+                                    ScriptArray& list = As<ScriptArray>(put(*o, v, false));
+                                    Native::ResizeArray(*v.element, list, int32_t(Pick(4)));
+                                    for (int32_t i = 0; i < list.count; i++)
+                                        reinterpret_cast<ScriptObject**>(list.data)[i] = live(kind(u"Engine.MaterialInstanceConstant"));
+                                }
+                        // Its films, and one that is under way
+                        const bool without = Pick(3) == 0;
+                        std::vector<std::u16string> films_named{ u"Film" };
+                        for (const char16_t* name : { u"EntryCameraAnims", u"LeaveCameraAnims" })
+                        {
+                            const ObjectVariable& v = *variable(*op->type, name);
+                            ScriptArray& list = As<ScriptArray>(put(*op, v, false));
+                            Native::ResizeArray(*v.element, list, without || Pick(2) ? 0 : int32_t(Pick(4)));
+                            for (int32_t i = 0; i < list.count; i++)
+                            {
+                                std::byte* const at = list.data + size_t(i) * v.element->element_size;
+                                As<ScriptObject*>(at + variable(*v.element->structure, u"CameraAnim")->offset) = Pick(5) ? live(kind(u"Engine.CameraAnim")) : nullptr;
+                                if (ScriptObject* film = As<ScriptObject*>(at + variable(*v.element->structure, u"CameraAnim")->offset); film && films_named.size() < 3)
+                                    films_named.push_back(m_world.Names().Text(As<Native::ScriptName>(film->data + variable(*film->type, u"Name")->offset)));
+                                for (const char16_t* number : { u"Duration", u"BlendInTime", u"BlendOutTime" })
+                                    As<float>(at + variable(*v.element->structure, number)->offset) = Pick(3) ? float(Pick(10)) * 0.1f : 0.0f;
+                            }
+                        }
+                        const ObjectVariable& films = *variable(*op->type, u"AnimData");
+                        std::byte* const under_way = put(*op, films, false);
+                        if (state && camera && Pick(2))
+                        {
+                            As<ScriptObject*>(inside(under_way, films, u"Camera")) = Pick(5) ? camera : nullptr;
+                            // Mostly one of the camera's own that wait to be used
+                            const ScriptArray& own = As<ScriptArray>(camera->data + variable(*camera->type, u"FreeAnims")->offset);
+                            ScriptObject* film = own.count && Pick(4) ? reinterpret_cast<ScriptObject**>(own.data)[Pick(uint32_t(own.count))] : live(kind(u"Engine.CameraAnimInst"));
+                            As<ScriptObject*>(inside(under_way, films, u"Inst")) = film;
+                            if (film)
+                                As<bool>(set(*film, u"bFinished")) = Pick(2) != 0;
+                            if (Pick(3) == 0) // with others to come
+                                Native::CopyValue(*variable(*films.structure, u"Stack"), inside(under_way, films, u"Stack"), puts[puts.size() - (film ? 3 : 2)].value->data);
+                            As<std::u16string>(inside(under_way, films, u"Group")) = Pick(2) ? u"Entry Anims" : u"Leave Anims", As<std::u16string>(inside(under_way, films, u"Name")) = Pick(3) ? u"Film" : u"";
+                        }
+                        // Its exits, in groups: when it shows and ends, and when films begin and end
+                        const ObjectVariable& groups = *variable(*op->type, u"Groups");
+                        ScriptArray& list = As<ScriptArray>(put(*op, groups, false));
+                        Native::ResizeArray(*groups.element, list, Pick(8) ? 3 : int32_t(Pick(3)));
+                        exits = { u"Activated", u"Finished" };
+                        for (int32_t i = 0; i < list.count; i++)
+                        {
+                            const auto part = [&](const char16_t* name) { return list.data + size_t(i) * groups.element->element_size + variable(*groups.element->structure, name)->offset; };
+                            As<std::u16string>(part(u"m_Name")) = i == 0 ? u"Camera" : (i == 1) == (Pick(4) != 0) ? u"entry anims" : u"Leave Anims";
+                            As<int32_t>(part(u"m_ILinksNum")) = i == 0 ? 2 : 0;
+                            As<int32_t>(part(u"m_OLinkFirst")) = i == 0 ? 0 : int32_t(exits.size());
+                            if (i)
+                                for (const std::u16string& film : films_named)
+                                    if (Pick(4))
+                                        exits.push_back(film + (Pick(2) ? u" Start" : u" start")), exits.push_back(film + u" Stop");
+                            As<int32_t>(part(u"m_OLinksNum")) = i == 0 ? int32_t(Pick(8) ? 2 : Pick(3)) : int32_t(exits.size()) - As<int32_t>(part(u"m_OLinkFirst"));
+                        }
+                    }
                     if (op->type->id == kind(u"SHGame.SeqAct_PlayerCamera"))
                     {
                         const auto modes = [&](const char16_t* parent) {
@@ -3726,12 +3931,20 @@ namespace
                     const ObjectVariable &inputs = *variable(*op->type, u"InputLinks"), &outputs = *variable(*op->type, u"OutputLinks"), &links = *variable(*op->type, u"VariableLinks");
                     {
                         std::byte* at = put(*op, inputs, true);
+                        if (!exits.empty())
+                            Native::ResizeArray(*inputs.element, As<ScriptArray>(at), 2);
                         const uint32_t count = uint32_t(As<ScriptArray>(at).count);
                         for (uint32_t i = 0; i < count; i++)
                             As<bool>(member(inputs, at, int32_t(i), u"bHasImpulse").second) = Pick(4) == 0;
                         if (count)
                             As<bool>(member(inputs, at, int32_t(Pick(count)), u"bHasImpulse").second) = true;
                         at = put(*op, outputs, true);
+                        if (!exits.empty())
+                        {
+                            Native::ResizeArray(*outputs.element, As<ScriptArray>(at), int32_t(exits.size()));
+                            for (size_t i = 0; i < exits.size(); i++)
+                                As<std::u16string>(member(outputs, at, int32_t(i), u"LinkDesc").second) = exits[i];
+                        }
                         if (const ObjectVariable* own = variable(*op->type, u"Indices"); own && Pick(2)) // a switch has more outputs than its class
                             if (const int32_t had = As<ScriptArray>(at).count; had > 0)
                             {
@@ -3781,6 +3994,15 @@ namespace
                         }
                     }
                     // Steps for people and places get some
+                    if (op->type->id == kind(u"SHGame.SeqAct_Door"))
+                        for (ScriptObject* donor : donors)
+                            if (const ObjectVariable* value = variable(*donor->type, u"ObjValue"))
+                            {
+                                ScriptObject* const door = Pick(10) == 0 ? thing() : live(kind(u"SHGame.Door"));
+                                As<ScriptObject*>(put(*donor, *value, false)) = door;
+                                if (door && m_program.IsA(door->type->id, kind(u"SHGame.Door")))
+                                    VaryDoor(*door, puts);
+                            }
                     const bool people = op->type->id == kind(u"SHGame.SeqAct_TogglePawn");
                     if (const bool places = op->type->id == kind(u"SHGame.SeqAct_AP2SetActiveComponent"); people || places)
                     {
@@ -3860,13 +4082,9 @@ namespace
                             As<float>(member(outputs, at_outputs, i, u"ActivateDelay").second) = 1000.0f + 10.0f * float(i);
                         }
                     const auto native = [&] {
+                        m_engine.cameras.clear();
                         m_machine.Use(op), m_machine.Use(graph), m_machine.Use(info);
-                        for (const Put& p : puts)
-                        {
-                            m_machine.Use(p.object);
-                            for (uint32_t i = 0; i < p.variable->count; i++)
-                                Native::CopyValue(*p.variable, p.object->data + p.variable->offset + size_t(i) * p.variable->element_size, p.value->data + size_t(i) * p.variable->element_size);
-                        }
+                        PutNatively(puts);
                         const auto list = [&](const char16_t* name) -> std::pair<const ObjectVariable&, ScriptArray&> {
                             const ObjectVariable& v = *variable(*graph->type, name);
                             return { *v.element, As<ScriptArray>(graph->data + v.offset) };
@@ -3887,17 +4105,7 @@ namespace
                     };
                     const auto original = [&] {
                         const uint32_t at = m_to_guest.at(op), g = m_to_guest.at(graph), time = m_to_guest.at(info) + 916, next = Allocate(64);
-                        for (const Put& p : puts)
-                        {
-                            const auto& guest = Guest(*p.variable);
-                            for (uint32_t i = 0; i < p.variable->count; i++)
-                            {
-                                const uint32_t to = m_to_guest.at(p.object) + guest.offset + i * guest.element_size;
-                                if (p.variable->type != VariableType::Bool)
-                                    std::memset(GuestMemory::Base() + to, 0, guest.element_size);
-                                Export(*p.variable, p.value->data + size_t(i) * p.variable->element_size, to);
-                            }
-                        }
+                        PutInOriginal(puts);
                         Write32(g + 260 + 4, 0), Write32(g + 236 + 4, 0);
                         Write32(next, at);
                         Write32(g + 224, next), Write32(g + 224 + 4, 1), Write32(g + 224 + 8, 16);

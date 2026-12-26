@@ -80,6 +80,9 @@ namespace Native::Steps
     void TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other);
     void TouchEnds(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other);
 
+    // Every event of a kind that waits at an actor and may still happen does, with this one exit. 82B34198 and its like
+    void RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output);
+
     // sequence_steps.cpp: the kinds of steps by the original's functions, or Missing
     void ActivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
     bool UpdateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);

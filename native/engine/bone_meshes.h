@@ -31,5 +31,8 @@ namespace Native
     void RenewParts(ScriptMachine& m, EngineState& state, ScriptObject& component);
     bool TakeOffMesh(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& part); // 82709C10; whether it hung there
 
+    // Function 324 of a node of its tree: it and those below that count for something begin now, if they have not yet. 824EA070
+    void BeginNode(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& node);
+
     void RegisterBoneMeshes(ScriptMachine& machine, EngineState& state);
 }

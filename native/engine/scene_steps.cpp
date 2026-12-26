@@ -2,11 +2,13 @@
 
 #include "ai_orders.h"
 #include "components.h"
+#include "doors.h"
 #include "level_steps.h"
 #include "player_camera.h"
 #include "poses.h"
 #include "scalar_math.h"
 #include "sequences.h"
+#include "static_cameras.h"
 #include "text.h"
 
 #include <cmath>
@@ -40,27 +42,7 @@ namespace Native
         // and 82B14398 for `flat`: the height counts only by itself.
         bool IsInRange(const Members& range, const Vector& what, const Vector& eye, const Vector& ahead, bool flat)
         {
-            const float x = what.x - eye.x, y = what.y - eye.y, z = what.z - eye.z;
-            if (flat && std::fabs(z) > range.Get<float>(u"m_MaxDistZ"))
-                return false;
-            const auto one = [](float length, Vector v) -> Vector {
-                if (length == 1.0f)
-                    return v;
-                if (length < 0x1.5798eep-27f)
-                    return {};
-                const float by = float(1.0 / std::sqrt(double(length)));
-                return { v.x * by, v.y * by, v.z * by };
-            };
-            const float far_flat = MulAdd(y, y, x * x), distance = flat ? far_flat : MulAdd(z, z, far_flat);
-            const float length = flat ? MulAdd(ahead.x, ahead.x, ahead.y * ahead.y) : MulAdd(ahead.z, ahead.z, MulAdd(ahead.x, ahead.x, ahead.y * ahead.y));
-            const Vector way = one(distance, { x, y, flat ? 0.0f : z }), look = one(length, { ahead.x, ahead.y, flat ? 0.0f : ahead.z });
-            float same = flat ? MulAdd(way.y, look.y, way.x * look.x) : MulAdd(way.x, look.x, MulAdd(way.z, look.z, way.y * look.y));
-            same = same < -1.0f ? -1.0f : !(same < 1.0f) ? 1.0f : same;
-            const float angle = float(Acos(same)) * 0x1.ca5dc2p+5f;
-            const float close = range.Get<float>(u"m_1stDistXY"), distant = range.Get<float>(u"m_2ndDistXY");
-            if (distance < close * close)
-                return angle < range.Get<float>(u"m_1stDefAngle") * 0.5f;
-            return distance < distant * distant && angle < range.Get<float>(u"m_2ndDefAngle") * 0.5f;
+            return Native::IsInRange({ range.Get<float>(u"m_1stDistXY"), range.Get<float>(u"m_1stDefAngle"), range.Get<float>(u"m_2ndDistXY"), range.Get<float>(u"m_2ndDefAngle"), range.Get<float>(u"m_MaxDistZ") }, what, eye, ahead, flat);
         }
 
         // 82C25A88: the player's lamp for traces, and whether it is in the hand
@@ -97,18 +79,8 @@ namespace Native
             ScriptObject* mesh = Field<ScriptObject*>(m, *component, u"SkeletalMesh");
             if (!mesh)
                 return;
-            const ScriptName name = m.NameFrom(u"ConeAndLight");
-            const ScriptArray& sockets = Field<ScriptArray>(m, *mesh, u"Sockets");
-            for (int32_t i = 0; i < sockets.count; i++)
-                if (ScriptObject* socket = At(sockets, i); socket && Field<ScriptName>(m, *socket, u"SocketName") == name)
-                {
-                    const int32_t bone = BoneNamed(state, mesh, Field<ScriptName>(m, *socket, u"BoneName"));
-                    if (bone < 0)
-                        return;
-                    const Matrix at = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *socket, u"RelativeRotation"), Field<Vector>(m, *socket, u"RelativeLocation")) * BoneInWorld(m, *component, bone);
-                    place = { at.m[3][0], at.m[3][1], at.m[3][2] }, ahead = Ahead(at.ToRotator());
-                    return;
-                }
+            if (Matrix at; SocketOnMesh(m, state, *component, u"ConeAndLight", at))
+                place = { at.m[3][0], at.m[3][1], at.m[3][2] }, ahead = Ahead(at.ToRotator());
         }
 
         // 82C0B890: Player or Capture2D is who has to look at Object.
@@ -404,12 +376,39 @@ namespace Native
         }
     }
 
+    bool IsInRange(const LookRange& range, const Vector& what, const Vector& eye, const Vector& ahead, bool flat)
+    {
+        const float x = what.x - eye.x, y = what.y - eye.y, z = what.z - eye.z;
+        if (flat && std::fabs(z) > range.height)
+            return false;
+        const auto one = [](float length, Vector v) -> Vector {
+            if (length == 1.0f)
+                return v;
+            if (length < 0x1.5798eep-27f)
+                return {};
+            const float by = float(1.0 / std::sqrt(double(length)));
+            return { v.x * by, v.y * by, v.z * by };
+        };
+        const float far_flat = MulAdd(y, y, x * x), distance = flat ? far_flat : MulAdd(z, z, far_flat);
+        const float length = flat ? MulAdd(ahead.x, ahead.x, ahead.y * ahead.y) : MulAdd(ahead.z, ahead.z, MulAdd(ahead.x, ahead.x, ahead.y * ahead.y));
+        const Vector way = one(distance, { x, y, flat ? 0.0f : z }), look = one(length, { ahead.x, ahead.y, flat ? 0.0f : ahead.z });
+        float same = flat ? MulAdd(way.y, look.y, way.x * look.x) : MulAdd(way.x, look.x, MulAdd(way.z, look.z, way.y * look.y));
+        same = same < -1.0f ? -1.0f : !(same < 1.0f) ? 1.0f : same;
+        const float angle = float(Acos(same)) * 0x1.ca5dc2p+5f;
+        const float close = range.near_by, distant = range.further;
+        if (distance < close * close)
+            return angle < range.angle_near_by * 0.5f;
+        return distance < distant * distant && angle < range.angle_further * 0.5f;
+    }
+
     bool ActivateSceneStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
         switch (function)
         {
         case 0x82C0B890: StartLooking(m, op); return true;
         case 0x82C10198: SwitchPeople(m, state, op); return true;
+        case 0x82C09180: AskForCamera(m, state, op); return true;
+        case 0x82BFDFA0: SwitchDoors(m, state, op); return true;
         case 0x82C12E38: ChooseParts(m, op); return true;
         case 0x82C0C230: LookForWords(m, op); return true;
         case 0x826E6DD0: // ForceGarbageCollection
@@ -425,6 +424,7 @@ namespace Native
         switch (function)
         {
         case 0x82C0BA08: return GoOnLooking(m, state, op, seconds);
+        case 0x82C09278: return KeepCamera(m, state, op, seconds);
         case 0x82C71F48: return WaitForTexts(m, state, op);
         case 0x826E6E70: return !state.clear_up; // ForceGarbageCollection
         default: return std::nullopt;

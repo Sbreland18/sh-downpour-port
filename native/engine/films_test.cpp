@@ -787,7 +787,17 @@ int main()
         Expect(refused([&] { StartSound(machine, state, *quiet); }) && refused([&] { HaltSound(machine, state, *quiet); }), "what is heard already is not written, and says so");
         Field<ScriptArray>(machine, *quiet, u"WaveInstances").count = 0;
         Field<ScriptDelegate>(machine, *quiet, u"__OnAudioFinished__Delegate").function = name(u"Ended");
-        Expect(refused([&] { HaltSound(machine, state, *quiet); }), "nor telling of its end");
+        bool nobody = false;
+        try
+        {
+            HaltSound(machine, state, *quiet);
+        }
+        catch (const ScriptError&)
+        {
+            nobody = true;
+        }
+        Expect(nobody, "telling of its end somebody who has no function for it");
+        Field<ScriptDelegate>(machine, *quiet, u"__OnAudioFinished__Delegate").function = {};
         yes(engine, u"bUseSound") = false;
         Expect(!MakeSound(machine, state, &ding, &bell, true, true) && !MakeSound(machine, state, nullptr, &bell, true, true), "no sound");
         yes(engine, u"bUseSound") = true;

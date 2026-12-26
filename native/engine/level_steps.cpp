@@ -477,6 +477,8 @@ namespace Native
         }
     }
 
+    ScriptObject* FirstPlayer(ScriptMachine& m, EngineState& state) { return ThePlayer(m, state); }
+
     bool ActivateLevelStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
         const auto material = [&] { return Field<ScriptObject*>(m, op, u"MatInst"); };

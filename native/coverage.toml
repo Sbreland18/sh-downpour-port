@@ -1691,3 +1691,77 @@ functions = [
 ]
 # Partly: what a map shows of a door (82B2BEB0, 82B29CE8), a mark that gets a number of its own, and the difficulty from the player's settings
 # (82A5A508) stop.
+
+[[subsystem]]
+name = "Doors"
+state = "verified"
+files = ["engine/doors.cpp"]
+test = "native_doors"
+functions = [
+    "824E9ED0", # a node of a tree by its name
+    "82B26F48", # a point beside the bone that is the door
+    "82B271D8",
+    "82B27370", # its sounds
+    "82B27418",
+    "82B27430", # it goes where its progress says
+    "82B27768",
+    "82B27958", # Door.GetAnimationProgress
+    "82B27960", # Door.StartPeeking
+    "82B27A18", # Door.StopPeeking
+    "82B27AA8", # Door.ShouldOpenToMin
+    "82B28DA0", # Door.CanInteract
+    "82B28F50", # Door.IsOpen
+    "82B28F70", # Door.IsLocked
+    "82B28F80", # Door.IsImpassable
+    "82B29018", # Door.WasUsedByPlayer
+    "82B29028", # Door.WasSeenByPlayer
+    "82B29038", # Door.Check
+    "82B290B0", # Door.Peek
+    "82B29740", # whether it was open
+    "82B297E8", # it is locked
+    "82B298B0", # and unlocked
+    "82B29978", # a script opens it
+    "82B29F00", # how near one has to be
+    "82B2A4C8",
+    "82B2A6A8", # Door.GetCloseDefinition
+    "82B2A7B8",
+    "82B2B828", # Door.Load
+    "82B2B990", # Door.Save
+    "82B2BD90", # its marks on the map
+    "82B2BDF0",
+    "82B33EB8", # the list that moves it
+    "82B34518", # starts a movement
+    "82B34790",
+    "82BFDFA0", # SeqAct_Door
+]
+# Partly: solid bodies of a door (82777F98) stop. Not yet: what a door does each frame (82B28BD0), beginning to use one (82B2AEE8), the pitch of its
+# sounds (82C69110), what a map shows of it (82B2BEB0, 82B29CE8).
+
+[[subsystem]]
+name = "Cameras of a level"
+state = "verified"
+files = ["engine/static_cameras.cpp"]
+test = "native_player_camera"
+functions = [
+    "82709600", # materials of a mesh
+    "82709620",
+    "82ADC2D0",
+    "82B4CF48", # ties the player's camera to a thing
+    "82BFA710",
+    "82C09180", # SeqAct_StaticCamera
+    "82C09278",
+    "82C094B0", # it enters the line
+    "82C09650", # whose turn it is
+    "82C096E0", # it leaves the line
+    "82C09760",
+    "82C09D98", # from state to state
+    "82C0A038", # effects on the picture
+    "82C0A0E0", # the player looks through it
+    "82C0A2E8",
+    "82C0A3F0", # hides the player's person
+    "82C0A4C0", # the next film
+    "82C0A6B8",
+    "82C2C5C8", # how far a person has faded
+    "82C2CA98",
+]
+# Partly: a camera that takes the player's controls (82C0A798) and one with its own effects on the picture stop.

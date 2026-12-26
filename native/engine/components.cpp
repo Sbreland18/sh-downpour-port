@@ -60,7 +60,7 @@ namespace Native
                 return Kind::Plain;
             if (IsExactly(m, c, u"Engine.HeightFogComponent"))
                 return Kind::Fog;
-            if (IsExactly(m, c, u"Engine.AudioComponent"))
+            if (IsExactly(m, c, u"Engine.AudioComponent") || IsExactly(m, c, u"SHGame.SHAudioComponent")) // whose own work each frame is another
                 return Kind::Sound;
             for (const char16_t* one : { u"Engine.SkeletalMeshComponent", u"OurGameAnim.AnimSkelMeshComponent", u"SHGame.SHAnimSkelMeshComponent" })
                 if (IsExactly(m, c, one))
@@ -824,6 +824,28 @@ namespace Native
         scale.m = { { { all * (1.0f / each.x), 0.0f, 0.0f, 0.0f }, { 0.0f, (1.0f / each.y) * all, 0.0f, 0.0f }, { 0.0f, 0.0f, (1.0f / each.z) * all, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
         to.m = { { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { pivot.x, pivot.y, pivot.z, 1.0f } } };
         return from * (yaw * pitch * roll) * scale * to;
+    }
+
+    ScriptObject* SocketNamed(ScriptMachine& m, ScriptObject* mesh, const char16_t* name)
+    {
+        if (!mesh)
+            return nullptr;
+        const ScriptName wanted = m.NameFrom(name);
+        const ScriptArray& sockets = Field<ScriptArray>(m, *mesh, u"Sockets");
+        for (int32_t i = 0; i < sockets.count; i++)
+            if (ScriptObject* socket = reinterpret_cast<ScriptObject**>(sockets.data)[i]; socket && Field<ScriptName>(m, *socket, u"SocketName") == wanted)
+                return socket;
+        return nullptr;
+    }
+    bool SocketOnMesh(ScriptMachine& m, const EngineState& state, ScriptObject& component, const char16_t* name, Matrix& at)
+    {
+        ScriptObject* const mesh = Field<ScriptObject*>(m, component, u"SkeletalMesh");
+        ScriptObject* const socket = SocketNamed(m, mesh, name);
+        const int32_t bone = socket ? BoneNamed(state, mesh, Field<ScriptName>(m, *socket, u"BoneName")) : -1;
+        if (bone < 0)
+            return false;
+        at = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *socket, u"RelativeRotation"), Field<Vector>(m, *socket, u"RelativeLocation")) * BoneInWorld(m, component, bone);
+        return true;
     }
 
     void AttachComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent)

@@ -1,6 +1,7 @@
 #include "animations.h"
 #include "input_sets.h"
 #include "level_steps.h"
+#include "doors.h"
 #include "player_camera.h"
 #include "sounds.h"
 #include "sequences.h"
@@ -708,6 +709,7 @@ namespace Native
         RegisterSoundModes(machine, state);
         RegisterMaterials(machine);
         RegisterEntities(machine, state);
+        RegisterDoors(machine, state);
         RegisterPlayerCamera(machine, state);
     }
 }

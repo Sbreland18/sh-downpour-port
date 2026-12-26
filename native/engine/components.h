@@ -17,6 +17,9 @@ namespace Native
     void MoveComponent(ScriptMachine& m, EngineState& state, ScriptObject& component); // function 296: its parent is somewhere else now
     void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* owner, const Matrix& parent); // 824AC0A8: enters, or what was marked
     Matrix ScaledPlace(const Vector& scale, const Rotator& rotation, const Vector& place); // 82464488
+    ScriptObject* SocketNamed(ScriptMachine& m, ScriptObject* mesh, const char16_t* name);  // 8271B7A0: a named point of a mesh with bones
+    // 82712090: where that point of a component's mesh is in the world. False if there is no such point or bone.
+    bool SocketOnMesh(ScriptMachine& m, const EngineState& state, ScriptObject& component, const char16_t* name, Matrix& at);
     Matrix BoneInWorld(ScriptMachine& m, ScriptObject& mesh, int32_t bone);                // 8270F928
     bool CanEnter(ScriptMachine& m, const EngineState& state, ScriptObject& component); // function 316: whether there is anything of it to put into the world
     void PutInPlace(ScriptMachine& m, const EngineState& state, ScriptObject& mesh); // 82A98670: a mesh that moves its bones, where its actor is now, without telling anyone

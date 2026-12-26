@@ -28,6 +28,27 @@ namespace Native
         }
     }
 
+    // 8250C0F8: whoever wants to know that a sound has ended. 82344120, 82340550
+    static void TellOfEnd(ScriptMachine& m, ScriptObject& sound)
+    {
+        const ScriptDelegate wanted = Field<ScriptDelegate>(m, sound, u"__OnAudioFinished__Delegate");
+        ScriptObject* const who = wanted.object ? m.Use(wanted.object) : &sound;
+        if (wanted.function == ScriptName{} || who->pending_kill)
+            return;
+        const ScriptFunction* f = m.FindFunction(*who, wanted.function);
+        if (!f)
+            throw ScriptError("nobody hears that a sound has ended");
+        const auto fill = [&](std::byte* values) {
+            if (!f->parameters.empty())
+                *reinterpret_cast<ScriptObject**>(values + f->parameters[0]->offset) = &sound;
+        };
+        if (!f->IsNative())
+            return m.Event(*who, *f, fill);
+        std::vector<std::byte> values(f->type->size);
+        fill(values.data());
+        m.Call(*who, *f, values.data(), nullptr);
+    }
+
     void StartSound(ScriptMachine& m, EngineState& state, ScriptObject& sound)
     {
         ScriptObject* cue = Field<ScriptObject*>(m, sound, u"SoundCue");
@@ -87,8 +108,8 @@ namespace Native
         Field<bool>(m, sound, u"bFinished") = true;
         Field<ScriptObject*>(m, sound, u"CueFirstNode") = nullptr;
         RewindSound(m, state, sound);
-        if (played && Field<ScriptDelegate>(m, sound, u"__OnAudioFinished__Delegate").function != ScriptName{})
-            throw NotWritten("telling that a sound has ended");
+        if (played)
+            TellOfEnd(m, sound);
         if (!Field<bool>(m, sound, u"bAutoDestroy"))
             return;
         if (ScriptObject*& at = Field<ScriptObject*>(m, sound, u"LastOwner")) // 826C8AD8

@@ -30,7 +30,7 @@ add_library(DownpourNative STATIC
     engine/entities.cpp
     engine/level_steps.cpp
     engine/scene_steps.cpp
-    engine/map_marks.cpp
+    engine/map_marks.cpp engine/static_cameras.cpp engine/doors.cpp
     engine/player_camera.cpp
     engine/teleport.cpp
     engine/material_values.cpp
@@ -107,6 +107,10 @@ add_test(NAME native_player_camera COMMAND NativePlayerCameraTest)
 add_executable(NativeTeleportTest engine/teleport_test.cpp)
 target_link_libraries(NativeTeleportTest PRIVATE DownpourNative)
 add_test(NAME native_teleport COMMAND NativeTeleportTest)
+add_executable(NativeDoorsTest engine/doors_test.cpp)
+target_link_libraries(NativeDoorsTest PRIVATE DownpourNative)
+add_test(NAME native_doors COMMAND NativeDoorsTest)
+
 add_executable(NativeScenesTest engine/scenes_test.cpp)
 target_link_libraries(NativeScenesTest PRIVATE DownpourNative)
 add_test(NAME native_scenes COMMAND NativeScenesTest)

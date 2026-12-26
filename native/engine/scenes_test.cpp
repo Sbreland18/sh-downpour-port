@@ -499,11 +499,11 @@ int main()
             Expect(shown(goal).second == false && machine.Warnings().size() > before, "a task's mark on something else is remarked on");
 
             const int32_t count = entries.count;
-            ScriptObject &lost = mark(u"SHGame.SHMapComponent", chair, 20, 1), &model = mark(u"SHGame.SHMapComponent", chair, 21, 1), &door = mark(u"SHGame.SHMapComponent_Door", chair, 22, 1), &nameless = mark(u"SHGame.SHMapComponent", chair, 23, 1), &off = mark(u"SHGame.SHMapComponent", chair, 24, 1);
+            ScriptObject &lost = mark(u"SHGame.SHMapComponent", chair, 20, 1), &model = mark(u"SHGame.SHMapComponent", chair, 21, 1), &nameless = mark(u"SHGame.SHMapComponent", chair, 23, 1), &off = mark(u"SHGame.SHMapComponent", chair, 24, 1);
             in(lost, u"Owner") = nullptr, model.is_template = true, Field<Number>(machine, nameless, u"ComponentID") = {};
             EnterMap(machine, state, lost), EnterMap(machine, state, model);
             Expect(entries.count == count, "nobody's marks and patterns for others are not noted");
-            Expect(refused([&] { EnterMap(machine, state, door); }) && refused([&] { EnterMap(machine, state, nameless); }), "a door's mark, and one that needs a number, are not written");
+            Expect(refused([&] { EnterMap(machine, state, nameless); }), "a mark that needs a number is not written");
             yes(nameless, u"bNeedsSave") = true;
             const size_t remarks = machine.Warnings().size();
             const int32_t so_far = entries.count;

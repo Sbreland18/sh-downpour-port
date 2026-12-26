@@ -823,6 +823,8 @@ namespace Native
             m.Event(node, u"OnInit");
     }
 
+    void ChooseChild(ScriptMachine& m, EngineState& state, ScriptObject& list, int32_t to, float seconds) { Choose(m, state, list, to, seconds); }
+
     void PlayAnimation(ScriptMachine& m, EngineState& state, ScriptObject& node, bool loops, float rate, float start)
     {
         if (Branches(m, &node)) // 824ED3C8

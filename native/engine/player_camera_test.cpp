@@ -4,12 +4,15 @@
 #include "level_steps.h"
 #include "player_camera.h"
 #include "sequences.h"
+#include "static_cameras.h"
 #include "test_types.h"
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <string>
+#include <utility>
 
 namespace
 {
@@ -24,6 +27,8 @@ namespace
             g_failures++;
     }
     Member Of(const char* name, int32_t kind) { return { name, "StructProperty", 0, kind }; }
+    Member Text(const char* name) { return { name, "StrProperty" }; }
+    constexpr uint64_t kChanged = 0x100; // of a parameter: the caller gets it back
 
     std::vector<uint8_t> Engine()
     {
@@ -33,14 +38,26 @@ namespace
         Types t{ m, build, root };
         const int32_t place = t.Structure("Vector", { Real("X"), Real("Y"), Real("Z") }), turns = t.Structure("Rotator", { Whole("Pitch"), Whole("Yaw"), Whole("Roll") });
         t.Class("Object", 0, { One("Outer", root), Named("Name"), One("Class", root), One("ObjectArchetype", root), Of("ObjectFlags", t.Structure("QWord", { Whole("A"), Whole("B") })) }, root);
-        const int32_t actor = t.Class("Actor", root, { Of("Location", place), Of("Rotation", turns), One("Base", root), Flag("bDeleteMe"), Real("DrawScale"), Of("DrawScale3D", place), Of("PrePivot", place) });
+        const int32_t actor = m.Add("Class", "Actor", 0);
+        std::vector<Member> of_actor{ Of("Location", place), Of("Rotation", turns), One("Base", root), Flag("bDeleteMe"), Real("DrawScale"), Of("DrawScale3D", place), Of("PrePivot", place), t.Things("AllComponents"), Flag("bHidden"),
+            Flag("bNetDirty"), Flag("bStatic"), Flag("bTickIsDisabled") };
+        const auto out = [](Member v) { return v.flags |= kParameter | kChanged, v; };
+        // A camera of the level says that it looks a quarter turn aside
+        const int32_t looks = build.Add(actor, "GetActorEyesViewPoint", 0, kDefined, { out(Of("Place", place)), out(Of("Turn", turns)) }, [&](Code& c, const std::vector<Member>& v) {
+            c.Do(Op::Let).Variable(Op::LocalOutVariable, v[1].object).Do(Op::RotationConstant), c.bytes.U32(100), c.bytes.U32(16384), c.bytes.U32(0);
+            c.Do(Op::Return).Do(Op::Nothing);
+        }).object;
+        m.PutName(m.Data(build.AddClass("Actor", root, of_actor, { { "GetActorEyesViewPoint", looks } }, 0, "None", actor).defaults), "None");
         t.Class("WorldInfo", actor, { Flag("bBegunPlay"), One("ControllerList", root) });
-        t.Class("Pawn", actor, { One("Controller", root), One("Mesh", root) });
+        t.Class("Pawn", actor, { One("Controller", root), One("Mesh", root) }), t.Class("CameraActor", actor, {});
+        t.Class("SkeletalMesh", root, { t.Things("Materials") }), t.Class("SkeletalMeshComponent", root, { One("SkeletalMesh", root), t.Things("Materials") });
+        const int32_t paint = t.Class("MaterialInstance", root, {});
+        t.Class("MaterialInstanceConstant", paint, { t.List("ScalarParameterValues", "StructProperty", t.Structure("ScalarParameterValue", { Named("ParameterName"), Real("ParameterValue") })) }), t.Class("Material", root, {});
         const int32_t controller = t.Class("Controller", actor, { One("Pawn", root), One("NextController", root) });
-        t.Class("PlayerController", controller, { One("PlayerCamera", root) });
+        t.Class("PlayerController", controller, { One("PlayerCamera", root), Flag("bCinematicMode") });
 
         const int32_t cache = t.Structure("TCameraCache", { Of("POV", t.Structure("TPOV", { Of("Location", place), Of("Rotation", turns) })) });
-        t.Class("Camera", actor, { One("PCOwner", root), Of("CameraCache", cache), t.Things("ActiveAnims"), t.Things("FreeAnims"), One("AnimCameraActor", root) });
+        t.Class("Camera", actor, { One("PCOwner", root), Of("CameraCache", cache), t.Things("ActiveAnims"), t.Things("FreeAnims"), One("AnimCameraActor", root), Of("ViewTarget", t.Structure("TViewTarget", { One("Target", root) })) });
         t.Class("CameraAnim", root, { One("CameraInterpGroup", root), Real("AnimLength") });
         const int32_t film = m.Add("Class", "CameraAnimInst", 0);
         const auto given = [](Member v) { return v.flags |= kParameter, v; };
@@ -58,8 +75,8 @@ namespace
         t.Class("InterpTrackEvent", track, { t.List("EventTrack", "StructProperty", t.Structure("EventTrackKey", { Real("Time"), Named("EventName") })) });
         t.Class("InterpGroup", root, { t.Things("InterpTracks") }), t.Class("InterpGroupInst", root, { One("Group", root), One("GroupActor", root), t.Things("TrackInst") });
 
-        const int32_t input = t.Structure("SeqOpInputLink", { Flag("bHasImpulse") }), output = t.Structure("SeqOpOutputLink", { Flag("bHasImpulse"), Flag("bDisabled") });
-        t.Class("SequenceOp", root, { t.List("InputLinks", "StructProperty", input), t.List("OutputLinks", "StructProperty", output) });
+        const int32_t input = t.Structure("SeqOpInputLink", { Flag("bHasImpulse") }), output = t.Structure("SeqOpOutputLink", { Flag("bHasImpulse"), Flag("bDisabled"), Text("LinkDesc") });
+        t.Class("SequenceOp", root, { t.List("InputLinks", "StructProperty", input), t.List("OutputLinks", "StructProperty", output), Flag("bActive"), Flag("bLatentExecution") });
         return m.Finish();
     }
 
@@ -71,7 +88,7 @@ namespace
         Types t{ m, build, anything };
         const int32_t place = t.Structure("Vector", { Real("X"), Real("Y"), Real("Z") }), turns = t.Structure("Rotator", { Whole("Pitch"), Whole("Yaw"), Whole("Roll") });
         const int32_t matrix = t.Structure("Matrix", { { "A", "FloatProperty", 0, 0, 0, 16 } }), turn = t.Structure("Quat", { Real("X"), Real("Y"), Real("Z"), Real("W") });
-        const int32_t blend = t.Structure("CameraBlend", { Real("Weight"), Real("TargetWeight"), Real("BlendTime2Go"), Real("BlendExponent"), One("CameraMode", anything), One("CameraActor", anything), Byte("BlendType") });
+        const int32_t blend = t.Structure("CameraBlend", { Real("Weight"), Real("TargetWeight"), Real("BlendTime2Go"), Real("BlendExponent"), One("CameraMode", anything), One("CameraActor", anything), Byte("BlendType"), Real("HoldTime"), Flag("bCinematicMode") });
 
         const int32_t own = m.Add("Class", "SHPlayerCamera", 0);
         std::vector<std::pair<const char*, int32_t>> events;
@@ -94,7 +111,22 @@ namespace
         t.Class("CameraModeCombat", orbit, { Of("AttackRotation", turns), Of("TargetRotation", turns), Real("CurrentCollDistRatio"), Flag("bPrevTickAttackFound"), Flag("bPrevTickBlockFound"), Flag("bDisableTargetRotation"),
             Flag("bEnableFinishAttackFOV"), Real("FocusPointSwitchTime"), Of("CurrentFocusPoint", place), Of("TargetFocusPoint", place) });
         t.Class("CameraModeMove", orbit, { Real("MoveYawRatio"), Real("InputViewAngularSpeed"), Real("SpeedRatio"), Real("TargetSpeedRatio"), Real("SpeedRatioInterpTime") });
-        t.Class("CameraModeReverse", mode, {}), t.Class("CameraModeLinked", mode, { One("Actor", anything) });
+        t.Class("CameraModeReverse", mode, {}), t.Class("CameraModeLinked", mode, { One("Actor", anything), Of("ActorLocation", place), Of("ActorRotation", turns), Flag("bUpdateLocation"), Flag("bUpdateRotation"), Of("RelativeTranslation", place), Of("RelativeRotation", turns) });
+        t.Class("SHPlayerController", m.Import("Engine", "PlayerController"), {}), t.Class("SHPlayerPawn", m.Import("Engine", "Pawn"), { One("DitherEffect", anything) });
+        t.Class("SHPawnDitherEffect", anything, { Real("DitherStrength"), t.Things("Materials"), Flag("bIsEnabled") });
+        std::vector<Member> of_other{ Flag("bUseBlendOutType"), Flag("bUseBlendInType"), Flag("bResetPlayerCamera"), Flag("bSetCameraActorAnglesToPlayerCamera"), Byte("BlendOutType"), Byte("BlendInType") };
+        for (const char* n : { "BlendOutTimeFromPlayerCamera", "BlendOutExponent", "BlendInTimeToPlayerCamera", "BlendInExponent", "HoldTime", "ResetPlayerCameraHorAngle", "ResetPlayerCameraVerAngle" })
+            of_other.push_back(Real(n));
+        for (const char* n : { "AudioComponent_TurnRight", "AudioComponent_TurnLeft", "AudioComponent_TurnUp", "AudioComponent_TurnDown", "AudioComponent_ZoomIn", "AudioComponent_ZoomOut" })
+            of_other.push_back(One(n, anything));
+        t.Class("SHCameraActor", m.Import("Engine", "CameraActor"), of_other);
+        // A step that shows a camera of the level
+        const int32_t film = t.Structure("StaticCameraAnim", { One("CameraAnim", anything), Real("Duration"), Real("BlendInTime"), Real("BlendOutTime") });
+        t.Class("SeqAct_StaticCamera", m.Import("Engine", "SequenceOp"), { t.List("Groups", "StructProperty", t.Structure("LinkGroup", { Text("m_Name"), Whole("m_ILinkFirst"), Whole("m_ILinksNum"), Whole("m_OLinkFirst"), Whole("m_OLinksNum") })),
+            Of("ObserverSettings", t.Structure("StaticCameraObserver", { Flag("bUserBlendTimes"), Real("BlendInTime"), Real("BlendOutTime"), Of("LocationOffset", place), Of("RotationOffset", turns), One("OldCameraModeClass", anything), One("CameraMode", anything) })),
+            Of("PostProcess", t.Structure("StaticCameraPicture", { One("Chain", anything), Real("GlobalBlendTime") })), t.List("EntryCameraAnims", "StructProperty", film), t.List("LeaveCameraAnims", "StructProperty", film), Real("AutoDeactivateDelay"),
+            Flag("bHidePlayerPawn"), Flag("bCaptureInput"), Byte("Mode"), Byte("State"), Byte("PendingState"), One("Observer", anything), Real("RemainingTime"),
+            Of("AnimData", t.Structure("StaticCameraFilms", { One("Camera", anything), Text("Group"), Text("Name"), t.List("Stack", "StructProperty", film), One("Inst", anything) })) });
         const int32_t fixed = t.Class("CameraModeFixed", mode, {});
         t.Class("CameraModePushObject", fixed, { Of("LocalRotation", turns), Real("LocalRotationZeroTimer") });
         t.Class("CameraModeTrajectory", fixed, { Of("LocalRotation", turns), Flag("bFixRotation"), Flag("bOnDeath"), One("Base", anything), Of("BaseRotation", turns) });
@@ -438,6 +470,155 @@ int main()
         }
         in(player, u"PlayerCamera") = nullptr;
         Expect(!arrive(0), "without a camera, nothing");
+
+        // Cameras of the level. Here the states are 0 over, 1 leaves, 2 shows, 3 enters, 4 waits.
+        {
+            ScriptObject &own = make(u"SHGame.SHPlayerController"), &person = make(u"SHGame.SHPlayerPawn"), &other_camera = make(u"SHGame.SHCameraActor"), &simple = make(u"Engine.CameraActor"), &thing = make(u"Engine.Actor");
+            in(info, u"ControllerList") = &own, in(own, u"Pawn") = &person, in(own, u"PlayerCamera") = &camera, in(camera, u"PCOwner") = &own;
+            const auto text = [&](const Members& of, const char16_t* n) -> std::u16string& { return of.Get<std::u16string>(n); };
+            const auto step = [&](std::initializer_list<const char16_t*> exits) -> ScriptObject& {
+                ScriptObject& o = make(u"SHGame.SeqAct_StaticCamera");
+                add(o, u"InputLinks"), add(o, u"InputLinks");
+                for (const char16_t* e : exits)
+                    text(add(o, u"OutputLinks"), u"LinkDesc") = e;
+                const auto group = [&](const char16_t* n, int32_t first, int32_t count) {
+                    const Members g = add(o, u"Groups");
+                    text(g, u"m_Name") = n, g.Get<int32_t>(u"m_OLinkFirst") = first, g.Get<int32_t>(u"m_OLinksNum") = count;
+                };
+                group(u"Camera", 0, 2), group(u"entry anims", 2, int32_t(exits.size()) - 2), group(u"ENTRY ANIMS", 0, 2);
+                return o;
+            };
+            const auto input = [&](ScriptObject& o, int32_t i, bool on) { blend(o, u"InputLinks", i).Get<bool>(u"bHasImpulse") = on; };
+            const auto fired = [&](ScriptObject& o, int32_t i) {
+                bool& r = blend(o, u"OutputLinks", i).Get<bool>(u"bHasImpulse");
+                return std::exchange(r, false);
+            };
+            const auto begin = [&](ScriptObject& o) {
+                yes(o, u"bActive") = true, input(o, 0, true);
+                ActivateSceneStep(machine, state, o, 0x82C09180);
+                input(o, 0, false);
+            };
+            const auto go_on = [&](ScriptObject& o, float seconds = 0.0f) { return *UpdateSceneStep(machine, state, o, 0x82C09278, seconds); };
+            const auto now = [&](ScriptObject& o) { return byte(o, u"State"); };
+            const auto settings = [&](ScriptObject& o) { return Inside(machine, o, u"ObserverSettings"); };
+            const auto views = [&] { return list(camera, u"CameraActors").count; };
+            const auto last_view = [&] { return blend(camera, u"CameraActors", views() - 1); };
+            set(u"SHGame.CameraModeOrbit"), yes(camera, u"bCameraStateFrozen") = false;
+
+            ScriptObject &a = step({ u"Shows", u"Over" }), &b = step({ u"Shows", u"Over" }), &c = step({ u"Shows", u"Over" });
+            yes(a, u"bActive") = true, blend(a, u"OutputLinks", 1).Get<bool>(u"bHasImpulse") = true, input(a, 1, true);
+            ActivateSceneStep(machine, state, a, 0x82C09180);
+            Expect(!yes(a, u"bActive") && state.cameras.empty() && !fired(a, 1), "only its first input begins");
+            input(a, 1, false);
+            in(a, u"Observer") = &other_camera, in(b, u"Observer") = &simple, yes(c, u"bCaptureInput") = true;
+            begin(a), begin(a), begin(b);
+            Expect(state.cameras.size() == 2 && yes(a, u"bLatentExecution") && byte(a, u"PendingState") == 4 && now(a) == 0, "they stand in line, each once");
+            real(other_camera, u"BlendOutTimeFromPlayerCamera") = 1.5f, real(other_camera, u"BlendOutExponent") = 3, real(other_camera, u"HoldTime") = 4, byte(other_camera, u"BlendOutType") = 5, yes(own, u"bCinematicMode") = true;
+            yes(camera, u"bViewRotationCut") = false;
+            const bool waits = !go_on(b) && now(b) == 4 && !go_on(b) && now(b) == 4;
+            Expect(waits && !go_on(a) && now(a) == 3 && byte(a, u"Mode") == 2 && byte(a, u"PendingState") == 2 && state.cameras.front().shows && !state.cameras.back().shows, "the second waits for the first");
+            Expect(views() == 1 && last_view().Get<float>(u"TargetWeight") == 1 && last_view().Get<float>(u"BlendTime2Go") == 1.5f && last_view().Get<float>(u"BlendExponent") == 3 && last_view().Get<uint8_t>(u"BlendType") == 7 &&
+                       last_view().Get<float>(u"HoldTime") == 4 && last_view().Get<bool>(u"bCinematicMode") && last_view().Get<ScriptObject*>(u"CameraActor") == &other_camera && Inside(machine, camera, u"ViewTarget").Get<ScriptObject*>(u"Target") == &other_camera,
+                "the player looks through another camera");
+            Expect(yes(camera, u"bViewRotationCut") && turned(camera, u"ViewRotationCut").yaw == 16384 && turned(camera, u"ViewRotationCut").pitch == 100, "whose way to look counts at once");
+            real(a, u"AutoDeactivateDelay") = 1;
+            Expect(!go_on(a, 0.4f) && now(a) == 2 && fired(a, 0) && !fired(a, 1) && std::fabs(real(a, u"RemainingTime") - 0.6f) < 1e-6f && byte(a, u"PendingState") == 2, "it shows, for a time");
+            Expect(!go_on(a, 0.7f) && now(a) == 2 && byte(a, u"PendingState") == 1 && !fired(a, 0), "which passes");
+            yes(other_camera, u"bUseBlendInType") = true, byte(other_camera, u"BlendInType") = 6, real(other_camera, u"BlendInTimeToPlayerCamera") = 2.5f, real(other_camera, u"BlendInExponent") = 4;
+            yes(other_camera, u"bResetPlayerCamera") = true, real(other_camera, u"ResetPlayerCameraHorAngle") = 90, real(other_camera, u"ResetPlayerCameraVerAngle") = 10;
+            Expect(!go_on(a) && now(a) == 1 && last_view().Get<float>(u"TargetWeight") == 1, "it leaves");
+            Expect(go_on(a) && now(a) == 0 && byte(a, u"Mode") == 0 && fired(a, 1) && !fired(a, 0) && last_view().Get<float>(u"TargetWeight") == 0 && last_view().Get<float>(u"BlendTime2Go") == 2.5f && last_view().Get<float>(u"BlendExponent") == 4 &&
+                       last_view().Get<uint8_t>(u"BlendType") == 6 && Near(turned(orbit, u"Rotation"), { 1820, 16384, 0 }),
+                "and the player's own camera looks where the other one wants");
+            EndCamera(machine, state, a);
+            Expect(state.cameras.size() == 1 && state.cameras.front().step == &b, "the line moves up");
+
+            // Another kind of camera is only something that the player's own is tied to
+            vector(simple, u"Location") = { 7, 8, 9 }, turned(simple, u"Rotation") = { 1, 2, 3 };
+            settings(b).Get<Vector>(u"LocationOffset") = { 1, 1, 1 }, settings(b).Get<Rotator>(u"RotationOffset") = { 5, 5, 5 };
+            begin(c);
+            Expect(state.cameras.front().step == &c, "one that takes the controls goes first");
+            bool refuses = false;
+            try
+            {
+                go_on(c);
+            }
+            catch (const NotWritten&)
+            {
+                refuses = true;
+            }
+            EndCamera(machine, state, c);
+            Expect(refuses, "which is not written");
+            ScriptObject* const linked = ModeOf(machine, camera, class_of(u"SHGame.CameraModeLinked"));
+            go_on(b);
+            Expect(now(b) == 3 && byte(b, u"Mode") == 1 && active() == linked && yes(camera, u"bCameraStateFrozen") && in(*linked, u"Actor") == &simple && vector(*linked, u"ActorLocation").y == 8 && turned(*linked, u"ActorRotation").roll == 3 &&
+                       yes(*linked, u"bUpdateLocation") && yes(*linked, u"bUpdateRotation") && vector(*linked, u"RelativeTranslation").z == 1 && turned(*linked, u"RelativeRotation").yaw == 5 && settings(b).Get<ScriptObject*>(u"CameraMode") == linked &&
+                       settings(b).Get<ScriptObject*>(u"OldCameraModeClass") == class_of(u"SHGame.CameraModeOrbit"),
+                "the player's camera is tied to a thing");
+            input(b, 1, true);
+            go_on(b);
+            const bool leaves = now(b) == 1;
+            Expect(leaves && go_on(b) && active() == &orbit && !yes(camera, u"bCameraStateFrozen") && !settings(b).Get<ScriptObject*>(u"CameraMode") && !settings(b).Get<ScriptObject*>(u"OldCameraModeClass"), "until the second input ends it");
+            EndCamera(machine, state, b), input(b, 1, false);
+            yes(camera, u"bCameraStateFrozen") = true, machine.ClearWarnings(), begin(b), go_on(b);
+            Expect(machine.Warnings().size() == 1 && active() == &orbit && now(b) == 3, "not one that stands still");
+            EndCamera(machine, state, b), yes(camera, u"bCameraStateFrozen") = false;
+            begin(b), begin(a), go_on(b);
+            const bool gives_up = !go_on(a) && now(a) == 4 && (input(a, 1, true), go_on(a)) && now(a) == 4;
+            Expect(gives_up, "one that still waits can be called off");
+            EndCamera(machine, state, a), EndCamera(machine, state, b), input(a, 1, false), Freeze(machine, camera, false), set(u"SHGame.CameraModeOrbit");
+
+            // Films
+            ScriptObject &first = make(u"Engine.CameraAnim"), &second = make(u"Engine.CameraAnim"), &definition = make(u"Engine.InterpGroup"), &f1 = make(u"Engine.CameraAnimInst"), &f2 = make(u"Engine.CameraAnimInst");
+            in(first, u"CameraInterpGroup") = in(second, u"CameraInterpGroup") = &definition;
+            for (ScriptObject* f : { &f1, &f2 })
+                in(*f, u"InterpGroupInst") = &make(u"Engine.InterpGroupInst"), Steps::Append(machine, camera, u"FreeAnims", f);
+            Field<ScriptName>(machine, first, u"Name") = machine.NameFrom(u"Turn"), Field<ScriptName>(machine, second, u"Name") = machine.NameFrom(u"Fall");
+            ScriptObject& d = step({ u"Shows", u"Over", u"turn start", u"Turn Stop", u"Fall Start", u"Fall Stop" });
+            const auto film = [&](const char16_t* n, ScriptObject* what, float lasts) {
+                const Members one = add(d, n);
+                one.Get<ScriptObject*>(u"CameraAnim") = what, one.Get<float>(u"Duration") = lasts, one.Get<float>(u"BlendInTime") = 0.25f, one.Get<float>(u"BlendOutTime") = 0.5f;
+            };
+            film(u"EntryCameraAnims", nullptr, 1), film(u"EntryCameraAnims", &first, 3), film(u"EntryCameraAnims", &second, 2), film(u"LeaveCameraAnims", &first, 0), film(u"LeaveCameraAnims", &second, 0);
+            in(d, u"Observer") = &other_camera;
+            const Members films = Inside(machine, d, u"AnimData");
+            begin(d), go_on(d);
+            ScriptObject* const turns_now = films.Get<ScriptObject*>(u"Inst");
+            Expect(byte(d, u"Mode") == 1 && turns_now && in(*turns_now, u"CamAnim") == &first && real(*turns_now, u"RemainingTime") == 2.5f && yes(*turns_now, u"bLooping") && real(*turns_now, u"BlendInTime") == 0.25f && real(*turns_now, u"BlendOutTime") == 0.5f &&
+                       films.Get<ScriptArray>(u"Stack").count == 1 && fired(d, 2) && !fired(d, 3) && text(films, u"Name") == u"Turn" && text(films, u"Group") == u"Entry Anims",
+                "a film moves the player's camera");
+            go_on(d);
+            ScriptObject* const falls = films.Get<ScriptObject*>(u"Inst");
+            Expect(falls && falls != turns_now && in(*falls, u"CamAnim") == &second && real(*falls, u"RemainingTime") == 0 && yes(*falls, u"bLooping") && fired(d, 4) && now(d) == 3, "the last one for as long as it takes");
+            const bool goes_on = !go_on(d) && byte(d, u"PendingState") == 3;
+            yes(*falls, u"bFinished") = true, go_on(d);
+            Expect(goes_on && byte(d, u"PendingState") == 2 && now(d) == 3, "then it shows");
+            input(d, 1, true), go_on(d), input(d, 1, false);
+            Expect(now(d) == 1 && fired(d, 5) && yes(*falls, u"bFinished") && films.Get<ScriptObject*>(u"Inst") == turns_now && in(*turns_now, u"CamAnim") == &first && films.Get<ScriptObject*>(u"Camera") == &camera && text(films, u"Group") == u"Leave Anims" && films.Get<ScriptArray>(u"Stack").count == 1,
+                "it leaves with films of its own");
+            byte(d, u"PendingState") = 0; // cut short
+            go_on(d);
+            Expect(now(d) == 0 && !films.Get<ScriptObject*>(u"Inst") && !films.Get<ScriptObject*>(u"Camera") && films.Get<ScriptArray>(u"Stack").count == 0 && text(films, u"Name").empty() && text(films, u"Group").empty() && fired(d, 1), "nothing is left of them");
+            EndCamera(machine, state, d);
+
+            // The player's person fades
+            ScriptObject &fading = make(u"SHGame.SHPawnDitherEffect"), &body = make(u"Engine.SkeletalMeshComponent"), &mesh = make(u"Engine.SkeletalMesh"), &skin = make(u"Engine.MaterialInstanceConstant"), &coat = make(u"Engine.MaterialInstanceConstant"),
+                         &under = make(u"Engine.MaterialInstanceConstant"), &hat = make(u"Engine.MaterialInstanceConstant");
+            in(fading, u"Outer") = &person, in(person, u"DitherEffect") = &fading, in(person, u"Mesh") = &body, in(body, u"SkeletalMesh") = &mesh;
+            for (ScriptObject* o : { &under, &skin, static_cast<ScriptObject*>(&make(u"Engine.Material")) })
+                Steps::Append(machine, mesh, u"Materials", o);
+            Steps::Append(machine, body, u"Materials", &coat), Steps::Append(machine, fading, u"Materials", &hat);
+            const auto strength = [&](ScriptObject& o) { return list(o, u"ScalarParameterValues").count == 1 ? blend(o, u"ScalarParameterValues", 0).Get<float>(u"ParameterValue") : -1.0f; };
+            ScriptObject& e = step({ u"Shows", u"Over" });
+            in(e, u"Observer") = &thing, yes(e, u"bHidePlayerPawn") = true;
+            begin(e), go_on(e);
+            const bool seen = !yes(person, u"bHidden");
+            go_on(e);
+            Expect(seen && yes(person, u"bHidden") && yes(person, u"bNetDirty") && real(fading, u"DitherStrength") == 1 && !yes(fading, u"bIsEnabled") && strength(coat) == 1 && strength(skin) == 1 && strength(hat) == 1 && strength(under) == -1, "the player's person goes");
+            input(e, 1, true), go_on(e), input(e, 1, false);
+            Expect(!yes(person, u"bHidden") && real(fading, u"DitherStrength") == 0 && yes(fading, u"bIsEnabled") && strength(coat) == 0 && strength(skin) == 0 && strength(hat) == 0, "and comes back");
+            go_on(e), EndCamera(machine, state, e);
+        }
     }
     catch (const std::exception& e)
     {

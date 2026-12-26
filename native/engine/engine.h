@@ -149,6 +149,13 @@ namespace Native
         std::vector<std::pair<std::u16string, ScriptObject*>> texts; // SHGame.LocalizedPackageInfo by name, in the order in which they are looked through
         int32_t texts_on_the_way = 0; // how many of these are still being loaded
         float near_plane = 10.0f; // how close to the eye something may be to be drawn
+        // The level's cameras that are asked for, each a step (SHGame.SeqAct_StaticCamera); the first one shows. 837CE210
+        struct WaitingCamera
+        {
+            const ScriptObject* step;
+            bool shows;
+        };
+        std::vector<WaitingCamera> cameras;
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
         bool without_lights = false; // light environments may enter and leave though the lights they make are missing; else that is refused
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at

@@ -447,6 +447,8 @@ namespace Native
         return true;
     }
 
+    void BeginNode(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& node) { Begin(m, state, component, node); }
+
     void RegisterBoneMeshes(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.SkeletalMeshComponent.AttachComponent", [&state](NativeCall& call) { // 82712498

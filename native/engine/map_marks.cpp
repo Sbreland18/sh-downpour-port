@@ -1,6 +1,8 @@
 #include <array>
 
 #include "map_marks.h"
+
+#include "doors.h"
 #include "scalar_math.h"
 #include "sequences.h"
 
@@ -68,6 +70,16 @@ namespace Native
             return Shows(m, mark, u"bNeedsSave", false);
         }
 
+        // 82B34790: the door that it stands for
+        ScriptObject* DoorOf(ScriptMachine& m, ScriptObject& mark)
+        {
+            ScriptObject* owner = Field<ScriptObject*>(m, mark, u"Owner");
+            ScriptObject* door = As(m, owner, u"SHGame.Door");
+            if (owner && !door)
+                m.Warn("a mark for a door on something else");
+            return door;
+        }
+
         // Function 380: which of its pictures it shows
         int32_t PictureOf(ScriptMachine& m, EngineState& state, ScriptObject& mark)
         {
@@ -91,6 +103,11 @@ namespace Native
                     throw NotWritten("a mark for something to break on something else");
                 return Field<uint8_t>(m, *thing, u"State") == 2;
             }
+            if (Is(m, mark, u"SHGame.SHMapComponent_Door"))
+            {
+                ScriptObject* door = DoorOf(m, mark);
+                return door ? PictureOfDoor(m, state, *door, Field<bool>(m, mark, u"bShowEvenNotUsedByPlayer")) : 0;
+            }
             return Field<ScriptArray>(m, mark, u"Resources").count > 0 ? 0 : -1; // 82ACDA90
         }
 
@@ -99,15 +116,14 @@ namespace Native
         {
             if (!Field<bool>(m, mark, u"bAttached"))
                 return;
-            if (Is(m, mark, u"SHGame.SHMapComponent_Door"))
-                throw NotWritten("what a map shows of a door");
+            ScriptObject* const door = Is(m, mark, u"SHGame.SHMapComponent_Door") ? DoorOf(m, mark) : nullptr;
             const ScriptArray& pictures = Field<ScriptArray>(m, mark, u"Resources");
             const int32_t which = PictureOf(m, state, mark);
             const bool any = which >= 0 && which < pictures.count;
             ScriptObject* owner = Field<ScriptObject*>(m, mark, u"Owner");
             if (!owner)
                 throw NotWritten("the place of a mark that nobody has");
-            entry.Get<Vector>(u"Location") = Field<Vector>(m, *owner, u"Location"); // 82ACDA28
+            entry.Get<Vector>(u"Location") = door ? IconOfDoor(m, state, *door) : Field<Vector>(m, *owner, u"Location"); // 82B2BD90, 82ACDA28
             using Two = std::array<float, 2>;
             using Colour = std::array<uint8_t, 4>;
             if (any)
@@ -127,6 +143,13 @@ namespace Native
             float turn = pictures.count > 0 ? InList(m, mark, u"Resources", pictures, 0).Get<float>(u"Rotation") : 0.0f;
             if (Is(m, mark, u"SHGame.SHMapComponent_SHPawn")) // 82C131A0: people look somewhere
                 turn = MulAdd(float(Field<Rotator>(m, *owner, u"Rotation").yaw), 0x1.680168p-8f, turn);
+            if (Is(m, mark, u"SHGame.SHMapComponent_Door")) // 82B2BDF0
+            {
+                PictureOf(m, state, mark), DoorOf(m, mark); // it looks for both again, and may remark on the owner again
+                turn = any ? InList(m, mark, u"Resources", pictures, which).Get<float>(u"Rotation") : 0.0f;
+                if (door)
+                    turn = MulAdd(float(Field<Rotator>(m, *door, u"Rotation").yaw), 0x1.680168p-8f, turn) + 90.0f;
+            }
             entry.Get<float>(u"Rotation") = turn;
             entry.Get<uint8_t>(u"DisplayIn") = Field<uint8_t>(m, mark, u"DisplayIn");
             entry.Get<bool>(u"bExplored") = Shows(m, mark, u"bIsExplored", false);

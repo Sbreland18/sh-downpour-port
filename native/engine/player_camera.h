@@ -15,6 +15,27 @@ namespace Native
     void TurnMode(ScriptMachine& m, ScriptObject& mode, const Rotator& to);                                                        // function 288 of a mode
     void Freeze(ScriptMachine& m, ScriptObject& camera, bool frozen);                                                              // function 940
 
+    // The player looks through an actor of the level, or no longer. An SHCameraActor has its own way of passing over.
+    struct Passage
+    {
+        float seconds = 0.0f;
+        uint8_t kind = 1; // Engine.Camera.EViewTargetBlendFunction
+        float exponent = 2.0f;
+    };
+    void LookThrough(ScriptMachine& m, ScriptObject& camera, ScriptObject* actor, const Passage& how);                   // function 988
+    void LookAway(ScriptMachine& m, EngineState& state, ScriptObject& camera, ScriptObject* actor, const Passage& how); // function 992
+
+    // Films that move a camera (Engine.CameraAnim)
+    struct CameraFilm
+    {
+        ScriptObject* film = nullptr;
+        float blend_in = 0.0f, blend_out = 0.0f;
+        bool loops = false;
+        float lasts = 0.0f;
+    };
+    ScriptObject* PlayCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& camera, const CameraFilm& how); // function 896, once at a time
+    void StopCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& film);                                   // function 908, at once
+
     ScriptObject* FollowPath(ScriptMachine& m, EngineState& state, ScriptObject& camera, ScriptObject* path); // 82B45BE8
     void LeavePath(ScriptMachine& m, ScriptObject& camera, ScriptObject& path);                               // 82B45D98
 
