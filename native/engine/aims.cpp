@@ -30,7 +30,7 @@ namespace Native
         {
             ScriptObject& c = *Field<ScriptObject*>(m, node, u"SkelComponent");
             if (Is(m, &c, u"OurGameAnim.AnimSkelMeshComponent"))
-                PutInPlace(m, c);
+                PutInPlace(m, state, c);
             Matrix frame = Field<Matrix>(m, c, u"LocalToWorld");
             if (Field<float>(m, node, u"NodeTotalWeight") > kSome && turned)
                 frame = frame * ToMatrix(*turned);

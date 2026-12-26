@@ -3,6 +3,7 @@
 #include "sequences.h"
 #include "components.h"
 #include "tree_copies.h"
+#include "bone_meshes.h"
 #include "text.h"
 #include "vector_math.h"
 
@@ -697,6 +698,7 @@ namespace Native
         RegisterSingles(machine, state);
         RegisterAnimations(machine, state);
         RegisterTrees(machine, state);
+        RegisterBoneMeshes(machine, state);
         RegisterInputSets(machine);
     }
 }

@@ -1080,3 +1080,38 @@ functions = [
     "82AA8138",
     "82AA9880", # UIKSolverAnal
 ]
+
+[[subsystem]]
+name = "Meshes with bones in the world"
+state = "verified"
+files = ["engine/bone_meshes.cpp"]
+test = "native_bone_meshes"
+functions = [
+    "82707130", # USkeletalMeshComponent::Attach
+    "82708540", # USkeletalMeshComponent::Detach
+    "82708F68", # its levels of detail
+    "82708E08", # the level of detail it is drawn with
+    "82711968", # which bones of another mesh move its own
+    "8270EBF8", # USkeletalMeshComponent::UpdateSkelPose
+    "824EA070", # the nodes that count begin
+    "824EA0D8",
+    "8270DD50", # an animation that moves its actor: for those that do not
+    "82707568", # the place of a bone that something hangs on
+    "82708038", # what hangs on its bones follows
+    "82709680", # USkeletalMeshComponent::AttachComponent
+    "82709BA0", # AttachComponentToSocket
+    "8271B7A0", # a socket by its name
+    "82709C10", # USkeletalMeshComponent::DetachComponent
+    "824ABF58", # off the bones of what hangs on a mesh
+    "82712498", # scripts' AttachComponent
+    "82712738", # AttachComponentToSocket
+    "827126A8", # DetachComponent
+    "82713A90", # SetParentAnimComponent
+    "82715120", # UpdateParentBoneMap
+    "82BADB68", # USHAnimSkelMeshComponent::Attach
+    "82BAEE38", # places for its sockets
+    "82BAE070", # USHAnimSkelMeshComponent::UpdateTransform
+    "82A97CE8", # UAnimSkelMeshComponent::UpdateTransform
+    "82A86040", # the stage below a node
+    "823FD870", # out of a list, the last one takes its place
+]
