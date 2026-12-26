@@ -1,3 +1,4 @@
+#include "animations.h"
 #include "components.h"
 #include "text.h"
 #include "vector_math.h"
@@ -672,5 +673,6 @@ namespace Native
         RegisterWaiting(machine);
         RegisterSequences(machine, state);
         RegisterSingles(machine, state);
+        RegisterAnimations(machine, state);
     }
 }

@@ -1,0 +1,481 @@
+#include "animations.h"
+#include "sequences.h"
+#include "sounds.h"
+
+#include <algorithm>
+
+namespace Native
+{
+    using namespace Steps;
+    namespace
+    {
+        constexpr double kTiny = 0x1.5798ee2308c3ap-27, kLittle = 0x1.a36e2eb1c432dp-14; // 1e-8, 1e-4
+        constexpr float kUnseen = 0x1.4f8b58p-17f;                                       // 1e-5: a node that counts less does not count
+
+        std::vector<ScriptObject*> All(ScriptMachine& m, ScriptObject& o, const char16_t* list)
+        {
+            const ScriptArray& a = Field<ScriptArray>(m, o, list);
+            std::vector<ScriptObject*> all;
+            for (int32_t i = 0; i < a.count; i++)
+                all.push_back(At(a, i));
+            return all;
+        }
+        void Empty(ScriptMachine& m, ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), 0); }
+
+        // 824E4288: the pose that a node made last no longer holds
+        void ForgetPose(ScriptMachine& m, ScriptObject& node)
+        {
+            Empty(m, node, u"CachedBoneAtoms");
+            Field<uint8_t>(m, node, u"CachedNumDesiredBones") = 0;
+        }
+
+        // 827006A0: which of a set's tracks moves which bone of a mesh; found once for each mesh
+        int32_t LinkOf(ScriptMachine& m, ScriptObject& sequence, ScriptObject& mesh)
+        {
+            ScriptObject* set = Field<ScriptObject*>(m, sequence, u"Outer");
+            if (!set)
+                throw ScriptError("a sequence of no set");
+            ScriptArray& links = Field<ScriptArray>(m, *set, u"LinkupCache");
+            const auto number = [](const Members& id) { return std::pair{ id.Get<int32_t>(u"A"), id.Get<int32_t>(u"B") }; };
+            const auto of_mesh = number(Inside(m, mesh, u"SkelMeshRUID"));
+            for (int32_t i = 0; i < links.count; i++)
+                if (number(InList(m, *set, u"LinkupCache", links, i).Inside(u"SkelMeshLinkupRUID")) == of_mesh)
+                    return i;
+            throw NotWritten("a set of animations that meets a mesh for the first time");
+        }
+        int32_t LinkFor(ScriptMachine& m, ScriptObject& node, ScriptObject& sequence)
+        {
+            ScriptObject* component = Field<ScriptObject*>(m, node, u"SkelComponent");
+            if (!component)
+                throw ScriptError("an animation of no mesh");
+            ScriptObject* mesh = Field<ScriptObject*>(m, *component, u"SkeletalMesh");
+            return mesh ? LinkOf(m, sequence, *mesh) : -1;
+        }
+
+        // Functions 284 and 288 of a sequence's data: only those that steer bones do something
+        void MeetData(ScriptMachine& m, ScriptObject* sequence)
+        {
+            if (sequence)
+                for (ScriptObject* data : All(m, *sequence, u"MetaData"))
+                    if (data && Is(m, *data, u"Engine.AnimMetaData_SkelControl"))
+                        throw NotWritten("an animation that steers bones");
+        }
+
+        float Length(ScriptMachine& m, ScriptObject& sequence) { return Field<float>(m, sequence, u"SequenceLength"); }
+
+        // 824E4568
+        void SetPlainSequence(ScriptMachine& m, ScriptObject& node, ScriptName name)
+        {
+            ScriptName& current = Field<ScriptName>(m, node, u"AnimSeqName");
+            if (Field<bool>(m, node, u"bIsIssuingNotifies") && !(current == name))
+                return;
+            ScriptObject*& sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+            ScriptObject *const before = sequence, *const component = Field<ScriptObject*>(m, node, u"SkelComponent");
+            int32_t& link = Field<int32_t>(m, node, u"AnimLinkupIndex");
+            current = name, link = -1, sequence = nullptr;
+            if (!(name == ScriptName{}) && component && Field<ScriptObject*>(m, *component, u"SkeletalMesh"))
+                if ((sequence = SequenceNamed(m, Field<ScriptArray>(m, *component, u"AnimSets"), name)))
+                    link = LinkFor(m, node, *sequence);
+            if (sequence == before)
+                return;
+            ForgetPose(m, node);
+            MeetData(m, before);
+            MeetData(m, sequence);
+        }
+
+        // 82A90120: how long before its end a sequence is over
+        float EndsBefore(ScriptMachine& m, ScriptObject& node)
+        {
+            if (ScriptObject* sequence = Field<ScriptObject*>(m, node, u"AnimSeq"))
+                for (ScriptObject* data : All(m, *sequence, u"MetaData"))
+                    if (data && Is(m, *data, u"OurGameAnim.AnimMetaData_SetBlendOut"))
+                        return Field<float>(m, *data, u"BlendOutTime");
+            return Field<float>(m, node, u"AnimEndDeltaTime");
+        }
+
+        // 82A8EF68: a node that comes from one sequence to the next slowly
+        void SetBlendedSequence(ScriptMachine& m, ScriptObject& node, ScriptName name)
+        {
+            ScriptObject*& sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+            ScriptObject* const before = sequence;
+            const ScriptName name_before = Field<ScriptName>(m, node, u"AnimSeqName");
+            float &now = Field<float>(m, node, u"CurrentTime"), &earlier = Field<float>(m, node, u"PreviousTime");
+            const float length = before ? Length(m, *before) : 0.0f;
+            const float part = double(length) > kTiny ? now / length : 0.0f, part_earlier = double(length) > kTiny ? earlier / length : 0.0f;
+            SetPlainSequence(m, node, name);
+
+            const bool seen = Field<float>(m, node, u"NodeTotalWeight") > kUnseen;
+            if (!sequence && Field<bool>(m, node, u"bKeepOldAnimSequence") && before && seen)
+            {
+                sequence = before;
+                Field<ScriptName>(m, node, u"AnimSeqName") = name_before;
+                Field<int32_t>(m, node, u"AnimLinkupIndex") = LinkFor(m, node, *before);
+                Field<bool>(m, node, u"bRemoveSeqOnCeaseRelevant") = true;
+            }
+            ScriptObject*& old = Field<ScriptObject*>(m, node, u"OldAnimSeq");
+            if (sequence && before != sequence)
+            {
+                if (const float blend = Field<float>(m, node, u"SwitchAnimBlendTime"); seen && blend > 0.0f && before)
+                {
+                    old = before;
+                    Field<float>(m, node, u"SwitchAnimBlendTime2Go") = blend;
+                    const float whole = Length(m, *sequence), to = whole * part, to_earlier = whole * part_earlier, end = EndsBefore(m, node);
+                    const auto last = [&](float of) { return of - end >= 0.0f ? of - end : 0.0f; };
+                    if (double(end) > kTiny && !(now > last(length)) && to > last(whole))
+                        Field<bool>(m, node, u"bForceAnimEndNotify") = true;
+                    now = to, earlier = to_earlier;
+                }
+                if (Field<bool>(m, node, u"bExtractSpeedFromRootMotion") && double(Length(m, *sequence)) > kLittle)
+                    throw NotWritten("the speed in an animation's root bone");
+                const ScriptArray& notifies = Field<ScriptArray>(m, *sequence, u"Notifies");
+                for (int32_t i = 0; i < notifies.count; i++)
+                    if (ScriptObject* one = InList(m, *sequence, u"Notifies", notifies, i).Get<ScriptObject*>(u"Notify"); one && Is(m, *one, u"OurGameAnim.AnimNotifySpeedInfo"))
+                        Field<float>(m, node, u"Speed") = Field<float>(m, *one, u"Speed");
+                Field<bool>(m, node, u"bAdditiveSequence") = Field<bool>(m, *sequence, u"bIsAdditive");
+                ForgetPose(m, node);
+            }
+            if (old)
+                Field<int32_t>(m, node, u"OldAnimLinkupIndex") = LinkFor(m, node, *old);
+        }
+
+        std::string KindName(ScriptMachine& m, const ScriptObject& o)
+        {
+            const std::u16string name = m.Program().Name(o.type->id);
+            return { name.begin(), name.end() };
+        }
+
+        // 82702C60: a sound at the mesh
+        void NotifySound(ScriptMachine& m, EngineState& state, ScriptObject& notify, ScriptObject& mesh)
+        {
+            ScriptObject* owner = Field<ScriptObject*>(m, mesh, u"Owner");
+            if (Field<bool>(m, notify, u"bIgnoreIfActorHidden") && owner && Field<bool>(m, *owner, u"bHidden"))
+                return;
+            if (Field<float>(m, notify, u"PercentToPlay") < 1.0f)
+                throw NotWritten("an animation's sound that chance decides on");
+            ScriptObject* sound = MakeSound(m, state, Field<ScriptObject*>(m, notify, u"SoundCue"), owner, false, false);
+            if (!sound)
+                return;
+            if (!(Field<ScriptName>(m, notify, u"BoneName") == ScriptName{}))
+                throw NotWritten("an animation's sound at a bone");
+            if (!Field<bool>(m, notify, u"bFollowActor") || !owner)
+            {
+                Field<bool>(m, *sound, u"bUseOwnerLocation") = false;
+                const auto& at = Field<Matrix>(m, mesh, u"LocalToWorld").m[3];
+                Field<Vector>(m, *sound, u"ComponentLocation") = { at[0], at[1], at[2] };
+            }
+            Field<float>(m, *sound, u"VolumeMultiplier") = Field<float>(m, notify, u"VolumeMultiplier");
+            Field<float>(m, *sound, u"PitchMultiplier") = Field<float>(m, notify, u"PitchMultiplier");
+            Field<float>(m, *sound, u"SubtitlePriority") = 10000.0f;
+            Field<bool>(m, *sound, u"bAutoDestroy") = true;
+            if (!state.playing)
+                Field<bool>(m, *sound, u"bAllowSpatialization") = false;
+            Field<bool>(m, *sound, u"bIsUISound") = !state.playing;
+            StartSound(m, state, *sound);
+        }
+
+        // Functions 284, 288 and 292 of a notify: it is passed, goes on, or ends
+        enum class Moment { Passed, GoesOn, Ends };
+        void Notify(ScriptMachine& m, EngineState& state, ScriptObject& notify, ScriptObject& node, Moment moment)
+        {
+            const auto is = [&](const char16_t* cls) { return Is(m, notify, cls); };
+            if (moment != Moment::Passed)
+            {
+                if (is(u"Engine.AnimNotify_Script") || is(u"Engine.AnimNotify_Trails") || (moment == Moment::Ends && is(u"Engine.AnimNotify_Scripted")))
+                    throw NotWritten("an animation's " + KindName(m, notify) + " that lasts");
+                return;
+            }
+            ScriptObject* mesh = Field<ScriptObject*>(m, node, u"SkelComponent");
+            if (is(u"Engine.AnimNotify_Sound"))
+            {
+                if (!mesh)
+                    throw ScriptError("an animation of no mesh");
+                return NotifySound(m, state, notify, *mesh);
+            }
+            for (const char16_t* cls : { u"Engine.AnimNotify_CameraEffect", u"Engine.AnimNotify_Footstep", u"Engine.AnimNotify_Kismet", u"Engine.AnimNotify_PlayParticleEffect", u"Engine.AnimNotify_Rumble", u"Engine.AnimNotify_Script",
+                     u"Engine.AnimNotify_Scripted", u"Engine.AnimNotify_Trails", u"OurGameAnim.AnimNotifyInfo", u"SHGame.AnimNotifyEntityBase", u"SHGame.SHAnimNotify_ScreamStart", u"SHGame.SHAnimNotify_ScreamStop",
+                     u"SHGame.SHSpeechAnimNotify", u"SHGame.SHAIMemTagAnimNotify", u"SHGame.SHAnimNotify_Pawn", u"SHGame.SHAnimNotify_SocketDataInstance", u"SHGame.SHPawnDamageAnimNotify", u"SHGame.SHPawnMovementAnimNotify",
+                     u"SHGame.AnimNotifyActionPointLink", u"SHGame.AnimNotifyControlAnimEnd", u"SHGame.AnimNotifyToggleSkelControl", u"SHGame.AnimNotifyToggleVertexWeights", u"SHGame.SHSoundAnimNotify",
+                     u"SHGame.SHInteractionAnimNotify", u"SHGame.SHInventoryAnimNotify", u"SHGame.AnimNotify_DiaryPages" })
+                if (is(cls))
+                    throw NotWritten("an animation's " + KindName(m, notify));
+        }
+
+        struct Mark
+        {
+            float time, lasts;
+            ScriptObject* notify;
+        };
+        Mark MarkOf(ScriptMachine& m, ScriptObject& sequence, int32_t i)
+        {
+            const Members one = InList(m, sequence, u"Notifies", Field<ScriptArray>(m, sequence, u"Notifies"), i);
+            return { one.Get<float>(u"Time"), one.Get<float>(u"Duration"), one.Get<ScriptObject*>(u"Notify") };
+        }
+
+        // 824E7430: everything that a sequence sets off on its way
+        void SetOff(ScriptMachine& m, EngineState& state, ScriptObject& node, float way)
+        {
+            ScriptObject*& playing = Field<ScriptObject*>(m, node, u"AnimSeq");
+            ScriptObject* const sequence = playing;
+            const int32_t count = sequence ? Field<ScriptArray>(m, *sequence, u"Notifies").count : 0;
+            if (count == 0)
+                return;
+            const bool back = way < 0.0f; // 824E77E0
+            way = back ? -way : way;
+            const float &now = Field<float>(m, node, u"CurrentTime"), length = Length(m, *sequence);
+            const auto loops = [&] { return Field<bool>(m, node, u"bLooping"); };
+
+            // The next one on the way
+            int32_t next = -1;
+            float until = 0x1.ff933cp127f, at = until;
+            for (int32_t n = 0; n < count; n++)
+            {
+                const int32_t i = back ? count - 1 - n : n;
+                const float time = MarkOf(m, *sequence, i).time;
+                float gap = back ? now - time : time - now;
+                if (gap < 0.0f)
+                {
+                    if (!loops())
+                        continue;
+                    gap += length;
+                }
+                if (gap < until)
+                    until = gap, next = i, at = time;
+            }
+            bool& busy = Field<bool>(m, node, u"bIsIssuingNotifies");
+            busy = true;
+
+            // Those that last, and are under way
+            for (int32_t i = 0; i < count && !back && playing == sequence; i++)
+                if (const Mark mark = MarkOf(m, *sequence, i); mark.lasts > 0.0f && now < mark.lasts + mark.time && now > mark.time && mark.notify)
+                {
+                    Notify(m, state, *mark.notify, node, Moment::GoesOn);
+                    if (!(now + way < mark.lasts + mark.time))
+                        Notify(m, state, *mark.notify, node, Moment::Ends);
+                }
+
+            for (float left = next < 0 ? 0.0f : way - until; left > 0.0f;)
+            {
+                if (ScriptObject* notify = MarkOf(m, *sequence, next).notify)
+                    Notify(m, state, *notify, node, Moment::Passed);
+                next = (next + (back ? count - 1 : 1)) % count;
+                const float then = MarkOf(m, *sequence, next).time;
+                float gap = back ? at - then : then - at;
+                if (next == (back ? count - 1 : 0))
+                {
+                    if (!loops())
+                        break;
+                    gap += length;
+                }
+                left -= gap;
+                at = then;
+            }
+            busy = false;
+        }
+
+        // 824E7E70
+        void SetPlainPosition(ScriptMachine& m, EngineState& state, ScriptObject& node, float to, bool notifies)
+        {
+            ScriptObject* sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+            const float last = float(double(sequence ? Length(m, *sequence) : 0.0f) + kLittle);
+            to = !(to >= 0.0f) ? 0.0f : !(to < last) ? last : to;
+            float& now = Field<float>(m, node, u"CurrentTime");
+            if (notifies && to - now != 0.0f && !Field<bool>(m, node, u"bNoNotifies") && !(Field<float>(m, node, u"NodeTotalWeight") < Field<float>(m, node, u"NotifyWeightThreshold")))
+                SetOff(m, state, node, to - now);
+            now = to;
+            sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+            if (!notifies)
+                Field<float>(m, node, u"PreviousTime") = to;
+            if (!sequence || Field<int32_t>(m, *sequence, u"NumFrames") > 1)
+                ForgetPose(m, node);
+        }
+
+        ScriptObject* MeshOf(ScriptMachine& m, ScriptObject& actor) { return Field<ScriptObject*>(m, actor, Is(m, actor, u"Engine.Pawn") ? u"Mesh" : u"SkeletalMeshComponent"); }
+
+        // 827160D0: the nodes look for their sequences again
+        void RenewSequences(ScriptMachine& m, ScriptObject& mesh)
+        {
+            if (!Field<ScriptObject*>(m, mesh, u"Animations"))
+                return;
+            if (!Field<bool>(m, mesh, u"bAnimTreeInitialised"))
+                throw NotWritten("a mesh's tree of animations that begins");
+            for (ScriptObject* node : All(m, mesh, u"AnimTickArray"))
+            {
+                if (!node)
+                    throw ScriptError("no node in a tree of animations");
+                for (const char16_t* cls : { u"Engine.AnimNodeSequenceBlendBase", u"OurGameAnim.AnimNodeUV", u"OurGameAnim.AnimNodeUVMulti", u"OurGameAnim.AnimSubTreeNode", u"OurGameAnim.CombatNode", u"SHGame.AnimNodeBlendByLocomotion" }) // functions 328
+                    if (Is(m, *node, cls))
+                        throw NotWritten("a node of animations that looks for them in its own way");
+                if (Is(m, *node, u"Engine.AnimNodeSequence") && !(Is(m, *node, u"OurGameAnim.AnimNodeCustomSequence") && Field<bool>(m, *node, u"bIgnoreAnimSetsUpdate")))
+                    SetSequence(m, *node, Field<ScriptName>(m, *node, u"AnimSeqName"));
+            }
+        }
+
+        void CopyList(ScriptMachine& m, ScriptObject& mesh, const char16_t* from, const char16_t* to)
+        {
+            const std::vector<ScriptObject*> all = All(m, mesh, from);
+            Empty(m, mesh, to);
+            for (ScriptObject* one : all)
+                Append(m, mesh, to, one);
+        }
+
+        // 82798418 and 82798388: a film's sets come after the mesh's own, which are kept. The original marks that with this bit.
+        constexpr const char16_t* kKept = u"bAlwaysUseInstanceWeights";
+        void OwnSetsAgain(ScriptMachine& m, ScriptObject& mesh)
+        {
+            bool& kept = Field<bool>(m, mesh, kKept);
+            if (!kept)
+                return;
+            CopyList(m, mesh, u"TemporarySavedAnimSets", u"AnimSets");
+            Empty(m, mesh, u"TemporarySavedAnimSets");
+            kept = false;
+        }
+        void KeepOwnSets(ScriptMachine& m, ScriptObject& mesh)
+        {
+            OwnSetsAgain(m, mesh);
+            if (Field<ScriptArray>(m, mesh, u"TemporarySavedAnimSets").count == 0)
+                CopyList(m, mesh, u"AnimSets", u"TemporarySavedAnimSets");
+            Field<bool>(m, mesh, kKept) = true;
+        }
+
+        // 8271C0C8, 8271BD90
+        void BeginFilm(ScriptMachine& m, ScriptObject& actor, ScriptObject* group)
+        {
+            if (Is(m, actor, u"Engine.Pawn"))
+                throw NotWritten("a film that animates a pawn");
+            const auto groups = [&] { return All(m, actor, u"InterpGroupList"); };
+            if (const auto now = groups(); std::find(now.begin(), now.end(), group) == now.end())
+                Append(m, actor, u"InterpGroupList", group);
+            ScriptObject* mesh = MeshOf(m, actor);
+            if (!mesh)
+                throw ScriptError("animations of an actor without a mesh");
+            KeepOwnSets(m, *mesh);
+            for (ScriptObject* one : groups())
+                if (one)
+                    for (ScriptObject* set : All(m, *one, u"GroupAnimSets"))
+                        if (const auto now = All(m, *mesh, u"AnimSets"); std::find(now.begin(), now.end(), set) == now.end())
+                            Append(m, *mesh, u"AnimSets", set);
+            bool& quiet = Field<bool>(m, *mesh, u"bDisableWarningWhenAnimNotFound");
+            quiet = true;
+            RenewSequences(m, *mesh);
+            quiet = false;
+        }
+
+        std::vector<ScriptObject*> SlotsNamed(ScriptMachine& m, ScriptObject& actor, ScriptName name)
+        {
+            std::vector<ScriptObject*> slots;
+            for (ScriptObject* slot : All(m, actor, u"SlotNodes"))
+                if (slot && Field<ScriptName>(m, *slot, u"NodeName") == name)
+                    slots.push_back(slot);
+            return slots;
+        }
+
+        // 8271C5A0, 824F75B0: one of a slot's channels
+        void SetSlotPosition(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptName slot_name, int32_t channel, ScriptName name, float to, bool notifies, bool loops, bool moves_root)
+        {
+            for (ScriptObject* slot : SlotsNamed(m, actor, slot_name))
+            {
+                // Child 0 is what the slot is laid over.
+                ScriptArray& children = Field<ScriptArray>(m, *slot, u"Children");
+                if (channel < -1 || channel + 1 >= children.count)
+                    continue;
+                const Members child = InList(m, *slot, u"Children", children, channel + 1);
+                ScriptObject* node = As(m, child.Get<ScriptObject*>(u"Anim"), u"Engine.AnimNodeSequence");
+                if (!node)
+                    continue;
+                if (!(Field<ScriptName>(m, *node, u"AnimSeqName") == name))
+                    SetSequence(m, *node, name);
+                child.Get<bool>(u"bMirrorSkeleton") = false;
+                if (ScriptObject* mesh = Field<ScriptObject*>(m, *slot, u"SkelComponent"))
+                {
+                    Field<uint8_t>(m, *mesh, u"RootMotionMode") = moves_root ? 0 : 2;
+                    const auto& options = *node->type->by_name.at({ m.World().Names().Index(u"RootBoneOption"), 0 });
+                    for (int i = 0; i < 3; i++)
+                        reinterpret_cast<uint8_t*>(node->data + options.offset)[i] = moves_root ? 2 : 0;
+                    ForgetPose(m, *node);
+                }
+                Field<float>(m, *node, u"Rate") = 1.0f;
+                Field<bool>(m, *node, u"bLooping") = loops;
+                SetSequencePosition(m, state, *node, to, notifies);
+            }
+        }
+    }
+
+    ScriptObject* SequenceNamed(ScriptMachine& m, const ScriptArray& sets, ScriptName name)
+    {
+        if (name == ScriptName{})
+            return nullptr;
+        for (int32_t i = sets.count; i-- > 0;)
+            if (ScriptObject* set = At(sets, i))
+                for (ScriptObject* sequence : All(m, *set, u"Sequences"))
+                    if (sequence && Field<ScriptName>(m, *sequence, u"SequenceName") == name)
+                        return sequence;
+        return nullptr;
+    }
+
+    void SetSequence(ScriptMachine& m, ScriptObject& node, ScriptName name)
+    {
+        Is(m, node, u"OurGameAnim.AnimNodeCustomSequence") ? SetBlendedSequence(m, node, name) : SetPlainSequence(m, node, name);
+    }
+
+    void SetSequencePosition(ScriptMachine& m, EngineState& state, ScriptObject& node, float to, bool notifies)
+    {
+        const bool custom = Is(m, node, u"OurGameAnim.AnimNodeCustomSequence");
+        if (custom && Field<bool>(m, node, u"bUseBlendingQueue") && Field<ScriptArray>(m, node, u"CustomSequenceQueue").count) // 82A8F780
+            throw NotWritten("a queue of animations");
+        SetPlainPosition(m, state, node, to, notifies);
+        if (custom)
+            Field<bool>(m, node, u"bKeepPreviousTime") = true;
+    }
+
+    // 8271C680, 82687CE8, 82548868; 824F76E8: the last channels come first, and what they leave goes to the next and at last to what lies under the slot
+    void MixSlots(ScriptMachine& m, ScriptObject& actor, const SlotWeights& weights)
+    {
+        if (Is(m, actor, u"Engine.Controller"))
+        {
+            if (ScriptObject* pawn = Field<ScriptObject*>(m, actor, u"Pawn"))
+                MixSlots(m, *pawn, weights);
+            return;
+        }
+        if (!Is(m, actor, u"Engine.Pawn") && !Is(m, actor, u"Engine.SkeletalMeshActorMAT"))
+            return;
+        for (const auto& [name, channels] : weights)
+            for (ScriptObject* slot : SlotsNamed(m, actor, name))
+            {
+                ScriptArray& children = Field<ScriptArray>(m, *slot, u"Children");
+                const auto weight = [&](int32_t i) -> float& { return InList(m, *slot, u"Children", children, i).Get<float>(u"Weight"); };
+                float sum = 0.0f;
+                for (int32_t i = children.count; i-- > 1;)
+                {
+                    const float asked = size_t(i - 1) < channels.size() ? channels[size_t(i - 1)] : 0.0f;
+                    weight(i) = (1.0f - sum) * (asked < 0.0f ? 0.0f : asked < 1.0f ? asked : 1.0f);
+                    sum = weight(i) + sum;
+                }
+                if (children.count > 0)
+                    weight(0) = 1.0f - sum;
+            }
+    }
+
+    void RegisterAnimations(ScriptMachine& machine, EngineState& state)
+    {
+        machine.Register(u"Engine.AnimNodeSequence.SetAnim", [](NativeCall& call) { SetSequence(call.machine, *call.self, call.Get<ScriptName>(0)); });           // 82550DD0
+        machine.Register(u"OurGameAnim.AnimNodeCustomSequence.SetAnim", [](NativeCall& call) { SetSequence(call.machine, *call.self, call.Get<ScriptName>(0)); });
+        machine.Register(u"Engine.AnimNodeSequence.SetPosition", [&state](NativeCall& call) { SetSequencePosition(call.machine, state, *call.self, call.Get<float>(0), call.Get<bool>(1)); }); // 82550E68
+        for (const char16_t* path : { u"Engine.SkeletalMeshActor.MAT_BeginAnimControl", u"Engine.Pawn.MAT_BeginAnimControl" }) // 8254EB18
+            machine.Register(path, [](NativeCall& call) { BeginFilm(call.machine, *call.self, call.Get<ScriptObject*>(0)); });
+        // VERIFIED_NOOP: 8254EBA8, function 896 of a mesh's actor is 82A0BD40, which only returns. The film's sets stay.
+        machine.Register(u"Engine.SkeletalMeshActor.MAT_FinishAnimControl", [](NativeCall&) {});
+        for (const char16_t* path : { u"Engine.SkeletalMeshActorMAT.MAT_SetAnimPosition", u"Engine.Pawn.MAT_SetAnimPosition" }) // 8254F198, 82597278
+            machine.Register(path, [&state](NativeCall& call) {
+                SetSlotPosition(call.machine, state, *call.self, call.Get<ScriptName>(0), call.Get<int32_t>(1), call.Get<ScriptName>(2), call.Get<float>(3), call.Get<bool>(4), call.Get<bool>(5), call.Get<bool>(6));
+            });
+        machine.Register(u"SHGame.SHSkeletalMeshActor.OnBegin", [](NativeCall& call) { // 825A9ED0, 82C328E8
+            ScriptObject* mesh = Field<ScriptObject*>(call.machine, *call.self, u"SkeletalMeshComponent");
+            if (!mesh)
+                throw ScriptError("animations of an actor without a mesh");
+            if (!As(call.machine, Field<ScriptObject*>(call.machine, *mesh, u"Animations"), u"Engine.AnimNodeSequence"))
+                throw NotWritten("a mesh that gives up its tree of animations for a film");
+        });
+        // VERIFIED_NOOP: 82B8D350, function 904 of these actors is 82A0BD40, which only returns.
+        machine.Register(u"SHGame.SHSkeletalMeshActor.OnFinish", [](NativeCall&) {});
+    }
+}
