@@ -32,6 +32,13 @@ namespace Native
             const ObjectVariable& v = *m_type.by_name.at({ m_machine.World().Names().Index(name), 0 });
             return Members(m_machine, *v.structure, m_data + v.offset);
         }
+        // What a list among them holds, and one of these
+        const ObjectVariable& ElementOf(const char16_t* list) const { return *m_type.by_name.at({ m_machine.World().Names().Index(list), 0 })->element; }
+        Members InList(const char16_t* list, int32_t i) const
+        {
+            const ObjectVariable& element = ElementOf(list);
+            return Members(m_machine, *element.structure, Get<ScriptArray>(list).data + size_t(i) * element.element_size);
+        }
         const ObjectType& Type() const { return m_type; }
         std::byte* Data() const { return m_data; }
 
@@ -79,6 +86,7 @@ namespace Native
 
     void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to);
     void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore);
+    void SetCollisionType(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t type); // 824A5958
     bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor);
     void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor); // finds the volume that an actor is in now
     bool PlaceActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to); // puts it somewhere else, not along the way there. 825F88E8

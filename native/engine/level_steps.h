@@ -18,6 +18,11 @@ namespace Native
     std::optional<bool> UpdateLevelStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);
     bool DeactivateLevelStep(ScriptMachine& m, ScriptObject& op, uint32_t function);
 
+    // scene_steps.cpp: those about people and what is around them
+    bool ActivateSceneStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
+    std::optional<bool> UpdateSceneStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);
+    bool DeactivateSceneStep(ScriptMachine& m, ScriptObject& op, uint32_t function);
+
     // material_values.cpp: a value that a material instance has of its own, and the scripts' functions for them
     void SetMaterialNumber(ScriptMachine& m, ScriptObject& material, ScriptName name, float value);                        // 824224B8
     void SetMaterialColour(ScriptMachine& m, ScriptObject& material, ScriptName name, const std::array<float, 4>& value);  // 82422398

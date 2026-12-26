@@ -111,6 +111,7 @@ namespace Native
             };
             chain(u"Engine.WorldInfo.AllControllers", u"ControllerList", u"NextController"); // 826BE210
             chain(u"Engine.WorldInfo.AllNavigationPoints", u"NavigationPointList", u"nextNavigationPoint"); // 826BD7B8
+            machine.Register(u"Engine.WorldInfo.ForceGarbageCollection", [&state](NativeCall&) { state.clear_up = true; }); // 825A8768
             machine.Register(u"Engine.WorldInfo.AllPawns", [](NativeCall& call) { // 826BE4E8
                 const ScriptObject* cls = call.Get<ScriptObject*>(0);
                 const Vector center = call.Get<Vector>(2);

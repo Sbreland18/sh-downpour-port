@@ -81,6 +81,18 @@ namespace Native
                     ScriptObject& service = *At(all, i);
                     if (Is(m, service, u"SHGameAI.SHAIServiceInput")) // 82CE1D80
                         return AppendNew(m, service, Is(m, request, u"SHGame.SHAIServiceRequestInput") ? u"m_InputRequests" : u"m_OtherRequests", &request);
+                    if (Is(m, service, u"SHGameAI.SHAIServiceMemoryBase")) // 82CF5C20
+                        return AppendNew(m, service, u"m_NewRequests", &request);
+                    if (Is(m, service, u"SHGameAI.SHAIServiceState")) // 82D11258
+                    {
+                        if (!Is(m, request, u"SHGameAI.SHAIServiceRequestScriptedInput") && !Is(m, request, u"SHGameAI.SHAIServiceRequestScriptedInputBlend"))
+                            return AppendNew(m, service, u"m_NewRequests", &request);
+                        ScriptObject*& next = Field<ScriptObject*>(m, service, u"m_ScriptedInputNew");
+                        if (next)
+                            Field<uint8_t>(m, *next, u"m_Status") = kFailed;
+                        next = &request;
+                        return;
+                    }
                     if (!Is(m, service, u"SHGameAI.AIServiceScriptControl"))
                         throw NotWritten("a request for another service");
                     if (!Is(m, request, u"SHGameAI.AIServiceRequestScriptControl"))

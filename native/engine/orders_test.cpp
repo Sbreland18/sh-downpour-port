@@ -162,7 +162,7 @@ namespace
         const int32_t anything = m.Import("Engine", "Object"), actor = m.Import("Engine", "Actor");
         Types t{ m, build, anything };
         const int32_t controls = t.Class("SHCommonAIControllerInterface", anything, {}), does = t.Class("SHInteractionInterface", anything, {});
-        t.Class("SHPawn", m.Import("Engine", "Pawn"), { Real("ReadSpeed") });
+        t.Class("SHPawn", m.Import("Engine", "Pawn"), { Real("ReadSpeed") }), t.Class("SHAIServiceRequestInput", anything, { Named("m_ServiceID"), Byte("m_Status") });
         std::vector<Member> of_player{ One("m_BrainWrapper", anything) }, none;
         const Builder::Class player = build.AddClass("SHPlayerController", m.Import("Engine", "PlayerController"), of_player, {}, 0, "None", 0, { controls });
         m.PutName(m.Data(player.defaults), "None");
@@ -187,6 +187,8 @@ namespace
         t.Class("AIBrainWrapper", base, { One("m_Services", anything) });
         const int32_t service = t.Class("Service", base, {});
         t.Class("AIServiceScriptControl", service, { t.Things("m_NewRequests") });
+        t.Class("SHAIServiceMemoryBase", service, { t.Things("m_NewRequests") }), t.Class("SHAIServiceState", service, { t.Things("m_NewRequests"), One("m_ScriptedInputNew", anything) });
+        t.Class("SHAIServiceInput", service, { t.Things("m_InputRequests"), t.Things("m_OtherRequests") });
         const int32_t agent = t.Class("AIAgentActor", base, { One("m_WrappedObject", anything) });
         t.Class("AIAgentPawn", agent, { Byte("m_AgentPawnType") });
         t.Class("UtilArrayOfAgents", base, { t.Things("m_Array") });
@@ -195,6 +197,7 @@ namespace
         const int32_t request = t.Class("AIServiceRequest", base, { Named("m_ServiceID"), Byte("m_Status") });
         t.Class("SHAIServiceRequestMemoryInsert", request, { Named("m_IndexToInsert"), One("m_ObjectToInsert", anything) });
         const int32_t control = t.Class("AIServiceRequestScriptControl", request, {});
+        t.Class("SHAIServiceRequestScriptedInput", request, {}), t.Class("SHAIServiceRequestScriptedInputBlend", request, {});
         t.Class("AIServiceRequestScriptControlCommand", control, { Of("m_ScriptCommand", held), Byte("m_CommandPriority") });
         const int32_t set = t.Class("AIServiceRequestScriptControlSet", control, { One("m_AffectedPawn", anything) });
         t.Class("AIServiceRequestScriptControlSetAI", set, { Flag("m_Value") });
@@ -310,6 +313,7 @@ int main()
         };
         offer(u"Other", other_service), offer(u"None", service);
         in(*player, u"m_BrainWrapper") = in(*mind, u"m_BrainWrapper") = &brain;
+        const auto has_one = [&](ScriptObject& o, const char16_t* name, ScriptObject* what) { return list(o, name).count == 1 && Steps::At(list(o, name), 0) == what; };
         const auto received = [&]() -> ScriptObject* { ScriptArray& a = list(service, u"m_NewRequests"); return a.count ? Steps::At(a, a.count - 1) : nullptr; };
 
         ScriptObject& manager = make(u"SHGameAI.SHAIManager");
@@ -398,6 +402,23 @@ int main()
             ScriptObject& speed = *Steps::At(all, 0);
             Expect(named(speed, u"m_IndexToInsert") == u"AI_MaximalRelativeSpeed" && real(*in(speed, u"m_ObjectToInsert"), u"m_Value") == 0.5f, "and how fast it is");
             ScriptArray& offered = list(services, u"m_ServiceBackup");
+            const auto serves = [&](const char16_t* kind) -> ScriptObject& {
+                ScriptObject& one = make(kind);
+                reinterpret_cast<ScriptObject**>(offered.data)[offered.count - 1] = &one;
+                return one;
+            };
+            ScriptObject &memory = serves(u"SHGameAI.SHAIServiceMemoryBase"), *noted = give(order(u"SetMaximalSpeed"), monster);
+            GiveOrder(machine, *monster, *noted);
+            Expect(list(memory, u"m_NewRequests").count == 1 && Steps::At(list(memory, u"m_NewRequests"), 0) == noted && byte(*noted, u"m_Status") == 0, "what is to be remembered goes to the memory, once");
+            ScriptObject &mood = serves(u"SHGameAI.SHAIServiceState"), *felt = give(order(u"SetMaximalSpeed"), monster);
+            Expect(list(mood, u"m_NewRequests").count == 1 && Steps::At(list(mood, u"m_NewRequests"), 0) == felt && !in(mood, u"m_ScriptedInputNew"), "a state takes requests too");
+            ScriptObject &first = make(u"SHGameAI.SHAIServiceRequestScriptedInput"), &second = make(u"SHGameAI.SHAIServiceRequestScriptedInputBlend");
+            for (ScriptObject* one : { &first, &second })
+                Field<ScriptName>(machine, *one, u"m_ServiceID") = machine.NameFrom(u"Memory"), GiveOrder(machine, *monster, *one);
+            Expect(in(mood, u"m_ScriptedInputNew") == &second && byte(first, u"m_Status") == 2 && byte(second, u"m_Status") == 0 && list(mood, u"m_NewRequests").count == 1, "but of what a script presses only the last");
+            ScriptObject &presses = serves(u"SHGameAI.SHAIServiceInput"), *asked = give(order(u"SetMaximalSpeed"), monster), &input = make(u"SHGame.SHAIServiceRequestInput");
+            Field<ScriptName>(machine, input, u"m_ServiceID") = machine.NameFrom(u"Memory"), GiveOrder(machine, *monster, input);
+            Expect(has_one(presses, u"m_OtherRequests", asked) && has_one(presses, u"m_InputRequests", &input), "and what they are to do goes to another list than the rest");
             reinterpret_cast<ScriptObject**>(offered.data)[offered.count - 1] = &service;
         }
         {

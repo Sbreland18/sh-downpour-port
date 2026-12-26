@@ -87,6 +87,7 @@ int main()
     const int32_t primitive = add("PrimitiveComponent", root, own);
     add("Model", root, {});
     add("BrushComponent", primitive, { one("Brush") });
+    add("DynamicLightEnvironmentComponent", root, { one("Owner"), flag("bEnabled"), flag("bAttached"), flag("bNeedsReattach"), flag("bNeedsUpdateTransform"), whole("Scene") });
     add("StaticMeshComponent", primitive, { one("StaticMesh"), list("LODData") });
     add("SkeletalMeshComponent", primitive, { one("SkeletalMesh"), one("PhysicsAsset"), one("PhysicsAssetInstance"), one("ParentAnimComponent"), list_of("SpaceBases", atom), list("ParentBoneMap", numbers), list("Attachments"),
                                                 whole("bForceRawOffset"), whole("bTransformFromAnimParent"), whole("bUseSingleBodyPhysics"), whole("FramesPhysicsAsleep"), flag("bRecentlyRendered"), flag("bConsiderAllBodiesForBounds"),
@@ -315,6 +316,22 @@ int main()
                    says_so([&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 1; }, [&] { Inside(machine, figure, u"ClothSim").Get<int32_t>(u"Dummy") = 0; }) &&
                    says_so([&] { state.skeletons.clear(); }, [] {}),
                "solid bodies, triangles of bones and cloth are not written, and say so");
+        ScriptObject& lamp = make(u"Engine.DynamicLightEnvironmentComponent");
+        const auto comes = [&] { AttachComponent(machine, state, lamp, &cart, ActorToWorld(machine, cart)); };
+        const auto goes = [&] { DetachComponent(machine, state, lamp); };
+        yes(lamp, u"bEnabled") = true;
+        const bool kept_out = refused(comes) && !yes(lamp, u"bAttached");
+        state.without_lights = true;
+        comes();
+        const bool came = yes(lamp, u"bAttached");
+        state.without_lights = false;
+        const bool kept_in = refused(goes);
+        yes(lamp, u"bEnabled") = false;
+        goes();
+        const bool gone = !yes(lamp, u"bAttached");
+        comes();
+        Expect(kept_out && came && kept_in && gone && yes(lamp, u"bAttached"), "a light environment that is switched on makes lights, which are not written, and says so");
+        goes();
         in(figure, u"SkeletalMesh") = nullptr;
         moves(figure);
         Expect(around(figure).box.extent.x == 262144.0f, "without a mesh it is everywhere");

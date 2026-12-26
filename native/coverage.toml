@@ -1636,3 +1636,58 @@ functions = [
 # In a level's saved moment the step is compared with things that nothing else is near to. Only in the test without game data: people with their mesh
 # and camera, what stands on something, and what is in a volume.
 # Partly: solid bodies (82BB4240, 82BB41F0) and somebody in the middle of an action (82BBE3D8) stop.
+
+[[subsystem]]
+name = "People and the scene around them"
+state = "verified"
+files = ["engine/scene_steps.cpp"]
+test = "native_scenes"
+functions = [
+    "826E6DD0", # SeqAct_ForceGarbageCollection
+    "826E6E70",
+    "82B026B8", # where a lamp's light comes from
+    "82B14398", # whether a place is near and in front, on the flat
+    "82B145A0", # and in space
+    "82B1CF08", # ActionPoint2: another part
+    "82BFA610",
+    "82C0B890", # SeqCond_PlayerInRange
+    "82C0BA08",
+    "82C0C040",
+    "82C0C230", # SeqAct_AreKeywordsDefined
+    "82C0C2A8",
+    "82C10198", # SeqAct_TogglePawn
+    "82C12E38", # SeqAct_AP2SetActiveComponent
+    "82C25A88", # the player's lamp
+    "82C71F48", # SeqAct_WaitForLocalizedPackages
+    "82CF5C20", # requests to the memory
+    "82D11258", # and to the state of a character
+]
+# Only in the test without game data: looking with the lamp (no saved moment has one that shines), and a camera that is zoomed.
+
+[[subsystem]]
+name = "Marks on the player's map"
+state = "verified"
+files = ["engine/map_marks.cpp"]
+test = "native_scenes"
+functions = [
+    "82ACB898", # which picture: of a task
+    "82ACB948", # whether it is saved: of a task
+    "82ACDA28",
+    "82ACDA90",
+    "82ACDBB8", # it enters the world
+    "82ACDCA8",
+    "82ACDD58",
+    "82ACDED0", # it leaves
+    "82ACE928", # what the list says of it
+    "82ACED00",
+    "82AD0418",
+    "82AD0528",
+    "82AD06C8",
+    "82ADB348",
+    "82B17E68", # which picture: of something that can break
+    "82B2BE78", # whether it is saved: of a door
+    "82C131A0", # how it is turned: of a person
+    "82C131F8", # whether it is saved: of a person
+]
+# Partly: what a map shows of a door (82B2BEB0, 82B29CE8), a mark that gets a number of its own, and the difficulty from the player's settings
+# (82A5A508) stop.

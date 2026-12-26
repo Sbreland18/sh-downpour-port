@@ -147,8 +147,10 @@ namespace Native
         ScriptObject* audio = nullptr;     // Engine.AudioDevice, if there is one
         SoundMixer mixer;                  // and what it keeps besides
         std::vector<std::pair<std::u16string, ScriptObject*>> texts; // SHGame.LocalizedPackageInfo by name, in the order in which they are looked through
+        int32_t texts_on_the_way = 0; // how many of these are still being loaded
         float near_plane = 10.0f; // how close to the eye something may be to be drawn
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
+        bool without_lights = false; // light environments may enter and leave though the lights they make are missing; else that is refused
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 

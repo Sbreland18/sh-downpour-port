@@ -116,7 +116,7 @@ namespace Native
         }
         void PutAt(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place)
         {
-            PlaceActor(m, state, actor, place);
+            PutActor(m, state, actor, place, true, true); // 82B360A0: li r7,1 / li r8,1. Whatever is there, and with what it stands on.
             MeshFollows(m, state, actor);
         }
         void TurnTo(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Rotator& turned)

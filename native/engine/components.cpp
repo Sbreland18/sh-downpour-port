@@ -1,4 +1,5 @@
 #include "components.h"
+#include "map_marks.h"
 
 #include "bone_meshes.h"
 #include "poses.h"
@@ -518,19 +519,17 @@ namespace Native
             return it->second.can_be_drawn;
         }
 
-        // Moving a light environment that is switched on changes nothing here, but it makes and drops its lights when it enters and leaves.
-        void RefuseLights(ScriptMachine& m, ScriptObject& c, Kind kind)
+        // Moving a light environment that is switched on changes nothing here, but it makes and drops lights of its own when it enters and leaves: 823E27B8, 823E29E8.
+        void RefuseLights(ScriptMachine& m, const EngineState& state, ScriptObject& c, Kind kind)
         {
-            if (kind == Kind::Lights && Field<bool>(m, c, u"bEnabled"))
+            if (kind == Kind::Lights && !state.without_lights && Field<bool>(m, c, u"bEnabled"))
                 throw NotWritten("a light environment entering or leaving");
-            if (kind == Kind::Mark)
-                throw NotWritten("a mark entering or leaving the map"); // 82ACDD58, 82ACDED0
         }
 
         // Function 292: 8244A420, 82746120, 824ABB40
         void Enter(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
-            RefuseLights(m, c, kind);
+            RefuseLights(m, state, c, kind);
             ScriptObject* owner = OwnerOf(m, c);
             if (OnlyKnown(kind))
             {
@@ -539,6 +538,8 @@ namespace Native
                     Add(m, *owner, u"AllComponents", c);
                 if (kind == Kind::Sound && Field<bool>(m, c, u"bAutoPlay")) // 8250B968
                     StartSound(m, state, c);
+                if (kind == Kind::Mark) // 82ACDBB8
+                    EnterMap(m, state, c);
                 return;
             }
             if (kind == Kind::Mesh)
@@ -608,7 +609,9 @@ namespace Native
         // `returns`: only while something about it changes.
         void Leave(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind, bool returns)
         {
-            RefuseLights(m, c, kind);
+            RefuseLights(m, state, c, kind);
+            if (kind == Kind::Mark && !returns) // 82ACDC48
+                LeaveMap(m, state, c);
             if (kind == Kind::Bones && !returns && Field<bool>(m, c, u"bNeedsToDeleteHitMask"))
                 throw NotWritten("the marks of hits on a mesh");
             ScriptObject* owner = OwnerOf(m, c);

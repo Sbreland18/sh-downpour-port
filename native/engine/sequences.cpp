@@ -148,9 +148,14 @@ namespace Native
             int32_t i = 0;
             while (i < later.count && !(entry(i).Get<ScriptObject*>(u"Op") == op && entry(i).Get<int32_t>(u"InputIdx") == input))
                 i++;
+            // 826D7FCC: stw r31,0(r11). One that waits already waits for the graph from now on.
+            ScriptObject* asks = graph;
             if (i == later.count)
+            {
                 InsertInArray(ElementOf(m, *graph, u"DelayedActivatedOps"), later, i, 1);
-            entry(i).Get<ScriptObject*>(u"ActivatorOp") = &from;
+                asks = &from;
+            }
+            entry(i).Get<ScriptObject*>(u"ActivatorOp") = asks;
             entry(i).Get<ScriptObject*>(u"Op") = op;
             entry(i).Get<int32_t>(u"InputIdx") = input;
             entry(i).Get<float>(u"RemainingDelay") = delay;
@@ -909,11 +914,13 @@ namespace Native
             {
             case kNothing: return;
             case 0: // 826D4858
+            case 0x82C00350: // the same, for TogglePawn
                 if (Field<bool>(m, op, u"bAutoActivateOutputLinks"))
                     for (int32_t i = 0; i < Outputs(m, op); i++)
                         Fire(Output(m, op, i));
                 return;
             case 0x826DA1F0: // Latent
+            case 0x82C71F40: // the same, for WaitForLocalizedPackages
             {
                 bool& aborted = Field<bool>(m, op, u"bAborted");
                 if (const int32_t outputs = Outputs(m, op); outputs > 0)

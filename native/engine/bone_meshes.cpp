@@ -201,9 +201,8 @@ namespace Native
         ScriptObject& mesh = *MeshOf(m, c);
         if (Field<uint32_t>(m, c, u"ClothSim"))
             throw NotWritten("cloth that enters the world");
-        if (Field<ScriptObject*>(m, mesh, u"FaceFXAsset"))
-            throw NotWritten("a face that moves");
-        Field<uint32_t>(m, c, u"FaceFXActorInstance") = 0;
+        ScriptObject* face = Field<ScriptObject*>(m, mesh, u"FaceFXAsset"); // the original keeps the face's present state here
+        Field<uint32_t>(m, c, u"FaceFXActorInstance") = face && Field<uint32_t>(m, *face, u"FaceFXActor");
         Field<uint32_t>(m, c, u"MeshObject") = IsDrawn(m, state, c); // the original keeps the renderer's copy here
         if (ScriptObject* own = Field<ScriptObject*>(m, c, u"AnimTreeTemplate"); own && state.playing && !Field<ScriptObject*>(m, c, u"Animations"))
             GiveTree(m, state, c, own);

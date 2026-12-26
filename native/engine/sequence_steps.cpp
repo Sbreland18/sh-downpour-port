@@ -372,7 +372,7 @@ namespace Native::Steps
         case 0x82C0D638: return StartSpeech(m, state, op);
         case 0x82CDA870: return StartOrders(m, state, op);
         default:
-            if (!ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function))
+            if (!ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function))
                 Missing(m, op);
         }
     }
@@ -415,6 +415,8 @@ namespace Native::Steps
                 return *done;
             if (const std::optional<bool> done = UpdateLevelStep(m, state, op, function, seconds))
                 return *done;
+            if (const std::optional<bool> done = UpdateSceneStep(m, state, op, function, seconds))
+                return *done;
             Missing(m, op);
         }
     }
@@ -428,7 +430,7 @@ namespace Native::Steps
         case 0x82CDAB20: return EndOrders(m, op);
         case 0x826DE448: Field<bool>(m, op, u"bIsSpawning") = false; return; // ActorFactory
         default:
-            if (!DeactivateValueStep(m, op, function) && !DeactivateLevelStep(m, op, function))
+            if (!DeactivateValueStep(m, op, function) && !DeactivateLevelStep(m, op, function) && !DeactivateSceneStep(m, op, function))
                 Missing(m, op);
         }
     }

@@ -278,6 +278,21 @@ namespace Native
         }
     }
 
+    void SetCollisionType(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t type)
+    {
+        Field<uint8_t>(m, actor, u"CollisionType") = Field<uint8_t>(m, actor, u"ReplicatedCollisionType") = type;
+        Field<bool>(m, actor, u"bNetDirty") = true;
+        const bool before = Field<bool>(m, actor, u"bCollideActors");
+        ApplyCollisionType(m, state, actor);
+        const bool now = Field<bool>(m, actor, u"bCollideActors");
+        if (now == before || !state.playing)
+            return;
+        if (now)
+            FindTouching(m, state, actor);
+        else
+            EndAllTouches(m, state, actor);
+    }
+
     void RegisterCollision(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.Actor.SetCollision", [&state](NativeCall& call) { // 826BE978
@@ -287,19 +302,7 @@ namespace Native
             SetCollision(m, state, *call.self, collide, block, call.Get(2, Field<bool>(m, *call.self, u"bIgnoreEncroachers")));
         });
         machine.Register(u"Engine.Actor.SetCollisionType", [&state](NativeCall& call) { // 825AB560, 824A5958
-            ScriptMachine& m = call.machine;
-            ScriptObject& actor = *call.self;
-            Field<uint8_t>(m, actor, u"CollisionType") = Field<uint8_t>(m, actor, u"ReplicatedCollisionType") = call.Get<uint8_t>(0);
-            Field<bool>(m, actor, u"bNetDirty") = true;
-            const bool before = Field<bool>(m, actor, u"bCollideActors");
-            ApplyCollisionType(m, state, actor);
-            const bool now = Field<bool>(m, actor, u"bCollideActors");
-            if (now == before || !state.playing)
-                return;
-            if (now)
-                FindTouching(m, state, actor);
-            else
-                EndAllTouches(m, state, actor);
+            SetCollisionType(call.machine, state, *call.self, call.Get<uint8_t>(0));
         });
     }
 }

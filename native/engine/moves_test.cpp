@@ -45,7 +45,7 @@ namespace
                  "bCollideAsEncroacher", "bIgnoreEncroachers", "bPushedByEncroachers", "bJustTeleported", "bPendingDelete", "bIsMoving", "bTickIsDisabled", "bShadowParented", "bAlwaysEncroachCheck", "bForceNetUpdate", "bStationary", "bProjTarget",
                  "bCollideComplex", "bMoveIgnoresDestruction", "bForceOctreeSNFilter", "bComponentOutsideWorld", "bIgnoreRigidBodyPawns", "bTearOff" })
             own.push_back(Flag(name));
-        own.insert(own.end(), { Named("BaseBoneName"), Of("Rotation", turns), Of("RelativeRotation", turns), Byte("Physics"), Byte("RemoteRole"), Byte("Role"), Byte("CollisionType"), Real("DrawScale"), Real("LastRenderTime") });
+        own.insert(own.end(), { Named("BaseBoneName"), Of("Rotation", turns), Of("RelativeRotation", turns), Byte("Physics"), Byte("RemoteRole"), Byte("Role"), Byte("CollisionType"), Byte("ReplicatedCollisionType"), Flag("BlockRigidBody"), Real("DrawScale"), Real("LastRenderTime") });
 
         const int32_t note = build.Add(object, "Note", 0, kDefined | kNative, { { "What", "NameProperty", kParameter }, { "Who", "ObjectProperty", kParameter, root } }, nullptr).object;
         const int32_t turn_to = build.Add(object, "TurnTo", 0, kDefined | kNative, { { "To", "StructProperty", kParameter, turns } }, nullptr).object;
@@ -89,7 +89,7 @@ namespace
 
         std::vector<Member> primitive{ One("Owner", root), Of("LocalToWorld", matrix), Of("CachedParentToWorld", matrix), Of("Bounds", bounds), Of("Translation", place), Of("Scale3D", place), Of("Rotation", turns), Of("LightingChannels", channels),
             Real("Scale"), Real("BoundsScale"), Real("LocalToWorldDeterminant"), Real("CachedMaxDrawDistance"), Real("MaxDrawDistance"), Real("LastRenderTime"), Whole("Scene"), t.Things("DecalList"), t.Things("DecalsToReattach"), Byte("TickGroup") };
-        for (const char* name : { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform", "CollideActors", "BlockActors", "BlockZeroExtent", "BlockNonZeroExtent", "AlwaysCheckCollision", "AbsoluteTranslation", "AbsoluteRotation", "AbsoluteScale",
+        for (const char* name : { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform", "CollideActors", "BlockActors", "BlockRigidBody", "BlockZeroExtent", "BlockNonZeroExtent", "AlwaysCheckCollision", "AbsoluteTranslation", "AbsoluteRotation", "AbsoluteScale",
                  "bAcceptsLights", "bUsePrecomputedShadows", "bDontForceEnableDynamicChannel", "bHasExplicitShadowParent", "CastShadow", "bCastDynamicShadow", "bWasSNFiltered" })
             primitive.push_back(Flag(name));
         for (const char* name : { "FogVolumeComponent", "LightEnvironment", "PreviousLightEnvironment", "ShadowParent", "BodyInstance", "PhysMaterialOverride" })
@@ -473,6 +473,23 @@ int main()
             Expect(!PutActor(machine, p->state, guard, { 210, 0, 0 }, false, false) && Near(at(guard), { 0, 0, 0 }) && told(guard, u"EncroachingOn", &other) == 1, "not where somebody is, if it says so");
             yes(guard, u"bNoEncroachCheck") = true;
             Expect(PutActor(machine, p->state, guard, { 210, 0, 0 }, false, false) && Near(at(guard), { 210, 0, 0 }), "unless it does not look");
+        }
+
+        // Another way to collide
+        {
+            auto p = place();
+            ScriptObject &man = thing(*p, u"Engine.Pawn", { 0, 0, 0 }, 20, 40), &other = thing(*p, u"Engine.Actor", { 10, 0, 0 }, 20, 40);
+            enum : uint8_t { kNone = 1, kTouchAll = 4, kTouchWeapons = 5 };
+            SetCollisionType(machine, p->state, other, kNone);
+            Expect(!yes(other, u"bCollideActors") && !yes(component(other), u"CollideActors") && yes(component(other), u"bAttached") && Field<uint8_t>(machine, other, u"ReplicatedCollisionType") == kNone && yes(other, u"bNetDirty") && heard.empty(), "nothing runs into it");
+            SetCollisionType(machine, p->state, other, kTouchAll);
+            Expect(yes(other, u"bCollideActors") && !yes(other, u"bBlockActors") && told(man, u"Touch", &other) == 1 && told(other, u"Touch", &man) == 1 && has(other, u"Touching", man), "it is touched at once where it is");
+            heard.clear(), SetCollisionType(machine, p->state, other, kTouchWeapons);
+            Expect(heard.empty() && !yes(component(other), u"BlockNonZeroExtent") && has(other, u"Touching", man), "one that collided before is not asked again");
+            SetCollisionType(machine, p->state, other, kNone);
+            Expect(told(man, u"UnTouch", &other) == 1 && told(other, u"UnTouch", &man) == 1 && !has(man, u"Touching", other), "and let go");
+            p->state.playing = false, heard.clear(), SetCollisionType(machine, p->state, other, kTouchAll);
+            Expect(yes(other, u"bCollideActors") && heard.empty(), "before the game is played nobody is told");
         }
 
         // A free place
