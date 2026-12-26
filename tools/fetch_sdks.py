@@ -469,6 +469,14 @@ TREES = [
         'stamp': '.fetched-libnvvm',
         'license_as': 'libnvvm',
     },
+    {
+        # Jolt Physics 5.7.0 (tag v5.7.0). Solid bodies of the native game code. MIT (LICENSE).
+        'name': 'Jolt Physics 5.7.0',
+        'archive': 'https://github.com/jrouwe/JoltPhysics/archive/cf16769bb0ede9c45d57d06068ff0689e9702f5c.zip',
+        'archive_sha256': 'f612cdaca369a5ba75bb08819486d2f62703f224a17e0c10d4846e4f4105a549',
+        'prefix': 'JoltPhysics-cf16769bb0ede9c45d57d06068ff0689e9702f5c/',
+        'dest': 'runtime/thirdparty/jolt',
+    },
 ]
 STAMP = '.fetched-sha256'
 

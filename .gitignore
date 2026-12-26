@@ -67,6 +67,7 @@ __pycache__/
 nrc_session_log.txt
 /runtime/thirdparty/vulkan/
 /runtime/thirdparty/vulkan-layers/
+/runtime/thirdparty/jolt/
 
 # appimagetool fetched by tools/fetch_sdks.py (Linux only)
 /tools/appimagetool/

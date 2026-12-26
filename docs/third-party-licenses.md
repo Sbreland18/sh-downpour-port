@@ -332,6 +332,19 @@ and `tools/` are pinned to a commit; none of them is modified unless stated.
   is the GPU driver's own, loaded at run time. It is not shipped.
 - **Used by.** `runtime/gpu/vulkan/` (docs/phase6-vulkan.md).
 
+## Jolt Physics (Phase 8)
+
+- **Source.** The GitHub source archive at the commit of tag v5.7.0, checked against a pinned
+  SHA-256 by `tools/fetch_sdks.py`, into the git-ignored `runtime/thirdparty/jolt/`. No sign-in
+  or click-through. Spencer approved the download.
+
+| Piece | Version (commit) | SHA-256 of the archive | Licence |
+|---|---|---|---|
+| Jolt Physics | 5.7.0 (`cf16769b`) | f612cdaca369a5ba75bb08819486d2f62703f224a17e0c10d4846e4f4105a549 | MIT (`LICENSE`) |
+
+- **Used by.** Nothing yet. It will move the solid bodies of the native game code, in place of
+  the original's PhysX. Its notice must ship with a build once it is linked.
+
 ## Vulkan validation layer (Phase 6, development only)
 
 - **Source.** Each comes from its GitHub source archive at the commit the layer's
