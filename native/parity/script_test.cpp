@@ -23,6 +23,8 @@
 #include "solid_bodies.h"
 #include "world_checks.h"
 #include "fields.h"
+#include "light_environments.h"
+#include "sequences.h"
 #include "machine.h"
 #include "text.h"
 
@@ -340,12 +342,9 @@ namespace
             if ((m_only.empty() || m_only == "sequence") && mine())
                 RunSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("loose")) && mine())
-            {
-                // What a step does besides is compared even where a light environment enters or leaves; the lights it makes are not written and not compared.
-                m_engine.without_lights = true;
                 RunLooseSteps(functions, compared, untested, wrong, runs, abandoned, missing);
-                m_engine.without_lights = false;
-            }
+            if ((m_only.empty() || m_only.starts_with("lights")) && mine())
+                RunLights(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("solid")) && mine())
                 RunSolids(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("moves")) && mine())
@@ -552,6 +551,7 @@ namespace
             }
             FillTree(objects);
             FillBodies();
+            FillLights();
             // Names to choose from: a few classes and states, and one that nothing has.
             for (const char16_t* name : { u"None", u"Actor", u"Object", u"Pawn", u"Controller", u"Idle", u"Auto", u"Dead", u"Engine", u"NoSuchName" })
                 if (const uint32_t index = GuestIndex(name); index != ~0u)
@@ -573,10 +573,186 @@ namespace
                         list->push_back(ObjectFrom(Read32(level + at) + 4 * k));
                 l.first_dynamic = Read32(level + 296);
                 l.leaving = Read32(level + 676) != 0 && Read32(0x837A0FF8) == 0;
+                l.stored_light = StoredLightFrom(Read32(level + 620));
                 if (const uint32_t model = Read32(level + 144)) // 8261B528: its nodes
                     l.has_walls = Read32(model + 68) != 0;
             }
             return levels;
+        }
+
+        // ---- Light ----
+        static float Real(uint32_t at) { return std::bit_cast<float>(Read32(at)); }
+        static Native::Vector VectorAt(uint32_t at) { return { Real(at), Real(at + 4), Real(at + 8) }; }
+        // A level's light for points in the air: 82448920. A node: samples at 0 and 4, parts at 16, how many samples in all of it at 48
+        std::shared_ptr<const Native::StoredLight> StoredLightFrom(uint32_t volume)
+        {
+            if (!volume || !Read32(volume))
+                return nullptr;
+            if (const auto known = m_stored_lights.find(volume); known != m_stored_lights.end())
+                return known->second;
+            auto stored = std::make_shared<Native::StoredLight>();
+            const uint32_t tree = volume + 48;
+            stored->centre = VectorAt(volume + 112), stored->extent = Real(volume + 128);
+            const auto add = [&](const auto& again, uint32_t node) -> uint32_t {
+                const uint32_t at = uint32_t(stored->cubes.size());
+                stored->cubes.emplace_back();
+                for (uint32_t i = 0, s = Read32(node); i < Read32(node + 4); i++, s += 36)
+                {
+                    Native::LightSample& sample = stored->cubes[at].samples.emplace_back();
+                    sample.place = VectorAt(s), sample.radius = Real(s + 12);
+                    const uint8_t* bytes = GuestMemory::Base() + s;
+                    std::copy_n(bytes + 16, 4, sample.directions.begin());
+                    for (uint32_t k = 0; k < 3; k++)
+                        std::copy_n(bytes + 20 + 4 * k, 4, sample.colours[k].begin());
+                    sample.in_shadow = bytes[32] != 0;
+                }
+                for (uint32_t k = 0; k < 8; k++)
+                    if (const uint32_t part = Read32(node + 16 + 4 * k); part && Read32(part + 48))
+                    {
+                        const uint32_t made = again(again, part);
+                        stored->cubes[at].parts[k] = made;
+                    }
+                return at;
+            };
+            add(add, tree);
+            return m_stored_lights[volume] = stored;
+        }
+        // A list with holes: what is in it at 0 and 4, bits for the places in use at 12 (or where 28 says), the first free place at 40 and how many there are at 44
+        Native::LightList LightListFrom(uint32_t list)
+        {
+            std::vector<ScriptObject*> all(Read32(list + 4));
+            const uint32_t bits = Read32(list + 28) ? Read32(list + 28) : list + 12;
+            for (uint32_t i = 0; i < all.size(); i++)
+                if (Read32(bits + 4 * (i / 32)) >> (i % 32) & 1)
+                    all[i] = ObjectFrom(Read32(list) + 4 * i);
+            std::vector<size_t> free;
+            for (uint32_t i = 0, at = Read32(list + 40); i < Read32(list + 44); i++, at = Read32(Read32(list) + 4 * at))
+                free.insert(free.begin(), at);
+            return { std::move(all), std::move(free) };
+        }
+        // 823DC640
+        Native::Surroundings SurroundingsFrom(uint32_t state)
+        {
+            Native::Surroundings s;
+            const auto waves = [](uint32_t at) {
+                Native::ColourWaves w;
+                for (Native::Waves* one : { &w.r, &w.g, &w.b })
+                {
+                    for (uint32_t i = 0; i < 9; i++)
+                        one->of[i] = Real(at + 4 * i);
+                    at += 48;
+                }
+                return w;
+            };
+            const auto colour = [](uint32_t at) { return Native::Colour{ Real(at), Real(at + 4), Real(at + 8), Real(at + 12) }; };
+            const auto strongest = [&](uint32_t at) { return Native::Strongest{ VectorAt(at), Real(at + 12), colour(at + 16), colour(at + 32) }; };
+            s.bounds = { VectorAt(state + 4), VectorAt(state + 16) }, s.radius = Real(state + 28), s.place = VectorAt(state + 32);
+            s.channels = Read32(state + 44);
+            if (const uint32_t package = Read32(state + 48))
+                s.package = Folded(GuestPath(package));
+            s.looked = Real(state + 52), s.between_unseen = Real(state + 56), s.between = Real(state + 60), s.looked_from = VectorAt(state + 64), s.factor = Real(state + 76);
+            for (uint32_t i = 0; i < Read32(state + 84); i++)
+                s.lights.push_back(ObjectFrom(Read32(state + 80) + 4 * i));
+            s.still = waves(state + 96), s.still_shadow = waves(state + 240), s.strongest = strongest(state + 384);
+            s.moving = waves(state + 432), s.moving_shadow = waves(state + 576), s.strongest_moving = strongest(state + 720);
+            s.still_new = waves(state + 768), s.still_shadow_new = waves(state + 912), s.strongest_new = strongest(state + 1056);
+            s.used = waves(state + 1104), s.used_shadow = waves(state + 1248), s.used_strongest = strongest(state + 1392);
+            s.shadow = ObjectFrom(state + 1440);
+            s.first = Read32(state + 1444) >> 31;
+            for (uint32_t i = 0; i < Read32(state + 1452); i++)
+                s.points.push_back(VectorAt(Read32(state + 1448) + 12 * i));
+            return s;
+        }
+        // What is different, if anything
+        static std::string SurroundingsDifference(const Native::Surroundings& a, const Native::Surroundings& b)
+        {
+            std::string what;
+            const auto say = [&](const char* name, const std::string& original, const std::string& native) { what += std::format("{} {}: original {}, native {}", what.empty() ? "" : ";", name, original, native); };
+            const auto real = [&](const std::string& name, float x, float y) {
+                if (std::bit_cast<uint32_t>(x) != std::bit_cast<uint32_t>(y) && !BothNothing(x, y) && !(std::isnan(x) && std::isnan(y)))
+                    say(name.c_str(), std::format("{:a}", x), std::format("{:a}", y));
+            };
+            const auto vector = [&](const std::string& name, const Native::Vector& x, const Native::Vector& y) { real(name + " x", x.x, y.x), real(name + " y", x.y, y.y), real(name + " z", x.z, y.z); };
+            const auto waves = [&](const std::string& name, const Native::ColourWaves& x, const Native::ColourWaves& y) {
+                for (size_t i = 0; i < 9; i++)
+                    real(std::format("{} red {}", name, i), x.r.of[i], y.r.of[i]), real(std::format("{} green {}", name, i), x.g.of[i], y.g.of[i]), real(std::format("{} blue {}", name, i), x.b.of[i], y.b.of[i]);
+            };
+            const auto colour = [&](const std::string& name, const Native::Colour& x, const Native::Colour& y) { real(name + " r", x.r, y.r), real(name + " g", x.g, y.g), real(name + " b", x.b, y.b), real(name + " a", x.a, y.a); };
+            const auto strongest = [&](const std::string& name, const Native::Strongest& x, const Native::Strongest& y, bool reach = true) {
+                vector(name + " direction", x.direction, y.direction), colour(name + " colour", x.colour, y.colour), colour(name + " all", x.all, y.all);
+                if (reach)
+                    real(name + " reach", x.reach, y.reach);
+            };
+            vector("centre", a.bounds.centre, b.bounds.centre), vector("extent", a.bounds.extent, b.bounds.extent), real("radius", a.radius, b.radius), vector("place", a.place, b.place);
+            if ((a.channels | 0x8000000F) != (b.channels | 0x8000000F))
+                say("channels", std::format("{:08X}", a.channels), std::format("{:08X}", b.channels));
+            if (a.package != b.package)
+                say("package", Plain(a.package), Plain(b.package));
+            real("looked", a.looked, b.looked), real("between unseen", a.between_unseen, b.between_unseen), real("between", a.between, b.between), vector("looked from", a.looked_from, b.looked_from), real("factor", a.factor, b.factor);
+            if (a.lights != b.lights)
+                say("lights", std::to_string(a.lights.size()), std::to_string(b.lights.size()));
+            waves("still", a.still, b.still), waves("still shadow", a.still_shadow, b.still_shadow), waves("moving", a.moving, b.moving), waves("moving shadow", a.moving_shadow, b.moving_shadow);
+            waves("still new", a.still_new, b.still_new), waves("still shadow new", a.still_shadow_new, b.still_shadow_new), waves("used", a.used, b.used), waves("used shadow", a.used_shadow, b.used_shadow);
+            strongest("strongest", a.strongest, b.strongest), strongest("strongest moving", a.strongest_moving, b.strongest_moving, false), strongest("strongest new", a.strongest_new, b.strongest_new), strongest("used strongest", a.used_strongest, b.used_strongest);
+            if (a.shadow != b.shadow)
+                say("shadow", a.shadow ? "yes" : "no", b.shadow ? "yes" : "no");
+            if (a.first != b.first)
+                say("first", std::to_string(a.first), std::to_string(b.first));
+            if (a.points.size() != b.points.size())
+                say("points", std::to_string(a.points.size()), std::to_string(b.points.size()));
+            for (size_t i = 0; i < std::min(a.points.size(), b.points.size()); i++)
+                vector("point", a.points[i], b.points[i]);
+            return what;
+        }
+        static constexpr uint32_t kLightSeed = 0x837A0FC8; // 823DEFxx: lis -31878 / 4040
+        std::unordered_map<uint32_t, std::shared_ptr<const Native::StoredLight>> m_stored_lights;
+        std::unordered_map<const ScriptObject*, Native::Surroundings> m_surroundings;
+        Native::LightList m_still_lights, m_moving_lights;
+        uint32_t m_light_seed = 0;
+        void FillLights()
+        {
+            const uint32_t world = Read32(kWorld);
+            if (!world)
+                return;
+            m_engine.still_lights = m_still_lights = LightListFrom(world + 416), m_engine.moving_lights = m_moving_lights = LightListFrom(world + 464);
+            for (const auto& [guest, native] : m_to_native)
+            {
+                const std::u16string kind = GuestPath(Read32(guest + 52));
+                if (kind == u"Core.Package" && (Read32(guest + 220) & 0x01000000) != 0)
+                    m_engine.own_light.push_back(Folded(GuestPath(guest)));
+                if (native->type && m_program.IsA(native->type->id, m_program.Find(u"Engine.DynamicLightEnvironmentComponent")))
+                    if (const uint32_t state = Read32(guest + 112))
+                        m_surroundings[native] = SurroundingsFrom(state);
+            }
+            m_engine.surroundings = m_surroundings;
+            m_engine.light_seed = m_light_seed = Read32(kLightSeed);
+            size_t samples = 0, stores = 0;
+            for (const auto& [at, stored] : m_stored_lights)
+            {
+                stores++;
+                for (const Native::LightCube& cube : stored->cubes)
+                    samples += cube.samples.size();
+            }
+            std::printf("%zu and %zu lights, %zu light environments, %zu points of stored light in %zu levels, %zu packages with their own light\n", m_still_lights.All().size() - m_still_lights.Free().size(),
+                        m_moving_lights.All().size() - m_moving_lights.Free().size(), m_surroundings.size(), samples, stores, m_engine.own_light.size());
+        }
+        void CompareLights(const std::function<void(const std::string&)>& differ_at)
+        {
+            const uint32_t world = Read32(kWorld);
+            if (!world)
+                return;
+            if (!(LightListFrom(world + 416) == m_engine.still_lights) || !(LightListFrom(world + 464) == m_engine.moving_lights))
+                differ_at("the lights of the world");
+            if (Read32(kLightSeed) != m_engine.light_seed)
+                differ_at("when light environments look again");
+            for (const auto& [environment, native] : m_engine.surroundings)
+            {
+                const uint32_t state = Read32(m_to_guest.at(environment) + 112);
+                if (!state)
+                    differ_at(Plain(environment->path) + ": surroundings on the native side only");
+                else if (const std::string what = SurroundingsDifference(SurroundingsFrom(state), native); !what.empty())
+                    differ_at(Plain(environment->path) + ":" + what);
+            }
         }
 
         // A mesh's triangles, as the original sorts them, and the materials of its parts.
@@ -885,6 +1061,7 @@ namespace
                 m_engine.sounds = m_sounds;
             if (m_engine.mixer != m_mixer)
                 m_engine.mixer = m_mixer;
+            m_engine.surroundings = m_surroundings, m_engine.still_lights = m_still_lights, m_engine.moving_lights = m_moving_lights, m_engine.light_seed = m_light_seed;
             if (m_engine.tree.Changes() != m_tree_as_planted)
                 PlantTree();
         }
@@ -3552,6 +3729,156 @@ namespace
                 Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
+        // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
+        void RunLights(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            enum Way { kRenewed, kTick, kLeft, kEntered, kLight, kWays };
+            static constexpr const char* kNames[] = { "light environments worked out anew", "light environments as time passes", "light environments that leave", "light environments that enter", "lights that leave and enter" };
+            uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
+            std::map<std::string, uint32_t> reasons[kWays];
+            const auto is = [&](const ScriptObject& o, const char16_t* cls) { return m_program.IsA(o.type->id, m_program.Find(cls)); };
+            m_vectors = true;
+            for (const auto& [address, object] : m_by_address)
+            {
+                const uint32_t at = address;
+                if (!object->type || m_world.IsClassDefault(*object) || !m_to_guest.contains(object) || at != m_to_guest.at(object) || !Read32(at + 76))
+                    continue;
+                const bool environment = is(*object, u"Engine.DynamicLightEnvironmentComponent");
+                if (!environment && !is(*object, u"Engine.LightComponent"))
+                    continue;
+                for (uint32_t i = 0; i < (environment ? 4 * m_rounds : std::max(1u, m_rounds / 5)); i++, round++)
+                {
+                    if (round % g_parts != g_part)
+                        continue;
+                    const uint32_t way = environment ? i % 4 : kLight;
+                    if (m_only.size() > 7 && std::string(kNames[way]).find(m_only.substr(7)) == std::string::npos)
+                        continue;
+                    if ((way == kRenewed || way == kTick) && !Read32(at + 112))
+                        continue;
+                    m_shown = bad[way] ? m_show : 0;
+                    g_running = kNames[way] + std::string(" ") + Plain(object->path);
+                    g_arena = kArena;
+                    std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                    m_random.seed(round);
+                    g_runs++;
+                    ScriptObject& o = *m_machine.Use(object);
+                    ScriptObject* const owner = Native::Field<ScriptObject*>(m_machine, o, u"Owner");
+                    const uint32_t spare = Allocate(64), matrix = Allocate(64), scene = Read32(at + 72), guest_owner = Read32(at + 76), state = environment ? Read32(at + 112) : 0;
+                    Native::Matrix parent;
+                    for (size_t k = 0; k < 4; k++)
+                        parent.m[k][k] = 1.0f;
+                    if (way == kLight || way == kEntered)
+                        parent = Native::ActorToWorld(m_machine, *owner);
+                    const auto part = [&] { return float(Pick(1001)) * 0.001f; };
+                    std::vector<Put> puts;
+                    const auto put = [&](ScriptObject& to, const char16_t* name) -> std::byte* {
+                        const ObjectVariable& v = *to.type->by_name.at({ m_world.Names().Index(name), 0 });
+                        puts.push_back({ &to, &v, std::make_unique<Block>(v) });
+                        Native::CopyValue(v, puts.back().value->data, to.data + v.offset);
+                        return puts.back().value->data;
+                    };
+                    float seconds = 1.0f / 30.0f;
+                    std::map<uint32_t, float> in_state; // of the original, at an offset
+                    if (environment && i >= 4)
+                    {
+                        for (const char16_t* flag : { u"bCastShadows", u"bCompositeShadowsFromDynamicLights", u"bForceCompositeAllLights", u"bUseBooleanEnvironmentShadowing", u"bIsCharacterLightEnvironment", u"bSynthesizeDirectionalLight",
+                                                      u"bSynthesizeSHLight", u"bForceAllowLightEnvSphericalHarmonicLights", u"bDynamic", u"bTraceFromClosestBoundsPoint", u"bForceNonCompositeDynamicLights", u"bAllowPreShadow", u"bTranslucencyShadowed",
+                                                      u"bAllowDynamicShadowsOnTranslucency", u"bOverrideOwnerLightingChannels" })
+                            if (Pick(3) == 0)
+                                As<bool>(put(o, flag)) = Pick(2);
+                        if (Pick(3) == 0)
+                            As<uint8_t>(put(o, u"BoundsMethod")) = uint8_t(Pick(3));
+                        for (const char16_t* one : { u"LightDesaturation", u"BouncedLightingFactor", u"DominantShadowFactor" })
+                            if (Pick(3) == 0)
+                                As<float>(put(o, one)) = part();
+                        for (const auto& [one, most] : { std::pair(u"MinShadowAngle", 90.0f), std::pair(u"LightDistance", 4.0f), std::pair(u"ShadowDistance", 4.0f), std::pair(u"ShadowInterpolationSpeed", 0.1f) })
+                            if (Pick(3) == 0)
+                                As<float>(put(o, one)) = part() * most;
+                        for (const char16_t* one : { u"AmbientGlow", u"AmbientShadowColor", u"MaxModulatedShadowColor" })
+                            if (Pick(4) == 0)
+                                As<Native::Colour>(put(o, one)) = { part(), part(), part(), part() };
+                        if (Pick(3) == 0) // elsewhere
+                        {
+                            const auto& all = m_live[m_program.Find(u"Engine.PointLight")];
+                            const uint32_t own = Pick(3);
+                            Native::Vector place = own || all.empty() ? Native::Inside(m_machine, o, u"OverriddenBounds").Get<Native::Vector>(u"Origin") : Native::Field<Native::Vector>(m_machine, *m_machine.Use(all[Pick(uint32_t(all.size()))]), u"Location");
+                            for (float* x : { &place.x, &place.y, &place.z })
+                                *x += (part() - 0.5f) * 200.0f;
+                            As<uint8_t>(put(o, u"BoundsMethod")) = 1;
+                            std::byte* bounds = put(o, u"OverriddenBounds");
+                            As<Native::Vector>(bounds) = place, As<Native::Vector>(bounds + 12) = { 20.0f + 60.0f * part(), 20.0f + 60.0f * part(), 20.0f + 60.0f * part() }, As<float>(bounds + 24) = 30.0f + 60.0f * part();
+                        }
+                        if (way == kTick && state)
+                        {
+                            seconds = part() * 0.1f;
+                            const float now = Native::Field<float>(m_machine, *Native::Steps::WorldInfo(m_engine), u"TimeSeconds");
+                            if (Pick(2))
+                                in_state[52] = now - part() * 6.0f;
+                            if (Pick(3) == 0)
+                                in_state[32] = Real(state + 32) + 10.0f * part(); // it was elsewhere
+                            if (Pick(3) == 0)
+                                in_state[76] = part() * 1000.0f;
+                            const ScriptArray& lit = Native::Field<ScriptArray>(m_machine, o, u"AffectedComponents");
+                            for (int32_t k = 0; k < lit.count; k++)
+                                if (ScriptObject* c = reinterpret_cast<ScriptObject**>(lit.data)[k]; c && m_to_guest.contains(c) && Pick(2))
+                                    As<float>(put(*m_machine.Use(c), u"LastRenderTime")) = now - 2.0f * part();
+                        }
+                    }
+                    if (way == kLight && i)
+                    {
+                        if (Pick(4) == 0)
+                            As<bool>(put(o, u"bEnabled")) = Pick(2);
+                        parent = Native::Matrix::FromRotationAndOrigin({ int32_t(Pick(65536)), int32_t(Pick(65536)), int32_t(Pick(65536)) }, { part() * 1000.0f, part() * 1000.0f, part() * 1000.0f });
+                        for (size_t k = 0; k < 3; k++)
+                            for (size_t n = 0; n < 3; n++)
+                                parent.m[k][n] *= 1.0f + float(k) * 0.5f;
+                    }
+                    for (uint32_t k = 0; k < 16; k++)
+                        Write32(matrix + 4 * k, std::bit_cast<uint32_t>(parent.m[k / 4][k % 4]));
+                    const auto native = [&] {
+                        PutNatively(puts);
+                        if (way == kRenewed || way == kTick)
+                        {
+                            Native::Surroundings& s = m_engine.surroundings.at(&o);
+                            for (const auto& [offset, value] : in_state)
+                                (offset == 52 ? s.looked : offset == 32 ? s.place.x : s.factor) = value;
+                            way == kRenewed ? Native::RenewSurroundings(m_machine, m_engine, o, s) : Native::TickSurroundings(m_machine, m_engine, o, seconds);
+                            return;
+                        }
+                        Native::DetachComponent(m_machine, m_engine, o);
+                        if (way != kLeft)
+                            Native::AttachComponent(m_machine, m_engine, o, owner, parent);
+                    };
+                    const auto original = [&]() -> uint32_t {
+                        PutInOriginal(puts);
+                        for (const auto& [offset, value] : in_state)
+                            Write32(state + offset, std::bit_cast<uint32_t>(value));
+                        PPCContext& ctx = NewContext();
+                        if (way == kRenewed || way == kTick)
+                        {
+                            ctx.r3.u64 = way == kRenewed ? state : at, ctx.f1.f64 = double(seconds);
+                            return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), way == kRenewed ? 0x823DEB58 : 0x823E2768));
+                        }
+                        ctx.r3.u64 = at, ctx.r4.u64 = 0;
+                        const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x824ABCD0));
+                        if (failed || way == kLeft)
+                            return failed;
+                        PPCContext& next = NewContext();
+                        next.r3.u64 = at, next.r4.u64 = scene, next.r5.u64 = guest_owner, next.r6.u64 = matrix;
+                        return RunOriginal(next, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x824ABBD0));
+                    };
+                    std::string why;
+                    const int outcome = Both(kNames[way], "way " + std::to_string(i), o, round, why, native, original, nullptr);
+                    good[way] += outcome == 1, bad[way] += outcome == 0, left[way] += outcome < 0;
+                    if (outcome < 0)
+                        reasons[way][why]++;
+                }
+            }
+            m_vectors = false;
+            for (size_t i = 0; i < kWays; i++)
+                Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
         // Marks on the player's map: out of the world, and in again, with what they say of themselves made up.
         void RunMarks(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
@@ -4583,14 +4910,11 @@ namespace
                     const bool is_new = !m_before.contains(o);
                     if (m_program.IsA(o->type->id, m_program.Find(u"Engine.PrimitiveComponent")) && (Read32(m_to_guest.at(o) + 304) != 0) != m_engine.tree.Has(*o))
                         differ_at(Plain(o->path) + " in the collision tree: " + (m_engine.tree.Has(*o) ? "native only" : "original only"));
-                    // The lights that a light environment makes for itself: what the renderer works out for what they shine on (823DF2D8, 823DEB58)
-                    if (const auto outer = o->type->by_name.find({ m_world.Names().Index(u"Outer"), 0 }); outer != o->type->by_name.end() && m_program.IsA(o->type->id, m_program.Find(u"Engine.LightComponent")))
-                        if (const ScriptObject* of = As<ScriptObject*>(o->data + outer->second->offset); of && of->type && m_program.IsA(of->type->id, m_program.Find(u"Engine.DynamicLightEnvironmentComponent")))
-                            continue;
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down; the playing sounds are compared below.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
-                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents", m_unset, m_unset_too })
+                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents", m_unset, m_unset_too,
+                                                      u"Engine.LightComponent.SceneInfo", u"Engine.LightComponent.LightGuid", u"Engine.LightComponent.LightmapGuid" }) // numbers from chance
                             if (name && m_program.Path(v.id) == name)
                                 return;
                         // The renderer's copy of a mesh, and how its face is, which only the original has: whether there is one.
@@ -4599,6 +4923,12 @@ namespace
                             const bool original = Read32(m_to_guest.at(o) + Guest(v).offset) != 0, native = *reinterpret_cast<const uint32_t*>(o->data + v.offset) != 0;
                             if (original != native)
                                 differ_at(Plain(o->path) + "'s " + Plain(m_world.Names().Text(v.name.index)) + (native ? " is there" : " is not there") + " on the native side only");
+                            return;
+                        }
+                        if (m_program.Path(v.id) == u"Engine.DynamicLightEnvironmentComponent.State") // compared below
+                        {
+                            if (Read32(m_to_guest.at(o) + Guest(v).offset) && !m_engine.surroundings.contains(o))
+                                differ_at(Plain(o->path) + ": surroundings on the original side only");
                             return;
                         }
                         if (m_program.Path(v.id) == u"Engine.RB_BodyInstance.BodyData") // compared above
@@ -4636,6 +4966,7 @@ namespace
                 for (const auto& [at, list] : { std::pair(376, &m_engine.spare_bodies), std::pair(388, &m_engine.spare_joints) })
                     if (SparesFrom(uint32_t(at)) != *list)
                         differ("spare instances", std::to_string(SparesFrom(uint32_t(at)).size()), std::to_string(list->size()));
+                CompareLights(differ_at);
                 if (SoundsFrom() != m_engine.sounds)
                     differ_at("the list of playing sounds");
                 if (const Native::SoundMixer mixer = MixerFrom(); mixer != m_engine.mixer)

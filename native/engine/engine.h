@@ -3,6 +3,7 @@
 // world's objects, timers, and the way to the engine's few single objects.
 
 #include "collision_tree.h"
+#include "light_state.h"
 #include "sound_modes.h"
 #include "machine.h"
 #include "vector_math.h"
@@ -22,6 +23,7 @@ namespace Native
         size_t first_dynamic = 0;          // those before it never move
         bool leaving = false;              // about to be unloaded: nobody sees its actors any more
         bool has_walls = false;            // made of brushes, not of meshes
+        std::shared_ptr<const StoredLight> stored_light{};
     };
 
     // A box and a ball around the same thing.
@@ -167,7 +169,10 @@ namespace Native
         };
         std::vector<WaitingCamera> cameras;
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
-        bool without_lights = false; // light environments may enter and leave though the lights they make are missing; else that is refused
+        LightList still_lights, moving_lights; // what does not belong to one light environment; the first never change
+        std::unordered_map<const ScriptObject*, Surroundings> surroundings; // of a light environment
+        std::vector<std::u16string> own_light; // the packages, in small letters, whose stored light leaves out other packages' lights
+        uint32_t light_seed = 0; // when light environments look again. 837A0FC8
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 

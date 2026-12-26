@@ -318,18 +318,13 @@ int main()
         ScriptObject& lamp = make(u"Engine.DynamicLightEnvironmentComponent");
         const auto comes = [&] { AttachComponent(machine, state, lamp, &cart, ActorToWorld(machine, cart)); };
         const auto goes = [&] { DetachComponent(machine, state, lamp); };
-        yes(lamp, u"bEnabled") = true;
-        const bool kept_out = refused(comes) && !yes(lamp, u"bAttached");
-        state.without_lights = true;
+        yes(lamp, u"bEnabled") = false; // light_environments_test.cpp has those that are switched on
         comes();
         const bool came = yes(lamp, u"bAttached");
-        state.without_lights = false;
-        const bool kept_in = refused(goes);
-        yes(lamp, u"bEnabled") = false;
         goes();
         const bool gone = !yes(lamp, u"bAttached");
         comes();
-        Expect(kept_out && came && kept_in && gone && yes(lamp, u"bAttached"), "a light environment that is switched on makes lights, which are not written, and says so");
+        Expect(came && gone && yes(lamp, u"bAttached"), "a light environment that is switched off");
         goes();
         in(figure, u"SkeletalMesh") = nullptr;
         moves(figure);

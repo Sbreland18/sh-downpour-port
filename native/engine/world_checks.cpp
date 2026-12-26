@@ -1,4 +1,5 @@
 #include "world_checks.h"
+#include "light_environments.h"
 
 #include "components.h"
 #include "mesh_checks.h"
@@ -853,10 +854,15 @@ namespace Native
         }
 
         // Whether a line meets something that counts: 82677FF8, 826786D8
-        std::optional<LineHit> Meets(ScriptMachine& m, EngineState& state, ScriptObject* source, ScriptObject& c, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags)
+        std::optional<LineHit> Meets(ScriptMachine& m, EngineState& state, ScriptObject* source, ScriptObject& c, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, ScriptObject* light = nullptr)
         {
             ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
-            if (!owner || !Field<bool>(m, c, IsZero(extent) ? u"BlockZeroExtent" : u"BlockNonZeroExtent") || !Field<bool>(m, c, u"CollideActors") || !Field<bool>(m, *owner, u"bCollideActors") ||
+            const auto counts = [&] {
+                if (light)
+                    return Field<bool>(m, c, u"CastShadow") && Field<bool>(m, c, u"bUsePrecomputedShadows") && LightReaches(m, state, *light, c);
+                return Field<bool>(m, c, IsZero(extent) ? u"BlockZeroExtent" : u"BlockNonZeroExtent") && Field<bool>(m, c, u"CollideActors") && Field<bool>(m, *owner, u"bCollideActors");
+            };
+            if (!owner || !counts() ||
                 Belong(m, source, owner) || !Looks(m, *owner, c, source, flags))
                 return {};
             LineHit hit;
@@ -865,16 +871,16 @@ namespace Native
     }
 
     // 825FB420, 825FB958
-    LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags)
+    LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, ScriptObject* light)
     {
-        if ((flags & kTraceShadowCast) != 0)
+        if ((flags & kTraceShadowCast) != 0 && (!light || !IsZero(extent)))
             throw NotWritten("a line for shadows");
         RefuseWalls(state, flags, "a line through a level's walls");
         std::optional<LineHit> first;
         const bool any = (flags & kTraceStopAtAnyHit) != 0;
         if (IsZero(extent))
             state.tree.AlongLine(start, end, [&](ScriptObject& c) -> CollisionTree::Answer {
-                const auto hit = Meets(m, state, source, c, start, end, extent, flags);
+                const auto hit = Meets(m, state, source, c, start, end, extent, flags, light);
                 if (!hit)
                     return {};
                 if (!first || hit->time < first->time)
@@ -888,7 +894,7 @@ namespace Native
                     first = hit;
                 return hit && any;
             });
-        if (first)
+        if (first && !light)
             first->phys_material = PhysMaterial(m, state, *first);
         return first.value_or(LineHit{});
     }

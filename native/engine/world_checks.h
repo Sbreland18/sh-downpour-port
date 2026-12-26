@@ -41,8 +41,9 @@ namespace Native
         bool inside = false; // it starts in a mesh's simple shape
     };
 
-    // 825FB318: the first thing in the way. `source` and what belongs to it do not count.
-    LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
+    // 825FB318: the first thing in the way. `source` and what belongs to it do not count. With kTraceShadowCast only what casts a shadow in
+    // that light counts, and only `actor` is certain to be right.
+    LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, ScriptObject* light = nullptr);
     // 825FB420: all that is along the way, the nearest first, 64 at most.
     std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
     // 825FB018: something at a place. A `hit` without an actor if it is free.

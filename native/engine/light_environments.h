@@ -1,0 +1,29 @@
+#pragma once
+// The light that falls on actors that move: a light environment gathers it around one, and makes a few simple lights of it.
+
+#include "fields.h"
+
+namespace Native
+{
+    // Lights in the world (functions 292 and 300 of a light: 823FB518, 823FBBD0).
+    void EnterLight(ScriptMachine& m, EngineState& state, ScriptObject& light);
+    void LeaveLight(ScriptMachine& m, EngineState& state, ScriptObject& light);
+    void PlaceLight(ScriptMachine& m, ScriptObject& light, const Matrix& parent); // function 288
+    void TurnLight(ScriptMachine& m, ScriptObject& light);                        // function 392: a light with a place of its own, before it enters or moves
+    void MoveLight(ScriptMachine& m, EngineState& state, ScriptObject& light);    // function 296
+    // Whether a component stops this light. 823F9948
+    bool LightReaches(ScriptMachine& m, const EngineState& state, ScriptObject& light, ScriptObject& component);
+
+    // Light environments in the world (823E27B8, 823E2958, 823E29E8), and as time passes (function 308, 823E2768).
+    void EnterSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment);
+    void MoveSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment);
+    void LeaveSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment);
+    void TickSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment, float seconds);
+
+    // All of it worked out anew. 823DEB58
+    void RenewSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment, Surroundings& s);
+    // The lights made from it, if they are not as good as the last ones. 823DF2D8
+    void MakeLights(ScriptMachine& m, EngineState& state, ScriptObject& environment, Surroundings& s, ScriptObject* strongest, float factor, bool anyway);
+    // Of the light that is stored for the air around a point, and how much of that there is. 82448920
+    ColourWaves StoredLightAt(ScriptMachine& m, const EngineState& state, const StoredLight& stored, const Vector& at, bool for_people, float& weight);
+}

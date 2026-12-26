@@ -1,5 +1,6 @@
 #include "components.h"
 #include "map_marks.h"
+#include "light_environments.h"
 
 #include "bone_meshes.h"
 #include "poses.h"
@@ -31,7 +32,8 @@ namespace Native
             Plain,    // is only known to its actor
             Fog,      // the renderer's matter too, but for its height
             Sound,    // plays, or only has a place
-            Lights,   // the light around an actor; the renderer's matter
+            Lights,   // the light around an actor
+            Light,
             Picture,  // can be drawn, without a size of its own
             Cylinder, // only for collisions
             Brush,    // the shape of a volume
@@ -40,7 +42,7 @@ namespace Native
             Bones,    // a mesh with bones
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
-        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark; }
+        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark; }
         Kind KindOf(ScriptMachine& m, ScriptObject& c)
         {
             if (Is(m, c, u"Engine.CylinderComponent"))
@@ -57,6 +59,9 @@ namespace Native
                     return Kind::Picture;
             if (IsExactly(m, c, u"Engine.DynamicLightEnvironmentComponent"))
                 return Kind::Lights;
+            for (const char16_t* one : { u"Engine.PointLightComponent", u"Engine.SpotLightComponent", u"Engine.DirectionalLightComponent", u"Engine.SkyLightComponent", u"Engine.SphericalHarmonicLightComponent" })
+                if (IsExactly(m, c, one))
+                    return Kind::Light;
             if (IsExactly(m, c, u"SHGame.SocketDataInstanceComponent"))
                 return Kind::Plain;
             if (IsExactly(m, c, u"Engine.HeightFogComponent"))
@@ -500,17 +505,9 @@ namespace Native
             return it->second.can_be_drawn;
         }
 
-        // Moving a light environment that is switched on changes nothing here, but it makes and drops lights of its own when it enters and leaves: 823E27B8, 823E29E8.
-        void RefuseLights(ScriptMachine& m, const EngineState& state, ScriptObject& c, Kind kind)
-        {
-            if (kind == Kind::Lights && !state.without_lights && Field<bool>(m, c, u"bEnabled"))
-                throw NotWritten("a light environment entering or leaving");
-        }
-
         // Function 292: 8244A420, 82746120, 824ABB40
         void Enter(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
-            RefuseLights(m, state, c, kind);
             ScriptObject* owner = OwnerOf(m, c);
             if (OnlyKnown(kind))
             {
@@ -521,6 +518,10 @@ namespace Native
                     StartSound(m, state, c);
                 if (kind == Kind::Mark) // 82ACDBB8
                     EnterMap(m, state, c);
+                if (kind == Kind::Light)
+                    EnterLight(m, state, c);
+                if (kind == Kind::Lights)
+                    EnterSurroundings(m, state, c);
                 return;
             }
             if (kind == Kind::Mesh)
@@ -590,7 +591,6 @@ namespace Native
         // `returns`: only while something about it changes.
         void Leave(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind, bool returns)
         {
-            RefuseLights(m, state, c, kind);
             if (kind == Kind::Mark && !returns) // 82ACDC48
                 LeaveMap(m, state, c);
             if (kind == Kind::Bones && !returns && Field<bool>(m, c, u"bNeedsToDeleteHitMask"))
@@ -620,6 +620,10 @@ namespace Native
                 Remove(m, *owner, u"AllComponents", c);
             if (kind == Kind::Bones)
                 PutMeshAway(m, state, c, returns);
+            if (kind == Kind::Light)
+                LeaveLight(m, state, c);
+            if (kind == Kind::Lights)
+                LeaveSurroundings(m, state, c);
         }
 
         // 82707AC0
@@ -641,7 +645,13 @@ namespace Native
         // Functions 288 and 296 (824ABC68): it is somewhere else now.
         void Move(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
-            if (!Field<bool>(m, c, u"bAttached") || OnlyKnown(kind))
+            if (!Field<bool>(m, c, u"bAttached"))
+                return;
+            if (kind == Kind::Light)
+                MoveLight(m, state, c);
+            if (kind == Kind::Lights)
+                MoveSurroundings(m, state, c);
+            if (OnlyKnown(kind))
                 return;
             if (kind == Kind::Bones)
                 BeforeMeshMoves(m, state, c), BeforeBones(m, state, c);
@@ -671,6 +681,8 @@ namespace Native
         {
             if (kind == Kind::Fog) // 823F2B78
                 Field<float>(m, c, u"Height") = parent.m[3][2];
+            else if (kind == Kind::Light)
+                PlaceLight(m, c, parent);
             else if (kind == Kind::Sound) // 8250BEE8
                 Field<Vector>(m, c, u"ComponentLocation") = { parent.m[3][0], parent.m[3][1], parent.m[3][2] };
             else if (!OnlyKnown(kind) && !(kind == Kind::Bones && FollowsParent(m, c))) // 82709DB0

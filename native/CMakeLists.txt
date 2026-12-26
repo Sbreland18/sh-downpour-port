@@ -2,6 +2,7 @@
 # kernel shims or the guest memory; only the parity test links both sides.
 add_library(DownpourNative STATIC
     core/array_growth.cpp
+    core/light_waves.cpp
     core/scalar_math.cpp
     core/text.cpp
     core/vector_math.cpp
@@ -35,7 +36,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp
+    engine/components.cpp engine/light_environments.cpp
     engine/solid_bodies.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -142,6 +143,9 @@ add_test(NAME native_scenes COMMAND NativeScenesTest)
 add_executable(NativeMeshChecksTest engine/mesh_checks_test.cpp)
 target_link_libraries(NativeMeshChecksTest PRIVATE DownpourNative)
 add_test(NAME native_mesh_checks COMMAND NativeMeshChecksTest)
+add_executable(NativeLightEnvironmentsTest engine/light_environments_test.cpp)
+target_link_libraries(NativeLightEnvironmentsTest PRIVATE DownpourNative)
+add_test(NAME native_light_environments COMMAND NativeLightEnvironmentsTest)
 add_executable(NativeMovesTest engine/moves_test.cpp)
 target_link_libraries(NativeMovesTest PRIVATE DownpourNative)
 add_test(NAME native_moves COMMAND NativeMovesTest)

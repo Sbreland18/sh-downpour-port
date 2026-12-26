@@ -1,0 +1,406 @@
+// The light around actors that move, on a small package made here (no game data). The comparison with the original is
+// native/parity/script_test.cpp.
+
+#include "light_environments.h"
+#include "components.h"
+#include "test_types.h"
+
+#include <cmath>
+#include <cstdio>
+#include <memory>
+
+namespace
+{
+    using namespace Native;
+    using namespace TestPackage;
+
+    int g_failures = 0;
+    void Expect(bool ok, const char* what)
+    {
+        std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            g_failures++;
+    }
+    bool Near(float a, float b, float by = 0.001f) { return std::fabs(a - b) < by; }
+    bool Near(const Vector& a, const Vector& b, float by = 0.001f) { return Near(a.x, b.x, by) && Near(a.y, b.y, by) && Near(a.z, b.z, by); }
+    Member Of(const char* name, int32_t kind) { return { name, "StructProperty", 0, kind }; }
+    template <typename F> bool Refused(const F& what)
+    {
+        try
+        {
+            what();
+        }
+        catch (const NotWritten&)
+        {
+            return true;
+        }
+        return false;
+    }
+
+    std::vector<uint8_t> Engine()
+    {
+        Maker m;
+        Builder build{ m };
+        const int32_t root = m.Add("Class", "Object", 0);
+        Types t{ m, build, root };
+        const int32_t vector = t.Structure("Vector", { Real("X"), Real("Y"), Real("Z") }), four = t.Structure("Plane", { Real("X"), Real("Y"), Real("Z"), Real("W") });
+        const int32_t matrix = t.Structure("Matrix", { Of("XPlane", four), Of("YPlane", four), Of("ZPlane", four), Of("WPlane", four) }), rotator = t.Structure("Rotator", { Whole("Pitch"), Whole("Yaw"), Whole("Roll") });
+        const int32_t bounds = t.Structure("BoxSphereBounds", { Of("Origin", vector), Of("BoxExtent", vector), Real("SphereRadius") });
+        const int32_t channels = t.Structure("LightingChannelContainer", { Flag("bInitialized"), Flag("BSP"), Flag("Static"), Flag("Dynamic"), Flag("CompositeDynamic"), Flag("Skybox") });
+        const int32_t colour = t.Structure("Color", { Byte("B"), Byte("G"), Byte("R"), Byte("A") }), light = t.Structure("LinearColor", { Real("R"), Real("G"), Real("B"), Real("A") });
+        const int32_t guid = t.Structure("Guid", { Whole("A"), Whole("B"), Whole("C"), Whole("D") });
+        const int32_t rows = t.Structure("SHVector", { Of("V0", four), Of("V1", four), Of("V2", four) }), waves = t.Structure("SHVectorRGB", { Of("R", rows), Of("G", rows), Of("B", rows) });
+        const auto flags = [](std::vector<Member> to, std::initializer_list<const char*> names) {
+            for (const char* name : names)
+                to.push_back(Flag(name));
+            return to;
+        };
+        t.Class("Object", 0, { One("Outer", root), Named("Name") }, root);
+        t.Class("Engine", root, {}), t.Class("GameEngine", root, { Flag("bShouldCommitPendingMapChange"), t.Things("GamePlayers") });
+        t.Class("Level", root, {}), t.Class("LocalPlayer", root, { Of("LastViewLocation", vector) }), t.Class("LightFunction", root, {});
+        t.Class("PhysicalMaterial", root, {}), t.Class("StaticMesh", root, {});
+        const int32_t streaming = t.Class("LevelStreaming", root, { One("LoadedLevel", root) });
+        t.Class("LevelStreamingPersistent", streaming, {});
+        const int32_t actor = t.Class("Actor", root, flags({ One("Owner", root), One("Base", root), Of("Location", vector), Of("Rotation", rotator), Of("PrePivot", vector), Real("DrawScale"), Of("DrawScale3D", vector), t.Things("Components"), t.Things("AllComponents") },
+                                                            { "bStatic", "bNoDelete", "bMovable", "bCollideActors", "bBlockActors", "bWorldGeometry", "bTickIsDisabled", "bDeleteMe", "bPendingDelete", "bCollideWorld", "bProjTarget" }));
+        t.Class("WorldInfo", actor, flags({ One("Pauser", root), Real("TimeSeconds"), Real("PauseDelay"), Byte("NetMode"), t.Things("StreamingLevels"), Real("CharacterLitIndirectBrightness"), Real("CharacterLitIndirectContrastFactor"),
+                                             Real("CharacterShadowedIndirectBrightness"), Real("CharacterShadowedIndirectContrastFactor"), Real("CharacterLightingContrastFactor") },
+                                           { "bRequestedBlockOnAsyncLoading", "bAllowLightEnvSphericalHarmonicLights" }));
+        const int32_t component = t.Class("ActorComponent", root, flags({ Whole("Scene"), One("Owner", root), Byte("TickGroup") }, { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform" }));
+        const int32_t thing = t.Class("PrimitiveComponent", component, flags({ Of("Bounds", bounds), One("LightEnvironment", root), Of("LightingChannels", channels), Real("LastRenderTime"), One("PhysMaterialOverride", root), Of("LocalToWorld", matrix),
+                                                                                Real("LocalToWorldDeterminant") },
+                                                                              { "CastShadow", "bUsePrecomputedShadows", "bAcceptsLights", "bAcceptsDynamicLights", "CollideActors", "BlockActors", "BlockZeroExtent", "BlockNonZeroExtent" }));
+        t.Class("StaticMeshComponent", thing, { One("StaticMesh", root), t.Things("Materials") });
+        const int32_t lights = t.Class("LightComponent", component, flags({ One("LightEnvironment", root), One("Function", root), Of("LightingChannels", channels), Of("WorldToLight", matrix), Of("LightToWorld", matrix), Of("LightGuid", guid), Of("LightmapGuid", guid),
+                                                                              Real("Brightness"), Of("LightColor", colour), Of("ModShadowColor", light), Whole("LightListIndex"), Of("LightEnv_BouncedModulationColor", colour), Real("LightEnv_BouncedLightBrightness"),
+                                                                              t.Things("InclusionConvexVolumes"), t.Things("ExclusionConvexVolumes"), t.List("OtherLevelsToAffect", "NameProperty"), Byte("LightShadowMode"), Byte("ShadowFilterQuality"),
+                                                                              Real("ModShadowFadeoutTime"), Real("ModShadowFadeoutExponent"), Whole("MinShadowResolution"), Whole("MaxShadowResolution"), Whole("ShadowFadeResolution") },
+                                                                            { "bEnabled", "CastShadows", "CastStaticShadows", "bForceDynamicLight", "bUseVolumes", "bCastCompositeShadow", "bAffectCompositeShadowDirection", "bOnlyAffectSameAndSpecifiedLevels",
+                                                                              "bRenderBeforeModShadows" }));
+        const int32_t point = t.Class("PointLightComponent", lights, { Real("Radius"), Real("FalloffExponent"), Real("MinShadowFalloffRadius"), Of("CachedParentToWorld", matrix), Of("Translation", vector) });
+        t.Class("SpotLightComponent", point, { Real("InnerConeAngle"), Real("OuterConeAngle"), Of("Rotation", rotator) }), t.Class("DirectionalLightComponent", lights, { Real("TraceDistance") });
+        t.Class("SkyLightComponent", lights, { Real("LowerBrightness"), Of("LowerColor", colour) }), t.Class("SphericalHarmonicLightComponent", lights, { Of("WorldSpaceIncidentLighting", waves) });
+        std::vector<Member> own{ Of("AmbientShadowColor", light), Of("AmbientShadowSourceDirection", vector), Of("AmbientGlow", light), Of("MaxModulatedShadowColor", light), Byte("LightShadowMode"), Byte("ShadowFilterQuality"), Byte("BoundsMethod"),
+                                 Of("OverriddenBounds", bounds), Of("OverriddenLightingChannels", channels), t.Things("OverriddenLightComponents"), t.Things("AffectedComponents"), One("AffectingDominantLight", root), Whole("NumVolumeVisibilitySamples"),
+                                 Whole("MinShadowResolution"), Whole("MaxShadowResolution"), Whole("ShadowFadeResolution") };
+        for (const char* name : { "DominantShadowFactor", "InvisibleUpdateTime", "MinTimeBetweenFullUpdates", "ShadowInterpolationSpeed", "LightingBoundsScale", "LightDesaturation", "LightDistance", "ShadowDistance", "ModShadowFadeoutTime",
+                                  "ModShadowFadeoutExponent", "DominantShadowTransitionStartDistance", "DominantShadowTransitionEndDistance", "BouncedLightingFactor", "MinShadowAngle" })
+            own.push_back(Real(name));
+        t.Class("DynamicLightEnvironmentComponent", component,
+                flags(own, { "bEnabled", "bForceNonCompositeDynamicLights", "bAllowDynamicShadowsOnTranslucency", "bAllowPreShadow", "bTranslucencyShadowed", "bCastShadows", "bCompositeShadowsFromDynamicLights", "bForceCompositeAllLights", "bUseBooleanEnvironmentShadowing",
+                             "bDynamic", "bSynthesizeDirectionalLight", "bSynthesizeSHLight", "bForceAllowLightEnvSphericalHarmonicLights", "bRequiresNonLatentUpdates", "bTraceFromClosestBoundsPoint", "bIsCharacterLightEnvironment",
+                             "bOverrideOwnerLightingChannels" }));
+        return m.Finish();
+    }
+
+    void OfWaves()
+    {
+        const Waves up = WavesTowards({ 0, 0, 1 }), side = WavesTowards({ 0.6f, 0.8f, 0 });
+        Expect(Near(up.of[0], 0.28209f) && Near(up.of[2], 0.48860f) && Near(up.of[6], 0.63078f) && Near(up.of[1], 0) && Near(up.of[3], 0) && Near(up.of[8], 0), "light from above");
+        Expect(Near(side.of[1], -0.8f * 0.48860f) && Near(side.of[3], -0.6f * 0.48860f) && Near(side.of[2], 0) && Near(side.of[6], -0.31539f), "light from the side");
+        ColourWaves all;
+        all.Add(side, { 3, 2, 1, 0 });
+        Vector from;
+        Colour strongest;
+        const ColourWaves before = all;
+        Expect(TakeStrongest(all, from, strongest, 1.0f) && Near(from, { 0.6f, 0.8f, 0 }) && strongest.r > strongest.g && strongest.g > strongest.b && strongest.b > 0 && Distance(all, before) > 0.1f, "one light among them is found, and taken out");
+        ColourWaves even;
+        even.Add(WavesAllAround(), { 1, 1, 1, 0 });
+        Expect(!TakeStrongest(even, from, strongest, 1.0f) && Distance(even, even) == 0.0f, "light that is the same all around has no strongest one");
+        Expect(WavesFromAbove().Dot(up) > 0.1f && std::fabs(WavesFromBelow().Dot(up)) < WavesFromAbove().Dot(up), "the upper half");
+        Colour high{}, low{};
+        ColourWaves above;
+        above.Add(up, { 1, 1, 1, 0 });
+        ColourWaves again = above;
+        TakeHalves(above, high, false, true), TakeHalves(again, low, true, false);
+        Expect(high.r > 0.1f && low.r < high.r, "halves of it");
+    }
+
+    void InTheWorld(ScriptProgram& program)
+    {
+        ObjectWorld world(program);
+        ScriptMachine machine(program, world);
+        EngineState state;
+        int made = 0;
+        const auto make = [&](const char16_t* cls, std::u16string package = u"House") -> ScriptObject& {
+            const std::string number = std::to_string(made++);
+            return *world.Create(program.Find(cls), package + u".thing" + std::u16string(number.begin(), number.end()));
+        };
+        const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(machine, o, n); };
+        const auto yes = [&](ScriptObject& o, const char16_t* n) -> bool& { return Field<bool>(machine, o, n); };
+        const auto real = [&](ScriptObject& o, const char16_t* n) -> float& { return Field<float>(machine, o, n); };
+        const auto at = [&](ScriptObject& o, const char16_t* n) -> Vector& { return Field<Vector>(machine, o, n); };
+        const auto put = [&](ScriptObject& o, const char16_t* list, std::vector<ScriptObject*> things) {
+            const ObjectVariable& v = *o.type->by_name.at({ world.Names().Index(list), 0 });
+            ScriptArray& a = Field<ScriptArray>(machine, o, list);
+            ResizeArray(*v.element, a, int32_t(things.size()));
+            std::copy(things.begin(), things.end(), reinterpret_cast<ScriptObject**>(a.data));
+        };
+        const auto matrix = [&](ScriptObject& o, const char16_t* n) -> Matrix& { return Field<Matrix>(machine, o, n); };
+        const auto paint = [&](ScriptObject& o, const char16_t* n, uint8_t r, uint8_t g, uint8_t b) {
+            const Members c = Inside(machine, o, n);
+            c.Get<uint8_t>(u"R") = r, c.Get<uint8_t>(u"G") = g, c.Get<uint8_t>(u"B") = b;
+        };
+        const auto shade = [&](ScriptObject& o, const char16_t* n, float v) { Field<Colour>(machine, o, n) = { v, v, v, 1 }; };
+        const Matrix here = Matrix::FromRotationAndOrigin({}, {});
+        ScriptObject &info = make(u"Engine.WorldInfo"), &level = make(u"Engine.Level"), &game = make(u"Engine.GameEngine");
+        state.engine = &game;
+        state.levels.resize(1), state.levels[0].object = &level, state.levels[0].actors = { &info };
+
+        // Lights
+        const auto light = [&](const char16_t* cls, float brightness, std::u16string package = u"House") -> ScriptObject& {
+            ScriptObject& l = make(cls, package);
+            yes(l, u"bEnabled") = yes(l, u"bCastCompositeShadow") = yes(l, u"bAffectCompositeShadowDirection") = true;
+            real(l, u"Brightness") = brightness, paint(l, u"LightColor", 255, 255, 255), paint(l, u"LightEnv_BouncedModulationColor", 255, 255, 255);
+            Inside(machine, l, u"LightingChannels").Get<bool>(u"Static") = true;
+            return l;
+        };
+        const auto lamp = [&](const Vector& place, float radius, std::u16string package = u"House") -> ScriptObject& {
+            ScriptObject& l = light(u"Engine.PointLightComponent", 2.0f, package);
+            at(l, u"Translation") = place, real(l, u"Radius") = radius, real(l, u"FalloffExponent") = 1.0f;
+            return l;
+        };
+        const auto enter = [&](ScriptObject& l) { AttachComponent(machine, state, l, nullptr, here); };
+        const auto leave = [&](ScriptObject& l) { DetachComponent(machine, state, l); };
+        ScriptObject &first = lamp({ 0, 0, 300 }, 1000), &second = lamp({ 5000, 0, 0 }, 100), &third = lamp({ 9000, 0, 0 }, 100);
+        enter(first), enter(second), enter(third);
+        const auto place = [&](ScriptObject& l) { return Field<int32_t>(machine, l, u"LightListIndex"); };
+        Expect(place(first) == 1 && place(second) == 2 && place(third) == 3 && state.moving_lights.All().empty() && Field<std::array<int32_t, 4>>(machine, first, u"LightGuid") != std::array<int32_t, 4>{}, "lights that don't move get places");
+        Expect(Near(matrix(first, u"LightToWorld").m[3][2], 300) && matrix(first, u"LightToWorld").m[0][2] == 1.0f && Near(matrix(first, u"WorldToLight").m[3][0], -300), "where a lamp is, along the x axis");
+        leave(second), leave(third);
+        const bool gone = place(second) == 0 && !state.still_lights.All()[1] && !state.still_lights.All()[2];
+        enter(second);
+        Expect(gone && place(second) == 3 && state.still_lights.Free() == std::vector<size_t>{ 1 }, "the last free place is taken first");
+        ScriptObject& cart = make(u"Engine.Actor");
+        real(cart, u"DrawScale") = 1.0f, at(cart, u"DrawScale3D") = { 1, 1, 1 };
+        AttachComponent(machine, state, third, &cart, here);
+        Expect(place(third) == -1 && state.moving_lights.All()[0] == &third, "a lamp on something that moves");
+        matrix(third, u"CachedParentToWorld").m[3][1] = 70.0f, MoveComponent(machine, state, third);
+        Expect(Near(matrix(third, u"LightToWorld").m[3][1], 70.0f) && place(third) == -1, "it moves");
+        leave(third), leave(second);
+        ScriptObject& off = lamp({}, 100);
+        yes(off, u"bEnabled") = false, enter(off);
+        const bool dark = place(off) == 0;
+        yes(off, u"bEnabled") = true, MoveComponent(machine, state, off);
+        Expect(dark && place(off) != 0, "one that is switched on comes when it moves");
+        leave(off);
+
+        // What lights reach
+        ScriptObject &wall = make(u"Engine.StaticMeshComponent"), &street = make(u"Engine.StaticMeshComponent", u"Street");
+        for (ScriptObject* o : { &wall, &street })
+        {
+            yes(*o, u"bAcceptsLights") = true;
+            const Members b = Inside(machine, *o, u"Bounds");
+            b.Get<Vector>(u"Origin") = { 0, 0, -600 }, b.Get<Vector>(u"BoxExtent") = { 50, 50, 50 }, b.Get<float>(u"SphereRadius") = 80;
+        }
+        const auto reaches = [&](ScriptObject& l, ScriptObject& o) { return LightReaches(machine, state, l, o); };
+        Expect(reaches(first, wall) && (Inside(machine, wall, u"Bounds").Get<Vector>(u"Origin").z = -790, !reaches(first, wall)) && (Inside(machine, wall, u"Bounds").Get<Vector>(u"Origin").z = -770, reaches(first, wall)), "as far as its radius");
+        yes(first, u"bForceDynamicLight") = true;
+        const bool not_dynamic = !reaches(first, wall);
+        yes(wall, u"bAcceptsDynamicLights") = true;
+        Expect(not_dynamic && reaches(first, wall), "a light that may change, on something that doesn't take these");
+        yes(first, u"bForceDynamicLight") = false;
+        state.own_light = { u"street" };
+        const bool stored_elsewhere = !reaches(first, street) && reaches(first, wall);
+        state.own_light.clear(), yes(first, u"bOnlyAffectSameAndSpecifiedLevels") = true;
+        const bool only_here = !reaches(first, street) && reaches(first, wall);
+        const ObjectVariable& names = *first.type->by_name.at({ world.Names().Index(u"OtherLevelsToAffect"), 0 });
+        InsertInArray(*names.element, Field<ScriptArray>(machine, first, u"OtherLevelsToAffect"), 0, 1);
+        *reinterpret_cast<ScriptName*>(Field<ScriptArray>(machine, first, u"OtherLevelsToAffect").data) = { world.Names().Index(u"Street"), 0 };
+        Expect(stored_elsewhere && only_here && reaches(first, street), "which packages it shines on");
+        yes(first, u"bUseVolumes") = true, put(first, u"InclusionConvexVolumes", { &wall });
+        Expect(Refused([&] { reaches(first, wall); }), "lights that only shine in some places say that they are not written");
+        yes(first, u"bUseVolumes") = false;
+        ScriptObject& torch = light(u"Engine.SpotLightComponent", 1.0f);
+        real(torch, u"Radius") = 1000, real(torch, u"FalloffExponent") = 1, real(torch, u"InnerConeAngle") = 10, real(torch, u"OuterConeAngle") = 30;
+        yes(wall, u"bAcceptsDynamicLights") = true;
+        enter(torch); // along x
+        Vector& there = Inside(machine, wall, u"Bounds").Get<Vector>(u"Origin");
+        const auto lit = [&](const Vector& p) { return there = p, reaches(torch, wall); };
+        Expect(lit({ 500, 0, 0 }) && lit({ 500, 300, 0 }) && !lit({ 500, 500, 0 }) && lit({ -50, 0, 0 }) && !lit({ -100, 0, 0 }) && !lit({ 0, 500, 0 }) && lit({ 500, 358, 0 }) && !lit({ 500, 404, 0 }), "a torch");
+        leave(torch);
+
+        // A light environment around a place, without an actor
+        ScriptObject& around = make(u"Engine.DynamicLightEnvironmentComponent");
+        for (const char16_t* name : { u"bEnabled", u"bCastShadows", u"bDynamic", u"bSynthesizeDirectionalLight", u"bAllowPreShadow", u"bOverrideOwnerLightingChannels" })
+            yes(around, name) = true;
+        for (const auto& [name, value] : { std::pair(u"InvisibleUpdateTime", 5.0f), std::pair(u"MinTimeBetweenFullUpdates", 0.3f), std::pair(u"LightingBoundsScale", 1.0f), std::pair(u"LightDistance", 2.0f), std::pair(u"ShadowDistance", 3.0f),
+                                           std::pair(u"DominantShadowTransitionStartDistance", 100.0f), std::pair(u"DominantShadowTransitionEndDistance", 10.0f), std::pair(u"MinShadowAngle", 20.0f), std::pair(u"DominantShadowFactor", 1.0f),
+                                           std::pair(u"ShadowInterpolationSpeed", 0.01f) })
+            real(around, name) = value;
+        Field<uint8_t>(machine, around, u"BoundsMethod") = 1, Field<int32_t>(machine, around, u"NumVolumeVisibilitySamples") = 4;
+        const Members box = Inside(machine, around, u"OverriddenBounds");
+        box.Get<Vector>(u"Origin") = {}, box.Get<Vector>(u"BoxExtent") = { 20, 20, 40 }, box.Get<float>(u"SphereRadius") = 50;
+        Inside(machine, around, u"OverriddenLightingChannels").Get<bool>(u"Static") = Inside(machine, around, u"OverriddenLightingChannels").Get<bool>(u"Dynamic") = true;
+        shade(around, u"MaxModulatedShadowColor", 0.5f), in(first, u"Function") = nullptr;
+        put(around, u"AffectedComponents", { &wall });
+        in(info, u"Pauser") = &cart; // the world waits, so all is worked out at once
+        enter(around);
+        const Surroundings& s = state.surroundings.at(&around);
+        const auto of = [&](const char16_t* cls) -> ScriptObject* {
+            for (ScriptObject* l : s.lights)
+                if (l->type->id == program.Find(cls) && yes(*l, u"bAttached"))
+                    return l;
+            return nullptr;
+        };
+        ScriptObject *sun = of(u"Engine.DirectionalLightComponent"), *sky = of(u"Engine.SkyLightComponent"), *shadow = of(u"Engine.PointLightComponent");
+        Expect(s.lights.size() == 3 && sun && sky && shadow && s.shadow == shadow && s.points.size() == 4 && s.points.back() == Vector{} && Near(s.strongest.direction, { 0, 0, 1 }), "a lamp above makes a light from above, one from all around and one for the shadow");
+        Expect(sun && in(*sun, u"LightEnvironment") == &around && place(*sun) == 0 && matrix(*sun, u"WorldToLight").m[2][2] < -0.999f && real(*sun, u"Brightness") > 0.5f && !yes(*sun, u"CastShadows"), "which shines down, belongs to it and not to the world");
+        Expect(shadow && Near(matrix(*shadow, u"LightToWorld").m[3][2], 100) && Near(real(*shadow, u"Radius"), 350) && Near(real(*shadow, u"MinShadowFalloffRadius"), 150) && Field<Colour>(machine, *shadow, u"ModShadowColor").r <= 0.5f &&
+                   yes(*shadow, u"CastShadows") && real(*shadow, u"Brightness") == 0.0f,
+               "the shadow's light above it, as far as asked for");
+        RenewSurroundings(machine, state, around, state.surroundings.at(&around));
+        Expect(s.lights.size() == 3 && of(u"Engine.SkyLightComponent") == sky, "again the same: nothing new");
+        real(first, u"Brightness") = 4.0f, MoveComponent(machine, state, around);
+        Expect(s.lights.size() == 3 && of(u"Engine.DirectionalLightComponent") == sun && real(*sun, u"Brightness") > 1.0f, "a stronger lamp: the same lights are used again");
+        shade(around, u"AmbientGlow", 0.1f);
+        yes(around, u"bSynthesizeSHLight") = yes(info, u"bAllowLightEnvSphericalHarmonicLights") = true, at(first, u"Translation") = { 200, 0, 0 }, MoveComponent(machine, state, first), MoveComponent(machine, state, around);
+        ScriptObject* waves = of(u"Engine.SphericalHarmonicLightComponent");
+        Expect(waves && !of(u"Engine.SkyLightComponent") && Field<std::array<float, 36>>(machine, *waves, u"WorldSpaceIncidentLighting")[0] != 0.0f && !yes(*waves, u"bRenderBeforeModShadows") && s.used_strongest.direction.z > 0.3f, "nine numbers instead, and a shadow that is not too long");
+        yes(around, u"bSynthesizeSHLight") = false, shade(around, u"AmbientGlow", 0), MoveComponent(machine, state, around);
+
+        // Different kinds of light, each worked out from what it is made of
+        const auto same = [](const ColourWaves& a, const ColourWaves& b) { return Distance(a, b) < 1.0e-6f; };
+        const auto again = [&]() -> Surroundings& {
+            RenewSurroundings(machine, state, around, state.surroundings.at(&around));
+            return state.surroundings.at(&around);
+        };
+        yes(first, u"bEnabled") = false, real(around, u"BouncedLightingFactor") = 0.5f;
+        ScriptObject& heaven = light(u"Engine.SkyLightComponent", 2.0f);
+        paint(heaven, u"LowerColor", 255, 255, 255), real(heaven, u"LowerBrightness") = 1.0f, real(heaven, u"LightEnv_BouncedLightBrightness") = 1.0f;
+        enter(heaven);
+        ColourWaves expected;
+        expected.Add(WavesFromAbove(), { 2.5f, 2.5f, 2.5f, 0 }), expected.Add(WavesFromBelow(), { 2, 2, 2, 0 });
+        Expect(same(again().still, expected) && Near(s.strongest.direction, { 0, 0, 1 }), "a sky, above and below, with half of what is thrown back");
+        yes(heaven, u"bAffectCompositeShadowDirection") = false;
+        Expect(same(again().still, expected) && s.strongest.direction == Vector{}, "one that doesn't count for the direction of shadows");
+        yes(heaven, u"bAffectCompositeShadowDirection") = true;
+        const float sky_only = again().strongest.all.r;
+        yes(first, u"bEnabled") = true, yes(first, u"bAffectCompositeShadowDirection") = false, at(first, u"Translation") = { 500, 0, 0 }, MoveComponent(machine, state, first);
+        const float half = again().strongest.all.r - sky_only; // half of its radius away: 4 * 0.75 is left
+        Expect(Near(half, 3.0f / 3.5449078f, 0.01f) && s.strongest.direction.z > 0.99f, "a lamp that doesn't count for the direction, only for how much there is");
+        yes(first, u"bAffectCompositeShadowDirection") = true, at(first, u"Translation") = { 200, 0, 0 }, MoveComponent(machine, state, first), leave(heaven);
+
+        // Shadows that come and go with the level's strongest light
+        shade(around, u"MaxModulatedShadowColor", 1.0f);
+        Surroundings& fading = again();
+        MakeLights(machine, state, around, fading, nullptr, 100.0f, true);
+        const float whole = Field<Colour>(machine, *s.shadow, u"ModShadowColor").r;
+        MakeLights(machine, state, around, fading, nullptr, 55.0f, true);
+        Expect(whole < 0.9f && Near(Field<Colour>(machine, *s.shadow, u"ModShadowColor").r, 0.5f + 0.5f * whole), "half way there, half as dark");
+        shade(around, u"MaxModulatedShadowColor", 0.5f);
+        in(around, u"AffectingDominantLight") = &first, yes(around, u"bForceCompositeAllLights") = true, yes(wall, u"bAttached") = true, yes(wall, u"bNeedsReattach") = false;
+        MakeLights(machine, state, around, fading, nullptr, 100.0f, true);
+        Expect(!in(around, u"AffectingDominantLight") && yes(wall, u"bNeedsReattach"), "what it lights is told when the strongest light no longer counts");
+        yes(around, u"bForceCompositeAllLights") = yes(wall, u"bAttached") = yes(wall, u"bNeedsReattach") = false, real(around, u"BouncedLightingFactor") = 0.0f;
+        MoveComponent(machine, state, around);
+
+        // Something in between
+        MeshShape plate;
+        plate.points = { { 100, -500, -500 }, { 100, 500, -500 }, { 100, 500, 500 }, { 100, -500, 500 } };
+        plate.triangles = { { { 0, 1, 2 }, 0 }, { { 0, 2, 3 }, 0 }, { { 2, 1, 0 }, 0 }, { { 3, 2, 0 }, 0 } };
+        plate.nodes = { { { 99, -501, -501 }, { 101, 501, 501 }, true, 4, 0 } };
+        ScriptObject &mesh = make(u"Engine.StaticMesh"), &screen = make(u"Engine.StaticMeshComponent"), &house = make(u"Engine.Actor");
+        state.meshes[&mesh] = plate, in(screen, u"StaticMesh") = &mesh, in(screen, u"Owner") = &house;
+        matrix(screen, u"LocalToWorld") = here, real(screen, u"LocalToWorldDeterminant") = 1.0f;
+        for (const char16_t* name : { u"CastShadow", u"bUsePrecomputedShadows", u"bAcceptsLights" })
+            yes(screen, name) = true;
+        const Members screens = Inside(machine, screen, u"Bounds");
+        screens.Get<Vector>(u"Origin") = { 100, 0, 0 }, screens.Get<Vector>(u"BoxExtent") = { 1, 500, 500 }, screens.Get<float>(u"SphereRadius") = 700;
+        yes(house, u"bWorldGeometry") = true;
+        state.tree.Add(screen, { { 100, 0, 0 }, { 1, 500, 500 } }, false);
+        const float bright = s.still.r.of[0];
+        MoveComponent(machine, state, around);
+        const bool shines_through = s.still.r.of[0] == bright;
+        yes(first, u"CastShadows") = yes(first, u"CastStaticShadows") = true, MoveComponent(machine, state, around);
+        Expect(shines_through && bright > 0 && s.still.r.of[0] == 0.0f && !s.shadow, "a wall in between, if the lamp makes shadows");
+        Field<int32_t>(machine, around, u"NumVolumeVisibilitySamples") = 64, box.Get<Vector>(u"Origin") = { 0, 500, 0 };
+        at(first, u"Translation") = { 200, 500, 0 }, MoveComponent(machine, state, first);
+        const ColourWaves partly = again().still;
+        yes(screen, u"CastShadow") = false;
+        const float seen = partly.r.of[0] / again().still.r.of[0];
+        Expect(s.points.size() == 64 && seen > 0.1f && seen < 0.9f && Near(seen * 64, std::round(seen * 64), 0.01f), "a wall that hides half of it");
+        Field<int32_t>(machine, around, u"NumVolumeVisibilitySamples") = 4, box.Get<Vector>(u"Origin") = {}, at(first, u"Translation") = { 200, 0, 0 }, MoveComponent(machine, state, first), MoveComponent(machine, state, around);
+        Expect(s.still.r.of[0] == bright && s.shadow, "one that casts none");
+        yes(first, u"CastShadows") = false;
+
+        // Light that is stored in the level
+        auto stored = std::make_shared<StoredLight>();
+        stored->extent = 1000, stored->cubes.resize(2);
+        LightSample sample;
+        sample.place = { 0, 0, -10 }, sample.radius = 100, sample.directions = { 0, 128, 0, 128 }, sample.colours = { { { 129, 200, 200, 200 }, {}, { 129, 50, 50, 50 } } };
+        stored->cubes[0].samples = { sample }, stored->cubes[0].parts[7] = 1, sample.place = { 500, 500, 500 }, stored->cubes[1].samples = { sample };
+        float weight = 0;
+        const ColourWaves found = StoredLightAt(machine, state, *stored, {}, false, weight);
+        Expect(Near(weight, 0.009f, 0.0001f) && found.r.of[2] > 0 && found.r.of[2] == found.g.of[2], "a point of stored light nearby");
+        StoredLightAt(machine, state, *stored, { 505, 500, 500 }, false, weight);
+        const bool deeper = Near(weight, 0.0095f, 0.0001f);
+        StoredLightAt(machine, state, *stored, { -500, 500, 500 }, false, weight);
+        Expect(deeper && weight == 0.0f, "in a part of the cube, and none elsewhere");
+        real(info, u"CharacterLitIndirectBrightness") = 2, real(info, u"CharacterLitIndirectContrastFactor") = 1;
+        Expect(Near(StoredLightAt(machine, state, *stored, {}, true, weight).r.of[2], 2 * found.r.of[2], 0.0001f), "brighter for people");
+        stored->cubes[0].samples[0].in_shadow = true, real(info, u"CharacterShadowedIndirectBrightness") = 3, real(info, u"CharacterShadowedIndirectContrastFactor") = 2;
+        const LightSample& there_is = stored->cubes[0].samples[0];
+        const ColourWaves contrasted = StoredLightAt(machine, state, *stored, {}, true, weight);
+        ColourWaves plain = found;
+        const float even = float(there_is.colours[2][1]) * 2 / 255.0f * 0.009f * WavesAllAround().of[0]; // what comes from all around
+        Expect(Near(contrasted.r.of[2], 6 * plain.r.of[2], 0.0001f) && Near(contrasted.r.of[0], 6 * (plain.r.of[0] - even) + 1.5f * even, 0.0001f), "darker places have numbers of their own: more contrast, less from all around");
+        stored->cubes[0].samples[0].in_shadow = false;
+        ScriptObject &more = make(u"Engine.LevelStreamingPersistent"), &other_level = make(u"Engine.Level"), &other = make(u"Engine.WorldInfo");
+        in(more, u"LoadedLevel") = &other_level, put(info, u"StreamingLevels", { &more });
+        state.levels.resize(2), state.levels[1].object = &other_level, state.levels[1].actors = { &other };
+        real(other, u"CharacterLitIndirectBrightness") = 3, real(other, u"CharacterLitIndirectContrastFactor") = 1;
+        Expect(Near(StoredLightAt(machine, state, *stored, {}, true, weight).r.of[2], 3 * found.r.of[2], 0.0001f), "as the level says that another brings along");
+        leave(first), state.levels[0].stored_light = stored, MoveComponent(machine, state, around);
+        Expect(Near(s.still.r.of[2], found.r.of[2] / 0.009f, 0.001f), "the environment takes it from the first level");
+
+        // As time passes
+        in(info, u"Pauser") = nullptr;
+        ScriptObject& later = make(u"Engine.DynamicLightEnvironmentComponent");
+        yes(later, u"bEnabled") = true, enter(later);
+        const Surroundings& waiting = state.surroundings.at(&later);
+        Expect(waiting.first && waiting.strongest_new.direction == Vector{ 0, 0, -1 } && waiting.strongest_moving.direction == Vector{ 0, 0, -1 } && waiting.points.empty(), "one that enters while time passes waits for its first turn");
+        leave(later);
+        Surroundings& changing = state.surroundings.at(&around);
+        const auto passes = [&](float now) { real(info, u"TimeSeconds") = now, TickSurroundings(machine, state, around, 0.1f); };
+        changing.still = {}, passes(10);
+        Expect(s.still.r.of[2] != 0.0f && !s.first && s.looked == 0.0f, "the first time all is worked out");
+        real(wall, u"LastRenderTime") = 10, box.Get<Vector>(u"Origin") = { 0, 0, 5 };
+        const float before = s.still_new.r.of[0];
+        shade(around, u"AmbientGlow", 0.2f), passes(10.05f);
+        const bool looked = s.looked == 10.05f && s.between_unseen >= 4 && s.between_unseen <= 6 && s.between >= 0.24f && s.between <= 0.36f && s.still_new.r.of[0] != before;
+        const float near_old = s.still.r.of[0];
+        box.Get<Vector>(u"Origin") = {}, passes(10.1f);
+        Expect(looked && s.looked == 10.05f && s.still.r.of[0] != near_old && s.still.r.of[0] != s.still_new.r.of[0], "after a while it looks again, and turns slowly to what it found");
+        yes(around, u"bRequiresNonLatentUpdates") = true, passes(10.11f);
+        Expect(s.still.r.of[0] == s.still_new.r.of[0] && Field<uint8_t>(machine, around, u"TickGroup") == 3, "one that may not lag");
+        yes(around, u"bEnabled") = false, passes(20);
+        yes(around, u"bEnabled") = true;
+        leave(around);
+        Expect(!s.shadow && !of(u"Engine.SkyLightComponent") && !of(u"Engine.PointLightComponent"), "its lights go with it");
+    }
+}
+
+int main()
+{
+    std::string error;
+    ScriptProgram program;
+    auto package = Package::Parse(Engine(), error);
+    if (!package || !program.Add(u"Engine", std::move(*package), error))
+    {
+        std::printf("FAIL: %s\n", error.c_str());
+        return 1;
+    }
+    try
+    {
+        OfWaves();
+        InTheWorld(program);
+    }
+    catch (const std::exception& e)
+    {
+        std::printf("FAIL: %s\n", e.what());
+        return 1;
+    }
+    std::printf("%d failure(s)\n", g_failures);
+    return g_failures ? 1 : 0;
+}

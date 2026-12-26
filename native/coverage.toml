@@ -1824,3 +1824,71 @@ functions = [
 # How bodies fall, rest and push each other is Jolt Physics' (native_solid_world), so it is not the same number by number as PhysX's; the steps of
 # time (827A7740) are written, but the world does not tick yet. Partly: joints (8279C680) are made without a body that falls. Bones that fall or follow
 # their bodies (827771E0), springs, cloth and destructible things stop.
+
+[[subsystem]]
+name = "Lights, and the light around actors"
+state = "verified"
+files = ["core/light_waves.cpp", "engine/light_environments.cpp", "engine/light_state.h"]
+test = "native_light_environments"
+functions = [
+    "823E27B8", # UDynamicLightEnvironmentComponent::Attach
+    "823E2958", # UpdateTransform
+    "823E29E8", # Detach
+    "823E2768", # Tick
+    "823DC640", # FDynamicLightEnvironmentState::FDynamicLightEnvironmentState
+    "823DEB58", # all of it anew
+    "823DC9A8", # its bounds, channels and points
+    "823D44C8", # bounds around two others
+    "823DD0C0", # from lights that don't change
+    "823DE310", # from those that may
+    "823DEC30", # as time passes
+    "823DE610", # from the old to the new
+    "823DF2D8", # the lights made from it
+    "823DF188", # that for the shadow
+    "823DF258", # away with them
+    "823E0D80", # whether a light matters
+    "823E0930", # from how many points it is seen
+    "823E0E60", # its part
+    "823DC0E8", # a sky's part
+    "823DBAB0", # a shape's part in some light
+    "823DBC00", # the strongest
+    "823DBE40", # the halves
+    "823DC520", # how different two are
+    "823103D0", # shapes for a direction
+    "82310CA8", # for all around
+    "82310AF8", # the upper half
+    "82310BD0", # the lower
+    "82300F90", # a stored colour
+    "82300EF8", # less colourful
+    "82301328", # a colour and its strength
+    "82448920", # FPrecomputedLightVolume: light at a point
+    "82448070", # of a sample
+    "82766A70", # the level that says how
+    "8260A848", # whether the world waits
+    "823EC350", # lights to use again
+    "823EC640",
+    "823EC7B8",
+    "823EC4C8",
+    "823FB518", # ULightComponent::Attach
+    "823FB3C0", # into the world's lists
+    "823FB5C0", # UpdateTransform
+    "823FBBD0", # Detach
+    "823EB710", # a list with free places
+    "82828F08",
+    "823F9948", # AffectsPrimitive
+    "823F9D48", # whether it never changes
+    "823F9C80", # whether what it does is stored
+    "823F9B18", # AffectsLevel
+    "823F9A48", # AffectsBounds
+    "823FC010", # GetDirectIntensity
+    "823FC0C8", # what is thrown back
+    "823F9D98", # SetParentToWorld
+    "82447808", # UPointLightComponent::Attach
+    "82447890", # UpdateTransform
+    "82447540", # SetTransformedToWorld
+    "824479C8", # GetDirectIntensity
+    "82482360", # USpotLightComponent::AffectsBounds
+    "82482608", # SetTransformedToWorld
+    "82482838", # GetDirectIntensity
+]
+# Partly: the strongest lights of a level (823E2098, Engine.Dominant...LightComponent) and lights that only shine inside volumes stop.
