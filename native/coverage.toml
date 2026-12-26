@@ -661,6 +661,7 @@ functions = [
     "826E41B0", # WaitForLevelsVisible
     "82C0B540", # CompareString
     "82C0EAA0", # SetWeather
+    "826CA448", # ActorFactory: its switches. The step (826DDE48, 826DDE98, 826DE448) ends a run where it would make an actor
     "826D3700", # USequenceOp::execGetObjectVars
     "82541790", # APlayerController::ClientUpdateLevelStreamingStatus
     "82599F88", # its exec function
@@ -790,6 +791,38 @@ functions = [
 # one sequence to the next slowly (82A8EF68), slots (824F75B0, 824F76E8), what is set off backwards (824E77E0) and the end of an
 # animation (825E0930). Not yet: films' particles and other tracks, looking at something, movement through quaternions,
 # groups of enemies, actors that want to know of a changed value (825D8258), pawns, and moving solid bodies.
+
+[[subsystem]]
+name = "Input layers and sets of commands"
+state = "verified"
+files = ["engine/input_sets.cpp"]
+test = "native_input_sets"
+functions = [
+    "82A3D608", # ActivateInputLayer
+    "82A3D718", # ActivateInputCommandSet
+    "82A3D8F0", # GetActiveInputCommandSet
+    "82A418A0", # a set of key names
+    "82A422A8", # a layer has changed
+    "82A42300", # and is renewed
+    "82A42600", # a set of commands by its name
+    "82A427D8", # which one it is
+    "82A428B8", # its keys
+    "82A42940",
+    "82A42CC8", # who wants a layer off
+    "82A42DE8", # its usual set
+    "82A42E00", # another set
+    "82A43090", # a layer by its name
+    "82A43398", # all layers renewed
+    "82A43538", # whether held keys are let go
+    "82A43C58",
+    "82A43D78",
+    "82A43EA8",
+    "82A441B0",
+    "82A46358", # the keys as the layers want them
+    "82A46D10", # which names the keys have
+]
+# Only in the test without game data: the step SeqAct_ActivateInputCommandSet (82A46A30), a layer with rules (82A47370, 82A47548, 82A476F8),
+# sets that build on another, and the set below on the pile. Not yet: letting go of keys that are held (82A448B8), and the input itself.
 
 [[subsystem]]
 name = "Collision tree"

@@ -2,6 +2,7 @@
 // come and go.
 
 #include "films.h"
+#include "input_sets.h"
 #include "text.h"
 
 namespace Native::Steps
@@ -309,10 +310,45 @@ namespace Native::Steps
         }
     }
 
+    namespace
+    {
+        // 826CA448: ActorFactory's inputs to switch it on, off or over
+        void SwitchFactory(ScriptMachine& m, ScriptObject& op)
+        {
+            bool& on = Field<bool>(m, op, u"bEnabled");
+            if (HasImpulse(m, op, 1))
+                on = true;
+            else if (HasImpulse(m, op, 2))
+                on = false;
+            else if (HasImpulse(m, op, 3))
+                on = !on;
+        }
+
+        // 826DDE98: whether it is done
+        bool RunFactory(ScriptMachine& m, ScriptObject& op, float seconds)
+        {
+            SwitchFactory(m, op);
+            if (!Field<bool>(m, op, u"bEnabled") || !Field<bool>(m, op, u"bIsSpawning") || !Field<ScriptObject*>(m, op, u"Factory")
+                || (Field<ScriptArray>(m, op, u"SpawnPoints").count <= 0 && Field<ScriptArray>(m, op, u"SpawnLocations").count <= 0))
+                return true;
+            float& wait = Field<float>(m, op, u"RemainingDelay");
+            if (!(wait > 0.0f))
+                throw NotWritten("a level script that makes an actor");
+            wait -= seconds;
+            return Field<int32_t>(m, op, u"SpawnedCount") >= Field<int32_t>(m, op, u"SpawnCount");
+        }
+    }
+
     void ActivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
         switch (function)
         {
+        case 0x826DDE48: // ActorFactory
+            if (!HasImpulse(m, op, 0) || !Field<ScriptObject*>(m, op, u"Factory"))
+                return SwitchFactory(m, op);
+            Field<bool>(m, op, u"bIsSpawning") = true;
+            Field<int32_t>(m, op, u"SpawnedCount") = 0, Field<float>(m, op, u"RemainingDelay") = 0.0f;
+            return;
         case 0x826E6718: return FadePicture(m, state, op);
         case 0x825D4920: return StartFilm(m, state, op);
         case 0x826E1658: return PlaySound(m, state, op);
@@ -332,6 +368,7 @@ namespace Native::Steps
         case 0x82C0B540: // CompareString
             return FireIf(m, op, Folded(Field<std::u16string>(m, op, u"m_StrA")) == Folded(Field<std::u16string>(m, op, u"m_StrB")) ? 0 : 1);
         case 0x82C0EAA0: return SetWeather(m, state, op);
+        case 0x82A46A30: return ActivateCommandSetStep(m, op);
         default: Missing(m, op);
         }
     }
@@ -340,6 +377,7 @@ namespace Native::Steps
     {
         switch (function)
         {
+        case 0x826DDE98: return RunFactory(m, op, seconds);
         case 0x826E6A18: return FadeOn(m, op, seconds);
         case 0x825D4CD0: return RunFilm(m, state, op, seconds);
         case 0x826E1B50: // PlaySound
@@ -376,6 +414,7 @@ namespace Native::Steps
         {
         case 0x826E1BE8: return FireIf(m, op, Field<bool>(m, op, u"bStopped") ? 2 : 1); // PlaySound
         case 0x825D4E50: return EndFilm(m, state, op);
+        case 0x826DE448: Field<bool>(m, op, u"bIsSpawning") = false; return; // ActorFactory
         default: Missing(m, op);
         }
     }

@@ -640,7 +640,16 @@ namespace
             case VariableType::String: As<std::u16string>(to) = TextFrom(at); break;
             case VariableType::Map: break;
             case VariableType::Delegate: As<ScriptDelegate>(to) = { ObjectFrom(at), NameFrom(at + 4) }; break;
-            case VariableType::Structure: Import(*v.structure, to, at); break;
+            case VariableType::Structure:
+                if (m_world.Names().Text(v.name) == u"ActiveAliasSet") // points into its object's own list; the native code has the place there, from 1
+                {
+                    const Native::ObjectType& owner = m_world.Type(m_program.Find(u"OurGameInput.InputAliases"));
+                    const auto& list = Guest(*owner.by_name.at({ m_world.Names().Index(u"AliasSets"), 0 }));
+                    As<int32_t>(to) = Read32(at) ? int32_t((Read32(at) - Read32(at - Guest(v).offset + list.offset)) / Guest(*owner.by_name.at({ m_world.Names().Index(u"AliasSets"), 0 })->element).element_size) + 1 : 0;
+                    break;
+                }
+                Import(*v.structure, to, at);
+                break;
             case VariableType::Array:
             {
                 const uint32_t data = Read32(at), count = Read32(at + 4), size = Guest(*v.element).element_size;
@@ -1117,6 +1126,13 @@ namespace
                     const auto& names = m_state_names;
                     if (!names.empty())
                         As<ScriptName>(to) = names[Pick(uint32_t(names.size()))];
+                    break;
+                }
+                // The player's input: what a layer or a set of commands is called
+                if (const std::u16string& about = m_world.Names().Text(v.name.index); (about == u"LayerName" || about == u"SetName") && Pick(8))
+                {
+                    static constexpr const char16_t *kLayers[] = { u"Game", u"Gui", u"Interactions", u"Rules", u"System" }, *kSets[] = { u"Default", u"Pause", u"Cinematic", u"Respawn" };
+                    As<ScriptName>(to) = { m_world.Names().Index(about == u"LayerName" ? kLayers[Pick(3) ? 0 : Pick(5)] : kSets[Pick(4)]), 0 };
                     break;
                 }
                 As<ScriptName>(to) = { m_names[Pick(uint32_t(m_names.size()))].index, Pick(5) ? 0 : Pick(3) }; break;

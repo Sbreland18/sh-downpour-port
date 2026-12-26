@@ -1,4 +1,6 @@
 #include "animations.h"
+#include "input_sets.h"
+#include "sequences.h"
 #include "components.h"
 #include "text.h"
 #include "vector_math.h"
@@ -545,6 +547,25 @@ namespace Native
                 call.Return(behavior && Field<bool>(call.machine, *behavior, u"bIsPanicked"));
             });
             machine.Register(u"SHGame.SHPawn.GetDoNotTick", [](NativeCall& call) { call.Return(Field<bool>(call.machine, *call.self, u"m_DoNotTick")); }); // 82B89B08, 82C13420
+            machine.Register(u"SHGame.SHPlayerPawn.GetFlashUV", [](NativeCall& call) { // 82B89080, 82C25A88: the lamp in the hand, or else in a pocket
+                ScriptMachine& m = call.machine;
+                const auto lamp = [&](ScriptObject* owner, const char16_t* list, int32_t i) {
+                    return Steps::As(m, InList(m, *owner, list, Field<ScriptArray>(m, *owner, list), i).Get<ScriptObject*>(u"m_Item"), u"SHGame.SHInventory_GadgetFlashUV");
+                };
+                ScriptObject *hands = Field<ScriptObject*>(m, *call.self, u"m_InventoryController"), *pockets = Field<ScriptObject*>(m, *call.self, u"m_InventoryManager"), *found = nullptr;
+                if (hands && Field<ScriptArray>(m, *hands, u"m_AttachPoints").count > 0)
+                    found = lamp(hands, u"m_AttachPoints", 0);
+                if (found)
+                    call.Get<int32_t>(0) = 1;
+                else
+                {
+                    for (int32_t i = 0; !found && pockets && i < Field<ScriptArray>(m, *pockets, u"m_Slots").count; i++)
+                        found = lamp(pockets, u"m_Slots", i);
+                    if (found)
+                        call.Get<int32_t>(0) = 0;
+                }
+                call.Return(found);
+            });
             machine.Register(u"SHGame.SHPawn.PawnStateIs", [](NativeCall& call) { // 82B8A048, 82C1A710: one bit for each state
                 struct Bits
                 {
@@ -674,5 +695,6 @@ namespace Native
         RegisterSequences(machine, state);
         RegisterSingles(machine, state);
         RegisterAnimations(machine, state);
+        RegisterInputSets(machine);
     }
 }
