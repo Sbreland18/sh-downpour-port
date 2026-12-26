@@ -1397,6 +1397,31 @@ namespace Native
         }
     }
 
+    std::vector<BoneAtom> BeginningsOf(ScriptMachine& m, const EngineState& state, ScriptObject& node, ScriptObject* const* nine, int32_t linkup, bool added) // in 82A95100
+    {
+        const size_t bones = SkeletonFor(m, state, node).bones.size();
+        std::vector<BoneAtom> all;
+        for (size_t i = 0; i < 9; i++)
+        {
+            const Stored stored(m, state, node, nine[i], linkup, 0.0f);
+            for (size_t bone = 0; bone < bones; bone++)
+            {
+                const int32_t track = stored.Track(uint8_t(bone));
+                all.push_back(track == -1 ? BoneAtom{} : stored.Key(uint8_t(bone), track));
+            }
+        }
+        if (added)
+        {
+            const std::vector<BoneAtom> middle(all.begin() + ptrdiff_t(4 * bones), all.begin() + ptrdiff_t(5 * bones));
+            for (size_t i = 0; i < all.size(); i++)
+            {
+                const BoneAtom &from = middle[i % bones], to = all[i];
+                all[i] = i / bones == 4 ? BoneAtom{} : BoneAtom{ Turned(to.turn, Back(from.turn)), { to.place.x - from.place.x, to.place.y - from.place.y, to.place.z - from.place.z }, 1.0f };
+            }
+        }
+        return all;
+    }
+
     void PoseOf(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
     {
         for (const Kind& kind : kPoses)

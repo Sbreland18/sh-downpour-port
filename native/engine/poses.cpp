@@ -51,16 +51,6 @@ namespace Native
                 }
         }
 
-        // 824E96E8: puts in front of each bone the one that carries it, if it isn't there.
-        void WithCarriers(Bones& all, const Skeleton& skeleton)
-        {
-            for (size_t i = 0; i < all.size();)
-                if (const uint8_t carrier = all[i] ? uint8_t(skeleton.parents.at(all[i])) : uint8_t(0); all[i] && !Has(all, carrier))
-                    all.insert(all.begin() + ptrdiff_t(i), carrier);
-                else
-                    i++;
-        }
-
         // 8270A940: those in both; both are in order.
         Bones InBoth(const Bones& a, const Bones& b)
         {
@@ -150,6 +140,15 @@ namespace Native
         if (it == state.skeletons.end())
             throw NotWritten("the bones of a mesh");
         return it->second;
+    }
+
+    void WithCarriers(Bones& all, const Skeleton& skeleton)
+    {
+        for (size_t i = 0; i < all.size();)
+            if (const uint8_t carrier = all[i] ? uint8_t(skeleton.parents.at(all[i])) : uint8_t(0); all[i] && !Has(all, carrier))
+                all.insert(all.begin() + ptrdiff_t(i), carrier);
+            else
+                i++;
     }
 
     int32_t BoneNamed(const EngineState& state, const ScriptObject* mesh, ScriptName name)

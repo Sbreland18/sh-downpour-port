@@ -5,7 +5,7 @@
 #include "aims.h"
 #include "animation_poses.h"
 #include "poses.h"
-#include "test_package.h"
+#include "test_types.h"
 
 #include <bit>
 #include <cmath>
@@ -23,47 +23,6 @@ namespace
         if (!ok)
             g_failures++;
     }
-
-    Member One(const char* name, int32_t of) { return { name, "ObjectProperty", 0, of }; }
-    Member Flag(const char* name) { return { name, "BoolProperty" }; }
-    Member Whole(const char* name) { return { name, "IntProperty" }; }
-    Member Real(const char* name) { return { name, "FloatProperty" }; }
-    Member Named(const char* name) { return { name, "NameProperty" }; }
-    Member Byte(const char* name, int32_t count = 1) { return { name, "ByteProperty", 0, 0, 0, count }; }
-
-    // A package's structures and lists
-    struct Types
-    {
-        Maker& m;
-        Builder& build;
-        int32_t anything = 0; // the class Object
-
-        int32_t Structure(const char* name, std::vector<Member> members)
-        {
-            const int32_t object = m.Add("ScriptStruct", name, 0), first = build.Variables(object, members, 0);
-            Code none{ m, {} };
-            build.Begin(object, false, first, &none);
-            m.Data(object).U32(0), m.PutName(m.Data(object), "None");
-            return object;
-        }
-        Member List(const char* name, const char* kind, int32_t detail = 0)
-        {
-            const int32_t object = m.Add(kind, std::string(name) + "_Element", 0);
-            Bytes& b = m.Data(object);
-            b.U32(0), m.PutName(b, "None"), b.U32(0), b.U32(1), b.U32(0), b.U32(0);
-            if (detail || std::strcmp(kind, "ByteProperty") == 0)
-                b.U32(uint32_t(detail));
-            return { name, "ArrayProperty", 0, object };
-        }
-        Member Bytes_(const char* name) { return List(name, "ByteProperty"); }
-        Member Things(const char* name) { return List(name, "ObjectProperty", anything); }
-        int32_t Class(const char* name, int32_t parent, std::vector<Member> variables, int32_t object = 0)
-        {
-            const Builder::Class c = build.AddClass(name, parent, variables, {}, 0, "None", object ? object : m.Add("Class", name, 0));
-            m.PutName(m.Data(c.defaults), "None");
-            return c.object;
-        }
-    };
 
     std::vector<uint8_t> Engine()
     {
@@ -146,7 +105,7 @@ namespace
         Types t{ m, build, anything };
         t.Class("AnimStateAttack", state, {});
         const int32_t vector = m.Import("Engine", "Vector");
-        t.Class("SHInventoryController", m.Import("Engine", "Object"), { t.Things("m_AttachPoints") });
+        t.Class("SHInventoryController", m.Import("Engine", "Object"), { t.List("m_AttachPoints", "StructProperty", t.Structure("AttachPoint", { One("m_Item", anything), One("m_Weapon", anything) })) });
         t.Class("SHPawn", m.Import("Engine", "Actor"), { { "LookDirection", "StructProperty", 0, vector }, { "AimDirection", "StructProperty", 0, vector }, One("m_InventoryController", anything) });
         t.Class("AnimNodeLook", m.Import("OurGameAnim", "AnimNodeUV"), { Byte("LookType"), Real("LeftRightLookAngle"), Real("UpDownLookAngle"), Real("TargetU"), Real("TargetV"), Real("InterpolationSpeed"), Flag("bSetToZeroIfLimitExceeded"), Flag("bAimFlipInProgress"),
             Named("ReferenceBoneName"), Real("MaxAllowedHorizontalAngleChange"), Real("MaxAllowedVerticalAngleChange"), Real("PreviousLongitude"), Real("PreviousAltitude") });
@@ -1036,10 +995,10 @@ int main()
         (void)sees({ 1, 1, 0.3f });
         Expect(turns_over && still_on_the_way && there && yes(look, u"bAimFlipInProgress"), "to the other side by the long way");
         in(person_there, u"m_InventoryController") = &inventory;
-        fill(inventory, u"m_AttachPoints", std::vector<ScriptObject*>(5, nullptr));
+        const Members held = more(inventory, u"m_AttachPoints");
         size(look, u"V") = 0.1f, size(look, u"U") = 0.5f;
         const bool nothing_held = refused([&] { (void)sees({ 1, 1, 0 }); }) == 0;
-        fill(inventory, u"m_AttachPoints", std::vector<ScriptObject*>(5, &look));
+        held.Get<ScriptObject*>(u"m_Item") = &look;
         size(look, u"U") = -0.9f;
         Expect(nothing_held && !yes(look, u"bAimFlipInProgress") && refused([&] { (void)sees({ 1, 1, 0 }); }) == 1, "with a weapon in the hand");
         in(person_there, u"m_InventoryController") = nullptr;

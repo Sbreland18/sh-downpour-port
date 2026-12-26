@@ -14,6 +14,8 @@ namespace Native
     // A bone as the one that carries it sees it, from where that one is. Part of 8270BE00
     BoneAtom Carried(const BoneAtom& by, const BoneAtom& bone);
 
+    // Puts in front of each bone the one that carries it, if it isn't there. 824E96E8
+    void WithCarriers(std::vector<uint8_t>& all, const Skeleton& skeleton);
     // RequiredBones, for one of the mesh's levels of detail. 8270D8D8
     void ChooseBones(ScriptMachine& m, const EngineState& state, ScriptObject& component, int32_t detail);
     // LocalAtoms of the needed bones as the mesh was built. 824E9640

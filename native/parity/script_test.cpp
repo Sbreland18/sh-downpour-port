@@ -15,6 +15,7 @@
 #include "engine.h"
 #include "animation_keys.h"
 #include "animation_poses.h"
+#include "animation_trees.h"
 #include "poses.h"
 #include "fields.h"
 #include "machine.h"
@@ -310,6 +311,8 @@ namespace
                 RunTicks(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "pose")
                 RunPoses(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "start")
+                RunStarts(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "sequence")
                 RunSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             for (ScriptObject* o : m_defaults)
@@ -2123,6 +2126,200 @@ namespace
             }
             for (const auto& [cls, kind] : kinds)
                 Report(("poses of " + cls).c_str(), kind.good, kind.bad, kind.left, kind.reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // The start of each animation tree, and of each of its nodes alone; in the later rounds with other settings before it.
+        void RunStarts(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const auto is = [&](const ScriptObject* o, const char16_t* cls) { return o->type && m_program.IsA(o->type->id, m_program.Find(cls)); };
+            struct Kind
+            {
+                uint32_t good = 0, bad = 0, left = 0;
+                std::map<std::string, uint32_t> reasons;
+            };
+            std::map<std::string, Kind> kinds;
+            std::vector<std::pair<uint32_t, ScriptObject*>> all, sequences;
+            for (const auto& [address, o] : m_by_address)
+                if (o->type && !m_world.IsClassDefault(*o) && address == m_to_guest.at(o))
+                {
+                    if (is(o, u"Engine.SkeletalMeshComponent") ? Read32(address + 508) != 0 : is(o, u"Engine.AnimNode") && Read32(address + 92) != 0)
+                        all.emplace_back(address, o);
+                    if (is(o, u"Engine.AnimNodeSequence") && Read32(address + 248))
+                        sequences.emplace_back(address, o);
+                }
+            const uint32_t search = 0x837B99EC; // -31877:-26132, how often trees were searched
+            uint32_t round = 0;
+            for (const auto& [at, object] : all)
+                for (uint32_t i = 0; i < 12; i++)
+                {
+                    if (round % g_parts != g_part)
+                    {
+                        round++;
+                        continue;
+                    }
+                    ScriptObject* const o = m_machine.Use(object);
+                    const uint32_t there = at;
+                    const bool tree = is(o, u"Engine.SkeletalMeshComponent");
+                    const uint32_t part = tree ? at : Read32(at + 92);
+                    if (!m_to_native.contains(part) || !m_to_native.at(part)->type)
+                    {
+                        round++;
+                        continue;
+                    }
+                    ScriptObject& component = *m_to_native.at(part);
+                    const std::string cls = (tree ? "start of the tree of a " : "start of ") + Plain(m_program.Path(o->type->id));
+                    Kind& kind = kinds[cls];
+                    m_shown = kind.bad ? m_show : 0;
+                    g_running = "starts";
+                    g_arena = kArena;
+                    std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                    m_random.seed(round);
+                    g_runs++;
+                    std::vector<std::function<void()>> here, original_side;
+                    const auto word = [&](uint32_t offset, const char16_t* name, uint32_t value) {
+                        here.push_back([this, o, name, value] { Native::Field<uint32_t>(m_machine, *o, name) = value; });
+                        original_side.push_back([there, offset, value] { Write32(there + offset, value); });
+                    };
+                    const auto flip = [&](uint32_t offset, uint32_t bit, const char16_t* name, bool on) {
+                        here.push_back([this, o, name, on] { Native::Field<bool>(m_machine, *o, name) = on; });
+                        original_side.push_back([there, offset, bit, on] { Write32(there + offset, on ? Read32(there + offset) | 0x80000000u >> bit : Read32(there + offset) & ~(0x80000000u >> bit)); });
+                    };
+                    const auto real = [&](float least, float most) { return std::bit_cast<uint32_t>(least + (most - least) * float(Pick(1001)) / 1000.0f); };
+                    // The name of an animation that some node of the same mesh plays, or of any other
+                    std::vector<std::pair<uint32_t, ScriptObject*>> known;
+                    for (const auto& one : sequences)
+                        if (Read32(one.first + 92) == part && (known.empty() || Read32(Read32(one.first + 248) + 40) == Read32(Read32(known[0].first + 248) + 40)))
+                            known.push_back(one);
+                    const auto name_of = [&](uint32_t offset, const std::function<ScriptName&()>& to) {
+                        if (known.empty())
+                            return;
+                        const auto& [address, what] = known[Pick(uint32_t(known.size()))];
+                        const uint32_t from = address + 224;
+                        here.push_back([this, to, what] { to() = Native::Field<ScriptName>(m_machine, *what, u"AnimSeqName"); });
+                        original_side.push_back([there, offset, from] { Write32(there + offset, Read32(from)), Write32(there + offset + 4, Read32(from + 4)); });
+                    };
+                    const auto name = [&](uint32_t offset, const char16_t* variable) { name_of(offset, [this, o, variable]() -> ScriptName& { return Native::Field<ScriptName>(m_machine, *o, variable); }); };
+                    if (i && tree)
+                        flip(940, 10, u"bAnimTreeInitialised", Pick(2) != 0);
+                    if (i && !tree)
+                    {
+                        word(116, u"NodeTotalWeight", real(0, 1));
+                        if (is(o, u"Engine.AnimNodeBlendBase"))
+                            for (uint32_t k = 0; k < Read32(at + 228); k++)
+                            {
+                                const uint32_t value = i & 1 ? 0 : real(0, 1), child = Read32(at + 224) + 80 * k;
+                                here.push_back([this, o, k, value] { Native::InList(m_machine, *o, u"Children", Native::Field<ScriptArray>(m_machine, *o, u"Children"), int32_t(k)).Get<uint32_t>(u"Weight") = value; });
+                                original_side.push_back([child, value] { Write32(child + 12, value); });
+                            }
+                        if (is(o, u"Engine.AnimNodeBlendList"))
+                            word(272, u"ActiveChildIndex", Pick(5) - 1), flip(276, 0, u"bPlayActiveChild", Pick(6) == 0);
+                        if (is(o, u"Engine.AnimNodeRandom"))
+                        {
+                            word(304, u"PendingChildIndex", Pick(4) - 1);
+                            if (Pick(3) == 0)
+                                here.push_back([this, o] { Native::Field<ScriptObject*>(m_machine, *o, u"PlayingSeqNode") = nullptr; }), original_side.push_back([there] { Write32(there + 300, 0); });
+                            for (uint32_t k = 0; k < Read32(at + 292); k++)
+                            {
+                                const uint32_t chance = Pick(4) ? real(0, 1) : 0, counts = Pick(3) << 24 | Pick(4) << 16, still = Pick(4) == 0 ? 0x80000000u : 0, left = Pick(3) ? 0 : Pick(3), slow = real(-0.5f, 1), fast = real(0, 2);
+                                here.push_back([=, this] {
+                                    const Native::Members info = Native::InList(m_machine, *o, u"RandomInfo", Native::Field<ScriptArray>(m_machine, *o, u"RandomInfo"), int32_t(k));
+                                    info.Get<uint32_t>(u"Chance") = chance, info.Get<uint8_t>(u"LoopCountMin") = uint8_t(counts >> 24), info.Get<uint8_t>(u"LoopCountMax") = uint8_t(counts >> 16);
+                                    info.Get<bool>(u"bStillFrame") = still != 0, info.Get<uint8_t>(u"LoopCount") = uint8_t(left), info.Get<std::array<uint32_t, 2>>(u"PlayRateRange") = { slow, fast };
+                                });
+                                const uint32_t info = Read32(at + 288) + 32 * k;
+                                original_side.push_back([=] { Write32(info, chance), Write32(info + 4, counts), Write32(info + 12, slow), Write32(info + 16, fast), Write32(info + 20, still), Write32(info + 24, left << 24); });
+                            }
+                        }
+                        if (is(o, u"OurGameAnim.AnimNodeBlendBy"))
+                            word(272, u"ActiveChild", Pick(3)), word(268, u"TimeToBlend", real(0, 1)), flip(284, 1, u"bTickWhenZeroWeight", Pick(2) != 0);
+                        if (is(o, u"Engine.AnimNodeSequence"))
+                        {
+                            if (Pick(3))
+                                name(224, u"AnimSeqName");
+                            word(240, u"CurrentTime", real(0, 1));
+                        }
+                        if (is(o, u"OurGameAnim.AnimNodeCustomSequence"))
+                            word(320, u"AnimEndPct", real(-0.5f, 1.5f)), flip(332, 4, u"bTickWhenZeroWeight", Pick(2) != 0);
+                        if (is(o, u"OurGameAnim.AnimSubTreeNode"))
+                            for (uint32_t k = 0; k < Read32(at + 260); k++)
+                                if (Pick(2))
+                                {
+                                    const bool on = Pick(2) != 0;
+                                    const uint32_t info = Read32(at + 256) + 40 * k + 12;
+                                    here.push_back([this, o, k, on] { Native::InList(m_machine, *o, u"SubTreeInfos", Native::Field<ScriptArray>(m_machine, *o, u"SubTreeInfos"), int32_t(k)).Get<bool>(u"bConnectFreeInputs") = on; });
+                                    original_side.push_back([info, on] { Write32(info, on ? Read32(info) | 0x40000000u : Read32(info) & ~0x40000000u); });
+                                }
+                        if (is(o, u"OurGameAnim.AnimStageNode") && component.type && is(&component, u"SHGame.SHAnimSkelMeshComponent"))
+                        {
+                            // What the left hand holds on to, and the weapon of the person if there is one
+                            const uint32_t flags = Pick(4), use = Pick(3), hands = Read32(Read32(part + 76) + 1652), points = Read32(hands + 72), old = Read32(points + 28 * 2 + 20);
+                            ScriptObject *const mesh = &component, *const inventory = m_to_native.at(hands), *const weapon = Pick(4) && old ? m_to_native.at(old) : nullptr;
+                            here.push_back([=, this] {
+                                Native::Field<bool>(m_machine, *mesh, u"bIsAiming") = flags & 1, Native::Field<bool>(m_machine, *mesh, u"bIsLeftHandIK") = flags & 2;
+                                Native::InList(m_machine, *inventory, u"m_AttachPoints", Native::Field<ScriptArray>(m_machine, *inventory, u"m_AttachPoints"), 0).Get<ScriptObject*>(u"m_Weapon") = weapon;
+                                if (weapon)
+                                    Native::Inside(m_machine, *Native::Field<ScriptObject*>(m_machine, *weapon, u"m_WeaponSpec"), u"m_20Animation").Get<uint8_t>(u"m_UseIK") = uint8_t(use);
+                            });
+                            original_side.push_back([=] {
+                                Write32(part + 1696, (Read32(part + 1696) & ~0x0A000000u) | (flags & 1 ? 0x08000000u : 0) | (flags & 2 ? 0x02000000u : 0));
+                                Write32(points + 20, weapon ? old : 0);
+                                if (weapon)
+                                    GuestMemory::Base()[Read32(old + 100) + 100] = uint8_t(use);
+                            });
+                        }
+                        if (is(o, u"OurGameAnim.AnimNodeUV"))
+                        {
+                            uint32_t offset = 224;
+                            for (const char16_t* one : { u"AnimNameLU", u"AnimNameLC", u"AnimNameLD", u"AnimNameCU", u"AnimNameCC", u"AnimNameCD", u"AnimNameRU", u"AnimNameRC", u"AnimNameRD" })
+                                name(offset, one), offset += 8;
+                            flip(304, 2, u"bAdditiveBlend", Pick(2) != 0), flip(304, 3, u"bPosesOnly", Pick(2) != 0), flip(304, 7, u"bEnableCaching", Pick(2) != 0), word(356, u"m_AnimLinkupIndex", 77);
+                        }
+                        if (is(o, u"SHGame.AnimNodeLook"))
+                            word(436, u"StoredLeftRightLookAngle", real(20, 90)), word(440, u"StoredUpDownLookAngle", real(20, 90)), flip(408, 1, u"bAimFlipInProgress", Pick(2) != 0);
+                        if (is(o, u"OurGameAnim.AnimNodeUVMulti"))
+                        {
+                            for (uint32_t k = 0; k < Read32(at + 228); k++)
+                            {
+                                const uint32_t entry = Read32(at + 224) + 60 * k;
+                                const auto item = [this, o, k] { return Native::InList(m_machine, *o, u"Animations", Native::Field<ScriptArray>(m_machine, *o, u"Animations"), int32_t(k)); };
+                                uint32_t offset = 12;
+                                for (const char16_t* one : { u"AnimNameDown", u"AnimNameCenter", u"AnimNameUp" })
+                                    name_of(entry - at + offset, [item, one]() -> ScriptName& { return item().Get<ScriptName>(one); }), offset += 8;
+                                offset = 0;
+                                for (const auto& [one, most] : { std::pair{ u"Yaw", 200.0f }, std::pair{ u"PitchDown", 100.0f }, std::pair{ u"PitchUp", 100.0f } })
+                                {
+                                    const uint32_t value = real(-most, most), to = entry + offset;
+                                    here.push_back([item, one, value] { item().Get<uint32_t>(one) = value; });
+                                    original_side.push_back([to, value] { Write32(to, value); });
+                                    offset += 4;
+                                }
+                            }
+                            flip(236, 5, u"bAdditive", Pick(2) != 0), name(280, u"ReferenceAnimName");
+                        }
+                    }
+                    const auto native = [&] {
+                        m_engine.search = int32_t(Read32(search));
+                        for (const auto& change : here)
+                            change();
+                        tree ? Native::StartTree(m_machine, m_engine, component, i != 2) : Native::StartNode(m_machine, m_engine, component, *o);
+                    };
+                    const auto original = [&] {
+                        for (const auto& change : original_side)
+                            change();
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = at, ctx.r4.u64 = tree ? i != 2 : part, ctx.r5.u64 = 0;
+                        return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), tree ? 0x82711A90 : Read32(Read32(at) + 316)));
+                    };
+                    std::string why;
+                    m_vectors = true;
+                    const int outcome = Both(cls, "round " + std::to_string(i), *o, round++, why, native, original, nullptr);
+                    m_vectors = false;
+                    kind.good += outcome == 1, kind.bad += outcome == 0, kind.left += outcome < 0;
+                    if (outcome < 0)
+                        kind.reasons[why]++;
+                }
+            for (const auto& [cls, kind] : kinds)
+                Report(cls.c_str(), kind.good, kind.bad, kind.left, kind.reasons, functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
         void Report(const char* what, uint32_t good, uint32_t bad, uint32_t left, const std::map<std::string, uint32_t>& reasons, uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong,

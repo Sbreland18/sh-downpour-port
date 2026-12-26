@@ -970,3 +970,79 @@ functions = [
     "8234EF90", # a direction as angles
     "82343550", # a place turned
 ]
+
+[[subsystem]]
+name = "Start of an animation tree"
+state = "verified"
+files = ["engine/animation_trees.cpp", "engine/animation_stages.cpp"]
+test = "native_animation_trees"
+functions = [
+    "82711A90", # USkeletalMeshComponent::InitAnimTree
+    "82711758",
+    "824EA198", # who has each node as a child
+    "824EA1D8",
+    "824EA288", # the order in which nodes work
+    "824E95B8", # UAnimNode::InitAnim
+    "824F0540", # UAnimTree
+    "82711E10", # which control steers which bone
+    "824E44D8", # UAnimNodeSequence
+    "82A8ECE0", # the title's own kind
+    "824E7B50", # UAnimNode::PlayAnim
+    "824ED3C8",
+    "82A8F498",
+    "824E7C60", # and stopping it
+    "824E7C88",
+    "824ED4C0",
+    "82A8F708",
+    "824F8920", # UAnimNodeAdditiveBlending
+    "824EE368", # UAnimNodeBlendPerBone
+    "824EE048", # how much each bone counts
+    "824EF280", # UAnimNodeBlendList
+    "824EF7B0", # going to another child
+    "824ED260", # how much the children count together
+    "824F63B8", # UAnimNodeRandom
+    "824F66B0", # which one is next
+    "824F69C0", # and playing it
+    "824E9FC0", # whether a node is below another
+    "82A8AEA0", # UAnimNodeBlendBy
+    "82A8B1B0",
+    "82A8B540", # by how fast a person turns
+    "82BEFA58", # by health and stamina
+    "82BF0560", # by the way a person walks
+    "82BF0770",
+    "82C70390", # by the side to which a person goes
+    "82A8D980", # UAnimNodeBlendTurn
+    "82A932D0", # UAnimNodeProcessTurn
+    "82A9E250", # UAnimSubTreeNode
+    "82A9E098", # all nodes below one
+    "82AA0A30", # branches that lead back to a stage
+    "82AA0930",
+    "82A9E398", # where branches begin
+    "82A95100", # nine animations around a middle
+    "82BF3078", # how far a person can look with an animation
+    "82BF3E08",
+    "82BF3108",
+    "82A967F0", # any number of them side by side
+    "82BF3EE8",
+    "82A93968",
+    "82BF2FE0", # where a person looks or aims at first
+    "82BF3E88",
+    "82A98D18", # UAnimStageNode
+    "82A8A930", # the states of a graph
+    "82A9C250", # a state that joins a stage
+    "82A9D468",
+    "82A9DE90",
+    "82A9A310", # a branch by its name
+    "82A9A550", # going over to a branch
+    "82A9E528",
+    "82A9E5A8",
+    "82A9C840", # UAnimStatePlay
+    "82BE89E0", # UAnimStateStand
+    "82BD6FE8", # UAnimStateLocomotion
+    "82C1A738", # the states of a person
+    "82C1A808",
+    "82BB3DD8", # what states keep from happening
+    "82BB2F70", # the left hand on a weapon
+    "82BB18A8", # looking around
+    "826F1F00", # USkelControlBase::SetSkelControlActive
+]

@@ -61,7 +61,7 @@ namespace Native
             if (ScriptObject* inventory = Field<ScriptObject*>(m, person, u"m_InventoryController"))
             {
                 const ScriptArray& points = Field<ScriptArray>(m, *inventory, u"m_AttachPoints");
-                if (points.count > 0 && reinterpret_cast<ScriptObject* const*>(points.data)[4]) // whether there are so many is not asked
+                if (points.count > 0 && InList(m, *inventory, u"m_AttachPoints", points, 0).Get<ScriptObject*>(u"m_Item"))
                     throw NotWritten("a weapon whose aim changes sides");
             }
             ScriptObject& c = *Field<ScriptObject*>(m, node, u"SkelComponent");
@@ -95,27 +95,43 @@ namespace Native
         }
     }
 
+    Aim LookedAt(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Quaternion* turned) // 82BF3260, 82BC3A40
+    {
+        ScriptObject* const person = PersonOf(m, state, node);
+        if (!person)
+            return {};
+        bool bone = false;
+        const auto a = Frame(m, state, node, turned, bone).m;
+        const Vector& d = Wanted(m, node, *person);
+        const auto one = [&](size_t i) { return MulAdd(d.z, a[i][2], MulAdd(d.x, a[i][0], d.y * a[i][1])); };
+        Vector seen{ one(0), one(1), one(2) };
+        if (bone) // in another order
+            seen = { MulAdd(d.x, a[0][0], MulAdd(d.y, a[0][1], d.z * a[0][2])), MulAdd(d.x, a[1][0], MulAdd(d.y, a[1][1], d.z * a[1][2])), seen.z };
+        constexpr float kSmall = 0x1.a36e2ep-14f;
+        if (std::fabs(seen.x) < kSmall && std::fabs(seen.y) < kSmall && std::fabs(seen.z) < kSmall)
+            seen = { 1, 0, 0 };
+        return { float(Atan2(seen.y, seen.x)), float(Atan2(seen.z, std::sqrt(MulAdd(seen.y, seen.y, seen.x * seen.x)))) };
+    }
+    Aim AimedAt(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Quaternion* turned) // 82BF4388
+    {
+        ScriptObject* const person = PersonOf(m, state, node);
+        if (!person)
+            return {};
+        bool bone = false;
+        const auto a = Frame(m, state, node, turned, bone).m;
+        const Vector& d = Wanted(m, node, *person);
+        const auto one = [&](size_t i) { return MulAdd(d.z, a[i][2], MulAdd(d.x, a[i][0], d.y * a[i][1])); };
+        const Rotator angles = ToRotator({ one(0), one(1), one(2) });
+        return { float(angles.yaw) * 0x1.68p-8f, -(float(angles.pitch) * 0x1.68p-8f) };
+    }
+
     void FollowLook(ScriptMachine& m, const EngineState& state, ScriptObject& node, float seconds, const Quaternion* turned) // 82BF3A00
     {
         float &u = Field<float>(m, node, u"U"), &v = Field<float>(m, node, u"V"), &to_u = Field<float>(m, node, u"TargetU"), &to_v = Field<float>(m, node, u"TargetV");
         if (state.playing)
         {
             ScriptObject* const person = PersonOf(m, state, node);
-            float side = 0, up = 0;
-            if (person) // 82BF3260, 82BC3A40
-            {
-                bool bone = false;
-                const auto a = Frame(m, state, node, turned, bone).m;
-                const Vector& d = Wanted(m, node, *person);
-                const auto one = [&](size_t i) { return MulAdd(d.z, a[i][2], MulAdd(d.x, a[i][0], d.y * a[i][1])); };
-                Vector seen{ one(0), one(1), one(2) };
-                if (bone) // in another order
-                    seen = { MulAdd(d.x, a[0][0], MulAdd(d.y, a[0][1], d.z * a[0][2])), MulAdd(d.x, a[1][0], MulAdd(d.y, a[1][1], d.z * a[1][2])), seen.z };
-                constexpr float kSmall = 0x1.a36e2ep-14f;
-                if (std::fabs(seen.x) < kSmall && std::fabs(seen.y) < kSmall && std::fabs(seen.z) < kSmall)
-                    seen = { 1, 0, 0 };
-                side = float(Atan2(seen.y, seen.x)), up = float(Atan2(seen.z, std::sqrt(MulAdd(seen.y, seen.y, seen.x * seen.x))));
-            }
+            auto [side, up] = LookedAt(m, state, node, turned);
             const auto radians = [&](const char16_t* degrees) { return float(std::fabs(double(Field<float>(m, node, degrees)) * kRadians)); };
             float &side_before = Field<float>(m, node, u"PreviousLongitude"), &up_before = Field<float>(m, node, u"PreviousAltitude");
             HoldBack(side, side_before, radians(u"MaxAllowedHorizontalAngleChange")), HoldBack(up, up_before, radians(u"MaxAllowedVerticalAngleChange"));
@@ -162,13 +178,8 @@ namespace Native
         float &yaw = number(u"TargetYaw"), &pitch = number(u"TargetPitch"), &is_yaw = number(u"ActualYaw"), &is_pitch = number(u"ActualPitch");
         if (ScriptObject* person = PersonOf(m, state, node))
         {
-            bool bone = false;
-            const auto a = Frame(m, state, node, turned, bone).m; // 82BF4388
-            const Vector& d = Wanted(m, node, *person);
-            const auto one = [&](size_t i) { return MulAdd(d.z, a[i][2], MulAdd(d.x, a[i][0], d.y * a[i][1])); };
-            const Rotator angles = ToRotator({ one(0), one(1), one(2) });
-            yaw = float(angles.yaw) * 0x1.68p-8f, pitch = -(float(angles.pitch) * 0x1.68p-8f);
-
+            const Aim aimed = AimedAt(m, state, node, turned);
+            yaw = aimed.yaw, pitch = aimed.pitch;
             float &yaw_before = number(u"PreviousYaw"), &pitch_before = number(u"PreviousPitch");
             HoldBack(yaw, yaw_before, number(u"MaxAllowedYawChange")), HoldBack(pitch, pitch_before, number(u"MaxAllowedPitchChange"));
             yaw_before = yaw, pitch_before = pitch;

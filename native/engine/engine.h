@@ -82,6 +82,7 @@ namespace Native
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
         std::unordered_map<const ScriptObject*, Skeleton> skeletons;
+        int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 
     // Time passes for an actor (function 380) while the game is not paused; false if it is not the actor's turn.

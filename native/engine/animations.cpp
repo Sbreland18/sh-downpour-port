@@ -29,20 +29,6 @@ namespace Native
             Field<uint8_t>(m, node, u"CachedNumDesiredBones") = 0;
         }
 
-        // 827006A0: which of a set's tracks moves which bone of a mesh; found once for each mesh
-        int32_t LinkOf(ScriptMachine& m, ScriptObject& sequence, ScriptObject& mesh)
-        {
-            ScriptObject* set = Field<ScriptObject*>(m, sequence, u"Outer");
-            if (!set)
-                throw ScriptError("a sequence of no set");
-            ScriptArray& links = Field<ScriptArray>(m, *set, u"LinkupCache");
-            const auto number = [](const Members& id) { return std::pair{ id.Get<int32_t>(u"A"), id.Get<int32_t>(u"B") }; };
-            const auto of_mesh = number(Inside(m, mesh, u"SkelMeshRUID"));
-            for (int32_t i = 0; i < links.count; i++)
-                if (number(InList(m, *set, u"LinkupCache", links, i).Inside(u"SkelMeshLinkupRUID")) == of_mesh)
-                    return i;
-            throw NotWritten("a set of animations that meets a mesh for the first time");
-        }
         int32_t LinkFor(ScriptMachine& m, ScriptObject& node, ScriptObject& sequence)
         {
             ScriptObject* component = Field<ScriptObject*>(m, node, u"SkelComponent");
@@ -398,6 +384,20 @@ namespace Native
                 SetSequencePosition(m, state, *node, to, notifies);
             }
         }
+    }
+
+    int32_t LinkOf(ScriptMachine& m, ScriptObject& sequence, ScriptObject& mesh)
+    {
+        ScriptObject* set = Field<ScriptObject*>(m, sequence, u"Outer");
+        if (!set)
+            throw ScriptError("a sequence of no set");
+        ScriptArray& links = Field<ScriptArray>(m, *set, u"LinkupCache");
+        const auto number = [](const Members& id) { return std::pair{ id.Get<int32_t>(u"A"), id.Get<int32_t>(u"B") }; };
+        const auto of_mesh = number(Inside(m, mesh, u"SkelMeshRUID"));
+        for (int32_t i = 0; i < links.count; i++)
+            if (number(InList(m, *set, u"LinkupCache", links, i).Inside(u"SkelMeshLinkupRUID")) == of_mesh)
+                return i;
+        throw NotWritten("a set of animations that meets a mesh for the first time");
     }
 
     ScriptObject* SequenceNamed(ScriptMachine& m, const ScriptArray& sets, ScriptName name)
