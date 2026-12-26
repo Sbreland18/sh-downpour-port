@@ -484,7 +484,9 @@ int main()
             reinterpret_cast<Vector*>(corner.Get<ScriptArray>(u"VertexData").data)[i] = { i == 1 ? 30.0f : 0.0f, i == 2 ? 30.0f : 0.0f, i == 3 ? 30.0f : 0.0f };
         at(mesh, u"Scale3D") = { 1, 1, 2 }, MakeBodies(machine, state, person);
         Expect(in(mesh, u"PhysicsAssetInstance") && !part(0), "no bodies for a stretched mesh");
-        EndBodies(machine, state, person), at(mesh, u"Scale3D") = { 1, 1, 1 }, Inside(machine, hand, u"AggGeom").Get<ScriptArray>(u"ConvexElems").count = 0;
+        EndBodies(machine, state, person), at(mesh, u"Scale3D") = { 1, 1, 1 };
+        const Members of_hand = Inside(machine, hand, u"AggGeom");
+        ResizeArray(of_hand.ElementOf(u"ConvexElems"), of_hand.Get<ScriptArray>(u"ConvexElems"), 0);
 
         // The two parts in one place
         yes(as_spine, u"bEnableCollisionResponse") = Inside(machine, mesh, u"RBCollideWithChannels").Get<bool>(u"Pawn") = true, bone(mesh, 2, { 5, 0, 100 });
@@ -546,7 +548,7 @@ int main()
         ScriptObject& many = component(u"Engine.InstancedStaticMeshComponent", crate, {});
         in(many, u"StaticMesh") = &shape, MakeBody(machine, state, many, true), MakeBody(machine, state, component(u"Engine.CylinderComponent", crate, {}), true);
         Expect(!in(many, u"BodyInstance"), "many meshes in one have none");
-        put(crate, u"Components", { &wood }), facts.simple_for_solids = true, parts.InList(u"BoxElems", 0).Get<bool>(u"bNoRBCollision") = false, parts.Get<ScriptArray>(u"ConvexElems").count = 0, to(wood, { 9, 9, 9 });
+        put(crate, u"Components", { &wood }), facts.simple_for_solids = true, parts.InList(u"BoxElems", 0).Get<bool>(u"bNoRBCollision") = false, ResizeArray(parts.ElementOf(u"ConvexElems"), parts.Get<ScriptArray>(u"ConvexElems"), 0), to(wood, { 9, 9, 9 });
         MakeBodies(machine, state, crate);
         state.solid = nullptr;
         Expect(refused([&] { id(wood); }), "a body from before is refused");
