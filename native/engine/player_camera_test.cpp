@@ -309,7 +309,7 @@ int main()
             const auto classes = [&](const char16_t* n) { return list(camera, n).count; };
             number({ { u"CameraOffsetModifier", 2.0f }, { u"CameraOffsetModifierInterpTime", 3.0f }, { u"CameraFOVModifier", 0.5f }, { u"CameraFOVModifierInterpTime", 0.0f } });
             for (const char16_t* n : { u"CameraOffsetModifierModes", u"CameraFOVModifierModes" })
-                add(op, n), reinterpret_cast<ScriptObject**>(list(op, n).data)[0] = class_of(u"SHGame.CameraModeOrbit");
+                Steps::Append(machine, op, n, class_of(u"SHGame.CameraModeOrbit"));
             vector(orbit, u"CameraOffset") = { -100, 0, 0 }, vector(move, u"CameraOffset") = { -100, 0, 0 };
             Expect(arrive(0) && real(camera, u"TargetCameraOffsetModifier") == 2 && real(camera, u"CameraOffsetModifier") == 1 && real(camera, u"CameraOffsetModifierInterpTime2Go") == 3 && classes(u"CameraOffsetModifierClasses") == 1, "farther away, bit by bit");
             real(op, u"CameraOffsetModifierInterpTime") = 0, arrive(0);
@@ -334,7 +334,7 @@ int main()
         // Paths
         {
             ScriptObject &path = make(u"SHGame.CameraPath"), &group = make(u"Engine.InterpGroup"), &track = make(u"SHGame.InterpTrackCameraPath"), &curve = make(u"SHGame.CameraModePathCurve");
-            const auto hold = [&](ScriptObject& o, ScriptObject& what) { add(o, u"InterpTracks"), reinterpret_cast<ScriptObject**>(list(o, u"InterpTracks").data)[list(o, u"InterpTracks").count - 1] = &what; };
+            const auto hold = [&](ScriptObject& o, ScriptObject& what) { Steps::Append(machine, o, u"InterpTracks", &what); };
             hold(group, track), in(path, u"CameraPathInterpGroup") = &group;
             keys(track, u"PosTrack", { { 0, { 0, 0, 100 }, {}, {}, 0 }, { 2, { 1000, 0, 100 }, {}, {}, 0 }, { 4, { 1000, 1000, 100 }, {}, {}, 0 } });
             keys(track, u"EulerTrack", { { 0, { 0, 0, 0 }, {}, {}, 0 }, { 2, { 0, 0, 90 }, {}, {}, 0 }, { 4, { 0, 0, 90 }, {}, {}, 0 } });
