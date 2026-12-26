@@ -69,6 +69,8 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/runtime/thirdparty/jolt/Build/CMakeLists.txt")
             JPH_USE_CPU_COMPUTE)
         set(${option} OFF CACHE BOOL "Jolt Physics" FORCE)
     endforeach()
+    # Off Windows a class derived from one of Jolt's (solid_world.cpp) needs that one's type information, which Jolt leaves out by default.
+    set(CPP_RTTI_ENABLED ON CACHE BOOL "Jolt Physics" FORCE)
     add_subdirectory("${PROJECT_SOURCE_DIR}/runtime/thirdparty/jolt/Build" "${CMAKE_CURRENT_BINARY_DIR}/jolt" EXCLUDE_FROM_ALL SYSTEM)
     target_link_libraries(DownpourNative PRIVATE Jolt)
     target_sources(DownpourNative PRIVATE engine/solid_world.cpp)
