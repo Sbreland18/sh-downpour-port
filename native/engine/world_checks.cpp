@@ -1,6 +1,8 @@
 #include "world_checks.h"
 
+#include "components.h"
 #include "mesh_checks.h"
+#include "poses.h"
 #include "scalar_math.h"
 #include "sorting.h"
 
@@ -562,6 +564,148 @@ namespace Native
             return true;
         }
 
+        // What a mesh with bones is hung with: a few bodies on some of its bones (an Engine.PhysicsAsset). `check` answers whether that is enough.
+        template <typename Check>
+        void EachBody(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Check& check)
+        {
+            ScriptObject *asset = Field<ScriptObject*>(m, component, u"PhysicsAsset"), *mesh = Field<ScriptObject*>(m, component, u"SkeletalMesh");
+            if (!asset || !mesh)
+                return;
+            const ScriptArray& bodies = Field<ScriptArray>(m, *asset, u"BodySetup");
+            for (int32_t i = 0; i < bodies.count; i++)
+            {
+                ScriptObject& body = *reinterpret_cast<ScriptObject**>(bodies.data)[i];
+                const ScriptName name = Field<ScriptName>(m, body, u"BoneName");
+                const int32_t bone = BoneNamed(state, mesh, name);
+                if (bone < 0)
+                    continue;
+                Matrix world = BoneInWorld(m, component, bone);
+                const auto& a = world.m;
+                const float x = MulSub(a[2][2], a[0][1], a[2][1] * a[0][2]), y = MulSub(a[2][2], a[1][1], a[2][1] * a[1][2]), z = MulSub(a[0][1], a[1][2], a[0][2] * a[1][1]);
+                if (!(std::fabs(MulAdd(z, a[2][0], MulSub(y, a[0][0], x * a[1][0]))) > 0x1.a36e2eb1c432dp-14)) // 0.0001
+                    continue;
+                world.NormalizeAxes();
+                if (check(i, body, name, world))
+                    return;
+            }
+        }
+
+        Vector ScaleOf(ScriptMachine& m, ScriptObject& component)
+        {
+            const float all = Field<float>(m, component, u"Scale");
+            const Vector each = Field<Vector>(m, component, u"Scale3D");
+            Vector scale{ each.x * all, each.y * all, each.z * all };
+            if (ScriptObject* owner = Field<ScriptObject*>(m, component, u"Owner"))
+            {
+                const float draw = Field<float>(m, *owner, u"DrawScale");
+                const Vector draw3 = Field<Vector>(m, *owner, u"DrawScale3D");
+                scale = { draw3.x * draw * scale.x, draw3.y * draw * scale.y, draw3.z * draw * scale.z };
+            }
+            return scale;
+        }
+
+        void RefuseCloth(ScriptMachine& m, ScriptObject& component)
+        {
+            if (Field<uint32_t>(m, component, u"ClothSim") || Field<uint32_t>(m, component, u"SoftBodySim"))
+                throw NotWritten("cloth in the way");
+        }
+
+        // 8277C378: what one of the solid bodies of a mesh is made of
+        ScriptObject* MadeOfBody(ScriptMachine& m, const EngineState& state, ScriptObject& instance, int32_t number)
+        {
+            ScriptObject& body = *reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, instance, u"Bodies").data)[number];
+            ScriptObject* of = Field<ScriptObject*>(m, body, u"OwnerComponent");
+            if (ScriptObject* own = Field<ScriptObject*>(m, body, u"PhysMaterialOverride"))
+                return own;
+            if (of)
+                if (ScriptObject* own = Field<ScriptObject*>(m, *of, u"PhysMaterialOverride"))
+                    return own;
+            if (ScriptObject* asset = of ? Field<ScriptObject*>(m, *of, u"PhysicsAsset") : nullptr)
+                if (ScriptObject* own = Field<ScriptObject*>(m, *reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, *asset, u"BodySetup").data)[Field<int32_t>(m, body, u"BodyIndex")], u"PhysMaterial"))
+                    return own;
+            return Field<ScriptObject*>(m, *state.engine, u"DefaultPhysMaterial");
+        }
+
+        // 8272C2E0, 827795E8
+        bool BonesLine(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit)
+        {
+            ScriptObject* mesh = Field<ScriptObject*>(m, component, u"SkeletalMesh");
+            if (!mesh)
+                return false;
+            if (Field<bool>(m, component, u"bEnableLineCheckWithBounds"))
+                throw NotWritten("a line through the bounds of a mesh with bones");
+            const bool thin = IsZero(extent);
+            if (!Field<bool>(m, *mesh, thin ? u"bUseSimpleLineCollision" : u"bUseSimpleBoxCollision") ||
+                ((flags & kTraceComplex) != 0 && Field<ScriptArray>(m, *mesh, u"PerPolyCollisionBones").count > 0))
+                throw NotWritten("a line through the triangles of a mesh with bones");
+            RefuseCloth(m, component);
+            const Vector scale = ScaleOf(m, component);
+            constexpr float kSame = 0x1.a36e2ep-14f; // 0.0001
+            if (!(std::fabs(scale.x - scale.y) < kSame) || !(std::fabs(scale.y - scale.z) < kSame))
+                return false;
+            LineHit first;
+            EachBody(m, state, component, [&](int32_t i, ScriptObject& body, const ScriptName& bone, const Matrix& world) {
+                ShapeHit met;
+                if (!Field<bool>(m, body, thin ? u"bBlockZeroExtent" : u"bBlockNonZeroExtent") ||
+                    !BodiesOnLine(m, Inside(m, body, u"AggGeom"), world, scale, start, end, extent, false, met) || !(met.time < first.time))
+                    return false;
+                first = {};
+                first.location = met.place;
+                first.normal = met.normal;
+                first.time = met.time;
+                first.inside = met.inside;
+                first.item = i;
+                first.bone = bone;
+                if (ScriptObject* instance = Field<ScriptObject*>(m, component, u"PhysicsAssetInstance"))
+                    first.phys_material = MadeOfBody(m, state, *instance, i);
+                else if (first.phys_material = Field<ScriptObject*>(m, component, u"PhysMaterialOverride"); !first.phys_material)
+                    first.phys_material = Field<ScriptObject*>(m, body, u"PhysMaterial");
+                return false;
+            });
+            if (!(first.time < 1.0f))
+                return false;
+            hit = first;
+            hit.component = &component;
+            hit.actor = Field<ScriptObject*>(m, component, u"Owner");
+            if (thin)
+                return true;
+            const Vector way{ end.x - start.x, end.y - start.y, end.z - start.z };
+            if ((flags & kTraceExactTime) == 0)
+            {
+                const float length = std::sqrt(MulAdd(way.y, way.y, MulAdd(way.x, way.x, way.z * way.z)));
+                const float a_tenth = 0.1f / length, four = 4.0f / length;
+                hit.time = Limited(hit.time - (a_tenth > 0.1f ? a_tenth : four > 0.1f ? 0.1f : four));
+            }
+            hit.location = { way.x * hit.time + start.x, way.y * hit.time + start.y, way.z * hit.time + start.z };
+            return true;
+        }
+
+        // 8272CEF0, 82779D98
+        bool BonesOverlap(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, LineHit* hit)
+        {
+            const Vector scale = ScaleOf(m, component);
+            LineHit met;
+            EachBody(m, state, component, [&](int32_t i, ScriptObject& body, const ScriptName& bone, const Matrix& world) {
+                if (!Field<bool>(m, body, u"bBlockNonZeroExtent") || !BodiesInBox(m, Inside(m, body, u"AggGeom"), world, scale, centre, extent, met.location, met.normal))
+                    return false;
+                met.time = 0.0f;
+                met.item = i;
+                met.bone = bone;
+                met.phys_material = Field<ScriptObject*>(m, body, u"PhysMaterial");
+                met.component = &component;
+                met.actor = Field<ScriptObject*>(m, component, u"Owner");
+                return true;
+            });
+            if (!met.component)
+            {
+                RefuseCloth(m, component);
+                return false;
+            }
+            if (hit)
+                *hit = met;
+            return true;
+        }
+
         enum class Shape
         {
             Nothing,
@@ -569,6 +713,7 @@ namespace Native
             Mesh,
             Brush,
             Ground,
+            Bones,
             Other,
         };
         Shape ShapeOf(ScriptMachine& m, ScriptObject& component)
@@ -579,7 +724,9 @@ namespace Native
                 return Shape::Brush;
             if (Is(m, component, u"Engine.TerrainComponent"))
                 return Shape::Ground;
-            for (const char16_t* own : { u"Engine.FracturedStaticMeshComponent", u"Engine.InstancedStaticMeshComponent", u"Engine.SkeletalMeshComponent", u"Engine.FluidSurfaceComponent",
+            if (Is(m, component, u"Engine.SkeletalMeshComponent"))
+                return Shape::Bones;
+            for (const char16_t* own : { u"Engine.FracturedStaticMeshComponent", u"Engine.InstancedStaticMeshComponent", u"Engine.FluidSurfaceComponent",
                                          u"Engine.ModelComponent", u"Engine.LandscapeHeightfieldCollisionComponent", u"Engine.ApexStaticDestructibleComponent" })
                 if (Is(m, component, own))
                     return Shape::Other;
@@ -672,6 +819,10 @@ namespace Native
         case Shape::Brush: return BrushLine(m, component, start, end, extent, flags, hit);
         case Shape::Mesh: return MeshLine(m, state, component, start, end, extent, flags, hit);
         case Shape::Ground: return GroundLine(m, state, component, start, end, extent, flags, hit);
+        case Shape::Bones:
+            if (const DefinitionId id = m.Program().Find(u"SHGame.SmashableSkelMeshComponent"); id && m.Program().IsA(m.Use(&component)->type->id, id)) // 82BA4CB0
+                throw NotWritten("a line through something that can be smashed");
+            return BonesLine(m, state, component, start, end, extent, flags, hit);
         case Shape::Other: throw NotWritten("a line through a special component: " + KindName(m, component));
         default: return false; // 82A84CA8
         }
@@ -685,6 +836,7 @@ namespace Native
         case Shape::Brush: return BrushOverlaps(m, component, centre, extent, flags, hit);
         case Shape::Mesh: return MeshOverlaps(m, state, component, centre, extent, flags, hit);
         case Shape::Ground: return GroundOverlaps(m, state, component, centre, extent, hit);
+        case Shape::Bones: return BonesOverlap(m, state, component, centre, extent, hit);
         case Shape::Other: throw NotWritten("a place in a special component: " + KindName(m, component));
         default: return false;
         }

@@ -7,7 +7,7 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
 | AI and navigation | 2,924 | 1,971 | 1,083 | 84 |
-| Animation | 1,648 | 1,611 | 1,038 | 193 |
+| Animation | 1,648 | 1,611 | 1,038 | 197 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
 | Downpour gameplay | 2,273 | 1,551 | 780 | 58 |
 | Actors and gameplay framework | 1,699 | 1,002 | 780 | 153 |
@@ -21,13 +21,13 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Online and network | 572 | 411 | 220 | 3 |
 | Objects and scripts | 532 | 286 | 185 | 186 |
 | Sound | 385 | 275 | 136 | 63 |
-| Physics | 260 | 159 | 126 | 3 |
+| Physics | 260 | 159 | 126 | 4 |
 | Camera | 327 | 153 | 125 | 82 |
 | Saves | 260 | 193 | 109 | 1 |
 | Editor remains | 243 | 88 | 55 | 2 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
 | Unplaced | 0 | 30,487 | 8,080 | 211 |
-| **All** | **18,443** | **47,650** | **16,576** | **1,343** |
+| **All** | **18,443** | **47,650** | **16,576** | **1,348** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -46,6 +46,7 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 | The engine's script functions (`native/engine`) | 202 | `native_layouts` (`NativeScriptTest`), `native_engine` | See below |
 | Collision tree (`native/engine/collision_tree`) | 15 | `native_collision_tree`, `native_layouts` (`NativeScriptTest`) | See below |
 | Collisions with meshes (`native/engine/mesh_checks`, `world_checks`) | 42 | `native_mesh_checks`, `native_layouts` (`NativeScriptTest`) | See below |
+| Collisions with meshes that have bones (`native/engine/world_checks`, `mesh_checks`) | 5 | `native_mesh_checks`, `native_layouts` (`NativeScriptTest`) | See below |
 | Collisions with the ground (`native/engine/mesh_checks`, `world_checks`) | 17 | `native_mesh_checks`, `native_layouts` (`NativeScriptTest`) | See below |
 | Moving, touching and pushing (`native/engine/placing`, `actor_moves`, `actor_collision`, `world_checks`) | 45 | `native_moves`, `native_layouts` (`NativeScriptTest`) | See below |
 | The object class's script functions (`native/script/object_functions`) | 146 | `native_layouts` (`NativeScriptTest`) | 147 of the 149 written ones called directly with 100 sets of random parameters each, 0 differences. `&&` and `\|\|` only run as part of scripts |
@@ -83,7 +84,7 @@ An actor on its way (`MoveActor`) stops at what blocks it, touches what does not
 it; if something cannot, all goes back. One that pushes moves others out of its way (`placing.cpp`), and may refuse to be where somebody is. An
 actor that is put somewhere looks for a free place close by first: up, down, or towards the free quarters of the place. Sliding follows one or two
 walls. The comparison does each of these with random actors near pawns, volumes, triggers and films' movers in three saved moments: 3,300 moves,
-places, slides, touches and searches, and none differs. Not written, and ending a run: stepping over something, solid bodies, water, skeletons
+places, slides, touches and searches, and none differs. Not written, and ending a run: stepping over something, solid bodies, water
 and meshes that break. `NativeMovesTest` has about 80 checks on actors made there. 
 Of 143 errors put in on purpose the tests notice 55, and a short comparison (10 to 30 rounds) 37 more. The other 51 are open: some change nothing that shows,
 because the same is checked or done again elsewhere, but that was not proven for each.
@@ -92,6 +93,12 @@ The ground of a level (Unreal's terrain) is a grid of heights cut into parts, ea
 tree and meet the two triangles of each square, except where the ground has a hole. The bus level has ten such parts: 64,000 lines and 64,000 boxes at rest,
 47,000 of which meet something, give the same result as the original in every bit, with the material of the layer that counts most at that place. Of 33 errors
 put in on purpose the tests notice 18 and the comparison 11 more; the other 4 only leave out shortcuts.
+
+Meshes with bones, such as doors and characters, are met by the few boxes, capsules and hulls that hang on their bones (`Engine.PhysicsAsset`). On the 32
+that stand in the bus and monastery levels' trees, 224,000 lines and 224,000 boxes at rest, 340,000 of which meet something, give the original's result in
+every bit, with the bone and the material. Of 24 errors put in on purpose the tests notice 16 and the comparison 6 more. Of the other two, one changes a value
+that is always worked out again; the other would only show with an unevenly scaled hull, which no test has. Not written, and ending a run: a mesh's own
+triangles, cloth, and lines through things that can be smashed.
 
 `DynamicLoadObject` reads nothing from the disc while the game plays: a level's packages are loaded as wholes, and the original only looks for
 what is there. The comparison gives it and `FindObject` paths of real objects most of the time (found in 501 of 1,999 and 1,006 of 1,997 runs).

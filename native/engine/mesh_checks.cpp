@@ -682,6 +682,7 @@ namespace Native
             {
                 hit.time = 0.0f;
                 hit.normal = { 0.0f, 0.0f, 1.0f };
+                hit.place = start;
                 return true;
             }
             float when = t.z;
@@ -696,6 +697,7 @@ namespace Native
             if (!between(start.x + way.x * when, half.x) || !between(start.y + way.y * when, half.y) || !between(start.z + way.z * when, half.z))
                 return false;
             hit.time = when;
+            hit.place = start + way * when;
             hit.normal = n;
             return true;
         }
@@ -711,6 +713,7 @@ namespace Native
                 if (!LineThroughBox(half, from, to, hit))
                     return false;
                 hit.normal = Turn(at, hit.normal, Order::ZYX, Order::XZY, Order::XZY);
+                hit.place = Put(at, hit.place, Order::YXZ, Order::XZY, Order::XZY);
                 return true;
             }
             const std::array<Vector, 3> moving{ Row(at.Transposed(), 0), Row(at.Transposed(), 1), Row(at.Transposed(), 2) }, own{ Vector{ 1, 0, 0 }, Vector{ 0, 1, 0 }, Vector{ 0, 0, 1 } };
@@ -797,8 +800,7 @@ namespace Native
             }
             const Vector way = end - start;
             const float length = LengthOf(way);
-            Vector place;
-            return LineThroughBall({ at.m[3][0], at.m[3][1], at.m[3][2] }, radius * scale, start, length > kShort ? way * (1.0f / length) : way, length, hit, place);
+            return LineThroughBall({ at.m[3][0], at.m[3][1], at.m[3][2] }, radius * scale, start, length > kShort ? way * (1.0f / length) : way, length, hit, hit.place);
         }
 
         // 827846F8
@@ -823,6 +825,7 @@ namespace Native
             const auto turned = [&] {
                 hit.time = own.time;
                 hit.normal = Turn(at, own.normal, Order::ZXY, Order::XYZ, Order::XYZ);
+                hit.place = Put(at, place, Order::YXZ, Order::XYZ, Order::XYZ);
                 return true;
             };
             if (top && LineThroughBall({ 0.0f, 0.0f, half }, r, from, ahead, length, own, place) && !(place.z < half))
@@ -836,6 +839,7 @@ namespace Native
             {
                 hit.time = 0.0f;
                 hit.normal = -ahead;
+                hit.place = start;
                 return true;
             }
             const float a = MulAdd(ahead.y, ahead.y, ahead.x * ahead.x), b = MulAdd(ahead.y, from.y, ahead.x * from.x) * 2.0f;
@@ -846,6 +850,7 @@ namespace Native
             if (!(when > 0.0f) || !(when < length) || z > half || z < -half)
                 return false;
             own.normal = { MulAdd(when, ahead.x, from.x), MulAdd(when, ahead.y, from.y), 0.0f };
+            place = { own.normal.x, own.normal.y, z };
             own.normal.Normalize(kSmall);
             own.time = when * per;
             return turned();
@@ -1051,6 +1056,7 @@ namespace Native
         {
             const Vector n = Turn(NormalMatrix(sized), hit.normal, Order::YZX, Order::YZX, Order::YZX);
             hit.normal = Unit(Order::YXZ, IsMirrored(sized) ? -n : n);
+            hit.place = start + (end - start) * hit.time;
             if (any)
                 return true;
         }
@@ -1072,6 +1078,8 @@ namespace Native
             each(u"SphereElems", [&](const Members& ball, const Matrix& at, ShapeHit& one) { BallOnWay(ball, scale.x, at, start, end, extent, one); });
             each(u"BoxElems", [&](const Members& box, const Matrix& at, ShapeHit& one) {
                 BoxOnWay({ box.Get<float>(u"X"), box.Get<float>(u"Y"), box.Get<float>(u"Z") }, scale.x, at, start, end, extent, skip_touched, one);
+                if (!thin)
+                    one.place = start + (end - start) * one.time;
             });
             each(u"SphylElems", [&](const Members& capsule, const Matrix& at, ShapeHit& one) { CapsuleOnWay(capsule, scale.x, at, start, end, extent, one); });
         }

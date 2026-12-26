@@ -936,6 +936,21 @@ functions = [
 # its bounds 82912A08) is not written.
 
 [[subsystem]]
+name = "Collisions with meshes that have bones"
+state = "verified"
+files = ["engine/world_checks.cpp", "engine/mesh_checks.cpp"]
+test = "native_mesh_checks"
+functions = [
+    "8272C2E0", # USkeletalMeshComponent::LineCheck
+    "827795E8", # the bodies on the bones in the way of a line
+    "8272CEF0", # USkeletalMeshComponent::PointCheck
+    "82779D98", # the bodies on the bones where a box is
+    "8277C378", # what a solid body is made of
+]
+# Partly: 8272C2E0 without the triangles of the bones, without a mesh's bounds instead of its bodies, and without cloth (82770798, 82770D88,
+# 82770BC0). A line through something that can be smashed (82BA4CB0) is not written.
+
+[[subsystem]]
 name = "Moving, touching and pushing"
 state = "verified"
 files = ["engine/actor_moves.cpp", "engine/placing.cpp", "engine/world_checks.cpp", "engine/actor_collision.cpp"]

@@ -12,6 +12,7 @@ namespace Native
         Vector normal;
         int32_t material = -1; // of the triangle
         bool inside = false;   // a box that starts in one of the bodies
+        Vector place;          // where a line through bodies is then
     };
 
     // The part of a matrix that turns normals: 823D2450

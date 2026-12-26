@@ -36,20 +36,28 @@ namespace
                                                             list("FacePlaneData", four), Of("ElemBox", box) });
         const int32_t bodies = t.Structure("KAggregateGeom", { list("SphereElems", t.Structure("KSphereElem", { Of("TM", matrix), Real("Radius") })), list("BoxElems", t.Structure("KBoxElem", { Of("TM", matrix), Real("X"), Real("Y"), Real("Z") })),
                                                                  list("SphylElems", t.Structure("KSphylElem", { Of("TM", matrix), Real("Radius"), Real("Length") })), list("ConvexElems", hull), Flag("bSkipCloseAndParallelChecks") });
-        t.Class("KMeshProps", root, { Of("AggGeom", bodies), One("PhysMaterial", root) });
+        const int32_t atom = t.Structure("BoneAtom", { Of("Rotation", four), Of("Translation", vector), Real("Scale") });
+        const int32_t props = t.Class("KMeshProps", root, { Of("AggGeom", bodies), One("PhysMaterial", root) });
         t.Class("Engine", root, { One("DefaultPhysMaterial", root), One("DefaultMaterial", root) });
         t.Class("PhysicalMaterial", root, {}), t.Class("StaticMesh", root, {});
         const int32_t surface = t.Class("MaterialInterface", root, { One("PhysMaterial", root), One("PhysMaterialMask", root) });
         t.Class("Material", surface, {}), t.Class("MaterialInstance", surface, { One("Parent", root) });
-        std::vector<Member> of_actors{ One("Owner", root), One("Base", root), Byte("Physics") };
+        std::vector<Member> of_actors{ One("Owner", root), One("Base", root), Byte("Physics"), Real("DrawScale"), Of("DrawScale3D", vector) };
         for (const char* name : { "bCollideActors", "bBlockActors", "bWorldGeometry", "bCollideWorld", "bCollideAsEncroacher", "bIgnoreEncroachers", "bProjTarget" })
             of_actors.push_back(Flag(name));
         t.Class("Actor", root, of_actors);
-        std::vector<Member> own{ One("Owner", root), One("PhysMaterialOverride", root), Of("LocalToWorld", matrix), Real("LocalToWorldDeterminant") };
+        std::vector<Member> own{ One("Owner", root), One("PhysMaterialOverride", root), Of("LocalToWorld", matrix), Real("LocalToWorldDeterminant"), Real("Scale"), Of("Scale3D", vector) };
         for (const char* name : { "CollideActors", "BlockActors", "BlockZeroExtent", "BlockNonZeroExtent" })
             own.push_back(Flag(name));
         const int32_t mesh = t.Class("MeshComponent", t.Class("PrimitiveComponent", root, own), { t.Things("Materials") });
-        t.Class("StaticMeshComponent", mesh, { One("StaticMesh", root) }), t.Class("SkeletalMeshComponent", mesh, {}), t.Class("TerrainComponent", mesh, {});
+        t.Class("StaticMeshComponent", mesh, { One("StaticMesh", root) }), 
+            t.Class("SkeletalMeshComponent", mesh, { One("SkeletalMesh", root), One("PhysicsAsset", root), One("PhysicsAssetInstance", root), One("ParentAnimComponent", root), t.List("SpaceBases", "StructProperty", atom), t.List("ParentBoneMap", "IntProperty"),
+                                                     Flag("bEnableLineCheckWithBounds"), Whole("ClothSim"), Whole("SoftBodySim") });
+        t.Class("SkeletalMesh", root, { Flag("bUseSimpleLineCollision"), Flag("bUseSimpleBoxCollision"), t.List("PerPolyCollisionBones", "IntProperty") });
+        t.Class("RB_BodySetup", props, { Named("BoneName"), Flag("bBlockZeroExtent"), Flag("bBlockNonZeroExtent") });
+        t.Class("PhysicsAsset", root, { t.Things("BodySetup") }), t.Class("PhysicsAssetInstance", root, { t.Things("Bodies") });
+        t.Class("RB_BodyInstance", root, { One("OwnerComponent", root), Whole("BodyIndex"), One("PhysMaterialOverride", root) });
+        t.Class("TerrainComponent", mesh, {});
         t.Class("TerrainMaterial", root, { One("Material", root) });
         return m.Finish();
     }
@@ -226,7 +234,11 @@ namespace
         const Matrix here = Matrix::FromRotationAndOrigin({}, {});
         const auto line = [&](const Vector& scale, const Vector& from, const Vector& to, const Vector& extent = {}, bool any = false, const Matrix* at = nullptr) -> std::optional<ShapeHit> {
             ShapeHit hit;
-            return BodiesOnLine(machine, bodies, at ? *at : here, scale, from, to, extent, any, hit) ? std::optional(hit) : std::nullopt;
+            if (!BodiesOnLine(machine, bodies, at ? *at : here, scale, from, to, extent, any, hit))
+                return std::nullopt;
+            const Vector way{ to.x - from.x, to.y - from.y, to.z - from.z };
+            Expect(extent.x != 0.0f || Near(hit.place, { from.x + way.x * hit.time, from.y + way.y * hit.time, from.z + way.z * hit.time }, 0.01f), "where a line through bodies ends");
+            return hit;
         };
         const auto is = [](const std::optional<ShapeHit>& hit, float time, const Vector& normal, bool inside = false) {
             const bool ok = hit && Near(hit->time, time) && Near(hit->normal, normal) && hit->inside == inside;
@@ -434,6 +446,126 @@ namespace
         state.playing = false;
         Expect(nothing, "ground without boxes");
     }
+
+    // A door: two bodies on its bones
+    void OfBones(ScriptProgram& program)
+    {
+        ObjectWorld world(program);
+        ScriptMachine machine(program, world);
+        EngineState state;
+        int made = 0;
+        const auto make = [&](const char16_t* cls) -> ScriptObject& {
+            const std::string number = std::to_string(made++);
+            return *world.Create(program.Find(cls), u"thing" + std::u16string(number.begin(), number.end()));
+        };
+        const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(machine, o, n); };
+        const auto yes = [&](ScriptObject& o, const char16_t* n) -> bool& { return Field<bool>(machine, o, n); };
+        const auto grow = [&](const Members& to, const char16_t* list) {
+            const ObjectVariable& v = *to.Type().by_name.at({ world.Names().Index(list), 0 });
+            auto& a = *reinterpret_cast<ScriptArray*>(to.Data() + v.offset);
+            InsertInArray(*v.element, a, a.count, 1);
+            return std::pair{ v.element.get(), a.data + size_t(a.count - 1) * v.element->element_size };
+        };
+        const auto add = [&](ScriptObject& to, const char16_t* list, ScriptObject& what) { *reinterpret_cast<ScriptObject**>(grow(Members(machine, *to.type, to.data), list).second) = &what; };
+
+        ScriptObject &engine = make(u"Engine.Engine"), &usual = make(u"Engine.PhysicalMaterial"), &wood = make(u"Engine.PhysicalMaterial"), &iron = make(u"Engine.PhysicalMaterial"), &door = make(u"Engine.Actor");
+        ScriptObject &c = make(u"Engine.SkeletalMeshComponent"), &mesh = make(u"Engine.SkeletalMesh"), &asset = make(u"Engine.PhysicsAsset");
+        state.engine = &engine, in(engine, u"DefaultPhysMaterial") = &usual;
+        in(c, u"Owner") = &door, in(c, u"SkeletalMesh") = &mesh, in(c, u"PhysicsAsset") = &asset;
+        Field<float>(machine, door, u"DrawScale") = 0.5f, Field<Vector>(machine, door, u"DrawScale3D") = { 4, 4, 4 };
+        Field<float>(machine, c, u"Scale") = 0.5f, Field<Vector>(machine, c, u"Scale3D") = { 1, 1, 1 };
+        Field<Matrix>(machine, c, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { 1000, 0, 0 });
+        yes(mesh, u"bUseSimpleLineCollision") = yes(mesh, u"bUseSimpleBoxCollision") = true;
+        Skeleton& skeleton = state.skeletons[&mesh];
+        ScriptObject* bodies[3];
+        const char16_t* const bones[] = { u"Hinge", u"Leaf", u"Nowhere" };
+        for (int i = 0; i < 3; i++)
+        {
+            ScriptObject& body = *(bodies[i] = &make(u"Engine.RB_BodySetup"));
+            add(asset, u"BodySetup", body);
+            Field<ScriptName>(machine, body, u"BoneName") = machine.NameFrom(bones[i]);
+            yes(body, u"bBlockZeroExtent") = yes(body, u"bBlockNonZeroExtent") = true;
+            const Members geometry = Inside(machine, body, u"AggGeom");
+            const auto [element, data] = grow(geometry, u"BoxElems");
+            const Members box(machine, *element->structure, data);
+            box.Get<Matrix>(u"TM") = Matrix::FromRotationAndOrigin({}, {});
+            box.Get<float>(u"X") = box.Get<float>(u"Y") = box.Get<float>(u"Z") = 20.0f;
+            if (i == 2)
+                continue;
+            skeleton.bones.push_back(machine.NameFrom(bones[i]));
+            const auto [kind, atom] = grow(Members(machine, *c.type, c.data), u"SpaceBases");
+            const Members a(machine, *kind->structure, atom);
+            a.Get<Quaternion>(u"Rotation") = { 0, 0, 0, 1 }, a.Get<Vector>(u"Translation") = { float(i) * 100.0f, 0, 0 }, a.Get<float>(u"Scale") = 1.0f;
+        }
+        in(*bodies[1], u"PhysMaterial") = &wood;
+
+        LineHit hit;
+        const Vector five{ 5, 5, 5 };
+        const auto line = [&](float from, float to, const Vector& extent = {}, uint32_t flags = 0) { return hit = {}, ComponentLine(machine, state, c, { from, 0, 0 }, { to, 0, 0 }, extent, flags, hit); };
+        const auto place = [&](float x) { return hit = {}, ComponentOverlaps(machine, state, c, { x, 0, 0 }, five, 0, &hit); };
+        Expect(line(1210, 1010) && Near(hit.time, 0.5f) && Near(hit.location, { 1110, 0, 0 }) && Near(hit.normal, { 1, 0, 0 }) && hit.item == 1 && hit.bone == machine.NameFrom(u"Leaf") && hit.component == &c && hit.actor == &door &&
+                   hit.phys_material == &wood,
+               "a line and a door: not a little before it");
+        Expect(line(900, 1100) && hit.item == 0 && Near(hit.time, 0.45f) && !hit.phys_material && !line(900, 980), "its other body comes first from the other side");
+        Expect(line(1215, 1015, five) && Near(hit.time, 0.48f) && Near(hit.location, { 1119, 0, 0 }, 0.01f) && line(1215, 1015, five, kTraceExactTime) && Near(hit.time, 0.5f) && Near(hit.location, { 1115, 0, 0 }, 0.01f), "a box is stopped a little before it");
+        Expect(line(1112, 1110.5f, five) && hit.time == 0.0f && Near(hit.location, { 1112, 0, 0 }), "but not before its start");
+        Expect(place(1112) && Near(hit.location, { 1115, 0, 0 }, 0.01f) && hit.item == 1 && hit.bone == machine.NameFrom(u"Leaf") && hit.phys_material == &wood && hit.actor == &door && !place(1116) && place(1000) && hit.item == 0, "a place in it");
+        Expect(!line(50, -50) && !place(0), "a body whose bone the mesh does not have is not there");
+        in(c, u"PhysMaterialOverride") = &iron;
+        Expect(line(1210, 1010) && hit.phys_material == &iron && place(1112) && hit.phys_material == &wood, "a component that is made of something else, which only lines are told");
+        in(c, u"PhysMaterialOverride") = nullptr;
+
+        yes(*bodies[1], u"bBlockZeroExtent") = false;
+        Expect(line(1210, 950) && hit.item == 0 && line(1215, 1015, five) && hit.item == 1, "a body that lines go through");
+        yes(*bodies[1], u"bBlockZeroExtent") = true, yes(*bodies[1], u"bBlockNonZeroExtent") = false;
+        Expect(line(1210, 1010) && hit.item == 1 && !line(1215, 1015, five) && !place(1112), "and one that boxes go through");
+        yes(*bodies[1], u"bBlockNonZeroExtent") = true;
+
+        ScriptObject& all = make(u"Engine.PhysicsAssetInstance");
+        ScriptObject* solid[2];
+        for (int i = 0; i < 2; i++)
+        {
+            add(all, u"Bodies", *(solid[i] = &make(u"Engine.RB_BodyInstance")));
+            in(*solid[i], u"OwnerComponent") = &c, Field<int32_t>(machine, *solid[i], u"BodyIndex") = i;
+        }
+        in(c, u"PhysicsAssetInstance") = &all;
+        const auto of = [&](float from, float to) { return line(from, to) ? hit.phys_material : nullptr; };
+        Expect(of(1210, 1010) == &wood && of(900, 1100) == &usual, "solid bodies are made of what they were given, or of the usual");
+        in(c, u"PhysMaterialOverride") = &iron;
+        const bool of_component = of(1210, 1010) == &iron;
+        in(*solid[1], u"PhysMaterialOverride") = &usual;
+        Expect(of_component && of(1210, 1010) == &usual && of(900, 1100) == &iron, "or of what their component or they themselves say");
+
+        Field<Vector>(machine, c, u"Scale3D") = { 1, 1, 2 };
+        Expect(!line(1210, 1010) && !place(1112), "boxes that aren't scaled evenly are not there");
+        Field<Vector>(machine, c, u"Scale3D") = { 1, 1, 1 };
+        Field<Matrix>(machine, c, u"LocalToWorld") = Sized({ 0.01f, 1, 1 }, {}, { 1000, 0, 0 });
+        Expect(line(1100, 900) && Near(hit.time, 0.445f), "a flat mesh's bodies keep their size");
+        Field<Matrix>(machine, c, u"LocalToWorld") = Sized({ 0.00001f, 1, 1 }, {}, { 1000, 0, 0 });
+        Expect(!line(1100, 900) && !place(1000), "unless it is too flat");
+
+        const auto refuses = [&](auto&& what) {
+            try
+            {
+                what();
+            }
+            catch (const NotWritten&)
+            {
+                return true;
+            }
+            return false;
+        };
+        yes(mesh, u"bUseSimpleLineCollision") = false;
+        const bool triangles = refuses([&] { line(1210, 1010); }) && !refuses([&] { line(1210, 1010, five); });
+        yes(mesh, u"bUseSimpleLineCollision") = true, yes(c, u"bEnableLineCheckWithBounds") = true;
+        const bool bounds = refuses([&] { line(1210, 1010); });
+        yes(c, u"bEnableLineCheckWithBounds") = false, Field<int32_t>(machine, c, u"ClothSim") = 1;
+        Expect(triangles && bounds && refuses([&] { line(1210, 1010); }) && refuses([&] { place(5000); }), "what is not written says so");
+        Field<int32_t>(machine, c, u"ClothSim") = 0, in(c, u"PhysicsAsset") = nullptr;
+        const bool without = !line(1210, 1010) && !place(1112);
+        in(c, u"PhysicsAsset") = &asset, in(c, u"SkeletalMesh") = nullptr;
+        Expect(without && !line(1210, 1010) && !place(1112), "a mesh without bodies, and no mesh");
+    }
 }
 
 int main()
@@ -451,6 +583,7 @@ int main()
         OfTriangles();
         OfGround();
         InTheWorld(program);
+        OfBones(program);
     }
     catch (const std::exception& e)
     {

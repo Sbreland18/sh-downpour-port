@@ -329,9 +329,11 @@ namespace
             if (m_only.empty() || m_only.starts_with("moves"))
                 RunMoves(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "lines")
-                RunLines(false, functions, compared, untested, wrong, runs, abandoned, missing);
+                RunLines(u"Engine.StaticMeshComponent", functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "lines" || m_only == "ground")
-                RunLines(true, functions, compared, untested, wrong, runs, abandoned, missing);
+                RunLines(u"Engine.TerrainComponent", functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "lines" || m_only == "bones")
+                RunLines(u"Engine.SkeletalMeshComponent", functions, compared, untested, wrong, runs, abandoned, missing);
             for (ScriptObject* o : m_defaults)
                 if (HasChanged(*o))
                 {
@@ -1905,7 +1907,7 @@ namespace
         }
 
         // Lines, moving boxes and boxes at rest against every mesh, or all ground, that something can run into.
-        void RunLines(bool of_ground, uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        void RunLines(const char16_t* of, uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
             struct Case
             {
@@ -1915,7 +1917,9 @@ namespace
                 Native::LineHit hit;
             };
             constexpr size_t kCases = 40;
-            const char *const lines = of_ground ? "ground: lines" : "lines", *const boxes = of_ground ? "ground: boxes" : "boxes";
+            const bool of_ground = of == std::u16string_view(u"Engine.TerrainComponent"), of_bones = of == std::u16string_view(u"Engine.SkeletalMeshComponent");
+            const char* const lines = of_ground ? "ground: lines" : of_bones ? "bones: lines" : "lines";
+            const char* const boxes = of_ground ? "ground: boxes" : of_bones ? "bones: boxes" : "boxes";
             for (const bool whole : { true, false }) // a line or a box that moves, a box at rest
             {
                 uint32_t good = 0, bad = 0, left = 0, round = 0;
@@ -1924,10 +1928,10 @@ namespace
                 for (const auto& [box, place] : m_places)
                 {
                     ScriptObject& component = *place;
-                    if (!m_program.IsA(component.type->id, m_program.Find(of_ground ? u"Engine.TerrainComponent" : u"Engine.StaticMeshComponent")))
+                    if (!m_program.IsA(component.type->id, m_program.Find(of)))
                         continue;
                     const std::vector<Native::Vector>* ground = of_ground ? &m_engine.ground_parts.at(&component).points : nullptr;
-                    for (uint32_t i = 0; i < (of_ground ? m_rounds * 4 : (m_rounds + 9) / 10); i++)
+                    for (uint32_t i = 0; i < (of_ground || of_bones ? m_rounds * 4 : (m_rounds + 9) / 10); i++)
                     {
                         g_runs++;
                         g_running = whole ? lines : boxes;
@@ -2014,6 +2018,8 @@ namespace
                                 const uint32_t offsets[] = { 4, 40, 44, 48 };
                                 if ((Read32(to + 72) != 0) != c.hit.inside)
                                     differ(shown + " starts inside", std::to_string(Read32(to + 72)), std::to_string(c.hit.inside));
+                                if (of_bones && (Read32(to + 36) != uint32_t(c.hit.item) || NameFrom(to + 56) != c.hit.bone))
+                                    differ(shown + " body", std::to_string(Read32(to + 36)), std::to_string(c.hit.item));
                                 for (size_t n = 0; n < 4; n++)
                                     if (ObjectFrom(to + offsets[n]) != objects[n])
                                         differ(shown + " object " + std::to_string(n), std::to_string(Read32(to + offsets[n])), objects[n] ? Plain(objects[n]->path) : "none");
