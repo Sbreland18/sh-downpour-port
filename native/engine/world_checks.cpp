@@ -1,8 +1,11 @@
 #include "world_checks.h"
 
+#include "mesh_checks.h"
 #include "scalar_math.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace Native
 {
@@ -216,24 +219,127 @@ namespace Native
             return !(std::sqrt(MulAdd(y, y, x * x)) > radius);
         }
 
-        // 82747218, 82747B48. True: the mesh cannot be met; what can be is not written.
-        void MeshCheck(ScriptMachine& m, const EngineState& state, ScriptObject& component, bool thin, uint32_t flags)
+        // 82745870: the material of one of a mesh's parts
+        ScriptObject* MaterialOf(ScriptMachine& m, const MeshShape& shape, ScriptObject& component, int32_t number)
+        {
+            const ScriptArray own = Field<ScriptArray>(m, component, u"Materials");
+            if (number < own.count)
+                if (ScriptObject* material = reinterpret_cast<ScriptObject**>(own.data)[number])
+                    return material;
+            for (const MeshPart& part : shape.parts)
+                if (part.number == number)
+                    return part.material;
+            return nullptr;
+        }
+
+        const MeshShape* MeshOf(ScriptMachine& m, const EngineState& state, ScriptObject& component)
         {
             const ScriptObject* mesh = Field<ScriptObject*>(m, component, u"StaticMesh");
             if (!mesh)
-                return;
+                return nullptr;
             const auto it = state.meshes.find(mesh);
             if (it == state.meshes.end())
                 throw NotWritten("the shape of a mesh");
-            const MeshShape& shape = it->second;
-            const bool simple = thin ? shape.simple_for_lines : shape.simple_for_boxes;
-            if (simple && (flags & (kTraceShadowCast | kTraceComplex)) == 0 && Field<ScriptObject*>(m, component, u"Owner"))
+            return &it->second;
+        }
+
+        // 82755AA0: a texture may tell what a triangle is made of from place to place
+        void RefuseMask(ScriptMachine& m, ScriptObject* material)
+        {
+            for (ScriptObject* o = material; o; o = Is(m, *o, u"Engine.MaterialInstance") ? Field<ScriptObject*>(m, *o, u"Parent") : nullptr)
+                if (Field<ScriptObject*>(m, *o, u"PhysMaterialMask"))
+                    throw NotWritten("a texture that tells what a mesh is made of");
+        }
+
+        // 82747218
+        bool MeshLine(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit)
+        {
+            const MeshShape* shape = MeshOf(m, state, component);
+            if (!shape)
+                return false;
+            ScriptObject* owner = Field<ScriptObject*>(m, component, u"Owner");
+            const bool any = (flags & kTraceStopAtAnyHit) != 0, exact = (flags & kTraceExactTime) != 0;
+            const Vector way{ end.x - start.x, end.y - start.y, end.z - start.z };
+            const float length = std::sqrt(MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y)));
+            Matrix world = Field<Matrix>(m, component, u"LocalToWorld");
+            hit.time = 1.0f;
+            ShapeHit met;
+            const bool simple = (IsZero(extent) ? shape->simple_for_lines : shape->simple_for_boxes) && owner && (flags & (kTraceShadowCast | kTraceComplex)) == 0;
+            if (simple)
             {
-                if (shape.has_simple)
-                    throw NotWritten("a check on a mesh's simple shape");
+                if (!shape->has_simple)
+                    return false;
+                if (!shape->bodies)
+                    throw NotWritten("simple bodies that are not loaded");
+                const Vector scale = TakeScale(world);
+                if (!(std::fabs(scale.z * scale.y * scale.x) > 0x1.a36e2eb1c432dp-14) || !BodiesOnLine(m, Inside(m, *shape->bodies, u"AggGeom"), world, scale, start, end, extent, any, met)) // 0.0001
+                    return false;
+                const float a_little = 1.0f / length;
+                const float time = Limited(exact ? met.time : met.time - (a_little * 0.1f > 0.1f ? a_little * 0.1f : a_little > 0.1f ? 0.1f : a_little));
+                if (!(time < hit.time))
+                    return true;
+                hit = {};
+                hit.time = time;
+                hit.normal = met.normal;
+                hit.phys_material = Field<ScriptObject*>(m, *shape->bodies, u"PhysMaterial");
+                hit.inside = met.inside;
             }
-            else if (shape.triangles > 0)
-                throw NotWritten("a check on a mesh's triangles");
+            else
+            {
+                if (shape->nodes.empty() || !TrianglesOnLine(*shape, world, Field<float>(m, component, u"LocalToWorldDeterminant"), start, end, extent, any, met))
+                    return false;
+                if (met.time < hit.time)
+                {
+                    hit = {};
+                    hit.time = met.time;
+                    hit.normal = met.normal;
+                    hit.item = 0;
+                    hit.material = MaterialOf(m, *shape, component, met.material);
+                    RefuseMask(m, hit.material);
+                }
+                const float a_tenth = 0.1f / length, four = 4.0f / length;
+                hit.time = Limited(exact ? hit.time : hit.time - (a_tenth > 0.1f ? a_tenth : four > 0.1f ? 0.1f : four));
+            }
+            hit.location = { way.x * hit.time + start.x, way.y * hit.time + start.y, way.z * hit.time + start.z };
+            hit.actor = owner;
+            hit.component = &component;
+            return true;
+        }
+
+        // 82747B48
+        bool MeshOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, uint32_t flags, LineHit* hit)
+        {
+            const MeshShape* shape = MeshOf(m, state, component);
+            if (!shape)
+                return false;
+            Matrix world = Field<Matrix>(m, component, u"LocalToWorld");
+            LineHit met;
+            if ((IsZero(extent) ? shape->simple_for_lines : shape->simple_for_boxes) && (flags & kTraceComplex) == 0)
+            {
+                if (!shape->has_simple)
+                    return false;
+                if (!shape->bodies)
+                    throw NotWritten("simple bodies that are not loaded");
+                const Vector scale = TakeScale(world);
+                if (!BodiesInBox(m, Inside(m, *shape->bodies, u"AggGeom"), world, scale, centre, extent, met.location, met.normal))
+                    return false;
+                met.phys_material = Field<ScriptObject*>(m, *shape->bodies, u"PhysMaterial");
+            }
+            else
+            {
+                int32_t material = 0;
+                if (shape->nodes.empty() || !TrianglesInBox(*shape, world, Field<float>(m, component, u"LocalToWorldDeterminant"), centre, extent, met.location, met.normal, material))
+                    return false;
+                met.time = std::numeric_limits<float>::max(); // left from the search
+                met.item = 0;
+                met.material = MaterialOf(m, *shape, component, material);
+                RefuseMask(m, met.material);
+            }
+            met.actor = Field<ScriptObject*>(m, component, u"Owner");
+            met.component = &component;
+            if (hit)
+                *hit = met;
+            return true;
         }
 
         // The kinds of components that something can run into.
@@ -262,6 +368,28 @@ namespace Native
             return { bounds.Get<Vector>(u"Origin"), bounds.Get<Vector>(u"BoxExtent") };
         }
 
+        // Function 340 of a material: 82409068, 82415B10
+        ScriptObject* MadeOf(ScriptMachine& m, ScriptObject* material)
+        {
+            for (size_t i = 0; material; i++)
+            {
+                if (i == 100) // it is its own parent
+                    throw NotWritten("a material in a ring");
+                if (ScriptObject* own = Field<ScriptObject*>(m, *material, u"PhysMaterial"))
+                    return own;
+                material = Is(m, *material, u"Engine.MaterialInstance") ? Field<ScriptObject*>(m, *material, u"Parent") : nullptr;
+            }
+            return nullptr;
+        }
+
+        // Function 328 of a material, 82408AA8, 82415510: the one that it was made from
+        ScriptObject* MasterOf(ScriptMachine& m, const EngineState& state, ScriptObject* material)
+        {
+            for (size_t i = 0; material && Is(m, *material, u"Engine.MaterialInstance"); i++)
+                material = i < 100 ? Field<ScriptObject*>(m, *material, u"Parent") : nullptr;
+            return material ? material : state.engine ? Field<ScriptObject*>(m, *state.engine, u"DefaultMaterial") : nullptr;
+        }
+
         // 827AA320
         ScriptObject* PhysMaterial(ScriptMachine& m, const EngineState& state, const LineHit& hit)
         {
@@ -270,8 +398,18 @@ namespace Native
                     return own;
             if (hit.phys_material)
                 return hit.phys_material;
-            if (hit.material || (hit.component && Is(m, *hit.component, u"Engine.MeshComponent")))
-                throw NotWritten("what a mesh is made of");
+            if (hit.material)
+                return MadeOf(m, hit.material);
+            if (hit.component && Is(m, *hit.component, u"Engine.MeshComponent"))
+            {
+                if (ShapeOf(m, *hit.component) != Shape::Mesh)
+                    throw NotWritten("what a special mesh is made of");
+                if (const MeshShape* shape = MeshOf(m, state, *hit.component))
+                    for (int32_t i = 0; i < int32_t(shape->parts.size()); i++)
+                        if (ScriptObject* material = MaterialOf(m, *shape, *hit.component, i))
+                            if (ScriptObject* made_of = MadeOf(m, material))
+                                return made_of;
+            }
             return state.engine ? Field<ScriptObject*>(m, *state.engine, u"DefaultPhysMaterial") : nullptr;
         }
 
@@ -284,7 +422,7 @@ namespace Native
                 return;
             const Members out(m, *call.function.parameters[info]->structure, call.Place(info));
             out.Get<ScriptObject*>(u"PhysMaterial") = PhysMaterial(m, state, hit);
-            out.Get<ScriptObject*>(u"Material") = hit.material;
+            out.Get<ScriptObject*>(u"Material") = hit.material ? MasterOf(m, state, hit.material) : nullptr;
             out.Get<int32_t>(u"Item") = hit.item;
             out.Get<int32_t>(u"LevelIndex") = hit.level;
             out.Get<ScriptName>(u"BoneName") = hit.bone;
@@ -300,18 +438,21 @@ namespace Native
             if ((flags & kTraceMapCylinders) == 0 && Is(m, component, u"SHGame.MapCylinderComponent")) // 82C6F640
                 return false;
             return CylinderLine(m, component, start, end, extent, flags, hit);
-        case Shape::Mesh: MeshCheck(m, state, component, IsZero(extent), flags); return false;
+        case Shape::Mesh: return MeshLine(m, state, component, start, end, extent, flags, hit);
         case Shape::Other: throw NotWritten("a line through a special component");
         default: return false; // 82A84CA8
         }
     }
 
-    bool ComponentOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, uint32_t flags)
+    bool ComponentOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, uint32_t flags, LineHit* hit)
     {
         switch (ShapeOf(m, component))
         {
-        case Shape::Cylinder: return CylinderOverlaps(m, component, centre, extent);
-        case Shape::Mesh: MeshCheck(m, state, component, IsZero(extent), flags & ~kTraceShadowCast); return false;
+        case Shape::Cylinder:
+            if (hit)
+                throw NotWritten("the way out of a cylinder");
+            return CylinderOverlaps(m, component, centre, extent);
+        case Shape::Mesh: return MeshOverlaps(m, state, component, centre, extent, flags, hit);
         case Shape::Other: throw NotWritten("a place in a special component");
         default: return false;
         }

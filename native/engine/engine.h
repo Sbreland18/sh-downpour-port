@@ -30,15 +30,37 @@ namespace Native
         float radius = 0;
     };
 
+    // A box in a mesh's own space with two smaller ones in it, or with triangles.
+    struct MeshNode
+    {
+        Vector low, high;
+        bool leaf = false;
+        uint16_t first = 0, second = 0; // the two smaller ones, or how many triangles and the first of them
+    };
+    struct MeshTriangle
+    {
+        std::array<uint16_t, 3> corners{};
+        uint16_t material = 0;
+    };
+    // A part of a mesh with a material of its own
+    struct MeshPart
+    {
+        int32_t number = 0;
+        ScriptObject* material = nullptr;
+    };
+
     // What there is of a mesh to run into, and how large it is.
     struct MeshShape
     {
         bool has_simple = false;                                 // a few bodies made for it
         bool simple_for_lines = false, simple_for_boxes = false; // and they stand for its triangles
-        int32_t triangles = 0;
         bool can_be_drawn = false;
         MeshBounds bounds;
-        ScriptObject* bodies = nullptr; // an Engine.KMeshProps with the few bodies
+        ScriptObject* bodies = nullptr;                          // an Engine.KMeshProps with the few bodies
+        std::vector<MeshNode> nodes{};                           // the first holds all
+        std::vector<MeshTriangle> triangles{};
+        std::vector<Vector> points{};
+        std::vector<MeshPart> parts{};
     };
 
     // How a bone is turned, where it is and how large, all as something else sees it.

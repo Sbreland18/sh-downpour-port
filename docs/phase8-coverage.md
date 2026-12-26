@@ -6,12 +6,12 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 73 |
-| Animation | 1,648 | 1,611 | 1,038 | 191 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 74 |
+| Animation | 1,648 | 1,611 | 1,038 | 192 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 51 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 55 |
 | Actors and gameplay framework | 1,699 | 1,002 | 780 | 143 |
-| Rendering | 1,669 | 1,258 | 679 | 14 |
+| Rendering | 1,669 | 1,258 | 679 | 18 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 181 |
 | Engine source files | 219 | 1,146 | 426 | 13 |
 | Interface (Scaleform) | 891 | 654 | 386 | 13 |
@@ -26,8 +26,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Saves | 260 | 193 | 109 | 1 |
 | Editor remains | 243 | 88 | 55 | 2 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 164 |
-| **All** | **18,443** | **47,650** | **16,576** | **1,238** |
+| Unplaced | 0 | 30,487 | 8,080 | 196 |
+| **All** | **18,443** | **47,650** | **16,576** | **1,280** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -45,19 +45,20 @@ and FaceFX. The Xbox libraries need no reconstruction: the native game calls the
 | Script machine (`native/script/machine`, `states`) | 95 | `native_layouts` (`NativeScriptTest`) | See below |
 | The engine's script functions (`native/engine`) | 202 | `native_layouts` (`NativeScriptTest`), `native_engine` | See below |
 | Collision tree (`native/engine/collision_tree`) | 15 | `native_collision_tree`, `native_layouts` (`NativeScriptTest`) | See below |
+| Collisions with meshes (`native/engine/mesh_checks`, `world_checks`) | 42 | `native_mesh_checks`, `native_layouts` (`NativeScriptTest`) | See below |
 | The object class's script functions (`native/script/object_functions`) | 146 | `native_layouts` (`NativeScriptTest`) | 147 of the 149 written ones called directly with 100 sets of random parameters each, 0 differences. `&&` and `\|\|` only run as part of scripts |
 
 `NativeScriptTest` calls the title's own functions in the original script machine and in the native one, on the objects of a memory file of
 the running game (13,233 objects with variables at the main menu, 4,500 of them default objects), with the same random parameters and the
 same random seed. It compares the result, the parameters that come back, every variable and the state of every object that either side
-changed, and the number of warnings; numbers must agree in every bit. Afterwards it puts the original's memory back. Result: of 5,406
-functions, states and classes that tick (the rest are in interfaces or have no object), **4,707 do the same in all 328,488 runs, none differs**, and 699 are not compared
+changed, and the number of warnings; numbers must agree in every bit. Afterwards it puts the original's memory back. Result: of 5,408
+functions, states and classes that tick (the rest are in interfaces or have no object), **4,715 do the same in all 329,930 runs, none differs**, and 693 are not compared
 because they need something that is not native yet, mostly engine functions. That is the long run, with 60 parameter sets (600 for engine
 functions); `ctest` does a shorter one. Limits: the main menu
-has few actors, so many runs take the short way through a function; 53,435 single runs were left out because the native side met something
+has few actors, so many runs take the short way through a function; 52,809 single runs were left out because the native side met something
 unwritten. `--list` prints which instructions the runs reached.
 
-In the monastery level: 5,589 functions, 4,838 the same in all 73,270 runs, none differs, 751 not compared yet.
+In the monastery level: 5,591 functions, 4,846 the same in all 74,284 runs, none differs, 745 not compared yet.
 
 The engine's own functions (`native/engine/engine_functions.cpp`): the loops over actors, controllers, pawns, touching and attached
 actors and components run the statements of a `foreach` themselves, as in the original. Timers, owners, visibility, scale and the way to
@@ -86,8 +87,17 @@ data compares it with a plain search of 3,000 boxes in 4,000 rounds of thin line
 moved. Lines through the world (`world_checks.cpp`: `Trace`, `FastTrace`, `TraceComponent`, `PointCheckComponent`), the size of an actor and
 the searches for the ground and for touching actors use it. For the comparison it holds the 72 components of the main menu, and a third of the
 places lie near one of them: in 1,000 parameter sets `Trace` met something 154 times, `TraceComponent` 157 times and `PointCheckComponent` 103 times,
-with the same place, direction and time in every bit. Only cylinders can be met so far. A mesh's simple shape or triangles, brushes, skeletons,
-levels with walls and two actors that may touch end a run as not written. The number that a search leaves in each component (`Tag`) is not kept.
+with the same place, direction and time in every bit. Besides cylinders they meet meshes without bones.
+Brushes, skeletons, meshes that break, levels with walls and two actors that may touch end a run as not written. The number that a search leaves in each component (`Tag`) is not kept.
+
+Meshes (`mesh_checks.cpp`) are met at their triangles, which lie in a tree of boxes, or at a few simple bodies made for them: balls, boxes,
+capsules and hulls. Lines have no width or are moving boxes; a box at rest gets the shortest way out. The comparison sends 40 of these at a time
+at every mesh of three saved moments, directly at the original's two functions
+for it: more than a million lines and boxes, with the same time, place, normal and material in every bit. `Trace` through the whole world, in
+400 rounds for each level, never differs either. For that, the native tree of the comparison gets the original's exact arrangement: of two things
+at the same time a line keeps the first one it finds and a box the last one, and the order depends on all that has come and gone since the level
+began. `NativeMeshChecksTest` has about 60 checks on shapes made there. Of 118 errors put in on purpose the tests and a short comparison notice
+all but 22; by reading them, those change no result (they only skip work early, or repeat another check).
 In the comparison no blocked `FastTrace` came up.
 `native_engine` runs loops, timers, owners, bases, collision switches, lines past a pillar and a component that enters, follows its actor and leaves, and an actor that is made, moved, turned and removed on a small made-up package, so that they are also checked without the game's files.
 One class is spelled `BRUSH` in its package and `Brush` in the running game, because the executable names it first; the native name table
@@ -119,7 +129,7 @@ knows as an event does nothing when the object's state does not want it.
 | Classes and variables (`native/script/definitions`, `script_program`) | Reads what the scripts declare, and works out the size of each type and the place of each variable | All 50,902 definitions read to their last byte; the member lists of all 10,224 owners end. `native_layouts` compares with the running original: all 12,144 types and 35,422 variables of the 17 script packages have the same size, alignment, offset and bit. 89 types exist only in the executable and are not compared |
 | Objects (`native/script/objects`) | Makes script objects in ordinary host memory and fills them from the packages: a copy of the template, then the stored values | `native_layouts` also loads the default objects of all classes in those packages, with the objects inside them, and compares with the running original: 4,477 objects, 64,247 values that are not zero, no difference. The 4,899 values of settings variables are the same too. Apart from that: 67 values of `CollisionType`, `BlockRigidBody` and one `ProviderClass` that the original changes after loading (its code for that is not native yet); variables marked native, which only engine code uses. 100 of the original's default objects come from elsewhere and are not compared. Objects in levels: every object of the title's 1,293 packages loads; see Start of a level |
 | Tick of an actor (`native/engine/actor_tick`, `RunStateCode` in `native/script/states`) | What a tick does to an actor: its Tick event, the code of its state with sleeping, waiting for an animation and for a landing, its timers, the end of its life, leaving the world, and the extra steps of things on the map, trigger volumes and emitters | `NativeScriptTest --only tick` and `--only state` with the memory of the crashed-bus level: the original's tick and the native one run from the same moment, 1 to 27 times, half of the runs with three timers set and a quarter with a life of half a second. 33 of the 46 classes with actors there are the same in 787 runs, none is different. 10 of the 15 states with code that apply are the same (0 to 5 ticks more), none is different; in 34 more there is no code or no object. `native_machine` and `native_engine` need no game data. Not written: pawns, controllers, the game's own rules, doors, action points in use, things that break, water, decals, pools of emitters, footsteps; movement by physics; waiting for `MoveTo` and turning |
-| Event graphs (`native/engine/sequences`, `sequence_steps`) | What a tick does to the graphs of a level: events happen, impulses go from step to step, some of them later, values go between variables and steps, steps call functions in their targets, and graphs inside each other. Written steps: delays, gates, switches, comparisons, setting numbers and flags, switching over, events by name, finishing a graph, camera fades, sounds, loading and showing parts of the world, weather | `NativeScriptTest --only sequence` with the memory of the crashed-bus level: every kind of step there gets an impulse in the original and in the native code from the same moment, and so do the steps that follow from it. 89 of 173 entries are the same in 5,368 runs (2,359 of them films), none is different; 1,254 runs were left out because they met something unwritten. With the graphs' script functions the level gives 62,828 runs, none different. `native_sequences` needs no game data; what only that test covers is listed in `native/coverage.toml`. Not written: speech, the making of actors itself, orders to enemies, effects on the picture, saving, tips, doors, weapons and inventory, music |
+| Event graphs (`native/engine/sequences`, `sequence_steps`) | What a tick does to the graphs of a level: events happen, impulses go from step to step, some of them later, values go between variables and steps, steps call functions in their targets, and graphs inside each other. Written steps: delays, gates, switches, comparisons, setting numbers and flags, switching over, events by name, finishing a graph, camera fades, sounds, loading and showing parts of the world, weather | `NativeScriptTest --only sequence` with the memory of the crashed-bus level: every kind of step there gets an impulse in the original and in the native code from the same moment, and so do the steps that follow from it. 89 of 173 entries are the same in 5,368 runs (2,359 of them films), none is different; 1,254 runs were left out because they met something unwritten. With the graphs' script functions the level gives 63,772 runs, none different. `native_sequences` needs no game data; what only that test covers is listed in `native/coverage.toml`. Not written: speech, the making of actors itself, orders to enemies, effects on the picture, saving, tips, doors, weapons and inventory, music |
 | Input layers and sets of commands (`native/engine/input_sets`) | Which keys do what: layers switched on and off by whom, sets of commands on a pile, sets that build on another, and the keys that follow | `NativeScriptTest --only OurInputController` with random layers and sets: 6,460 runs are the same, none is different, 142 were left out, nearly all for a missing function of the force feedback. `native_input_sets` needs no game data; what only that test covers is listed in `native/coverage.toml`. Not written: letting go of held keys, layers with rules at work, and the input itself |
 | Films (`native/engine/films`) | The game's cutscene films: finding their data and actors, starting, stepping, pausing, turning round, jumping, looping and ending, for one player or all; tracks that move an actor along curves, change a number, place, colour or switch of an actor or its components, show and hide it, and set off events; camera cuts with the game's own camera, fades, colour scale and slow motion; sounds (`native/engine/sounds`); animations (`native/engine/animations`): which sequence plays from where, in which slot, and the sounds that it sets off; for the poses see below | Each film of the crashed-bus level in six settings, with every input, six steps long with the physics of the actors after each step, a second input in between: 2,359 of 2,520 runs are the same, none is different, and 161 were left out. Few of them play a sound, and none halts one; that has only tests without game data. `native_films` needs no game data; what only that test covers is listed in `native/coverage.toml`. Of animations the runs reach those that loop; those that play once, slots and the slow change from one sequence to the next have only tests without game data. Not written: films that show the new poses (nothing puts a whole mesh in its pose yet), particles and the other kinds of tracks, looking at something, movement through quaternions, groups of enemies, actors that want to know of a changed value, moving solid bodies |
 | Poses of meshes with bones (`native/engine/poses`, `animation_keys`, `animation_poses`, `aims`) | Which bones a mesh needs and in which order, its resting pose, the places and turns that an animation stores, what the nodes of an animation tree make of them (one animation, mixtures, additions, parts of the body, stages, speed, turning, walking to a side, looking and aiming), how an animation moves its actor, and putting the bones together from parent to child | `NativeScriptTest --only pose` with the memory of the crashed-bus level: 4,296 poses of nodes and whole meshes are the same, none is different, and 30 were left out; stored animations at 80,352 moments, all the same. Many of the runs of nodes that look and aim have settings and animations made up by the test, because the level has none ready at that moment. The console's vector unit turns numbers below 1.2e-38 into zero and the native code keeps them, so values there may differ by less than 1e-36; nothing else is let through. `native_poses` needs no game data, and notices 80 of 81 deliberate errors; the other changes nothing. Not written: reaching for things (inverse kinematics), mirrors, slots, some of the nodes for fights and doors, aiming with a held weapon to the other side, and the pose of a mesh as a whole with its physics and faces |
@@ -148,7 +158,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-1,238 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+1,280 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project; how to replace them is
 open. For PhysX the proposal is Jolt Physics (MIT); it waits for the owner's decision.
 

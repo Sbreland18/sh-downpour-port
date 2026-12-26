@@ -860,6 +860,56 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Collisions with meshes"
+state = "verified"
+files = ["engine/mesh_checks.cpp", "engine/world_checks.cpp"]
+test = "native_mesh_checks"
+functions = [
+    "82747218", # a mesh in the way of a line
+    "82747B48", # a mesh where a box is
+    "82745870", # the material of one of a mesh's parts
+    "82409068", # what a material is made of
+    "82415B10", # the same for an instance of a material
+    "82408AA8", # the material that another was made from
+    "82415510", # the same for an instance
+    "823D2450", # the part of a matrix that turns normals
+    "8272A8E8", # the scale of a matrix
+    "82750488", # a line through a mesh's tree
+    "82754AD8", # a line through a triangle
+    "82750688", # a box through a mesh's tree
+    "82520DA8", # a box and a triangle on its way
+    "82520C40", # one axis of these
+    "825209C8", # the time between two sides
+    "8274FDD8", # a search in a mesh's own space
+    "8274FFF0", # a search with a box
+    "825CA6B8", # whether a line passes through a box of the tree
+    "82667C68", # whether a place is in a box of the tree
+    "82750AC0", # a place in a mesh's tree
+    "825CC348", # a box and a triangle
+    "825CBCE8", # one axis of these
+    "825CBC30", # the shortest way out
+    "825CBAB0", # a triangle along an axis
+    "8277E9D0", # a line through simple bodies
+    "827829E8", # a line through a ball
+    "82782770", # the ball itself
+    "82783490", # a line through a box
+    "82350D58", # a thin line through a box
+    "82782F10", # a wide one
+    "82782B60", # the time between two sides
+    "8278B5F0", # a box along an axis
+    "827846F8", # a line through a capsule
+    "827853B0", # a line through a hull
+    "82785270", # a wide one
+    "82784FA8", # one axis of these
+    "8277F760", # simple bodies where a box is
+    "827840D0", # two boxes
+    "82783E98", # one axis of these
+    "82786268", # a box and a hull
+    "82786168", # the axes of these
+    "82785EF0", # one of them
+]
+
+[[subsystem]]
 name = "Settings files"
 state = "verified"
 files = ["package/settings_files.cpp", "script/value_text.cpp", "script/settings_functions.cpp"]

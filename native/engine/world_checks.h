@@ -35,13 +35,15 @@ namespace Native
         int32_t item = -1, level = -1;
         ScriptObject *material = nullptr, *phys_material = nullptr, *component = nullptr;
         ScriptName bone;
+        bool inside = false; // it starts in a mesh's simple shape
     };
 
     // 825FB318: the first thing in the way. `source` and what belongs to it do not count.
     LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
     // One component alone. False if the line passes it.
     bool ComponentLine(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit);
-    bool ComponentOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, uint32_t flags);
+    // Whether a box touches a component. `hit` gets the place where it would not, the direction to there and what it touches; not from a cylinder so far.
+    bool ComponentOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, uint32_t flags, LineHit* hit = nullptr);
     // 824A6390, as far as nothing is there
     void RefuseTouching(ScriptMachine& m, EngineState& state, ScriptObject& actor);
 

@@ -20,6 +20,7 @@
 #include "bone_meshes.h"
 #include "components.h"
 #include "poses.h"
+#include "world_checks.h"
 #include "fields.h"
 #include "machine.h"
 #include "text.h"
@@ -325,6 +326,8 @@ namespace
                 RunSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only.starts_with("loose"))
                 RunLooseSteps(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "lines")
+                RunLines(functions, compared, untested, wrong, runs, abandoned, missing);
             for (ScriptObject* o : m_defaults)
                 if (HasChanged(*o))
                 {
@@ -546,6 +549,28 @@ namespace
             return levels;
         }
 
+        // A mesh's triangles, as the original sorts them, and the materials of its parts.
+        void FillShape(uint32_t mesh, Native::MeshShape& shape)
+        {
+            const auto vector = [](uint32_t at) { return Native::Vector{ std::bit_cast<float>(Read32(at)), std::bit_cast<float>(Read32(at + 4)), std::bit_cast<float>(Read32(at + 8)) }; };
+            const auto half = [](uint32_t at) { return GuestMemory::Read16(at); };
+            for (uint32_t i = 0, at = Read32(mesh + 116); i < Read32(mesh + 120); i++, at += 32)
+                shape.nodes.push_back({ vector(at), vector(at + 12), Read32(at + 24) != 0, half(at + 28), half(at + 30) });
+            uint32_t points = 0;
+            for (uint32_t i = 0, at = Read32(mesh + 128); i < Read32(mesh + 132); i++, at += 8)
+            {
+                shape.triangles.push_back({ { half(at), half(at + 2), half(at + 4) }, half(at + 6) });
+                points = std::max<uint32_t>({ points, half(at) + 1u, half(at + 2) + 1u, half(at + 4) + 1u });
+            }
+            if (Read32(mesh + 64) == 0)
+                return;
+            const uint32_t detail = Read32(Read32(mesh + 60));
+            for (uint32_t i = 0; i < points; i++)
+                shape.points.push_back(vector(Read32(detail + 76) + i * Read32(detail + 80)));
+            for (uint32_t i = 0, at = Read32(detail + 220); i < Read32(detail + 224); i++, at += 64)
+                shape.parts.push_back({ int32_t(Read32(at + 44)), ObjectFrom(at) });
+        }
+
         // The components in the original's collision tree (300: the cubes that each is in), and the meshes' shapes.
         void FillTree(const std::vector<std::pair<uint32_t, ScriptObject*>>& objects)
         {
@@ -568,9 +593,11 @@ namespace
                 }
             for (const auto& [guest, native] : m_to_native)
                 if (GuestPath(Read32(guest + 52)) == u"Engine.StaticMesh")
-                    m_engine.meshes[native] = { Read32(guest + 140) != 0, Read32(guest + 200) != 0, Read32(guest + 196) != 0, int32_t(Read32(guest + 120)), Read32(guest + 64) != 0 && int32_t(Read32(Read32(Read32(guest + 60)) + 128)) > 0,
+                    m_engine.meshes[native] = { Read32(guest + 140) != 0, Read32(guest + 196) != 0, Read32(guest + 200) != 0, Read32(guest + 64) != 0 && int32_t(Read32(Read32(Read32(guest + 60)) + 128)) > 0,
                                                  { { { number(guest + 144), number(guest + 148), number(guest + 152) }, { number(guest + 156), number(guest + 160), number(guest + 164) } }, number(guest + 168) },
                                                  m_to_native.contains(Read32(guest + 140)) ? m_to_native.at(Read32(guest + 140)) : nullptr };
+            for (auto& [native, shape] : m_engine.meshes)
+                FillShape(m_to_guest.at(native), shape);
             for (const auto& [guest, native] : m_to_native)
                 if (GuestPath(Read32(guest + 52)) == u"Engine.SkeletalMesh") // 136: its bones, 80 bytes each, with the name first
                 {
@@ -669,11 +696,24 @@ namespace
             return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                               [](const Native::Level& x, const Native::Level& y) { return x.actors == y.actors && x.with_tick == y.with_tick && x.without_tick == y.without_tick; });
         }
+        // Which component sits where in the original's tree. A cube (16 bytes) has a list and, at 12, eight smaller ones. 82677FF8
+        Native::CollisionTree::Layout LayoutFrom(uint32_t cube)
+        {
+            Native::CollisionTree::Layout layout;
+            for (uint32_t i = 0; i < Read32(cube + 4); i++)
+                if (const auto it = m_to_native.find(Read32(Read32(cube) + 4 * i)); it != m_to_native.end() && m_engine.tree.Has(*it->second))
+                    layout.here.push_back(it->second);
+            if (const uint32_t children = Read32(cube + 12))
+                for (uint32_t i = 0; i < 8; i++)
+                    layout.children.push_back(LayoutFrom(children + 16 * i));
+            return layout;
+        }
         void PlantTree()
         {
             m_engine.tree.Clear();
             for (const auto& [component, box, in_one_place] : m_tree)
                 m_engine.tree.Add(*component, box, in_one_place);
+            m_engine.tree.Arrange(LayoutFrom(Read32(Read32(Read32(kWorld) + 292) + 4)));
             m_tree_as_planted = m_engine.tree.Changes();
         }
 
@@ -1803,6 +1843,122 @@ namespace
             Report("poses", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
             RunKeys(functions, compared, untested, wrong, runs, abandoned, missing);
             RunNodes(functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // Lines, moving boxes and boxes at rest against every mesh that something can run into.
+        void RunLines(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            struct Case
+            {
+                Native::Vector start, end, extent;
+                uint32_t flags = 0;
+                bool found = false;
+                Native::LineHit hit;
+            };
+            constexpr size_t kCases = 40;
+            for (const bool whole : { true, false }) // a line or a box that moves, a box at rest
+            {
+                uint32_t good = 0, bad = 0, left = 0, round = 0;
+                uint64_t met = 0;
+                std::map<std::string, uint32_t> reasons;
+                for (const auto& [box, place] : m_places)
+                {
+                    ScriptObject& component = *place;
+                    if (!m_program.IsA(component.type->id, m_program.Find(u"Engine.StaticMeshComponent")))
+                        continue;
+                    for (uint32_t i = 0; i < (m_rounds + 9) / 10; i++)
+                    {
+                        g_runs++;
+                        g_running = whole ? "lines" : "boxes";
+                        g_arena = kArena;
+                        m_random.seed(round + 1);
+                        std::vector<Case> cases(kCases);
+                        const auto number = [&](float low, float high) { return low + (high - low) * (float(Pick(10001)) / 10000.0f); };
+                        for (Case& c : cases)
+                        {
+                            const auto somewhere = [&] {
+                                const auto one = [&](float middle, float half) { return middle + number(-1.3f, 1.3f) * (half + 5.0f); };
+                                return Native::Vector{ one(box.centre.x, box.extent.x), one(box.centre.y, box.extent.y), one(box.centre.z, box.extent.z) };
+                            };
+                            c.start = c.end = somewhere();
+                            if (const uint32_t kind = Pick(8); kind == 0)
+                                (Pick(2) ? c.end.z : c.end.x) += number(-300.0f, 300.0f);
+                            else if (kind == 1)
+                                c.end.y += number(-1.0f, 1.0f);
+                            else
+                                c.end = somewhere();
+                            if (whole ? Pick(2) != 0 : Pick(10) != 0)
+                                c.extent = Pick(2) ? Native::Vector{ number(1.0f, 60.0f), number(1.0f, 60.0f), number(1.0f, 100.0f) } : Native::Vector{ 34.0f, 34.0f, 80.0f };
+                            c.flags = 0x20DF & ~0x100u;
+                            for (const uint32_t flag : { 0x200u, 0x20000u, 0x80000u, 0x100u })
+                                if (Pick(3) == 0)
+                                    c.flags |= flag;
+                        }
+                        const auto native = [&] {
+                            for (Case& c : cases)
+                                c.found = whole ? Native::ComponentLine(m_machine, m_engine, component, c.start, c.end, c.extent, c.flags, c.hit) : Native::ComponentOverlaps(m_machine, m_engine, component, c.start, c.extent, c.flags, &c.hit);
+                        };
+                        uint32_t block = 0;
+                        const uint32_t at = m_to_guest.at(&component);
+                        constexpr uint32_t kSize = 128;
+                        const auto original = [&]() -> uint32_t {
+                            block = Allocate(kSize * kCases);
+                            std::memset(GuestMemory::Base() + block, 0, kSize * kCases);
+                            for (uint32_t k = 0; k < kCases; k++)
+                            {
+                                const uint32_t to = block + k * kSize;
+                                const auto put_vector = [](uint32_t there, const Native::Vector& v) { Write32(there, std::bit_cast<uint32_t>(v.x)), Write32(there + 4, std::bit_cast<uint32_t>(v.y)), Write32(there + 8, std::bit_cast<uint32_t>(v.z)); };
+                                const Case& c = cases[k];
+                                put_vector(to + 80, c.start), put_vector(to + 92, c.end), put_vector(to + 104, c.extent);
+                                Write32(to + 32, 0x3F800000), Write32(to + 36, ~0u), Write32(to + 68, ~0u);
+                                PPCContext& ctx = NewContext();
+                                ctx.r3.u64 = at, ctx.r4.u64 = to;
+                                if (whole)
+                                    ctx.r5.u64 = to + 92, ctx.r6.u64 = to + 80, ctx.r7.u64 = to + 104, ctx.r8.u64 = c.flags;
+                                else
+                                    ctx.r5.u64 = to + 80, ctx.r6.u64 = to + 104, ctx.r7.u64 = c.flags;
+                                if (const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(at) + (whole ? 392 : 388)))))
+                                    return failed;
+                                Write32(to + 116, ctx.r3.u32);
+                            }
+                            return 0;
+                        };
+                        std::string why;
+                        const int outcome = Both(whole ? "lines" : "boxes", "round " + std::to_string(round), component, round, why, native, original, [&](const Check&, const Differ& differ) {
+                            for (uint32_t k = 0; k < kCases; k++)
+                            {
+                                const uint32_t to = block + k * kSize;
+                                const Case& c = cases[k];
+                                const auto text = [](uint32_t bits) { return std::format("{:08X} {}", bits, std::bit_cast<float>(bits)); };
+                                const std::string shown = std::format("case {} flags {:X} extent {} {} {}", k, c.flags, c.extent.x, c.extent.y, c.extent.z);
+                                const bool found = Read32(to + 116) == 0;
+                                if (found != c.found)
+                                    differ(shown, found ? "a hit, time " + text(Read32(to + 32)) : "none", c.found ? "a hit, time " + text(std::bit_cast<uint32_t>(c.hit.time)) : "none");
+                                if (!found || !c.found)
+                                    continue;
+                                met++;
+                                const float numbers[] = { c.hit.location.x, c.hit.location.y, c.hit.location.z, c.hit.normal.x, c.hit.normal.y, c.hit.normal.z, c.hit.time };
+                                for (uint32_t n = 0; n < std::size(numbers); n++)
+                                    if (const uint32_t bits = std::bit_cast<uint32_t>(numbers[n]); Read32(to + 8 + n * 4) != bits)
+                                        differ(shown + " number " + std::to_string(n), text(Read32(to + 8 + n * 4)), text(bits));
+                                ScriptObject* const objects[] = { c.hit.actor, c.hit.material, c.hit.phys_material, c.hit.component };
+                                const uint32_t offsets[] = { 4, 40, 44, 48 };
+                                if ((Read32(to + 72) != 0) != c.hit.inside)
+                                    differ(shown + " starts inside", std::to_string(Read32(to + 72)), std::to_string(c.hit.inside));
+                                for (size_t n = 0; n < 4; n++)
+                                    if (ObjectFrom(to + offsets[n]) != objects[n])
+                                        differ(shown + " object " + std::to_string(n), std::to_string(Read32(to + offsets[n])), objects[n] ? Plain(objects[n]->path) : "none");
+                            }
+                        });
+                        round++;
+                        good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                        if (outcome < 0)
+                            reasons[why]++;
+                    }
+                }
+                std::printf("%s met a mesh %llu times\n", whole ? "lines" : "boxes", static_cast<unsigned long long>(met));
+                Report(whole ? "lines" : "boxes", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+            }
         }
 
         // Every stored animation: some of its tracks at a few moments.

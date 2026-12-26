@@ -117,6 +117,29 @@ namespace Native
         m_root = {};
     }
 
+    void CollisionTree::Arrange(const Layout& layout)
+    {
+        m_changes++;
+        m_root = {};
+        for (auto& [component, item] : m_items)
+            item->nodes.clear();
+        Arrange(m_root, layout);
+    }
+    void CollisionTree::Arrange(Node& node, const Layout& layout)
+    {
+        for (const ScriptObject* component : layout.here)
+        {
+            Item& item = *m_items.at(component);
+            node.items.push_back(&item);
+            item.nodes.push_back(&node);
+        }
+        if (layout.children.empty())
+            return;
+        node.children = std::make_unique<std::array<Node, 8>>();
+        for (size_t i = 0; i < 8; i++)
+            Arrange((*node.children)[i], layout.children.at(i));
+    }
+
     void CollisionTree::Take(Item& item)
     {
         for (Node* node : item.nodes)

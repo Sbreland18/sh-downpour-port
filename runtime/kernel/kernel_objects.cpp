@@ -779,13 +779,21 @@ namespace Kernel
     void WhileAllThreadsStop(const std::function<void()>& what)
     {
         std::lock_guard lock(g_table_mutex);
-        for (const auto& [id, t] : g_threads)
-            if (t->host)
-                t->host->Suspend();
+        std::vector<Thread*> stopped;
+        {
+            // Under the lock, so that no thread stops while it holds it. One that the game has stopped already is left alone: off Windows a
+            // thread's stops are not counted, and our resume would wake it.
+            std::lock_guard dispatch(g_dispatch);
+            for (const auto& [id, t] : g_threads)
+                if (t->host && t->host_suspends == 0)
+                {
+                    t->host->Suspend();
+                    stopped.push_back(t.get());
+                }
+        }
         what();
-        for (const auto& [id, t] : g_threads)
-            if (t->host)
-                t->host->Resume();
+        for (Thread* t : stopped)
+            t->host->Resume();
     }
 
     uint32_t StartRuntimeThread(const char* name, std::function<void(PPCContext&, uint8_t*)> body)

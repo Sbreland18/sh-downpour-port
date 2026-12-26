@@ -174,7 +174,7 @@ int main()
         // A mesh without bones, with bodies made for it
         ScriptObject &plain = component(u"Engine.StaticMeshComponent"), &mesh = make(u"Engine.StaticMesh"), &shape = make(u"Engine.KMeshProps");
         in(plain, u"StaticMesh") = &mesh;
-        state.meshes[&mesh] = { false, false, false, 0, true, { { {}, { 10, 10, 10 } }, 17.0f }, &shape };
+        state.meshes[&mesh] = { false, false, false, true, { { {}, { 10, 10, 10 } }, 17.0f }, &shape };
         put(cart, u"Components", &plain);
         at(cart, u"Location") = { 100, 0, 0 };
         AttachComponent(machine, state, plain, &cart, ActorToWorld(machine, cart));

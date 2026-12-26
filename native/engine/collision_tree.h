@@ -43,6 +43,14 @@ namespace Native
         void Clear();
         uint64_t Changes() const { return m_changes; } // goes up with each
 
+        // Who sits where, which depends on all that came and left before. For a tree that has to be as another one is.
+        struct Layout
+        {
+            std::vector<const ScriptObject*> here;
+            std::vector<Layout> children; // none or eight
+        };
+        void Arrange(const Layout& layout); // the components must be in the tree already
+
         // The components whose boxes a line meets, roughly from its start on. `test` gives the time (0 start, 1 end) at which the line really
         // meets one; what lies behind the nearest so far is left out. True ends the search in that cube.
         struct Answer
@@ -87,6 +95,7 @@ namespace Native
         };
 
         static int Children(const Cube& cube, const Vector& low, const Vector& high, std::array<int, 8>& list);
+        void Arrange(Node& node, const Layout& layout);
         void Take(Item& item);
         void PutInOne(Node& node, Item& item, const Cube& cube, std::vector<Item*>& moved);
         bool PutInAll(Node& node, Item& item, const Cube& cube, std::vector<Item*>& moved);
