@@ -566,12 +566,17 @@ functions = [
     "823A6148", # AActor::IsPendingKill
     "82B2C320", # EntityBase, function 380
     "82ACE248", # SHMapEntity, function 908
+    "82B181F0", # SmashableActor, function 908
+    "82B184B8", # it is broken
+    "82C32C88", # SHUVLightActor, function 380
+    "82C32B48", # its events
+    "82C687F0", # SHNavigationPointDoor, function 380
     "825BEAB8", # FractureManager, function 456
 ]
 # Partly: AActor::Tick (82606E68), TickAuthoritative (82606190) and TickSpecial (826068A0) stop at actors that another machine moves, at physics
 # other than following a film, at a tick at intervals, and at classes with functions of their own.
 # So do InterpActor (825D2F00) and SkeletalMeshActor (8271BAA0) with something to watch, Emitter (828A6008) and SHTriggerVolume (82C3CD98) with
-# level scripts that wait for them, ActionPoint2 (82B1C8C8) in use, and 825D2E80.
+# level scripts that wait for them, ActionPoint2 (82B1C8C8) in use, 825D2E80, and a thing to smash that was saved (82B18610).
 
 [[subsystem]]
 name = "Event graphs"
@@ -1717,6 +1722,11 @@ functions = [
     "82B29028", # Door.WasSeenByPlayer
     "82B29038", # Door.Check
     "82B290B0", # Door.Peek
+    "82B28BD0", # its frame
+    "82C68B90", # what squeaks: its frame
+    "82C68E08", # its sounds
+    "82C68F00", # how they are at a speed
+    "82C64FF0", # the player's body
     "82B29740", # whether it was open
     "82B297E8", # it is locked
     "82B298B0", # and unlocked
@@ -1734,8 +1744,7 @@ functions = [
     "82B34790",
     "82BFDFA0", # SeqAct_Door
 ]
-# Not yet: what a door does each frame (82B28BD0), beginning to use one (82B2AEE8), the pitch of its
-# sounds (82C69110), what a map shows of it (82B2BEB0, 82B29CE8).
+# Not yet: beginning to use one (82B2AEE8).
 
 [[subsystem]]
 name = "Cameras of a level"

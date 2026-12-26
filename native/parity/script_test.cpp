@@ -346,6 +346,8 @@ namespace
                 RunLooseSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("lights")) && mine())
                 RunLights(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only.starts_with("turns")) && mine())
+                RunTurns(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "frame") && mine())
                 RunFrames(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("solid")) && mine())
@@ -3878,6 +3880,161 @@ namespace
                 }
             }
             m_vectors = false;
+            for (size_t i = 0; i < kWays; i++)
+                Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // Classes with work of their own in each frame, a few frames in a row, in states that the saved moments don't have.
+        void RunTurns(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            enum Way { kDoor, kPlaceAtDoor, kSmashable, kUltraviolet, kWays };
+            static constexpr const char* kNames[] = { "the turns of doors", "the turns of places at doors", "the turns of things to smash", "the turns of things in ultraviolet light" };
+            static constexpr const char16_t* kClasses[] = { u"SHGame.Door", u"SHGame.SHNavigationPointDoor", u"SHGame.SmashableActor", u"SHGame.SHUVLightActor" };
+            uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
+            std::map<std::string, uint32_t> reasons[kWays];
+            const auto is = [&](const ScriptObject& o, const char16_t* cls) { return m_program.IsA(o.type->id, m_program.Find(cls)); };
+            const auto part = [&] { return float(Pick(1001)) * 0.001f; };
+            for (const auto& [address, object] : m_by_address)
+            {
+                if (!object->type || m_world.IsClassDefault(*object) || !m_to_guest.contains(object) || m_to_guest.at(object) != address)
+                    continue;
+                uint32_t way = 0;
+                while (way < kWays && !is(*object, kClasses[way]))
+                    way++;
+                if (way == kWays || (m_only.size() > 6 && std::string(kNames[way]).find(m_only.substr(6)) == std::string::npos))
+                    continue;
+                const uint32_t at = address;
+                for (uint32_t i = 0; i < 4 * m_rounds; i++, round++)
+                {
+                    if (round % g_parts != g_part)
+                        continue;
+                    m_shown = bad[way] ? m_show : 0;
+                    g_running = kNames[way] + std::string(" ") + Plain(object->path);
+                    g_arena = kArena;
+                    std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                    m_random.seed(round);
+                    g_runs++;
+                    ScriptObject& o = *m_machine.Use(object);
+                    std::vector<Put> puts;
+                    const auto put = [&](ScriptObject& to, const char16_t* name) -> std::byte* {
+                        const ObjectVariable& v = *to.type->by_name.at({ m_world.Names().Index(name), 0 });
+                        puts.push_back({ &to, &v, std::make_unique<Block>(v) });
+                        Native::CopyValue(v, puts.back().value->data, to.data + v.offset);
+                        return puts.back().value->data;
+                    };
+                    const auto offset = [&](ScriptObject& of, const char16_t* name) { return m_to_guest.at(&of) + Guest(*of.type->by_name.at({ m_world.Names().Index(name), 0 })).offset; };
+                    const float seconds = i % 2 ? 1.0f / 30.0f : 0.2f * part();
+                    const uint32_t times = 1 + Pick(6);
+                    ScriptObject* squeak = nullptr;
+                    float speeds[6]{}, light[6]{}, visible[6]{};
+                    uint8_t states[6]{};
+                    if (way == kDoor)
+                    {
+                        for (const char16_t* flag : { u"Autoclose", u"IsPeeking", u"AllowPeek", u"OpenToMin", u"AllowClose" })
+                            if (Pick(2))
+                                As<bool>(put(o, flag)) = Pick(flag[0] == u'I' ? 4 : 2) == 1;
+                        As<uint8_t>(put(o, u"WingState")) = uint8_t(Pick(4) ? Pick(2) : Pick(4));
+                        As<float>(put(o, u"AutocloseTimer")) = 0.3f * part(), As<float>(put(o, u"AutocloseTimeout")) = part();
+                        if (Pick(2))
+                            As<float>(put(o, u"AutoCloseDist")) = Pick(8) ? 1000.0f * part() : -1.0f;
+                        const Native::Vector& here = Native::Field<Native::Vector>(m_machine, o, u"Location");
+                        ScriptObject* const first = Native::Field<ScriptObject*>(m_machine, *Native::Steps::WorldInfo(m_engine), u"PawnList");
+                        ScriptObject* const other = m_world.Find(u"SHGame.Default__SHPawn"); // the only other body there
+                        if (first && other && !Native::Field<ScriptObject*>(m_machine, *first, u"NextPawn") && Pick(2))
+                        {
+                            As<ScriptObject*>(put(*first, u"NextPawn")) = other;
+                            As<int32_t>(put(*other, u"Health")) = int32_t(Pick(3));
+                            As<Native::Vector>(put(*other, u"Location")) = { here.x + 1600.0f * (part() - 0.5f), here.y + 1600.0f * (part() - 0.5f), here.z };
+                        }
+                        for (ScriptObject* one = first; one; one = Native::Field<ScriptObject*>(m_machine, *one, u"NextPawn"))
+                        {
+                            if (Pick(3))
+                                As<Native::Vector>(put(*one, u"Location")) = { here.x + 1600.0f * (part() - 0.5f), here.y + 1600.0f * (part() - 0.5f), here.z + 200.0f * (part() - 0.5f) };
+                            if (Pick(3) == 0)
+                                As<int32_t>(put(*one, u"Health")) = int32_t(Pick(3)) - 1;
+                        }
+                        if (squeak = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"SoundEffectDoorPeek")); squeak)
+                        {
+                            for (const char16_t* name : { u"CurrentState", u"DesiredState" })
+                                As<uint8_t>(put(*squeak, name)) = uint8_t(Pick(4));
+                            As<float>(put(*squeak, u"StopTimeInterval")) = 0.2f * part(), As<float>(put(*squeak, u"StopTimer")) = 0.2f * part();
+                            if (Pick(2))
+                                As<float>(put(*squeak, u"ReverseDirPitch")) = part();
+                            const float most = Native::Inside(m_machine, *squeak, u"HighSpeedDefinition").Get<float>(u"MaxSpeed");
+                            for (uint32_t k = 0; k < 6; k++)
+                                speeds[k] = most * (3.0f * part() - 1.5f) * (Pick(2) ? 1.0f : 0.2f), states[k] = uint8_t(Pick(2) ? 255 : 1 + Pick(3));
+                        }
+                    }
+                    if (way == kPlaceAtDoor)
+                    {
+                        if (ScriptObject* door = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"m_Door")))
+                            As<uint8_t>(put(*door, u"WingState")) = uint8_t(Pick(4));
+                        As<bool>(put(o, u"bBlocked")) = Pick(2);
+                    }
+                    if (way == kSmashable)
+                    {
+                        As<int32_t>(put(o, u"CurrentSmashStep")) = int32_t(Pick(7)), As<uint8_t>(put(o, u"State")) = uint8_t(Pick(3));
+                        ScriptObject* const whole = Native::Field<ScriptObject*>(m_machine, o, u"SkeletalMeshComponent");
+                        if (Pick(4) == 0)
+                            As<ScriptObject*>(put(o, u"SkeletalMeshComponentDestroyed")) = nullptr;
+                        else if (ScriptObject* pieces = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"SkeletalMeshComponentDestroyed")); pieces && whole && Pick(2))
+                            As<ScriptObject*>(put(*pieces, u"SkeletalMesh")) = Native::Field<ScriptObject*>(m_machine, *whole, u"SkeletalMesh");
+                    }
+                    if (way == kUltraviolet)
+                    {
+                        ScriptArray& events = As<ScriptArray>(put(o, u"GeneratedEvents"));
+                        ScriptObject* const event = m_world.Find(u"SHGame.Default__SeqEvent_UVLightObjectVisible"); // the only one there
+                        Native::ResizeArray(*o.type->by_name.at({ m_world.Names().Index(u"GeneratedEvents"), 0 })->element, events, 2);
+                        reinterpret_cast<ScriptObject**>(events.data)[Pick(2)] = event;
+                        As<float>(put(*event, u"PercentVisible")) = 100.0f * part(), As<float>(put(*event, u"TimeToTriggerEvent")) = 0.1f * part(), As<float>(put(*event, u"TimeVisible")) = 0.1f * part();
+                        const auto& graphs = m_live[m_program.Find(u"Engine.Sequence")];
+                        if (!graphs.empty())
+                            As<ScriptObject*>(put(*event, u"ParentSequence")) = graphs[Pick(uint32_t(graphs.size()))];
+                        As<bool>(put(o, u"bTriggered")) = Pick(4) == 0;
+                        for (uint32_t k = 0; k < 6; k++)
+                            light[k] = Pick(5) ? part() : 0.0002f * part(), visible[k] = part();
+                    }
+                    const auto native = [&] {
+                        PutNatively(puts);
+                        for (uint32_t k = 0; k < times; k++)
+                        {
+                            if (squeak)
+                            {
+                                Native::Field<float>(m_machine, *squeak, u"DesiredSpeed") = speeds[k];
+                                if (states[k] != 255)
+                                    Native::Field<uint8_t>(m_machine, *squeak, u"DesiredState") = states[k];
+                            }
+                            if (way == kUltraviolet)
+                                Native::Field<float>(m_machine, o, u"UVLightIntensity") = light[k], Native::Field<float>(m_machine, o, u"UVLightVisibility") = visible[k];
+                            Native::TickActor(m_machine, m_engine, o, seconds);
+                        }
+                    };
+                    const auto original = [&]() -> uint32_t {
+                        PutInOriginal(puts);
+                        uint32_t failed = 0;
+                        for (uint32_t k = 0; k < times && !failed; k++)
+                        {
+                            if (squeak)
+                            {
+                                Write32(offset(*squeak, u"DesiredSpeed"), std::bit_cast<uint32_t>(speeds[k]));
+                                if (states[k] != 255)
+                                    *(GuestMemory::Base() + offset(*squeak, u"DesiredState")) = states[k];
+                            }
+                            if (way == kUltraviolet)
+                                Write32(offset(o, u"UVLightIntensity"), std::bit_cast<uint32_t>(light[k])), Write32(offset(o, u"UVLightVisibility"), std::bit_cast<uint32_t>(visible[k]));
+                            PPCContext& ctx = NewContext();
+                            ctx.r3.u64 = at, ctx.f1.f64 = double(seconds), ctx.r5.u64 = 2;
+                            failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(at) + 380)));
+                        }
+                        return failed;
+                    };
+                    std::string why;
+                    const int outcome = Both(kNames[way], std::to_string(times) + " times", o, round, why, native, original, nullptr);
+                    good[way] += outcome == 1, bad[way] += outcome == 0, left[way] += outcome < 0;
+                    if (outcome < 0)
+                        reasons[way][why]++;
+                }
+            }
             for (size_t i = 0; i < kWays; i++)
                 Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
         }

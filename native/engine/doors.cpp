@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <tuple>
+#include <utility>
 
 namespace Native
 {
@@ -257,15 +259,21 @@ namespace Native
             return IsInRange(range, there, {}, ahead, true);
         }
 
+        // 82C64FF0: the first player's body
+        ScriptObject* Player(ScriptMachine& m, EngineState& state)
+        {
+            for (ScriptObject* one : Players(m, state))
+                if (ScriptObject* person = As(m, Field<ScriptObject*>(m, *one, u"Pawn"), u"SHGame.SHPawn"))
+                    return person;
+            return nullptr;
+        }
+
         // 82B28DA0: whether the player could do something with it
         bool CanInteract(ScriptMachine& m, EngineState& state, ScriptObject& door)
         {
             const auto may = [&](const char16_t* what) { return Field<bool>(m, door, what); };
             const auto near_by = [&] {
-                ScriptObject* person = nullptr; // 82C64FF0
-                for (ScriptObject* one : Players(m, state))
-                    if (!person)
-                        person = As(m, Field<ScriptObject*>(m, *one, u"Pawn"), u"SHGame.SHPawn");
+                ScriptObject* const person = Player(m, state);
                 return IsAtHandle(m, state, door, Field<Vector>(m, person ? *person : door, u"Location"));
             };
             if (Field<ScriptObject*>(m, door, u"m_CurrInteraction") || (may(u"AllowCheck") && !may(u"WasChecked")))
@@ -379,6 +387,120 @@ namespace Native
             Field<bool>(m, door, u"IsPeeking") = false;
         }
 
+        // What squeaks while somebody moves it: one sound for each kind of speed
+        enum Squeak : uint8_t
+        {
+            kSilent = 1,
+            kEnding,
+            kSqueaks,
+        };
+        constexpr const char16_t* kSqueaks_[] = { u"HighSpeedSound", u"LowSpeedSound" };
+        bool IsHeard(ScriptMachine& m, ScriptObject& sound) { return Field<bool>(m, sound, u"bWasPlaying") && !Field<bool>(m, sound, u"bFinished"); }
+
+        // 82C68F00
+        void SqueakAt(ScriptMachine& m, EngineState& state, ScriptObject& squeak, float speed)
+        {
+            const float pitch = speed < 0.0f ? Field<float>(m, squeak, u"ReverseDirPitch") : 1.0f;
+            speed = std::fabs(speed);
+            for (const auto& [name, definition, only_below] : { std::tuple(u"HighSpeedSound", u"HighSpeedDefinition", false), std::tuple(u"LowSpeedSound", u"LowSpeedDefinition", true) })
+            {
+                ScriptObject* const sound = m.Use(Field<ScriptObject*>(m, squeak, name));
+                const Members d = Inside(m, squeak, definition);
+                const float least = d.Get<float>(u"MinSpeed"), most = d.Get<float>(u"MaxSpeed");
+                if (speed < least || (only_below && speed > most))
+                {
+                    if (sound && IsHeard(m, *sound))
+                        HaltSound(m, state, *sound);
+                    continue;
+                }
+                if (!sound)
+                    continue;
+                const float part = ((speed < most ? speed : most) - least) / (most - least);
+                const auto between = [&](const char16_t* from, const char16_t* to) { return MulAdd(d.Get<float>(to) - d.Get<float>(from), part, d.Get<float>(from)); };
+                Field<float>(m, *sound, u"PitchMultiplier") = between(u"MinPitch", u"maxPitch") * pitch;
+                Field<float>(m, *sound, u"VolumeMultiplier") = between(u"MinVolume", u"MaxVolume");
+                if (!IsHeard(m, *sound))
+                    StartSound(m, state, *sound);
+            }
+        }
+
+        // 82C68B90
+        void TickSqueak(ScriptMachine& m, EngineState& state, ScriptObject& squeak, float seconds)
+        {
+            uint8_t &now = Field<uint8_t>(m, squeak, u"CurrentState"), &next = Field<uint8_t>(m, squeak, u"DesiredState");
+            float &speed = Field<float>(m, squeak, u"CurrentSpeed"), &left = Field<float>(m, squeak, u"StopTimer");
+            const auto fade = [&] {
+                for (const char16_t* name : kSqueaks_)
+                    if (ScriptObject* sound = m.Use(Field<ScriptObject*>(m, squeak, name)))
+                        FadeSoundOut(m, state, *sound, 0.1f, 0.0f);
+            };
+            const auto go = [&] { SqueakAt(m, state, squeak, speed = Field<float>(m, squeak, u"DesiredSpeed")); };
+            if (next != now)
+            {
+                if (next == kSqueaks)
+                {
+                    for (const auto& [name, cue] : { std::pair(u"HighSpeedSound", u"HighSpeedSoundCue"), std::pair(u"LowSpeedSound", u"LowSpeedSoundCue") })
+                        if (ScriptObject*& sound = Field<ScriptObject*>(m, squeak, name); !sound) // 82C68E08
+                        {
+                            ScriptObject* made = MakeSound(m, state, Field<ScriptObject*>(m, squeak, cue), Field<ScriptObject*>(m, squeak, u"Owner"), false, true);
+                            if (made)
+                                for (const char16_t* flag : { u"bUseOwnerLocation", u"bStopWhenOwnerDestroyed", u"bAllowSpatialization" })
+                                    Field<bool>(m, *made, flag) = true;
+                            else
+                                m.Warn("a door that squeaks without a sound");
+                            Field<ScriptObject*>(m, squeak, name) = made;
+                        }
+                    go();
+                }
+                else if (next == kEnding)
+                    left = Field<float>(m, squeak, u"StopTimeInterval");
+                else if (next == kSilent)
+                    fade(), speed = 0.0f;
+                now = next;
+            }
+            else if (now == kSqueaks)
+                go();
+            else if (now == kEnding)
+            {
+                left -= seconds;
+                if (left > 0.0f)
+                    return;
+                left = 0.0f;
+                fade();
+                now = next = kSilent;
+            }
+            else if (now == kSilent)
+            {
+                const auto over = [&](const char16_t* name) {
+                    ScriptObject* sound = m.Use(Field<ScriptObject*>(m, squeak, name));
+                    return sound && !IsHeard(m, *sound);
+                };
+                if (over(kSqueaks_[0]) || over(kSqueaks_[1]))
+                    for (const char16_t* name : kSqueaks_)
+                        if (ScriptObject* sound = Field<ScriptObject*>(m, squeak, name))
+                        {
+                            HaltSound(m, state, *sound);
+                            DetachFromAny(m, state, *sound);
+                            Field<ScriptObject*>(m, squeak, name) = nullptr;
+                        }
+            }
+        }
+
+        // 82B93FB0, as a door asks: whether somebody else who lives is within a distance
+        bool IsSomebodyNear(ScriptMachine& m, const EngineState& state, const Vector& place, const ScriptObject* but, float distance)
+        {
+            for (ScriptObject* one = Field<ScriptObject*>(m, *WorldInfo(state), u"PawnList"); one; one = Field<ScriptObject*>(m, *one, u"NextPawn"))
+            {
+                const Vector at = Field<Vector>(m, *one, u"Location");
+                const float x = at.x - place.x, y = at.y - place.y, z = at.z - place.z;
+                if (one == but || (MulAdd(y, y, MulAdd(z, z, x * x)) > distance * distance && distance != -1.0f))
+                    continue;
+                if (Is(m, *one, u"SHGame.SHPawn") && Field<int32_t>(m, *one, u"Health") > 0)
+                    return true;
+            }
+            return false;
+        }
+
         constexpr const char16_t* kSaved[] = { u"UsedByPlayer", u"AllowCheck", u"AllowPeek", u"AllowOpen", u"AllowClose", u"AllowLock", u"AllowUnlock", u"OpenToMin" };
 
         ScriptObject& SavedIn(ScriptMachine& m, ScriptObject* what)
@@ -412,6 +534,33 @@ namespace Native
                 PutAtEnd(m, state, *mesh, *list, (IsOpen(m, door) ? kOpens : kStaysClosed) + Side(m, door));
         }
     }
+
+    void TickDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, float seconds)
+    {
+        ScriptObject* const squeak = m.Use(Field<ScriptObject*>(m, door, u"SoundEffectDoorPeek"));
+        if (!squeak)
+            throw NotWritten("a door without what squeaks");
+        TickSqueak(m, state, *squeak, seconds);
+        if (Field<bool>(m, door, u"IsPeeking")) // whoever looks through it says how fast it moves, each frame anew
+        {
+            m.Warn("a door that is looked through");
+            Field<float>(m, *squeak, u"DesiredSpeed") = 0.0f;
+            return;
+        }
+        if (!Field<bool>(m, door, u"Autoclose") || !IsOpen(m, door))
+            return;
+        ScriptObject* const player = Player(m, state);
+        float& left = Field<float>(m, door, u"AutocloseTimer");
+        if (!player || (left -= seconds) > 0.0f)
+            return;
+        const Vector &here = Field<Vector>(m, door, u"Location"), &there = Field<Vector>(m, *player, u"Location");
+        const float x = here.x - there.x, y = here.y - there.y, z = here.z - there.z, distance = Field<float>(m, door, u"AutoCloseDist");
+        if (!(MulAdd(y, y, MulAdd(z, z, x * x)) < distance * distance) && !IsSomebodyNear(m, state, here, player, distance) && Close(m, state, door))
+            Move(m, state, door, kCloses + Side(m, door));
+        left = Field<float>(m, door, u"AutocloseTimeout");
+    }
+
+    bool IsDoorOpen(ScriptMachine& m, ScriptObject& door) { return IsOpen(m, door); }
 
     void SwitchDoors(ScriptMachine& m, EngineState& state, ScriptObject& op)
     {

@@ -1188,6 +1188,8 @@ namespace Native
     }
 
     // 826D63B8 (function 380 of a graph)
+    bool Steps::ActivateEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor) { return Steps::CheckActivate(m, state, event, &actor, nullptr, false, nullptr, false); }
+
     // 826D9860, 826D96F0, 82BFEF70
     void Steps::RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output)
     {

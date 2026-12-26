@@ -1,8 +1,10 @@
 // What time does to an actor: its Tick event, the code of its state and what that waits for, its timers, and its end.
 
 #include "components.h"
+#include "doors.h"
 #include "films.h"
 #include "fields.h"
+#include "sequences.h"
 
 #include <algorithm>
 
@@ -262,11 +264,69 @@ namespace Native
             return true;
         }
 
-        // 82B2C320 and its function 908
-        void TickEntity(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+        // 82B181F0: what the player breaks in steps
+        void TickSmashable(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
-            Refuse(m, actor, { u"SHGame.Door", u"SHGame.EdgeActor_Fall", u"SHGame.PushableObject", u"SHGame.SmashableActor", u"SHGame.ObjectCaster", u"SHGame.Radio", u"SHGame.TalkPrompt" }, "the tick of a thing to use");
-            if (Is(m, actor, u"SHGame.ActionPoint2")) // 82B1C8C8
+            constexpr uint8_t kBroken = 2;
+            uint8_t& now = Field<uint8_t>(m, actor, u"State");
+            if (Field<int32_t>(m, actor, u"CurrentSmashStep") >= Field<int32_t>(m, actor, u"SmashStepsCount") && now != kBroken) // 82B184B8
+            {
+                ScriptObject* const pieces = Field<ScriptObject*>(m, actor, u"SkeletalMeshComponentDestroyed");
+                const bool shows = pieces && Field<ScriptObject*>(m, *pieces, u"SkeletalMesh");
+                if (shows)
+                {
+                    if (ScriptObject* whole = Field<ScriptObject*>(m, actor, u"SkeletalMeshComponent"))
+                        DetachFrom(m, state, actor, *whole);
+                    AttachToActor(m, state, actor, Field<ScriptObject*>(m, actor, u"SkeletalMeshComponentDestroyed"));
+                }
+                Field<ScriptObject*>(m, actor, u"CollisionComponent") = nullptr;
+                Field<bool>(m, actor, u"bCollideActors") = Field<bool>(m, actor, u"bCollideWorld") = shows;
+                now = kBroken;
+            }
+            if (Field<ScriptObject*>(m, actor, u"SaveDataTmp")) // 82B18610
+                throw NotWritten("a thing to smash that was saved");
+        }
+
+        // 82C32B48: what only shows in ultraviolet light tells its events when it was lit well for long enough
+        void TickUltraviolet(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+        {
+            bool& told = Field<bool>(m, actor, u"bTriggered");
+            const float &light = Field<float>(m, actor, u"UVLightIntensity");
+            if (double(light) < 0.0001)
+            {
+                told = false;
+                return;
+            }
+            if (told)
+                return;
+            const ScriptArray& events = Field<ScriptArray>(m, actor, u"GeneratedEvents");
+            for (int32_t i = 0; i < events.count; i++)
+            {
+                ScriptObject* e = At(events, i);
+                if (!e || !Is(m, *e, u"SHGame.SeqEvent_UVLightObjectVisible"))
+                    continue;
+                float& seen = Field<float>(m, *e, u"TimeVisible");
+                if (!(light > 0.0f) || !(Field<float>(m, actor, u"UVLightVisibility") > Field<float>(m, *e, u"PercentVisible") * 0.01f))
+                    seen = 0.0f;
+                else if (seen < Field<float>(m, *e, u"TimeToTriggerEvent"))
+                    seen += seconds;
+                else
+                {
+                    Steps::ActivateEvent(m, state, *e, actor);
+                    told = true;
+                }
+            }
+        }
+
+        // 82B2C320 and its function 908
+        void TickEntity(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+        {
+            Refuse(m, actor, { u"SHGame.EdgeActor_Fall", u"SHGame.PushableObject", u"SHGame.ObjectCaster", u"SHGame.Radio", u"SHGame.TalkPrompt" }, "the tick of a thing to use");
+            if (Is(m, actor, u"SHGame.Door"))
+                TickDoor(m, state, actor, seconds);
+            else if (Is(m, actor, u"SHGame.SmashableActor"))
+                TickSmashable(m, state, actor);
+            else if (Is(m, actor, u"SHGame.ActionPoint2")) // 82B1C8C8
             {
                 if (Field<int32_t>(m, actor, u"m_ActiveCompIndex") != -1)
                     throw NotWritten("the tick of an action in use");
@@ -300,14 +360,21 @@ namespace Native
     {
         Refuse(m, actor,
                { u"Engine.Controller", u"Engine.Pawn", u"Engine.RB_Thruster", u"GameFramework.GameCrowdAgent", u"GameFramework.GameCrowdPopulationManager", u"IpDrv.InternetLink", u"OurGameFramework.EmitterSound",
-                 u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHGameInfo", u"SHGame.SHNavigationPointDoor", u"SHGame.SHPointLightSpawnable", u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker",
-                 u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSceneRainActor", u"SHGame.SHSunActor", u"SHGame.SHUVLightActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume", u"SHGame.SHMaterialModifyingVolume",
+                 u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHGameInfo", u"SHGame.SHPointLightSpawnable", u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker",
+                 u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSceneRainActor", u"SHGame.SHSunActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume", u"SHGame.SHMaterialModifyingVolume",
                  u"SHGame.SHRainOcclusionActor", u"SHGame.SHShowerVolume", u"SHGame.SHMenuFluidSurfaceActor", u"SHGame.SHVolumetricActor", u"SHGame.SHFlamableActorBase", u"SHGame.SHFlamableActor" },
                "the tick of a class");
         if (!Tick(m, state, actor, seconds))
             return false;
         if (Is(m, actor, u"SHGame.EntityBase"))
-            TickEntity(m, state, actor);
+            TickEntity(m, state, actor, seconds);
+        else if (Is(m, actor, u"SHGame.SHUVLightActor")) // 82C32C88
+            TickUltraviolet(m, state, actor, seconds);
+        else if (Is(m, actor, u"SHGame.SHNavigationPointDoor")) // 82C687F0
+        {
+            if (ScriptObject* door = m.Use(Field<ScriptObject*>(m, actor, u"m_Door")))
+                Field<bool>(m, actor, u"bBlocked") = !IsDoorOpen(m, *door);
+        }
         else if (Is(m, actor, u"SHGame.SHTriggerVolume")) // 82C3CD98
         {
             if (ScriptObject* director = Field<ScriptObject*>(m, actor, u"m_Director"))

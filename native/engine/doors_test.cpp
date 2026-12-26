@@ -49,8 +49,9 @@ namespace
 
         const int32_t actor = t.Class("Actor", root, with({ One("Owner", root), Of("Location", place), Of("Rotation", turns), Of("DrawScale3D", place), Of("PrePivot", place), t.Things("Components"), t.Things("AllComponents"), t.Things("GeneratedEvents") },
                                                          { "bStatic", "bTickIsDisabled", "bDeleteMe" }, { "DrawScale" }));
-        t.Class("WorldInfo", actor, { Flag("bBegunPlay"), Byte("NetMode"), One("Game", root), One("ControllerList", root), Real("TimeSeconds") });
-        t.Class("Pawn", actor, {}), t.Class("PlayerController", t.Class("Controller", actor, { One("Pawn", root), One("NextController", root), Flag("bIsPlayer") }), {});
+        t.Class("WorldInfo", actor, { Flag("bBegunPlay"), Byte("NetMode"), One("Game", root), One("ControllerList", root), Real("TimeSeconds"), One("PawnList", root) });
+        t.Class("GameEngine", root, { Flag("bUseSound"), t.Things("GamePlayers") });
+        t.Class("Pawn", actor, { One("NextPawn", root), Whole("Health") }), t.Class("PlayerController", t.Class("Controller", actor, { One("Pawn", root), One("NextController", root), Flag("bIsPlayer") }), {});
 
         const std::vector<Member> in_world = with({ One("Owner", root), Whole("Scene") }, { "bAttached", "bNeedsReattach", "bNeedsUpdateTransform" });
         const int32_t component = t.Class("ActorComponent", root, in_world);
@@ -69,9 +70,9 @@ namespace
         t.Class("SoundCue", root, { One("FirstNode", root), Whole("MaxConcurrentPlayCount"), Whole("CurrentPlayCount") });
         t.Class("AudioComponent", component, with({ One("SoundCue", root), One("CueFirstNode", root), One("LastOwner", root), One("CurrentNotifyBufferFinishedHook", root), t.Things("InstanceParameters"), t.Things("WaveInstances"), t.Things("SoundNodeData"), Of("Location", place),
                                                        Of("ComponentLocation", place), Of("LastUpdateTime", number), { "__OnAudioFinished__Delegate", "DelegateProperty" } },
-                                                    { "bUseOwnerLocation", "bAutoPlay", "bAutoDestroy", "bStopWhenOwnerDestroyed", "bWasPlaying", "bFinished", "bWasOccluded", "bIsUISound" },
+                                                    { "bUseOwnerLocation", "bAutoPlay", "bAutoDestroy", "bStopWhenOwnerDestroyed", "bWasPlaying", "bFinished", "bWasOccluded", "bIsUISound", "bAllowSpatialization" },
                                                     { "PlaybackTime", "LastOcclusionCheckTime", "OcclusionCheckInterval", "FadeInStartTime", "FadeInStopTime", "FadeInTargetVolume", "FadeOutStartTime", "FadeOutStopTime", "FadeOutTargetVolume", "AdjustVolumeStartTime",
-                                                      "AdjustVolumeStopTime", "AdjustVolumeTargetVolume", "CurrAdjustVolumeTargetVolume", "SourceInteriorVolume", "SourceInteriorLPF", "CurrentInteriorVolume", "CurrentInteriorLPF" }));
+                                                      "AdjustVolumeStopTime", "AdjustVolumeTargetVolume", "CurrAdjustVolumeTargetVolume", "SourceInteriorVolume", "SourceInteriorLPF", "CurrentInteriorVolume", "CurrentInteriorLPF", "PitchMultiplier", "VolumeMultiplier" }));
 
         const int32_t follow = t.Structure("SeqOpOutputInputLink", { One("LinkedOp", root), Whole("InputLinkIdx") });
         const int32_t input = t.Structure("SeqOpInputLink", { Flag("bHasImpulse"), Flag("bDisabled"), One("LinkedOp", root), Real("ActivateDelay") }), output = t.Structure("SeqOpOutputLink", { t.List("Links", "StructProperty", follow), Text("LinkDesc"), Flag("bHasImpulse"), Flag("bDisabled") });
@@ -95,14 +96,16 @@ namespace
         const int32_t place = t.Structure("Vector", { Real("X"), Real("Y"), Real("Z") }), colour = t.Structure("Color", { Byte("B"), Byte("G"), Byte("R"), Byte("A") }), two = t.Structure("Vector2D", { Real("X"), Real("Y") });
         const int32_t guid = t.Structure("Guid", { Whole("A"), Whole("B"), Whole("C"), Whole("D") });
         t.Class("SHPawn", m.Import("Engine", "Pawn"), {}), t.Class("SHInteraction", anything, { One("m_Instigator", anything) });
-        t.Class("SfxDoorSqueakEffect", anything, { Of("HighSpeedDefinition", t.Structure("SqueakEffectDefinition", { Real("MaxSpeed") })), Real("CurrentSpeed"), Real("DesiredSpeed"), Byte("CurrentState"), Byte("DesiredState"), Real("StopTimeInterval") });
+        const int32_t speeds = t.Structure("SqueakEffectDefinition", { Real("MinSpeed"), Real("MinVolume"), Real("MinPitch"), Real("MaxSpeed"), Real("MaxVolume"), Real("maxPitch") });
+        t.Class("SfxDoorSqueakEffect", anything, { Of("HighSpeedDefinition", speeds), Of("LowSpeedDefinition", speeds), One("HighSpeedSound", anything), One("LowSpeedSound", anything), One("HighSpeedSoundCue", anything), One("LowSpeedSoundCue", anything), One("Owner", anything),
+                                                  Real("CurrentSpeed"), Real("DesiredSpeed"), Byte("CurrentState"), Byte("DesiredState"), Real("StopTimeInterval"), Real("StopTimer"), Real("ReverseDirPitch") });
 
         std::vector<Member> own{ One("m_CurrInteraction", anything), Byte("WingState"), Byte("LockState"), One("SkeletalMeshComponent", anything), One("SoundEffectDoorPeek", anything), Named("NodeName"), Of("DirCenter", place), Of("DirNormal", place), Whole("DoorBoneIndex") };
         for (const char* n : { "AllowCheck", "AllowPeek", "AllowOpen", "AllowClose", "AllowLock", "AllowUnlock", "WasChecked", "PlayerInteracted", "OpenToMin", "UsedByPlayer", "PeekingForward", "IsPeeking", "Autoclose" })
             own.push_back(Flag(n));
         for (const char* n : { "AudioComponent", "AudioComponentClose", "AudioComponentLatch", "AudioComponentRelease", "SoundLatch", "SoundRelease", "SoundClose", "SoundLock", "SoundUnlock" })
             own.push_back(One(n, anything));
-        for (const char* n : { "AnimationProgress", "AutocloseTimeout", "AutocloseTimer", "TimeNotifyPlayDoorClose", "TimeNotifyPlayDoorLatch", "LastAnimTime" })
+        for (const char* n : { "AnimationProgress", "AutocloseTimeout", "AutocloseTimer", "AutoCloseDist", "TimeNotifyPlayDoorClose", "TimeNotifyPlayDoorLatch", "LastAnimTime" })
             own.push_back(Real(n));
         const int32_t door = m.Add("Class", "Door", 0);
         std::vector<std::pair<const char*, int32_t>> functions;
@@ -475,7 +478,78 @@ int main()
         byte(squeak, u"CurrentState") = 2, byte(squeak, u"DesiredState") = 9;
         call(door, u"StopPeeking");
         Expect(slowly == 2 && at_once == 1 && byte(squeak, u"DesiredState") == 9 && !yes(door, u"IsPeeking"), "and that ends");
+
+        // What squeaks, frame by frame: fast from 2 to 6, slowly from 0.5 to 2
+        ScriptObject& engine = make(u"Engine.GameEngine");
+        state.engine = &engine, yes(engine, u"bUseSound") = true;
+        const auto speeds = [&](const char16_t* which, float least, float most) {
+            const Members d = Inside(machine, squeak, which);
+            d.Get<float>(u"MinSpeed") = least, d.Get<float>(u"MaxSpeed") = most, d.Get<float>(u"MinPitch") = 1, d.Get<float>(u"maxPitch") = 3, d.Get<float>(u"MinVolume") = 0, d.Get<float>(u"MaxVolume") = 1;
+        };
+        speeds(u"HighSpeedDefinition", 2, 6), speeds(u"LowSpeedDefinition", 0.5f, 2);
+        in(squeak, u"HighSpeedSoundCue") = &snap, in(squeak, u"LowSpeedSoundCue") = &thud, in(squeak, u"Owner") = &door, real(squeak, u"ReverseDirPitch") = 0.5f;
+        const auto frame = [&](float speed, uint8_t wanted, float seconds = 0.25f) {
+            real(squeak, u"DesiredSpeed") = speed, byte(squeak, u"DesiredState") = wanted;
+            TickDoor(machine, state, door, seconds);
+        };
+        const auto heard = [&](ScriptObject* sound) { return sound && yes(*sound, u"bWasPlaying") && !yes(*sound, u"bFinished"); };
+        yes(door, u"IsPeeking") = yes(door, u"Autoclose") = false, byte(squeak, u"CurrentState") = 1;
+        frame(4, 3);
+        ScriptObject *const high = in(squeak, u"HighSpeedSound"), *const low = in(squeak, u"LowSpeedSound");
+        Expect(high && low && heard(high) && !heard(low) && in(*high, u"SoundCue") == &snap && yes(*low, u"bAllowSpatialization") && real(*high, u"PitchMultiplier") == 2 && real(*high, u"VolumeMultiplier") == 0.5f && real(squeak, u"CurrentSpeed") == 4 && byte(squeak, u"CurrentState") == 3, "a door that is moved fast squeaks");
+        frame(-1.25f, 3);
+        Expect(!heard(high) && heard(low) && real(*low, u"PitchMultiplier") == 1 && real(*low, u"VolumeMultiplier") == 0.5f, "otherwise when it moves slowly, and lower when it goes back");
+        frame(9, 3);
+        Expect(heard(high) && real(*high, u"PitchMultiplier") == 3 && !heard(low), "never higher than that");
+        yes(door, u"IsPeeking") = true, frame(3, 3), yes(door, u"IsPeeking") = false;
+        Expect(real(squeak, u"CurrentSpeed") == 3 && real(squeak, u"DesiredSpeed") == 0, "whoever looks through it says how fast it moves each time");
+        real(squeak, u"StopTimeInterval") = 0.4f, frame(3, 2);
+        const bool goes_on = heard(high) && byte(squeak, u"CurrentState") == 2 && real(squeak, u"StopTimer") == 0.4f;
+        frame(3, 2);
+        const bool still = byte(squeak, u"CurrentState") == 2;
+        frame(3, 2);
+        Expect(goes_on && still && byte(squeak, u"CurrentState") == 1 && byte(squeak, u"DesiredState") == 1 && real(squeak, u"StopTimer") == 0 && real(*high, u"FadeOutStopTime") == 0.1f, "it fades a moment after nobody moves it");
+        yes(*high, u"bWasPlaying") = yes(*low, u"bWasPlaying") = true, yes(*high, u"bFinished") = yes(*low, u"bFinished") = false;
+        frame(0, 1);
+        const bool kept = in(squeak, u"HighSpeedSound") == high;
+        yes(*low, u"bFinished") = true, frame(0, 1);
+        Expect(kept && !in(squeak, u"HighSpeedSound") && !in(squeak, u"LowSpeedSound") && !yes(*high, u"bAttached"), "and what made the sounds goes when one is over");
+        yes(engine, u"bUseSound") = false, warned(), frame(4, 3);
+        Expect(!in(squeak, u"HighSpeedSound") && warned(), "without sounds it is silent");
+        frame(4, 1);
+        Expect(byte(squeak, u"CurrentState") == 1 && real(squeak, u"CurrentSpeed") == 0, "and at once, if asked");
+
+        // It closes when nobody is there
+        ScriptObject& stranger = actor(u"SHGame.SHPawn");
+        in(info, u"PawnList") = &person, in(person, u"NextPawn") = &stranger, whole(person, u"Health") = whole(stranger, u"Health") = 100;
+        at(person, u"Location") = at(stranger, u"Location") = { 10, 500, 0 };
+        real(door, u"AutoCloseDist") = 100, real(door, u"AutocloseTimeout") = 4;
+        const auto closes_now = [&](float left = 0.1f) {
+            done(), wing = kMax, yes(door, u"OpenToMin") = false, yes(door, u"Autoclose") = true, real(door, u"AutocloseTimer") = left, whole(moves, u"ActiveChildIndex") = 1;
+            frame(0, 1);
+            return wing == kClosed && shown() == 13;
+        };
+        Expect(!closes_now(1) && real(door, u"AutocloseTimer") == 0.75f && closes_now() && real(door, u"AutocloseTimer") == 4, "a door closes by itself after a while");
+        at(person, u"Location") = { 10, 60, 60 };
+        const bool with_player = closes_now() || real(door, u"AutocloseTimer") != 4;
+        at(person, u"Location") = { 10, 500, 0 }, at(stranger, u"Location") = { 10, 60, 60 };
+        const bool with_stranger = closes_now();
+        whole(stranger, u"Health") = 0;
+        const bool with_dead = closes_now();
+        whole(stranger, u"Health") = 1, at(stranger, u"Location") = { 10, 5000, 0 }, real(door, u"AutoCloseDist") = -1;
+        const bool anywhere = closes_now();
+        real(door, u"AutoCloseDist") = 100;
+        Expect(!with_player && !with_stranger && with_dead && !anywhere, "but not on somebody who lives");
+        in(player, u"Pawn") = nullptr;
+        const bool alone = closes_now();
+        in(player, u"Pawn") = &person;
+        Expect(!alone && real(door, u"AutocloseTimer") == 0.1f, "nor without a player");
+        yes(door, u"Autoclose") = false, wing = kMin, frame(0, 1);
+        Expect(wing == kMin && IsDoorOpen(machine, door), "nor one that stays open");
+        in(info, u"PawnList") = nullptr, state.engine = nullptr;
+
         in(door, u"SoundEffectDoorPeek") = nullptr, yes(door, u"IsPeeking") = true;
+        Expect(refused([&] { TickDoor(machine, state, door, 0.1f); }), "nor is its frame without what squeaks");
         Expect(refused([&] { call(door, u"SetAnimationProgress", 0.1f, true, false); }) && refused([&] { call(door, u"StartPeeking"); }) && refused([&] { call(door, u"StopPeeking"); }), "a door that is looked through without its sound is not written, and says so");
         yes(door, u"IsPeeking") = false;
 
