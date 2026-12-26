@@ -1,6 +1,7 @@
 // Films at work, on a small package made here (no game data): their course, what their tracks do to actors, and who is told. The
 // comparison with the original is native/parity/script_test.cpp.
 
+#include "animations.h"
 #include "films.h"
 #include "sounds.h"
 #include "test_package.h"
@@ -118,7 +119,7 @@ int main()
             one("ReplicatedActor"), whole("PreferredSplitScreenNum"), list("CameraCuts", list_of("CameraCutInfo", { place("Location"), real("TimeStamp") })), real("TerminationTime"), one("SyncAudioComp"), real("PrevPlaybackTime") });
 
     // Groups, tracks and their instances.
-    const int32_t group = add("InterpGroup", root, { list("InterpTracks"), named("GroupName"), flag("bIsFolder") });
+    const int32_t group = add("InterpGroup", root, { list("InterpTracks"), list("GroupAnimSets"), named("GroupName"), flag("bIsFolder") });
     add("InterpGroupDirector", group), add("InterpGroupAI", group);
     const int32_t group_instance = add("InterpGroupInst", root, { one("Group"), one("GroupActor"), list("TrackInst") });
     add("InterpGroupInstDirector", group_instance), add("InterpGroupInstAI", group_instance);
@@ -142,6 +143,30 @@ int main()
     add("InterpTrackInstEvent", instance, { real("LastUpdatePosition") }), add("InterpTrackInstVisibility", instance, { byte("Action"), real("LastUpdatePosition") }), add("InterpTrackInstFloatProp", of_property);
     add("InterpTrackInstSound", instance, { real("LastUpdatePosition"), one("PlayAudioComp") }), add("InterpTrackInstDirector", instance, { one("OldViewTarget") }), add("InterpTrackInstFade", instance), add("InterpTrackInstColorScale", instance), add("InterpTrackInstSlomo", instance, { real("OldTimeDilation") });
 
+    add("InterpTrackAnimControl", track, { structured("FloatTrack", real_curve), named("SlotName"), flag("bEnableRootMotion"),
+        list("AnimSeqs", list_of("AnimControlTrackKey", { real("StartTime"), named("AnimSeqName"), real("AnimStartOffset"), real("AnimEndOffset"), real("AnimPlayRate"), flag("bLooping"), flag("bReverse") })) });
+    add("InterpTrackInstAnimControl", instance, { real("LastUpdatePosition") });
+
+    // Animations.
+    const auto number = [&](const char* name) { return structured(name, structure((std::string(name) + "_QWord").c_str(), { whole("A"), whole("B") })); };
+    const int32_t notify = add("AnimNotify", root);
+    add("AnimNotify_Sound", notify, { one("SoundCue"), flag("bFollowActor"), flag("bIgnoreIfActorHidden"), named("BoneName"), real("PercentToPlay"), real("VolumeMultiplier"), real("PitchMultiplier") }), add("AnimNotify_Script", notify);
+    add("AnimMetaData_SkelControl", root);
+    add("AnimSequence", root, { named("SequenceName"), real("SequenceLength"), whole("NumFrames"), flag("bIsAdditive"), list("MetaData"), list("Notifies", list_of("AnimNotifyEvent", { real("Time"), one("Notify"), real("Duration") })) });
+    add("AnimSet", root, { list("Sequences"), list("LinkupCache", list_of("AnimSetMeshLinkup", { number("SkelMeshLinkupRUID") })) });
+    add("SkeletalMesh", root, { number("SkelMeshRUID") });
+    std::vector<Member> of_mesh{ one("Owner"), one("SkeletalMesh"), one("Animations"), list("AnimTickArray"), list("AnimSets"), list("TemporarySavedAnimSets"), byte("RootMotionMode"), structured("LocalToWorld", matrix) };
+    for (const char* name : { "bAnimTreeInitialised", "bAlwaysUseInstanceWeights", "bDisableWarningWhenAnimNotFound" })
+        of_mesh.push_back(flag(name));
+    add("SkeletalMeshComponent", root, of_mesh);
+    const int32_t node = add("AnimNode", root, { one("SkelComponent"), named("NodeName"), list("CachedBoneAtoms"), byte("CachedNumDesiredBones"), real("NodeTotalWeight") });
+    std::vector<Member> of_sequence{ named("AnimSeqName"), one("AnimSeq"), whole("AnimLinkupIndex"), real("Rate"), real("CurrentTime"), real("PreviousTime"), real("NotifyWeightThreshold"), { "RootBoneOption", "ByteProperty", 0, 0, 0, 3 } };
+    for (const char* name : { "bLooping", "bNoNotifies", "bIsIssuingNotifies" })
+        of_sequence.push_back(flag(name));
+    add("AnimNodeSequence", node, of_sequence);
+    add("AnimNodeSequenceBlendBase", node);
+    add("AnimNodeSlot", node, { list("Children", list_of("AnimBlendChild", { one("Anim"), real("Weight"), flag("bMirrorSkeleton") })) });
+
     // Sounds.
     add("SoundCue", root, { one("FirstNode"), whole("MaxConcurrentPlayCount"), whole("CurrentPlayCount") });
     std::vector<Member> of_sounds{ one("Owner"), whole("Scene"), one("SoundCue"), one("CueFirstNode"), one("LastOwner"), one("CurrentNotifyBufferFinishedHook"), named("TemplateName"), list("InstanceParameters"), list("WaveInstances"), list("SoundNodeData"),
@@ -157,7 +182,8 @@ int main()
     add("HeightFogComponent", root, { flag("bAttached"), flag("bNeedsReattach"), flag("bNeedsUpdateTransform"), one("Owner"), whole("Scene"), named("TemplateName"), real("Height"), real("Density"), structured("LightColor", color), flag("bEnabled") });
     const std::vector<Function> hears{ { "InterpolationStarted", { one("Film"), one("Group") } }, { "InterpolationChanged", { one("Film") }, false, false }, { "InterpolationFinished", { one("Film") } }, { "ForceNetRelevant", {} }, { "BeginAnimControl", { one("Group") } },
         { "FinishAnimControl", { one("Group") } }, { "Attach", { one("Other") } }, { "Detach", { one("Other") } }, { "ActorEnteredVolume", { one("Other") } }, { "ActorLeavingVolume", { one("Other") } }, { "PhysicsVolumeChange", { one("NewVolume") } },
-        { "PreBeginPlay", {} }, { "PostBeginPlay", {} }, { "SetInitialState", {} } };
+        { "PreBeginPlay", {} }, { "PostBeginPlay", {} }, { "SetInitialState", {} },
+        { "SetAnimPosition", { named("Slot"), whole("Channel"), named("Sequence"), real("Position"), flag("bNotifies"), flag("bLoops"), flag("bRoot") }, true } };
     std::vector<Member> own{ one("Owner"), one("Base"), one("BaseSkelComponent"), one("CollisionComponent"), one("PhysicsVolume"), one("PendingTouch"), one("WorldInfo"), one("Instigator"), named("Tag"), named("BaseBoneName"), list("Attached"), list("Components", element("ComponentProperty", "Components_Element", root)), list("AllComponents"),
         list("Touching"), list("Children"), list("GeneratedEvents"), list("LatentActions"), place("Location"), place("RelativeLocation"), place("Velocity"), place("AngularVelocity"), place("Acceleration"), place("DrawScale3D"), place("PrePivot"), turn("Rotation"), turn("RelativeRotation"),
         byte("Physics"), byte("RemoteRole"), byte("Role"), byte("CollisionType"), real("DrawScale"), real("CreationTime"), real("LastRenderTime"), real("Glow"), place("Way"), flag("bOpen"), structured("Tint", vector) };
@@ -173,7 +199,10 @@ int main()
     const int32_t controller = add("Controller", actor, { one("NextController"), flag("bIsPlayer"), one("Pawn") });
     add("PlayerController", controller, { one("Player"), one("PlayerCamera"), real("Told") }, { { "ClientSetCameraFade", { flag("bOn"), whole("Color"), structured("Alpha", pair), real("Time") }, true } });
     add("Camera", actor, { real("FadeAmount"), real("FadeTimeRemaining"), whole("FadeColor"), place("ColorScale"), flag("bEnableFading"), flag("bEnableColorScaling"), flag("bEnableColorScaleInterp") }), add("LocalPlayer", root, { one("Actor") }), add("Engine", root, { list("GamePlayers"), flag("bUseSound") });
-    add("Pawn", actor, { one("Controller") });
+    add("Pawn", actor, { one("Controller"), one("Mesh"), list("SlotNodes") });
+    const int32_t with_mesh = add("SkeletalMeshActor", actor, { one("SkeletalMeshComponent"), list("InterpGroupList") }, { { "MAT_BeginAnimControl", { one("Group") }, true }, { "MAT_FinishAnimControl", { one("Group") }, true } });
+    add("SkeletalMeshActorMAT", with_mesh, { list("SlotNodes") },
+        { { "MAT_SetAnimPosition", { named("Slot"), whole("Channel"), named("Sequence"), real("Position"), flag("bNotifies"), flag("bLoops"), flag("bRoot") }, true } });
     add("Level", root, { list("GameSequences") });
 
     std::string error;
@@ -220,6 +249,30 @@ int main()
         (void)spot;
         auto game = Package::Parse(g.Finish(), error);
         if (!game || !program.Add(u"SHGame", std::move(*game), error))
+        {
+            std::printf("FAIL: %s\n", error.c_str());
+            return 1;
+        }
+    }
+    // And its node that comes from one sequence to the next slowly
+    {
+        Maker g;
+        Builder own_build{ g };
+        const int32_t anything = g.Import("Core", "Object");
+        const auto make_class = [&](const char* name, int32_t parent, std::vector<Member> variables) {
+            const Builder::Class c = own_build.AddClass(name, parent, variables, {}, 0, "None", g.Add("Class", name, 0));
+            g.PutName(g.Data(c.defaults), "None");
+        };
+        std::vector<Member> of_node{ { "OldAnimSeq", "ObjectProperty", 0, anything }, whole("OldAnimLinkupIndex") };
+        for (const char* name : { "bKeepOldAnimSequence", "bRemoveSeqOnCeaseRelevant", "bForceAnimEndNotify", "bExtractSpeedFromRootMotion", "bAdditiveSequence", "bUseBlendingQueue", "bKeepPreviousTime", "bIgnoreAnimSetsUpdate" })
+            of_node.push_back(flag(name));
+        for (const char* name : { "SwitchAnimBlendTime", "SwitchAnimBlendTime2Go", "AnimEndDeltaTime", "Speed" })
+            of_node.push_back(real(name));
+        make_class("AnimNodeCustomSequence", g.Import("Engine", "AnimNodeSequence"), of_node);
+        make_class("AnimMetaData_SetBlendOut", g.Import("Engine", "Object"), { real("BlendOutTime") });
+        make_class("AnimNotifySpeedInfo", g.Import("Engine", "AnimNotify"), { real("Speed") });
+        auto more_game = Package::Parse(g.Finish(), error);
+        if (!more_game || !program.Add(u"OurGameAnim", std::move(*more_game), error))
         {
             std::printf("FAIL: %s\n", error.c_str());
             return 1;
@@ -711,6 +764,19 @@ int main()
         Expect(lasting && heard() == lasting && yes(*lasting, u"bAutoDestroy") && plays(ding) == 1, "one may go on after it");
         HaltSound(machine, state, *lasting);
         Expect(state.sounds.empty() && plays(ding) == 0 && lasting->pending_kill && count(bell, u"Components") == 0, "and is gone when it ends");
+        yes(ringing, u"bContinueSoundOnMatineeEnd") = false, yes(ringing, u"bPlayOnReverse") = true;
+        position(chime) = 1.5f;
+        start(chime, 1), tick(0.25f);
+        Expect(state.sounds.empty(), "backwards: none before its time");
+        tick(0.5f);
+        Expect(heard() && in(*heard(), u"SoundCue") == &dong && plays(dong) == 1, "then the one it comes to");
+        start(chime, 4), tick(0.125f), tick(0.125f);
+        Expect(state.sounds.empty() && plays(dong) == 0, "and silence when it turns round");
+        over(chime);
+        Field<ScriptArray>(machine, ringing, u"Sounds").count = 0;
+        start(chime), tick(0.125f);
+        Expect(state.sounds.empty(), "a track without sounds");
+        over(chime);
         Field<int32_t>(machine, ding, u"MaxConcurrentPlayCount") = 1, Field<int32_t>(machine, ding, u"CurrentPlayCount") = 2;
         ScriptObject* quiet = MakeSound(machine, state, &ding, &bell, true, true);
         Expect(quiet && yes(*quiet, u"bAutoDestroy") && yes(*quiet, u"bStopWhenOwnerDestroyed") && state.sounds.empty() && !yes(*quiet, u"bWasPlaying"), "a cue that plays too often already");
@@ -727,6 +793,196 @@ int main()
         yes(engine, u"bUseSound") = true;
         Expect(refused([&] { MakeSound(machine, state, &ding, nullptr, true, true); }), "a sound at no actor is not written, and says so");
         state.audible = false, state.sounds.clear();
+
+        // Animations. First how the track asks for them, then what the nodes do.
+        ScriptObject &dancer = actor_of(u"SkeletalMeshActorMAT"), &set = make(u"AnimSet"), &mesh = make(u"SkeletalMesh"), &figure = make(u"SkeletalMeshComponent");
+        const auto sequence_of = [&](const char16_t* called, float length) -> ScriptObject& {
+            ScriptObject& s = make(u"AnimSequence", &set);
+            Field<ScriptName>(machine, s, u"SequenceName") = name(called), size(s, u"SequenceLength") = length, Field<int32_t>(machine, s, u"NumFrames") = 10;
+            put(set, u"Sequences", &s);
+            return s;
+        };
+        ScriptObject &step = sequence_of(u"Step", 1.0f), &bow = sequence_of(u"Bow", 2.0f);
+        struct Shown
+        {
+            ScriptName what;
+            float at;
+            bool notifies, loops;
+            int32_t channel;
+        };
+        std::vector<Shown> asked;
+        machine.Register(u"Engine.Actor.SetAnimPosition", [&](NativeCall& call) { asked.push_back({ call.Get<ScriptName>(2), call.Get<float>(3), call.Get<bool>(4), call.Get<bool>(5), call.Get<int32_t>(1) }); });
+        const auto asked_for = [&](std::vector<Shown> expected) {
+            bool same = asked.size() == expected.size();
+            for (size_t i = 0; same && i < asked.size(); i++)
+                same = asked[i].what == expected[i].what && std::fabs(asked[i].at - expected[i].at) < 0.0005f && asked[i].notifies == expected[i].notifies && asked[i].loops == expected[i].loops;
+            if (!same)
+                for (const Shown& one : asked)
+                    std::printf("      %s at %f, notifies %d, loops %d\n", one.what == name(u"Step") ? "Step" : one.what == name(u"Bow") ? "Bow" : "?", double(one.at), one.notifies, one.loops);
+            asked.clear();
+            return same;
+        };
+        const Film dance = film_of({ { u"Dancer", { &dancer } } });
+        ScriptObject &troupe = group_at(dance, 0), &under = track_of(troupe, u"InterpTrackAnimControl", u"InterpTrackInstAnimControl"), &steps = track_of(troupe, u"InterpTrackAnimControl", u"InterpTrackInstAnimControl");
+        put(troupe, u"GroupAnimSets", &set);
+        Field<ScriptName>(machine, under, u"SlotName") = Field<ScriptName>(machine, steps, u"SlotName") = name(u"Body");
+        yes(under, u"bDisableTrack") = true;
+        const auto clip = [&](float time, const char16_t* called, float from, float end, bool loops, bool backwards, float rate = 1.0f) {
+            const Members k = link(steps, u"AnimSeqs");
+            k.Get<float>(u"StartTime") = time, k.Get<ScriptName>(u"AnimSeqName") = name(called), k.Get<float>(u"AnimStartOffset") = from, k.Get<float>(u"AnimEndOffset") = end;
+            k.Get<float>(u"AnimPlayRate") = rate, k.Get<bool>(u"bLooping") = loops, k.Get<bool>(u"bReverse") = backwards;
+        };
+        const ScriptName stepping = name(u"Step"), bowing = name(u"Bow");
+        clip(0.25f, u"Step", 0.0f, 0.0f, true, false), clip(1.5f, u"Bow", 0.5f, 0.5f, false, true, 2.0f);
+        start(dance), tick(0.125f);
+        asked.clear(), tick(0.0625f);
+        Expect(asked_for({ { stepping, 0.0f, false, true, 1 } }), "an animation waits at its beginning");
+        tick(0.3125f);
+        Expect(!asked.empty() && asked[0].channel == 1 && asked_for({ { stepping, 0.0f, false, true, 1 }, { stepping, 0.25f, true, true, 1 } }), "it runs, on its own channel of the slot");
+        tick(0.875f);
+        Expect(asked_for({ { stepping, 1.0001f, true, true, 1 }, { stepping, 0.0f, false, true, 1 }, { stepping, 0.125f, true, true, 1 } }), "round and round, with nothing left out");
+        tick(0.25f);
+        Expect(asked_for({ { stepping, 0.25f, true, true, 1 }, { bowing, 1.5f, false, false, 1 }, { bowing, 1.25f, true, false, 1 } }), "the next one, backwards");
+        const auto jump_to = [&](float to) {
+            position(dance) = 0.0f, size(*Steps::At(Field<ScriptArray>(machine, *Steps::At(Field<ScriptArray>(machine, dance.film, u"GroupInst"), 0), u"TrackInst"), 1), u"LastUpdatePosition") = 9.0f;
+            position(dance) = to;
+            asked.clear(), tick(0.0625f);
+        };
+        jump_to(0.0f);
+        Expect(asked_for({ { stepping, 0.0f, false, false, 1 } }), "from anywhere: before its beginning");
+        jump_to(1.375f);
+        Expect(asked_for({ { stepping, 0.1875f, false, true, 1 } }), "in a later round");
+        jump_to(1.6875f);
+        Expect(asked_for({ { bowing, 1.0f, false, false, 1 } }), "backwards");
+        clip(1.8125f, u"Leap", 0.0f, 0.0f, true, false);
+        jump_to(1.875f);
+        Expect(asked_for({ { name(u"Leap"), 0.125f, false, false, 1 } }), "one that no set has");
+        over(dance);
+
+        // The mesh's nodes
+        in(dancer, u"SkeletalMeshComponent") = &figure, in(figure, u"Owner") = &dancer, in(figure, u"SkeletalMesh") = &mesh;
+        Inside(machine, mesh, u"SkelMeshRUID").Get<int32_t>(u"B") = 7;
+        ScriptObject &base = make(u"AnimNodeSequence"), &slot = make(u"AnimNodeSlot"), &own_set = make(u"AnimSet"), &first_channel = make(u"AnimNodeSequence"), &second_channel = make(u"AnimNodeSequence");
+        put(figure, u"AnimSets", &own_set);
+        const auto child = [&](ScriptObject& n) {
+            const Members c = link(slot, u"Children");
+            c.Get<ScriptObject*>(u"Anim") = &n, c.Get<bool>(u"bMirrorSkeleton") = true;
+            in(n, u"SkelComponent") = &figure;
+        };
+        child(base), child(first_channel), child(second_channel);
+        in(slot, u"SkelComponent") = &figure, Field<ScriptName>(machine, slot, u"NodeName") = name(u"Body");
+        put(dancer, u"SlotNodes", &slot);
+        in(figure, u"Animations") = &base, put(figure, u"AnimTickArray", &base);
+        Field<ScriptName>(machine, base, u"AnimSeqName") = stepping;
+        const auto begin = [&] { machine.Tell(dancer, u"MAT_BeginAnimControl", static_cast<ScriptObject*>(&troupe)); };
+        Expect(refused(begin), "beginning a tree of animations is not written, and says so");
+        yes(figure, u"bAnimTreeInitialised") = true;
+        Expect(refused(begin), "nor a set that meets a new mesh");
+        link(set, u"LinkupCache").Inside(u"SkelMeshLinkupRUID").Get<int32_t>(u"B") = 6;
+        link(set, u"LinkupCache").Inside(u"SkelMeshLinkupRUID").Get<int32_t>(u"B") = 7;
+        in(base, u"AnimSeq") = nullptr;
+        begin(), begin();
+        Expect(count(dancer, u"InterpGroupList") == 1 && count(figure, u"AnimSets") == 2 && count(figure, u"TemporarySavedAnimSets") == 1 && in(base, u"AnimSeq") == &step && Field<int32_t>(machine, base, u"AnimLinkupIndex") == 1, "a film's sets come after the mesh's own");
+        machine.Tell(dancer, u"MAT_FinishAnimControl", static_cast<ScriptObject*>(&troupe));
+        put(figure, u"AnimTickArray", &make(u"AnimNodeSequenceBlendBase"));
+        Expect(refused(begin), "other nodes are not written, and say so");
+        Field<ScriptArray>(machine, figure, u"AnimTickArray").count = 1;
+
+        const auto set_slot = [&](int32_t channel, const char16_t* called, float to, bool root) { machine.Tell(dancer, u"MAT_SetAnimPosition", name(u"Body"), channel, name(called), to, true, true, root); };
+        set_slot(1, u"Bow", 5.0f, true), set_slot(2, u"Bow", 1.0f, true);
+        Expect(in(second_channel, u"AnimSeq") == &bow && std::fabs(size(second_channel, u"CurrentTime") - 2.0001f) < 0.00001f && yes(second_channel, u"bLooping") && kind(figure, u"RootMotionMode") == 0 && kind(second_channel, u"RootBoneOption") == 2 && !in(first_channel, u"AnimSeq"),
+            "a slot's channel plays a sequence, to its end at most");
+        set_slot(0, u"Step", -1.0f, false);
+        Expect(size(first_channel, u"CurrentTime") == 0.0f && kind(figure, u"RootMotionMode") == 2 && kind(first_channel, u"RootBoneOption") == 0, "and from its beginning at least");
+        const auto weight = [&](int32_t i) { return InList(machine, slot, u"Children", Field<ScriptArray>(machine, slot, u"Children"), i).Get<float>(u"Weight"); };
+        MixSlots(machine, dancer, { { name(u"Body"), { 0.5f, 0.25f } }, { name(u"Legs"), { 1.0f } } });
+        Expect(weight(2) == 0.25f && weight(1) == 0.375f && weight(0) == 0.375f, "the last channel counts first");
+        ScriptObject &boss = make(u"Controller"), &body = make(u"Pawn");
+        MixSlots(machine, boss, { { name(u"Body"), { 1.0f } } });
+        in(boss, u"Pawn") = &body, put(body, u"SlotNodes", &slot);
+        MixSlots(machine, boss, { { name(u"Body"), { 2.0f } } });
+        Expect(weight(2) == 0.0f && weight(1) == 1.0f && weight(0) == 0.0f, "a controller's pawn, and no more than all");
+        key(steps, u"FloatTrack", 0.0f, 0.5f), yes(steps, u"bEnableRootMotion") = true;
+        position(dance) = 0.0f;
+        kind(figure, u"RootMotionMode") = 1;
+        start(dance), tick(0.125f);
+        Expect(weight(1) == 0.5f && weight(0) == 0.5f, "the film mixes them");
+        over(dance);
+        Expect(kind(figure, u"RootMotionMode") == 2, "the root bone is let go");
+
+        // What a sequence sets off
+        ScriptObject &tap = make(u"AnimNotify_Sound"), &silent = make(u"AnimNotify"), &lasting_one = make(u"AnimNotify_Script");
+        in(tap, u"SoundCue") = &dong, size(tap, u"PercentToPlay") = 1.0f, size(tap, u"VolumeMultiplier") = 0.5f, size(tap, u"PitchMultiplier") = 0.75f;
+        const auto mark = [&](float time, ScriptObject* what, float lasts = 0.0f) {
+            const Members k = link(step, u"Notifies");
+            k.Get<float>(u"Time") = time, k.Get<ScriptObject*>(u"Notify") = what, k.Get<float>(u"Duration") = lasts;
+        };
+        mark(0.25f, &silent), mark(0.5f, &tap), mark(0.75f, nullptr);
+        yes(engine, u"bUseSound") = state.audible = true, state.sounds.clear();
+        Field<Matrix>(machine, figure, u"LocalToWorld").m[3] = { 1.0f, 2.0f, 3.0f, 1.0f };
+        const auto go = [&](float from, float to) {
+            state.sounds.clear();
+            size(base, u"CurrentTime") = from;
+            SetSequencePosition(machine, state, base, to, true);
+            return state.sounds.size();
+        };
+        Expect(go(0.0f, 0.375f) == 0 && go(0.0f, 0.625f) == 1 && go(0.625f, 0.875f) == 0 && !yes(base, u"bIsIssuingNotifies"), "a sequence sets off what it passes");
+        Expect(go(0.625f, 0.375f) == 1 && go(0.875f, 0.625f) == 0, "backwards too");
+        ScriptObject* const tapped = go(0.0f, 1.0f) ? state.sounds.back() : nullptr;
+        Expect(tapped && size(*tapped, u"VolumeMultiplier") == 0.5f && size(*tapped, u"PitchMultiplier") == 0.75f && yes(*tapped, u"bAutoDestroy") && yes(*tapped, u"bIsUISound") == !state.playing && Field<Vector>(machine, *tapped, u"ComponentLocation") == Vector{ 1.0f, 2.0f, 3.0f },
+            "a sound at the mesh");
+        yes(base, u"bNoNotifies") = true;
+        const size_t none = go(0.0f, 1.0f);
+        yes(base, u"bNoNotifies") = false;
+        yes(tap, u"bIgnoreIfActorHidden") = yes(dancer, u"bHidden") = true;
+        Expect(none == 0 && go(0.0f, 1.0f) == 0, "but not for a node without them, or at a hidden actor");
+        yes(dancer, u"bHidden") = false;
+        size(tap, u"PercentToPlay") = 0.5f;
+        Expect(refused([&] { go(0.0f, 1.0f); }), "chance is not written, and says so");
+        size(tap, u"PercentToPlay") = 1.0f, Field<ScriptName>(machine, tap, u"BoneName") = name(u"Foot");
+        yes(base, u"bIsIssuingNotifies") = false;
+        Expect(refused([&] { go(0.0f, 1.0f); }), "nor a sound at a bone");
+        Field<ScriptName>(machine, tap, u"BoneName") = ScriptName{}, yes(base, u"bIsIssuingNotifies") = false;
+        mark(0.8125f, &lasting_one, 0.125f);
+        Expect(refused([&] { go(0.0f, 0.875f); }) && refused([&] { go(0.875f, 0.9f); }), "nor what lasts");
+        SetSequence(machine, base, bowing);
+        Expect(in(base, u"AnimSeq") == &step, "no other sequence while one sets something off");
+        yes(base, u"bIsIssuingNotifies") = false;
+        SetSequence(machine, base, name(u"Nothing"));
+        Expect(!in(base, u"AnimSeq") && Field<int32_t>(machine, base, u"AnimLinkupIndex") == -1 && go(0.0f, 1.0f) == 0, "a sequence that nobody has");
+        put(bow, u"MetaData", &make(u"AnimMetaData_SkelControl"));
+        Expect(refused([&] { SetSequence(machine, base, bowing); }), "steering bones is not written, and says so");
+        Field<ScriptArray>(machine, bow, u"MetaData").count = 0;
+        state.audible = false, state.sounds.clear();
+
+        // The game's node, which comes from one sequence to the next slowly
+        const auto game_thing = [&](const char16_t* cls) -> ScriptObject& { return *world.Create(program.Find(std::u16string(u"OurGameAnim.") + cls), std::u16string(cls) + u"_made"); };
+        ScriptObject &easy = game_thing(u"AnimNodeCustomSequence"), &speed = game_thing(u"AnimNotifySpeedInfo"), &blend_out = game_thing(u"AnimMetaData_SetBlendOut");
+        in(easy, u"SkelComponent") = &figure, size(easy, u"SwitchAnimBlendTime") = 0.25f, size(speed, u"Speed") = 3.0f, size(blend_out, u"BlendOutTime") = 1.25f;
+        {
+            const Members k = link(bow, u"Notifies");
+            k.Get<ScriptObject*>(u"Notify") = &speed;
+        }
+        put(bow, u"MetaData", &blend_out), yes(bow, u"bIsAdditive") = true;
+        SetSequence(machine, easy, stepping);
+        Expect(in(easy, u"AnimSeq") == &step && !in(easy, u"OldAnimSeq"), "the first at once");
+        size(easy, u"NodeTotalWeight") = 1.0f, size(easy, u"CurrentTime") = 0.5f, size(easy, u"PreviousTime") = 0.25f, size(easy, u"AnimEndDeltaTime") = 0.125f;
+        size(step, u"SequenceLength") = 2.0f, size(bow, u"SequenceLength") = 4.0f;
+        SetSequence(machine, easy, bowing);
+        Expect(in(easy, u"AnimSeq") == &bow && in(easy, u"OldAnimSeq") == &step && size(easy, u"SwitchAnimBlendTime2Go") == 0.25f && size(easy, u"CurrentTime") == 1.0f && size(easy, u"PreviousTime") == 0.5f && Field<int32_t>(machine, easy, u"OldAnimLinkupIndex") == 1,
+            "the next from the same part of its way");
+        Expect(size(easy, u"Speed") == 3.0f && yes(easy, u"bAdditiveSequence") && !yes(easy, u"bForceAnimEndNotify"), "with its speed");
+        size(easy, u"AnimEndDeltaTime") = 1.75f;
+        SetSequence(machine, easy, stepping);
+        Expect(size(easy, u"CurrentTime") == 0.5f && yes(easy, u"bForceAnimEndNotify") && !yes(easy, u"bAdditiveSequence"), "past the end of the next one at once");
+        SetSequence(machine, easy, bowing);
+        yes(easy, u"bKeepOldAnimSequence") = true;
+        SetSequence(machine, easy, name(u"Nothing"));
+        Expect(in(easy, u"AnimSeq") == &bow && Field<ScriptName>(machine, easy, u"AnimSeqName") == bowing && yes(easy, u"bRemoveSeqOnCeaseRelevant"), "it keeps the old one where there is no other");
+        SetSequencePosition(machine, state, easy, 1.5f, false);
+        Expect(size(easy, u"CurrentTime") == 1.5f && size(easy, u"PreviousTime") == 1.5f && yes(easy, u"bKeepPreviousTime"), "its position");
+        yes(easy, u"bExtractSpeedFromRootMotion") = true;
+        Expect(refused([&] { SetSequence(machine, easy, stepping); }), "the root bone's speed is not written, and says so");
 
         const Film walk = film_of({ { u"Eye", { &eye } } });
         ScriptObject& path = mover(group_at(walk, 0), 0, { 40.0f, 0.0f, 0.0f }, {});

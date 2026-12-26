@@ -3,6 +3,7 @@
 
 #include "films.h"
 #include "components.h"
+#include "animations.h"
 #include "sounds.h"
 #include "text.h"
 
@@ -813,7 +814,7 @@ namespace Native::Steps
                 {
                     if (sound())
                     {
-                        HaltSound(m, state, *sound());
+                        HaltSound(m, state, *sound()); // twice, as the original does (825E18D8, 825E18E4)
                         HaltSound(m, state, *sound());
                         Field<ScriptObject*>(m, *sound(), u"SoundCue") = note.sound;
                         Field<float>(m, *sound(), u"VolumeMultiplier") = volume;
@@ -868,8 +869,164 @@ namespace Native::Steps
             sound = nullptr;
         }
 
+        // Animations: the sequence that plays from a time on, a part of it, how fast, and how.
+        struct Clip
+        {
+            float time;
+            ScriptName name;
+            float start, end, rate; // what is left out at the sequence's beginning and at its end
+            bool loops, backwards;
+        };
+        std::vector<Clip> ClipsOf(ScriptMachine& m, ScriptObject& track)
+        {
+            const ScriptArray& list = Field<ScriptArray>(m, track, u"AnimSeqs");
+            std::vector<Clip> clips;
+            for (int32_t i = 0; i < list.count; i++)
+            {
+                const Members k = InList(m, track, u"AnimSeqs", list, i);
+                clips.push_back({ k.Get<float>(u"StartTime"), k.Get<ScriptName>(u"AnimSeqName"), k.Get<float>(u"AnimStartOffset"), k.Get<float>(u"AnimEndOffset"), k.Get<float>(u"AnimPlayRate"), k.Get<bool>(u"bLooping"), k.Get<bool>(u"bReverse") });
+            }
+            return clips;
+        }
+        int32_t ClipAt(const std::vector<Clip>& clips, float time)
+        {
+            int32_t i = -1;
+            while (i + 1 < int32_t(clips.size()) && !(clips[size_t(i + 1)].time > time))
+                i++;
+            return i;
+        }
+
+        // A clip in a group's sets of animations
+        struct Reel
+        {
+            const Clip& clip;
+            ScriptObject* sequence;
+            float length;
+            float Turned(float at) const { return clip.backwards && sequence ? ((length - (clip.end + clip.start)) - (at - clip.start)) + clip.start : at; } // 825E0058
+            float Loop() const { const float all = length - (clip.end + clip.start); return all - 0.01f >= 0.0f ? all : 0.01f; }
+            float Within(float at) const
+            {
+                const float last = (length - clip.end) + 0x1.a36e2ep-14f;
+                return !sequence || (at >= 0.0f && at < last) ? at : at >= 0.0f ? last : 0.0f;
+            }
+        };
+        Reel ReelOf(ScriptMachine& m, ScriptObject& group, const Clip& clip) // 825DFD08
+        {
+            ScriptObject* sequence = SequenceNamed(m, Field<ScriptArray>(m, group, u"GroupAnimSets"), clip.name);
+            return { clip, sequence, sequence ? Field<float>(m, *sequence, u"SequenceLength") : 0.0f };
+        }
+
+        // 825E01C8
+        void Animate(ScriptMachine& m, ScriptObject& group, ScriptObject& track, ScriptObject& instance, float time, bool jump)
+        {
+            ScriptObject *actor = ActorOf(m, group), &definition = *Field<ScriptObject*>(m, group, u"Group");
+            if (!actor)
+                return;
+            const ScriptName slot = Field<ScriptName>(m, track, u"SlotName");
+            const bool moves_root = Flag(m, track, u"bEnableRootMotion");
+            int32_t channel = 0; // 825E0860: the slot's tracks before this one
+            for (ScriptObject* one : All(m, definition, u"InterpTracks"))
+            {
+                if (one == &track)
+                    break;
+                channel += one && Is(m, *one, u"Engine.InterpTrackAnimControl") && Field<ScriptName>(m, *one, u"SlotName") == slot;
+            }
+            const auto show = [&](const Clip& clip, float at, bool notifies, bool loops) {
+                if (!(clip.name == ScriptName{}))
+                    m.Tell(*actor, u"SetAnimPosition", slot, channel, clip.name, at, notifies, loops, moves_root);
+            };
+            const std::vector<Clip> clips = ClipsOf(m, track);
+            float& before = Field<float>(m, instance, u"LastUpdatePosition");
+            if (!clips.empty() && time > before && !jump)
+            {
+                // Everything since the last time, so that no notify is left out
+                const int32_t first = ClipAt(clips, before), last = ClipAt(clips, time);
+                for (int32_t i = first; i <= last; i++)
+                {
+                    if (i >= 0)
+                    {
+                        const Reel reel = ReelOf(m, definition, clips[size_t(i)]);
+                        const Clip& clip = reel.clip;
+                        const float from = i == first ? before : clip.time, to = i == last ? time : clips[size_t(i + 1)].time;
+                        const float at = MulAdd(to - clip.time, clip.rate, clip.start);
+                        if (clip.loops && reel.sequence)
+                        {
+                            const float loop = reel.Loop();
+                            if (!clip.backwards)
+                            {
+                                const float often = 1.0f / loop;
+                                const auto rounds = [&](float t) { return int32_t(float(Floor(MulAdd(t - clip.time, clip.rate, clip.start) * often))); };
+                                const float end = float(double(reel.length - clip.end) + 0x1.a36e2eb1c432dp-14);
+                                for (int32_t n = rounds(to) - rounds(from); n > 0; n--)
+                                    show(clip, end, true, true), show(clip, clip.start, false, true);
+                            }
+                            show(clip, reel.Turned(float(std::fmod((to - clip.time) * clip.rate, loop)) + clip.start), true, true);
+                        }
+                        else
+                            show(clip, clip.loops ? at : reel.Turned(reel.Within(at)), true, clip.loops);
+                    }
+                    if (i < last || i < 0)
+                    {
+                        const Reel next = ReelOf(m, definition, clips[size_t(i + 1)]);
+                        show(next.clip, next.Turned(next.clip.start), false, next.clip.loops);
+                    }
+                }
+            }
+            else if (!clips.empty()) // 825DFD88
+            {
+                // Where a clip is not among the group's sets, or has not begun, the original leaves to chance whether it loops.
+                const int32_t i = ClipAt(clips, time);
+                const Reel reel = ReelOf(m, definition, clips[size_t(std::max(i, 0))]);
+                const Clip& clip = reel.clip;
+                const float gone = (time - clip.time) * clip.rate;
+                if (i < 0)
+                    show(clip, reel.Turned(clip.start), false, clip.backwards && clip.loops);
+                else if (!reel.sequence)
+                    show(clip, gone, false, false);
+                else
+                    show(clip, reel.Turned(clip.loops ? float(std::fmod(gone, reel.Loop())) + clip.start : reel.Within(clip.start + gone)), false, clip.loops);
+            }
+            before = time;
+        }
+
+        // 825E0930: the root bone moves the actor again as it did
+        void EndAnimate(ScriptMachine& m, ScriptObject& track, ScriptObject* actor)
+        {
+            if (!actor || !Flag(m, track, u"bEnableRootMotion"))
+                return;
+            const bool pawn = Is(m, *actor, u"Engine.Pawn");
+            if (!pawn && !Is(m, *actor, u"Engine.SkeletalMeshActor"))
+                return;
+            const char16_t* const name = pawn ? u"Mesh" : u"SkeletalMeshComponent";
+            ScriptObject* mesh = Field<ScriptObject*>(m, *actor, name);
+            if (!mesh)
+                return;
+            uint8_t mode = 2;
+            if (pawn)
+                mode = Field<uint8_t>(m, *Field<ScriptObject*>(m, *m.DefaultObject(Field<ScriptObject*>(m, *actor, u"Class")), name), u"RootMotionMode");
+            Field<uint8_t>(m, *mesh, u"RootMotionMode") = mode;
+        }
+
+        // 825D71F0
+        void MixAnimations(ScriptMachine& m, ScriptObject& group, float time)
+        {
+            ScriptObject* actor = Field<ScriptObject*>(m, group, u"GroupActor");
+            SlotWeights weights;
+            for (ScriptObject* track : All(m, *Field<ScriptObject*>(m, group, u"Group"), u"InterpTracks"))
+                if (track && Is(m, *track, u"Engine.InterpTrackAnimControl") && !Flag(m, *track, u"bDisableTrack"))
+                {
+                    const ScriptName slot = Field<ScriptName>(m, *track, u"SlotName");
+                    auto it = std::find_if(weights.begin(), weights.end(), [&](const auto& w) { return w.first == slot; });
+                    if (it == weights.end())
+                        it = weights.insert(it, { slot, {} });
+                    it->second.push_back(At(CurveOf<float>(m, *track, u"FloatTrack"), time, 0.0f));
+                }
+            if (actor && !weights.empty())
+                MixSlots(m, *actor, weights);
+        }
+
         // What each class of tracks does, by the original's functions 332 of a track and 292 and 296 of its instance.
-        enum class Kind { Nothing, Move, Event, Visibility, Property, Director, Fade, ColorScale, Slomo, Sound };
+        enum class Kind { Nothing, Move, Event, Visibility, Property, Director, Fade, ColorScale, Slomo, Sound, Animation };
         Kind KindOf(ScriptMachine& m, ScriptObject& track)
         {
             const auto is = [&](const char16_t* cls) { return Is(m, track, cls); };
@@ -892,6 +1049,8 @@ namespace Native::Steps
                 return Kind::Slomo;
             if (is(u"Engine.InterpTrackSound"))
                 return Kind::Sound;
+            if (is(u"Engine.InterpTrackAnimControl"))
+                return Kind::Animation;
             const std::u16string name = m.Program().Name(track.type->id);
             throw NotWritten("a film's " + std::string(name.begin(), name.end()));
         }
@@ -943,6 +1102,7 @@ namespace Native::Steps
                 case Kind::Move: StartMove(m, *track, *made, false); break;
                 case Kind::Event: // 82C53FF8
                 case Kind::Sound:
+                case Kind::Animation:
                     if (ScriptObject* film = FilmOf(m, group))
                         Field<float>(m, *made, u"LastUpdatePosition") = Field<float>(m, *film, u"Position");
                     break;
@@ -970,6 +1130,7 @@ namespace Native::Steps
                 case Kind::Director: EndDirect(m, instance); break;
                 case Kind::Fade: EndFade(m, track, instance); break;
                 case Kind::Sound: EndSound(m, state, track, instance); break;
+                case Kind::Animation: EndAnimate(m, track, ActorOf(m, group)); break;
                 case Kind::ColorScale: ScaleColors(m, Field<ScriptObject*>(m, group, u"GroupActor"), { 1.0f, 1.0f, 1.0f }, false); break;
                 case Kind::Slomo: // 825DF470
                     if (ScriptObject* world = WorldToSlow(m, state, instance))
@@ -1013,6 +1174,7 @@ namespace Native::Steps
                 case Kind::Director: return Direct(m, *film, track, instance, time);
                 case Kind::Fade: return FadeTo(m, state, track, instance, time, jump);
                 case Kind::Sound: return PlaySounds(m, state, film, group, track, instance, time, jump);
+                case Kind::Animation: return Animate(m, group, track, instance, time, jump);
                 case Kind::ColorScale: return ScaleColors(m, ActorOf(m, group), At(CurveOf<Vector>(m, track, u"VectorTrack"), time, Vector{ 1.0f, 1.0f, 1.0f }), true);
                 case Kind::Slomo: // 825DF218
                     if (ScriptObject* world = WorldToSlow(m, state, instance))
@@ -1021,7 +1183,7 @@ namespace Native::Steps
                 default: return; // an actor's physics move it along its track
                 }
             });
-            // 825D71F0 then mixes the animations of the group, which no track here plays.
+            MixAnimations(m, group, time);
         }
 
         // Function 448: 825D6240. What others stand on comes first.

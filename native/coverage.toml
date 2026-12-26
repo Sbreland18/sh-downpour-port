@@ -763,10 +763,32 @@ functions = [
     "8250AE70", # a new sound at an actor
     "8250BF20", # UAudioComponent::Play
     "8250B968", # UAudioComponent::Attach
+    "825E01C8", # UInterpTrackAnimControl
+    "825E0860", # its channel
+    "825DFD08", # its sequence
+    "825DFD88", # where it is at a time
+    "827005F0", # UAnimSet::FindAnimSequence
+    "82711420", # USkeletalMeshComponent::FindAnimSequence
+    "827006A0", # UAnimSet::GetMeshLinkupIndex
+    "824E4288", # a node's pose no longer holds
+    "82550DD0", # AnimNodeSequence.SetAnim
+    "824E4568",
+    "82550E68", # AnimNodeSequence.SetPosition
+    "824E7E70",
+    "824E7430", # what a sequence sets off
+    "82702C60", # UAnimNotify_Sound::Notify
+    "8254EB18", # MAT_BeginAnimControl
+    "8271C0C8",
+    "8271BD90",
+    "82798388", # the mesh's own sets are kept
+    "8271BE38", # and the film's added
+    "827160D0", # USkeletalMeshComponent::UpdateAnimations
 ]
 # Partly: moving an actor (825F8CD8) with what stands on it, where nothing is in the way. Checked by native_films only: switches (825DD320, 825DD478),
 # a camera's lines (8251D210), colour scale (825E3498, 825E3580) and slow motion (825DF218, 825DF370, 825DF420, 825DF470). So far only in the tests without game
-# data: halting a sound (8250C080, 825E1A78) and a film's own volume (825D7CC8). Not yet: films' animations, particles and other tracks, looking at something, movement through quaternions,
+# data: halting a sound (8250C080, 825E1A78) a film's own volume (825D7CC8), a node that comes from
+# one sequence to the next slowly (82A8EF68), slots (824F75B0, 824F76E8), what is set off backwards (824E77E0) and the end of an
+# animation (825E0930). Not yet: films' particles and other tracks, looking at something, movement through quaternions,
 # groups of enemies, actors that want to know of a changed value (825D8258), pawns, and moving solid bodies.
 
 [[subsystem]]

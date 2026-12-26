@@ -176,6 +176,7 @@ namespace TestPackage
         uint64_t flags = 0;
         int32_t detail = 0;
         int32_t object = 0;
+        int32_t count = 1;
     };
 
     // Writes classes: their variables and functions, chained as the package wants.
@@ -191,7 +192,7 @@ namespace TestPackage
             {
                 Bytes& b = m.Data(list[i].object);
                 b.U32(0), m.PutName(b, "None"), b.U32(uint32_t(i + 1 < list.size() ? list[i + 1].object : after));
-                b.U32(1), b.U32(uint32_t(list[i].flags >> 32)), b.U32(uint32_t(list[i].flags)); // one of it
+                b.U32(uint32_t(list[i].count)), b.U32(uint32_t(list[i].flags >> 32)), b.U32(uint32_t(list[i].flags));
                 if (list[i].detail || std::strcmp(list[i].kind, "ByteProperty") == 0) // a byte says which list of names it takes, or none
                     b.U32(uint32_t(list[i].detail));
                 if (std::strcmp(list[i].kind, "DelegateProperty") == 0) // its function, and where that was declared
