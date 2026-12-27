@@ -3,7 +3,9 @@
 #include "blows.h"
 #include "bone_meshes.h"
 #include "character_parts.h"
+#include "character_states.h"
 #include "components.h"
+#include "offers.h"
 #include "pickups.h"
 #include "player_animations.h"
 #include "level_steps.h"
@@ -15,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace Native
 {
@@ -52,23 +55,32 @@ namespace Native
             ScriptObject& kind = Needed(m.Use(Inside(m, SpecOf(m, weapon), u"m_10Basic").Get<ScriptObject*>(u"m_Definition")));
             return Inside(m, kind, u"m_XFire").Get<bool>(u"m_Allowed");
         }
-        // What only gadgets do differently
-        void MustBePlain(ScriptMachine& m, ScriptObject& item)
+        // What there is besides gadgets, maps and riddles, which do more than these: by what they are counted, and what else has to be the same for two of a kind
+        struct Sort
         {
-            if ((!Is(m, item, u"SHGame.SHInventory_Weapon") && !Is(m, item, u"SHGame.SHInventory_Ammo")) || Is(m, item, u"SHGame.SHInventory_WeaponFlashlight"))
-                throw NotWritten("a gadget that comes into a hand or the bag, or out of it");
+            const char16_t *cls, *count, *kind;
+        };
+        const Sort& SortOf(ScriptMachine& m, ScriptObject& item)
+        {
+            static constexpr Sort kSorts[] = { { u"SHGame.SHInventory_Weapon", u"items.pickedup.weapon", u"m_WeaponSpec" }, { u"SHGame.SHInventory_Ammo", u"items.pickedup.ammo", u"m_AmmoDef" },
+                                               { u"SHGame.SHInventory_Medikit", u"items.pickedup.medikit", u"m_MedikitDef" }, { u"SHGame.SHInventory_Puzzle", u"items.pickedup.puzzle", nullptr } };
+            if (!Is(m, item, u"SHGame.SHInventory_WeaponFlashlight"))
+                for (const Sort& one : kSorts)
+                    if (Is(m, item, one.cls))
+                        return one;
+            throw NotWritten("a gadget that comes into a hand or the bag, or out of it");
         }
 
-        // Functions 324 (82AFFD50, 82B00838, 82AFFFF8), 332, 336 and 344 of what is no gadget
+        // Functions 324 (82AFFD50, 82B00838, 82AFFFF8, 82B00410, 82B00748), 332, 336 and 344 of what is no gadget
         void BecomesOwn(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& item, bool shows)
         {
-            MustBePlain(m, item);
+            const Sort& sort = SortOf(m, item);
             int32_t& flags = Field<int32_t>(m, item, u"m_Flags");
-            if (shows && !(flags & 8))
-                CountForPlayer(m, state, &person, WeaponIn(m, &item) ? u"items.pickedup.weapon" : u"items.pickedup.ammo");
+            if ((shows || !sort.kind) && !(flags & 8))
+                CountForPlayer(m, state, &person, sort.count);
             flags |= 8;
-            if (shows && WeaponIn(m, &item) && Inside(m, Part(m, item, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture"))
-                throw NotWritten("the picture of a weapon that the player picks up");
+            if (shows && !WeaponIn(m, &item) && Inside(m, Part(m, item, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture"))
+                throw NotWritten("the picture of something that the player picks up");
             if (ScriptObject* mesh = m.Use(Field<ScriptObject*>(m, item, u"m_Mesh")))
             {
                 Field<bool>(m, *mesh, u"BlockActors") = false, Field<bool>(m, *mesh, u"CollideActors") = false;
@@ -80,7 +92,7 @@ namespace Native
         }
         void Placed(ScriptMachine& m, ScriptObject& item, int32_t hand, bool in_holster)
         {
-            MustBePlain(m, item);
+            SortOf(m, item);
             Field<int32_t>(m, item, u"m_AttachPointIndex") = hand, Field<bool>(m, item, u"m_InHolster") = in_holster;
         }
 
@@ -226,11 +238,10 @@ namespace Native
 
         bool IsSame(ScriptMachine& m, ScriptObject& a, ScriptObject& b) // function 312
         {
-            MustBePlain(m, a);
+            const Sort& sort = SortOf(m, a);
             if (Field<ScriptObject*>(m, a, u"m_Definition") != Field<ScriptObject*>(m, b, u"m_Definition"))
                 return false;
-            const char16_t *const cls = WeaponIn(m, &a) ? u"SHGame.SHInventory_Weapon" : u"SHGame.SHInventory_Ammo", *const what = WeaponIn(m, &a) ? u"m_WeaponSpec" : u"m_AmmoDef";
-            return Is(m, b, cls) && Field<ScriptObject*>(m, a, what) == Field<ScriptObject*>(m, b, what);
+            return Is(m, b, sort.cls) && (!sort.kind || Field<ScriptObject*>(m, a, sort.kind) == Field<ScriptObject*>(m, b, sort.kind));
         }
         int32_t MostOf(ScriptMachine& m, ScriptObject& item)
         {
@@ -277,6 +288,56 @@ namespace Native
             Quietly(m, bag, [&] { return TakeAll(m, state, bag, item), true; });
         }
 
+        // Actions of a hand's kind (SHInventoryController.ActionData)
+        bool TakesClass(ScriptMachine& m, const Members& kind, DefinitionId cls)
+        {
+            ScriptObject* const own = m.Use(kind.Get<ScriptObject*>(u"m_Class"));
+            return own && m.Program().IsA(cls, own->stored);
+        }
+        void AddTo(const Members& kind, const char16_t* list, ScriptObject* action)
+        {
+            ScriptArray& all = kind.Get<ScriptArray>(list);
+            InsertInArray(kind.ElementOf(list), all, all.count, 1);
+            reinterpret_cast<ScriptObject**>(all.data)[all.count - 1] = action;
+        }
+        void Asks(ScriptMachine& m, const EngineState& state, ScriptObject& person, const char16_t* cls, const std::function<void(ScriptObject&)>& tell) // function 1228 of a person
+        {
+            ScriptObject& action = *m.MakeObject(m.Program().Find(cls), state.transient, {}, nullptr);
+            tell(action);
+            Append(m, person, u"m_NewActions", &action);
+        }
+        void AsksToEquip(ScriptMachine& m, const EngineState& state, ScriptObject& person, const std::u16string& id) // 82BA29A8
+        {
+            Asks(m, state, person, u"SHGame.PawnActionEquipInstant", [&](ScriptObject& a) { Field<std::u16string>(m, a, u"m_ItemName") = id, Field<int32_t>(m, a, u"m_AttachIndex") = 0; });
+        }
+
+        // 82AF4B58: something new in the bag. A player with nothing in the hand takes it at once
+        void ComesIntoBag(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& item, bool shows)
+        {
+            constexpr int32_t kWillHold = 2; // of a hand's flags
+            ScriptObject& person = Owner(m, hands);
+            const bool player = IsPlayer(m, person), weapon = WeaponIn(m, &item) != nullptr;
+            bool worn = false, takes = false;
+            if (player)
+            {
+                const Members hand = Hand(m, hands, 0);
+                int32_t& flags = hand.Get<int32_t>(u"m_Flags");
+                if (!hand.Get<ScriptObject*>(u"m_Item") && !(flags & kWillHold) && (weapon || Is(m, item, u"SHGame.SHInventory_Gadget")))
+                {
+                    AsksToEquip(m, state, person, IdOf(m, item));
+                    if (weapon)
+                        TellOfWeapon(m, state, person, 7, false, &item, 0);
+                    flags |= kWillHold, takes = true;
+                }
+            }
+            if (!takes)
+                worn = Holster(m, state, person, item);
+            TellsAnimations(m, state, person, IdOf(m, item), true);
+            BecomesOwn(m, state, person, item, shows);
+            Placed(m, item, -1, worn);
+            TellLevel(m, state, hands, 0, item);
+        }
+
         // 82AF3090: a gun like one that the person has. It takes that one's place, with what is in both
         void Exchange(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& old, ScriptObject& item)
         {
@@ -318,7 +379,7 @@ namespace Native
         return -1;
     }
 
-    int32_t PutInBag(ScriptMachine& m, EngineState& state, ScriptObject* bag, ScriptObject* item)
+    int32_t PutInBag(ScriptMachine& m, EngineState& state, ScriptObject* bag, ScriptObject* item, bool shows)
     {
         ScriptObject* const hands = bag ? m.Use(Field<ScriptObject*>(m, *bag, u"m_Controller")) : nullptr;
         if (!item || !hands)
@@ -326,8 +387,8 @@ namespace Native
         if (Is(m, *item, u"SHGame.SHInventory_Ammo"))
             return PutCartridges(m, state, *bag, Field<uint8_t>(m, Part(m, *item, u"m_AmmoDef"), u"m_GunType"), Field<int32_t>(m, *item, u"m_Amount"), false);
         Field<ScriptObject*>(m, *item, u"m_Owner") = Field<ScriptObject*>(m, *hands, u"m_Pawn");
-        if (Field<bool>(m, *bag, u"m_InformController")) // 82AF4B58
-            throw NotWritten("a thing in the bag that a person takes in the hand by themselves");
+        if (Field<bool>(m, *bag, u"m_InformController"))
+            ComesIntoBag(m, state, *hands, *item, shows);
         Field<bool>(m, *bag, u"m_Sorted") = false;
 
         ScriptArray& slots = Field<ScriptArray>(m, *bag, kSlots);
@@ -338,12 +399,12 @@ namespace Native
             ResizeArray(ElementOf(m, *bag, kSlots), slots, slots.count + 1);
         const Members slot = Slot(m, *bag, at);
         const int32_t most = MostOf(m, *item);
-        if (int32_t& count = slot.Get<int32_t>(u"m_Amount"); count != most)
-        {
-            if (!slot.Get<ScriptObject*>(u"m_Item"))
-                slot.Get<ScriptObject*>(u"m_Item") = item;
-            count = std::min(most, count + Field<int32_t>(m, *item, u"m_Amount"));
-        }
+        int32_t& count = slot.Get<int32_t>(u"m_Amount");
+        if (count == most)
+            return -1; // no more of them fit
+        if (!slot.Get<ScriptObject*>(u"m_Item"))
+            slot.Get<ScriptObject*>(u"m_Item") = item;
+        count = std::min(most, count + Field<int32_t>(m, *item, u"m_Amount"));
         return at;
     }
 
@@ -385,7 +446,19 @@ namespace Native
             if (count < 1)
                 return told;
         }
-        throw NotWritten("cartridges that the bag has none of"); // 82AFAF70
+        const Members ones = InList(m, bag, u"m_GunTypeAmmo", Field<ScriptArray>(m, bag, u"m_GunTypeAmmo"), kind);
+        ScriptObject* const item = MakeCartridges(m, state, m.Use(ones.Get<ScriptObject*>(u"m_ItemDef")), m.Use(ones.Get<ScriptObject*>(u"m_AmmoDef")));
+        if (!item)
+            return told;
+        ScriptObject& person = Owner(m, Part(m, bag, u"m_Controller"));
+        Field<bool>(m, bag, u"m_Sorted") = false, Field<ScriptObject*>(m, *item, u"m_Owner") = &person;
+        if (tells)
+            BecomesOwn(m, state, person, *item, true);
+        ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
+        ResizeArray(ElementOf(m, bag, kSlots), slots, slots.count + 1);
+        const Members slot = Slot(m, bag, slots.count - 1);
+        slot.Get<ScriptObject*>(u"m_Item") = item, slot.Get<int32_t>(u"m_Amount") = count;
+        return slots.count - 1;
     }
 
     int32_t TakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject& bag, uint8_t kind, int32_t count)
@@ -481,14 +554,19 @@ namespace Native
         Field<float>(m, model, u"m_HitAccuracy") = usual - smallest >= 0.0f ? usual : smallest;
     }
 
-    ScriptObject* MovesOfSocket(ScriptMachine& m, ScriptObject& mesh, ScriptName name)
+    static int32_t PlaceOfSocket(ScriptMachine& m, ScriptObject& mesh, ScriptName name) // 82BAF540: which of the sockets of a mesh has a name, or -1
     {
         ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
-        const ScriptArray& all = Field<ScriptArray>(m, mesh, u"SocketsData");
         for (int32_t i = shape ? Field<ScriptArray>(m, *shape, u"Sockets").count : 0; i-- > 0;)
             if (ScriptObject* const socket = m.Use(At(Field<ScriptArray>(m, *shape, u"Sockets"), i)); socket && Field<ScriptName>(m, *socket, u"SocketName") == name)
-                return i < all.count ? m.Use(At(all, i)) : nullptr;
-        return nullptr;
+                return i;
+        return -1;
+    }
+    ScriptObject* MovesOfSocket(ScriptMachine& m, ScriptObject& mesh, ScriptName name)
+    {
+        const int32_t i = PlaceOfSocket(m, mesh, name);
+        const ScriptArray& all = Field<ScriptArray>(m, mesh, u"SocketsData");
+        return i >= 0 && i < all.count ? m.Use(At(all, i)) : nullptr;
     }
 
     // 82AF53E0: something else is where a thing was in the bag. -1 if that was not there, or the new one is already
@@ -664,7 +742,7 @@ namespace Native
                 return Exchange(m, state, hands, old, item);
             }
         TellsAnimations(m, state, person, IdOf(m, item), true);
-        MustBePlain(m, item); // function 300: maps and riddles do not come into the bag
+        SortOf(m, item); // function 300: maps and riddles do not come into the bag
         Quietly(m, bag, [&] { return PutInBag(m, state, &bag, &item); });
         const bool worn = Holster(m, state, person, item);
         BecomesOwn(m, state, person, item, true);
@@ -688,30 +766,373 @@ namespace Native
         PlayFor(m, state, person, fire.Inside(u"m_XEffects").Get<ScriptObject*>(u"m_ReloadSound"), Field<Vector>(m, person, u"Location"), true, false);
     }
 
+    static void FollowOne(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, int32_t i, bool on) // 82BAF5A8
+    {
+        const ScriptArray& all = Field<ScriptArray>(m, mesh, u"SocketsData");
+        if (i < 0 || i >= all.count)
+            return;
+        ScriptObject*& now = reinterpret_cast<ScriptObject**>(all.data)[i];
+        if (!on)
+            now = nullptr;
+        else if (!now)
+        {
+            ScriptObject &shape = Part(m, mesh, u"SkeletalMesh"), &socket = Needed(m.Use(At(Field<ScriptArray>(m, shape, u"Sockets"), i)));
+            ScriptObject& one = *m.MakeObject(m.Program().Find(u"SHGame.SHSocketRTimeData"), state.transient, {}, nullptr);
+            const Matrix& at = Field<Matrix>(m, mesh, u"LocalToWorld");
+            Field<int32_t>(m, one, u"Index") = i;
+            Field<int32_t>(m, one, u"BoneIndex") = BoneNamed(state, &shape, Field<ScriptName>(m, socket, u"BoneName"));
+            Field<Vector>(m, one, u"CurrPos") = { at.m[3][0], at.m[3][1], at.m[3][2] };
+            Field<Quaternion>(m, one, u"CurrRot") = { 0, 0, 0, 1 };
+            now = &one;
+        }
+    }
+
     void FollowSockets(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, const char16_t* cls, bool on)
     {
-        ScriptObject& shape = Part(m, mesh, u"SkeletalMesh");
-        const ScriptArray& sockets = Field<ScriptArray>(m, shape, u"Sockets");
+        const ScriptArray& sockets = Field<ScriptArray>(m, Part(m, mesh, u"SkeletalMesh"), u"Sockets");
         for (int32_t i = sockets.count; i-- > 0;)
+            if (!cls || Is(m, Needed(At(sockets, i)), cls))
+                FollowOne(m, state, mesh, i, on);
+    }
+
+    // ---- What somebody does with things ----
+
+    namespace
+    {
+        constexpr const char16_t *kAttack = u"SHGame.PawnActionAttackStandard", *kOpen = u"SHGame.PawnActionOpenInventory", *kPieces = u"SHGame.SHSkeletalMeshSocket_WeaponBreakup";
+
+        // Before something leaves the hand by a throw or a fall it is known how the hands with weapons move, and during a blow the weapons themselves too.
+        void FollowHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, bool own, bool weapons, bool on)
         {
-            ScriptObject* const socket = At(sockets, i);
-            if (cls && !Is(m, Needed(socket), cls))
-                continue;
-            const ScriptArray& all = Field<ScriptArray>(m, mesh, u"SocketsData"); // 82BAF5A8
-            if (i >= all.count)
-                continue;
-            ScriptObject*& now = reinterpret_cast<ScriptObject**>(all.data)[i];
-            if (!on)
-                now = nullptr;
-            else if (!now)
+            ScriptObject* const mesh = As(m, m.Use(Field<ScriptObject*>(m, Owner(m, hands), u"Mesh")), u"SHGame.SHAnimSkelMeshComponent");
+            const ScriptArray& points = Field<ScriptArray>(m, hands, kHands);
+            for (int32_t i = 0; i < points.count; i++)
             {
-                ScriptObject& one = *m.MakeObject(m.Program().Find(u"SHGame.SHSocketRTimeData"), state.transient, {}, nullptr);
-                const Matrix& at = Field<Matrix>(m, mesh, u"LocalToWorld");
-                Field<int32_t>(m, one, u"Index") = i;
-                Field<int32_t>(m, one, u"BoneIndex") = BoneNamed(state, &shape, Field<ScriptName>(m, Needed(socket), u"BoneName"));
-                Field<Vector>(m, one, u"CurrPos") = { at.m[3][0], at.m[3][1], at.m[3][2] };
-                Field<Quaternion>(m, one, u"CurrRot") = { 0, 0, 0, 1 };
-                now = &one;
+                const Members hand = Hand(m, hands, i);
+                ScriptObject* const weapon = m.Use(hand.Get<ScriptObject*>(u"m_Weapon"));
+                if (!weapon)
+                    continue;
+                if (own && mesh)
+                    FollowOne(m, state, *mesh, PlaceOfSocket(m, *mesh, hand.Get<ScriptName>(u"m_Socket")), on);
+                if (ScriptObject* const thing = weapons ? m.Use(Field<ScriptObject*>(m, *weapon, u"m_Mesh")) : nullptr)
+                    FollowSockets(m, state, *thing, kPieces, on);
+            }
+        }
+
+        // Function 340 of a thing
+        void UseUp(ScriptMachine& m, EngineState& state, ScriptObject& item)
+        {
+            SortOf(m, item);
+            if (!Is(m, item, u"SHGame.SHInventory_Medikit"))
+                return;
+            ScriptObject* const person = As(m, m.Use(Field<ScriptObject*>(m, item, u"m_Owner")), u"SHGame.SHPawn"); // 82B00468
+            if (!person)
+                return;
+            ScriptObject* const kind = m.Use(Field<ScriptObject*>(m, item, u"m_MedikitDef"));
+            Asks(m, state, *person, u"SHGame.PawnActionHeal", [&](ScriptObject& a) { Field<ScriptObject*>(m, a, u"m_Medikit") = kind; });
+            CountForPlayer(m, state, person, u"items.used.medikit");
+            PlayFor(m, state, *person, Field<ScriptObject*>(m, Needed(kind), u"m_Sound"), Field<Vector>(m, *person, u"Location"), false, false);
+        }
+        void TakeOneOut(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t at, ScriptObject& item)
+        {
+            ScriptObject& bag = Part(m, hands, u"m_InvManager");
+            Quietly(m, bag, [&] {
+                if (at >= 0 && at < Field<ScriptArray>(m, bag, kSlots).count)
+                    TakeOutOfBag(m, state, bag, at, false);
+                return true;
+            });
+            TellsAnimations(m, state, Owner(m, hands), IdOf(m, item), false);
+        }
+
+        // 82AF3950: something out of the bag is used, on the place that asks for it if there is one. Its number, 0, or -1 if that does not work
+        int32_t UseThing(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t at)
+        {
+            ScriptObject &bag = Part(m, hands, u"m_InvManager"), &person = Owner(m, hands);
+            ScriptObject* const item = at >= 0 && at < Field<ScriptArray>(m, bag, kSlots).count ? m.Use(Slot(m, bag, at).Get<ScriptObject*>(u"m_Item")) : nullptr;
+            if (!item)
+                return -1;
+            constexpr uint8_t kUseItem = 17; // of an SHInteraction
+            ScriptObject* const use = m.Use(UseOf(m, person));
+            if (!use || Field<uint8_t>(m, *use, u"m_ID") != kUseItem)
+            {
+                UseUp(m, state, *item);
+                TellLevel(m, state, hands, 2, *item);
+                TakeOneOut(m, state, hands, at, *item);
+                return at;
+            }
+
+            constexpr uint32_t kUses = 14; // of m_PawnStateData
+            const ObjectVariable& state_data = *person.type->by_name.at({ m.World().Names().Index(u"m_PawnStateData"), 0 });
+            if (!As(m, m.Use(reinterpret_cast<ScriptObject**>(person.data + state_data.offset)[kUses]), kOpen))
+                throw ScriptError("something out of a bag that nobody opened");
+            ScriptObject& data = Needed(As(m, m.Use(Field<ScriptObject*>(m, *use, u"m_Data")), u"SHGame.SHInteractionData_OpenInventory"));
+            if (ScriptObject* const place = As(m, m.Use(Field<ScriptObject*>(m, *use, u"m_Target")), u"SHGame.ActionPoint2"); place && !CanBegin(m, state, *place, m.Use(Field<ScriptObject*>(m, *use, u"m_Instigator"))))
+                return -1;
+            // Which of the sets that it asks for has only this
+            const ScriptArray& sets = Field<ScriptArray>(m, data, u"m_Sets");
+            for (int32_t i = 0; i < sets.count; i++)
+            {
+                const Members set = InList(m, data, u"m_Sets", sets, i);
+                const ScriptArray& names = set.Get<ScriptArray>(u"m_Items");
+                if (names.count != 1 || CompareText(*reinterpret_cast<const std::u16string*>(names.data), IdOf(m, *item)) != 0)
+                    continue;
+                Field<int32_t>(m, data, u"m_UsedSetIndex") = i;
+                TellLevel(m, state, hands, 2, *item);
+                if (Is(m, *item, u"SHGame.SHInventory_Gadget")) // it stays with the person, who only takes it in the hand
+                {
+                    if (Field<int32_t>(m, *item, u"m_AttachPointIndex") != -1)
+                        return 0;
+                    if (!Hand(m, hands, 0).Get<ScriptObject*>(u"m_Item"))
+                        AsksToEquip(m, state, person, IdOf(m, *item));
+                    else // 82BA3370
+                        Asks(m, state, person, u"SHGame.PawnActionSwapItem", [&](ScriptObject& a) {
+                            Field<std::u16string>(m, a, u"m_ItemID") = IdOf(m, *item), Field<int32_t>(m, a, u"m_AttachIndex") = 0;
+                            Field<bool>(m, a, u"m_Hide") = Field<bool>(m, a, u"m_Instant") = true;
+                        });
+                }
+                else if (set.Get<bool>(u"m_Remove"))
+                {
+                    ScriptObject& one = *item;
+                    Quietly(m, bag, [&] { return TakeOutOfBag(m, state, bag, at, false), true; });
+                    CountForPlayer(m, state, &person, u"items.used.puzzle");
+                    TellsAnimations(m, state, person, IdOf(m, one), false);
+                }
+                return 0;
+            }
+            return -1;
+        }
+
+        // 82AF3FE8: cartridges out of the bag go into the gun that they fit
+        void LoadWith(ScriptMachine& m, EngineState& state, ScriptObject& bag, int32_t at)
+        {
+            const ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
+            ScriptObject* const cartridges = at >= 0 && at < slots.count ? As(m, m.Use(Slot(m, bag, at).Get<ScriptObject*>(u"m_Item")), u"SHGame.SHInventory_Ammo") : nullptr;
+            if (!cartridges)
+                return; // the original notes in its log if nothing is there
+            const uint8_t kind = Field<uint8_t>(m, Part(m, *cartridges, u"m_AmmoDef"), u"m_GunType");
+            for (int32_t i = 0; i < slots.count; i++) // 82AF57F8
+            {
+                ScriptObject* const gun = WeaponIn(m, m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item")));
+                if (!gun || !Shoots(m, *gun))
+                    continue;
+                const Members fire = Inside(m, SpecOf(m, *gun), u"m_30Fire");
+                if (fire.Get<uint8_t>(u"m_GunType") != kind)
+                    continue;
+                int32_t& loaded = Field<int32_t>(m, *gun, u"m_Ammo");
+                if (const int32_t taken = TakeCartridges(m, state, bag, kind, fire.Inside(u"m_XAmmo").Get<int32_t>(u"m_ClipAmmo") - loaded); taken > 0)
+                    loaded += taken;
+                return;
+            }
+        }
+
+        void UseBag(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action) // an SHGame.PawnActionInventory
+        {
+            const ScriptArray& places = Field<ScriptArray>(m, action, u"m_Indices");
+            const ScriptName what = Field<ScriptName>(m, action, u"m_ID");
+            const auto is = [&](const char16_t* name) { return what == m.NameFrom(name); };
+            const auto place = [&](int32_t i) {
+                if (places.count == 0)
+                    throw ScriptError("something is done with nothing out of the bag");
+                return reinterpret_cast<const int32_t*>(places.data)[i];
+            };
+            ScriptObject& bag = Part(m, hands, u"m_InvManager");
+            int32_t result = -1;
+            if (is(u"Use"))
+                result = places.count ? UseThing(m, state, hands, place(0)) : -1;
+            else
+            {
+                result = place(places.count - 1);
+                if (is(u"Reload"))
+                    LoadWith(m, state, bag, place(0));
+                else if (is(u"Switch_on") || is(u"Switch_off"))
+                    if (result >= 0 && result < Field<ScriptArray>(m, bag, kSlots).count && As(m, m.Use(Slot(m, bag, result).Get<ScriptObject*>(u"m_Item")), u"SHGame.SHInventory_Gadget"))
+                        throw NotWritten("a gadget that somebody switches");
+            }
+            Finish(m, &action, result != -1);
+            Field<int32_t>(m, action, u"m_ResultIndex") = result;
+        }
+
+        // 82AF3C98: the last one in the bag
+        void UseMedikit(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action)
+        {
+            ScriptObject& bag = Part(m, hands, u"m_InvManager");
+            ScriptObject* kit = nullptr;
+            for (int32_t i = Field<ScriptArray>(m, bag, kSlots).count; !kit && i-- > 0;)
+                kit = As(m, m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item")), u"SHGame.SHInventory_Medikit");
+            if (!kit)
+                return Finish(m, &action, false);
+            UseUp(m, state, *kit);
+            TellLevel(m, state, hands, 2, *kit);
+            TakeOneOut(m, state, hands, PlaceInBag(m, bag, IdOf(m, *kit)), *kit);
+            Finish(m, &action);
+        }
+
+        // 82AF49C8: the person has another mesh. What they carry hangs on that one
+        void HangAgain(ScriptMachine& m, EngineState& state, ScriptObject& hands)
+        {
+            ScriptObject &bag = Part(m, hands, u"m_InvManager"), &person = Owner(m, hands);
+            for (int32_t i = Field<ScriptArray>(m, bag, kSlots).count; i-- > 0;)
+            {
+                ScriptObject& item = Needed(m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item")));
+                ScriptObject* const mesh = Field<ScriptObject*>(m, item, u"m_Mesh");
+                if (const int32_t at = Field<int32_t>(m, item, u"m_AttachPointIndex"); at != -1)
+                {
+                    const Members hand = Hand(m, hands, at);
+                    Loosen(m, state, person, mesh);
+                    Fasten(m, state, person, mesh, hand.Get<ScriptName>(u"m_Socket"), true);
+                    ScriptObject *const weapon = m.Use(hand.Get<ScriptObject*>(u"m_Weapon")), *const blow = m.Use(hand.Get<ScriptObject*>(u"m_AttackM"));
+                    if (weapon && blow)
+                        Strikes(m, state, *blow, weapon);
+                }
+                else if (Field<bool>(m, item, u"m_InHolster"))
+                {
+                    Loosen(m, state, person, mesh);
+                    Fasten(m, state, person, mesh, Inside(m, Part(m, item, u"m_Definition"), u"m_Data").Get<ScriptName>(u"m_LinkSocket"), false);
+                }
+            }
+        }
+
+        // 82AF1678. `count`: how many of this kind go on now, with this one
+        void BeginWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action, int32_t count)
+        {
+            const auto is = [&](const char16_t* cls) { return Is(m, action, cls); };
+            ScriptObject &bag = Part(m, hands, u"m_InvManager"), &person = Owner(m, hands);
+            const bool strikes = is(kAttack) && count == 1;
+            if (is(u"SHGame.PawnActionGunOutOfAmmo"))
+            {
+                if (ScriptObject* const gun = m.Use(Hand(m, hands, 0).Get<ScriptObject*>(u"m_Weapon")); gun && Shoots(m, *gun))
+                    PlayFor(m, state, person, Inside(m, SpecOf(m, *gun), u"m_30Fire").Inside(u"m_XEffects").Get<ScriptObject*>(u"m_EmptySound"), Field<Vector>(m, person, u"Location"), true, false);
+                Finish(m, &action);
+            }
+            else if (is(u"SHGame.PawnActionDamage")) // what wards it off wears off
+            {
+                const Members harm = Inside(m, action, u"m_PawnDamageInfo");
+                ScriptObject* const weapon = m.Use(Hand(m, hands, 0).Get<ScriptObject*>(u"m_Weapon"));
+                if (Broken left; harm.Get<bool>(u"m_Blocked") && weapon && WearWeapon(m, state, *weapon, { float(harm.Get<int32_t>(u"m_WearOut")), {}, {} }, left)) // 82AF3620
+                    ChangeWeapon(m, state, hands, 0, left.weapon ? 1 : 2, left.weapon, left.model);
+                return;
+            }
+            else if (is(u"SHGame.PawnActionEquipInstant"))
+            {
+                const int32_t at = PlaceInBag(m, bag, Field<std::u16string>(m, action, u"m_ItemName"));
+                if (at != -1)
+                    TakeInHand(m, state, hands, Field<int32_t>(m, action, u"m_AttachIndex"), at);
+                return Finish(m, &action, at != -1);
+            }
+            else if (is(u"SHGame.PawnActionUnequipInstant"))
+                return PutAway(m, state, hands, Field<int32_t>(m, action, u"m_AttachIndex"), false);
+            else if (is(kOpen))
+                throw NotWritten("the bag on the screen"); // 82AE0480
+            else if (is(u"SHGame.PawnActionInventory"))
+                return UseBag(m, state, hands, action);
+            else if (is(u"SHGame.PawnActionSwapItem"))
+            {
+                Field<ScriptObject*>(m, bag, u"m_Hidden") = nullptr;
+                if (!Field<bool>(m, action, u"m_Instant"))
+                    return; // notes in the animation say when
+                const int32_t hand = Field<int32_t>(m, action, u"m_AttachIndex");
+                if (const int32_t at = PlaceInBag(m, bag, Field<std::u16string>(m, action, u"m_ItemID")); at != -1)
+                    PutAway(m, state, hands, hand, Field<bool>(m, action, u"m_Hide")), TakeInHand(m, state, hands, hand, at);
+                return Finish(m, &action);
+            }
+            else if (is(u"SHGame.PawnActionLooseItem"))
+                return Finish(m, &action, PutDown(m, state, hands, Field<std::u16string>(m, action, u"m_ItemID")));
+            else if (is(u"SHGame.PawnActionUseMedikit"))
+                return UseMedikit(m, state, hands, action);
+            else if (is(u"SHGame.PawnActionSwapModelNotify"))
+                return HangAgain(m, state, hands), Finish(m, &action);
+            FollowHands(m, state, hands, strikes || is(u"SHGame.PawnActionDrop") || is(u"SHGame.PawnActionStartStun"), strikes, true);
+        }
+
+        // 82AF1DE0. `count`: how many of this kind went on until now
+        void EndWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action, int32_t count)
+        {
+            const auto is = [&](const char16_t* cls) { return Is(m, action, cls); };
+            const ScriptArray& points = Field<ScriptArray>(m, hands, kHands);
+            if (is(kAttack))
+            {
+                for (int32_t i = 0; i < points.count; i++)
+                    if (ScriptObject* const blow = m.Use(Hand(m, hands, i).Get<ScriptObject*>(u"m_AttackM")); blow && Field<ScriptObject*>(m, *blow, u"m_AttackAction") == &action)
+                        EndBlow(m, *blow);
+                if (count == 1)
+                    return FollowHands(m, state, hands, true, true, false);
+            }
+            else if (is(u"SHGame.PawnActionWeaponChanged")) // the person has the new grip, and gets the thing itself in place of its model
+            {
+                const int32_t i = Field<int32_t>(m, action, u"m_AttachIndex");
+                const Members hand = Hand(m, hands, i);
+                ScriptObject* const old = m.Use(hand.Get<ScriptObject*>(u"m_Weapon"));
+                if (!old || !Field<bool>(m, action, u"m_ChangeGrasp"))
+                    return;
+                ScriptObject* const model = Field<ScriptObject*>(m, action, u"m_WeaponModel");
+                Loosen(m, state, Owner(m, hands), model ? model : Field<ScriptObject*>(m, *old, u"m_Mesh"));
+                ScriptObject& bag = Part(m, hands, u"m_InvManager");
+                return TakeInHand(m, state, hands, i, Quietly(m, bag, [&] { return ReplaceInBag(m, bag, *old, Part(m, action, u"m_Weapon")); }));
+            }
+            else if (is(u"SHGame.PawnActionInventory")) // the bag closes too
+            {
+                const ScriptArray& kinds = Field<ScriptArray>(m, hands, u"m_Actions");
+                for (int32_t i = 0; i < kinds.count; i++)
+                {
+                    const Members kind = InList(m, hands, u"m_Actions", kinds, i);
+                    if (!TakesClass(m, kind, m.Program().Find(kOpen)))
+                        continue;
+                    if (const ScriptArray& open = kind.Get<ScriptArray>(u"m_Active"); open.count > 0)
+                        Finish(m, m.Use(At(open, 0)), Field<int32_t>(m, action, u"m_Status") != int32_t(ActionStatus::Failed));
+                    break;
+                }
+            }
+            FollowHands(m, state, hands, is(u"SHGame.PawnActionDrop") || is(u"SHGame.PawnActionStartStun"), false, false);
+        }
+    }
+
+    // Function 292, 82AF1490
+    void DoWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject* action)
+    {
+        if (!action || IsOver(m, *action))
+            return;
+        const ScriptArray& kinds = Field<ScriptArray>(m, hands, u"m_Actions");
+        for (int32_t i = 0; i < kinds.count; i++)
+        {
+            const Members kind = InList(m, hands, u"m_Actions", kinds, i);
+            if (!TakesClass(m, kind, action->type->id))
+                continue;
+            int32_t& status = Field<int32_t>(m, *action, u"m_Status");
+            if (kind.Get<bool>(u"m_FullControl"))
+                status = int32_t(ActionStatus::Busy);
+            const bool now = status == int32_t(ActionStatus::Busy);
+            AddTo(kind, now ? u"m_Active" : u"m_Buffered", action);
+            if (now)
+                BeginWithHands(m, state, hands, *action, kind.Get<ScriptArray>(u"m_Active").count);
+            return;
+        }
+    }
+
+    void GoOnWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands)
+    {
+        const ScriptArray& kinds = Field<ScriptArray>(m, hands, u"m_Actions");
+        for (int32_t i = 0; i < kinds.count; i++)
+        {
+            const Members kind = InList(m, hands, u"m_Actions", kinds, i);
+            ScriptArray &now = kind.Get<ScriptArray>(u"m_Active"), &later = kind.Get<ScriptArray>(u"m_Buffered");
+            for (int32_t k = now.count; k-- > 0;)
+            {
+                ScriptObject* const action = m.Use(At(now, k));
+                if (action && !IsOver(m, *action))
+                    continue;
+                if (action)
+                    EndWithHands(m, state, hands, *action, now.count);
+                RemoveFromArray(kind.ElementOf(u"m_Active"), now, k, 1);
+            }
+            for (int32_t k = later.count; k-- > 0;)
+            {
+                ScriptObject* const action = m.Use(At(later, k));
+                const auto status = action ? ActionStatus(Field<int32_t>(m, *action, u"m_Status")) : ActionStatus::Done;
+                if (status == ActionStatus::New || status == ActionStatus::Taken)
+                    continue;
+                if (status == ActionStatus::Busy)
+                    AddTo(kind, u"m_Active", action), BeginWithHands(m, state, hands, *action, now.count);
+                RemoveFromArray(kind.ElementOf(u"m_Buffered"), later, k, 1);
             }
         }
     }

@@ -458,7 +458,7 @@ namespace Native
         }
 
         // 82AF1590, function 296
-        void FinishHands(ScriptMachine& m, ScriptObject& hands)
+        void FinishHands(ScriptMachine& m, const EngineState& state, ScriptObject& hands)
         {
             ScriptObject* const body = m.Use(Field<ScriptObject*>(m, hands, u"m_Pawn"));
             ScriptObject* const bag = m.Use(Field<ScriptObject*>(m, hands, u"m_InvManager"));
@@ -470,8 +470,9 @@ namespace Native
                 blocking = !blocking;
                 const ScriptArray& points = Field<ScriptArray>(m, hands, u"m_AttachPoints");
                 for (int32_t i = 0; i < points.count; i++)
-                    if (ScriptObject* weapon = m.Use(InList(m, hands, u"m_AttachPoints", points, i).Get<ScriptObject*>(u"m_Weapon")); weapon && Field<ScriptObject*>(m, *weapon, u"m_Mesh")) // 82BAF718
-                        throw NotWritten("a weapon that somebody begins or ends to block with");
+                    if (ScriptObject* weapon = m.Use(InList(m, hands, u"m_AttachPoints", points, i).Get<ScriptObject*>(u"m_Weapon")))
+                        if (ScriptObject* mesh = m.Use(Field<ScriptObject*>(m, *weapon, u"m_Mesh"))) // where it may fall apart
+                            FollowSockets(m, state, *mesh, u"SHGame.SHSkeletalMeshSocket_WeaponBreakup", blocking);
             }
             // Function 320 of each thing; it is empty for most
             const ScriptArray& slots = Field<ScriptArray>(m, *bag, u"m_Slots");
@@ -1105,7 +1106,7 @@ namespace Native
             call.Return(volume);
         });
         machine.Register(u"SHGame.SHInventoryController.PreProcessActions", [&state](NativeCall& call) { TickHands(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B8C010
-        machine.Register(u"SHGame.SHInventoryController.PostProcessActions", [](NativeCall& call) { FinishHands(call.machine, *call.self); });                              // 82B58490
+        machine.Register(u"SHGame.SHInventoryController.PostProcessActions", [&state](NativeCall& call) { FinishHands(call.machine, state, *call.self); });                              // 82B58490
         machine.Register(u"SHGame.SHInteractionManager.Update", [&state](NativeCall& call) { UpdateReach(call.machine, state, *call.self); }); // 82B12EC8
         machine.Register(u"SHGame.SHPlayerPostProcess.Tick", [&state](NativeCall& call) { TickPictures(call.machine, state, *call.self); }); // 82B8C010
         machine.Register(u"SHGame.SHPlayerPawn.UpdateChaseMaterialInstances", [&state](NativeCall& call) { FadeAway(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B89328
@@ -1138,18 +1139,7 @@ namespace Native
     // 82AF1168, function 288 of what somebody has in the hands
     void TickHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, float seconds)
     {
-        const ScriptArray& kinds = Field<ScriptArray>(m, hands, u"m_Actions");
-        for (int32_t i = 0; i < kinds.count; i++)
-            for (const char16_t* name : { u"m_Active", u"m_Buffered" })
-            {
-                const Members kind = InList(m, hands, u"m_Actions", kinds, i);
-                ScriptArray& all = kind.Get<ScriptArray>(name);
-                for (int32_t k = all.count; k-- > 0;)
-                    if (At(all, k))
-                        throw NotWritten("what somebody does with a thing in the hand");
-                    else
-                        RemoveFromArray(kind.ElementOf(name), all, k, 1);
-            }
+        GoOnWithHands(m, state, hands);
         const ScriptArray& points = Field<ScriptArray>(m, hands, u"m_AttachPoints");
         for (int32_t i = 0; i < points.count; i++)
         {

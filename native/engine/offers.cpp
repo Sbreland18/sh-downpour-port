@@ -480,7 +480,10 @@ namespace Native
         // Function 288: where somebody could begin
         Starts StartsOf(ScriptMachine& m, EngineState& state, ScriptObject& entry, ScriptObject& who)
         {
-            ScriptObject& place = *m.Use(Field<ScriptObject*>(m, entry, u"m_ActionPoint"));
+            ScriptObject* const its = m.Use(Field<ScriptObject*>(m, entry, u"m_ActionPoint"));
+            if (!its)
+                throw ScriptError("a way to begin without a place");
+            ScriptObject& place = *its;
             const Vector& at = Field<Vector>(m, place, u"Location");
             Starts starts;
             if (Is(m, entry, u"SHGame.ActionPoint2Entry_None")) // 82B1DB70
@@ -947,6 +950,29 @@ namespace Native
         if (Is(m, what, u"SHGame.ActionPoint2")) // 82B0E7F0
             return Field<bool>(m, what, u"m_Valid");
         return Is(m, what, u"SHGame.SHPickupFactory") || Is(m, what, u"SHGame.SHPickup") || Is(m, what, u"SHGame.SHPickupStack");
+    }
+
+    bool CanBegin(ScriptMachine& m, EngineState& state, ScriptObject& place, ScriptObject* who)
+    {
+        ScriptObject* const entry = m.Use(Field<ScriptObject*>(m, place, u"m_Entry"));
+        return Field<bool>(m, place, u"m_IsEnabled") && who && Is(m, *who, u"SHGame.SHPawn") && entry && !StartsOf(m, state, *entry, *who).empty();
+    }
+
+    ScriptObject* UseOf(ScriptMachine& m, ScriptObject& what)
+    {
+        const auto is = [&](const char16_t* cls) { return Is(m, what, cls); };
+        if (is(u"SHGame.SHPawn")) // 82C1B0E0
+        {
+            constexpr uint32_t kUses = 14; // the action by which they use something
+            const ObjectVariable& data = *what.type->by_name.at({ m.World().Names().Index(u"m_PawnStateData"), 0 });
+            ScriptObject* const action = As(m, reinterpret_cast<ScriptObject**>(what.data + data.offset)[kUses], u"SHGame.PawnActionInteraction");
+            return action ? Field<ScriptObject*>(m, *action, u"m_Desc") : nullptr;
+        }
+        if (is(u"SHGame.SHPickup"))
+            return Field<ScriptObject*>(m, what, u"m_Interaction");
+        if (is(u"SHGame.EntityBaseInteractions") || is(u"SHGame.SHPickupFactory") || is(u"SHGame.SHPickupStack"))
+            return Field<ScriptObject*>(m, what, u"m_CurrInteraction");
+        return nullptr; // 82882AD0
     }
 
     bool GlowsNearby(ScriptMachine& m, ScriptObject& what)

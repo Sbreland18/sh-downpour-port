@@ -25,6 +25,7 @@ namespace Native
     bool WearWeapon(ScriptMachine& m, EngineState& state, ScriptObject& weapon, const Wear& wear, Broken& left);
 
     ScriptObject* MakeWeapon(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* spec); // 82AFB810: null if they do not fit
+    ScriptObject* MakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject* definition, ScriptObject* kind); // 82AFAF70: as many as there are in a box
     ScriptObject& ShowThing(ScriptMachine& m, EngineState& state, ScriptObject& shape, ScriptObject* outer);                                   // 82AFF950: a mesh for it, with materials of its own
 
     void CountForPlayer(ScriptMachine& m, EngineState& state, ScriptObject* person, const char16_t* what); // 82AFB930

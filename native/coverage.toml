@@ -2988,7 +2988,7 @@ functions = [
 ]
 
 [[subsystem]]
-# Not all of what 82AF1168 does: shots, and what somebody does with a thing in the hand are open. Of 82C19378 whom somebody without a player may hit (82C18A00).
+# Of 82AF1168 the end of a shot is open. Of 82C19378 whom somebody without a player may hit (82C18A00).
 name = "What a blow hits, the harm that it does, and how a weapon wears off"
 state = "verified"
 files = ["engine/blow_hits.cpp"]
@@ -3117,4 +3117,34 @@ functions = [
     "8278EBB8", # whether one moves
     "8278E050", # whether a script hears of collisions
     "8244B470", # whether actors are stopped, or noticed
+]
+
+[[subsystem]]
+# Open: the bag on the screen (82AE0480), gadgets that are switched or come into the hand, and pictures of what is picked up. Neither level that is compared
+# has an event that waits for a thing that is used, so only native_hands checks that the level hears of it.
+name = "What somebody does with a thing in the hand"
+state = "verified"
+files = ["engine/hands.cpp", "engine/offers.cpp"]
+test = "native_hands"
+functions = [
+    "82AF1490", # the hands hear of an action
+    "82AF1678", # it begins
+    "82AF1DE0", # it is over
+    "82AF3950", # something out of the bag is used, or offered to a place
+    "82AF3FE8", # cartridges go into a gun
+    "82AF3C98", # a medikit is used
+    "82AF49C8", # things hang on another mesh of the person
+    "82AF4B58", # something new comes into the bag
+    "82BA29A8", # the hands are asked to take something at once
+    "82BA3370", # and to change it for something else
+    "82B1C9A0", # whether somebody can begin at a place
+]
+
+[[subsystem]]
+name = "New cartridges"
+state = "verified"
+files = ["engine/weapon_breaks.cpp"]
+test = "native_weapon_breaks"
+functions = [
+    "82AFAF70", # a box of them is made
 ]

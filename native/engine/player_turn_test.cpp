@@ -150,7 +150,7 @@ namespace
         cls("SHAnimSkelMeshComponent", m.Import("Engine", "SkeletalMeshComponent"), "real: AnimRateScale"), words.Structure("Instance", "one: Thing"), cls("Sockets", anything, "list-Instance: Instances");
 
         // Hands and the bag
-        words.Structure("HandAction", "things: m_Active m_Buffered"), words.Structure("AttachPoint", "one: m_Item m_Weapon m_AttackM m_AttackF"), words.Structure("Slot", "one: m_Item");
+        words.Structure("HandAction", "things: m_Active m_Buffered"), cls("Waiting", anything, "whole: m_Status"), words.Structure("AttachPoint", "one: m_Item m_Weapon m_AttackM m_AttackF"), words.Structure("Slot", "one: m_Item");
         With(m, build, words, "SHInventoryController", anything, "list-HandAction: m_Actions list-AttachPoint: m_AttachPoints one: m_Pawn m_InvManager flag: m_Blocking", { { "PreProcessActions", frame, "" }, { "PostProcessActions", frame, "" } });
         cls("BagOfThings", anything, "list-Slot: m_Slots"), cls("Blow", anything, "one: m_AttackAction m_DmgModel"), cls("Shot", anything, "real: m_LightTime m_Time2Shooting one: m_Light"), cls("ShotLight", anything, "flag: bEnabled");
         const int32_t thing = cls("SHInventory", actor, "one: m_Mesh"), gadget = cls("SHInventory_Gadget", thing, ""), weapon = cls("SHInventory_Weapon", thing, "");
@@ -508,8 +508,8 @@ int main()
             };
             add(u"m_Active", nullptr), add(u"m_Active", nullptr), add(u"m_Buffered", nullptr), prepare(1);
             Expect(kind.Get<ScriptArray>(u"m_Active").count == 0 && kind.Get<ScriptArray>(u"m_Buffered").count == 0, "actions that are gone leave the hands");
-            add(u"m_Buffered", &hud);
-            Expect(fails([&] { prepare(1); }, "in the hand"), "others are refused"), ResizeArray(kind.ElementOf(u"m_Buffered"), kind.Get<ScriptArray>(u"m_Buffered"), 0);
+            add(u"m_Buffered", &make(u"SHGame.Waiting")), prepare(1);
+            Expect(kind.Get<ScriptArray>(u"m_Buffered").count == 1, "others wait for the person"), ResizeArray(kind.ElementOf(u"m_Buffered"), kind.Get<ScriptArray>(u"m_Buffered"), 0);
             ScriptObject &blow = make(u"SHGame.Blow"), &shot = make(u"SHGame.Shot"), &flash = make(u"SHGame.ShotLight");
             point.Get<ScriptObject*>(u"m_AttackM") = &blow, prepare(1), in(blow, u"m_AttackAction") = &hud;
             Expect(fails([&] { prepare(1); }, "a blow without something"), "a blow goes on, if it has all that it needs"), in(blow, u"m_AttackAction") = nullptr;
@@ -531,7 +531,7 @@ int main()
             Inside(machine, body, u"m_PawnState").Get<int32_t>(u"Low") = 0, finish();
             Expect(blocks && !yes(hands, u"m_Blocking"), "somebody blocks, or no longer");
             Inside(machine, body, u"m_PawnState").Get<int32_t>(u"Low") = 4, in(weapon, u"m_Mesh") = &mesh;
-            Expect(fails(finish, "to block with"), "a weapon that shows is refused"), Inside(machine, body, u"m_PawnState").Get<int32_t>(u"Low") = 0, yes(hands, u"m_Blocking") = false;
+            Expect(fails(finish, "Sockets") && yes(hands, u"m_Blocking"), "where a weapon that shows may break is followed"), Inside(machine, body, u"m_PawnState").Get<int32_t>(u"Low") = 0, yes(hands, u"m_Blocking") = false;
             slot.Get<ScriptObject*>(u"m_Item") = &lighter;
             Expect(fails(finish, "lights and radios"), "and a lighter in the bag"), slot.Get<ScriptObject*>(u"m_Item") = &thing;
             point.Get<ScriptObject*>(u"m_Item") = nullptr;
