@@ -2761,7 +2761,7 @@ int main()
             Actor a;
             Branch ways, hands;
             ScriptObject *state = nullptr, *door = nullptr, *door_mesh = nullptr, *moves = nullptr, *squeak = nullptr, *camera = nullptr, *usual = nullptr, *through = nullptr, *level = nullptr;
-            std::vector<ScriptObject*> swings; // the door's own animations
+            std::vector<ScriptObject*> swings = {}; // the door's own animations
         };
         // A door 100 ahead whose bones for the camera are 7 up at its front and 9 at its back. All animations of the person last a second, those of the door two.
         const auto visitor = [&](std::initializer_list<const char16_t*> known = {}) {
@@ -2769,7 +2769,7 @@ int main()
             Person& p = *v.a.p;
             v.state = v.a.body, leads(*p.stand, u"SHGame.PawnActionClose", *v.state), leads(*p.stand, u"SHGame.PawnActionCheck", *v.state);
             v.ways = grow(p, *p.body, u"Door", {}), v.hands = grow(p, *p.arms, u"Items_ADD", { u"usual", u"other" });
-            for (const char16_t* one : known.size() ? known : std::initializer_list<const char16_t*>(kDoorWays, kDoorWays + std::size(kDoorWays)))
+            for (const char16_t* one : std::vector<const char16_t*>(known.size() ? known.begin() : std::begin(kDoorWays), known.size() ? known.end() : std::end(kDoorWays)))
                 v.ways.plays.push_back(&animation(p, 1)), below(*v.ways.node, *v.ways.plays.back(), one), real(*v.ways.plays.back(), u"AnimEndPct") = 1, more(*v.ways.node, u"SubTreeInfos");
             ScriptObject &door = *(v.door = &thing(p, u"SHGame.Door", { 100, 0, 40 }, 5, 40)), &mesh = *(v.door_mesh = in(door, u"SkeletalMeshComponent") = &make(u"Engine.SkeletalMeshComponent")), &skin = *(in(mesh, u"SkeletalMesh") = &make(u"Engine.SkeletalMesh"));
             v.level = in(door, u"Outer") = in(*p.person, u"Outer") = &make(u"Engine.Object"), p.state.levels[0].object = v.level, p.state.levels[0].with_tick = { v.door, p.person, nullptr, p.info };
