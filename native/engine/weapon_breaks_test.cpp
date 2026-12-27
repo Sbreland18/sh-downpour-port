@@ -78,9 +78,9 @@ namespace
         struct Fighter
         {
             Holder h;
-            Around_ around;
+            Around_ around = {};
             ScriptObject *axe = nullptr, *kept = nullptr, *surface = nullptr;
-            Broken left;
+            Broken left = {};
             Person& p() const { return h.p(); }
         };
         auto spec_of(ScriptObject& weapon) -> ScriptObject& { return *in(weapon, u"m_WeaponSpec"); }
@@ -358,7 +358,7 @@ namespace
                 const auto anew = [&](std::initializer_list<ScriptObject*> second) {
                     ResizeArray(ElementOf(machine, place, u"m_Spawned"), list(place, u"m_Spawned"), 0), more(place, u"m_Spawned"), more(place, u"m_Spawned");
                     for (int32_t i = 0; i < 2; i++)
-                        for (ScriptObject* one : i ? second : std::initializer_list<ScriptObject*>{ &other })
+                        for (ScriptObject* one : i ? std::vector<ScriptObject*>(second) : std::vector<ScriptObject*>{ &other })
                             InsertInArray(record(i).ElementOf(u"m_Items"), had(i), had(i).count, 1), reinterpret_cast<ScriptObject**>(had(i).data)[had(i).count - 1] = one;
                 };
                 count(*f.axe, u"m_Flags") = 16;
