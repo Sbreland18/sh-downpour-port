@@ -383,13 +383,106 @@ namespace Native
                     throw ScriptError("a blow with a point that its person does not have");
                 places.push_back(PlaceOf(there));
                 const Vector& base = now.Get<Vector>(u"m_BasePos");
-                places.push_back(in_world(next ? between(base, next->Get<Vector>(u"m_BasePos")) : base));
+                if (next)
+                    places.push_back(in_world(between(base, next->Get<Vector>(u"m_BasePos"))));
+                else // at the end the original adds up in another order
+                {
+                    const auto part_of = [&](size_t k) { return MulAdd(base.x, to[0][k], MulAdd(base.z, to[2][k], base.y * to[1][k])) + to[3][k]; };
+                    places.push_back({ in_world(base).x, part_of(1), part_of(2) });
+                }
             }
             return places;
         }
 
         // How many nodes count now
         int32_t NodesOf(ScriptMachine& m, ScriptObject& model) { return Field<ScriptArray>(m, model, u"m_NData").count - (Field<bool>(m, model, u"m_AddSpecSeg") ? 0 : kEnds); }
+
+        // 82B0B360: the same just at a sample. The original adds up in another order here.
+        std::vector<Vector> NodesAtSample(ScriptMachine& m, const EngineState& state, ScriptObject& model, const Members& sample)
+        {
+            ScriptObject& person = Part(m, model, u"m_Pawn");
+            const auto to = ActorToWorld(m, person).m;
+            std::vector<Vector> places;
+            const ScriptArray& all = sample.Get<ScriptArray>(u"m_Pos");
+            const int32_t count = Field<ScriptArray>(m, model, u"m_NData").count - kEnds;
+            if (all.count < count)
+                throw ScriptError("a moment of a blow without all points of its weapon");
+            for (int32_t i = 0; i < count; i++)
+            {
+                const Vector& at = reinterpret_cast<const Vector*>(all.data)[i];
+                const auto part_of = [&](size_t k) { return MulAdd(to[2][k], at.z, MulAdd(to[1][k], at.y, to[0][k] * at.x)) + to[3][k]; };
+                places.push_back({ part_of(0), part_of(1), part_of(2) });
+            }
+            if (Field<bool>(m, model, u"m_AddSpecSeg"))
+            {
+                Matrix there;
+                if (!SocketOnMesh(m, state, MeshOf(m, person), m.World().Names().Text(Field<ScriptName>(m, model, u"m_SocketNameSpec")).c_str(), there))
+                    throw ScriptError("a blow with a point that its person does not have");
+                places.push_back(PlaceOf(there));
+                const Vector& at = sample.Get<Vector>(u"m_BasePos");
+                const auto part_of = [&](size_t k) { return MulAdd(at.x, to[0][k], MulAdd(at.z, to[2][k], at.y * to[1][k])) + to[3][k]; };
+                places.push_back({ part_of(0), part_of(1), part_of(2) });
+            }
+            return places;
+        }
+
+        // 82B0A8F8: the weapon gets from where it was to other places, in so many steps that it does not pass by something
+        void Stride(ScriptMachine& m, ScriptObject& model, float from, float seconds, const std::vector<Vector>& places, std::vector<Stroke>& strokes)
+        {
+            const int32_t nodes = NodesOf(m, model);
+            const float accuracy = Field<float>(m, model, u"m_HitAccuracy");
+            const auto node = [&](int32_t i) { return InList(m, model, u"m_NData", Field<ScriptArray>(m, model, u"m_NData"), i); };
+            for (int32_t i = 0; i < nodes; i++)
+            {
+                const Members one = node(i);
+                const Vector &was = one.Get<Vector>(u"m_Pos"), &to = places.at(size_t(i));
+                const float x = to.x - was.x, y = to.y - was.y, z = to.z - was.z;
+                one.Get<int32_t>(u"m_StepsNum") = int32_t(uint32_t(WholeNumber(std::sqrt(MulAdd(x, x, MulAdd(y, y, z * z))) / accuracy)) + 1);
+                AddPlace(m, model, u"m_DbgTrailsN", to);
+            }
+
+            struct Way // SHMeleeWeaponDamageModel.DmgModel_Segment
+            {
+                Vector a, step_a, b, step_b;
+                float extent, time, step;
+                int32_t steps;
+            };
+            ScriptArray& kept = Field<ScriptArray>(m, model, u"m_SData");
+            static_assert(sizeof(Way) == 64);
+            if (ElementOf(m, model, u"m_SData").element_size != sizeof(Way))
+                throw ScriptError("parts of a weapon that are laid out in another way");
+            Way* const ways = reinterpret_cast<Way*>(kept.data);
+            const Members form = Inside(m, Part(m, model, u"m_WpnCacheRec"), u"m_DmgModel");
+            const int32_t count = kept.count - (Field<bool>(m, model, u"m_AddSpecSeg") ? 0 : 1);
+            for (int32_t i = 0; i < count; i++)
+            {
+                const Members part = form.InList(u"m_Segments", i);
+                const int32_t a = part.Get<int32_t>(u"m_NodeA"), b = part.Get<int32_t>(u"m_NodeB");
+                const Members first = node(a), second = node(b);
+                Way& way = ways[i];
+                way.steps = std::max(first.Get<int32_t>(u"m_StepsNum"), second.Get<int32_t>(u"m_StepsNum"));
+                const float each = 1.0f / float(way.steps);
+                const auto step = [&](const Vector& to, const Vector& was) { return Vector{ (to.x - was.x) * each, (to.y - was.y) * each, (to.z - was.z) * each }; };
+                way.time = from, way.step = each * seconds, way.extent = part.Get<float>(u"m_Extent");
+                way.a = first.Get<Vector>(u"m_Pos"), way.b = second.Get<Vector>(u"m_Pos");
+                way.step_a = step(places.at(size_t(a)), way.a), way.step_b = step(places.at(size_t(b)), way.b);
+            }
+            const auto add = [](Vector& to, const Vector& what) { to = { what.x + to.x, what.y + to.y, what.z + to.z }; };
+            for (bool goes_on = count > 0; goes_on;) // one step of each part, then the next
+            {
+                goes_on = false;
+                for (int32_t i = 0; i < count; i++)
+                    if (Way& way = ways[i]; way.steps > 0)
+                    {
+                        way.steps--, add(way.a, way.step_a), add(way.b, way.step_b), way.time += way.step;
+                        AddPlace(m, model, u"m_DbgTrailsS", way.a), AddPlace(m, model, u"m_DbgTrailsS", way.b);
+                        strokes.push_back({ way.a, way.b, way.extent, way.time, i });
+                        goes_on = true;
+                    }
+            }
+            for (int32_t i = 0; i < nodes; i++)
+                node(i).Get<Vector>(u"m_Pos") = places[size_t(i)];
+        }
 
         // 82B0A4E0: from here on the weapon is followed. False if nothing is known about it.
         bool BeginSwing(ScriptMachine& m, EngineState& state, ScriptObject& model, ScriptObject& node, float now, float noted)
@@ -602,5 +695,60 @@ namespace Native
         Field<ScriptObject*>(m, *m.Use(action), u"m_Target") = nullptr;
         action = nullptr;
         Empty(m, blow, u"m_Targets");
+    }
+
+    std::vector<Stroke> FollowSwing(ScriptMachine& m, EngineState& state, ScriptObject& model, float seconds)
+    {
+        const Members motion = Inside(m, Part(m, model, u"m_AnimCacheRec"), u"m_AnimData"), part = motion.InList(u"m_Parts", Field<int32_t>(m, model, u"m_CurrPart"));
+        float& now = Field<float>(m, model, u"m_CurrTime");
+        int32_t& sample = Field<int32_t>(m, model, u"m_CurrSample");
+        const float rate = Field<float>(m, MeshOf(m, Part(m, model, u"m_Pawn")), u"GlobalAnimRateScale") * Field<float>(m, Part(m, model, u"m_AnimNodeSeq"), u"Rate") * motion.Get<float>(u"m_Rate");
+        const float after = MulAdd(rate, seconds, now), last = part.Get<float>(u"m_ETime"), end = after - last >= 0.0f ? last : after;
+        const int32_t to = SampleBefore(part, end);
+        Field<float>(m, model, u"m_PrevTime") = now;
+        std::vector<Stroke> strokes;
+        for (float gone = 0.0f; sample <= to; sample++) // from one sample to the next, and then to where it is now
+        {
+            std::vector<Vector> places;
+            float takes = 0.0f;
+            if (sample < to)
+            {
+                const Members next = part.InList(u"m_Samples", sample + 1);
+                takes = next.Get<float>(u"m_Time") - now, places = NodesAtSample(m, state, model, next);
+            }
+            else
+                takes = end - now, places = NodesAt(m, state, model, end, sample);
+            Stride(m, model, gone, takes, places, strokes);
+            gone += takes, now += takes;
+        }
+        now = end, sample--;
+        return strokes;
+    }
+
+    Vector SpeedOfSwing(ScriptMachine& m, ScriptObject& model, const Stroke& at)
+    {
+        const Members part = Inside(m, Part(m, model, u"m_AnimCacheRec"), u"m_AnimData").InList(u"m_Parts", Field<int32_t>(m, model, u"m_CurrPart"));
+        const Members segment = Inside(m, Part(m, model, u"m_WpnCacheRec"), u"m_DmgModel").InList(u"m_Segments", at.part);
+        const float time = Field<float>(m, model, u"m_PrevTime") + at.time;
+        const int32_t count = part.Get<ScriptArray>(u"m_Samples").count;
+        int32_t first = count - 1;
+        while (first >= 0 && !(time >= part.InList(u"m_Samples", first).Get<float>(u"m_Time")))
+            first--;
+        first = std::min(first, count - 2); // the last two if there is none after it
+        const auto place = [&](int32_t sample, const char16_t* node) -> const Vector& {
+            const ScriptArray& all = part.InList(u"m_Samples", sample).Get<ScriptArray>(u"m_Pos");
+            const int32_t i = segment.Get<int32_t>(node);
+            if (i < 0 || i >= all.count)
+                throw ScriptError("a blow with a point that its animation does not have");
+            return reinterpret_cast<const Vector*>(all.data)[i];
+        };
+        if (first < 0)
+            throw ScriptError("a blow before its animation");
+        const Vector &a = place(first, u"m_NodeA"), &a_next = place(first + 1, u"m_NodeA"), &b = place(first, u"m_NodeB"), &b_next = place(first + 1, u"m_NodeB");
+        constexpr float kOfTheMiddle = 0.5f / kSampleStep;
+        const Vector v{ ((b_next.x - b.x) + (a_next.x - a.x)) * kOfTheMiddle, ((b_next.y - b.y) + (a_next.y - a.y)) * kOfTheMiddle, ((b_next.z - b.z) + (a_next.z - a.z)) * kOfTheMiddle };
+        const auto to = ActorToWorld(m, Part(m, model, u"m_Pawn")).m;
+        const auto part_of = [&](size_t k) { return MulAdd(to[3][k], 0.0f, MulAdd(to[0][k], v.x, MulAdd(to[2][k], v.z, to[1][k] * v.y))); };
+        return { part_of(0), part_of(1), part_of(2) };
     }
 }

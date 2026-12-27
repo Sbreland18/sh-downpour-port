@@ -82,19 +82,6 @@ namespace Native
             return { one.Get<float>(u"m_1stDistXY"), one.Get<float>(u"m_1stDefAngle"), one.Get<float>(u"m_2ndDistXY"), one.Get<float>(u"m_2ndDefAngle"), one.Get<float>(u"m_MaxDistZ") };
         }
 
-        // 82B0D848: whether nothing of the building is between the eyes and a place at `what`
-        bool Sees(ScriptMachine& m, EngineState& state, ScriptObject& who, const Vector& from, ScriptObject& what, const Vector& place, uint32_t flags)
-        {
-            for (const LineHit& hit : WorldHits(m, state, &who, from, place, {}, flags))
-            {
-                if (hit.actor == &what)
-                    return true;
-                if (hit.actor && Field<bool>(m, *hit.actor, u"bBlockActors"))
-                    return false;
-            }
-            return true;
-        }
-
         // 82B11378: one way to use something
         ScriptObject& Offer(ScriptMachine& m, EngineState& state, uint8_t what, ScriptObject& who, ScriptObject& target, uint8_t execution = kByHand, uint8_t type = 0, ScriptObject* places = nullptr, ScriptObject* data = nullptr)
         {

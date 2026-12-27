@@ -1,5 +1,6 @@
 #include "player_turn.h"
 
+#include "blows.h"
 #include "input_hints.h"
 #include "level_steps.h"
 #include "player_camera.h"
@@ -451,42 +452,6 @@ namespace Native
                     one = m.Use(At(*usual, i));
                 if (one && Is(m, *one, u"Engine.MaterialInstanceConstant"))
                     what(*one);
-            }
-        }
-
-        // 82AF1168, function 288 of what somebody has in the hands
-        void PrepareHands(ScriptMachine& m, ScriptObject& hands, float seconds)
-        {
-            const ScriptArray& kinds = Field<ScriptArray>(m, hands, u"m_Actions");
-            for (int32_t i = 0; i < kinds.count; i++)
-                for (const char16_t* name : { u"m_Active", u"m_Buffered" })
-                {
-                    const Members kind = InList(m, hands, u"m_Actions", kinds, i);
-                    ScriptArray& all = kind.Get<ScriptArray>(name);
-                    for (int32_t k = all.count; k-- > 0;)
-                        if (At(all, k))
-                            throw NotWritten("what somebody does with a thing in the hand");
-                        else
-                            RemoveFromArray(kind.ElementOf(name), all, k, 1);
-                }
-            const ScriptArray& points = Field<ScriptArray>(m, hands, u"m_AttachPoints");
-            for (int32_t i = 0; i < points.count; i++)
-            {
-                const Members point = InList(m, hands, u"m_AttachPoints", points, i);
-                if (ScriptObject* blow = m.Use(point.Get<ScriptObject*>(u"m_AttackM")); blow && Field<ScriptObject*>(m, *blow, u"m_AttackAction")) // 82B08CC0
-                    throw NotWritten("a blow with a weapon");
-                if (ScriptObject* shot = m.Use(point.Get<ScriptObject*>(u"m_AttackF")))
-                {
-                    const auto over = [&](const char16_t* name) {
-                        float& left = Field<float>(m, *shot, name);
-                        return left >= 0.0f && (left -= seconds) <= 0.0f;
-                    };
-                    if (over(u"m_LightTime"))
-                        if (ScriptObject* light = m.Use(Field<ScriptObject*>(m, *shot, u"m_Light")); !light || Field<bool>(m, *light, u"bEnabled"))
-                            throw NotWritten("the end of a shot's light");
-                    if (over(u"m_Time2Shooting")) // 82B07E00
-                        throw NotWritten("a shot");
-                }
             }
         }
 
@@ -1137,7 +1102,7 @@ namespace Native
             call.Get<float>(0) = volume ? Field<float>(m, *call.self, u"WaterVolumeSinkRatio") : 0.0f;
             call.Return(volume);
         });
-        machine.Register(u"SHGame.SHInventoryController.PreProcessActions", [](NativeCall& call) { PrepareHands(call.machine, *call.self, call.Get<float>(0, 0.0f)); }); // 82B8C010
+        machine.Register(u"SHGame.SHInventoryController.PreProcessActions", [&state](NativeCall& call) { TickHands(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B8C010
         machine.Register(u"SHGame.SHInventoryController.PostProcessActions", [](NativeCall& call) { FinishHands(call.machine, *call.self); });                              // 82B58490
         machine.Register(u"SHGame.SHInteractionManager.Update", [&state](NativeCall& call) { UpdateReach(call.machine, state, *call.self); }); // 82B12EC8
         machine.Register(u"SHGame.SHPlayerPostProcess.Tick", [&state](NativeCall& call) { TickPictures(call.machine, state, *call.self); }); // 82B8C010
@@ -1166,5 +1131,41 @@ namespace Native
         machine.Register(u"SHGame.SHPlayerController.IsPlayerInputEnabled", [](NativeCall& call) { call.Return(MayMove(call.machine, *call.self)); });                // 82B8DEE0
         machine.Register(u"SHGame.SHPlayerController.FixInputToRoll", [](NativeCall& call) { LeanSticks(call.machine, *call.self, call.Get<Rotator>(0)); });          // 82B8E018
         machine.Register(u"SHGame.SHPlayerController.DebugAllwaysRun", [](NativeCall& call) { call.Return(false); });                                                  // 82B8E870, 82882AD0
+    }
+
+    // 82AF1168, function 288 of what somebody has in the hands
+    void TickHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, float seconds)
+    {
+        const ScriptArray& kinds = Field<ScriptArray>(m, hands, u"m_Actions");
+        for (int32_t i = 0; i < kinds.count; i++)
+            for (const char16_t* name : { u"m_Active", u"m_Buffered" })
+            {
+                const Members kind = InList(m, hands, u"m_Actions", kinds, i);
+                ScriptArray& all = kind.Get<ScriptArray>(name);
+                for (int32_t k = all.count; k-- > 0;)
+                    if (At(all, k))
+                        throw NotWritten("what somebody does with a thing in the hand");
+                    else
+                        RemoveFromArray(kind.ElementOf(name), all, k, 1);
+            }
+        const ScriptArray& points = Field<ScriptArray>(m, hands, u"m_AttachPoints");
+        for (int32_t i = 0; i < points.count; i++)
+        {
+            const Members point = InList(m, hands, u"m_AttachPoints", points, i);
+            if (ScriptObject* blow = m.Use(point.Get<ScriptObject*>(u"m_AttackM")); blow && Field<ScriptObject*>(m, *blow, u"m_AttackAction"))
+                GoOnWithBlow(m, state, *blow, seconds);
+            if (ScriptObject* shot = m.Use(point.Get<ScriptObject*>(u"m_AttackF")))
+            {
+                const auto over = [&](const char16_t* name) {
+                    float& left = Field<float>(m, *shot, name);
+                    return left >= 0.0f && (left -= seconds) <= 0.0f;
+                };
+                if (over(u"m_LightTime"))
+                    if (ScriptObject* light = m.Use(Field<ScriptObject*>(m, *shot, u"m_Light")); !light || Field<bool>(m, *light, u"bEnabled"))
+                        throw NotWritten("the end of a shot's light");
+                if (over(u"m_Time2Shooting")) // 82B07E00
+                    throw NotWritten("a shot");
+            }
+        }
     }
 }

@@ -1013,6 +1013,18 @@ namespace Native
         }
     }
 
+    bool Sees(ScriptMachine& m, EngineState& state, ScriptObject& who, const Vector& from, ScriptObject& what, const Vector& place, uint32_t flags)
+    {
+        for (const LineHit& hit : WorldHits(m, state, &who, from, place, {}, flags))
+        {
+            if (hit.actor == &what)
+                return true;
+            if (hit.actor && Field<bool>(m, *hit.actor, u"bBlockActors"))
+                return false;
+        }
+        return true;
+    }
+
     // 825FB420, 825FB958
     LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, ScriptObject* light)
     {
