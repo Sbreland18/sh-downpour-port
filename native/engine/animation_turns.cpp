@@ -7,6 +7,7 @@
 #include "animation_trees.h"
 #include "animations.h"
 #include "bone_meshes.h"
+#include "character_states.h"
 #include "components.h"
 #include "poses.h"
 #include "scalar_math.h"
@@ -72,7 +73,7 @@ namespace Native
                 // 82A992A0, 82A97DB8: the states hear of it, unless it hardly counted
                 if (!Is(m, MeshOf(m, *stage), u"OurGameAnim.AnimSkelMeshComponent") || Field<float>(m, sequence, u"NodeTotalWeight") < kLittle)
                     return;
-                throw NotWritten("a state that waits for the end of an animation");
+                return StatesHearOfEnd(m, state, MeshOf(m, *stage), *stage, node, sequence);
             }
             if (Is(m, node, u"OurGameAnim.AnimNodeBlendRandom") && Field<bool>(m, node, u"bHandleAnimEnd")) // 82A8D380
                 return ChooseRandom(m, state, node, Field<int32_t>(m, node, u"ActiveChildIndex"), Field<bool>(m, node, u"bAutomaticSequenceNodesPlay"));

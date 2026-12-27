@@ -32,18 +32,6 @@ namespace Native
         int32_t Plus(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
         Rotator Less(const Rotator& a, const Rotator& b) { return { Plus(a.pitch, -b.pitch), Plus(a.yaw, -b.yaw), Plus(a.roll, -b.roll) }; }
 
-        // 82B92358: from one way to look to another, the shorter way around
-        Rotator Blend(const Rotator& from, const Rotator& to, float part)
-        {
-            if (!(part > 0.0f))
-                return from;
-            if (part >= 1.0f)
-                return to;
-            const Rotator a = Near(from), d = Near(Less(Near(to), a));
-            const auto one = [&](int32_t start, int32_t way) { return Plus(WholeNumber(float(way) * part), start); };
-            return Near({ one(a.pitch, d.pitch), one(a.yaw, d.yaw), one(a.roll, d.roll) });
-        }
-
         // 82B91D10: between two directions, along the arc
         Vector AlongArc(const Vector& from, const Vector& to, float part)
         {
@@ -187,7 +175,7 @@ namespace Native
                 const Rotator to = ToRotator({ there.x - here.x, there.y - here.y, there.z - here.z });
                 Rotator& now = Field<Rotator>(m, mode, u"Rotation");
                 const float degrees = std::fabs(float(Near(Less(to, Near(now))).yaw) * kDegrees), lasts = degrees * Field<float>(m, mode, u"TargetRotationTime") * 0x1.6c16c2p-8f; // 1 / 180
-                now.yaw = Blend(now, to, seconds < lasts ? seconds / lasts : 1.0f).yaw;
+                now.yaw = BetweenTurns(now, to, seconds < lasts ? seconds / lasts : 1.0f).yaw;
                 input.yaw = 0;
             }
             TurnOrbit(m, mode, seconds, input);
@@ -322,6 +310,17 @@ namespace Native
         }
     }
 
+    Rotator BetweenTurns(const Rotator& from, const Rotator& to, float part)
+    {
+        if (!(part > 0.0f))
+            return from;
+        if (part >= 1.0f)
+            return to;
+        const Rotator a = Near(from), d = Near(Less(Near(to), a));
+        const auto one = [&](int32_t start, int32_t way) { return Plus(WholeNumber(float(way) * part), start); };
+        return Near({ one(a.pitch, d.pitch), one(a.yaw, d.yaw), one(a.roll, d.roll) });
+    }
+
     // 82B462E8
     void TurnCamera(ScriptMachine& m, EngineState& state, ScriptObject& camera, float seconds, Rotator& view, Rotator& input)
     {
@@ -354,14 +353,14 @@ namespace Native
                 Turn(m, mode, seconds, alone && &mode == active ? input : Rotator{});
                 done = tag;
             }
-            view = Blend(view, TurnedBy(m, mode), i == 0 ? 1.0f : blend.Get<float>(u"Weight"));
+            view = BetweenTurns(view, TurnedBy(m, mode), i == 0 ? 1.0f : blend.Get<float>(u"Weight"));
         }
         for (int32_t i = 0; i < paths.count; i++)
         {
             const Members blend = one(u"CameraPaths", paths, i);
             Turn(m, mode_of(blend), seconds, input);
             if (!own_view)
-                view = Blend(view, TurnedBy(m, mode_of(blend)), blend.Get<float>(u"Weight"));
+                view = BetweenTurns(view, TurnedBy(m, mode_of(blend)), blend.Get<float>(u"Weight"));
         }
         for (int32_t i = 0; i < actors.count; i++)
         {
@@ -373,7 +372,7 @@ namespace Native
                 TurnLevelsCamera(m, state, *actor, input);
             if (blend.Get<bool>(u"bCinematicMode"))
                 continue;
-            view = Blend(view, LookFromEyes(m, *actor, {}), blend.Get<float>(u"Weight"));
+            view = BetweenTurns(view, LookFromEyes(m, *actor, {}), blend.Get<float>(u"Weight"));
         }
         input = {};
     }

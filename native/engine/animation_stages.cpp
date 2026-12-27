@@ -4,6 +4,9 @@
 #include "animation_poses.h"
 #include "animation_turns.h"
 #include "animations.h"
+#include "character_states.h"
+#include "poses.h"
+#include "scalar_math.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +20,108 @@ namespace Native
         Members Child(ScriptMachine& m, ScriptObject& node, int32_t i) { return InList(m, node, u"Children", Field<ScriptArray>(m, node, u"Children"), i); }
         int32_t Count(ScriptMachine& m, ScriptObject& node, const char16_t* list) { return Field<ScriptArray>(m, node, list).count; }
         void Resize(ScriptMachine& m, ScriptObject& o, const char16_t* list, int32_t count) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), count); }
+
+        // ---- Nodes that hear when their branch begins to play (function 8 of OurGameAnim.AnimNodeInterface) ----
+
+        // 82A8DA70: turning on the spot. The first child stands; two each turn to a side, by a quarter and by half of a whole turn. The two next to the angle play mixed.
+        void BeginTurnOnSpot(ScriptMachine& m, EngineState& state, ScriptObject& node)
+        {
+            constexpr double kQuarter = 0x1.921fb54442d18p+0, kPerQuarter = 0x1.45f306dc9c883p-1, kPerHalf = 0x1.45f306dc9c883p-2; // pi / 2, 2 / pi, 1 / pi
+            constexpr int32_t kAll = 5;
+            const Children children(m, node);
+            if (children.Count() < kAll)
+                throw ScriptError("a node that turns without all of its animations");
+            const auto weight = [&](int32_t i) -> float& { return children[i].Get<float>(u"Weight"); };
+            const auto sequence_at = [&](int32_t i) { return As(m, children.Node(i), u"Engine.AnimNodeSequence"); };
+            Field<Quaternion>(m, node, u"AccRootRotation") = Field<Quaternion>(m, node, u"AccBlendedRootRotation") = { 0, 0, 0, 1 };
+            const bool takes_root = !Field<bool>(m, node, u"bProcessTurnNodeExists");
+            for (int32_t i = 0; i < kAll; i++)
+            {
+                weight(i) = 0.0f;
+                ScriptObject* const one = sequence_at(i); // 82A8D8A8
+                if (!one)
+                    continue;
+                uint8_t *const moves = &Field<uint8_t>(m, *one, u"RootBoneOption"), *const turns = &Field<uint8_t>(m, *one, u"RootRotationOption");
+                for (size_t k = 0; k < 3; k++)
+                    moves[k] = takes_root ? 2 : 0, turns[k] = takes_root ? (k == 2 ? 2 : 1) : 0;
+                ForgetPose(m, *one);
+                if (Is(m, *one, u"OurGameAnim.AnimNodeCustomSequence"))
+                    Field<bool>(m, *one, u"bTickWhenZeroWeight") = Field<bool>(m, *one, u"bStopTickingOnStop") = true;
+                Field<ScriptName>(m, *one, u"SynchGroupName") = {};
+            }
+
+            // Where to, as the person sees it
+            Vector to;
+            ScriptObject* const mesh = Field<ScriptObject*>(m, node, u"SkelComponent");
+            if (ScriptObject* person = mesh ? Field<ScriptObject*>(m, *mesh, u"Owner") : nullptr)
+            {
+                const Vector& way = Field<Vector>(m, node, u"TurnDirection");
+                Vector flat{ way.x, way.y, 0.0f };
+                if (const float squared = MulAdd(way.x, way.x, way.y * way.y); squared == 1.0f)
+                    flat.z = way.z;
+                else
+                {
+                    const float scale = squared < 0x1.5798eep-27f ? 0.0f : float(1.0 / std::sqrt(double(squared)));
+                    flat = { way.x * scale, way.y * scale, 0.0f };
+                }
+                const auto row = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *person, u"Rotation"), {}).m;
+                to = { MulAdd(row[0][0], flat.x, MulAdd(row[0][2], flat.z, row[0][1] * flat.y)), MulAdd(row[1][1], flat.y, MulAdd(row[1][2], flat.z, row[1][0] * flat.x)), 0.0f };
+            }
+            const float angle = float(Atan2(double(to.y), double(to.x)));
+
+            const auto play = [&](ScriptObject& one, float rate) { PlayAnimation(m, state, one, false, rate, 0.0f); };
+            const auto mix = [&](int32_t first, int32_t second, double part) { // a quarter or half with standing
+                weight(first) = 1.0f - float(part), weight(second) = float(part);
+                for (const int32_t i : { first, second })
+                    if (ScriptObject* one = sequence_at(i))
+                        play(*one, 1.0f);
+            };
+            const bool right = angle > 0.0f;
+            const double far = right ? double(angle) : -double(angle);
+            const int32_t quarter = right ? 3 : 1, half = right ? 4 : 2;
+            if (far < kQuarter)
+                return mix(0, quarter, far * kPerQuarter);
+            if (!Field<bool>(m, node, u"bBlend90and180"))
+                return mix(0, half, far * kPerHalf);
+            // Two turns together, so that both take the same time
+            const float part = float((far - kQuarter) * kPerQuarter);
+            weight(quarter) = 1.0f - part, weight(half) = part;
+            ScriptObject *const one = sequence_at(quarter), *const other = sequence_at(half);
+            if (!one || !other)
+                return;
+            const auto lasts = [&](ScriptObject* sequence) {
+                const float rate = Field<float>(m, *sequence, u"RateScale");
+                return double(rate) > 0x1.5798ee2308c3ap-27 ? Field<float>(m, *sequence, u"SequenceLength") / rate : 0.0f;
+            };
+            ScriptObject *const a = Field<ScriptObject*>(m, *one, u"AnimSeq"), *const b = Field<ScriptObject*>(m, *other, u"AnimSeq");
+            if (!a || !b)
+                return;
+            const float time = MulAdd(lasts(b) - lasts(a), part, lasts(a));
+            if (!(double(time) > 0x1.5798ee2308c3ap-27))
+                return;
+            play(*one, 1.0f / time * lasts(a)), play(*other, 1.0f / time * lasts(b));
+        }
+
+        void BranchPlays(ScriptMachine& m, EngineState& state, ScriptObject& node)
+        {
+            if (Is(m, node, u"OurGameAnim.AnimNodeBlendTurn"))
+                return BeginTurnOnSpot(m, state, node);
+            if (Is(m, node, u"OurGameAnim.AnimNodeProcessTurn")) // 82A93338: from how the skeleton rests
+            {
+                ScriptObject* const mesh = Field<ScriptObject*>(m, node, u"SkelComponent");
+                if (!mesh)
+                    throw ScriptError("a node that turns nobody");
+                BoneAtom& before = Field<BoneAtom>(m, node, u"PreviousRootAtom");
+                before = SkeletonOf(state, Field<ScriptObject*>(m, *mesh, u"SkeletalMesh")).rest.at(0), before.scale = 1.0f;
+                Field<Quaternion>(m, node, u"AccRootRotation") = Field<Quaternion>(m, node, u"AccBlendedRootRotation") = { 0, 0, 0, 1 };
+                return;
+            }
+            if (Is(m, node, u"OurGameAnim.AnimNodeBlendRandom")) // 82A8D368
+                return ChooseRandom(m, state, node, Field<int32_t>(m, node, u"ActiveChildIndex"), Field<bool>(m, node, u"bAutomaticSequenceNodesPlay"));
+            if (Is(m, node, u"SHGame.AnimNodeStrafeByDirection")) // 82A0BD40
+                return;
+            throw NotWritten("an unusual node that is told when its branch plays");
+        }
 
         // The mesh of a state, if its person is there.
         ScriptObject* MeshOf(ScriptMachine& m, ScriptObject& state, const char16_t* person)
@@ -59,37 +164,6 @@ namespace Native
                 return 0;
             throw NotWritten("what the states of a person forbid");
         }
-        bool IsForbidden(ScriptMachine& m, ScriptObject& mesh, uint32_t what) // 82BB3DD8
-        {
-            ScriptObject* const tree = As(m, Field<ScriptObject*>(m, mesh, u"Animations"), u"OurGameAnim.CustomAnimTree");
-            const auto stage_at = [&](ScriptObject& node, int32_t i) { return As(m, Child(m, node, i).Get<ScriptObject*>(u"Anim"), u"OurGameAnim.AnimStageNode"); };
-            for (ScriptObject* stage = tree && Count(m, *tree, u"Children") ? stage_at(*tree, 0) : nullptr; stage; stage = Count(m, *stage, u"Children") ? stage_at(*stage, Count(m, *stage, u"Children") - 1) : nullptr)
-            {
-                ScriptObject* now = Field<ScriptObject*>(m, *stage, u"m_TransitionState");
-                now = now ? now : Field<ScriptObject*>(m, *stage, u"m_ActiveState");
-                if (now && Forbids(m, *now) & what)
-                    return true;
-            }
-            return false;
-        }
-
-        // Which of the ways of walking a mesh has, as its description says; null if it has none.
-        ScriptObject* StyleOf(ScriptMachine& m, ScriptObject& mesh)
-        {
-            ScriptObject* const style = Field<ScriptObject*>(m, mesh, u"LocomotionStyle");
-            return style ? m.DefaultObject(style) : nullptr;
-        }
-
-        void EachControl(ScriptMachine& m, ScriptObject& mesh, const std::function<void(ScriptObject&)>& what)
-        {
-            ScriptObject* const tree = As(m, Field<ScriptObject*>(m, mesh, u"Animations"), u"Engine.AnimTree");
-            if (!tree)
-                return;
-            const ScriptArray& lists = Field<ScriptArray>(m, *tree, u"SkelControlLists");
-            for (int32_t i = 0; i < lists.count; i++)
-                for (ScriptObject* one = InList(m, *tree, u"SkelControlLists", lists, i).Get<ScriptObject*>(u"ControlHead"); one; one = Field<ScriptObject*>(m, *one, u"NextControl"))
-                    what(*one);
-        }
 
         // ---- What states do when they begin (function 328) ----
 
@@ -127,23 +201,6 @@ namespace Native
             if (const uint8_t mode = Field<uint8_t>(m, state, u"RootMotionRotationMode"); mode == 1 || mode == 2)
                 Field<uint8_t>(m, *mesh, u"RootMotionRotationMode") = mode - 1;
         }
-        // The person is moved by what the root bone does.
-        void MoveByRoot(ScriptMachine& m, ScriptObject& mesh) { Field<uint8_t>(m, mesh, u"RootMotionMode") = 3, Field<uint8_t>(m, mesh, u"RootMotionRotationMode") = 1; }
-        ScriptName StandName(ScriptMachine& m) { return { m.World().Names().Index(u"Stand"), 0 }; }
-
-        // Both below begin with a stage that has no action to do.
-        void EnterStand(ScriptMachine& m, ScriptObject& state) // 82BE89E0
-        {
-            Inside(m, state, u"StandTurnInfo").Get<uint8_t>(u"TurnState") = 0;
-            Field<bool>(m, state, u"bTurnEndNotify") = false, Field<float>(m, state, u"PawnMovingTime") = 0.0f;
-            ScriptObject* const mesh = MeshOf(m, state, u"SHGame.SHPawn");
-            if (!mesh)
-                return;
-            Field<ScriptObject*>(m, state, u"StandTreeNode") = BranchNamed(m, *Field<ScriptObject*>(m, state, u"m_AnimStageNode"), StandName(m));
-            MoveByRoot(m, *mesh);
-            if (ScriptObject* body = As(m, Field<ScriptObject*>(m, *Field<ScriptObject*>(m, *mesh, u"Owner"), u"Mesh"), u"SHGame.SHAnimSkelMeshComponent"))
-                SetLeftHand(m, *body, true, false);
-        }
         void EnterLocomotion(ScriptMachine& m, ScriptObject& state) // 82BD6FE8
         {
             ScriptObject* const mesh = MeshOf(m, state, u"SHGame.SHPawn");
@@ -168,32 +225,92 @@ namespace Native
                 throw NotWritten("a person who begins in a special state");
             set(now, true);
             Field<ScriptObject*>(m, state, u"LocomotionTreeNode") = BranchNamed(m, *Field<ScriptObject*>(m, state, u"m_AnimStageNode"), Field<ScriptName>(m, state, u"m_Name"));
-            MoveByRoot(m, *mesh);
+            Field<uint8_t>(m, *mesh, u"RootMotionMode") = 3, Field<uint8_t>(m, *mesh, u"RootMotionRotationMode") = 1; // the person goes where the root bone does
             LetLook(m, *mesh, false);
             Field<uint8_t>(m, state, u"LocomotionState") = 0, Field<ScriptObject*>(m, state, u"AttackAction") = nullptr;
             Field<bool>(m, state, u"CanChangeState") = Field<bool>(m, state, u"ShouldClearPawnState") = true;
         }
-        void Enter(ScriptMachine& m, EngineState& engine, ScriptObject& state)
+    }
+
+    void EnterState(ScriptMachine& m, EngineState& engine, ScriptObject& state)
+    {
+        const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
+        if (cls == u"OurGameAnim.AnimStateVolatile" || cls == u"OurGameAnim.AnimStateTransition") // 82A0BD40
+            return;
+        if (cls == u"OurGameAnim.AnimStatePlay")
+            return EnterPlay(m, engine, state);
+        if (cls == u"SHGame.AnimStateStand")
+            return EnterStand(m, engine, state);
+        if (cls == u"SHGame.AnimStateMove")
+            return EnterMove(m, state);
+        if (cls == u"SHGame.AnimStateLocomotion")
+            return EnterLocomotion(m, state);
+        throw NotWritten("the beginning of an " + std::string(cls.begin() + ptrdiff_t(cls.find(u'.') + 1), cls.end()));
+    }
+
+    ScriptObject* FirstStage(ScriptMachine& m, ScriptObject& mesh)
+    {
+        ScriptObject* const tree = As(m, Field<ScriptObject*>(m, mesh, u"Animations"), u"OurGameAnim.CustomAnimTree");
+        return tree && Count(m, *tree, u"Children") ? As(m, Child(m, *tree, 0).Get<ScriptObject*>(u"Anim"), u"OurGameAnim.AnimStageNode") : nullptr;
+    }
+
+    ScriptObject* StageBelow(ScriptMachine& m, ScriptObject& stage)
+    {
+        const int32_t count = Count(m, stage, u"Children");
+        return count ? As(m, Child(m, stage, count - 1).Get<ScriptObject*>(u"Anim"), u"OurGameAnim.AnimStageNode") : nullptr;
+    }
+
+    ScriptObject* StateNow(ScriptMachine& m, ScriptObject& stage)
+    {
+        ScriptObject* const on_the_way = Field<ScriptObject*>(m, stage, u"m_TransitionState");
+        return on_the_way ? on_the_way : Field<ScriptObject*>(m, stage, u"m_ActiveState");
+    }
+
+    uint32_t AllForbid(ScriptMachine& m, ScriptObject& mesh)
+    {
+        uint32_t all = 0;
+        for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
+            if (ScriptObject* now = StateNow(m, *stage))
+                all |= Forbids(m, *now);
+        return all;
+    }
+
+    bool IsForbidden(ScriptMachine& m, ScriptObject& mesh, uint32_t what)
+    {
+        for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
+            if (ScriptObject* now = StateNow(m, *stage); now && Forbids(m, *now) & what)
+                return true;
+        return false;
+    }
+
+    ScriptObject* StyleOf(ScriptMachine& m, ScriptObject& mesh)
+    {
+        ScriptObject* const style = Field<ScriptObject*>(m, mesh, u"LocomotionStyle");
+        return style ? m.DefaultObject(style) : nullptr;
+    }
+
+    void EachControl(ScriptMachine& m, ScriptObject& mesh, const std::function<void(ScriptObject&, ScriptName)>& what)
+    {
+        ScriptObject* const tree = As(m, Field<ScriptObject*>(m, mesh, u"Animations"), u"Engine.AnimTree");
+        if (!tree)
+            return;
+        const ScriptArray& lists = Field<ScriptArray>(m, *tree, u"SkelControlLists");
+        for (int32_t i = 0; i < lists.count; i++)
         {
-            const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
-            if (cls == u"OurGameAnim.AnimStateVolatile" || cls == u"OurGameAnim.AnimStateTransition") // 82A0BD40
-                return;
-            if (cls == u"OurGameAnim.AnimStatePlay")
-                return EnterPlay(m, engine, state);
-            if (cls == u"SHGame.AnimStateStand")
-                return EnterStand(m, state);
-            if (cls == u"SHGame.AnimStateLocomotion")
-                return EnterLocomotion(m, state);
-            throw NotWritten("the beginning of an " + std::string(cls.begin() + ptrdiff_t(cls.find(u'.') + 1), cls.end()));
+            const Members list = InList(m, *tree, u"SkelControlLists", lists, i);
+            for (ScriptObject* one = list.Get<ScriptObject*>(u"ControlHead"); one; one = Field<ScriptObject*>(m, *one, u"NextControl"))
+                what(*one, list.Get<ScriptName>(u"BoneName"));
         }
     }
 
-    std::vector<ScriptObject*> StatesOf(ScriptMachine& m, ScriptObject& graph)
+    std::vector<ScriptObject*> StatesOf(ScriptMachine& m, ScriptObject& graph, bool marks)
     {
-        const int32_t tag = ++Field<int32_t>(m, graph, u"m_TraverseTag");
+        const int32_t tag = marks ? ++Field<int32_t>(m, graph, u"m_TraverseTag") : 0;
         std::vector<ScriptObject*> all{ &graph };
         const auto add = [&](ScriptObject* one) {
-            if (one && Field<int32_t>(m, *one, u"m_TraverseTag") != tag)
+            if (one && !marks && std::find(all.begin(), all.end(), one) == all.end())
+                all.push_back(one);
+            else if (one && marks && Field<int32_t>(m, *one, u"m_TraverseTag") != tag)
                 Field<int32_t>(m, *one, u"m_TraverseTag") = tag, all.push_back(one);
         };
         for (size_t i = 0; i < all.size(); i++)
@@ -216,6 +333,12 @@ namespace Native
             if (ScriptObject* one = As(m, Child(m, stage, i).Get<ScriptObject*>(u"Anim"), u"OurGameAnim.AnimSubTreeNode"); one && Field<ScriptName>(m, *one, u"NodeName") == name)
                 return one;
         return nullptr;
+    }
+
+    // Whether a control turns the head to what its person looks at
+    bool TurnsHead(ScriptMachine& m, ScriptObject& control)
+    {
+        return Is(m, control, u"Engine.SkelControlLookAt") && !(Is(m, control, u"SHGame.SHSkelControlLookAt") && Field<bool>(m, control, u"bIgnoredByHandleLookingFunction"));
     }
 
     void SetControl(ScriptMachine& m, ScriptObject& control, bool on)
@@ -255,7 +378,7 @@ namespace Native
         if (!force && on == now)
             return;
         const ScriptName hand{ m.World().Names().Index(u"LeftHandIK"), 0 };
-        EachControl(m, mesh, [&](ScriptObject& one) {
+        EachControl(m, mesh, [&](ScriptObject& one, ScriptName) {
             if (Field<ScriptName>(m, one, u"ControlName") == hand)
                 SetControl(m, one, on);
         });
@@ -276,11 +399,25 @@ namespace Native
             if (IsForbidden(m, mesh, 2048))
                 return;
         }
-        EachControl(m, mesh, [&](ScriptObject& one) {
-            if (Is(m, one, u"Engine.SkelControlLookAt"))
-                throw NotWritten("a control that turns the head");
+        EachControl(m, mesh, [&](ScriptObject& one, ScriptName) {
+            if (TurnsHead(m, one))
+                SetControl(m, one, true);
         });
         Field<bool>(m, mesh, u"bIsLooking") = true;
+    }
+
+    void StopLooking(ScriptMachine& m, ScriptObject& mesh)
+    {
+        if (Field<bool>(m, mesh, u"bReverseCamera"))
+        {
+            Field<bool>(m, mesh, u"bIsLookingOld") = false;
+            return;
+        }
+        EachControl(m, mesh, [&](ScriptObject& one, ScriptName) {
+            if (TurnsHead(m, one))
+                SetControl(m, one, false);
+        });
+        Field<bool>(m, mesh, u"bIsLooking") = false;
     }
 
     void PlayBranch(ScriptMachine& m, EngineState& state, ScriptObject& stage, int32_t index, int32_t child, float seconds, bool plays, bool anew, bool exact)
@@ -317,7 +454,7 @@ namespace Native
                     }
                 }
                 if (m.Program().Implements(m.Use(one)->type->id, m.Program().Find(u"OurGameAnim.AnimNodeInterface")))
-                    throw NotWritten("a node that is told when its branch plays");
+                    BranchPlays(m, state, *one);
             }
 
         const ScriptArray& active = Field<ScriptArray>(m, stage, u"ActiveChild");
@@ -342,21 +479,19 @@ namespace Native
         Field<int32_t>(m, *branch, u"ActiveChildIndex") = child;
     }
 
-    void PlayOnBranch(ScriptMachine& m, EngineState& state, ScriptObject& branch, int32_t child, float seconds)
+    void PlayOnBranch(ScriptMachine& m, EngineState& state, ScriptObject& branch, int32_t child, float seconds, bool plays, bool anew, bool exact)
     {
         ScriptObject* const stage = FirstAbove(m, branch);
         if (!stage || !Is(m, *stage, u"OurGameAnim.AnimStageNode"))
             return;
         for (int32_t i = Count(m, *stage, u"Children"); i-- > 0;)
             if (Child(m, *stage, i).Get<ScriptObject*>(u"Anim") == &branch)
-                return PlayBranch(m, state, *stage, i, child, seconds, true, true, false);
+                return PlayBranch(m, state, *stage, i, child, seconds, plays, anew, exact);
     }
 
     ScriptObject* StageNamed(ScriptMachine& m, ScriptObject& mesh, ScriptName name)
     {
-        ScriptObject* const tree = As(m, Field<ScriptObject*>(m, mesh, u"Animations"), u"OurGameAnim.CustomAnimTree");
-        const auto stage_at = [&](ScriptObject& node, int32_t i) { return As(m, Child(m, node, i).Get<ScriptObject*>(u"Anim"), u"OurGameAnim.AnimStageNode"); };
-        for (ScriptObject* stage = tree && Count(m, *tree, u"Children") ? stage_at(*tree, 0) : nullptr; stage; stage = Count(m, *stage, u"Children") ? stage_at(*stage, Count(m, *stage, u"Children") - 1) : nullptr)
+        for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
             if (Field<ScriptName>(m, *stage, u"NodeName") == name)
                 return stage;
         return nullptr;
@@ -500,13 +635,13 @@ namespace Native
             if (As(m, first, u"OurGameAnim.AnimStateVolatile"))
             {
                 Field<ScriptObject*>(m, stage, u"m_ActiveState") = first;
-                Enter(m, engine, *first);
+                EnterState(m, engine, *first);
             }
             else if (As(m, first, u"OurGameAnim.AnimStateTransition"))
             {
                 Field<ScriptObject*>(m, stage, u"m_TransitionState") = first;
                 Field<ScriptObject*>(m, stage, u"m_PendingState") = As(m, Field<ScriptObject*>(m, *first, u"m_NextState"), u"OurGameAnim.AnimStateVolatile");
-                Enter(m, engine, *first);
+                EnterState(m, engine, *first);
             }
         }
         for (int32_t i = 0; i < Count(m, stage, u"Children"); i++)

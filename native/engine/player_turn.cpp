@@ -369,18 +369,17 @@ namespace Native
         return true;
     }
 
+    void SetPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what)
+    {
+        const ObjectVariable& bits = *body.type->by_name.at({ m.World().Names().Index(u"m_PawnState"), 0 });
+        uint32_t& word = reinterpret_cast<uint32_t*>(body.data + bits.offset)[which < 32];
+        word = on ? word | 1u << (which & 31) : word & ~(1u << (which & 31));
+        const ObjectVariable& data = *body.type->by_name.at({ m.World().Names().Index(u"m_PawnStateData"), 0 });
+        reinterpret_cast<ScriptObject**>(body.data + data.offset)[which] = on ? what : nullptr;
+    }
+
     namespace
     {
-        // 82C1A738, 82C1A808 (functions 1300 and 1304): somebody gets into a state, with what belongs to it, or out of it
-        void SetState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what)
-        {
-            const ObjectVariable& bits = *body.type->by_name.at({ m.World().Names().Index(u"m_PawnState"), 0 });
-            uint32_t& word = reinterpret_cast<uint32_t*>(body.data + bits.offset)[which < 32];
-            word = on ? word | 1u << (which & 31) : word & ~(1u << (which & 31));
-            const ObjectVariable& data = *body.type->by_name.at({ m.World().Names().Index(u"m_PawnStateData"), 0 });
-            reinterpret_cast<ScriptObject**>(body.data + data.offset)[which] = on ? what : nullptr;
-        }
-
         // 82C13A38, function 1332: whether what somebody does is over, and what they have in the hand
         void CheckActions(ScriptMachine& m, ScriptObject& body)
         {
@@ -394,7 +393,7 @@ namespace Native
             ScriptObject* item = points.count > 0 ? m.Use(InList(m, *hands, u"m_AttachPoints", points, 0).Get<ScriptObject*>(u"m_Item")) : nullptr;
             if (item && !Is(m, *item, u"SHGame.SHInventory"))
                 item = nullptr;
-            const auto held = [&](uint32_t which, const char16_t* cls) { SetState(m, body, which, item && Is(m, *item, cls), item); };
+            const auto held = [&](uint32_t which, const char16_t* cls) { SetPawnState(m, body, which, item && Is(m, *item, cls), item); };
             held(kWeapon, u"SHGame.SHInventory_Weapon"), held(kGadget, u"SHGame.SHInventory_Gadget"), held(kItem, u"SHGame.SHInventory");
         }
     }

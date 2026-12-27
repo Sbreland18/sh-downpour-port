@@ -185,9 +185,9 @@ namespace Native
         }
 
         // The part of 825F8CD8 for what stands on an actor or is fixed to it. False if something of it is in the way.
-        bool MoveAttached(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& before, bool regardless, std::vector<Carried>& carried)
+        bool MoveAttached(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& before, bool regardless, bool trial, std::vector<Carried>& carried)
         {
-            constexpr uint32_t kFlags = kMoveWithoutBase | kMoveCarried;
+            const uint32_t kFlags = kMoveWithoutBase | kMoveCarried | (trial ? kMoveTrial : 0u);
             for (int32_t i = 0; i < Field<ScriptArray>(m, actor, u"Attached").count; i++)
             {
                 ScriptObject* o = reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, actor, u"Attached").data)[i];
@@ -446,7 +446,7 @@ namespace Native
         }
 
         std::vector<Carried> carried;
-        if (!MoveAttached(m, state, actor, way, before, (flags & kMoveRegardless) != 0, carried))
+        if (!MoveAttached(m, state, actor, way, before, (flags & kMoveRegardless) != 0, (flags & kMoveTrial) != 0, carried))
         {
             location = { location.x - way.x, location.y - way.y, location.z - way.z };
             rotation = before;
@@ -459,7 +459,7 @@ namespace Native
                     continue;
                 const Vector now = Field<Vector>(m, o, u"Location");
                 LineHit back;
-                MoveActor(m, state, o, { one->at.x - now.x, one->at.y - now.y, one->at.z - now.z }, one->turned, kMoveWithoutBase | kMoveCarried, back);
+                MoveActor(m, state, o, { one->at.x - now.x, one->at.y - now.y, one->at.z - now.z }, one->turned, kMoveWithoutBase | kMoveCarried | (flags & kMoveTrial), back);
                 if (ScriptObject* controller = turns && Is(m, o, u"Engine.Pawn") ? Field<ScriptObject*>(m, o, u"Controller") : nullptr; controller && !Field<bool>(m, o, u"bIgnoreBaseRotation")) // 826871C8
                     Field<Rotator>(m, *controller, u"Rotation") = Field<Rotator>(m, *controller, u"OldBasedRotation");
             }
@@ -471,6 +471,13 @@ namespace Native
             Field<Vector>(m, actor, u"RelativeLocation") = { location.x - from.x, location.y - from.y, location.z - from.z };
             if (!Field<bool>(m, *base, u"bWorldGeometry") && !(before == rotation))
                 TurnRelative(m, actor, *base);
+        }
+        if ((flags & kMoveTrial) != 0)
+        {
+            AfterMove(m, state, actor);
+            if (Is(m, actor, u"Engine.Pawn"))
+                LeadPushBody(m, state, actor);
+            return hit.time > 0.0f;
         }
         if (hit.actor)
         {

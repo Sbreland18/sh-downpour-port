@@ -10,4 +10,8 @@ namespace Native
     void PawnHitWall(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const LineHit& hit);              // function 508, 8268F3D8
     // Function 512, 82690278: `seconds` are left of the frame, and this was the `turn`th part of it.
     void PawnLands(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const Vector& normal, ScriptObject* floor, float seconds, int32_t turn);
+
+    bool HasGround(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float reach); // 82C217D0: something to stand on within `reach` below
+    // 82C1E888: where somebody wants to go (MoveVelocity) turns along the walls that are there in the next `seconds`, and is none if they come nowhere.
+    void TryWalking(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float seconds);
 }

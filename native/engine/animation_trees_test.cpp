@@ -782,7 +782,7 @@ int main()
         yes(mesh, u"bReverseCamera") = false, LetLook(machine, mesh, false);
         const bool looks = yes(mesh, u"bIsLooking");
         in(late, u"NextControl") = &make(u"Engine.SkelControlLookAt");
-        Expect(later && looks && refused([&] { LetLook(machine, mesh, true); }) == 1, "the eyes");
+        Expect(later && looks && refused([&] { LetLook(machine, mesh, true); }) == 0 && size(*in(late, u"NextControl"), u"StrengthTarget") == 1, "the eyes");
         in(late, u"NextControl") = nullptr;
         kind(walking, u"PawnState") = 11;
         const int special = refused([&] { start(scene); });

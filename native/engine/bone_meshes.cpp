@@ -4,6 +4,7 @@
 #include "animation_trees.h"
 #include "animation_turns.h"
 #include "animations.h"
+#include "character_states.h"
 #include "components.h"
 #include "poses.h"
 #include "sequences.h"
@@ -294,16 +295,13 @@ namespace Native
 
         void TickAnimatedMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, float seconds, bool alone) // 82A97980, and 82A97BE0 for one that is not `alone`
         {
-            ScriptObject* const tree = Field<ScriptObject*>(m, c, u"Animations");
-            const ScriptArray* const children = tree && Is(m, *tree, u"OurGameAnim.CustomAnimTree") ? &Field<ScriptArray>(m, *tree, u"Children") : nullptr;
-            if (ScriptObject* first = children && children->count ? InList(m, *tree, u"Children", *children, 0).Get<ScriptObject*>(u"Anim") : nullptr; first && Is(m, *first, u"OurGameAnim.AnimStageNode"))
-                throw NotWritten("the states of a character in a frame");
-            if (alone && Field<bool>(m, c, u"bTerminated") && Field<ScriptObject*>(m, c, u"TerminalState"))
-                throw NotWritten("the last state of a character in a frame");
+            if (alone)
+                TickStates(m, state, c, seconds);
             if (Field<bool>(m, c, u"bStopAnimate") == alone)
                 return;
             Inside(m, c, u"RootMotionDelta").Get<Vector>(u"Translation") = {};
             TickAnyMesh(m, state, c, seconds);
+            // Afterwards function 316 of each state, which only attacks have
         }
     }
 
@@ -326,9 +324,18 @@ namespace Native
             seconds = forced, forced = 0.0f;
         seconds = Field<float>(m, c, u"AnimRateScale") * seconds;
         ScriptObject* const owner = Field<ScriptObject*>(m, c, u"Owner");
-        if (owner && Is(m, *owner, u"Engine.Pawn") && Field<ScriptObject*>(m, *owner, u"Mesh") == &c)
-            throw NotWritten("the body of a person in a frame");
+        const bool body = owner && Is(m, *owner, u"Engine.Pawn") && Field<ScriptObject*>(m, *owner, u"Mesh") == &c;
+        if (body)
+        {
+            SetStyle(m, state, c, Field<ScriptObject*>(m, c, u"WantedLocomotionStyle"));
+            if (Field<bool>(m, c, u"bRequestedWeaponName"))
+                throw NotWritten("another weapon in the hands"); // function 768, 82BB0AA0
+            UpdateAiming(m, state, c);
+            UpdateLooking(m, state, c);
+        }
         TickAnimatedMesh(m, state, c, seconds, true);
+        if (body && Field<uint8_t>(m, *owner, u"Physics") == 10 && Field<ScriptObject*>(m, c, u"PhysicsAssetInstance"))
+            throw NotWritten("a body that falls by its joints"); // 82BAFD68
         for (int32_t i = 0; i < Field<ScriptArray>(m, c, u"MeshesToTick").count; i++)
             if (ScriptObject* one = reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, c, u"MeshesToTick").data)[i]; one && Field<ScriptObject*>(m, *one, u"Owner"))
                 TickAnimatedMesh(m, state, *one, seconds, false);
