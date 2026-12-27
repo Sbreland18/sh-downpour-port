@@ -388,6 +388,8 @@ namespace
                     std::printf("%s: %u times not zero\n", name.c_str(), count);
             std::printf("settings saved %llu times\n", static_cast<unsigned long long>(m_saved));
             std::printf("%llu actors and %llu components made, %llu solid bodies compared, %llu of them led somewhere\n", static_cast<unsigned long long>(m_made_actors), static_cast<unsigned long long>(m_made_parts), static_cast<unsigned long long>(m_bodies_compared), static_cast<unsigned long long>(m_bodies_led));
+            if (m_level_cameras)
+                std::printf("%llu times with a level's camera that the sticks may turn, with %llu sounds\n", static_cast<unsigned long long>(m_level_cameras), static_cast<unsigned long long>(m_turning_sounds));
             if (g_map_pairs)
                 std::printf("the player's map: %llu marks in areas compared, %llu shown, and %llu that the original misses\n", static_cast<unsigned long long>(g_map_pairs), static_cast<unsigned long long>(g_map_shown), static_cast<unsigned long long>(g_map_missed));
             std::printf("%u functions: %u the same in %llu runs, %u different, %u not compared; %llu runs left out\n", functions, compared,
@@ -727,6 +729,7 @@ namespace
         std::unordered_map<const ScriptObject*, Native::Surroundings> m_surroundings;
         Native::LightList m_still_lights, m_moving_lights;
         uint32_t m_light_seed = 0;
+        uint64_t m_level_cameras = 0, m_turning_sounds = 0; // that the sticks turn, and what is heard of them
         void FillLights()
         {
             const uint32_t world = Read32(kWorld);
@@ -4510,10 +4513,42 @@ namespace
                                     if (Pick(3) == 0)
                                         As<float>(put(*mode, u"InputRotationSpeedTime")) = 0.1f * part();
                                 }
+                                for (const char16_t* name : { u"LocalRotation", u"CameraRotation" })
+                                    if (Native::Steps::Is(m_machine, *mode, u"SHGame.CameraModeDoorExt") || (name[0] == u'L' && (Native::Steps::Is(m_machine, *mode, u"SHGame.CameraModePushObject") || Native::Steps::Is(m_machine, *mode, u"SHGame.CameraModeTrajectory"))))
+                                        As<Native::Rotator>(put(*mode, name)) = { int32_t(Pick(30000)) - 15000, int32_t(Pick(30000)) - 15000, 0 };
+                                if (Native::Steps::Is(m_machine, *mode, u"SHGame.CameraModePushObject"))
+                                    As<float>(put(*mode, u"LocalRotationZeroTimer")) = Pick(2) ? 0.0f : 0.1f * part();
                                 if (Native::Steps::Is(m_machine, *mode, u"SHGame.CameraModeCombat"))
                                     As<bool>(put(*mode, u"bEnableFinishAttackFOV")) = Pick(4) == 0;
                             }
                         }
+                        if (ScriptObject* camera = Pick(3) == 0 ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"PlayerCamera")) : nullptr)
+                            if (ScriptObject* eye = any_of(u"SHGame.SHCameraActor")) // a level's camera that the sticks turn
+                            {
+                                const Native::Members one = Native::InList(m_machine, *camera, u"CameraActors", longer(*camera, u"CameraActors", 1), 0);
+                                one.Get<ScriptObject*>(u"CameraActor") = eye, one.Get<float>(u"Weight") = part(), one.Get<bool>(u"bCinematicMode") = Pick(3) == 0;
+                                one.Get<float>(u"TargetWeight") = Pick(2) ? 1.0f : 0.0f;
+                                As<bool>(put(*eye, u"bRotationControlledByPlayerCamera")) = Pick(5) != 0, As<bool>(put(*eye, u"bHardAttach")) = Pick(2);
+                                for (const char16_t* name : { u"LocalRotation", u"ControlledActorRotation", u"Rotation", u"RelativeRotation" })
+                                    As<Native::Rotator>(put(*eye, name)) = turned();
+                                for (const char16_t* name : { u"AngleUpLimit", u"AngleRightLimit", u"ControlledActorAngleUpLimit", u"ControlledActorAngleRightLimit" })
+                                    As<float>(put(*eye, name)) = 180.0f * part();
+                                for (const char16_t* name : { u"AngleDownLimit", u"AngleLeftLimit", u"ControlledActorAngleDownLimit", u"ControlledActorAngleLeftLimit" })
+                                    As<float>(put(*eye, name)) = -180.0f * part();
+                                As<ScriptObject*>(put(*eye, u"Base")) = Pick(2) ? any_of(u"Engine.StaticMeshActor") : nullptr;
+                                ScriptObject* const led = Pick(2) ? any_of(u"Engine.InterpActor") : nullptr;
+                                As<ScriptObject*>(put(*eye, u"ControlledActor")) = led, As<bool>(put(*eye, u"bAttachCameraToControlledActor")) = led && Pick(2);
+                                As<Native::Vector>(put(*eye, u"LocalOffsetToControlledActor")) = way_to(100.0f);
+                                for (const char16_t* name : { u"AudioComponent_TurnLeft", u"AudioComponent_TurnRight", u"AudioComponent_TurnUp", u"AudioComponent_TurnDown" })
+                                    if (ScriptObject* sound = m_machine.Use(Native::Field<ScriptObject*>(m_machine, *eye, name)))
+                                    {
+                                        As<bool>(put(*sound, u"bWasPlaying")) = Pick(2), As<bool>(put(*sound, u"bFinished")) = Pick(5) == 0, As<float>(put(*sound, u"PlaybackTime")) = 9.0f * part();
+                                        if (Pick(3) == 0)
+                                            As<float>(put(*sound, u"FadeOutStopTime")) = 9.0f * part();
+                                        ++m_turning_sounds;
+                                    }
+                                ++m_level_cameras;
+                            }
                         As<ScriptObject*>(put(o, u"m_BrainWrapper")) = nullptr;
                         As<bool>(put(o, u"bCinematicMode")) = Pick(8) == 0, As<uint8_t>(put(o, u"bRun")) = uint8_t(Pick(4) == 0);
                         As<float>(put(o, u"SightCounter")) = 0.3f * part() - 0.1f;
