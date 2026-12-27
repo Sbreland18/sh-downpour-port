@@ -20,6 +20,8 @@ namespace Native
     void PlayOnBranch(ScriptMachine& m, EngineState& state, ScriptObject& branch, int32_t child, float seconds, bool plays = true, bool anew = true, bool exact = false);
     // 82A97F80: the stage of a mesh with a name, or null.
     ScriptObject* StageNamed(ScriptMachine& m, ScriptObject& mesh, ScriptName name);
+    // 82A980E8: the branch with a name of the first stage of a mesh that has one, or null.
+    ScriptObject* AnyBranchNamed(ScriptMachine& m, ScriptObject& mesh, ScriptName name);
     // 82A9E5A8: the last child of a branch with a name, or -1.
     int32_t ChildNamed(ScriptMachine& m, ScriptObject& branch, ScriptName name, bool else_first = true); // "None" is the first child, unless `else_first` is false: function 476
     // 82A9A9D0: the branch that a stage went over to last, or null.

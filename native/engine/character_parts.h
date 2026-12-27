@@ -3,6 +3,8 @@
 
 #include "fields.h"
 
+#include <vector>
+
 namespace Native::Persons
 {
     constexpr double kLittle = 0.0001;
@@ -63,15 +65,49 @@ namespace Native::Persons
     // Whether a stage goes on with the first child of a branch.
     bool ShowsFirst(ScriptMachine& m, ScriptObject& stage, ScriptName branch);
 
-    // ---- States (character_acts.cpp) ----
+    // The stage that a node is on, or null; its first child of a kind that plays a sequence, or all of them. Functions 524 and 496 of a branch: 82A9F338, 82A9EF20
+    ScriptObject* StageAbove(ScriptMachine& m, ScriptObject& node);
+    ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child);
+    std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child);
 
-    void EnterFall(ScriptMachine& m, ScriptObject& fall); // SHGame.AnimStateFall
-    void TickFall(ScriptMachine& m, EngineState& state, ScriptObject& fall);
-    void LeaveFall(ScriptMachine& m, EngineState& state, ScriptObject& fall);
-    void FallHearsOfEnd(ScriptMachine& m, ScriptObject& fall, ScriptObject& stage, ScriptObject& branch, ScriptObject& node);
-    bool FallTakes(ScriptMachine& m, EngineState& state, ScriptObject& fall, ScriptObject* action); // function 412: whether it deals with an action itself
+    // ---- States that a person leaves again ----
 
-    void EnterBlock(ScriptMachine& m, EngineState& state, ScriptObject& block); // SHGame.AnimStateBlock
+    // Their functions; each may be null: 328 it begins, 308 a frame of it, 332 it ends, 336 an animation came to its end, 412 whether it deals with an action itself,
+    // 404 what the person may not do meanwhile.
+    struct Act
+    {
+        const char16_t* cls;
+        void (*enter)(ScriptMachine&, EngineState&, ScriptObject& state);
+        void (*tick)(ScriptMachine&, EngineState&, ScriptObject& state, float seconds);
+        void (*leave)(ScriptMachine&, EngineState&, ScriptObject& state);
+        void (*hears_of_end)(ScriptMachine&, EngineState&, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node);
+        bool (*takes)(ScriptMachine&, EngineState&, ScriptObject& state, ScriptObject* action);
+        uint32_t (*forbids)(ScriptMachine&, ScriptObject& state);
+        const char16_t* over = u"bTransitionFinished"; // what says that it has come to its end (function 408)
+    };
+    const Act* ActOf(ScriptMachine& m, ScriptObject& state); // or null: another kind of state
+
+#define NATIVE_ACT(Name)                                                                                                                              \
+    void Enter##Name(ScriptMachine& m, EngineState& engine, ScriptObject& state);                                                                     \
+    void Leave##Name(ScriptMachine& m, EngineState& engine, ScriptObject& state);                                                                     \
+    void Name##HearsOfEnd(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node); \
+    bool Name##Takes(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action);
+    NATIVE_ACT(Fall) // character_acts.cpp
+    NATIVE_ACT(WeaponChange) // character_hands.cpp
+    NATIVE_ACT(Reload)
+    NATIVE_ACT(Drop)
+    NATIVE_ACT(Stun) // character_stays.cpp
+    NATIVE_ACT(Gesture)
+    NATIVE_ACT(Hide)
+#undef NATIVE_ACT
+    void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickReload(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickDrop(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    uint32_t DropForbids(ScriptMachine& m, ScriptObject& state);
+    uint32_t GestureForbids(ScriptMachine& m, ScriptObject& state);
+
+    void EnterBlock(ScriptMachine& m, EngineState& state, ScriptObject& block); // SHGame.AnimStateBlock, in character_acts.cpp
     void TickBlock(ScriptMachine& m, EngineState& state, ScriptObject& block, float seconds);
     void LeaveBlock(ScriptMachine& m, EngineState& state, ScriptObject& block);
     void BlockHearsOfEnd(ScriptMachine& m, ScriptObject& block, ScriptObject& branch, ScriptObject& node);

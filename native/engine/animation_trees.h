@@ -25,6 +25,8 @@ namespace Native
     void PlayRandom(ScriptMachine& m, EngineState& state, ScriptObject& node, float seconds, float late);
     // 82A8D580: another child of an AnimNodeBlendRandom, not `last` if the node wants that; `plays`: its animations begin.
     void ChooseRandom(ScriptMachine& m, EngineState& state, ScriptObject& node, int32_t last, bool plays);
+    // Function 328 of a node: its mesh has other animation sets now.
+    void RenewNode(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node);
     ScriptObject* FirstAbove(ScriptMachine& m, ScriptObject& node); // the first node that it is a child of, or null
     // 82A9FA58: the branch of the body that a node is in, and which of its children leads there; or null.
     ScriptObject* BranchAbove(ScriptMachine& m, ScriptObject& node, int32_t& index);

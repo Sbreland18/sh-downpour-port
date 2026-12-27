@@ -423,6 +423,7 @@ namespace Native
             }
         }
 
+        void PlaceBranches(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node);
         void StartBranches(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node) // 82A9E250
         {
             const Children children(m, node);
@@ -436,7 +437,11 @@ namespace Native
                 if (InList(m, node, u"SubTreeInfos", infos, i).Get<bool>(u"bConnectFreeInputs"))
                     PutOnStage(m, node, i); // then those that want it do
             Field<int32_t>(m, node, u"ActiveChildIndex") = -1;
-            // 82A9E398: where the bones are in this mesh
+            PlaceBranches(m, state, mesh, node);
+        }
+        void PlaceBranches(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node) // 82A9E398: where the bones are in this mesh
+        {
+            const ScriptArray& infos = Field<ScriptArray>(m, node, u"SubTreeInfos");
             ScriptObject* const model = Field<ScriptObject*>(m, mesh, u"SkeletalMesh");
             const auto place = [&](ScriptName name) { return name == ScriptName{} || !model ? -1 : BoneNamed(state, model, name); };
             for (int32_t i = 0; i < infos.count; i++)
@@ -766,6 +771,27 @@ namespace Native
                 }
             }
         }
+    }
+
+    void RenewNode(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node)
+    {
+        if (Is(m, node, u"Engine.AnimNodeSequence"))
+        {
+            if (Is(m, node, u"Engine.AnimNodeSequenceBlendBase")) // 824E8570
+                throw NotWritten("other animations for a node that plays several at once");
+            if (!Is(m, node, u"OurGameAnim.AnimNodeCustomSequence") || !Field<bool>(m, node, u"bIgnoreAnimSetsUpdate")) // 824E4550, 82A8EF40
+                SetSequence(m, node, Field<ScriptName>(m, node, u"AnimSeqName"));
+        }
+        else if (Is(m, node, u"OurGameAnim.AnimNodeUV")) // 82A939D0
+            Is(m, node, u"SHGame.AnimNodeLook") ? PrepareLook(m, state, mesh, node) : PrepareSquare(m, state, mesh, node);
+        else if (Is(m, node, u"OurGameAnim.AnimNodeUVMulti"))
+            PrepareFan(m, mesh, node);
+        else if (Is(m, node, u"OurGameAnim.AnimSubTreeNode")) // 82A9E390
+            PlaceBranches(m, state, mesh, node);
+        else if (Is(m, node, u"SHGame.AnimNodeBlendByLocomotion")) // 82BF0000
+            Resize(m, node, u"Velocities", 0);
+        else if (Is(m, node, u"OurGameAnim.CombatNode")) // 82AA2568
+            throw NotWritten("other animations for a node of a fight");
     }
 
     std::vector<ScriptObject*> NodesBelow(ScriptMachine& m, ScriptObject* node)

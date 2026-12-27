@@ -10,6 +10,7 @@
 #include "sequences.h"
 #include "solid_bodies.h"
 #include "tree_copies.h"
+#include "weapon_animations.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -117,12 +118,7 @@ namespace Native
         // Function 324 of a node: 824EA070, 824EA0D8. Those that count for something begin now, if they have not yet.
         void Begin(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject& node)
         {
-            if (int32_t& tag = Field<int32_t>(m, node, u"NodeInitTag"); tag != Field<int32_t>(m, c, u"InitTag"))
-            {
-                tag = Field<int32_t>(m, c, u"InitTag");
-                BeginAnyNode(m, node);
-            }
-            Field<int32_t>(m, node, u"SearchTag") = state.search;
+            BeginNode(m, state, node);
             if (!Is(m, node, u"Engine.AnimNodeBlendBase"))
                 return;
             const ScriptArray& children = Field<ScriptArray>(m, node, u"Children");
@@ -305,6 +301,19 @@ namespace Native
         }
     }
 
+    void BeginNode(ScriptMachine& m, const EngineState& state, ScriptObject& node)
+    {
+        ScriptObject* const mesh = Field<ScriptObject*>(m, node, u"SkelComponent");
+        if (!mesh)
+            throw ScriptError("a node without a mesh begins");
+        if (int32_t& tag = Field<int32_t>(m, node, u"NodeInitTag"); tag != Field<int32_t>(m, *mesh, u"InitTag"))
+        {
+            tag = Field<int32_t>(m, *mesh, u"InitTag");
+            BeginAnyNode(m, node);
+        }
+        Field<int32_t>(m, node, u"SearchTag") = state.search;
+    }
+
     void BeginAnyNode(ScriptMachine& m, ScriptObject& node)
     {
         if (Is(m, node, u"Engine.AnimNodeAimOffset") || Is(m, node, u"Engine.AnimNodeSequenceBlendBase")) // 824F3338, 824E8570
@@ -328,8 +337,12 @@ namespace Native
         if (body)
         {
             SetStyle(m, state, c, Field<ScriptObject*>(m, c, u"WantedLocomotionStyle"));
-            if (Field<bool>(m, c, u"bRequestedWeaponName"))
-                throw NotWritten("another weapon in the hands"); // function 768, 82BB0AA0
+            if (bool& waits = Field<bool>(m, c, u"bRequestedWeaponName"); waits)
+            {
+                const ScriptName wanted = Field<ScriptName>(m, c, u"RequestedWeaponName");
+                SetWeapon(m, state, c, wanted, false);
+                waits = waits && !(Field<ScriptName>(m, c, u"ActualWeaponName") == wanted);
+            }
             UpdateAiming(m, state, c);
             UpdateLooking(m, state, c);
         }

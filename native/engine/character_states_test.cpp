@@ -7,6 +7,7 @@
 #include "components.h"
 #include "poses.h"
 #include "test_words.h"
+#include "weapon_animations.h"
 
 #include <algorithm>
 #include <array>
@@ -42,7 +43,8 @@ namespace
         words.Structure("Quat", "real: X Y Z W"), words.Structure("BoneAtom", "Quat: Rotation Vector: Translation real: Scale"), words.Structure("Range", "real: X Y");
         words.Structure("Plane", "real: X Y Z W"), words.Structure("Matrix", "Plane: XPlane YPlane ZPlane WPlane"), words.Structure("BoxSphereBounds", "Vector: Origin BoxExtent real: SphereRadius");
         words.Structure("LightingChannelContainer", "flag: bInitialized Static Dynamic CompositeDynamic"), words.Structure("BasedPosition", "one: Base Vector: Position CachedBaseLocation Rotator: CachedBaseRotation Vector: CachedTransPosition");
-        words.Structure("Child", "name: Name one: Anim real: Weight flag: bIsAdditive"), words.Structure("Notice", "one: Notify");
+        words.Structure("Child", "name: Name one: Anim real: Weight flag: bIsAdditive"), words.Structure("Notice", "one: Notify real: Time");
+        words.Structure("Guid", "whole: A B"), words.Structure("Linkup", "Guid: SkelMeshLinkupRUID");
         words.Structure("Chance", "real: Chance BlendInTime LastPosition byte: LoopCountMin LoopCountMax LoopCount Range: PlayRateRange flag: bStillFrame");
         words.Structure("Group", "things: SeqNodes one: SynchMaster NotifyMaster name: GroupName real: RateScale SynchPctPosition"), words.Structure("Controls", "name: BoneName one: ControlHead");
         words.Structure("Number", "name: ParameterName real: ParameterValue");
@@ -66,12 +68,12 @@ namespace
                                   "flag: bAttached bNeedsReattach bNeedsUpdateTransform CollideActors BlockActors BlockRigidBody BlockZeroExtent BlockNonZeroExtent AlwaysCheckCollision AbsoluteTranslation AbsoluteRotation AbsoluteScale bAcceptsLights "
                                   "bUsePrecomputedShadows bDontForceEnableDynamicChannel bHasExplicitShadowParent CastShadow bCastDynamicShadow bWasSNFiltered CanStepUpOn bDisableAllRigidBody");
         cls("CylinderComponent", shape, "real: CollisionRadius CollisionHeight"), cls("FluidSurfaceComponent", shape, "real: FluidWidth FluidHeight one: FluidMaterial");
-        cls("SkeletalMesh", root, "things: Materials Sockets"), cls("SkeletalMeshSocket", root, "name: SocketName BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
+        cls("SkeletalMesh", root, "things: Materials Sockets Guid: SkelMeshRUID Rotator: RotOrigin Vector: Origin BoxSphereBounds: Bounds"), cls("AnimSet", root, "things: Sequences list-Linkup: LinkupCache"), cls("SkeletalMeshSocket", root, "name: SocketName BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
         const int32_t material = cls("MaterialInterface", root, "");
         cls("MaterialInstanceConstant", material, "one: Parent list-Number: ScalarParameterValues whole: Resources");
         cls("SkeletalMeshComponent", shape, "one: PhysicsAssetInstance AttachedToSkelComponent ParentAnimComponent Animations SkeletalMesh things: AnimTickArray AnimAlwaysTickArray SkelControlTickArray AnimSets reals: AnimTickWeightsArray wholes: AnimTickRelevancyArray whole: TickTag InitTag bForceRefpose real: GlobalAnimRateScale "
-                                            "things: Materials list-BoneAtom: SpaceBases byte: RootMotionMode PreviousRMM RootMotionRotationMode BoneAtom: RootMotionDelta real: PhysicsWeight BoneAtom: LocalToWorldBoneAtom whole: bTransformFromAnimParent flag: bPauseAnims bUseRawData bRecentlyRendered bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights");
-        cls("AnimSequence", root, "name: SequenceName real: SequenceLength RateScale whole: NumFrames things: MetaData list-Notice: Notifies");
+                                            "things: Materials list-BoneAtom: SpaceBases whole: bForceRawOffset byte: RootMotionMode PreviousRMM RootMotionRotationMode BoneAtom: RootMotionDelta real: PhysicsWeight BoneAtom: LocalToWorldBoneAtom whole: bTransformFromAnimParent flag: bPauseAnims bUseRawData bRecentlyRendered bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights");
+        cls("AnimSequence", root, "name: SequenceName real: SequenceLength RateScale whole: NumFrames things: MetaData list-Notice: Notifies flag: bIsAdditive");
         const int32_t node = With(m, build, words, "AnimNode", root, "one: SkelComponent things: ParentNodes name: NodeName list-BoneAtom: CachedBoneAtoms byte: CachedNumDesiredBones real: NodeTotalWeight whole: NodeTickTag NodeInitTag TickArrayIndex SearchTag "
                                                                     "flag: bCallScriptEventOnInit bRelevant bJustBecameRelevant bTickDuringPausedAnims bCallScriptEventOnBecomeRelevant bCallScriptEventOnCeaseRelevant",
                                   { silent("OnBecomeRelevant", ""), silent("OnCeaseRelevant", "") });
@@ -119,10 +121,10 @@ namespace
         cls("AnimNodeCustomSequence", m.Import("Engine", "AnimNodeSequence"),
             "real: AnimEndPct AnimStartOffset AnimEndDeltaTime BlendingQueueTime SwitchAnimBlendTime SwitchAnimBlendTime2Go Speed CurrentDeltaTime CurrentMoveDelta PrevTickNodeTotalWeight one: OldAnimSeq whole: OldAnimLinkupIndex list-Item: CustomSequenceQueue "
             "name: OtherAnimStageNodeName OtherAnimSubTreeNodeName OtherAnimSubTreeLinkName flag: bDoNotTick bKeepPreviousTime bUseBlendingQueue bForceAnimEndNotify bBlendingIn bPlayOtherAnim bFadeOutOtherAnim bFadeOutOtherAnimOnCeaseRelevant "
-            "bRemoveSeqOnCeaseRelevant bStopTickingOnStop bTickWhenZeroWeight bExtractSpeedFromRootMotion bKeepOldAnimSequence");
+            "bRemoveSeqOnCeaseRelevant bAdditiveSequence bIgnoreAnimSetsUpdate bStopTickingOnStop bTickWhenZeroWeight bExtractSpeedFromRootMotion bKeepOldAnimSequence");
         const int32_t data = cls("AnimMetaData", anything, "");
         cls("AnimMetaData_SetBlendOut", data, "real: BlendOutTime"), cls("AnimMetaData_SetBlendTime", data, "real: BlendTime"), cls("AnimNodeIK", node, "");
-        words.Structure("Info", "real: BlendTime byte: BlendType flag: bAdditiveBlend bClearSeqWhenNotUsed"), words.Structure("Active", "whole: Index LinkIndex real: BlendTime BlendWeight TargetWeight byte: BlendType");
+        words.Structure("Bone", "name: BoneName whole: BoneIndex"), words.Structure("Info", "real: BlendTime byte: BlendType flag: bAdditiveBlend bClearSeqWhenNotUsed name: StartBoneName whole: StartBoneIndex list-Bone: BonesToBlend"), words.Structure("Active", "whole: Index LinkIndex real: BlendTime BlendWeight TargetWeight byte: BlendType");
         cls("AnimSubTreeNode", blend, "list-Info: SubTreeInfos whole: ActiveChildIndex"), cls("CustomAnimTree", m.Import("Engine", "AnimTree"), "");
         cls("AnimStageNode", blend, "one: m_AnimGraph m_ActiveState m_TransitionState m_PendingState m_PreviousState m_PreviousTransition m_ActiveAction things: m_ActionQueue real: FadeOutTime list-Active: ActiveChild");
         told("AnimNodeBlendTurn", "Vector: TurnDirection flag: bBlend90and180 bProcessTurnNodeExists Quat: AccRootRotation AccBlendedRootRotation");
@@ -152,7 +154,9 @@ namespace
         of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
         cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter");
         cls("SHAnimSkelMeshComponent", m.Import("OurGameAnim", "AnimSkelMeshComponent"),
-            "one: LocomotionStyle WantedLocomotionStyle byte: AimingItemType flag: bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates");
+            "one: LocomotionStyle WantedLocomotionStyle byte: AimingItemType flag: bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates bRequestedWeaponName bTranslateMesh name: ActualWeaponName RequestedWeaponName one: WeaponAnimSetsClass real: MeshZLocation TargetMeshZLocation");
+        words.Structure("Kind", "name: Weapon ParentWeapon"), words.Structure("Swap", "name: SrcWeapon DstWeapon AnimName"), cls("WeaponSets", anything, "list-Kind: AnimSetTable list-Swap: AnimNameTable");
+        words.Structure("Record", "text: m_ItemID things: m_AnimSets"), cls("Cache", anything, "list-Record: m_ItemRecords"), cls("AnimNotifySHInfo", anything, "byte: Info");
         const int32_t style = cls("LocomotionStyle", anything, "flag: bLooking bFireWeaponAiming bItemAiming bIsStrafing bNoTurning bNoLeftHandIK");
         for (const char* one : { "LocomotionStyleWalk", "LocomotionStyleStrafe", "LocomotionStyleBlindFire", "LocomotionStyleBlock" })
             cls(one, style, "");
@@ -160,6 +164,9 @@ namespace
         cls("AnimStateStand", state, "one: MoveAction StandTreeNode flag: bAllowSlidingTurn bTurnEndNotify real: TurnTime PawnMovingTime Turn: StandTurnInfo"), cls("AnimStateMove", state, "real: RotationRate one: StandAction"), cls("AnimStateDeath", state, "");
         cls("AnimStateBlock", state, "Turn: BlockTurnInfo one: PrevLocomotionStyle StandTreeNode ActiveTurnAction real: RotationRate WaitTime flag: bTurnEndNotify things: TurnActions");
         cls("AnimStateFall", m.Import("OurGameAnim", "AnimStateTransition"), "flag: bTransitionFinished bFallingPhase bBeforeImpactPhase bAfterImpactPhase Vector: PreviousPawnVelocity InitialPawnLocation one: FallTreeNode real: FallAnimDistance SmallImpactHeight MiddleImpactHeight HighImpactHeight");
+        const int32_t away = m.Import("OurGameAnim", "AnimStateTransition");
+        cls("AnimStateWeaponChange", away, "flag: bTransitionFinished real: DelayTime2Go whole: DelayTick2Go"), cls("AnimStateDrop", away, "flag: bTransitionFinished bPlayingDrop"), cls("AnimStateGesture", away, "flag: bTransitionFinished"), cls("AnimStateHide", away, "flag: bTransitionFinished");
+        cls("AnimStateReload", away, "flag: bTransitionFinished one: ItemTreeNode PlayingSeqNode whole: LoopCounter real: LoopStartTime LoopEndTime name: WeaponName"), cls("AnimStateStun", away, "flag: bStunTerminated one: StunTreeNode whole: StunLinkIdx real: MinLoopRate MaxLoopRate");
         cls("SHSkelControlLookAt", m.Import("Engine", "SkelControlLookAt"), "flag: bIgnoredByHandleLookingFunction");
         words.Structure("View", "Vector: Location Rotator: Rotation"), words.Structure("Cache", "View: POV"), words.Structure("OfActor", "one: CameraActor");
         cls("SHPlayerCamera", anything, "one: ActiveCameraMode list-OfActor: CameraActors things: CameraPaths Cache: CameraCache");
@@ -170,13 +177,17 @@ namespace
         cls("PawnActionAttackStandard", attack, "byte: m_Type"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
         words.Structure("Harm", "one: m_DamageType"), cls("SHDamageType", anything, "whole: HitReaction");
         cls("PawnActionDamage", action, "flag: bKill Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
-        for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionEquipInstant", "PawnActionNothing", "PawnActionEquip", "PawnActionBlockStop", "PawnActionLand", "PawnActionActionPointUse", "PawnActionSlideStart" })
+        for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionEquipInstant", "PawnActionNothing", "PawnActionEquip", "PawnActionBlockStop", "PawnActionLand", "PawnActionActionPointUse", "PawnActionSlideStart", "PawnActionDrop", "PawnActionStopStun" })
             cls(one, action, "");
+        cls("PawnActionWeaponChanged", action, "one: m_Weapon"), cls("PawnActionReload", action, "flag: m_AllAtOnce whole: m_AmmoAmout"), cls("PawnActionStartStun", action, "byte: m_StunType flag: bWeaponDropped"), cls("PawnActionSetProgress", action, "real: m_Progress");
+        cls("PawnActionGesture", action, "name: m_Animation things: m_AnimSets flag: bFullBodyAnim bDoNotFinish"), cls("PawnActionHidespotEnter", action, "Vector: m_StartPos m_StartDir things: m_AnimSets name: m_AnimName m_AnimNameIdle flag: m_SnapToTerrain");
+        cls("PawnActionHidespotLeave", action, "name: m_AnimName"), cls("PawnActionHidespotTakenOut", action, "name: m_AnimName");
         words.Structure("Point", "one: m_Item m_Weapon"), cls("Hands", anything, "list-Point: m_AttachPoints");
         words.Structure("Basic", "one: m_Definition"), words.Structure("Moves", "byte: m_UseIK"), words.Structure("Fire", "byte: m_GunType"), words.Structure("XFire", "flag: m_Allowed");
         cls("WeaponSpec", anything, "Basic: m_10Basic Moves: m_20Animation Fire: m_30Fire"), cls("WeaponDefinition", anything, "XFire: m_XFire");
-        const int32_t item = cls("SHInventory", anything, ""), gadget = cls("SHInventory_Gadget", item, "flag: m_Enabled");
-        cls("SHInventory_Weapon", item, "one: m_WeaponSpec"), cls("SHInventory_GadgetFlashUV", gadget, ""), cls("SHInventory_GadgetLighter", gadget, "");
+        words.Structure("Data", "text: m_ID"), cls("ThingDefinition", anything, "Data: m_Data");
+        const int32_t item = cls("SHInventory", anything, "one: m_Definition"), gadget = cls("SHInventory_Gadget", item, "flag: m_Enabled");
+        cls("SHInventory_WeaponFlashlight", cls("SHInventory_Weapon", item, "one: m_WeaponSpec"), "flag: FlashlightOn"), cls("SHInventory_GadgetFlashUV", gadget, ""), cls("SHInventory_GadgetLighter", gadget, "");
         return m.Finish();
     }
 
@@ -1066,6 +1077,476 @@ int main()
             auto p = blocking();
             vector(*p->person, u"Location").z = 500, byte(*p->person, u"Physics") = 2, vector(*p->person, u"Velocity").z = -400, leads(*p->way, u"SHGame.PawnActionFall", *p->rest), tick(*p, 0.3f);
             Expect(now(*p) == p->rest, "nobody blocks in the air");
+        }
+
+        // ---- States that somebody leaves again: another weapon, loading, letting go, stunned, gestures, hiding ----
+        ScriptObject& shape = make(u"Engine.SkeletalMesh"); // one body for all of them
+        Inside(machine, shape, u"SkelMeshRUID").Get<int32_t>(u"A") = 7;
+        const auto set_of = [&](std::initializer_list<const char16_t*> names) -> ScriptObject& { // animations of a second each
+            ScriptObject& set = make(u"Engine.AnimSet");
+            more(set, u"LinkupCache"), more(set, u"LinkupCache").Inside(u"SkelMeshLinkupRUID").Get<int32_t>(u"A") = 7;
+            for (const char16_t* one : names)
+            {
+                ScriptObject& sequence = make(u"Engine.AnimSequence");
+                in(sequence, u"Outer") = &set, named(sequence, u"SequenceName") = name(one), real(sequence, u"SequenceLength") = 1, real(sequence, u"RateScale") = 1, put(set, u"Sequences", &sequence);
+            }
+            return set;
+        };
+        ScriptObject &own_set = set_of({ u"usual", u"other" }), &axe_set = set_of({ u"usual", u"exact" }), &bare_set = set_of({ u"bare" }), &plain_set = set_of({ u"plain" });
+        {
+            ScriptObject& usual = *(in(*machine.DefaultObject(kind(u"SHGame.SHPlayerPawn")), u"Mesh") = &make(u"SHGame.SHAnimSkelMeshComponent"));
+            put(usual, u"AnimSets", &own_set), put(usual, u"AnimSets", &own_set), vector(usual, u"Translation") = { 3, 0, -40 };
+            ScriptObject& table = *machine.DefaultObject(kind(u"SHGame.WeaponSets"));
+            for (const auto& [one, parent] : { std::pair{ u"Hammer", u"Tool" }, std::pair{ u"Axe", u"Tool" }, std::pair{ u"Bat", u"Tool" }, std::pair{ u"Tool", u"Axe" }, std::pair{ u"Pipe", u"" } })
+            {
+                const Members row = more(table, u"AnimSetTable");
+                row.Get<ScriptName>(u"Weapon") = name(one), row.Get<ScriptName>(u"ParentWeapon") = name(parent);
+            }
+            for (const auto& [from, to, what] : { std::tuple{ u"Axe", u"Pipe", u"exact" }, std::tuple{ u"Tool", u"Pipe", u"half" }, std::tuple{ u"Axe", u"Tool", u"to a tool" }, std::tuple{ u"NoWeapon", u"Pipe", u"bare" }, std::tuple{ u"Tool", u"Tool", u"any" },
+                                                  std::tuple{ u"Tool", u"Bat", u"late" }, std::tuple{ u"Pipe", u"NoWeapon", u"away" }, std::tuple{ u"", u"", u"nothing" } })
+            {
+                const Members row = more(table, u"AnimNameTable");
+                row.Get<ScriptName>(u"SrcWeapon") = name(from), row.Get<ScriptName>(u"DstWeapon") = name(to), row.Get<ScriptName>(u"AnimName") = name(what);
+            }
+        }
+        ScriptObject& cache = make(u"SHGame.Cache");
+        for (const auto& [id, set] : { std::pair{ u"AXE", &axe_set }, std::pair{ u"noweapon", &bare_set }, std::pair{ u"DefaultWeapon", &plain_set } })
+        {
+            const Members record = more(cache, u"m_ItemRecords");
+            record.Get<std::u16string>(u"m_ItemID") = id;
+            const ObjectVariable& sets = *record.Type().by_name.at({ world.Names().Index(u"m_AnimSets"), 0 });
+            ScriptArray& all = record.Get<ScriptArray>(u"m_AnimSets");
+            InsertInArray(*sets.element, all, 0, 3);
+            reinterpret_cast<ScriptObject**>(all.data)[1] = &own_set, reinterpret_cast<ScriptObject**>(all.data)[2] = set;
+        }
+        const auto thing_called = [&](const char16_t* id, const char16_t* cls = u"SHGame.SHInventory_Weapon") -> ScriptObject& {
+            ScriptObject& one = make(cls);
+            Inside(machine, *(in(one, u"m_Definition") = &make(u"SHGame.ThingDefinition")), u"m_Data").Get<std::u16string>(u"m_ID") = id;
+            return one;
+        };
+        struct Branch
+        {
+            ScriptObject* node = nullptr;
+            std::vector<ScriptObject*> plays;
+        };
+        const auto grow = [&](Person& p, ScriptObject& stage, const char16_t* called, std::initializer_list<const char16_t*> children) {
+            Branch b{ &node(p, u"OurGameAnim.AnimSubTreeNode", called) };
+            ScriptArray& all = list(stage, u"Children");
+            const int32_t place = &stage == p.body ? all.count - 1 : all.count; // the next stage stays the last
+            InsertInArray(ElementOf(machine, stage, u"Children"), all, place, 1), at(stage, u"Children", place).Get<ScriptObject*>(u"Anim") = b.node, put(*b.node, u"ParentNodes", &stage);
+            count(*b.node, u"ActiveChildIndex") = -1;
+            for (const char16_t* one : children)
+                b.plays.push_back(&animation(p, 1)), below(*b.node, *b.plays.back(), one), real(*b.plays.back(), u"AnimEndPct") = 1, more(*b.node, u"SubTreeInfos");
+            return b;
+        };
+        // Somebody with those animations and a way to one of these states, on the body and on the arms
+        struct Actor
+        {
+            std::unique_ptr<Person> p;
+            ScriptObject *body = nullptr, *arms = nullptr, *idle = nullptr; // the state on the body and on the arms, and what the arms do otherwise
+        };
+        const auto able = [&](const char16_t* cls, const char16_t* action, bool with_body = true, bool with_arms = false) {
+            Actor a{ born() };
+            Person& p = *a.p;
+            ScriptObject& mesh = *p.mesh;
+            in(mesh, u"SkeletalMesh") = &shape, p.state.skeletons[&shape].bones = { name(u"root") }, p.state.skeletons[&shape].parents = { 0 }, p.state.skeletons[&shape].rest = { {} };
+            InsertInArray(ElementOf(machine, mesh, u"AnimTickWeightsArray"), list(mesh, u"AnimTickWeightsArray"), 0, 1);
+            p.state.animations = &cache, in(mesh, u"WeaponAnimSetsClass") = kind(u"SHGame.WeaponSets"), put(mesh, u"AnimSets", &own_set), put(mesh, u"AnimSets", &axe_set), put(mesh, u"AnimSets", &bare_set);
+            ScriptObject& graph = *(in(*p.arms, u"m_AnimGraph") = &make(u"OurGameAnim.AnimGraph"));
+            in(*p.arms, u"m_ActiveState") = in(graph, u"m_InitialState") = a.idle = &make(u"OurGameAnim.AnimStateVolatile"), in(*a.idle, u"m_AnimStageNode") = p.arms;
+            a.body = &make(cls), a.arms = &make(cls);
+            in(*a.body, u"m_AnimStageNode") = p.body, in(*a.arms, u"m_AnimStageNode") = p.arms, in(*a.body, u"m_NextState") = p.rest, in(*a.arms, u"m_NextState") = a.idle;
+            if (with_body)
+                leads(*p.stand, action, *a.body);
+            if (with_arms)
+                leads(*a.idle, action, *a.arms);
+            return a;
+        };
+        const auto on_way = [&](ScriptObject& stage) { return in(stage, u"m_TransitionState"); };
+        const auto ends = [&](Person& p, ScriptObject& stage, const Branch& b, int32_t which, float seen = 0.5f) { real(*b.plays[which], u"NodeTotalWeight") = seen, StatesHearOfEnd(machine, p.state, *p.mesh, stage, *b.node, *b.plays[which]); };
+        const auto top = [&](ScriptObject& stage) { return at(stage, u"ActiveChild", list(stage, u"ActiveChild").count - 1); }; // what plays last on a stage
+        const auto plays = [&](ScriptObject& stage, const Branch& b, int32_t which, float seconds) {
+            return list(stage, u"ActiveChild").count && at(stage, u"Children", top(stage).Get<int32_t>(u"Index")).Get<ScriptObject*>(u"Anim") == b.node && top(stage).Get<int32_t>(u"LinkIndex") == which && Near(top(stage).Get<float>(u"BlendTime"), seconds) &&
+                   top(stage).Get<float>(u"TargetWeight") == 1 && yes(*b.plays[which], u"bPlaying");
+        };
+        const auto sets = [&](ScriptObject& mesh) {
+            const ScriptArray& all = list(mesh, u"AnimSets");
+            return std::vector<ScriptObject*>(reinterpret_cast<ScriptObject**>(all.data), reinterpret_cast<ScriptObject**>(all.data) + all.count);
+        };
+        using Sets = std::vector<ScriptObject*>;
+
+        // What a weapon changes
+        {
+            Actor a = able(u"SHGame.AnimStateDrop", u"SHGame.PawnActionDrop");
+            ScriptObject& mesh = *a.p->mesh;
+            const auto way = [&](const char16_t* from, const char16_t* to) { return SwapAnimation(machine, mesh, name(from), name(to)); };
+            Expect(way(u"Axe", u"Pipe") == name(u"exact") && way(u"Hammer", u"Pipe") == name(u"half") && way(u"Hammer", u"Bat") == name(u"late") && way(u"Axe", u"Hammer") == name(u"to a tool"), "from one weapon to another, by what they count as");
+            Expect(way(u"Axe", u"Bat") == name(u"late") && way(u"", u"Pipe") == name(u"bare") && way(u"Pipe", u"") == name(u"away") && way(u"Pipe", u"Axe") == ScriptName{} && way(u"Spoon", u"Pipe") == ScriptName{}, "the last of those that fit equally; from nothing, to nothing, or none");
+            const Branch adds = grow(*a.p, *a.p->arms, u"Items_ADD", { u"usual" });
+            ScriptObject &plays_usual = animation(*a.p, 1), &always = animation(*a.p, 1), &keeps = animation(*a.p, 1), &plain = animation(*a.p, 1, u"Engine.AnimNodeSequence");
+            for (ScriptObject* one : { &plays_usual, &always, &keeps, &plain })
+                named(*one, u"AnimSeqName") = name(u"usual");
+            yes(keeps, u"bIgnoreAnimSetsUpdate") = true, put(mesh, u"AnimTickArray", &plays_usual), put(mesh, u"AnimTickArray", &keeps), put(mesh, u"AnimTickArray", &plain), put(mesh, u"AnimTickArray", a.p->stands), put(mesh, u"AnimAlwaysTickArray", &always);
+            const auto usual_of = [&](ScriptObject& set) { return reinterpret_cast<ScriptObject**>(list(set, u"Sequences").data)[0]; };
+            ScriptObject* const kept = in(keeps, u"AnimSeq");
+            const Members place = more(*a.p->stands, u"SubTreeInfos");
+            place.Get<ScriptName>(u"StartBoneName") = name(u"root"), place.Get<int32_t>(u"StartBoneIndex") = 5;
+            named(mesh, u"ActualWeaponName") = name(u"Pipe");
+            SetWeapon(machine, a.p->state, mesh, name(u"Pipe"), false);
+            const bool same = sets(mesh).size() == 3;
+            SetWeapon(machine, a.p->state, mesh, name(u"axe"), false);
+            Expect(same && named(mesh, u"ActualWeaponName") == name(u"axe") && sets(mesh) == Sets{ &own_set, &axe_set }, "a weapon has animations of its own, after those that everybody has");
+            Expect(in(plays_usual, u"AnimSeq") == usual_of(axe_set) && in(always, u"AnimSeq") == usual_of(axe_set) && in(plain, u"AnimSeq") == usual_of(axe_set) && count(plain, u"AnimLinkupIndex") == 1 && in(keeps, u"AnimSeq") == kept && place.Get<int32_t>(u"StartBoneIndex") == 0,
+                   "and what plays takes them from there");
+            Expect(plays(*a.p->arms, adds, 0, 0), "what is added begins again");
+            SetWeapon(machine, a.p->state, mesh, name(u"Spoon"), false);
+            const bool plain_one = sets(mesh) == Sets{ &own_set, &plain_set } && in(plays_usual, u"AnimSeq") == usual_of(own_set);
+            SetWeapon(machine, a.p->state, mesh, {}, false);
+            Expect(plain_one && sets(mesh) == Sets{ &own_set, &bare_set } && named(mesh, u"ActualWeaponName") == ScriptName{}, "an unknown one has the usual ones, and bare hands too");
+            put(mesh, u"AnimSets", &axe_set), SetWeapon(machine, a.p->state, mesh, {}, true);
+            Expect(sets(mesh).size() == 2, "also again, if it has to be");
+            in(mesh, u"WeaponAnimSetsClass") = nullptr, SetWeapon(machine, a.p->state, mesh, name(u"axe"), false);
+            Expect(sets(mesh).size() == 2 && named(mesh, u"ActualWeaponName") == name(u"axe") && way(u"Axe", u"Pipe") == ScriptName{}, "a mesh without them only knows the name");
+            Expect(WeaponName(machine, nullptr) == ScriptName{} && WeaponName(machine, &thing_called(u"Pipe")) == name(u"Pipe") && fails([&] { WeaponName(machine, &make(u"SHGame.SHInventory")); }, "without a description"), "things have names");
+            // From other sets
+            ScriptObject& node_of = animation(*a.p, 1);
+            count(mesh, u"InitTag") = 4;
+            ScriptArray& given = list(mesh, u"Materials"); // any list of objects
+            put(mesh, u"Materials", nullptr);
+            SetSequenceFrom(machine, a.p->state, node_of, name(u"plain"), &given);
+            const bool none = !in(node_of, u"AnimSeq") && count(node_of, u"NodeInitTag") == 4;
+            put(mesh, u"Materials", &plain_set), SetSequenceFrom(machine, a.p->state, node_of, name(u"plain"), &given);
+            Expect(none && in(node_of, u"AnimSeq") == usual_of(plain_set) && sets(mesh).size() == 2, "an animation from sets that somebody brings, which the mesh does not keep");
+            SetSequenceFrom(machine, a.p->state, node_of, name(u"other"), nullptr);
+            Expect(in(node_of, u"AnimSeq") && named(node_of, u"AnimSeqName") == name(u"other"), "or from its own");
+        }
+
+        // Another weapon
+        const auto change = [&](ScriptObject* to) -> ScriptObject& {
+            ScriptObject& action = make(u"SHGame.PawnActionWeaponChanged");
+            in(action, u"m_Weapon") = to;
+            return action;
+        };
+        const auto changer = [&](const char16_t* now_has) {
+            Actor a = able(u"SHGame.AnimStateWeaponChange", u"SHGame.PawnActionWeaponChanged");
+            named(*a.p->mesh, u"ActualWeaponName") = name(now_has);
+            return a;
+        };
+        {
+            Actor a = changer(u"Axe");
+            Person& p = *a.p;
+            const Branch hands = grow(p, *p.body, u"Item", { u"Drop", u"Swap" });
+            ScriptObject& action = change(&thing_called(u"Pipe"));
+            Expect(ask(p, action) == ActionStatus::Busy && on_way(*p.body) == a.body && plays(*p.body, hands, 1, 0.1f) && named(*hands.plays[1], u"AnimSeqName") == name(u"exact") && in(*hands.plays[1], u"AnimSeq") && !yes(*a.body, u"bTransitionFinished"), "to take another weapon has an animation");
+            for (int i = 0; i < 4; i++)
+                tick(p);
+            const bool lasts = on_way(*p.body) == a.body;
+            ends(p, *p.body, hands, 1, 0);
+            const bool unseen = yes(*a.body, u"bTransitionFinished");
+            real(*hands.plays[1], u"NodeTotalWeight") = 0.5f, StatesHearOfEnd(machine, p.state, *p.mesh, *p.body, *p.stands, *hands.plays[1]);
+            const bool elsewhere = yes(*a.body, u"bTransitionFinished");
+            ends(p, *p.body, hands, 1);
+            Expect(lasts && !unseen && !elsewhere && yes(*a.body, u"bTransitionFinished") && named(*p.mesh, u"ActualWeaponName") == name(u"Axe"), "until that is over");
+            tick(p);
+            Expect(now(p) == p.rest && status(action) == ActionStatus::Done && named(*p.mesh, u"ActualWeaponName") == name(u"Pipe") && sets(*p.mesh) == Sets{ &own_set, &plain_set }, "then they have it");
+        }
+        {
+            Actor a = changer(u"Axe");
+            Person& p = *a.p;
+            grow(p, *p.body, u"Item", { u"Drop", u"Swap" });
+            ask(p, change(&thing_called(u"Spoon")));
+            const bool two = count(*a.body, u"DelayTick2Go") == 2 && on_way(*p.body) == a.body;
+            tick(p);
+            const bool one = count(*a.body, u"DelayTick2Go") == 1 && on_way(*p.body) == a.body;
+            tick(p);
+            Expect(two && one && now(p) == p.rest && named(*p.mesh, u"ActualWeaponName") == name(u"Spoon"), "without an animation it takes two frames");
+        }
+        {
+            Actor a = changer(u"Spoon");
+            ask(*a.p, change(&thing_called(u"Spoon")));
+            Actor b = changer(u"");
+            ask(*b.p, change(nullptr));
+            Actor c = changer(u"Axe");
+            PlayOnBranch(machine, c.p->state, *c.p->stands, 0, 0, true, true, false), TickStage(machine, *c.p->body, 0.1f), real(*c.body, u"DelayTime2Go") = 3, count(*c.body, u"DelayTick2Go") = 3, ask(*c.p, change(nullptr));
+            Expect(now(*a.p) == a.p->rest && now(*b.p) == b.p->rest && now(*c.p) == c.p->rest && named(*c.p->mesh, u"ActualWeaponName") == ScriptName{}, "the same again, nothing for nothing, or something put away while standing: at once");
+        }
+        for (const int how : { 0, 1, 2 })
+        {
+            Actor a = changer(u"Axe");
+            Person& p = *a.p;
+            if (how == 0)
+                PlayOnBranch(machine, p.state, *p.on_way, 0, 0, true, true, false); // something else is seen
+            else if (how == 1)
+                PlayOnBranch(machine, p.state, *p.moves, 0, 0.5f, true, true, false), at(*p.moves, u"Children", 0).Get<float>(u"Weight") = 0.9f; // or not all of it yet
+            else
+                PlayOnBranch(machine, p.state, *p.stands, 0, 0, true, true, false), count(*p.stands, u"ActiveChildIndex") = -1;
+            ask(p, change(nullptr));
+            const bool waits = on_way(*p.body) == a.body && Near(real(*a.body, u"DelayTime2Go"), 0.2f) && shown(p) == p.still;
+            tick(p, 0.15f);
+            const bool still = on_way(*p.body) == a.body && Near(real(*a.body, u"DelayTime2Go"), 0.05f);
+            tick(p, 0.06f);
+            Expect(waits && still && now(p) == p.rest, "otherwise they stand first");
+        }
+        for (const bool shines : { false, true })
+        {
+            Actor a = changer(u"Axe");
+            ScriptObject& lamp = thing_called(u"Lamp", u"SHGame.SHInventory_WeaponFlashlight");
+            yes(lamp, u"FlashlightOn") = shines, ask(*a.p, change(&lamp)), tick(*a.p), tick(*a.p);
+            Expect(named(*a.p->mesh, u"ActualWeaponName") == name(shines ? u"Lamp" : u"FlashlightOff"), "a lamp that does not shine is held in another way");
+        }
+        {
+            Actor a = changer(u"Axe");
+            ask(*a.p, change(&thing_called(u"Spoon"))), ask(*a.p, make(u"SHGame.PawnActionStand"));
+            const bool lasts = on_way(*a.p->body) == a.body;
+            leads(*a.p->rest, u"SHGame.PawnActionStartCloseCombat", *a.p->move);
+            ScriptObject& fight = make(u"SHGame.PawnActionStartCloseCombat");
+            ResizeArray(ElementOf(machine, *a.p->body, u"m_ActionQueue"), list(*a.p->body, u"m_ActionQueue"), 0), ask(*a.p, fight);
+            Expect(lasts && now(*a.p) == a.p->move && in(*a.p->body, u"m_ActiveAction") == &fight, "a fight ends it");
+        }
+
+        // Loading
+        const auto loader = [&](bool all, int32_t rounds, Branch& hands) {
+            Actor a = able(u"SHGame.AnimStateReload", u"SHGame.PawnActionReload", false, true);
+            Person& p = *a.p;
+            hands = grow(p, *p.arms, u"Item", { u"Drop", u"Reload" });
+            named(*p.mesh, u"ActualWeaponName") = name(u"Axe"), count(*a.arms, u"LoopCounter") = 8, in(*a.arms, u"PlayingSeqNode") = p.still, real(*a.arms, u"LoopStartTime") = real(*a.arms, u"LoopEndTime") = 5;
+            ScriptObject &action = make(u"SHGame.PawnActionReload"), &sequence = *in(*hands.plays[1], u"AnimSeq");
+            for (const auto& [info, time] : { std::pair{ 3, 0.1f }, std::pair{ 12, 0.25f }, std::pair{ 13, 0.75f }, std::pair{ 13, 0.8f } })
+            {
+                const Members one = more(sequence, u"Notifies");
+                byte(*(one.Get<ScriptObject*>(u"Notify") = &make(u"SHGame.AnimNotifySHInfo")), u"Info") = uint8_t(info), one.Get<float>(u"Time") = time;
+            }
+            yes(action, u"m_AllAtOnce") = all, count(action, u"m_AmmoAmout") = rounds, real(*hands.plays[1], u"Rate") = 1.5f;
+            ask(p, action);
+            return a;
+        };
+        {
+            Branch hands;
+            Actor a = loader(false, 3, hands);
+            Person& p = *a.p;
+            ScriptObject &load = *a.arms, &one = *hands.plays[1];
+            Expect(on_way(*p.arms) == &load && plays(*p.arms, hands, 1, 0) && in(load, u"PlayingSeqNode") == &one && in(load, u"ItemTreeNode") == hands.node && count(load, u"LoopCounter") == 2 && real(load, u"LoopStartTime") == 0.25f && real(load, u"LoopEndTime") == 0.75f, "loading one round after another");
+            real(one, u"CurrentTime") = 0.7f, tick(p);
+            const bool before = count(load, u"LoopCounter") == 2 && real(one, u"CurrentTime") == 0.7f;
+            real(one, u"CurrentTime") = 0.75f, tick(p);
+            Expect(before && count(load, u"LoopCounter") == 1 && real(one, u"CurrentTime") == 0.25f && real(one, u"Rate") == 1.5f && !yes(one, u"bLooping"), "plays a part of it again");
+            ends(p, *p.arms, hands, 1);
+            const bool too_early = yes(load, u"bTransitionFinished");
+            real(one, u"CurrentTime") = 0.8f, tick(p), real(one, u"CurrentTime") = 0.9f, tick(p);
+            const bool last = count(load, u"LoopCounter") == 0 && real(one, u"CurrentTime") == 0.9f;
+            ends(p, *p.arms, hands, 0), StatesHearOfEnd(machine, p.state, *p.mesh, *p.arms, *p.aims, one);
+            const bool others = yes(load, u"bTransitionFinished");
+            ends(p, *p.arms, hands, 1);
+            Expect(!too_early && last && !others && yes(load, u"bTransitionFinished") && Near(top(*p.arms).Get<float>(u"BlendTime"), 0.2f) && top(*p.arms).Get<float>(u"TargetWeight") == 0, "until all are loaded; then the arms are free");
+            ScriptObject* const action = in(*p.arms, u"m_ActiveAction");
+            top(*p.arms).Get<float>(u"TargetWeight") = 1, tick(p);
+            Expect(in(*p.arms, u"m_ActiveState") == a.idle && status(*action) == ActionStatus::Done && Near(top(*p.arms).Get<float>(u"BlendTime"), 0.1f) && top(*p.arms).Get<float>(u"TargetWeight") == 0, "and the state is over");
+        }
+        {
+            Branch hands;
+            Actor all = loader(true, 6, hands), block = loader(false, 1, hands), other = loader(false, 2, hands), hit = loader(false, 2, hands);
+            const bool once = count(*all.arms, u"LoopCounter") == 0 && real(*all.arms, u"LoopStartTime") == 0 && real(*all.arms, u"LoopEndTime") == 0 && !in(*all.arms, u"PlayingSeqNode") && on_way(*all.p->arms) == all.arms && count(*block.arms, u"LoopCounter") == 0;
+            tick(*all.p), tick(*block.p), tick(*other.p);
+            const bool last = !yes(*all.arms, u"bTransitionFinished") && !yes(*block.arms, u"bTransitionFinished") && !yes(*other.arms, u"bTransitionFinished");
+            in(*block.p->mesh, u"LocomotionStyle") = in(*block.p->mesh, u"WantedLocomotionStyle") = kind(u"SHGame.LocomotionStyleBlock"), named(*other.p->mesh, u"ActualWeaponName") = name(u"Pipe");
+            tick(*block.p), tick(*other.p), ask(*hit.p, make(u"SHGame.PawnActionAttackStandard"));
+            Expect(once && last && in(*block.p->arms, u"m_ActiveState") == block.idle && in(*other.p->arms, u"m_ActiveState") == other.idle && in(*hit.p->arms, u"m_ActiveState") == hit.idle, "all at once; blocking, another weapon or an attack ends it");
+            Actor without = able(u"SHGame.AnimStateReload", u"SHGame.PawnActionReload", false, true);
+            grow(*without.p, *without.p->arms, u"Item", { u"Drop" }), ask(*without.p, make(u"SHGame.PawnActionReload"));
+            Expect(in(*without.p->arms, u"m_ActiveState") == without.idle, "without an animation it is done at once");
+        }
+
+        // Letting go
+        const auto letting_go = [&](Branch& hands, Branch& adds, const char16_t* child = u"Drop") {
+            Actor a = able(u"SHGame.AnimStateDrop", u"SHGame.PawnActionDrop", true, true);
+            Person& p = *a.p;
+            hands = grow(p, *p.body, u"Item", { u"Swap", child }), adds = grow(p, *p.arms, u"Items_ADD", { u"usual" });
+            named(*p.mesh, u"ActualWeaponName") = name(u"Axe"), more(*(in(*p.person, u"m_InventoryController") = &make(u"SHGame.Hands")), u"m_AttachPoints");
+            PlayOnBranch(machine, p.state, *adds.node, 0, 0.3f, true, true, false), real(*p.arms, u"FadeOutTime") = 0;
+            return a;
+        };
+        {
+            Branch hands, adds;
+            Actor a = letting_go(hands, adds);
+            Person& p = *a.p;
+            ScriptObject& action = make(u"SHGame.PawnActionDrop");
+            const ActionStatus asked = ask(p, action);
+            Expect(asked == ActionStatus::Busy && on_way(*p.body) == a.body && in(*p.arms, u"m_ActiveState") == a.idle && !yes(*a.body, u"bPlayingDrop") && AllForbid(machine, *p.mesh) == 1025 && top(*p.arms).Get<float>(u"TargetWeight") == 0 && top(*p.arms).Get<float>(u"BlendTime") == 0, "the body lets go of a thing, and the arms do not do it too");
+            // Something else forbids it for a moment
+            in(*p.arms, u"m_TransitionState") = a.arms, in(*p.arms, u"m_ActiveState") = nullptr, yes(*a.arms, u"bPlayingDrop") = true, yes(*a.arms, u"bTransitionFinished") = false, tick(p);
+            const bool waits = !yes(*a.body, u"bPlayingDrop") && !yes(*a.body, u"bTransitionFinished");
+            in(*p.arms, u"m_TransitionState") = nullptr, in(*p.arms, u"m_ActiveState") = a.idle, yes(*p.mesh, u"bIsLooking") = true, tick(p);
+            Expect(waits && plays(*p.body, hands, 1, 0.2f) && yes(*a.body, u"bPlayingDrop") && !yes(*p.mesh, u"bIsLooking") && AllForbid(machine, *p.mesh) == 1089, "as soon as they may");
+            SetWeapon(machine, p.state, *p.mesh, name(u"Pipe"), false);
+            Expect(named(*p.mesh, u"ActualWeaponName") == name(u"Axe") && yes(*p.mesh, u"bRequestedWeaponName") && named(*p.mesh, u"RequestedWeaponName") == name(u"Pipe"), "another weapon has to wait meanwhile");
+            ends(p, *p.body, hands, 0);
+            const bool other = yes(*a.body, u"bTransitionFinished");
+            ends(p, *p.body, hands, 1), AllForbid(machine, *p.mesh);
+            Expect(!other && yes(*a.body, u"bTransitionFinished") && AllForbid(machine, *p.mesh) == 1, "until the animation is over");
+            tick(p);
+            Expect(now(p) == p.rest && status(action) == ActionStatus::Done && named(*p.mesh, u"ActualWeaponName") == ScriptName{} && plays(*p.arms, adds, 0, 0), "then the hands are empty");
+        }
+        {
+            Branch hands, adds;
+            Actor a = letting_go(hands, adds, u"Nothing"), b = letting_go(hands, adds);
+            at(*in(*a.p->person, u"m_InventoryController"), u"m_AttachPoints", 0).Get<ScriptObject*>(u"m_Item") = &thing_called(u"Pipe");
+            ask(*a.p, make(u"SHGame.PawnActionDrop")), tick(*a.p);
+            Expect(now(*a.p) == a.p->rest && named(*a.p->mesh, u"ActualWeaponName") == name(u"Axe"), "without an animation at once; and who took something else already keeps that");
+            leads(*b.p->rest, u"SHGame.PawnActionActionPointUse", *b.p->move), ask(*b.p, make(u"SHGame.PawnActionDrop")), ask(*b.p, make(u"SHGame.PawnActionActionPointUse"));
+            Expect(now(*b.p) == b.p->move, "using something ends it");
+        }
+        {
+            Actor a = able(u"SHGame.AnimStateDrop", u"SHGame.PawnActionDrop", false, true);
+            Person& p = *a.p;
+            const Branch hands = grow(p, *p.arms, u"Item", { u"Drop" });
+            ScriptObject& action = make(u"SHGame.PawnActionDrop");
+            more(*(in(*p.person, u"m_InventoryController") = &make(u"SHGame.Hands")), u"m_AttachPoints");
+            in(*p.body, u"m_ActiveAction") = &action, ask(p, action);
+            const bool body_does = in(*p.arms, u"m_ActiveState") == a.idle;
+            in(*p.body, u"m_ActiveAction") = nullptr, ask(p, action), tick(p);
+            const bool arms = on_way(*p.arms) == a.arms && plays(*p.arms, hands, 0, 0.2f);
+            ends(p, *p.arms, hands, 0), tick(p);
+            Expect(Near(top(*p.arms).Get<float>(u"BlendTime"), 0.1f) && body_does && arms && in(*p.arms, u"m_ActiveState") == a.idle && !in(*p.arms, u"m_ActiveAction") && top(*p.arms).Get<float>(u"TargetWeight") == 0, "the arms can do it alone, and are free afterwards");
+        }
+
+        // Stunned
+        const auto stunned = [&](uint8_t how, bool drops, Branch& falls) {
+            Actor a = able(u"SHGame.AnimStateStun", u"SHGame.PawnActionStartStun");
+            Person& p = *a.p;
+            falls = grow(p, *p.body, u"Stun", { u"OnKneeStunStart", u"OnKneeStunLoop", u"OnKneeStunStop", u"DeafennedStunStart", u"DeafennedStunLoop", u"DeafennedStunStop" });
+            named(*p.mesh, u"ActualWeaponName") = name(u"Axe"), real(*a.body, u"MinLoopRate") = 0.5f, real(*a.body, u"MaxLoopRate") = 2.5f, yes(*p.mesh, u"bIsLooking") = true;
+            ScriptObject& action = make(u"SHGame.PawnActionStartStun");
+            byte(action, u"m_StunType") = how, yes(action, u"bWeaponDropped") = drops, byte(*p.mesh, u"RootMotionMode") = 0;
+            ask(p, action);
+            return a;
+        };
+        for (const uint8_t how : { uint8_t(0), uint8_t(1) })
+        {
+            Branch falls;
+            Actor a = stunned(how, how == 1, falls);
+            Person& p = *a.p;
+            const int32_t first = how ? 0 : 3;
+            ScriptObject &stun = *a.body, &began = *in(*p.body, u"m_ActiveAction");
+            Expect(on_way(*p.body) == &stun && plays(*p.body, falls, first, 0.1f) && in(stun, u"StunTreeNode") == falls.node && count(stun, u"StunLinkIdx") == first && held(p, 7) && byte(*p.mesh, u"RootMotionMode") == 3 && byte(*p.mesh, u"RootMotionRotationMode") == 1 && !yes(*p.mesh, u"bIsLooking"), "somebody is stunned");
+            Expect(named(*p.mesh, u"ActualWeaponName") == name(how ? u"" : u"Axe"), "and may lose what they hold");
+            ends(p, *p.body, falls, first + 1);
+            const bool other = count(stun, u"StunLinkIdx") == first;
+            ends(p, *p.body, falls, first);
+            Expect(other && count(stun, u"StunLinkIdx") == first + 1 && plays(*p.body, falls, first + 1, 0.1f) && real(*falls.plays[first + 1], u"Rate") == 0.5f && status(began) == ActionStatus::Done && on_way(*p.body) == &stun, "that lasts");
+            ScriptObject& progress = make(u"SHGame.PawnActionSetProgress");
+            const auto speed = [&](float part) { return real(progress, u"m_Progress") = part, ask(p, progress) == ActionStatus::Done ? real(*falls.plays[first + 1], u"Rate") : -1; };
+            Expect(speed(0.25f) == 1 && speed(-1) == 0.5f && speed(3) == 2.5f && real(*falls.plays[first], u"Rate") == 1, "the nearer they are to get free, the faster");
+            Expect(ask(p, make(u"SHGame.PawnActionStartStun")) == ActionStatus::Done && ask(p, make(u"SHGame.PawnActionDamage")) == ActionStatus::Done && ask(p, change(&thing_called(u"Pipe"))) == ActionStatus::Done && named(*p.mesh, u"ActualWeaponName") == name(u"Pipe") && on_way(*p.body) == &stun, "other blows change nothing, another weapon is only shown");
+            ScriptObject& stop = make(u"SHGame.PawnActionStopStun");
+            count(began, u"m_Status") = 2;
+            Expect(ask(p, stop) == ActionStatus::Busy && plays(*p.body, falls, first + 2, 0.1f) && in(*p.body, u"m_ActiveAction") == &stop && status(began) == ActionStatus::Done && !yes(stun, u"bStunTerminated"), "they get up");
+            ends(p, *p.body, falls, first + 2);
+            const bool over = yes(stun, u"bStunTerminated");
+            tick(p);
+            Expect(over && now(p) == p.rest && status(stop) == ActionStatus::Done && !held(p, 7) && byte(*p.mesh, u"RootMotionMode") == 2 && byte(*p.mesh, u"RootMotionRotationMode") == 0, "and are free");
+        }
+        {
+            Branch falls;
+            Actor a = stunned(0, false, falls);
+            leads(*a.p->rest, u"SHGame.PawnActionStartCloseCombat", *a.p->move), ask(*a.p, make(u"SHGame.PawnActionStartCloseCombat"));
+            Actor without = able(u"SHGame.AnimStateStun", u"SHGame.PawnActionStartStun");
+            ask(*without.p, make(u"SHGame.PawnActionStartStun"));
+            Expect(now(*a.p) == a.p->move && now(*without.p) == without.p->rest, "a fight ends it; and nobody is stunned without animations");
+        }
+
+        // Gestures
+        const auto gesture = [&](bool whole, const char16_t* what = u"usual") -> ScriptObject& {
+            ScriptObject& action = make(u"SHGame.PawnActionGesture");
+            yes(action, u"bFullBodyAnim") = whole, named(action, u"m_Animation") = name(what), put(action, u"m_AnimSets", &axe_set);
+            return action;
+        };
+        const auto three = [&](ScriptObject& o, const char16_t* n) { return std::array{ (&byte(o, n))[0], (&byte(o, n))[1], (&byte(o, n))[2] }; };
+        const auto info = [&](const Branch& b, int32_t i, const char16_t* n) -> bool& { return at(*b.node, u"SubTreeInfos", i).Get<bool>(n); };
+        for (const bool whole : { true, false })
+        {
+            Actor a = able(u"SHGame.AnimStateGesture", u"SHGame.PawnActionGesture", true, true);
+            Person& p = *a.p;
+            const Branch body = grow(p, *p.body, u"Gesture", { u"GestureEx", u"Gesture" }), arms = grow(p, *p.arms, u"Gesture", { u"GestureEx", u"Gesture" }), &moves = whole ? body : arms;
+            ScriptObject &stage = whole ? *p.body : *p.arms, &state = whole ? *a.body : *a.arms, &action = gesture(whole), &second = gesture(whole);
+            for (int i = 0; i < 2; i++)
+                info(moves, i, u"bClearSeqWhenNotUsed") = info(moves, i, u"bAdditiveBlend") = true;
+            byte(*p.mesh, u"RootMotionMode") = 0, yes(*p.mesh, u"bIsLooking") = true, byte(*moves.plays[1], u"CachedNumDesiredBones") = 5;
+            const ActionStatus asked = ask(p, action);
+            ScriptObject* const from = reinterpret_cast<ScriptObject**>(list(axe_set, u"Sequences").data)[0];
+            Expect(on_way(stage) == &state && !on_way(whole ? *p.arms : *p.body) && plays(stage, moves, 1, 0.2f) && in(*moves.plays[1], u"AnimSeq") == from && sets(*p.mesh).size() == 3 && !info(moves, 1, u"bClearSeqWhenNotUsed") && info(moves, 0, u"bClearSeqWhenNotUsed") && !info(moves, 1, u"bAdditiveBlend"), "a gesture of the whole body or of the arms");
+            const uint8_t root = whole ? 2 : 0;
+            Expect(asked == (whole ? ActionStatus::Busy : ActionStatus::Done) && byte(*p.mesh, u"RootMotionMode") == (whole ? 3 : 0) && three(*moves.plays[1], u"RootBoneOption") == std::array{ root, root, root } && three(*moves.plays[1], u"RootRotationOption") == std::array{ root, root, root } && !yes(*p.mesh, u"bIsLooking") && (AllForbid(machine, *p.mesh) & 2048),
+                   "only the whole body moves the person");
+            yes(*from, u"bIsAdditive") = true;
+            const ActionStatus next = ask(p, second);
+            Expect(next == asked && status(action) == ActionStatus::Done && on_way(stage) == &state && plays(stage, moves, 0, 0.2f) && in(*moves.plays[0], u"AnimSeq") == from && info(moves, 0, u"bAdditiveBlend"), "one gesture after another");
+            yes(*from, u"bIsAdditive") = false;
+            StatesHearOfEnd(machine, p.state, *p.mesh, stage, *p.stands, *moves.plays[0]);
+            const bool other = yes(state, u"bTransitionFinished");
+            yes(second, u"bDoNotFinish") = true, ends(p, stage, moves, 0);
+            const bool stays = !yes(state, u"bTransitionFinished") && status(second) == ActionStatus::Done;
+            yes(second, u"bDoNotFinish") = false, ends(p, stage, moves, 0);
+            Expect(!other && stays && yes(state, u"bTransitionFinished") && (AllForbid(machine, *p.mesh) & 2048) == 0, "some stay as they are, others are over with their animation");
+            at(*moves.node, u"Children", 0).Get<float>(u"Weight") = 0.5f, at(*moves.node, u"Children", 1).Get<float>(u"Weight") = 0, count(second, u"m_Status") = 2, tick(p);
+            Expect(!on_way(stage) && status(second) == ActionStatus::Done && (whole || Near(top(stage).Get<float>(u"BlendTime"), 0.2f)) && info(moves, 0, u"bClearSeqWhenNotUsed") && in(*moves.plays[0], u"AnimSeq") && !in(*moves.plays[1], u"AnimSeq") && !p.state.brought.contains(&state) && yes(*p.mesh, u"bIsLooking") && byte(*p.mesh, u"RootMotionMode") == (whole ? 2 : 0) &&
+                       (whole || top(stage).Get<float>(u"TargetWeight") == 0),
+                   "then nothing keeps those animations");
+        }
+        {
+            Actor a = able(u"SHGame.AnimStateGesture", u"SHGame.PawnActionGesture");
+            grow(*a.p, *a.p->body, u"Gesture", { u"Gesture" });
+            ask(*a.p, gesture(false));
+            const bool not_for_it = now(*a.p) == a.p->stand;
+            ask(*a.p, gesture(true, u"nothing like that"));
+            Expect(not_for_it && now(*a.p) == a.p->rest, "the body does not make the gestures of the arms, and none without an animation");
+        }
+
+        // Hiding
+        const auto hiding = [&](bool ground, Branch& hides) {
+            Actor a = able(u"SHGame.AnimStateHide", u"SHGame.PawnActionHidespotEnter");
+            Person& p = *a.p;
+            hides = grow(p, *p.body, u"Hide", { u"Idle", u"Enter", u"Leave", u"PullOut" });
+            for (int i = 0; i < 4; i++)
+                info(hides, i, u"bClearSeqWhenNotUsed") = true;
+            ScriptObject& action = make(u"SHGame.PawnActionHidespotEnter");
+            vector(action, u"m_StartPos") = { 100, 50, 20 }, vector(action, u"m_StartDir") = { 0, 1, 0 }, put(action, u"m_AnimSets", &axe_set), named(action, u"m_AnimName") = name(u"exact"), named(action, u"m_AnimNameIdle") = name(u"usual"), yes(action, u"m_SnapToTerrain") = ground;
+            yes(*p.mesh, u"bTranslateMesh") = yes(*p.mesh, u"bIsLooking") = true, byte(*p.mesh, u"PreviousRMM") = 9, vector(*p.mesh, u"Scale3D") = { 1, 1, 1 }, real(*p.mesh, u"Scale") = 1;
+            ask(p, action);
+            return a;
+        };
+        {
+            Branch hides;
+            Actor a = hiding(false, hides), b = hiding(true, hides);
+            Expect(Near(vector(*a.p->person, u"Location"), { 100, 50, 60 }) && Near(vector(*b.p->person, u"Location"), { 100, 50, 42.15f }, 0.3f) && yaw(*a.p) == 16384, "who hides is at the place at once");
+            Person& p = *b.p;
+            ScriptObject& hide = *b.body;
+            const auto solid = [&] { return int(yes(*p.person, u"bBlockActors")) + int(yes(*p.person, u"bCollideActors")) + int(yes(*p.person, u"bCollideWorld")); };
+            Expect(on_way(*p.body) == &hide && plays(*p.body, hides, 1, 0.2f) && named(*hides.plays[1], u"AnimSeqName") == name(u"exact") && in(*hides.plays[1], u"AnimSeq") && named(*hides.plays[0], u"AnimSeqName") == name(u"usual") && in(*hides.plays[0], u"AnimSeq") && !info(hides, 3, u"bClearSeqWhenNotUsed"), "with an animation from there");
+            Expect(solid() == 0 && byte(*p.mesh, u"RootMotionMode") == 0 && byte(*p.mesh, u"PreviousRMM") == 0 && byte(*p.mesh, u"RootMotionRotationMode") == 1 && !yes(*p.mesh, u"bIsLooking") && vector(*p.mesh, u"Translation") == Vector{ 3, 0, -40 } && Near(real(*p.mesh, u"MeshZLocation"), vector(*p.person, u"Location").z - 40) && real(*p.mesh, u"TargetMeshZLocation") == real(*p.mesh, u"MeshZLocation") && Near(Field<Matrix>(machine, *p.mesh, u"LocalToWorld").m[3][2], real(*p.mesh, u"MeshZLocation")),
+                   "through everything, and the mesh is where it belongs");
+            ScriptObject& entered = *in(*p.body, u"m_ActiveAction");
+            ends(p, *p.body, hides, 1);
+            Expect(status(entered) == ActionStatus::Done && plays(*p.body, hides, 0, 0.2f) && on_way(*p.body) == &hide, "there they wait");
+            ends(p, *p.body, hides, 0);
+            const bool waits = !yes(hide, u"bTransitionFinished") && ask(p, make(u"SHGame.PawnActionStand")) != ActionStatus::Done && on_way(*p.body) == &hide;
+            ResizeArray(ElementOf(machine, *p.body, u"m_ActionQueue"), list(*p.body, u"m_ActionQueue"), 0);
+            ScriptObject& leave = make(u"SHGame.PawnActionHidespotLeave");
+            count(entered, u"m_Status") = 2;
+            named(leave, u"m_AnimName") = name(u"exact");
+            Expect(waits && ask(p, leave) == ActionStatus::Busy && plays(*p.body, hides, 2, 0.2f) && named(*hides.plays[2], u"AnimSeqName") == name(u"exact") && status(entered) == ActionStatus::Done && !yes(hide, u"bTransitionFinished"), "until they leave");
+            ends(p, *p.body, hides, 2), tick(p);
+            Expect(now(p) == p.rest && status(leave) == ActionStatus::Done && solid() == 3 && byte(*p.mesh, u"RootMotionMode") == 2 && byte(*p.mesh, u"RootMotionRotationMode") == 0 && !in(*hides.plays[1], u"AnimSeq") && !in(*hides.plays[2], u"AnimSeq") && !p.state.brought.contains(&hide), "and are as before");
+        }
+        {
+            Branch hides;
+            Actor a = hiding(false, hides);
+            ScriptObject& out = make(u"SHGame.PawnActionHidespotTakenOut");
+            ask(*a.p, out);
+            const bool pulled = plays(*a.p->body, hides, 3, 0.2f);
+            ends(*a.p, *a.p->body, hides, 3), tick(*a.p);
+            Actor without = able(u"SHGame.AnimStateHide", u"SHGame.PawnActionHidespotEnter");
+            ask(*without.p, make(u"SHGame.PawnActionHidespotEnter"));
+            Expect(pulled && now(*a.p) == a.p->rest && now(*without.p) == without.p->rest, "somebody may pull them out");
         }
 
         // Nodes that hear when their branch plays
