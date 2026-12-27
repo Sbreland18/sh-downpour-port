@@ -1,4 +1,5 @@
 #include "character_states.h"
+#include "character_parts.h"
 
 #include "aims.h"
 #include "animation_nodes.h"
@@ -18,18 +19,16 @@
 namespace Native
 {
     using namespace Steps;
+    using namespace Persons;
 
-    namespace
+    namespace Persons
     {
-        constexpr double kLittle = 0.0001;
-        constexpr float kPlainStep = 0.2f; // seconds from one pose to the next
-
         // ---- Actions ----
 
         ActionStatus StatusOf(ScriptMachine& m, ScriptObject& action) { return ActionStatus(Field<int32_t>(m, action, u"m_Status")); }
         void SetStatus(ScriptMachine& m, ScriptObject& action, ActionStatus to) { Field<int32_t>(m, action, u"m_Status") = int32_t(to); }
         bool IsOver(ScriptMachine& m, ScriptObject& action) { return StatusOf(m, action) == ActionStatus::Done || StatusOf(m, action) == ActionStatus::Failed; }
-        void Finish(ScriptMachine& m, ScriptObject* action, bool well = true)
+        void Finish(ScriptMachine& m, ScriptObject* action, bool well)
         {
             if (action)
                 SetStatus(m, *action, well ? ActionStatus::Done : ActionStatus::Failed);
@@ -41,6 +40,8 @@ namespace Native
                 SetStatus(m, action, ActionStatus::Busy);
             ActionOf(m, stage) = &action;
         }
+
+        ScriptName Named(ScriptMachine& m, const char16_t* text) { return { m.World().Names().Index(text), 0 }; }
 
         std::u16string ClassOf(ScriptMachine& m, ScriptObject& o) { return m.Program().Path(m.Use(&o)->type->id); }
         // Classes as objects refer to them
@@ -114,17 +115,11 @@ namespace Native
 
         // ---- Persons ----
 
-        // The mesh, the person and the stage that a state belongs to; none of them if somebody is missing.
-        struct Whose
-        {
-            ScriptObject *stage = nullptr, *mesh = nullptr, *person = nullptr;
-            explicit operator bool() const { return person != nullptr; }
-        };
-        Whose WhoseIs(ScriptMachine& m, ScriptObject& state)
+        Whose WhoseIs(ScriptMachine& m, ScriptObject& state, const char16_t* person)
         {
             ScriptObject* const stage = Field<ScriptObject*>(m, state, u"m_AnimStageNode");
             ScriptObject* const mesh = stage ? As(m, Field<ScriptObject*>(m, *stage, u"SkelComponent"), u"OurGameAnim.AnimSkelMeshComponent") : nullptr;
-            return { stage, mesh, mesh ? As(m, Field<ScriptObject*>(m, *mesh, u"Owner"), u"SHGame.SHPawn") : nullptr };
+            return { stage, mesh, mesh ? As(m, Field<ScriptObject*>(m, *mesh, u"Owner"), person) : nullptr };
         }
         ScriptObject* TitleMesh(ScriptMachine& m, ScriptObject* mesh) { return As(m, mesh, u"SHGame.SHAnimSkelMeshComponent"); }
 
@@ -222,15 +217,6 @@ namespace Native
 
         // ---- Turning on the spot (SHGame.AnimStateStand) ----
 
-        enum Turn : uint8_t
-        {
-            kStill,
-            kRight,     // with an animation
-            kFarRight,  // by more than 90 degrees
-            kLeft,
-            kFarLeft,
-            kSliding,   // without one
-        };
         bool IsTurning(uint8_t turn) { return turn != kStill && turn != kSliding; } // so that nothing else can begin
 
         Members TurnOf(ScriptMachine& m, ScriptObject& stand) { return Inside(m, stand, u"StandTurnInfo"); }
@@ -274,8 +260,53 @@ namespace Native
             return FlatUnit({ at.x - from.x, at.y - from.y, at.z - from.z });
         }
 
-        // 82BE9528, 82BE9750: `slides` if there is no animation for it
-        void StartTurn(ScriptMachine& m, EngineState& state, ScriptObject& stand, bool strafes, bool moves, bool slides)
+        void StartTurn(ScriptMachine& m, EngineState& state, ScriptObject& person, const TurnWish& wish)
+        {
+            const Members& turn = wish.turn;
+            uint8_t& kind = turn.Get<uint8_t>(u"TurnState");
+            Rotator& target = turn.Get<Rotator>(u"TargetRotation");
+            float& angle = turn.Get<float>(u"TurnAngle");
+            kind = kStill, turn.Get<float>(u"TurnTime2Go") = angle = 0.0f, turn.Get<ScriptName>(u"TurnTreeName") = turn.Get<ScriptName>(u"TurnLinkName") = {};
+            if (!wish.tree)
+                return;
+            const Rotator& now = Field<Rotator>(m, person, u"Rotation");
+            const bool asked = Turns(m, wish.action);
+            target = { 0, ToRotator(asked ? DirectionOf(m, state, person, *wish.action) : Field<Vector>(m, person, u"BodyDirection")).yaw, 0 };
+            if (!asked && wish.strafes && !wish.moves && !wish.slides && std::fabs(DegreesTo(now, target)) < 45.0f)
+                return;
+            angle = DegreesTo(now, target);
+            turn.Get<float>(u"TurnTime2Go") = std::fabs(angle) * 1.0f * wish.time * 0x1.6c16c2p-8f; // 1 / 180
+            if (std::fabs(angle) > Field<float>(m, person, u"AnimatedTurnAngleLimit") && !wish.slides)
+            {
+                const ScriptName name = Named(m, u"Turn");
+                if (const int32_t child = ChildNamed(m, *wish.tree, name); child != -1)
+                {
+                    kind = angle > 0.0f ? (angle > 90.0f ? kFarRight : kRight) : (angle < -90.0f ? kFarLeft : kLeft);
+                    std::vector<ScriptObject*> nodes;
+                    for (ScriptObject* one : NodesBelow(m, Children(m, *wish.tree).Node(child)))
+                        if (Is(m, *one, u"OurGameAnim.AnimNodeBlendTurn"))
+                            nodes.push_back(one);
+                    if (!nodes.empty())
+                    {
+                        for (ScriptObject* one : nodes)
+                            Field<Vector>(m, *one, u"TurnDirection") = Ahead(target);
+                        PlayOnBranch(m, state, *wish.tree, child, kPlainStep, false, false, false);
+                        turn.Get<ScriptName>(u"TurnTreeName") = Field<ScriptName>(m, *wish.tree, u"NodeName"), turn.Get<ScriptName>(u"TurnLinkName") = name;
+                        return;
+                    }
+                }
+            }
+            if ((wish.may_slide || wish.slides) && std::fabs(angle) > 0.1f)
+            {
+                kind = kSliding;
+                return;
+            }
+            TurnTo(m, state, person, target);
+            if (asked)
+                Finish(m, wish.action);
+        }
+
+        void StartStandingTurn(ScriptMachine& m, EngineState& state, ScriptObject& stand, bool strafes, bool moves, bool slides) // 82BE9528
         {
             const Whose who = WhoseIs(m, stand);
             ScriptObject* const mesh = TitleMesh(m, who.mesh);
@@ -284,60 +315,13 @@ namespace Native
             if (ScriptObject* style = Field<ScriptObject*>(m, *mesh, u"LocomotionStyle"); style && style == ClassObject(m, m.Program().Find(u"SHGame.LocomotionStyleBlindFire"))) // 82B41B10
                 return;
             Field<bool>(m, stand, u"bTurnEndNotify") = false;
-            ScriptObject* const tree = Field<ScriptObject*>(m, stand, u"StandTreeNode");
-            ScriptObject* action = ActionOf(m, *who.stage);
-            if (action && IsOver(m, *action))
-                action = nullptr;
-
-            const Members turn = TurnOf(m, stand);
-            uint8_t& kind = turn.Get<uint8_t>(u"TurnState");
-            Rotator& target = turn.Get<Rotator>(u"TargetRotation");
-            float& angle = turn.Get<float>(u"TurnAngle");
-            kind = kStill, turn.Get<float>(u"TurnTime2Go") = angle = 0.0f, turn.Get<ScriptName>(u"TurnTreeName") = turn.Get<ScriptName>(u"TurnLinkName") = {};
-            if (!tree)
-                return;
-            ScriptObject& person = *who.person;
-            const Rotator& now = Field<Rotator>(m, person, u"Rotation");
-            const bool asked = Turns(m, action);
-            target = { 0, ToRotator(asked ? DirectionOf(m, state, person, *action) : Field<Vector>(m, person, u"BodyDirection")).yaw, 0 };
-            if (!asked && strafes && !moves && !slides && std::fabs(DegreesTo(now, target)) < 45.0f)
-                return;
-            angle = DegreesTo(now, target);
-            turn.Get<float>(u"TurnTime2Go") = std::fabs(angle) * 1.0f * Field<float>(m, stand, u"TurnTime") * 0x1.6c16c2p-8f; // 1 / 180
-            const auto begun = [&] { // a person who turns is in a state of its own
-                constexpr uint32_t kTurns = 30;
-                SetPawnState(m, person, kTurns, true, nullptr);
-            };
-            if (std::fabs(angle) > Field<float>(m, person, u"AnimatedTurnAngleLimit") && !slides)
-            {
-                const ScriptName name{ m.World().Names().Index(u"Turn"), 0 };
-                if (const int32_t child = ChildNamed(m, *tree, name); child != -1)
-                {
-                    kind = angle > 0.0f ? (angle > 90.0f ? kFarRight : kRight) : (angle < -90.0f ? kFarLeft : kLeft);
-                    std::vector<ScriptObject*> nodes;
-                    for (ScriptObject* one : NodesBelow(m, Children(m, *tree).Node(child)))
-                        if (Is(m, *one, u"OurGameAnim.AnimNodeBlendTurn"))
-                            nodes.push_back(one);
-                    if (!nodes.empty())
-                    {
-                        for (ScriptObject* one : nodes)
-                            Field<Vector>(m, *one, u"TurnDirection") = Ahead(target);
-                        PlayOnBranch(m, state, *tree, child, kPlainStep, false, false, false);
-                        turn.Get<ScriptName>(u"TurnTreeName") = Field<ScriptName>(m, *tree, u"NodeName"), turn.Get<ScriptName>(u"TurnLinkName") = name;
-                        return begun();
-                    }
-                }
-            }
-            if ((Field<bool>(m, stand, u"bAllowSlidingTurn") || slides) && std::fabs(angle) > 0.1f)
-            {
-                kind = kSliding;
-                return begun();
-            }
-            TurnTo(m, state, person, target);
-            if (asked)
-                Finish(m, action);
-            if (kind != kStill)
-                begun();
+            TurnWish wish{ TurnOf(m, stand), Field<ScriptObject*>(m, stand, u"StandTreeNode"), ActionOf(m, *who.stage), Field<float>(m, stand, u"TurnTime"), strafes, moves, Field<bool>(m, stand, u"bAllowSlidingTurn"), slides };
+            if (wish.action && IsOver(m, *wish.action))
+                wish.action = nullptr;
+            StartTurn(m, state, *who.person, wish);
+            constexpr uint32_t kTurns = 30;
+            if (wish.turn.Get<uint8_t>(u"TurnState") != kStill) // a person who turns is in a state of its own
+                SetPawnState(m, *who.person, kTurns, true, nullptr);
         }
 
         // 82BE9BA8: true if the turn is over
@@ -392,11 +376,17 @@ namespace Native
                 LetLook(m, *mesh, false);
         }
 
+        bool ShowsFirst(ScriptMachine& m, ScriptObject& stage, ScriptName branch)
+        {
+            ScriptObject* const last = LastBranch(m, stage);
+            return last && Field<ScriptName>(m, *last, u"NodeName") == branch && Field<int32_t>(m, *last, u"ActiveChildIndex") == 0;
+        }
+
         // 82BDBD90: `into` the step, as a part of it, if the animation was not to be seen yet. False if it goes on already.
         bool ShowMoving(ScriptMachine& m, EngineState& state, ScriptObject& stage, float into)
         {
-            const ScriptName name{ m.World().Names().Index(u"Move"), 0 };
-            if (ScriptObject* last = LastBranch(m, stage); last && Field<ScriptName>(m, *last, u"NodeName") == name && Field<int32_t>(m, *last, u"ActiveChildIndex") == 0)
+            const ScriptName name = Named(m, u"Move");
+            if (ShowsFirst(m, stage, name))
                 return false;
             ScriptObject* const branch = BranchNamed(m, stage, name);
             if (!branch)
@@ -464,7 +454,7 @@ namespace Native
             const uint8_t& kind = turn.Get<uint8_t>(u"TurnState");
             if (kind == kStill)
             {
-                StartTurn(m, state, stand, strafes, moves, CameraTurnsPerson(m, person));
+                StartStandingTurn(m, state, stand, strafes, moves, CameraTurnsPerson(m, person));
                 if (!IsTurning(kind))
                 {
                     if (Go(m, state, stand, false, 0.0f))
@@ -495,19 +485,24 @@ namespace Native
                 SetLeftHand(m, *body, false, false);
         }
 
-        ScriptName LinkTo(ScriptMachine& m, ScriptObject& branch, ScriptObject& node) // function 480, 82A9E620: the name of the child that leads to a node
+        int32_t ChildOf(ScriptMachine& m, ScriptObject& branch, ScriptObject& node)
         {
             int32_t child = -1;
-            return BranchAbove(m, node, child) == &branch && child >= 0 ? Children(m, branch)[child].Get<ScriptName>(u"Name") : ScriptName{};
+            return BranchAbove(m, node, child) == &branch ? child : -1;
+        }
+        ScriptName LinkTo(ScriptMachine& m, ScriptObject& branch, ScriptObject& node)
+        {
+            const int32_t child = ChildOf(m, branch, node);
+            return child >= 0 ? Children(m, branch)[child].Get<ScriptName>(u"Name") : ScriptName{};
+        }
+        bool IsEndOfTurn(ScriptMachine& m, const Members& turn, ScriptObject& branch, ScriptObject& node)
+        {
+            return IsTurning(turn.Get<uint8_t>(u"TurnState")) && Field<ScriptName>(m, branch, u"NodeName") == turn.Get<ScriptName>(u"TurnTreeName") && LinkTo(m, branch, node) == turn.Get<ScriptName>(u"TurnLinkName");
         }
 
         void StandHearsOfEnd(ScriptMachine& m, EngineState& state, ScriptObject& stand, ScriptObject& branch, ScriptObject& node) // 82BE8C30
         {
-            const Members turn = TurnOf(m, stand);
-            const uint8_t kind = turn.Get<uint8_t>(u"TurnState");
-            if (!IsTurning(kind) || !(Field<ScriptName>(m, branch, u"NodeName") == turn.Get<ScriptName>(u"TurnTreeName"))) // 82BE9CA0
-                return;
-            if (!(LinkTo(m, branch, node) == turn.Get<ScriptName>(u"TurnLinkName")))
+            if (!IsEndOfTurn(m, TurnOf(m, stand), branch, node))
                 return;
             EndTurn(m, stand);
             const Whose who = WhoseIs(m, stand);
@@ -605,12 +600,16 @@ namespace Native
 
         bool HasArrived(ScriptMachine& m, ScriptObject& way) // function 408, 82A86C70
         {
-            if (ClassOf(m, way) != u"OurGameAnim.AnimStatePlay")
-                throw NotWritten("an unusual way from one state to another");
-            return Field<bool>(m, way, u"bAnimFinished");
+            if (ClassOf(m, way) == u"OurGameAnim.AnimStatePlay")
+                return Field<bool>(m, way, u"bAnimFinished");
+            if (ClassOf(m, way) == u"SHGame.AnimStateFall") // 82BAC420
+                return Field<bool>(m, way, u"bTransitionFinished");
+            throw NotWritten("an unusual way from one state to another");
         }
-        bool TakesOnTheWay(ScriptMachine& m, ScriptObject& way, ScriptObject* action) // function 412, 82A9CB88: only to refuse it
+        bool TakesOnTheWay(ScriptMachine& m, EngineState& state, ScriptObject& way, ScriptObject* action) // function 412, 82A9CB88: only to refuse it
         {
+            if (ClassOf(m, way) == u"SHGame.AnimStateFall")
+                return FallTakes(m, state, way, action);
             if (!Field<bool>(m, way, u"bRejectActions"))
                 return false;
             if (Field<bool>(m, way, u"bFailActions"))
@@ -654,6 +653,8 @@ namespace Native
             Play,     // a way from one state to another that takes as long as an animation
             Stand,
             Move,
+            Block,
+            Fall, // a way too
         };
         Kind KindOf(ScriptMachine& m, ScriptObject& state)
         {
@@ -666,6 +667,10 @@ namespace Native
                 return Kind::Stand;
             if (cls == u"SHGame.AnimStateMove")
                 return Kind::Move;
+            if (cls == u"SHGame.AnimStateBlock")
+                return Kind::Block;
+            if (cls == u"SHGame.AnimStateFall")
+                return Kind::Fall;
             throw NotWritten("what a person does in an " + std::string(cls.begin() + ptrdiff_t(cls.find(u'.') + 1), cls.end()));
         }
         void Tick(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds) // function 308
@@ -674,16 +679,20 @@ namespace Native
             {
             case Kind::Stand: return TickStand(m, engine, state, seconds);
             case Kind::Move: return TickMove(m, engine, state, seconds);
+            case Kind::Block: return TickBlock(m, engine, state, seconds);
+            case Kind::Fall: return TickFall(m, engine, state);
             case Kind::Play:
             case Kind::Volatile: return;
             }
         }
-        void Leave(ScriptMachine& m, ScriptObject& state) // function 332
+        void Leave(ScriptMachine& m, EngineState& engine, ScriptObject& state) // function 332
         {
             switch (KindOf(m, state))
             {
             case Kind::Stand: return LeaveStand(m, state);
             case Kind::Move: return LeaveMove(m, state);
+            case Kind::Block: return LeaveBlock(m, engine, state);
+            case Kind::Fall: return LeaveFall(m, engine, state);
             case Kind::Play: return LeavePlay(m, state);
             case Kind::Volatile: return;
             }
@@ -712,7 +721,9 @@ namespace Native
         bool Accept(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action, ScriptObject*& next, ScriptObject*& on_the_way)
         {
             const Kind kind = KindOf(m, state);
-            if (action && kind != Kind::Volatile && Is(m, *action, u"SHGame.PawnActionSetLocomotionStyle"))
+            if (kind == Kind::Block && BlockKeeps(m, state, action))
+                return false; // the original says so, though the turn will be made
+            if (action && (kind == Kind::Stand || kind == Kind::Move) && Is(m, *action, u"SHGame.PawnActionSetLocomotionStyle"))
             {
                 if (ScriptObject* mesh = TitleMesh(m, WhoseIs(m, state).mesh))
                     SetStyle(m, engine, *mesh, Field<ScriptObject*>(m, *action, u"Style"));
@@ -733,7 +744,7 @@ namespace Native
                             throw ScriptError("nobody is asked to turn");
                         Finish(m, ActionOf(m, *who.stage));
                         Begin(m, *who.stage, *action);
-                        StartTurn(m, engine, state, false, false, CameraTurnsPerson(m, *who.person));
+                        StartStandingTurn(m, engine, state, false, false, CameraTurnsPerson(m, *who.person));
                     }
                     return true;
                 }
@@ -755,7 +766,7 @@ namespace Native
         bool Arrive(ScriptMachine& m, EngineState& state, ScriptObject& stage, bool forgets)
         {
             ScriptObject *&way = Field<ScriptObject*>(m, stage, u"m_TransitionState"), *&pending = Field<ScriptObject*>(m, stage, u"m_PendingState"), *&active = Field<ScriptObject*>(m, stage, u"m_ActiveState");
-            Leave(m, *way);
+            Leave(m, state, *way);
             Field<ScriptObject*>(m, stage, u"m_PreviousState") = Field<ScriptObject*>(m, stage, u"m_PreviousTransition") = way;
             way = nullptr;
             active = As(m, pending, u"OurGameAnim.AnimStateVolatile");
@@ -823,7 +834,7 @@ namespace Native
             if (Is(m, *action, u"SHGame.PawnActionStand"))
                 Finish(m, action);
             if (Turns(m, action) && !IsOver(m, *action))
-                StartTurn(m, state, stand, false, false, CameraTurnsPerson(m, *who.person));
+                StartStandingTurn(m, state, stand, false, false, CameraTurnsPerson(m, *who.person));
         }
         if (ScriptObject* body = TitleMesh(m, Field<ScriptObject*>(m, *who.person, u"Mesh")))
             SetLeftHand(m, *body, true, false);
@@ -854,7 +865,7 @@ namespace Native
         ScriptObject*& way = Field<ScriptObject*>(m, stage, u"m_TransitionState");
         const ScriptArray& queue = Field<ScriptArray>(m, stage, u"m_ActionQueue");
         const auto next_one = [&] { RemoveFromArray(ElementOf(m, stage, u"m_ActionQueue"), Field<ScriptArray>(m, stage, u"m_ActionQueue"), 0, 1); }; // 82AB1720
-        if (given && way && !HasArrived(m, *way) && TakesOnTheWay(m, *way, given))
+        if (given && way && !HasArrived(m, *way) && TakesOnTheWay(m, state, *way, given))
             Told(m, *mesh, given, true);
         else if (given)
         {
@@ -885,7 +896,7 @@ namespace Native
             }
             if (way)
             {
-                const bool refused = !HasArrived(m, *way) && TakesOnTheWay(m, *way, action);
+                const bool refused = !HasArrived(m, *way) && TakesOnTheWay(m, state, *way, action);
                 if (refused)
                     Told(m, *mesh, action, true), next_one();
                 if (HasArrived(m, *way))
@@ -902,7 +913,7 @@ namespace Native
             next_one();
             if (!next)
                 continue;
-            Leave(m, *active);
+            Leave(m, state, *active);
             Field<ScriptObject*>(m, stage, u"m_PreviousState") = active;
             active = nullptr;
             if (action)
@@ -1011,7 +1022,7 @@ namespace Native
         Field<bool>(m, mesh, u"bStopAnimate") = Field<bool>(m, mesh, u"bStopAnimateWhenTerminated");
     }
 
-    void LeaveStates(ScriptMachine& m, EngineState&, ScriptObject& mesh)
+    void LeaveStates(ScriptMachine& m, EngineState& state, ScriptObject& mesh)
     {
         bool& stopped = Field<bool>(m, mesh, u"bStopStates");
         if (stopped)
@@ -1021,9 +1032,9 @@ namespace Native
         {
             ScriptObject*& active = Field<ScriptObject*>(m, *stage, u"m_ActiveState");
             if (active)
-                Leave(m, *active), active = nullptr;
+                Leave(m, state, *active), active = nullptr;
             else if (ScriptObject*& way = Field<ScriptObject*>(m, *stage, u"m_TransitionState"))
-                Leave(m, *way), way = nullptr;
+                Leave(m, state, *way), way = nullptr;
             for (const char16_t* one : { u"m_PreviousState", u"m_PreviousTransition", u"m_PendingState" })
                 Field<ScriptObject*>(m, *stage, one) = nullptr;
         }
@@ -1067,7 +1078,16 @@ namespace Native
                 if (ScriptObject* way = Field<ScriptObject*>(m, *stage, u"m_AnimGraph") ? Field<ScriptObject*>(m, *stage, u"m_TransitionState") : nullptr)
                 {
                     if (!HasArrived(m, *way))
-                        break;
+                    {
+                        Tick(m, state, *way, seconds);
+                        ScriptObject* const now = Field<ScriptObject*>(m, *stage, u"m_TransitionState");
+                        if (!now || !HasArrived(m, *now))
+                        {
+                            if (now == way)
+                                break;
+                            continue;
+                        }
+                    }
                     Arrive(m, state, *stage, true);
                     continue;
                 }
@@ -1093,6 +1113,10 @@ namespace Native
                     StandHearsOfEnd(m, state, *now, branch, node);
                 else if (kind == Kind::Play)
                     PlayHearsOfEnd(m, *now, of, branch, node);
+                else if (kind == Kind::Block)
+                    BlockHearsOfEnd(m, *now, branch, node);
+                else if (kind == Kind::Fall)
+                    FallHearsOfEnd(m, *now, of, branch, node);
             }
     }
 

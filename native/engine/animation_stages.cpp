@@ -4,6 +4,7 @@
 #include "animation_poses.h"
 #include "animation_turns.h"
 #include "animations.h"
+#include "character_parts.h"
 #include "character_states.h"
 #include "poses.h"
 #include "scalar_math.h"
@@ -154,7 +155,7 @@ namespace Native
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
             constexpr const char16_t *kThree[] = { u"SHGame.AnimStateStand", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateMove", u"SHGame.AnimStateTurn" }, // 823D2EE8
                                      *kOne[] = { u"SHGame.AnimStateLocomotion", u"SHGame.AnimStateBlock", u"SHGame.AnimStatePush", u"SHGame.AnimStateStep", u"SHGame.AnimStateWeaponChange" }, // 82A84CA8
-                                     *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay" }; // 82882AD0
+                                     *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay", u"SHGame.AnimStateFall" }; // 82882AD0
             const auto among = [&](const auto& all) { return std::any_of(std::begin(all), std::end(all), [&](const char16_t* one) { return cls == one; }); };
             if (among(kThree))
                 return 3;
@@ -243,6 +244,10 @@ namespace Native
             return EnterStand(m, engine, state);
         if (cls == u"SHGame.AnimStateMove")
             return EnterMove(m, state);
+        if (cls == u"SHGame.AnimStateBlock")
+            return Persons::EnterBlock(m, engine, state);
+        if (cls == u"SHGame.AnimStateFall")
+            return Persons::EnterFall(m, state);
         if (cls == u"SHGame.AnimStateLocomotion")
             return EnterLocomotion(m, state);
         throw NotWritten("the beginning of an " + std::string(cls.begin() + ptrdiff_t(cls.find(u'.') + 1), cls.end()));
@@ -497,10 +502,10 @@ namespace Native
         return nullptr;
     }
 
-    int32_t ChildNamed(ScriptMachine& m, ScriptObject& branch, ScriptName name)
+    int32_t ChildNamed(ScriptMachine& m, ScriptObject& branch, ScriptName name, bool else_first)
     {
         int32_t child = Count(m, branch, u"Children") - 1;
-        if (name == ScriptName{})
+        if (else_first && name == ScriptName{})
             return child < 0 ? -1 : 0;
         while (child >= 0 && !(Child(m, branch, child).Get<ScriptName>(u"Name") == name && Child(m, branch, child).Get<ScriptObject*>(u"Anim")))
             child--;
