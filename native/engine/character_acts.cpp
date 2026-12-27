@@ -10,6 +10,7 @@
 #include "player_camera.h"
 #include "player_turn.h"
 #include "scalar_math.h"
+#include "teleport.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -322,7 +323,7 @@ namespace Native
                 {
                     const Rotator to{ 0, strafes ? Field<Rotator>(m, person, u"ViewRotation").yaw : ToRotator(Field<Vector>(m, person, u"MoveVelocity")).yaw, 0 };
                     const float rate = Field<float>(m, block, u"RotationRate");
-                    TurnTo(m, state, person, BetweenTurns({ 0, Field<Rotator>(m, person, u"Rotation").yaw, 0 }, to, seconds < rate ? seconds / rate : 1.0f)); // 82B35FC8
+                    TurnAtOnce(m, state, person, BetweenTurns({ 0, Field<Rotator>(m, person, u"Rotation").yaw, 0 }, to, seconds < rate ? seconds / rate : 1.0f));
                 }
                 show(u"Move", false);
             }

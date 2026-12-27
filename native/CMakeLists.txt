@@ -32,7 +32,8 @@ add_library(DownpourNative STATIC
     engine/level_steps.cpp
     engine/scene_steps.cpp
     engine/map_marks.cpp engine/static_cameras.cpp engine/doors.cpp
-    engine/camera_turns.cpp engine/character_acts.cpp engine/character_hands.cpp engine/character_states.cpp engine/character_stays.cpp
+    engine/camera_turns.cpp engine/character_acts.cpp engine/character_hands.cpp
+    engine/character_items.cpp engine/character_states.cpp engine/character_stays.cpp
     engine/player_camera.cpp
     engine/teleport.cpp
     engine/material_values.cpp

@@ -65,6 +65,11 @@ namespace Native::Persons
     // Whether a stage goes on with the first child of a branch.
     bool ShowsFirst(ScriptMachine& m, ScriptObject& stage, ScriptName branch);
 
+    // ---- Things in the hands ----
+
+    ScriptObject* Held(ScriptMachine& m, ScriptObject& person); // in the first hand, or null
+    ScriptName ShownName(ScriptMachine& m, ScriptObject* item); // 82BDC490: what a thing is called for the animations; some have another name while they are switched off
+
     // The stage that a node is on, or null; its first child of a kind that plays a sequence, or all of them. Functions 524 and 496 of a branch: 82A9F338, 82A9EF20
     ScriptObject* StageAbove(ScriptMachine& m, ScriptObject& node);
     ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child);
@@ -99,11 +104,17 @@ namespace Native::Persons
     NATIVE_ACT(Stun) // character_stays.cpp
     NATIVE_ACT(Gesture)
     NATIVE_ACT(Hide)
+    NATIVE_ACT(PickUp) // character_items.cpp
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickReload(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickDrop(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickPickUp(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    uint32_t PickUpForbids(ScriptMachine& m, ScriptObject& state);
+    // Whether a state may begin for an action (function 416). `above`: the stage above its own.
+    bool PickUpMayBegin(ScriptMachine& m, ScriptObject& state, ScriptObject& action);
+    bool AboveDoes(ScriptMachine& m, ScriptObject& above, ScriptObject& action); // 82A9C788: that one or one further up already does it, or it is over
     uint32_t DropForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t GestureForbids(ScriptMachine& m, ScriptObject& state);
 

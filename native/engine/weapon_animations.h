@@ -9,6 +9,7 @@ namespace Native
     void SetWeapon(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptName name, bool force);
     // Function 776, 82BB0EE0: what is played between two weapons, or "None".
     ScriptName SwapAnimation(ScriptMachine& m, ScriptObject& mesh, ScriptName from, ScriptName to);
+    bool KnowsWeapon(ScriptMachine& m, ScriptObject& mesh, ScriptName name); // function 764, 82BB09F8: whether there are animations for one
     // What an SHGame.SHInventory is called, as a name; "None" for nothing.
     ScriptName WeaponName(ScriptMachine& m, ScriptObject* item);
     // 82BAD1D8: a node plays another sequence, which comes from `sets` (objects) alone if there are any.

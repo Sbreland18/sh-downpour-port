@@ -5436,6 +5436,25 @@ namespace
                     return nullptr;
                 if (is(*one, u"SHGame.PawnActionWeaponChanged"))
                     As<ScriptObject*>(put(*one, u"m_Weapon")) = any_item();
+                if (is(*one, u"SHGame.PawnActionPickUp"))
+                {
+                    ScriptObject* const item = As<ScriptObject*>(put(*one, u"m_Item")) = any_item();
+                    const auto& places = m_live[m_program.Find(u"Engine.Actor")];
+                    if (item && Pick(4))
+                        As<ScriptObject*>(put(*item, u"m_Owner")) = Pick(3) ? places[Pick(uint32_t(places.size()))] : &person;
+                    As<int32_t>(put(*one, u"m_AttachIndex")) = int32_t(Pick(2));
+                    for (const char16_t* flag : { u"m_KeepInHand", u"m_Unequip", u"m_KeepAnimSet" })
+                        As<bool>(put(*one, flag)) = Pick(3) == 0;
+                }
+                for (const char16_t* text : { u"m_ItemName", u"m_ItemID" }) // equipping, or changing for another thing
+                    if (const auto found = one->type->by_name.find({ m_world.Names().Index(text), 0 }); found == one->type->by_name.end() || found->second->type != VariableType::String)
+                        continue;
+                    else if (ScriptObject* item = any_item(); item && Pick(2))
+                        As<std::u16string>(put(*one, text)) = Native::Inside(m_machine, *field(*item, u"m_Definition"), u"m_Data").Get<std::u16string>(u"m_ID");
+                    else
+                        As<std::u16string>(put(*one, text)) = m_world.Names().Text(weapon_name());
+                if (is(*one, u"SHGame.PawnActionSwapItem"))
+                    As<bool>(put(*one, u"m_Instant")) = Pick(3) == 0;
                 if (is(*one, u"SHGame.PawnActionReload"))
                     As<bool>(put(*one, u"m_AllAtOnce")) = Pick(2), As<int32_t>(put(*one, u"m_AmmoAmout")) = int32_t(1 + Pick(4));
                 if (is(*one, u"SHGame.PawnActionStartStun"))
@@ -5480,7 +5499,9 @@ namespace
                                                                u"SHGame.PawnActionStand", u"SHGame.PawnActionLookAt", u"SHGame.PawnActionDamage", u"SHGame.PawnActionStartCloseCombat", u"SHGame.PawnActionExternalControlStart",
                                                                u"SHGame.PawnActionExternalControlStop", u"SHGame.PawnActionEquipInstant", u"SHGame.PawnActionWeaponChanged", u"SHGame.PawnActionReload",
                                                                u"SHGame.PawnActionDrop", u"SHGame.PawnActionStartStun", u"SHGame.PawnActionStopStun", u"SHGame.PawnActionSetProgress", u"SHGame.PawnActionGesture",
-                                                               u"SHGame.PawnActionHidespotEnter", u"SHGame.PawnActionHidespotLeave", u"SHGame.PawnActionHidespotTakenOut" };
+                                                               u"SHGame.PawnActionHidespotEnter", u"SHGame.PawnActionHidespotLeave", u"SHGame.PawnActionHidespotTakenOut",
+                                                               u"SHGame.PawnActionPickUp", u"SHGame.PawnActionPickUp", u"SHGame.PawnActionEquip", u"SHGame.PawnActionUnequip", u"SHGame.PawnActionUnequipInstant",
+                                                               u"SHGame.PawnActionSwapItem", u"SHGame.PawnActionGadgetUse", u"SHGame.PawnActionSwitchFlashLight" };
                 return with_details(any_action(only ? only : Pick(5) ? kLikely[Pick(uint32_t(std::size(kLikely)))] : u"OurGameFramework.ActorAction"));
             };
 
@@ -5563,6 +5584,14 @@ namespace
                 if (Pick(3) == 0)
                     As<float>(put(one, u"ControlStrength")) = part(), As<float>(put(one, u"BlendTimeToGo")) = 0.1f * part(), As<float>(put(one, u"StrengthTarget")) = float(Pick(2));
             });
+            for (ScriptObject* stage = Native::FirstStage(m_machine, mesh); stage; stage = Native::StageBelow(m_machine, *stage))
+                if (ScriptObject* const graph = field(*stage, u"m_AnimGraph"))
+                    for (ScriptObject* one : Native::StatesOf(m_machine, *graph, false))
+                        if (is(*m_machine.Use(one), u"SHGame.AnimStatePickUp"))
+                        {
+                            As<float>(put(*one, u"MinDistanceToWalk")) = Pick(2) ? 1e6f : 80.0f, As<float>(put(*one, u"RotationTime")) = 0.1f * float(Pick(4));
+                            As<bool>(put(*one, u"bEnableSliding")) = Pick(5) != 0;
+                        }
             // A stage that is in one of the states that a person leaves again, somewhere in the middle of it. False if it has none.
             const auto leaves_again = [&](ScriptObject& stage) {
                 struct Stay
@@ -5577,6 +5606,11 @@ namespace
                     { u"SHGame.AnimStateStun", u"SHGame.PawnActionStartStun", u"Stun", { u"DeafennedStunStart", u"DeafennedStunLoop", u"DeafennedStunStop", u"OnKneeStunStart", u"OnKneeStunLoop", u"OnKneeStunStop" } },
                     { u"SHGame.AnimStateGesture", u"SHGame.PawnActionGesture", u"Gesture", { u"Gesture", u"GestureEx" } },
                     { u"SHGame.AnimStateHide", u"SHGame.PawnActionHidespotEnter", u"Hide", { u"Enter", u"Leave", u"PullOut", u"Idle" } },
+                    { u"SHGame.AnimStatePickUp", u"SHGame.PawnActionPickUp", u"Item", { u"PickUpLow", u"PickUpMid", u"PickUpHighLeft", u"Drop" } },
+                    { u"SHGame.AnimStatePickUp", u"SHGame.PawnActionEquip", u"Item", { u"Equip", u"Equip", u"Unequip" } },
+                    { u"SHGame.AnimStatePickUp", u"SHGame.PawnActionUnequip", u"Item", { u"Unequip", u"Unequip", u"Equip" } },
+                    { u"SHGame.AnimStatePickUp", u"SHGame.PawnActionSwapItem", u"Item", { u"Unequip", u"Equip", u"SetFire" } },
+                    { u"SHGame.AnimStatePickUp", u"SHGame.PawnActionSwitchFlashLight", u"Item", { u"SetFire", u"PickUpLowLeft" } },
                 };
                 std::vector<std::pair<ScriptObject*, const Stay*>> all;
                 ScriptObject *after = nullptr, *const graph = field(stage, u"m_AnimGraph");
@@ -5615,6 +5649,15 @@ namespace
                         As<bool>(put(*state, flag)) = Pick(4) == 0;
                 if (has(u"DelayTime2Go"))
                     As<float>(put(*state, u"DelayTime2Go")) = 0.1f * part(), As<int32_t>(put(*state, u"DelayTick2Go")) = int32_t(Pick(3));
+                if (has(u"MoveDelta"))
+                {
+                    for (const char16_t* flag : { u"bEnableSliding", u"bWalkToItem", u"bFlashlightInHand", u"bDisableLocomotionStyleChange", u"bDisableItemAdditiveAnimChange" })
+                        As<bool>(put(*state, flag)) = Pick(2);
+                    for (const char16_t* time : { u"TimeToRotate", u"TimeToMove" })
+                        As<float>(put(*state, time)) = Pick(3) ? 0.1f * part() : 0.0f;
+                    As<Native::Rotator>(put(*state, u"TargetRotation")) = { 0, int32_t(Pick(65536)) - 32768, 0 }, As<Native::Vector>(put(*state, u"MoveDelta")) = way_to(30.0f);
+                    As<Native::ScriptName>(put(*state, u"OrigItemName")) = weapon_name();
+                }
                 if (has(u"LoopCounter"))
                 {
                     As<int32_t>(put(*state, u"LoopCounter")) = int32_t(Pick(3)), As<ScriptObject*>(put(*state, u"PlayingSeqNode")) = node, As<ScriptObject*>(put(*state, u"ItemTreeNode")) = branch;
