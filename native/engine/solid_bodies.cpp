@@ -925,6 +925,26 @@ namespace Native
         });
     }
 
+    void DampBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, float linear, float angular)
+    {
+        EachBody(m, mesh, [&](ScriptObject& one, ScriptObject&) {
+            if (const SolidWorld::Id id = BodyOf(m, state, &one); id && !BodiesIn(state).world.IsStill(id))
+                BodiesIn(state).world.SetDamping(id, linear, angular);
+        });
+    }
+
+    void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& push)
+    {
+        ScriptObject* body = Field<ScriptObject*>(m, c, u"BodyInstance"); // function 524, 8278FF38
+        if (ScriptObject* const bones = Is(m, c, u"Engine.SkeletalMeshComponent") ? Field<ScriptObject*>(m, c, u"PhysicsAssetInstance") : nullptr)
+            body = ObjectAt(Field<ScriptArray>(m, *bones, u"Bodies"), Field<int32_t>(m, *bones, u"RootBodyIndex"));
+        const SolidWorld::Id id = body ? BodyOf(m, state, body) : 0;
+        if (!id || !BodiesIn(state).world.IsFree(id))
+            return;
+        BodiesIn(state).world.Push(id, push);
+        BodiesIn(state).world.Wake(id);
+    }
+
     void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& c)
     {
         const auto wake = [&](ScriptObject& instance) {
@@ -1104,6 +1124,16 @@ namespace Native
             if (!(call.Get<ScriptName>(0) == ScriptName{}) && !SingleBody(call.machine, *call.self))
                 throw NotWritten("whether one bone moves");
             call.Return(IsAwake(call.machine, state, *call.self));
+        });
+        machine.Register(u"Engine.SkeletalMeshComponent.SetHasPhysicsAssetInstance", [&state](NativeCall& call) { GiveBoneBodies(call.machine, state, *call.self, call.Get<bool>(0)); }); // 82796160
+        machine.Register(u"Engine.PhysicsAssetInstance.SetAllBodiesFixed", [&state](NativeCall& call) { // 8255BB00
+            ScriptMachine& m = call.machine;
+            const bool led = call.Get<bool>(0);
+            if (!led && Field<ScriptArray>(m, *call.self, u"Constraints").count > 0)
+                throw NotWritten("bones that fall freely");
+            for (int32_t i = 0; i < Field<ScriptArray>(m, *call.self, u"Bodies").count; i++)
+                if (ScriptObject* const one = ObjectAt(Field<ScriptArray>(m, *call.self, u"Bodies"), i))
+                    Hold(m, state, *one, led);
         });
         machine.Register(u"Engine.SkeletalMeshComponent.UpdateRBBonesFromSpaceBases", [&state](NativeCall& call) { LeadBones(call.machine, state, *call.self, call.Get<bool>(0), call.Get<bool>(1)); }); // 82778950
     }

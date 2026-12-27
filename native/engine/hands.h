@@ -24,7 +24,10 @@ namespace Native
 
     void LetGo(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand);                                       // 82AF2678: what is there belongs to nobody any more
     // 82BA3A50 and function 1228 of a person: they will hear that they hold something else.
-    void TellOfWeapon(ScriptMachine& m, const EngineState& state, ScriptObject& person, uint8_t cause, bool other_grasp, ScriptObject* weapon, int32_t hand);
+    void TellOfWeapon(ScriptMachine& m, const EngineState& state, ScriptObject& person, uint8_t cause, bool other_grasp, ScriptObject* weapon, int32_t hand, ScriptObject* model = nullptr);
+    // 82AF36C8: a weapon broke. The hand holds what is left of it, or nothing. `model`: what it holds instead until the person has another grip
+    void ChangeWeapon(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand, uint8_t cause, ScriptObject* weapon, ScriptObject* model);
+    void MeasureWeapon(ScriptMachine& m, EngineState& state, ScriptObject& model, ScriptObject* weapon); // 82B0A208: how what strikes is formed
 
     ScriptObject* MovesOfSocket(ScriptMachine& m, ScriptObject& mesh, ScriptName name); // 82BAF7A8, 82BAF540: how a point of a mesh moves (SHSocketRTimeData), or null if nobody follows it
     // 82BAF718: the sockets of a mesh of one class (or all, null) remember from now on how they move, or no longer do.

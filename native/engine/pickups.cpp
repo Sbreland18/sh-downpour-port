@@ -387,7 +387,7 @@ namespace Native
             LetGoOfAnimations(m, state, IdOf(m, item));
     }
 
-    void LetFall(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin) { Falls(m, state, pickup, 1, -1.0f, velocity, spin); }
+    void LetFall(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin, float fast_for) { Falls(m, state, pickup, 1, fast_for, velocity, spin); }
     void LetFly(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin) { Falls(m, state, pickup, 2, 15.0f, velocity, spin); }
 
     void TakeFromLevel(ScriptMachine& m, EngineState& state, ScriptObject& action)

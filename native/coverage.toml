@@ -2988,7 +2988,7 @@ functions = [
 ]
 
 [[subsystem]]
-# Not all of what 82AF1168 does: weapons that break, shots, and what somebody does with a thing in the hand are open. Of 82B00890 breaking (82B00C40) is open, of 82C19378 whom somebody without a player may hit (82C18A00).
+# Not all of what 82AF1168 does: shots, and what somebody does with a thing in the hand are open. Of 82C19378 whom somebody without a player may hit (82C18A00).
 name = "What a blow hits, the harm that it does, and how a weapon wears off"
 state = "verified"
 files = ["engine/blow_hits.cpp"]
@@ -3010,6 +3010,73 @@ functions = [
     "82BF53B0", # the same by what it is drawn with
     "82B0DC40", # the player's controller shakes
     "82B09F58", # how much a weapon wears off
+]
+
+[[subsystem]]
+# Of 82B00C40 the particles (82BA0CD0) are open, and a weapon that breaks while it falls (82BAF808).
+name = "How a weapon breaks"
+state = "verified"
+files = ["engine/weapon_breaks.cpp", "engine/surfaces.cpp"]
+test = "native_weapon_breaks"
+functions = [
+    "82B00890", # a weapon wears off
+    "82B00C40", # it breaks
+    "82AFD088", # whether a definition has all that it needs
+    "82AFD490", # whether a specification does
+    "82AFB810", # a weapon is made
+    "82AFFAC0", # with its definition and shape
+    "82AFF950", # a mesh with materials of its own
+    "82A02530", # where a socket is while nothing moves the bones
+    "82B015C8", # where something comes out of a weapon
+    "82B07228", # away from what the weapon met
+    "82B0C270", # a thing that only falls
+    "82C3DCB8", # how it begins
+    "82AFCFF8", # it is pushed
+    "82C361B0", # the place that a weapon came from hears of it
+    "82C3BA30", # the same for a place with several
+    "82AFB930", # counting for the player
+]
+
+[[subsystem]]
+name = "The hand when its weapon breaks"
+state = "verified"
+files = ["engine/hands.cpp"]
+test = "native_weapon_breaks"
+functions = [
+    "82AF36C8", # another weapon, or none
+    "82AF53E0", # it takes the place of the old one in the bag
+]
+
+[[subsystem]]
+name = "Solid bodies: pushes, and what slows bodies down"
+state = "verified"
+files = ["engine/solid_bodies.cpp", "engine/solid_world.cpp"]
+test = "native_pickups"
+functions = [
+    "82AFC160", # how fast the bodies of a mesh slow down
+    "82795640", # a push on a mesh with bones
+    "8278EC50", # on a component with one body
+    "82796160", # a script gives a mesh its bodies, or takes them
+    "8255BB00", # a script holds them or lets them go
+]
+
+[[subsystem]]
+name = "What a new actor is made of begins with it"
+state = "verified"
+files = ["engine/actor_moves.cpp"]
+test = "native_weapon_breaks"
+functions = [
+    "823E2B88", # a light environment
+    "827074A0", # a mesh with bones
+]
+
+[[subsystem]]
+name = "Another material for a mesh"
+state = "verified"
+files = ["engine/bone_meshes.cpp"]
+test = "native_weapon_breaks"
+functions = [
+    "8244C810",
 ]
 
 [[subsystem]]

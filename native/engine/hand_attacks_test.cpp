@@ -1,7 +1,7 @@
 // What hands attack with, with people and things made here (no game data): a weapon that is thrown at somebody, and blows. The comparison with the original
 // is native/parity/script_test.cpp.
 
-#include "hands_people.h"
+#include "things_people.h"
 
 #include "animation_notes.h"
 #include "hand_attacks.h"
@@ -9,12 +9,13 @@
 #include "bone_meshes.h"
 #include "player_turn.h"
 #include "scalar_math.h"
+#include "weapon_breaks.h"
 
 namespace
 {
-    struct Attacks : Holders
+    struct Attacks : Things
     {
-        using Holders::Holders;
+        using Things::Things;
 
         template <class T>
         void fill(ScriptObject& o, const char16_t* what, const std::vector<T>& with)
@@ -610,6 +611,7 @@ namespace
         {
             Striker s;
             ScriptObject *plays = nullptr, *power = nullptr;
+            Broken left{};
             Person& p() const { return s.p(); }
         };
         int shakes = 0; // of the player's controller
@@ -642,7 +644,7 @@ namespace
             const Members one = more(*h.s.blow, u"m_Targets");
             one.Get<ScriptObject*>(u"m_Actor") = &at_whom, one.Get<ScriptObject*>(u"m_Component") = component, one.Get<float>(u"m_WearOutCoef") = wear;
         }
-        void goes_on(Hitter& h, float seconds = 0.8f) { GoOnWithBlow(machine, h.p().state, *h.s.blow, seconds); }
+        void goes_on(Hitter& h, float seconds = 0.8f) { GoOnWithBlow(machine, h.p().state, *h.s.blow, seconds, h.left); }
         auto flags(Hitter& h, int32_t i = 0) { return at(*h.s.blow, u"m_Targets", i).Get<int32_t>(u"m_Flags"); }
         // Something that can be hurt: 10 around, 40 up and down
         auto vase(Person& p, const Vector& where) -> ScriptObject& { return thing(p, u"SHGame.Vase", where, 10, 40); }
@@ -706,6 +708,12 @@ namespace
             const Stroke& arm = all.back();
             Expect(arm.part == 2 && arm.extent == 2 && Near(arm.a, { 0, 0, 52 }, 0.03f) && std::abs(arm.b.x - arm.a.x) > 30, "the arm strikes too if it should");
             ScriptObject& motion = *in(model, u"m_AnimCacheRec");
+            strikes(h), goes_on(h, 1), all = pieces();
+            {
+                const Members way = Inside(machine, motion, u"m_AnimData").InList(u"m_Parts", 0), last_one = way.InList(u"m_Samples", way.Get<ScriptArray>(u"m_Samples").count - 1);
+                const Vector base = last_one.Get<Vector>(u"m_BasePos");
+                Expect(all.back().part == 2 && base.x > 200 && Near(all.back().b, { base.x, base.y, base.z + 42.19f }, 0.01f), "up to the end of the blow, too");
+            }
             named(model, u"m_SocketNameSpec") = name(u"Nowhere");
             Expect(fails([&] { goes_on(h, 0.001f); }, "does not have") && fails([&] { goes_on(h, 0.03f); }, "does not have"), "if there is such a point");
             yes(model, u"m_AddSpecSeg") = false;
@@ -1023,10 +1031,49 @@ namespace
             const bool not_yet = wears(14.5f) == 7.5f, soon = fails([&] { wears(14); }, "ClientHearSound");
             in(axe, u"m_Owner") = nullptr;
             Expect(not_yet && soon && wears(10) == 3, "it is heard when it nearly breaks");
-            in(axe, u"m_Owner") = p.person, worn.Get<ScriptObject*>(u"m_WearOutParticle") = &loud;
-            Expect(fails([&] { wears(10); }, "nearly breaks"), "what flies off then is not done yet");
+            in(axe, u"m_Owner") = p.person, worn.Get<ScriptObject*>(u"m_WearOutParticle") = &loud, worn.Get<ScriptObject*>(u"m_WearOutSound") = nullptr;
+            Expect(wears(10) == 3, "what flies off then needs a joint");
             worn.Get<ScriptObject*>(u"m_WearOutParticle") = worn.Get<ScriptObject*>(u"m_WearOutSound") = nullptr;
-            Expect(fails([&] { wears(7); }, "a weapon that breaks"), "nor is breaking");
+            ScriptObject* const form_of = in(*h.s.model, u"m_WpnCacheRec");
+            wears(7);
+            Expect(!in(*h.s.blow, u"m_Weapon") && !in(*h.s.blow, u"m_AttackAction") && list(*h.s.blow, u"m_Targets").count == 0 && form_of && !in(*h.s.model, u"m_WpnCacheRec") && !h.left.weapon, "a blow ends when its weapon breaks");
+            in(*h.s.blow, u"m_Weapon") = &axe, in(*h.s.model, u"m_WpnCacheRec") = form_of;
+            {
+                // What flies off goes away from all that the blow met, and from where the weapon goes, a fifth as fast.
+                Vector flies;
+                machine.Register(u"SHGame.SHSimplePhysObject.Setup", [&](NativeCall& call) { std::memcpy(&flies, call.Place(0) + 28, sizeof(flies)); });
+                byte(*machine.DefaultObject(kind(u"SHGame.SHSimplePhysObject")), u"Role") = byte(*machine.DefaultObject(kind(u"Engine.Actor")), u"Role") = 3;
+                state.levels[0].object = state.current = &make(u"Engine.Object");
+                const Members end = Inside(machine, *h.s.spec, u"m_40Destruction");
+                ResizeArray(end.ElementOf(u"m_Parts"), end.Get<ScriptArray>(u"m_Parts"), 1);
+                ScriptObject &piece = *(end.InList(u"m_Parts", 0).Get<ScriptObject*>(u"m_Mesh") = &make(u"Engine.SkeletalMesh")), &shape_of = *in(*in(axe, u"m_Mesh"), u"SkeletalMesh"), &moves = make(u"SHGame.SHSocketRTimeData");
+                end.InList(u"m_Parts", 0).Get<ScriptObject*>(u"m_PhyAsset") = &make(u"Engine.PhysicsAsset");
+                yes(socket(piece, u"joint", u"root", u"SHGame.SHSkeletalMeshSocket_WeaponBreakup"), u"m_Valid") = true, socket(shape_of, u"joint", u"root");
+                state.skeletons[&piece].bones = { name(u"root") }, state.skeletons[&piece].parents = { 0 }, state.skeletons[&piece].rest = { {} }, state.skeletons[&piece].details = { { { 0 }, {}, false } };
+                ScriptArray& known = list(*in(axe, u"m_Mesh"), u"SocketsData");
+                ResizeArray(ElementOf(machine, *in(axe, u"m_Mesh"), u"SocketsData"), known, list(shape_of, u"Sockets").count);
+                reinterpret_cast<ScriptObject**>(known.data)[known.count - 1] = &moves, vector(moves, u"CurrLinVel") = { 100, 0, 0 };
+                ScriptObject& twin = vase(p, vector(pot, u"Location"));
+                const auto breaks = [&](bool both) {
+                    in(*h.s.blow, u"m_Weapon") = &axe, in(*h.s.model, u"m_WpnCacheRec") = form_of, flies = {};
+                    strikes(h), left = 7, aims(h, pot, body_of(pot));
+                    if (both)
+                        aims(h, twin, body_of(twin));
+                    goes_on(h);
+                    return vector(*h.s.blow, u"m_HitNormalsAccum");
+                };
+                const auto as = [&](Vector way) { // the way is made one long
+                    const float all = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z);
+                    way = { way.x * 2 / all + 1, way.y * 2 / all, way.z * 2 / all };
+                    const float now = std::sqrt(way.x * way.x + way.y * way.y + way.z * way.z);
+                    return Near(flies, { way.x / now * 20, way.y / now * 20, way.z / now * 20 }, 0.01f);
+                };
+                const Vector met = breaks(false);
+                const bool from_it = met.x < -0.5f && as(met);
+                const Vector two = breaks(true);
+                Expect(from_it && Near(two, { met.x * 2, met.y * 2, met.z * 2 }, 0.01f) && as(met), "its parts fly away from what it met");
+                in(*h.s.blow, u"m_Weapon") = &axe, in(*h.s.model, u"m_WpnCacheRec") = form_of, ResizeArray(end.ElementOf(u"m_Parts"), end.Get<ScriptArray>(u"m_Parts"), 0);
+            }
             Inside(machine, *h.s.spec, u"m_30Melee").Get<bool>(u"m_Stuck") = true;
             Expect(wears(7) == 0, "one that gets stuck does not break by a blow");
         }

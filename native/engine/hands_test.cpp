@@ -244,13 +244,19 @@ namespace
             KeepFound(machine, p.state, *h.hands, action);
             Expect(slots(h) == 2 && !hand(h, 0).Get<ScriptObject*>(u"m_Item") && hangs(h, pipe) == u"Belt" && yes(pipe, u"m_InHolster") && count(pipe, u"m_AttachPointIndex") == -1 && holds(kept, u"pipe") == 1 && hears_it(other), "or comes into the bag");
             ScriptObject& club = weapon(u"club");
-            count(club, u"m_Flags") = 0, in(action, u"m_Item") = &club;
-            const bool counted = fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "counting");
+            ScriptObject &game = make(u"SHGame.SHGameInfo"), &all = *(in(game, u"GameStats") = &make(u"SHGame.GameStats"));
+            in(*p.info, u"Game") = &game, count(club, u"m_Flags") = 0, in(action, u"m_Item") = &club;
+            KeepFound(machine, p.state, *h.hands, action);
+            const auto counts = [&](int32_t i, const char16_t* what) { return list(all, u"Keys").count > i && reinterpret_cast<ScriptName*>(list(all, u"Keys").data)[i] == machine.NameFrom(what) && at(all, u"Values", i).Get<int32_t>(u"Int") == 1; };
+            const bool counted = counts(0, u"items.pickedup.weapon") && list(all, u"Keys").count == 1;
+            ScriptObject& shells = cartridges(u"shells", 3);
+            count(shells, u"m_Flags") = 0, data(shells).Get<int32_t>(u"m_MaxAmount") = 10, stow(h, shells, 1), PutCartridges(machine, p.state, *h.bag, 3, 2, true);
+            Expect(counted && counts(1, u"items.pickedup.ammo") && (count(shells, u"m_Flags") & 8), "what the player picks up is counted");
             ScriptObject &stick = weapon(u"stick"), &bare = weapon(u"bare");
             in(action, u"m_Item") = &stick, Inside(machine, *in(stick, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture") = &graph;
             const bool shown_it = fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "the picture");
             in(bare, u"m_Mesh") = nullptr, in(action, u"m_Item") = &bare;
-            Expect(counted && shown_it && fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "without a shape"), "some of it is not there yet");
+            Expect(shown_it && fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "without a shape"), "some of it is not there yet");
 
             ScriptObject& next = weapon(u"axe");
             in(action, u"m_Item") = &next, count(action, u"m_AttachIndex") = 0;

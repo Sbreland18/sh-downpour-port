@@ -441,6 +441,12 @@ namespace Native
     {
         m_inside->Bodies().SetMotionQuality(m_inside->Find(id).id, fast ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete);
     }
+    void SolidWorld::SetDamping(Id id, float linear, float angular)
+    {
+        const JPH::BodyLockWrite lock(m_inside->system.GetBodyLockInterfaceNoLock(), m_inside->Find(id).id);
+        if (JPH::MotionProperties* const motion = lock.GetBody().GetMotionPropertiesUnchecked())
+            motion->SetLinearDamping(linear), motion->SetAngularDamping(angular);
+    }
     bool SolidWorld::IsFast(Id id) const { return m_inside->Bodies().GetMotionQuality(m_inside->Find(id).id) == JPH::EMotionQuality::LinearCast; }
     Vector SolidWorld::CentreOf(Id id) const { return Out(m_inside->Bodies().GetCenterOfMassPosition(m_inside->Find(id).id)); }
     float SolidWorld::MassOf(Id id) const

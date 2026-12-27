@@ -1,4 +1,5 @@
 #include "blows.h"
+#include "hands.h"
 
 #include "character_parts.h"
 #include "components.h"
@@ -8,6 +9,8 @@
 #include "reach.h"
 #include "sequences.h"
 #include "sounds.h"
+#include "surfaces.h"
+#include "weapon_breaks.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -150,27 +153,14 @@ namespace Native
             ScriptObject* matter = hit.phys_material;
             if (ScriptObject* const own = MatterOfSurface(m, m.Use(hit.material)))
                 matter = own;
-            if (!state.surfaces)
-                throw ScriptError("a blow in a game that knows no surfaces");
-            ScriptObject *const usual = m.Use(Field<ScriptObject*>(m, *state.surfaces, u"m_DefMaterialStandard")), *surface = nullptr;
-            for (; matter && !surface; matter = m.Use(Field<ScriptObject*>(m, *matter, u"Parent")))
-                if (ScriptObject* const more = m.Use(Field<ScriptObject*>(m, *matter, u"PhysicalMaterialProperty")); more && Is(m, *more, u"SHGame.SHPhysicalMaterialProperty"))
-                    if (ScriptObject* const its = m.Use(Field<ScriptObject*>(m, *more, u"m_SemanticMaterial")); its && Is(m, *its, u"SHGame.SHSemanticMaterial2_Standard"))
-                        surface = its;
-            if (!surface)
-                surface = usual;
+            ScriptObject* const surface = SurfaceOf(m, state, matter);
             if (!surface)
                 return;
             ScriptObject& world = Needed(m.Use(WorldInfo(state)));
             uint8_t kind = 0; // of the world: the usual one or the other
             if (ScriptObject* const game = m.Use(Field<ScriptObject*>(m, world, u"Game")); game && Is(m, *game, u"SHGame.SHGameInfo"))
                 kind = Inside(m, Part(m, *game, u"WorldState"), u"WorldType").Get<uint8_t>(u"Current");
-            ScriptObject* known = nullptr;
-            for (ScriptObject* from : { surface, usual })
-                if (from && !known)
-                    for (int32_t i = Field<ScriptArray>(m, *from, u"m_Definitions").count; i-- > 0 && !known;)
-                        if (ScriptObject* const one = m.Use(At(Field<ScriptArray>(m, *from, u"m_Definitions"), i)); one && Field<uint8_t>(m, *one, u"m_WorldType") == kind)
-                            known = one;
+            ScriptObject* const known = KnownAbout(m, state, surface, kind);
             if (!known)
                 return;
 
@@ -364,38 +354,19 @@ namespace Native
             return any;
         }
 
-        // 82B00890: a weapon wears off. True if it breaks.
-        bool Wears(ScriptMachine& m, EngineState& state, ScriptObject& weapon, float amount)
+        Vector Unit(const Vector& v)
         {
-            if (!(amount > 0.0f))
-                return false;
-            if (ScriptObject* const game = m.Use(Field<ScriptObject*>(m, Needed(m.Use(WorldInfo(state))), u"Game")); game && Is(m, *game, u"SHGame.SHGameInfo"))
-            {
-                const uint8_t difficulty = GameDifficulty(m, state, *game);
-                const ObjectVariable& factors = *game->type->by_name.at({ m.World().Names().Index(u"m_WeaponDurabilityMultiplier"), 0 });
-                if (difficulty >= 3)
-                    throw ScriptError("a difficulty without a factor for how weapons wear off");
-                amount = float(WholeNumber(float(std::floor(double(amount / reinterpret_cast<const float*>(game->data + factors.offset)[difficulty] + 0.5f)))));
-            }
-            ScriptObject& spec = Part(m, weapon, u"m_WeaponSpec");
-            if (Field<int32_t>(m, Needed(m.Use(Inside(m, spec, u"m_10Basic").Get<ScriptObject*>(u"m_Definition"))), u"m_Durability") < 1)
-                return false; // it lasts for ever
-            float& left = Field<float>(m, weapon, u"m_Durability");
-            left -= amount;
-            if (left <= 0.0f && !Inside(m, spec, u"m_30Melee").Get<bool>(u"m_Stuck"))
-                throw NotWritten("a weapon that breaks");
-            ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, weapon, u"m_Owner"));
-            if (!owner || !Is(m, *owner, u"SHGame.SHPawn") || left > amount)
-                return false;
-            const Members effects = Inside(m, spec, u"m_40Destruction").Inside(u"m_XEffects");
-            if (effects.Get<ScriptObject*>(u"m_WearOutParticle"))
-                throw NotWritten("what flies off a weapon that nearly breaks");
-            PlayFor(m, state, *owner, effects.Get<ScriptObject*>(u"m_WearOutSound"), Field<Vector>(m, *owner, u"Location"), false, false);
-            return false;
+            const float square = MulAdd(v.z, v.z, MulAdd(v.x, v.x, v.y * v.y));
+            if (square == 1.0f)
+                return v;
+            if (square < 1e-8f)
+                return {};
+            const float by = float(1.0 / std::sqrt(double(square)));
+            return { v.x * by, v.y * by, v.z * by };
         }
 
-        // 82B09F58: by how much
-        void WearOut(ScriptMachine& m, EngineState& state, ScriptObject& blow)
+        // 82B09F58: a weapon wears off, by the worst of what it met. True if it breaks.
+        bool WearOut(ScriptMachine& m, EngineState& state, ScriptObject& blow, Broken& left)
         {
             float most = 0.0f;
             const ScriptArray &hits = Field<ScriptArray>(m, blow, u"m_Hits"), &targets = Field<ScriptArray>(m, blow, u"m_Targets");
@@ -407,11 +378,12 @@ namespace Native
             const Members power = Inside(m, Needed(m.Use(Inside(m, Part(m, weapon, u"m_WeaponSpec"), u"m_10Basic").Get<ScriptObject*>(u"m_Definition"))), u"m_XMelee");
             const int32_t usual = power.Inside(u"m_Attack").Get<int32_t>(u"m_WearOut"), strong = power.Inside(u"m_PowerAttack").Get<int32_t>(u"m_WearOut");
             const float wear = MulAdd(float(strong - usual), Field<float>(m, Part(m, blow, u"m_AttackAction"), u"m_PowerAttackCharge"), float(usual));
-            Wears(m, state, weapon, float(WholeNumber(float(std::floor(double(MulAdd(wear, most, 0.5f)))))));
+            const float amount = float(WholeNumber(float(std::floor(double(MulAdd(wear, most, 0.5f))))));
+            return WearWeapon(m, state, weapon, { amount, Unit(Field<Vector>(m, blow, u"m_HitNormalsAccum")), {} }, left);
         }
     }
 
-    void GoOnWithBlow(ScriptMachine& m, EngineState& state, ScriptObject& blow, float seconds)
+    bool GoOnWithBlow(ScriptMachine& m, EngineState& state, ScriptObject& blow, float seconds, Broken& left)
     {
         const std::vector<Stroke> strokes = FollowSwing(m, state, Part(m, blow, u"m_DmgModel"), seconds);
         const ObjectVariable& kept = ElementOf(m, blow, u"m_Segments"); // SHAttack_Melee.MeleeAttack_Segment
@@ -427,12 +399,20 @@ namespace Native
         ScriptObject& person = Part(m, blow, u"m_Pawn");
         Vector& eyes = Field<Vector>(m, blow, u"m_VisCheckOrigin"); // function 1476, 82C203A0
         eyes = Field<Vector>(m, person, u"Location"), eyes.z += Field<float>(m, person, u"EyeHeight");
+        ScriptObject*& weapon = Field<ScriptObject*>(m, blow, u"m_Weapon");
+        ScriptObject* const before = weapon;
         for (const Stroke& one : strokes)
         {
             if (!Meet(m, state, blow, one))
                 continue;
             if (bool& wears = Field<bool>(m, blow, u"m_ApplyWearOut"); wears)
-                WearOut(m, state, blow), wears = false;
+            {
+                if (WearOut(m, state, blow, left))
+                    weapon = left.weapon;
+                wears = false;
+            }
+            if (!weapon)
+                break;
             if (Field<bool>(m, blow, u"m_StopOnHit"))
             {
                 Field<bool>(m, Part(m, blow, u"m_AttackAction"), u"m_StoppedDueToCollision") = true;
@@ -441,5 +421,11 @@ namespace Native
                 break;
             }
         }
+        if (weapon == before)
+            return false;
+        EndBlow(m, blow);
+        weapon = nullptr;
+        MeasureWeapon(m, state, Part(m, blow, u"m_DmgModel"), nullptr);
+        return true;
     }
 }

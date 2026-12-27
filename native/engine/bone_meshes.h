@@ -43,6 +43,7 @@ namespace Native
 
     int32_t MaterialCount(ScriptMachine& m, ScriptObject& mesh);              // function 512: 82709600
     ScriptObject* MaterialOf(ScriptMachine& m, ScriptObject& mesh, int32_t i); // function 632: 82709620
+    void PaintMesh(ScriptMachine& m, EngineState& state, ScriptObject& mesh, int32_t i, ScriptObject* material); // 8244C810
 
     void RegisterBoneMeshes(ScriptMachine& machine, EngineState& state);
 }

@@ -35,6 +35,8 @@ namespace Native
     void HoldBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool led);               // 8277D8B0: all of a mesh's, whatever is written about each
     void GiveBoneBodies(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool has);          // 827960B8
     void HurryBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool fast);             // 82AFC0D0: they look for others along their way, or not
+    void DampBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, float linear, float angular); // 82AFC160: how soon they come to rest
+    void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& component, const Vector& push);   // function 412, on the centre of the first body: 82795640, 8278EC50
     void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& component);                    // function 448, without the name of a bone
     bool IsAwake(ScriptMachine& m, EngineState& state, ScriptObject& component);                       // function 456, without the name of a bone. 827907C8, 8278EB60
     void SetBlockBodies(ScriptMachine& m, EngineState& state, ScriptObject& component, bool block);    // function 460
