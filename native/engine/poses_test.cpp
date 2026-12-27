@@ -103,7 +103,7 @@ namespace
         Builder build{ m };
         const int32_t anything = m.Import("Core", "Object"), state = m.Import("OurGameAnim", "AnimState");
         Types t{ m, build, anything };
-        t.Class("AnimStateAttack", state, {});
+        t.Class("AnimStateAttack", state, { Flag("bAttackBlocked") }), t.Class("AnimStateTrajectory", state, {});
         const int32_t vector = m.Import("Engine", "Vector");
         t.Class("SHInventoryController", m.Import("Engine", "Object"), { t.List("m_AttachPoints", "StructProperty", t.Structure("AttachPoint", { One("m_Item", anything), One("m_Weapon", anything) })) });
         t.Class("SHPawn", m.Import("Engine", "Actor"), { { "LookDirection", "StructProperty", 0, vector }, { "AimDirection", "StructProperty", 0, vector }, One("m_InventoryController", anything) });
@@ -797,7 +797,12 @@ int main()
         Expect(near(spine.place, { 2, 3, 3 }) && std::fabs(std::fabs(spine.turn.z) - 1.0f) < 0.001f && spine.scale == 1.0f, "a stage keeps where a bone is in the mesh");
         in(stage, u"m_ActiveState") = &make(u"OurGameAnim.AnimState");
         const bool quiet = !refused([&] { again_person(); });
-        in(stage, u"m_TransitionState") = &make(u"SHGame.AnimStateAttack");
+        ScriptObject& attack = *(in(stage, u"m_TransitionState") = &make(u"SHGame.AnimStateAttack"));
+        const auto strikes = again_person();
+        Field<bool>(machine, attack, u"bAttackBlocked") = true;
+        const auto held_off = again_person();
+        Expect(near(strikes.bones[0].place, {}) && strikes.bones[0].turn.w == 1 && strikes.bones[0].scale == 1 && near(strikes.root.place, {}) && !strikes.moves_root && near(held_off.bones[0].place, { 5, 0, 0 }), "an attack takes the first bone nowhere, unless it is blocked");
+        in(stage, u"m_TransitionState") = &make(u"SHGame.AnimStateTrajectory");
         Expect(quiet && refused([&] { again_person(); }) == 1, "what some states do to the pose is not written yet");
         in(stage, u"m_TransitionState") = nullptr;
         fill(person, u"GlobalBlendAtoms", std::vector<BoneAtom>(4, { about_z, { 1, 0, 0 }, 1.0f })), size(person, u"GlobalBlendTime") = 1.0f, size(person, u"GlobalTime2Blend") = 0.75f, size(info, u"DeltaSeconds") = 0.25f;

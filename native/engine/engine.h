@@ -170,6 +170,11 @@ namespace Native
         ScriptObject* impacts = nullptr;   // SHGame.SHPhysEffectsManager: the sounds and sparks of things that fall and slide
         ScriptObject* animations = nullptr; // SHGame.PlayerAnimCache: which of the player's movements for things are loaded
         std::unordered_map<const ScriptObject*, ScriptObject*> brought; // of a state of a person: the action whose animation sets it plays (AnimSetArrayPtr)
+        struct
+        {
+            std::vector<int32_t> order;
+            int32_t now = 0;
+        } strikes{}; // numbers by which blows are chosen, 0x837CE020
         ScriptObject* noises = nullptr;    // SHGame.SHSoundAnimNotifyManager: the sounds that belong to what somebody does
         float healing = 0.0f;       // seconds since the player last got some health back, 0x837CFC44
         float input_checked = 0.0f; // seconds since the inputs last asked what kind of build this is, 0x837AC0B4

@@ -74,46 +74,6 @@ namespace Native::Persons
             return ChildNamed(m, tree, Named(m, names[strength == -1 ? Strength(m, blow) : strength]), false);
         }
 
-        // 82BCFA10: one of the animations of a child, but not the last one again if there are others; the lists above it go there.
-        ScriptObject* ChooseOne(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& tree, int32_t child)
-        {
-            const ScriptArray& infos = Field<ScriptArray>(m, tree, u"SubTreeInfos");
-            const float seconds = child >= 0 && child < infos.count ? InList(m, tree, u"SubTreeInfos", infos, child).Get<float>(u"BlendTime") : 0.1f;
-            const std::vector<ScriptObject*> all = SequencesBelow(m, tree, child);
-            if (all.empty())
-                return nullptr;
-            const int32_t count = int32_t(all.size()), first = int32_t(m.random.Next()) % count;
-            int32_t &last_child = Field<int32_t>(m, state, u"PrevLinkIndex"), &last_node = Field<int32_t>(m, state, u"PrevSeqNodeIndex"), index = 0;
-            ScriptObject* chosen = nullptr;
-            for (int32_t i = 0; i < count; i++)
-            {
-                const int32_t at = (first + i) % count;
-                ScriptObject& one = *all[size_t(at)];
-                if (!Field<ScriptObject*>(m, one, u"AnimSeq"))
-                    SetSequence(m, one, Field<ScriptName>(m, one, u"AnimSeqName"));
-                if (Field<ScriptObject*>(m, one, u"AnimSeq"))
-                    chosen = &one, index = at;
-                if (chosen && (last_child != child || last_node != index))
-                    break;
-            }
-            if (!chosen)
-                return nullptr;
-            for (ScriptObject *node = chosen, *above = FirstAbove(m, *node); above && above != &tree; node = above, above = FirstAbove(m, *node))
-            {
-                if (!Is(m, *above, u"Engine.AnimNodeBlendList") || m.Program().Path(above->type->id) != u"Engine.AnimNodeBlendList")
-                    return nullptr;
-                const Children children(m, *above);
-                for (int32_t i = 0; i < children.Count(); i++)
-                    if (children.Node(i) == node)
-                    {
-                        ChooseChild(m, engine, *above, i, seconds);
-                        break;
-                    }
-            }
-            last_child = child, last_node = index;
-            return chosen;
-        }
-
         // 82BCDA30, 82BCFCB0: whether the ground around somebody is so even that they can lie there
         bool HasRoomToLie(ScriptMachine& m, EngineState& engine, ScriptObject& person)
         {
@@ -160,6 +120,25 @@ namespace Native::Persons
                 throw NotWritten("a blow after which somebody does not get up");
         }
 
+        // The next of the numbers by which blows are chosen: 30 that are thought up when the game starts, 82BC2FD0, one after the other
+        int32_t NextStrike(ScriptMachine& m, EngineState& engine)
+        {
+            std::vector<int32_t>& order = engine.strikes.order;
+            const bool thinks = order.empty();
+            while (thinks && order.size() < 30)
+            {
+                const auto any = [&] { return int32_t(float(m.random.Next()) * 0x1.200240p-12f); }; // 0 to 9
+                int32_t one = any();
+                for (int32_t tries = 5; !order.empty() && one == order.back() && tries; tries--)
+                    one = any();
+                order.push_back(one);
+            }
+            int32_t& now = engine.strikes.now;
+            const int32_t one = order.at(size_t(now));
+            now = (now + 1) % int32_t(order.size());
+            return one;
+        }
+
         ScriptObject* PlayerOf(ScriptMachine& m, ScriptObject& person) { return As(m, Field<ScriptObject*>(m, person, u"Controller"), u"Engine.PlayerController"); }
 
         bool BeginHarm(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BCF3B0
@@ -199,7 +178,7 @@ namespace Native::Persons
                 }
             }
             const auto show = [&](int32_t child) -> ScriptObject* {
-                ScriptObject* const node = child != -1 ? ChooseOne(m, engine, state, *tree, child) : nullptr;
+                ScriptObject* const node = child != -1 ? ChooseOne(m, engine, state, *tree, child, Choice::Harm) : nullptr;
                 if (node)
                 {
                     PlayOnBranch(m, engine, *tree, child, 0.1f, false, false, false);
@@ -268,6 +247,47 @@ namespace Native::Persons
             ScriptObject* const tree = Field<ScriptObject*>(m, state, u"DamageTreeNode");
             return tree ? *tree : throw ScriptError("somebody who is hit without animations for it");
         }
+    }
+
+    ScriptObject* ChooseOne(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& tree, int32_t child, Choice how)
+    {
+        if (child < 0 || child >= Children(m, tree).Count())
+            return nullptr;
+        const ScriptArray& infos = Field<ScriptArray>(m, tree, u"SubTreeInfos");
+        const float seconds = child < infos.count ? InList(m, tree, u"SubTreeInfos", infos, child).Get<float>(u"BlendTime") : 0.1f;
+        const std::vector<ScriptObject*> all = SequencesBelow(m, tree, child);
+        if (all.empty())
+            return nullptr;
+        const int32_t count = int32_t(all.size()), first = (how == Choice::Harm ? m.random.Next() : NextStrike(m, engine)) % count;
+        int32_t &last_child = Field<int32_t>(m, state, how == Choice::Harm ? u"PrevLinkIndex" : u"PrevAttackLinkIndex"), &last_node = Field<int32_t>(m, state, u"PrevSeqNodeIndex"), index = 0;
+        ScriptObject* chosen = nullptr;
+        for (int32_t i = 0; i < count; i++)
+        {
+            const int32_t at = (first + i) % count;
+            ScriptObject& one = *all[size_t(at)];
+            if (!Field<ScriptObject*>(m, one, u"AnimSeq"))
+                SetSequence(m, one, Field<ScriptName>(m, one, u"AnimSeqName"));
+            if (Field<ScriptObject*>(m, one, u"AnimSeq"))
+                chosen = &one, index = at;
+            if (chosen && (last_child != child || last_node != index))
+                break;
+        }
+        if (!chosen)
+            return nullptr;
+        for (ScriptObject *node = chosen, *above = FirstAbove(m, *node); above && above != &tree; node = above, above = FirstAbove(m, *node))
+        {
+            if (!Is(m, *above, u"Engine.AnimNodeBlendList") || m.Program().Path(above->type->id) != u"Engine.AnimNodeBlendList")
+                return nullptr;
+            const Children children(m, *above);
+            for (int32_t i = 0; i < children.Count(); i++)
+                if (children.Node(i) == node)
+                {
+                    ChooseChild(m, engine, *above, i, seconds);
+                    break;
+                }
+        }
+        last_child = child, last_node = index;
+        return chosen;
     }
 
     void EnterDamage(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BCE130
@@ -488,6 +508,6 @@ namespace Native::Persons
         ScriptObject* const mesh = Field<ScriptObject*>(m, *stage, u"SkelComponent");
         ScriptObject* const first = mesh ? FirstStage(m, *mesh) : nullptr;
         ScriptObject* const attack = first ? As(m, Field<ScriptObject*>(m, *first, u"m_TransitionState"), u"SHGame.AnimStateAttack") : nullptr;
-        return attack && Field<bool>(m, *attack, u"bAttackFinished");
+        return attack && !Field<bool>(m, *attack, u"bAttackFinished");
     }
 }

@@ -22,6 +22,7 @@ namespace Native
     bool Process(ScriptMachine& m, EngineState& state, ScriptObject& stage, ScriptObject* action);
     // 82A97980: the first half of a mesh's frame. Afterwards the bones follow.
     void TickStates(ScriptMachine& m, EngineState& state, ScriptObject& mesh, float seconds);
+    void StatesMove(ScriptMachine& m, EngineState& state, ScriptObject& mesh, float seconds); // function 316 of the states: after the pose is made, where they take the person
     // Function 664, 82A98180: soon nobody moves this mesh any more; it goes to its last state with `lasts`, and `stops` its animations then.
     void AskToEnd(ScriptMachine& m, ScriptObject& mesh, ScriptObject* action, bool lasts, bool stops);
     void EndStates(ScriptMachine& m, EngineState& state, ScriptObject& mesh); // function 712, 82A981E8

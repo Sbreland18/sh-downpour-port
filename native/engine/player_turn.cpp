@@ -369,6 +369,12 @@ namespace Native
         return true;
     }
 
+    bool HasPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which)
+    {
+        const ObjectVariable& bits = *body.type->by_name.at({ m.World().Names().Index(u"m_PawnState"), 0 });
+        return reinterpret_cast<const uint32_t*>(body.data + bits.offset)[which < 32] >> (which & 31) & 1;
+    }
+
     void SetPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what)
     {
         const ObjectVariable& bits = *body.type->by_name.at({ m.World().Names().Index(u"m_PawnState"), 0 });
