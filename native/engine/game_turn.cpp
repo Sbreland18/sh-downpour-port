@@ -2,6 +2,7 @@
 
 #include "game_turn.h"
 
+#include "animation_notes.h"
 #include "components.h"
 #include "level_steps.h"
 #include "sequences.h"
@@ -332,9 +333,10 @@ namespace Native
             Think(m, state, *m.Use(thoughts));
         if (!ticked)
             return;
-        for (ScriptObject* who : { state.impacts, state.noises }) // 82B94DD8, 82C6A878
-            if (who && Field<ScriptArray>(m, *who, u"m_Records").count)
-                throw NotWritten("the sounds of what falls and of what somebody does");
+        if (state.impacts && Field<ScriptArray>(m, *state.impacts, u"m_Records").count) // 82B94DD8
+            throw NotWritten("the sounds of what falls");
+        if (state.noises)
+            TickNoteSounds(m, state, *state.noises);
         if (state.pickups)
         {
             float& next = Field<float>(m, *state.pickups, u"m_TimeToSpawnAttempt");

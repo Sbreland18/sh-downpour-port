@@ -564,4 +564,15 @@ namespace Native::Persons
         Field<ScriptObject*>(m, request, u"m_DamageInfo") = &news;
         PassOrder(m, *decides, request);
     }
+
+    void DamageHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state)
+    {
+        if (!Field<bool>(m, state, u"bKnockdownSequence") || Field<bool>(m, state, u"bDoNotCheckKnockdown"))
+            return;
+        const Whose who = WhoseIs(m, state);
+        if (!who)
+            throw ScriptError("nobody falls down");
+        if (!HasRoomToLie(m, engine, *who.person))
+            KnockOut(m, state);
+    }
 }

@@ -14,6 +14,7 @@
 #include "text.h"
 #include "weapon_animations.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace Native::Persons
@@ -492,5 +493,54 @@ namespace Native::Persons
                 return false;
         }
         return true;
+    }
+
+    void SwapHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& node)
+    {
+        const Whose who = WhoseIs(m, state);
+        if (!who.stage)
+            throw ScriptError("a state that is on no stage");
+        ScriptObject* const action = As(m, ActionOf(m, *who.stage), u"SHGame.PawnActionSwapItem");
+        if (!action)
+            return;
+        // What put the first thing away stops
+        int32_t stops = -1;
+        if (ScriptObject* branch = BranchAbove(m, node, stops); branch && stops != -1)
+            StopBelow(m, *branch, stops, nullptr);
+
+        // 82BDE178: and the other one comes, from the moment on at which its own animation says so
+        ScriptObject *const tree = Tree(m, *who.stage), *const mesh = TitleMesh(m, who.mesh);
+        Field<bool>(m, state, u"bDisableLocomotionStyleChange") = true;
+        if (!who || !tree || !mesh)
+            throw ScriptError("somebody changes things without animations for it");
+        SetWeapon(m, engine, *mesh, NameOfThing(m, *who.person, Field<std::u16string>(m, *action, u"m_ItemID")), false);
+        const int32_t child = ChildNamed(m, *tree, Named(m, u"Equip"), false);
+        PlayOnBranch(m, engine, *tree, child, 0.2f, true, false, false);
+        float from = 0.0f;
+        for (ScriptObject* one : SequencesBelow(m, *tree, child))
+        {
+            constexpr uint8_t kSwapBegins = 25;
+            if (!Field<ScriptObject*>(m, *one, u"AnimSeq"))
+                SetSequence(m, *one, Field<ScriptName>(m, *one, u"AnimSeqName"));
+            const ScriptObject* const sequence = Field<ScriptObject*>(m, *one, u"AnimSeq");
+            const float at = ToldAt(m, *one, kSwapBegins, 0.0f), length = sequence ? Field<float>(m, *Field<ScriptObject*>(m, *one, u"AnimSeq"), u"SequenceLength") : 0.0f;
+            float part = double(length) > 0x1.5798ee2308c3ap-27 ? at / length : 0.0f;
+            if (!(part > 0.0f))
+                continue;
+            // As far as it counts among the others
+            const ScriptObject* below = one;
+            for (ScriptObject* above = FirstAbove(m, *one); above && above != tree; below = above, above = FirstAbove(m, *above))
+                if (Is(m, *above, u"Engine.AnimNodeBlendBase"))
+                {
+                    const Children all(m, *above);
+                    float weight = 0.0f;
+                    for (int32_t i = 0; i < all.Count(); i++)
+                        if (all.Node(i) == below)
+                            weight = std::max(weight, all.Weight(i));
+                    part = weight * part;
+                }
+            from = part + from;
+        }
+        GoToPart(m, engine, *tree, child, from, true);
     }
 }

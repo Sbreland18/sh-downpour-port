@@ -1205,6 +1205,37 @@ namespace Native
                 CheckActivate(m, state, *event, &actor, who, false, &outputs, false);
     }
 
+    void Steps::RaiseEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who, int32_t output)
+    {
+        const std::vector<int32_t> outputs{ output };
+        CheckActivate(m, state, event, actor, who, false, &outputs, false);
+    }
+
+    std::vector<ScriptObject*> Steps::AllInside(ScriptMachine& m, ScriptObject* graph, const char16_t* kind)
+    {
+        std::vector<ScriptObject*> found;
+        if (graph)
+            FindInside(m, *graph, [&](ScriptObject& o) { return Is(m, o, kind); }, true, found);
+        return found;
+    }
+
+    void Steps::RaiseNote(ScriptMachine& m, EngineState& state, ScriptObject& holder, const char16_t* kind, ScriptName name, ScriptObject* actor, ScriptObject* who, int32_t output)
+    {
+        const ScriptArray& events = Field<ScriptArray>(m, holder, u"GeneratedEvents");
+        const std::vector<int32_t> outputs{ output };
+        const bool all = output < 0;
+        const auto ask = [&](ScriptObject* event) {
+            if (event && Is(m, *event, kind) && Field<ScriptName>(m, *event, all ? u"NotifyName" : u"m_NotifyID") == name)
+                CheckActivate(m, state, *event, actor, who, false, all ? nullptr : &outputs, false);
+        };
+        if (all)
+            for (int32_t i = 0; i < events.count; i++)
+                ask(At(events, i));
+        else
+            for (int32_t i = events.count; i-- > 0;)
+                ask(At(events, i));
+    }
+
     void Steps::TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other)
     {
         if (!IsAwaited(m, event, other))

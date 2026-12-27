@@ -2284,6 +2284,83 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Notes in animations"
+state = "verified"
+files = ["engine/animation_notes.cpp", "engine/character_notes.cpp"]
+test = "native_animation_notes"
+functions = [
+    "82A97568", # HearNote: which kind of note
+    "82A89D78", # which state hears a note
+    "82BC27D0", # AttackHearsNote
+    "82BD58E8", # FireHearsNote
+    "82BBDC40", # ActionPointHearsNote
+    "82BCC170", # StateHearsNote: blocking
+    "82BD8098", # StateHearsNote: another way of walking
+    "82BE8E10", # StandHearsNote
+    "82BCE778", # DamageHearsNote
+    "82BDDF00", # SwapHearsNote
+    "82BDE178", # SwapHearsNote: the other thing comes
+    "82BB4FC8", # ToggleControl
+    "82B11918", # HearNoteOfUse
+    "82BFEA88", # HearNoteOfUse: the scripts of the level
+    "82C1B220", # HearsWhenUsed: persons
+    "82BB4ED8", # HearNoteOfEntity
+    "82B2BA50", # SoundOfDoor
+    "82B2A180", # SoundOfDoor: which sound
+    "82B2B470", # DoorHearsNote
+    "82703220", # HearNoteOfScripts
+    "82C69EE8", # IsShown
+    "82C69FA8", # StartNoteSound
+    "82C6A380", # CourseOf
+    "82C6A598", # KeepSound
+    "82C6A7F8", # MayBeHeardToo
+    "82C6A878", # TickNoteSounds
+    "82C6A9B8", # IsHeard
+]
+
+[[subsystem]]
+name = "Things in the hands and in the bag"
+state = "verified"
+files = ["engine/hands.cpp", "engine/player_animations.cpp"]
+test = "native_hands"
+functions = [
+    "82AF5558", # PutInBag
+    "82AF5290", # TakeOutOfBag
+    "82AF60B0", # TakeCartridges
+    "82AF32A8", # TakeInHand
+    "82AF34B0", # PutAway
+    "82AF27C0", # KeepFound
+    "82AF3F08", # LoadWeapon
+    "82AF3090", # Exchange
+    "82AF4DA8", # Forget
+    "82AF4840", # TellLevel
+    "82AF54F8", # Exchange: the first of the same kind leaves the bag
+    "82AEFE30", # Fasten
+    "82AEFEB8", # Loosen
+    "82AEFF50", # Holster
+    "82AEFD68", # Fades
+    "82C2C8E0", # Fades: which materials
+    "828DB5B8", # Light
+    "82BA3A50", # Tell
+    "82AFFD50", # BecomesOwn
+    "82B089F8", # Strikes
+    "82B0A208", # Measures
+    "82B0F280", # Measures: the form of a weapon that is known
+    "82BAF718", # FollowSockets
+    "82BAF5A8", # FollowSockets: one of them
+    "82BF5AD0", # HoldAnimations
+    "82BF5C38", # LetGoOfAnimations
+    "82BF5ED0", # SetsFor
+    "82BB0768", # SetsFor: by the kind of thing
+    "82BF6258", # HoldFirst
+    "82BF6418", # HoldAgain
+    "82BF60D0", # LetGo
+    "82BF6500", # FindItem
+    "82BF6740", # FindSet
+    "82BF65F0", # HoldFirst: a set that is new
+]
+
+[[subsystem]]
 name = "States of characters: rides, and being hurt"
 state = "verified"
 files = ["engine/character_rides.cpp", "engine/character_harm.cpp"]

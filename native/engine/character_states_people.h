@@ -49,11 +49,12 @@ namespace
         words.Usual();
         const auto silent = [](const char* name, const std::string& given) { return Task{ name, given, "", false }; };
         const auto cls = [&](const char* name, int32_t parent, const std::string& members, int32_t object = 0) { return t.Class(name, parent, words(members), object); };
-        cls("Object", 0, "one: Outer ObjectArchetype Class name: Name", root);
+        words.Structure("Double", "whole: A B");
+        cls("Object", 0, "one: Outer ObjectArchetype Class name: Name Double: ObjectFlags", root);
         words.Structure("Quat", "real: X Y Z W"), words.Structure("BoneAtom", "Quat: Rotation Vector: Translation real: Scale"), words.Structure("Range", "real: X Y");
         words.Structure("Plane", "real: X Y Z W"), words.Structure("Matrix", "Plane: XPlane YPlane ZPlane WPlane"), words.Structure("BoxSphereBounds", "Vector: Origin BoxExtent real: SphereRadius");
         words.Structure("LightingChannelContainer", "flag: bInitialized Static Dynamic CompositeDynamic"), words.Structure("BasedPosition", "one: Base Vector: Position CachedBaseLocation Rotator: CachedBaseRotation Vector: CachedTransPosition");
-        words.Structure("Child", "name: Name one: Anim real: Weight flag: bIsAdditive"), words.Structure("Notice", "one: Notify real: Time");
+        words.Structure("Child", "name: Name one: Anim real: Weight flag: bIsAdditive"), words.Structure("Notice", "one: Notify real: Time Duration");
         words.Structure("Guid", "whole: A B"), words.Structure("Linkup", "Guid: SkelMeshLinkupRUID wholes: BoneToTrackTable");
         words.Structure("Chance", "real: Chance BlendInTime LastPosition byte: LoopCountMin LoopCountMax LoopCount Range: PlayRateRange flag: bStillFrame");
         words.Structure("Group", "things: SeqNodes one: SynchMaster NotifyMaster name: GroupName real: RateScale SynchPctPosition"), words.Structure("Controls", "name: BoneName one: ControlHead");
@@ -65,25 +66,26 @@ namespace
                                    "bAlwaysEncroachCheck bForceNetUpdate bStationary bProjTarget bCollideComplex bMoveIgnoresDestruction bForceOctreeSNFilter bComponentOutsideWorld bIgnoreRigidBodyPawns bTearOff bCanStepUpOn BlockRigidBody "
                                    "name: BaseBoneName Rotator: Rotation RelativeRotation byte: Physics RemoteRole Role CollisionType ReplicatedCollisionType real: DrawScale LastRenderTime",
                                    { silent("Touch", "one: Other OtherComp Vector: HitLocation HitNormal"), silent("UnTouch", "one: Other"), silent("PawnLeavingVolume", "one: Other"), silent("PawnEnteredVolume", "one: Other"), silent("ActorLeavingVolume", "one: Other"), silent("ActorEnteredVolume", "one: Other"), silent("HeadVolumeChange", "one: NewHeadVolume"), silent("OnAnimEnd", "one: SeqNode real: PlayedTime ExcessTime"), silent("OnAnimPlay", "one: SeqNode"), silent("PhysicsChangedFor", "one: Other"), silent("BaseChange", ""), silent("Attach", "one: Other"), silent("Detach", "one: Other"), silent("PhysicsVolumeChange", "one: NewVolume"), silent("Falling", ""), silent("PostInitAnimTree", "one: SkelComp"), silent("AnimTreeUpdated", "one: SkelMesh") });
-        cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Game Vector: ZoneVelocity things: StreamingLevels");
+        cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Game Vector: ZoneVelocity things: StreamingLevels PortalVolumes");
         cls("PortalTeleporter", actor, "");
         cls("Pawn", actor, "one: Controller Mesh CylinderComponent HeadVolume PhysicsPushBody real: BaseEyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ "
                            "AirControl flag: bForceFloorCheck bCrawler bIsCrouched bWantsToCrouch bCanCrouch bTryToUncrouch bSimulateGravity bLimitFallAccel bForceRMVelocity bForceRegularVelocity bDirectHitWall byte: WalkingPhysics whole: Health "
                            "FailedLandingCount Vector: RMVelocity whole: HealthMax");
         const int32_t controller = cls("Controller", actor, "one: Pawn real: MinHitWall MoveTimer flag: bIsPlayer bNotifyApex bNotifyFallingHitWall bNotifyPostLanded BasedPosition: DestinationPosition Rotator: OldBasedRotation");
-        cls("LevelStreamingAlwaysLoaded", cls("LevelStreaming", root, "name: PackageName one: LoadedLevel flag: bHasUnloadRequestPending"), "flag: bIsProceduralBuildingLODLevel"), cls("GameEngine", root, "names: LevelsToLoadForPendingMapChange things: GamePlayers one: DefaultPhysMaterial");
-        cls("PlayerController", controller, "one: PlayerCamera PlayerInput"), cls("PlayerInput", root, "real: RawJoyRight"), cls("PhysicsVolume", cls("Volume", actor, ""), "one: DamageType"), cls("AIController", controller, "");
+        cls("LevelStreamingAlwaysLoaded", cls("LevelStreaming", root, "name: PackageName one: LoadedLevel flag: bHasUnloadRequestPending"), "flag: bIsProceduralBuildingLODLevel"), cls("GameEngine", root, "names: LevelsToLoadForPendingMapChange things: GamePlayers one: DefaultPhysMaterial flag: bUseSound");
+        cls("PlayerController", controller, "one: PlayerCamera PlayerInput ViewTarget flag: bCheckSoundOcclusion"), cls("LocalPlayer", root, "one: Actor"), cls("PlayerInput", root, "real: RawJoyRight"), cls("PhysicsVolume", cls("Volume", actor, ""), "one: DamageType"), cls("AIController", controller, "");
         const int32_t shape = cls("PrimitiveComponent", root,
                                   "one: Owner FogVolumeComponent LightEnvironment PreviousLightEnvironment ShadowParent BodyInstance PhysMaterialOverride Matrix: LocalToWorld CachedParentToWorld BoxSphereBounds: Bounds Vector: Translation Scale3D Rotator: Rotation "
                                   "LightingChannelContainer: LightingChannels real: Scale BoundsScale LocalToWorldDeterminant CachedMaxDrawDistance MaxDrawDistance LastRenderTime whole: Scene things: DecalList DecalsToReattach byte: TickGroup "
-                                  "flag: bAttached bNeedsReattach bNeedsUpdateTransform CollideActors BlockActors BlockRigidBody BlockZeroExtent BlockNonZeroExtent AlwaysCheckCollision AbsoluteTranslation AbsoluteRotation AbsoluteScale bAcceptsLights "
+                                  "flag: HiddenGame bAttached bNeedsReattach bNeedsUpdateTransform bAllowAmbientOcclusion CollideActors BlockActors BlockRigidBody BlockZeroExtent BlockNonZeroExtent AlwaysCheckCollision AbsoluteTranslation AbsoluteRotation AbsoluteScale bAcceptsLights "
                                   "bUsePrecomputedShadows bDontForceEnableDynamicChannel bHasExplicitShadowParent CastShadow bCastDynamicShadow bWasSNFiltered CanStepUpOn bDisableAllRigidBody");
-        cls("CylinderComponent", shape, "real: CollisionRadius CollisionHeight"), cls("FluidSurfaceComponent", shape, "real: FluidWidth FluidHeight one: FluidMaterial");
+        cls("LightEnvironmentComponent", root, "things: AffectedComponents"), cls("CylinderComponent", shape, "real: CollisionRadius CollisionHeight"), cls("FluidSurfaceComponent", shape, "real: FluidWidth FluidHeight one: FluidMaterial");
         cls("SkeletalMesh", root, "things: Materials Sockets Guid: SkelMeshRUID Rotator: RotOrigin Vector: Origin BoxSphereBounds: Bounds"), cls("AnimSet", root, "things: Sequences list-Linkup: LinkupCache names: TrackBoneNames"), cls("SkeletalMeshSocket", root, "name: SocketName BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
         const int32_t material = cls("MaterialInterface", root, "");
         cls("MaterialInstanceConstant", material, "one: Parent list-Number: ScalarParameterValues whole: Resources");
-        cls("SkeletalMeshComponent", shape, "one: PhysicsAssetInstance PhysicsAsset AnimTreeTemplate AttachedToSkelComponent ParentAnimComponent Animations SkeletalMesh wholes: ParentBoneMap things: AnimTickArray AnimAlwaysTickArray SkelControlTickArray AnimSets reals: AnimTickWeightsArray wholes: AnimTickRelevancyArray whole: TickTag InitTag bForceRefpose real: GlobalAnimRateScale "
-                                            "things: Materials list-BoneAtom: SpaceBases whole: bForceRawOffset byte: RootMotionMode PreviousRMM RootMotionRotationMode BoneAtom: RootMotionDelta real: PhysicsWeight BoneAtom: LocalToWorldBoneAtom whole: bTransformFromAnimParent flag: bPauseAnims bUseRawData bRecentlyRendered bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights bAnimTreeInitialised things: ActiveMorphs ActiveCurveMorphs bytes: SkelControlIndex PostPhysSkelControlIndex");
+        words.Structure("Attachment", "one: Component name: BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
+        cls("SkeletalMeshComponent", shape, "list-Attachment: Attachments one: PhysicsAssetInstance PhysicsAsset AnimTreeTemplate AttachedToSkelComponent ParentAnimComponent Animations SkeletalMesh wholes: ParentBoneMap things: AnimTickArray AnimAlwaysTickArray SkelControlTickArray AnimSets reals: AnimTickWeightsArray wholes: AnimTickRelevancyArray whole: TickTag InitTag FaceFXActorInstance MeshObject bForceRefpose real: GlobalAnimRateScale "
+                                            "things: Materials list-BoneAtom: SpaceBases whole: bForceRawOffset byte: RootMotionMode PreviousRMM RootMotionRotationMode BoneAtom: RootMotionDelta real: PhysicsWeight BoneAtom: LocalToWorldBoneAtom whole: bTransformFromAnimParent flag: bSyncActorLocationToRootRigidBody bSkelCompFixed bHasPhysicsAssetInstance bEnableClothSimulation bEnableFullAnimWeightBodies bNotUpdatingKinematicDueToDistance bNeedsToDeleteHitMask bPauseAnims bUseRawData bRecentlyRendered bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights bAnimTreeInitialised things: ActiveMorphs ActiveCurveMorphs bytes: SkelControlIndex PostPhysSkelControlIndex");
         cls("AnimSequence", root, "name: SequenceName real: SequenceLength RateScale whole: NumFrames things: MetaData CurveData list-Notice: Notifies flag: bIsAdditive byte: RotationCompressionFormat TranslationCompressionFormat KeyEncodingFormat wholes: CompressedTrackOffsets bytes: CompressedByteStream");
         const int32_t node = With(m, build, words, "AnimNode", root, "one: SkelComponent things: ParentNodes name: NodeName list-BoneAtom: CachedBoneAtoms byte: CachedNumDesiredBones real: NodeTotalWeight whole: NodeTickTag NodeInitTag TickArrayIndex SearchTag "
                                                                     "flag: bCallScriptEventOnInit bRelevant bJustBecameRelevant bTickDuringPausedAnims bCallScriptEventOnBecomeRelevant bCallScriptEventOnCeaseRelevant",
@@ -104,7 +106,18 @@ namespace
         cls("Sequence", op, "flag: bEnabled things: ActiveSequenceOps SequenceObjects NestedSequences"), cls("SeqAct_Interp", op, "real: Position things: GroupInst");
         cls("InterpGroupInst", root, "one: Group GroupActor"), cls("InterpGroupInstAI", root, "one: Group GroupActor"), cls("InterpGroup", root, "things: InterpTracks GroupAnimSets"), cls("InterpTrack", root, "");
         words.Structure("Clip", "real: StartTime AnimStartOffset AnimEndOffset AnimPlayRate name: AnimSeqName flag: bLooping bReverse"), cls("InterpTrackAnimControl", root, "list-Clip: AnimSeqs");
-        With(m, build, words, "SequenceEvent", op, "one: Originator Instigator whole: TriggerCount MaxTriggerCount flag: bEnabled bPlayerOnly bClientSideOnly real: ActivationTime ReTriggerDelay", { silent("Activated", "") });
+        cls("SoundCue", root, "one: FirstNode real: MaxAudibleDistance whole: MaxConcurrentPlayCount CurrentPlayCount");
+        {
+            std::vector<Member> of_sound = words("one: Owner SoundCue CueFirstNode LastOwner CurrentNotifyBufferFinishedHook whole: Scene name: TemplateName things: InstanceParameters WaveInstances SoundNodeData Vector: Location ComponentLocation Double: LastUpdateTime "
+                                                 "flag: bAttached bNeedsReattach bNeedsUpdateTransform bUseOwnerLocation bAutoPlay bAutoDestroy bStopWhenOwnerDestroyed bShouldRemainActiveIfDropped bWasPlaying bFinished bWasOccluded bIsUISound bAllowSpatialization "
+                                                 "real: PlaybackTime LastOcclusionCheckTime OcclusionCheckInterval FadeInStartTime FadeInStopTime FadeInTargetVolume FadeOutStartTime FadeOutStopTime FadeOutTargetVolume AdjustVolumeStartTime AdjustVolumeStopTime "
+                                                 "AdjustVolumeTargetVolume CurrAdjustVolumeTargetVolume SourceInteriorVolume SourceInteriorLPF CurrentInteriorVolume CurrentInteriorLPF PitchMultiplier VolumeMultiplier");
+            of_sound.push_back({ "__OnAudioFinished__Delegate", "DelegateProperty" });
+            t.Class("AudioComponent", root, of_sound);
+        }
+        cls("AnimNotify_Kismet", cls("AnimNotify", root, ""), "name: NotifyName");
+        const int32_t event = With(m, build, words, "SequenceEvent", op, "one: Originator Instigator whole: TriggerCount MaxTriggerCount flag: bEnabled bPlayerOnly bClientSideOnly real: ActivationTime ReTriggerDelay", { silent("Activated", "") });
+        cls("SeqEvent_AnimNotify", event, "name: NotifyName");
         return m.Finish();
     }
 
@@ -165,16 +178,18 @@ namespace
         const int32_t anything = m.Import("Engine", "Object"), state = m.Import("OurGameAnim", "AnimStateVolatile"), action = m.Import("OurGameFramework", "ActorAction");
         Types t{ m, build, anything };
         Words words{ t, {} };
-        words.structures["Vector"] = m.Import("Engine", "Vector"), words.structures["Rotator"] = m.Import("Engine", "Rotator");
+        words.structures["Vector"] = m.Import("Engine", "Vector"), words.structures["Rotator"] = m.Import("Engine", "Rotator"), words.structures["Quat"] = m.Import("Engine", "Quat");
         const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
         words.Structure("Bits", "whole: High Low");
-        std::vector<Member> of_pawn = words("things: m_NewActions one: m_ContestCameraMode Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection AimDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions reals: MaxAllowedAttackShift MaxAllowedFinishingAttackShift AttackAnimRate real: MaxCombatStaminaAnimRate MinCombatStaminaAnimRate m_CombatStamina m_MaximalCombatStamina AcceptAttackTimeShift MaxTimeToChangeAttack flag: bAfterHitInAttack Vector: InputMove one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
+        std::vector<Member> of_pawn = words("things: m_NewActions real: m_MeleeAttack_SamplingAccuracy one: LightEnvironment m_ContestCameraMode Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection AimDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions reals: MaxAllowedAttackShift MaxAllowedFinishingAttackShift AttackAnimRate real: MaxCombatStaminaAnimRate MinCombatStaminaAnimRate m_CombatStamina m_MaximalCombatStamina AcceptAttackTimeShift MaxTimeToChangeAttack flag: bAfterHitInAttack Vector: InputMove one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
         of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
-        cls("SHPawnCharlesBase", cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect PostProcesses"), "one: HeartBeatEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter");
+        cls("SHPawnCharlesBase", cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect PostProcesses DitherEffect"), "one: HeartBeatEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter"), cls("SHPawnDitherEffect", anything, "things: Materials");
         cls("SHAnimSkelMeshComponent", m.Import("OurGameAnim", "AnimSkelMeshComponent"),
-            "one: LocomotionStyle WantedLocomotionStyle byte: AimingItemType flag: bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates bRequestedWeaponName bTranslateMesh name: ActualWeaponName RequestedWeaponName one: WeaponAnimSetsClass real: MeshZLocation TargetMeshZLocation things: MeshesToTick flag: bTickedFromOtherMeshComp");
+            "one: LocomotionStyle WantedLocomotionStyle byte: AimingItemType flag: bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates bRequestedWeaponName bTranslateMesh name: ActualWeaponName RequestedWeaponName one: WeaponAnimSetsClass real: MeshZLocation TargetMeshZLocation things: MeshesToTick SocketsData flag: bTickedFromOtherMeshComp");
+        cls("SHSkeletalMeshSocket_WeaponBreakup", m.Import("Engine", "SkeletalMeshSocket"), ""), cls("SHSocketRTimeData", anything, "whole: Index BoneIndex Vector: CurrPos Quat: CurrRot");
         words.Structure("Kind", "name: Weapon ParentWeapon"), words.Structure("Swap", "name: SrcWeapon DstWeapon AnimName"), cls("WeaponSets", anything, "list-Kind: AnimSetTable list-Swap: AnimNameTable");
-        words.Structure("Record", "text: m_ItemID things: m_AnimSets"), cls("Cache", anything, "list-Record: m_ItemRecords"), cls("AnimNotifySHInfo", anything, "byte: Info");
+        words.Structure("Record", "text: m_ItemID byte: m_Priority whole: m_RefCount m_ToLoad names: m_AnimSetNames things: m_AnimSets"), words.Structure("SetRecord", "name: m_Name one: m_AnimSet byte: m_Priority whole: m_RefCount flag: m_NotFound");
+        cls("Cache", anything, "list-Record: m_ItemRecords list-SetRecord: m_AnimSetRecords flag: m_Dirty real: m_Time2Cleanup m_CleanupPeriod"), words.Structure("SetRow", "name: Weapon ParentWeapon AnimSetName"), cls("WeaponAnimSetsPlayer", anything, "list-SetRow: AnimSetTable"), cls("AnimNotifySHInfo", anything, "byte: Info");
         const int32_t style = cls("LocomotionStyle", anything, "flag: bLooking bFireWeaponAiming bItemAiming bIsStrafing bNoTurning bNoLeftHandIK");
         for (const char* one : { "LocomotionStyleWalk", "LocomotionStyleStrafe", "LocomotionStyleBlindFire", "LocomotionStyleBlock" })
             cls(one, style, "");
@@ -192,7 +207,9 @@ namespace
         cls("AnimStateCloseCombat", away, "flag: bTransitionFinished bIsAttacker Rotator: PrevCameraModeRotation one: OtherPawn real: InterpTime byte: InternalState"), cls("AnimStateLocomotionStyle", away, "flag: bTransitionFinished Turn: LocoTurnInfo");
         cls("PawnActionStopCloseCombat", action, "byte: Status CloseCombatEnd Vector: CloseCombatEndImpulse"), cls("CameraModeContest", mode, "flag: bEnableContestCamera real: CameraAnimRate OldNearClippingPlane Rotator: ActualRotation TargetRotation PreviousModeRotation");
         cls("CameraModeMove", mode, ""), cls("CameraModeDoorExt", mode, "Rotator: LocalRotation CameraRotation Vector: CameraLocation real: NearClippingPlane OldNearClippingPlane");
-        cls("Door", m.Import("Engine", "Actor"), "one: SkeletalMeshComponent SoundEffectDoorPeek SoundLatch SoundClose SoundRelease AudioComponent AudioComponentClose AudioComponentLatch AudioComponentRelease m_CurrInteraction byte: LockState WingState flag: AllowPeek OpenToMin IsPeeking PeekingForward name: NodeName Vector: DirCenter DirNormal real: AnimationProgress LastAnimTime TimeNotifyPlayDoorLatch TimeNotifyPlayDoorClose texts: StreamingLevels");
+        const int32_t entity = cls("EntityBase", m.Import("Engine", "Actor"), "");
+        cls("SmashableActor", entity, "");
+        cls("Door", entity, "one: SkeletalMeshComponent SoundEffectDoorPeek SoundLatch SoundClose SoundRelease SoundCheck SoundLock SoundOpen SoundSlam SoundUnlock AudioComponent AudioComponentClose AudioComponentLatch AudioComponentRelease m_CurrInteraction byte: LockState WingState flag: AllowPeek OpenToMin IsPeeking PeekingForward Autoclose real: AutocloseTimer AutocloseTimeout name: NodeName Vector: DirCenter DirNormal real: AnimationProgress LastAnimTime TimeNotifyPlayDoorLatch TimeNotifyPlayDoorClose texts: StreamingLevels");
         words.Structure("Speeds", "real: MaxSpeed"), cls("SfxDoorSqueakEffect", anything, "Speeds: HighSpeedDefinition byte: CurrentState DesiredState real: CurrentSpeed DesiredSpeed StopTimeInterval"), cls("SHInteraction", anything, "one: m_Target m_Instigator m_Data byte: m_ID"), cls("SHInteractionData_TrajectoryLeave", anything, "flag: m_AtTheEnd");
         cls("AnimStateDoor", away, "one: DoorTreeNode Door PreviousCameraMode flag: bFront bInterpolating bUpdatePeeking real: InterpTime2Go byte: InternalState Vector: SafeLocation");
         const int32_t visit = cls("PawnActionInteraction", action, "one: m_Desc Vector: m_StartPos m_StartDir things: m_AnimSets");
@@ -245,25 +262,34 @@ namespace
             cls(one, anything, "");
         const int32_t turn = cls("PawnActionTurn", action, "Vector: m_DesiredDirection"), attack = cls("PawnActionAttack", action, "one: m_Target Vector: m_TargetPosition real: m_PredictionTime flag: m_StoppedDueToCollision");
         (void)turn;
-        cls("PawnActionAttackStandard", attack, "byte: m_Type Vector: m_Direction real: m_PowerAttackCharge m_AnimSpeedCoef m_AnimShiftCoef m_WpnReachDiff whole: m_ChainCounter flag: m_IsBeingProcessed m_Finishing"), cls("PawnActionAttackName", attack, "flag: m_BreakableByDamage"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
+        cls("PawnActionAttackStandard", attack, "byte: m_Type Vector: m_Direction real: m_PowerAttackCharge m_AnimSpeedCoef m_AnimShiftCoef m_WpnReachDiff whole: m_ChainCounter flag: m_SwingPhase m_IsBeingProcessed m_Finishing"), cls("PawnActionAttackName", attack, "flag: m_BreakableByDamage"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
         words.Structure("Harm", "one: m_DamageType m_Instigator m_AnimSet byte: m_AttackType whole: m_Reaction m_Damage m_WearOut flag: m_Blocked m_WithoutHUDEffect m_WithoutInjurySound m_WithoutImpactSound m_WithoutParticleEffect byte: m_OriginalAttackType Vector: m_Location name: m_Animation"), cls("SHDamageType_Stalactite", cls("SHDamageType", anything, "whole: HitReaction flag: CanBeBlocked"), "whole: Damage");
         cls("PawnActionDamage", action, "flag: bKill bPermanentKnockDown bHasBeenHandled Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
-        for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionNothing", "PawnActionBlockStop", "PawnActionLand", "PawnActionSlideStart", "PawnActionDrop", "PawnActionStopStun", "PawnActionAttackReleased", "PawnActionHit", "PawnActionBlocked" })
+        for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionNothing", "PawnActionBlockStop", "PawnActionLand", "PawnActionSlideStart", "PawnActionStopStun", "PawnActionAttackReleased", "PawnActionHit", "PawnActionBlocked" })
             cls(one, action, "");
-        cls("PawnActionWeaponChanged", action, "one: m_Weapon"), cls("PawnActionReload", action, "flag: m_AllAtOnce whole: m_AmmoAmout"), cls("PawnActionStartStun", action, "byte: m_StunType flag: bWeaponDropped"), cls("PawnActionSetProgress", action, "real: m_Progress whole: m_Phase");
+        cls("PawnActionWeaponChanged", action, "one: m_Weapon byte: m_Cause flag: m_ChangeGrasp whole: m_AttachIndex"), cls("PawnActionReload", action, "flag: m_AllAtOnce whole: m_AmmoAmout m_AttachIndex"), cls("PawnActionDrop", action, "whole: m_AttachIndex"), cls("PawnActionStartStun", action, "byte: m_StunType flag: bWeaponDropped"), cls("PawnActionSetProgress", action, "real: m_Progress whole: m_Phase");
         cls("PawnActionGesture", action, "name: m_Animation things: m_AnimSets flag: bFullBodyAnim bDoNotFinish"), cls("PawnActionHidespotEnter", action, "Vector: m_StartPos m_StartDir things: m_AnimSets name: m_AnimName m_AnimNameIdle flag: m_SnapToTerrain");
         cls("PawnActionHidespotLeave", action, "name: m_AnimName"), cls("PawnActionHidespotTakenOut", action, "name: m_AnimName");
-        words.Structure("Point", "one: m_Item m_Weapon"), cls("Hands", anything, "list-Point: m_AttachPoints");
-        words.Structure("Basic", "one: m_Definition"), words.Structure("Moves", "byte: m_UseIK"), words.Structure("Fire", "byte: m_GunType"), words.Structure("XFire", "flag: m_Allowed"), words.Structure("Block", "real: m_Reduction byte: m_Quality whole: m_WearOut");
-        cls("WeaponSpec", anything, "Basic: m_10Basic Block: m_15Block Moves: m_20Animation Fire: m_30Fire"), cls("WeaponDefinition", anything, "XFire: m_XFire");
-        words.Structure("Data", "text: m_ID"), cls("ThingDefinition", anything, "Data: m_Data");
-        const int32_t item = cls("SHInventory", anything, "one: m_Definition m_Owner"), gadget = cls("SHInventory_Gadget", item, "flag: m_Enabled");
-        cls("SHInventory_WeaponFlashlight", cls("SHInventory_Weapon", item, "one: m_WeaponSpec"), "flag: FlashlightOn"), cls("SHInventory_GadgetFlashUV", gadget, ""), cls("SHInventory_GadgetLighter", gadget, "");
-        words.Structure("Slot", "one: m_Item"), cls("Bag", anything, "list-Slot: m_Slots"), words.Structure("Switched", "name: Enabled Disabled"), cls("GadgetSwitchTable", anything, "list-Switched: GadgetNames"), cls("SHInventoryAnimNotify", anything, "byte: m_ID");
+        words.Structure("Point", "one: m_Item m_Weapon m_AttackM m_AttackF name: m_Socket whole: m_Flags"), cls("Hands", anything, "one: m_Pawn m_InvManager flag: m_Blocking list-Point: m_AttachPoints"), cls("SHAttack_Melee", anything, "one: m_AttackAction m_Weapon m_DmgModel flag: m_StuckAllowed");
+        cls("SHAttack_Fire", anything, "one: m_Weapon flag: m_ValidWeapon"), cls("SHMeleeWeaponDamageModel", anything, "one: m_Pawn m_WeaponModel m_AnimCacheRec m_WpnCacheRec name: m_SocketName real: m_HitAccuracy flag: m_AddSpecSeg reals: m_NData m_SData m_DbgTrailsN m_DbgTrailsS");
+        words.Structure("Form", "reals: m_Nodes m_Segments real: m_MinSegExtent"), cls("MeleeAttackCache", anything, "things: m_WpnRecords"), cls("MeleeAttackCache_WpnRecord", anything, "one: m_WpnModel name: m_Socket Form: m_DmgModel whole: m_RefCount");
+        words.Structure("Basic", "one: m_Definition"), words.Structure("Moves", "byte: m_UseIK"), words.Structure("FireEffects", "one: m_ReloadSound"), words.Structure("Fire", "byte: m_GunType FireEffects: m_XEffects"), words.Structure("Strike", "flag: m_Stuck"), words.Structure("Broken", "one: m_Definition"), words.Structure("Destruction", "Broken: m_BrokenVersion"), words.Structure("XFire", "flag: m_Allowed"), words.Structure("Block", "real: m_Reduction byte: m_Quality whole: m_WearOut");
+        cls("WeaponSpec", anything, "Basic: m_10Basic Block: m_15Block Moves: m_20Animation Fire: m_30Fire Strike: m_30Melee Destruction: m_40Destruction"), cls("WeaponDefinition", anything, "XFire: m_XFire");
+        words.Structure("Data", "text: m_ID whole: m_MaxAmount name: m_LinkSocket"), words.Structure("Description", "one: m_Picture"), cls("ThingDefinition", anything, "Data: m_Data Description: m_Desc"), cls("AmmoDefinition", anything, "byte: m_GunType");
+        const int32_t item = cls("SHInventory", anything, "one: m_Definition m_Owner m_Mesh flag: m_InHolster whole: m_AttachPointIndex m_Amount m_Flags"), gadget = cls("SHInventory_Gadget", item, "flag: m_Enabled");
+        cls("SHInventory_WeaponFlashlight", cls("SHInventory_Weapon", item, "one: m_WeaponSpec real: m_Durability whole: m_Ammo"), "flag: FlashlightOn"), cls("SHInventory_GadgetFlashUV", gadget, ""), cls("SHInventory_GadgetLighter", gadget, ""), cls("SHInventory_Ammo", item, "one: m_AmmoDef");
+        words.Structure("Slot", "one: m_Item whole: m_Amount"), cls("Bag", anything, "one: m_Controller m_Hidden flag: m_InformController m_Sorted list-Slot: m_Slots"), words.Structure("Switched", "name: Enabled Disabled"), cls("GadgetSwitchTable", anything, "list-Switched: GadgetNames"), cls("SHInventoryAnimNotify", anything, "byte: m_ID real: m_Time");
+        cls("SHSoundAnimNotify", anything, "one: m_SoundCue name: m_BoneName flag: m_PlayIfHidden m_AllowOverlaps m_StopPrevious bShouldRemainActiveIfDropped real: m_FTimeOnDestroy m_FTimeOnFailure m_FTimeOnStop");
+        cls("AnimNotifyToggleSkelControl", anything, "byte: Operation name: SkelControlName flag: bEnableOnlyWhenAiming"), cls("SHInteractionAnimNotify", anything, "name: Id"), cls("AnimNotifyEntityBase", anything, "name: Id one: Node");
+        cls("SHAnimNotify_Pawn", anything, "name: m_ID"), cls("SeqEvent_Inventory", m.Import("Engine", "SequenceEvent"), "text: m_ItemID byte: m_EventID"), cls("SeqEvent_InteractionAnimNotify", m.Import("Engine", "SequenceEvent"), "name: m_NotifyID"), cls("SHAudioComponent", m.Import("Engine", "AudioComponent"), "");
+        words.Structure("SoundRecord", "one: m_Sound real: m_FTimeOnDestroy m_FTimeOnFailure m_FTimeOnStop flag: m_AllowOverlaps whole: m_Status"), words.Structure("ActorRecord", "one: m_Actor m_Action list-SoundRecord: m_Sounds whole: m_Status");
+        cls("Noises", anything, "list-ActorRecord: m_Records"), cls("AnimStateTurn", state, "");
+        for (const char* one : { "SHPickup", "SHPickupFactory" })
+            cls(one, m.Import("Engine", "Actor"), std::string(one) == "SHPickup" ? "one: m_Interaction" : "one: m_CurrInteraction");
         cls("AnimStatePickUp", away, "one: ItemTreeNode IKTask flag: bTransitionFinished bEnableSliding bWalkToItem bFlashlightInHand bDisableLocomotionStyleChange bDisableItemAdditiveAnimChange real: IKTime TimeToRotate RotationTime TimeToMove WalkSpeed MinDistanceToWalk DistanceToStopWalk "
                                      "Rotator: TargetRotation Vector: MoveDelta byte: LocomotionUsedToWalk name: OrigItemName");
-        cls("PawnActionPickUp", action, "one: m_Item whole: m_AttachIndex flag: m_KeepInHand m_Unequip m_KeepAnimSet"), cls("PawnActionEquip", action, "text: m_ItemName"), cls("PawnActionEquipInstant", action, "text: m_ItemName"), cls("PawnActionGadgetUse", action, ""), cls("PawnActionSwitchFlashLight", action, "byte: SwitchType");
-        cls("PawnActionUnequipInstant", cls("PawnActionUnequip", action, "whole: m_AttachIndex"), ""), cls("PawnActionSwapItem", action, "text: m_ItemID flag: m_Hide m_Instant");
+        cls("PawnActionPickUp", action, "one: m_Item whole: m_AttachIndex flag: m_KeepInHand m_Unequip m_KeepAnimSet"), cls("PawnActionEquip", action, "text: m_ItemName whole: m_AttachIndex"), cls("PawnActionEquipInstant", action, "text: m_ItemName"), cls("PawnActionGadgetUse", action, ""), cls("PawnActionSwitchFlashLight", action, "byte: SwitchType");
+        cls("PawnActionUnequipInstant", cls("PawnActionUnequip", action, "whole: m_AttachIndex"), ""), cls("PawnActionSwapItem", action, "text: m_ItemID flag: m_Hide m_Instant whole: m_AttachIndex");
         return m.Finish();
     }
 
@@ -608,17 +634,17 @@ namespace
         std::setvbuf(stdout, nullptr, _IONBF, 0); // a crash shows what came before it
         std::string error;
         ScriptProgram program;
-        for (const auto& [name, data] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurGameFramework", Actions() }, std::pair{ u"OurGameAnim", Game() }, std::pair{ u"SHGame", Title() }, std::pair{ u"OurGameAI", Services() }, std::pair{ u"SHGameAI", Minds() } })
-        {
-            auto package = Package::Parse(data, error);
-            if (!package || !program.Add(name, std::move(*package), error))
-            {
-                std::printf("FAIL: %s\n", error.c_str());
-                return 1;
-            }
-        }
         try
         {
+            for (const auto& [name, data] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurGameFramework", Actions() }, std::pair{ u"OurGameAnim", Game() }, std::pair{ u"SHGame", Title() }, std::pair{ u"OurGameAI", Services() }, std::pair{ u"SHGameAI", Minds() } })
+            {
+                auto package = Package::Parse(data, error);
+                if (!package || !program.Add(name, std::move(*package), error))
+                {
+                    std::printf("FAIL: %s\n", error.c_str());
+                    return 1;
+                }
+            }
             Test(program).Run();
         }
         catch (const std::exception& e)

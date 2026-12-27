@@ -26,5 +26,9 @@ namespace Native
     void LookThroughDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, bool begins); // 82B27960, 82B27A18
     bool IsReadyBehindDoor(ScriptMachine& m, EngineState& state, ScriptObject& door); // 82B29188: whether the parts of the world behind it are there
 
+    // Function 920, 82B2BA50: a note of its own animations, or of a person's (interface function 28, 82B2B470), which also moves it
+    void SoundOfDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, ScriptName what);
+    void DoorHearsNote(ScriptMachine& m, EngineState& state, ScriptObject& door, ScriptName what);
+
     void RegisterDoors(ScriptMachine& machine, EngineState& state);
 }

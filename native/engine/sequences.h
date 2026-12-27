@@ -84,6 +84,15 @@ namespace Native::Steps
     // Every event of a kind that waits at an actor, and may still happen, and `fits`, does, with this one exit. 82B34198 and its like
     void RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output, const std::function<bool(ScriptObject&)>& fits = {});
 
+    void RaiseEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who, int32_t output); // one of them, if it may happen
+
+    // The objects of a kind in a graph, then those in the graphs inside it.
+    std::vector<ScriptObject*> AllInside(ScriptMachine& m, ScriptObject* graph, const char16_t* kind);
+
+    // The same for events that wait for a note with a name in an animation: those of `holder` hear that it was `actor`'s, and `who`'s. `output`: -1 for all of its exits.
+    // The scripts' own kind goes through them forwards (82703220), the title's backwards (82BFEA88).
+    void RaiseNote(ScriptMachine& m, EngineState& state, ScriptObject& holder, const char16_t* kind, ScriptName name, ScriptObject* actor, ScriptObject* who, int32_t output);
+
     // sequence_steps.cpp: the kinds of steps by the original's functions, or Missing
     bool ActivateEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor); // function 436: whether it happens now
     void ActivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);

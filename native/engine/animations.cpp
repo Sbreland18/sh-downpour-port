@@ -1,5 +1,6 @@
 #include "animations.h"
 #include "animation_nodes.h"
+#include "animation_notes.h"
 #include "character_states.h"
 #include "sounds.h"
 
@@ -161,11 +162,12 @@ namespace Native
                     throw ScriptError("an animation of no mesh");
                 return NotifySound(m, state, notify, *mesh);
             }
-            for (const char16_t* cls : { u"Engine.AnimNotify_CameraEffect", u"Engine.AnimNotify_Footstep", u"Engine.AnimNotify_Kismet", u"Engine.AnimNotify_PlayParticleEffect", u"Engine.AnimNotify_Rumble", u"Engine.AnimNotify_Script",
-                     u"Engine.AnimNotify_Scripted", u"Engine.AnimNotify_Trails", u"OurGameAnim.AnimNotifyInfo", u"SHGame.AnimNotifyEntityBase", u"SHGame.SHAnimNotify_ScreamStart", u"SHGame.SHAnimNotify_ScreamStop",
-                     u"SHGame.SHSpeechAnimNotify", u"SHGame.SHAIMemTagAnimNotify", u"SHGame.SHAnimNotify_Pawn", u"SHGame.SHAnimNotify_SocketDataInstance", u"SHGame.SHPawnDamageAnimNotify", u"SHGame.SHPawnMovementAnimNotify",
-                     u"SHGame.AnimNotifyActionPointLink", u"SHGame.AnimNotifyControlAnimEnd", u"SHGame.AnimNotifyToggleSkelControl", u"SHGame.AnimNotifyToggleVertexWeights", u"SHGame.SHSoundAnimNotify",
-                     u"SHGame.SHInteractionAnimNotify", u"SHGame.SHInventoryAnimNotify", u"SHGame.AnimNotify_DiaryPages" })
+            if (HearNote(m, state, notify, node))
+                return;
+            for (const char16_t* cls : { u"Engine.AnimNotify_CameraEffect", u"Engine.AnimNotify_Footstep", u"Engine.AnimNotify_PlayParticleEffect", u"Engine.AnimNotify_Rumble", u"Engine.AnimNotify_Script",
+                     u"Engine.AnimNotify_Scripted", u"Engine.AnimNotify_Trails", u"SHGame.SHAnimNotify_ScreamStart", u"SHGame.SHAnimNotify_ScreamStop",
+                     u"SHGame.SHSpeechAnimNotify", u"SHGame.SHAIMemTagAnimNotify", u"SHGame.SHAnimNotify_SocketDataInstance", u"SHGame.SHPawnDamageAnimNotify", u"SHGame.SHPawnMovementAnimNotify",
+                     u"SHGame.AnimNotifyActionPointLink", u"SHGame.AnimNotifyControlAnimEnd", u"SHGame.AnimNotifyToggleVertexWeights", u"SHGame.AnimNotify_DiaryPages" })
                 if (is(cls))
                     throw NotWritten("an animation's " + KindName(m, notify));
         }
