@@ -141,7 +141,7 @@ namespace
         const int32_t data = cls("AnimMetaData", anything, "");
         cls("AnimMetaData_SetBlendOut", data, "real: BlendOutTime"), cls("AnimMetaData_SetBlendTime", data, "real: BlendTime"), cls("AnimNodeIK", node, "");
         words.Structure("Bone", "name: BoneName whole: BoneIndex"), words.Structure("Info", "real: BlendTime byte: BlendType flag: bAdditiveBlend bClearSeqWhenNotUsed bConnectFreeInputs name: StartBoneName whole: StartBoneIndex list-Bone: BonesToBlend"), words.Structure("Active", "whole: Index LinkIndex real: BlendTime BlendWeight TargetWeight byte: BlendType");
-        cls("AnimSubTreeNode", blend, "list-Info: SubTreeInfos whole: ActiveChildIndex"), cls("CustomAnimTree", m.Import("Engine", "AnimTree"), "");
+        cls("AnimNodeBlendByBalance", blend, "real: Balance"), cls("AnimSubTreeNode", blend, "list-Info: SubTreeInfos whole: ActiveChildIndex"), cls("CustomAnimTree", m.Import("Engine", "AnimTree"), "");
         cls("AnimStageNode", blend, "one: m_AnimGraph m_ActiveState m_TransitionState m_PendingState m_PreviousState m_PreviousTransition m_ActiveAction things: m_ActionQueue real: FadeOutTime list-Active: ActiveChild");
         told("AnimNodeBlendTurn", "Vector: TurnDirection flag: bBlend90and180 bProcessTurnNodeExists Quat: AccRootRotation AccBlendedRootRotation");
         told("AnimNodeProcessTurn", "BoneAtom: PreviousRootAtom Quat: AccRootRotation AccBlendedRootRotation"), told("AnimNodeOther", "");
@@ -168,7 +168,7 @@ namespace
         words.Structure("Bits", "whole: High Low");
         std::vector<Member> of_pawn = words("things: m_NewActions one: m_ContestCameraMode Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection AimDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions reals: MaxAllowedAttackShift MaxAllowedFinishingAttackShift AttackAnimRate real: MaxCombatStaminaAnimRate MinCombatStaminaAnimRate m_CombatStamina m_MaximalCombatStamina AcceptAttackTimeShift MaxTimeToChangeAttack flag: bAfterHitInAttack Vector: InputMove one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
         of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
-        cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter");
+        cls("SHPawnCharlesBase", cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect PostProcesses"), "one: HeartBeatEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter");
         cls("SHAnimSkelMeshComponent", m.Import("OurGameAnim", "AnimSkelMeshComponent"),
             "one: LocomotionStyle WantedLocomotionStyle byte: AimingItemType flag: bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates bRequestedWeaponName bTranslateMesh name: ActualWeaponName RequestedWeaponName one: WeaponAnimSetsClass real: MeshZLocation TargetMeshZLocation things: MeshesToTick flag: bTickedFromOtherMeshComp");
         words.Structure("Kind", "name: Weapon ParentWeapon"), words.Structure("Swap", "name: SrcWeapon DstWeapon AnimName"), cls("WeaponSets", anything, "list-Kind: AnimSetTable list-Swap: AnimNameTable");
@@ -201,14 +201,28 @@ namespace
         cls("PawnActionActionPointUse", visit, "name: AnimName CustomIdle flag: bDoNotFinish SnapToTerrain InstantTeleportOnEntryPosition DisableActorCollision DisableWorldCollision bActivateRightHandAnim "
                                                "real: AnimationBlendTime AnimationIdleBlendTime ApproachSpeed NewPawnCylinderRadius StartAnimRate things: OtherMeshes");
         cls("PawnActionStartProgress", action, "name: ProgressAnim0 ProgressAnim1 ProgressIdle0 ProgressIdle1 AttachmentBone byte: AnimProgressType AttachmentType things: OtherMeshes"), cls("PawnActionStopActionPointUse", action, "");
-        cls("ActionPoint", m.Import("Engine", "Actor"), "one: m_CurrInteraction things: m_OfferInteractions"), cls("ActionPoint2", m.Import("Engine", "Actor"), "one: m_CurrInteraction things: m_CompList whole: m_ActiveCompIndex");
+        const int32_t old_place = cls("ActionPoint", m.Import("Engine", "Actor"), "one: m_CurrInteraction things: m_OfferInteractions"), place = cls("ActionPoint2", m.Import("Engine", "Actor"), "one: m_CurrInteraction things: m_CompList whole: m_ActiveCompIndex");
         const int32_t part = cls("ActionPoint2Component", anything, "one: m_Owner whole: m_Index");
         for (const char* one : { "Use", "UseItem", "CustomAction", "HideSpot", "Trajectory", "Examine" })
             cls((std::string("ActionPoint2Component_") + one).c_str(), part, "");
         words.Structure("Settings", "byte: m_Event whole: m_CompIndex"), cls("SeqEvent_ActionPoint2", m.Import("Engine", "SequenceEvent"), "Settings: m_Settings");
         cls("PlayerSkeletalMeshActor", cls("SHSkeletalMeshActor", m.Import("Engine", "Actor"), "one: SkeletalMeshComponent AnimTree AnimSeqNode"), "");
+        cls("AnimStateTrajectory", away, "real: BalanceChangeMinTime BalanceChangeMaxTime FallTimeout ExpCoef BalanceDeltaSpeedMinScale BalanceDeltaSpeedMaxScale InputMoveThreshold ForwardSpeed BackwardSpeed Balance BalanceDeltaSpeed BalanceChangeTimer FallDownTimer EnterPointTime2Go PreviousCylinderHeight "
+                                         "PreviousCylinderRadius byte: InternalState one: TrajectoryTreeNode Base Vector: BasePointOnTrajectory PointOnTrajectory EnterPointLocationDelta Rotator: EnterPointRotationDelta things: AnimSets flag: bDisableLeftHandIK bDisableItemAdditiveAnim");
+        cls("PawnActionTrajectoryEnter", visit, "things: m_Path name: m_Enter m_Idle m_IdleLeft m_IdleRight m_Forward m_ForwardLeft m_ForwardRight m_Backward m_BackwardLeft m_BackwardRight m_FallLeft m_FallRight m_Death flag: m_FixRightHand m_SnapToTerrain m_TeleportOnEntryPosition m_CollideWithActors m_CollideWithWorld m_ShouldBalance "
+                                                "real: m_NewPawnCylinderRadius m_NewPawnCylinderHeight m_BalanceChangeSpeed m_BalanceChangeMinTime m_BalanceChangeMaxTime m_FallTimeout");
+        cls("PawnActionTrajectoryLeave", action, "name: m_AnimLeave"), cls("SHPathSegment", m.Import("Engine", "Actor"), "flag: bBalancingSegmentPart");
+        words.Structure("PathCamera", "Vector: m_Translation m_Target real: m_FOV m_Roll");
+        for (const auto& [name, parent, cameras] : { std::tuple{ "ActionPoint2_Trajectory", place, "m_CamSettings" }, std::tuple{ "ActionPointMoveOnTrajectory", old_place, "CamSettings" } })
+            t.Class(name, parent, { { cameras, "StructProperty", 0, words.structures.at("PathCamera"), 0, 3 }, Flag("m_XCamUse") });
+        std::vector<Member> of_mode = words("one: Base Rotator: LocalRotation BaseRotation real: Balance TraceTime flag: bFixRotation bOnDeath");
+        for (const auto& [name, type, structure] : { std::tuple{ "CameraTranslation", "StructProperty", words.structures.at("Vector") }, std::tuple{ "CameraTargetLocation", "StructProperty", words.structures.at("Vector") }, std::tuple{ "CameraRoll", "FloatProperty", 0 }, std::tuple{ "CameraFOV", "FloatProperty", 0 } })
+            of_mode.push_back({ name, type, 0, structure, 0, 3 });
+        t.Class("CameraModeTrajectory", mode, of_mode);
+        cls("HeartBeat", anything, "flag: bDisabled bPlaySound bFadeOut bForceHeartBeat real: BeatInterval CurrentInterval CurrentVolume FadeOutTime ShockFadeOutTime MinBalanceInterval MaxBalanceInterval MinBalanceVolume MaxBalanceVolume");
+        words.Structure("Picture", "one: PlayerPostProcess real: Value"), cls("SHPlayerPostProcess", anything, "list-Picture: PlayerPostProcesses");
         cls("PawnActionOpen", visit, "byte: m_OpenType"), cls("PawnActionCheck", visit, "byte: m_OpenType"), cls("PawnActionClose", visit, "byte: m_CloseType"), cls("PawnActionPeek", action, "real: m_Progress");
-        cls("SHPlayerCamera", anything, "one: ActiveCameraMode PreviousCameraMode things: CameraModes list-Blend: CameraBlendList flag: bOtherWorld bZoomEnabled bViewRotationCut bLockCamera bCameraStateFrozen Rotator: ViewRotationCut Matrix: PawnMatrix real: DistanceInterpTime list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
+        cls("SHPlayerCamera", anything, "one: PCOwner ActiveCameraMode PreviousCameraMode things: CameraModes list-Blend: CameraBlendList flag: bOtherWorld bZoomEnabled bViewRotationCut bLockCamera bCameraStateFrozen Rotator: ViewRotationCut Matrix: PawnMatrix real: DistanceInterpTime list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
         cls("SHPlayerController", m.Import("Engine", "PlayerController"), "");
         cls("AnimStateAttack", away, "real: BlendTime flag: bAttackFinished bNextAttackActionRefused bWeaponLost bFromLeftLeg bToLeftLeg bAttackReleased bAttackAnimFinished bIsFinishingAttack bIsSmashAttack bAfterHit bAttackUpdatePerformed bAttackBlocked Rotator: AttackRotation PawnStartRotation TargetAttackRotation "
                                      "Vector: AttackLocalDirection real: TargetFollowRotationRate one: NextAttackAction ActiveSequenceNode whole: AttackActionCounter PrevAttackLinkIndex PrevSeqNodeIndex byte: AttackAnimDirection "
@@ -365,6 +379,7 @@ namespace
         auto leads(ScriptObject& from, const char16_t* action, ScriptObject& to) { put(from, u"m_SupportedRequest", kind(action)), put(from, u"m_OutputStates", &to); }
         auto status(ScriptObject& action) { return ActionStatus(count(action, u"m_Status")); }
 
+        const char16_t* of_kind = u"SHGame.SHPlayerPawn"; // what the next one is
         auto born(bool title = true)
         {
             auto kept = std::make_unique<Person>();
@@ -373,7 +388,7 @@ namespace
             p.state.levels.resize(1), p.state.levels[0].actors = { p.info }, p.state.playing = true;
             in(info, u"PhysicsVolume") = p.info, yes(info, u"bBegunPlay") = true, real(info, u"WorldGravityZ") = -1000, real(info, u"KillZ") = -5000, real(info, u"SoftKill") = 1000, real(info, u"TerminalVelocity") = 4000;
             yes(thing(p, u"Engine.Actor", { 0, 0, -50 }, 1000, 50), u"bWorldGeometry") = true;
-            ScriptObject &man = *(p.person = &thing(p, u"SHGame.SHPlayerPawn", { 0, 0, 42.19f }, 20, 40)), &mind = *(p.mind = in(man, u"Controller") = &make(u"Engine.PlayerController")), &mesh = *(p.mesh = &make(title ? u"SHGame.SHAnimSkelMeshComponent" : u"OurGameAnim.AnimSkelMeshComponent"));
+            ScriptObject &man = *(p.person = &thing(p, of_kind, { 0, 0, 42.19f }, 20, 40)), &mind = *(p.mind = in(man, u"Controller") = &make(u"Engine.PlayerController")), &mesh = *(p.mesh = &make(title ? u"SHGame.SHAnimSkelMeshComponent" : u"OurGameAnim.AnimSkelMeshComponent"));
             in(mind, u"Pawn") = &man, real(mind, u"MinHitWall") = -0.5f, byte(man, u"Physics") = 1, count(man, u"Health") = 100, real(man, u"MaxStepHeight") = 35, real(man, u"WalkableFloorZ") = 0.7f, real(man, u"LedgeCheckThreshold") = 4;
             in(man, u"Mesh") = &mesh, in(mesh, u"Owner") = &man, count(mesh, u"StageNum") = 2, vector(man, u"BodyDirection") = { 1, 0, 0 }, real(man, u"AnimatedTurnAngleLimit") = 45, real(man, u"FallingThreshold") = 300, yes(man, u"bNormalizedMoveVelocity") = true;
             if (title)

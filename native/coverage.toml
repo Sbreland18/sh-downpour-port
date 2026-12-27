@@ -2251,6 +2251,39 @@ functions = [
 # hints with a picture of their own (82A45C88).
 
 [[subsystem]]
+name = "States of characters: paths"
+state = "verified"
+files = ["engine/character_paths.cpp"]
+test = "native_character_paths"
+functions = [
+    "82BEB6C0", # EnterTrajectory
+    "82BEB228", # TickTrajectory
+    "82BEBF50", # LeaveTrajectory
+    "82BEC208", # TrajectoryHearsOfEnd
+    "82BEC430", # TrajectoryTakes
+    "82BEC780", # TrajectoryForbids
+    "82BEB320", # PoseOfTrajectory
+    "82BDAA70", # InternalState is 0: it is over
+    "82BEC7D0", # FollowBase
+    "82BEC8A8", # RememberPoint
+    "82BEC9A8", # GetOn
+    "82BECE00", # ComeCloser
+    "82BECFB0", # StandOnPath
+    "82BED130", # Go
+    "82BEDB98", # how far the three ways to go lean
+    "82BEDC38", # Closest
+    "82BEDD90", # Nearest
+    "82BEDE48", # Advance
+    "82BEE140", # StandAt
+    "82BEE318", # TurnAt
+    "82BEA1D0", # SwapHeight
+    "82BEF698", # LookAsUsual
+    "82C24700", # HearBalance
+    "82C318C8", # ShowBalance
+    "82A9F480", # ShownSequence
+]
+
+[[subsystem]]
 name = "States of characters: shooting"
 state = "verified"
 files = ["engine/character_fire.cpp"]

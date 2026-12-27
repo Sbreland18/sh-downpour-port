@@ -220,6 +220,7 @@ namespace Native
                 { u"SHGame.AnimStateCloseCombat", EnterCloseCombat, TickCloseCombat, LeaveCloseCombat, CloseCombatHearsOfEnd, CloseCombatTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 16; } }, // 8274FD98
                 { u"SHGame.AnimStateLocomotionStyle", EnterLocomotionStyle, TickLocomotionStyle, LeaveLocomotionStyle, LocomotionStyleHearsOfEnd, LocomotionStyleTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 3; } }, // 823D2EE8
                 { u"SHGame.AnimStateActionPoint", EnterActionPoint, TickActionPoint, LeaveActionPoint, ActionPointHearsOfEnd, ActionPointTakes, ActionPointForbids },
+                { u"SHGame.AnimStateTrajectory", EnterTrajectory, TickTrajectory, LeaveTrajectory, TrajectoryHearsOfEnd, TrajectoryTakes, TrajectoryForbids, nullptr },
                 { u"SHGame.AnimStateFire", EnterFire, TickFire, LeaveFire, FireHearsOfEnd, FireTakes, FireForbids, u"bAttackFinished" },
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
