@@ -33,6 +33,7 @@ namespace Native
     void EndBody(ScriptMachine& m, EngineState& state, ScriptObject& component);                       // function 332
     void HoldBody(ScriptMachine& m, EngineState& state, ScriptObject& component, bool led);            // function 328: led by the game, or free
     void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& component);                    // function 448, without the name of a bone
+    bool IsAwake(ScriptMachine& m, EngineState& state, ScriptObject& component);                       // function 456, without the name of a bone. 827907C8, 8278EB60
     void SetBlockBodies(ScriptMachine& m, EngineState& state, ScriptObject& component, bool block);    // function 460
     void RenewBodyKind(ScriptMachine& m, EngineState& state, ScriptObject& component);                 // 82790578, 82790410: whom it meets has changed
     void LeadBody(ScriptMachine& m, EngineState& state, ScriptObject& component);                      // function 480: where its component is now

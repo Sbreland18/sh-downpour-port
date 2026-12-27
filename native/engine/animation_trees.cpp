@@ -1,13 +1,13 @@
 #include "animation_trees.h"
 
 #include "aims.h"
+#include "animation_nodes.h"
 #include "animation_poses.h"
 #include "animation_stages.h"
 #include "animations.h"
 #include "components.h"
 #include "ik_skeletons.h"
 #include "poses.h"
-#include "sequences.h"
 
 #include <algorithm>
 #include <array>
@@ -18,30 +18,8 @@ namespace Native
     using namespace Steps;
     namespace
     {
-        constexpr float kUnseen = 0x1.4f8b58p-17f; // 0.00001: a weight below it does not count
-
         constexpr double kTiny = 0x1.5798ee2308c3ap-27;
 
-        // A node's children, whose list does not change its size while one of these is used.
-        class Children
-        {
-        public:
-            Children(ScriptMachine& m, ScriptObject& node) : m_machine(m), m_node(node), m_list(Field<ScriptArray>(m, node, u"Children")) {}
-            int32_t Count() const { return m_list.count; }
-            Members operator[](int32_t i) const
-            {
-                if (i < 0 || i >= m_list.count)
-                    throw ScriptError("a node of an animation tree without the child that it needs");
-                return InList(m_machine, m_node, u"Children", m_list, i);
-            }
-            ScriptObject*& Node(int32_t i) const { return (*this)[i].Get<ScriptObject*>(u"Anim"); }
-            float& Weight(int32_t i) const { return (*this)[i].Get<float>(u"Weight"); }
-
-        private:
-            ScriptMachine& m_machine;
-            ScriptObject& m_node;
-            const ScriptArray& m_list;
-        };
         bool Branches(ScriptMachine& m, ScriptObject* node) { return node && Is(m, *node, u"Engine.AnimNodeBlendBase"); }
 
         void Resize(ScriptMachine& m, ScriptObject& o, const char16_t* list, int32_t count) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), count); }
@@ -236,7 +214,7 @@ namespace Native
             next.Get<uint8_t>(u"LoopCount") = most > least ? uint8_t(m.random.Next() % (most - least + 1) + least) : least;
             return others[k];
         }
-        void PlayNext(ScriptMachine& m, EngineState& state, ScriptObject& node) // 824F69C0 without a time to blend or to skip
+        void PlayNext(ScriptMachine& m, EngineState& state, ScriptObject& node, float seconds, float late) // 824F69C0
         {
             const Children children(m, node);
             const ScriptArray& infos = Field<ScriptArray>(m, node, u"RandomInfo");
@@ -249,13 +227,20 @@ namespace Native
             Field<bool>(m, node, u"bPickedPendingChildIndex") = false;
             const int32_t& active = Field<int32_t>(m, node, u"ActiveChildIndex");
             if (active != next)
-                Choose(m, state, node, next, 0.0f);
+                Choose(m, state, node, next, seconds);
             ScriptObject* const plays = Field<ScriptObject*>(m, node, u"PlayingSeqNode") = As(m, children.Node(active), u"Engine.AnimNodeSequence");
             if (plays)
             {
                 const Members info = InList(m, node, u"RandomInfo", infos, active);
-                if (!(Field<ScriptName>(m, *plays, u"SynchGroupName") == ScriptName{}) && Field<bool>(m, *plays, u"bLooping"))
-                    throw NotWritten("a random animation that keeps step with others");
+                if (InGroup(m, *plays) && Field<bool>(m, *plays, u"bLooping")) // it goes on where the others of its group are
+                {
+                    Field<bool>(m, *plays, u"bPlaying") = true;
+                    ScriptObject* const mesh = Field<ScriptObject*>(m, node, u"SkelComponent");
+                    ScriptObject* const tree = mesh ? As(m, Field<ScriptObject*>(m, *mesh, u"Animations"), u"Engine.AnimTree") : nullptr;
+                    if (const int32_t group = tree ? GroupNamed(m, *tree, Field<ScriptName>(m, *plays, u"SynchGroupName")) : -1; group != -1)
+                        info.Get<float>(u"LastPosition") = PositionAt(m, *plays, InList(m, *tree, u"AnimGroups", Field<ScriptArray>(m, *tree, u"AnimGroups"), group).Get<float>(u"SynchPctPosition"));
+                    return;
+                }
                 if (info.Get<bool>(u"bStillFrame"))
                 {
                     if (Field<bool>(m, *plays, u"bPlaying"))
@@ -266,14 +251,15 @@ namespace Native
                     const auto range = info.Get<std::array<float, 2>>(u"PlayRateRange");
                     const float rate = MulAdd(range[1] - range[0], float(m.random.Next()) * 0x1.0002p-15f, range[0]);
                     PlayAnimation(m, state, *plays, false, double(rate) < 0x1.a36e2eb1c432dp-14 ? 1.0f : rate, 0.0f);
+                    if (late > 0.0f)
+                        SetSequencePosition(m, state, *plays, RateOf(m, *plays) * late, true);
                 }
             }
             next = PickNext(m, node);
         }
-        void StartBlendRandom(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) // 82A8D320
+        // 82A8D580: any child by its chance, but not `last` again if the node says so. `plays`: its animations begin.
+        void ChooseAny(ScriptMachine& m, EngineState& state, ScriptObject& node, int32_t last_one, bool plays)
         {
-            StartList(m, state, mesh, node);
-            // 82A8D580: a new child counts once and takes a quarter of a second
             const float roll = float(m.random.Next()) * 0x1.0002p-15f;
             const Children children(m, node);
             ScriptArray& infos = Field<ScriptArray>(m, node, u"RandomInfo");
@@ -281,7 +267,7 @@ namespace Native
             if (known != children.Count())
                 Resize(m, node, u"RandomInfo", children.Count());
             const auto info = [&](int32_t i) { return InList(m, node, u"RandomInfo", infos, i); };
-            for (int32_t i = known; i < infos.count; i++)
+            for (int32_t i = known; i < infos.count; i++) // a new child counts once and takes a quarter of a second
                 info(i).Get<float>(u"Chance") = 1.0f, info(i).Get<float>(u"BlendTime") = 0.25f;
             float sums[2] = {}, last = 0.0f;
             for (int32_t i = 0; i < infos.count; i++)
@@ -300,7 +286,18 @@ namespace Native
                     next = i;
                     break;
                 }
+            if (Field<bool>(m, node, u"bNeverPlaySameLinkTwice") && next == last_one)
+                next = (next + 1) % children.Count();
             Choose(m, state, node, next, info(next).Get<float>(u"BlendTime"));
+            if (plays && next < children.Count() && children.Node(next)) // 82A9EF20
+                for (ScriptObject* one : NodesBelow(m, children.Node(next)))
+                    if (Is(m, *one, u"Engine.AnimNodeSequence"))
+                        PlayAnimation(m, state, *one, Field<bool>(m, *one, u"bLooping"), Field<float>(m, *one, u"Rate"), 0.0f);
+        }
+        void StartBlendRandom(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) // 82A8D320
+        {
+            StartList(m, state, mesh, node);
+            ChooseAny(m, state, node, -1, false);
         }
         void StartRandom(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) // 824F63B8
         {
@@ -316,7 +313,7 @@ namespace Native
                     && (Field<bool>(m, *plays, u"bPlaying") || InList(m, node, u"RandomInfo", Field<ScriptArray>(m, node, u"RandomInfo"), active).Get<bool>(u"bStillFrame")))
                     return;
             }
-            PlayNext(m, state, node);
+            PlayNext(m, state, node, 0.0f, 0.0f);
         }
 
         // 82A8AEA0: the first child counts alone
@@ -824,6 +821,12 @@ namespace Native
     }
 
     void ChooseChild(ScriptMachine& m, EngineState& state, ScriptObject& list, int32_t to, float seconds) { Choose(m, state, list, to, seconds); }
+    void BeginChoice(ScriptMachine& m, ScriptObject& node, int32_t to) { GoTo(m, node, to); }
+    int32_t PickRandom(ScriptMachine& m, ScriptObject& node) { return PickNext(m, node); }
+    void PlayRandom(ScriptMachine& m, EngineState& state, ScriptObject& node, float seconds, float late) { PlayNext(m, state, node, seconds, late); }
+    void ChooseRandom(ScriptMachine& m, EngineState& state, ScriptObject& node, int32_t last, bool plays) { ChooseAny(m, state, node, last, plays); }
+    ScriptObject* FirstAbove(ScriptMachine& m, ScriptObject& node) { return FirstParent(m, node); }
+    ScriptObject* BranchAbove(ScriptMachine& m, ScriptObject& node, int32_t& index) { return BranchOf(m, node, index); }
 
     void PlayAnimation(ScriptMachine& m, EngineState& state, ScriptObject& node, bool loops, float rate, float start)
     {

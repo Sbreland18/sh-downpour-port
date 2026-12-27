@@ -2335,3 +2335,87 @@ functions = [
     "82B97828", # IncreaseValueFloat
     "82B979C0", # DecreaseValueFloat
 ]
+
+[[subsystem]]
+name = "Animation trees and meshes with bones in a frame"
+state = "verified"
+files = ["engine/animation_turns.cpp", "engine/bone_meshes.cpp", "engine/animation_stages.cpp"]
+test = "native_animation_turns"
+functions = [
+    "82708B08", # USkeletalMeshComponent::TickAnimNodes
+    "8270C160", # USkeletalMeshComponent::TickSkelControls
+    "826F1C68", # USkelControlBase::TickSkelControl
+    "826F4830", # one that looks at something
+    "82BB6958", # the title's own
+    "82BB9808",
+    "824EA370", # how much each child counts
+    "824E46F8", # UAnimNodeSequence::TickAnim
+    "824E4998", # UAnimNodeSequence::AdvanceBy
+    "824E4BD0", # its end
+    "824ED348", # who hears of the end
+    "82A9FB18",
+    "82A8D380",
+    "82A8E8A8",
+    "824F6630",
+    "824F08C8", # UAnimTree::UpdateAnimNodeSeqGroups
+    "824E8030", # where in a group a node is
+    "824E80A0",
+    "824E8288",
+    "824F0EE8",
+    "824E7FB8",
+    "82A8FAA0", # the title's own sequence
+    "82A8FE00",
+    "82A90120",
+    "82A8F470",
+    "82A8F860", # the branch of another stage that goes with it
+    "82A8F998",
+    "82A8F780",
+    "824E77E0", # what an animation sets off backwards
+    "824ED818", # UAnimNodeBlend
+    "824EE3C0", # UAnimNodeAdditiveBlending
+    "824EF4A0", # UAnimNodeBlendList
+    "824EFD50", # UAnimNodeBlendBySpeed
+    "824EFF70",
+    "824F6CF8", # UAnimNodeRandom
+    "82A8B090", # the title's own choices
+    "82A8B5C8", # by how fast a person turns
+    "82A8BC18", # by balance
+    "82A8BC98", # by direction
+    "82BEF9D0",
+    "82A8C218",
+    "82BEFB30", # by health
+    "82BEFCB8", # by gait
+    "82BEFD70",
+    "82BF0040",
+    "82BF00E8",
+    "82BF0680", # by style
+    "82BF0900", # by how scared it is
+    "82BF0A88", # by stamina
+    "82A8E5F0", # turns on the spot
+    "82A8E648",
+    "82A93860",
+    "82C70B48", # steps to the side
+    "82C70510",
+    "82A939E0", # nodes that look and aim
+    "82A959A8",
+    "824E94D8", # a node begins to count
+    "82A8F298",
+    "824EFD18",
+    "824F6C58",
+    "824E9548", # and stops
+    "82A8F330",
+    "82A9AF48", # a stage
+    "82A9ACF8",
+    "82A9AA30",
+    "82A97F80",
+    "82A9A950",
+    "82A9A9D0",
+    "82A8D580", # a random choice
+    "82A9EF20",
+    "82709100", # USkeletalMeshComponent::Tick
+    "82A97980", # the title's own kinds
+    "82A97BE0",
+    "82BADBA8",
+    "827907C8", # whether its body is awake
+    "8278EB60",
+]

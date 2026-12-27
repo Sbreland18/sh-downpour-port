@@ -770,6 +770,12 @@ namespace Native
     }
 
     void MoveComponent(ScriptMachine& m, EngineState& state, ScriptObject& c) { Move(m, state, c, KindOf(m, c)); }
+    void PlaceComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, const Matrix& parent)
+    {
+        Field<bool>(m, c, u"bNeedsUpdateTransform") = false;
+        SetParent(m, c, KindOf(m, c), parent);
+        MoveComponent(m, state, c);
+    }
     void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent) { Renew(m, state, c, owner, parent); }
     Matrix ScaledPlace(const Vector& scale, const Rotator& rotation, const Vector& place) { return Transform(scale, rotation, place); }
     bool AroundBodies(ScriptMachine& m, const Members& bodies, const Matrix& world, const Vector& scale, Vector& low, Vector& high)

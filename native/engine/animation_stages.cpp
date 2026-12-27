@@ -1,6 +1,9 @@
 #include "animation_stages.h"
 
-#include "sequences.h"
+#include "animation_nodes.h"
+#include "animation_poses.h"
+#include "animation_turns.h"
+#include "animations.h"
 
 #include <algorithm>
 #include <cmath>
@@ -101,13 +104,7 @@ namespace Native
             if (const ScriptName name = Field<ScriptName>(m, state, u"SubTreeName"); !(name == ScriptName{}))
                 if (ScriptObject* const branch = Field<ScriptObject*>(m, state, u"AnimSubTreeNode") = BranchNamed(m, stage, name))
                 {
-                    const ScriptName link = Field<ScriptName>(m, state, u"LinkName");
-                    int32_t child = Count(m, *branch, u"Children") - 1;
-                    if (link == ScriptName{})
-                        child = child < 0 ? -1 : 0;
-                    else // 82A9E5A8
-                        while (child >= 0 && !(Child(m, *branch, child).Get<ScriptName>(u"Name") == link && Child(m, *branch, child).Get<ScriptObject*>(u"Anim")))
-                            child--;
+                    const int32_t child = ChildNamed(m, *branch, Field<ScriptName>(m, state, u"LinkName"));
                     if (child != -1)
                     {
                         int32_t index = 0; // 82A9E528
@@ -343,6 +340,150 @@ namespace Native
         added.Get<float>(u"BlendTime") = seconds, added.Get<float>(u"BlendWeight") = 0.0f, added.Get<float>(u"TargetWeight") = 1.0f;
         added.Get<uint8_t>(u"BlendType") = described ? info().Get<uint8_t>(u"BlendType") : Field<uint8_t>(m, *branch, u"BlendType");
         Field<int32_t>(m, *branch, u"ActiveChildIndex") = child;
+    }
+
+    void PlayOnBranch(ScriptMachine& m, EngineState& state, ScriptObject& branch, int32_t child, float seconds)
+    {
+        ScriptObject* const stage = FirstAbove(m, branch);
+        if (!stage || !Is(m, *stage, u"OurGameAnim.AnimStageNode"))
+            return;
+        for (int32_t i = Count(m, *stage, u"Children"); i-- > 0;)
+            if (Child(m, *stage, i).Get<ScriptObject*>(u"Anim") == &branch)
+                return PlayBranch(m, state, *stage, i, child, seconds, true, true, false);
+    }
+
+    ScriptObject* StageNamed(ScriptMachine& m, ScriptObject& mesh, ScriptName name)
+    {
+        ScriptObject* const tree = As(m, Field<ScriptObject*>(m, mesh, u"Animations"), u"OurGameAnim.CustomAnimTree");
+        const auto stage_at = [&](ScriptObject& node, int32_t i) { return As(m, Child(m, node, i).Get<ScriptObject*>(u"Anim"), u"OurGameAnim.AnimStageNode"); };
+        for (ScriptObject* stage = tree && Count(m, *tree, u"Children") ? stage_at(*tree, 0) : nullptr; stage; stage = Count(m, *stage, u"Children") ? stage_at(*stage, Count(m, *stage, u"Children") - 1) : nullptr)
+            if (Field<ScriptName>(m, *stage, u"NodeName") == name)
+                return stage;
+        return nullptr;
+    }
+
+    int32_t ChildNamed(ScriptMachine& m, ScriptObject& branch, ScriptName name)
+    {
+        int32_t child = Count(m, branch, u"Children") - 1;
+        if (name == ScriptName{})
+            return child < 0 ? -1 : 0;
+        while (child >= 0 && !(Child(m, branch, child).Get<ScriptName>(u"Name") == name && Child(m, branch, child).Get<ScriptObject*>(u"Anim")))
+            child--;
+        return child;
+    }
+
+    ScriptObject* LastBranch(ScriptMachine& m, ScriptObject& stage)
+    {
+        const ScriptArray& active = Field<ScriptArray>(m, stage, u"ActiveChild");
+        const int32_t index = active.count ? InList(m, stage, u"ActiveChild", active, active.count - 1).Get<int32_t>(u"Index") : -1;
+        return index >= 0 && index < Count(m, stage, u"Children") ? As(m, Child(m, stage, index).Get<ScriptObject*>(u"Anim"), u"Engine.AnimNodeBlendBase") : nullptr;
+    }
+
+    void FadeStage(ScriptMachine& m, ScriptObject& stage, float seconds)
+    {
+        if (const float own = Field<float>(m, stage, u"FadeOutTime"); own > 0x1.5798ee2308c3ap-27)
+            seconds = own;
+        const ScriptArray& active = Field<ScriptArray>(m, stage, u"ActiveChild");
+        for (int32_t i = 0; i < active.count; i++)
+        {
+            const Members one = InList(m, stage, u"ActiveChild", active, i);
+            float &left = one.Get<float>(u"BlendTime"), &wanted = one.Get<float>(u"TargetWeight");
+            left = wanted > 0.0f || left - seconds >= 0.0f ? seconds : left;
+            wanted = 0.0f;
+        }
+    }
+
+    void TickStage(ScriptMachine& m, ScriptObject& stage, float seconds)
+    {
+        struct Active
+        {
+            int32_t branch, child;
+            uint8_t type;
+        };
+        const Children branches(m, stage);
+        const ScriptArray& active = Field<ScriptArray>(m, stage, u"ActiveChild");
+        const auto entry = [&](int32_t i) { return InList(m, stage, u"ActiveChild", active, i); };
+        const auto read = [&](int32_t i) { return Active{ entry(i).Get<int32_t>(u"Index"), entry(i).Get<int32_t>(u"LinkIndex"), entry(i).Get<uint8_t>(u"BlendType") }; };
+        const auto branch_at = [&](int32_t i) -> ScriptObject& {
+            ScriptObject* const one = As(m, branches.Node(i), u"Engine.AnimNodeBlendBase");
+            return one ? *one : throw ScriptError("a stage whose branch is none");
+        };
+        // 82A9ACF8. `least`: it may count for more already.
+        const auto set = [&](const Active& one, float weight, bool least) {
+            const Children children(m, branch_at(one.branch));
+            if (weight > 0.0f && weight < 1.0f)
+                weight = Eased(weight, one.type);
+            float& now = children.Weight(one.child);
+            now = least && now - weight >= 0.0f ? now : weight;
+            bool counts = weight > 0.0f;
+            for (int32_t i = 0; !counts && i < children.Count(); i++)
+                counts = children.Weight(i) > 0.0f;
+            branches.Weight(one.branch) = counts ? 1.0f : 0.0f;
+        };
+        const auto remove = [&](int32_t from, int32_t count) { // 82A9AA30
+            if (from >= active.count)
+                return;
+            count = std::min(count, active.count - from);
+            for (int32_t i = 0; i < count; i++)
+            {
+                const Active one = read(from + i);
+                if (from == 0)
+                    set(one, 0.0f, false);
+                if (one.branch < 0 || one.branch >= branches.Count() || !As(m, branches.Node(one.branch), u"OurGameAnim.AnimSubTreeNode"))
+                    continue;
+                ScriptObject& branch = *branches.Node(one.branch);
+                const ScriptArray& infos = Field<ScriptArray>(m, branch, u"SubTreeInfos");
+                if (one.child < 0 || one.child >= infos.count || !InList(m, branch, u"SubTreeInfos", infos, one.child).Get<bool>(u"bClearSeqWhenNotUsed"))
+                    continue;
+                bool again = false;
+                for (int32_t k = from + i + 1; k < active.count; k++)
+                    again |= read(k).branch == one.branch && read(k).child == one.child;
+                if (!again && Children(m, branch).Node(one.child))
+                    for (ScriptObject* node : NodesBelow(m, Children(m, branch).Node(one.child)))
+                        if (Is(m, *node, u"Engine.AnimNodeSequence"))
+                            SetSequence(m, *node, {});
+            }
+            RemoveFromArray(ElementOf(m, stage, u"ActiveChild"), Field<ScriptArray>(m, stage, u"ActiveChild"), from, count);
+        };
+
+        ScriptObject* const above = FirstAbove(m, stage);
+        if (!above)
+            throw ScriptError("a stage that is in no tree");
+        const bool lowest = Is(m, *above, u"OurGameAnim.CustomAnimTree"); // nothing is below it, so that its first branch counts whole
+        for (int32_t i = 0; i < active.count; i++)
+            branches.Weight(read(i).branch) = 0.0f, Children(m, branch_at(read(i).branch)).Weight(read(i).child) = 0.0f;
+        for (int32_t i = 0; i < active.count; i++)
+        {
+            float &left = entry(i).Get<float>(u"BlendTime"), &weight = entry(i).Get<float>(u"BlendWeight");
+            const float wanted = entry(i).Get<float>(u"TargetWeight");
+            if (left < seconds)
+            {
+                weight = wanted, left = 0.0f;
+                if (!(wanted > 0.0f))
+                {
+                    remove(i--, 1);
+                    continue;
+                }
+                if (i > 0)
+                {
+                    // The original goes on with what is now in the place where this one was.
+                    const Active there = read(i + i < active.count ? i + i : i);
+                    remove(0, i);
+                    i = 0;
+                    set(there, 1.0f, true);
+                }
+                else
+                    set(read(i), 1.0f, true);
+                continue;
+            }
+            const float rate = (wanted - weight) / left;
+            left = left - seconds;
+            weight = MulAdd(rate, seconds, weight);
+            set(read(i), i == 0 && lowest ? 1.0f : weight, true);
+        }
+        if (const int32_t last = branches.Count() - 1; last >= 0 && As(m, branches.Node(last), u"OurGameAnim.AnimStageNode"))
+            branches.Weight(last) = 1.0f;
+        PassWeights(m, stage);
     }
 
     void StartStage(ScriptMachine& m, EngineState& engine, ScriptObject& mesh, ScriptObject& stage)

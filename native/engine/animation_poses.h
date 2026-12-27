@@ -18,5 +18,8 @@ namespace Native
     // How nine animations of a square begin, bone by bone and one animation after the other; `added`: what they add to the one in the middle.
     std::vector<BoneAtom> BeginningsOf(ScriptMachine& m, const EngineState& state, ScriptObject& node, ScriptObject* const* nine, int32_t linkup, bool added);
 
+    // Engine.AnimationUtils' AlphaBlendType: how a weight goes from 0 to 1.
+    float Eased(float weight, uint8_t type);
+
     void PoseOf(ScriptMachine& m, const EngineState& state, ScriptObject& node, const std::vector<uint8_t>& needed, Pose& pose);
 }
