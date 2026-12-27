@@ -1191,7 +1191,7 @@ namespace Native
     bool Steps::ActivateEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor) { return Steps::CheckActivate(m, state, event, &actor, nullptr, false, nullptr, false); }
 
     // 826D9860, 826D96F0, 82BFEF70
-    void Steps::RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output)
+    void Steps::RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output, const std::function<bool(ScriptObject&)>& fits)
     {
         std::vector<ScriptObject*> waiting; // 82B34D68: all of them are found before the first one happens
         const ScriptArray& events = Field<ScriptArray>(m, actor, u"GeneratedEvents");
@@ -1201,7 +1201,8 @@ namespace Native
                     waiting.push_back(event);
         const std::vector<int32_t> outputs{ output };
         for (ScriptObject* event : waiting)
-            CheckActivate(m, state, *event, &actor, who, false, &outputs, false);
+            if (!fits || fits(*event))
+                CheckActivate(m, state, *event, &actor, who, false, &outputs, false);
     }
 
     void Steps::TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other)

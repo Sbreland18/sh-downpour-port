@@ -95,34 +95,37 @@ namespace Native::Persons
             TurnAtOnce(m, engine, person, { 0, ToRotator(way).yaw, 0 });
             Field<float>(m, state, u"InterpTime2Go") = left - seconds;
         }
+    }
 
-        // 82BACFC8: on the ground where somebody is now, or where there is room close by, or else at `safe`. Nothing if nothing is in their way.
-        void MakeRoom(ScriptMachine& m, EngineState& engine, ScriptObject& person, const Vector& safe)
+    // 82BACFC8: on the ground where somebody is now, or where there is room close by, or else at `safe`. Nothing if nothing is in their way.
+    void MakeRoom(ScriptMachine& m, EngineState& engine, ScriptObject& person, const Vector& safe)
+    {
+        constexpr uint32_t kSolid = 8351;
+        const auto stops = [&](const LineHit& hit) { return hit.actor && hit.actor != &person && Stops(m, person, *hit.actor, hit.component); }; // 82BC3B48
+        const Vector at = Field<Vector>(m, person, u"Location"), extent = ActorExtent(m, person);
+        const std::vector<LineHit> here = WorldPlaces(m, engine, at, extent, kSolid);
+        if (std::ranges::none_of(here, stops))
+            return;
+        ScriptObject& body = *Field<ScriptObject*>(m, person, u"CylinderComponent");
+        const float height = Field<float>(m, body, u"CollisionHeight"), radius = Field<float>(m, body, u"CollisionRadius");
+        const Vector from{ at.x, at.y, at.z + height }, to{ at.x, at.y, at.z - height };
+        for (const LineHit& hit : WorldHits(m, engine, &person, from, to, { radius, radius, 0.5f }, kSolid)) // 82C217D0
         {
-            constexpr uint32_t kSolid = 8351;
-            const auto stops = [&](const LineHit& hit) { return hit.actor && hit.actor != &person && Stops(m, person, *hit.actor, hit.component); }; // 82BC3B48
-            const Vector at = Field<Vector>(m, person, u"Location"), extent = ActorExtent(m, person);
-            const std::vector<LineHit> here = WorldPlaces(m, engine, at, extent, kSolid);
-            if (std::ranges::none_of(here, stops))
-                return;
-            ScriptObject& body = *Field<ScriptObject*>(m, person, u"CylinderComponent");
-            const float height = Field<float>(m, body, u"CollisionHeight"), radius = Field<float>(m, body, u"CollisionRadius");
-            const Vector from{ at.x, at.y, at.z + height }, to{ at.x, at.y, at.z - height };
-            for (const LineHit& hit : WorldHits(m, engine, &person, from, to, { radius, radius, 0.5f }, kSolid)) // 82C217D0
+            if (hit.actor && !Stops(m, person, *hit.actor, hit.component))
+                continue;
+            Vector place{ (to.x - from.x) * hit.time + from.x, (to.y - from.y) * hit.time + from.y, (to.z - from.z) * hit.time + from.z + height };
+            if (place.z - at.z > Field<float>(m, person, u"MaxStepHeight") || (hit.actor && !Field<bool>(m, *hit.actor, u"bCanStepUpOn")))
             {
-                if (hit.actor && !Stops(m, person, *hit.actor, hit.component))
-                    continue;
-                Vector place{ (to.x - from.x) * hit.time + from.x, (to.y - from.y) * hit.time + from.y, (to.z - from.z) * hit.time + from.z + height };
-                if (place.z - at.z > Field<float>(m, person, u"MaxStepHeight") || (hit.actor && !Field<bool>(m, *hit.actor, u"bCanStepUpOn")))
-                {
-                    place = at;
-                    if (!FindSpot(m, engine, extent, place, false))
-                        place = safe;
-                }
-                return PutAt(m, engine, person, place);
+                place = at;
+                if (!FindSpot(m, engine, extent, place, false))
+                    place = safe;
             }
+            return PutAt(m, engine, person, place);
         }
+    }
 
+    namespace
+    {
         // ---- The camera ----
 
         ScriptObject* DoorMode(ScriptMachine& m, ScriptObject* mode) { return As(m, mode, u"SHGame.CameraModeDoorExt"); }

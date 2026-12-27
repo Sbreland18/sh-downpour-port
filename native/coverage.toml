@@ -2251,6 +2251,47 @@ functions = [
 # hints with a picture of their own (82A45C88).
 
 [[subsystem]]
+name = "States of characters: action points"
+state = "verified"
+files = ["engine/character_points.cpp"]
+test = "native_character_points"
+functions = [
+    "82BBB7B8", # somebody begins to use something in the level
+    "82BBACB8", # and goes on
+    "82BBB3C0", # what the pose does on the way there
+    "82BBB618", # a thing that hangs on a person, or a person on a thing
+    "82BBBBB0", # it is left
+    "82BBCD20", # an animation of it has ended
+    "82BBBE80", # what somebody can be asked meanwhile
+    "82BBE350", # what cannot be done meanwhile
+    "82BBE3D8", # somebody is elsewhere at once
+    "82BBD7C0", # whether they walk there or turn first
+    "82BBCFF8", # it begins at the place
+    "82BBAA40", # how much of a step somebody makes who has only begun to walk
+    "82BBA970", # whether somebody looks elsewhere
+    "82BBE6F8", # after the animation
+    "82BBE8E8", # after something that went on as long as the player wanted
+    "82BBE250", # an animation for a part of the tree
+    "82BBE0D8", # one that is played slower and faster
+    "82BBDF08", # two that go over to each other
+    "824ED890", # AnimNodeBlend: how much of the second one
+    "82BBEBD8", # things that move along
+    "82BBECA8", # they do no longer
+    "82C329C8", # a thing with bones gets a tree
+    "82BEA2D8", # how wide a person is
+    "82BA2E60", # both hear that it begins
+    "82B1CCD0", # a place hears of it
+    "82B19DF8", # an old place, as long as it offers nothing
+    "82C12C38", # the events of a place
+    "82B26200", # its parts: something to use
+    "82B26828", # to use with an item
+    "82B25528", # an action of its own
+    "82B25BA0", # to hide
+    "82B25FE8", # a way along something
+]
+# Not yet: the notifies in these animations (82BBDC40), figures of a film that move along (82C73760), a thing that gets a tree of its own back.
+
+[[subsystem]]
 name = "How pawns walk and fall, and the surface of water"
 state = "verified"
 files = ["engine/pawn_moves.cpp"]

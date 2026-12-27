@@ -33,7 +33,7 @@ add_library(DownpourNative STATIC
     engine/scene_steps.cpp
     engine/map_marks.cpp engine/static_cameras.cpp engine/doors.cpp
     engine/camera_turns.cpp engine/character_acts.cpp engine/character_hands.cpp
-    engine/character_attack.cpp engine/character_contests.cpp engine/character_doors.cpp engine/character_harm.cpp engine/character_items.cpp engine/character_states.cpp engine/character_stays.cpp
+    engine/character_attack.cpp engine/character_contests.cpp engine/character_doors.cpp engine/character_harm.cpp engine/character_items.cpp engine/character_points.cpp engine/character_states.cpp engine/character_stays.cpp
     engine/player_camera.cpp
     engine/teleport.cpp
     engine/material_values.cpp
@@ -188,6 +188,9 @@ add_test(NAME native_character_states COMMAND NativeCharacterStatesTest)
 add_executable(NativeCharacterFightsTest engine/character_fights_test.cpp)
 target_link_libraries(NativeCharacterFightsTest PRIVATE DownpourNative)
 add_test(NAME native_character_fights COMMAND NativeCharacterFightsTest)
+add_executable(NativeCharacterPointsTest engine/character_points_test.cpp)
+target_link_libraries(NativeCharacterPointsTest PRIVATE DownpourNative)
+add_test(NAME native_character_points COMMAND NativeCharacterPointsTest)
 add_executable(NativeBoneMeshesTest engine/bone_meshes_test.cpp)
 target_link_libraries(NativeBoneMeshesTest PRIVATE DownpourNative)
 add_test(NAME native_bone_meshes COMMAND NativeBoneMeshesTest)

@@ -35,6 +35,7 @@ namespace Native
         Everything,
     };
     void MarkComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, Change change);
+    void MeasureComponent(ScriptMachine& m, const EngineState& state, ScriptObject& component); // function 360: how large it is
     void MarkActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, Change change); // 824AB1B0
 
     // A component of an actor from now on. 826C8A30

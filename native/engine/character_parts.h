@@ -5,6 +5,11 @@
 
 #include <vector>
 
+namespace Native
+{
+    struct Pose;
+}
+
 namespace Native::Persons
 {
     constexpr double kLittle = 0.0001;
@@ -34,6 +39,9 @@ namespace Native::Persons
     ScriptObject* CameraOf(ScriptMachine& m, ScriptObject& person);             // an SHGame.SHPlayerCamera, or null
     float DegreesTo(const Rotator& from, const Rotator& to);                    // 82B91F78: how far to turn, to the right if positive
     Vector AimOf(ScriptMachine& m, const EngineState& state, ScriptObject& attack); // function 348 of an attack: where it goes to
+    Vector FlatUnit(const Vector& v); // its direction on the ground
+    void MakeRoom(ScriptMachine& m, EngineState& engine, ScriptObject& person, const Vector& safe); // 82BACFC8, character_doors.cpp
+    void PlaceMesh(ScriptMachine& m, EngineState& engine, ScriptObject& mesh);                      // 82BAE6C8, character_stays.cpp
     Vector Ahead(const Rotator& r);                                             // 8234FF38
     void TurnTo(ScriptMachine& m, EngineState& state, ScriptObject& person, const Rotator& to); // 826BF0B8
 
@@ -55,6 +63,8 @@ namespace Native::Persons
         ScriptObject* action = nullptr; // what asks for it, or null: to where the body points
         float time = 0.0f;              // for half a circle
         bool strafes = false, moves = false, may_slide = false, slides = false; // `slides`: never with an animation
+        const Rotator* to = nullptr;    // where to, if neither the action nor the body says so
+        ScriptName link = {};           // the child of the branch, or "Turn"
     };
     void StartTurn(ScriptMachine& m, EngineState& state, ScriptObject& person, const TurnWish& wish);                       // 82BE9750
     bool GoOnTurning(ScriptMachine& m, EngineState& state, ScriptObject& person, const Members& turn, float seconds);       // 82BE9BA8: true if the turn is over
@@ -76,6 +86,7 @@ namespace Native::Persons
 
     // The stage that a node is on, or null; its first child of a kind that plays a sequence, or all of them. Functions 524 and 496 of a branch: 82A9F338, 82A9EF20
     ScriptObject* StageAbove(ScriptMachine& m, ScriptObject& node);
+    ScriptObject* StageOn(ScriptMachine& m, ScriptObject& node); // 82A9A420: the node itself, if it is a stage, or the one it is on
     ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child);
     ScriptObject* FirstBelow(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls); // of another kind of node
     std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child);
@@ -83,6 +94,7 @@ namespace Native::Persons
     void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
     // Function 472: goes to the child with a name.
     void PlayChild(ScriptMachine& m, EngineState& engine, ScriptObject& branch, const char16_t* child, float seconds, bool anew);
+    void TakeSequences(ScriptMachine& m, ScriptObject& tree, int32_t child); // function 540, character_stays.cpp
     void StopIgnoring(ScriptMachine& m, ScriptObject& mesh, const ScriptObject& actor); // function 696, 82A98850: it is in the way of a mesh again
     // One of the animations below a child, but not the last one again if there are others; the lists above it go there. Null if there is none.
     enum class Choice
@@ -130,6 +142,7 @@ namespace Native::Persons
     NATIVE_ACT(Door) // character_doors.cpp
     NATIVE_ACT(CloseCombat) // character_contests.cpp
     NATIVE_ACT(LocomotionStyle) // character_acts.cpp
+    NATIVE_ACT(ActionPoint) // character_points.cpp
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
@@ -142,6 +155,11 @@ namespace Native::Persons
     void TickCloseCombat(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void PlaceByCloseCombat(ScriptMachine& m, EngineState& engine, ScriptObject& state); // function 320: once the pose of the mesh is made
     void TickLocomotionStyle(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickActionPoint(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void PoseOfActionPoint(ScriptMachine& m, EngineState& engine, ScriptObject& state, Pose& pose); // function 312: once the pose of its stage is made
+    void PlaceByActionPoint(ScriptMachine& m, EngineState& engine, ScriptObject& state);            // function 320: once the pose of the mesh is made
+    void TeleportActionPoint(ScriptMachine& m, ScriptObject& state, bool stops);                    // the person is somewhere else at once. `stops`: and does nothing more there
+    uint32_t ActionPointForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t DoorForbids(ScriptMachine& m, ScriptObject& state);
     void MoveByAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     bool AttackMayBegin(ScriptMachine& m, ScriptObject& action);

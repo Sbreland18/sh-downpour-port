@@ -769,6 +769,7 @@ namespace Native
         Add(m, actor, u"Components", *c);
     }
 
+    void MeasureComponent(ScriptMachine& m, const EngineState& state, ScriptObject& c) { Measure(m, state, c, KindOf(m, c)); }
     void MoveComponent(ScriptMachine& m, EngineState& state, ScriptObject& c) { Move(m, state, c, KindOf(m, c)); }
     void PlaceComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, const Matrix& parent)
     {

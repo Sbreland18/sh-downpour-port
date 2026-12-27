@@ -1,11 +1,15 @@
 #include "teleport.h"
 #include "ai_orders.h"
+#include "character_parts.h"
 #include "components.h"
 #include "player_camera.h"
 #include "sequences.h"
 #include "solid_bodies.h"
 #include "text.h"
 #include "world_checks.h"
+
+#include <algorithm>
+#include <vector>
 
 namespace Native
 {
@@ -48,7 +52,7 @@ namespace Native
         }
 
         // Function 732 of a character's mesh: 82BAE7C8
-        void MeshTeleported(ScriptMachine& m, ScriptObject& mesh, const Vector& by)
+        void MeshTeleported(ScriptMachine& m, ScriptObject& mesh, const Vector& by, bool stops)
         {
             Field<bool>(m, mesh, u"bIsTeleport") = true;
             Field<float>(m, mesh, u"TargetMeshZLocation") = by.z + Field<float>(m, mesh, u"TargetMeshZLocation");
@@ -66,13 +70,15 @@ namespace Native
                 ScriptObject* now = Field<ScriptObject*>(m, *stage, u"m_TransitionState");
                 if (!now)
                     now = Field<ScriptObject*>(m, *stage, u"m_ActiveState");
-                if (now && (Is(m, *now, u"SHGame.AnimStateActionPoint") || Is(m, *now, u"SHGame.AnimStateTrajectory"))) // 82BBE3D8
+                if (now && Is(m, *now, u"SHGame.AnimStateTrajectory"))
                     throw NotWritten("teleporting someone in the middle of an action");
+                if (now && Is(m, *now, u"SHGame.AnimStateActionPoint"))
+                    Persons::TeleportActionPoint(m, *now, stops);
             }
         }
 
         // 82C0ECE8: what has to know that an actor was somewhere else, and the same for what stands on it
-        void Tell(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& by, const Rotator& turn, bool halt)
+        void Tell(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& by, const Rotator& turn, bool halt, bool stops)
         {
             if (halt)
                 for (const char16_t* name : { u"Velocity", u"Acceleration", u"AngularVelocity" })
@@ -83,7 +89,7 @@ namespace Native
                     if (ScriptObject* camera = As(m, Field<ScriptObject*>(m, *player, u"PlayerCamera"), u"SHGame.SHPlayerCamera"))
                         CameraTeleported(m, *camera, by, turn);
                 if (ScriptObject* mesh = As(m, Field<ScriptObject*>(m, actor, u"Mesh"), u"SHGame.SHAnimSkelMeshComponent"))
-                    MeshTeleported(m, *mesh, by);
+                    MeshTeleported(m, *mesh, by, stops);
                 ScriptObject& request = MakeThought(m, state, u"SHGame.SHAIServiceRequestInput"); // 82BF7060
                 Field<ScriptName>(m, request, u"m_ID") = m.NameFrom(u"Teleported");
                 Field<std::u16string>(m, request, u"m_Detail").clear();
@@ -100,7 +106,7 @@ namespace Native
             const ScriptArray& attached = Field<ScriptArray>(m, actor, u"Attached");
             for (int32_t i = 0; i < attached.count; i++)
                 if (ScriptObject* other = At(attached, i))
-                    Tell(m, state, *other, by, turn, halt);
+                    Tell(m, state, *other, by, turn, halt, stops);
         }
 
         // 82B360A0 and 82B35FC8: and a pawn's mesh is there at once
@@ -140,7 +146,7 @@ namespace Native
         }
 
         // 82C0F928
-        void Teleport(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place, const Rotator& turned, bool halt, ScriptObject* volume)
+        void Teleport(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place, const Rotator& turned, bool halt, bool stops, ScriptObject* volume)
         {
             const Vector at = Field<Vector>(m, actor, u"Location"), by{ place.x - at.x, place.y - at.y, place.z - at.z };
             const Rotator turn = NearTurn(turned, Field<Rotator>(m, actor, u"Rotation"));
@@ -158,7 +164,7 @@ namespace Native
                     v = { one(0), one(1), one(2) };
                 }
             }
-            Tell(m, state, actor, by, turn, halt);
+            Tell(m, state, actor, by, turn, halt, stops);
         }
     }
 
@@ -173,10 +179,13 @@ namespace Native
         const bool before = collides, before_in_world = in_world;
         collides = in_world = true;
         constexpr uint32_t kGround = 8351;
-        LineHit hit;
+        Vector at = place;
         try
         {
-            hit = WorldLine(m, state, &person, start, end, { radius, radius, 0.0f }, kGround);
+            const std::vector<LineHit> hits = WorldHits(m, state, &person, start, end, { radius, radius, 0.0f }, kGround);
+            const auto hit = std::ranges::find_if(hits, [&](const LineHit& one) { return !one.actor || Stops(m, person, *one.actor, one.component); }); // 82C217D0
+            if (hit != hits.end() && hit->time < 1.0f)
+                at = { (end.x - start.x) * hit->time + start.x, (end.y - start.y) * hit->time + start.y, (end.z - start.z) * hit->time + start.z };
         }
         catch (...)
         {
@@ -184,9 +193,6 @@ namespace Native
             throw;
         }
         collides = before, in_world = before_in_world;
-        Vector at = place;
-        if (hit.time < 1.0f)
-            at = { (end.x - start.x) * hit.time + start.x, (end.y - start.y) * hit.time + start.y, (end.z - start.z) * hit.time + start.z };
         return at;
     }
 
@@ -237,7 +243,7 @@ namespace Native
                     place = OnGround(m, state, *actor, place, 200.0f);
                     place.z += Field<float>(m, *shape, u"CollisionHeight") + 0x1.133334p+1f;
                 }
-                Teleport(m, state, *actor, place, flag(u"bUpdateRotation") ? there.ToRotator() : Field<Rotator>(m, *actor, u"Rotation"), flag(u"bZeroVelocity"), volume);
+                Teleport(m, state, *actor, place, flag(u"bUpdateRotation") ? there.ToRotator() : Field<Rotator>(m, *actor, u"Rotation"), flag(u"bZeroVelocity"), flag(u"bStopActionPointAnimation"), volume);
             }
         }
         if (flag(u"bForceGC"))
