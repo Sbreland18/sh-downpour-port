@@ -294,14 +294,14 @@ namespace
             const bool empty = says(u"SHGame.PawnActionReload", 9, "") && says(u"SHGame.PawnActionReload", 10, "");
             point(0).Get<ScriptObject*>(u"m_Weapon") = &weapon;
             const bool loads = says(u"SHGame.PawnActionReload", 9, "", 1) && says(u"SHGame.PawnActionStand", 9, "") && says(u"SHGame.PawnActionReload", 10, "");
-            const bool clubs = says(u"SHGame.PawnActionAttackStandard", 8, "") && says(u"SHGame.PawnActionAttackStandard", 10, "") && says(u"SHGame.PawnActionAttackStandard", 6, "") && says(u"SHGame.PawnActionAttackStandard", 6, "thrown", 0, 2) &&
+            const bool clubs = says(u"SHGame.PawnActionAttackStandard", 8, "") && says(u"SHGame.PawnActionAttackStandard", 10, "") && says(u"SHGame.PawnActionAttackStandard", 6, "") &&
                                says(u"SHGame.PawnActionAttackStandard", 7, "", 0, 2);
             point(0).Get<ScriptObject*>(u"m_AttackF") = &shoots;
             Expect(empty && loads && says(u"SHGame.PawnActionReload", 10, "a shell") && says(u"SHGame.PawnActionReload", 11, "") && says(u"SHGame.PawnActionStand", 10, ""), "loads a weapon");
             Expect(clubs && says(u"SHGame.PawnActionAttackStandard", 8, "a shot") && says(u"SHGame.PawnActionAttackStandard", 10, "a shell") && says(u"SHGame.PawnActionAttackStandard", 8, "", 0, 1) && says(u"SHGame.PawnActionAttackStandard", 10, "", 0, 2),
                    "shoots or throws it");
             point(0).Get<ScriptObject*>(u"m_Weapon") = nullptr;
-            Expect(says(u"SHGame.PawnActionAttackStandard", 7, "sound of a throw", 0, 2) && says(u"SHGame.PawnActionAttackStandard", 7, "") && says(u"SHGame.PawnActionAttackStandard", 6, "", 0, 2) && says(u"SHGame.PawnActionAttackStandard", 8, "") &&
+            Expect(says(u"SHGame.PawnActionAttackStandard", 7, "", 0, 2) && says(u"SHGame.PawnActionAttackStandard", 7, "") && says(u"SHGame.PawnActionAttackStandard", 6, "", 0, 2) && says(u"SHGame.PawnActionAttackStandard", 8, "") &&
                        says(u"SHGame.PawnActionReload", 11, ""),
                    "if there is one");
 
@@ -311,13 +311,13 @@ namespace
             point(0).Get<ScriptObject*>(u"m_AttackM") = &strikes;
             const bool gives_up = blow(15, "", ActionStatus::Failed) && blow(16, "", ActionStatus::Failed) && blow(17, "", ActionStatus::New) && blow(18, "", ActionStatus::New) && blow(19, "", ActionStatus::New) && blow(14, "", ActionStatus::New);
             in(strikes, u"m_Weapon") = &weapon;
-            const bool begins = blow(15, "begins to hurt", ActionStatus::New) && blow(16, "begins to hurt", ActionStatus::New) && blow(17, "", ActionStatus::New);
+            const bool begins = blow(15, "something that it needs", ActionStatus::New) && blow(16, "something that it needs", ActionStatus::New) && blow(17, "", ActionStatus::New);
             in(strikes, u"m_AttackAction") = &weapon;
-            Expect(none && gives_up && begins && blow(15, "", ActionStatus::New) && blow(17, "any more", ActionStatus::New) && blow(18, "", ActionStatus::New), "each part of the body strikes for its own time");
+            Expect(none && gives_up && begins && blow(15, "", ActionStatus::New) && blow(17, "something that it needs", ActionStatus::New) && blow(18, "", ActionStatus::New), "each part of the body strikes for its own time");
             in(strikes, u"m_AttackAction") = nullptr;
             bool all = true;
             for (const auto& [bone, first] : { std::pair{ u"Jaw", 11 }, { u"LeftHand", 19 }, { u"MeleeSpecA", 23 }, { u"MeleeSpecB", 27 }, { u"MeleeSpecC", 31 } })
-                point(0).Get<ScriptName>(u"m_Socket") = name(bone), all &= says(u"SHGame.PawnActionAttackStandard", first, "begins to hurt") && says(u"SHGame.PawnActionAttackStandard", first - 1, "") && says(u"SHGame.PawnActionAttackStandard", first + 4, "");
+                point(0).Get<ScriptName>(u"m_Socket") = name(bone), all &= says(u"SHGame.PawnActionAttackStandard", first, "something that it needs") && says(u"SHGame.PawnActionAttackStandard", first - 1, "") && says(u"SHGame.PawnActionAttackStandard", first + 4, "");
             Expect(all, "also a jaw and other weapons that grow");
 
             // Who and when

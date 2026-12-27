@@ -2,10 +2,12 @@
 
 #include "animation_stages.h"
 #include "animation_trees.h"
+#include "blows.h"
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
 #include "doors.h"
+#include "hand_attacks.h"
 #include "hands.h"
 #include "poses.h"
 #include "sequences.h"
@@ -289,8 +291,10 @@ namespace Native
         // ---- SHGame.SHInventoryAnimNotify, 82C6F758 ----
 
         // 82AF20D8: what hands do at a note
-        void HandsHearNote(ScriptMachine& m, EngineState& engine, ScriptObject& hands, uint8_t id, ScriptObject* action)
+        void HandsHearNote(ScriptMachine& m, EngineState& engine, ScriptObject& hands, uint8_t id, ScriptObject* action, ScriptObject& note, ScriptObject& node)
         {
+            const float time = Field<float>(m, note, u"m_Time");
+            const float now = Is(m, node, u"OurGameAnim.AnimNodeCustomSequence") ? Field<float>(m, node, u"CurrentMoveDelta") + Field<float>(m, node, u"CurrentTime") : Field<float>(m, node, u"CurrentTime"); // 82C6F870
             if (!action)
                 return;
             const auto is = [&](const char16_t* cls) { return Is(m, *action, cls); };
@@ -322,20 +326,14 @@ namespace Native
                             if (id == one.first + 3)
                                 return;
                             ScriptObject& strikes = *point(i).Get<ScriptObject*>(u"m_AttackM");
-                            const bool under_way = Field<ScriptObject*>(m, strikes, u"m_AttackAction") != nullptr;
-                            if (id == one.first + 2 && under_way) // 82B08E70
-                                throw NotWritten("a blow that does not hurt any more");
-                            if (id == one.first + 2 || under_way) // 82B08A78
-                                return;
-                            if (Field<ScriptObject*>(m, strikes, u"m_Weapon"))
-                                throw NotWritten("a blow that begins to hurt");
-                            return Persons::Finish(m, action, false);
+                            if (id == one.first + 2)
+                                return EndBlow(m, strikes);
+                            return BeginBlow(m, engine, strikes, action, node, now, time, Field<ScriptObject*>(m, note, u"m_DmgType"));
                         }
                 const uint8_t kind = Field<uint8_t>(m, *action, u"m_Type");
                 if (kind == 2 && id == 6 && has(0, u"m_Weapon")) // 82AF4110
-                    throw NotWritten("a weapon that is thrown");
-                if (kind == 2 && id == 7 && !has(0, u"m_Weapon"))
-                    throw NotWritten("the sound of a throw");
+                    ThrowWeapon(m, engine, hands, *action, time);
+                // At note 7 the original looks for the sound of a throw in the weapon that has just left the hand, so that it finds none.
                 if (kind == 0 && id == 8 && has(0, u"m_Weapon") && has(0, u"m_AttackF")) // 82AF4458
                     throw NotWritten("a shot");
                 if (kind == 0)
@@ -402,7 +400,7 @@ namespace Native
             }
             ScriptObject* const stage = StageOn(m, node);
             if (ScriptObject* hands = Field<ScriptObject*>(m, *person, u"m_InventoryController"))
-                HandsHearNote(m, engine, *hands, id, stage ? ActionOf(m, *stage) : nullptr);
+                HandsHearNote(m, engine, *hands, id, stage ? ActionOf(m, *stage) : nullptr, note, node);
             TellState(m, engine, note, node);
         }
 

@@ -95,6 +95,8 @@ namespace Native::Persons
     std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child);
     float LongestBelow(ScriptMachine& m, ScriptObject& branch, int32_t child); // function 504, 82A9E8D0: how long the longest of them plays
     void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
+    Matrix BoneAt(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, ScriptName name, float seconds); // 82BB3438: where an animation has a bone at a moment, as the mesh sees it
+    Matrix BoneAt(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, int32_t bone, float seconds, bool with_root = true); // without the root: what other bones do in relation to it
     int32_t ShownChild(ScriptMachine& m, ScriptObject& branch); // the child that a branch shows if its stage went over to it last, or -1
     bool IsCalled(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* name); // 82A85D68
     // Function 1448 of a person, 82C19040: something hurts them. Who decides for them hears of it. `tell` fills in what it is (SHGame.SHTypes.PawnDamageInfo).

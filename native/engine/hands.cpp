@@ -1,5 +1,6 @@
 #include "hands.h"
 
+#include "blows.h"
 #include "bone_meshes.h"
 #include "character_parts.h"
 #include "components.h"
@@ -55,15 +56,6 @@ namespace Native
         {
             if ((!Is(m, item, u"SHGame.SHInventory_Weapon") && !Is(m, item, u"SHGame.SHInventory_Ammo")) || Is(m, item, u"SHGame.SHInventory_WeaponFlashlight"))
                 throw NotWritten("a gadget that comes into a hand or the bag, or out of it");
-        }
-
-        void Tell(ScriptMachine& m, const EngineState& state, ScriptObject& person, uint8_t cause, bool other_grasp, ScriptObject* weapon, int32_t hand) // 82BA3A50 and function 1228
-        {
-            constexpr const char16_t* kNews = u"SHGame.PawnActionWeaponChanged";
-            ScriptObject& news = *m.MakeObject(m.Program().Find(kNews), state.transient, {}, nullptr);
-            Field<uint8_t>(m, news, u"m_Cause") = cause, Field<bool>(m, news, u"m_ChangeGrasp") = other_grasp;
-            Field<ScriptObject*>(m, news, u"m_Weapon") = weapon, Field<int32_t>(m, news, u"m_AttachIndex") = hand;
-            Append(m, person, u"m_NewActions", &news);
         }
 
         // Functions 324 (82AFFD50, 82B00838, 82AFFFF8), 332, 336 and 344 of what is no gadget
@@ -179,7 +171,7 @@ namespace Native
                 if (state.blows)
                     Field<int32_t>(m, *m.Use(record), u"m_RefCount")--, record = nullptr;
                 Empty(m, model, u"m_DbgTrailsN"), Empty(m, model, u"m_DbgTrailsS");
-                Field<bool>(m, model, u"m_AddSpecSeg") = false;
+                Field<bool>(m, model, u"m_DbgDrawTrails") = false;
             }
             if (!weapon || !state.blows)
                 return;
@@ -189,25 +181,12 @@ namespace Native
             const ScriptName socket = thing ? ScriptName{} : Field<ScriptName>(m, model, u"m_SocketName");
             Field<ScriptObject*>(m, model, u"m_WeaponModel") = &mesh;
 
-            ScriptObject* const shape = Field<ScriptObject*>(m, mesh, u"SkeletalMesh"); // 82B0F280
-            const ScriptArray& known = Field<ScriptArray>(m, *state.blows, u"m_WpnRecords");
-            ScriptObject* record = nullptr;
-            for (int32_t i = known.count; i-- > 0 && !record;)
-                if (ScriptObject& one = Needed(m.Use(At(known, i))); Field<ScriptObject*>(m, one, u"m_WpnModel") == shape && Field<ScriptName>(m, one, u"m_Socket") == socket)
-                    record = &one;
-            if (!record) // 82B0F6E0
-                throw NotWritten("the form of a weapon that was in no hand before");
-            Field<int32_t>(m, *record, u"m_RefCount")++;
-            Field<ScriptObject*>(m, model, u"m_WpnCacheRec") = record;
-            const Members form = Inside(m, *record, u"m_DmgModel");
+            ScriptObject& record = FormOf(m, state, mesh, socket);
+            Field<ScriptObject*>(m, model, u"m_WpnCacheRec") = &record;
+            const Members form = Inside(m, record, u"m_DmgModel");
             Empty(m, model, u"m_NData", form.Get<ScriptArray>(u"m_Nodes").count), Empty(m, model, u"m_SData", form.Get<ScriptArray>(u"m_Segments").count);
             const float smallest = form.Get<float>(u"m_MinSegExtent") * 0.8f, usual = Field<float>(m, person, u"m_MeleeAttack_SamplingAccuracy");
             Field<float>(m, model, u"m_HitAccuracy") = usual - smallest >= 0.0f ? usual : smallest;
-        }
-        void EndBlow(ScriptMachine& m, ScriptObject& blow) // 82B08E70
-        {
-            if (Field<ScriptObject*>(m, blow, u"m_AttackAction"))
-                throw NotWritten("a blow that does not hurt any more");
         }
         void Strikes(ScriptMachine& m, EngineState& state, ScriptObject& blow, ScriptObject* weapon) // 82B089F8
         {
@@ -263,7 +242,7 @@ namespace Native
                 const Members hand = Hand(m, hands, i);
                 hand.Get<ScriptObject*>(u"m_Item") = nullptr;
                 Disarm(m, state, person, hand);
-                Tell(m, state, person, 7, false, nullptr, i);
+                TellOfWeapon(m, state, person, 7, false, nullptr, i);
             }
             Loosen(m, state, person, Field<ScriptObject*>(m, item, u"m_Mesh"));
             Placed(m, item, -1, false);
@@ -309,17 +288,6 @@ namespace Native
             return result;
         }
 
-        ScriptObject* SocketData(ScriptMachine& m, ScriptObject& mesh, const char16_t* name) // 82BAF7A8, 82BAF540: how a point of a mesh moves, if that is followed
-        {
-            ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
-            const ScriptArray& all = Field<ScriptArray>(m, mesh, u"SocketsData");
-            const ScriptName wanted = m.NameFrom(name);
-            for (int32_t i = shape ? Field<ScriptArray>(m, *shape, u"Sockets").count : 0; i-- > 0;)
-                if (ScriptObject* const socket = m.Use(At(Field<ScriptArray>(m, *shape, u"Sockets"), i)); socket && Field<ScriptName>(m, *socket, u"SocketName") == wanted)
-                    return i < all.count ? m.Use(At(all, i)) : nullptr;
-            return nullptr;
-        }
-
         void LeaveBag(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& item) // 82AF54F8, without a word to the hands
         {
             ScriptObject& bag = Part(m, hands, u"m_InvManager");
@@ -360,7 +328,7 @@ namespace Native
             hand.Get<ScriptObject*>(u"m_Item") = &item, hand.Get<ScriptObject*>(u"m_Weapon") = now;
             Fasten(m, state, person, Field<ScriptObject*>(m, item, u"m_Mesh"), hand.Get<ScriptName>(u"m_Socket"), true);
             if (IdOf(m, old) != IdOf(m, item))
-                Tell(m, state, person, 7, false, now, i);
+                TellOfWeapon(m, state, person, 7, false, now, i);
             Placed(m, item, i, false);
         }
     }
@@ -504,6 +472,40 @@ namespace Native
         Placed(m, *item, -1, worn);
     }
 
+    void TellOfWeapon(ScriptMachine& m, const EngineState& state, ScriptObject& person, uint8_t cause, bool other_grasp, ScriptObject* weapon, int32_t hand)
+    {
+        constexpr const char16_t* kNews = u"SHGame.PawnActionWeaponChanged";
+        ScriptObject& news = *m.MakeObject(m.Program().Find(kNews), state.transient, {}, nullptr);
+        Field<uint8_t>(m, news, u"m_Cause") = cause, Field<bool>(m, news, u"m_ChangeGrasp") = other_grasp;
+        Field<ScriptObject*>(m, news, u"m_Weapon") = weapon, Field<int32_t>(m, news, u"m_AttachIndex") = hand;
+        Append(m, person, u"m_NewActions", &news);
+    }
+
+    ScriptObject* MovesOfSocket(ScriptMachine& m, ScriptObject& mesh, ScriptName name)
+    {
+        ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
+        const ScriptArray& all = Field<ScriptArray>(m, mesh, u"SocketsData");
+        for (int32_t i = shape ? Field<ScriptArray>(m, *shape, u"Sockets").count : 0; i-- > 0;)
+            if (ScriptObject* const socket = m.Use(At(Field<ScriptArray>(m, *shape, u"Sockets"), i)); socket && Field<ScriptName>(m, *socket, u"SocketName") == name)
+                return i < all.count ? m.Use(At(all, i)) : nullptr;
+        return nullptr;
+    }
+
+    void LetGo(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t i)
+    {
+        const Members hand = Hand(m, hands, i);
+        ScriptObject* const item = m.Use(hand.Get<ScriptObject*>(u"m_Item"));
+        if (!item)
+            return;
+        ScriptObject& person = Owner(m, hands);
+        TellsAnimations(m, state, person, IdOf(m, *item), false);
+        Disarm(m, state, person, hand);
+        Loosen(m, state, person, Field<ScriptObject*>(m, *item, u"m_Mesh"));
+        Placed(m, *item, -1, false);
+        LeaveBag(m, state, hands, *item);
+        hand.Get<ScriptObject*>(u"m_Item") = nullptr;
+    }
+
     void DropFromHand(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t i)
     {
         const Members hand = Hand(m, hands, i);
@@ -514,18 +516,13 @@ namespace Native
         Placed(m, *item, -1, false);
         TellLevel(m, state, hands, 3, *item);
 
-        TellsAnimations(m, state, person, IdOf(m, *item), false); // 82AF2678
-        Disarm(m, state, person, hand);
-        Loosen(m, state, person, Field<ScriptObject*>(m, *item, u"m_Mesh"));
-        Placed(m, *item, -1, false);
-        LeaveBag(m, state, hands, *item);
-        hand.Get<ScriptObject*>(u"m_Item") = nullptr;
-        Tell(m, state, person, 3, false, nullptr, i);
+        LetGo(m, state, hands, i);
+        TellOfWeapon(m, state, person, 3, false, nullptr, i);
 
         // It goes on as the hand moved.
         Vector velocity, spin;
         ScriptObject& mesh = Part(m, person, u"Mesh");
-        if (ScriptObject* const moves = SocketData(m, mesh, u"RightHand"))
+        if (ScriptObject* const moves = MovesOfSocket(m, mesh, m.NameFrom(u"RightHand")))
         {
             const Vector &linear = Field<Vector>(m, *moves, u"CurrLinVel"), &angular = Field<Vector>(m, *moves, u"CurrAngVel");
             velocity = { linear.x * 0.5f, linear.y * 0.5f, linear.z * 0.5f }, spin = { angular.x * 0.08f, angular.y * 0.08f, angular.z * 0.08f };

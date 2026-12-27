@@ -46,6 +46,8 @@ namespace Native
     LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, ScriptObject* light = nullptr);
     // 825FB420: all that is along the way, the nearest first, 64 at most.
     std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
+    // 8267AC00: the actors with a component whose box is that near, the last found first
+    std::vector<ScriptObject*> ActorsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius);
     // 825FB018: something at a place. A `hit` without an actor if it is free.
     LineHit WorldPlace(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags);
     std::vector<LineHit> WorldPlaces(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags); // all of them
@@ -67,6 +69,7 @@ namespace Native
 
     // 824A5F48 and its versions for pawns and the marks of the ways
     void BoundingCylinder(ScriptMachine& m, ScriptObject& actor, float& radius, float& height);
+    Box BoundsOf(ScriptMachine& m, ScriptObject& component); // where a component is, as it keeps it
     void ActorBox(ScriptMachine& m, ScriptObject& actor, Vector& low, Vector& high); // 824A6B10: around all its components that collide; a point at 0 if there are none
     Vector ActorExtent(ScriptMachine& m, ScriptObject& actor); // 824A5EB0
 
