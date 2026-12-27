@@ -384,5 +384,124 @@ namespace Native
             }
             return false;
         }
+
+        // ---- Another way of walking: SHGame.AnimStateLocomotionStyle ----
+
+        namespace
+        {
+            bool& StyleIsOver(ScriptMachine& m, ScriptObject& state) { return Field<bool>(m, state, u"bTransitionFinished"); }
+
+            // 82BD8128: somebody who will walk with the legs to the side turns to where the body points first. False if nothing has to be done for that.
+            bool TurnsForStyle(ScriptMachine& m, EngineState& engine, ScriptObject& state)
+            {
+                const Whose who = WhoseIs(m, state);
+                ScriptObject *const action = who ? As(m, ActionOf(m, *who.stage), u"SHGame.PawnActionSetLocomotionStyle") : nullptr, *const mesh = action ? TitleMesh(m, who.mesh) : nullptr;
+                if (!mesh)
+                    return false;
+                ScriptObject *const now = StyleOf(m, *mesh), *const cls = Field<ScriptObject*>(m, *action, u"Style"), *const next = cls ? As(m, m.DefaultObject(cls), u"SHGame.LocomotionStyle") : nullptr;
+                if (!now || !next || Field<bool>(m, *now, u"bIsStrafing") || !Field<bool>(m, *next, u"bIsStrafing"))
+                    return false;
+                ScriptObject* const tree = BranchNamed(m, *who.stage, Named(m, u"Stand"));
+                if (!tree)
+                    return false;
+                const Members turn = Inside(m, state, u"LocoTurnInfo");
+                StartTurn(m, engine, *who.person, { turn, tree, nullptr, 0.3f, true, true, true, false });
+                const uint8_t kind = turn.Get<uint8_t>(u"TurnState");
+                return kind != kStill && (kind != kSliding || !WantsToMove(m, *who.person));
+            }
+
+            // 82A9C0A8, and 82A9C168 with `fully`: whether a stage shows a child of the branch Stand last, and nothing else any more.
+            bool ShowsStanding(ScriptMachine& m, ScriptObject& stage, const char16_t* child, bool fully)
+            {
+                const ScriptArray& active = Field<ScriptArray>(m, stage, u"ActiveChild");
+                if (active.count <= 0)
+                    return false;
+                const Members last = InList(m, stage, u"ActiveChild", active, active.count - 1);
+                ScriptObject* const branch = As(m, Children(m, stage).Node(last.Get<int32_t>(u"Index")), u"OurGameAnim.AnimSubTreeNode");
+                if (!branch || Field<ScriptName>(m, *branch, u"NodeName") != Named(m, u"Stand"))
+                    return false;
+                const Children below(m, *branch);
+                const int32_t which = last.Get<int32_t>(u"LinkIndex");
+                if (which < 0 || which >= below.Count() || below[which].Get<ScriptName>(u"Name") != Named(m, child))
+                    return false;
+                return !fully || (last.Get<float>(u"TargetWeight") > 0.0f && double(last.Get<float>(u"BlendWeight")) > 0.9999);
+            }
+        }
+
+        void EnterLocomotionStyle(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BD7DE0
+        {
+            StyleIsOver(m, state) = true;
+            Inside(m, state, u"LocoTurnInfo").Get<uint8_t>(u"TurnState") = kStill;
+            const Whose who = WhoseIs(m, state, u"Engine.Actor");
+            if (!who)
+                throw ScriptError("nobody walks in another way");
+            Field<uint8_t>(m, *who.mesh, u"RootMotionMode") = 3, Field<uint8_t>(m, *who.mesh, u"RootMotionRotationMode") = 1;
+            ScriptObject* const before = Field<ScriptObject*>(m, state, u"m_PrevState");
+            if (!before)
+                throw ScriptError("a way from nowhere");
+            if (!Is(m, *before, u"SHGame.AnimStateMove") && TurnsForStyle(m, engine, state))
+                StyleIsOver(m, state) = false;
+        }
+
+        void TickLocomotionStyle(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds) // 82BD7C98
+        {
+            const Whose who = WhoseIs(m, state);
+            if (!who)
+            {
+                StyleIsOver(m, state) = true;
+                return;
+            }
+            const Members turn = Inside(m, state, u"LocoTurnInfo");
+            const auto turns = [&] { return turn.Get<uint8_t>(u"TurnState") != kStill; };
+            if (!turns())
+            {
+                if (ShowsStanding(m, *who.stage, u"Turn", false))
+                {
+                    if (ShowsStanding(m, *who.stage, u"Turn", true))
+                    {
+                        ScriptObject* const legs = BranchNamed(m, *who.stage, Named(m, u"Stand")); // 82A9A4B8
+                        if (const int32_t child = legs ? ChildNamed(m, *legs, Named(m, u"Stand"), false) : -1; child != -1)
+                            PlayOnBranch(m, engine, *legs, child, 0.25f, true, false, false);
+                    }
+                }
+                else if (!ShowsStanding(m, *who.stage, u"Stand", false) || (ShowsStanding(m, *who.stage, u"Stand", true) && !TurnsForStyle(m, engine, state)))
+                {
+                    StyleIsOver(m, state) = true;
+                    return;
+                }
+            }
+            if (turns() && GoOnTurning(m, engine, *who.person, turn, seconds))
+                StyleIsOver(m, state) = true;
+        }
+
+        void LeaveLocomotionStyle(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BD7E90
+        {
+            const Whose who = WhoseIs(m, state, u"Engine.Actor");
+            if (!who)
+                throw ScriptError("nobody walks in another way");
+            ScriptObject* const action = ActionOf(m, *who.stage);
+            Finish(m, action);
+            if (ScriptObject* style = As(m, action, u"SHGame.PawnActionSetLocomotionStyle"))
+                if (ScriptObject* mesh = TitleMesh(m, who.mesh))
+                    SetStyle(m, engine, *mesh, Field<ScriptObject*>(m, *style, u"Style"));
+            Field<uint8_t>(m, *who.mesh, u"RootMotionMode") = 2, Field<uint8_t>(m, *who.mesh, u"RootMotionRotationMode") = 0;
+        }
+
+        void LocomotionStyleHearsOfEnd(ScriptMachine& m, EngineState&, ScriptObject& state, ScriptObject&, ScriptObject& branch, ScriptObject& node) // 82BD8038
+        {
+            const Members turn = Inside(m, state, u"LocoTurnInfo");
+            if (turn.Get<uint8_t>(u"TurnState") != kStill && IsEndOfTurn(m, turn, branch, node))
+                StyleIsOver(m, state) = true;
+        }
+
+        bool LocomotionStyleTakes(ScriptMachine& m, EngineState&, ScriptObject& state, ScriptObject* action) // 82BD7F40
+        {
+            if (!action)
+                throw ScriptError("somebody who walks in another way is asked to do nothing");
+            for (const char16_t* one : { u"SHGame.PawnActionDamage", u"SHGame.PawnActionStartStun", u"SHGame.PawnActionStartCloseCombat", u"SHGame.PawnActionActionPointUse" })
+                if (Is(m, *action, one))
+                    StyleIsOver(m, state) = true;
+            return false;
+        }
     }
 }

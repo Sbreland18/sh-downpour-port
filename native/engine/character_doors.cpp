@@ -367,13 +367,8 @@ namespace Native::Persons
         }
         SetPhysics(m, engine, person, kFalling, Field<ScriptObject*>(m, person, u"Base"), { 0, 0, 1 });
         Flag(m, person, u"bCollideWorld") = true;
-        if (ScriptObject* door = DoorOf(m, state)) // function 696, 82A98850
-        {
-            ScriptArray& ignored = Field<ScriptArray>(m, *who.mesh, u"IgnoreBlockingActors");
-            for (int32_t i = ignored.count; i-- > 0;)
-                if (At(ignored, i) == door)
-                    RemoveFromArray(ElementOf(m, *who.mesh, u"IgnoreBlockingActors"), ignored, i, 1);
-        }
+        if (ScriptObject* door = DoorOf(m, state))
+            StopIgnoring(m, *who.mesh, *door);
         DoorOf(m, state) = nullptr;
         SetLeftHand(m, *mesh, true, false);
         if (!IsForbidden(m, *mesh, kHandsBusy))

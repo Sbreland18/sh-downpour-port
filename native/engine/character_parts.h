@@ -77,11 +77,13 @@ namespace Native::Persons
     // The stage that a node is on, or null; its first child of a kind that plays a sequence, or all of them. Functions 524 and 496 of a branch: 82A9F338, 82A9EF20
     ScriptObject* StageAbove(ScriptMachine& m, ScriptObject& node);
     ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child);
+    ScriptObject* FirstBelow(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls); // of another kind of node
     std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child);
     float LongestBelow(ScriptMachine& m, ScriptObject& branch, int32_t child); // function 504, 82A9E8D0: how long the longest of them plays
     void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
     // Function 472: goes to the child with a name.
     void PlayChild(ScriptMachine& m, EngineState& engine, ScriptObject& branch, const char16_t* child, float seconds, bool anew);
+    void StopIgnoring(ScriptMachine& m, ScriptObject& mesh, const ScriptObject& actor); // function 696, 82A98850: it is in the way of a mesh again
     // One of the animations below a child, but not the last one again if there are others; the lists above it go there. Null if there is none.
     enum class Choice
     {
@@ -126,6 +128,8 @@ namespace Native::Persons
     NATIVE_ACT(Damage) // character_harm.cpp
     NATIVE_ACT(Attack) // character_attack.cpp
     NATIVE_ACT(Door) // character_doors.cpp
+    NATIVE_ACT(CloseCombat) // character_contests.cpp
+    NATIVE_ACT(LocomotionStyle) // character_acts.cpp
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
@@ -135,6 +139,9 @@ namespace Native::Persons
     void TickDamage(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickDoorState(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickCloseCombat(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void PlaceByCloseCombat(ScriptMachine& m, EngineState& engine, ScriptObject& state); // function 320: once the pose of the mesh is made
+    void TickLocomotionStyle(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     uint32_t DoorForbids(ScriptMachine& m, ScriptObject& state);
     void MoveByAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     bool AttackMayBegin(ScriptMachine& m, ScriptObject& action);

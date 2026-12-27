@@ -2559,6 +2559,42 @@ functions = [
 ]
 
 [[subsystem]]
+name = "States of characters: close combat"
+state = "verified"
+files = ["engine/character_contests.cpp"]
+test = "native_character_states"
+functions = [
+    "82BCCCA0", # begins
+    "82BCC7B8", # each frame: they come together, the player pushes
+    "82BCCBB8", # where the other one stands
+    "82BCD000", # ends
+    "82BCD618", # an animation is over
+    "82BCD0D0", # what it takes meanwhile
+    "82BCC2F0", # one tree takes the animations of another
+    "82BADF60", # two meshes with one frame
+    "82BADFE8", # and not any more
+    "82BCC460", # its camera
+    "82BCC540", # the camera before it
+    "82BCC618", # somebody does not survive it
+    "82A98818", # who is not in the way of a mesh
+]
+
+[[subsystem]]
+name = "States of characters: another way of walking"
+state = "verified"
+files = ["engine/character_acts.cpp"]
+test = "native_character_states"
+functions = [
+    "82BD7DE0", # begins
+    "82BD8128", # whether they turn first
+    "82BD7C98", # each frame
+    "82BD7E90", # ends
+    "82BD8038", # an animation is over
+    "82BD7F40", # what it takes meanwhile
+    "82A9C168", # whether nothing but standing is seen
+]
+
+[[subsystem]]
 name = "States of characters: hit, knocked down and standing up"
 state = "verified"
 files = ["engine/character_harm.cpp"]
