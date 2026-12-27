@@ -1869,7 +1869,7 @@ int main()
             in(empty, u"AnimSeq") = nullptr, below(any, empty), below(any, *some[0]), below(any, others), below(others, *some[1]), below(others, *some[2]);
             for (ScriptObject* one : { &any, &others })
                 for (int i = 0; i < list(*one, u"Children").count; i++)
-                    more(*one, u"TargetWeight");
+                    InsertInArray(ElementOf(machine, *one, u"TargetWeight"), list(*one, u"TargetWeight"), i, 1);
             at(*v.hits.node, u"Children", 0).Get<ScriptObject*>(u"Anim") = &any, put(any, u"ParentNodes", v.hits.node);
             at(*v.hits.node, u"SubTreeInfos", 0).Get<float>(u"BlendTime") = 0.35f;
             std::set<int32_t> seen;
