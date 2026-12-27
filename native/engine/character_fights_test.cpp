@@ -1645,6 +1645,158 @@ namespace
             }
         }
 
+        // Shooting
+
+        struct Shooter
+        {
+            Actor a;
+            Branch fires;
+            ScriptObject *state = nullptr, *action = nullptr;
+            Person& p() const { return *a.p; }
+        };
+        auto shot(uint8_t type = 0) -> ScriptObject&
+        {
+            ScriptObject& a = make(u"SHGame.PawnActionAttackStandard");
+            byte(a, u"m_Type") = type, vector(a, u"m_TargetPosition") = { 0, 300, 42.19f };
+            return a;
+        }
+        auto shooter(bool aims, const char16_t* style = u"SHGame.LocomotionStyleWalk", bool player = true)
+        {
+            Shooter s{ able(u"SHGame.AnimStateFire", u"SHGame.PawnActionAttackStandard"), {} };
+            Person& p = s.p();
+            s.state = s.a.body, s.action = &shot(), s.fires = grow(p, *p.body, u"Fire", { u"Other", u"Fire", u"BlindFire", u"Reload" });
+            named(*s.fires.plays[3], u"AnimSeqName") = name(u"exact"), in(*s.fires.plays[3], u"AnimSeq") = nullptr;
+            ScriptObject &hands = *(in(*p.person, u"m_InventoryController") = &make(u"SHGame.Hands")), &rifle = make(u"SHGame.SHInventory_Weapon");
+            more(hands, u"m_AttachPoints").Get<ScriptObject*>(u"m_Weapon") = &rifle, Inside(machine, *(in(rifle, u"m_WeaponSpec") = &make(u"SHGame.WeaponSpec")), u"m_20Animation").Get<uint8_t>(u"m_UseIK") = 2;
+            in(*p.mesh, u"LocomotionStyle") = in(*p.mesh, u"WantedLocomotionStyle") = kind(style), yes(*p.mesh, u"bIsAiming") = aims, yes(*p.mesh, u"bIsLooking") = yes(*p.mesh, u"bIsLeftHandIK") = true;
+            if (!player)
+                in(*p.person, u"Controller") = nullptr;
+            return s;
+        }
+        auto aimed(Shooter& s) -> float& { return at(*s.p().aims, u"Children", 0).Get<float>(u"Weight"); }
+        auto begins(Shooter& s) { return ask(s.p(), *s.action); }
+        auto passes(Shooter& s) { Persons::TickFire(machine, s.p().state, *s.state, 0.1f); }
+        auto ended(Shooter& s, int32_t which) { Persons::FireHearsOfEnd(machine, s.p().state, *s.state, *s.p().body, *s.fires.node, *s.fires.plays[size_t(which)]); }
+        auto style_of(Shooter& s) { return in(*s.p().mesh, u"LocomotionStyle"); }
+        auto nothing_seen(Shooter& s) { ResizeArray(ElementOf(machine, *s.p().body, u"ActiveChild"), list(*s.p().body, u"ActiveChild"), 0); }
+        auto fades(Shooter& s) { return top(*s.p().body).Get<float>(u"TargetWeight") == 0 && Near(top(*s.p().body).Get<float>(u"BlendTime"), 0.3f); }
+        auto takes(Shooter& s, ScriptObject& action) { return Persons::FireTakes(machine, s.p().state, *s.state, &action); }
+        auto forbids(Shooter& s) { return Persons::FireForbids(machine, *s.state); }
+
+        void Shooting()
+        {
+            constexpr const char16_t *kWalk = u"SHGame.LocomotionStyleWalk", *kStrafe = u"SHGame.LocomotionStyleStrafe", *kBlind = u"SHGame.LocomotionStyleBlindFire";
+            {
+                Shooter s = shooter(true);
+                Person& p = s.p();
+                ScriptObject& state = *s.state;
+                aimed(s) = 0.5f, in(state, u"OrigLocomotionStyle") = in(state, u"LocomotionStyleWhenFire") = kind(kWalk), byte(state, u"ShotStatus") = byte(state, u"ReloadStatus") = 2, yes(state, u"bUseLocalAimDirection") = true;
+                begins(s);
+                Expect(on_way(*p.body) == &state && !yes(state, u"bAttackFinished") && !in(state, u"OrigLocomotionStyle") && !in(state, u"LocomotionStyleWhenFire") && !byte(state, u"ShotStatus") && !byte(state, u"ReloadStatus") && !yes(state, u"bUseLocalAimDirection"), "a shot begins");
+                Expect(yes(state, u"bReloadAvailable") && in(*s.fires.plays[3], u"AnimSeq") && !yes(*p.mesh, u"bIsLooking") && forbids(s) == 6208, "with an animation for the time after it");
+                passes(s);
+                Expect(Near(vector(*p.person, u"AimDirection"), { 0, 1, 0 }) && byte(state, u"ShotStatus") == 0 && !yes(*s.action, u"m_IsBeingProcessed"), "first the weapon is raised");
+                aimed(s) = 1, passes(s);
+                Expect(plays(*p.body, s.fires, 1, 0) && byte(state, u"ShotStatus") == 1 && yes(*s.action, u"m_IsBeingProcessed") && in(state, u"LocomotionStyleWhenFire") == kind(kWalk) && forbids(s) == 6728, "then it is fired");
+                top(*p.body).Get<float>(u"BlendTime") = 7, passes(s);
+                Expect(plays(*p.body, s.fires, 1, 7) && !yes(state, u"bAttackFinished"), "once");
+                Persons::FireHearsOfEnd(machine, p.state, state, *p.arms, *s.fires.node, *s.fires.plays[1]), Persons::FireHearsOfEnd(machine, p.state, state, *p.body, *p.moves, *p.step);
+                const bool others = byte(state, u"ShotStatus") == 1;
+                ended(s, 1);
+                Expect(others && byte(state, u"ShotStatus") == 2 && status(*s.action) == ActionStatus::Done && fades(s) && !byte(state, u"ReloadStatus") && style_of(s) == kind(kWalk) && !yes(state, u"bAttackFinished"), "its end is heard");
+                passes(s);
+                const bool fading = !yes(state, u"bAttackFinished");
+                nothing_seen(s), passes(s);
+                Expect(fading && yes(state, u"bAttackFinished") && forbids(s) == 4160, "and it is over when it is not seen any more");
+                tick(p);
+                Expect(now(p) == p.rest && yes(*p.mesh, u"bIsLooking"), "they look around again");
+            }
+            {
+                Shooter s = shooter(true, kStrafe);
+                aimed(s) = 1, vector(*s.p().person, u"AimDirection") = { 7, 7, 7 }, begins(s), passes(s);
+                Expect(vector(*s.p().person, u"AimDirection").x == 7 && byte(*s.state, u"ShotStatus") == 1, "who goes sideways aims with the body");
+                Shooter near_by = shooter(true), there = shooter(true), none = shooter(true);
+                vector(*near_by.action, u"m_TargetPosition") = { 0, 0, 43.19f }, vector(*there.action, u"m_TargetPosition") = vector(*there.p().person, u"Location");
+                begins(near_by), begins(there), begins(none), passes(near_by), passes(there);
+                Expect(Near(vector(*near_by.p().person, u"AimDirection"), { 0, 0, 1 }, 0.001f) && vector(*there.p().person, u"AimDirection") == Vector{}, "to somewhere close, or to nowhere");
+                in(*none.p().body, u"m_ActiveAction") = nullptr, passes(none);
+                named(*near_by.fires.node, u"NodeName") = name(u"Way"), aimed(near_by) = 1, passes(near_by);
+                Expect(vector(*none.p().person, u"AimDirection") == Vector{} && yes(*near_by.state, u"bAttackFinished") && byte(*near_by.state, u"ShotStatus") == 1, "without an animation it is over");
+            }
+            for (const bool ready : { false, true })
+            {
+                Shooter s = shooter(false, ready ? kStrafe : kWalk);
+                Person& p = s.p();
+                ScriptObject& state = *s.state;
+                if (ready) // it wants to be aimed, but is not yet
+                {
+                    ScriptObject& strafe = *machine.DefaultObject(kind(kStrafe));
+                    yes(strafe, u"bFireWeaponAiming") = true, begins(s), passes(s);
+                    Expect(style_of(s) == kind(kStrafe) && !in(state, u"OrigLocomotionStyle") && byte(state, u"ShotStatus") == 0, "who raises a weapon anyway waits for that");
+                    in(state, u"OrigLocomotionStyle") = kind(kStrafe), in(*p.mesh, u"LocomotionStyle") = kind(kBlind), byte(state, u"ReloadStatus") = 2, passes(s);
+                    Expect(style_of(s) == kind(kStrafe) && byte(state, u"ReloadStatus") == 3 && plays(*p.body, s.fires, 3, 0.2f) && !yes(state, u"bAllowLocomotionStyleChange"), "a weapon that is up is loaded at once");
+                    in(state, u"OrigLocomotionStyle") = nullptr, yes(strafe, u"bFireWeaponAiming") = false, nothing_seen(s), byte(state, u"ReloadStatus") = 2, yes(*p.mesh, u"bIsAiming") = true, passes(s);
+                    Expect(byte(state, u"ReloadStatus") == 3, "without another way of walking too");
+                    continue;
+                }
+                yaw(p) = 16384, vector(*s.action, u"m_TargetPosition") = { -200, 200, 42.19f }, begins(s), passes(s);
+                Expect(style_of(s) == kind(kBlind) && in(state, u"OrigLocomotionStyle") == kind(kWalk) && !yes(*p.mesh, u"bIsLeftHandIK") && yes(state, u"bUseLocalAimDirection") && Near(vector(state, u"LocalAimDirection"), { 0.7071f, 0.7071f, 0 }, 0.001f) && forbids(s) == 6728, "who does not aim shoots without looking");
+                yes(*p.mesh, u"bIsAiming") = true, aimed(s) = 1, passes(s);
+                Expect(plays(*p.body, s.fires, 2, 0) && in(state, u"LocomotionStyleWhenFire") == kind(kBlind), "that has its own animation");
+                ended(s, 2);
+                Expect(byte(state, u"ReloadStatus") == 2 && fades(s) && status(*s.action) != ActionStatus::Done && style_of(s) == kind(kBlind), "and the weapon is loaded after it");
+                passes(s);
+                const bool waits = byte(state, u"ReloadStatus") == 2;
+                nothing_seen(s), passes(s);
+                Expect(waits && byte(state, u"ReloadStatus") == 1 && style_of(s) == kind(kWalk) && !yes(state, u"bAllowLocomotionStyleChange"), "when nothing of it is seen");
+                yes(*p.mesh, u"bIsAiming") = false, aimed(s) = 0.25f, passes(s);
+                const bool up = byte(state, u"ReloadStatus") == 1;
+                aimed(s) = 0, passes(s);
+                Expect(up && byte(state, u"ReloadStatus") == 3 && plays(*p.body, s.fires, 3, 0.2f), "and the weapon is down");
+                vector(*p.person, u"AimDirection") = { 7, 7, 7 }, passes(s);
+                Expect(vector(*p.person, u"AimDirection").x == 7 && !yes(state, u"bAttackFinished"), "until that is done");
+                ScriptObject& hand = control(p, u"Engine.SkelControlBase", u"RightHandIK", u"root");
+                real(hand, u"StrengthTarget") = real(hand, u"ControlStrength") = 1;
+                ended(s, 3);
+                Expect(yes(state, u"bAttackFinished") && status(*s.action) == ActionStatus::Done && fades(s) && real(hand, u"StrengthTarget") == 1, "which is the end");
+                in(*p.mesh, u"LocomotionStyle") = kind(kBlind), tick(p);
+                Expect(now(p) == p.rest && style_of(s) == kind(kWalk) && !in(state, u"OrigLocomotionStyle") && yes(*p.mesh, u"bIsLeftHandIK") && real(hand, u"StrengthTarget") == 0, "they walk as before");
+            }
+            {
+                Shooter s = shooter(false, kWalk, false), bare = shooter(false, kWalk, false), old = shooter(false);
+                begins(s);
+                Expect(plays(*s.p().body, s.fires, 0, 0) && byte(*s.state, u"ShotStatus") == 1 && yes(*s.action, u"m_IsBeingProcessed") && !yes(*s.state, u"bAttackFinished"), "others than the player shoot at once");
+                vector(*s.p().person, u"AimDirection") = { 7, 7, 7 }, passes(s), ended(s, 0);
+                Expect(vector(*s.p().person, u"AimDirection").x == 7 && yes(*s.state, u"bAttackFinished") && fades(s) && byte(*s.state, u"ShotStatus") == 2 && status(*s.action) != ActionStatus::Done, "and that is all");
+                named(*bare.fires.node, u"NodeName") = name(u"Way"), begins(bare);
+                Expect(yes(*bare.state, u"bAttackFinished"), "if they can");
+                ResizeArray(ElementOf(machine, axe_set, u"Sequences"), list(axe_set, u"Sequences"), 0);
+                begins(old);
+                Expect(!yes(*old.state, u"bReloadAvailable") && !yes(*old.state, u"bAttackFinished"), "not everything has to be loaded");
+                byte(*old.state, u"ShotStatus") = 1, in(*old.state, u"LocomotionStyleWhenFire") = kind(kBlind), in(*old.state, u"OrigLocomotionStyle") = kind(kStrafe), ended(old, 2);
+                Expect(status(*old.action) == ActionStatus::Done && !byte(*old.state, u"ReloadStatus") && style_of(old) == kind(kStrafe) && !in(*old.state, u"OrigLocomotionStyle"), "then they walk as before at once");
+            }
+            {
+                Shooter s = shooter(true);
+                begins(s), byte(*s.state, u"ShotStatus") = 2, yaw(s.p()) = 16384;
+                ScriptObject &next = shot(), &thrown = shot(2), &over = shot(), &other = make(u"SHGame.PawnActionAttackName");
+                count(over, u"m_Status") = 3;
+                Expect(takes(s, thrown) && takes(s, over) && takes(s, other) && status(thrown) == ActionStatus::Failed && status(other) == ActionStatus::Failed && in(*s.p().body, u"m_ActiveAction") == s.action && status(*s.action) != ActionStatus::Done, "another attack is none now");
+                Expect(takes(s, next) && status(*s.action) == ActionStatus::Done && in(*s.p().body, u"m_ActiveAction") == &next && !byte(*s.state, u"ShotStatus") && yes(*s.state, u"bUseLocalAimDirection") && Near(vector(*s.state, u"LocalAimDirection"), { 1, 0, 0 }), "but another shot is");
+                ScriptObject &style = make(u"SHGame.PawnActionSetLocomotionStyle"), &hand = control(s.p(), u"Engine.SkelControlBase", u"RightHandIK", u"root");
+                in(style, u"Style") = kind(kStrafe), real(hand, u"StrengthTarget") = 1;
+                Expect(takes(s, style) && status(style) == ActionStatus::Done && style_of(s) == kind(kStrafe) && in(*s.state, u"OrigLocomotionStyle") == kind(kStrafe) && real(hand, u"StrengthTarget") == 0, "another way of walking");
+                byte(*s.state, u"ShotStatus") = 1, in(style, u"Style") = kind(kWalk), real(hand, u"StrengthTarget") = 1, takes(s, style);
+                Expect(style_of(s) == kind(kStrafe) && in(*s.state, u"OrigLocomotionStyle") == kind(kWalk) && real(hand, u"StrengthTarget") == 1, "waits for the end of a shot");
+                Expect(!takes(s, make(u"SHGame.PawnActionStand")) && !yes(*s.state, u"bAttackFinished") && !takes(s, make(u"SHGame.PawnActionDamage")) && yes(*s.state, u"bAttackFinished"), "a blow ends it");
+                yes(*s.state, u"bAttackFinished") = false;
+                Expect(!takes(s, make(u"SHGame.PawnActionStartCloseCombat")) && yes(*s.state, u"bAttackFinished") && fails([&] { Persons::FireTakes(machine, s.p().state, *s.state, nullptr); }, "asked to do nothing"), "and so does being held");
+                Expect(Persons::FireMayBegin(machine, next) && !Persons::FireMayBegin(machine, thrown) && !Persons::FireMayBegin(machine, other), "only shots are shots");
+                in(*s.p().body, u"m_ActiveAction") = nullptr, yes(*s.p().mesh, u"bIsLooking") = false, Persons::LeaveFire(machine, s.p().state, *s.state);
+                Expect(style_of(s) == kind(kStrafe) && !in(*s.state, u"OrigLocomotionStyle") && yes(*s.p().mesh, u"bIsLooking"), "who leaves without one goes on as they are");
+            }
+        }
+
         void Run()
         {
             Blows();
@@ -1652,6 +1804,7 @@ namespace
             Doors();
             CloseCombat();
             OtherWalks();
+            Shooting();
         }
     };
 }

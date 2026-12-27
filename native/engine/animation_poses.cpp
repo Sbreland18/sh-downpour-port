@@ -772,7 +772,7 @@ namespace Native
             if (now)
             {
                 if (Is(m, *now, u"SHGame.AnimStateTrajectory")) // function 312
-                    throw NotWritten("what the state of a stage does to the pose");
+                    Persons::PoseOfTrajectory(m, state, *now, pose);
                 if (Is(m, *now, u"SHGame.AnimStateActionPoint"))
                     Persons::PoseOfActionPoint(m, state, *now, pose);
             }

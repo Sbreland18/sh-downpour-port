@@ -41,6 +41,7 @@ namespace Native::Persons
     Vector AimOf(ScriptMachine& m, const EngineState& state, ScriptObject& attack); // function 348 of an attack: where it goes to
     Vector FlatUnit(const Vector& v); // its direction on the ground
     void MakeRoom(ScriptMachine& m, EngineState& engine, ScriptObject& person, const Vector& safe); // 82BACFC8, character_doors.cpp
+    float SwapRadius(ScriptMachine& m, EngineState& engine, ScriptObject& person, float radius); // 82BEA2D8, character_points.cpp: how wide they were before
     void PlaceMesh(ScriptMachine& m, EngineState& engine, ScriptObject& mesh);                      // 82BAE6C8, character_stays.cpp
     Vector Ahead(const Rotator& r);                                             // 8234FF38
     void TurnTo(ScriptMachine& m, EngineState& state, ScriptObject& person, const Rotator& to); // 826BF0B8
@@ -143,6 +144,8 @@ namespace Native::Persons
     NATIVE_ACT(CloseCombat) // character_contests.cpp
     NATIVE_ACT(LocomotionStyle) // character_acts.cpp
     NATIVE_ACT(ActionPoint) // character_points.cpp
+    NATIVE_ACT(Fire) // character_fire.cpp
+    NATIVE_ACT(Trajectory) // character_paths.cpp
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
@@ -163,6 +166,12 @@ namespace Native::Persons
     uint32_t DoorForbids(ScriptMachine& m, ScriptObject& state);
     void MoveByAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     bool AttackMayBegin(ScriptMachine& m, ScriptObject& action);
+    void TickTrajectory(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void PoseOfTrajectory(ScriptMachine& m, EngineState& engine, ScriptObject& state, Pose& pose); // function 312: once the pose of its stage is made
+    uint32_t TrajectoryForbids(ScriptMachine& m, ScriptObject& state);
+    void TickFire(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    uint32_t FireForbids(ScriptMachine& m, ScriptObject& state);
+    bool FireMayBegin(ScriptMachine& m, ScriptObject& action);
     uint32_t DamageForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t PickUpForbids(ScriptMachine& m, ScriptObject& state);
     // Whether a state may begin for an action (function 416). `above`: the stage above its own.

@@ -610,18 +610,19 @@ namespace Native::Persons
             phase = kGoesOn;
         }
 
-        float SwapRadius(ScriptMachine& m, EngineState& engine, ScriptObject& person, float radius) // 82BEA2D8: how wide they were
-        {
-            ScriptObject* const body = Field<ScriptObject*>(m, person, u"CylinderComponent");
-            if (!body)
-                return 0.0f;
-            float& now = Field<float>(m, *body, u"CollisionRadius");
-            const float before = now;
-            now = radius;
-            MarkComponent(m, engine, *body, Change::Everything);
-            MeasureComponent(m, engine, *body);
-            return before;
-        }
+    }
+
+    float SwapRadius(ScriptMachine& m, EngineState& engine, ScriptObject& person, float radius)
+    {
+        ScriptObject* const body = Field<ScriptObject*>(m, person, u"CylinderComponent");
+        if (!body)
+            return 0.0f;
+        float& now = Field<float>(m, *body, u"CollisionRadius");
+        const float before = now;
+        now = radius;
+        MarkComponent(m, engine, *body, Change::Everything);
+        MeasureComponent(m, engine, *body);
+        return before;
     }
 
     // ---- The state ----

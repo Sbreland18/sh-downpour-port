@@ -220,6 +220,8 @@ namespace Native
                 { u"SHGame.AnimStateCloseCombat", EnterCloseCombat, TickCloseCombat, LeaveCloseCombat, CloseCombatHearsOfEnd, CloseCombatTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 16; } }, // 8274FD98
                 { u"SHGame.AnimStateLocomotionStyle", EnterLocomotionStyle, TickLocomotionStyle, LeaveLocomotionStyle, LocomotionStyleHearsOfEnd, LocomotionStyleTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 3; } }, // 823D2EE8
                 { u"SHGame.AnimStateActionPoint", EnterActionPoint, TickActionPoint, LeaveActionPoint, ActionPointHearsOfEnd, ActionPointTakes, ActionPointForbids },
+                { u"SHGame.AnimStateTrajectory", EnterTrajectory, TickTrajectory, LeaveTrajectory, TrajectoryHearsOfEnd, TrajectoryTakes, TrajectoryForbids, nullptr },
+                { u"SHGame.AnimStateFire", EnterFire, TickFire, LeaveFire, FireHearsOfEnd, FireTakes, FireForbids, u"bAttackFinished" },
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
             for (const Act& one : kActs)
@@ -820,6 +822,8 @@ namespace Native
                 return DamageMayBegin(m, way);
             if (cls == u"SHGame.AnimStateAttack")
                 return AttackMayBegin(m, action);
+            if (cls == u"SHGame.AnimStateFire")
+                return FireMayBegin(m, action);
             const bool gesture = cls == u"SHGame.AnimStateGesture" && Is(m, action, u"SHGame.PawnActionGesture"); // 82BD6370
             if (!gesture && cls != u"SHGame.AnimStateDrop") // 82BD3DF0
                 return true;
