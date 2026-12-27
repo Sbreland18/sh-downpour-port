@@ -26,7 +26,7 @@ namespace
             Actor a;
             Branch ways;
             ScriptObject *state = nullptr, *action = nullptr, *place = nullptr, *camera = nullptr, *view = nullptr, *heart = nullptr, *pictures = nullptr;
-            std::vector<ScriptObject*> points;
+            std::vector<ScriptObject*> points = {};
             Person& p() const { return *a.p; }
         };
         auto walker()
