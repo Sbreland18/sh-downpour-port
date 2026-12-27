@@ -142,7 +142,7 @@ namespace
         const int32_t solver = t.Class("IKSolver", anything, { Flag("bInitialized"), Real("VecF"), Whole("LDof"), Whole("RDof") });
         t.Class("IKSolverAnal", solver, {});
         const int32_t likely = t.Structure("AnimNodeBlendRandomInfo", { Real("Chance"), Real("BlendTime") });
-        t.Class("AnimNodeBlendRandom", m.Import("Engine", "AnimNodeBlendList"), { t.List("RandomInfo", "StructProperty", likely) });
+        t.Class("AnimNodeBlendRandom", m.Import("Engine", "AnimNodeBlendList"), { t.List("RandomInfo", "StructProperty", likely), Flag("bNeverPlaySameLinkTwice") });
         return m.Finish();
     }
 
@@ -405,8 +405,9 @@ int main()
         Expect(rests && !yes(third_one, u"bPlaying") && size(third_one, u"CurrentTime") == 0.5f, "one that stands still");
         in(chance, u"PlayingSeqNode") = nullptr, count(chance, u"PendingChildIndex") = 2, named(third_one, u"SynchGroupName") = name(u"steps");
         const int alone = refused([&] { start(chance); });
-        in(chance, u"PlayingSeqNode") = nullptr, count(chance, u"PendingChildIndex") = 2, yes(third_one, u"bLooping") = true;
-        Expect(alone == 0 && refused([&] { start(chance); }) == 1, "nor one that keeps step");
+        in(chance, u"PlayingSeqNode") = nullptr, count(chance, u"PendingChildIndex") = 2, yes(third_one, u"bLooping") = true, yes(third_one, u"bPlaying") = false, size(third_one, u"CurrentTime") = 0.25f;
+        const int in_step = refused([&] { start(chance); });
+        Expect(alone == 0 && in_step == 0 && yes(third_one, u"bPlaying") && size(third_one, u"CurrentTime") == 0.25f, "one that keeps step goes on where it is");
         ScriptObject& no_chance = make(u"Engine.AnimNodeRandom");
         count(no_chance, u"PendingChildIndex") = 3, start(no_chance);
         Expect(count(no_chance, u"PendingChildIndex") == -1, "a node without children");

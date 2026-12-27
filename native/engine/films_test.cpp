@@ -4,7 +4,7 @@
 #include "animations.h"
 #include "films.h"
 #include "sounds.h"
-#include "test_package.h"
+#include "test_types.h"
 
 #include <cmath>
 #include <cstdio>
@@ -268,6 +268,8 @@ int main()
             of_node.push_back(flag(name));
         for (const char* name : { "SwitchAnimBlendTime", "SwitchAnimBlendTime2Go", "AnimEndDeltaTime", "Speed" })
             of_node.push_back(real(name));
+        TestPackage::Types types{ g, own_build, anything };
+        of_node.push_back(types.List("CustomSequenceQueue", "StructProperty", types.Structure("CustomSequenceQueueItem", { real("CurrentTime"), real("PreviousTime") })));
         make_class("AnimNodeCustomSequence", g.Import("Engine", "AnimNodeSequence"), of_node);
         make_class("AnimMetaData_SetBlendOut", g.Import("Engine", "Object"), { real("BlendOutTime") });
         make_class("AnimNotifySpeedInfo", g.Import("Engine", "AnimNotify"), { real("Speed") });
@@ -992,6 +994,13 @@ int main()
         Expect(in(easy, u"AnimSeq") == &bow && Field<ScriptName>(machine, easy, u"AnimSeqName") == bowing && yes(easy, u"bRemoveSeqOnCeaseRelevant"), "it keeps the old one where there is no other");
         SetSequencePosition(machine, state, easy, 1.5f, false);
         Expect(size(easy, u"CurrentTime") == 1.5f && size(easy, u"PreviousTime") == 1.5f && yes(easy, u"bKeepPreviousTime"), "its position");
+        ScriptArray& one_by_one = Field<ScriptArray>(machine, easy, u"CustomSequenceQueue");
+        InsertInArray(ElementOf(machine, easy, u"CustomSequenceQueue"), one_by_one, 0, 2);
+        const auto then = [&](int32_t i, const char16_t* what) -> float& { return InList(machine, easy, u"CustomSequenceQueue", one_by_one, i).Get<float>(what); };
+        then(1, u"CurrentTime") = 0.25f, yes(easy, u"bUseBlendingQueue") = true;
+        SetSequencePosition(machine, state, easy, 0.75f, false);
+        Expect(size(easy, u"CurrentTime") == 0.75f && then(1, u"CurrentTime") == 0.75f && then(1, u"PreviousTime") == 0.75f && then(0, u"CurrentTime") == 0, "of several one after the other the last one's");
+        yes(easy, u"bUseBlendingQueue") = false;
         yes(easy, u"bExtractSpeedFromRootMotion") = true;
         Expect(refused([&] { SetSequence(machine, easy, stepping); }), "the root bone's speed is not written, and says so");
 

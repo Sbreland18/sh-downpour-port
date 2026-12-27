@@ -1,5 +1,6 @@
 #include "frame.h"
 
+#include "bone_meshes.h"
 #include "light_environments.h"
 #include "scalar_math.h"
 #include "sequences.h"
@@ -124,8 +125,10 @@ namespace Native
             if (Field<ScriptArray>(m, c, u"BatchedLines").count > 0) // 826028D8
                 throw NotWritten("lines that are drawn for a while");
         }
+        else if (Is(m, c, u"Engine.SkeletalMeshComponent"))
+            TickMesh(m, state, c, seconds);
         else
-            for (const auto& [cls, what] : { std::pair(u"Engine.SkeletalMeshComponent", "a mesh with bones"), std::pair(u"Engine.ParticleSystemComponent", "particles"), std::pair(u"Engine.FluidSurfaceComponent", "water"),
+            for (const auto& [cls, what] : { std::pair(u"Engine.ParticleSystemComponent", "particles"), std::pair(u"Engine.FluidSurfaceComponent", "water"),
                                              std::pair(u"Engine.FluidInfluenceComponent", "what stirs water"), std::pair(u"Engine.ApexStaticDestructibleComponent", "what can be destroyed"),
                                              std::pair(u"SHGame.SHFxSceneRainSurfaceComponent", "rain on surfaces"), std::pair(u"SHGame.SHFxLightningBoltComponent", "lightning") })
                 if (Is(m, c, cls))

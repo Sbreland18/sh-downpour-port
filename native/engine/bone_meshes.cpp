@@ -2,6 +2,7 @@
 
 #include "animation_poses.h"
 #include "animation_trees.h"
+#include "animation_turns.h"
 #include "animations.h"
 #include "components.h"
 #include "poses.h"
@@ -91,22 +92,25 @@ namespace Native
             return Field<uint8_t>(m, c, u"DetailMode") <= kDetail && (!hidden || Field<bool>(m, c, u"bCastHiddenShadow"));
         }
 
-        // 82708E08, for a mesh that the renderer has not seen yet
-        void ChooseDetail(ScriptMachine& m, const EngineState& state, ScriptObject& c)
+        // 82708E08; whether it is another one than before
+        bool ChooseDetail(ScriptMachine& m, const EngineState& state, ScriptObject& c)
         {
             const int32_t last = int32_t(SkeletonOf(state, MeshOf(m, c)).details.size()) - 1;
             const int32_t forced = Field<int32_t>(m, c, u"ForcedLodModel"), least = Field<int32_t>(m, c, u"MinLodModel");
             const bool drawn = Field<uint32_t>(m, c, u"MeshObject") != 0;
+            const EngineState::Seen seen = drawn && state.seen ? state.seen(c) : EngineState::Seen{};
             int32_t& now = Field<int32_t>(m, c, u"PredictedLODLevel");
-            now = forced > 0 ? std::min(forced - 1, last) : drawn ? std::min(0, last) : last;
+            now = forced > 0 ? std::min(forced - 1, last) : drawn ? std::max(std::min(seen.detail, last), 0) : last;
             if (least > 0 && least <= last)
                 now = now < least ? least : std::min(now, last);
             int32_t& before = Field<int32_t>(m, c, u"OldPredictedLODLevel");
-            if (before != now)
+            const bool changed = before != now;
+            if (changed)
                 Field<int32_t>(m, c, u"bRequiredBonesUpToDate") = 0;
             before = now;
             if (drawn)
-                Field<float>(m, c, u"MaxDistanceFactor") = 0.0f;
+                Field<float>(m, c, u"MaxDistanceFactor") = seen.size;
+            return changed;
         }
 
         // Function 324 of a node: 824EA070, 824EA0D8. Those that count for something begin now, if they have not yet.
@@ -115,10 +119,7 @@ namespace Native
             if (int32_t& tag = Field<int32_t>(m, node, u"NodeInitTag"); tag != Field<int32_t>(m, c, u"InitTag"))
             {
                 tag = Field<int32_t>(m, c, u"InitTag");
-                if (Is(m, node, u"Engine.AnimNodeAimOffset") || Is(m, node, u"Engine.AnimNodeSequenceBlendBase")) // 824F3338, 824E8570
-                    throw NotWritten("the beginning of a node with aiming or several animations");
-                if (Is(m, node, u"Engine.AnimNodeSequence")) // 824E4550
-                    SetSequence(m, node, Field<ScriptName>(m, node, u"AnimSeqName"));
+                BeginAnyNode(m, node);
             }
             Field<int32_t>(m, node, u"SearchTag") = state.search;
             if (!Is(m, node, u"Engine.AnimNodeBlendBase"))
@@ -230,6 +231,108 @@ namespace Native
             Resize(m, c, u"SocketsData", size_t(Field<ScriptArray>(m, c, u"SocketsData").count + Field<ScriptArray>(m, mesh, u"Sockets").count));
             Field<bool>(m, c, u"SocketsDataInitialized") = true;
         }
+    }
+
+    namespace
+    {
+        void TickAnyMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, float seconds) // 82709100
+        {
+            ScriptObject *const owner = Field<ScriptObject*>(m, c, u"Owner"), &world = *Steps::WorldInfo(state);
+            const auto is = [&](const char16_t* flag) { return Field<bool>(m, c, flag); };
+            const auto has = [&](const char16_t* number) { return Field<int32_t>(m, c, number) != 0; };
+            seconds = (owner ? Field<float>(m, *owner, u"CustomTimeDilation") : 1.0f) * seconds;
+            const bool seen = Field<bool>(m, c, u"bRecentlyRendered") = Field<float>(m, c, u"LastRenderTime") > Field<float>(m, world, u"TimeSeconds") - 1.0f;
+            const bool attached = is(u"bAttached");
+            if (attached && Field<ScriptObject*>(m, c, u"Animations") && Field<bool>(m, world, u"bBegunPlay") && !is(u"bNoSkeletonUpdate"))
+            {
+                if (seen || is(u"bTickAnimNodesWhenNotRendered"))
+                    TickTree(m, state, c, seconds);
+                TickControls(m, c, seconds);
+            }
+            if (Field<uint32_t>(m, c, u"ClothSim") || Field<uint32_t>(m, c, u"SoftBodySim"))
+                throw NotWritten("cloth and soft bodies");
+            ScriptObject* const solid = Field<ScriptObject*>(m, c, u"PhysicsAssetInstance");
+            const bool leads = !has(u"bUseSingleBodyPhysics") && solid && is(u"bUpdateKinematicBonesFromAnimation") && !is(u"bNotUpdatingKinematicDueToDistance");
+            Matrix parent;
+            const bool moves = is(u"bNeedsUpdateTransform") && owner;
+            if (moves)
+            {
+                ScriptObject* const on = Field<ScriptObject*>(m, c, u"AttachedToSkelComponent");
+                parent = on ? PlaceOnMesh(m, state, *on, c) : ActorToWorld(m, *owner);
+                PutInPlace(m, state, c);
+            }
+            const bool changed = ChooseDetail(m, state, c);
+            constexpr uint8_t kSolid = 10;
+            int32_t& asleep = Field<int32_t>(m, c, u"FramesPhysicsAsleep");
+            asleep = owner && Field<uint8_t>(m, *owner, u"Physics") == kSolid && (Field<ScriptObject*>(m, c, u"BodyInstance") || solid) && !IsAwake(m, state, c) ? asleep + 1 : 0;
+            if (Field<uint32_t>(m, c, u"MeshObject")) // 82716CE0
+            {
+                const ScriptArray& infos = Field<ScriptArray>(m, c, u"LODInfo");
+                for (int32_t i = 0; i < infos.count; i++)
+                    InList(m, c, u"LODInfo", infos, i).Get<bool>(u"bNeedsInstanceWeightUpdate") = false;
+            }
+            const bool rests = has(u"bForceRefpose") && has(u"bOldForceRefPose");
+            if (changed || ((seen || is(u"bUpdateSkelWhenNotRendered")) && !rests))
+            {
+                if (!Field<ScriptObject*>(m, c, u"ParentAnimComponent") && !is(u"bNoSkeletonUpdate"))
+                    PoseMesh(m, state, c, seconds);
+                if (is(u"bForceUpdateAttachmentsInTick"))
+                {
+                    if (moves)
+                        PlaceComponent(m, state, c, parent);
+                    else if (is(u"bAttached"))
+                        MoveComponent(m, state, c);
+                    RenewParts(m, state, c);
+                }
+                else
+                    MarkComponent(m, state, c, Change::Place);
+            }
+            Field<int32_t>(m, c, u"bOldForceRefPose") = Field<int32_t>(m, c, u"bForceRefpose");
+            if (leads)
+                LeadBones(m, state, c, false, false);
+        }
+
+        void TickAnimatedMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, float seconds, bool alone) // 82A97980, and 82A97BE0 for one that is not `alone`
+        {
+            ScriptObject* const tree = Field<ScriptObject*>(m, c, u"Animations");
+            const ScriptArray* const children = tree && Is(m, *tree, u"OurGameAnim.CustomAnimTree") ? &Field<ScriptArray>(m, *tree, u"Children") : nullptr;
+            if (ScriptObject* first = children && children->count ? InList(m, *tree, u"Children", *children, 0).Get<ScriptObject*>(u"Anim") : nullptr; first && Is(m, *first, u"OurGameAnim.AnimStageNode"))
+                throw NotWritten("the states of a character in a frame");
+            if (alone && Field<bool>(m, c, u"bTerminated") && Field<ScriptObject*>(m, c, u"TerminalState"))
+                throw NotWritten("the last state of a character in a frame");
+            if (Field<bool>(m, c, u"bStopAnimate") == alone)
+                return;
+            Inside(m, c, u"RootMotionDelta").Get<Vector>(u"Translation") = {};
+            TickAnyMesh(m, state, c, seconds);
+        }
+    }
+
+    void BeginAnyNode(ScriptMachine& m, ScriptObject& node)
+    {
+        if (Is(m, node, u"Engine.AnimNodeAimOffset") || Is(m, node, u"Engine.AnimNodeSequenceBlendBase")) // 824F3338, 824E8570
+            throw NotWritten("the beginning of a node with aiming or several animations");
+        if (Is(m, node, u"Engine.AnimNodeSequence")) // 824E4550
+            SetSequence(m, node, Field<ScriptName>(m, node, u"AnimSeqName"));
+    }
+
+    void TickMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, float seconds)
+    {
+        if (!Is(m, c, u"OurGameAnim.AnimSkelMeshComponent"))
+            return TickAnyMesh(m, state, c, seconds);
+        if (!Is(m, c, u"SHGame.SHAnimSkelMeshComponent"))
+            return TickAnimatedMesh(m, state, c, seconds, true);
+        // 82BADBA8
+        if (float& forced = Field<float>(m, c, u"ForcedDeltaTime"); forced > 0.0f)
+            seconds = forced, forced = 0.0f;
+        seconds = Field<float>(m, c, u"AnimRateScale") * seconds;
+        ScriptObject* const owner = Field<ScriptObject*>(m, c, u"Owner");
+        if (owner && Is(m, *owner, u"Engine.Pawn") && Field<ScriptObject*>(m, *owner, u"Mesh") == &c)
+            throw NotWritten("the body of a person in a frame");
+        TickAnimatedMesh(m, state, c, seconds, true);
+        for (int32_t i = 0; i < Field<ScriptArray>(m, c, u"MeshesToTick").count; i++)
+            if (ScriptObject* one = reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, c, u"MeshesToTick").data)[i]; one && Field<ScriptObject*>(m, *one, u"Owner"))
+                TickAnimatedMesh(m, state, *one, seconds, false);
+        Field<bool>(m, c, u"bMeshTraslationUpdated") = false;
     }
 
     void PutMeshAway(ScriptMachine& m, EngineState& state, ScriptObject& c, bool returns)

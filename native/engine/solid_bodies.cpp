@@ -903,6 +903,22 @@ namespace Native
             wake(*instance);
     }
 
+    bool IsAwake(ScriptMachine& m, EngineState& state, ScriptObject& c)
+    {
+        const auto awake = [&](ScriptObject& instance) {
+            const SolidWorld::Id id = BodyOf(m, state, &instance);
+            return id && BodiesIn(state).world.IsAwake(id);
+        };
+        if (!SingleBody(m, c))
+        {
+            bool any = false;
+            EachBody(m, c, [&](ScriptObject& one, ScriptObject&) { any = any || awake(one); });
+            return any;
+        }
+        ScriptObject* const instance = Field<ScriptObject*>(m, c, u"BodyInstance");
+        return instance && awake(*instance);
+    }
+
     void SetBlockBodies(ScriptMachine& m, EngineState& state, ScriptObject& c, bool block)
     {
         const auto set = [&](ScriptObject& instance, bool solid) {

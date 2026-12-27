@@ -490,28 +490,6 @@ namespace Native
 
         // ---- Several nodes at once ----
 
-        // Engine.AnimationUtils' AlphaBlendType: how a weight goes from 0 to 1.
-        float Eased(float w, uint8_t type)
-        {
-            const auto power = [&](double by) { // 82353370
-                const auto raised = [&](float x) { return float(Exp(double(float(Log(double(x * 2.0f)))) * by)); };
-                return w < 0.5f ? raised(w) * 0.5f : LessMul(raised(1.0f - w), 0.5f, 1.0f);
-            };
-            float r = w;
-            if (type == 1)
-            {
-                const float squared = w * w, cubed = squared * w;
-                r = MulAdd(cubed, -2.0f, squared * 3.0f);
-            }
-            else if (type == 2)
-                r = (float(Sin(double(float(double(w) * 3.141592653589793 - 1.57079632679)))) + 1.0f) * 0.5f;
-            else if (type >= 3 && type <= 6)
-                r = power(type - 1);
-            else
-                return w;
-            return r >= 0.0f ? (r < 1.0f ? r : 1.0f) : 0.0f;
-        }
-
         // A part of one that is put on top of another.
         void PutOnTop(BoneAtom& to, const BoneAtom& a, float weight)
         {
@@ -1404,6 +1382,27 @@ namespace Native
             }
         }
         return all;
+    }
+
+    float Eased(float w, uint8_t type)
+    {
+        const auto power = [&](double by) { // 82353370
+            const auto raised = [&](float x) { return float(Exp(double(float(Log(double(x * 2.0f)))) * by)); };
+            return w < 0.5f ? raised(w) * 0.5f : LessMul(raised(1.0f - w), 0.5f, 1.0f);
+        };
+        float r = w;
+        if (type == 1)
+        {
+            const float squared = w * w, cubed = squared * w;
+            r = MulAdd(cubed, -2.0f, squared * 3.0f);
+        }
+        else if (type == 2)
+            r = (float(Sin(double(float(double(w) * 3.141592653589793 - 1.57079632679)))) + 1.0f) * 0.5f;
+        else if (type >= 3 && type <= 6)
+            r = power(type - 1);
+        else
+            return w;
+        return r >= 0.0f ? (r < 1.0f ? r : 1.0f) : 0.0f;
     }
 
     void PoseOf(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)

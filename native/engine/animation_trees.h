@@ -18,6 +18,16 @@ namespace Native
     void PutOnStage(ScriptMachine& m, ScriptObject& node, int32_t branch);
     // Function 464 of a list of nodes, 824EF7B0: goes to another child within `seconds`.
     void ChooseChild(ScriptMachine& m, EngineState& state, ScriptObject& list, int32_t to, float seconds);
+    // 82A8B1B0: the same for the title's own kinds of choices.
+    void BeginChoice(ScriptMachine& m, ScriptObject& node, int32_t to);
+    // For AnimNodeRandom. 824F66B0: the child to play next. 824F69C0: plays it, `seconds` until it counts alone, and `late` seconds after it should have begun.
+    int32_t PickRandom(ScriptMachine& m, ScriptObject& node);
+    void PlayRandom(ScriptMachine& m, EngineState& state, ScriptObject& node, float seconds, float late);
+    // 82A8D580: another child of an AnimNodeBlendRandom, not `last` if the node wants that; `plays`: its animations begin.
+    void ChooseRandom(ScriptMachine& m, EngineState& state, ScriptObject& node, int32_t last, bool plays);
+    ScriptObject* FirstAbove(ScriptMachine& m, ScriptObject& node); // the first node that it is a child of, or null
+    // 82A9FA58: the branch of the body that a node is in, and which of its children leads there; or null.
+    ScriptObject* BranchAbove(ScriptMachine& m, ScriptObject& node, int32_t& index);
     // 824E95B8: what the start of every node begins with.
     void StartAnyNode(ScriptMachine& m, ScriptObject& mesh, ScriptObject& node);
     // Function 316: what one node does then.

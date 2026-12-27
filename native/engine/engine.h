@@ -8,6 +8,7 @@
 #include "machine.h"
 #include "vector_math.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -180,6 +181,13 @@ namespace Native
         SoundMixer mixer;                  // and what it keeps besides
         std::vector<std::pair<std::u16string, ScriptObject*>> texts; // SHGame.LocalizedPackageInfo by name, in the order in which they are looked through
         int32_t texts_on_the_way = 0; // how many of these are still being loaded
+        // How the renderer showed a mesh with bones last: with which level of detail, and how large. Without it as if from near by and not at all.
+        struct Seen
+        {
+            int32_t detail = 0;
+            float size = 0.0f;
+        };
+        std::function<Seen(ScriptObject& component)> seen;
         float near_plane = 10.0f; // how close to the eye something may be to be drawn
         // The level's cameras that are asked for, each a step (SHGame.SeqAct_StaticCamera); the first one shows. 837CE210
         struct WaitingCamera

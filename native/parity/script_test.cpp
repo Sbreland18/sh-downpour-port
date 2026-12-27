@@ -16,6 +16,7 @@
 #include "animation_keys.h"
 #include "animation_poses.h"
 #include "animation_trees.h"
+#include "animation_turns.h"
 #include "tree_copies.h"
 #include "bone_meshes.h"
 #include "components.h"
@@ -355,7 +356,7 @@ namespace
                 RunLights(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("turns")) && mine())
                 RunTurns(functions, compared, untested, wrong, runs, abandoned, missing);
-            if ((m_only.empty() || m_only == "frame") && mine())
+            if ((m_only.empty() || m_only.starts_with("frame")) && mine())
                 RunFrames(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("solid")) && mine())
                 RunSolids(functions, compared, untested, wrong, runs, abandoned, missing);
@@ -5139,10 +5140,203 @@ namespace
 
         // The turn of an actor's components, and whole frames with only a few actors: all five groups and what follows them, without
         // the solid bodies, the player's view and the rest of 8260B890.
+        std::optional<std::pair<uint32_t, uint32_t>> m_drawn; // how the renderer showed the mesh, when that is made up
+
+        // Makes up what the nodes of a mesh's animation tree know, and what its person does.
+        void ShakeMesh(ScriptObject& mesh, uint32_t round, std::vector<Put>& puts, uint32_t drawn)
+        {
+            const auto is = [&](const ScriptObject& o, const char16_t* cls) { return m_program.IsA(o.type->id, m_program.Find(cls)); };
+            const auto put = [&](ScriptObject& to, const ObjectVariable& v) -> std::byte* {
+                for (const Put& one : puts)
+                    if (one.object == &to && one.variable == &v)
+                        return one.value->data;
+                puts.push_back({ &to, &v, std::make_unique<Block>(v) });
+                Native::CopyValue(v, puts.back().value->data, to.data + v.offset);
+                return puts.back().value->data;
+            };
+            const auto named = [&](ScriptObject& to, const char16_t* name) -> std::byte* { return put(to, *to.type->by_name.at({ m_world.Names().Index(name), 0 })); };
+            const auto part = [&] { return 0.1f * float(Pick(11)); };
+            const uint32_t much = 2 + round % 12; // how rarely something changes
+            const auto text = [&](ScriptName name) { return m_world.Names().Text(name.index); };
+            const auto shake = [&](ScriptObject& to, uint32_t rare) {
+                for (const auto& [name, variable] : to.type->by_name)
+                {
+                    if (!name.number && Pick(rare))
+                        continue;
+                    const ObjectVariable& v = *variable;
+                    const std::u16string field(text(v.name));
+                    if (v.id.package == m_program.Find(u"Core.Object").package || field.starts_with(u"Node") || field.starts_with(u"bEditor") || field == u"bUseSavedPose") // there is no saved pose
+                        continue;
+                    const bool angle = field.find(u"Angle") != std::u16string::npos;
+                    for (uint32_t k = 0; k < v.count; k++)
+                    {
+                        const auto real = [&] { return angle ? float(Pick(90)) : Pick(4) ? part() : Pick(2) ? -part() : 3.0f * part(); };
+                        if (v.type == VariableType::Float)
+                            As<float>(put(to, v) + k * v.element_size) = real();
+                        else if (v.type == VariableType::Bool)
+                            As<bool>(put(to, v) + k * v.element_size) = Pick(2);
+                        else if (v.type == VariableType::Structure && (m_program.Path(v.structure->id) == u"Core.Object.Vector" || m_program.Path(v.structure->id) == u"Core.Object.Quat"))
+                            for (uint32_t n = 0; n < v.element_size / 4; n++)
+                                As<float>(put(to, v) + k * v.element_size + 4 * n) = real();
+                        else if (v.type == VariableType::Byte && v.names && !v.names->names.empty())
+                            As<uint8_t>(put(to, v) + k) = uint8_t(Pick(uint32_t(v.names->names.size()) - 1));
+                        else if (v.type == VariableType::Array && v.element->type == VariableType::Float)
+                        {
+                            const ScriptArray& list = As<ScriptArray>(put(to, v));
+                            for (int32_t n = 0; n < list.count; n++)
+                                As<float>(list.data + 4 * n) = real();
+                        }
+                    }
+                }
+            };
+            if (drawn && Pick(3) == 0)
+                m_drawn = { Pick(4), std::bit_cast<uint32_t>(part()) };
+            const float now = Native::Field<float>(m_machine, *Native::Steps::WorldInfo(m_engine), u"TimeSeconds");
+            if (Pick(4))
+                As<float>(named(mesh, u"LastRenderTime")) = now - 0.3f * float(Pick(4));
+            for (const char16_t* name : { u"bTickAnimNodesWhenNotRendered", u"bUpdateSkelWhenNotRendered", u"bForceUpdateAttachmentsInTick", u"bPauseAnims", u"bUseRawData" })
+                if (Pick(8) == 0)
+                    As<bool>(named(mesh, name)) = Pick(2);
+            for (const char16_t* name : { u"bForceRefpose", u"bOldForceRefPose", u"bDisableFaceFxTick", u"FramesPhysicsAsleep", u"ForcedLodModel" })
+                if (Pick(12) == 0)
+                    As<int32_t>(named(mesh, name)) = int32_t(Pick(2));
+            if (Pick(3) == 0)
+                As<bool>(named(mesh, u"bNeedsUpdateTransform")) = true;
+            if (Pick(3) == 0)
+                As<float>(named(mesh, u"GlobalAnimRateScale")) = 0.5f * float(Pick(4));
+
+            ScriptObject* const tree = m_machine.Use(Native::Field<ScriptObject*>(m_machine, mesh, u"Animations"));
+            const ScriptArray nodes = Native::Field<ScriptArray>(m_machine, mesh, u"AnimTickArray");
+            std::vector<ScriptObject*> all, played;
+            for (int32_t i = 0; i < nodes.count; i++)
+                if (ScriptObject* node = As<ScriptObject*>(nodes.data + sizeof(ScriptObject*) * size_t(i)); node && m_to_guest.contains(node))
+                {
+                    all.push_back(m_machine.Use(node));
+                    if (is(*node, u"Engine.AnimNodeSequence"))
+                        played.push_back(node);
+                }
+            const ScriptArray& relevant = As<ScriptArray>(named(mesh, u"AnimTickRelevancyArray"));
+            for (int32_t i = 0; i < relevant.count; i++)
+                if (Pick(much) == 0)
+                    As<int32_t>(relevant.data + 4 * i) = int32_t(Pick(2));
+            // One or two groups of animations that go on together
+            const ScriptName together{ m_world.Names().Index(u"Engine"), 0 };
+            const bool groups = Pick(2) && tree && is(*tree, u"Engine.AnimTree");
+            if (groups)
+            {
+                const ObjectVariable& v = *tree->type->by_name.at({ m_world.Names().Index(u"AnimGroups"), 0 });
+                ScriptArray& list = As<ScriptArray>(put(*tree, v));
+                Native::ResizeArray(*v.element, list, list.count + 1);
+                const Native::Members group(m_machine, *v.element->structure, list.data + size_t(list.count - 1) * v.element->element_size);
+                group.Get<ScriptName>(u"GroupName") = together, group.Get<float>(u"RateScale") = 0.5f * float(Pick(4)), group.Get<float>(u"SynchPctPosition") = part();
+                for (const char16_t* one : { u"SynchMaster", u"NotifyMaster" })
+                    if (Pick(2) && !played.empty())
+                        group.Get<ScriptObject*>(one) = played[Pick(uint32_t(played.size()))];
+            }
+            for (ScriptObject* node : all)
+            {
+                shake(*node, 3 * much);
+                const auto has = [&](const char16_t* name) { return node->type->by_name.contains({ m_world.Names().Index(name), 0 }); };
+                const auto number = [&](const char16_t* name, int32_t least, int32_t most) {
+                    if (has(name) && node->type->by_name.at({ m_world.Names().Index(name), 0 })->type == VariableType::Int && Pick(much) == 0)
+                        As<int32_t>(named(*node, name)) = least + int32_t(Pick(uint32_t(std::max(1, most - least + 1))));
+                };
+                int32_t count = 0;
+                if (has(u"Children"))
+                {
+                    const ObjectVariable& v = *node->type->by_name.at({ m_world.Names().Index(u"Children"), 0 });
+                    count = As<ScriptArray>(node->data + v.offset).count;
+                    if (Pick(much) == 0 && count && !is(*node, u"Engine.AnimTree")) // without any weight the whole tree has no pose
+                    {
+                        const ScriptArray& children = As<ScriptArray>(put(*node, v));
+                        for (int32_t k = 0; k < children.count; k++)
+                            if (Pick(2))
+                                Native::Members(m_machine, *v.element->structure, children.data + size_t(k) * v.element->element_size).Get<float>(u"Weight") = part();
+                    }
+                }
+                number(u"ActiveChildIndex", 0, count - 1), number(u"PendingChildIndex", 0, count - 1), number(u"LastChannel", 0, count - 1), number(u"ActiveChild", 0, count - 1);
+                number(u"CurrentStrafeZone", -1, 3), number(u"NodeInitTag", 0, 3);
+                if (has(u"PreviousPawnRotation") && Pick(2))
+                    As<Native::Rotator>(named(*node, u"PreviousPawnRotation")) = { int32_t(Pick(2000)), int32_t(Pick(65536)), 0 };
+                if (has(u"LocomotionStyle") && Pick(2))
+                    As<ScriptObject*>(named(*node, u"LocomotionStyle")) = nullptr;
+                if (has(u"SynchGroupName") && groups && Pick(2))
+                    As<ScriptName>(named(*node, u"SynchGroupName")) = together;
+                if (ScriptObject* sequence = has(u"AnimSeq") ? Native::Field<ScriptObject*>(m_machine, *node, u"AnimSeq") : nullptr; sequence && Pick(3))
+                {
+                    const float length = Native::Field<float>(m_machine, *m_machine.Use(sequence), u"SequenceLength");
+                    As<float>(named(*node, u"CurrentTime")) = Pick(3) ? length * part() : Pick(2) ? 0.0f : length - 0.01f;
+                    As<bool>(named(*node, u"bPlaying")) = Pick(4) != 0;
+                    if (Pick(3) == 0)
+                        As<float>(named(*node, u"Rate")) = 0.5f * float(Pick(6)) - 1.0f;
+                }
+                if (has(u"CustomSequenceQueue") && Pick(3) == 0)
+                {
+                    const ObjectVariable& v = *node->type->by_name.at({ m_world.Names().Index(u"CustomSequenceQueue"), 0 });
+                    ScriptArray& list = As<ScriptArray>(put(*node, v));
+                    Native::ResizeArray(*v.element, list, int32_t(Pick(4)));
+                    for (int32_t k = 0; k < list.count; k++)
+                    {
+                        const Native::Members one(m_machine, *v.element->structure, list.data + size_t(k) * v.element->element_size);
+                        one.Get<float>(u"CurrentTime") = part(), one.Get<float>(u"PreviousTime") = part(), one.Get<bool>(u"bPlaying") = Pick(4) != 0, one.Get<float>(u"BlendTime2Go") = 0.02f * float(Pick(6));
+                    }
+                    As<bool>(named(*node, u"bUseBlendingQueue")) = true;
+                }
+                if (has(u"OldAnimSeq") && Pick(6) == 0)
+                    As<ScriptObject*>(named(*node, u"OldAnimSeq")) = Native::Field<ScriptObject*>(m_machine, *node, u"AnimSeq");
+                if (is(*node, u"OurGameAnim.AnimStageNode") && Pick(2))
+                {
+                    const ObjectVariable& v = *node->type->by_name.at({ m_world.Names().Index(u"ActiveChild"), 0 });
+                    ScriptArray& list = As<ScriptArray>(put(*node, v));
+                    if (Pick(2) || !list.count)
+                        Native::ResizeArray(*v.element, list, int32_t(Pick(5)));
+                    const ScriptArray branches = Native::Field<ScriptArray>(m_machine, *node, u"Children");
+                    for (int32_t k = 0; k < list.count; k++)
+                    {
+                        const Native::Members one(m_machine, *v.element->structure, list.data + size_t(k) * v.element->element_size);
+                        std::vector<std::pair<int32_t, int32_t>> there;
+                        for (int32_t b = 0; b < branches.count; b++)
+                            if (ScriptObject* branch = Native::InList(m_machine, *node, u"Children", branches, b).Get<ScriptObject*>(u"Anim"); branch && is(*m_machine.Use(branch), u"OurGameAnim.AnimSubTreeNode"))
+                                for (int32_t n = 0; n < Native::Field<ScriptArray>(m_machine, *branch, u"Children").count; n++)
+                                    there.push_back({ b, n });
+                        if (there.empty())
+                            break;
+                        std::tie(one.Get<int32_t>(u"Index"), one.Get<int32_t>(u"LinkIndex")) = there[Pick(uint32_t(there.size()))];
+                        one.Get<float>(u"BlendTime") = 0.03f * float(Pick(8)), one.Get<float>(u"BlendWeight") = part(), one.Get<float>(u"TargetWeight") = Pick(3) ? 1.0f : 0.0f, one.Get<uint8_t>(u"BlendType") = uint8_t(Pick(7));
+                    }
+                }
+            }
+            const ScriptArray controls = Native::Field<ScriptArray>(m_machine, mesh, u"SkelControlTickArray");
+            for (int32_t i = 0; i < controls.count; i++)
+                if (ScriptObject* one = As<ScriptObject*>(controls.data + sizeof(ScriptObject*) * size_t(i)); one && m_to_guest.contains(one))
+                    shake(*m_machine.Use(one), 2 * much);
+            if (ScriptObject* person = Native::Field<ScriptObject*>(m_machine, mesh, u"Owner"); person && m_to_guest.contains(person) && is(*m_machine.Use(person), u"Engine.Pawn"))
+            {
+                if (Pick(2))
+                    As<Native::Vector>(named(*person, u"Velocity")) = { 60.0f * part() - 200.0f, 80.0f * part() * 10.0f - 300.0f, 0.0f };
+                if (Pick(3) == 0)
+                    As<Native::Vector>(named(*person, u"Acceleration")) = { 600.0f * part(), 80.0f * part(), 0.0f };
+                if (Pick(2))
+                    As<Native::Rotator>(named(*person, u"Rotation")) = { 0, int32_t(Pick(65536)), 0 };
+                if (Pick(3) == 0)
+                    As<int32_t>(named(*person, u"Health")) = int32_t(Pick(120));
+                if (is(*person, u"SHGame.SHPawn"))
+                {
+                    if (Pick(4))
+                        As<Native::Vector>(named(*person, u"MoveVelocity")) = { 400.0f * part() - 200.0f, 400.0f * part() - 200.0f, 10.0f * part() };
+                    if (Pick(4) == 0)
+                        As<bool>(named(*person, u"bNormalizedMoveVelocity")) = Pick(2);
+                    for (const char16_t* name : { u"m_Stamina", u"m_CombatStamina", u"ScareLevel" })
+                        if (Pick(2))
+                            As<float>(named(*person, name)) = part();
+                }
+            }
+        }
+
         void RunFrames(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
-            enum Way { kParts, kAlone, kTogether, kNew, kSound, kWays };
-            static constexpr const char* kNames[] = { "the turns of components", "frames with one actor", "frames with several actors", "the first turns of new actors", "sounds that slide" };
+            enum Way { kParts, kAlone, kTogether, kNew, kSound, kMesh, kTree, kWays };
+            static constexpr const char* kNames[] = { "the turns of components", "frames with one actor", "frames with several actors", "the first turns of new actors", "sounds that slide", "meshes with bones", "animation trees" };
             uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
             std::map<std::string, uint32_t> reasons[kWays];
             const uint32_t world = Read32(kWorld), world_ticked = Read32(world + 328);
@@ -5173,7 +5367,7 @@ namespace
                     Native::CopyValue(v, puts.back().value->data, to.data + v.offset);
                     return puts.back().value->data;
                 };
-                if (i && way != kSound)
+                if (i && way < kSound)
                     for (ScriptObject* actor : actors)
                     {
                         if (way != kParts)
@@ -5219,12 +5413,18 @@ namespace
                             grade.Get<float>(u"FinalBlendVolume") = 0.1f * float(Pick(11)), grade.Get<float>(u"RemainingBlendTime") = 0.02f * float(Pick(8)), grade.Get<bool>(u"bFadeOutAnhdStop") = Pick(2);
                         }
                 }
+                const uint32_t drawn = way == kMesh ? Read32(m_to_guest.at(actors[0]) + 592) : 0;
+                m_drawn.reset();
+                if (i && way >= kMesh)
+                    ShakeMesh(*actors[0], i, puts, drawn);
                 const uint32_t new_in = Pick(5), scratch = Allocate(64), list = Allocate(uint32_t(4 * actors.size() + 256));
                 const auto native = [&] {
                     PutNatively(puts);
                     if (way == kParts)
                         return Native::TickComponents(m_machine, m_engine, *actors[0], seconds, nullptr);
-                    if (way == kSound)
+                    if (way == kTree)
+                        return Native::TickTree(m_machine, m_engine, *actors[0], seconds), Native::TickControls(m_machine, *actors[0], seconds);
+                    if (way >= kSound)
                         return Native::TickComponent(m_machine, m_engine, *actors[0], seconds);
                     for (Native::Level& level : m_engine.levels)
                         level.with_tick.clear();
@@ -5243,6 +5443,8 @@ namespace
                 };
                 const auto original = [&]() -> uint32_t {
                     PutInOriginal(puts);
+                    if (m_drawn)
+                        Write32(drawn + 16, m_drawn->first), Write32(drawn + 20, m_drawn->second);
                     uint32_t failed = 0;
                     uint64_t result = 0;
                     const auto call = [&](uint32_t function, uint32_t self, uint32_t second, uint32_t third) {
@@ -5258,7 +5460,12 @@ namespace
                         call(0x8260A908, m_to_guest.at(actors[0]), 0, 2);
                         return failed;
                     }
-                    if (way == kSound)
+                    if (way == kTree)
+                    {
+                        call(0x82708B08, m_to_guest.at(actors[0]), 0, 0), call(0x8270C160, m_to_guest.at(actors[0]), 0, 0);
+                        return failed;
+                    }
+                    if (way >= kSound)
                     {
                         const uint32_t c = m_to_guest.at(actors[0]);
                         call(Read32(Read32(c) + 308), c, 0, 0);
@@ -5306,7 +5513,7 @@ namespace
                 };
                 std::string why;
                 const int outcome = Both(kNames[way], std::to_string(actors.size()) + " actors, round " + std::to_string(round), *actors[0], round, why, native, original,
-                                         way == kParts || way == kSound ? std::function<void(const Check&, const Differ&)>() : [&](const Check&, const Differ& differ) {
+                                         way == kParts || way >= kSound ? std::function<void(const Check&, const Differ&)>() : [&](const Check&, const Differ& differ) {
                                              for (uint32_t k = 0; k < 8; k++)
                                              {
                                                  const std::vector<ScriptObject*>& own = k % 2 ? m_engine.later[k / 2].components : m_engine.later[k / 2].actors;
@@ -5319,6 +5526,7 @@ namespace
                                                      differ(std::string(k % 2 ? "components" : "actors") + " that wait for group " + std::to_string(k / 2 + 1), theirs, ours);
                                              }
                                          });
+                m_drawn.reset();
                 m_engine.ticking = m_engine.ticked_late = false, m_engine.tick_group = 0, m_engine.made_meanwhile.clear();
                 for (auto& later : m_engine.later)
                     later = {};
@@ -5327,6 +5535,9 @@ namespace
                     reasons[way][why]++;
                 return outcome;
             };
+            const auto wanted = [&](Way way) { return m_only.size() <= 6 || std::string(kNames[way]).find(m_only.substr(6)) != std::string::npos; };
+            if (m_only.size() > 6)
+                all.clear();
             for (ScriptObject* actor : all)
             {
                 bool always = true; // whether nothing in its turns was left out
@@ -5351,8 +5562,14 @@ namespace
             }
             for (const auto& [address, object] : m_by_address)
                 if (object->type && m_to_guest.contains(object) && m_to_guest.at(object) == address && (is(*object, u"SHGame.SHAudioComponent") || is(*object, u"SHGame.SHGradedAudioComponent")))
-                    for (uint32_t i = 0; i < 4 * m_rounds; i++, round++)
+                    for (uint32_t i = 0; wanted(kSound) && i < 4 * m_rounds; i++, round++)
                         run(kSound, { m_machine.Use(object) }, 1 + i);
+            for (const auto& [address, object] : m_by_address)
+                if (object->type && m_to_guest.contains(object) && m_to_guest.at(object) == address && !m_world.IsClassDefault(*object) && is(*object, u"Engine.SkeletalMeshComponent") && Read32(address + 508) && Read32(address + 80) >> 31)
+                    for (uint32_t i = 0; i < 4 * m_rounds * (is(*object, u"SHGame.SHAnimSkelMeshComponent") ? 10 : 1); i++, round++) // these have the title's own nodes
+                        for (const Way way : { kMesh, kTree })
+                            if (round % g_parts == g_part && wanted(way))
+                                run(way, { m_machine.Use(object) }, i);
             m_vectors = false;
             for (size_t i = 0; i < kWays; i++)
                 Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
@@ -6294,6 +6511,13 @@ namespace
             CountNamesAgain(); // what the comparison made before the first run
             constexpr uint32_t kNearPlane = 0x837374F4; // -31885:29940
             m_engine.near_plane = std::bit_cast<float>(Read32(kNearPlane));
+            m_engine.seen = [this](ScriptObject& mesh) {
+                const uint32_t drawn = Read32(m_to_guest.at(&mesh) + 592); // MeshObject; its level of detail has a correction that is the same for all
+                if (Native::Field<uint32_t>(m_machine, mesh, u"MeshObject") != drawn) // a new one, that nothing has drawn yet
+                    return Native::EngineState::Seen{};
+                const auto [detail, size] = m_drawn ? *m_drawn : std::pair(Read32(drawn + 16), Read32(drawn + 20));
+                return Native::EngineState::Seen{ int32_t(detail + Read32(0x837C0000 + 1676 + 112)), std::bit_cast<float>(size) };
+            };
             try
             {
                 run_native();
@@ -6404,6 +6628,24 @@ namespace
                                 differ_at(Plain(o->path) + "'s " + Plain(m_world.Names().Text(v.name.index)) + (native ? " is there" : " is not there") + " on the native side only");
                             return;
                         }
+                        // Of a bone that the mesh does not ask for the original stores what its memory held before.
+                        if (m_program.Path(v.id) == u"Engine.SkeletalMeshComponent.LocalAtoms" || m_program.Path(v.id) == u"Engine.AnimNode.CachedBoneAtoms")
+                            if (ScriptObject* const mesh = m_program.IsA(o->type->id, m_program.Find(u"Engine.AnimNode")) ? Native::Field<ScriptObject*>(m_machine, *o, u"SkelComponent") : o; mesh && mesh->data)
+                            {
+                                Block original(v);
+                                Import(v, original.data, m_to_guest.at(o) + Guest(v).offset);
+                                const ScriptArray &theirs = As<ScriptArray>(original.data), &ours = As<ScriptArray>(o->data + v.offset), &asked = Native::Field<ScriptArray>(m_machine, *mesh, u"RequiredBones");
+                                if (theirs.count == ours.count)
+                                {
+                                    const size_t one = v.element->element_size;
+                                    for (int32_t bone = 0; bone < ours.count; bone++)
+                                        if (std::find(asked.data, asked.data + asked.count, std::byte(bone)) == asked.data + asked.count)
+                                            std::memcpy(theirs.data + one * size_t(bone), ours.data + one * size_t(bone), one);
+                                    if (!Same(v, original.data, o->data + v.offset))
+                                        differ_at(Plain(o->path) + ":" + Plain(m_world.Names().Text(v.name.index)) + Difference(v, original.data, o->data + v.offset));
+                                    return;
+                                }
+                            }
                         if (m_program.Path(v.id) == u"Engine.DynamicLightEnvironmentComponent.State") // compared below
                         {
                             if (Read32(m_to_guest.at(o) + Guest(v).offset) && !m_engine.surroundings.contains(o))

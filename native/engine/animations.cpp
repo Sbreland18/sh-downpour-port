@@ -1,8 +1,9 @@
 #include "animations.h"
-#include "sequences.h"
+#include "animation_nodes.h"
 #include "sounds.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Native
 {
@@ -10,7 +11,6 @@ namespace Native
     namespace
     {
         constexpr double kTiny = 0x1.5798ee2308c3ap-27, kLittle = 0x1.a36e2eb1c432dp-14; // 1e-8, 1e-4
-        constexpr float kUnseen = 0x1.4f8b58p-17f;                                       // 1e-5: a node that counts less does not count
 
         std::vector<ScriptObject*> All(ScriptMachine& m, ScriptObject& o, const char16_t* list)
         {
@@ -21,13 +21,6 @@ namespace Native
             return all;
         }
         void Empty(ScriptMachine& m, ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), 0); }
-
-        // 824E4288: the pose that a node made last no longer holds
-        void ForgetPose(ScriptMachine& m, ScriptObject& node)
-        {
-            Empty(m, node, u"CachedBoneAtoms");
-            Field<uint8_t>(m, node, u"CachedNumDesiredBones") = 0;
-        }
 
         int32_t LinkFor(ScriptMachine& m, ScriptObject& node, ScriptObject& sequence)
         {
@@ -67,16 +60,6 @@ namespace Native
             ForgetPose(m, node);
             MeetData(m, before);
             MeetData(m, sequence);
-        }
-
-        // 82A90120: how long before its end a sequence is over
-        float EndsBefore(ScriptMachine& m, ScriptObject& node)
-        {
-            if (ScriptObject* sequence = Field<ScriptObject*>(m, node, u"AnimSeq"))
-                for (ScriptObject* data : All(m, *sequence, u"MetaData"))
-                    if (data && Is(m, *data, u"OurGameAnim.AnimMetaData_SetBlendOut"))
-                        return Field<float>(m, *data, u"BlendOutTime");
-            return Field<float>(m, node, u"AnimEndDeltaTime");
         }
 
         // 82A8EF68: a node that comes from one sequence to the next slowly
@@ -197,8 +180,8 @@ namespace Native
             return { one.Get<float>(u"Time"), one.Get<float>(u"Duration"), one.Get<ScriptObject*>(u"Notify") };
         }
 
-        // 824E7430: everything that a sequence sets off on its way
-        void SetOff(ScriptMachine& m, EngineState& state, ScriptObject& node, float way)
+        // 824E7430
+        void Pass(ScriptMachine& m, EngineState& state, ScriptObject& node, float way)
         {
             ScriptObject*& playing = Field<ScriptObject*>(m, node, u"AnimSeq");
             ScriptObject* const sequence = playing;
@@ -227,6 +210,8 @@ namespace Native
                 if (gap < until)
                     until = gap, next = i, at = time;
             }
+            if (back && next < 0)
+                return;
             bool& busy = Field<bool>(m, node, u"bIsIssuingNotifies");
             busy = true;
 
@@ -266,7 +251,7 @@ namespace Native
             to = !(to >= 0.0f) ? 0.0f : !(to < last) ? last : to;
             float& now = Field<float>(m, node, u"CurrentTime");
             if (notifies && to - now != 0.0f && !Field<bool>(m, node, u"bNoNotifies") && !(Field<float>(m, node, u"NodeTotalWeight") < Field<float>(m, node, u"NotifyWeightThreshold")))
-                SetOff(m, state, node, to - now);
+                Pass(m, state, node, to - now);
             now = to;
             sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
             if (!notifies)
@@ -386,6 +371,72 @@ namespace Native
         }
     }
 
+    void ForgetPose(ScriptMachine& m, ScriptObject& node)
+    {
+        Empty(m, node, u"CachedBoneAtoms");
+        Field<uint8_t>(m, node, u"CachedNumDesiredBones") = 0;
+    }
+
+    void SetOff(ScriptMachine& m, EngineState& state, ScriptObject& node, float way) { Pass(m, state, node, way); }
+
+    float EndsBefore(ScriptMachine& m, ScriptObject& node)
+    {
+        if (ScriptObject* sequence = Field<ScriptObject*>(m, node, u"AnimSeq"))
+            for (ScriptObject* data : All(m, *sequence, u"MetaData"))
+                if (data && Is(m, *data, u"OurGameAnim.AnimMetaData_SetBlendOut"))
+                    return Field<float>(m, *data, u"BlendOutTime");
+        return Field<float>(m, node, u"AnimEndDeltaTime");
+    }
+
+    int32_t GroupNamed(ScriptMachine& m, ScriptObject& tree, ScriptName name)
+    {
+        const ScriptArray& groups = Field<ScriptArray>(m, tree, u"AnimGroups");
+        for (int32_t i = 0; i < groups.count && !(name == ScriptName{}); i++)
+            if (InList(m, tree, u"AnimGroups", groups, i).Get<ScriptName>(u"GroupName") == name)
+                return i;
+        return -1;
+    }
+
+    float RateOf(ScriptMachine& m, ScriptObject& node)
+    {
+        ScriptObject *const mesh = Field<ScriptObject*>(m, node, u"SkelComponent"), *const sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+        if (!mesh)
+            throw ScriptError("an animation of no mesh");
+        float rate = Field<float>(m, *mesh, u"GlobalAnimRateScale") * Field<float>(m, node, u"Rate");
+        if (sequence)
+            rate = Field<float>(m, *sequence, u"RateScale") * rate;
+        if (InGroup(m, node))
+            if (ScriptObject* tree = As(m, Field<ScriptObject*>(m, *mesh, u"Animations"), u"Engine.AnimTree"))
+                if (const int32_t group = GroupNamed(m, *tree, Field<ScriptName>(m, node, u"SynchGroupName")); group != -1)
+                    rate = InList(m, *tree, u"AnimGroups", Field<ScriptArray>(m, *tree, u"AnimGroups"), group).Get<float>(u"RateScale") * rate;
+        return rate;
+    }
+    float TimeLeft(ScriptMachine& m, ScriptObject& node)
+    {
+        ScriptObject* const sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+        if (!sequence)
+            return 0.0f;
+        const float now = Field<float>(m, node, u"CurrentTime"), rate = RateOf(m, node), left = Length(m, *sequence) - now;
+        return rate > 0.0f ? (left >= 0.0f ? left : 0.0f) / rate : rate < 0.0f ? -((now >= 0.0f ? now : 0.0f) / rate) : 0.0f;
+    }
+    float PartNow(ScriptMachine& m, ScriptObject& node)
+    {
+        ScriptObject* const sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+        if (!sequence || !(Length(m, *sequence) > 0.0f))
+            return 0.0f;
+        const float part = float(std::fmod(double(Field<float>(m, node, u"CurrentTime") / Length(m, *sequence) - Field<float>(m, node, u"SynchPosOffset")), 1.0));
+        const float at = part >= 0.0f ? part : part + 1.0f;
+        return Field<bool>(m, node, u"bReverseSync") ? 1.0f - at : at;
+    }
+    float PositionAt(ScriptMachine& m, ScriptObject& node, float part)
+    {
+        ScriptObject* const sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+        if (!sequence)
+            return 0.0f;
+        const float own = float(std::fmod(double(Field<float>(m, node, u"SynchPosOffset") + part), 1.0)), at = own >= 0.0f ? own : own + 1.0f; // 824E7FB8
+        return (Field<bool>(m, node, u"bReverseSync") ? 1.0f - at : at) * Length(m, *sequence);
+    }
+
     int32_t LinkOf(ScriptMachine& m, ScriptObject& sequence, ScriptObject& mesh)
     {
         ScriptObject* set = Field<ScriptObject*>(m, sequence, u"Outer");
@@ -419,12 +470,21 @@ namespace Native
 
     void SetSequencePosition(ScriptMachine& m, EngineState& state, ScriptObject& node, float to, bool notifies)
     {
-        const bool custom = Is(m, node, u"OurGameAnim.AnimNodeCustomSequence");
-        if (custom && Field<bool>(m, node, u"bUseBlendingQueue") && Field<ScriptArray>(m, node, u"CustomSequenceQueue").count) // 82A8F780
-            throw NotWritten("a queue of animations");
+        if (!Is(m, node, u"OurGameAnim.AnimNodeCustomSequence"))
+            return SetPlainPosition(m, state, node, to, notifies);
+        // 82A8F780: of several one after the other it is the last
+        const auto with_last = [&](bool keeps) {
+            const ScriptArray& queue = Field<ScriptArray>(m, node, u"CustomSequenceQueue");
+            if (!Field<bool>(m, node, u"bUseBlendingQueue") || !queue.count || Field<bool>(m, node, u"bLooping"))
+                return;
+            const Members last = InList(m, node, u"CustomSequenceQueue", queue, queue.count - 1);
+            for (const char16_t* time : { u"PreviousTime", u"CurrentTime" })
+                (keeps ? last.Get<float>(time) : Field<float>(m, node, time)) = keeps ? Field<float>(m, node, time) : last.Get<float>(time);
+        };
+        with_last(false);
         SetPlainPosition(m, state, node, to, notifies);
-        if (custom)
-            Field<bool>(m, node, u"bKeepPreviousTime") = true;
+        Field<bool>(m, node, u"bKeepPreviousTime") = true;
+        with_last(true);
     }
 
     // 8271C680, 82687CE8, 82548868; 824F76E8: the last channels come first, and what they leave goes to the next and at last to what lies under the slot

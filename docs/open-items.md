@@ -22,6 +22,3 @@
 * **`tools/find_missed_tables.py`** does not know this compiler's jump-table order (docs/recomp-status.md).
 * **Launcher:** what was not tried is in docs/phase7-launcher.md, Limits. Its exe is not signed.
 * **Linux and Steam Deck:** never run there (docs/phase6-linux.md).
-* **Native films:** in the bus level, 7 of 2,421 runs of a film differ in one number: the turn (X) of bone 7 in a stored pose
-  (`AnimNodeSequence.CachedBoneAtoms`) is 0 instead of -0.64. Builds from earlier the same day show it too. Perhaps the pose does not need that bone and the
-  original keeps what was in memory; not proven.

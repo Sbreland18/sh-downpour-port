@@ -15,6 +15,7 @@ namespace Native
     void DetachFrom(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& component); // 826C8AD8: if it is one of the actor's
     void DetachFromAny(ScriptMachine& m, EngineState& state, ScriptObject& component); // 824ABFF0
     void MoveComponent(ScriptMachine& m, EngineState& state, ScriptObject& component); // function 296: its parent is somewhere else now
+    void PlaceComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, const Matrix& parent); // 824ABC68: there from now on
     void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* owner, const Matrix& parent); // 824AC0A8: enters, or what was marked
     Matrix ScaledPlace(const Vector& scale, const Rotator& rotation, const Vector& place); // 82464488
     ScriptObject* SocketNamed(ScriptMachine& m, ScriptObject* mesh, const char16_t* name);  // 8271B7A0: a named point of a mesh with bones
