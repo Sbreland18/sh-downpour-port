@@ -323,6 +323,9 @@ namespace Native
         return request;
     }
 
+    ScriptObject* TakesOrders(ScriptMachine& m, ScriptObject* pawn) { return Controller(m, pawn); }
+    void PassOrder(ScriptMachine& m, ScriptObject& controller, ScriptObject& request) { Pass(m, controller, request); }
+
     void GiveOrder(ScriptMachine& m, ScriptObject& pawn, ScriptObject& request)
     {
         ScriptObject* controller = Controller(m, &pawn);

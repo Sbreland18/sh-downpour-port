@@ -135,7 +135,7 @@ namespace Native
         {
             Field<bool>(m, actor, u"bJustTeleported") = true;
             if (!carried)
-                SetBase(m, actor, nullptr, { 0.0f, 0.0f, 1.0f }, nullptr, {}, true);
+                SetBase(m, state, actor, nullptr, { 0.0f, 0.0f, 1.0f }, nullptr, {}, true);
             for (int32_t i = 0; i < Field<ScriptArray>(m, actor, u"Attached").count; i++)
                 if (ScriptObject* o = reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, actor, u"Attached").data)[i])
                 {
@@ -585,7 +585,7 @@ namespace Native
         const Vector up{ 0.0f, 0.0f, 1.0f };
         if (Field<ScriptObject*>(m, actor, u"Base"))
         {
-            SetBase(m, actor, nullptr, up, nullptr, {}, true);
+            SetBase(m, state, actor, nullptr, up, nullptr, {}, true);
             if (gone())
                 return true;
         }
@@ -593,7 +593,7 @@ namespace Native
         ForList(m, actor, u"Attached", [&](ScriptObject& o) { attached.push_back(&o); });
         for (ScriptObject* o : attached)
             if (Field<ScriptObject*>(m, *o, u"Base") == &actor && !Field<bool>(m, *o, u"bDeleteMe"))
-                SetBase(m, *o, nullptr, up, nullptr, {}, true);
+                SetBase(m, state, *o, nullptr, up, nullptr, {}, true);
         ResizeArray(ElementOf(m, actor, u"Attached"), Field<ScriptArray>(m, actor, u"Attached"), 0);
         if (gone())
             return true;

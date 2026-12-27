@@ -1,5 +1,7 @@
 // How an actor moves by itself, and the actor that it stands on or is fastened to.
 
+#include "components.h"
+#include "poses.h"
 #include "world_checks.h"
 #include "solid_bodies.h"
 
@@ -39,7 +41,7 @@ namespace Native
         }
         const LineHit hit = WorldLine(m, state, &actor, at, { at.x, at.y, at.z - 8.0f }, ActorExtent(m, actor), 0x20DF);
         if (hit.actor != Field<ScriptObject*>(m, actor, u"Base"))
-            SetBase(m, actor, hit.actor, hit.normal, nullptr, {}, true);
+            SetBase(m, state, actor, hit.actor, hit.normal, nullptr, {}, true);
     }
 
     namespace
@@ -65,10 +67,10 @@ namespace Native
             if (!floor || Ignores(m, *floor, actor))
                 FindBase(m, state, actor);
             else if (Field<ScriptObject*>(m, actor, u"Base") != floor)
-                SetBase(m, actor, floor, normal, nullptr, {}, true);
+                SetBase(m, state, actor, floor, normal, nullptr, {}, true);
         }
         else if (to != kInterpolating && Field<ScriptObject*>(m, actor, u"Base"))
-            SetBase(m, actor, nullptr, { 0.0f, 0.0f, 1.0f }, nullptr, {}, true);
+            SetBase(m, state, actor, nullptr, { 0.0f, 0.0f, 1.0f }, nullptr, {}, true);
         if (physics == kNone || physics == kRotating)
             Field<Vector>(m, actor, u"Velocity") = Field<Vector>(m, actor, u"Acceleration") = {};
         if (ScriptObject* volume = Field<ScriptObject*>(m, actor, u"PhysicsVolume"))
@@ -94,6 +96,34 @@ namespace Native
         }
     }
 
+    // The actor goes along with a bone or a named point of a mesh, if that has it.
+    static void StandOnBone(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject& mesh, ScriptName name)
+    {
+        ScriptObject* const shape = Field<ScriptObject*>(m, mesh, u"SkeletalMesh");
+        ScriptObject* const socket = SocketNamed(m, shape, m.World().Names().Text(name).c_str());
+        if (socket)
+            name = Field<ScriptName>(m, *socket, u"BoneName");
+        const bool follows_another = Field<ScriptObject*>(m, mesh, u"ParentAnimComponent");
+        const int32_t bone = shape && !(name == ScriptName{}) && !follows_another ? BoneNamed(state, shape, name) : -1;
+        if (bone == -1 || !Field<bool>(m, mesh, u"bAttached") || !Field<ScriptObject*>(m, mesh, u"Owner"))
+            return;
+        if (socket)
+        {
+            Field<Vector>(m, actor, u"RelativeLocation") = Field<Vector>(m, *socket, u"RelativeLocation");
+            Field<Rotator>(m, actor, u"RelativeRotation") = Field<Rotator>(m, *socket, u"RelativeRotation");
+        }
+        else
+        {
+            Matrix at = BoneInWorld(m, mesh, bone);
+            at.NormalizeAxes();
+            const Matrix relative = Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"Rotation"), Field<Vector>(m, actor, u"Location")) * at.Inverse();
+            Field<Vector>(m, actor, u"RelativeLocation") = { relative.m[3][0], relative.m[3][1], relative.m[3][2] };
+            Field<Rotator>(m, actor, u"RelativeRotation") = relative.ToRotator();
+        }
+        Field<ScriptObject*>(m, actor, u"BaseSkelComponent") = &mesh;
+        Field<ScriptName>(m, actor, u"BaseBoneName") = name;
+    }
+
     // 824A80E8, 824A8CB0, 82744838
     void TurnRelative(ScriptMachine& m, ScriptObject& actor, ScriptObject& base)
     {
@@ -101,7 +131,7 @@ namespace Native
         Field<Rotator>(m, actor, u"RelativeRotation") = (Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"Rotation"), {}) * turned).ToRotator();
     }
 
-    void SetBase(ScriptMachine& m, ScriptObject& actor, ScriptObject* base, const Vector& floor, const ScriptObject* bones, ScriptName bone, bool notify)
+    void SetBase(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject* base, const Vector& floor, ScriptObject* bones, ScriptName bone, bool notify)
     {
         if (Is(m, actor, u"Engine.ProcBuilding")) // 82453938
             throw NotWritten("the base of a building");
@@ -117,10 +147,10 @@ namespace Native
         const auto fixed = [&](ScriptObject& o) { return Field<bool>(m, o, u"bStatic") || !Field<bool>(m, o, u"bMovable"); };
         if (base && fixed(actor) && (!fixed(*base) || Field<bool>(m, *base, u"bDeleteMe")))
             return;
-        if (bones)
-            throw NotWritten("a base with bones");
+        if (bones && Field<ScriptObject*>(m, *bones, u"Owner") != base)
+            return;
         ScriptObject*& current = Field<ScriptObject*>(m, actor, u"Base");
-        if (base == current && !Field<ScriptObject*>(m, actor, u"BaseSkelComponent") && Field<ScriptName>(m, actor, u"BaseBoneName") == bone)
+        if (base == current && Field<ScriptObject*>(m, actor, u"BaseSkelComponent") == bones && Field<ScriptName>(m, actor, u"BaseBoneName") == bone)
             return;
 
         if (current && !Field<bool>(m, *current, u"bWorldGeometry"))
@@ -138,6 +168,8 @@ namespace Native
             const Vector at = Field<Vector>(m, actor, u"Location"), from = Field<Vector>(m, *base, u"Location");
             Field<Vector>(m, actor, u"RelativeLocation") = { at.x - from.x, at.y - from.y, at.z - from.z };
             TurnRelative(m, actor, *base);
+            if (bones)
+                StandOnBone(m, state, actor, *bones, bone);
         }
         if (current && !Field<bool>(m, *current, u"bWorldGeometry"))
         {
@@ -157,8 +189,8 @@ namespace Native
         machine.Register(u"Engine.FluidSurfaceComponent.ApplyForce", [&state](NativeCall& call) { // 828F17D0 keeps it for the waves, which are not written yet
             state.water_pushes.push_back({ call.self, call.Get<Vector>(0), call.Get<float>(1), call.Get<float>(2), call.Get<bool>(3) });
         });
-        machine.Register(u"Engine.Actor.SetBase", [](NativeCall& call) { // 826BEAB8
-            SetBase(call.machine, *call.self, call.Get<ScriptObject*>(0), call.Get(1, Vector{ 0.0f, 0.0f, 1.0f }), call.Get<ScriptObject*>(2), call.Get<ScriptName>(3), true);
+        machine.Register(u"Engine.Actor.SetBase", [&state](NativeCall& call) { // 826BEAB8
+            SetBase(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get(1, Vector{ 0.0f, 0.0f, 1.0f }), call.Get<ScriptObject*>(2), call.Get<ScriptName>(3), true);
         });
     }
 }

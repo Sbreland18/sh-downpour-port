@@ -300,16 +300,6 @@ namespace Native::Persons
 
         // ---- The animations ----
 
-        int32_t ShownChild(ScriptMachine& m, ScriptObject& tree) // the child that a branch shows if its stage went over to it last, or -1
-        {
-            ScriptObject* const stage = As(m, FirstAbove(m, tree), u"OurGameAnim.AnimStageNode");
-            return stage && LastBranch(m, *stage) == &tree ? Field<int32_t>(m, tree, u"ActiveChildIndex") : -1;
-        }
-        bool IsCalled(ScriptMachine& m, ScriptObject& tree, int32_t child, const char16_t* name) // 82A85D68
-        {
-            const Children all(m, tree);
-            return child >= 0 && child < all.Count() && all[child].Get<ScriptName>(u"Name") == Named(m, name);
-        }
         int32_t Find(ScriptMachine& m, ScriptObject& tree, const char16_t* name) { return ChildNamed(m, tree, Named(m, name), false); }
         ScriptObject* SequenceOf(ScriptMachine& m, ScriptObject& tree, const char16_t* child) { return FirstSequence(m, tree, Find(m, tree, child)); }
         bool HasAnimation(ScriptMachine& m, ScriptObject& node) // it looks for it now, if it did not have it before
@@ -764,9 +754,10 @@ namespace Native::Persons
                 PlayOnBranch(m, engine, *branch, 0, 0.0f, true, true, false);
     }
 
-    void TrajectoryHearsOfEnd(ScriptMachine& m, EngineState&, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node) // 82BEC208
+    void TrajectoryHearsOfEnd(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node) // 82BEC208
     {
-        if (!WhoseIs(m, state, u"Engine.Pawn") || &stage != Field<ScriptObject*>(m, state, u"m_AnimStageNode") || !(Field<ScriptName>(m, branch, u"NodeName") == Named(m, u"Trajectory")))
+        const Whose who = WhoseIs(m, state, u"Engine.Pawn");
+        if (!who || &stage != Field<ScriptObject*>(m, state, u"m_AnimStageNode") || !(Field<ScriptName>(m, branch, u"NodeName") == Named(m, u"Trajectory")))
             return;
         const ScriptName which = LinkTo(m, branch, node);
         uint8_t& phase = PhaseOf(m, state);
@@ -775,7 +766,14 @@ namespace Native::Persons
         else if (phase == kLeaves && which == Named(m, u"Leave"))
             phase = kOver;
         else if (phase == kFalls && (which == Named(m, u"FallLeft") || which == Named(m, u"FallRight")))
-            throw NotWritten("somebody who falls off a path and dies"); // function 1448, with 1,000,000 of harm
+        {
+            if (Is(m, *who.person, u"SHGame.SHPawn"))
+                HurtPerson(m, engine, *who.person, [&](const Members& harm) {
+                    harm.Get<ScriptObject*>(u"m_Instigator") = who.person, harm.Get<int32_t>(u"m_Damage") = 1'000'000, harm.Get<Vector>(u"m_Location") = Field<Vector>(m, *who.person, u"Location");
+                    for (const char16_t* without : { u"m_WithoutInjurySound", u"m_WithoutImpactSound", u"m_WithoutParticleEffect" })
+                        harm.Get<bool>(without) = true;
+                });
+        }
     }
 
     bool TrajectoryTakes(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action) // 82BEC430

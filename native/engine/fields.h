@@ -69,7 +69,7 @@ namespace Native
     }
 
     // Steps of the engine that the files of this folder have in common.
-    void SetBase(ScriptMachine& m, ScriptObject& actor, ScriptObject* base, const Vector& floor, const ScriptObject* bones, ScriptName bone, bool notify);
+    void SetBase(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject* base, const Vector& floor, ScriptObject* bones, ScriptName bone, bool notify);
     void TurnRelative(ScriptMachine& m, ScriptObject& actor, ScriptObject& base);            // 824A68E0: how it is turned as its base sees it
     void NameCollisionType(ScriptMachine& m, ScriptObject& first);                                       // 824A57A0
     void FindBase(ScriptMachine& m, EngineState& state, ScriptObject& actor);                            // function 300

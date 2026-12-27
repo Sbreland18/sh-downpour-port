@@ -201,11 +201,6 @@ namespace Native::Persons
         bool IsOneOf(ScriptMachine& m, ScriptName name, const Pair& names) { return name == Named(m, names.first) || name == Named(m, names.second); }
 
         // The child that a branch shows if its stage went over to it last, or -1
-        int32_t ShownChild(ScriptMachine& m, ScriptObject& tree)
-        {
-            ScriptObject* const stage = As(m, FirstAbove(m, tree), u"OurGameAnim.AnimStageNode");
-            return stage && LastBranch(m, *stage) == &tree ? Field<int32_t>(m, tree, u"ActiveChildIndex") : -1;
-        }
         bool IsChild(ScriptMachine& m, ScriptObject& tree, int32_t child) { return child >= 0 && child < Children(m, tree).Count(); }
 
         void PlayIfThere(ScriptMachine& m, EngineState& engine, ScriptObject& tree, int32_t child, float seconds, bool anew, bool exact) // function 472
@@ -610,6 +605,17 @@ namespace Native::Persons
             phase = kGoesOn;
         }
 
+    }
+
+    int32_t ShownChild(ScriptMachine& m, ScriptObject& tree)
+    {
+        ScriptObject* const stage = As(m, FirstAbove(m, tree), u"OurGameAnim.AnimStageNode");
+        return stage && LastBranch(m, *stage) == &tree ? Field<int32_t>(m, tree, u"ActiveChildIndex") : -1;
+    }
+    bool IsCalled(ScriptMachine& m, ScriptObject& tree, int32_t child, const char16_t* name) // 82A85D68
+    {
+        const Children all(m, tree);
+        return child >= 0 && child < all.Count() && all[child].Get<ScriptName>(u"Name") == Named(m, name);
     }
 
     float SwapRadius(ScriptMachine& m, EngineState& engine, ScriptObject& person, float radius)

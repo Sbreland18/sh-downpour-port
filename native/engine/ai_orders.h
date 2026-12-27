@@ -19,6 +19,10 @@ namespace Native
     // Gives a request to a person: their controller passes it on, or it has failed at once. 82C19700
     void GiveOrder(ScriptMachine& m, ScriptObject& pawn, ScriptObject& request);
 
+    // What gives a person orders: their controller, if it is one that takes any (82C1F4A8), or null. And giving it a request: 82C680A0, 82BF7B38
+    ScriptObject* TakesOrders(ScriptMachine& m, ScriptObject* pawn);
+    void PassOrder(ScriptMachine& m, ScriptObject& controller, ScriptObject& request);
+
     // SHGameAI.ScriptControl_Base: 82CDA870, 82CDA9F0 (returns whether all requests are done), 82CDAB20
     void StartOrders(ScriptMachine& m, EngineState& state, ScriptObject& op);
     bool FollowOrders(ScriptMachine& m, ScriptObject& op);

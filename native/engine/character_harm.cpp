@@ -1,6 +1,7 @@
 // SHGame.AnimStateDamage: a character that is hit, falls to the ground and stands up again.
 #include "character_parts.h"
 
+#include "ai_orders.h"
 #include "aims.h"
 #include "animation_nodes.h"
 #include "animation_stages.h"
@@ -504,5 +505,63 @@ namespace Native::Persons
         ScriptObject* const first = mesh ? FirstStage(m, *mesh) : nullptr;
         ScriptObject* const attack = first ? As(m, Field<ScriptObject*>(m, *first, u"m_TransitionState"), u"SHGame.AnimStateAttack") : nullptr;
         return attack && !Field<bool>(m, *attack, u"bAttackFinished");
+    }
+
+    // What a person holds to ward off a blow
+    static ScriptObject* Wards(ScriptMachine& m, ScriptObject& person)
+    {
+        ScriptObject* const hands = Field<ScriptObject*>(m, person, u"m_InventoryController");
+        if (!hands)
+            return nullptr;
+        const ScriptArray& points = Field<ScriptArray>(m, *hands, u"m_AttachPoints");
+        const auto weapon = [&](int32_t i) { return i < points.count ? InList(m, *hands, u"m_AttachPoints", points, i).Get<ScriptObject*>(u"m_Weapon") : nullptr; };
+        ScriptObject* const held = weapon(0);
+        return held || !Is(m, person, u"SHGame.SHPlayerPawn") ? held : weapon(2); // function 1460, 82C3A080: the bare hands
+    }
+
+    void HurtPerson(ScriptMachine& m, EngineState& engine, ScriptObject& person, const std::function<void(const Members&)>& tell)
+    {
+        enum Blow : uint8_t { kFromRight = 3, kFromLeft = 4 }; // m_AttackType
+        ScriptObject* const decides = TakesOrders(m, Field<ScriptObject*>(m, person, u"Controller"));
+        if (!decides)
+            return;
+        ScriptObject& news = *m.MakeObject(m.Program().Find(u"SHGameAI.SHAIDamageInfo"), engine.transient, {}, nullptr);
+        const Members harm = Inside(m, news, u"m_PawnDamageInfo");
+        tell(harm);
+
+        ScriptObject* const by = As(m, harm.Get<ScriptObject*>(u"m_Instigator"), u"Engine.Actor"); // not only a person
+        uint8_t& kind = harm.Get<uint8_t>(u"m_AttackType");
+        harm.Get<uint8_t>(u"m_OriginalAttackType") = kind;
+        if (by && kind != kFromRight && kind != kFromLeft) // nobody has said yet from which side
+        {
+            const Vector from = Field<Vector>(m, *by, u"Location"), at = Field<Vector>(m, person, u"Location");
+            const Vector way = FlatUnit({ from.x - at.x, from.y - at.y, from.z - at.z });
+            const auto right = Matrix::FromRotationAndOrigin(Field<Rotator>(m, person, u"Rotation"), {}).m[1];
+            kind = MulAdd(right[0], way.x, MulAdd(right[2], way.z, right[1] * way.y)) > 0.0f ? kFromRight : kFromLeft;
+        }
+
+        ScriptObject*& type = harm.Get<ScriptObject*>(u"m_DamageType");
+        bool& blocked = harm.Get<bool>(u"m_Blocked");
+        if (ScriptObject* const like = blocked && type ? As(m, m.DefaultObject(type), u"SHGame.SHDamageType") : nullptr)
+        {
+            blocked = false;
+            if (ScriptObject* const weapon = Field<bool>(m, *like, u"CanBeBlocked") ? Wards(m, person) : nullptr)
+            {
+                ScriptObject* const spec = Field<ScriptObject*>(m, *weapon, u"m_WeaponSpec");
+                if (!spec)
+                    throw ScriptError("a weapon that nothing is known of");
+                const Members block = Inside(m, *spec, u"m_15Block");
+                float rest = 1.0f - block.Get<float>(u"m_Reduction");
+                rest = rest < 0.0f ? 0.0f : rest < 1.0f ? rest : 1.0f;
+                int32_t& points = harm.Get<int32_t>(u"m_Damage");
+                points = WholeNumber(float(std::floor(double(MulAdd(float(points), rest, 0.5f)))));
+                harm.Get<int32_t>(u"m_Reaction") = block.Get<uint8_t>(u"m_Quality") != 1;
+                harm.Get<int32_t>(u"m_WearOut") = block.Get<int32_t>(u"m_WearOut");
+                type = nullptr, blocked = true;
+            }
+        }
+        ScriptObject& request = *m.MakeObject(m.Program().Find(u"SHGameAI.SHAIServiceRequestDamage"), engine.transient, {}, nullptr);
+        Field<ScriptObject*>(m, request, u"m_DamageInfo") = &news;
+        PassOrder(m, *decides, request);
     }
 }

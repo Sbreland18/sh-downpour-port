@@ -151,15 +151,16 @@ namespace Native
             }
             return nullptr;
         }
-        std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child)
+        std::vector<ScriptObject*> NodesBelowChild(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls)
         {
             const Children children(m, branch);
             if (child < 0 || child >= children.Count() || !children.Node(child))
                 return {};
             std::vector<ScriptObject*> all = NodesBelow(m, children.Node(child));
-            std::erase_if(all, [&](ScriptObject* one) { return !Is(m, *one, u"Engine.AnimNodeSequence"); });
+            std::erase_if(all, [&](ScriptObject* one) { return !Is(m, *one, cls); });
             return all;
         }
+        std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child) { return NodesBelowChild(m, branch, child, u"Engine.AnimNodeSequence"); }
 
         void StopIgnoring(ScriptMachine& m, ScriptObject& mesh, const ScriptObject& actor)
         {
@@ -221,6 +222,7 @@ namespace Native
                 { u"SHGame.AnimStateLocomotionStyle", EnterLocomotionStyle, TickLocomotionStyle, LeaveLocomotionStyle, LocomotionStyleHearsOfEnd, LocomotionStyleTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 3; } }, // 823D2EE8
                 { u"SHGame.AnimStateActionPoint", EnterActionPoint, TickActionPoint, LeaveActionPoint, ActionPointHearsOfEnd, ActionPointTakes, ActionPointForbids },
                 { u"SHGame.AnimStateTrajectory", EnterTrajectory, TickTrajectory, LeaveTrajectory, TrajectoryHearsOfEnd, TrajectoryTakes, TrajectoryForbids, nullptr },
+                { u"SHGame.AnimStateRide", EnterRide, TickRide, LeaveRide, RideHearsOfEnd, RideTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 4096; }, nullptr }, // 82BE22A8
                 { u"SHGame.AnimStateFire", EnterFire, TickFire, LeaveFire, FireHearsOfEnd, FireTakes, FireForbids, u"bAttackFinished" },
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
@@ -765,7 +767,7 @@ namespace Native
             Stand,
             Move,
             Block,
-            Act, // one of those that a person leaves again
+            Act, // one of those that a person leaves again, and a ride
         };
         Kind KindOf(ScriptMachine& m, ScriptObject& state)
         {
@@ -858,6 +860,8 @@ namespace Native
             const Kind kind = KindOf(m, state);
             if (kind == Kind::Block && BlockKeeps(m, state, action))
                 return false; // the original says so, though the turn will be made
+            if (kind == Kind::Act && ActOf(m, state)->takes(m, engine, state, action)) // on a ride
+                return true;
             if (action && (kind == Kind::Stand || kind == Kind::Move) && Is(m, *action, u"SHGame.PawnActionSetLocomotionStyle"))
             {
                 if (ScriptObject* mesh = TitleMesh(m, WhoseIs(m, state).mesh))

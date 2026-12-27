@@ -3,6 +3,7 @@
 
 #include "films.h"
 #include "components.h"
+#include "animation_keys.h"
 #include "animations.h"
 #include "poses.h"
 #include "scalar_math.h"
@@ -1343,8 +1344,7 @@ namespace Native::Steps
                     {
                         const ScriptName wanted = Field<ScriptName>(m, *v, u"FindVarName");
                         VariablesNamed(m, *root, wanted, true, found);
-                        ScriptObject* first = state.levels.empty() ? nullptr : state.levels[0].object;
-                        const std::vector<ScriptObject*> graphs = first ? All(m, *first, u"GameSequences") : std::vector<ScriptObject*>{};
+                        const std::vector<ScriptObject*> graphs = state.levels.empty() ? std::vector<ScriptObject*>{} : state.levels[0].graphs;
                         if (!graphs.empty() && graphs[0] && graphs[0] != root)
                             VariablesNamed(m, *graphs[0], wanted, true, found);
                     }
@@ -1496,20 +1496,6 @@ namespace Native::Steps
             }
             Field<float>(m, film, u"PrevPlaybackTime") = 0.0f;
             ListCuts(m, film);
-        }
-
-        // 825D6650
-        ScriptObject* InstanceFor(ScriptMachine& m, ScriptObject& film, ScriptObject& actor)
-        {
-            if (!Flag(m, actor, u"bDeleteMe"))
-                for (ScriptObject* group : All(m, film, u"GroupInst"))
-                {
-                    if (Is(m, *group, u"Engine.InterpGroupInstAI")) // 825E78B8
-                        throw NotWritten("a film with people");
-                    if (Field<ScriptObject*>(m, *group, u"GroupActor") == &actor)
-                        return group;
-                }
-            return nullptr;
         }
 
         void UpdateCopy(ScriptMachine& m, ScriptObject& film) // 825EB380
@@ -1804,6 +1790,53 @@ namespace Native::Steps
 
     void PlayGroup(ScriptMachine& m, EngineState& state, ScriptObject& group, ScriptObject& definition, ScriptObject* actor) { StartGroup(m, state, group, definition, actor); }
     void HaltGroup(ScriptMachine& m, EngineState& state, ScriptObject& group) { EndGroup(m, state, group); }
+
+    ScriptObject* InstanceFor(ScriptMachine& m, ScriptObject& film, ScriptObject& actor)
+    {
+        if (!Flag(m, actor, u"bDeleteMe"))
+            for (ScriptObject* group : All(m, film, u"GroupInst"))
+            {
+                if (Is(m, *group, u"Engine.InterpGroupInstAI")) // 825E78B8
+                    throw NotWritten("a film with people");
+                if (Field<ScriptObject*>(m, *group, u"GroupActor") == &actor)
+                    return group;
+            }
+        return nullptr;
+    }
+
+    bool BoneInFilm(ScriptMachine& m, const std::vector<ScriptObject*>& tracks, float time, ScriptName bone, bool raw, BoneAtom& at)
+    {
+        for (ScriptObject* track : tracks)
+        {
+            if (!track)
+                throw ScriptError("a film without one of its tracks");
+            const std::vector<Clip> clips = ClipsOf(m, *track);
+            const int32_t which = ClipAt(clips, time);
+            if (which == -1)
+                continue;
+            const Clip& clip = clips[size_t(which)];
+            ScriptObject* const group = OuterOf(m, *track);
+            ScriptObject* const sequence = group ? SequenceNamed(m, Field<ScriptArray>(m, *group, u"GroupAnimSets"), clip.name) : nullptr;
+            if (!sequence)
+                continue;
+            const float moment = MulAdd(time - clip.time, clip.rate, clip.start);
+            if (moment < 0.0f || moment > Field<float>(m, *sequence, u"SequenceLength") - clip.end)
+                continue;
+            ScriptObject* const set = OuterOf(m, *sequence);
+            if (!set)
+                throw ScriptError("a sequence of no set");
+            const ScriptArray& names = Field<ScriptArray>(m, *set, u"TrackBoneNames");
+            const ScriptName* const first = reinterpret_cast<const ScriptName*>(names.data);
+            const ScriptName* const found = std::find(first, first + names.count, bone);
+            if (found == first + names.count)
+                continue;
+            if (raw)
+                throw NotWritten("a film with an animation that is not compressed");
+            at = AnimationKeys(m, *sequence).At(int32_t(found - first), moment, false);
+            return true;
+        }
+        return false;
+    }
 
     int32_t CameraPoints(ScriptMachine& m, ScriptObject& track) { return CurveOf<Vector>(m, track, u"PosTrack").points.count; }
     float CameraPointTime(ScriptMachine& m, ScriptObject& track, int32_t i)

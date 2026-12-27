@@ -273,7 +273,13 @@ namespace
                 passes(f, 0.2f);
                 Expect(phase(f) == kFalls && shows(f, right ? kFallRight : kFallLeft, 0.2f) && yes(*f.view, u"bOnDeath") && real(*f.view, u"TraceTime") == 2 && Persons::TrajectoryForbids(machine, *f.state) == (4160 | 272 | 512 | 1024), "and falls after a while");
                 passes(f, 0.2f);
-                Expect(phase(f) == kFalls && fails([&] { ends(f.p(), *f.p().body, f.ways, right ? kFallRight : kFallLeft); }, "falls off a path"), "to death");
+                ScriptObject& input = told_of_harm(f.p());
+                ends(f.p(), *f.p().body, f.ways, right ? kFallRight : kFallLeft);
+                Expect(phase(f) == kFalls && list(input, u"m_OtherRequests").count == 1, "to death");
+                const Members harm = harm_in(input, 0);
+                Expect(harm.Get<int32_t>(u"m_Damage") == 1'000'000 && harm.Get<ScriptObject*>(u"m_Instigator") == f.p().person && harm.Get<Vector>(u"m_Location") == place(f) && !harm.Get<ScriptObject*>(u"m_DamageType") && harm.Get<bool>(u"m_WithoutInjurySound") &&
+                           harm.Get<bool>(u"m_WithoutImpactSound") && harm.Get<bool>(u"m_WithoutParticleEffect") && !harm.Get<bool>(u"m_WithoutHUDEffect") && !harm.Get<bool>(u"m_Blocked"),
+                       "without a sound");
                 phase(f) = kDies, yes(*f.state, u"bDisableLeftHandIK") = yes(*f.state, u"bDisableItemAdditiveAnim") = false;
                 Expect(Persons::TrajectoryForbids(machine, *f.state) == (4160 | 400), "which is not much to do");
             }
