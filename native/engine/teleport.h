@@ -5,5 +5,6 @@
 
 namespace Native
 {
+    void PutAt(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place); // 82B360A0, whatever is there
     void TeleportActors(ScriptMachine& m, EngineState& state, ScriptObject& op); // the step SHGame.SeqAct_SHTeleport: 82C0F290
 }

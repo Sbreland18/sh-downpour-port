@@ -1321,8 +1321,8 @@ namespace Native
             how.lasts = call.Get(8, 0.0f);
             Play(call.machine, state, *call.self, call.Get<ScriptObject*>(0, nullptr), call.Get<ScriptObject*>(1, nullptr), how);
         });
-        machine.Register(u"SHGame.SHPlayerCamera.InternalProcessViewRotation", [](NativeCall& call) { // 82B3D8D0
-            TurnCamera(call.machine, *call.self, call.Get<float>(0, 0.0f), call.Get<Rotator>(1), call.Get<Rotator>(2));
+        machine.Register(u"SHGame.SHPlayerCamera.InternalProcessViewRotation", [&state](NativeCall& call) { // 82B3D8D0
+            TurnCamera(call.machine, state, *call.self, call.Get<float>(0, 0.0f), call.Get<Rotator>(1), call.Get<Rotator>(2));
         });
         machine.Register(u"Engine.CameraAnimInst.Update", [playing](NativeCall& call) { // 82595680
             Playing how = playing(call, 0);

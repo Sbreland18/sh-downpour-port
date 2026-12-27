@@ -2124,10 +2124,16 @@ functions = [
     "82B4A430", # in a fight
     "82B4D308", # while the player walks
     "82B49528", # any other way to look
+    "82B4CAA0", # through a door that is ajar
+    "82B4CBE0", # from a fixed place
+    "82B51EB0", # while the player pushes something
+    "82B52690", # on a track
+    "82B439C0", # a level's camera that the sticks turn
+    "82B44F60", # one sound begins unless it plays, and the other one ends
 ]
 # Partly: a frame of the player's controls (82BF7418, 826073C8, with what listens to the keys, 827C1790) and body (82C13430, 82C184E8, 82C24820), hints
 # for the keys (82C67F78), what somebody does and has in the hands (82C13A38, 82AF1168, 82AF1590), pictures at the edges (82C314B0, 82C511A0), noises
-# (8267DF78), and the camera's turn (82B462E8), which stops at doors, pushed things, on tracks and for a level's camera that the sticks turn.
+# (8267DF78), and the camera's turn (82B462E8), which stops only at the makers' own camera.
 
 [[subsystem]]
 name = "What the game counts"

@@ -3,8 +3,11 @@
 
 #include "player_camera.h"
 #include "aims.h"
+#include "components.h"
 #include "scalar_math.h"
 #include "sequences.h"
+#include "sounds.h"
+#include "teleport.h"
 
 #include <algorithm>
 #include <cmath>
@@ -60,13 +63,59 @@ namespace Native
             return player ? m.Use(Field<ScriptObject*>(m, *player, u"Pawn")) : nullptr;
         }
 
-        // 82B494C8, function 324: what the sticks ask for, by the speeds of a way to look, added to how it is turned
+        // 82B494C8, function 324: what the sticks ask for, by the speeds of a way to look
+        Rotator AskedOf(ScriptMachine& m, ScriptObject& mode, const Rotator& input)
+        {
+            return { WholeNumber(Field<float>(m, mode, u"VerticalSpeedRate") * float(input.pitch)), WholeNumber(float(input.yaw) * Field<float>(m, mode, u"HorizontalSpeedRate")), input.roll };
+        }
+        Rotator Sum(const Rotator& a, const Rotator& b) { return { Plus(a.pitch, b.pitch), Plus(a.yaw, b.yaw), Plus(a.roll, b.roll) }; }
         void AddTurn(ScriptMachine& m, ScriptObject& mode, const Rotator& input)
         {
             Rotator& now = Field<Rotator>(m, mode, u"Rotation");
-            now.pitch = Plus(WholeNumber(Field<float>(m, mode, u"VerticalSpeedRate") * float(input.pitch)), now.pitch);
-            now.yaw = Plus(WholeNumber(float(input.yaw) * Field<float>(m, mode, u"HorizontalSpeedRate")), now.yaw);
-            now.roll = Plus(input.roll, now.roll);
+            now = Sum(now, AskedOf(m, mode, input));
+        }
+        // An angle within two limits in degrees; the lower one counts if they are the wrong way round
+        int32_t Within(ScriptMachine& m, ScriptObject& mode, int32_t angle, const char16_t* most, const char16_t* least)
+        {
+            return std::max(std::min(angle, WholeNumber(Field<float>(m, mode, most) * kUnits)), WholeNumber(Field<float>(m, mode, least) * kUnits));
+        }
+        void TurnWithin(ScriptMachine& m, ScriptObject& mode, Rotator& now, const Rotator& by)
+        {
+            now.pitch = Within(m, mode, Plus(now.pitch, by.pitch), u"AngleUpLimit", u"AngleDownLimit");
+            now.yaw = Within(m, mode, Plus(now.yaw, by.yaw), u"AngleRightLimit", u"AngleLeftLimit");
+        }
+
+        // 82B4CAA0: through a door that is ajar
+        void TurnAtDoor(ScriptMachine& m, ScriptObject& mode, const Rotator& input)
+        {
+            Rotator& own = Field<Rotator>(m, mode, u"LocalRotation");
+            TurnWithin(m, mode, own, input);
+            Field<Rotator>(m, mode, u"Rotation") = Sum(Field<Rotator>(m, mode, u"CameraRotation"), own);
+        }
+
+        // 82B51EB0: while the player pushes something. Without the sticks the view soon goes back to straight ahead.
+        void TurnAtPushed(ScriptMachine& m, ScriptObject& mode, float seconds, const Rotator& input)
+        {
+            Rotator& own = Field<Rotator>(m, mode, u"LocalRotation");
+            TurnWithin(m, mode, own, AskedOf(m, mode, input));
+            ScriptObject* const camera = m.Use(Field<ScriptObject*>(m, mode, u"Camera"));
+            if (!camera)
+                throw ScriptError("a way to look without its camera");
+            if (ScriptObject* body = PlayersBody(m, *camera))
+                Field<Rotator>(m, mode, u"Rotation") = { 0, Field<Rotator>(m, *body, u"Rotation").yaw, 0 };
+            float& wait = Field<float>(m, mode, u"LocalRotationZeroTimer");
+            if (input.pitch != 0 || input.yaw != 0)
+            {
+                wait = 0.75f;
+                return;
+            }
+            wait -= seconds;
+            if (!(wait < kNothing))
+                return;
+            wait = 0.0f;
+            const float left = 1.0f - (seconds < 0.5f ? seconds * 2.0f : 1.0f);
+            const auto back = [&](int32_t angle) { return WholeNumber(float(angle) * kDegrees * left * kUnits); };
+            own.pitch = back(own.pitch), own.yaw = back(own.yaw);
         }
 
         // 82B4DFE8: around the player. Somebody who walks to a side turns the view there slowly, unless the player turns it.
@@ -76,8 +125,7 @@ namespace Native
             Rotator& now = Field<Rotator>(m, mode, u"Rotation");
             Field<Rotator>(m, mode, u"PrevRotation") = now;
             AddTurn(m, mode, input);
-            now.pitch = std::min(now.pitch, WholeNumber(f(u"AngleUpLimit") * kUnits));
-            now.pitch = std::max(now.pitch, WholeNumber(f(u"AngleDownLimit") * kUnits));
+            now.pitch = Within(m, mode, now.pitch, u"AngleUpLimit", u"AngleDownLimit");
             if (!Field<bool>(m, mode, u"bAllowInputRotation"))
                 return;
             ScriptObject* const camera = m.Use(Field<ScriptObject*>(m, mode, u"Camera"));
@@ -165,18 +213,117 @@ namespace Native
             for (const char16_t* still : { u"SHGame.CameraModeDeath", u"SHGame.CameraModeFixedEye", u"SHGame.CameraModeLinked", u"SHGame.CameraModePath", u"SHGame.CameraModeReverse" }) // 82A0BD40
                 if (Is(m, mode, still))
                     return;
-            for (const char16_t* other : { u"SHGame.CameraModeDoorExt", u"SHGame.CameraModeFixed" }) // 82B4CAA0, 82B4CBE0, 82B51EB0, 82B52690
-                if (Is(m, mode, other))
-                    throw NotWritten("how the sticks turn the camera at a door, at a pushed thing or on a track");
+            if (Is(m, mode, u"SHGame.CameraModeDoorExt"))
+                return TurnAtDoor(m, mode, input);
+            if (Is(m, mode, u"SHGame.CameraModePushObject"))
+                return TurnAtPushed(m, mode, seconds, input);
+            if (Is(m, mode, u"SHGame.CameraModeTrajectory")) // 82B52690
+                return TurnWithin(m, mode, Field<Rotator>(m, mode, u"LocalRotation"), AskedOf(m, mode, input));
+            if (Is(m, mode, u"SHGame.CameraModeFixed")) // 82B4CBE0
+            {
+                Rotator& now = Field<Rotator>(m, mode, u"Rotation");
+                const Rotator by = AskedOf(m, mode, input);
+                now.pitch = Within(m, mode, Plus(now.pitch, by.pitch), u"AngleUpLimit", u"AngleDownLimit"), now.yaw = Plus(now.yaw, by.yaw);
+                return;
+            }
             AddTurn(m, mode, input); // 82B49528
         }
 
         // Function 312, 82B495A0: a way to look only counts for the turn to the sides
-        Rotator TurnedBy(ScriptMachine& m, ScriptObject& mode) { return { 0, Field<Rotator>(m, mode, u"Rotation").yaw, 0 }; }
+        Rotator TurnedBy(ScriptMachine& m, ScriptObject& mode)
+        {
+            if (Is(m, mode, u"SHGame.CameraModeTrajectory")) // 82B527A0: as the body is
+            {
+                ScriptObject* const camera = m.Use(Field<ScriptObject*>(m, mode, u"Camera"));
+                if (!camera)
+                    throw ScriptError("a way to look without its camera");
+                if (ScriptObject* body = PlayersBody(m, *camera))
+                    return { 0, Field<Rotator>(m, *body, u"Rotation").yaw, 0 };
+            }
+            return { 0, Field<Rotator>(m, mode, u"Rotation").yaw, 0 };
+        }
+
+        // 82B44F60: one sound begins unless it plays, and the other one ends. 82B439C0 has the second part four times.
+        void Quiet(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* name)
+        {
+            ScriptObject* const sound = m.Use(Field<ScriptObject*>(m, actor, name));
+            if (sound && Field<ScriptObject*>(m, *sound, u"SoundCue") && Field<bool>(m, *sound, u"bWasPlaying") && !Field<bool>(m, *sound, u"bFinished") &&
+                !(Field<float>(m, *sound, u"PlaybackTime") < Field<float>(m, *sound, u"FadeOutStopTime")))
+                FadeSoundOut(m, state, *sound, Field<float>(m, actor, u"AudioComponent_FadeOutTime"), 0.0f);
+        }
+        void Heard(ScriptMachine& m, EngineState& state, ScriptObject& actor, int32_t way, const char16_t* more, const char16_t* less)
+        {
+            if (way == 0)
+                return Quiet(m, state, actor, more), Quiet(m, state, actor, less);
+            ScriptObject* const sound = m.Use(Field<ScriptObject*>(m, actor, way > 0 ? more : less));
+            if (sound && Field<ScriptObject*>(m, *sound, u"SoundCue") && !(Field<bool>(m, *sound, u"bWasPlaying") && !Field<bool>(m, *sound, u"bFinished") &&
+                                                                         Field<float>(m, *sound, u"PlaybackTime") > Field<float>(m, *sound, u"FadeOutStopTime")))
+                FadeSoundIn(m, state, *sound, Field<float>(m, actor, u"AudioComponent_FadeInTime"), 1.0f);
+            Quiet(m, state, actor, way > 0 ? less : more);
+        }
+
+        // Function 888 of a level's camera, 82B439C0: the sticks turn it within its limits, and something else along with it, such as a searchlight
+        void TurnLevelsCamera(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Rotator& input)
+        {
+            if (!Field<bool>(m, actor, u"bRotationControlledByPlayerCamera"))
+                return;
+            struct Names
+            {
+                const char16_t *now, *up, *down, *right, *left, *vertical, *horizontal;
+            };
+            const auto turn = [&](const Names& n) {
+                const auto f = [&](const char16_t* name) { return Field<float>(m, actor, name); };
+                Rotator& now = Field<Rotator>(m, actor, n.now);
+                const Rotator was = now;
+                const Rotator to = Near(Sum(was, { WholeNumber(f(n.vertical) * float(input.pitch)), WholeNumber(f(n.horizontal) * float(input.yaw)), input.roll }));
+                const auto within = [&](int32_t angle, float least, float most) {
+                    const float a = float(angle) * kDegrees;
+                    return WholeNumber((a < least ? least : a < most ? a : most) * kUnits);
+                };
+                now = { within(to.pitch, f(n.down), f(n.up)), within(to.yaw, f(n.left), f(n.right)), to.roll };
+                return Less(now, was);
+            };
+            const Rotator by = turn({ u"LocalRotation", u"AngleUpLimit", u"AngleDownLimit", u"AngleRightLimit", u"AngleLeftLimit", u"VerticalSpeedRate", u"HorizontalSpeedRate" });
+            const auto of = [](const Rotator& r) { return Matrix::FromRotationAndOrigin(r, {}); };
+            Rotator to = Field<Rotator>(m, actor, u"Rotation");
+            if (ScriptObject* base = m.Use(Field<ScriptObject*>(m, actor, u"Base")))
+            {
+                const Matrix below = of(Field<Rotator>(m, *base, u"Rotation"));
+                if (Field<bool>(m, actor, u"bHardAttach"))
+                {
+                    Rotator& on_it = Field<Rotator>(m, actor, u"RelativeRotation");
+                    on_it = Near(Sum(on_it, by));
+                    to = (of(on_it) * below).ToRotator();
+                }
+                else
+                    to = (of(Sum((of(to) * below.Inverse()).ToRotator(), by)) * below).ToRotator();
+            }
+            else
+                to = Sum(to, by);
+            MoveActor(m, state, actor, {}, to);
+            if (ScriptObject* led = m.Use(Field<ScriptObject*>(m, actor, u"ControlledActor")))
+            {
+                const Rotator with = turn({ u"ControlledActorRotation", u"ControlledActorAngleUpLimit", u"ControlledActorAngleDownLimit", u"ControlledActorAngleRightLimit", u"ControlledActorAngleLeftLimit",
+                                            u"ControlledActorVerticalSpeedRate", u"ControlledActorHorizontalSpeedRate" });
+                MoveActor(m, state, *led, {}, Sum(Field<Rotator>(m, *led, u"Rotation"), with));
+                led = m.Use(Field<ScriptObject*>(m, actor, u"ControlledActor"));
+                if (Field<bool>(m, actor, u"bAttachCameraToControlledActor"))
+                {
+                    if (!led)
+                        throw ScriptError("a camera on nothing");
+                    const Matrix a = ActorToWorld(m, *led);
+                    const Vector at = Field<Vector>(m, actor, u"LocalOffsetToControlledActor");
+                    const auto one = [&](size_t i) { return MulAdd(at.x, a.m[0][i], MulAdd(a.m[2][i], at.z, a.m[1][i] * at.y)) + a.m[3][i]; };
+                    PutAt(m, state, actor, { one(0), one(1), one(2) });
+                }
+            }
+            Heard(m, state, actor, by.yaw, u"AudioComponent_TurnRight", u"AudioComponent_TurnLeft");
+            Heard(m, state, actor, by.pitch, u"AudioComponent_TurnUp", u"AudioComponent_TurnDown");
+        }
     }
 
     // 82B462E8
-    void TurnCamera(ScriptMachine& m, ScriptObject& camera, float seconds, Rotator& view, Rotator& input)
+    void TurnCamera(ScriptMachine& m, EngineState& state, ScriptObject& camera, float seconds, Rotator& view, Rotator& input)
     {
         int32_t& tag = Field<int32_t>(m, camera, u"UpdateTag");
         tag = Plus(tag, 1);
@@ -222,8 +369,8 @@ namespace Native
             ScriptObject* const actor = m.Use(blend.Get<ScriptObject*>(u"CameraActor"));
             if (!actor)
                 continue;
-            if (Is(m, *actor, u"SHGame.SHCameraActor") && Field<bool>(m, *actor, u"bRotationControlledByPlayerCamera")) // 82B439C0
-                throw NotWritten("a level's camera that the sticks turn");
+            if (Is(m, *actor, u"SHGame.SHCameraActor"))
+                TurnLevelsCamera(m, state, *actor, input);
             if (blend.Get<bool>(u"bCinematicMode"))
                 continue;
             view = Blend(view, LookFromEyes(m, *actor, {}), blend.Get<float>(u"Weight"));

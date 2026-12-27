@@ -109,11 +109,6 @@ namespace Native
             if (ScriptObject* mesh = Is(m, actor, u"Engine.Pawn") ? As(m, Field<ScriptObject*>(m, actor, u"Mesh"), u"OurGameAnim.AnimSkelMeshComponent") : nullptr)
                 PutInPlace(m, state, *mesh);
         }
-        void PutAt(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place)
-        {
-            PutActor(m, state, actor, place, true, true); // 82B360A0: li r7,1 / li r8,1. Whatever is there, and with what it stands on.
-            MeshFollows(m, state, actor);
-        }
         void TurnTo(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Rotator& turned)
         {
             MoveActor(m, state, actor, {}, turned);
@@ -200,6 +195,12 @@ namespace Native
             }
             Tell(m, state, actor, by, turn, halt);
         }
+    }
+
+    void PutAt(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place)
+    {
+        PutActor(m, state, actor, place, true, true); // 82B360A0: li r7,1 / li r8,1. Whatever is there, and with what it stands on.
+        MeshFollows(m, state, actor);
     }
 
     void TeleportActors(ScriptMachine& m, EngineState& state, ScriptObject& op)
