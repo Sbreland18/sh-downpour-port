@@ -5149,6 +5149,7 @@ namespace
 
         // Makes up what the nodes of a mesh's animation tree know, and what its person does.
         std::map<Native::DefinitionId, std::vector<ScriptObject*>> m_actions; // of each class
+        std::vector<ScriptObject*> m_uses; // SHGame.SHInteraction: what somebody does with a thing
         void ShakeMesh(ScriptObject& mesh, uint32_t round, std::vector<Put>& puts, uint32_t drawn)
         {
             const auto is = [&](const ScriptObject& o, const char16_t* cls) { return m_program.IsA(o.type->id, m_program.Find(cls)); };
@@ -5344,7 +5345,7 @@ namespace
         {
             ScriptObject *action = nullptr, *stage = nullptr, *branch = nullptr, *node = nullptr; // what is asked of a person, and an animation that is over
             ScriptObject* attack = nullptr; // a state that moves its person after all else
-            bool with_bones = false;
+            bool with_bones = false, at_door = false;
             std::vector<std::pair<ScriptObject*, ScriptObject*>> brought; // states, and the actions whose animation sets they play
             std::string told;
         };
@@ -5374,8 +5375,14 @@ namespace
             };
             if (m_actions.empty())
                 for (const auto& [address, object] : m_by_address)
-                    if (object->type && m_to_guest.contains(object) && m_to_guest.at(object) == address && is(*object, u"OurGameFramework.ActorAction"))
+                {
+                    if (!object->type || !m_to_guest.contains(object) || m_to_guest.at(object) != address)
+                        continue;
+                    if (is(*object, u"OurGameFramework.ActorAction"))
                         m_actions[object->type->id].push_back(object);
+                    else if (is(*object, u"SHGame.SHInteraction"))
+                        m_uses.push_back(object);
+                }
             const auto any_action = [&](const char16_t* cls) -> ScriptObject* {
                 std::vector<const std::vector<ScriptObject*>*> all;
                 for (const auto& [type, objects] : m_actions)
@@ -5458,6 +5465,25 @@ namespace
                         As<std::u16string>(put(*one, text)) = Native::Inside(m_machine, *field(*item, u"m_Definition"), u"m_Data").Get<std::u16string>(u"m_ID");
                     else
                         As<std::u16string>(put(*one, text)) = m_world.Names().Text(weapon_name());
+                if (is(*one, u"SHGame.PawnActionInteraction"))
+                {
+                    const auto& doors = m_live[m_program.Find(u"SHGame.Door")];
+                    if (m_uses.empty() || doors.empty())
+                        return nullptr;
+                    ScriptObject& use = *m_machine.Use(m_uses[Pick(uint32_t(m_uses.size()))]);
+                    As<ScriptObject*>(put(*one, u"m_Desc")) = &use;
+                    ScriptObject& door = *m_machine.Use(As<ScriptObject*>(put(use, u"m_Target")) = doors[Pick(uint32_t(doors.size()))]);
+                    As<uint8_t>(put(door, u"LockState")) = uint8_t(Pick(4) ? 1 : 0);
+                    if (Pick(2)) // the person is there already
+                        As<Native::Vector>(put(person, u"Location")) = Native::Field<Native::Vector>(m_machine, door, u"Location") + way_to(90.0f) + Native::Vector{ 0.0f, 0.0f, 90.0f };
+                    As<Native::Vector>(put(*one, u"m_StartPos")) = Native::Field<Native::Vector>(m_machine, person, u"Location") + way_to(60.0f) + Native::Vector{ 0.0f, 0.0f, -80.0f };
+                    As<Native::Vector>(put(*one, u"m_StartDir")) = direction();
+                    for (const char16_t* kind : { u"m_OpenType", u"m_CloseType" })
+                        if (one->type->by_name.contains({ m_world.Names().Index(kind), 0 }))
+                            As<uint8_t>(put(*one, kind)) = uint8_t(Pick(6) ? 1 + Pick(2) : 0);
+                }
+                if (is(*one, u"SHGame.PawnActionPeek"))
+                    As<float>(put(*one, u"m_Progress")) = part();
                 if (is(*one, u"SHGame.PawnActionSwapItem"))
                     As<bool>(put(*one, u"m_Instant")) = Pick(3) == 0;
                 if (is(*one, u"SHGame.PawnActionReload"))
@@ -5522,8 +5548,9 @@ namespace
                 }
                 return one;
             };
+            static constexpr const char16_t* kDoorActions[] = { u"SHGame.PawnActionOpen", u"SHGame.PawnActionClose", u"SHGame.PawnActionPeek", u"SHGame.PawnActionCheck" };
             const auto likely_action = [&](const char16_t* only = nullptr) -> ScriptObject* {
-                static constexpr const char16_t* kLikely[] = { u"SHGame.PawnActionTurn", u"SHGame.PawnActionBlockStart", u"SHGame.PawnActionAttackStandard", u"SHGame.PawnActionSetLocomotionStyle", u"SHGame.PawnActionMove",
+                static constexpr const char16_t* kLikely[] = { u"SHGame.PawnActionOpen", u"SHGame.PawnActionClose", u"SHGame.PawnActionCheck", u"SHGame.PawnActionPeek", u"SHGame.PawnActionTurn", u"SHGame.PawnActionBlockStart", u"SHGame.PawnActionAttackStandard", u"SHGame.PawnActionSetLocomotionStyle", u"SHGame.PawnActionMove",
                                                                u"SHGame.PawnActionStand", u"SHGame.PawnActionLookAt", u"SHGame.PawnActionDamage", u"SHGame.PawnActionStartCloseCombat", u"SHGame.PawnActionExternalControlStart",
                                                                u"SHGame.PawnActionExternalControlStop", u"SHGame.PawnActionEquipInstant", u"SHGame.PawnActionWeaponChanged", u"SHGame.PawnActionReload",
                                                                u"SHGame.PawnActionDrop", u"SHGame.PawnActionStartStun", u"SHGame.PawnActionStopStun", u"SHGame.PawnActionSetProgress", u"SHGame.PawnActionGesture",
@@ -5644,6 +5671,12 @@ namespace
                     { u"SHGame.AnimStateDamage", u"SHGame.PawnActionDamage", u"Damage", { u"Hit Front From Left Superstrong", u"Hit Back From Right Superstrong", u"HitOnGroundFront", u"FinishedFront", u"FinishedBack", u"HitOnGroundBack" } },
                     { u"SHGame.AnimStateAttack", u"SHGame.PawnActionAttackStandard", u"Combat", { u"AttackForwardLeftToLeft", u"AttackForwardRightToLeft", u"AttackPlus90LeftToRight", u"AttackMinus180RightToRight" } },
                     { u"SHGame.AnimStateAttack", u"SHGame.PawnActionAttackStandard", u"Combat", { u"AttackFinish", u"AttackSmash", u"AttackThrow", u"AttackThrow" } },
+                    { u"SHGame.AnimStateDoor", u"SHGame.PawnActionOpen", u"Door", { u"DoorFrontBegin", u"DoorBackBegin", u"DoorFrontBegin", u"DoorBackBegin", u"DoorFrontFinish", u"DoorBackFinish", u"JogDoorLeft", u"JogDoorRight" } },
+                    { u"SHGame.AnimStateDoor", u"SHGame.PawnActionOpen", u"Door", { u"DoorFrontPeek", u"DoorBackPeek", u"DoorFrontFinish", u"DoorBackFinish" } },
+                    { u"SHGame.AnimStateDoor", u"SHGame.PawnActionPeek", u"Door", { u"DoorFrontPeek", u"DoorBackPeek" } },
+                    { u"SHGame.AnimStateDoor", u"SHGame.PawnActionPeek", u"Door", { u"DoorFrontPeek", u"DoorBackPeek" } },
+                    { u"SHGame.AnimStateDoor", u"SHGame.PawnActionClose", u"Door", { u"CloseLeftFront", u"CloseLeftBack", u"CloseRightFront", u"CloseRightBack", u"DoorFrontPeek" } },
+                    { u"SHGame.AnimStateDoor", u"SHGame.PawnActionCheck", u"Door", { u"JogDoorLeft", u"JogDoorRight" } },
                 };
                 const bool only_stay = m_only.find('=') != std::string::npos; // "frame:states=Attack"
                 std::vector<std::pair<ScriptObject*, const Stay*>> all;
@@ -5664,7 +5697,7 @@ namespace
                     return false;
                 const auto [state, stay] = all[Pick(uint32_t(all.size()))];
                 const bool way = is(*state, u"OurGameAnim.AnimStateTransition");
-                const bool has_action = std::u16string_view(stay->branch) == u"Damage" || std::u16string_view(stay->branch) == u"Combat"; // always, in the game
+                const bool has_action = std::u16string_view(stay->branch) == u"Damage" || std::u16string_view(stay->branch) == u"Combat" || std::u16string_view(stay->branch) == u"Door"; // always, in the game
                 const bool ends_stun = std::u16string_view(stay->branch) == u"Stun" && Pick(4) == 0;
                 ScriptObject*& busy = As<ScriptObject*>(put(stage, u"m_ActiveAction"));
                 busy = nullptr;
@@ -5724,6 +5757,42 @@ namespace
                     if (Pick(4) == 0)
                         As<float>(put(person, u"MaxTimeToChangeAttack")) = 2.0f * part();
                     As<bool>(put(person, u"bAfterHitInAttack")) = Pick(2);
+                }
+                if (has(u"DoorTreeNode"))
+                {
+                    deed.at_door = true;
+                    const bool looks = is(*busy, u"SHGame.PawnActionPeek"), closes = is(*busy, u"SHGame.PawnActionClose"), begins = std::u16string_view(name).ends_with(u"Begin") || !std::u16string_view(name).starts_with(u"Door");
+                    uint8_t& phase = As<uint8_t>(put(*state, u"InternalState")) = begins ? 1 : std::u16string_view(name).ends_with(u"Finish") ? 5 : closes ? 3 : looks || Pick(2) ? 2 : 4;
+                    if (Pick(12) == 0)
+                        phase = uint8_t(Pick(6));
+                    As<ScriptObject*>(put(*state, u"DoorTreeNode")) = branch, As<int32_t>(put(*branch, u"ActiveChildIndex")) = Pick(8) ? child : -1;
+                    ScriptObject* const use = looks ? nullptr : As<ScriptObject*>(put(*busy, u"m_Desc"));
+                    const auto& doors = m_live[m_program.Find(u"SHGame.Door")];
+                    ScriptObject* const door = use ? As<ScriptObject*>(put(*use, u"m_Target")) : doors.empty() ? nullptr : m_machine.Use(doors[Pick(uint32_t(doors.size()))]);
+                    As<ScriptObject*>(put(*state, u"Door")) = is(*busy, u"SHGame.PawnActionCheck") || Pick(12) == 0 ? nullptr : door;
+                    if (door && Pick(3))
+                        As<bool>(put(*door, u"AllowPeek")) = true;
+                    for (const char16_t* flag : { u"bFront", u"bInterpolating" })
+                        As<bool>(put(*state, flag)) = Pick(2);
+                    As<bool>(put(*state, u"bUpdatePeeking")) = looks && Pick(3);
+                    As<float>(put(*state, u"InterpTime2Go")) = Pick(3) ? 0.1f * part() : 0.0f;
+                    As<Native::Vector>(put(*state, u"SafeLocation")) = Native::Field<Native::Vector>(m_machine, person, u"Location") + way_to(100.0f);
+                    const auto &modes = m_live[m_program.Find(u"SHGame.CameraMode")], &own = m_live[m_program.Find(u"SHGame.CameraModeDoorExt")];
+                    As<ScriptObject*>(put(*state, u"PreviousCameraMode")) = Pick(4) && !modes.empty() ? modes[Pick(uint32_t(modes.size()))] : nullptr;
+                    if (ScriptObject *const player = field(person, u"Controller"), *const camera = player ? field(*player, u"PlayerCamera") : nullptr; camera && is(*camera, u"SHGame.SHPlayerCamera"))
+                    {
+                        if (Pick(2) && !own.empty())
+                            As<ScriptObject*>(put(*camera, u"ActiveCameraMode")) = own[0];
+                        if (ScriptObject* const mode = field(*camera, u"ActiveCameraMode"))
+                            As<float>(put(*mode, u"Weight")) = Pick(2) ? 1.0f : part();
+                        As<bool>(put(*camera, u"bCameraStateFrozen")) = Pick(2), As<float>(put(*camera, u"DistanceInterpTime")) = part();
+                    }
+                    if (door && Pick(3))
+                    {
+                        const ScriptArray& ignored = As<ScriptArray>(put(mesh, u"IgnoreBlockingActors"));
+                        Native::ResizeArray(*puts.back().variable->element, const_cast<ScriptArray&>(ignored), 1);
+                        reinterpret_cast<ScriptObject**>(ignored.data)[0] = door;
+                    }
                 }
                 for (const char16_t* flag : { u"bTransitionFinished", u"bPlayingDrop", u"bStunTerminated" })
                     if (has(flag))
@@ -5852,7 +5921,7 @@ namespace
                 if (Pick(2))
                     As<float>(put(*move, u"NodeTotalWeight")) = Pick(2) ? 0.0f : 0.5f, As<int32_t>(put(*move, u"ActiveChildIndex")) = int32_t(Pick(2));
             if (round > 1 && Pick(2))
-                deed.action = likely_action();
+                deed.action = (deed.at_door || m_only.ends_with("=Door")) && Pick(4) ? likely_action(kDoorActions[Pick(4)]) : likely_action();
             const auto kind = [&](ScriptObject* o) { return o && o->type ? Plain(m_program.Path(o->type->id)) : std::string("none"); };
             const auto set = [&](ScriptObject& o, const char16_t* name) { return As<ScriptObject*>(put(o, name)); };
             ScriptObject* const stage = Native::FirstStage(m_machine, mesh);

@@ -2538,6 +2538,27 @@ functions = [
 ]
 
 [[subsystem]]
+name = "States of characters: doors"
+state = "verified"
+files = ["engine/character_doors.cpp", "engine/doors.cpp"]
+test = "native_character_states"
+functions = [
+    "82BD2540", # begins
+    "82BD2270", # each frame
+    "82BD2AC0", # ends
+    "82BD2C78", # an animation is over
+    "82BD2ED0", # what it takes meanwhile
+    "82BD39F0", # what the hands and the mind have no time for
+    "82BC4D20", # when it is over
+    "82BD33E0", # begins to look through
+    "82BD3620", # as far as the player says
+    "82BD37E0", # the eye at the gap
+    "82BACFC8", # room for somebody
+    "82A9EB48", # animations below a branch at one moment
+    "82B29188", # whether what is behind a door is there
+]
+
+[[subsystem]]
 name = "States of characters: hit, knocked down and standing up"
 state = "verified"
 files = ["engine/character_harm.cpp"]

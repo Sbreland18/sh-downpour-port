@@ -59,39 +59,38 @@ namespace Native
                 PlayOnBranch(m, state, *tree, child, 0.1f, true, false, false);
                 over = false, landed = true;
             }
+        }
 
-            // Function 504 of a branch, 82A9E8D0: how long its longest animation plays
-            float Lasts(ScriptMachine& m, ScriptObject& branch, int32_t child)
+        float LongestBelow(ScriptMachine& m, ScriptObject& branch, int32_t child)
+        {
+            constexpr double kNone = 0x1.5798ee2308c3ap-27;
+            float longest = 0.0f;
+            for (ScriptObject* one : NodesBelow(m, Children(m, branch).Node(child)))
             {
-                constexpr double kNone = 0x1.5798ee2308c3ap-27;
-                float longest = 0.0f;
-                for (ScriptObject* one : NodesBelow(m, Children(m, branch).Node(child)))
+                if (!one || !Is(m, *one, u"Engine.AnimNodeSequence"))
+                    continue;
+                if (!Field<ScriptObject*>(m, *one, u"AnimSeq"))
+                    SetSequence(m, *one, Field<ScriptName>(m, *one, u"AnimSeqName")); // function 320
+                ScriptObject* const sequence = Field<ScriptObject*>(m, *one, u"AnimSeq");
+                if (!sequence)
+                    continue;
+                float length = Field<float>(m, *sequence, u"SequenceLength");
+                if (Is(m, *one, u"OurGameAnim.AnimNodeCustomSequence"))
                 {
-                    if (!one || !Is(m, *one, u"Engine.AnimNodeSequence"))
-                        continue;
-                    if (!Field<ScriptObject*>(m, *one, u"AnimSeq"))
-                        SetSequence(m, *one, Field<ScriptName>(m, *one, u"AnimSeqName")); // function 320
-                    ScriptObject* const sequence = Field<ScriptObject*>(m, *one, u"AnimSeq");
-                    if (!sequence)
-                        continue;
-                    float length = Field<float>(m, *sequence, u"SequenceLength");
-                    if (Is(m, *one, u"OurGameAnim.AnimNodeCustomSequence"))
-                    {
-                        const float later = Field<float>(m, *one, u"AnimEndDeltaTime"), part = Field<float>(m, *one, u"AnimEndPct");
-                        if (later > 0.0f)
-                            length = length - later >= 0.0f ? length - later : 0.0f;
-                        else
-                            length = part * length;
-                    }
-                    if (const float rate = Field<float>(m, *sequence, u"RateScale"); double(rate) > kNone)
-                        length = length / rate;
-                    if (const float rate = Field<float>(m, *one, u"Rate"); double(rate) > kNone)
-                        length = length / rate;
-                    if (length > longest)
-                        longest = length;
+                    const float later = Field<float>(m, *one, u"AnimEndDeltaTime"), part = Field<float>(m, *one, u"AnimEndPct");
+                    if (later > 0.0f)
+                        length = length - later >= 0.0f ? length - later : 0.0f;
+                    else
+                        length = part * length;
                 }
-                return longest;
+                if (const float rate = Field<float>(m, *sequence, u"RateScale"); double(rate) > kNone)
+                    length = length / rate;
+                if (const float rate = Field<float>(m, *one, u"Rate"); double(rate) > kNone)
+                    length = length / rate;
+                if (length > longest)
+                    longest = length;
             }
+            return longest;
         }
 
         void EnterFall(ScriptMachine& m, EngineState&, ScriptObject& fall) // 82BD4430
@@ -131,7 +130,7 @@ namespace Native
                     falling = true;
                 }
                 const int32_t child = ChildNamed(m, *tree, ByDepth(m, fall, person, u"BeforeImpactFast", u"BeforeImpactMedium", u"BeforeImpactSlow"), false);
-                if (const float time = child != -1 ? Lasts(m, *tree, child) : 0.0f; time > 0.0f)
+                if (const float time = child != -1 ? LongestBelow(m, *tree, child) : 0.0f; time > 0.0f)
                 {
                     // Whether they will have met something by the end of that animation
                     const auto& place = Field<Matrix>(m, *who.mesh, u"LocalToWorld").m[3];

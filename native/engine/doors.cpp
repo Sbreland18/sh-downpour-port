@@ -12,6 +12,7 @@
 #include "sequences.h"
 #include "solid_bodies.h"
 #include "sounds.h"
+#include "text.h"
 #include "tree_copies.h"
 
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace Native
 {
@@ -641,6 +643,59 @@ namespace Native
     {
         const bool to_min = OpensToMin(m, door, person);
         return Field<bool>(m, door, u"OpenToMin") ? (to_min ? 4 : 1) : (to_min ? 2 : 3);
+    }
+
+    bool IsDoorLocked(ScriptMachine& m, ScriptObject& door) { return LockOf(m, door) == kLocked; }
+    void MoveDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, float progress) { Go(m, state, door, progress, true, true); }
+    void LookThroughDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, bool begins)
+    {
+        if (begins)
+            StartPeeking(m, state, door);
+        else
+            StopPeeking(m, door);
+    }
+
+    bool IsReadyBehindDoor(ScriptMachine& m, EngineState& state, ScriptObject& door)
+    {
+        ScriptObject* const info = WorldInfo(state);
+        if (!info)
+            throw ScriptError("a door without a world");
+        // 8269FE78: the parts of the world, and whether they can be seen. It leaves out one that is called like the world itself; there is none.
+        std::vector<std::pair<std::u16string, bool>> known;
+        const ScriptArray& parts = Field<ScriptArray>(m, *info, u"StreamingLevels");
+        for (int32_t i = 0; i < parts.count; i++)
+        {
+            ScriptObject* const part = At(parts, i);
+            if (!part || (Is(m, *part, u"Engine.LevelStreamingAlwaysLoaded") && Field<bool>(m, *part, u"bIsProceduralBuildingLODLevel")))
+                continue;
+            const ScriptName name = Field<ScriptName>(m, *part, u"PackageName");
+            if (name == ScriptName{})
+                continue;
+            const ScriptObject* const level = Field<bool>(m, *part, u"bHasUnloadRequestPending") ? nullptr : Field<ScriptObject*>(m, *part, u"LoadedLevel");
+            known.push_back({ Folded(m.World().Names().Text(name)), level && std::ranges::any_of(state.levels, [&](const Level& l) { return l.object == level && !l.leaving; }) });
+        }
+        if (ScriptObject* engine = As(m, state.engine, u"Engine.GameEngine"))
+        {
+            const ScriptArray& coming = Field<ScriptArray>(m, *engine, u"LevelsToLoadForPendingMapChange");
+            for (int32_t i = 0; i < coming.count; i++)
+                known.push_back({ Folded(m.World().Names().Text(reinterpret_cast<const ScriptName*>(coming.data)[i])), false });
+        }
+        const ScriptArray& behind = Field<ScriptArray>(m, door, u"StreamingLevels");
+        for (int32_t i = 0; i < behind.count; i++)
+        {
+            const std::u16string name = Folded(reinterpret_cast<const std::u16string*>(behind.data)[i]);
+            bool found = false;
+            for (const auto& [part, there] : known)
+                if (part == name)
+                {
+                    if (!there)
+                        return false;
+                    found = true;
+                }
+            if (!found)
+                m.Warn("a door with a part of the world behind it that is none");
+        }
+        return true;
     }
 
     void RegisterDoors(ScriptMachine& machine, EngineState& state)
