@@ -21,7 +21,7 @@ namespace Native
     // 82A97F80: the stage of a mesh with a name, or null.
     ScriptObject* StageNamed(ScriptMachine& m, ScriptObject& mesh, ScriptName name);
     // 82A9E5A8: the last child of a branch with a name, or -1.
-    int32_t ChildNamed(ScriptMachine& m, ScriptObject& branch, ScriptName name);
+    int32_t ChildNamed(ScriptMachine& m, ScriptObject& branch, ScriptName name, bool else_first = true); // "None" is the first child, unless `else_first` is false: function 476
     // 82A9A9D0: the branch that a stage went over to last, or null.
     ScriptObject* LastBranch(ScriptMachine& m, ScriptObject& stage);
     // 82A9A950: a stage lets go of the bones, in the time that it has for that or in `seconds`.

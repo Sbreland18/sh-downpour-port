@@ -148,16 +148,18 @@ namespace
         words.structures["Vector"] = m.Import("Engine", "Vector"), words.structures["Rotator"] = m.Import("Engine", "Rotator");
         const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
         words.Structure("Bits", "whole: High Low");
-        std::vector<Member> of_pawn = words("Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection flag: bNormalizedMoveVelocity real: AnimatedTurnAngleLimit FallingThreshold one: FallAction Contest_Enemy m_InventoryController");
+        std::vector<Member> of_pawn = words("Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold one: FallAction Contest_Enemy m_InventoryController");
         of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
         cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter");
         cls("SHAnimSkelMeshComponent", m.Import("OurGameAnim", "AnimSkelMeshComponent"),
             "one: LocomotionStyle WantedLocomotionStyle byte: AimingItemType flag: bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates");
         const int32_t style = cls("LocomotionStyle", anything, "flag: bLooking bFireWeaponAiming bItemAiming bIsStrafing bNoTurning bNoLeftHandIK");
-        for (const char* one : { "LocomotionStyleWalk", "LocomotionStyleStrafe", "LocomotionStyleBlindFire" })
+        for (const char* one : { "LocomotionStyleWalk", "LocomotionStyleStrafe", "LocomotionStyleBlindFire", "LocomotionStyleBlock" })
             cls(one, style, "");
         words.Structure("Turn", "byte: TurnState Rotator: TargetRotation real: TurnTime2Go TurnAngle name: TurnTreeName TurnLinkName");
-        cls("AnimStateStand", state, "one: MoveAction StandTreeNode flag: bAllowSlidingTurn bTurnEndNotify real: TurnTime PawnMovingTime Turn: StandTurnInfo"), cls("AnimStateMove", state, "real: RotationRate one: StandAction"), cls("AnimStateBlock", state, "");
+        cls("AnimStateStand", state, "one: MoveAction StandTreeNode flag: bAllowSlidingTurn bTurnEndNotify real: TurnTime PawnMovingTime Turn: StandTurnInfo"), cls("AnimStateMove", state, "real: RotationRate one: StandAction"), cls("AnimStateDeath", state, "");
+        cls("AnimStateBlock", state, "Turn: BlockTurnInfo one: PrevLocomotionStyle StandTreeNode ActiveTurnAction real: RotationRate WaitTime flag: bTurnEndNotify things: TurnActions");
+        cls("AnimStateFall", m.Import("OurGameAnim", "AnimStateTransition"), "flag: bTransitionFinished bFallingPhase bBeforeImpactPhase bAfterImpactPhase Vector: PreviousPawnVelocity InitialPawnLocation one: FallTreeNode real: FallAnimDistance SmallImpactHeight MiddleImpactHeight HighImpactHeight");
         cls("SHSkelControlLookAt", m.Import("Engine", "SkelControlLookAt"), "flag: bIgnoredByHandleLookingFunction");
         words.Structure("View", "Vector: Location Rotator: Rotation"), words.Structure("Cache", "View: POV"), words.Structure("OfActor", "one: CameraActor");
         cls("SHPlayerCamera", anything, "one: ActiveCameraMode list-OfActor: CameraActors things: CameraPaths Cache: CameraCache");
@@ -168,7 +170,7 @@ namespace
         cls("PawnActionAttackStandard", attack, "byte: m_Type"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
         words.Structure("Harm", "one: m_DamageType"), cls("SHDamageType", anything, "whole: HitReaction");
         cls("PawnActionDamage", action, "flag: bKill Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
-        for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionEquipInstant", "PawnActionNothing", "PawnActionEquip" })
+        for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionEquipInstant", "PawnActionNothing", "PawnActionEquip", "PawnActionBlockStop", "PawnActionLand", "PawnActionActionPointUse", "PawnActionSlideStart" })
             cls(one, action, "");
         words.Structure("Point", "one: m_Item m_Weapon"), cls("Hands", anything, "list-Point: m_AttachPoints");
         words.Structure("Basic", "one: m_Definition"), words.Structure("Moves", "byte: m_UseIK"), words.Structure("Fire", "byte: m_GunType"), words.Structure("XFire", "flag: m_Allowed");
@@ -620,8 +622,8 @@ int main()
             Expect(!now(*p) && ask(*p, stop) == ActionStatus::Done && now(*p) == p->stand && !yes(*p->mesh, u"bStopStates"), "and gives it back");
             tick(*p), RestartStates(machine, p->state, *p->mesh);
             Expect(now(*p) == p->stand && in(*p->body, u"m_PreviousState") == p->move && !in(*p->body, u"m_ActiveAction"), "from the beginning again");
-            in(*p->body, u"m_ActiveState") = &make(u"SHGame.AnimStateBlock");
-            Expect(fails([&] { tick(*p); }, "in an AnimStateBlock"), "other states are refused");
+            in(*p->body, u"m_ActiveState") = &make(u"SHGame.AnimStateDeath");
+            Expect(fails([&] { tick(*p); }, "in an AnimStateDeath"), "other states are refused");
         }
 
         // ---- What is in the hand ----
@@ -879,6 +881,193 @@ int main()
             Expect(fails([&] { turn(node(*p, u"OurGameAnim.AnimStageNode"), 0.1f); }, "in no tree"), "a stage is in a tree");
             Expect(ChildNamed(machine, *p->stands, name(u"Turn")) == 1 && ChildNamed(machine, *p->stands, {}) == 0 && ChildNamed(machine, *p->stands, name(u"Aim")) == -1 && ChildNamed(machine, node(*p, u"OurGameAnim.AnimSubTreeNode"), {}) == -1, "and parts by theirs");
         }
+        // ---- Falling ----
+        const auto item = [&](ScriptObject& o, const char16_t* n, int32_t i) -> ScriptObject*& { return reinterpret_cast<ScriptObject**>(list(o, n).data)[i]; };
+        const auto falling = [&](float height) { // somebody in the air, whose fall begins at once
+            auto p = born();
+            ScriptObject &fall = *(p->way = &make(u"SHGame.AnimStateFall")), &branch = node(*p, u"OurGameAnim.AnimSubTreeNode", u"Fall");
+            below(*p->body, branch), p->on_way = &branch;
+            float length = 1;
+            for (const char16_t* one : { u"Falling", u"BeforeImpactSlow", u"BeforeImpactMedium", u"BeforeImpactFast", u"AfterImpactSlow", u"AfterImpactMedium", u"AfterImpactFast" })
+            {
+                ScriptObject& part = animation(*p, length);
+                below(branch, part, one), real(part, u"AnimEndPct") = 1, length = 0.2f;
+            }
+            in(fall, u"m_NextState") = p->rest, in(fall, u"m_AnimStageNode") = p->body, real(fall, u"FallAnimDistance") = 30, real(fall, u"SmallImpactHeight") = 50, real(fall, u"MiddleImpactHeight") = 200, real(fall, u"HighImpactHeight") = 400;
+            for (int32_t i = 0; i < list(*p->stand, u"m_OutputStates").count; i++)
+                if (ScriptObject*& one = item(*p->stand, u"m_OutputStates", i); one->type->id == program.Find(u"OurGameAnim.AnimStatePlay"))
+                    one = &fall;
+            byte(*p->person, u"Physics") = 2, vector(*p->person, u"Location").z = height;
+            ask(*p, make(u"SHGame.PawnActionEquip"));
+            return p;
+        };
+        const auto falls_to = [&](Person& p, float height, float seconds = 0.1f) { // the body and its mesh
+            vector(*p.person, u"Location").z = height, Field<Matrix>(machine, *p.mesh, u"LocalToWorld").m[3][2] = height;
+            tick(p, seconds);
+        };
+        const auto child = [&](Person& p, int i) { return at(*p.on_way, u"Children", i).Get<ScriptObject*>(u"Anim"); };
+        {
+            auto p = falling(1000);
+            ScriptObject& fall = *p->way;
+            Expect(in(*p->body, u"m_TransitionState") == &fall && !now(*p) && in(fall, u"FallTreeNode") == p->on_way && vector(fall, u"InitialPawnLocation").z == 1000 && !yes(fall, u"bTransitionFinished"), "falling is a way to another state, that begins where they are");
+            const bool done = status(*in(*p->body, u"m_ActiveAction")) == ActionStatus::Done;
+            vector(*p->person, u"Velocity") = { 1, 2, -30 }, falls_to(*p, 971);
+            const bool little = !yes(fall, u"bFallingPhase") && vector(fall, u"PreviousPawnVelocity") == Vector{ 1, 2, -30 };
+            falls_to(*p, 970);
+            Expect(done && little && yes(fall, u"bFallingPhase") && shown(*p) == child(*p, 0) && yes(*child(*p, 0), u"bPlaying"), "after a while it shows");
+            falls_to(*p, 950);
+            const bool far_off = !yes(fall, u"bBeforeImpactPhase");
+            // 0.2 seconds before the ground: 0.2 * 300 + 1000 * 0.2 * 0.2 / 2 = 80 below them
+            vector(*p->person, u"Velocity").z = -300, falls_to(*p, 81);
+            const bool above = !yes(fall, u"bBeforeImpactPhase");
+            falls_to(*p, 79);
+            Expect(far_off && above && yes(fall, u"bBeforeImpactPhase") && shown(*p) == child(*p, 3), "shortly before the ground they prepare for it");
+            falls_to(*p, 78);
+            const bool goes_on = in(*p->body, u"m_TransitionState") == &fall && shown(*p) == child(*p, 3);
+            byte(*p->person, u"Physics") = 1, falls_to(*p, 42);
+            Expect(goes_on && yes(fall, u"bAfterImpactPhase") && !yes(fall, u"bTransitionFinished") && shown(*p) == child(*p, 6), "and land");
+            falls_to(*p, 42);
+            const bool lies = in(*p->body, u"m_TransitionState") == &fall;
+            for (int i = 0; i < 7; i++)
+                real(*child(*p, i), u"NodeTotalWeight") = 1;
+            for (int i = 0; i < 4; i++)
+                StatesHearOfEnd(machine, p->state, *p->mesh, *p->body, *p->on_way, *child(*p, i));
+            const bool others = yes(fall, u"bTransitionFinished");
+            StatesHearOfEnd(machine, p->state, *p->mesh, *p->body, *p->stands, *child(*p, 6));
+            const bool elsewhere = yes(fall, u"bTransitionFinished");
+            StatesHearOfEnd(machine, p->state, *p->mesh, *p->body, *p->on_way, *child(*p, 6));
+            Expect(lies && !others && !elsewhere && yes(fall, u"bTransitionFinished"), "until that animation is over");
+            tick(*p);
+            Expect(now(*p) == p->rest && !in(*p->body, u"m_TransitionState") && !in(*p->body, u"m_PendingState") && in(*p->body, u"m_PreviousState") == &fall && in(*p->body, u"m_PreviousTransition") == &fall, "then they go on");
+        }
+        // How far it was
+        for (const auto& [deep, before, after] : { std::tuple{ 50, -1, -1 }, std::tuple{ 51, 1, 4 }, std::tuple{ 200, 1, 4 }, std::tuple{ 201, 2, 5 }, std::tuple{ 400, 2, 5 }, std::tuple{ 401, 3, 6 } })
+        {
+            auto p = falling(float(45 + deep));
+            vector(*p->person, u"Velocity").z = -500, falls_to(*p, 45);
+            const bool ready = shown(*p) == child(*p, before < 0 ? 0 : before) && yes(*p->way, u"bBeforeImpactPhase") == (before >= 0);
+            byte(*p->person, u"Physics") = 1, falls_to(*p, 45);
+            Expect(ready && (after < 0 ? now(*p) == p->rest : shown(*p) == child(*p, after)), "by how deep it was");
+        }
+        {
+            // The time that the animation takes until then
+            auto p = falling(1000);
+            ScriptObject &one = *child(*p, 3), &sequence = *in(one, u"AnimSeq");
+            const auto meets = [&](float height) {
+                yes(*p->way, u"bBeforeImpactPhase") = false, vector(*p->person, u"Velocity") = { 0, 0, -300 }, falls_to(*p, height);
+                return yes(*p->way, u"bBeforeImpactPhase");
+            };
+            real(sequence, u"SequenceLength") = 1, real(one, u"AnimEndPct") = 0.4f, real(sequence, u"RateScale") = 2;
+            const bool part = !meets(81) && meets(79);
+            real(sequence, u"RateScale") = 0, real(one, u"AnimEndDeltaTime") = 0.6f, real(one, u"Rate") = 2;
+            const bool shorter = !meets(81) && meets(79);
+            real(one, u"Rate") = 0, real(one, u"AnimEndDeltaTime") = 0.8f;
+            const bool plain = !meets(81) && meets(79);
+            real(one, u"AnimEndDeltaTime") = 2;
+            Expect(part && shorter && plain && !meets(1), "only what it plays counts, at its speed");
+        }
+        {
+            auto p = falling(1000);
+            ScriptObject &fall = *p->way, &again = make(u"SHGame.PawnActionFall"), &attack = make(u"SHGame.PawnActionAttackStandard"), &harm = make(u"SHGame.PawnActionDamage"), &other = make(u"SHGame.PawnActionStand"), &land = make(u"SHGame.PawnActionLand"), &land_again = make(u"SHGame.PawnActionLand");
+            Expect(ask(*p, again) == ActionStatus::Done && ask(*p, attack) == ActionStatus::Failed && ask(*p, harm) == ActionStatus::Done && list(*p->body, u"m_ActionQueue").count == 0 && in(*p->body, u"m_TransitionState") == &fall, "who falls takes no other notice of blows, and does not attack");
+            Expect(ask(*p, other) == ActionStatus::Taken && list(*p->body, u"m_ActionQueue").count == 1, "others wait");
+            falls_to(*p, 700);
+            Expect(ask(*p, land) == ActionStatus::Done && yes(fall, u"bAfterImpactPhase") && !yes(fall, u"bTransitionFinished") && in(*p->body, u"m_ActiveAction") == &land && shown(*p) == child(*p, 5), "being asked to land is landing");
+            Expect(ask(*p, land_again) == ActionStatus::Done && in(*p->body, u"m_ActiveAction") == &land, "once");
+            byte(*p->person, u"Physics") = 2, yes(fall, u"bTransitionFinished") = true, tick(*p);
+            Expect(byte(*p->person, u"Physics") == 1 && now(*p) == p->stand && status(other) == ActionStatus::Done, "afterwards they walk, and do what waited");
+        }
+        for (const char16_t* one : { u"SHGame.PawnActionStartCloseCombat", u"SHGame.PawnActionActionPointUse", u"SHGame.PawnActionSlideStart" })
+        {
+            auto p = falling(1000);
+            ScriptObject& action = make(one);
+            leads(*p->rest, one, *p->move);
+            Expect(ask(*p, action) == ActionStatus::Busy && now(*p) == p->move && in(*p->body, u"m_ActiveAction") == &action, "some actions end a fall");
+        }
+        {
+            auto p = born();
+            ScriptObject& fall = make(u"SHGame.AnimStateFall");
+            EnterState(machine, p->state, fall);
+            const bool nobody = yes(fall, u"bTransitionFinished");
+            in(fall, u"m_AnimStageNode") = p->body, yes(fall, u"bTransitionFinished") = false, EnterState(machine, p->state, fall);
+            Expect(nobody && yes(fall, u"bTransitionFinished") && !in(fall, u"FallTreeNode"), "without animations for it a fall is over at once");
+        }
+
+        // ---- Blocking ----
+        const auto blocking = [&](bool turning_first = false) {
+            auto p = born();
+            ScriptObject &block = *(p->way = &make(u"SHGame.AnimStateBlock")), &start = make(u"SHGame.PawnActionBlockStart");
+            in(block, u"m_AnimStageNode") = p->body, real(block, u"RotationRate") = 0.5f, real(block, u"WaitTime") = 9;
+            leads(*p->stand, u"SHGame.PawnActionBlockStart", block), leads(block, u"SHGame.PawnActionBlockStop", *p->stand);
+            tick(*p);
+            if (turning_first)
+                vector(*p->person, u"BodyDirection") = { 0, 1, 0 }, tick(*p);
+            vector(start, u"m_Direction") = { 1, 0, 0 };
+            ask(*p, start);
+            return p;
+        };
+        const auto block_turn = [&](Person& p) { return Inside(machine, *p.way, u"BlockTurnInfo"); };
+        {
+            auto p = blocking();
+            ScriptObject& block = *p->way;
+            Expect(now(*p) == &block && held(*p, 2) && in(*p->mesh, u"LocomotionStyle") == kind(u"SHGame.LocomotionStyleBlock") && in(block, u"PrevLocomotionStyle") == kind(u"SHGame.LocomotionStyleWalk") && in(block, u"StandTreeNode") == p->stands && Near(real(block, u"WaitTime"), 0.2f) && list(block, u"TurnActions").count == 1 && byte(*p->mesh, u"RootMotionMode") == 3 && byte(*p->mesh, u"RootMotionRotationMode") == 1, "who blocks moves in another way");
+            ScriptObject& start = *item(block, u"TurnActions", 0);
+            tick(*p, 0.15f);
+            const bool waits = list(block, u"TurnActions").count == 1 && status(start) == ActionStatus::Busy;
+            vector(*p->person, u"LookDirection") = {}, tick(*p, 0.1f);
+            Expect(waits && list(block, u"TurnActions").count == 0 && status(start) == ActionStatus::Done && !in(block, u"ActiveTurnAction") && shown(*p) == p->still && Near(vector(*p->person, u"LookDirection"), { 1, 0, 0 }), "after a moment, and looks ahead");
+
+            // Turns, one after another
+            ScriptObject &turn = make(u"SHGame.PawnActionTurn"), &second = make(u"SHGame.PawnActionBlockStart");
+            vector(turn, u"m_DesiredDirection") = { -0.17632698f, 1, 0 }, vector(second, u"m_Direction") = { 1, 0.1f, 0 };
+            Expect(ask(*p, turn) == ActionStatus::Failed && ask(*p, second) == ActionStatus::Failed && ask(*p, turn) == ActionStatus::Failed && list(block, u"TurnActions").count == 2, "turns wait, each once; the original counts them as refused meanwhile");
+            tick(*p);
+            Expect(block_turn(*p).Get<uint8_t>(u"TurnState") == 2 && in(block, u"ActiveTurnAction") == &turn && list(block, u"TurnActions").count == 1 && Near(block_turn(*p).Get<float>(u"TurnTime2Go"), 100 * 0.3f / 180) && yes(*p->turns[4], u"bPlaying"), "the first begins");
+            tick(*p, 0.01f);
+            const bool goes_on = in(block, u"ActiveTurnAction") == &turn && list(block, u"TurnActions").count == 1;
+            real(*p->turns[4], u"NodeTotalWeight") = 1, yes(block, u"bTurnEndNotify") = true, StatesHearOfEnd(machine, p->state, *p->mesh, *p->body, *p->moves, *p->turns[4]);
+            const bool elsewhere = in(block, u"ActiveTurnAction") == &turn;
+            StatesHearOfEnd(machine, p->state, *p->mesh, *p->body, *p->stands, *p->turns[4]);
+            Expect(goes_on && elsewhere && !in(block, u"ActiveTurnAction") && status(turn) == ActionStatus::Done && block_turn(*p).Get<uint8_t>(u"TurnState") == 0 && !yes(block, u"bTurnEndNotify"), "and ends with its animation");
+            tick(*p);
+            Expect(block_turn(*p).Get<uint8_t>(u"TurnState") == 5 && in(block, u"ActiveTurnAction") == nullptr && status(second) == ActionStatus::Done && list(block, u"TurnActions").count == 0, "the next one slides");
+
+            // Leaving
+            ScriptObject &stop = make(u"SHGame.PawnActionBlockStop"), &late = make(u"SHGame.PawnActionTurn"), &active = make(u"SHGame.PawnActionTurn");
+            ask(*p, late), in(block, u"ActiveTurnAction") = &active, count(active, u"m_Status") = 2;
+            Expect(ask(*p, stop) == ActionStatus::Done && now(*p) == p->stand && status(late) == ActionStatus::Failed && status(active) == ActionStatus::Failed && !in(block, u"ActiveTurnAction") && list(block, u"TurnActions").count == 0 && !held(*p, 2) && in(*p->mesh, u"LocomotionStyle") == kind(u"SHGame.LocomotionStyleWalk"), "afterwards all is as before, and what waited has failed");
+        }
+        {
+            auto p = blocking(true);
+            Expect(shown(*p) == p->still && Near(real(*p->way, u"WaitTime"), 0.25f), "out of a turn they stand first");
+        }
+        {
+            auto p = blocking();
+            ScriptObject &block = *p->way, &man = *p->person;
+            tick(*p, 0.3f);
+            const auto option = [&](bool walks, bool turns) { yes(man, u"bEnableWalkingWhenBlocking") = walks, yes(man, u"bEnableRotationWhenBlocking") = turns; };
+            wish(*p) = { 0, 1, 0 }, option(false, false), tick(*p);
+            const bool stays = shown(*p) == p->still && yaw(*p) == 0;
+            option(true, false), tick(*p);
+            const bool goes = shown(*p) == p->step && yaw(*p) == 0 && real(*p->step, u"CurrentTime") == 0 && yes(*p->step, u"bPlaying") && Near(at(*p->body, u"ActiveChild", list(*p->body, u"ActiveChild").count - 1).Get<float>(u"BlendTime"), 0.25f);
+            option(true, true), tick(*p);
+            Expect(stays && goes && std::abs(yaw(*p) - 16384 / 5) < 3 && Near(vector(man, u"LookDirection"), { std::cos(0.314159f), std::sin(0.314159f), 0 }, 0.002f), "they may go and turn meanwhile");
+            tick(*p, 0.6f);
+            const bool all = yaw(*p) == 16384;
+            in(*p->mesh, u"LocomotionStyle") = kind(u"SHGame.LocomotionStyleStrafe"), Field<Rotator>(machine, man, u"ViewRotation") = { 5, 8192, 5 }, tick(*p, 0.5f);
+            const bool strafes = yaw(*p) == 8192;
+            Expect(all && strafes, "to where they go, or where they look");
+            in(*p->mesh, u"LocomotionStyle") = kind(u"SHGame.LocomotionStyleBlock"), wish(*p) = {}, vector(man, u"BodyDirection") = { 1, 0, 0 }, yes(block, u"bTurnEndNotify") = true, tick(*p);
+            const bool turns = block_turn(*p).Get<uint8_t>(u"TurnState") == 5 && !yes(block, u"bTurnEndNotify") && shown(*p) == p->still;
+            tick(*p, 0.5f);
+            Expect(turns && yaw(*p) == 0 && block_turn(*p).Get<uint8_t>(u"TurnState") == 0, "and standing they turn the body to its direction");
+        }
+        {
+            auto p = blocking();
+            vector(*p->person, u"Location").z = 500, byte(*p->person, u"Physics") = 2, vector(*p->person, u"Velocity").z = -400, leads(*p->way, u"SHGame.PawnActionFall", *p->rest), tick(*p, 0.3f);
+            Expect(now(*p) == p->rest, "nobody blocks in the air");
+        }
+
         // Nodes that hear when their branch plays
         {
             auto p = born();

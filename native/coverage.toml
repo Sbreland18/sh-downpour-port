@@ -2475,3 +2475,27 @@ functions = [
     "82B0EA58",
     "82C1E888", # whether a person can walk
 ]
+
+[[subsystem]]
+name = "States of characters: falling and blocking"
+state = "verified"
+files = ["engine/character_acts.cpp"]
+test = "native_character_states"
+functions = [
+    "82BD4430", # a fall begins
+    "82BD4110", # goes on: how it looks by the depth, and shortly before the ground
+    "82BD4950", # landing
+    "82BD4510", # is over
+    "82BD45D0", # its last animation ends
+    "82BD46E0", # what somebody who falls is asked to do
+    "82BAC420", # whether a way to another state is over
+    "82BD9820", # whether something stops somebody along a line
+    "82A9E8D0", # how long the animations below a branch play
+    "82BCBDF0", # blocking begins
+    "82BCB840", # goes on: turns one after another, going, standing
+    "82BCBFD0", # is over
+    "82BCC0F0", # the animation of a turn ends
+    "82BCC200", # what somebody who blocks is asked to do
+    "82A9C0A8", # whether a stage shows a certain part of standing
+    "82B35FC8", # turning a person at once
+]
