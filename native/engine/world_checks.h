@@ -48,6 +48,7 @@ namespace Native
     std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
     // 825FB018: something at a place. A `hit` without an actor if it is free.
     LineHit WorldPlace(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags);
+    std::vector<LineHit> WorldPlaces(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags); // all of them
     // Function 28 of the original's tree, 8267AD68: what an actor would share a place with if it were at `at`.
     std::vector<LineHit> WorldOverlaps(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at, uint32_t flags);
     // Function 424 of an actor, 824A6E80: whether it shares a place with another. `theirs` and `own` are the components to look at, or null for all.

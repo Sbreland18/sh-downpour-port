@@ -6,6 +6,7 @@
 #include "input_sets.h"
 #include "level_steps.h"
 #include "speech.h"
+#include "statistics.h"
 #include "text.h"
 
 namespace Native::Steps
@@ -372,7 +373,7 @@ namespace Native::Steps
         case 0x82C0D638: return StartSpeech(m, state, op);
         case 0x82CDA870: return StartOrders(m, state, op);
         default:
-            if (!ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function))
+            if (!ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function) && !ActivateStatisticStep(m, state, op, function))
                 Missing(m, op);
         }
     }

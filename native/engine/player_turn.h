@@ -1,0 +1,17 @@
+#pragma once
+// A frame of the player's controls (SHGame.SHPlayerController) and of a character's body (SHGame.SHPawn), around what every actor does.
+
+#include "fields.h"
+
+namespace Native
+{
+    void TickFright(ScriptMachine& m, ScriptObject& controller, float seconds);                             // 82BF87F8: how frightened the player is
+    void TickController(ScriptMachine& m, EngineState& state, ScriptObject& controller, float seconds);     // 82BF7418
+    bool TickBody(ScriptMachine& m, EngineState& state, ScriptObject& body, float seconds);                 // 82C13430
+    // Functions 448, 456 and what follows them for any actor, and only the last two
+    bool TickAsActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // 82606E68
+    void RunTimers(ScriptMachine& m, ScriptObject& actor, float seconds);                       // 82607A20
+    void TickSpecial(ScriptMachine& m, ScriptObject& actor, float seconds);                     // function 456
+
+    void RegisterPlayerTurns(ScriptMachine& machine, EngineState& state); // what the scripts of a turn ask for
+}

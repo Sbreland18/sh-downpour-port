@@ -41,6 +41,9 @@ namespace Native
 
     void CameraTeleported(ScriptMachine& m, ScriptObject& camera, const Vector& by, const Rotator& turn); // function 952: the player is moved and turned at once
 
+    void TurnCamera(ScriptMachine& m, ScriptObject& camera, float seconds, Rotator& view, Rotator& input); // function 964: by the sticks. camera_turns.cpp
+    Rotator LookFromEyes(ScriptMachine& m, ScriptObject& actor, const Rotator& now);                        // 82B922A8: where an actor looks
+
     void RegisterPlayerCamera(ScriptMachine& machine, EngineState& state);
 
     // The step SHGame.SeqAct_PlayerCamera: 82C080A0

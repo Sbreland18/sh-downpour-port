@@ -6,7 +6,9 @@
 #include "doors.h"
 #include "player_camera.h"
 #include "solid_bodies.h"
+#include "player_turn.h"
 #include "sounds.h"
+#include "statistics.h"
 #include "sequences.h"
 #include "components.h"
 #include "tree_copies.h"
@@ -713,6 +715,8 @@ namespace Native
         RegisterSoundModes(machine, state);
         RegisterMaterials(machine);
         RegisterEntities(machine, state);
+        RegisterStatistics(machine);
+        RegisterPlayerTurns(machine, state);
         RegisterDoors(machine, state);
         RegisterMap(machine, state);
         RegisterEffects(machine, state);
