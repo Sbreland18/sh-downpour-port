@@ -201,6 +201,7 @@ namespace Native
                 { u"SHGame.AnimStatePickUp", EnterPickUp, TickPickUp, LeavePickUp, PickUpHearsOfEnd, PickUpTakes, PickUpForbids },
                 { u"SHGame.AnimStateDamage", EnterDamage, TickDamage, LeaveDamage, DamageHearsOfEnd, DamageTakes, DamageForbids, u"bDamageFinished" },
                 { u"SHGame.AnimStateAttack", EnterAttack, TickAttack, LeaveAttack, AttackHearsOfEnd, AttackTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 9; }, u"bAttackFinished", MoveByAttack }, // 8303D998
+                { u"SHGame.AnimStateDoor", EnterDoor, TickDoorState, LeaveDoor, DoorHearsOfEnd, DoorTakes, DoorForbids, nullptr },
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
             for (const Act& one : kActs)
@@ -688,8 +689,8 @@ namespace Native
         {
             if (ClassOf(m, way) == u"OurGameAnim.AnimStatePlay")
                 return Field<bool>(m, way, u"bAnimFinished");
-            if (const Act* act = ActOf(m, way)) // 82BAC420, 823CF970
-                return Field<bool>(m, way, act->over);
+            if (const Act* act = ActOf(m, way)) // 82BAC420, 823CF970; 82BC4D20
+                return act->over ? Field<bool>(m, way, act->over) : Field<uint8_t>(m, way, u"InternalState") == 0;
             throw NotWritten("an unusual way from one state to another");
         }
         bool TakesOnTheWay(ScriptMachine& m, EngineState& state, ScriptObject& way, ScriptObject* action) // function 412, 82A9CB88: only to refuse it

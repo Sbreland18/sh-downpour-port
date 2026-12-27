@@ -17,6 +17,18 @@ namespace Native
 {
     using namespace Steps;
 
+    Vector AlongArc(const Vector& from, const Vector& to, float part)
+    {
+        const float likeness = MulAdd(to.z, from.z, MulAdd(from.x, to.x, from.y * to.y));
+        const float angle = float(Acos(double(std::max(std::min(likeness, 1.0f), -1.0f))));
+        constexpr double kHalfTurn = 3.141592653589793, kNothing = 0x1.5798ee2308c3ap-27;
+        if (!(angle > kNothing) || !(kHalfTurn - angle > kNothing))
+            return to;
+        const float scale = 1.0f / float(Sin(double(angle)));
+        const float a = float(Sin(double((1.0f - part) * angle))) * scale, b = float(Sin(double(angle * part))) * scale;
+        return { to.x * b + from.x * a, b * to.y + from.y * a, to.z * b + a * from.z };
+    }
+
     namespace
     {
         constexpr double kNothing = 0x1.5798ee2308c3ap-27; // 1e-8
@@ -31,19 +43,6 @@ namespace Native
         }
         int32_t Plus(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
         Rotator Less(const Rotator& a, const Rotator& b) { return { Plus(a.pitch, -b.pitch), Plus(a.yaw, -b.yaw), Plus(a.roll, -b.roll) }; }
-
-        // 82B91D10: between two directions, along the arc
-        Vector AlongArc(const Vector& from, const Vector& to, float part)
-        {
-            const float likeness = MulAdd(to.z, from.z, MulAdd(from.x, to.x, from.y * to.y));
-            const float angle = float(Acos(double(std::max(std::min(likeness, 1.0f), -1.0f))));
-            constexpr double kHalfTurn = 3.141592653589793;
-            if (!(angle > kNothing) || !(kHalfTurn - angle > kNothing))
-                return to;
-            const float scale = 1.0f / float(Sin(double(angle)));
-            const float a = float(Sin(double((1.0f - part) * angle))) * scale, b = float(Sin(double(angle * part))) * scale;
-            return { to.x * b + from.x * a, b * to.y + from.y * a, to.z * b + a * from.z };
-        }
 
         ScriptObject* PlayersBody(ScriptMachine& m, ScriptObject& camera)
         {

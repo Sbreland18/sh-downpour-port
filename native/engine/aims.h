@@ -8,6 +8,8 @@ namespace Native
 {
     Rotator ToRotator(const Vector& v); // the angles that turn forwards to where a vector points. 8234EF90
 
+    Vector AlongArc(const Vector& from, const Vector& to, float part); // 82B91D10: between two directions
+
     // Two angles: to the side and up.
     struct Aim
     {

@@ -21,5 +21,10 @@ namespace Native
     bool IsAtDoorHandle(ScriptMachine& m, const EngineState& state, ScriptObject& door, const Vector& who);    // 82B29F00: near enough to it to close the door
     uint8_t SideToCloseDoor(ScriptMachine& m, ScriptObject& door, ScriptObject* person);                       // 82B2A6A8, of ECloseDefinition
 
+    bool IsDoorLocked(ScriptMachine& m, ScriptObject& door); // 82B28F70
+    void MoveDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, float progress); // 82B27418, at once: how far it is open while somebody looks through
+    void LookThroughDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, bool begins); // 82B27960, 82B27A18
+    bool IsReadyBehindDoor(ScriptMachine& m, EngineState& state, ScriptObject& door); // 82B29188: whether the parts of the world behind it are there
+
     void RegisterDoors(ScriptMachine& machine, EngineState& state);
 }

@@ -78,6 +78,7 @@ namespace Native::Persons
     ScriptObject* StageAbove(ScriptMachine& m, ScriptObject& node);
     ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child);
     std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child);
+    float LongestBelow(ScriptMachine& m, ScriptObject& branch, int32_t child); // function 504, 82A9E8D0: how long the longest of them plays
     void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
     // Function 472: goes to the child with a name.
     void PlayChild(ScriptMachine& m, EngineState& engine, ScriptObject& branch, const char16_t* child, float seconds, bool anew);
@@ -104,7 +105,7 @@ namespace Native::Persons
         void (*hears_of_end)(ScriptMachine&, EngineState&, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node);
         bool (*takes)(ScriptMachine&, EngineState&, ScriptObject& state, ScriptObject* action);
         uint32_t (*forbids)(ScriptMachine&, ScriptObject& state);
-        const char16_t* over = u"bTransitionFinished"; // what says that it has come to its end (function 408)
+        const char16_t* over = u"bTransitionFinished"; // what says that it has come to its end (function 408), or null: its InternalState is 0
         void (*moves)(ScriptMachine&, EngineState&, ScriptObject& state, float seconds) = nullptr; // 316: after the pose of its mesh is made, where that takes the person
     };
     const Act* ActOf(ScriptMachine& m, ScriptObject& state); // or null: another kind of state
@@ -124,6 +125,7 @@ namespace Native::Persons
     NATIVE_ACT(PickUp) // character_items.cpp
     NATIVE_ACT(Damage) // character_harm.cpp
     NATIVE_ACT(Attack) // character_attack.cpp
+    NATIVE_ACT(Door) // character_doors.cpp
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
@@ -132,6 +134,8 @@ namespace Native::Persons
     void TickPickUp(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickDamage(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickDoorState(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    uint32_t DoorForbids(ScriptMachine& m, ScriptObject& state);
     void MoveByAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     bool AttackMayBegin(ScriptMachine& m, ScriptObject& action);
     uint32_t DamageForbids(ScriptMachine& m, ScriptObject& state);

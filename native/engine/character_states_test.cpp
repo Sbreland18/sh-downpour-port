@@ -7,6 +7,7 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "doors.h"
 #include "player_turn.h"
 #include "poses.h"
 #include "test_words.h"
@@ -69,6 +70,7 @@ namespace
                            "AirControl flag: bForceFloorCheck bCrawler bIsCrouched bWantsToCrouch bCanCrouch bTryToUncrouch bSimulateGravity bLimitFallAccel bForceRMVelocity bForceRegularVelocity bDirectHitWall byte: WalkingPhysics whole: Health "
                            "FailedLandingCount Vector: RMVelocity whole: HealthMax");
         const int32_t controller = cls("Controller", actor, "one: Pawn real: MinHitWall MoveTimer flag: bIsPlayer bNotifyApex bNotifyFallingHitWall bNotifyPostLanded BasedPosition: DestinationPosition Rotator: OldBasedRotation");
+        cls("LevelStreamingAlwaysLoaded", cls("LevelStreaming", root, "name: PackageName one: LoadedLevel flag: bHasUnloadRequestPending"), "flag: bIsProceduralBuildingLODLevel"), cls("GameEngine", root, "names: LevelsToLoadForPendingMapChange things: GamePlayers one: DefaultPhysMaterial");
         cls("PlayerController", controller, "one: PlayerCamera"), cls("AIController", controller, "");
         const int32_t shape = cls("PrimitiveComponent", root,
                                   "one: Owner FogVolumeComponent LightEnvironment PreviousLightEnvironment ShadowParent BodyInstance PhysMaterialOverride Matrix: LocalToWorld CachedParentToWorld BoxSphereBounds: Bounds Vector: Translation Scale3D Rotator: Rotation "
@@ -79,7 +81,7 @@ namespace
         cls("SkeletalMesh", root, "things: Materials Sockets Guid: SkelMeshRUID Rotator: RotOrigin Vector: Origin BoxSphereBounds: Bounds"), cls("AnimSet", root, "things: Sequences list-Linkup: LinkupCache"), cls("SkeletalMeshSocket", root, "name: SocketName BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
         const int32_t material = cls("MaterialInterface", root, "");
         cls("MaterialInstanceConstant", material, "one: Parent list-Number: ScalarParameterValues whole: Resources");
-        cls("SkeletalMeshComponent", shape, "one: PhysicsAssetInstance AttachedToSkelComponent ParentAnimComponent Animations SkeletalMesh things: AnimTickArray AnimAlwaysTickArray SkelControlTickArray AnimSets reals: AnimTickWeightsArray wholes: AnimTickRelevancyArray whole: TickTag InitTag bForceRefpose real: GlobalAnimRateScale "
+        cls("SkeletalMeshComponent", shape, "one: PhysicsAssetInstance PhysicsAsset AnimTreeTemplate AttachedToSkelComponent ParentAnimComponent Animations SkeletalMesh wholes: ParentBoneMap things: AnimTickArray AnimAlwaysTickArray SkelControlTickArray AnimSets reals: AnimTickWeightsArray wholes: AnimTickRelevancyArray whole: TickTag InitTag bForceRefpose real: GlobalAnimRateScale "
                                             "things: Materials list-BoneAtom: SpaceBases whole: bForceRawOffset byte: RootMotionMode PreviousRMM RootMotionRotationMode BoneAtom: RootMotionDelta real: PhysicsWeight BoneAtom: LocalToWorldBoneAtom whole: bTransformFromAnimParent flag: bPauseAnims bUseRawData bRecentlyRendered bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights");
         cls("AnimSequence", root, "name: SequenceName real: SequenceLength RateScale whole: NumFrames things: MetaData CurveData list-Notice: Notifies flag: bIsAdditive byte: RotationCompressionFormat TranslationCompressionFormat KeyEncodingFormat wholes: CompressedTrackOffsets bytes: CompressedByteStream");
         const int32_t node = With(m, build, words, "AnimNode", root, "one: SkelComponent things: ParentNodes name: NodeName list-BoneAtom: CachedBoneAtoms byte: CachedNumDesiredBones real: NodeTotalWeight whole: NodeTickTag NodeInitTag TickArrayIndex SearchTag "
@@ -176,8 +178,16 @@ namespace
         cls("AnimStateWeaponChange", away, "flag: bTransitionFinished real: DelayTime2Go whole: DelayTick2Go"), cls("AnimStateDrop", away, "flag: bTransitionFinished bPlayingDrop"), cls("AnimStateGesture", away, "flag: bTransitionFinished"), cls("AnimStateHide", away, "flag: bTransitionFinished");
         cls("AnimStateReload", away, "flag: bTransitionFinished one: ItemTreeNode PlayingSeqNode whole: LoopCounter real: LoopStartTime LoopEndTime name: WeaponName"), cls("AnimStateStun", away, "flag: bStunTerminated one: StunTreeNode whole: StunLinkIdx real: MinLoopRate MaxLoopRate");
         cls("SHSkelControlLookAt", m.Import("Engine", "SkelControlLookAt"), "flag: bIgnoredByHandleLookingFunction");
-        words.Structure("View", "Vector: Location Rotator: Rotation"), words.Structure("Cache", "View: POV"), words.Structure("OfActor", "one: CameraActor");
-        cls("SHPlayerCamera", anything, "one: ActiveCameraMode list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
+        words.Structure("View", "Vector: Location Rotator: Rotation"), words.Structure("Cache", "View: POV"), words.Structure("OfActor", "one: CameraActor"), words.Structure("Blend", "one: CameraMode real: TargetWeight BlendTime2Go BlendExponent byte: BlendType");
+        words.structures["Matrix"] = m.Import("Engine", "Matrix");
+        const int32_t mode = cls("CameraMode", anything, "one: Camera OtherWorldMode NormalWorldMode ZoomedMode NormalMode real: Weight BlendTime BlendExp byte: BlendFunction flag: bAnimFOV bSinusAnimFOV real: AnimFOVTime AnimFOVDuration Rotator: Rotation Vector: CameraOffset PivotLocation");
+        cls("CameraModeMove", mode, ""), cls("CameraModeDoorExt", mode, "Rotator: LocalRotation CameraRotation Vector: CameraLocation real: NearClippingPlane OldNearClippingPlane");
+        cls("Door", m.Import("Engine", "Actor"), "one: SkeletalMeshComponent SoundEffectDoorPeek SoundLatch SoundClose SoundRelease AudioComponent AudioComponentClose AudioComponentLatch AudioComponentRelease m_CurrInteraction byte: LockState WingState flag: AllowPeek OpenToMin IsPeeking PeekingForward name: NodeName Vector: DirCenter DirNormal real: AnimationProgress LastAnimTime TimeNotifyPlayDoorLatch TimeNotifyPlayDoorClose texts: StreamingLevels");
+        words.Structure("Speeds", "real: MaxSpeed"), cls("SfxDoorSqueakEffect", anything, "Speeds: HighSpeedDefinition byte: CurrentState DesiredState real: CurrentSpeed DesiredSpeed StopTimeInterval"), cls("SHInteraction", anything, "one: m_Target m_Instigator");
+        cls("AnimStateDoor", away, "one: DoorTreeNode Door PreviousCameraMode flag: bFront bInterpolating bUpdatePeeking real: InterpTime2Go byte: InternalState Vector: SafeLocation");
+        const int32_t visit = cls("PawnActionInteraction", action, "one: m_Desc Vector: m_StartPos m_StartDir");
+        cls("PawnActionOpen", visit, "byte: m_OpenType"), cls("PawnActionCheck", visit, "byte: m_OpenType"), cls("PawnActionClose", visit, "byte: m_CloseType"), cls("PawnActionPeek", action, "real: m_Progress");
+        cls("SHPlayerCamera", anything, "one: ActiveCameraMode PreviousCameraMode things: CameraModes list-Blend: CameraBlendList flag: bOtherWorld bZoomEnabled bViewRotationCut bLockCamera bCameraStateFrozen Rotator: ViewRotationCut Matrix: PawnMatrix real: DistanceInterpTime list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
         cls("SHPlayerController", m.Import("Engine", "PlayerController"), "");
         cls("AnimStateAttack", away, "real: BlendTime flag: bAttackFinished bNextAttackActionRefused bWeaponLost bFromLeftLeg bToLeftLeg bAttackReleased bAttackAnimFinished bIsFinishingAttack bIsSmashAttack bAfterHit bAttackUpdatePerformed bAttackBlocked Rotator: AttackRotation PawnStartRotation TargetAttackRotation "
                                      "Vector: AttackLocalDirection real: TargetFollowRotationRate one: NextAttackAction ActiveSequenceNode whole: AttackActionCounter PrevAttackLinkIndex PrevSeqNodeIndex byte: AttackAnimDirection "
@@ -2741,6 +2751,373 @@ int main()
             Expect(before.turn.z == 1 && before.place == Vector{ 1, 2, 3 } && before.scale == 1 && Field<Quaternion>(machine, process, u"AccRootRotation").w == 1 && Field<Quaternion>(machine, process, u"AccBlendedRootRotation").w == 1, "one begins from how the skeleton rests");
             below(*p->stands, node(*p, u"OurGameAnim.AnimNodeOther"), u"Third");
             Expect(fails([&] { PlayOnBranch(machine, p->state, *p->stands, 3, 0.1f, true, true, false); }, "an unusual node that is told"), "others are refused");
+        }
+
+        // ---- Doors ----
+        static constexpr const char16_t* kDoorWays[] = { u"DoorFrontBegin", u"DoorFrontPeek", u"DoorFrontFinish", u"DoorBackBegin", u"DoorBackPeek", u"DoorBackFinish", u"CloseLeftFront", u"CloseLeftBack", u"CloseRightFront", u"CloseRightBack", u"JogDoorLeft", u"JogDoorRight" };
+        enum : int32_t { kFrontBegin, kFrontPeek, kFrontFinish, kBackBegin, kBackPeek, kBackFinish, kLeftFront, kLeftBack, kRightFront, kRightBack, kJogLeft, kJogRight };
+        struct Visitor
+        {
+            Actor a;
+            Branch ways, hands;
+            ScriptObject *state = nullptr, *door = nullptr, *door_mesh = nullptr, *moves = nullptr, *squeak = nullptr, *camera = nullptr, *usual = nullptr, *through = nullptr, *level = nullptr;
+            std::vector<ScriptObject*> swings; // the door's own animations
+        };
+        // A door 100 ahead whose bones for the camera are 7 up at its front and 9 at its back. All animations of the person last a second, those of the door two.
+        const auto visitor = [&](std::initializer_list<const char16_t*> known = {}) {
+            Visitor v{ able(u"SHGame.AnimStateDoor", u"SHGame.PawnActionOpen"), {}, {} };
+            Person& p = *v.a.p;
+            v.state = v.a.body, leads(*p.stand, u"SHGame.PawnActionClose", *v.state), leads(*p.stand, u"SHGame.PawnActionCheck", *v.state);
+            v.ways = grow(p, *p.body, u"Door", {}), v.hands = grow(p, *p.arms, u"Items_ADD", { u"usual", u"other" });
+            for (const char16_t* one : known.size() ? known : std::initializer_list<const char16_t*>(kDoorWays, kDoorWays + std::size(kDoorWays)))
+                v.ways.plays.push_back(&animation(p, 1)), below(*v.ways.node, *v.ways.plays.back(), one), real(*v.ways.plays.back(), u"AnimEndPct") = 1, more(*v.ways.node, u"SubTreeInfos");
+            ScriptObject &door = *(v.door = &thing(p, u"SHGame.Door", { 100, 0, 40 }, 5, 40)), &mesh = *(v.door_mesh = in(door, u"SkeletalMeshComponent") = &make(u"Engine.SkeletalMeshComponent")), &skin = *(in(mesh, u"SkeletalMesh") = &make(u"Engine.SkeletalMesh"));
+            v.level = in(door, u"Outer") = in(*p.person, u"Outer") = &make(u"Engine.Object"), p.state.levels[0].object = v.level, p.state.levels[0].with_tick = { v.door, p.person, nullptr, p.info };
+            byte(door, u"LockState") = 1, yes(door, u"AllowPeek") = true, vector(door, u"DirNormal") = { 1, 0, 0 }, vector(door, u"DirCenter") = { 0, 0, 1 };
+            p.state.skeletons[&skin].bones = { name(u"root"), name(u"camera_front"), name(u"camera_back") }, p.state.skeletons[&skin].parents = { 0, 0, 0 }, p.state.skeletons[&skin].rest = { {}, {}, {} };
+            in(mesh, u"Owner") = v.door, Field<Matrix>(machine, mesh, u"LocalToWorld") = Matrix::FromRotationAndOrigin({ 0, 16384, 0 }, { 100, 0, 0 });
+            for (const float up : { 0.0f, 7.0f, 9.0f })
+                reinterpret_cast<BoneAtom&>(more(mesh, u"SpaceBases").Get<Quaternion>(u"Rotation")) = { {}, { 0, 0, up }, 1 };
+            ScriptObject& tree = *(in(mesh, u"Animations") = &make(u"Engine.AnimNodeBlendBase"));
+            v.moves = &make(u"Engine.AnimNodeBlendList"), named(*v.moves, u"NodeName") = named(door, u"NodeName") = name(u"DoorAnimNode"), put(mesh, u"AnimTickArray", &tree), put(mesh, u"AnimTickArray", v.moves);
+            ResizeArray(ElementOf(machine, *v.moves, u"TargetWeight"), list(*v.moves, u"TargetWeight"), 2);
+            for (int i = 0; i < 2; i++)
+            {
+                ScriptObject &swing = make(u"Engine.AnimNodeSequence"), &film = *(in(swing, u"AnimSeq") = &make(u"Engine.AnimSequence"));
+                real(film, u"SequenceLength") = 2, count(film, u"NumFrames") = 20, in(swing, u"SkelComponent") = v.door_mesh, more(*v.moves, u"Children").Get<ScriptObject*>(u"Anim") = &swing, v.swings.push_back(&swing);
+            }
+            in(door, u"AudioComponentClose") = &make(u"Engine.Object");
+            v.squeak = in(door, u"SoundEffectDoorPeek") = &make(u"SHGame.SfxDoorSqueakEffect"), byte(*v.squeak, u"CurrentState") = 3;
+            v.camera = in(*p.mind, u"PlayerCamera") = &make(u"SHGame.SHPlayerCamera"), v.usual = &make(u"SHGame.CameraModeMove"), v.through = &make(u"SHGame.CameraModeDoorExt");
+            for (ScriptObject* mode : { v.usual, v.through })
+                in(*mode, u"Class") = kind(mode == v.usual ? u"SHGame.CameraModeMove" : u"SHGame.CameraModeDoorExt"), in(*mode, u"Camera") = v.camera, put(*v.camera, u"CameraModes", mode);
+            in(*v.camera, u"ActiveCameraMode") = v.usual, real(*v.camera, u"DistanceInterpTime") = 5;
+            Field<Matrix>(machine, *v.camera, u"PawnMatrix") = Matrix::FromRotationAndOrigin({}, {});
+            return v;
+        };
+        real(*machine.DefaultObject(kind(u"SHGame.SHPlayerCamera")), u"DistanceInterpTime") = 0.3f;
+        const auto visits = [&](Visitor& v, const char16_t* cls, uint8_t type = 2) -> ScriptObject& {
+            ScriptObject &action = make(cls), &use = *(in(action, u"m_Desc") = &make(u"SHGame.SHInteraction"));
+            in(use, u"m_Target") = v.door, vector(action, u"m_StartPos") = { 60, 20, 5 }, vector(action, u"m_StartDir") = { 0, 1, 0 };
+            for (const char16_t* which : { u"m_OpenType", u"m_CloseType" })
+                if (action.type->by_name.contains(name(which)))
+                    byte(action, which) = type;
+            return action;
+        };
+        const auto peeks = [&](float how_far) -> ScriptObject& {
+            ScriptObject& action = make(u"SHGame.PawnActionPeek");
+            real(action, u"m_Progress") = how_far;
+            return action;
+        };
+        const auto phase = [&](Visitor& v) -> uint8_t& { return byte(*v.state, u"InternalState"); };
+        const auto doing = [&](Visitor& v) -> ScriptObject*& { return in(*v.a.p->body, u"m_ActiveAction"); };
+        const auto goes = [&](Visitor& v, ScriptObject& action) { return Persons::DoorTakes(machine, v.a.p->state, *v.state, &action); };
+        const auto waits_for = [&](Visitor& v, float seconds) { Persons::TickDoorState(machine, v.a.p->state, *v.state, seconds); };
+        const auto ends_at = [&](Visitor& v, int32_t which) { Persons::DoorHearsOfEnd(machine, v.a.p->state, *v.state, *v.a.p->body, *v.ways.node, *v.ways.plays[size_t(which)]); };
+        const auto ignores = [&](Visitor& v) { return list(*v.a.p->mesh, u"IgnoreBlockingActors").count; };
+        const auto place_of = [&](Visitor& v) { return vector(*v.a.p->person, u"Location"); };
+        const auto camera_at = [&](Visitor& v) { return vector(*v.through, u"CameraLocation"); };
+
+        // Which animation, and what else begins with it
+        for (const auto& [cls, type, locked, child] : { std::tuple{ u"SHGame.PawnActionOpen", 2, false, int(kFrontBegin) }, std::tuple{ u"SHGame.PawnActionOpen", 1, false, int(kBackBegin) }, std::tuple{ u"SHGame.PawnActionOpen", 2, true, int(kJogRight) }, std::tuple{ u"SHGame.PawnActionOpen", 1, true, int(kJogLeft) },
+                                                         std::tuple{ u"SHGame.PawnActionCheck", 2, false, int(kJogRight) }, std::tuple{ u"SHGame.PawnActionCheck", 1, false, int(kJogLeft) } })
+        {
+            Visitor v = visitor();
+            Person& p = *v.a.p;
+            const bool opens = std::u16string_view(cls).ends_with(u"Open");
+            PlayOnBranch(machine, p.state, *v.hands.node, 0, 0, true, true, false), TickStage(machine, *p.arms, 0.1f);
+            byte(*v.door, u"LockState") = locked ? 0 : 1, byte(*p.mesh, u"RootMotionMode") = byte(*p.mesh, u"RootMotionRotationMode") = 9, yes(*p.mesh, u"bIsLooking") = true, in(*v.state, u"PreviousCameraMode") = v.usual, yes(*v.state, u"bUpdatePeeking") = true;
+            ScriptObject& action = visits(v, cls, uint8_t(type));
+            const bool taken = ask(p, action) == ActionStatus::Busy && on_way(*p.body) == v.state;
+            Expect(taken && plays(*p.body, v.ways, child, 0.1f) && phase(v) == 1 && yes(*v.state, u"bFront") == (type == 2) && in(*v.state, u"Door") == (opens ? v.door : nullptr) && in(*v.state, u"DoorTreeNode") == v.ways.node, "a door is opened from one side or the other, or it is locked");
+            Expect(Near(real(*v.state, u"InterpTime2Go"), 0.1f) && yes(*v.state, u"bInterpolating") && !yes(*v.state, u"bUpdatePeeking") && !in(*v.state, u"PreviousCameraMode") && byte(*p.mesh, u"RootMotionMode") == 0 && byte(*p.mesh, u"RootMotionRotationMode") == 0 && byte(*p.person, u"Physics") == 0 &&
+                       !yes(*p.person, u"bCollideWorld") && ignores(v) == (opens ? 1 : 0) && !yes(*p.mesh, u"bIsLooking") && AllForbid(machine, *p.mesh) == 512 && Near(vector(*v.state, u"SafeLocation"), { 0, 0, 42.19f }) && top(*p.arms).Get<float>(u"TargetWeight") == 0,
+                   "the person is led to it, and the door is not in their way");
+            Expect(p.state.levels[0].with_tick == (opens ? std::vector<ScriptObject*>{ p.info, p.person, nullptr, v.door } : std::vector<ScriptObject*>{ v.door, p.person, nullptr, p.info }), "it has its turn after them");
+        }
+        {
+            bool right = true;
+            std::set<int32_t> seen;
+            for (const bool to_min : { false, true })
+                for (const float side : { 100.0f, -100.0f })
+                {
+                    Visitor v = visitor();
+                    yes(*v.door, u"OpenToMin") = to_min, vector(*v.door, u"Location").x = side;
+                    const uint8_t which = SideToCloseDoor(machine, *v.door, v.a.p->person);
+                    const int32_t child = which == 1 ? kLeftFront : which == 2 ? kRightFront : which == 3 ? kLeftBack : kRightBack;
+                    ask(*v.a.p, visits(v, u"SHGame.PawnActionClose", side > 0 ? 2 : 1));
+                    right = right && phase(v) == 1 && plays(*v.a.p->body, v.ways, child, 0.1f) && yes(*v.state, u"bFront") == (side > 0) && in(*v.state, u"Door") == v.door && ignores(v) == 1;
+                    seen.insert(child);
+                }
+            Expect(right && seen.size() == 4, "one that is open is closed, with either hand");
+        }
+        {
+            const auto enters = [&](Visitor& v, ScriptObject* action) {
+                phase(v) = 3, real(*v.state, u"InterpTime2Go") = 4, doing(v) = action, Persons::EnterDoor(machine, v.a.p->state, *v.state);
+                return phase(v) == 0 && real(*v.state, u"InterpTime2Go") == 0 && !yes(*v.state, u"bInterpolating") && byte(*v.a.p->person, u"Physics") == 1 && yes(*v.a.p->person, u"bCollideWorld");
+            };
+            Visitor v = visitor(), bare = visitor({ u"DoorFrontPeek" }), without = visitor(), other = visitor();
+            named(*without.ways.node, u"NodeName") = name(u"else");
+            ScriptObject &wrong = visits(v, u"SHGame.PawnActionOpen"), &none = visits(v, u"SHGame.PawnActionClose");
+            in(*in(wrong, u"m_Desc"), u"m_Target") = v.a.p->person, in(none, u"m_Desc") = nullptr;
+            Expect(enters(v, nullptr) && enters(v, &make(u"SHGame.PawnActionStand")) && enters(bare, &visits(bare, u"SHGame.PawnActionOpen")) && enters(without, &visits(without, u"SHGame.PawnActionOpen")) && !in(*without.state, u"DoorTreeNode"), "without a reason or an animation it is over at once");
+            Expect(fails([&] { enters(v, &wrong); }, "a door that is none") && fails([&] { enters(v, &none); }, "a door that is none"), "it has to be a door");
+            in(*other.door, u"Outer") = &make(u"Engine.Object"), put(*other.a.p->mesh, u"IgnoreBlockingActors", other.door), ask(*other.a.p, visits(other, u"SHGame.PawnActionOpen"));
+            Expect(phase(other) == 1 && other.a.p->state.levels[0].with_tick.front() == other.door && ignores(other) == 1, "one in another level keeps its turn");
+            Visitor busy = visitor();
+            busy.a.p->state.levels[0].with_tick.clear(), ask(*busy.a.p, visits(busy, u"SHGame.PawnActionOpen"));
+            Expect(phase(busy) == 1 && busy.a.p->state.levels[0].with_tick.empty(), "and one that has none");
+        }
+        // To the door
+        {
+            Visitor v = visitor();
+            Person& p = *v.a.p;
+            ScriptObject& action = visits(v, u"SHGame.PawnActionOpen");
+            ask(p, action), in(*v.state, u"PreviousCameraMode") = nullptr, in(*v.camera, u"ActiveCameraMode") = v.usual, real(*v.door, u"AnimationProgress") = 0.7f;
+            Field<Rotator>(machine, *v.through, u"LocalRotation") = { 100, 60000, 0 };
+            real(*v.state, u"InterpTime2Go") = 0.4f, vector(*p.person, u"Location") = { 0, 0, 40 }, Field<Rotator>(machine, *p.person, u"Rotation") = {};
+            waits_for(v, 0.1f);
+            const bool on = Near(place_of(v), { 15, 5, 41.25f }) && std::abs(yaw(p) - 4096) < 3 && Near(real(*v.state, u"InterpTime2Go"), 0.3f) && yes(*v.state, u"bInterpolating");
+            waits_for(v, 0.1f);
+            const bool further = Near(place_of(v), { 30, 10, 42.5f }) && std::abs(yaw(p) - 8192) < 3;
+            waits_for(v, 0.25f);
+            Expect(on && further && Near(place_of(v), { 60, 20, 45 }) && std::abs(yaw(p) - 16384) < 2 && !yes(*v.state, u"bInterpolating") && status(action) == ActionStatus::Busy, "they come to where they have to stand, at an even pace");
+            Expect(real(*v.door, u"AnimationProgress") == 0 && yes(*v.camera, u"bCameraStateFrozen") && in(*v.camera, u"ActiveCameraMode") == v.through && in(*v.state, u"PreviousCameraMode") == v.usual && Near(camera_at(v), { 100, 0, 7 }), "meanwhile the eye is at the gap");
+            const Rotator turned = Field<Rotator>(machine, *v.through, u"CameraRotation"), sum = Field<Rotator>(machine, *v.through, u"Rotation");
+            const Members fade = at(*v.camera, u"CameraBlendList", list(*v.camera, u"CameraBlendList").count - 1);
+            Expect(std::abs(turned.yaw - 16384) < 2 && std::abs(int16_t(sum.yaw - 16384)) < 2 && Near(fade.Get<float>(u"BlendTime2Go"), 0.5f), "and looks along it");
+            Field<Rotator>(machine, *v.through, u"LocalRotation") = { 100, 60000, 7 }, yes(*v.camera, u"bCameraStateFrozen") = false, yes(*v.state, u"bFront") = false, waits_for(v, 0.1f);
+            const Rotator again = Field<Rotator>(machine, *v.through, u"Rotation");
+            Expect(again.pitch == 100 && std::abs(again.yaw - (16384 + 60000 - 65536)) < 2 && again.roll == 7 && Near(camera_at(v), { 100, 0, 9 }) && !yes(*v.camera, u"bCameraStateFrozen") && in(*v.state, u"PreviousCameraMode") == v.usual, "the player's own turn is added, and the other side has another place");
+            vector(*p.person, u"Location") = { 1, 2, 3 }, waits_for(v, 0.1f);
+            const bool stays = Near(place_of(v), { 1, 2, 3 });
+            yes(*v.state, u"bInterpolating") = true, real(*v.state, u"InterpTime2Go") = 0.1f, waits_for(v, 0.1f);
+            Expect(stays && Near(place_of(v), { 60, 20, 45 }) && !yes(*v.state, u"bInterpolating"), "only once, and in the last frame exactly");
+            in(*v.door, u"SkeletalMeshComponent") = nullptr;
+            doing(v) = &visits(v, u"SHGame.PawnActionCheck"), waits_for(v, 0.1f);
+            const bool same = Near(camera_at(v), { 100, 0, 9 });
+            doing(v) = &make(u"SHGame.PawnActionStand"), yes(*v.state, u"bInterpolating") = true, vector(*p.person, u"Location") = { 1, 2, 3 }, waits_for(v, 0.1f);
+            Expect(same && Near(place_of(v), { 1, 2, 3 }), "the camera only goes with one that opens");
+            in(*v.state, u"Door") = nullptr, doing(v) = &action, yes(*v.state, u"bInterpolating") = false, waits_for(v, 0.1f), in(*p.mind, u"PlayerCamera") = nullptr, in(*v.state, u"Door") = v.door, waits_for(v, 0.1f);
+            Expect(Near(camera_at(v), { 100, 0, 9 }), "nor without a door or a camera");
+        }
+        // Until the animation is over, and what is behind the door is there
+        {
+            const auto end_of = [&](int32_t which, uint8_t in_phase, const char16_t* cls = u"SHGame.PawnActionOpen") {
+                Visitor v = visitor();
+                ScriptObject& action = visits(v, cls);
+                ask(*v.a.p, action), phase(v) = in_phase, ends_at(v, which);
+                return std::pair{ int(phase(v)), status(action) == ActionStatus::Done && Near(place_of(v), { 60, 20, 45 }) && std::abs(yaw(*v.a.p) - 16384) < 2 };
+            };
+            using Got = std::pair<int, bool>;
+            bool begins = true, rest = true, finishes = true;
+            for (const int32_t which : { kFrontBegin, kBackBegin })
+                begins = begins && end_of(which, 1) == Got{ 4, true } && end_of(which, 1, u"SHGame.PawnActionClose") == Got{ 0, false } && end_of(which, 5) == Got{ 5, false } && end_of(which, 2) == Got{ 2, false };
+            for (const int32_t which : { kLeftFront, kLeftBack, kRightFront, kRightBack, kJogLeft, kJogRight })
+                rest = rest && end_of(which, 1) == Got{ 0, false } && end_of(which, 5) == Got{ 5, false } && end_of(which, 4) == Got{ 4, false };
+            for (const int32_t which : { kFrontFinish, kBackFinish })
+                finishes = finishes && end_of(which, 5) == Got{ 0, false } && end_of(which, 1) == Got{ 1, false };
+            Expect(begins && rest && finishes && end_of(kFrontPeek, 1) == Got{ 1, false } && end_of(kBackPeek, 5) == Got{ 5, false }, "each animation has its end");
+            Visitor v = visitor();
+            ask(*v.a.p, visits(v, u"SHGame.PawnActionCheck"));
+            Persons::DoorHearsOfEnd(machine, v.a.p->state, *v.state, *v.a.p->arms, *v.ways.node, *v.ways.plays[kJogRight]), Persons::DoorHearsOfEnd(machine, v.a.p->state, *v.state, *v.a.p->body, *v.hands.node, *v.ways.plays[kJogRight]);
+            const bool elsewhere = phase(v) == 1;
+            tick(*v.a.p);
+            const bool lasts = on_way(*v.a.p->body) == v.state;
+            ends_at(v, kJogRight), tick(*v.a.p);
+            Expect(elsewhere && lasts && now(*v.a.p) == v.a.p->rest, "a locked one is left again");
+        }
+        {
+            Visitor v = visitor();
+            Person& p = *v.a.p;
+            ScriptObject &part = make(u"Engine.LevelStreaming"), &far_away = make(u"Engine.LevelStreaming"), &block = make(u"Engine.LevelStreamingAlwaysLoaded"), &nameless = make(u"Engine.LevelStreaming"), &behind = make(u"Engine.Object"), &game = *(p.state.engine = &make(u"Engine.GameEngine"));
+            named(part, u"PackageName") = name(u"Hall_AI"), named(far_away, u"PackageName") = name(u"Yard"), named(block, u"PackageName") = name(u"hall_ai"), yes(block, u"bIsProceduralBuildingLODLevel") = true;
+            for (ScriptObject* one : std::initializer_list<ScriptObject*>{ nullptr, &nameless, &far_away, &block, &part })
+                put(*p.info, u"StreamingLevels", one);
+            const auto behind_it = [&](std::initializer_list<const char16_t*> names) {
+                ScriptArray& all = list(*v.door, u"StreamingLevels");
+                ResizeArray(ElementOf(machine, *v.door, u"StreamingLevels"), all, int32_t(names.size()));
+                std::copy(names.begin(), names.end(), reinterpret_cast<std::u16string*>(all.data));
+                machine.ClearWarnings();
+                return IsReadyBehindDoor(machine, p.state, *v.door);
+            };
+            const bool none = behind_it({}), no_part = behind_it({ u"nowhere" }) && !machine.Warnings().empty(), no_name = behind_it({ u"" }) && !machine.Warnings().empty(), not_yet = !behind_it({ u"nowhere", u"hall_ai" });
+            in(part, u"LoadedLevel") = &behind;
+            const bool not_in_world = !behind_it({ u"hall_ai" });
+            p.state.levels.emplace_back().object = &behind;
+            const bool there = behind_it({ u"HALL_ai" }) && machine.Warnings().empty(), one_more = !behind_it({ u"hall_ai", u"yard" });
+            yes(part, u"bHasUnloadRequestPending") = true;
+            const bool goes_away = !behind_it({ u"hall_ai" });
+            yes(part, u"bHasUnloadRequestPending") = false, p.state.levels.back().leaving = true;
+            const bool leaves = !behind_it({ u"hall_ai" });
+            p.state.levels.back().leaving = false;
+            InsertInArray(ElementOf(machine, game, u"LevelsToLoadForPendingMapChange"), list(game, u"LevelsToLoadForPendingMapChange"), 0, 1), *reinterpret_cast<ScriptName*>(list(game, u"LevelsToLoadForPendingMapChange").data) = name(u"hall_ai");
+            const bool comes_anew = !behind_it({ u"hall_ai" });
+            ResizeArray(ElementOf(machine, game, u"LevelsToLoadForPendingMapChange"), list(game, u"LevelsToLoadForPendingMapChange"), 0);
+            Expect(none && no_part && no_name && not_yet && not_in_world && there && one_more && goes_away && leaves && comes_anew, "a door knows which parts of the world are behind it");
+            in(part, u"LoadedLevel") = nullptr, ask(p, visits(v, u"SHGame.PawnActionOpen")), waits_for(v, 1), phase(v) = 4;
+            in(*v.ways.plays[kFrontPeek], u"SkelComponent") = p.mesh, real(*v.ways.plays[kFrontPeek], u"CurrentTime") = 0.8f, real(*v.ways.plays[kFrontPeek], u"PreviousTime") = 0.7f, behind_it({ u"hall_ai" }), waits_for(v, 0.1f);
+            const bool waits = phase(v) == 4;
+            in(*v.state, u"Door") = nullptr, in(part, u"LoadedLevel") = &behind, waits_for(v, 0.1f);
+            const bool no_door = phase(v) == 4;
+            in(*v.state, u"Door") = v.door, vector(*v.through, u"CameraLocation") = {}, waits_for(v, 0.1f);
+            ScriptObject& gap = *v.ways.plays[kFrontPeek];
+            Expect(waits && no_door && phase(v) == 2 && top(*p.body).Get<int32_t>(u"LinkIndex") == kFrontPeek && real(gap, u"CurrentTime") == 0 && real(gap, u"PreviousTime") == 0 && !yes(gap, u"bPlaying") && !yes(*v.door, u"IsPeeking") && Near(camera_at(v), { 100, 0, 7 }), "then they look through");
+        }
+        // Looking through, as far as the player says
+        const auto looks = [&](bool front = true) {
+            Visitor v = visitor();
+            Person& p = *v.a.p;
+            ask(p, visits(v, u"SHGame.PawnActionOpen", front ? 2 : 1)), waits_for(v, 1), ends_at(v, front ? kFrontBegin : kBackBegin), waits_for(v, 0.1f);
+            return v;
+        };
+        for (const bool front : { true, false })
+        {
+            Visitor v = looks(front);
+            const int32_t child = front ? kFrontPeek : kBackPeek;
+            ScriptObject &gap = *v.ways.plays[size_t(child)], &breath = animation(*v.a.p, 1), &first = peeks(0.25f), &second = peeks(0.75f), &before = *doing(v);
+            yes(*in(breath, u"AnimSeq"), u"bIsAdditive") = true, yes(breath, u"bLooping") = true, real(breath, u"Rate") = 0.6f;
+            ScriptObject &both = node(*v.a.p, u"Engine.AnimNodeBlend"), &empty = animation(*v.a.p, 1);
+            in(empty, u"AnimSeq") = nullptr, below(both, gap), below(both, breath), below(both, empty), at(*v.ways.node, u"Children", child).Get<ScriptObject*>(u"Anim") = &both;
+            const bool asked = phase(v) == 2 && goes(v, first);
+            const bool begins = doing(v) == &first && status(first) == ActionStatus::Done && status(before) == ActionStatus::Done && yes(*v.state, u"bUpdatePeeking") && yes(*v.door, u"IsPeeking") && phase(v) == 2 && plays(*v.a.p->body, { v.ways.node, { size_t(12), &breath } }, child, 0) && yes(breath, u"bLooping") && !yes(gap, u"bPlaying");
+            real(gap, u"PreviousTime") = 0.1f, vector(*v.through, u"CameraLocation") = {}, real(breath, u"CurrentTime") = 0.4f, waits_for(v, 0.1f);
+            const bool one = Near(real(gap, u"CurrentTime"), 0.25f) && real(gap, u"PreviousTime") == 0.1f && !yes(gap, u"bPlaying") && real(breath, u"CurrentTime") == 0.4f && yes(breath, u"bPlaying") && real(*v.door, u"AnimationProgress") == 0.25f && Near(real(*v.swings[1], u"CurrentTime"), 0.5f) &&
+                             !yes(*v.state, u"bUpdatePeeking") && Near(camera_at(v), { 100, 0, front ? 7.0f : 9.0f });
+            real(gap, u"CurrentTime") = 0.9f, waits_for(v, 0.1f);
+            const bool rests = real(gap, u"CurrentTime") == 0.9f;
+            byte(*v.squeak, u"DesiredState") = 0, goes(v, second);
+            const bool goes_on = byte(*v.squeak, u"DesiredState") == 0 && doing(v) == &second && real(breath, u"CurrentTime") == 0.4f;
+            waits_for(v, 0.1f);
+            Expect(asked && begins && one && rests && goes_on && Near(real(gap, u"CurrentTime"), 0.75f) && real(*v.door, u"AnimationProgress") == 0.75f, "the player moves the door, and the person with it");
+            yes(*v.state, u"bUpdatePeeking") = true, doing(v) = &before, waits_for(v, 0.1f);
+            Expect(!yes(*v.state, u"bUpdatePeeking") && real(*v.door, u"AnimationProgress") == 0.75f, "but nothing else does");
+            doing(v) = &first, yes(*v.state, u"bUpdatePeeking") = true, in(*v.state, u"Door") = nullptr, waits_for(v, 0.1f);
+            Expect(Near(real(gap, u"CurrentTime"), 0.25f) && real(*v.door, u"AnimationProgress") == 0.75f, "a person without a door only moves");
+            yes(*v.state, u"bUpdatePeeking") = true, in(*v.state, u"DoorTreeNode") = nullptr;
+            Expect(fails([&] { waits_for(v, 0.1f); }, "without animations") && fails([&] { goes(v, visits(v, u"SHGame.PawnActionOpen")); }, "without animations"), "and not without its animations");
+        }
+        // In
+        for (const bool front : { true, false })
+            for (const bool seen : { true, false })
+            {
+                Visitor v = looks(front);
+                const int32_t child = front ? kFrontFinish : kBackFinish;
+                goes(v, peeks(0.5f)), waits_for(v, 0.1f);
+                ScriptObject &gap = *v.ways.plays[size_t(front ? kFrontPeek : kBackPeek)], &action = visits(v, u"SHGame.PawnActionOpen"), &before = *doing(v);
+                real(*v.ways.plays[size_t(child)], u"Rate") = 0.5f, count(before, u"m_Status") = 2, yes(gap, u"bPlaying") = true;
+                if (!seen)
+                    in(*v.state, u"PreviousCameraMode") = nullptr;
+                const bool taken = goes(v, action);
+                const Members fade = at(*v.camera, u"CameraBlendList", list(*v.camera, u"CameraBlendList").count - 1);
+                Expect(taken && phase(v) == 5 && doing(v) == &action && status(before) == ActionStatus::Done && status(action) == ActionStatus::Busy && plays(*v.a.p->body, v.ways, child, 0.1f) && real(gap, u"CurrentTime") == 1 && !yes(gap, u"bPlaying") && !yes(*v.door, u"IsPeeking") &&
+                           in(*v.camera, u"ActiveCameraMode") == (seen ? v.usual : v.through) && Near(fade.Get<float>(u"BlendTime2Go"), seen ? 2.0f : 0.5f) && AllForbid(machine, *v.a.p->mesh) == 513,
+                       "they go in, and the camera goes back behind them in that time");
+            }
+        {
+            Visitor v = visitor({ u"DoorFrontBegin", u"DoorFrontPeek" });
+            ask(*v.a.p, visits(v, u"SHGame.PawnActionOpen")), phase(v) = 2;
+            in(*v.ways.plays[0], u"AnimSeq") = nullptr;
+            const bool taken = goes(v, visits(v, u"SHGame.PawnActionOpen"));
+            Expect(taken && phase(v) == 0 && AllForbid(machine, *v.a.p->mesh) == 0, "without an animation for that they are there at once");
+        }
+        // Or closes it again
+        for (const bool seen : { true, false })
+        {
+            Visitor v = looks();
+            Person& p = *v.a.p;
+            goes(v, peeks(0.5f)), waits_for(v, 0.1f);
+            ScriptObject &gap = *v.ways.plays[kFrontPeek], &action = visits(v, u"SHGame.PawnActionClose"), &before = *doing(v);
+            count(before, u"m_Status") = 2, real(*v.usual, u"Weight") = real(*v.through, u"Weight") = 0.9f, real(*p.still, u"CurrentTime") = 0.5f, yes(*p.still, u"bLooping") = yes(*p.still, u"bPlaying") = true, more(*p.stands, u"SubTreeInfos").Get<float>(u"BlendTime") = 0.3f;
+            if (!seen)
+                in(*v.state, u"PreviousCameraMode") = nullptr;
+            const bool taken = goes(v, action);
+            Expect(taken && phase(v) == 3 && doing(v) == &action && status(before) == ActionStatus::Done && status(action) == ActionStatus::Busy && real(gap, u"CurrentTime") == 0 && !yes(gap, u"bPlaying") && !yes(*v.door, u"IsPeeking") && AllForbid(machine, *p.mesh) == 513, "they close it again");
+            Expect(seen ? shown(p) == p.still && Near(top(*p.body).Get<float>(u"BlendTime"), 0.5f) && real(*p.still, u"CurrentTime") == 0.5f && in(*v.camera, u"ActiveCameraMode") == v.usual && real(*v.camera, u"DistanceInterpTime") == 0 && Near(at(*v.camera, u"CameraBlendList", list(*v.camera, u"CameraBlendList").count - 1).Get<float>(u"BlendTime2Go"), 0.5f)
+                        : shown(p) == &gap && in(*v.camera, u"ActiveCameraMode") == v.through && real(*v.camera, u"DistanceInterpTime") == 5,
+                   "and stand while the camera goes back");
+            waits_for(v, 0.1f);
+            const bool still = phase(v) == 3;
+            real(*in(*v.camera, u"ActiveCameraMode"), u"Weight") = 1, waits_for(v, 0.1f);
+            const bool done = still && phase(v) == 0;
+            real(*in(*v.camera, u"ActiveCameraMode"), u"Weight") = 0, phase(v) = 3, in(*v.camera, u"ActiveCameraMode") = nullptr, waits_for(v, 0.1f);
+            const bool no_mode = phase(v) == 0;
+            phase(v) = 3, in(*p.mind, u"PlayerCamera") = nullptr, waits_for(v, 0.1f);
+            Expect(done && no_mode && phase(v) == 0, "which ends it");
+        }
+        // Everything else
+        {
+            bool others = true, forbids = true;
+            for (const uint8_t in_phase : { 0, 1, 3, 4, 5 })
+                for (const char16_t* cls : { u"SHGame.PawnActionOpen", u"SHGame.PawnActionClose", u"SHGame.PawnActionPeek", u"SHGame.PawnActionDamage" })
+                {
+                    Visitor v = looks();
+                    ScriptObject *const before = doing(v), &action = std::u16string_view(cls).ends_with(u"Peek") ? peeks(1) : std::u16string_view(cls).ends_with(u"Damage") ? make(cls) : visits(v, cls);
+                    phase(v) = in_phase;
+                    others = others && goes(v, action) && status(action) == ActionStatus::Done && doing(v) == before && phase(v) == in_phase && !yes(*v.state, u"bUpdatePeeking");
+                    forbids = forbids && Persons::DoorForbids(machine, *v.state) == (in_phase == 0 ? 0u : in_phase == 3 || in_phase == 5 ? 513u : 512u);
+                }
+            Visitor v = looks();
+            ScriptObject &harm = make(u"SHGame.PawnActionDamage"), &walks = make(u"SHGame.PawnActionSetLocomotionStyle"), &moves = make(u"SHGame.PawnActionMove");
+            in(walks, u"Style") = kind(u"SHGame.LocomotionStyleStrafe");
+            const bool hit = goes(v, harm) && status(harm) == ActionStatus::Done && phase(v) == 2, walk = goes(v, walks) && status(walks) == ActionStatus::Done && in(*v.a.p->mesh, u"WantedLocomotionStyle") == kind(u"SHGame.LocomotionStyleStrafe"), waits = !goes(v, moves) && status(moves) == ActionStatus::New;
+            ScriptObject* const mesh = in(*v.a.p->body, u"SkelComponent");
+            in(*v.a.p->body, u"SkelComponent") = nullptr, count(walks, u"m_Status") = 0;
+            const bool nobody = !goes(v, walks) && status(walks) == ActionStatus::New;
+            in(*v.a.p->body, u"SkelComponent") = mesh;
+            Expect(others && forbids && hit && walk && waits && nobody && fails([&] { Persons::DoorTakes(machine, v.a.p->state, *v.state, nullptr); }, "asked to do nothing"), "nothing hurts them there, and what comes at the wrong time counts as done");
+            doing(v) = nullptr;
+            Expect(fails([&] { goes(v, peeks(1)); }, "for no reason"), "somebody who looks through has a reason");
+            Visitor bare = looks();
+            in(*bare.state, u"Door") = nullptr, in(*bare.state, u"DoorTreeNode") = bare.ways.node;
+            const bool opens = goes(bare, visits(bare, u"SHGame.PawnActionOpen")) && phase(bare) == 5;
+            phase(bare) = 2;
+            Expect(opens && goes(bare, visits(bare, u"SHGame.PawnActionClose")) && phase(bare) == 3, "they do not need the door for that");
+        }
+        // It is over
+        const auto leaves = [&](Visitor& v) { Persons::LeaveDoor(machine, v.a.p->state, *v.state); };
+        {
+            Visitor v = looks();
+            Person& p = *v.a.p;
+            ScriptObject& action = visits(v, u"SHGame.PawnActionOpen");
+            goes(v, action), put(*p.mesh, u"IgnoreBlockingActors", p.info), put(*p.mesh, u"IgnoreBlockingActors", v.door), byte(*p.mesh, u"RootMotionMode") = byte(*p.mesh, u"RootMotionRotationMode") = 9;
+            vector(*p.person, u"Location") = { -50, 0, 42.19f };
+            leaves(v);
+            Expect(status(action) == ActionStatus::Done && byte(*p.mesh, u"RootMotionMode") == 2 && byte(*p.mesh, u"RootMotionRotationMode") == 0 && !yes(*v.camera, u"bCameraStateFrozen") && real(*v.camera, u"DistanceInterpTime") == 0.3f && byte(*p.person, u"Physics") == 2 && yes(*p.person, u"bCollideWorld") &&
+                       ignores(v) == 1 && !in(*v.state, u"Door") && plays(*p.arms, v.hands, 0, 0) && Near(place_of(v), { -50, 0, 42.19f }),
+                   "all is as it was, and they stand where they are");
+            in(*p.mind, u"PlayerCamera") = nullptr, doing(v) = nullptr, leaves(v);
+            Expect(ignores(v) == 1 && real(*v.camera, u"DistanceInterpTime") == 0.3f, "also without a door, an action and a camera");
+        }
+        {
+            Visitor v = visitor();
+            ScriptObject &hands = *(in(*v.a.p->person, u"m_InventoryController") = &make(u"SHGame.Hands")), &rifle = make(u"SHGame.SHInventory_Weapon");
+            more(hands, u"m_AttachPoints").Get<ScriptObject*>(u"m_Weapon") = &rifle, Inside(machine, *(in(rifle, u"m_WeaponSpec") = &make(u"SHGame.WeaponSpec")), u"m_20Animation").Get<uint8_t>(u"m_UseIK") = 2;
+            yes(*v.a.p->mesh, u"bIsLeftHandIK") = true, ask(*v.a.p, visits(v, u"SHGame.PawnActionOpen"));
+            const bool free_hand = !yes(*v.a.p->mesh, u"bIsLeftHandIK");
+            phase(v) = 0, leaves(v);
+            Expect(free_hand && yes(*v.a.p->mesh, u"bIsLeftHandIK"), "the left hand lets go of a weapon for that, and takes it again");
+        }
+        // Where there is room for them
+        {
+            const auto room = [&](const Vector& at_first, bool step_up, float thick, bool own = false) {
+                Visitor v = looks();
+                Person& p = *v.a.p;
+                ScriptObject& box = thing(p, u"Engine.Actor", { -200, 0, thick }, 30, thick);
+                yes(box, u"bCanStepUpOn") = step_up, yes(box, u"bWorldGeometry") = true;
+                if (own)
+                    put(*p.mesh, u"IgnoreBlockingActors", &box), yes(box, u"bBlockActors") = false;
+                vector(*p.person, u"Location") = at_first, vector(*v.state, u"SafeLocation") = { 7, 8, 9 };
+                AttachComponent(machine, p.state, *in(*p.person, u"CylinderComponent"), p.person, ActorToWorld(machine, *p.person));
+                leaves(v);
+                return place_of(v);
+            };
+            const Vector up = room({ -200, 0, 42.19f }, true, 10), aside = room({ -200, 0, 42.19f }, false, 10), high = room({ -200, 0, 42.19f }, true, 25), free_place = room({ -100, 0, 42.19f }, false, 10), beside = room({ -200, 0, 42.19f }, false, 10, true);
+            Expect(up.x == -200 && up.y == 0 && up.z > 60 && up.z < 61, "on something low they are put on top of it");
+            Expect(Near(free_place, { -100, 0, 42.19f }) && Near(beside, { -200, 0, 42.19f }), "with nothing in the way they stay");
+            Expect(Near(aside, { -200, 0, 62.08f }, 0.01f) && !Near(up, aside, 1), "if nobody can stand on it they find a place close by");
+            Expect(Near(high, { 7, 8, 9 }), "and where there is none they go back to where they were safe");
+            Expect(Near(room({ -200, 0, 900 }, false, 900), { -200, 0, 900 }), "deep inside of something they stay");
         }
     }
     catch (const std::exception& e)
