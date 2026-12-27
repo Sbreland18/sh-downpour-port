@@ -2251,6 +2251,27 @@ functions = [
 # hints with a picture of their own (82A45C88).
 
 [[subsystem]]
+name = "States of characters: shooting"
+state = "verified"
+files = ["engine/character_fire.cpp"]
+test = "native_character_fights"
+functions = [
+    "82BD5168", # EnterFire
+    "82BD4CC8", # TickFire
+    "82BD5308", # LeaveFire
+    "82BD5708", # FireHearsOfEnd
+    "82BD5458", # FireTakes
+    "82BD59A8", # FireForbids
+    "82BD5418", # FireMayBegin
+    "82BD4BD0", # IsNoPlayers
+    "82BD5A00", # WayToAim
+    "82BD5B38", # Shoot
+    "82BD5C50", # WalkAsBefore
+    "82BD4AC8", # FreeRightHand
+    "82BB2B60", # AimsNow
+]
+
+[[subsystem]]
 name = "States of characters: action points"
 state = "verified"
 files = ["engine/character_points.cpp"]

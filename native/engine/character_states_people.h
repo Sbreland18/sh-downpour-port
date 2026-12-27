@@ -166,7 +166,7 @@ namespace
         words.structures["Vector"] = m.Import("Engine", "Vector"), words.structures["Rotator"] = m.Import("Engine", "Rotator");
         const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
         words.Structure("Bits", "whole: High Low");
-        std::vector<Member> of_pawn = words("things: m_NewActions one: m_ContestCameraMode Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions reals: MaxAllowedAttackShift MaxAllowedFinishingAttackShift AttackAnimRate real: MaxCombatStaminaAnimRate MinCombatStaminaAnimRate m_CombatStamina m_MaximalCombatStamina AcceptAttackTimeShift MaxTimeToChangeAttack flag: bAfterHitInAttack Vector: InputMove one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
+        std::vector<Member> of_pawn = words("things: m_NewActions one: m_ContestCameraMode Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection AimDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions reals: MaxAllowedAttackShift MaxAllowedFinishingAttackShift AttackAnimRate real: MaxCombatStaminaAnimRate MinCombatStaminaAnimRate m_CombatStamina m_MaximalCombatStamina AcceptAttackTimeShift MaxTimeToChangeAttack flag: bAfterHitInAttack Vector: InputMove one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
         of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
         cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter");
         cls("SHAnimSkelMeshComponent", m.Import("OurGameAnim", "AnimSkelMeshComponent"),
@@ -194,6 +194,7 @@ namespace
         words.Structure("Speeds", "real: MaxSpeed"), cls("SfxDoorSqueakEffect", anything, "Speeds: HighSpeedDefinition byte: CurrentState DesiredState real: CurrentSpeed DesiredSpeed StopTimeInterval"), cls("SHInteraction", anything, "one: m_Target m_Instigator m_Data byte: m_ID"), cls("SHInteractionData_TrajectoryLeave", anything, "flag: m_AtTheEnd");
         cls("AnimStateDoor", away, "one: DoorTreeNode Door PreviousCameraMode flag: bFront bInterpolating bUpdatePeeking real: InterpTime2Go byte: InternalState Vector: SafeLocation");
         const int32_t visit = cls("PawnActionInteraction", action, "one: m_Desc Vector: m_StartPos m_StartDir things: m_AnimSets");
+        cls("AnimStateFire", away, "real: BlendTime flag: bAttackFinished bAllowLocomotionStyleChange bAllowLeftHandIKChange bUseLocalAimDirection bReloadAvailable one: OrigLocomotionStyle LocomotionStyleWhenFire Vector: LocalAimDirection byte: ShotStatus ReloadStatus");
         cls("AnimStateActionPoint", away, "flag: bTransitionFinished bWalkToTarget bSlideToTarget bDisableRootMotion bTeleported bEnableRateChange bEnableInputCheck bAnimStarted whole: ActiveLinkId Vector: EndPos EndDir MoveDelta SlideDeltaLocation SafeLocation real: MoveTime2Go AnimRate Rotator: SlideDeltaRotation "
                                           "Turn: APTurnInfo real: PreviousCylinderHeight PreviousCylinderRadius one: ActionToFinish things: AnimSets OtherMeshes byte: AttachmentType PawnPhysics InternalState name: AttachmentBone MoveTreeName MoveLinkName StandTreeName TurnLinkName "
                                           "real: MinDistToWalkWhenStanding MinDistToWalkWhenMoving MinAngleToTurnWhenStanding MinAngleToTurnWhenMoving");
@@ -543,6 +544,7 @@ namespace
     template <class Test>
     int RunTest()
     {
+        std::setvbuf(stdout, nullptr, _IONBF, 0); // a crash shows what came before it
         std::string error;
         ScriptProgram program;
         for (const auto& [name, data] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurGameFramework", Actions() }, std::pair{ u"OurGameAnim", Game() }, std::pair{ u"SHGame", Title() } })

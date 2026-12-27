@@ -143,6 +143,7 @@ namespace Native::Persons
     NATIVE_ACT(CloseCombat) // character_contests.cpp
     NATIVE_ACT(LocomotionStyle) // character_acts.cpp
     NATIVE_ACT(ActionPoint) // character_points.cpp
+    NATIVE_ACT(Fire) // character_fire.cpp
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
@@ -163,6 +164,9 @@ namespace Native::Persons
     uint32_t DoorForbids(ScriptMachine& m, ScriptObject& state);
     void MoveByAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     bool AttackMayBegin(ScriptMachine& m, ScriptObject& action);
+    void TickFire(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    uint32_t FireForbids(ScriptMachine& m, ScriptObject& state);
+    bool FireMayBegin(ScriptMachine& m, ScriptObject& action);
     uint32_t DamageForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t PickUpForbids(ScriptMachine& m, ScriptObject& state);
     // Whether a state may begin for an action (function 416). `above`: the stage above its own.
