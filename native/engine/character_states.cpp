@@ -123,6 +123,55 @@ namespace Native
         }
         ScriptObject* TitleMesh(ScriptMachine& m, ScriptObject* mesh) { return As(m, mesh, u"SHGame.SHAnimSkelMeshComponent"); }
 
+        ScriptObject* StageAbove(ScriptMachine& m, ScriptObject& node) { return As(m, FirstAbove(m, node), u"OurGameAnim.AnimStageNode"); }
+        ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child)
+        {
+            const Children children(m, branch);
+            if (child < 0 || child >= children.Count() || !children.Node(child))
+                return nullptr;
+            std::vector<ScriptObject*> all{ children.Node(child) };
+            for (size_t i = 0; i < all.size(); i++)
+            {
+                if (Is(m, *all[i], u"Engine.AnimNodeSequence"))
+                    return all[i];
+                if (!Is(m, *all[i], u"Engine.AnimNodeBlendBase"))
+                    continue;
+                const Children below(m, *all[i]);
+                for (int32_t k = 0; k < below.Count(); k++)
+                    if (ScriptObject* one = below.Node(k); one && std::find(all.begin(), all.end(), one) == all.end())
+                        all.push_back(one);
+            }
+            return nullptr;
+        }
+        std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child)
+        {
+            const Children children(m, branch);
+            if (child < 0 || child >= children.Count() || !children.Node(child))
+                return {};
+            std::vector<ScriptObject*> all = NodesBelow(m, children.Node(child));
+            std::erase_if(all, [&](ScriptObject* one) { return !Is(m, *one, u"Engine.AnimNodeSequence"); });
+            return all;
+        }
+
+        const Act* ActOf(ScriptMachine& m, ScriptObject& state)
+        {
+            constexpr auto nothing = [](ScriptMachine&, ScriptObject&) -> uint32_t { return 0; }; // 82882AD0
+            static constexpr Act kActs[] = {
+                { u"SHGame.AnimStateFall", EnterFall, TickFall, LeaveFall, FallHearsOfEnd, FallTakes, nothing },
+                { u"SHGame.AnimStateWeaponChange", EnterWeaponChange, TickWeaponChange, LeaveWeaponChange, WeaponChangeHearsOfEnd, WeaponChangeTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 1; } }, // 82A84CA8
+                { u"SHGame.AnimStateReload", EnterReload, TickReload, LeaveReload, ReloadHearsOfEnd, ReloadTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 4; } }, // 828B5F30
+                { u"SHGame.AnimStateDrop", EnterDrop, TickDrop, LeaveDrop, DropHearsOfEnd, DropTakes, DropForbids },
+                { u"SHGame.AnimStateStun", EnterStun, nullptr, LeaveStun, StunHearsOfEnd, StunTakes, nothing, u"bStunTerminated" },
+                { u"SHGame.AnimStateGesture", EnterGesture, nullptr, LeaveGesture, GestureHearsOfEnd, GestureTakes, GestureForbids },
+                { u"SHGame.AnimStateHide", EnterHide, nullptr, LeaveHide, HideHearsOfEnd, HideTakes, nothing },
+            };
+            const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
+            for (const Act& one : kActs)
+                if (cls == one.cls)
+                    return &one;
+            return nullptr;
+        }
+
         ScriptObject* CameraOf(ScriptMachine& m, ScriptObject& person)
         {
             ScriptObject* const player = As(m, Field<ScriptObject*>(m, person, u"Controller"), u"Engine.PlayerController");
@@ -602,18 +651,22 @@ namespace Native
         {
             if (ClassOf(m, way) == u"OurGameAnim.AnimStatePlay")
                 return Field<bool>(m, way, u"bAnimFinished");
-            if (ClassOf(m, way) == u"SHGame.AnimStateFall") // 82BAC420
-                return Field<bool>(m, way, u"bTransitionFinished");
+            if (const Act* act = ActOf(m, way)) // 82BAC420, 823CF970
+                return Field<bool>(m, way, act->over);
             throw NotWritten("an unusual way from one state to another");
         }
         bool TakesOnTheWay(ScriptMachine& m, EngineState& state, ScriptObject& way, ScriptObject* action) // function 412, 82A9CB88: only to refuse it
         {
-            if (ClassOf(m, way) == u"SHGame.AnimStateFall")
-                return FallTakes(m, state, way, action);
+            if (const Act* act = ActOf(m, way))
+                return act->takes(m, state, way, action);
             if (!Field<bool>(m, way, u"bRejectActions"))
                 return false;
             if (Field<bool>(m, way, u"bFailActions"))
+            {
+                if (!action)
+                    throw ScriptError("nothing is refused on the way");
                 Finish(m, action, false);
+            }
             return true;
         }
         void LeavePlay(ScriptMachine& m, ScriptObject& way) // 82A9CA80
@@ -654,7 +707,7 @@ namespace Native
             Stand,
             Move,
             Block,
-            Fall, // a way too
+            Act, // one of those that a person leaves again
         };
         Kind KindOf(ScriptMachine& m, ScriptObject& state)
         {
@@ -669,8 +722,8 @@ namespace Native
                 return Kind::Move;
             if (cls == u"SHGame.AnimStateBlock")
                 return Kind::Block;
-            if (cls == u"SHGame.AnimStateFall")
-                return Kind::Fall;
+            if (ActOf(m, state))
+                return Kind::Act;
             throw NotWritten("what a person does in an " + std::string(cls.begin() + ptrdiff_t(cls.find(u'.') + 1), cls.end()));
         }
         void Tick(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds) // function 308
@@ -680,7 +733,10 @@ namespace Native
             case Kind::Stand: return TickStand(m, engine, state, seconds);
             case Kind::Move: return TickMove(m, engine, state, seconds);
             case Kind::Block: return TickBlock(m, engine, state, seconds);
-            case Kind::Fall: return TickFall(m, engine, state);
+            case Kind::Act:
+                if (const Act& act = *ActOf(m, state); act.tick)
+                    act.tick(m, engine, state, seconds);
+                return;
             case Kind::Play:
             case Kind::Volatile: return;
             }
@@ -692,10 +748,30 @@ namespace Native
             case Kind::Stand: return LeaveStand(m, state);
             case Kind::Move: return LeaveMove(m, state);
             case Kind::Block: return LeaveBlock(m, engine, state);
-            case Kind::Fall: return LeaveFall(m, engine, state);
+            case Kind::Act: return ActOf(m, state)->leave(m, engine, state);
             case Kind::Play: return LeavePlay(m, state);
             case Kind::Volatile: return;
             }
+        }
+
+        // Function 416 of a way: whether an action may begin it. What a stage above does already, the ones below do not do too.
+        bool MayBegin(ScriptMachine& m, ScriptObject& way, ScriptObject& action)
+        {
+            const std::u16string& cls = ClassOf(m, way);
+            const bool gesture = cls == u"SHGame.AnimStateGesture" && Is(m, action, u"SHGame.PawnActionGesture"); // 82BD6370
+            if (!gesture && cls != u"SHGame.AnimStateDrop") // 82BD3DF0
+                return true;
+            ScriptObject* above = StageAbove(m, *Field<ScriptObject*>(m, way, u"m_AnimStageNode"));
+            if (gesture && Field<bool>(m, action, u"bFullBodyAnim") != !above) // the whole body or, on the other stages, a part
+                return false;
+            if (!above)
+                return true;
+            if (IsOver(m, action)) // 82A9C788
+                return false;
+            for (; above; above = StageAbove(m, *above))
+                if (ActionOf(m, *above) == &action)
+                    return false;
+            return true;
         }
 
         // 82A9DCE0: the state that an action leads to from this one, by the first way out that it fits, and what is played `on_the_way`. False if there is none.
@@ -710,7 +786,7 @@ namespace Native
                     continue;
                 if (Is(m, *to, u"OurGameAnim.AnimStateVolatile"))
                     next = to, found = true;
-                else if (Is(m, *to, u"OurGameAnim.AnimStateTransition")) // function 416 of these is always yes
+                else if (Is(m, *to, u"OurGameAnim.AnimStateTransition") && MayBegin(m, *to, *action))
                     if (ScriptObject* end = As(m, Field<ScriptObject*>(m, *to, u"m_NextState"), u"OurGameAnim.AnimStateVolatile"))
                         next = end, on_the_way = to, found = true;
             }
@@ -1115,8 +1191,8 @@ namespace Native
                     PlayHearsOfEnd(m, *now, of, branch, node);
                 else if (kind == Kind::Block)
                     BlockHearsOfEnd(m, *now, branch, node);
-                else if (kind == Kind::Fall)
-                    FallHearsOfEnd(m, *now, of, branch, node);
+                else if (kind == Kind::Act)
+                    ActOf(m, *now)->hears_of_end(m, state, *now, of, branch, node);
             }
     }
 

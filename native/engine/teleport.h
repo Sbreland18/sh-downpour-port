@@ -6,5 +6,7 @@
 namespace Native
 {
     void PutAt(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place); // 82B360A0, whatever is there
+    // 82BC3780: where the ground is under a person who comes to a place, from 50 above it to `down` below; the place itself if there is none.
+    Vector OnGround(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& place, float down);
     void TeleportActors(ScriptMachine& m, EngineState& state, ScriptObject& op); // the step SHGame.SeqAct_SHTeleport: 82C0F290
 }

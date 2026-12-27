@@ -33,6 +33,8 @@ namespace Native
 
     // Function 324 of a node of its tree: it and those below that count for something begin now, if they have not yet. 824EA070
     void BeginNode(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& node);
+    // Function 324 of any node, 824EA070: it counts now, and begins if it has not yet since its tree did.
+    void BeginNode(ScriptMachine& m, const EngineState& state, ScriptObject& node);
     void BeginAnyNode(ScriptMachine& m, ScriptObject& node); // its function 320
 
     // Function 308, 82709100, 82A97980, 82BADBA8: everything that a mesh does in a frame.

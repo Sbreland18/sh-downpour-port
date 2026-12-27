@@ -144,36 +144,6 @@ namespace Native
             }
         }
 
-        // 82BC3780: the place under or a little above this one where a person can stand
-        Vector OnGround(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& place)
-        {
-            ScriptObject* const shape = Field<ScriptObject*>(m, person, u"CylinderComponent");
-            if (!shape)
-                throw ScriptError("a person without a shape on the ground");
-            const float radius = Field<float>(m, *shape, u"CollisionRadius");
-            const Vector start{ place.x, place.y, place.z + 50.0f }, end{ place.x, place.y, place.z - 200.0f };
-            bool &collides = Field<bool>(m, person, u"bCollideActors"), &in_world = Field<bool>(m, person, u"bCollideWorld");
-            const bool before = collides, before_in_world = in_world;
-            collides = in_world = true;
-            constexpr uint32_t kGround = 8351;
-            LineHit hit;
-            try
-            {
-                hit = WorldLine(m, state, &person, start, end, { radius, radius, 0.0f }, kGround);
-            }
-            catch (...)
-            {
-                collides = before, in_world = before_in_world;
-                throw;
-            }
-            collides = before, in_world = before_in_world;
-            Vector at = place;
-            if (hit.time < 1.0f)
-                at = { (end.x - start.x) * hit.time + start.x, (end.y - start.y) * hit.time + start.y, (end.z - start.z) * hit.time + start.z };
-            at.z += Field<float>(m, *shape, u"CollisionHeight") + 0x1.133334p+1f;
-            return at;
-        }
-
         // 82C0F928
         void Teleport(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place, const Rotator& turned, bool halt, ScriptObject* volume)
         {
@@ -195,6 +165,34 @@ namespace Native
             }
             Tell(m, state, actor, by, turn, halt);
         }
+    }
+
+    Vector OnGround(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& place, float down)
+    {
+        ScriptObject* const shape = Field<ScriptObject*>(m, person, u"CylinderComponent");
+        if (!shape)
+            return place;
+        const float radius = Field<float>(m, *shape, u"CollisionRadius");
+        const Vector start{ place.x, place.y, place.z + 50.0f }, end{ place.x, place.y, place.z - (-down >= 0.0f ? 0.0f : down) };
+        bool &collides = Field<bool>(m, person, u"bCollideActors"), &in_world = Field<bool>(m, person, u"bCollideWorld");
+        const bool before = collides, before_in_world = in_world;
+        collides = in_world = true;
+        constexpr uint32_t kGround = 8351;
+        LineHit hit;
+        try
+        {
+            hit = WorldLine(m, state, &person, start, end, { radius, radius, 0.0f }, kGround);
+        }
+        catch (...)
+        {
+            collides = before, in_world = before_in_world;
+            throw;
+        }
+        collides = before, in_world = before_in_world;
+        Vector at = place;
+        if (hit.time < 1.0f)
+            at = { (end.x - start.x) * hit.time + start.x, (end.y - start.y) * hit.time + start.y, (end.z - start.z) * hit.time + start.z };
+        return at;
     }
 
     void PutAt(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place)
@@ -231,7 +229,13 @@ namespace Native
                 const Matrix there = !from ? own : relative ? own * ActorToWorld(m, *from) : ActorToWorld(m, *from);
                 Vector place{ there.m[3][0], there.m[3][1], there.m[3][2] };
                 if (flag(u"bSnapToTerrain") && Is(m, *actor, u"Engine.Pawn"))
-                    place = OnGround(m, state, *actor, place);
+                {
+                    ScriptObject* const shape = Field<ScriptObject*>(m, *actor, u"CylinderComponent");
+                    if (!shape)
+                        throw ScriptError("a person without a shape on the ground");
+                    place = OnGround(m, state, *actor, place, 200.0f);
+                    place.z += Field<float>(m, *shape, u"CollisionHeight") + 0x1.133334p+1f;
+                }
                 Teleport(m, state, *actor, place, flag(u"bUpdateRotation") ? there.ToRotator() : Field<Rotator>(m, *actor, u"Rotation"), flag(u"bZeroVelocity"), volume);
             }
         }

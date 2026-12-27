@@ -93,7 +93,7 @@ namespace Native
             }
         }
 
-        void EnterFall(ScriptMachine& m, ScriptObject& fall) // 82BD4430
+        void EnterFall(ScriptMachine& m, EngineState&, ScriptObject& fall) // 82BD4430
         {
             const Whose who = WhoseIs(m, fall, u"Engine.Pawn");
             bool& over = Field<bool>(m, fall, u"bTransitionFinished");
@@ -106,7 +106,7 @@ namespace Native
                 Field<Vector>(m, fall, u"InitialPawnLocation") = Field<Vector>(m, *who.person, u"Location"), over = false;
         }
 
-        void TickFall(ScriptMachine& m, EngineState& state, ScriptObject& fall) // 82BD4110
+        void TickFall(ScriptMachine& m, EngineState& state, ScriptObject& fall, float) // 82BD4110
         {
             const Whose who = WhoseIs(m, fall, u"Engine.Pawn");
             ScriptObject* const tree = Field<ScriptObject*>(m, fall, u"FallTreeNode");
@@ -159,7 +159,7 @@ namespace Native
             Finish(m, ActionOf(m, *stage));
         }
 
-        void FallHearsOfEnd(ScriptMachine& m, ScriptObject& fall, ScriptObject& stage, ScriptObject& branch, ScriptObject& node) // 82BD45D0
+        void FallHearsOfEnd(ScriptMachine& m, EngineState&, ScriptObject& fall, ScriptObject& stage, ScriptObject& branch, ScriptObject& node) // 82BD45D0
         {
             if (&stage != Field<ScriptObject*>(m, fall, u"m_AnimStageNode") || !(Field<ScriptName>(m, branch, u"NodeName") == Named(m, u"Fall")) || !Field<bool>(m, fall, u"bAfterImpactPhase"))
                 return;

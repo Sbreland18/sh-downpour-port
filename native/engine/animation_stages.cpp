@@ -154,8 +154,10 @@ namespace Native
         {
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
             constexpr const char16_t *kThree[] = { u"SHGame.AnimStateStand", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateMove", u"SHGame.AnimStateTurn" }, // 823D2EE8
-                                     *kOne[] = { u"SHGame.AnimStateLocomotion", u"SHGame.AnimStateBlock", u"SHGame.AnimStatePush", u"SHGame.AnimStateStep", u"SHGame.AnimStateWeaponChange" }, // 82A84CA8
-                                     *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay", u"SHGame.AnimStateFall" }; // 82882AD0
+                                     *kOne[] = { u"SHGame.AnimStateLocomotion", u"SHGame.AnimStateBlock", u"SHGame.AnimStatePush", u"SHGame.AnimStateStep" }, // 82A84CA8
+                                     *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay" }; // 82882AD0
+            if (const Persons::Act* act = Persons::ActOf(m, state))
+                return act->forbids(m, state);
             const auto among = [&](const auto& all) { return std::any_of(std::begin(all), std::end(all), [&](const char16_t* one) { return cls == one; }); };
             if (among(kThree))
                 return 3;
@@ -246,8 +248,8 @@ namespace Native
             return EnterMove(m, state);
         if (cls == u"SHGame.AnimStateBlock")
             return Persons::EnterBlock(m, engine, state);
-        if (cls == u"SHGame.AnimStateFall")
-            return Persons::EnterFall(m, state);
+        if (const Persons::Act* act = Persons::ActOf(m, state))
+            return act->enter(m, engine, state);
         if (cls == u"SHGame.AnimStateLocomotion")
             return EnterLocomotion(m, state);
         throw NotWritten("the beginning of an " + std::string(cls.begin() + ptrdiff_t(cls.find(u'.') + 1), cls.end()));
@@ -499,6 +501,14 @@ namespace Native
         for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
             if (Field<ScriptName>(m, *stage, u"NodeName") == name)
                 return stage;
+        return nullptr;
+    }
+
+    ScriptObject* AnyBranchNamed(ScriptMachine& m, ScriptObject& mesh, ScriptName name)
+    {
+        for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
+            if (ScriptObject* branch = BranchNamed(m, *stage, name))
+                return branch;
         return nullptr;
     }
 

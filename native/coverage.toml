@@ -2499,3 +2499,58 @@ functions = [
     "82A9C0A8", # whether a stage shows a certain part of standing
     "82B35FC8", # turning a person at once
 ]
+
+[[subsystem]]
+name = "States of characters: busy hands, stunned, gestures, hiding"
+state = "verified"
+files = ["engine/character_hands.cpp", "engine/character_stays.cpp", "engine/weapon_animations.cpp"]
+test = "native_character_states"
+functions = [
+    "82BB0AA0", # what a weapon changes in the animations of a person
+    "82BF5DA8", # what the player's own animations hold for a thing
+    "82BB0EE0", # the animation from one weapon to another
+    "82BB0880",
+    "82BAD1D8", # an animation from the sets that an action brings
+    "82A980E8", # a branch with a name on any stage
+    "82BEEB50", # another weapon: begins
+    "82BEEAF0",
+    "82BEED38",
+    "82BEEEB0",
+    "82BEE880",
+    "82BEE958",
+    "82BEEF50",
+    "82BE1080", # loading: begins
+    "82BE0F98",
+    "82BE1298",
+    "82BE13B8",
+    "82BE1318",
+    "82BACBC8", # when an animation tells something
+    "82BD3B38", # letting go: begins
+    "82BD3AC0",
+    "82BD3BF0",
+    "82BD3D48",
+    "82BD3E68",
+    "82BD3F08",
+    "82BD3F38",
+    "82BD3DF0", # whether the arms may do it alone
+    "82A9C788",
+    "82BEA948", # stunned: begins
+    "82BEAB18",
+    "82BEAF80",
+    "82BEABC8",
+    "82BD5D80", # a gesture: begins
+    "82BD60C0",
+    "82BD6278",
+    "82BD6448",
+    "82BD65B0",
+    "82BD6370",
+    "82BD66D0", # hiding: begins
+    "82BD69E0",
+    "82BD6AE8",
+    "82BD6C10",
+    "82BAE6C8", # a mesh is where its person has it
+    "82A9F910", # a branch forgets what a child plays
+    "82A9F338", # the sequences below a child
+    "82A9EA70",
+    "82A9E4A8",
+]
