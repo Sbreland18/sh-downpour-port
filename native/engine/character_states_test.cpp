@@ -1130,7 +1130,7 @@ int main()
             std::vector<ScriptObject*> plays;
         };
         const auto grow = [&](Person& p, ScriptObject& stage, const char16_t* called, std::initializer_list<const char16_t*> children) {
-            Branch b{ &node(p, u"OurGameAnim.AnimSubTreeNode", called) };
+            Branch b{ &node(p, u"OurGameAnim.AnimSubTreeNode", called), {} };
             ScriptArray& all = list(stage, u"Children");
             const int32_t place = &stage == p.body ? all.count - 1 : all.count; // the next stage stays the last
             InsertInArray(ElementOf(machine, stage, u"Children"), all, place, 1), at(stage, u"Children", place).Get<ScriptObject*>(u"Anim") = b.node, put(*b.node, u"ParentNodes", &stage);
