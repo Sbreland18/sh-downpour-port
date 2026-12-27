@@ -2,6 +2,8 @@
 
 #include "character_states_people.h"
 
+#include <tuple>
+
 #include "animation_poses.h"
 #include "sequences.h"
 #include "teleport.h"
@@ -567,6 +569,21 @@ namespace
                 all &= right;
                 if (!right)
                     std::printf("      part %d, kind %d\n", int(c.what), int(c.kind));
+                if (c.kind == 4) // a place to hide tells the level where somebody is
+                    for (const auto& [text, what, exit] : { std::tuple{ u"NotifyHidespotEntering", 9, 0 }, { u"NotifyHidespotEntered", 9, 2 }, { u"NotifyHidespotLeaving", 10, 0 }, { u"NotifyHidespotLeft", 10, 2 }, { u"NotifyBeingTakenOut", 11, 0 }, { u"NotifyTakenOut", 11, 2 } })
+                    {
+                        ScriptObject& e = *events[size_t(what) - 1].first;
+                        const int32_t before = count(e, u"TriggerCount");
+                        yes(e, u"bActive") = false;
+                        while (list(e, u"OutputLinks").count < 3)
+                            more(e, u"OutputLinks");
+                        for (int32_t i = 0; i < 3; i++)
+                            at(e, u"OutputLinks", i).Get<bool>(u"bHasImpulse") = false;
+                        Persons::HearsWhenUsed(machine, u.p().state, &place, name(text));
+                        for (int32_t i = 0; i < 3; i++)
+                            all &= at(e, u"OutputLinks", i).Get<bool>(u"bHasImpulse") == (i == exit);
+                        all &= count(e, u"TriggerCount") == before + 1;
+                    }
                 if (c.what == 4 && c.kind == 0)
                 {
                     named(*u.p().stands, u"NodeName") = name(u"Stand"), turns(u) = 1, turn_of(u).Get<ScriptName>(u"TurnTreeName") = name(u"Stand"), turn_of(u).Get<ScriptName>(u"TurnLinkName") = name(u"Turn");
@@ -596,7 +613,7 @@ namespace
             put(place, u"m_OfferInteractions", nullptr);
             Expect(fails([&] { begins(at_once_with(old.use)); }, "an old place"), "others are not written yet");
             in(*door.use, u"m_Target") = &thing(door.p(), u"SHGame.Door", { 500, 0, 50 }, 5, 5), in(*empty.action, u"m_Desc") = nullptr;
-            Expect(fails([&] { begins(door); }, "a door that is used") && fails([&] { begins(empty); }, "nobody knows what"), "nor are doors");
+            Expect(begins(door) == ActionStatus::Busy && fails([&] { begins(empty); }, "nobody knows what"), "doors do not mind it");
         }
         User at_once_with(ScriptObject* use)
         {

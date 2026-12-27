@@ -162,6 +162,17 @@ namespace Native
         }
         std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child) { return NodesBelowChild(m, branch, child, u"Engine.AnimNodeSequence"); }
 
+        void GoToPart(ScriptMachine& m, EngineState& engine, ScriptObject& branch, int32_t child, float part, bool notifies)
+        {
+            for (ScriptObject* one : SequencesBelow(m, branch, child))
+            {
+                if (!Field<ScriptObject*>(m, *one, u"AnimSeq"))
+                    SetSequence(m, *one, Field<ScriptName>(m, *one, u"AnimSeqName")); // function 320
+                if (ScriptObject* sequence = Field<ScriptObject*>(m, *one, u"AnimSeq"))
+                    if (const float length = Field<float>(m, *sequence, u"SequenceLength"); double(length) > 0x1.5798ee2308c3ap-27)
+                        SetSequencePosition(m, engine, *one, length * part, notifies);
+            }
+        }
         void StopIgnoring(ScriptMachine& m, ScriptObject& mesh, const ScriptObject& actor)
         {
             ScriptArray& all = Field<ScriptArray>(m, mesh, u"IgnoreBlockingActors");
@@ -504,16 +515,7 @@ namespace Native
             PlayOnBranch(m, state, *branch, 0, kPlainStep, fresh, true, false);
             if (fresh && into > 0.0f)
             {
-                into = std::min(into, 1.0f);
-                for (ScriptObject* one : NodesBelow(m, Children(m, *branch).Node(0))) // function 512, 82A9EB48
-                    if (one && Is(m, *one, u"Engine.AnimNodeSequence"))
-                    {
-                        if (!Field<ScriptObject*>(m, *one, u"AnimSeq"))
-                            SetSequence(m, *one, Field<ScriptName>(m, *one, u"AnimSeqName")); // function 320
-                        if (ScriptObject* sequence = Field<ScriptObject*>(m, *one, u"AnimSeq"))
-                            if (const float length = Field<float>(m, *sequence, u"SequenceLength"); double(length) > 0x1.5798ee2308c3ap-27)
-                                SetSequencePosition(m, state, *one, length * into, false);
-                    }
+                GoToPart(m, state, *branch, 0, std::min(into, 1.0f), false);
             }
             return true;
         }
@@ -1196,6 +1198,21 @@ namespace Native
         for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
             EndStage(m, *stage);
         BeginStages(m, state, mesh, false);
+    }
+
+    void Persons::StandHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& stand)
+    {
+        const uint8_t kind = TurnOf(m, stand).Get<uint8_t>(u"TurnState");
+        const Whose who = WhoseIs(m, stand);
+        if (!IsTurning(kind))
+            return;
+        if (!who)
+            throw ScriptError("nobody stands there");
+        if (ScriptObject* controller = Field<ScriptObject*>(m, *who.person, u"Controller"); !controller || !Is(m, *controller, u"Engine.PlayerController"))
+            return;
+        Field<bool>(m, stand, u"bTurnEndNotify") = true;
+        if (MayGo(m, stand, *who.person))
+            Go(m, engine, stand, true, IntoStep(kind));
     }
 
     void TickStates(ScriptMachine& m, EngineState& state, ScriptObject& mesh, float seconds)

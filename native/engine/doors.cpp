@@ -16,6 +16,7 @@
 #include "tree_copies.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <tuple>
@@ -43,8 +44,11 @@ namespace Native
         enum Movement : int32_t // the children of the list; for each the one to the far side follows
         {
             kPeeks = 0,
+            kOpensFurther = 2, // after somebody has looked through
             kOpens = 4,
+            kPeeksNoMore = 6,
             kStaysClosed = 8,
+            kClosesFrom = 8, // somebody with a person's animation: front left, front right, back left, back right
             kCloses = 12,
         };
 
@@ -696,6 +700,48 @@ namespace Native
                 m.Warn("a door with a part of the world behind it that is none");
         }
         return true;
+    }
+
+    void SoundOfDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, ScriptName what)
+    {
+        // 82B2A180. A door that has no such sound still gets what would play it.
+        static constexpr std::array<const char16_t*, 3> kSounds[] = { { u"PlayDoorCheck", u"Check", u"SoundCheck" }, { u"PlayDoorClose", u"Close", u"SoundClose" }, { u"PlayDoorLatch", u"Latch", u"SoundLatch" },
+            { u"PlayDoorLock", u"Lock", u"SoundLock" }, { u"PlayDoorOpen", u"Open", u"SoundOpen" }, { u"PlayDoorSlam", u"Slam", u"SoundSlam" }, { u"PlayDoorRelease", u"Release", u"SoundRelease" },
+            { u"PlayDoorUnlock", u"Unlock", u"SoundUnlock" } };
+        const std::u16string text = Folded(m.World().Names().Text(what));
+        ScriptObject* cue = nullptr;
+        for (const auto& [name, short_name, sound] : kSounds)
+            if (text == Folded(name) || text == Folded(short_name))
+                cue = Field<ScriptObject*>(m, door, sound);
+        Play(m, state, door, cue);
+    }
+
+    void DoorHearsNote(ScriptMachine& m, EngineState& state, ScriptObject& door, ScriptName what)
+    {
+        if (Field<ScriptName>(m, door, u"NodeName") == ScriptName{})
+            return;
+        SoundOfDoor(m, state, door, what);
+        const auto is = [&](const char16_t* name) { return what == m.NameFrom(name); };
+        if (is(u"NotifyOpenStart"))
+            Move(m, state, door, kOpens + Side(m, door));
+        else if (is(u"NotifyPeekStart"))
+            Move(m, state, door, kPeeks + Side(m, door));
+        else if (is(u"NotifyOpenFromPeekStart"))
+        {
+            Move(m, state, door, kOpensFurther + Side(m, door));
+            WingOf(m, door) = Side(m, door) ? kOpenToMax : kOpenToMin;
+            if (Field<bool>(m, door, u"Autoclose"))
+                Field<float>(m, door, u"AutocloseTimer") = Field<float>(m, door, u"AutocloseTimeout");
+        }
+        else if (is(u"NotifyUnpeekStart"))
+            Move(m, state, door, kPeeksNoMore + Side(m, door));
+        else
+            for (int32_t i = 0; const char16_t* side : { u"NotifyCloseFrontLeft", u"NotifyCloseFrontRight", u"NotifyCloseBackLeft", u"NotifyCloseBackRight" })
+            {
+                if (is(side))
+                    return Move(m, state, door, kClosesFrom + i);
+                i++;
+            }
     }
 
     void RegisterDoors(ScriptMachine& machine, EngineState& state)

@@ -11,15 +11,19 @@
 #include "animation_trees.h"
 #include "character_states.h"
 #include "components.h"
+#include "doors.h"
 #include "player_camera.h"
 #include "poses.h"
 #include "sequences.h"
 #include "teleport.h"
+#include "text.h"
 #include "tree_copies.h"
 #include "weapon_animations.h"
 
 #include <cmath>
 #include <cstdlib>
+#include <string>
+#include <tuple>
 #include <vector>
 
 namespace Native::Persons
@@ -279,67 +283,83 @@ namespace Native::Persons
         // ---- What the thing hears ----
 
         // 82C12C38: those events of a place happen that wait for this about this way to use it.
-        void TellPlace(ScriptMachine& m, EngineState& engine, ScriptObject& part, ScriptObject& use, uint8_t what)
+        void TellPlace(ScriptMachine& m, EngineState& engine, ScriptObject& part, ScriptObject& use, uint8_t what, int32_t exit = 1)
         {
             ScriptObject* const place = Field<ScriptObject*>(m, part, u"m_Owner");
             if (!place)
                 throw ScriptError("a way to use something that is nowhere");
             const int32_t which = Field<int32_t>(m, part, u"m_Index");
-            RaiseEvents(m, engine, *place, u"SHGame.SeqEvent_ActionPoint2", Field<ScriptObject*>(m, use, u"m_Instigator"), 1, [&](ScriptObject& event) {
+            RaiseEvents(m, engine, *place, u"SHGame.SeqEvent_ActionPoint2", Field<ScriptObject*>(m, use, u"m_Instigator"), exit, [&](ScriptObject& event) {
                 const Members asked = Inside(m, event, u"m_Settings");
                 return asked.Get<uint8_t>(u"m_Event") == what && asked.Get<int32_t>(u"m_CompIndex") == which;
             });
         }
+    }
 
-        // Function 28 of what can be used, for "StartOfAnimPlayback"
-        void HearsOfBeginning(ScriptMachine& m, EngineState& engine, ScriptObject* what)
+    void HearsWhenUsed(ScriptMachine& m, EngineState& engine, ScriptObject* what, ScriptName note)
+    {
+        if (!what)
+            return;
+        const auto told = [&](const char16_t* name) { return note == Named(m, name); };
+        if (Is(m, *what, u"SHGame.Door"))
+            return DoorHearsNote(m, engine, *what, note);
+        if (Is(m, *what, u"SHGame.SHPawn")) // 82C1B220
         {
-            if (!what)
-                return;
-            if (Is(m, *what, u"SHGame.Door")) // 82B2B470
-                throw NotWritten("a door that is used like another place");
-            ScriptObject* use = nullptr;
-            if (Is(m, *what, u"SHGame.ActionPoint") || Is(m, *what, u"SHGame.ActionPoint2"))
-                use = Field<ScriptObject*>(m, *what, u"m_CurrInteraction");
-            if (!use) // 82A0BD40; persons listen for other things only: 82C1B220
-                return;
-            if (Is(m, *what, u"SHGame.ActionPoint")) // 82B19DF8
-            {
-                if (Field<ScriptArray>(m, *what, u"m_OfferInteractions").count > 0)
-                    throw NotWritten("an old place that hears of what is done there");
-                return;
-            }
-            const ScriptArray& parts = Field<ScriptArray>(m, *what, u"m_CompList"); // 82B1CCD0
-            const int32_t now = Field<int32_t>(m, *what, u"m_ActiveCompIndex");
-            if (now < 0 || now >= parts.count || !At(parts, now))
-                throw ScriptError("a place for an action that has none");
-            ScriptObject& part = *At(parts, now);
-            const uint8_t kind = Field<uint8_t>(m, *use, u"m_ID");
-            const auto is = [&](const char16_t* cls) { return Is(m, part, cls); };
-            if (is(u"SHGame.ActionPoint2Component_Use") || (is(u"SHGame.ActionPoint2Component_UseItem") && kind == 1)) // 82B26200, 82B26828
-                TellPlace(m, engine, part, *use, 4);
-            else if (is(u"SHGame.ActionPoint2Component_CustomAction")) // 82B25528
-                TellPlace(m, engine, part, *use, kind == 21 ? 6 : 7);
-            else if (is(u"SHGame.ActionPoint2Component_HideSpot") && (kind == 2 || kind == 3)) // 82B25BA0
-                TellPlace(m, engine, part, *use, kind == 2 ? 9 : 10);
-            else if (is(u"SHGame.ActionPoint2Component_Trajectory") && kind == 5) // 82B25FE8
-                TellPlace(m, engine, part, *use, 13);
-            else if (is(u"SHGame.ActionPoint2Component_Trajectory") && kind == 6)
-            {
-                ScriptObject* const data = As(m, Field<ScriptObject*>(m, *use, u"m_Data"), u"SHGame.SHInteractionData_TrajectoryLeave");
-                if (!data)
-                    throw ScriptError("somebody leaves a way without saying where");
-                TellPlace(m, engine, part, *use, Field<bool>(m, *data, u"m_AtTheEnd") ? 15 : 14);
-            }
+            if (const std::u16string text = Folded(m.World().Names().Text(note)); text == u"playdoorlock" || text == u"playdoorunlock")
+                throw NotWritten("a person who hears that a door near them is locked or unlocked");
+            return;
         }
+        ScriptObject* use = nullptr;
+        if (Is(m, *what, u"SHGame.ActionPoint") || Is(m, *what, u"SHGame.ActionPoint2"))
+            use = Field<ScriptObject*>(m, *what, u"m_CurrInteraction");
+        if (!use) // 82A0BD40
+            return;
+        if (Is(m, *what, u"SHGame.ActionPoint")) // 82B19DF8
+        {
+            if (Field<ScriptArray>(m, *what, u"m_OfferInteractions").count > 0)
+                throw NotWritten("an old place that hears of what is done there");
+            return;
+        }
+        const ScriptArray& parts = Field<ScriptArray>(m, *what, u"m_CompList"); // 82B1CCD0
+        const int32_t now = Field<int32_t>(m, *what, u"m_ActiveCompIndex");
+        if (now < 0 || now >= parts.count || !At(parts, now))
+            throw ScriptError("a place for an action that has none");
+        ScriptObject& part = *At(parts, now);
+        const uint8_t kind = Field<uint8_t>(m, *use, u"m_ID");
+        const auto is = [&](const char16_t* cls) { return Is(m, part, cls); };
+        if (is(u"SHGame.ActionPoint2Component_HideSpot")) // 82B25BA0
+            for (const auto& [name, event, exit] : { std::tuple{ u"NotifyHidespotEntering", 9, 0 }, { u"NotifyHidespotEntered", 9, 2 }, { u"NotifyHidespotLeaving", 10, 0 }, { u"NotifyHidespotLeft", 10, 2 },
+                     { u"NotifyBeingTakenOut", 11, 0 }, { u"NotifyTakenOut", 11, 2 } })
+                if (told(name))
+                    return TellPlace(m, engine, part, *use, uint8_t(event), exit);
+        if (!told(u"StartOfAnimPlayback"))
+            return;
+        if (is(u"SHGame.ActionPoint2Component_Use") || (is(u"SHGame.ActionPoint2Component_UseItem") && kind == 1)) // 82B26200, 82B26828
+            TellPlace(m, engine, part, *use, 4);
+        else if (is(u"SHGame.ActionPoint2Component_CustomAction")) // 82B25528
+            TellPlace(m, engine, part, *use, kind == 21 ? 6 : 7);
+        else if (is(u"SHGame.ActionPoint2Component_HideSpot") && (kind == 2 || kind == 3)) // 82B25BA0
+            TellPlace(m, engine, part, *use, kind == 2 ? 9 : 10);
+        else if (is(u"SHGame.ActionPoint2Component_Trajectory") && kind == 5) // 82B25FE8
+            TellPlace(m, engine, part, *use, 13);
+        else if (is(u"SHGame.ActionPoint2Component_Trajectory") && kind == 6)
+        {
+            ScriptObject* const data = As(m, Field<ScriptObject*>(m, *use, u"m_Data"), u"SHGame.SHInteractionData_TrajectoryLeave");
+            if (!data)
+                throw ScriptError("somebody leaves a way without saying where");
+            TellPlace(m, engine, part, *use, Field<bool>(m, *data, u"m_AtTheEnd") ? 15 : 14);
+        }
+    }
 
+    namespace
+    {
         void TellBoth(ScriptMachine& m, EngineState& engine, ScriptObject& action) // 82BA2E60
         {
             ScriptObject* const use = Field<ScriptObject*>(m, action, u"m_Desc");
             if (!use)
                 throw ScriptError("something is used, but nobody knows what");
-            HearsOfBeginning(m, engine, Field<ScriptObject*>(m, *use, u"m_Target"));
-            HearsOfBeginning(m, engine, Field<ScriptObject*>(m, *use, u"m_Instigator"));
+            for (const char16_t* who : { u"m_Target", u"m_Instigator" })
+                HearsWhenUsed(m, engine, Field<ScriptObject*>(m, *use, who), Named(m, u"StartOfAnimPlayback"));
         }
 
         // ---- The way there ----

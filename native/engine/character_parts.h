@@ -189,6 +189,15 @@ namespace Native::Persons
     uint32_t DropForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t GestureForbids(ScriptMachine& m, ScriptObject& state);
 
+    // Function 400 of a state, for a note (animation_notes.h) that an animation on its stage has come to. character_notes.cpp
+    void StateHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& note, ScriptObject& node);
+    void StandHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state);                 // 82BE8E10, character_states.cpp: of the end of a turn
+    void DamageHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state);                // 82BCE778, character_harm.cpp: that somebody lies on the ground soon
+    void SwapHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& node); // 82BDDF00, character_items.cpp: of the moment between two things
+    void HearsWhenUsed(ScriptMachine& m, EngineState& engine, ScriptObject* what, ScriptName note);  // interface function 28 of what can be used, character_points.cpp
+    // Function 512 of a branch, 82A9EB48: everything below a child goes to a part of its length.
+    void GoToPart(ScriptMachine& m, EngineState& engine, ScriptObject& branch, int32_t child, float part, bool notifies);
+
     void EnterBlock(ScriptMachine& m, EngineState& state, ScriptObject& block); // SHGame.AnimStateBlock, in character_acts.cpp
     void TickBlock(ScriptMachine& m, EngineState& state, ScriptObject& block, float seconds);
     void LeaveBlock(ScriptMachine& m, EngineState& state, ScriptObject& block);

@@ -130,20 +130,6 @@ namespace Native
             return true;
         }
 
-        // 826C4180
-        void PlayFor(ScriptMachine& m, EngineState& state, ScriptObject& source, ScriptObject* cue, const Vector& place, bool here_only, bool stops)
-        {
-            constexpr uint8_t kAlone = 0;
-            if (!cue)
-                return;
-            if (!here_only && Field<uint8_t>(m, *m.Use(WorldInfo(state)), u"NetMode") != kAlone)
-                throw NotWritten("a sound for players elsewhere");
-            const ScriptArray& players = Field<ScriptArray>(m, *state.engine, u"GamePlayers");
-            for (int32_t i = 0; i < players.count; i++)
-                if (ScriptObject* player = At(players, i) ? Field<ScriptObject*>(m, *m.Use(At(players, i)), u"Actor") : nullptr; player && Hear(m, state, *player, *cue, source, place, stops))
-                    return;
-        }
-
         // 826C4560 (function 1140): a sound for a player to hear: one that has ended, or a new one, or the oldest
         ScriptObject* TakeSound(ScriptMachine& m, EngineState& state, ScriptObject& player, ScriptObject* cue, ScriptObject* source, bool stops, bool elsewhere, const Vector& place)
         {
@@ -216,6 +202,20 @@ namespace Native
                     if (!(v.flags & (kNative | kPart | kNotInCopies)))
                         CopyValue(v, sound.data + v.offset, m.Use(const_cast<ScriptObject*>(like))->data + v.offset);
         }
+    }
+
+    // 826C4180
+    void PlayFor(ScriptMachine& m, EngineState& state, ScriptObject& source, ScriptObject* cue, const Vector& place, bool here_only, bool stops)
+    {
+        constexpr uint8_t kAlone = 0;
+        if (!cue)
+            return;
+        if (!here_only && Field<uint8_t>(m, *m.Use(WorldInfo(state)), u"NetMode") != kAlone)
+            throw NotWritten("a sound for players elsewhere");
+        const ScriptArray& players = Field<ScriptArray>(m, *state.engine, u"GamePlayers");
+        for (int32_t i = 0; i < players.count; i++)
+            if (ScriptObject* player = At(players, i) ? Field<ScriptObject*>(m, *m.Use(At(players, i)), u"Actor") : nullptr; player && Hear(m, state, *player, *cue, source, place, stops))
+                return;
     }
 
     // 8250D048

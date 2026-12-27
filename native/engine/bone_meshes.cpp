@@ -593,6 +593,17 @@ namespace Native
 
     void BeginNode(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& node) { Begin(m, state, component, node); }
 
+    void HangOnSocket(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject& part, ScriptName socket)
+    {
+        ScriptObject* const mesh = MeshOf(m, c);
+        if (!mesh)
+            return;
+        const ScriptArray& sockets = Field<ScriptArray>(m, *mesh, u"Sockets");
+        for (int32_t i = 0; i < sockets.count; i++)
+            if (ScriptObject* one = reinterpret_cast<ScriptObject**>(sockets.data)[i]; one && Field<ScriptName>(m, *one, u"SocketName") == socket)
+                return Hang(m, state, c, part, Field<ScriptName>(m, *one, u"BoneName"), Field<Vector>(m, *one, u"RelativeLocation"), Field<Rotator>(m, *one, u"RelativeRotation"), Field<Vector>(m, *one, u"RelativeScale"));
+    }
+
     void RegisterBoneMeshes(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.SkeletalMeshComponent.AttachComponent", [&state](NativeCall& call) { // 82712498
@@ -601,14 +612,8 @@ namespace Native
         });
         machine.Register(u"Engine.SkeletalMeshComponent.AttachComponentToSocket", [&state](NativeCall& call) { // 82712738, 82709BA0
             ScriptMachine& m = call.machine;
-            ScriptObject *part = call.Get<ScriptObject*>(0), *mesh = MeshOf(m, *call.self);
-            const ScriptName name = call.Get<ScriptName>(1);
-            if (!part || !mesh)
-                return;
-            const ScriptArray& sockets = Field<ScriptArray>(m, *mesh, u"Sockets");
-            for (int32_t i = 0; i < sockets.count; i++)
-                if (ScriptObject* one = reinterpret_cast<ScriptObject**>(sockets.data)[i]; one && Field<ScriptName>(m, *one, u"SocketName") == name)
-                    return Hang(m, state, *call.self, *part, Field<ScriptName>(m, *one, u"BoneName"), Field<Vector>(m, *one, u"RelativeLocation"), Field<Rotator>(m, *one, u"RelativeRotation"), Field<Vector>(m, *one, u"RelativeScale"));
+            if (ScriptObject* part = call.Get<ScriptObject*>(0))
+                HangOnSocket(m, state, *call.self, *part, call.Get<ScriptName>(1));
         });
         machine.Register(u"Engine.SkeletalMeshComponent.DetachComponent", [&state](NativeCall& call) { // 827126A8
             if (ScriptObject* part = call.Get<ScriptObject*>(0))
