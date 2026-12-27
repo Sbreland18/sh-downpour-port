@@ -14,6 +14,7 @@ namespace Native
     void TickSpecial(ScriptMachine& m, ScriptObject& actor, float seconds);                     // function 456
 
     // 82C1A738, 82C1A808 (functions 1300 and 1304): somebody gets into one of 64 states, with what belongs to it, or out of it.
+    bool HasPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which); // 82C1A710
     void SetPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what);
 
     void RegisterPlayerTurns(ScriptMachine& machine, EngineState& state); // what the scripts of a turn ask for

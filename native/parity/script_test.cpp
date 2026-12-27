@@ -21,6 +21,7 @@
 #include "animation_turns.h"
 #include "tree_copies.h"
 #include "bone_meshes.h"
+#include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
 #include "poses.h"
@@ -247,6 +248,7 @@ namespace
     };
 
     uint32_t g_part = 0, g_parts = 1;   // of the runs of some comparisons
+    uint32_t g_from = 0; // the first round, so that several processes can each make rounds of their own
     uint32_t g_share = 0, g_shares = 1; // of everything that there is to compare, for several processes side by side
 
     class Comparison
@@ -5337,9 +5339,12 @@ namespace
             }
         }
 
+        decltype(Native::EngineState::strikes) m_strikes{}; // as the game thought them up
         struct Deed
         {
             ScriptObject *action = nullptr, *stage = nullptr, *branch = nullptr, *node = nullptr; // what is asked of a person, and an animation that is over
+            ScriptObject* attack = nullptr; // a state that moves its person after all else
+            bool with_bones = false;
             std::vector<std::pair<ScriptObject*, ScriptObject*>> brought; // states, and the actions whose animation sets they play
             std::string told;
         };
@@ -5479,10 +5484,17 @@ namespace
                     const auto& others = m_live[m_program.Find(Pick(2) ? u"SHGame.SHPawn" : u"Engine.Actor")];
                     As<uint8_t>(put(*one, u"m_Type")) = uint8_t(Pick(3)), As<float>(put(*one, u"m_PredictionTime")) = part();
                     As<ScriptObject*>(put(*one, u"m_Target")) = Pick(3) && !others.empty() ? others[Pick(uint32_t(others.size()))] : nullptr;
-                    As<Native::Vector>(put(*one, u"m_TargetPosition")) = way_to(5000.0f);
+                    As<Native::Vector>(put(*one, u"m_TargetPosition")) = Native::Field<Native::Vector>(m_machine, person, u"Location") + way_to(Pick(3) ? 300.0f : 5000.0f);
+                    if (ScriptObject* const target = As<ScriptObject*>(put(*one, u"m_Target")); target && target != &person && Pick(4)) // near by
+                        As<Native::Vector>(put(*target, u"Location")) = Native::Field<Native::Vector>(m_machine, person, u"Location") + way_to(200.0f);
+                    for (const char16_t* flag : { u"m_SwingPhase", u"m_IsBeingProcessed", u"m_Finishing" })
+                        As<bool>(put(*one, flag)) = Pick(4) == 0;
+                    for (const char16_t* by : { u"m_AnimSpeedCoef", u"m_AnimShiftCoef" })
+                        As<float>(put(*one, by)) = Pick(4) ? 0.5f + part() : 0.0f;
+                    As<float>(put(*one, u"m_WpnReachDiff")) = 60.0f * part() - 30.0f, As<float>(put(*one, u"m_PowerAttackCharge")) = part();
                 }
                 if (is(*one, u"SHGame.PawnActionAttack"))
-                    As<bool>(put(*one, u"m_BreakableByDamage")) = Pick(2);
+                    As<bool>(put(*one, u"m_BreakableByDamage")) = Pick(2), As<bool>(put(*one, u"m_StoppedDueToCollision")) = Pick(12) == 0;
                 if (is(*one, u"SHGame.PawnActionSetLocomotionStyle"))
                     As<ScriptObject*>(put(*one, u"Style")) = AnyStyle();
                 if (is(*one, u"SHGame.PawnActionLookAt"))
@@ -5518,7 +5530,7 @@ namespace
                                                                u"SHGame.PawnActionHidespotEnter", u"SHGame.PawnActionHidespotLeave", u"SHGame.PawnActionHidespotTakenOut",
                                                                u"SHGame.PawnActionPickUp", u"SHGame.PawnActionPickUp", u"SHGame.PawnActionEquip", u"SHGame.PawnActionUnequip", u"SHGame.PawnActionUnequipInstant",
                                                                u"SHGame.PawnActionSwapItem", u"SHGame.PawnActionGadgetUse", u"SHGame.PawnActionSwitchFlashLight", u"SHGame.PawnActionDamage", u"SHGame.PawnActionDamage",
-                                                               u"SHGame.PawnActionStandUp", u"SHGame.PawnActionAttackName", u"SHGame.PawnActionPushStart" };
+                                                               u"SHGame.PawnActionStandUp", u"SHGame.PawnActionAttackName", u"SHGame.PawnActionPushStart", u"SHGame.PawnActionAttackReleased", u"SHGame.PawnActionHit", u"SHGame.PawnActionBlocked", u"SHGame.PawnActionAttackStandard" };
                 return with_details(any_action(only ? only : Pick(5) ? kLikely[Pick(uint32_t(std::size(kLikely)))] : u"OurGameFramework.ActorAction"));
             };
 
@@ -5630,7 +5642,10 @@ namespace
                     { u"SHGame.AnimStatePickUp", u"SHGame.PawnActionSwitchFlashLight", u"Item", { u"SetFire", u"PickUpLowLeft" } },
                     { u"SHGame.AnimStateDamage", u"SHGame.PawnActionDamage", u"Damage", { u"Hit Front From Left Soft", u"Hit Back From Right Medium", u"Hit Front From Right Strong", u"BlockedFull" } },
                     { u"SHGame.AnimStateDamage", u"SHGame.PawnActionDamage", u"Damage", { u"Hit Front From Left Superstrong", u"Hit Back From Right Superstrong", u"HitOnGroundFront", u"FinishedFront", u"FinishedBack", u"HitOnGroundBack" } },
+                    { u"SHGame.AnimStateAttack", u"SHGame.PawnActionAttackStandard", u"Combat", { u"AttackForwardLeftToLeft", u"AttackForwardRightToLeft", u"AttackPlus90LeftToRight", u"AttackMinus180RightToRight" } },
+                    { u"SHGame.AnimStateAttack", u"SHGame.PawnActionAttackStandard", u"Combat", { u"AttackFinish", u"AttackSmash", u"AttackThrow", u"AttackThrow" } },
                 };
+                const bool only_stay = m_only.find('=') != std::string::npos; // "frame:states=Attack"
                 std::vector<std::pair<ScriptObject*, const Stay*>> all;
                 ScriptObject *after = nullptr, *const graph = field(stage, u"m_AnimGraph");
                 if (!graph)
@@ -5638,7 +5653,9 @@ namespace
                 for (ScriptObject* one : Native::StatesOf(m_machine, *graph, false))
                 {
                     for (const Stay& stay : kStays)
-                        if (m_program.Path(one->type->id) == stay.state)
+                        if (only_stay && !std::u16string_view(stay.state).ends_with(std::u16string(m_only.begin() + ptrdiff_t(m_only.find('=')) + 1, m_only.end())))
+                            continue;
+                        else if (m_program.Path(one->type->id) == stay.state)
                             all.push_back({ m_machine.Use(one), &stay });
                     if (const std::u16string& cls = m_program.Path(one->type->id); cls == u"SHGame.AnimStateStand" || cls == u"OurGameAnim.AnimStateVolatile")
                         after = after && Pick(2) ? after : m_machine.Use(one);
@@ -5647,7 +5664,7 @@ namespace
                     return false;
                 const auto [state, stay] = all[Pick(uint32_t(all.size()))];
                 const bool way = is(*state, u"OurGameAnim.AnimStateTransition");
-                const bool has_action = std::u16string_view(stay->branch) == u"Damage"; // always, in the game
+                const bool has_action = std::u16string_view(stay->branch) == u"Damage" || std::u16string_view(stay->branch) == u"Combat"; // always, in the game
                 const bool ends_stun = std::u16string_view(stay->branch) == u"Stun" && Pick(4) == 0;
                 ScriptObject*& busy = As<ScriptObject*>(put(stage, u"m_ActiveAction"));
                 busy = nullptr;
@@ -5678,6 +5695,35 @@ namespace
                     As<Native::Vector>(put(*state, u"RotateDirection")) = direction(), As<int32_t>(put(*branch, u"ActiveChildIndex")) = Pick(5) ? child : -1;
                     for (const char16_t* time : { u"AfterHitAnimRate", u"AfterHitAnimRateHoldTime", u"AfterHitAnimRateRecoveryTime" })
                         As<float>(put(*state, time)) = Pick(3) ? 0.1f * part() : 0.0f;
+                }
+                if (has(u"AttackLocalDirection"))
+                {
+                    deed.attack = state;
+                    for (const char16_t* flag : { u"bAttackFinished", u"bNextAttackActionRefused", u"bWeaponLost", u"bFromLeftLeg", u"bToLeftLeg", u"bAttackReleased", u"bAttackAnimFinished", u"bIsFinishingAttack", u"bIsSmashAttack", u"bAfterHit",
+                                                  u"bAttackUpdatePerformed", u"bAttackBlocked" })
+                        As<bool>(put(*state, flag)) = Pick(4) == 0;
+                    const Native::Rotator turn = Native::Field<Native::Rotator>(m_machine, person, u"Rotation");
+                    for (const char16_t* to : { u"AttackRotation", u"PawnStartRotation", u"TargetAttackRotation" })
+                        As<Native::Rotator>(put(*state, to)) = { 0, turn.yaw + int32_t(Pick(2) ? Pick(16384) : Pick(65536)) - 8192, 0 };
+                    static constexpr Native::Vector kWays[] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, -1, 0 }, { -1, 0, 0 } };
+                    As<Native::Vector>(put(*state, u"AttackLocalDirection")) = kWays[Pick(4)];
+                    As<uint8_t>(put(*state, u"AttackAnimDirection")) = uint8_t(1 + Pick(6)), As<int32_t>(put(*state, u"AttackActionCounter")) = int32_t(Pick(4));
+                    As<float>(put(*state, u"TargetFollowRotationRate")) = Pick(4) ? 300.0f * part() : 0.0f, As<float>(put(*state, u"AccumulatedAttackShift")) = 40.0f * part();
+                    for (const char16_t* time : { u"AfterHitAnimRate", u"AfterHitAnimRateHoldTime", u"AfterHitAnimRateRecoveryTime", u"AfterThrowWaitTime", u"BlockPlayForwardTime", u"BlockPlayForwardRate", u"BlockPlayBackwardTime", u"BlockPlayBackwardRate" })
+                        As<float>(put(*state, time)) = Pick(3) ? 0.1f * part() : 0.0f;
+                    for (const char16_t* index : { u"PrevAttackLinkIndex", u"PrevSeqNodeIndex" })
+                        As<int32_t>(put(*state, index)) = Pick(2) ? child : int32_t(Pick(4));
+                    As<ScriptObject*>(put(*state, u"ActiveSequenceNode")) = Pick(10) ? node : nullptr;
+                    As<ScriptObject*>(put(*state, u"NextAttackAction")) = Pick(3) == 0 ? likely_action(u"SHGame.PawnActionAttackStandard") : nullptr;
+                    As<int32_t>(put(*branch, u"ActiveChildIndex")) = Pick(5) ? child : -1;
+                    if (ScriptObject* const sequence = node ? m_machine.Use(field(*node, u"AnimSeq")) : nullptr)
+                    {
+                        const float length = Native::Field<float>(m_machine, *sequence, u"SequenceLength"), now = length * part();
+                        As<float>(put(*node, u"CurrentTime")) = now, As<float>(put(*node, u"PreviousTime")) = std::max(0.0f, now - 0.05f * part()), As<bool>(put(*node, u"bPlaying")) = Pick(8) != 0;
+                    }
+                    if (Pick(4) == 0)
+                        As<float>(put(person, u"MaxTimeToChangeAttack")) = 2.0f * part();
+                    As<bool>(put(person, u"bAfterHitInAttack")) = Pick(2);
                 }
                 for (const char16_t* flag : { u"bTransitionFinished", u"bPlayingDrop", u"bStunTerminated" })
                     if (has(flag))
@@ -5728,7 +5774,7 @@ namespace
                     ScriptObject* const busy = Pick(2) ? likely_action() : nullptr;
                     As<ScriptObject*>(put(*stage, u"m_ActiveAction")) = busy;
                 }
-                if (Pick(3) == 0 && leaves_again(*stage))
+                if ((Pick(3) == 0 || m_only.find('=') != std::string::npos) && leaves_again(*stage))
                     continue;
                 if (number)
                     continue;
@@ -5835,7 +5881,7 @@ namespace
         {
             enum Way { kParts, kAlone, kTogether, kNew, kSound, kMesh, kTree, kState, kWays };
             static constexpr const char* kNames[] = { "the turns of components", "frames with one actor", "frames with several actors", "the first turns of new actors", "sounds that slide", "meshes with bones", "animation trees", "states of characters" };
-            uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
+            uint32_t round = g_from, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
             std::map<std::string, uint32_t> reasons[kWays];
             const uint32_t world = Read32(kWorld), world_ticked = Read32(world + 328);
             const auto is = [&](const ScriptObject& o, const char16_t* cls) { return m_program.IsA(o.type->id, m_program.Find(cls)); };
@@ -5914,8 +5960,23 @@ namespace
                 const uint32_t drawn = way == kMesh ? Read32(m_to_guest.at(actors[0]) + 592) : 0;
                 m_drawn.reset();
                 Deed deed;
+                if (way == kState && m_strikes.order.empty())
+                {
+                    for (uint32_t k = 0; k < Read32(0x837CE024); k++)
+                        m_strikes.order.push_back(int32_t(Read32(Read32(0x837CE020) + 4 * k)));
+                    m_strikes.now = int32_t(Read32(0x837CE02C));
+                }
                 if (way == kState)
-                    deed = MixStates(*actors[0], i, puts), g_running += " " + deed.told;
+                {
+                    deed = MixStates(*actors[0], i, puts);
+                    if (deed.attack && Pick(4) == 0) // with its bones, which an attack moves
+                    {
+                        deed.with_bones = true, deed.told += ", with its bones";
+                        const ObjectVariable& stops = *actors[0]->type->by_name.at({ m_world.Names().Index(u"bStopAnimate"), 0 });
+                        puts.push_back({ actors[0], &stops, std::make_unique<Block>(stops) });
+                    }
+                    g_running += " " + deed.told;
+                }
                 else if (i && way >= kMesh)
                     ShakeMesh(*actors[0], i, puts, drawn);
                 const uint32_t new_in = Pick(5), scratch = Allocate(64), list = Allocate(uint32_t(4 * actors.size() + 256));
@@ -5927,12 +5988,16 @@ namespace
                     {
                         ScriptObject& mesh = *actors[0];
                         m_engine.brought = { deed.brought.begin(), deed.brought.end() };
+                        m_engine.strikes = m_strikes;
                         if (deed.action)
                             Native::DoAction(m_machine, m_engine, mesh, deed.action);
                         if (deed.node)
                             Native::StatesHearOfEnd(m_machine, m_engine, mesh, *deed.stage, *deed.branch, *deed.node);
-                        Native::Field<bool>(m_machine, mesh, u"bStopAnimateWhenTerminated") = true; // the bones have a comparison of their own
-                        return Native::TickMesh(m_machine, m_engine, mesh, seconds);
+                        Native::Field<bool>(m_machine, mesh, u"bStopAnimateWhenTerminated") = !deed.with_bones; // the bones have a comparison of their own
+                        Native::TickMesh(m_machine, m_engine, mesh, seconds);
+                        if (deed.attack && !deed.with_bones)
+                            Native::Persons::MoveByAttack(m_machine, m_engine, *deed.attack, seconds);
+                        return;
                     }
                     if (way == kTree)
                         return Native::TickTree(m_machine, m_engine, *actors[0], seconds), Native::TickControls(m_machine, *actors[0], seconds);
@@ -5987,8 +6052,10 @@ namespace
                             failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(functions + 680)));
                         }
                         const auto& flag = Guest(*actors[0]->type->by_name.at({ m_world.Names().Index(u"bStopAnimateWhenTerminated"), 0 }));
-                        Write32(mesh + flag.offset, Read32(mesh + flag.offset) | flag.mask);
+                        Write32(mesh + flag.offset, deed.with_bones ? Read32(mesh + flag.offset) & ~flag.mask : Read32(mesh + flag.offset) | flag.mask);
                         call(Read32(functions + 308), mesh, 0, 0);
+                        if (deed.attack && !deed.with_bones)
+                            call(Read32(Read32(m_to_guest.at(deed.attack)) + 316), m_to_guest.at(deed.attack), 0, 0);
                         return failed;
                     }
                     if (way == kTree)
@@ -6066,7 +6133,7 @@ namespace
                     reasons[way][why]++;
                 return outcome;
             };
-            const auto wanted = [&](Way way) { return m_only.size() <= 6 || std::string(kNames[way]).find(m_only.substr(6)) != std::string::npos; };
+            const auto wanted = [&](Way way) { return m_only.size() <= 6 || std::string(kNames[way]).find(m_only.substr(6, m_only.find('=') - 6)) != std::string::npos; };
             if (m_only.size() > 6)
                 all.clear();
             for (ScriptObject* actor : all)
@@ -7337,6 +7404,8 @@ int main(int argc, char** argv)
             g_part = uint32_t(std::strtoul(argv[++i], nullptr, 10)), g_parts = std::max(1u, uint32_t(std::strtoul(argv[++i], nullptr, 10)));
         else if (!std::strcmp(argv[i], "--share") && i + 2 < argc) // K N: every Nth thing to compare from the Kth on
             g_share = uint32_t(std::strtoul(argv[++i], nullptr, 10)), g_shares = std::max(1u, uint32_t(std::strtoul(argv[++i], nullptr, 10)));
+        else if (!std::strcmp(argv[i], "--from") && i + 1 < argc) // N: other numbers thought up, for frames
+            g_from = uint32_t(std::strtoul(argv[++i], nullptr, 10));
         else if (!std::strcmp(argv[i], "--list"))
             list = true;
         else

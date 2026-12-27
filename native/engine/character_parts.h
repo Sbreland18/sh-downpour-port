@@ -31,6 +31,9 @@ namespace Native::Persons
     bool WantsToMove(ScriptMachine& m, ScriptObject& person);                   // 82BE92A0
     bool Strafes(ScriptMachine& m, ScriptObject& person);                       // function 1484: the legs go to the side
     bool Falls(ScriptMachine& m, EngineState& state, ScriptObject& person);     // function 1480: somebody with nothing below them starts to fall
+    ScriptObject* CameraOf(ScriptMachine& m, ScriptObject& person);             // an SHGame.SHPlayerCamera, or null
+    float DegreesTo(const Rotator& from, const Rotator& to);                    // 82B91F78: how far to turn, to the right if positive
+    Vector AimOf(ScriptMachine& m, const EngineState& state, ScriptObject& attack); // function 348 of an attack: where it goes to
     Vector Ahead(const Rotator& r);                                             // 8234FF38
     void TurnTo(ScriptMachine& m, EngineState& state, ScriptObject& person, const Rotator& to); // 826BF0B8
 
@@ -60,6 +63,7 @@ namespace Native::Persons
     // ---- Animations ----
 
     ScriptName Named(ScriptMachine& m, const char16_t* text);
+    ScriptObject* ClassObject(ScriptMachine& m, DefinitionId id); // a class as objects refer to it
     int32_t ChildOf(ScriptMachine& m, ScriptObject& branch, ScriptObject& node); // function 480, 82A9E620: which child leads to a node, or -1
     ScriptName LinkTo(ScriptMachine& m, ScriptObject& branch, ScriptObject& node); // and its name
     // Whether a stage goes on with the first child of a branch.
@@ -77,6 +81,13 @@ namespace Native::Persons
     void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
     // Function 472: goes to the child with a name.
     void PlayChild(ScriptMachine& m, EngineState& engine, ScriptObject& branch, const char16_t* child, float seconds, bool anew);
+    // One of the animations below a child, but not the last one again if there are others; the lists above it go there. Null if there is none.
+    enum class Choice
+    {
+        Harm,   // 82BCFA10: at random
+        Strike, // 82BC2AE0: by EngineState::strikes
+    };
+    ScriptObject* ChooseOne(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& tree, int32_t child, Choice how);
     // 82BACBC8: when the animation of a node tells the title about something (SHGame.AnimNotifySHInfo), or `otherwise`.
     float ToldAt(ScriptMachine& m, ScriptObject& node, uint8_t info, float otherwise);
 
@@ -94,6 +105,7 @@ namespace Native::Persons
         bool (*takes)(ScriptMachine&, EngineState&, ScriptObject& state, ScriptObject* action);
         uint32_t (*forbids)(ScriptMachine&, ScriptObject& state);
         const char16_t* over = u"bTransitionFinished"; // what says that it has come to its end (function 408)
+        void (*moves)(ScriptMachine&, EngineState&, ScriptObject& state, float seconds) = nullptr; // 316: after the pose of its mesh is made, where that takes the person
     };
     const Act* ActOf(ScriptMachine& m, ScriptObject& state); // or null: another kind of state
 
@@ -111,6 +123,7 @@ namespace Native::Persons
     NATIVE_ACT(Hide)
     NATIVE_ACT(PickUp) // character_items.cpp
     NATIVE_ACT(Damage) // character_harm.cpp
+    NATIVE_ACT(Attack) // character_attack.cpp
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
@@ -118,6 +131,9 @@ namespace Native::Persons
     void TickDrop(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickPickUp(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickDamage(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void MoveByAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    bool AttackMayBegin(ScriptMachine& m, ScriptObject& action);
     uint32_t DamageForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t PickUpForbids(ScriptMachine& m, ScriptObject& state);
     // Whether a state may begin for an action (function 416). `above`: the stage above its own.

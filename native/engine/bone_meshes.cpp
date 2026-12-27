@@ -297,7 +297,7 @@ namespace Native
                 return;
             Inside(m, c, u"RootMotionDelta").Get<Vector>(u"Translation") = {};
             TickAnyMesh(m, state, c, seconds);
-            // Afterwards function 316 of each state, which only attacks have
+            StatesMove(m, state, c, seconds);
         }
     }
 

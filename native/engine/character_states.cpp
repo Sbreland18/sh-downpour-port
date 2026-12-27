@@ -200,6 +200,7 @@ namespace Native
                 { u"SHGame.AnimStateHide", EnterHide, nullptr, LeaveHide, HideHearsOfEnd, HideTakes, nothing },
                 { u"SHGame.AnimStatePickUp", EnterPickUp, TickPickUp, LeavePickUp, PickUpHearsOfEnd, PickUpTakes, PickUpForbids },
                 { u"SHGame.AnimStateDamage", EnterDamage, TickDamage, LeaveDamage, DamageHearsOfEnd, DamageTakes, DamageForbids, u"bDamageFinished" },
+                { u"SHGame.AnimStateAttack", EnterAttack, TickAttack, LeaveAttack, AttackHearsOfEnd, AttackTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 9; }, u"bAttackFinished", MoveByAttack }, // 8303D998
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
             for (const Act& one : kActs)
@@ -798,6 +799,8 @@ namespace Native
                 return PickUpMayBegin(m, way, action);
             if (cls == u"SHGame.AnimStateDamage")
                 return DamageMayBegin(m, way);
+            if (cls == u"SHGame.AnimStateAttack")
+                return AttackMayBegin(m, action);
             const bool gesture = cls == u"SHGame.AnimStateGesture" && Is(m, action, u"SHGame.PawnActionGesture"); // 82BD6370
             if (!gesture && cls != u"SHGame.AnimStateDrop") // 82BD3DF0
                 return true;
@@ -1208,6 +1211,14 @@ namespace Native
             }
         if (ScriptObject* last = ended ? Field<ScriptObject*>(m, mesh, u"TerminalState") : nullptr)
             Tick(m, state, *last, seconds);
+    }
+
+    void StatesMove(ScriptMachine& m, EngineState& state, ScriptObject& mesh, float seconds)
+    {
+        for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
+            if (ScriptObject* now = StateNow(m, *stage); now && KindOf(m, *now) == Kind::Act)
+                if (const Act* act = ActOf(m, *now); act->moves)
+                    act->moves(m, state, *now, seconds);
     }
 
     void StatesHearOfEnd(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& of, ScriptObject& branch, ScriptObject& node)

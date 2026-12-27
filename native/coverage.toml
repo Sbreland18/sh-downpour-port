@@ -2501,6 +2501,43 @@ functions = [
 ]
 
 [[subsystem]]
+name = "States of characters: attacks"
+state = "verified"
+files = ["engine/character_attack.cpp"]
+test = "native_character_states"
+functions = [
+    "82BC0DF0", # begins
+    "82BBFB88", # each frame
+    "82BC0028", # where the animation takes the person
+    "82BC0F90", # ends
+    "82BC1178", # an animation is over
+    "82BC2880", # what comes after it
+    "82BC1300", # what else it takes meanwhile
+    "82BBEDE0", # what ends an attack, and what the hands have no time for
+    "82BC12C0", # whether it may begin
+    "82BBFFD8", # the animation itself does not move the person
+    "82BACC80", # what an animation says about its blow
+    "82BACCF8", # a number by how hard the game is
+    "82BACD98", # how far somebody may go to hit
+    "82BACE38", # how fast somebody strikes
+    "82BBEF78", # on which side the other one is
+    "82BBF8D0", # turned to them, but not by half a circle
+    "82BBF018", # the animations by direction and leg
+    "82BBF2B8", # the same as names
+    "82BC2978", # one of two animations
+    "82BC2AE0", # one of several, not the same twice
+    "82BC2FD0", # the numbers for that
+    "82B4B328", # the camera of a last blow
+    "82B4B4C0", # and back
+    "82BBED70", # when that is over
+    "82BC1BB8", # a throw begins
+    "82BC1DE0", # a blow begins
+    "82BC23D0", # another one in its place
+    "82BA2838", # two who hit each other
+    "82BBF778", # whether the blow falls at this moment
+]
+
+[[subsystem]]
 name = "States of characters: hit, knocked down and standing up"
 state = "verified"
 files = ["engine/character_harm.cpp"]
