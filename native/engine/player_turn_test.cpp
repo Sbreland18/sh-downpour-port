@@ -7,19 +7,17 @@
 #include "player_turn.h"
 #include "sequences.h"
 #include "statistics.h"
-#include "test_types.h"
+#include "test_words.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <deque>
 #include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,77 +34,6 @@ namespace
         std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
         if (!ok)
             g_failures++;
-    }
-
-    // The variables of a class in short: a word for the kind, then the names
-    struct Words
-    {
-        Types& t;
-        std::map<std::string, int32_t> structures;
-
-        std::vector<Member> operator()(const std::string& text)
-        {
-            static std::deque<std::string> kept; // the members point to their names
-            std::vector<Member> all;
-            std::istringstream in(text);
-            std::string kind, word;
-            while (in >> word)
-            {
-                if (word.back() == ':')
-                {
-                    kind = word.substr(0, word.size() - 1);
-                    continue;
-                }
-                const char* const name = kept.emplace_back(word).c_str();
-                if (kind == "real") all.push_back(Real(name));
-                else if (kind == "whole") all.push_back(Whole(name));
-                else if (kind == "flag") all.push_back(Flag(name));
-                else if (kind == "byte") all.push_back(Byte(name));
-                else if (kind == "name") all.push_back(Named(name));
-                else if (kind == "one") all.push_back(One(name, t.anything));
-                else if (kind == "things") all.push_back(t.Things(name));
-                else if (kind == "names") all.push_back(t.List(name, "NameProperty"));
-                else if (kind == "text") all.push_back({ name, "StrProperty" });
-                else if (kind.starts_with("list-")) all.push_back(t.List(name, "StructProperty", structures.at(kind.substr(5))));
-                else all.push_back({ name, "StructProperty", 0, structures.at(kind) });
-            }
-            return all;
-        }
-        void Structure(const char* name, const std::string& members) { structures[name] = t.Structure(name, (*this)(members)); }
-        void Usual()
-        {
-            Structure("Vector", "real: X Y Z"), Structure("Rotator", "whole: Pitch Yaw Roll"), Structure("LinearColor", "real: R G B A");
-        }
-    };
-
-    // A class with functions that are written in C++, or events that do nothing
-    struct Task
-    {
-        const char* name;
-        std::string parameters;
-        std::string result;
-        bool native = true;
-        std::function<void(Code&, const std::vector<Member>&)> code = nullptr;
-    };
-    constexpr uint64_t kChanged = 0x100; // of a parameter: the caller gets it back
-    constexpr uint64_t kSticks = 0x4;    // of a variable that scripts read the sticks from
-    int32_t With(Maker& m, Builder& build, Words& words, const char* name, int32_t parent, const std::string& members, std::vector<Task> tasks)
-    {
-        const int32_t cls = m.Add("Class", name, 0);
-        std::vector<std::pair<const char*, int32_t>> all;
-        for (Task& task : tasks)
-        {
-            std::vector<Member> given = words(task.parameters);
-            for (Member& v : given)
-                v.flags |= task.native || task.code ? kParameter | kChanged : kParameter;
-            for (Member& v : words(task.result))
-                v.flags |= kParameter | kResult, given.push_back(v);
-            const auto nothing = [](Code& c, const std::vector<Member>&) { c.Do(Op::Return).Do(Op::Nothing); };
-            all.push_back({ task.name, build.Add(cls, task.name, 0, task.native ? kDefined | kNative : kDefined, given, task.native ? task.code : task.code ? task.code : nothing).object });
-        }
-        std::vector<Member> variables = words(members);
-        m.PutName(m.Data(build.AddClass(name, parent, variables, all, 0, "None", cls).defaults), "None");
-        return cls;
     }
 
     std::vector<uint8_t> Engine()
@@ -551,10 +478,6 @@ int main()
             Inside(machine, hud, u"LayoutType").Get<int32_t>(u"CurrentType") = 2, put(keys, u"CurrentHints", &hud), run(keys, u"UpdateHud");
             const Members hints = Inside(machine, hud, u"PendingHints");
             Expect(waits && !yes(keys, u"bNeedsUpdateHud") && count(keys, u"CurrentHints") == 0 && hints.Get<float>(u"Time") == 0.15f && hints.Get<bool>(u"bIsDirty") && yes(hud, u"bIsDirty"), "hints go when there is a place for them");
-            yes(hud, u"bIsDirty") = false, run(keys, u"UpdateHud"), put(keys, u"PendingHints", &hud);
-            Expect(!yes(hud, u"bIsDirty") && fails([&] { run(keys, u"UpdateHud"); }, "new hints"), "new ones are refused");
-            put(keys, u"CurrentHints", &hud), yes(keys, u"bNeedsUpdateHud") = false;
-            Expect(fails([&] { run(keys, u"UpdateHud"); }, "have changed"), "and whether they changed");
             run(keys, u"Update", 599.0f);
             Expect(state.input_checked == 599 && fails([&] { run(keys, u"Update", 1.0f); }, "fair"), "every ten minutes something is asked");
 
@@ -614,7 +537,7 @@ int main()
             point.Get<ScriptObject*>(u"m_Item") = nullptr;
             ScriptObject& reach = make(u"SHGame.SHInteractionManager");
             run(reach, u"Update", 1.0f), in(reach, u"m_Pawn") = &body;
-            Expect(fails([&] { run(reach, u"Update", 1.0f); }, "reach"), "what is within reach is refused");
+            Expect(fails([&] { run(reach, u"Update", 1.0f); }, "m_InCombat"), "it looks for what is within reach");
         }
 
         // Wounds, water and rain

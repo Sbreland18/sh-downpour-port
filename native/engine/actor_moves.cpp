@@ -300,7 +300,7 @@ namespace Native
         }
 
         // 826722B0: along a second wall, or along the edge between the two if they make a corner. `way`: what was to be the way
-        void AlongTwoWalls(const Vector& direction, Vector& way, const Vector& normal, const Vector& first, float time)
+        void BetweenWalls(const Vector& direction, Vector& way, const Vector& normal, const Vector& first, float time)
         {
             const float left = 1.0f - time;
             if (MulAdd(first.x, normal.x, MulAdd(normal.y, first.y, first.z * normal.z)) > 0.0f)
@@ -375,6 +375,8 @@ namespace Native
             throw NotWritten("removing an actor that is in no level");
         }
     }
+
+    void AlongTwoWalls(const Vector& direction, Vector& way, const Vector& normal, const Vector& first, float time) { BetweenWalls(direction, way, normal, first, time); }
 
     bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& wanted, const Rotator& turned, uint32_t flags, LineHit& hit)
     {

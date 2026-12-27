@@ -457,6 +457,11 @@ namespace Native
 
     void RegisterAnimations(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"OurGameFramework.ActorAction.Reset", [](NativeCall& call) { Field<int32_t>(call.machine, *call.self, u"m_Status") = 0; }); // 82A53488, 82A613B0
+        machine.Register(u"OurGameAnim.AnimSkelMeshComponent.DoAction", [](NativeCall& call) { // 82A86130, function 660
+            if (call.Get<ScriptObject*>(0))
+                throw NotWritten("an action that a body's animations carry out"); // 82BAD3F8, 82A98570, 82A9B978
+        });
         machine.Register(u"Engine.AnimNodeSequence.SetAnim", [](NativeCall& call) { SetSequence(call.machine, *call.self, call.Get<ScriptName>(0)); });           // 82550DD0
         machine.Register(u"OurGameAnim.AnimNodeCustomSequence.SetAnim", [](NativeCall& call) { SetSequence(call.machine, *call.self, call.Get<ScriptName>(0)); });
         machine.Register(u"Engine.AnimNodeSequence.SetPosition", [&state](NativeCall& call) { SetSequencePosition(call.machine, state, *call.self, call.Get<float>(0), call.Get<bool>(1)); }); // 82550E68

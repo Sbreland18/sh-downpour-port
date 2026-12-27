@@ -1,7 +1,9 @@
 #include "player_turn.h"
 
+#include "input_hints.h"
 #include "level_steps.h"
 #include "player_camera.h"
+#include "reach.h"
 #include "scalar_math.h"
 #include "sequences.h"
 #include "sounds.h"
@@ -369,36 +371,6 @@ namespace Native
 
     namespace
     {
-        // 82C67F78, function 412: the hints for the player's keys on the screen
-        void UpdateHints(ScriptMachine& m, EngineState& state, ScriptObject& input)
-        {
-            ScriptObject* const game = m.Use(Field<ScriptObject*>(m, *WorldInfo(state), u"Game")); // 82AE2C48
-            ScriptObject* const screen = game && Is(m, *game, u"SHGame.SHGameInfo") ? m.Use(Field<ScriptObject*>(m, *game, u"HUD")) : nullptr;
-            if (!screen)
-                return;
-            const int32_t shown = Field<ScriptArray>(m, input, u"CurrentHints").count, wanted = Field<ScriptArray>(m, input, u"PendingHints").count;
-            bool& changed = Field<bool>(m, input, u"bNeedsUpdateHud");
-            if (!changed && shown == wanted && shown > 0) // 82C6BB20
-                throw NotWritten("whether hints for the player's keys have changed");
-            changed |= shown != wanted;
-            constexpr uint8_t kWithHints = 2;
-            if (uint8_t(Inside(m, *screen, u"LayoutType").Get<int32_t>(u"CurrentType")) != kWithHints)
-            {
-                changed = true;
-                return;
-            }
-            if (!changed)
-                return;
-            if (wanted > 0) // 82C67448
-                throw NotWritten("new hints for the player's keys");
-            ResizeArray(ElementOf(m, input, u"CurrentHints"), Field<ScriptArray>(m, input, u"CurrentHints"), 0);
-            const Members hints = Inside(m, *screen, u"PendingHints"); // 82AE34E8
-            ResizeArray(hints.ElementOf(u"Hints"), hints.Get<ScriptArray>(u"Hints"), 0);
-            hints.Get<float>(u"Time") = 0.15f;
-            hints.Get<bool>(u"bDisplayed") = false, hints.Get<bool>(u"bIsDirty") = true, Field<bool>(m, *screen, u"bIsDirty") = true;
-            changed = false;
-        }
-
         // 82C1A738, 82C1A808 (functions 1300 and 1304): somebody gets into a state, with what belongs to it, or out of it
         void SetState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what)
         {
@@ -1118,6 +1090,18 @@ namespace Native
 
     void RegisterPlayerTurns(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"SHGame.SHPlayerInput.SequenceRuleAdded", [&state](NativeCall& call) { // 82B8DAB0
+            ScriptObject* const rule = call.machine.Use(call.Get<ScriptObject*>(0));
+            if (!rule)
+                throw ScriptError("nothing that was to be pressed");
+            RuleHasCome(call.machine, state, *call.self, *rule);
+        });
+        machine.Register(u"SHGame.SHPlayerInput.SequenceRulesRemoved", [](NativeCall& call) { // 82B8DBD0
+            ScriptObject* const layer = call.machine.Use(call.Get<ScriptObject*>(0));
+            if (!layer)
+                throw ScriptError("no layer whose keys have gone");
+            RulesHaveGone(call.machine, *call.self, *layer);
+        });
         machine.Register(u"SHGame.SHPlayerInput.UpdateHud", [&state](NativeCall& call) { UpdateHints(call.machine, state, *call.self); }); // 82B86290
         machine.Register(u"SHGame.SHPlayerInput.Update", [&state](NativeCall& call) { // 82B8DD28: every ten minutes, for all inputs together
             state.input_checked += call.Get<float>(0, 0.0f);
@@ -1135,10 +1119,7 @@ namespace Native
         });
         machine.Register(u"SHGame.SHInventoryController.PreProcessActions", [](NativeCall& call) { PrepareHands(call.machine, *call.self, call.Get<float>(0, 0.0f)); }); // 82B8C010
         machine.Register(u"SHGame.SHInventoryController.PostProcessActions", [](NativeCall& call) { FinishHands(call.machine, *call.self); });                              // 82B58490
-        machine.Register(u"SHGame.SHInteractionManager.Update", [](NativeCall& call) { // 82B12EC8
-            if (Field<ScriptObject*>(call.machine, *call.self, u"m_Pawn"))
-                throw NotWritten("what is within the player's reach");
-        });
+        machine.Register(u"SHGame.SHInteractionManager.Update", [&state](NativeCall& call) { UpdateReach(call.machine, state, *call.self); }); // 82B12EC8
         machine.Register(u"SHGame.SHPlayerPostProcess.Tick", [&state](NativeCall& call) { TickPictures(call.machine, state, *call.self); }); // 82B8C010
         machine.Register(u"SHGame.SHPlayerPawn.UpdateChaseMaterialInstances", [&state](NativeCall& call) { FadeAway(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B89328
         machine.Register(u"Engine.Actor.MakeNoise", [&state](NativeCall& call) { // 825AEA80
