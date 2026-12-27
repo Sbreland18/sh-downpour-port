@@ -21,15 +21,14 @@ namespace
 
             ScriptObject& lonely = make(u"SHGame.Bag");
             Expect(PutInBag(machine, p.state, nullptr, &axe) == -1 && PutInBag(machine, p.state, h.bag, nullptr) == -1 && PutInBag(machine, p.state, &lonely, &axe) == -1, "nothing comes into no bag");
-            Expect(fails([&] { PutInBag(machine, p.state, h.bag, &second); }, "by themselves"), "whoever takes it at once is not there yet");
             yes(*h.bag, u"m_InformController") = false, yes(*h.bag, u"m_Sorted") = true, count(second, u"m_Amount") = 3;
             Expect(PutInBag(machine, p.state, h.bag, &second) == 1 && slots(h) == 2 && slot(h, 1).Get<int32_t>(u"m_Amount") == 4 && slot(h, 1).Get<ScriptObject*>(u"m_Item") == &axe && !yes(*h.bag, u"m_Sorted") && in(second, u"m_Owner") == p.person,
                    "more of the same comes to the same");
             data(axe).Get<int32_t>(u"m_MaxAmount") = 6;
             PutInBag(machine, p.state, h.bag, &second);
             const bool full = slot(h, 1).Get<int32_t>(u"m_Amount") == 6;
-            count(second, u"m_Amount") = -2, PutInBag(machine, p.state, h.bag, &second);
-            Expect(full && slot(h, 1).Get<int32_t>(u"m_Amount") == 6, "up to a number");
+            count(second, u"m_Amount") = -2;
+            Expect(PutInBag(machine, p.state, h.bag, &second) == -1 && full && slot(h, 1).Get<int32_t>(u"m_Amount") == 6, "up to a number");
             data(axe).Get<int32_t>(u"m_MaxAmount") = 0, count(second, u"m_Amount") = 5000, PutInBag(machine, p.state, h.bag, &second);
             Expect(slot(h, 1).Get<int32_t>(u"m_Amount") == 999, "and 999 at the most");
             in(like, u"m_WeaponSpec") = &make(u"SHGame.WeaponSpec");
@@ -93,8 +92,11 @@ namespace
             Expect(PutCartridges(machine, p.state, *h.bag, 2, 5, true) == 3 && left(7, 5, 1, 10) && count(more_two, u"m_AttachPointIndex") == -1 && count(two, u"m_AttachPointIndex") == 5, "cartridges come to those of their kind, first to the last");
             count(two, u"m_AttachPointIndex") = -1;
             Expect(PutCartridges(machine, p.state, *h.bag, 3, 1, false) == -1 && left(7, 6, 1, 10), "without telling anybody if that is not wanted");
-            Expect(PutCartridges(machine, p.state, *h.bag, 2, 3, false) == -1 && left(10, 6, 1, 10) && fails([&] { PutCartridges(machine, p.state, *h.bag, 2, 1, false); }, "has none of") && fails([&] { PutCartridges(machine, p.state, *h.bag, 1, 1, false); }, "has none of"),
+            Expect(PutCartridges(machine, p.state, *h.bag, 2, 3, false) == -1 && left(10, 6, 1, 10),
                    "as long as there is room");
+            for (int32_t i = 0; i < 3; i++)
+                more(*h.bag, u"m_GunTypeAmmo");
+            Expect(PutCartridges(machine, p.state, *h.bag, 2, 1, false) == -1 && slots(h) == 4, "others only if it is known how they look");
             Expect(TakeCartridges(machine, p.state, *h.bag, 2, 4) == 4 && left(10, 6, 1, 6) && TakeCartridges(machine, p.state, *h.bag, 1, 4) == 0, "they are taken from the last");
             Expect(TakeCartridges(machine, p.state, *h.bag, 2, 8) == 8 && slots(h) == 3 && slot(h, 0).Get<int32_t>(u"m_Amount") == 8 && slot(h, 2).Get<ScriptObject*>(u"m_Item") == &axe && !in(more_two, u"m_Owner"), "then from the others");
             Expect(TakeCartridges(machine, p.state, *h.bag, 2, 20) == 8 && slots(h) == 2 && TakeCartridges(machine, p.state, *h.bag, 2, 1) == 0, "until there are none");
@@ -252,7 +254,7 @@ namespace
             ScriptObject& shells = cartridges(u"shells", 3);
             count(shells, u"m_Flags") = 0, data(shells).Get<int32_t>(u"m_MaxAmount") = 10, stow(h, shells, 1), PutCartridges(machine, p.state, *h.bag, 3, 2, true);
             Expect(counted && counts(1, u"items.pickedup.ammo") && (count(shells, u"m_Flags") & 8), "what the player picks up is counted");
-            ScriptObject &stick = weapon(u"stick"), &bare = weapon(u"bare");
+            ScriptObject &stick = riddle(u"stick"), &bare = weapon(u"bare");
             in(action, u"m_Item") = &stick, Inside(machine, *in(stick, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture") = &graph;
             const bool shown_it = fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "the picture");
             in(bare, u"m_Mesh") = nullptr, in(action, u"m_Item") = &bare;
@@ -439,9 +441,437 @@ namespace
             Expect(all && followed(0) && !followed(1), "or all, until they are not");
         }
 
+        // ---- What somebody does with things ----
+
+        struct Doer
+        {
+            Holder h;
+            ScriptObject *kept = nullptr, *all = nullptr; // the animations that are ready, and what is counted
+            Person& p() const { return h.p(); }
+        };
+        auto doer() -> Doer
+        {
+            kinds.clear();
+            Doer d{ holder() };
+            Person& p = d.p();
+            p.state.transient = p.info, d.kept = &fresh_cache(p);
+            ScriptObject& game = *(in(*p.info, u"Game") = &make(u"SHGame.SHGameInfo"));
+            d.all = in(game, u"GameStats") = &make(u"SHGame.GameStats");
+            return d;
+        }
+        auto counted(Doer& d, const char16_t* what)
+        {
+            for (int32_t i = 0; i < list(*d.all, u"Keys").count; i++)
+                if (reinterpret_cast<ScriptName*>(list(*d.all, u"Keys").data)[i] == machine.NameFrom(what))
+                    return at(*d.all, u"Values", i).Get<int32_t>(u"Int");
+            return 0;
+        }
+        auto does(Doer& d, const char16_t* cls, bool at_once = false) // a kind of action that the hands know
+        {
+            const Members one = more(*d.h.hands, u"m_Actions");
+            one.Get<ScriptObject*>(u"m_Class") = kind(cls), one.Get<bool>(u"m_FullControl") = at_once;
+            return list(*d.h.hands, u"m_Actions").count - 1;
+        }
+        auto active(Doer& d, int32_t i, const char16_t* which = u"m_Active") -> ScriptArray& { return at(*d.h.hands, u"m_Actions", i).Get<ScriptArray>(which); }
+        auto asks(Doer& d, ScriptObject& action, ActionStatus as = ActionStatus::Busy) { count(action, u"m_Status") = int32_t(as), DoWithHands(machine, d.p().state, *d.h.hands, &action); }
+        auto goes_on(Doer& d) { GoOnWithHands(machine, d.p().state, *d.h.hands); }
+        auto is_a(ScriptObject& o, const char16_t* cls) { return o.type->id == program.Find(cls); }
+        auto text(ScriptObject& o, const char16_t* n) -> std::u16string& { return Field<std::u16string>(machine, o, n); }
+        auto kit(const char16_t* id) -> ScriptObject&
+        {
+            ScriptObject& one = thing_called(id, u"SHGame.SHInventory_Medikit");
+            in(one, u"m_MedikitDef") = &make(u"SHGame.MedikitDefinition"), in(one, u"m_Mesh") = &form(), count(one, u"m_Amount") = 1, count(one, u"m_AttachPointIndex") = -1;
+            return one;
+        }
+        auto riddle(const char16_t* id) -> ScriptObject&
+        {
+            ScriptObject& one = thing_called(id, u"SHGame.SHInventory_Puzzle");
+            in(one, u"m_Mesh") = &form(), count(one, u"m_Amount") = 1, count(one, u"m_AttachPointIndex") = -1;
+            return one;
+        }
+        auto level_waits(Doer& d, const char16_t* id, uint8_t what) -> ScriptObject& // an event of the level for what is done with a thing
+        {
+            ScriptObject &event = make(u"SHGame.SeqEvent_Inventory"), &graph = make(u"Engine.Sequence");
+            Field<std::u16string>(machine, event, u"m_ItemID") = id, byte(event, u"m_EventID") = what;
+            yes(*(in(event, u"ParentSequence") = &make(u"Engine.Sequence")), u"bEnabled") = yes(event, u"bEnabled") = true, more(event, u"OutputLinks"), more(event, u"OutputLinks");
+            put(graph, u"SequenceObjects", &event), d.p().state.levels[0].graphs = { &graph };
+            return event;
+        }
+        auto heard(Doer& d, ScriptObject& event) // once
+        {
+            d.p().state.levels[0].graphs.clear();
+            return count(event, u"TriggerCount") == 1;
+        }
+        auto lamp_of(const char16_t* id) -> ScriptObject&
+        {
+            ScriptObject& one = thing_called(id, u"SHGame.SHInventory_GadgetFlashUV");
+            in(one, u"m_Mesh") = &form(), count(one, u"m_AttachPointIndex") = -1;
+            return one;
+        }
+        auto item(Doer& d, int32_t i = 0) { return hand(d.h, i).Get<ScriptObject*>(u"m_Item"); }
+
+        void Acting() // what goes on, what waits and what is over
+        {
+            Doer d = doer();
+            const int32_t stands = does(d, u"SHGame.PawnActionLand"), kits = does(d, u"SHGame.PawnActionUseMedikit", true);
+            ScriptObject &land = make(u"SHGame.PawnActionLand"), &heals = make(u"SHGame.PawnActionUseMedikit"), &other = make(u"SHGame.PawnActionStand");
+            asks(d, land, ActionStatus::Done), asks(d, land, ActionStatus::Failed), asks(d, other), DoWithHands(machine, d.p().state, *d.h.hands, nullptr);
+            Expect(active(d, stands).count == 0 && active(d, kits).count == 0 && active(d, stands, u"m_Buffered").count == 0, "hands do what they know, unless it is over");
+            asks(d, land, ActionStatus::New), goes_on(d);
+            const bool waits = active(d, stands, u"m_Buffered").count == 1 && active(d, stands).count == 0;
+            count(land, u"m_Status") = int32_t(ActionStatus::Taken), goes_on(d);
+            const bool still = active(d, stands, u"m_Buffered").count == 1;
+            count(land, u"m_Status") = int32_t(ActionStatus::Busy), goes_on(d);
+            Expect(waits && still && active(d, stands, u"m_Buffered").count == 0 && active(d, stands).count == 1, "they wait for the person"), goes_on(d);
+            const bool on = active(d, stands).count == 1;
+            count(land, u"m_Status") = int32_t(ActionStatus::Done), goes_on(d);
+            Expect(on && active(d, stands).count == 0, "and go on until it is over");
+            asks(d, land, ActionStatus::New), count(land, u"m_Status") = int32_t(ActionStatus::Failed), goes_on(d);
+            Expect(active(d, stands, u"m_Buffered").count == 0 && active(d, stands).count == 0, "what never began is forgotten");
+            asks(d, heals, ActionStatus::New);
+            Expect(active(d, kits).count == 1 && status(heals) == ActionStatus::Failed, "some things are done at once");
+        }
+
+        void Following() // how hands move, during a blow and when something leaves them
+        {
+            Doer d = doer();
+            Person& p = d.p();
+            does(d, u"SHGame.PawnActionAttackStandard"), does(d, u"SHGame.PawnActionDrop"), does(d, u"SHGame.PawnActionStartStun"), does(d, u"SHGame.PawnActionLand");
+            ScriptObject &axe = weapon(u"axe"), &mesh = form(u"SHGame.SHAnimSkelMeshComponent"), &skin = *in(mesh, u"SkeletalMesh"), &first = make(u"SHGame.PawnActionAttackStandard"), &second = make(u"SHGame.PawnActionAttackStandard");
+            in(axe, u"m_Mesh") = &mesh, socket(skin, u"joint", u"", u"SHGame.SHSkeletalMeshSocket_WeaponBreakup"), put(mesh, u"SocketsData", nullptr);
+            for (int32_t i = list(*p.mesh, u"SocketsData").count; i < 3; i++)
+                put(*p.mesh, u"SocketsData", nullptr);
+            p.state.skeletons[&skin];
+            hand(d.h, 1).Get<ScriptObject*>(u"m_Weapon") = &axe;
+            const auto own = [&](int32_t i) { return slot_of(*p.mesh, u"SocketsData", i) != nullptr; };
+            const auto its = [&] { return slot_of(mesh, u"SocketsData") != nullptr; };
+            const auto over = [&](ScriptObject& a) { count(a, u"m_Status") = int32_t(ActionStatus::Done), goes_on(d); };
+            asks(d, first);
+            const bool followed = !own(0) && own(1) && !own(2) && its();
+            slot_of(mesh, u"SocketsData") = nullptr, asks(d, second);
+            Expect(followed && !its(), "a blow follows the weapon and the hand that has it");
+            ScriptObject& blow = *hand(d.h, 1).Get<ScriptObject*>(u"m_AttackM");
+            in(blow, u"m_AttackAction") = &first, FollowSockets(machine, p.state, mesh, nullptr, true), over(second);
+            const bool on = own(1) && its() && in(blow, u"m_AttackAction") == &first;
+            more(*in(blow, u"m_DmgModel"), u"m_NData"), more(*in(blow, u"m_DmgModel"), u"m_NData"), over(first);
+            Expect(on && !own(1) && !its() && !in(blow, u"m_AttackAction"), "until the last one is over");
+            for (const char16_t* cls : { u"SHGame.PawnActionDrop", u"SHGame.PawnActionStartStun" })
+            {
+                ScriptObject& a = make(cls);
+                asks(d, a);
+                const bool only = own(1) && !own(0) && !its();
+                over(a);
+                Expect(only && !own(1), "what is dropped moves on like the hand");
+            }
+            asks(d, make(u"SHGame.PawnActionLand"));
+            Expect(!own(1) && !its(), "else nobody asks how it moves");
+        }
+
+        void Holding() // taking in the hand at once, and out of it
+        {
+            Doer d = doer();
+            for (const char16_t* cls : { u"SHGame.PawnActionEquipInstant", u"SHGame.PawnActionUnequipInstant", u"SHGame.PawnActionSwapItem", u"SHGame.PawnActionLooseItem", u"SHGame.PawnActionOpenInventory" })
+                does(d, cls);
+            ScriptObject &axe = weapon(u"axe"), &pipe = weapon(u"pipe"), &equip = make(u"SHGame.PawnActionEquipInstant"), &away = make(u"SHGame.PawnActionUnequipInstant"), &swap = make(u"SHGame.PawnActionSwapItem");
+            stow(d.h, axe), stow(d.h, pipe), text(equip, u"m_ItemName") = u"PIPE", count(equip, u"m_AttachIndex") = 1, asks(d, equip);
+            Expect(item(d, 1) == &pipe && !item(d) && status(equip) == ActionStatus::Done, "a thing comes into the hand at once");
+            text(equip, u"m_ItemName") = u"club", asks(d, equip);
+            Expect(item(d, 1) == &pipe && status(equip) == ActionStatus::Failed, "if they have it");
+            count(away, u"m_AttachIndex") = 1, asks(d, away);
+            Expect(!item(d, 1) && status(away) == ActionStatus::Busy && !in(*d.h.bag, u"m_Hidden"), "or out of it");
+
+            text(equip, u"m_ItemName") = u"axe", count(equip, u"m_AttachIndex") = 0, asks(d, equip);
+            in(*d.h.bag, u"m_Hidden") = &pipe, text(swap, u"m_ItemID") = u"pipe", asks(d, swap);
+            Expect(item(d) == &axe && !in(*d.h.bag, u"m_Hidden") && status(swap) == ActionStatus::Busy, "another thing comes when the animation says so");
+            yes(swap, u"m_Instant") = yes(swap, u"m_Hide") = true, asks(d, swap);
+            Expect(item(d) == &pipe && in(*d.h.bag, u"m_Hidden") == &axe && status(swap) == ActionStatus::Done, "or at once");
+            yes(swap, u"m_Hide") = false, text(swap, u"m_ItemID") = u"axe", asks(d, swap);
+            const bool back = item(d) == &axe && !in(*d.h.bag, u"m_Hidden");
+            text(swap, u"m_ItemID") = u"club", asks(d, swap);
+            Expect(back && item(d) == &axe && status(swap) == ActionStatus::Done, "the old one stays if there is no other");
+
+            ScriptObject& loose = make(u"SHGame.PawnActionLooseItem");
+            text(loose, u"m_ItemID") = u"axe", asks(d, loose);
+            Expect(status(loose) == ActionStatus::Failed && item(d) == &axe, "what is in the hand is not put down");
+            Expect(fails([&] { asks(d, make(u"SHGame.PawnActionOpenInventory")); }, "the bag on the screen"), "the bag is not shown yet");
+        }
+
+        void Changing() // another weapon for the one that broke, once the person has the new grip
+        {
+            Doer d = doer();
+            does(d, u"SHGame.PawnActionWeaponChanged");
+            ScriptObject &axe = weapon(u"axe"), &stick = weapon(u"stick"), &action = make(u"SHGame.PawnActionWeaponChanged");
+            const auto ends = [&] { asks(d, action), count(action, u"m_Status") = int32_t(ActionStatus::Done), goes_on(d); };
+            stow(d.h, axe), in(action, u"m_Weapon") = &stick, yes(action, u"m_ChangeGrasp") = true, ends();
+            Expect(slot(d.h, 0).Get<ScriptObject*>(u"m_Item") == &axe, "an empty hand has nothing to change");
+            TakeInHand(machine, d.p().state, *d.h.hands, 0, 0), yes(action, u"m_ChangeGrasp") = false, ends();
+            Expect(item(d) == &axe, "nor one that keeps its grip");
+            yes(action, u"m_ChangeGrasp") = true, ends();
+            Expect(item(d) == &stick && slots(d.h) == 1 && slot(d.h, 0).Get<ScriptObject*>(u"m_Item") == &stick && hangs(d.h, axe).empty() && hangs(d.h, stick) == u"RightHand" && yes(*d.h.bag, u"m_InformController"), "the new weapon takes the place of the old");
+            // its model until then
+            ScriptObject& shown = weapon(u"model");
+            stow(d.h, shown), TakeInHand(machine, d.p().state, *d.h.hands, 1, 1);
+            in(action, u"m_WeaponModel") = in(shown, u"m_Mesh"), in(action, u"m_Weapon") = &axe, ends();
+            Expect(item(d) == &axe && hangs(d.h, shown).empty() && hangs(d.h, stick) == u"RightHand" && hangs(d.h, axe) == u"RightHand", "or that of what was shown");
+        }
+
+        void Warding() // what a weapon goes through that wards off a blow; and a gun without cartridges
+        {
+            Doer d = doer();
+            Person& p = d.p();
+            does(d, u"SHGame.PawnActionDamage"), does(d, u"SHGame.PawnActionGunOutOfAmmo");
+            float* const lasts = &real(*in(*p.info, u"Game"), u"m_WeaponDurabilityMultiplier");
+            lasts[0] = lasts[1] = lasts[2] = 1, in(*in(*p.info, u"Game"), u"WorldState") = &make(u"SHGame.WorldState");
+            ScriptObject &axe = weapon(u"axe"), &harm = make(u"SHGame.PawnActionDamage");
+            const Members how = Inside(machine, harm, u"m_PawnDamageInfo");
+            how.Get<bool>(u"m_Blocked") = true, how.Get<int32_t>(u"m_WearOut") = 7, asks(d, harm);
+            count(*Inside(machine, *in(axe, u"m_WeaponSpec"), u"m_10Basic").Get<ScriptObject*>(u"m_Definition"), u"m_Durability") = 60, real(axe, u"m_Durability") = 50, stow(d.h, axe), TakeInHand(machine, p.state, *d.h.hands, 0, 0), asks(d, harm);
+            const float after = real(axe, u"m_Durability");
+            how.Get<bool>(u"m_Blocked") = false, asks(d, harm);
+            Expect(after == 43 && real(axe, u"m_Durability") == 43 && status(harm) == ActionStatus::Busy, "warding off wears a weapon off");
+            how.Get<bool>(u"m_Blocked") = true, real(axe, u"m_Durability") = 6, asks(d, harm);
+            Expect(slots(d.h) == 0 && !item(d) && byte(last_news(d.h), u"m_Cause") == 2 && !in(last_news(d.h), u"m_Weapon"), "until it breaks");
+
+            ScriptObject &gun = weapon(u"gun", true), &empty = make(u"SHGame.PawnActionGunOutOfAmmo"), &loud = make(u"Engine.SoundCue"), &player = make(u"Engine.LocalPlayer");
+            in(player, u"Actor") = p.mind, put(*(p.state.engine = &make(u"Engine.GameEngine")), u"GamePlayers", &player), real(loud, u"MaxAudibleDistance") = 5000;
+            for (ScriptObject* one : { &axe, &gun })
+                Inside(machine, *in(*one, u"m_WeaponSpec"), u"m_30Fire").Inside(u"m_XEffects").Get<ScriptObject*>(u"m_EmptySound") = &loud;
+            asks(d, empty);
+            Expect(status(empty) == ActionStatus::Done, "an axe has no cartridges to run out of");
+            hand(d.h, 0).Get<ScriptObject*>(u"m_Weapon") = nullptr, asks(d, empty);
+            Expect(status(empty) == ActionStatus::Done, "nor has an empty hand");
+            hand(d.h, 0).Get<ScriptObject*>(u"m_Weapon") = &gun;
+            Expect(fails([&] { asks(d, empty); }, "ClientHearSound"), "an empty gun clicks");
+        }
+
+        void Healing()
+        {
+            Doer d = doer();
+            Person& p = d.p();
+            does(d, u"SHGame.PawnActionUseMedikit");
+            ScriptObject &first = kit(u"kit"), &last = kit(u"kit"), &axe = weapon(u"axe"), &action = make(u"SHGame.PawnActionUseMedikit");
+            stow(d.h, axe), asks(d, action);
+            Expect(status(action) == ActionStatus::Failed && news(d.h) == 0, "without a medikit nobody is healed");
+            in(first, u"m_Owner") = in(last, u"m_Owner") = p.person, stow(d.h, first, 2), stow(d.h, last), HoldAnimations(machine, p.state, u"kit", 1), HoldAnimations(machine, p.state, u"kit", 1);
+            asks(d, action);
+            Expect(status(action) == ActionStatus::Done && news(d.h) == 1 && is_a(last_news(d.h), u"SHGame.PawnActionHeal") && in(last_news(d.h), u"m_Medikit") == in(last, u"m_MedikitDef") && counted(d, u"items.used.medikit") == 1, "the last medikit heals");
+            Expect(slots(d.h) == 3 && slot(d.h, 1).Get<int32_t>(u"m_Amount") == 1 && slot(d.h, 2).Get<int32_t>(u"m_Amount") == 1 && holds(*d.kept, u"kit") == 1 && yes(*d.h.bag, u"m_InformController"), "one of that name leaves the bag");
+            ScriptObject& hears = level_waits(d, u"kit", 2);
+            in(last, u"m_Owner") = nullptr, asks(d, action);
+            Expect(heard(d, hears), "the level hears that it is used up");
+            Expect(news(d.h) == 1 && slots(d.h) == 2, "one that belongs to nobody is of no use");
+
+            // two of a kind
+            ScriptObject& more_of = kit(u"kit");
+            yes(*d.h.bag, u"m_InformController") = false;
+            in(more_of, u"m_Definition") = in(last, u"m_Definition"), PutInBag(machine, p.state, d.h.bag, &more_of);
+            const bool apart = slots(d.h) == 3;
+            in(more_of, u"m_MedikitDef") = in(last, u"m_MedikitDef"), PutInBag(machine, p.state, d.h.bag, &more_of);
+            Expect(apart && slots(d.h) == 3 && slot(d.h, 1).Get<int32_t>(u"m_Amount") == 2, "medikits of a kind come to each other");
+            ScriptObject &key = riddle(u"key"), &like = riddle(u"key"), &different = riddle(u"key");
+            in(like, u"m_Definition") = in(key, u"m_Definition"), PutInBag(machine, p.state, d.h.bag, &key), PutInBag(machine, p.state, d.h.bag, &like), PutInBag(machine, p.state, d.h.bag, &different);
+            Expect(slots(d.h) == 5 && slot(d.h, 3).Get<int32_t>(u"m_Amount") == 2, "and so do parts of riddles");
+        }
+
+        void Hearing() // a sound of a medikit
+        {
+            Doer d = doer();
+            Person& p = d.p();
+            does(d, u"SHGame.PawnActionUseMedikit");
+            ScriptObject &one = kit(u"kit"), &loud = make(u"Engine.SoundCue"), &player = make(u"Engine.LocalPlayer");
+            in(player, u"Actor") = p.mind, put(*(p.state.engine = &make(u"Engine.GameEngine")), u"GamePlayers", &player), real(loud, u"MaxAudibleDistance") = 5000;
+            in(one, u"m_Owner") = p.person, in(*in(one, u"m_MedikitDef"), u"m_Sound") = &loud, stow(d.h, one);
+            Expect(fails([&] { asks(d, make(u"SHGame.PawnActionUseMedikit")); }, "ClientHearSound"), "a medikit is heard");
+        }
+
+        // Something new in the bag
+        void Coming()
+        {
+            for (const char16_t* id : { u"axe", u"kit", u"key" })
+            {
+                Doer d = doer();
+                Person& p = d.p();
+                ScriptObject &one = id[0] == 'a' ? weapon(id) : id[1] == 'i' ? kit(id) : riddle(id), &other = weapon(u"pipe");
+                const bool axe = is_a(one, u"SHGame.SHInventory_Weapon");
+                ScriptObject& hears = level_waits(d, id, 0);
+                count(one, u"m_Flags") = 0, data(one).Get<ScriptName>(u"m_LinkSocket") = name(u"Belt");
+                Expect(PutInBag(machine, p.state, d.h.bag, &one) == 0 && in(one, u"m_Owner") == p.person && holds(*d.kept, id) == 1 && count(one, u"m_Flags") == 8, "something new comes into the bag"), Expect(heard(d, hears), "the level hears of it");
+                Expect(counted(d, u"items.pickedup.puzzle") == (id[0] == 'k' && id[1] == 'e') && counted(d, u"items.pickedup.medikit") == 0 && counted(d, u"items.pickedup.weapon") == 0, "without anybody seeing it");
+                if (!axe)
+                {
+                    Expect(news(d.h) == 0 && hangs(d.h, one) == u"Belt" && yes(one, u"m_InHolster"), "it is worn");
+                    count(one, u"m_Flags") = 0, PutInBag(machine, p.state, d.h.bag, &one, true);
+                    Expect(counted(d, id[1] == 'i' ? u"items.pickedup.medikit" : u"items.pickedup.puzzle") == (id[1] == 'i' ? 1 : 2), "it counts once it is shown");
+                    continue;
+                }
+                ScriptObject& told = *slot_of(*p.person, u"m_NewActions");
+                Expect(news(d.h) == 2 && is_a(told, u"SHGame.PawnActionEquipInstant") && text(told, u"m_ItemName") == id && count(told, u"m_AttachIndex") == 0 && byte(last_news(d.h), u"m_Cause") == 7 && in(last_news(d.h), u"m_Weapon") == &one && !yes(last_news(d.h), u"m_ChangeGrasp") &&
+                           hand(d.h, 0).Get<int32_t>(u"m_Flags") == 2 && !yes(one, u"m_InHolster") && hangs(d.h, one).empty(),
+                       "a player with an empty hand takes a weapon in it");
+                data(other).Get<ScriptName>(u"m_LinkSocket") = name(u"Belt"), PutInBag(machine, p.state, d.h.bag, &other);
+                Expect(news(d.h) == 2 && hangs(d.h, other) == u"Belt" && yes(other, u"m_InHolster"), "only the first one");
+                hand(d.h, 0).Get<int32_t>(u"m_Flags") = 0, hand(d.h, 0).Get<ScriptObject*>(u"m_Item") = &one, PutInBag(machine, p.state, d.h.bag, &other);
+                Expect(news(d.h) == 2, "or if the hand has nothing");
+                hand(d.h, 0).Get<ScriptObject*>(u"m_Item") = nullptr, in(*p.person, u"Controller") = &make(u"SHGame.SHAIController"), PutInBag(machine, p.state, d.h.bag, &other);
+                Expect(news(d.h) == 2 && holds(*d.kept, u"pipe") == 2, "others do not");
+            }
+            Doer d = doer();
+            ScriptObject &one = kit(u"kit"), &axe = weapon(u"hatchet"), &found = make(u"SHGame.PawnActionPickUp");
+            in(found, u"m_Item") = &lamp_of(u"new");
+            Expect(fails([&] { KeepFound(machine, d.p().state, *d.h.hands, found); }, "a gadget that comes") && slots(d.h) == 0, "lamps do not come into the bag yet");
+            for (ScriptObject* thing : { &one, &axe })
+                Inside(machine, *in(*thing, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture") = &one;
+            yes(*d.h.bag, u"m_InformController") = true, PutInBag(machine, d.p().state, d.h.bag, &axe, true);
+            Expect(slots(d.h) == 1 && fails([&] { PutInBag(machine, d.p().state, d.h.bag, &one, true); }, "the picture of"), "pictures of new things are not there yet");
+        }
+
+        auto uses(const char16_t* how, std::initializer_list<int32_t> which) -> ScriptObject&
+        {
+            ScriptObject& a = make(u"SHGame.PawnActionInventory");
+            named(a, u"m_ID") = machine.NameFrom(how), count(a, u"m_ResultIndex") = 77;
+            for (const int32_t i : which)
+            {
+                ScriptArray& all = list(a, u"m_Indices");
+                InsertInArray(ElementOf(machine, a, u"m_Indices"), all, all.count, 1), reinterpret_cast<int32_t*>(all.data)[all.count - 1] = i;
+            }
+            return a;
+        }
+
+        void Using() // things out of the open bag
+        {
+            Doer d = doer();
+            Person& p = d.p();
+            const int32_t bag = does(d, u"SHGame.PawnActionInventory"), opens = does(d, u"SHGame.PawnActionInteraction");
+            ScriptObject &one = kit(u"kit"), &axe = weapon(u"axe"), &open = make(u"SHGame.PawnActionOpenInventory");
+            in(one, u"m_Owner") = p.person, stow(d.h, axe), stow(d.h, one, 2), HoldAnimations(machine, p.state, u"kit", 1), HoldAnimations(machine, p.state, u"kit", 1);
+            const auto results = [&](ScriptObject& a, int32_t i) { return asks(d, a), count(a, u"m_ResultIndex") == i && status(a) == (i == -1 ? ActionStatus::Failed : ActionStatus::Done); };
+            ScriptObject& hears = level_waits(d, u"kit", 2);
+            Expect(results(uses(u"Use", { 1, 0 }), 1) && heard(d, hears) && news(d.h) == 1 && slot(d.h, 1).Get<int32_t>(u"m_Amount") == 1 && holds(*d.kept, u"kit") == 1, "a medikit is used");
+            Expect(results(uses(u"Use", { 5 }), -1) && results(uses(u"Use", { -1 }), -1) && results(uses(u"Use", {}), -1) && news(d.h) == 1 && slots(d.h) == 2, "but nothing that is not there");
+            Expect(results(uses(u"Look", { 0, 1 }), 1) && results(uses(u"Look", { 0, -1 }), -1) && fails([&] { asks(d, uses(u"Look", {})); }, "with nothing"), "the last one is what they chose");
+            stow(d.h, lamp_of(u"lamp")), hand(d.h, 1).Get<ScriptObject*>(u"m_Item") = &lamp_of(u"other");
+            Expect(fails([&] { asks(d, uses(u"Use", { 2 })); }, "a gadget that comes") && slots(d.h) == 3, "nor used up");
+            ScriptObject& found = make(u"SHGame.PawnActionPickUp");
+            in(found, u"m_Item") = &lamp_of(u"new");
+            Expect(fails([&] { PutAway(machine, p.state, *d.h.hands, 1, false); }, "a gadget that comes") && fails([&] { KeepFound(machine, p.state, *d.h.hands, found); }, "a gadget that comes") && slots(d.h) == 3, "nor found and put away");
+            Expect(fails([&] { asks(d, uses(u"Switch_on", { 2 })); }, "that somebody switches") && fails([&] { asks(d, uses(u"Switch_off", { 2 })); }, "that somebody switches") && results(uses(u"Switch_on", { 1 }), 1) && results(uses(u"Switch_off", { 9 }), 9) &&
+                       results(uses(u"Look", { 2 }), 2) && results(uses(u"Switch_on", { -1 }), -1),
+                   "lamps are not switched yet");
+
+            // The bag closes with it
+            const auto closes = [&](bool well) {
+                InsertInArray(at(*d.h.hands, u"m_Actions", opens).ElementOf(u"m_Active"), active(d, opens), 0, 1), reinterpret_cast<ScriptObject**>(active(d, opens).data)[0] = &open, count(open, u"m_Status") = int32_t(ActionStatus::Busy);
+                ScriptObject& a = uses(u"Look", { well ? 0 : -1 });
+                asks(d, a), goes_on(d);
+                const ActionStatus end = status(open);
+                return goes_on(d), end;
+            };
+            ResizeArray(at(*d.h.hands, u"m_Actions", bag).ElementOf(u"m_Active"), active(d, bag), 0);
+            const bool well = closes(true) == ActionStatus::Done && active(d, opens).count == 0;
+            Expect(well && closes(false) == ActionStatus::Failed, "the bag closes afterwards");
+        }
+
+        void Loads() // a gun, out of the bag
+        {
+            Doer d = doer();
+            does(d, u"SHGame.PawnActionInventory");
+            ScriptObject &pipe = weapon(u"pipe"), &rifle = weapon(u"rifle", true), &gun = weapon(u"gun", true), &same = weapon(u"gun", true), &two = cartridges(u"two", 2), &three = cartridges(u"three", 3);
+            Inside(machine, *in(rifle, u"m_WeaponSpec"), u"m_30Fire").Get<uint8_t>(u"m_GunType") = 3;
+            for (ScriptObject* one : { &rifle, &gun, &pipe })
+                Inside(machine, *in(*one, u"m_WeaponSpec"), u"m_30Fire").Inside(u"m_XAmmo").Get<int32_t>(u"m_ClipAmmo") = 6;
+            stow(d.h, two, 20), stow(d.h, three, 1), stow(d.h, pipe), stow(d.h, rifle), stow(d.h, gun), stow(d.h, same), count(gun, u"m_Ammo") = 2;
+            const auto reload = [&](std::initializer_list<int32_t> from) -> ScriptObject& { ScriptObject& a = uses(u"Reload", from); return asks(d, a), a; };
+            const auto has = [&](int32_t p, int32_t r, int32_t g, int32_t s) { return count(pipe, u"m_Ammo") == p && count(rifle, u"m_Ammo") == r && count(gun, u"m_Ammo") == g && count(same, u"m_Ammo") == s; };
+            ScriptObject& first = reload({ 0 });
+            Expect(has(0, 0, 6, 0) && slot(d.h, 0).Get<int32_t>(u"m_Amount") == 16 && status(first) == ActionStatus::Done && count(first, u"m_ResultIndex") == 0, "cartridges go into the first gun that they fit");
+            reload({ 0 });
+            Expect(has(0, 0, 6, 0) && slot(d.h, 0).Get<int32_t>(u"m_Amount") == 16, "until it is full");
+            reload({ 2 }), reload({ 9 }), reload({ -1 });
+            Expect(has(0, 0, 6, 0), "nothing else goes in");
+            reload({ 1, 0 });
+            Expect(has(0, 1, 6, 0) && slots(d.h) == 5, "the last ones too");
+        }
+
+        void Offering() // something for a place that asks for it
+        {
+            Doer d = doer();
+            Person& p = d.p();
+            does(d, u"SHGame.PawnActionInventory");
+            ScriptObject &key = riddle(u"Key"), &axe = weapon(u"axe"), &lamp = make(u"SHGame.SHInventory_GadgetFlashUV"), &open = make(u"SHGame.PawnActionOpenInventory"), &use = make(u"SHGame.SHInteraction"), &wants = make(u"SHGame.SHInteractionData_OpenInventory");
+            in(lamp, u"m_Definition") = &make(u"SHGame.ThingDefinition"), data(lamp).Get<std::u16string>(u"m_ID") = u"lamp", count(lamp, u"m_AttachPointIndex") = -1;
+            in(key, u"m_Owner") = p.person, stow(d.h, axe), stow(d.h, key, 2), stow(d.h, lamp), HoldAnimations(machine, p.state, u"key", 1), HoldAnimations(machine, p.state, u"key", 1);
+            const auto set = [&](std::initializer_list<const char16_t*> names, bool takes) {
+                const Members one = more(wants, u"m_Sets");
+                ScriptArray& all = one.Get<ScriptArray>(u"m_Items");
+                ResizeArray(one.ElementOf(u"m_Items"), all, int32_t(names.size()));
+                std::copy(names.begin(), names.end(), reinterpret_cast<std::u16string*>(all.data)), one.Get<bool>(u"m_Remove") = takes;
+            };
+            set({}, true), set({ u"key", u"lamp" }, true), set({ u"KEY" }, true), set({ u"key" }, false), set({ u"axe" }, false), set({ u"lamp" }, true);
+            reinterpret_cast<ScriptObject**>(p.person->data + p.person->type->by_name.at({ world.Names().Index(u"m_PawnStateData"), 0 })->offset)[14] = &open;
+            in(open, u"m_Desc") = &use, byte(use, u"m_ID") = 17, in(use, u"m_Data") = &wants, in(use, u"m_Target") = p.person, in(use, u"m_Instigator") = p.person;
+            const auto offers = [&](int32_t i) {
+                ScriptObject& a = uses(u"Use", { i });
+                count(wants, u"m_UsedSetIndex") = -1, asks(d, a);
+                return count(a, u"m_ResultIndex") == (status(a) == ActionStatus::Done ? 0 : -1) ? count(wants, u"m_UsedSetIndex") : 99;
+            };
+            ScriptObject& hears = level_waits(d, u"key", 2);
+            Expect(offers(1) == 2 && heard(d, hears) && slot(d.h, 1).Get<int32_t>(u"m_Amount") == 1 && counted(d, u"items.used.puzzle") == 1 && holds(*d.kept, u"key") == 1 && yes(*d.h.bag, u"m_InformController"), "a place takes what it asks for");
+            Expect(offers(0) == 4 && slots(d.h) == 3 && counted(d, u"items.used.puzzle") == 1, "or only looks at it");
+            const bool in_hand = offers(2) == 5 && slots(d.h) == 3 && news(d.h) == 1 && is_a(last_news(d.h), u"SHGame.PawnActionEquipInstant") && text(last_news(d.h), u"m_ItemName") == u"lamp";
+            hand(d.h, 0).Get<ScriptObject*>(u"m_Item") = &axe;
+            ScriptObject& told = (offers(2), last_news(d.h));
+            Expect(in_hand && news(d.h) == 2 && is_a(told, u"SHGame.PawnActionSwapItem") && text(told, u"m_ItemID") == u"lamp" && yes(told, u"m_Hide") && yes(told, u"m_Instant") && count(told, u"m_AttachIndex") == 0, "lamps come into the hand");
+            count(lamp, u"m_AttachPointIndex") = 0;
+            Expect(offers(2) == 5 && news(d.h) == 2, "unless they are there");
+
+            // whether they can begin there
+            ScriptObject &place = make(u"SHGame.ActionPoint2"), &entry = make(u"SHGame.ActionPoint2Entry_None"), &nobody = make(u"SHGame.SHAIController");
+            in(use, u"m_Target") = &place, in(entry, u"m_ActionPoint") = &place;
+            const bool closed = offers(0) == -1;
+            yes(place, u"m_IsEnabled") = true;
+            const bool nowhere = offers(0) == -1;
+            in(place, u"m_Entry") = &entry, in(entry, u"m_ActionPoint") = nullptr;
+            const bool lost = fails([&] { offers(0); }, "without a place");
+            in(entry, u"m_ActionPoint") = &place;
+            const bool begins = offers(0) == 4;
+            yes(place, u"m_IsEnabled") = false;
+            const bool off = offers(0) == -1;
+            yes(place, u"m_IsEnabled") = true, in(use, u"m_Instigator") = &nobody;
+            const bool other = offers(0) == -1;
+            in(use, u"m_Instigator") = nullptr;
+            Expect(closed && nowhere && lost && begins && off && other && offers(0) == -1, "a place has to be open to them");
+            in(use, u"m_Target") = p.person;
+            Inside(machine, *in(axe, u"m_Definition"), u"m_Data").Get<std::u16string>(u"m_ID") = u"spoon";
+            Expect(offers(0) == -1 && news(d.h) == 2, "nobody asks for a spoon");
+            byte(use, u"m_ID") = 5, offers(0);
+            Expect(slots(d.h) == 2, "in another use of theirs a thing is only used up");
+            in(use, u"m_Data") = nullptr, byte(use, u"m_ID") = 17;
+            Expect(fails([&] { offers(0); }, "without something"), "it is known what is asked for");
+        }
+
+        void Hanging() // on another mesh of the person
+        {
+            Doer d = doer();
+            Person& p = d.p();
+            does(d, u"SHGame.PawnActionSwapModelNotify");
+            ScriptObject &axe = weapon(u"axe"), &pipe = weapon(u"pipe"), &club = weapon(u"club"), &action = make(u"SHGame.PawnActionSwapModelNotify");
+            stow(d.h, axe), stow(d.h, pipe), stow(d.h, club), TakeInHand(machine, p.state, *d.h.hands, 1, 0);
+            yes(pipe, u"m_InHolster") = true, data(pipe).Get<ScriptName>(u"m_LinkSocket") = data(club).Get<ScriptName>(u"m_LinkSocket") = name(u"Belt");
+            ResizeArray(ElementOf(machine, *p.mesh, u"Attachments"), list(*p.mesh, u"Attachments"), 0);
+            ScriptObject& blow = *hand(d.h, 1).Get<ScriptObject*>(u"m_AttackM");
+            in(blow, u"m_Weapon") = nullptr, yes(*in(pipe, u"m_Mesh"), u"bAllowAmbientOcclusion") = true, asks(d, action);
+            Expect(hangs(d.h, axe) == u"LeftHand" && hangs(d.h, pipe) == u"Belt" && hangs(d.h, club).empty() && in(blow, u"m_Weapon") == &axe && status(action) == ActionStatus::Done, "things hang on another mesh as they did");
+            Expect(!yes(*in(axe, u"m_Mesh"), u"bAllowAmbientOcclusion") && yes(*in(pipe, u"m_Mesh"), u"bAllowAmbientOcclusion"), "and are drawn like before");
+            asks(d, action);
+            Expect(hangs(d.h, axe) == u"LeftHand" && hangs(d.h, pipe) == u"Belt", "each only once");
+            stow(d.h, *slot(d.h, 0).Get<ScriptObject*>(u"m_Item")), slot(d.h, 3).Get<ScriptObject*>(u"m_Item") = nullptr;
+            Expect(fails([&] { asks(d, action); }, "without something"), "there is a thing at each place of the bag");
+        }
+
         void Run()
         {
             Bag(), Leaving(), Cartridges(), Taking(), Forms(), Away(), Finding(), Guns(), Loading(), Ready(), Switched(), Sockets();
+            Acting(), Following(), Holding(), Changing(), Warding(), Healing(), Hearing(), Coming(), Using(), Loads(), Offering(), Hanging();
         }
     };
 }

@@ -16,5 +16,7 @@ namespace Native
     void BeginChoice(ScriptMachine& m, ScriptObject& what); // 36: the player would use it now
     void EndChoice(ScriptMachine& m, ScriptObject& what);   // 40
     bool GlowsWhenChosen(ScriptMachine& m, ScriptObject& what); // 44
+    bool CanBegin(ScriptMachine& m, EngineState& state, ScriptObject& place, ScriptObject* who); // 12, of an SHGame.ActionPoint2: 82B1C9A0, whether there is somewhere for somebody to begin
+    ScriptObject* UseOf(ScriptMachine& m, ScriptObject& what); // 16: how it is used now, or null
     bool GlowsNearby(ScriptMachine& m, ScriptObject& what);     // 48
 }

@@ -8,7 +8,7 @@ namespace Native
 {
     // The bag. Where in it something is, or -1.
     int32_t PlaceInBag(ScriptMachine& m, ScriptObject& bag, const std::u16string& id);                                         // 82AF56E8, by what it is called
-    int32_t PutInBag(ScriptMachine& m, EngineState& state, ScriptObject* bag, ScriptObject* item);                             // 82AF5290
+    int32_t PutInBag(ScriptMachine& m, EngineState& state, ScriptObject* bag, ScriptObject* item, bool shows = false);         // 82AF5290
     void TakeOutOfBag(ScriptMachine& m, EngineState& state, ScriptObject& bag, int32_t at, bool all);                          // 82AF5558
     int32_t PutCartridges(ScriptMachine& m, EngineState& state, ScriptObject& bag, uint8_t kind, int32_t count, bool tells);   // 82AF5F38
     int32_t TakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject& bag, uint8_t kind, int32_t count);              // 82AF60B0: how many there were
@@ -21,6 +21,10 @@ namespace Native
     void TouchFound(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                          // the hand closes around what is picked up
     void KeepFound(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                           // 82AF27C0: and that is the person's now
     void LoadWeapon(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                          // 82AF3F08
+
+    // What somebody does with things, as SHGame.PawnAction objects.
+    void DoWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject* action); // function 292, 82AF1490: they do that now, or as soon as the person begins with it
+    void GoOnWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands);                     // each frame: what is over ends, what waited begins
 
     void LetGo(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand);                                       // 82AF2678: what is there belongs to nobody any more
     // 82BA3A50 and function 1228 of a person: they will hear that they hold something else.

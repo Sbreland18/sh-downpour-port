@@ -161,6 +161,30 @@ namespace
             PaintMesh(machine, state, mesh, 3, paint(0));
             Expect(same && yes(mesh, u"bNeedsReattach") && list(mesh, u"Materials").count == 4 && !paint(2) && paint(3) == paint(0) && slot_of(mesh, u"Materials", 1) == paint(1), "another material is another look");
 
+            // A box of cartridges
+            ScriptObject& shells = make(u"SHGame.AmmoDefinition");
+            const auto boxes = [&, d = definition](ScriptObject* what) { return MakeCartridges(machine, state, what ? d : nullptr, what); };
+            const bool empty = !boxes(&shells) && !boxes(nullptr) && !MakeCartridges(machine, state, definition, nullptr);
+            count(shells, u"m_ShellsNum") = 1;
+            const bool one_shell = boxes(&shells) != nullptr;
+            count(shells, u"m_ShellsNum") = 12;
+            ScriptObject* const box = boxes(&shells);
+            Expect(empty && one_shell && box && box->type->id == program.Find(u"SHGame.SHInventory_Ammo") && !in(*box, u"m_Creater") && in(*box, u"m_Definition") == definition && in(*box, u"m_AmmoDef") == &shells && count(*box, u"m_Amount") == 12 && in(*in(*box, u"m_Mesh"), u"SkeletalMesh") == &skin,
+                   "a box of cartridges is made");
+            // and what does not fit into one comes into another
+            Holder& h = f.h;
+            for (int32_t i = 0; i < 3; i++)
+                more(*h.bag, u"m_GunTypeAmmo");
+            const Members kind_of_box = at(*h.bag, u"m_GunTypeAmmo", 2);
+            kind_of_box.Get<ScriptObject*>(u"m_ItemDef") = definition, kind_of_box.Get<ScriptObject*>(u"m_AmmoDef") = &shells, byte(shells, u"m_GunType") = 2, yes(*h.bag, u"m_Sorted") = true;
+            data(*box).Get<int32_t>(u"m_MaxAmount") = 10;
+            Expect(fails([&] { PutCartridges(machine, state, *h.bag, 2, 7, true); }, "the picture of") && slots(h) == 1, "pictures of new things are not there yet");
+            const int32_t before = slots(h), at_place = PutCartridges(machine, state, *h.bag, 2, 7, false);
+            ScriptObject& fresh = *slot(h, before).Get<ScriptObject*>(u"m_Item");
+            Expect(at_place == before && slots(h) == before + 1 && slot(h, before).Get<int32_t>(u"m_Amount") == 7 && in(fresh, u"m_Owner") == f.p().person && count(fresh, u"m_Flags") == 0 && !yes(*h.bag, u"m_Sorted"), "new cartridges come into the bag");
+            Expect(PutCartridges(machine, state, *h.bag, 2, 5, false) == before + 1 && slot(h, before).Get<int32_t>(u"m_Amount") == 10 && slot(h, before + 1).Get<int32_t>(u"m_Amount") == 2 && fails([&] { PutCartridges(machine, state, *h.bag, 2, 20, true); }, "the picture of"),
+                   "what does not fit comes to a place of its own");
+
             // What it is made of
             ScriptObject &matter = make(u"Engine.PhysicalMaterial"), &child = make(u"Engine.PhysicalMaterial"), &fact = make(u"SHGame.SHPhysicalMaterialProperty"), &wood = make(u"SHGame.SHSemanticMaterial2_Standard"), &about = make(u"SHGame.SHSemanticMaterial2Def_Standard"),
                          &other = make(u"SHGame.SHSemanticMaterial2Def_Standard");

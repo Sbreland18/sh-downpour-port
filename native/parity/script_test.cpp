@@ -1596,6 +1596,9 @@ namespace
         {
             // The original makes empty packages for the parts of a path that it does not find; nothing uses them.
             // One that is made anew in the place of an old one is no new one.
+            // Function 12 of a place answers with an object that nobody keeps (82AF3950 only looks whether there is one). CanBegin says yes or no.
+            if (Acts())
+                std::erase_if(g_new_objects, [&](uint32_t o) { return Plain(GuestPath(Read32(o + 52))) == "SHGame.SHInteractionExecDesc"; });
             std::erase_if(g_new_objects, [&](uint32_t o) { return m_by_address.contains(o) || Plain(GuestPath(Read32(o + 52))) == "Core.Package"; });
             std::vector<ScriptObject*> made;
             for (const ScriptObject& o : m_world.Made())
@@ -5230,7 +5233,8 @@ namespace
         // the solid bodies, the player's view and the rest of 8260B890.
         std::optional<std::pair<uint32_t, uint32_t>> m_drawn; // how the renderer showed the mesh, when that is made up
 
-        bool ForNotes() const { return m_only.ends_with("=Note") || ForAttacks() || m_only.ends_with("=Hands"); }
+        bool ForNotes() const { return m_only.ends_with("=Note") || ForAttacks() || m_only.ends_with("=Hands") || Acts(); }
+        bool Acts() const { return m_only.ends_with("=Act"); } // what somebody does with things, without the notes of an animation
         bool ForAttacks() const { return m_only.ends_with("=Throw") || ForBlows(); }
         bool ForBlows() const { return m_only.ends_with("=Blow") || Hits(); }
         bool Hits() const { return m_only.ends_with("=Hit") || Breaks(); } // a blow that goes on
@@ -5287,6 +5291,21 @@ namespace
                     inside(*spec, u"m_30Melee").Get<bool>(u"m_Stuck") = Pick(2), inside(*spec, u"m_30Fire").Get<uint8_t>(u"m_GunType") = uint8_t(Pick(3));
                 }
             }
+            if (Acts())
+                for (const char16_t* cls : { u"SHGame.SHInventory_Medikit", u"SHGame.SHInventory_Puzzle" })
+                    if (ScriptObject* const some = m_machine.Use(m_machine.DefaultObject(Native::Persons::ClassObject(m_machine, m_program.Find(cls)))); some && m_to_guest.contains(some))
+                    {
+                        As<ScriptObject*>(put(*some, u"m_Definition")) = any_of(u"SHGame.SHInventoryDef"), As<ScriptObject*>(put(*some, u"m_Owner")) = Pick(8) ? Native::Field<ScriptObject*>(m_machine, hands, u"m_Pawn") : nullptr;
+                        As<int32_t>(put(*some, u"m_Amount")) = int32_t(1 + Pick(4)), As<int32_t>(put(*some, u"m_Flags")) = Pick(3) ? 8 : 0, As<int32_t>(put(*some, u"m_AttachPointIndex")) = -1;
+                        if (is_a(*some, u"SHGame.SHInventory_Medikit"))
+                        {
+                            ScriptObject* const kit = any_of(u"SHGame.SHInventoryDef_Medikit");
+                            As<ScriptObject*>(put(*some, u"m_MedikitDef")) = kit;
+                            if (kit && Pick(3) == 0)
+                                As<ScriptObject*>(put(*kit, u"m_Sound")) = nullptr;
+                        }
+                        items.push_back(some);
+                    }
             for (ScriptObject* item : items) // which there are only a few of, and where they are worn
                 if (ScriptObject* const kind = As<ScriptObject*>(put(*item, u"m_Definition")))
                 {
@@ -5368,6 +5387,141 @@ namespace
                 if (const auto variable = action.type->by_name.find({ m_world.Names().Index(name), 0 }); variable != action.type->by_name.end() && variable->second->type == VariableType::String)
                     if (ScriptObject* const kind = Pick(8) ? Native::Field<ScriptObject*>(m_machine, *mixed[Pick(uint32_t(mixed.size()))], u"m_Definition") : any_of(u"SHGame.SHInventoryDef"))
                         As<std::u16string>(put(action, name)) = Native::Inside(m_machine, *kind, u"m_Data").Get<std::u16string>(u"m_ID");
+        }
+
+        // What goes on with the things of a person, what waits, what comes now, and what is new in the bag
+        struct Doings
+        {
+            ScriptObject *given = nullptr, *added = nullptr;
+            bool shows = false;
+            std::string told;
+        };
+        Doings FillActions(const std::function<std::byte*(ScriptObject&, const char16_t*)>& put, ScriptObject& hands)
+        {
+            Doings doings;
+            ScriptObject* const bag = Native::Field<ScriptObject*>(m_machine, hands, u"m_InvManager");
+            ScriptObject& person = *Native::Field<ScriptObject*>(m_machine, hands, u"m_Pawn");
+            if (!bag)
+                return doings;
+            const auto any_of = [&](const char16_t* cls) -> ScriptObject* {
+                const auto& some = m_live[m_program.Find(cls)];
+                if (!some.empty())
+                    return m_machine.Use(some[Pick(uint32_t(some.size()))]);
+                ScriptObject* const like = m_machine.Use(m_machine.DefaultObject(Native::Persons::ClassObject(m_machine, m_program.Find(cls)))); // most actions are over at once, so that a level has none
+                return like && m_to_guest.contains(like) ? like : nullptr;
+            };
+            const auto has = [&](const ScriptObject& o, const char16_t* name) { return o.type->by_name.contains({ m_world.Names().Index(name), 0 }); };
+            const ScriptArray &slots = As<ScriptArray>(put(*bag, u"m_Slots")), &points = As<ScriptArray>(put(hands, u"m_AttachPoints"));
+            const auto thing = [&](uint32_t i) { return m_machine.Use(Native::InList(m_machine, *bag, u"m_Slots", slots, int32_t(i)).Get<ScriptObject*>(u"m_Item")); };
+            const auto some_id = [&](int32_t at = -1) {
+                if (at < 0 || at >= slots.count)
+                    at = slots.count ? int32_t(Pick(uint32_t(slots.count))) : -1;
+                ScriptObject* const kind = at != -1 && Pick(8) ? As<ScriptObject*>(put(*thing(uint32_t(at)), u"m_Definition")) : any_of(u"SHGame.SHInventoryDef");
+                return kind ? Native::Inside(m_machine, *kind, u"m_Data").Get<std::u16string>(u"m_ID") : std::u16string();
+            };
+            std::vector<ScriptObject*> used;
+            const auto make = [&](const char16_t* cls) -> ScriptObject* { // each only once
+                ScriptObject* const action = any_of(cls);
+                if (!action || std::find(used.begin(), used.end(), action) != used.end())
+                    return nullptr;
+                used.push_back(action);
+                As<int32_t>(put(*action, u"m_Status")) = int32_t(Pick(3) ? 2 : Pick(5));
+                for (const char16_t* flag : { u"m_KeepInHand", u"m_Unequip", u"m_Hide", u"m_Instant", u"m_AllAtOnce", u"m_ChangeGrasp" })
+                    if (has(*action, flag))
+                        As<bool>(put(*action, flag)) = Pick(3);
+                if (has(*action, u"m_AttachIndex"))
+                    As<int32_t>(put(*action, u"m_AttachIndex")) = points.count ? int32_t(Pick(5) ? 0 : Pick(uint32_t(points.count))) : 0;
+                for (const char16_t* name : { u"m_ItemName", u"m_ItemID" })
+                    if (const auto variable = action->type->by_name.find({ m_world.Names().Index(name), 0 }); variable != action->type->by_name.end() && variable->second->type == VariableType::String)
+                        As<std::u16string>(put(*action, name)) = some_id();
+                if (std::u16string_view(cls) == u"SHGame.PawnActionWeaponChanged")
+                {
+                    As<ScriptObject*>(put(*action, u"m_Weapon")) = any_of(u"SHGame.SHInventory_Weapon");
+                    ScriptObject* const weapon = points.count ? Native::InList(m_machine, hands, u"m_AttachPoints", points, 0).Get<ScriptObject*>(u"m_Weapon") : nullptr;
+                    As<ScriptObject*>(put(*action, u"m_WeaponModel")) = weapon && Pick(3) ? Native::Field<ScriptObject*>(m_machine, *weapon, u"m_Mesh") : nullptr;
+                }
+                if (std::u16string_view(cls) == u"SHGame.PawnActionDamage")
+                {
+                    const Native::Members harm(m_machine, Native::Inside(m_machine, *action, u"m_PawnDamageInfo").Type(), put(*action, u"m_PawnDamageInfo"));
+                    harm.Get<bool>(u"m_Blocked") = Pick(4), harm.Get<int32_t>(u"m_WearOut") = int32_t(Pick(12));
+                }
+                if (std::u16string_view(cls) == u"SHGame.PawnActionInventory")
+                {
+                    As<Native::ScriptName>(put(*action, u"m_ID")) = m_machine.NameFrom(std::initializer_list<const char16_t*>{ u"Use", u"Use", u"Use", u"Reload", u"Reload", u"Switch_on", u"Switch_off", u"None" }.begin()[Pick(8)]);
+                    ScriptArray& places = As<ScriptArray>(put(*action, u"m_Indices"));
+                    Native::ResizeArray(Native::ElementOf(m_machine, *action, u"m_Indices"), places, int32_t(Pick(12) ? 1 + Pick(3) / 2 : 0));
+                    for (int32_t i = 0; i < places.count; i++)
+                        reinterpret_cast<int32_t*>(places.data)[i] = Pick(12) ? int32_t(Pick(uint32_t(std::max(1, slots.count)))) : int32_t(Pick(9)) - 1;
+                    if (Pick(2) && !m_uses.empty()) // the bag is open because a place asks for something
+                    {
+                        ScriptObject &use = *m_machine.Use(m_uses[Pick(uint32_t(m_uses.size()))]), &data = *any_of(u"SHGame.SHInteractionData_OpenInventory"), &opened = *any_of(u"SHGame.PawnActionOpenInventory");
+                        reinterpret_cast<ScriptObject**>(put(person, u"m_PawnStateData"))[14] = &opened;
+                        As<ScriptObject*>(put(opened, u"m_Desc")) = &use;
+                        As<uint8_t>(put(use, u"m_ID")) = Pick(8) ? 17 : 5, As<ScriptObject*>(put(use, u"m_Data")) = &data, As<ScriptObject*>(put(use, u"m_Instigator")) = &person;
+                        const auto& all_places = m_live[m_program.Find(u"SHGame.ActionPoint2")]; // real ones only: a default object is nowhere
+                        ScriptObject* const place = Pick(3) && !all_places.empty() ? m_machine.Use(all_places[Pick(uint32_t(all_places.size()))]) : &person;
+                        As<ScriptObject*>(put(use, u"m_Target")) = place;
+                        if (place && place != &person && Pick(5))
+                            As<bool>(put(*place, u"m_IsEnabled")) = true;
+                        ScriptArray& sets = As<ScriptArray>(put(data, u"m_Sets"));
+                        Native::ResizeArray(Native::ElementOf(m_machine, data, u"m_Sets"), sets, int32_t(Pick(4)));
+                        for (int32_t i = 0; i < sets.count; i++)
+                        {
+                            const Native::Members set = Native::InList(m_machine, data, u"m_Sets", sets, i);
+                            ScriptArray& names = set.Get<ScriptArray>(u"m_Items");
+                            Native::ResizeArray(set.ElementOf(u"m_Items"), names, int32_t(Pick(4) ? 1 : Pick(3)));
+                            for (int32_t k = 0; k < names.count; k++)
+                            {
+                                const int32_t at = places.count ? reinterpret_cast<int32_t*>(places.data)[0] : -1; // mostly what is offered
+                                reinterpret_cast<std::u16string*>(names.data)[k] = some_id(Pick(3) ? at : -1);
+                            }
+                            set.Get<bool>(u"m_Remove") = Pick(3);
+                        }
+                    }
+                }
+                return action;
+            };
+            static constexpr const char16_t* kKinds[] = { u"SHGame.PawnActionPickUp", u"SHGame.PawnActionDrop", u"SHGame.PawnActionEquip", u"SHGame.PawnActionEquipInstant", u"SHGame.PawnActionUnequip", u"SHGame.PawnActionUnequipInstant",
+                u"SHGame.PawnActionStartStun", u"SHGame.PawnActionAttackStandard", u"SHGame.PawnActionDamage", u"SHGame.PawnActionReload", u"SHGame.PawnActionWeaponChanged", u"SHGame.PawnActionWeaponChanged", u"SHGame.PawnActionInventory",
+                u"SHGame.PawnActionInventory", u"SHGame.PawnActionInventory", u"SHGame.PawnActionInventory", u"SHGame.PawnActionOpenInventory", u"SHGame.PawnActionGunOutOfAmmo", u"SHGame.PawnActionSwapItem", u"SHGame.PawnActionSwapItem",
+                u"SHGame.PawnActionLooseItem", u"SHGame.PawnActionUseMedikit", u"SHGame.PawnActionUseMedikit", u"SHGame.PawnActionSwapModelNotify", u"SHGame.PawnActionStandUp" };
+            const ScriptArray& kinds = As<ScriptArray>(put(hands, u"m_Actions"));
+            const auto lies_in = [&](const ScriptObject& action, const char16_t* list) {
+                for (int32_t i = 0; i < kinds.count; i++)
+                {
+                    const Native::Members kind = Native::InList(m_machine, hands, u"m_Actions", kinds, i);
+                    if (ScriptObject* const cls = m_machine.Use(kind.Get<ScriptObject*>(u"m_Class")); !cls || !m_program.IsA(action.type->id, cls->stored))
+                        continue;
+                    ScriptArray& all = kind.Get<ScriptArray>(list);
+                    Native::ResizeArray(kind.ElementOf(list), all, all.count + 1);
+                    reinterpret_cast<ScriptObject**>(all.data)[all.count - 1] = const_cast<ScriptObject*>(&action);
+                    return;
+                }
+            };
+            const auto tell = [&](const char* how, ScriptObject& action) { doings.told += std::string(doings.told.empty() ? "" : ", ") + how + " " + Plain(m_program.Path(action.type->id)) + " " + std::to_string(As<int32_t>(put(action, u"m_Status"))); };
+            for (uint32_t n = 1 + Pick(3); n-- > 0;)
+                if (ScriptObject* const action = make(kKinds[Pick(uint32_t(std::size(kKinds)))]))
+                {
+                    const bool now = Pick(2);
+                    if (now)
+                        As<int32_t>(put(*action, u"m_Status")) = int32_t(Pick(4) ? 3 + Pick(2) : 2);
+                    if (now && m_program.IsA(action->type->id, m_program.Find(u"SHGame.PawnActionAttackStandard")) && points.count && Pick(3)) // the blow that it is
+                        if (ScriptObject* const blow = Native::InList(m_machine, hands, u"m_AttachPoints", points, 0).Get<ScriptObject*>(u"m_AttackM"))
+                            if (ScriptObject* const model = m_machine.Use(Native::Field<ScriptObject*>(m_machine, *blow, u"m_DmgModel")); model && Native::Field<ScriptArray>(m_machine, *model, u"m_NData").count >= 2) // without the two ends of it the original counts on and on
+                                As<ScriptObject*>(put(*blow, u"m_AttackAction")) = action;
+                    lies_in(*action, now ? u"m_Active" : u"m_Buffered");
+                    tell(now ? "ends" : "waits", *action);
+                }
+            if (Pick(2) && (doings.given = make(kKinds[Pick(uint32_t(std::size(kKinds)))])))
+                tell("given", *doings.given);
+            if (Pick(3) == 0)
+            {
+                static constexpr const char16_t* kThings[] = { u"SHGame.SHInventory_Weapon", u"SHGame.SHInventory_Weapon", u"SHGame.SHInventory_Ammo", u"SHGame.SHInventory_Medikit", u"SHGame.SHInventory_Puzzle" };
+                doings.added = any_of(kThings[Pick(5)]), doings.shows = Pick(2);
+                if (doings.added && !Native::Field<ScriptObject*>(m_machine, *doings.added, u"m_Definition"))
+                    doings.added = nullptr;
+            }
+            return doings;
         }
 
         // A weapon in the first hand that somebody throws
@@ -5709,6 +5863,7 @@ namespace
 
         // Makes up what the nodes of a mesh's animation tree know, and what its person does.
         std::map<Native::DefinitionId, std::vector<ScriptObject*>> m_actions; // of each class
+        std::string m_acts; // what FillActions made up
         std::vector<ScriptObject*> m_uses; // SHGame.SHInteraction: what somebody does with a thing
         void ShakeMesh(ScriptObject& mesh, uint32_t round, std::vector<Put>& puts, uint32_t drawn)
         {
@@ -5908,6 +6063,7 @@ namespace
             bool with_bones = false, at_door = false, at_point = false, shoots = false, fights = false, on_path = false, rides = false;
             ScriptObject *hurt = nullptr, *blow = nullptr;
             ScriptObject* hands = nullptr; // whose blow goes on
+            Doings doings;
             uint32_t turns = 0;
             std::vector<ScriptObject*> strikes; // the blows of both hands
             struct Wearing
@@ -6417,7 +6573,7 @@ namespace
                 const bool only_stay = m_only.find('=') != std::string::npos && !ForNotes(); // "frame:states=Attack"
                 static constexpr std::u16string_view kListening[] = { u"SHGame.AnimStateDamage", u"SHGame.AnimStateAttack", u"SHGame.AnimStateFire", u"SHGame.AnimStateActionPoint", u"SHGame.AnimStatePickUp", u"SHGame.AnimStateDrop",
                     u"SHGame.AnimStateReload", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateBlock" };
-                const bool throws = ForAttacks(), hears = ForNotes() && (throws || Pick(8)), uses_hands = m_only.ends_with("=Hands");
+                const bool throws = ForAttacks(), hears = ForNotes() && (throws || Pick(8)), uses_hands = m_only.ends_with("=Hands") || Acts();
                 static constexpr std::u16string_view kHanding[] = { u"SHGame.AnimStatePickUp", u"SHGame.AnimStatePickUp", u"SHGame.AnimStateDrop", u"SHGame.AnimStateReload" };
                 std::vector<std::pair<ScriptObject*, const Stay*>> all;
                 ScriptObject *after = nullptr, *const graph = field(stage, u"m_AnimGraph");
@@ -6927,7 +7083,7 @@ namespace
                 const auto one_of = [&](std::initializer_list<const char16_t*> names) { return m_machine.NameFrom(names.begin()[Pick(uint32_t(names.size()))]); };
                 static constexpr const char16_t* kNotes[] = { u"SHGame.AnimNotifySHInfo", u"SHGame.AnimNotifySHInfo", u"SHGame.AnimNotifySHInfo", u"SHGame.SHInventoryAnimNotify", u"SHGame.SHInventoryAnimNotify", u"SHGame.SHSoundAnimNotify",
                     u"SHGame.SHSoundAnimNotify", u"SHGame.AnimNotifyToggleSkelControl", u"SHGame.SHInteractionAnimNotify", u"SHGame.AnimNotifyEntityBase", u"Engine.AnimNotify_Kismet", u"SHGame.SHAnimNotify_Pawn" };
-                const bool throws = ForAttacks(), uses_hands = throws || m_only.ends_with("=Hands");
+                const bool throws = ForAttacks(), uses_hands = throws || m_only.ends_with("=Hands") || Acts();
                 const uint32_t which = uses_hands ? 3 : Pick(4) ? Pick(5) : Pick(uint32_t(std::size(kNotes))); // mostly those that the states and the hands listen to
                 g_running = "note " + std::to_string(which);
                 ScriptObject* const note = any_of(kNotes[which]);
@@ -7029,6 +7185,12 @@ namespace
                         if (ScriptObject* const hands = uses_hands ? field(person, u"m_InventoryController") : nullptr; hands && busy)
                         {
                             FillHands(put, *hands, *busy);
+                            if (Acts())
+                            {
+                                deed.action = deed.attack = deed.node = deed.note = nullptr, deed.blow = nullptr;
+                                deed.hands = hands, deed.turns = 1 + Pick(2), deed.doings = FillActions(put, *hands);
+                                m_acts = "; " + deed.doings.told + (deed.doings.added ? ", new " + Plain(deed.doings.added->path) : "") + "; ";
+                            }
                             if (Hits())
                             {
                                 m_strikes_at.clear(), deed.action = deed.attack = deed.node = nullptr, deed.blow = nullptr; // only the blow
@@ -7153,7 +7315,7 @@ namespace
             char wishes[160];
             std::snprintf(wishes, sizeof(wishes), "wish %.3f %.3f, normalized %d, physics %d, player %d", double(wish.x), double(wish.y), int(normalized), int(As<uint8_t>(put(person, u"Physics"))),
                           controller && set(person, u"Controller") ? 1 + int(As<bool>(put(*controller, u"bIsPlayer"))) : 0);
-            deed.told = "in " + kind(set(*stage, u"m_ActiveState")) + "/" + kind(set(*stage, u"m_TransitionState")) + " busy " + kind(set(*stage, u"m_ActiveAction")) + " asked " + kind(deed.action) + (deed.action ? " " + std::to_string(As<int32_t>(put(*deed.action, u"m_Status"))) : "") + (deed.node ? " and an animation ends, " : ", ") + wishes + ", mode " +
+            deed.told = std::exchange(m_acts, {}) + "in " + kind(set(*stage, u"m_ActiveState")) + "/" + kind(set(*stage, u"m_TransitionState")) + " busy " + kind(set(*stage, u"m_ActiveAction")) + " asked " + kind(deed.action) + (deed.action ? " " + std::to_string(As<int32_t>(put(*deed.action, u"m_Status"))) : "") + (deed.node ? " and an animation ends, " : ", ") + wishes + ", mode " +
                         (camera ? kind(set(*camera, u"ActiveCameraMode")) : "none") + ", style " + (set(mesh, u"LocomotionStyle") ? Plain(set(mesh, u"LocomotionStyle")->path) : "none");
             if (deed.note)
             {
@@ -7421,6 +7583,10 @@ namespace
                         for (const auto& one : deed.wears)
                             if (Native::Broken left; Native::WearWeapon(m_machine, m_engine, *one.weapon, one.wear, left))
                                 Native::ChangeWeapon(m_machine, m_engine, *deed.hands, one.hand, left.weapon ? 1 : 2, left.weapon, left.model);
+                        if (deed.doings.given)
+                            Native::DoWithHands(m_machine, m_engine, *deed.hands, deed.doings.given);
+                        if (deed.doings.added)
+                            Native::PutInBag(m_machine, m_engine, Native::Field<ScriptObject*>(m_machine, *deed.hands, u"m_InvManager"), deed.doings.added, deed.doings.shows);
                         for (uint32_t k = 0; deed.hands && k < deed.turns; k++)
                             Native::TickHands(m_machine, m_engine, *deed.hands, seconds);
                         if (ForNotes() && m_engine.noises)
@@ -7534,6 +7700,10 @@ namespace
                             ctx.r3.u64 = m_to_guest.at(deed.hands), ctx.r4.u64 = uint32_t(one.hand), ctx.r5.u64 = weapon ? 1 : 2, ctx.r6.u64 = model != 0, ctx.r7.u64 = weapon, ctx.r8.u64 = model;
                             failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82AF36C8));
                         }
+                        if (deed.doings.given)
+                            call(Read32(Read32(m_to_guest.at(deed.hands)) + 292), m_to_guest.at(deed.hands), m_to_guest.at(deed.doings.given), 0);
+                        if (deed.doings.added)
+                            call(0x82AF5290, Read32(m_to_guest.at(deed.hands) + offset(*deed.hands, u"m_InvManager")), m_to_guest.at(deed.doings.added), deed.doings.shows);
                         for (uint32_t k = 0; deed.hands && k < deed.turns; k++) // function 288
                             call(Read32(Read32(m_to_guest.at(deed.hands)) + 288), m_to_guest.at(deed.hands), 0, 0);
                         if (ForNotes() && m_engine.noises)

@@ -299,13 +299,12 @@ namespace Native
         return mesh;
     }
 
-    ScriptObject* MakeWeapon(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* spec)
+    // 82AFFAC0: a thing with its shape
+    static ScriptObject& MakeThing(ScriptMachine& m, EngineState& state, const char16_t* cls, ScriptObject* creater, ScriptObject& definition)
     {
-        if (!definition || !IsWhole(m, *definition) || !spec || !FitsTogether(m, *spec))
-            return nullptr;
-        ScriptObject& one = *m.MakeObject(m.Program().Find(u"SHGame.SHInventory_Weapon"), state.transient, {}, nullptr);
-        Field<ScriptObject*>(m, one, u"m_Creater") = creater, Field<ScriptObject*>(m, one, u"m_Definition") = definition, Field<ScriptObject*>(m, one, u"m_Owner") = nullptr; // 82AFFAC0
-        const Members models = Inside(m, *definition, u"m_ModelAssets");
+        ScriptObject& one = *m.MakeObject(m.Program().Find(cls), state.transient, {}, nullptr);
+        Field<ScriptObject*>(m, one, u"m_Creater") = creater, Field<ScriptObject*>(m, one, u"m_Definition") = &definition, Field<ScriptObject*>(m, one, u"m_Owner") = nullptr; // 82AFFAC0
+        const Members models = Inside(m, definition, u"m_ModelAssets");
         ScriptObject& bodies = Needed(m.Use(models.Get<ScriptObject*>(u"m_PhyAsset")));
         ScriptObject& mesh = ShowThing(m, state, Needed(m.Use(models.Get<ScriptObject*>(u"m_Mesh"))), &one);
         Field<ScriptObject*>(m, one, u"m_Mesh") = &mesh;
@@ -316,10 +315,28 @@ namespace Native
             Field<uint8_t>(m, one, u"m_MaterialID") = Field<uint8_t>(m, Needed(KnownAbout(m, state, SurfaceOf(m, state, m.Use(Field<ScriptObject*>(m, *first, u"PhysMaterial"))), 0)), u"m_ID");
         else
             throw ScriptError("a weapon that is made of nothing");
+        return one;
+    }
+
+    ScriptObject* MakeWeapon(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* spec)
+    {
+        if (!definition || !IsWhole(m, *definition) || !spec || !FitsTogether(m, *spec))
+            return nullptr;
+        ScriptObject& one = MakeThing(m, state, u"SHGame.SHInventory_Weapon", creater, *definition);
         Field<ScriptObject*>(m, one, u"m_WeaponSpec") = spec;
         const Members basic = Inside(m, *spec, u"m_10Basic");
         Field<float>(m, one, u"m_Durability") = float(Field<int32_t>(m, Needed(m.Use(basic.Get<ScriptObject*>(u"m_Definition"))), u"m_Durability")) * basic.Get<float>(u"m_DurabilityCoef");
         Field<int32_t>(m, one, u"m_Ammo") = Inside(m, *spec, u"m_30Fire").Inside(u"m_XAmmo").Get<int32_t>(u"m_ClipAmmo");
+        return &one;
+    }
+
+    ScriptObject* MakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject* definition, ScriptObject* kind)
+    {
+        const int32_t count = definition && IsWhole(m, *definition) && kind ? Field<int32_t>(m, *kind, u"m_ShellsNum") : 0;
+        if (count <= 0)
+            return nullptr;
+        ScriptObject& one = MakeThing(m, state, u"SHGame.SHInventory_Ammo", nullptr, *definition);
+        Field<ScriptObject*>(m, one, u"m_AmmoDef") = kind, Field<int32_t>(m, one, u"m_Amount") = count;
         return &one;
     }
 

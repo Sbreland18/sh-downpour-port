@@ -9,6 +9,7 @@
 #include "doors.h"
 #include "hand_attacks.h"
 #include "hands.h"
+#include "offers.h"
 #include "poses.h"
 #include "sequences.h"
 #include "sounds.h"
@@ -86,24 +87,6 @@ namespace Native
         }
 
         // ---- Notes for what is used ----
-
-        // Function 16 of what can be used: how it is used now
-        ScriptObject* UseOf(ScriptMachine& m, ScriptObject& what)
-        {
-            const auto is = [&](const char16_t* cls) { return Is(m, what, cls); };
-            if (is(u"SHGame.SHPawn")) // 82C1B0E0
-            {
-                constexpr uint32_t kUses = 14; // the action by which they use something
-                const ObjectVariable& data = *what.type->by_name.at({ m.World().Names().Index(u"m_PawnStateData"), 0 });
-                ScriptObject* const action = As(m, reinterpret_cast<ScriptObject**>(what.data + data.offset)[kUses], u"SHGame.PawnActionInteraction");
-                return action ? Field<ScriptObject*>(m, *action, u"m_Desc") : nullptr;
-            }
-            if (is(u"SHGame.SHPickup"))
-                return Field<ScriptObject*>(m, what, u"m_Interaction");
-            if (is(u"SHGame.EntityBaseInteractions") || is(u"SHGame.SHPickupFactory") || is(u"SHGame.SHPickupStack"))
-                return Field<ScriptObject*>(m, what, u"m_CurrInteraction");
-            return nullptr; // 82882AD0
-        }
 
         void HearNoteOfUse(ScriptMachine& m, EngineState& engine, ScriptObject& note, ScriptObject& node) // 82B11918
         {
