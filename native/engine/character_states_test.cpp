@@ -1424,7 +1424,7 @@ int main()
             ScriptObject *state = nullptr, *bag = nullptr, *points = nullptr;
         };
         const auto taker = [&](const char16_t* action, const char16_t* now_has = u"Axe", bool arms = false) {
-            Taker t{ able(u"SHGame.AnimStatePickUp", action, !arms, arms) };
+            Taker t{ able(u"SHGame.AnimStatePickUp", action, !arms, arms), {} };
             Person& p = *t.a.p;
             t.hands = grow(p, arms ? *p.arms : *p.body, u"Item", { u"Drop", u"PickUpLow", u"PickUpMid", u"PickUpHigh", u"PickUpLowLeft", u"PickUpMidLeft", u"PickUpHighLeft", u"Equip", u"Unequip", u"SetFire" });
             t.state = arms ? t.a.arms : t.a.body;
