@@ -1,0 +1,552 @@
+// People made for the tests of characters (no game data): what the packages of the title have for them, and somebody on the ground with two stages
+// of animations.
+#pragma once
+
+#include "aims.h"
+#include "animation_stages.h"
+#include "animation_trees.h"
+#include "character_parts.h"
+#include "character_states.h"
+#include "components.h"
+#include "doors.h"
+#include "player_turn.h"
+#include "poses.h"
+#include "test_words.h"
+#include "weapon_animations.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <tuple>
+
+namespace
+{
+    using namespace Native;
+    using namespace TestPackage;
+
+    int g_failures = 0;
+    void Expect(bool ok, const char* what)
+    {
+        std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            g_failures++;
+    }
+
+    std::vector<uint8_t> Engine()
+    {
+        Maker m;
+        Builder build{ m };
+        const int32_t root = m.Add("Class", "Object", 0);
+        Types t{ m, build, root };
+        Words words{ t, {} };
+        words.Usual();
+        const auto silent = [](const char* name, const std::string& given) { return Task{ name, given, "", false }; };
+        const auto cls = [&](const char* name, int32_t parent, const std::string& members, int32_t object = 0) { return t.Class(name, parent, words(members), object); };
+        cls("Object", 0, "one: Outer ObjectArchetype Class name: Name", root);
+        words.Structure("Quat", "real: X Y Z W"), words.Structure("BoneAtom", "Quat: Rotation Vector: Translation real: Scale"), words.Structure("Range", "real: X Y");
+        words.Structure("Plane", "real: X Y Z W"), words.Structure("Matrix", "Plane: XPlane YPlane ZPlane WPlane"), words.Structure("BoxSphereBounds", "Vector: Origin BoxExtent real: SphereRadius");
+        words.Structure("LightingChannelContainer", "flag: bInitialized Static Dynamic CompositeDynamic"), words.Structure("BasedPosition", "one: Base Vector: Position CachedBaseLocation Rotator: CachedBaseRotation Vector: CachedTransPosition");
+        words.Structure("Child", "name: Name one: Anim real: Weight flag: bIsAdditive"), words.Structure("Notice", "one: Notify real: Time");
+        words.Structure("Guid", "whole: A B"), words.Structure("Linkup", "Guid: SkelMeshLinkupRUID wholes: BoneToTrackTable");
+        words.Structure("Chance", "real: Chance BlendInTime LastPosition byte: LoopCountMin LoopCountMax LoopCount Range: PlayRateRange flag: bStillFrame");
+        words.Structure("Group", "things: SeqNodes one: SynchMaster NotifyMaster name: GroupName real: RateScale SynchPctPosition"), words.Structure("Controls", "name: BoneName one: ControlHead");
+        words.Structure("Number", "name: ParameterName real: ParameterValue");
+        const int32_t actor = With(m, build, words, "Actor", root,
+                                   "one: Owner Base BaseSkelComponent CollisionComponent PhysicsVolume PendingTouch WorldInfo Instigator things: Attached Components AllComponents Touching Children GeneratedEvents LatentActions "
+                                   "Vector: Location RelativeLocation Velocity Acceleration AngularVelocity Floor DrawScale3D PrePivot flag: bStatic bHidden bDeleteMe bNoDelete bNetDirty bMovable bWorldGeometry bHardAttach bIgnoreBaseRotation "
+                                   "bCollideActors bCollideWorld bCollideWhenPlacing bBlockActors bNoEncroachCheck bCollideAsEncroacher bIgnoreEncroachers bPushedByEncroachers bJustTeleported bPendingDelete bIsMoving bTickIsDisabled bShadowParented "
+                                   "bAlwaysEncroachCheck bForceNetUpdate bStationary bProjTarget bCollideComplex bMoveIgnoresDestruction bForceOctreeSNFilter bComponentOutsideWorld bIgnoreRigidBodyPawns bTearOff bCanStepUpOn BlockRigidBody "
+                                   "name: BaseBoneName Rotator: Rotation RelativeRotation byte: Physics RemoteRole Role CollisionType ReplicatedCollisionType real: DrawScale LastRenderTime",
+                                   { silent("Touch", "one: Other OtherComp Vector: HitLocation HitNormal"), silent("UnTouch", "one: Other"), silent("PawnLeavingVolume", "one: Other"), silent("PawnEnteredVolume", "one: Other"), silent("ActorLeavingVolume", "one: Other"), silent("ActorEnteredVolume", "one: Other"), silent("HeadVolumeChange", "one: NewHeadVolume"), silent("OnAnimEnd", "one: SeqNode real: PlayedTime ExcessTime"), silent("OnAnimPlay", "one: SeqNode"), silent("PhysicsChangedFor", "one: Other"), silent("BaseChange", ""), silent("Attach", "one: Other"), silent("Detach", "one: Other"), silent("PhysicsVolumeChange", "one: NewVolume"), silent("Falling", "") });
+        cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Game Vector: ZoneVelocity things: StreamingLevels");
+        cls("PortalTeleporter", actor, "");
+        cls("Pawn", actor, "one: Controller Mesh CylinderComponent HeadVolume PhysicsPushBody real: BaseEyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ "
+                           "AirControl flag: bForceFloorCheck bCrawler bIsCrouched bWantsToCrouch bCanCrouch bTryToUncrouch bSimulateGravity bLimitFallAccel bForceRMVelocity bForceRegularVelocity bDirectHitWall byte: WalkingPhysics whole: Health "
+                           "FailedLandingCount Vector: RMVelocity whole: HealthMax");
+        const int32_t controller = cls("Controller", actor, "one: Pawn real: MinHitWall MoveTimer flag: bIsPlayer bNotifyApex bNotifyFallingHitWall bNotifyPostLanded BasedPosition: DestinationPosition Rotator: OldBasedRotation");
+        cls("LevelStreamingAlwaysLoaded", cls("LevelStreaming", root, "name: PackageName one: LoadedLevel flag: bHasUnloadRequestPending"), "flag: bIsProceduralBuildingLODLevel"), cls("GameEngine", root, "names: LevelsToLoadForPendingMapChange things: GamePlayers one: DefaultPhysMaterial");
+        cls("PlayerController", controller, "one: PlayerCamera"), cls("AIController", controller, "");
+        const int32_t shape = cls("PrimitiveComponent", root,
+                                  "one: Owner FogVolumeComponent LightEnvironment PreviousLightEnvironment ShadowParent BodyInstance PhysMaterialOverride Matrix: LocalToWorld CachedParentToWorld BoxSphereBounds: Bounds Vector: Translation Scale3D Rotator: Rotation "
+                                  "LightingChannelContainer: LightingChannels real: Scale BoundsScale LocalToWorldDeterminant CachedMaxDrawDistance MaxDrawDistance LastRenderTime whole: Scene things: DecalList DecalsToReattach byte: TickGroup "
+                                  "flag: bAttached bNeedsReattach bNeedsUpdateTransform CollideActors BlockActors BlockRigidBody BlockZeroExtent BlockNonZeroExtent AlwaysCheckCollision AbsoluteTranslation AbsoluteRotation AbsoluteScale bAcceptsLights "
+                                  "bUsePrecomputedShadows bDontForceEnableDynamicChannel bHasExplicitShadowParent CastShadow bCastDynamicShadow bWasSNFiltered CanStepUpOn bDisableAllRigidBody");
+        cls("CylinderComponent", shape, "real: CollisionRadius CollisionHeight"), cls("FluidSurfaceComponent", shape, "real: FluidWidth FluidHeight one: FluidMaterial");
+        cls("SkeletalMesh", root, "things: Materials Sockets Guid: SkelMeshRUID Rotator: RotOrigin Vector: Origin BoxSphereBounds: Bounds"), cls("AnimSet", root, "things: Sequences list-Linkup: LinkupCache"), cls("SkeletalMeshSocket", root, "name: SocketName BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
+        const int32_t material = cls("MaterialInterface", root, "");
+        cls("MaterialInstanceConstant", material, "one: Parent list-Number: ScalarParameterValues whole: Resources");
+        cls("SkeletalMeshComponent", shape, "one: PhysicsAssetInstance PhysicsAsset AnimTreeTemplate AttachedToSkelComponent ParentAnimComponent Animations SkeletalMesh wholes: ParentBoneMap things: AnimTickArray AnimAlwaysTickArray SkelControlTickArray AnimSets reals: AnimTickWeightsArray wholes: AnimTickRelevancyArray whole: TickTag InitTag bForceRefpose real: GlobalAnimRateScale "
+                                            "things: Materials list-BoneAtom: SpaceBases whole: bForceRawOffset byte: RootMotionMode PreviousRMM RootMotionRotationMode BoneAtom: RootMotionDelta real: PhysicsWeight BoneAtom: LocalToWorldBoneAtom whole: bTransformFromAnimParent flag: bPauseAnims bUseRawData bRecentlyRendered bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights");
+        cls("AnimSequence", root, "name: SequenceName real: SequenceLength RateScale whole: NumFrames things: MetaData CurveData list-Notice: Notifies flag: bIsAdditive byte: RotationCompressionFormat TranslationCompressionFormat KeyEncodingFormat wholes: CompressedTrackOffsets bytes: CompressedByteStream");
+        const int32_t node = With(m, build, words, "AnimNode", root, "one: SkelComponent things: ParentNodes name: NodeName list-BoneAtom: CachedBoneAtoms byte: CachedNumDesiredBones real: NodeTotalWeight whole: NodeTickTag NodeInitTag TickArrayIndex SearchTag "
+                                                                    "flag: bCallScriptEventOnInit bRelevant bJustBecameRelevant bTickDuringPausedAnims bCallScriptEventOnBecomeRelevant bCallScriptEventOnCeaseRelevant",
+                                  { silent("OnBecomeRelevant", ""), silent("OnCeaseRelevant", "") });
+        cls("AnimNodeSequence", node, "trio: RootBoneOption RootRotationOption one: AnimSeq CameraAnim ActiveCameraAnimInstance name: AnimSeqName SynchGroupName whole: AnimLinkupIndex real: CurrentTime PreviousTime Rate NotifyWeightThreshold SynchPosOffset "
+                                      "flag: bPlaying bLooping bNoNotifies bIsIssuingNotifies bSynchronize bForceAlwaysSlave bReverseSync bForceRefposeWhenNotPlaying bCauseActorAnimEnd bCauseActorAnimPlay bLoopCameraAnim");
+        const int32_t blend = cls("AnimNodeBlendBase", node, "list-Child: Children byte: BlendType"), two = cls("AnimNodeBlend", blend, "real: Child2Weight Child2WeightTarget BlendTimeToGo");
+        cls("AnimNodeAdditiveBlending", two, ""), cls("AnimNodeCrossfader", two, "");
+        const int32_t list = cls("AnimNodeBlendList", blend, "reals: TargetWeight real: BlendTimeToGo whole: ActiveChildIndex flag: bPlayActiveChild bForceChildFullWeightWhenBecomingRelevant bSkipBlendWhenNotRendered");
+        cls("AnimNodeBlendBySpeed", list, "reals: Constraints real: Speed BlendUpTime BlendDownTime BlendDownPerc BlendUpDelay BlendDownDelay BlendDelayRemaining whole: LastChannel flag: bUseAcceleration");
+        cls("AnimNodeRandom", list, "list-Chance: RandomInfo one: PlayingSeqNode whole: PendingChildIndex flag: bPickedPendingChildIndex");
+        cls("AnimTree", blend, "list-Group: AnimGroups list-Controls: SkelControlLists flag: bUseSavedPose bParentNodeArrayBuilt");
+        const int32_t control = cls("SkelControlBase", root, "one: SkelComponent NextControl name: ControlName real: ControlStrength BlendInTime BlendOutTime StrengthTarget BlendTimeToGo flag: bPropagateSetActive");
+        cls("SkelControlLookAt", control, "Vector: TargetLocation");
+        return m.Finish();
+    }
+
+    std::vector<uint8_t> Actions()
+    {
+        Maker m;
+        Builder build{ m };
+        Types t{ m, build, m.Import("Engine", "Object") };
+        Words words{ t, {} };
+        t.Class("ActorAction", t.anything, words("whole: m_Status"));
+        return m.Finish();
+    }
+
+    std::vector<uint8_t> Game()
+    {
+        Maker m;
+        Builder build{ m };
+        const int32_t anything = m.Import("Engine", "Object"), node = m.Import("Engine", "AnimNode"), blend = m.Import("Engine", "AnimNodeBlendBase");
+        Types t{ m, build, anything };
+        Words words{ t, {} };
+        for (const char* one : { "Rotator", "Vector", "Quat", "BoneAtom" })
+            words.structures[one] = m.Import("Engine", one);
+        const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
+        std::vector<Member> none;
+        const Builder::Class hears = build.AddClass("AnimNodeInterface", anything, none);
+        m.PutName(m.Data(hears.defaults), "None");
+        const auto told = [&](const char* name, const std::string& members) { // when its branch plays
+            std::vector<Member> own = words(members);
+            m.PutName(m.Data(build.AddClass(name, blend, own, {}, 0, "None", 0, { hears.object }).defaults), "None");
+        };
+        words.Structure("Item", "real: BlendTime BlendTime2Go CurrentTime PreviousTime flag: bPlaying");
+        cls("AnimNodeCustomSequence", m.Import("Engine", "AnimNodeSequence"),
+            "real: AnimEndPct AnimStartOffset AnimEndDeltaTime BlendingQueueTime SwitchAnimBlendTime SwitchAnimBlendTime2Go Speed CurrentDeltaTime CurrentMoveDelta PrevTickNodeTotalWeight one: OldAnimSeq whole: OldAnimLinkupIndex list-Item: CustomSequenceQueue "
+            "name: OtherAnimStageNodeName OtherAnimSubTreeNodeName OtherAnimSubTreeLinkName flag: bDoNotTick bKeepPreviousTime bUseBlendingQueue bForceAnimEndNotify bBlendingIn bPlayOtherAnim bFadeOutOtherAnim bFadeOutOtherAnimOnCeaseRelevant "
+            "bRemoveSeqOnCeaseRelevant bAdditiveSequence bIgnoreAnimSetsUpdate bStopTickingOnStop bTickWhenZeroWeight bExtractSpeedFromRootMotion bKeepOldAnimSequence");
+        const int32_t data = cls("AnimMetaData", anything, "");
+        cls("AnimMetaData_SetBlendOut", data, "real: BlendOutTime"), cls("AnimMetaData_SetBlendTime", data, "real: BlendTime"), cls("AnimNodeIK", node, "");
+        words.Structure("Bone", "name: BoneName whole: BoneIndex"), words.Structure("Info", "real: BlendTime byte: BlendType flag: bAdditiveBlend bClearSeqWhenNotUsed name: StartBoneName whole: StartBoneIndex list-Bone: BonesToBlend"), words.Structure("Active", "whole: Index LinkIndex real: BlendTime BlendWeight TargetWeight byte: BlendType");
+        cls("AnimSubTreeNode", blend, "list-Info: SubTreeInfos whole: ActiveChildIndex"), cls("CustomAnimTree", m.Import("Engine", "AnimTree"), "");
+        cls("AnimStageNode", blend, "one: m_AnimGraph m_ActiveState m_TransitionState m_PendingState m_PreviousState m_PreviousTransition m_ActiveAction things: m_ActionQueue real: FadeOutTime list-Active: ActiveChild");
+        told("AnimNodeBlendTurn", "Vector: TurnDirection flag: bBlend90and180 bProcessTurnNodeExists Quat: AccRootRotation AccBlendedRootRotation");
+        told("AnimNodeProcessTurn", "BoneAtom: PreviousRootAtom Quat: AccRootRotation AccBlendedRootRotation"), told("AnimNodeOther", "");
+        const int32_t state = cls("AnimState", anything, "name: m_Name one: m_AnimStageNode whole: m_TraverseTag");
+        cls("AnimGraph", state, "one: m_InitialState");
+        const int32_t way = cls("AnimStateTransition", state, "one: m_PrevState m_NextState");
+        cls("AnimStatePlay", way, "name: SubTreeName LinkName real: BlendTime flag: bSetSuccessToAction bFinishState bRejectActions bFailActions bAnimFinished byte: RootMotionMode RootMotionRotationMode CollideWorld CollideActors one: AnimSubTreeNode");
+        cls("AnimStateVolatile", state, "things: m_SupportedRequest m_OutputStates wholes: m_OutputDrawY m_OutputKnotX m_OutputKnotY");
+        words.Structure("Report", "one: Action whole: PCount NCount");
+        cls("AnimSkelMeshComponent", m.Import("Engine", "SkeletalMeshComponent"),
+            "one: TerminalState TerminalAction things: IgnoreBlockingActors IgnoreBlockingClasses list-Report: ReportedActions whole: StageNum flag: bStopAnimate bTerminated bTerminationRequested bActivateTerminalState bStopAnimateWhenTerminated");
+        return m.Finish();
+    }
+
+    std::vector<uint8_t> Title()
+    {
+        Maker m;
+        Builder build{ m };
+        const int32_t anything = m.Import("Engine", "Object"), state = m.Import("OurGameAnim", "AnimStateVolatile"), action = m.Import("OurGameFramework", "ActorAction");
+        Types t{ m, build, anything };
+        Words words{ t, {} };
+        words.structures["Vector"] = m.Import("Engine", "Vector"), words.structures["Rotator"] = m.Import("Engine", "Rotator");
+        const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
+        words.Structure("Bits", "whole: High Low");
+        std::vector<Member> of_pawn = words("things: m_NewActions one: m_ContestCameraMode Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions reals: MaxAllowedAttackShift MaxAllowedFinishingAttackShift AttackAnimRate real: MaxCombatStaminaAnimRate MinCombatStaminaAnimRate m_CombatStamina m_MaximalCombatStamina AcceptAttackTimeShift MaxTimeToChangeAttack flag: bAfterHitInAttack Vector: InputMove one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
+        of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
+        cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter");
+        cls("SHAnimSkelMeshComponent", m.Import("OurGameAnim", "AnimSkelMeshComponent"),
+            "one: LocomotionStyle WantedLocomotionStyle byte: AimingItemType flag: bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates bRequestedWeaponName bTranslateMesh name: ActualWeaponName RequestedWeaponName one: WeaponAnimSetsClass real: MeshZLocation TargetMeshZLocation things: MeshesToTick flag: bTickedFromOtherMeshComp");
+        words.Structure("Kind", "name: Weapon ParentWeapon"), words.Structure("Swap", "name: SrcWeapon DstWeapon AnimName"), cls("WeaponSets", anything, "list-Kind: AnimSetTable list-Swap: AnimNameTable");
+        words.Structure("Record", "text: m_ItemID things: m_AnimSets"), cls("Cache", anything, "list-Record: m_ItemRecords"), cls("AnimNotifySHInfo", anything, "byte: Info");
+        const int32_t style = cls("LocomotionStyle", anything, "flag: bLooking bFireWeaponAiming bItemAiming bIsStrafing bNoTurning bNoLeftHandIK");
+        for (const char* one : { "LocomotionStyleWalk", "LocomotionStyleStrafe", "LocomotionStyleBlindFire", "LocomotionStyleBlock" })
+            cls(one, style, "");
+        words.Structure("Turn", "byte: TurnState Rotator: TargetRotation real: TurnTime2Go TurnAngle name: TurnTreeName TurnLinkName");
+        cls("AnimStateStand", state, "one: MoveAction StandTreeNode flag: bAllowSlidingTurn bTurnEndNotify real: TurnTime PawnMovingTime Turn: StandTurnInfo"), cls("AnimStateMove", state, "real: RotationRate one: StandAction"), cls("AnimStateDeath", state, "");
+        cls("AnimStateBlock", state, "Turn: BlockTurnInfo one: PrevLocomotionStyle StandTreeNode ActiveTurnAction real: RotationRate WaitTime flag: bTurnEndNotify things: TurnActions");
+        cls("AnimStateFall", m.Import("OurGameAnim", "AnimStateTransition"), "flag: bTransitionFinished bFallingPhase bBeforeImpactPhase bAfterImpactPhase Vector: PreviousPawnVelocity InitialPawnLocation one: FallTreeNode real: FallAnimDistance SmallImpactHeight MiddleImpactHeight HighImpactHeight");
+        const int32_t away = m.Import("OurGameAnim", "AnimStateTransition");
+        cls("AnimStateWeaponChange", away, "flag: bTransitionFinished real: DelayTime2Go whole: DelayTick2Go"), cls("AnimStateDrop", away, "flag: bTransitionFinished bPlayingDrop"), cls("AnimStateGesture", away, "flag: bTransitionFinished"), cls("AnimStateHide", away, "flag: bTransitionFinished");
+        cls("AnimStateReload", away, "flag: bTransitionFinished one: ItemTreeNode PlayingSeqNode whole: LoopCounter real: LoopStartTime LoopEndTime name: WeaponName"), cls("AnimStateStun", away, "flag: bStunTerminated one: StunTreeNode whole: StunLinkIdx real: MinLoopRate MaxLoopRate");
+        cls("SHSkelControlLookAt", m.Import("Engine", "SkelControlLookAt"), "flag: bIgnoredByHandleLookingFunction");
+        words.Structure("View", "Vector: Location Rotator: Rotation"), words.Structure("Cache", "View: POV"), words.Structure("OfActor", "one: CameraActor"), words.Structure("Blend", "one: CameraMode real: TargetWeight BlendTime2Go BlendExponent byte: BlendType");
+        words.structures["Matrix"] = m.Import("Engine", "Matrix");
+        const int32_t mode = cls("CameraMode", anything, "one: Camera OtherWorldMode NormalWorldMode ZoomedMode NormalMode real: Weight BlendTime BlendExp byte: BlendFunction flag: bAnimFOV bSinusAnimFOV real: AnimFOVTime AnimFOVDuration Rotator: Rotation Vector: CameraOffset PivotLocation");
+        cls("AnimStateCloseCombat", away, "flag: bTransitionFinished bIsAttacker Rotator: PrevCameraModeRotation one: OtherPawn real: InterpTime byte: InternalState"), cls("AnimStateLocomotionStyle", away, "flag: bTransitionFinished Turn: LocoTurnInfo");
+        cls("PawnActionStopCloseCombat", action, "byte: Status CloseCombatEnd Vector: CloseCombatEndImpulse"), cls("CameraModeContest", mode, "flag: bEnableContestCamera real: CameraAnimRate OldNearClippingPlane Rotator: ActualRotation TargetRotation PreviousModeRotation");
+        cls("CameraModeMove", mode, ""), cls("CameraModeDoorExt", mode, "Rotator: LocalRotation CameraRotation Vector: CameraLocation real: NearClippingPlane OldNearClippingPlane");
+        cls("Door", m.Import("Engine", "Actor"), "one: SkeletalMeshComponent SoundEffectDoorPeek SoundLatch SoundClose SoundRelease AudioComponent AudioComponentClose AudioComponentLatch AudioComponentRelease m_CurrInteraction byte: LockState WingState flag: AllowPeek OpenToMin IsPeeking PeekingForward name: NodeName Vector: DirCenter DirNormal real: AnimationProgress LastAnimTime TimeNotifyPlayDoorLatch TimeNotifyPlayDoorClose texts: StreamingLevels");
+        words.Structure("Speeds", "real: MaxSpeed"), cls("SfxDoorSqueakEffect", anything, "Speeds: HighSpeedDefinition byte: CurrentState DesiredState real: CurrentSpeed DesiredSpeed StopTimeInterval"), cls("SHInteraction", anything, "one: m_Target m_Instigator");
+        cls("AnimStateDoor", away, "one: DoorTreeNode Door PreviousCameraMode flag: bFront bInterpolating bUpdatePeeking real: InterpTime2Go byte: InternalState Vector: SafeLocation");
+        const int32_t visit = cls("PawnActionInteraction", action, "one: m_Desc Vector: m_StartPos m_StartDir");
+        cls("PawnActionOpen", visit, "byte: m_OpenType"), cls("PawnActionCheck", visit, "byte: m_OpenType"), cls("PawnActionClose", visit, "byte: m_CloseType"), cls("PawnActionPeek", action, "real: m_Progress");
+        cls("SHPlayerCamera", anything, "one: ActiveCameraMode PreviousCameraMode things: CameraModes list-Blend: CameraBlendList flag: bOtherWorld bZoomEnabled bViewRotationCut bLockCamera bCameraStateFrozen Rotator: ViewRotationCut Matrix: PawnMatrix real: DistanceInterpTime list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
+        cls("SHPlayerController", m.Import("Engine", "PlayerController"), "");
+        cls("AnimStateAttack", away, "real: BlendTime flag: bAttackFinished bNextAttackActionRefused bWeaponLost bFromLeftLeg bToLeftLeg bAttackReleased bAttackAnimFinished bIsFinishingAttack bIsSmashAttack bAfterHit bAttackUpdatePerformed bAttackBlocked Rotator: AttackRotation PawnStartRotation TargetAttackRotation "
+                                     "Vector: AttackLocalDirection real: TargetFollowRotationRate one: NextAttackAction ActiveSequenceNode whole: AttackActionCounter PrevAttackLinkIndex PrevSeqNodeIndex byte: AttackAnimDirection "
+                                     "real: AccumulatedAttackShift AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime AfterThrowWaitTime BlockPlayForwardTime BlockPlayForwardRate BlockPlayBackwardTime BlockPlayBackwardRate"),
+            cls("AnimNotifyAttackInfo", anything, "real: MaximumChargeSpeedRate MaximumAfterChargeSpeedRate MinAllowedThrowDistance Vector: RelativeAttackTargetLocation flag: bAllowAttackAnimRateChange"), cls("SmashableActor", m.Import("Engine", "Actor"), ""),
+            cls("SHGameInfo", anything, "byte: SHGameDifficulty"), cls("CameraModeCombat", anything, "flag: bEnableFinishAttackFOV real: bFinishAttackOn FinishAttackFOVTimeIn FinishAttackFOVTimeOut Vector: FinishAttackLocation"), cls("AnimStateDamage", away, "flag: bDamageFinished bRotatePawn bAfterHit bKnockdownSequence bInKnockdown bPawnKilled bDoNotCheckKnockdown one: DamageTreeNode Attacker whole: PrevLinkIndex PrevSeqNodeIndex Vector: RotateDirection real: AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime");
+        cls("PawnActionStandUp", action, ""), cls("PawnActionPushStart", action, "");
+        for (const char* one : { "CameraModeStrafe", "CameraModeStrafeLighter", "CameraModeReverse", "CameraModeOrbit" })
+            cls(one, anything, "");
+        const int32_t turn = cls("PawnActionTurn", action, "Vector: m_DesiredDirection"), attack = cls("PawnActionAttack", action, "one: m_Target Vector: m_TargetPosition real: m_PredictionTime flag: m_StoppedDueToCollision");
+        (void)turn;
+        cls("PawnActionAttackStandard", attack, "byte: m_Type Vector: m_Direction real: m_PowerAttackCharge m_AnimSpeedCoef m_AnimShiftCoef m_WpnReachDiff whole: m_ChainCounter flag: m_IsBeingProcessed m_Finishing"), cls("PawnActionAttackName", attack, "flag: m_BreakableByDamage"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
+        words.Structure("Harm", "one: m_DamageType m_Instigator m_AnimSet byte: m_AttackType whole: m_Reaction m_Damage flag: m_Blocked Vector: m_Location name: m_Animation"), cls("SHDamageType", anything, "whole: HitReaction");
+        cls("PawnActionDamage", action, "flag: bKill bPermanentKnockDown bHasBeenHandled Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
+        for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionNothing", "PawnActionBlockStop", "PawnActionLand", "PawnActionActionPointUse", "PawnActionSlideStart", "PawnActionDrop", "PawnActionStopStun", "PawnActionAttackReleased", "PawnActionHit", "PawnActionBlocked" })
+            cls(one, action, "");
+        cls("PawnActionWeaponChanged", action, "one: m_Weapon"), cls("PawnActionReload", action, "flag: m_AllAtOnce whole: m_AmmoAmout"), cls("PawnActionStartStun", action, "byte: m_StunType flag: bWeaponDropped"), cls("PawnActionSetProgress", action, "real: m_Progress whole: m_Phase");
+        cls("PawnActionGesture", action, "name: m_Animation things: m_AnimSets flag: bFullBodyAnim bDoNotFinish"), cls("PawnActionHidespotEnter", action, "Vector: m_StartPos m_StartDir things: m_AnimSets name: m_AnimName m_AnimNameIdle flag: m_SnapToTerrain");
+        cls("PawnActionHidespotLeave", action, "name: m_AnimName"), cls("PawnActionHidespotTakenOut", action, "name: m_AnimName");
+        words.Structure("Point", "one: m_Item m_Weapon"), cls("Hands", anything, "list-Point: m_AttachPoints");
+        words.Structure("Basic", "one: m_Definition"), words.Structure("Moves", "byte: m_UseIK"), words.Structure("Fire", "byte: m_GunType"), words.Structure("XFire", "flag: m_Allowed");
+        cls("WeaponSpec", anything, "Basic: m_10Basic Moves: m_20Animation Fire: m_30Fire"), cls("WeaponDefinition", anything, "XFire: m_XFire");
+        words.Structure("Data", "text: m_ID"), cls("ThingDefinition", anything, "Data: m_Data");
+        const int32_t item = cls("SHInventory", anything, "one: m_Definition m_Owner"), gadget = cls("SHInventory_Gadget", item, "flag: m_Enabled");
+        cls("SHInventory_WeaponFlashlight", cls("SHInventory_Weapon", item, "one: m_WeaponSpec"), "flag: FlashlightOn"), cls("SHInventory_GadgetFlashUV", gadget, ""), cls("SHInventory_GadgetLighter", gadget, "");
+        words.Structure("Slot", "one: m_Item"), cls("Bag", anything, "list-Slot: m_Slots"), words.Structure("Switched", "name: Enabled Disabled"), cls("GadgetSwitchTable", anything, "list-Switched: GadgetNames"), cls("SHInventoryAnimNotify", anything, "byte: m_ID");
+        cls("AnimStatePickUp", away, "one: ItemTreeNode IKTask flag: bTransitionFinished bEnableSliding bWalkToItem bFlashlightInHand bDisableLocomotionStyleChange bDisableItemAdditiveAnimChange real: IKTime TimeToRotate RotationTime TimeToMove WalkSpeed MinDistanceToWalk DistanceToStopWalk "
+                                     "Rotator: TargetRotation Vector: MoveDelta byte: LocomotionUsedToWalk name: OrigItemName");
+        cls("PawnActionPickUp", action, "one: m_Item whole: m_AttachIndex flag: m_KeepInHand m_Unequip m_KeepAnimSet"), cls("PawnActionEquip", action, "text: m_ItemName"), cls("PawnActionEquipInstant", action, "text: m_ItemName"), cls("PawnActionGadgetUse", action, ""), cls("PawnActionSwitchFlashLight", action, "byte: SwitchType");
+        cls("PawnActionUnequipInstant", cls("PawnActionUnequip", action, "whole: m_AttachIndex"), ""), cls("PawnActionSwapItem", action, "text: m_ItemID flag: m_Hide m_Instant");
+        return m.Finish();
+    }
+
+    bool Near(float a, float b, float by = 0.001f) { return std::fabs(a - b) < by; }
+    bool Near(const Vector& a, const Vector& b, float by = 0.001f) { return Near(a.x, b.x, by) && Near(a.y, b.y, by) && Near(a.z, b.z, by); }
+
+    // A world with those packages, and what is made in it
+    struct People
+    {
+        ScriptProgram& program;
+        ObjectWorld world{ program };
+        ScriptMachine machine{ program, world };
+
+        auto name(const char16_t* n) { return *n ? ScriptName{ world.Names().Index(n), 0 } : ScriptName{}; }
+        auto in(ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(machine, o, n); }
+        auto yes(ScriptObject& o, const char16_t* n) -> bool& { return Field<bool>(machine, o, n); }
+        auto count(ScriptObject& o, const char16_t* n) -> int32_t& { return Field<int32_t>(machine, o, n); }
+        auto real(ScriptObject& o, const char16_t* n) -> float& { return Field<float>(machine, o, n); }
+        auto byte(ScriptObject& o, const char16_t* n) -> uint8_t& { return Field<uint8_t>(machine, o, n); }
+        auto named(ScriptObject& o, const char16_t* n) -> ScriptName& { return Field<ScriptName>(machine, o, n); }
+        auto vector(ScriptObject& o, const char16_t* n) -> Vector& { return Field<Vector>(machine, o, n); }
+        auto list(ScriptObject& o, const char16_t* n) -> ScriptArray& { return Field<ScriptArray>(machine, o, n); }
+        auto at(ScriptObject& o, const char16_t* n, int32_t i) { return InList(machine, o, n, list(o, n), i); }
+
+        auto more(ScriptObject& o, const char16_t* n)
+        {
+            InsertInArray(ElementOf(machine, o, n), list(o, n), list(o, n).count, 1);
+            return at(o, n, list(o, n).count - 1);
+        }
+
+        auto put(ScriptObject& o, const char16_t* n, ScriptObject* what)
+        {
+            ScriptArray& a = list(o, n);
+            InsertInArray(ElementOf(machine, o, n), a, a.count, 1);
+            reinterpret_cast<ScriptObject**>(a.data)[a.count - 1] = what;
+        }
+
+        int made = 0;
+
+        auto make(const std::u16string& cls) -> ScriptObject&
+        {
+            const std::string number = std::to_string(made++);
+            return *world.Create(program.Find(cls), u"thing" + std::u16string(number.begin(), number.end()));
+        }
+
+        auto kind(const char16_t* cls) // as objects refer to it
+        {
+            const DefinitionId id = program.Find(cls);
+            return world.Refer(id.package, id.object);
+        }
+
+        auto fails(const auto& what, const char* text)
+        {
+            try
+            {
+                what();
+            }
+            catch (const std::exception& e) // NotWritten or ScriptError
+            {
+                if (std::string(e.what()).find(text) != std::string::npos)
+                    return true;
+                std::printf("      it says: %s\n", e.what());
+            }
+            return false;
+        }
+
+        // Somebody on the ground who looks along x, with two stages: the body and, above it, the arms. The body has the branches Stand (with the children Stand and Turn),
+        // Move and Way; the arms have Aim. The body can stand, go, and take its time from one to the other.
+        struct Person
+        {
+            EngineState state;
+            ScriptObject *info = nullptr, *person = nullptr, *mind = nullptr, *mesh = nullptr, *tree = nullptr, *body = nullptr, *arms = nullptr, *stands = nullptr, *moves = nullptr, *on_way = nullptr, *aims = nullptr, *turner = nullptr;
+            ScriptObject *step = nullptr, *still = nullptr, *passage = nullptr, *turns[5]{}; // the animations
+            ScriptObject *graph = nullptr, *stand = nullptr, *move = nullptr, *way = nullptr, *rest = nullptr;
+            ScriptObject *go = nullptr, *stop = nullptr, *fall = nullptr;
+        };
+
+        auto thing(Person& p, const char16_t* cls, const Vector& where, float radius, float height) -> ScriptObject&
+        {
+            ScriptObject &o = make(cls), &c = make(u"Engine.CylinderComponent");
+            yes(o, u"bMovable") = true, real(o, u"DrawScale") = 1, vector(o, u"DrawScale3D") = { 1, 1, 1 }, in(o, u"WorldInfo") = in(o, u"PhysicsVolume") = p.info, vector(o, u"Location") = where;
+            for (const char16_t* flag : { u"bCollideActors", u"bCollideWorld", u"bBlockActors" })
+                yes(o, flag) = true;
+            vector(c, u"Scale3D") = { 1, 1, 1 }, real(c, u"Scale") = real(c, u"BoundsScale") = 1, real(c, u"CollisionRadius") = radius, real(c, u"CollisionHeight") = height;
+            for (const char16_t* flag : { u"CollideActors", u"BlockActors", u"BlockZeroExtent", u"BlockNonZeroExtent" })
+                yes(c, flag) = true;
+            put(o, u"Components", &c), in(o, u"CollisionComponent") = &c;
+            if (program.IsA(o.type->id, program.Find(u"Engine.Pawn")))
+                in(o, u"CylinderComponent") = &c, in(o, u"HeadVolume") = p.info;
+            AttachComponent(machine, p.state, c, &o, ActorToWorld(machine, o));
+            return o;
+        }
+
+        auto below(ScriptObject& parent, ScriptObject& child, const char16_t* called = u"")
+        {
+            const Members entry = more(parent, u"Children");
+            entry.Get<ScriptObject*>(u"Anim") = &child, entry.Get<ScriptName>(u"Name") = name(called);
+            put(child, u"ParentNodes", &parent);
+        }
+
+        auto node(Person& p, const char16_t* cls, const char16_t* called = u"") -> ScriptObject&
+        {
+            ScriptObject& o = make(cls);
+            in(o, u"SkelComponent") = p.mesh, named(o, u"NodeName") = name(called);
+            return o;
+        }
+
+        auto animation(Person& p, float length, const char16_t* cls = u"OurGameAnim.AnimNodeCustomSequence") -> ScriptObject&
+        {
+            ScriptObject &o = node(p, cls), &sequence = make(u"Engine.AnimSequence");
+            real(sequence, u"SequenceLength") = length, real(sequence, u"RateScale") = 1, in(o, u"AnimSeq") = &sequence, real(o, u"Rate") = 1;
+            return o;
+        }
+
+        auto control(Person& p, const char16_t* cls, const char16_t* called, const char16_t* bone) -> ScriptObject&
+        {
+            ScriptObject& o = make(cls);
+            const Members entry = more(*p.tree, u"SkelControlLists");
+            entry.Get<ScriptObject*>(u"ControlHead") = &o, entry.Get<ScriptName>(u"BoneName") = name(bone);
+            named(o, u"ControlName") = name(called), real(o, u"BlendInTime") = 0.4f, real(o, u"BlendOutTime") = 0.8f;
+            return o;
+        }
+
+        auto leads(ScriptObject& from, const char16_t* action, ScriptObject& to) { put(from, u"m_SupportedRequest", kind(action)), put(from, u"m_OutputStates", &to); }
+        auto status(ScriptObject& action) { return ActionStatus(count(action, u"m_Status")); }
+
+        auto born(bool title = true)
+        {
+            auto kept = std::make_unique<Person>();
+            Person& p = *kept;
+            ScriptObject& info = *(p.info = &make(u"Engine.WorldInfo"));
+            p.state.levels.resize(1), p.state.levels[0].actors = { p.info }, p.state.playing = true;
+            in(info, u"PhysicsVolume") = p.info, yes(info, u"bBegunPlay") = true, real(info, u"WorldGravityZ") = -1000, real(info, u"KillZ") = -5000, real(info, u"SoftKill") = 1000, real(info, u"TerminalVelocity") = 4000;
+            yes(thing(p, u"Engine.Actor", { 0, 0, -50 }, 1000, 50), u"bWorldGeometry") = true;
+            ScriptObject &man = *(p.person = &thing(p, u"SHGame.SHPlayerPawn", { 0, 0, 42.19f }, 20, 40)), &mind = *(p.mind = in(man, u"Controller") = &make(u"Engine.PlayerController")), &mesh = *(p.mesh = &make(title ? u"SHGame.SHAnimSkelMeshComponent" : u"OurGameAnim.AnimSkelMeshComponent"));
+            in(mind, u"Pawn") = &man, real(mind, u"MinHitWall") = -0.5f, byte(man, u"Physics") = 1, count(man, u"Health") = 100, real(man, u"MaxStepHeight") = 35, real(man, u"WalkableFloorZ") = 0.7f, real(man, u"LedgeCheckThreshold") = 4;
+            in(man, u"Mesh") = &mesh, in(mesh, u"Owner") = &man, count(mesh, u"StageNum") = 2, vector(man, u"BodyDirection") = { 1, 0, 0 }, real(man, u"AnimatedTurnAngleLimit") = 45, real(man, u"FallingThreshold") = 300, yes(man, u"bNormalizedMoveVelocity") = true;
+            if (title)
+                in(mesh, u"LocomotionStyle") = in(mesh, u"WantedLocomotionStyle") = kind(u"SHGame.LocomotionStyleWalk");
+            p.tree = in(mesh, u"Animations") = &node(p, u"OurGameAnim.CustomAnimTree");
+            p.body = &node(p, u"OurGameAnim.AnimStageNode", u"Body"), p.arms = &node(p, u"OurGameAnim.AnimStageNode", u"Arms");
+            p.stands = &node(p, u"OurGameAnim.AnimSubTreeNode", u"Stand"), p.moves = &node(p, u"OurGameAnim.AnimSubTreeNode", u"Move"), p.on_way = &node(p, u"OurGameAnim.AnimSubTreeNode", u"Way"), p.aims = &node(p, u"OurGameAnim.AnimSubTreeNode", u"Aim");
+            p.turner = &node(p, u"OurGameAnim.AnimNodeBlendTurn"), p.still = &animation(p, 2), p.step = &animation(p, 1.2f), p.passage = &animation(p, 0.5f);
+            for (int i = 0; i < 5; i++)
+                p.turns[i] = &animation(p, float(i == 0 ? 2 : i % 2 ? 1 : 3)), below(*p.turner, *p.turns[i]);
+            below(*p.tree, *p.body), below(*p.body, *p.stands), below(*p.body, *p.moves), below(*p.body, *p.on_way), below(*p.body, *p.arms), below(*p.arms, *p.aims);
+            below(*p.stands, *p.still, u"Stand"), below(*p.stands, *p.turner, u"Turn"), below(*p.moves, *p.step, u"Move"), below(*p.on_way, *p.passage, u"Off"), below(*p.aims, animation(p, 1), u"Aim");
+            p.go = &make(u"SHGame.PawnActionMove"), p.stop = &make(u"SHGame.PawnActionStand"), p.fall = in(man, u"FallAction") = &make(u"SHGame.PawnActionFall");
+            p.graph = in(*p.body, u"m_AnimGraph") = &make(u"OurGameAnim.AnimGraph"), p.stand = &make(u"SHGame.AnimStateStand"), p.move = &make(u"SHGame.AnimStateMove"), p.rest = &make(u"OurGameAnim.AnimStateVolatile"), p.way = &make(u"OurGameAnim.AnimStatePlay");
+            in(*p.graph, u"m_InitialState") = p.stand, in(*p.stand, u"MoveAction") = p.go, in(*p.move, u"StandAction") = p.stop, real(*p.stand, u"TurnTime") = 0.9f, real(*p.move, u"RotationRate") = 0.5f;
+            leads(*p.stand, u"SHGame.PawnActionMove", *p.move), leads(*p.move, u"SHGame.PawnActionStand", *p.stand), leads(*p.stand, u"SHGame.PawnActionFall", *p.rest), leads(*p.move, u"SHGame.PawnActionFall", *p.rest);
+            leads(*p.stand, u"SHGame.PawnActionEquip", *p.way), leads(*p.rest, u"SHGame.PawnActionStand", *p.stand);
+            in(*p.way, u"m_NextState") = p.rest, named(*p.way, u"SubTreeName") = name(u"Way"), named(*p.way, u"LinkName") = name(u"Off"), real(*p.way, u"BlendTime") = 0.25f;
+            StartStage(machine, p.state, mesh, *p.body), StartStage(machine, p.state, mesh, *p.arms);
+            return kept;
+        }
+
+        auto now(Person& p) { return in(*p.body, u"m_ActiveState"); }
+        auto tick(Person& p, float seconds = 0.1f) { TickStates(machine, p.state, *p.mesh, seconds); }
+        auto yaw(Person& p) -> int32_t& { return Field<Rotator>(machine, *p.person, u"Rotation").yaw; }
+        auto turning(Person& p) { return Inside(machine, *p.stand, u"StandTurnInfo").Get<uint8_t>(u"TurnState"); }
+        auto held(Person& p, int which) { return (uint32_t(Inside(machine, *p.person, u"m_PawnState").Get<int32_t>(which < 32 ? u"Low" : u"High")) >> (which & 31) & 1) != 0; }
+
+        auto shown(Person& p) -> ScriptObject* // what plays last on the body, and which part of it
+        {
+            const ScriptArray& active = list(*p.body, u"ActiveChild");
+            if (!active.count)
+                return nullptr;
+            const Members last = at(*p.body, u"ActiveChild", active.count - 1);
+            ScriptObject* branch = at(*p.body, u"Children", last.Get<int32_t>(u"Index")).Get<ScriptObject*>(u"Anim");
+            return at(*branch, u"Children", last.Get<int32_t>(u"LinkIndex")).Get<ScriptObject*>(u"Anim");
+        }
+
+        auto ask(Person& p, ScriptObject& action)
+        {
+            count(action, u"m_Status") = 0;
+            DoAction(machine, p.state, *p.mesh, &action);
+            return status(action);
+        }
+
+        auto wish(Person& p) -> Vector& { return vector(*p.person, u"MoveVelocity"); }
+        ScriptObject& shape = make(u"Engine.SkeletalMesh"); // one body for all of them
+
+        auto set_of(std::initializer_list<const char16_t*> names) -> ScriptObject& // animations of a second each
+        {
+            ScriptObject& set = make(u"Engine.AnimSet");
+            more(set, u"LinkupCache"), more(set, u"LinkupCache").Inside(u"SkelMeshLinkupRUID").Get<int32_t>(u"A") = 7;
+            for (const char16_t* one : names)
+            {
+                ScriptObject& sequence = make(u"Engine.AnimSequence");
+                in(sequence, u"Outer") = &set, named(sequence, u"SequenceName") = name(one), real(sequence, u"SequenceLength") = 1, real(sequence, u"RateScale") = 1, put(set, u"Sequences", &sequence);
+            }
+            return set;
+        }
+
+        ScriptObject &own_set = set_of({ u"usual", u"other" }), &axe_set = set_of({ u"usual", u"exact" }), &bare_set = set_of({ u"bare" }), &plain_set = set_of({ u"plain" });
+        ScriptObject& cache = make(u"SHGame.Cache");
+
+        auto thing_called(const char16_t* id, const char16_t* cls = u"SHGame.SHInventory_Weapon") -> ScriptObject&
+        {
+            ScriptObject& one = make(cls);
+            Inside(machine, *(in(one, u"m_Definition") = &make(u"SHGame.ThingDefinition")), u"m_Data").Get<std::u16string>(u"m_ID") = id;
+            return one;
+        }
+
+        struct Branch
+        {
+            ScriptObject* node = nullptr;
+            std::vector<ScriptObject*> plays;
+        };
+
+        auto grow(Person& p, ScriptObject& stage, const char16_t* called, std::initializer_list<const char16_t*> children)
+        {
+            Branch b{ &node(p, u"OurGameAnim.AnimSubTreeNode", called), {} };
+            ScriptArray& all = list(stage, u"Children");
+            const int32_t place = &stage == p.body ? all.count - 1 : all.count; // the next stage stays the last
+            InsertInArray(ElementOf(machine, stage, u"Children"), all, place, 1), at(stage, u"Children", place).Get<ScriptObject*>(u"Anim") = b.node, put(*b.node, u"ParentNodes", &stage);
+            count(*b.node, u"ActiveChildIndex") = -1;
+            for (const char16_t* one : children)
+                b.plays.push_back(&animation(p, 1)), below(*b.node, *b.plays.back(), one), real(*b.plays.back(), u"AnimEndPct") = 1, more(*b.node, u"SubTreeInfos");
+            return b;
+        }
+
+        // Somebody with those animations and a way to one of these states, on the body and on the arms
+        struct Actor
+        {
+            std::unique_ptr<Person> p;
+            ScriptObject *body = nullptr, *arms = nullptr, *idle = nullptr; // the state on the body and on the arms, and what the arms do otherwise
+        };
+
+        auto able(const char16_t* cls, const char16_t* action, bool with_body = true, bool with_arms = false)
+        {
+            Actor a{ born() };
+            Person& p = *a.p;
+            ScriptObject& mesh = *p.mesh;
+            in(mesh, u"SkeletalMesh") = &shape, p.state.skeletons[&shape].bones = { name(u"root") }, p.state.skeletons[&shape].parents = { 0 }, p.state.skeletons[&shape].rest = { {} };
+            InsertInArray(ElementOf(machine, mesh, u"AnimTickWeightsArray"), list(mesh, u"AnimTickWeightsArray"), 0, 1);
+            p.state.animations = &cache, in(mesh, u"WeaponAnimSetsClass") = kind(u"SHGame.WeaponSets"), put(mesh, u"AnimSets", &own_set), put(mesh, u"AnimSets", &axe_set), put(mesh, u"AnimSets", &bare_set);
+            ScriptObject& graph = *(in(*p.arms, u"m_AnimGraph") = &make(u"OurGameAnim.AnimGraph"));
+            in(*p.arms, u"m_ActiveState") = in(graph, u"m_InitialState") = a.idle = &make(u"OurGameAnim.AnimStateVolatile"), in(*a.idle, u"m_AnimStageNode") = p.arms;
+            a.body = &make(cls), a.arms = &make(cls);
+            in(*a.body, u"m_AnimStageNode") = p.body, in(*a.arms, u"m_AnimStageNode") = p.arms, in(*a.body, u"m_NextState") = p.rest, in(*a.arms, u"m_NextState") = a.idle;
+            if (with_body)
+                leads(*p.stand, action, *a.body);
+            if (with_arms)
+                leads(*a.idle, action, *a.arms);
+            return a;
+        }
+
+        auto on_way(ScriptObject& stage) { return in(stage, u"m_TransitionState"); }
+        auto ends(Person& p, ScriptObject& stage, const Branch& b, int32_t which, float seen = 0.5f) { real(*b.plays[which], u"NodeTotalWeight") = seen, StatesHearOfEnd(machine, p.state, *p.mesh, stage, *b.node, *b.plays[which]); }
+        auto top(ScriptObject& stage) { return at(stage, u"ActiveChild", list(stage, u"ActiveChild").count - 1); } // what plays last on a stage
+
+        auto plays(ScriptObject& stage, const Branch& b, int32_t which, float seconds)
+        {
+            return list(stage, u"ActiveChild").count && at(stage, u"Children", top(stage).Get<int32_t>(u"Index")).Get<ScriptObject*>(u"Anim") == b.node && top(stage).Get<int32_t>(u"LinkIndex") == which && Near(top(stage).Get<float>(u"BlendTime"), seconds) &&
+                   top(stage).Get<float>(u"TargetWeight") == 1 && yes(*b.plays[which], u"bPlaying");
+        }
+
+        auto sets(ScriptObject& mesh)
+        {
+            const ScriptArray& all = list(mesh, u"AnimSets");
+            return std::vector<ScriptObject*>(reinterpret_cast<ScriptObject**>(all.data), reinterpret_cast<ScriptObject**>(all.data) + all.count);
+        }
+
+        using Sets = std::vector<ScriptObject*>;
+
+        explicit People(ScriptProgram& given) : program(given)
+        {
+            for (const char16_t* one : { u"SHGame.LocomotionStyleWalk", u"SHGame.LocomotionStyleStrafe" })
+                yes(*machine.DefaultObject(kind(one)), u"bLooking") = true;
+            yes(*machine.DefaultObject(kind(u"SHGame.LocomotionStyleStrafe")), u"bIsStrafing") = true;
+            Inside(machine, shape, u"SkelMeshRUID").Get<int32_t>(u"A") = 7;
+            {
+                ScriptObject& usual = *(in(*machine.DefaultObject(kind(u"SHGame.SHPlayerPawn")), u"Mesh") = &make(u"SHGame.SHAnimSkelMeshComponent"));
+                put(usual, u"AnimSets", &own_set), put(usual, u"AnimSets", &own_set), vector(usual, u"Translation") = { 3, 0, -40 };
+                ScriptObject& table = *machine.DefaultObject(kind(u"SHGame.WeaponSets"));
+                for (const auto& [one, parent] : { std::pair{ u"Hammer", u"Tool" }, std::pair{ u"Axe", u"Tool" }, std::pair{ u"Bat", u"Tool" }, std::pair{ u"Tool", u"Axe" }, std::pair{ u"Pipe", u"" } })
+                {
+                    const Members row = more(table, u"AnimSetTable");
+                    row.Get<ScriptName>(u"Weapon") = name(one), row.Get<ScriptName>(u"ParentWeapon") = name(parent);
+                }
+                for (const auto& [from, to, what] : { std::tuple{ u"Axe", u"Pipe", u"exact" }, std::tuple{ u"Tool", u"Pipe", u"half" }, std::tuple{ u"Axe", u"Tool", u"to a tool" }, std::tuple{ u"NoWeapon", u"Pipe", u"bare" }, std::tuple{ u"Tool", u"Tool", u"any" },
+                                                      std::tuple{ u"Tool", u"Bat", u"late" }, std::tuple{ u"Pipe", u"NoWeapon", u"away" }, std::tuple{ u"", u"", u"nothing" } })
+                {
+                    const Members row = more(table, u"AnimNameTable");
+                    row.Get<ScriptName>(u"SrcWeapon") = name(from), row.Get<ScriptName>(u"DstWeapon") = name(to), row.Get<ScriptName>(u"AnimName") = name(what);
+                }
+            }
+            for (const auto& [id, set] : { std::pair{ u"AXE", &axe_set }, std::pair{ u"noweapon", &bare_set }, std::pair{ u"DefaultWeapon", &plain_set } })
+            {
+                const Members record = more(cache, u"m_ItemRecords");
+                record.Get<std::u16string>(u"m_ItemID") = id;
+                const ObjectVariable& sets = *record.Type().by_name.at({ world.Names().Index(u"m_AnimSets"), 0 });
+                ScriptArray& all = record.Get<ScriptArray>(u"m_AnimSets");
+                InsertInArray(*sets.element, all, 0, 3);
+                reinterpret_cast<ScriptObject**>(all.data)[1] = &own_set, reinterpret_cast<ScriptObject**>(all.data)[2] = set;
+            }
+        }
+    };
+
+    // Runs all of it, and says how it went
+    template <class Test>
+    int RunTest()
+    {
+        std::string error;
+        ScriptProgram program;
+        for (const auto& [name, data] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurGameFramework", Actions() }, std::pair{ u"OurGameAnim", Game() }, std::pair{ u"SHGame", Title() } })
+        {
+            auto package = Package::Parse(data, error);
+            if (!package || !program.Add(name, std::move(*package), error))
+            {
+                std::printf("FAIL: %s\n", error.c_str());
+                return 1;
+            }
+        }
+        try
+        {
+            Test(program).Run();
+        }
+        catch (const std::exception& e)
+        {
+            std::printf("FAIL: %s\n", e.what());
+            return 1;
+        }
+        std::printf("%s\n", g_failures ? "FAILED" : "all passed");
+        return g_failures ? 1 : 0;
+    }
+}
