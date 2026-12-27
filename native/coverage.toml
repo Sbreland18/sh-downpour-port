@@ -2284,6 +2284,30 @@ functions = [
 ]
 
 [[subsystem]]
+name = "States of characters: rides, and being hurt"
+state = "verified"
+files = ["engine/character_rides.cpp", "engine/character_harm.cpp"]
+test = "native_character_rides"
+functions = [
+    "82BE18A0", # EnterRide
+    "82BE1650", # TickRide
+    "82BE1EA8", # LeaveRide
+    "82BE21D0", # RideHearsOfEnd
+    "82BE2030", # RideTakes
+    "82BE22A8", # what it forbids
+    "82BE1490", # LeaveRide: the blow that shows
+    "82BE22B0", # HitsSomething
+    "82BE2588", # FilmsOf
+    "82BE2C78", # FindFilm
+    "82BE2660", # BoneInFilm
+    "82BE2850", # PlaceInFilm
+    "82BE2E18", # Lean
+    "82C19040", # HurtPerson
+    "82C1F4A8", # TakesOrders
+    "82C3A080", # the bare hands of the player
+]
+
+[[subsystem]]
 name = "States of characters: shooting"
 state = "verified"
 files = ["engine/character_fire.cpp"]

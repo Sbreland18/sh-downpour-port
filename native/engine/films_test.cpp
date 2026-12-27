@@ -203,7 +203,7 @@ int main()
     const int32_t with_mesh = add("SkeletalMeshActor", actor, { one("SkeletalMeshComponent"), list("InterpGroupList") }, { { "MAT_BeginAnimControl", { one("Group") }, true }, { "MAT_FinishAnimControl", { one("Group") }, true } });
     add("SkeletalMeshActorMAT", with_mesh, { list("SlotNodes") },
         { { "MAT_SetAnimPosition", { named("Slot"), whole("Channel"), named("Sequence"), real("Position"), flag("bNotifies"), flag("bLoops"), flag("bRoot") }, true } });
-    add("Level", root, { list("GameSequences") });
+    add("Level", root, {});
 
     std::string error;
     auto package = Package::Parse(m.Finish(), error);
@@ -591,7 +591,7 @@ int main()
         ScriptObject &here = actor_of(u"Actor"), &there = actor_of(u"Actor"), &there_variable = make(u"SeqVar_Object", &whole_level);
         in(hidden_door, u"ObjValue") = &here, in(there_variable, u"ObjValue") = &there;
         Field<ScriptName>(machine, hidden_door, u"VarName") = Field<ScriptName>(machine, by_name, u"FindVarName") = name(u"TheDoor");
-        put(whole_level, u"SequenceObjects", &main), put(whole_level, u"SequenceObjects", &hidden_door), put(level, u"GameSequences", &whole_level);
+        put(whole_level, u"SequenceObjects", &main), put(whole_level, u"SequenceObjects", &hidden_door), state.levels[0].graphs = { &whole_level };
         const Members way_out = link(main, u"VariableLinks");
         way_out.Get<ScriptName>(u"LinkVar") = Field<ScriptName>(machine, outside, u"Name");
         *reinterpret_cast<ScriptObject**>(more(way_out, u"LinkedVariables")) = &there_variable;

@@ -3,6 +3,7 @@
 
 #include "fields.h"
 
+#include <functional>
 #include <vector>
 
 namespace Native
@@ -90,9 +91,14 @@ namespace Native::Persons
     ScriptObject* StageOn(ScriptMachine& m, ScriptObject& node); // 82A9A420: the node itself, if it is a stage, or the one it is on
     ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child);
     ScriptObject* FirstBelow(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls); // of another kind of node
+    std::vector<ScriptObject*> NodesBelowChild(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls); // of another kind
     std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child);
     float LongestBelow(ScriptMachine& m, ScriptObject& branch, int32_t child); // function 504, 82A9E8D0: how long the longest of them plays
     void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
+    int32_t ShownChild(ScriptMachine& m, ScriptObject& branch); // the child that a branch shows if its stage went over to it last, or -1
+    bool IsCalled(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* name); // 82A85D68
+    // Function 1448 of a person, 82C19040: something hurts them. Who decides for them hears of it. `tell` fills in what it is (SHGame.SHTypes.PawnDamageInfo).
+    void HurtPerson(ScriptMachine& m, EngineState& engine, ScriptObject& person, const std::function<void(const Members&)>& tell);
     // Function 472: goes to the child with a name.
     void PlayChild(ScriptMachine& m, EngineState& engine, ScriptObject& branch, const char16_t* child, float seconds, bool anew);
     void TakeSequences(ScriptMachine& m, ScriptObject& tree, int32_t child); // function 540, character_stays.cpp
@@ -146,6 +152,7 @@ namespace Native::Persons
     NATIVE_ACT(ActionPoint) // character_points.cpp
     NATIVE_ACT(Fire) // character_fire.cpp
     NATIVE_ACT(Trajectory) // character_paths.cpp
+    NATIVE_ACT(Ride) // character_rides.cpp; `RideTakes`: whether an action is dealt with already and leads nowhere
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
@@ -169,6 +176,7 @@ namespace Native::Persons
     void TickTrajectory(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void PoseOfTrajectory(ScriptMachine& m, EngineState& engine, ScriptObject& state, Pose& pose); // function 312: once the pose of its stage is made
     uint32_t TrajectoryForbids(ScriptMachine& m, ScriptObject& state);
+    void TickRide(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickFire(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     uint32_t FireForbids(ScriptMachine& m, ScriptObject& state);
     bool FireMayBegin(ScriptMachine& m, ScriptObject& action);

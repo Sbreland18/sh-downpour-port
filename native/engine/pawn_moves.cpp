@@ -106,11 +106,11 @@ namespace Native
             MoveActor(m, state, pawn, way, turned, trial ? kMoveTrial : 0u, hit);
         }
 
-        void StandOn(ScriptMachine& m, ScriptObject& pawn, const LineHit& floor)
+        void StandOn(ScriptMachine& m, const EngineState& state, ScriptObject& pawn, const LineHit& floor)
         {
             Field<Vector>(m, pawn, u"Floor") = floor.normal;
             if (floor.actor != Field<ScriptObject*>(m, pawn, u"Base") && !IsLoose(m, floor.actor))
-                SetBase(m, pawn, floor.actor, floor.normal, nullptr, {}, true);
+                SetBase(m, state, pawn, floor.actor, floor.normal, nullptr, {}, true);
         }
 
         // Without the part that leads into a wall
@@ -206,7 +206,7 @@ namespace Native
                     TakeAway(left, floor.normal, MulAdd(floor.normal.x, left.x, MulAdd(floor.normal.z, left.z, floor.normal.y * left.y)));
                 }
                 if (!trial)
-                    StandOn(m, pawn, floor);
+                    StandOn(m, state, pawn, floor);
                 Move(m, state, pawn, { 0.0f, 0.0f, -down }, floor, trial);
             }
             return true;
@@ -251,7 +251,7 @@ namespace Native
                     stands = !(floor.normal.z < Field<float>(m, pawn, u"WalkableFloorZ"));
                     if (stands)
                         down -= kFloorGap;
-                    StandOn(m, pawn, floor);
+                    StandOn(m, state, pawn, floor);
                     Move(m, state, pawn, { 0.0f, 0.0f, -down }, floor);
                 }
             }
