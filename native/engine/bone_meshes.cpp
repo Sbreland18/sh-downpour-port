@@ -401,8 +401,10 @@ namespace Native
             ScriptObject* now = Field<ScriptObject*>(m, *stage, u"m_TransitionState");
             if (!now)
                 now = Field<ScriptObject*>(m, *stage, u"m_ActiveState");
-            if (now && (Is(m, *now, u"SHGame.AnimStateActionPoint") || Is(m, *now, u"SHGame.AnimStateSlide"))) // 82BBB618, 82BE4808
+            if (now && Is(m, *now, u"SHGame.AnimStateSlide")) // 82BE4808
                 throw NotWritten("a state that places its person");
+            if (now && Is(m, *now, u"SHGame.AnimStateActionPoint"))
+                Persons::PlaceByActionPoint(m, state, *now);
             if (now && Is(m, *now, u"SHGame.AnimStateCloseCombat"))
                 Persons::PlaceByCloseCombat(m, state, *now);
         }

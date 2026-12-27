@@ -4,6 +4,7 @@
 #include "fields.h"
 
 #include <algorithm>
+#include <functional>
 
 namespace Native::Steps
 {
@@ -80,8 +81,8 @@ namespace Native::Steps
     void TouchBegins(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other);
     void TouchEnds(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor, ScriptObject& other);
 
-    // Every event of a kind that waits at an actor and may still happen does, with this one exit. 82B34198 and its like
-    void RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output);
+    // Every event of a kind that waits at an actor, and may still happen, and `fits`, does, with this one exit. 82B34198 and its like
+    void RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output, const std::function<bool(ScriptObject&)>& fits = {});
 
     // sequence_steps.cpp: the kinds of steps by the original's functions, or Missing
     bool ActivateEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor); // function 436: whether it happens now

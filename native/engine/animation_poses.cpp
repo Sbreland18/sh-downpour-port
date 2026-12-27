@@ -2,6 +2,7 @@
 
 #include "aims.h"
 #include "animation_keys.h"
+#include "character_parts.h"
 #include "poses.h"
 #include "scalar_math.h"
 #include "sequences.h"
@@ -83,13 +84,13 @@ namespace Native
             a.turn = Same({ one(a.turn.x, b.turn.x), one(a.turn.y, b.turn.y), one(a.turn.z, b.turn.z), one(a.turn.w, b.turn.w) });
         }
 
-        void Rest(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose) // 824E9640
+        void Rest(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose) // 824E9640
         {
             const Skeleton& skeleton = SkeletonFor(m, state, node);
             for (const uint8_t bone : needed)
                 pose.bones.at(bone) = skeleton.rest.at(bone);
         }
-        void Rests(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose) // 824E97C0
+        void Rests(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose) // 824E97C0
         {
             pose.root = {}, pose.moves_root = false;
             Rest(m, state, node, needed, pose);
@@ -255,7 +256,7 @@ namespace Native
             r.roll = keep(options[0]) ? r.roll : 0, r.pitch = keep(options[1]) ? r.pitch : 0, r.yaw = keep(options[2]) ? r.yaw : 0;
             return ToQuaternion(Matrix::FromRotationAndOrigin(r, {}));
         }
-        void MoveRoot(ScriptMachine& m, const EngineState& state, ScriptObject& node, ScriptObject& sequence, const AnimationKeys& keys, int32_t track, const RootOptions& options, BoneAtom& atom, Pose& pose)
+        void MoveRoot(ScriptMachine& m, EngineState& state, ScriptObject& node, ScriptObject& sequence, const AnimationKeys& keys, int32_t track, const RootOptions& options, BoneAtom& atom, Pose& pose)
         {
             const bool own_kind = Is(m, node, u"OurGameAnim.AnimNodeCustomSequence");
             const auto extracts = [](uint8_t o) { return o == 2; };
@@ -371,7 +372,7 @@ namespace Native
         }
 
         // 824E4D40, and 82A90798 for the title's own kind: the needed bones at the node's moment.
-        void OfSequence(ScriptMachine& m, const EngineState& state, ScriptObject& node, ScriptObject* sequence, int32_t linkup, const Bones& needed, Pose& pose)
+        void OfSequence(ScriptMachine& m, EngineState& state, ScriptObject& node, ScriptObject* sequence, int32_t linkup, const Bones& needed, Pose& pose)
         {
             pose.root = {}, pose.moves_root = false;
             if (!sequence || linkup == -1)
@@ -429,7 +430,7 @@ namespace Native
         }
 
         // 82A901C0: the title's own kind can play several, one after another, and fade one out.
-        void OfCustomSequence(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfCustomSequence(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             ScriptObject* const sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
             const int32_t linkup = Field<int32_t>(m, node, u"AnimLinkupIndex");
@@ -501,7 +502,7 @@ namespace Native
         }
 
         // A child's pose, or that of the mesh at rest.
-        void OfChild(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Members& child, const Bones& needed, Pose& pose)
+        void OfChild(ScriptMachine& m, EngineState& state, ScriptObject& node, const Members& child, const Bones& needed, Pose& pose)
         {
             ScriptObject* one = child.Get<ScriptObject*>(u"Anim");
             if (!one)
@@ -512,7 +513,7 @@ namespace Native
         }
 
         // 824F8970: the second child on top of the first.
-        void OfAdditiveBlending(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfAdditiveBlending(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             if (Remembered(m, node, needed, pose))
                 return;
@@ -544,7 +545,7 @@ namespace Native
         }
 
         // 824EE468: the second child for a part of the body.
-        void OfBlendPerBone(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfBlendPerBone(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             if (Remembered(m, node, needed, pose))
                 return;
@@ -644,7 +645,7 @@ namespace Native
         }
 
         // What one branch of a tree adds to the pose. 82AA0C98
-        void AddBranch(ScriptMachine& m, const EngineState& state, ScriptObject& tree, int32_t branch, float weight, const Bones& needed, Pose& pose)
+        void AddBranch(ScriptMachine& m, EngineState& state, ScriptObject& tree, int32_t branch, float weight, const Bones& needed, Pose& pose)
         {
             const ScriptArray &children = Field<ScriptArray>(m, tree, u"Children"), &infos = Field<ScriptArray>(m, tree, u"SubTreeInfos");
             if (branch < 0 || branch >= children.count)
@@ -713,7 +714,7 @@ namespace Native
         thread_local std::vector<Asked> t_asked;
 
         // 82A9B198: the branches of the trees that are on the stage, one after another.
-        void OfStage(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfStage(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             for (const Asked& asked : t_asked)
                 if (asked.stage == &node)
@@ -769,9 +770,12 @@ namespace Native
             if (!now)
                 now = Field<ScriptObject*>(m, node, u"m_ActiveState");
             if (now)
-                for (const char16_t* cls : { u"SHGame.AnimStateActionPoint", u"SHGame.AnimStateTrajectory" }) // function 312
-                    if (Is(m, *now, cls))
-                        throw NotWritten("what the state of a stage does to the pose");
+            {
+                if (Is(m, *now, u"SHGame.AnimStateTrajectory")) // function 312
+                    throw NotWritten("what the state of a stage does to the pose");
+                if (Is(m, *now, u"SHGame.AnimStateActionPoint"))
+                    Persons::PoseOfActionPoint(m, state, *now, pose);
+            }
             if (now && pose.moves_root && Is(m, *now, u"SHGame.AnimStatePickUp") && Field<bool>(m, *now, u"bWalkToItem")) // 82BDC940: the state moves the person
                 pose.root = { { 0, 0, 0, 1 }, {}, 1.0f }, pose.moves_root = false;
 
@@ -803,7 +807,7 @@ namespace Native
         }
 
         // 82AA53F8: one stage after another, then what is left of the pose before the last sudden change.
-        void OfCustomTree(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfCustomTree(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             const auto stage = [&](ScriptObject& of, bool last) -> ScriptObject* {
                 const ScriptArray& children = Field<ScriptArray>(m, of, u"Children");
@@ -834,7 +838,7 @@ namespace Native
         }
 
         // 824EA5A8
-        void OfChildren(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfChildren(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             if (Remembered(m, node, needed, pose))
                 return;
@@ -961,7 +965,7 @@ namespace Native
         }
 
         // 82A8B908: one of two, to the left and to the right.
-        void OfAngularVelocity(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfAngularVelocity(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             const float speed = Field<float>(m, node, u"BlendValue");
             ScriptObject* one = nullptr;
@@ -977,7 +981,7 @@ namespace Native
         }
 
         // 82A8BFE0: mixed, and only a part of that.
-        void OfDirection(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfDirection(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             OfChildren(m, state, node, needed, pose);
             const float part = Field<float>(m, node, u"Scale");
@@ -1004,7 +1008,7 @@ namespace Native
         }
 
         // 82A8E0F0: animations that turn on the spot, by 90 and by 180 degrees to both sides.
-        void OfTurn(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfTurn(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             const bool asked = Field<int32_t>(m, node, u"NodeCachedAtomsTag") == Field<int32_t>(m, MeshOf(m, node), u"CachedAtomsTag");
             OfChildren(m, state, node, needed, pose);
@@ -1045,7 +1049,7 @@ namespace Native
         }
 
         // 82A933E0: what turns the hip turns the actor instead.
-        void OfProcessTurn(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfProcessTurn(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             const bool asked = Field<int32_t>(m, node, u"NodeCachedAtomsTag") == Field<int32_t>(m, MeshOf(m, node), u"CachedAtomsTag");
             OfChildren(m, state, node, needed, pose);
@@ -1144,7 +1148,7 @@ namespace Native
         }
 
         // 82A93B28: nine animations in a square, from the left to the right and from up to down.
-        void OfSquare(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfSquare(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             float &u = Field<float>(m, node, u"U"), &v = Field<float>(m, node, u"V");
             const float before_u = u, before_v = v;
@@ -1217,7 +1221,7 @@ namespace Native
         }
 
         // 82A95A70: any number of animations from the left to the right, each with one for up and one for down.
-        void OfAim(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfAim(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             const Aim aim = FollowAim(m, state, node, Field<float>(m, node, u"DeltaTime"), TurnedByStage(m, node));
             const bool added = Field<bool>(m, node, u"bAdditive");
@@ -1285,7 +1289,7 @@ namespace Native
         }
 
         // 82C71020: walking to one of the four sides, with an animation on top that leads it to where the person really goes.
-        void OfSide(ScriptMachine& m, const EngineState& state, ScriptObject& node, int32_t side, const Bones& needed, Pose& pose)
+        void OfSide(ScriptMachine& m, EngineState& state, ScriptObject& node, int32_t side, const Bones& needed, Pose& pose)
         {
             const ScriptArray& children = Field<ScriptArray>(m, node, u"Children");
             const Members under = InList(m, node, u"Children", children, side), top = InList(m, node, u"Children", children, side + 4);
@@ -1323,7 +1327,7 @@ namespace Native
         }
 
         // 82C71620
-        void OfStrafe(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+        void OfStrafe(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
         {
             if (Remembered(m, node, needed, pose))
                 return;
@@ -1410,7 +1414,7 @@ namespace Native
         return r >= 0.0f ? (r < 1.0f ? r : 1.0f) : 0.0f;
     }
 
-    void PoseOf(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
+    void PoseOf(ScriptMachine& m, EngineState& state, ScriptObject& node, const Bones& needed, Pose& pose)
     {
         for (const Kind& kind : kPoses)
             if (Is(m, node, kind.cls))

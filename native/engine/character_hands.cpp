@@ -231,12 +231,8 @@ namespace Native::Persons
         Over(m, state) = true;
         if (!IsForbidden(m, *mesh, kAdditions))
             if (ScriptObject* branch = AnyBranchNamed(m, *mesh, Named(m, u"Items_ADD")))
-                for (ScriptObject* on = branch; on; on = FirstAbove(m, *on)) // 82A9A420
-                    if (Is(m, *on, u"OurGameAnim.AnimStageNode"))
-                    {
-                        FadeStage(m, *on, 0.0f);
-                        break;
-                    }
+                if (ScriptObject* on = StageOn(m, *branch))
+                    FadeStage(m, *on, 0.0f);
         Over(m, state) = Field<bool>(m, state, u"bPlayingDrop") = false;
     }
 

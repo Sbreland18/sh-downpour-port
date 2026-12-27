@@ -21,5 +21,5 @@ namespace Native
     // Engine.AnimationUtils' AlphaBlendType: how a weight goes from 0 to 1.
     float Eased(float weight, uint8_t type);
 
-    void PoseOf(ScriptMachine& m, const EngineState& state, ScriptObject& node, const std::vector<uint8_t>& needed, Pose& pose);
+    void PoseOf(ScriptMachine& m, EngineState& state, ScriptObject& node, const std::vector<uint8_t>& needed, Pose& pose);
 }

@@ -26,21 +26,25 @@ namespace Native::Persons
         bool& Over(ScriptMachine& m, ScriptObject& state) { return Field<bool>(m, state, u"bTransitionFinished"); }
         Members Info(ScriptMachine& m, ScriptObject& tree, int32_t child) { return InList(m, tree, u"SubTreeInfos", Field<ScriptArray>(m, tree, u"SubTreeInfos"), child); }
         bool HasInfo(ScriptMachine& m, ScriptObject& tree, int32_t child) { return child < Field<ScriptArray>(m, tree, u"SubTreeInfos").count; }
+    }
 
-        // Function 540 of a branch, 82A9F910: the sequences of a child are not needed any more, as soon as it is not seen.
-        void TakeSequences(ScriptMachine& m, ScriptObject& tree, int32_t child)
+    // Function 540 of a branch, 82A9F910: the sequences of a child are not needed any more, as soon as it is not seen.
+    void TakeSequences(ScriptMachine& m, ScriptObject& tree, int32_t child)
+    {
+        const Children children(m, tree);
+        if (child < 0 || child >= children.Count())
+            return;
+        if (children.Weight(child) > 0.0f && HasInfo(m, tree, child))
         {
-            const Children children(m, tree);
-            if (child < 0 || child >= children.Count())
-                return;
-            if (children.Weight(child) > 0.0f && HasInfo(m, tree, child))
-            {
-                Info(m, tree, child).Get<bool>(u"bClearSeqWhenNotUsed") = true;
-                return;
-            }
-            for (ScriptObject* one : SequencesBelow(m, tree, child))
-                SetSequence(m, *one, {});
+            Info(m, tree, child).Get<bool>(u"bClearSeqWhenNotUsed") = true;
+            return;
         }
+        for (ScriptObject* one : SequencesBelow(m, tree, child))
+            SetSequence(m, *one, {});
+    }
+
+    namespace
+    {
         // Function 472 of a branch, 82A9E4A8: the child with a name. False if there is none.
         bool Play(ScriptMachine& m, EngineState& engine, ScriptObject& tree, const char16_t* name, float seconds, bool anew)
         {
@@ -313,23 +317,27 @@ namespace Native::Persons
                 SetSequenceFrom(m, engine, *node, sequence, SetsOf(m, engine, state));
             return node != nullptr;
         }
+    }
 
-        // 82BAE6C8: a mesh is where its person's kind has it, at once
-        void PlaceMesh(ScriptMachine& m, EngineState& engine, ScriptObject& mesh)
-        {
-            constexpr uint32_t kPlaces = 32;
-            ScriptObject* const person = As(m, Field<ScriptObject*>(m, mesh, u"Owner"), u"Engine.Pawn");
-            if (!person || Field<ScriptObject*>(m, *person, u"Mesh") != &mesh || !Field<bool>(m, mesh, u"bTranslateMesh") || IsForbidden(m, mesh, kPlaces))
-                return;
-            ScriptObject* const model = m.DefaultObject(m.World().Refer(person->type->id.package, person->type->id.object));
-            ScriptObject* const usual = model ? Field<ScriptObject*>(m, *model, u"Mesh") : nullptr;
-            if (!usual)
-                throw ScriptError("a kind of person without a mesh");
-            const Vector at = Field<Vector>(m, mesh, u"Translation") = Field<Vector>(m, *usual, u"Translation");
-            const Matrix to = ActorToWorld(m, *person);
-            Field<float>(m, mesh, u"MeshZLocation") = Field<float>(m, mesh, u"TargetMeshZLocation") = MulAdd(to.m[2][2], at.z, MulAdd(to.m[0][2], at.x, to.m[1][2] * at.y)) + to.m[3][2];
-            PutInPlace(m, engine, mesh);
-        }
+    // 82BAE6C8: a mesh is where its person's kind has it, at once
+    void PlaceMesh(ScriptMachine& m, EngineState& engine, ScriptObject& mesh)
+    {
+        constexpr uint32_t kPlaces = 32;
+        ScriptObject* const person = As(m, Field<ScriptObject*>(m, mesh, u"Owner"), u"Engine.Pawn");
+        if (!person || Field<ScriptObject*>(m, *person, u"Mesh") != &mesh || !Field<bool>(m, mesh, u"bTranslateMesh") || IsForbidden(m, mesh, kPlaces))
+            return;
+        ScriptObject* const model = m.DefaultObject(m.World().Refer(person->type->id.package, person->type->id.object));
+        ScriptObject* const usual = model ? Field<ScriptObject*>(m, *model, u"Mesh") : nullptr;
+        if (!usual)
+            throw ScriptError("a kind of person without a mesh");
+        const Vector at = Field<Vector>(m, mesh, u"Translation") = Field<Vector>(m, *usual, u"Translation");
+        const Matrix to = ActorToWorld(m, *person);
+        Field<float>(m, mesh, u"MeshZLocation") = Field<float>(m, mesh, u"TargetMeshZLocation") = MulAdd(to.m[2][2], at.z, MulAdd(to.m[0][2], at.x, to.m[1][2] * at.y)) + to.m[3][2];
+        PutInPlace(m, engine, mesh);
+    }
+
+    namespace
+    {
     }
 
     void EnterHide(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BD66D0

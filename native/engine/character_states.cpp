@@ -124,6 +124,13 @@ namespace Native
         ScriptObject* TitleMesh(ScriptMachine& m, ScriptObject* mesh) { return As(m, mesh, u"SHGame.SHAnimSkelMeshComponent"); }
 
         ScriptObject* StageAbove(ScriptMachine& m, ScriptObject& node) { return As(m, FirstAbove(m, node), u"OurGameAnim.AnimStageNode"); }
+        ScriptObject* StageOn(ScriptMachine& m, ScriptObject& node)
+        {
+            for (ScriptObject* on = &node; on; on = FirstAbove(m, *on))
+                if (Is(m, *on, u"OurGameAnim.AnimStageNode"))
+                    return on;
+            return nullptr;
+        }
         ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child) { return FirstBelow(m, branch, child, u"Engine.AnimNodeSequence"); }
         ScriptObject* FirstBelow(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls)
         {
@@ -212,6 +219,7 @@ namespace Native
                 { u"SHGame.AnimStateDoor", EnterDoor, TickDoorState, LeaveDoor, DoorHearsOfEnd, DoorTakes, DoorForbids, nullptr },
                 { u"SHGame.AnimStateCloseCombat", EnterCloseCombat, TickCloseCombat, LeaveCloseCombat, CloseCombatHearsOfEnd, CloseCombatTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 16; } }, // 8274FD98
                 { u"SHGame.AnimStateLocomotionStyle", EnterLocomotionStyle, TickLocomotionStyle, LeaveLocomotionStyle, LocomotionStyleHearsOfEnd, LocomotionStyleTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 3; } }, // 823D2EE8
+                { u"SHGame.AnimStateActionPoint", EnterActionPoint, TickActionPoint, LeaveActionPoint, ActionPointHearsOfEnd, ActionPointTakes, ActionPointForbids },
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
             for (const Act& one : kActs)
@@ -368,14 +376,14 @@ namespace Native
                 return;
             const Rotator& now = Field<Rotator>(m, person, u"Rotation");
             const bool asked = Turns(m, wish.action);
-            target = { 0, ToRotator(asked ? DirectionOf(m, state, person, *wish.action) : Field<Vector>(m, person, u"BodyDirection")).yaw, 0 };
-            if (!asked && wish.strafes && !wish.moves && !wish.slides && std::fabs(DegreesTo(now, target)) < 45.0f)
+            target = { 0, !asked && wish.to ? wish.to->yaw : ToRotator(asked ? DirectionOf(m, state, person, *wish.action) : Field<Vector>(m, person, u"BodyDirection")).yaw, 0 };
+            if (!asked && !wish.to && wish.strafes && !wish.moves && !wish.slides && std::fabs(DegreesTo(now, target)) < 45.0f)
                 return;
             angle = DegreesTo(now, target);
             turn.Get<float>(u"TurnTime2Go") = std::fabs(angle) * 1.0f * wish.time * 0x1.6c16c2p-8f; // 1 / 180
             if (std::fabs(angle) > Field<float>(m, person, u"AnimatedTurnAngleLimit") && !wish.slides)
             {
-                const ScriptName name = Named(m, u"Turn");
+                const ScriptName name = wish.link == ScriptName{} ? Named(m, u"Turn") : wish.link;
                 if (const int32_t child = ChildNamed(m, *wish.tree, name); child != -1)
                 {
                     kind = angle > 0.0f ? (angle > 90.0f ? kFarRight : kRight) : (angle < -90.0f ? kFarLeft : kLeft);
