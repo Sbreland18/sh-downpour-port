@@ -18,6 +18,7 @@
 #include <functional>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -332,13 +333,16 @@ int main()
             Result& result = *new (answer) Result{};
             machine.Call(o, f, block, answer);
             i = 0;
-            const auto back = [&]<typename V>(V&& value) {
+            [[maybe_unused]] const auto back = [&]<typename V>(V&& value) {
+                auto* const own = reinterpret_cast<std::decay_t<V>*>(block + f.parameters[i++]->offset);
                 if constexpr (!std::is_const_v<std::remove_reference_t<V>> && std::is_lvalue_reference_v<V>)
-                    value = *reinterpret_cast<std::decay_t<V>*>(block + f.parameters[i]->offset);
-                i++;
+                    value = *own;
+                std::destroy_at(own);
             };
             (back(std::forward<T>(values)), ...);
-            return result;
+            Result given = std::move(result);
+            std::destroy_at(&result);
+            return given;
         };
         const auto run = [&](ScriptObject& o, const char16_t* name, auto&&... values) { call(o, name, false, std::forward<decltype(values)>(values)...); };
 
