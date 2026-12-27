@@ -1,59 +1,16 @@
 // Things of the inventory that lie in the level, with people and things made here (no game data): where there is room for them, what is made
 // around them, how they fall, and what goes when somebody takes them. The comparison with the original is native/parity/script_test.cpp.
 
-#include "hands_people.h"
+#include "things_people.h"
 
-#include "pickups.h"
 #include "solid_bodies.h"
 #include "solid_world.h"
 
 namespace
 {
-    struct Pickups : Holders
+    struct Pickups : Things
     {
-        using Holders::Holders;
-
-        Person* here = nullptr;
-        auto world_of(Holder& h) -> Person& // one in which actors can be made
-        {
-            Person& p = h.p();
-            p.state.levels[0].object = p.state.current = &make(u"Engine.Object");
-            for (const char16_t* one : { u"SHGame.SHPickup", u"Engine.Actor" })
-                byte(*machine.DefaultObject(kind(one)), u"Role") = 3;
-            falls.clear(), here = &p;
-            return p;
-        }
-        auto post(Person& p, float x, float y) -> ScriptObject& { return thing(p, u"Engine.Actor", { x, y, 42 }, 5, 30); }
-        auto blocks(ScriptObject& o, bool on) { yes(o, u"bBlockActors") = on; }
-
-        // One solid body for a bone of a thing's mesh
-        auto body(Person& p, ScriptObject& item, const Vector& at_bone = {}, float scale = 1) -> ScriptObject&
-        {
-            ScriptObject &mesh = *in(item, u"m_Mesh"), &asset = *(in(mesh, u"PhysicsAsset") = &make(u"Engine.PhysicsAsset")), &setup = make(u"Engine.RB_BodySetup");
-            p.state.skeletons[in(mesh, u"SkeletalMesh")].bones = { name(u"root"), name(u"blade") };
-            named(setup, u"BoneName") = name(u"blade"), put(asset, u"BodySetup", &setup);
-            real(mesh, u"Scale") = scale, vector(mesh, u"Scale3D") = { 1, 1, 1 };
-            ResizeArray(ElementOf(machine, mesh, u"SpaceBases"), list(mesh, u"SpaceBases"), 2);
-            for (int32_t i = 0; i < 2; i++)
-                at(mesh, u"SpaceBases", i).Get<Quaternion>(u"Rotation").w = 1, at(mesh, u"SpaceBases", i).Get<float>(u"Scale") = 1;
-            at(mesh, u"SpaceBases", 1).Get<Vector>(u"Translation") = at_bone;
-            return setup;
-        }
-        auto part(ScriptObject& setup, const char16_t* of, const Vector& where) // another shape of a body
-        {
-            const Members all = Inside(machine, setup, u"AggGeom");
-            ScriptArray& some = all.Get<ScriptArray>(of);
-            InsertInArray(all.ElementOf(of), some, some.count, 1);
-            const Members one = all.InList(of, some.count - 1);
-            one.Get<Matrix>(u"TM") = Matrix::FromRotationAndOrigin({}, where);
-            return one;
-        }
-        auto box(ScriptObject& setup, float x, float y, float z, const Vector& where = {})
-        {
-            const Members one = part(setup, u"BoxElems", where);
-            one.Get<float>(u"X") = x, one.Get<float>(u"Y") = y, one.Get<float>(u"Z") = z;
-        }
-        auto put_at(ScriptObject& item, const Vector& where, const Rotator& turned = {}) { Field<Matrix>(machine, *in(item, u"m_Mesh"), u"LocalToWorld") = Matrix::FromRotationAndOrigin(turned, where); }
+        using Things::Things;
 
         // ---- Room for a thing ----
 
@@ -197,26 +154,6 @@ namespace
 
         // ---- What lies there ----
 
-        struct Around_
-        {
-            ScriptObject *lists = nullptr, *glows = nullptr, *saves = nullptr;
-        };
-        auto surroundings(Person& p)
-        {
-            Around_ all{ p.state.entities = &make(u"SHGame.Lists"), p.state.touched = &make(u"SHGame.Glows"), p.state.saves = &make(u"SHGame.Saves") };
-            real(*all.lists, u"m_TimeToUpdate") = 5;
-            return all;
-        }
-        auto found_thing(const char16_t* id) -> ScriptObject&
-        {
-            ScriptObject& one = weapon(id);
-            in(one, u"m_Mesh") = &form(u"SHGame.SHAnimSkelMeshComponent");
-            Skeleton& bones = here->state.skeletons[in(*in(one, u"m_Mesh"), u"SkeletalMesh")];
-            bones.bones = { name(u"root") }, bones.parents = { 0 }, bones.rest = { {} }, bones.details = { { { 0 }, {}, false } };
-            in(*in(one, u"m_Mesh"), u"Outer") = &one, real(*in(one, u"m_Mesh"), u"Scale") = real(*in(one, u"m_Mesh"), u"BoundsScale") = 1, vector(*in(one, u"m_Mesh"), u"Scale3D") = { 1, 1, 1 };
-            return one;
-        }
-
         void Laying()
         {
             Holder h = holder();
@@ -302,8 +239,6 @@ namespace
         }
 
         // ---- Falling ----
-
-        auto timer(ScriptObject& o, int32_t i) { return at(o, u"Timers", i); }
 
         void Falling()
         {
@@ -579,6 +514,40 @@ namespace
             const bool both = solid().IsFree(id(0)) && solid().IsFree(id(1));
             HoldBones(machine, state, mesh, true);
             Expect(both && !solid().IsFree(id(0)) && !solid().IsFree(id(1)), "they are let go and held");
+            // They are pushed, and what slows them down
+            count(*in(mesh, u"PhysicsAssetInstance"), u"RootBodyIndex") = 1, HoldBones(machine, state, mesh, false);
+            machine.Tell(mesh, u"SetRBLinearVelocity", Vector{}, false), machine.Tell(mesh, u"SetRBAngularVelocity", Vector{}, false);
+            const float heavy = solid().MassOf(id(1));
+            solid().Wake(id(1), false), PushBody(machine, state, mesh, { 10 * heavy, 0, 20 * heavy });
+            Expect(heavy > 0 && Near(speed(1), { 10, 0, 20 }, 0.01f) && Near(speed(0), {}, 0.01f) && solid().IsAwake(id(1)), "the first of them is pushed");
+            HoldBones(machine, state, mesh, true), PushBody(machine, state, mesh, { heavy, 0, 0 });
+            const bool stays = Near(speed(1), {}, 0.01f);
+            count(*in(mesh, u"PhysicsAssetInstance"), u"RootBodyIndex") = -1, PushBody(machine, state, mesh, { heavy, 0, 0 });
+            count(*in(mesh, u"PhysicsAssetInstance"), u"RootBodyIndex") = 0;
+            Expect(stays, "if it is free");
+            const auto after = [&](float linear, float angular) { // half a second
+                solid().SetGravity({}), HoldBones(machine, state, mesh, false), DampBones(machine, state, mesh, linear, angular);
+                machine.Tell(mesh, u"SetRBAngularVelocity", Vector{}, false), machine.Tell(mesh, u"SetRBLinearVelocity", Vector{ 100, 0, 0 }, false), solid().SetVelocity(id(1), { 100, 0, 0 }, { 0, 0, 2 });
+                for (int32_t i = 0; i < 30; i++)
+                    solid().Step(1.0f / 60, 1.0f / 60, 1);
+                return std::pair{ speed(1).x, spin(1).z };
+            };
+            const auto slow = after(1, 0), turns_slowly = after(0, 1);
+            Expect(slow.first < 65 && slow.first > 55 && Near(slow.second, 2, 0.05f) && Near(turns_slowly.first, 100, 0.5f) && turns_slowly.second < 1.3f && turns_slowly.second > 1.1f, "they slow down as they should");
+            ScriptObject& bones = *in(mesh, u"PhysicsAssetInstance");
+            machine.Tell(bones, u"SetAllBodiesFixed", true);
+            const bool all_held = !solid().IsFree(id(0)) && !solid().IsFree(id(1));
+            machine.Tell(bones, u"SetAllBodiesFixed", false);
+            Expect(all_held && solid().IsFree(id(0)) && solid().IsFree(id(1)), "scripts hold them");
+            put(bones, u"Constraints", &make(u"Engine.RB_ConstraintInstance")), machine.Tell(bones, u"SetAllBodiesFixed", true);
+            Expect(!solid().IsFree(id(0)) && fails([&] { machine.Tell(bones, u"SetAllBodiesFixed", false); }, "fall freely"), "or let them go without joints");
+            ResizeArray(ElementOf(machine, bones, u"Constraints"), list(bones, u"Constraints"), 0);
+            machine.Tell(mesh, u"SetHasPhysicsAssetInstance", false);
+            const bool without = !in(mesh, u"PhysicsAssetInstance");
+            PushBody(machine, state, mesh, { 1, 1, 1 }), machine.Tell(mesh, u"SetHasPhysicsAssetInstance", true);
+            Expect(without && in(mesh, u"PhysicsAssetInstance"), "and take them away");
+            HoldBones(machine, state, mesh, true);
+
             put(*in(mesh, u"PhysicsAssetInstance"), u"Constraints", &make(u"Engine.RB_ConstraintInstance")), put(asset, u"ConstraintSetup", &make(u"Engine.RB_ConstraintSetup"));
             HoldBones(machine, state, mesh, true);
             Expect(fails([&] { HoldBones(machine, state, mesh, false); }, "fall freely"), "but not with joints");

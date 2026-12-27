@@ -1056,6 +1056,7 @@ namespace Native
                 *reinterpret_cast<bool*>(channels.Data() + channels.Type().variables[size_t(i)].offset) = call.Get<bool>(1);
             RenewBodyKind(call.machine, state, *call.self);
         });
+        machine.Register(u"Engine.PrimitiveComponent.SetLightEnvironment", [&state](NativeCall& call) { SetLightEnvironment(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); }); // 8244BAA0
         machine.Register(u"Engine.PrimitiveComponent.SetActorCollision", [&state](NativeCall& call) { // 8244B470
             ScriptMachine& m = call.machine;
             ScriptObject& c = *call.self;

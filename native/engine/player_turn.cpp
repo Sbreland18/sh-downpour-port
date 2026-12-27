@@ -9,6 +9,8 @@
 #include "sequences.h"
 #include "sounds.h"
 #include "statistics.h"
+#include "hands.h"
+#include "weapon_breaks.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -1153,7 +1155,8 @@ namespace Native
         {
             const Members point = InList(m, hands, u"m_AttachPoints", points, i);
             if (ScriptObject* blow = m.Use(point.Get<ScriptObject*>(u"m_AttackM")); blow && Field<ScriptObject*>(m, *blow, u"m_AttackAction"))
-                GoOnWithBlow(m, state, *blow, seconds);
+                if (Broken left; GoOnWithBlow(m, state, *blow, seconds, left))
+                    ChangeWeapon(m, state, hands, i, left.weapon ? 1 : 2, left.weapon, left.model);
             if (ScriptObject* shot = m.Use(point.Get<ScriptObject*>(u"m_AttackF")))
             {
                 const auto over = [&](const char16_t* name) {

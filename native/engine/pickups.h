@@ -12,7 +12,7 @@ namespace Native
 
     // 82AF7B28 and 82C330A0: the pickup around a thing. Null if there is no room for it; `anywhere`: that does not matter.
     ScriptObject* LayOut(ScriptMachine& m, EngineState& state, ScriptObject& creater, ScriptObject& item, const Vector& at, const Rotator& turned, bool anywhere);
-    void LetFall(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin); // 82C33578
+    void LetFall(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin, float fast_for = -1.0f); // 82C33578. So long it looks for others along its way
     void LetFly(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin);  // 82C33628: thrown, so that it hits persons too
 
     // 82BA3088: what lay there is in the person's hand now, and the pickup or the place where it was is told.

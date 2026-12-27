@@ -72,7 +72,11 @@ namespace TestPackage
             return -1 - int32_t(m_imports.size());
         }
         Bytes& Data(int32_t object) { return m_objects[size_t(object) - 1].data; }
-        void PutName(Bytes& b, const std::string& n) { b.U32(Name(n)), b.U32(0); }
+        void PutName(Bytes& b, const std::string& n) // "Name#3" is Name with the number 3, which reads Name_2
+        {
+            const size_t mark = n.find('#');
+            b.U32(Name(n.substr(0, mark))), b.U32(mark == std::string::npos ? 0 : uint32_t(std::stoul(n.substr(mark + 1))));
+        }
 
         std::vector<uint8_t> Finish()
         {

@@ -636,6 +636,26 @@ namespace Native
     }
 
     // 825F7170. `anywhere`: even where others are in the way.
+    static void BeginComponent(ScriptMachine& m, ScriptObject& c) // function 304
+    {
+        if (Is(m, c, u"Engine.DynamicLightEnvironmentComponent")) // 823E2B88
+        {
+            if (Field<bool>(m, c, u"bRequiresNonLatentUpdates"))
+                Field<uint8_t>(m, c, u"TickGroup") = 3;
+        }
+        else if (Is(m, c, u"Engine.SkeletalMeshComponent")) // 827074A0
+        {
+            if (Field<ScriptObject*>(m, c, u"AnimTreeTemplate") && !Field<ScriptObject*>(m, c, u"Animations"))
+                throw NotWritten("a mesh that gets its tree of animations when the actor begins to play");
+            const ScriptArray& parts = Field<ScriptArray>(m, c, u"Attachments");
+            for (int32_t i = 0; i < parts.count; i++)
+                if (ScriptObject* const one = m.Use(InList(m, c, u"Attachments", parts, i).Get<ScriptObject*>(u"Component")); one && Field<bool>(m, *one, u"bAttached"))
+                    BeginComponent(m, *one);
+        }
+        else if (Is(m, c, u"Engine.DecalComponent") || Is(m, c, u"SHGame.SHMapComponent"))
+            throw NotWritten("a component that begins to play");
+    }
+
     ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& wanted, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator)
     {
         constexpr uint32_t kAbstract = 0x1, kDeprecated = 0x2000000;
@@ -715,9 +735,9 @@ namespace Native
             }
             if (gone())
                 return nullptr;
-            ForList(m, actor, u"Components", [&](ScriptObject& c) { // function 304
-                if (Field<bool>(m, c, u"bAttached") && (Is(m, c, u"Engine.DecalComponent") || Is(m, c, u"Engine.DynamicLightEnvironmentComponent") || Is(m, c, u"Engine.SkeletalMeshComponent") || Is(m, c, u"SHGame.SHMapComponent")))
-                    throw NotWritten("a component that begins to play");
+            ForList(m, actor, u"Components", [&](ScriptObject& c) {
+                if (Field<bool>(m, c, u"bAttached"))
+                    BeginComponent(m, c);
             });
         }
         if (Field<bool>(m, actor, u"bCollideActors"))

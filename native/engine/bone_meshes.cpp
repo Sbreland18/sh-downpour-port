@@ -643,6 +643,17 @@ namespace Native
         return one ? one : i < usual.count ? m.Use(Steps::At(usual, i)) : nullptr;
     }
 
+    void PaintMesh(ScriptMachine& m, EngineState& state, ScriptObject& mesh, int32_t i, ScriptObject* material)
+    {
+        ScriptArray& own = Field<ScriptArray>(m, mesh, u"Materials");
+        if (i < own.count && Steps::At(own, i) == material)
+            return;
+        if (i >= own.count)
+            InsertInArray(ElementOf(m, mesh, u"Materials"), own, own.count, i + 1 - own.count);
+        reinterpret_cast<ScriptObject**>(own.data)[i] = material;
+        MarkComponent(m, state, mesh, Change::Everything);
+    }
+
     void RegisterBoneMeshes(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.SkeletalMeshComponent.AttachComponent", [&state](NativeCall& call) { // 82712498

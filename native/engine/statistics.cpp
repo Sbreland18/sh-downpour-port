@@ -163,9 +163,11 @@ namespace Native
         }
 
         // 82B96408
-        int32_t AddWhole(ScriptMachine& m, ScriptObject& all, ScriptName name, int32_t more)
+        int32_t AddWhole(ScriptMachine& m, ScriptObject& all, ScriptName name, int32_t more, bool create = false)
         {
-            const auto one = IsSuspended(m, all) ? std::nullopt : Entry(m, all, name);
+            const auto one = IsSuspended(m, all) ? std::nullopt : create ? EntryOrNew(m, all, name) : Entry(m, all, name);
+            if (one && create)
+                one->Get<uint8_t>(u"Type") = kInt;
             if (!one || one->Get<uint8_t>(u"Type") > kFloat)
                 return 0;
             if (one->Get<uint8_t>(u"Type") == kFloat)
@@ -266,6 +268,12 @@ namespace Native
             AddToStatistic(m, all, name, by, true);
             return true;
         }
+    }
+
+    void CountOne(ScriptMachine& m, EngineState& state, const char16_t* what)
+    {
+        if (ScriptObject* const all = Statistics(m, state))
+            AddWhole(m, *all, m.NameFrom(what), 1, true);
     }
 
     ScriptObject* Statistics(ScriptMachine& m, EngineState& state)

@@ -1,0 +1,31 @@
+#pragma once
+// How a weapon wears off and breaks: its parts fly off, things drop out of it, and a broken one takes its place.
+
+#include "fields.h"
+
+#include <vector>
+
+namespace Native
+{
+    struct Wear // what a weapon goes through
+    {
+        float amount = 0.0f;
+        Vector way;  // away from what it met
+        Vector push; // for what flies off
+    };
+    struct Broken // what is left of it
+    {
+        ScriptObject* weapon = nullptr;    // the thing that it is now, if there is something left to fight with
+        std::vector<ScriptObject*> pickups; // what dropped out of it
+        Vector at;
+        Rotator turned;
+        ScriptObject* model = nullptr;     // what the hand holds until the person has another grip
+    };
+    // 82B00890: true if it breaks.
+    bool WearWeapon(ScriptMachine& m, EngineState& state, ScriptObject& weapon, const Wear& wear, Broken& left);
+
+    ScriptObject* MakeWeapon(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* spec); // 82AFB810: null if they do not fit
+    ScriptObject& ShowThing(ScriptMachine& m, EngineState& state, ScriptObject& shape, ScriptObject* outer);                                   // 82AFF950: a mesh for it, with materials of its own
+
+    void CountForPlayer(ScriptMachine& m, EngineState& state, ScriptObject* person, const char16_t* what); // 82AFB930
+}
