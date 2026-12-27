@@ -2504,7 +2504,7 @@ functions = [
 name = "States of characters: attacks"
 state = "verified"
 files = ["engine/character_attack.cpp"]
-test = "native_character_states"
+test = "native_character_fights"
 functions = [
     "82BC0DF0", # begins
     "82BBFB88", # each frame
@@ -2541,7 +2541,7 @@ functions = [
 name = "States of characters: doors"
 state = "verified"
 files = ["engine/character_doors.cpp", "engine/doors.cpp"]
-test = "native_character_states"
+test = "native_character_fights"
 functions = [
     "82BD2540", # begins
     "82BD2270", # each frame
@@ -2562,7 +2562,7 @@ functions = [
 name = "States of characters: close combat"
 state = "verified"
 files = ["engine/character_contests.cpp"]
-test = "native_character_states"
+test = "native_character_fights"
 functions = [
     "82BCCCA0", # begins
     "82BCC7B8", # each frame: they come together, the player pushes
@@ -2583,7 +2583,7 @@ functions = [
 name = "States of characters: another way of walking"
 state = "verified"
 files = ["engine/character_acts.cpp"]
-test = "native_character_states"
+test = "native_character_fights"
 functions = [
     "82BD7DE0", # begins
     "82BD8128", # whether they turn first
@@ -2598,7 +2598,7 @@ functions = [
 name = "States of characters: hit, knocked down and standing up"
 state = "verified"
 files = ["engine/character_harm.cpp"]
-test = "native_character_states"
+test = "native_character_fights"
 functions = [
     "82BCE130", # begins
     "82BCDE88", # each frame
