@@ -1,5 +1,6 @@
 #include "map_marks.h"
 
+#include "reach.h"
 #include "doors.h"
 #include "level_steps.h"
 #include "scalar_math.h"
@@ -131,13 +132,8 @@ namespace Native
             if (Is(m, mark, u"SHGame.SHMapComponent_Objective")) // 82ACB898
             {
                 if (ScriptObject* game = GameOf(m, state))
-                {
-                    const uint8_t difficulty = Field<uint8_t>(m, *game, u"SHGameDifficulty");
-                    if (difficulty == 3)
-                        throw NotWritten("how hard the player's settings say that the game is");
-                    if (difficulty == 2)
+                    if (GameDifficulty(m, state, *game) == 2)
                         return 0;
-                }
                 ScriptObject* task = TaskOf(m, mark);
                 return task && StateOf(m, *task) == 0 ? 0 : 1;
             }

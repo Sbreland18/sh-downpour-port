@@ -2136,6 +2136,165 @@ functions = [
 # (8267DF78), and the camera's turn (82B462E8), which stops only at the makers' own camera.
 
 [[subsystem]]
+name = "What is within the player's reach"
+state = "verified"
+files = ["engine/reach.cpp", "engine/offers.cpp", "engine/input_hints.cpp"]
+test = "native_reach"
+functions = [
+    "82B12EC8", # the manager's whole turn in a frame
+    "82B13070", # from where and which way the player looks
+    "82B23B98", # something that is used without asking is used once as long as it stays near
+    "82B126A8", # what the artificial intelligence calls one way to use something
+    "82B1E670", # a special use
+    "82B12810", # a use of the usual kind
+    "82B134A8", # something near, how it can be used, and how good a choice it is
+    "82B534D8", # what is near of the things that can be used; those that are gone leave the list
+    "82B13190", # everything near, and what begins or stops to glow for it
+    "82B13F60", # the key for one way to use something
+    "82B13E00", # the hints for what is chosen
+    "82B13CD8", # nothing is chosen any more
+    "82B13EE0", # the hints go
+    "82B13A10", # another thing is chosen
+    "82B13938", # the best of all
+    "82B14228", # whether things glow as long as they are near is one of the player's settings
+    "82A5A508", # one of the settings of whoever plays
+    "82A651F0", # whoever plays
+    "828FDB48", # one setting by its number
+    "82B67E30", # whether near things glow
+    "82B11378", # one way to use something
+    "82B0D848", # whether nothing of the building is between the eyes and a place
+    "82BF5D38", # what kind of thing something in the bag is
+    "82C33C90", # which pickups glow
+    "82C366E0", # a factory's
+    "82C3C040", # those of a heap
+    "82C3AA30", # whether a weapon can be picked up
+    "82C36400", # what a place for pickups offers
+    "82C3BDF8", # a heap of things
+    "82C3C4C8", # a heap of weapons
+    "82C32F08", # whether somebody can get at a thing that lies there
+    "82C33970", # a thing that lies there
+    "82C3C888", # a place that a level's event graph makes useful
+    "82B2C600", # whether somebody notices a place
+    "82ACE3D0", # for those that have a distance
+    "82B1A418", # whether a place is ahead of somebody, within an angle
+    "82B17A20", # the same for a point that may have an angle and a side of its own
+    "82B11890", # the places where an action can begin
+    "82B14790", # whether something solid is between two places
+    "82B148C0", # whether somebody cannot get to a place where they would begin
+    "82B1D5C0", # keeps only those that can be reached
+    "82B1DFD0", # whether somebody is near enough, in a volume
+    "82B1D9A0", # at a line
+    "82B1DD18", # at a point
+    "82B1DB70", # where it begins if there is no such place
+    "82B1DC28", # at a point
+    "82B1DEC0", # in a volume
+    "82B1D788", # along a line
+    "82B26A10", # whether somebody has one of some things in their hand
+    "82B26A90", # whether the player has pushed the stick forwards for a while
+    "82B14A40", # what is said about something to look at
+    "82B260F0", # a place to use
+    "82B26298", # those who may
+    "82B26510", # a place to use something from the bag at
+    "82B14AD8", # what it needs
+    "82B25630", # something to look at
+    "82B25E58", # a way along something
+    "82B25A28", # a place to hide
+    "82B250C0", # a short text
+    "82B1CA68", # a place where an action begins
+    "82B1CDB0", # the points it is seen by
+    "82B19B48", # the older kind
+    "82B19F58", # its points
+    "82B1ABA8", # whether somebody is near
+    "82B1A5F8", # whether one of them is ahead
+    "82B1AAA0", # where it begins
+    "82B1BEE0", # its simple use
+    "82B19A40", # what that needs
+    "82B1AD40", # to look at something there
+    "82B2C6F8", # only that the player has seen it now
+    "82B2A9A0", # what a door offers
+    "82B27018", # where one stands at it
+    "82B34670", # what it takes to open one
+    "82B27128", # the point to aim at
+    "82B2B818", # a door that is chosen
+    "82B1CCF0", # a place that is chosen
+    "82B19E68", # the older kind
+    "82B0E7F0", # whether such a place glows
+    "82B19F08", # whether it glows when it is near
+    "82B18548", # a smashable thing
+    "82A45B88", # whether a key is one of a gamepad, or stands for one
+    "82A45C28", # whether it is one that moves with the gamepad
+    "82A417C0", # the keys that a name stands for, in one of the sets of such names
+    "82A3E990", # in the one that is in use
+    "82A4AF30", # what is to be pressed for a simple rule
+    "82A4B190", # for the next step of a row
+    "82A4AB30", # for a stick that is rolled
+    "82C67948", # the hint for a rule, the first that a gamepad has a key for
+    "82C67DE0", # whether a key is one of a gamepad
+    "82C66DA8", # whether hints are wanted
+    "82C6BB20", # whether the hints have changed
+    "82C6DE48", # the picture for what the player can do
+    "82C67448", # the hints go to the screen
+    "82C67F78", # if there is a place for them
+    "82AE3420", # one more on the screen
+    "82A4B720", # a copy of them all
+    "82C67708", # a rule has come
+    "82C67778", # rules have gone
+    "82C677F8", # all rules of a layer
+    "82A47548", # every event that one of the rules waits for, once
+    "82A4A498", # a rule as it begins
+    "82A4A4F8", # or ends
+    "82B14BF0", # a glow ends at once
+    "82B14C38", # the same
+    "82B14D48", # the same
+]
+# Not yet: hiding places, edges, things to push or burn, volumes (82C3CF40), an action of its own kind (82B252F0), a short text at a place (82B25168),
+# hints with a picture of their own (82A45C88).
+
+[[subsystem]]
+name = "How pawns walk and fall, and the surface of water"
+state = "verified"
+files = ["engine/pawn_moves.cpp"]
+test = "native_pawn_moves"
+functions = [
+    "82C1C330", # whether something is loose, so that nobody stands on it
+    "82C217D0", # the ground below
+    "82C1C3E8", # a move
+    "82C1DDA8", # along the ground
+    "82C1D8B8", # walking
+    "8268F070", # whether a pawn could crouch there
+    "8249D560", # a place that moves with an actor
+    "82690860", # what gravity does to the speed
+    "826922E8", # along what was hit
+    "82690950", # falling
+    "824A6C70", # whether it is still in the world
+    "8268AAD8", # one way to move
+    "8268A7E8", # all of a pawn's movement in a frame
+    "8268F3D8", # a wall was hit
+    "82690278", # a pawn lands
+    "826907F8", # how it goes on after that
+    "82689AF8", # the greatest speed of a fall
+    "82689B70", # the stream of a volume
+    "82616E48", # PostTouch
+    "824D56F8", # NotifyLanded
+    "82547D28", # where a player goes
+    "82547D48", # where a character goes
+    "825475E0", # NotifyJumpApex
+    "827451B8", # what comes loose when it is touched: refused
+    "82343B80", # a plane through three points
+    "828F07C0", # the surface of water
+    "828EEFA0", # its sides
+    "828F2070", # a line through it
+    "828EE900", # the same in its own space
+    "828F2110", # a box in it
+    "828EED88", # the same in its own space
+    "825AF038", # SetNetUpdateTime
+    "828F17D0", # a push for the water; the waves are not written
+    "82A53488", # Reset of an action
+    "82A613B0", # the same
+    "82A86130", # DoAction, as long as there is no action
+]
+
+[[subsystem]]
 name = "What the game counts"
 state = "verified"
 files = ["engine/statistics.cpp"]

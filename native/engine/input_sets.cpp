@@ -2,6 +2,8 @@
 
 #include "sequences.h"
 
+#include <algorithm>
+
 namespace Native
 {
     using Steps::As, Steps::At, Steps::Is;
@@ -185,6 +187,42 @@ namespace Native
             AddKeys(m, layer, set);
         }
 
+        // Function 356, 82A47548: every event that one of the rules waits for, once
+        void GatherEvents(ScriptMachine& m, ScriptObject& layer)
+        {
+            Clear(m, layer, u"AggregatedAcceptableEvents");
+            const ObjectVariable& element = ElementOf(m, layer, u"AggregatedAcceptableEvents");
+            ScriptArray& all = Field<ScriptArray>(m, layer, u"AggregatedAcceptableEvents");
+            const ScriptArray& rules = Field<ScriptArray>(m, layer, u"Rules");
+            for (int32_t i = 0; i < rules.count; i++)
+                if (ScriptObject* rule = m.Use(At(rules, i)))
+                {
+                    const ScriptArray& events = Field<ScriptArray>(m, *rule, u"AcceptableEvents");
+                    for (int32_t k = 0; k < events.count; k++)
+                        if (std::find(all.data, all.data + all.count, events.data[k]) == all.data + all.count)
+                        {
+                            InsertInArray(element, all, all.count, 1);
+                            all.data[all.count - 1] = events.data[k];
+                        }
+                }
+        }
+
+        // Tells everybody in a list of delegates about an object.
+        void Tell(ScriptMachine& m, ScriptObject& layer, const char16_t* list, ScriptObject& about)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, layer, list);
+            for (int32_t i = 0, count = all.count; i < count; i++)
+            {
+                const ScriptDelegate one = reinterpret_cast<const ScriptDelegate*>(all.data)[i];
+                if (IsNone(one.function) || !one.object || IsLeaving(m, *m.Use(one.object)))
+                    continue;
+                const ScriptFunction* const f = m.FindFunction(*one.object, one.function);
+                if (!f || f->parameters.empty())
+                    throw ScriptError("something to call that is not there");
+                m.Event(*one.object, *f, [&](std::byte* values) { *reinterpret_cast<ScriptObject**>(values + f->parameters[0]->offset) = &about; });
+            }
+        }
+
         // Function 312, 82A42300 and, with rules, 82A47370
         void RenewLayer(ScriptMachine& m, ScriptObject& layer)
         {
@@ -195,19 +233,13 @@ namespace Native
             ChooseSet(m, layer);
             AddSet(m, layer, Inside(m, layer, u"ActiveCommandSet"));
             const bool rules = Is(m, layer, u"OurGameInput.InputLayer_Rules");
-            if (rules) // function 356, 82A47548
-            {
-                if (Field<ScriptArray>(m, layer, u"Rules").count)
-                    throw NotWritten("an input layer with rules at work");
-                Clear(m, layer, u"AggregatedAcceptableEvents");
-            }
+            if (rules)
+                GatherEvents(m, layer);
             Field<bool>(m, layer, u"bIsDirty") = false;
-            if (rules && !on) // function 384, 82A476F8
-            {
-                if (Field<ScriptArray>(m, layer, u"RulesRemovedDelegates").count)
-                    throw NotWritten("telling that an input layer's rules are gone");
-                Clear(m, layer, u"ActiveAliases");
-            }
+            if (rules && !on)
+                RemoveRules(m, layer);
+            else if (rules && Field<ScriptArray>(m, layer, u"Rules").count)
+                Field<ScriptName>(m, layer, u"LastAlias") = {}, Field<uint8_t>(m, layer, u"LastEvent") = 1;
         }
 
         // 82A43538: whether the keys that are held have to be let go
@@ -355,6 +387,37 @@ namespace Native
     {
         ScriptObject* layer = LayerOf(m, InputOfController(m, controller), name);
         return layer ? Inside(m, *layer, u"ActiveCommandSet").Get<ScriptName>(u"Name") : ScriptName{};
+    }
+
+    ScriptObject* LayerOfInput(ScriptMachine& m, ScriptObject* input, ScriptName name) { return LayerOf(m, input, name); }
+
+    void AddRule(ScriptMachine& m, ScriptObject& layer, ScriptObject& rule)
+    {
+        ScriptArray& rules = Field<ScriptArray>(m, layer, u"Rules");
+        if (rules.count == 0)
+            HasChanged(m, layer);
+        InsertInArray(ElementOf(m, layer, u"Rules"), rules, rules.count, 1);
+        reinterpret_cast<ScriptObject**>(rules.data)[rules.count - 1] = &rule;
+        ScriptObject& usual = *m.DefaultObject(m.World().Refer(rule.type->id.package, rule.type->id.object)); // function 320 of a rule, 82A4A498
+        Field<ScriptObject*>(m, rule, u"Owner") = &layer;
+        Field<uint8_t>(m, rule, u"State") = Field<uint8_t>(m, usual, u"State");
+        Field<uint8_t>(m, rule, u"Result") = Field<uint8_t>(m, usual, u"Result");
+        Field<float>(m, rule, u"ElapsedTime") = Field<float>(m, usual, u"ElapsedTime");
+        Tell(m, layer, u"RuleAddedDelegates", rule);
+    }
+
+    void RemoveRules(ScriptMachine& m, ScriptObject& layer)
+    {
+        Tell(m, layer, u"RulesRemovedDelegates", layer);
+        Clear(m, layer, u"ActiveAliases");
+        const ScriptArray& rules = Field<ScriptArray>(m, layer, u"Rules");
+        for (int32_t i = 0; i < rules.count; i++)
+            if (ScriptObject* rule = m.Use(At(rules, i))) // function 324 of a rule, 82A4A4F8
+            {
+                Clear(m, *rule, u"RuleStateDelegates");
+                Field<ScriptObject*>(m, *rule, u"Owner") = nullptr;
+            }
+        Clear(m, layer, u"Rules");
     }
 
     void ActivateCommandSetStep(ScriptMachine& m, ScriptObject& op)

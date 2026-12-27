@@ -649,8 +649,8 @@ namespace Native
             return { Dot(Order::YXZ, Row(at, 0), from), Dot(Order::YXZ, Row(at, 1), from), Dot(Order::YXZ, Row(at, 2), from) };
         }
 
-        // 82350D58: a line through a box around the middle
-        bool LineThroughBox(const Vector& half, const Vector& start, const Vector& end, ShapeHit& hit)
+        // 82350D58
+        bool ThroughBox(const Vector& half, const Vector& start, const Vector& end, ShapeHit& hit)
         {
             const Vector way = end - start;
             bool inside = true;
@@ -710,7 +710,7 @@ namespace Native
             const Vector from = Inside(at, start), to = Inside(at, end);
             if (IsZero(extent))
             {
-                if (!LineThroughBox(half, from, to, hit))
+                if (!ThroughBox(half, from, to, hit))
                     return false;
                 hit.normal = Turn(at, hit.normal, Order::ZYX, Order::XZY, Order::XZY);
                 hit.place = Put(at, hit.place, Order::YXZ, Order::XZY, Order::XZY);
@@ -1115,4 +1115,6 @@ namespace Native
         });
         return found;
     }
+
+    bool LineThroughBox(const Vector& half, const Vector& start, const Vector& end, ShapeHit& hit) { return ThroughBox(half, start, end, hit); }
 }

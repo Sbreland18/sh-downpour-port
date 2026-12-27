@@ -91,11 +91,11 @@ namespace Native
         std::u16string PackageOf(const ScriptObject& o) { return Folded(o.path.substr(0, o.path.find(u'.'))); }
 
         // 82766A70: that of the level whose surroundings count, which another may bring along
-        ScriptObject& LevelInfo(ScriptMachine& m, const EngineState& state)
+        ScriptObject& InfoOf(ScriptMachine& m, const EngineState& state)
         {
             ScriptObject* info = Steps::WorldInfo(state);
             if (!info)
-                throw ScriptError("light in a world without a level");
+                throw ScriptError("a world without a level");
             const ScriptArray& more = Field<ScriptArray>(m, *info, u"StreamingLevels");
             ScriptObject* first = more.count > 0 ? reinterpret_cast<ScriptObject**>(more.data)[0] : nullptr;
             ScriptObject* loaded = first ? Field<ScriptObject*>(m, *first, u"LoadedLevel") : nullptr;
@@ -563,6 +563,8 @@ namespace Native
             s.strongest.all = s.strongest.all * old + s.strongest_new.all * turned;
         }
     }
+
+    ScriptObject& LevelInfo(ScriptMachine& m, const EngineState& state) { return InfoOf(m, state); }
 
     ColourWaves StoredLightAt(ScriptMachine& m, const EngineState& state, const StoredLight& stored, const Vector& at, bool for_people, float& weight)
     {

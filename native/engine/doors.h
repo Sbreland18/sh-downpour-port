@@ -15,5 +15,11 @@ namespace Native
     int32_t PictureOfDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, bool even_not_used);
     Vector IconOfDoor(ScriptMachine& m, const EngineState& state, ScriptObject& door); // 82B29CE8
 
+    // 82B2A7B8: where its middle is, for whoever wants to use it
+    Vector MiddleOfDoor(ScriptMachine& m, const EngineState& state, ScriptObject& door);
+    bool DoorOpensToMin(ScriptMachine& m, ScriptObject& door, ScriptObject* person);                           // 82B27AA8: whether to the side away from somebody
+    bool IsAtDoorHandle(ScriptMachine& m, const EngineState& state, ScriptObject& door, const Vector& who);    // 82B29F00: near enough to it to close the door
+    uint8_t SideToCloseDoor(ScriptMachine& m, ScriptObject& door, ScriptObject* person);                       // 82B2A6A8, of ECloseDefinition
+
     void RegisterDoors(ScriptMachine& machine, EngineState& state);
 }

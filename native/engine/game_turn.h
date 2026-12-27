@@ -11,6 +11,15 @@ namespace Native
     void EndGameTurn(ScriptMachine& m, EngineState& state, ScriptObject& game, float seconds, bool ticked);
 
     void TickTouched(ScriptMachine& m, EngineState& state, float seconds); // 82B16118: what glows because it can be used
+    // How something shows that it can be used: as long as it is near, when it is the one that would be used, or as a weapon wears out
+    enum class Glow
+    {
+        Near,
+        Chosen,
+        WornOut,
+    };
+    void StartGlow(ScriptMachine& m, ScriptObject& touched, ScriptObject& what, ScriptObject* who, Glow how); // 82B15D10
+    void EndGlow(ScriptMachine& m, ScriptObject& touched, const ScriptObject* what, bool at_once);            // 82B16048
     void FinishTurn(ScriptMachine& m, EngineState& state);                 // 82B95880, without what is done for every actor
     void TickAction(ScriptMachine& m, ScriptObject& place, float seconds); // 82B1C8C8: an action (SHGame.ActionPoint2) in use
 }

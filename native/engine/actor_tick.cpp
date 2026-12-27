@@ -5,6 +5,7 @@
 #include "films.h"
 #include "fields.h"
 #include "game_turn.h"
+#include "pawn_moves.h"
 #include "player_turn.h"
 #include "sequences.h"
 
@@ -154,29 +155,40 @@ namespace Native
         }
     }
 
-    namespace
+    void Interpolate(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
     {
-        // 82696928 (function 568)
-        void Interpolate(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+        bool moved = false;
+        if (!Steps::MoveByFilm(m, state, actor, seconds, moved))
+            Field<Vector>(m, actor, u"Velocity") = {};
+        bool& moving = Field<bool>(m, actor, u"bIsMoving");
+        if (moving && !moved)
         {
-            bool moved = false;
-            if (!Steps::MoveByFilm(m, state, actor, seconds, moved))
-                Field<Vector>(m, actor, u"Velocity") = {};
-            bool& moving = Field<bool>(m, actor, u"bIsMoving");
-            if (moving && !moved)
-            {
-                MarkActor(m, state, actor, Change::Place); // 824AB558, 8271BB58
-                if (!Gone(m, actor) && !actor.pending_kill && !actor.is_template)
-                    UpdateActorComponents(m, state, actor);
-            }
-            moving = moved;
+            MarkActor(m, state, actor, Change::Place); // 824AB558, 8271BB58
+            if (!Gone(m, actor) && !actor.pending_kill && !actor.is_template)
+                UpdateActorComponents(m, state, actor);
         }
+        moving = moved;
+    }
+
+    void TellOfTouch(ScriptMachine& m, ScriptObject& actor)
+    {
+        if (!Field<ScriptObject*>(m, actor, u"PendingTouch"))
+            return;
+        m.Event(*Field<ScriptObject*>(m, actor, u"PendingTouch"), u"PostTouch", &actor); // 82616E48
+        ScriptObject*& touched = Field<ScriptObject*>(m, actor, u"PendingTouch");
+        if (!touched)
+            return;
+        ScriptObject* const told = touched;
+        touched = Field<ScriptObject*>(m, *told, u"PendingTouch");
+        Field<ScriptObject*>(m, *told, u"PendingTouch") = nullptr;
     }
 
     // 8268A568
     void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
     {
-        Refuse(m, actor, { u"Engine.Pawn", u"GameFramework.GameCrowdAgent" }, "moving a pawn");
+        Refuse(m, actor, { u"GameFramework.GameCrowdAgent" }, "moving somebody in a crowd");
+        if (Is(m, actor, u"Engine.Pawn"))
+            return PerformPawnPhysics(m, state, actor, seconds);
         if (!Field<ScriptObject*>(m, actor, u"PhysicsVolume"))
             AfterMove(m, state, actor);
         const uint8_t physics = Field<uint8_t>(m, actor, u"Physics");
@@ -185,8 +197,8 @@ namespace Native
         if (physics != kInterpolating)
             throw NotWritten("moving an actor by physics");
         Interpolate(m, state, actor, seconds);
-        if (!Gone(m, actor) && Field<ScriptObject*>(m, actor, u"PendingTouch"))
-            throw NotWritten("an actor that is to be told of a touch later");
+        if (!Gone(m, actor))
+            TellOfTouch(m, actor);
     }
 
     namespace

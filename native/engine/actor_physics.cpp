@@ -47,7 +47,7 @@ namespace Native
     }
 
     // 8268A2E0, 8268AA88, 8275AB10
-    void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to)
+    void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to, ScriptObject* floor, const Vector& normal)
     {
         uint8_t& physics = Field<uint8_t>(m, actor, u"Physics");
         const uint8_t before = physics;
@@ -61,7 +61,12 @@ namespace Native
             return;
         physics = to;
         if (to == kNone || to == kWalking || to == kRotating || to == kSpider)
-            FindBase(m, state, actor);
+        {
+            if (!floor || Ignores(m, *floor, actor))
+                FindBase(m, state, actor);
+            else if (Field<ScriptObject*>(m, actor, u"Base") != floor)
+                SetBase(m, actor, floor, normal, nullptr, {}, true);
+        }
         else if (to != kInterpolating && Field<ScriptObject*>(m, actor, u"Base"))
             SetBase(m, actor, nullptr, { 0.0f, 0.0f, 1.0f }, nullptr, {}, true);
         if (physics == kNone || physics == kRotating)
@@ -148,6 +153,10 @@ namespace Native
     void RegisterPhysics(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.Actor.SetPhysics", [&state](NativeCall& call) { SetPhysics(call.machine, state, *call.self, call.Get<uint8_t>(0)); }); // 82689910
+        machine.Register(u"Engine.Actor.SetNetUpdateTime", [](NativeCall& call) { Field<float>(call.machine, *call.self, u"NetUpdateTime") = call.Get<float>(0); }); // 825AF038
+        machine.Register(u"Engine.FluidSurfaceComponent.ApplyForce", [&state](NativeCall& call) { // 828F17D0 keeps it for the waves, which are not written yet
+            state.water_pushes.push_back({ call.self, call.Get<Vector>(0), call.Get<float>(1), call.Get<float>(2), call.Get<bool>(3) });
+        });
         machine.Register(u"Engine.Actor.SetBase", [](NativeCall& call) { // 826BEAB8
             SetBase(call.machine, *call.self, call.Get<ScriptObject*>(0), call.Get(1, Vector{ 0.0f, 0.0f, 1.0f }), call.Get<ScriptObject*>(2), call.Get<ScriptName>(3), true);
         });

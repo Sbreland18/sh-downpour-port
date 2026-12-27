@@ -57,6 +57,7 @@ namespace Native
 
     bool Pushes(ScriptMachine& m, ScriptObject& actor);                                               // 824D5650: whether it pushes others out of its way
     bool Stops(ScriptMachine& m, ScriptObject& a, ScriptObject& b, ScriptObject* component); // 824A88A8: whether `b`, met at `component`, stops `a`
+    bool Ignores(ScriptMachine& m, ScriptObject& a, ScriptObject& other);                          // function 368: whether `other` is never in the way of `a`
     bool StandsOn(ScriptMachine& m, ScriptObject* actor, const ScriptObject* base);                    // itself, or through others
 
     // One component alone. False if the line passes it.
@@ -66,6 +67,7 @@ namespace Native
 
     // 824A5F48 and its versions for pawns and the marks of the ways
     void BoundingCylinder(ScriptMachine& m, ScriptObject& actor, float& radius, float& height);
+    void ActorBox(ScriptMachine& m, ScriptObject& actor, Vector& low, Vector& high); // 824A6B10: around all its components that collide; a point at 0 if there are none
     Vector ActorExtent(ScriptMachine& m, ScriptObject& actor); // 824A5EB0
 
     // The rest of the title's movement: numbers for MoveActor.
@@ -80,6 +82,8 @@ namespace Native
     bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, uint32_t flags, LineHit& hit);
     bool PutActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to, bool anywhere, bool carried); // 825F88E8
     bool SlideActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way);                            // 82689D00, MoveSmooth
+
+    void AlongTwoWalls(const Vector& direction, Vector& way, const Vector& normal, const Vector& first, float time);           // 826722B0
 
     // placing.cpp
     bool FindSpot(ScriptMachine& m, EngineState& state, const Vector& extent, Vector& place, bool complex); // 825F8528: a free place close by

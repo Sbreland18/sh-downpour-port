@@ -48,6 +48,7 @@ namespace
                               c.Variable(Op::FinalFunction, switched).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing);
                           }).object });
         m.PutName(m.Data(build.AddClass("Actor", root, own, events, 0, "None", actor).defaults), "None");
+        t.Class("GameEngine", root, { t.Things("GamePlayers") });
         t.Class("WorldInfo", actor, { Flag("bBegunPlay"), One("Game", root), One("ControllerList", root), One("PawnList", root) });
         t.Class("Volume", actor, {}), t.Class("Camera", actor, {}), t.Class("SceneCapture2DActor", actor, { One("SceneCapture", root) }), t.Class("CameraActor", actor, { Real("FOVAngle") });
         t.Class("Pawn", actor, { One("Controller", root), One("NextPawn", root), One("Mesh", root), Whole("Health") });
@@ -489,8 +490,9 @@ int main()
             const auto harder = shown(goal);
             Expect(fresh == std::pair(&picture, true) && later == std::pair(&other, true) && over == std::pair(&other, false) && harder.first == &picture, "a task's mark shows how far it is, but not if the game is hard");
             hard = 3;
-            Expect(refused([&] { shown(goal); }), "how hard the player's settings say is not written");
-            hard = 0;
+            state.engine = &make(u"Engine.GameEngine");
+            Expect(shown(goal) == std::pair(&other, false), "without settings the game is as usual");
+            state.engine = nullptr, hard = 0;
             const auto intact = shown(crack);
             byte(crate, u"State") = 2;
             Expect(intact.first == &picture && shown(crack).first == &other, "something broken has another picture");

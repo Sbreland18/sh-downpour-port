@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace Native
 {
@@ -152,6 +153,54 @@ namespace Native
             }
             else if (Field<bool>(m, glow, u"m_Pickable"))
                 SetColour(m, glow, u"codeHighlighting2", { 1.0f, 1.0f, 1.0f, 0.0f });
+        }
+
+        // Function 288, not at once: it fades. 82B14DC0
+        void FadeGlow(ScriptMachine& m, ScriptObject& glow)
+        {
+            if (!Pulsates(m, glow))
+                return StopGlow(m, glow);
+            Field<bool>(m, glow, u"m_Pulsate") = false;
+            if (int32_t& phase = Field<int32_t>(m, glow, u"m_Phase"); phase == 0)
+            {
+                float& time = Field<float>(m, glow, u"m_Time");
+                time = Field<float>(m, glow, u"m_Duration") - time;
+                phase = 1;
+            }
+        }
+
+        // Function 296: the one before shows again. 82B14FB8, 82B14D28
+        void ResumeGlow(ScriptMachine& m, ScriptObject& glow)
+        {
+            if (Pulsates(m, glow))
+                ShowGlow(m, glow);
+            else
+                TickGlow(m, glow, 0.0f);
+        }
+
+        // Function 284: 82B14BF0, 82B14C38, 82B14D48
+        void BeginGlow(ScriptMachine& m, ScriptObject& glow, ScriptObject& what, ScriptObject& who, const std::vector<ScriptObject*>& materials)
+        {
+            Field<ScriptObject*>(m, glow, u"m_Instigator") = &who;
+            ScriptArray& own = Field<ScriptArray>(m, glow, u"m_Materials");
+            ResizeArray(ElementOf(m, glow, u"m_Materials"), own, int32_t(materials.size()));
+            std::copy(materials.begin(), materials.end(), reinterpret_cast<ScriptObject**>(own.data));
+            Field<bool>(m, glow, u"m_Active") = true;
+            if (!Pulsates(m, glow))
+            {
+                Field<ScriptObject*>(m, glow, u"m_Target") = &what;
+                Field<float>(m, glow, u"m_SqrDist") = 490000.0f;
+                Field<bool>(m, glow, u"m_Pickable") = true;
+                SetColour(m, glow, u"codeHighlighting2", { 0.5f, 0.8f, 1.0f, 0.8f });
+                return;
+            }
+            if (int32_t& phase = Field<int32_t>(m, glow, u"m_Phase"); phase == 1) // from as bright as it is now
+            {
+                float& time = Field<float>(m, glow, u"m_Time");
+                time = Field<float>(m, glow, u"m_Duration") - time;
+                phase = 0;
+            }
+            Field<bool>(m, glow, u"m_Pulsate") = true;
         }
 
         // Function 512 of a mesh: how many parts with a material each it has
@@ -303,6 +352,62 @@ namespace Native
                 TidyLists(m, *state.entities);
     }
 
+    void StartGlow(ScriptMachine& m, ScriptObject& touched, ScriptObject& what, ScriptObject* who, Glow how)
+    {
+        const ScriptArray& people = Field<ScriptArray>(m, touched, u"m_Instigators");
+        if (!who || !Is(m, *who, u"SHGame.SHPawn") || !std::ranges::count(std::span(reinterpret_cast<ScriptObject**>(people.data), size_t(people.count)), who))
+            return;
+        const ScriptArray& all = Field<ScriptArray>(m, touched, u"m_Actors");
+        for (int32_t i = 0; i < all.count; i++)
+        {
+            const Members one = InList(m, touched, u"m_Actors", all, i);
+            if (one.Get<ScriptObject*>(u"m_Actor") != &what)
+                continue;
+            const ScriptArray& used = one.Get<ScriptArray>(u"m_Components");
+            if (used.count == 0)
+                return;
+            std::vector<ScriptObject*> materials;
+            for (int32_t k = used.count; k-- > 0;)
+            {
+                const ScriptArray& own = InList(m, touched, u"m_Meshes", Field<ScriptArray>(m, touched, u"m_Meshes"), reinterpret_cast<const int32_t*>(used.data)[k]).Get<ScriptArray>(u"m_Materials");
+                for (int32_t j = 0; j < own.count; j++)
+                    materials.push_back(At(own, j));
+            }
+            const char16_t* const cls = how == Glow::Near ? u"SHGame.SHInteractionEffect_EnvironmentHighlighting" : how == Glow::Chosen ? u"SHGame.SHInteractionEffect_InteractionSelection" : u"SHGame.SHInteractionEffect_WeaponWearOut";
+            ScriptObject*& glow = one.Get<ScriptObject*>(u"m_Effect");
+            if (glow && Is(m, *glow, cls))
+                return BeginGlow(m, *glow, what, *who, materials);
+            ScriptObject* const made = m.MakeObject(m.Program().Find(cls), &touched, {}, nullptr);
+            if (!made)
+                throw ScriptError("a glow that cannot be made");
+            BeginGlow(m, *made, what, *who, materials);
+            Field<ScriptObject*>(m, *made, u"m_PrevEffect") = glow;
+            glow = made;
+            return;
+        }
+    }
+
+    void EndGlow(ScriptMachine& m, ScriptObject& touched, const ScriptObject* what, bool at_once)
+    {
+        const ScriptArray& all = Field<ScriptArray>(m, touched, u"m_Actors");
+        for (int32_t i = 0; i < all.count; i++)
+        {
+            const Members one = InList(m, touched, u"m_Actors", all, i);
+            if (one.Get<ScriptObject*>(u"m_Actor") != what)
+                continue;
+            ScriptObject*& glow = one.Get<ScriptObject*>(u"m_Effect");
+            if (!glow)
+                return;
+            if (!at_once)
+                return FadeGlow(m, *m.Use(glow));
+            StopGlow(m, *m.Use(glow));
+            glow = Field<ScriptObject*>(m, *glow, u"m_PrevEffect");
+            if (glow)
+                ResumeGlow(m, *m.Use(glow));
+            return;
+        }
+    }
+
     void TickTouched(ScriptMachine& m, EngineState& state, float seconds)
     {
         if (!state.touched)
@@ -320,10 +425,8 @@ namespace Native
             if (glow && !Field<bool>(m, *m.Use(glow), u"m_Active")) // the one before it shows again
             {
                 glow = Field<ScriptObject*>(m, *glow, u"m_PrevEffect");
-                if (glow && Pulsates(m, *m.Use(glow)))
-                    ShowGlow(m, *glow);
-                else if (glow)
-                    TickGlow(m, *glow, 0.0f);
+                if (glow)
+                    ResumeGlow(m, *m.Use(glow));
             }
             if (glow)
                 TickGlow(m, *glow, seconds);

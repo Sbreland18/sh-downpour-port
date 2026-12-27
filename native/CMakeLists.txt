@@ -37,7 +37,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/statistics.cpp engine/weather.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/offers.cpp engine/statistics.cpp engine/weather.cpp
     engine/solid_bodies.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -140,6 +140,12 @@ add_test(NAME native_thinking COMMAND NativeThinkingTest)
 add_executable(NativePlayerTurnTest engine/player_turn_test.cpp)
 target_link_libraries(NativePlayerTurnTest PRIVATE DownpourNative)
 add_test(NAME native_player_turn COMMAND NativePlayerTurnTest)
+add_executable(NativeReachTest engine/reach_test.cpp)
+target_link_libraries(NativeReachTest PRIVATE DownpourNative)
+add_test(NAME native_reach COMMAND NativeReachTest)
+add_executable(NativePawnMovesTest engine/pawn_moves_test.cpp)
+target_link_libraries(NativePawnMovesTest PRIVATE DownpourNative)
+add_test(NAME native_pawn_moves COMMAND NativePawnMovesTest)
 add_executable(NativeSolidWorldTest engine/solid_world_test.cpp)
 target_link_libraries(NativeSolidWorldTest PRIVATE DownpourNative)
 add_test(NAME native_solid_world COMMAND NativeSolidWorldTest)

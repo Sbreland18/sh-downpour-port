@@ -1,5 +1,6 @@
 #include "level_steps.h"
 #include "player_camera.h"
+#include "reach.h"
 #include "teleport.h"
 #include "components.h"
 #include "scalar_math.h"
@@ -514,14 +515,8 @@ namespace Native
         case 0x82C0CE90: // GetDifficulty
         {
             ScriptObject* game = As(m, Field<ScriptObject*>(m, *WorldInfo(state), u"Game"), u"SHGame.SHGameInfo");
-            const auto difficulty = [&](const char16_t* which) { // 82B67528, 82B67658
-                const int32_t value = game ? Field<uint8_t>(m, *game, which) : 0;
-                if (value == 3)
-                    throw NotWritten("how hard the player's settings say that the game is");
-                return value;
-            };
-            Field<int32_t>(m, op, u"AdventureDifficulty") = difficulty(u"SHAdventureDifficulty");
-            Field<int32_t>(m, op, u"GameDifficulty") = difficulty(u"SHGameDifficulty");
+            Field<int32_t>(m, op, u"AdventureDifficulty") = game ? AdventureDifficulty(m, state, *game) : 0;
+            Field<int32_t>(m, op, u"GameDifficulty") = game ? GameDifficulty(m, state, *game) : 0;
             CallTargets(m, state, op);
             return true;
         }

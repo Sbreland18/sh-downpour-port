@@ -744,7 +744,8 @@ int main()
             in(info, u"Game") = &game, byte(game, u"SHAdventureDifficulty") = 1, byte(game, u"SHGameDifficulty") = 2, level(op, 0x82C0CE90);
             Expect(none && whole(op, u"AdventureDifficulty") == 1 && whole(op, u"GameDifficulty") == 2, "how hard the game is");
             byte(game, u"SHGameDifficulty") = 3;
-            Expect(refused([&] { level(op, 0x82C0CE90); }) == Refusal::NotWritten, "from the settings it is not written");
+            level(op, 0x82C0CE90);
+            Expect(whole(op, u"GameDifficulty") == 1, "without settings it is as usual");
             ScriptObject &part = step(u"SHGame.ActiveComponent", 1, 2), &spot = make(u"SHGame.ActionPoint2");
             whole(spot, u"m_ActiveCompIndex") = 2, put(part, u"Targets", { &spot }), level(part, 0x82C12F38);
             const bool one = whole(part, u"m_CompIndex") == 2 && fired(part) == "10";

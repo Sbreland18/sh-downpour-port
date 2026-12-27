@@ -611,22 +611,36 @@ namespace Native
         return IsOpen(m, door) ? 2 : LockOf(m, door) == kLocked ? 3 : IsImpassable(m, door) ? 4 : used;
     }
 
-    Vector IconOfDoor(ScriptMachine& m, const EngineState& state, ScriptObject& door)
+    Vector MiddleOfDoor(ScriptMachine& m, const EngineState& state, ScriptObject& door)
     {
         ScriptObject* const component = MeshOf(m, door);
         if (!component)
             throw NotWritten("the place of a door without a mesh");
         ScriptObject* const mesh = Field<ScriptObject*>(m, *component, u"SkeletalMesh");
-        if (ScriptObject* icon = SocketNamed(m, mesh, u"DoorIcon"))
-        {
-            const Vector &at = Field<Vector>(m, door, u"Location"), &centre = Field<Vector>(m, door, u"DirCenter");
-            const float out = Field<Vector>(m, *icon, u"RelativeLocation").y;
-            return { at.x + -centre.x * out, at.y + -centre.y * out, at.z + -centre.z * out };
-        }
-        if (ScriptObject* middle = SocketNamed(m, mesh, u"DoorSocketCenter")) // 82B2A7B8
-            return BesideDoor(m, state, *component, Field<Vector>(m, *middle, u"RelativeLocation"));
+        for (const char16_t* name : { u"DoorIcon", u"DoorSocketCenter" })
+            if (ScriptObject* point = SocketNamed(m, mesh, name))
+                return BesideDoor(m, state, *component, Field<Vector>(m, *point, u"RelativeLocation"));
         const Matrix bone = BoneInWorld(m, *component, Field<int32_t>(m, door, u"DoorBoneIndex"));
         return { bone.m[3][0], bone.m[3][1], bone.m[3][2] };
+    }
+
+    Vector IconOfDoor(ScriptMachine& m, const EngineState& state, ScriptObject& door)
+    {
+        ScriptObject* const component = MeshOf(m, door);
+        ScriptObject* const icon = component ? SocketNamed(m, Field<ScriptObject*>(m, *component, u"SkeletalMesh"), u"DoorIcon") : nullptr;
+        if (!icon)
+            return MiddleOfDoor(m, state, door);
+        const Vector &at = Field<Vector>(m, door, u"Location"), &centre = Field<Vector>(m, door, u"DirCenter");
+        const float out = Field<Vector>(m, *icon, u"RelativeLocation").y;
+        return { at.x + -centre.x * out, at.y + -centre.y * out, at.z + -centre.z * out };
+    }
+
+    bool DoorOpensToMin(ScriptMachine& m, ScriptObject& door, ScriptObject* person) { return OpensToMin(m, door, person); }
+    bool IsAtDoorHandle(ScriptMachine& m, const EngineState& state, ScriptObject& door, const Vector& who) { return IsAtHandle(m, state, door, who); }
+    uint8_t SideToCloseDoor(ScriptMachine& m, ScriptObject& door, ScriptObject* person)
+    {
+        const bool to_min = OpensToMin(m, door, person);
+        return Field<bool>(m, door, u"OpenToMin") ? (to_min ? 4 : 1) : (to_min ? 2 : 3);
     }
 
     void RegisterDoors(ScriptMachine& machine, EngineState& state)
@@ -647,10 +661,7 @@ namespace Native
         add(u"ShouldOpenToMin", [](NativeCall& call, ScriptMachine& m, EngineState&, ScriptObject& door) { call.Return(OpensToMin(m, door, call.Get<ScriptObject*>(0))); });
         add(u"SetAnimationProgress", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& door) { Go(m, s, door, call.Get<float>(0), call.Get(1, false), call.Get(2, false)); });
         add(u"GetAnimationProgress", [](NativeCall& call, ScriptMachine& m, EngineState&, ScriptObject& door) { call.Return(float(Field<float>(m, door, u"AnimationProgress"))); }); // 82B27958
-        add(u"GetCloseDefinition", [](NativeCall& call, ScriptMachine& m, EngineState&, ScriptObject& door) { // 82B2A6A8: from which side it is closed
-            const bool to_min = OpensToMin(m, door, call.Get<ScriptObject*>(0));
-            call.Return(uint8_t(Field<bool>(m, door, u"OpenToMin") ? (to_min ? 4 : 1) : (to_min ? 2 : 3)));
-        });
+        add(u"GetCloseDefinition", [](NativeCall& call, ScriptMachine& m, EngineState&, ScriptObject& door) { call.Return(SideToCloseDoor(m, door, call.Get<ScriptObject*>(0))); });
         add(u"Save", [](NativeCall& call, ScriptMachine& m, EngineState&, ScriptObject& door) { Save(m, door, call.Get<ScriptObject*>(0)); });
         add(u"Load", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& door) { Load(m, s, door, call.Get<ScriptObject*>(0)); });
         // VERIFIED_NOOP: 82A0BD40 is a single blr.

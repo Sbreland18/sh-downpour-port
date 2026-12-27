@@ -22,8 +22,8 @@ namespace Native
         bool IsZero(const Vector& v) { return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f; }
         float Limited(float t) { return t < 0.0f ? 0.0f : t < 1.0f ? t : 1.0f; }
 
-        // Function 368 of an actor: 824A8A40, 824A8A98, 824A8AD0, 824A8B40, 824A8C00, 82C19FA8, 82B31240, 82B48D30
-        bool Ignores(ScriptMachine& m, ScriptObject& a, ScriptObject& other)
+        // 824A8A40, 824A8A98, 824A8AD0, 824A8B40, 824A8C00, 82C19FA8, 82B31240, 82B48D30
+        bool IgnoresOther(ScriptMachine& m, ScriptObject& a, ScriptObject& other)
         {
             if (Is(m, a, u"Engine.BlockingVolume") && !Is(m, a, u"GameFramework.GameCameraBlockingVolume"))
                 return Is(m, other, u"Engine.Projectile");
@@ -74,6 +74,8 @@ namespace Native
             return is(u"Engine.Projectile") && !Field<bool>(m, a, u"bBlockedByInstigator") && Field<ScriptObject*>(m, a, u"Instigator") == &other;
         }
     }
+
+    bool Ignores(ScriptMachine& m, ScriptObject& a, ScriptObject& other) { return IgnoresOther(m, a, other); }
 
     bool Pushes(ScriptMachine& m, ScriptObject& a)
     {
@@ -715,6 +717,7 @@ namespace Native
             Brush,
             Ground,
             Bones,
+            Water,
             Other,
         };
         Shape ShapeOf(ScriptMachine& m, ScriptObject& component)
@@ -727,7 +730,9 @@ namespace Native
                 return Shape::Ground;
             if (Is(m, component, u"Engine.SkeletalMeshComponent"))
                 return Shape::Bones;
-            for (const char16_t* own : { u"Engine.FracturedStaticMeshComponent", u"Engine.InstancedStaticMeshComponent", u"Engine.FluidSurfaceComponent",
+            if (Is(m, component, u"Engine.FluidSurfaceComponent"))
+                return Shape::Water;
+            for (const char16_t* own : { u"Engine.FracturedStaticMeshComponent", u"Engine.InstancedStaticMeshComponent",
                                          u"Engine.ModelComponent", u"Engine.LandscapeHeightfieldCollisionComponent", u"Engine.ApexStaticDestructibleComponent" })
                 if (Is(m, component, own))
                     return Shape::Other;
@@ -759,6 +764,142 @@ namespace Native
                 material = Is(m, *material, u"Engine.MaterialInstance") ? Field<ScriptObject*>(m, *material, u"Parent") : nullptr;
             }
             return nullptr;
+        }
+
+        // The surface of water, a flat piece: where it is, and what bounds it.
+        struct Plane
+        {
+            Vector normal;
+            float at = 0;
+        };
+        struct WaterSurface
+        {
+            Matrix from_world;
+            Vector half;
+            Plane top;
+            std::array<Plane, 4> sides;
+        };
+        WaterSurface SurfaceOf(ScriptMachine& m, ScriptObject& water) // 828F07C0, 828EEFA0
+        {
+            constexpr float kLeast = 0x1.5798eep-27f; // 1e-8
+            const Matrix& at = Field<Matrix>(m, water, u"LocalToWorld");
+            WaterSurface r{ at.Inverse(), { Field<float>(m, water, u"FluidWidth") * 0.5f, Field<float>(m, water, u"FluidHeight") * 0.5f, 10.0f }, {}, {} };
+            const auto corner = [&](float x, float y) {
+                const auto along = [&](size_t k) { return MulAdd(at.m[1][k], y, MulAdd(at.m[2][k], 0.0f, at.m[3][k])) + at.m[0][k] * x; };
+                const auto other = [&](size_t k) { return (MulAdd(at.m[0][k], x, at.m[2][k] * 0.0f) + at.m[3][k]) + at.m[1][k] * y; };
+                return Vector{ along(0), other(1), other(2) };
+            };
+            const std::array<Vector, 4> corners{ corner(-r.half.x, -r.half.y), corner(r.half.x, -r.half.y), corner(r.half.x, r.half.y), corner(-r.half.x, r.half.y) };
+            const auto between = [](const Vector& to, const Vector& from) { return Vector{ to.x - from.x, to.y - from.y, to.z - from.z }; };
+            {
+                const Vector b = between(corners[1], corners[0]), c = between(corners[2], corners[0]); // 82343B80
+                Vector n{ MulSub(b.y, c.z, b.z * c.y), MulSub(b.z, c.x, b.x * c.z), MulSub(b.x, c.y, b.y * c.x) };
+                if (const float squared = MulAdd(n.x, n.x, MulAdd(n.z, n.z, n.y * n.y)); squared < kLeast)
+                    n = {};
+                else if (squared != 1.0f)
+                {
+                    const float by = float(1.0 / std::sqrt(double(squared)));
+                    n = { by * n.x, by * n.y, by * n.z };
+                }
+                r.top = { n, MulAdd(n.x, corners[0].x, MulAdd(n.y, corners[0].y, n.z * corners[0].z)) };
+            }
+            for (size_t i = 0; i < 4; i++)
+            {
+                const Vector &n = r.top.normal, &on = corners[i], way = between(corners[(i + 1) % 4], on);
+                const Vector out{ MulSub(n.z, way.y, n.y * way.z), MulSub(n.x, way.z, n.z * way.x), MulSub(n.y, way.x, n.x * way.y) };
+                const float by = float(1.0 / std::sqrt(double(MulAdd(out.x, out.x, MulAdd(out.z, out.z, out.y * out.y)))));
+                const Vector side{ out.x * by, out.y * by, out.z * by };
+                r.sides[i] = { side, i < 2 ? MulAdd(side.y, on.y, MulAdd(side.x, on.x, side.z * on.z)) : MulAdd(side.x, on.x, MulAdd(side.z, on.z, side.y * on.y)) };
+            }
+            return r;
+        }
+        void HitWater(ScriptMachine& m, const EngineState& state, ScriptObject& water, LineHit& hit)
+        {
+            hit.actor = Field<ScriptObject*>(m, water, u"Owner");
+            hit.component = &water;
+            hit.phys_material = Field<ScriptObject*>(m, water, u"PhysMaterialOverride");
+            if (hit.phys_material)
+                return;
+            ScriptObject* material = Field<ScriptObject*>(m, water, u"FluidMaterial");
+            if (!material && state.engine)
+                material = Field<ScriptObject*>(m, *state.engine, u"DefaultMaterial");
+            hit.phys_material = MadeOf(m, material);
+        }
+        // 8234FBF0: around a box, in the water's own space
+        struct Corners
+        {
+            Vector low, high;
+        };
+        Corners InWater(const Matrix& at, const Vector& low, const Vector& high)
+        {
+            Vector least, most;
+            for (size_t i = 0; i < 8; i++)
+            {
+                const Vector p{ i & 4 ? high.x : low.x, i & 2 ? high.y : low.y, i & 1 ? high.z : low.z };
+                const auto along = [&](size_t k) { return ((p.x * at.m[0][k] + p.y * at.m[1][k]) + p.z * at.m[2][k]) + at.m[3][k]; };
+                const Vector c{ along(0), along(1), along(2) };
+                least = i ? Vector{ std::fmin(least.x, c.x), std::fmin(least.y, c.y), std::fmin(least.z, c.z) } : c;
+                most = i ? Vector{ std::fmax(most.x, c.x), std::fmax(most.y, c.y), std::fmax(most.z, c.z) } : c;
+            }
+            return { least, most };
+        }
+
+        // 828F2070, 828EE900
+        bool WaterLine(ScriptMachine& m, const EngineState& state, ScriptObject& water, const Vector& start, const Vector& end, const Vector& extent, LineHit& hit)
+        {
+            const WaterSurface surface = SurfaceOf(m, water);
+            const Vector way{ end.x - start.x, end.y - start.y, end.z - start.z }, &n = surface.top.normal;
+            float time;
+            if (extent.x == 0.0f && extent.y == 0.0f && extent.z == 0.0f)
+            {
+                const float along = MulAdd(n.x, way.x, MulAdd(way.z, n.z, way.y * n.y));
+                if (std::fabs(double(along)) < 0.0001)
+                    return false;
+                const Vector to{ n.x * surface.top.at - start.x, n.y * surface.top.at - start.y, n.z * surface.top.at - start.z };
+                time = MulAdd(n.x, to.x, MulAdd(n.z, to.z, n.y * to.y)) / along;
+                if (time < 0.0f || time > 1.0f)
+                    return false;
+                hit.location = { start.x + way.x * time, start.y + way.y * time, start.z + way.z * time };
+                for (const Plane& side : surface.sides)
+                    if (MulAdd(hit.location.x, side.normal.x, MulAdd(side.normal.z, hit.location.z, side.normal.y * hit.location.y)) - side.at > 0.0f)
+                        return false;
+            }
+            else
+            {
+                const Matrix& in = surface.from_world;
+                const auto inside = [&](const Vector& p) {
+                    const auto along = [&](size_t k) { return MulAdd(p.x, in.m[0][k], MulAdd(p.y, in.m[1][k], p.z * in.m[2][k])) + in.m[3][k]; };
+                    return Vector{ along(0), along(1), along(2) };
+                };
+                const Corners moving = InWater(in, { -extent.x, -extent.y, -extent.z }, extent);
+                const Vector size{ (moving.high.x - moving.low.x) * 0.5f, (moving.high.y - moving.low.y) * 0.5f, (moving.high.z - moving.low.z) * 0.5f };
+                ShapeHit met;
+                if (!LineThroughBox({ surface.half.x + size.x, surface.half.y + size.y, surface.half.z + size.z }, inside(start), inside(end), met))
+                    return false;
+                time = met.time;
+                hit.location = { start.x + way.x * time, start.y + way.y * time, start.z + way.z * time };
+            }
+            hit.time = time;
+            hit.normal = n;
+            HitWater(m, state, water, hit);
+            return true;
+        }
+        // 828F2110, 828EED88
+        bool WaterOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& water, const Vector& centre, const Vector& extent, LineHit* hit)
+        {
+            const WaterSurface surface = SurfaceOf(m, water);
+            const Corners in = InWater(surface.from_world, { centre.x - extent.x, centre.y - extent.y, centre.z - extent.z }, { centre.x + extent.x, centre.y + extent.y, centre.z + extent.z });
+            const Vector &low = in.low, &high = in.high, &half = surface.half; // 82403400
+            if (low.x > half.x || -half.x > high.x || low.y > half.y || -half.y > high.y || low.z > half.z || -half.z > high.z)
+                return false;
+            if (!hit)
+                return true;
+            const Vector& n = surface.top.normal;
+            const float below = 20.0f - (MulAdd(n.x, centre.x, MulAdd(n.y, centre.y, n.z * centre.z)) - surface.top.at), out = below >= 0.0f ? below : 0.0f;
+            hit->normal = n;
+            hit->location = { centre.x + out * n.x, centre.y + out * n.y, centre.z + out * n.z };
+            HitWater(m, state, water, *hit);
+            return true;
         }
 
         // Function 328 of a material, 82408AA8, 82415510: the one that it was made from
@@ -824,6 +965,7 @@ namespace Native
             if (const DefinitionId id = m.Program().Find(u"SHGame.SmashableSkelMeshComponent"); id && m.Program().IsA(m.Use(&component)->type->id, id)) // 82BA4CB0
                 throw NotWritten("a line through something that can be smashed");
             return BonesLine(m, state, component, start, end, extent, flags, hit);
+        case Shape::Water: return WaterLine(m, state, component, start, end, extent, hit);
         case Shape::Other: throw NotWritten("a line through a special component: " + KindName(m, component));
         default: return false; // 82A84CA8
         }
@@ -838,6 +980,7 @@ namespace Native
         case Shape::Mesh: return MeshOverlaps(m, state, component, centre, extent, flags, hit);
         case Shape::Ground: return GroundOverlaps(m, state, component, centre, extent, hit);
         case Shape::Bones: return BonesOverlap(m, state, component, centre, extent, hit);
+        case Shape::Water: return WaterOverlaps(m, state, component, centre, extent, hit);
         case Shape::Other: throw NotWritten("a place in a special component: " + KindName(m, component));
         default: return false;
         }
@@ -1104,6 +1247,24 @@ namespace Native
         return hits;
     }
 
+    void ActorBox(ScriptMachine& m, ScriptObject& actor, Vector& low, Vector& high)
+    {
+        low = high = {};
+        bool any = false;
+        const ScriptArray components = Field<ScriptArray>(m, actor, u"Components");
+        for (int32_t i = 0; i < components.count; i++)
+            if (ScriptObject* c = reinterpret_cast<ScriptObject**>(components.data)[i]; c && Is(m, *c, u"Engine.PrimitiveComponent") && Field<bool>(m, *c, u"bAttached") && Field<bool>(m, *c, u"CollideActors"))
+            {
+                const Box box = BoundsOf(m, *c);
+                const Vector l = box.Low(), h = box.High();
+                const auto least = [](float a, float b) { return a - b >= 0.0f ? b : a; };
+                const auto most = [](float a, float b) { return a - b >= 0.0f ? a : b; };
+                low = any ? Vector{ least(low.x, l.x), least(low.y, l.y), least(low.z, l.z) } : l;
+                high = any ? Vector{ most(high.x, h.x), most(high.y, h.y), most(high.z, h.z) } : h;
+                any = true;
+            }
+    }
+
     void BoundingCylinder(ScriptMachine& m, ScriptObject& actor, float& radius, float& height)
     {
         const auto from = [&](ScriptObject& cylinder) {
@@ -1123,21 +1284,8 @@ namespace Native
                     if (o->is_template)
                         return from(*own);
         }
-        // 824A6B10: the box around everything
         Vector low, high;
-        bool any = false;
-        const ScriptArray components = Field<ScriptArray>(m, actor, u"Components");
-        for (int32_t i = 0; i < components.count; i++)
-            if (ScriptObject* c = reinterpret_cast<ScriptObject**>(components.data)[i]; c && Is(m, *c, u"Engine.PrimitiveComponent") && Field<bool>(m, *c, u"bAttached") && Field<bool>(m, *c, u"CollideActors"))
-            {
-                const Box box = BoundsOf(m, *c);
-                const Vector l = box.Low(), h = box.High();
-                const auto least = [](float a, float b) { return a - b >= 0.0f ? b : a; };
-                const auto most = [](float a, float b) { return a - b >= 0.0f ? a : b; };
-                low = any ? Vector{ least(low.x, l.x), least(low.y, l.y), least(low.z, l.z) } : l;
-                high = any ? Vector{ most(high.x, h.x), most(high.y, h.y), most(high.z, h.z) } : h;
-                any = true;
-            }
+        ActorBox(m, actor, low, high);
         const float x = (high.x - low.x) * 0.5f, y = (high.y - low.y) * 0.5f;
         height = (high.z - low.z) * 0.5f;
         radius = std::sqrt(MulAdd(y, y, x * x));

@@ -20,6 +20,37 @@
 
 namespace Native
 {
+    // 82689B90 and the kinds of its function 320
+    float Gravity(ScriptMachine& m, const EngineState& state, ScriptObject& o)
+    {
+        const auto is = [&](const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); };
+        if (is(u"Engine.WorldInfo")) // 82689AC0
+        {
+            float& now = Field<float>(m, o, u"WorldGravityZ");
+            if (now == 0.0f)
+            {
+                const float global = Field<float>(m, o, u"GlobalGravityZ");
+                now = global != 0.0f ? global : Field<float>(m, o, u"DefaultGravityZ");
+            }
+            return now;
+        }
+        if (is(u"Engine.GravityVolume") || is(u"Engine.FracturedStaticMeshPart"))
+            throw NotWritten("gravity of its own");
+        if (state.levels.empty() || state.levels[0].actors.empty() || !state.levels[0].actors[0])
+            throw NotWritten("gravity without a world");
+        ScriptObject& world = *state.levels[0].actors[0];
+        if (is(u"Engine.PhysicsVolume")) // 82689B48
+            return Gravity(m, state, world);
+        ScriptObject* volume = Field<ScriptObject*>(m, o, u"PhysicsVolume");
+        constexpr uint8_t kRigidBody = 10;
+        if (Field<uint8_t>(m, o, u"Physics") != kRigidBody)
+            return Gravity(m, state, volume ? *volume : world);
+        if (volume)
+            throw NotWritten("gravity of a volume for solid bodies");
+        const float gravity = Gravity(m, state, world);
+        return gravity * Field<float>(m, *Field<ScriptObject*>(m, o, u"WorldInfo"), u"RBPhysicsGravityScaling");
+    }
+
     namespace
     {
         // A null class fits everything.
@@ -359,37 +390,6 @@ namespace Native
                     }
                     call.Return(i < 0 || i >= count ? -1 : int32_t(i));
                 });
-        }
-
-        // 82689B90 and the kinds of its function 320
-        float Gravity(ScriptMachine& m, const EngineState& state, ScriptObject& o)
-        {
-            const auto is = [&](const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); };
-            if (is(u"Engine.WorldInfo")) // 82689AC0
-            {
-                float& now = Field<float>(m, o, u"WorldGravityZ");
-                if (now == 0.0f)
-                {
-                    const float global = Field<float>(m, o, u"GlobalGravityZ");
-                    now = global != 0.0f ? global : Field<float>(m, o, u"DefaultGravityZ");
-                }
-                return now;
-            }
-            if (is(u"Engine.GravityVolume") || is(u"Engine.FracturedStaticMeshPart"))
-                throw NotWritten("gravity of its own");
-            if (state.levels.empty() || state.levels[0].actors.empty() || !state.levels[0].actors[0])
-                throw NotWritten("gravity without a world");
-            ScriptObject& world = *state.levels[0].actors[0];
-            if (is(u"Engine.PhysicsVolume")) // 82689B48
-                return Gravity(m, state, world);
-            ScriptObject* volume = Field<ScriptObject*>(m, o, u"PhysicsVolume");
-            constexpr uint8_t kRigidBody = 10;
-            if (Field<uint8_t>(m, o, u"Physics") != kRigidBody)
-                return Gravity(m, state, volume ? *volume : world);
-            if (volume)
-                throw NotWritten("gravity of a volume for solid bodies");
-            const float gravity = Gravity(m, state, world);
-            return gravity * Field<float>(m, *Field<ScriptObject*>(m, o, u"WorldInfo"), u"RBPhysicsGravityScaling");
         }
 
         // 8267D5C0

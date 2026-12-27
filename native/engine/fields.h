@@ -84,7 +84,8 @@ namespace Native
         o.pending_kill = true;
     }
 
-    void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to);
+    // `floor`: what it is on from now on, if that is known
+    void SetPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t to, ScriptObject* floor = nullptr, const Vector& normal = { 0.0f, 0.0f, 1.0f });
     void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore);
     void SetCollisionType(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t type); // 824A5958
     bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor);
@@ -93,6 +94,11 @@ namespace Native
     bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, uint32_t flags = 0); // MoveFlags
     ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator);
     void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // function 496
+
+    void Interpolate(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds);   // 82696928: moved by a film
+    void TellOfTouch(ScriptMachine& m, ScriptObject& actor);                                      // 8268A7A4: of a touch that was to wait until it had moved
+    float Gravity(ScriptMachine& m, const EngineState& state, ScriptObject& o);                  // function 320, 82689B90
+    ScriptObject& LevelInfo(ScriptMachine& m, const EngineState& state);                         // 82766A70: of the level whose surroundings count
 
     bool IsLeaving(ScriptMachine& m, ScriptObject& object); // function 48: whether it is about to go
 

@@ -66,6 +66,7 @@ namespace Native
         std::vector<MeshTriangle> triangles{};
         std::vector<Vector> points{};
         std::vector<MeshPart> parts{};
+        bool can_come_loose = false; // bCanBecomeDynamic: a pawn that walks into it makes it a solid body of its own
     };
 
     // A piece of ground: heights on a grid of places, each square of it two triangles.
@@ -166,6 +167,7 @@ namespace Native
         ScriptObject* pickups = nullptr;   // SHGame.SHPickupsManager: what lies around and appears later
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
         ScriptObject* impacts = nullptr;   // SHGame.SHPhysEffectsManager: the sounds and sparks of things that fall and slide
+        ScriptObject* animations = nullptr; // SHGame.PlayerAnimCache: which of the player's movements for things are loaded
         ScriptObject* noises = nullptr;    // SHGame.SHSoundAnimNotifyManager: the sounds that belong to what somebody does
         float healing = 0.0f;       // seconds since the player last got some health back, 0x837CFC44
         float input_checked = 0.0f; // seconds since the inputs last asked what kind of build this is, 0x837AC0B4
@@ -190,6 +192,10 @@ namespace Native
         // the script has no way to read.
         using MapNumber = std::array<int32_t, 4>;
         std::map<MapNumber, std::vector<std::pair<MapNumber, int32_t>>> map_contents;
+        // What the script has no way to read of the player's input. Of OurGameInput.InputAliases, for each of its sets: the keys that each name stands for
+        // (AliasSets.Aliases). Of SHGame.SHInputAvatars: the picture for each thing to do (ActionAvatars).
+        std::unordered_map<const ScriptObject*, std::vector<std::map<ScriptName, std::vector<ScriptName>>>> named_keys;
+        std::unordered_map<const ScriptObject*, std::map<ScriptName, std::u16string>> action_pictures;
         ScriptObject* followed = nullptr;  // the mark whose place says in which area the player is, if it isn't the player. 837AB3D4
         std::optional<float> map_time; // since the player's map was last brought up to date. 837D7720
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
@@ -197,6 +203,15 @@ namespace Native
         std::unordered_map<const ScriptObject*, Surroundings> surroundings; // of a light environment
         std::vector<std::u16string> own_light; // the packages, in small letters, whose stored light leaves out other packages' lights
         uint32_t light_seed = 0; // when light environments look again. 837A0FC8
+        // What has struck the surface of water since its waves were last moved on: an Engine.FluidSurfaceComponent, and for how long it pushes
+        struct WaterPush
+        {
+            const ScriptObject* water;
+            Vector place;
+            float strength, radius;
+            bool once;
+        };
+        std::vector<WaterPush> water_pushes;
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 
