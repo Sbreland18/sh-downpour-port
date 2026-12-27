@@ -11,6 +11,7 @@ namespace Native
     // Ways to look. Classes, as the steps and scripts name them.
     ScriptObject* ActiveMode(ScriptMachine& m, ScriptObject& camera);                                                              // function 928
     ScriptObject* ModeOf(ScriptMachine& m, ScriptObject& camera, const ScriptObject* cls);                                         // function 936
+    ScriptObject* ModeOf(ScriptMachine& m, ScriptObject& camera, const ScriptObject* cls);                                         // function 936: its mode of a class
     ScriptObject* SetMode(ScriptMachine& m, EngineState& state, ScriptObject& camera, const ScriptObject* cls, float blend_time); // function 924
     void TurnMode(ScriptMachine& m, ScriptObject& mode, const Rotator& to);                                                        // function 288 of a mode
     Rotator BetweenTurns(const Rotator& from, const Rotator& to, float part);                                                      // 82B92358: the shorter way around

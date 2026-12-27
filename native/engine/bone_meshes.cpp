@@ -4,6 +4,7 @@
 #include "animation_trees.h"
 #include "animation_turns.h"
 #include "animations.h"
+#include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
 #include "poses.h"
@@ -382,7 +383,11 @@ namespace Native
             }
             for (int32_t i = 0; i < Field<ScriptArray>(m, c, u"MeshesToTick").count; i++)
                 if (ScriptObject* one = reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, c, u"MeshesToTick").data)[i]; one && Field<ScriptObject*>(m, *one, u"Owner"))
+                {
+                    if (!Field<bool>(m, *one, u"bAttached"))
+                        throw ScriptError("a mesh that is nowhere moves");
                     MoveComponent(m, state, *one);
+                }
         }
         // 82A97CE8: the states of its stages, one after the other
         ScriptObject* tree = Field<ScriptObject*>(m, c, u"Animations");
@@ -396,8 +401,10 @@ namespace Native
             ScriptObject* now = Field<ScriptObject*>(m, *stage, u"m_TransitionState");
             if (!now)
                 now = Field<ScriptObject*>(m, *stage, u"m_ActiveState");
-            if (now && (Is(m, *now, u"SHGame.AnimStateActionPoint") || Is(m, *now, u"SHGame.AnimStateCloseCombat") || Is(m, *now, u"SHGame.AnimStateSlide"))) // 82BBB618, 82BCCBB8, 82BE4808
+            if (now && (Is(m, *now, u"SHGame.AnimStateActionPoint") || Is(m, *now, u"SHGame.AnimStateSlide"))) // 82BBB618, 82BE4808
                 throw NotWritten("a state that places its person");
+            if (now && Is(m, *now, u"SHGame.AnimStateCloseCombat"))
+                Persons::PlaceByCloseCombat(m, state, *now);
         }
     }
 

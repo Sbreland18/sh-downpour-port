@@ -381,13 +381,8 @@ namespace Native::Persons
             return;
         }
         Field<uint8_t>(m, *who.mesh, u"RootMotionMode") = 2, Field<uint8_t>(m, *who.mesh, u"RootMotionRotationMode") = 0;
-        if (ScriptObject* other = Field<ScriptObject*>(m, state, u"Attacker")) // function 696, 82A98850
-        {
-            const ScriptArray& all = Field<ScriptArray>(m, *who.mesh, u"IgnoreBlockingActors");
-            for (int32_t i = all.count; i-- > 0;)
-                if (At(all, i) == other)
-                    RemoveFromArray(ElementOf(m, *who.mesh, u"IgnoreBlockingActors"), Field<ScriptArray>(m, *who.mesh, u"IgnoreBlockingActors"), i, 1);
-        }
+        if (ScriptObject* other = Field<ScriptObject*>(m, state, u"Attacker"))
+            StopIgnoring(m, *who.mesh, *other);
         if (Is(m, *who.person, u"SHGame.SHPawn"))
             SetPawnState(m, *who.person, kLies, false, nullptr);
         SetLeftHand(m, *who.mesh, true, false);

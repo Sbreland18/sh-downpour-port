@@ -63,7 +63,7 @@ namespace
                                    "bCollideActors bCollideWorld bCollideWhenPlacing bBlockActors bNoEncroachCheck bCollideAsEncroacher bIgnoreEncroachers bPushedByEncroachers bJustTeleported bPendingDelete bIsMoving bTickIsDisabled bShadowParented "
                                    "bAlwaysEncroachCheck bForceNetUpdate bStationary bProjTarget bCollideComplex bMoveIgnoresDestruction bForceOctreeSNFilter bComponentOutsideWorld bIgnoreRigidBodyPawns bTearOff bCanStepUpOn BlockRigidBody "
                                    "name: BaseBoneName Rotator: Rotation RelativeRotation byte: Physics RemoteRole Role CollisionType ReplicatedCollisionType real: DrawScale LastRenderTime",
-                                   { silent("OnAnimEnd", "one: SeqNode real: PlayedTime ExcessTime"), silent("OnAnimPlay", "one: SeqNode"), silent("PhysicsChangedFor", "one: Other"), silent("BaseChange", ""), silent("Attach", "one: Other"), silent("Detach", "one: Other"), silent("PhysicsVolumeChange", "one: NewVolume"), silent("Falling", "") });
+                                   { silent("Touch", "one: Other OtherComp Vector: HitLocation HitNormal"), silent("UnTouch", "one: Other"), silent("PawnLeavingVolume", "one: Other"), silent("PawnEnteredVolume", "one: Other"), silent("ActorLeavingVolume", "one: Other"), silent("ActorEnteredVolume", "one: Other"), silent("HeadVolumeChange", "one: NewHeadVolume"), silent("OnAnimEnd", "one: SeqNode real: PlayedTime ExcessTime"), silent("OnAnimPlay", "one: SeqNode"), silent("PhysicsChangedFor", "one: Other"), silent("BaseChange", ""), silent("Attach", "one: Other"), silent("Detach", "one: Other"), silent("PhysicsVolumeChange", "one: NewVolume"), silent("Falling", "") });
         cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Game Vector: ZoneVelocity things: StreamingLevels");
         cls("PortalTeleporter", actor, "");
         cls("Pawn", actor, "one: Controller Mesh CylinderComponent HeadVolume PhysicsPushBody real: BaseEyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ "
@@ -160,11 +160,11 @@ namespace
         words.structures["Vector"] = m.Import("Engine", "Vector"), words.structures["Rotator"] = m.Import("Engine", "Rotator");
         const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
         words.Structure("Bits", "whole: High Low");
-        std::vector<Member> of_pawn = words("Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions reals: MaxAllowedAttackShift MaxAllowedFinishingAttackShift AttackAnimRate real: MaxCombatStaminaAnimRate MinCombatStaminaAnimRate m_CombatStamina m_MaximalCombatStamina AcceptAttackTimeShift MaxTimeToChangeAttack flag: bAfterHitInAttack Vector: InputMove one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
+        std::vector<Member> of_pawn = words("things: m_NewActions one: m_ContestCameraMode Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions reals: MaxAllowedAttackShift MaxAllowedFinishingAttackShift AttackAnimRate real: MaxCombatStaminaAnimRate MinCombatStaminaAnimRate m_CombatStamina m_MaximalCombatStamina AcceptAttackTimeShift MaxTimeToChangeAttack flag: bAfterHitInAttack Vector: InputMove one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
         of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
         cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter");
         cls("SHAnimSkelMeshComponent", m.Import("OurGameAnim", "AnimSkelMeshComponent"),
-            "one: LocomotionStyle WantedLocomotionStyle byte: AimingItemType flag: bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates bRequestedWeaponName bTranslateMesh name: ActualWeaponName RequestedWeaponName one: WeaponAnimSetsClass real: MeshZLocation TargetMeshZLocation");
+            "one: LocomotionStyle WantedLocomotionStyle byte: AimingItemType flag: bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates bRequestedWeaponName bTranslateMesh name: ActualWeaponName RequestedWeaponName one: WeaponAnimSetsClass real: MeshZLocation TargetMeshZLocation things: MeshesToTick flag: bTickedFromOtherMeshComp");
         words.Structure("Kind", "name: Weapon ParentWeapon"), words.Structure("Swap", "name: SrcWeapon DstWeapon AnimName"), cls("WeaponSets", anything, "list-Kind: AnimSetTable list-Swap: AnimNameTable");
         words.Structure("Record", "text: m_ItemID things: m_AnimSets"), cls("Cache", anything, "list-Record: m_ItemRecords"), cls("AnimNotifySHInfo", anything, "byte: Info");
         const int32_t style = cls("LocomotionStyle", anything, "flag: bLooking bFireWeaponAiming bItemAiming bIsStrafing bNoTurning bNoLeftHandIK");
@@ -181,6 +181,8 @@ namespace
         words.Structure("View", "Vector: Location Rotator: Rotation"), words.Structure("Cache", "View: POV"), words.Structure("OfActor", "one: CameraActor"), words.Structure("Blend", "one: CameraMode real: TargetWeight BlendTime2Go BlendExponent byte: BlendType");
         words.structures["Matrix"] = m.Import("Engine", "Matrix");
         const int32_t mode = cls("CameraMode", anything, "one: Camera OtherWorldMode NormalWorldMode ZoomedMode NormalMode real: Weight BlendTime BlendExp byte: BlendFunction flag: bAnimFOV bSinusAnimFOV real: AnimFOVTime AnimFOVDuration Rotator: Rotation Vector: CameraOffset PivotLocation");
+        cls("AnimStateCloseCombat", away, "flag: bTransitionFinished bIsAttacker Rotator: PrevCameraModeRotation one: OtherPawn real: InterpTime byte: InternalState"), cls("AnimStateLocomotionStyle", away, "flag: bTransitionFinished Turn: LocoTurnInfo");
+        cls("PawnActionStopCloseCombat", action, "byte: Status CloseCombatEnd Vector: CloseCombatEndImpulse"), cls("CameraModeContest", mode, "flag: bEnableContestCamera real: CameraAnimRate OldNearClippingPlane Rotator: ActualRotation TargetRotation PreviousModeRotation");
         cls("CameraModeMove", mode, ""), cls("CameraModeDoorExt", mode, "Rotator: LocalRotation CameraRotation Vector: CameraLocation real: NearClippingPlane OldNearClippingPlane");
         cls("Door", m.Import("Engine", "Actor"), "one: SkeletalMeshComponent SoundEffectDoorPeek SoundLatch SoundClose SoundRelease AudioComponent AudioComponentClose AudioComponentLatch AudioComponentRelease m_CurrInteraction byte: LockState WingState flag: AllowPeek OpenToMin IsPeeking PeekingForward name: NodeName Vector: DirCenter DirNormal real: AnimationProgress LastAnimTime TimeNotifyPlayDoorLatch TimeNotifyPlayDoorClose texts: StreamingLevels");
         words.Structure("Speeds", "real: MaxSpeed"), cls("SfxDoorSqueakEffect", anything, "Speeds: HighSpeedDefinition byte: CurrentState DesiredState real: CurrentSpeed DesiredSpeed StopTimeInterval"), cls("SHInteraction", anything, "one: m_Target m_Instigator");
@@ -204,7 +206,7 @@ namespace
         cls("PawnActionDamage", action, "flag: bKill bPermanentKnockDown bHasBeenHandled Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
         for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionNothing", "PawnActionBlockStop", "PawnActionLand", "PawnActionActionPointUse", "PawnActionSlideStart", "PawnActionDrop", "PawnActionStopStun", "PawnActionAttackReleased", "PawnActionHit", "PawnActionBlocked" })
             cls(one, action, "");
-        cls("PawnActionWeaponChanged", action, "one: m_Weapon"), cls("PawnActionReload", action, "flag: m_AllAtOnce whole: m_AmmoAmout"), cls("PawnActionStartStun", action, "byte: m_StunType flag: bWeaponDropped"), cls("PawnActionSetProgress", action, "real: m_Progress");
+        cls("PawnActionWeaponChanged", action, "one: m_Weapon"), cls("PawnActionReload", action, "flag: m_AllAtOnce whole: m_AmmoAmout"), cls("PawnActionStartStun", action, "byte: m_StunType flag: bWeaponDropped"), cls("PawnActionSetProgress", action, "real: m_Progress whole: m_Phase");
         cls("PawnActionGesture", action, "name: m_Animation things: m_AnimSets flag: bFullBodyAnim bDoNotFinish"), cls("PawnActionHidespotEnter", action, "Vector: m_StartPos m_StartDir things: m_AnimSets name: m_AnimName m_AnimNameIdle flag: m_SnapToTerrain");
         cls("PawnActionHidespotLeave", action, "name: m_AnimName"), cls("PawnActionHidespotTakenOut", action, "name: m_AnimName");
         words.Structure("Point", "one: m_Item m_Weapon"), cls("Hands", anything, "list-Point: m_AttachPoints");
@@ -3118,6 +3120,326 @@ int main()
             Expect(Near(aside, { -200, 0, 62.08f }, 0.01f) && !Near(up, aside, 1), "if nobody can stand on it they find a place close by");
             Expect(Near(high, { 7, 8, 9 }), "and where there is none they go back to where they were safe");
             Expect(Near(room({ -200, 0, 900 }, false, 900), { -200, 0, 900 }), "deep inside of something they stay");
+        }
+
+        // ---- Close combat ----
+        const auto first_of = [](const ScriptArray& a) { return reinterpret_cast<ScriptObject**>(a.data)[0]; };
+        static constexpr const char16_t* kHoldWays[] = { u"Grab", u"GrabBiteProgress", u"GrabBiteSuccess", u"GrabBiteFail" };
+        enum : int32_t { kGrab, kProgress, kSuccess, kFail };
+        // One of two who hold each other. The animation of the progress is a list of three; all others last a second.
+        struct Holder
+        {
+            Actor a;
+            Branch ways;
+            ScriptObject *state = nullptr, *pushes = nullptr, *camera = nullptr, *usual = nullptr, *contest = nullptr;
+        };
+        const auto holder = [&](bool player) {
+            Holder h{ able(u"SHGame.AnimStateCloseCombat", u"SHGame.PawnActionStartCloseCombat"), {} };
+            Person& p = *h.a.p;
+            h.state = h.a.body, h.ways = grow(p, *p.body, u"CloseCombat", { kHoldWays[0], kHoldWays[1], kHoldWays[2], kHoldWays[3] });
+            h.pushes = &node(p, u"Engine.AnimNodeBlendList");
+            ResizeArray(ElementOf(machine, *h.pushes, u"TargetWeight"), list(*h.pushes, u"TargetWeight"), 3);
+            for (int i = 0; i < 3; i++)
+                more(*h.pushes, u"Children").Get<ScriptObject*>(u"Anim") = i ? &animation(p, 1) : h.ways.plays[kProgress], put(i ? *at(*h.pushes, u"Children", i).Get<ScriptObject*>(u"Anim") : *h.ways.plays[kProgress], u"ParentNodes", h.pushes);
+            at(*h.ways.node, u"Children", kProgress).Get<ScriptObject*>(u"Anim") = h.pushes, put(*h.pushes, u"ParentNodes", h.ways.node), count(*h.pushes, u"ActiveChildIndex") = 2;
+            for (size_t i = 0; i < 4; i++)
+                named(*h.ways.plays[i], u"AnimSeqName") = name(((player ? u"own " : u"their ") + std::u16string(kHoldWays[i])).c_str());
+            if (player)
+            {
+                h.camera = in(*p.mind, u"PlayerCamera") = &make(u"SHGame.SHPlayerCamera"), h.usual = &make(u"SHGame.CameraModeMove"), h.contest = &make(u"SHGame.CameraModeContest");
+                for (ScriptObject* mode : { h.usual, h.contest })
+                    in(*mode, u"Class") = kind(mode == h.usual ? u"SHGame.CameraModeMove" : u"SHGame.CameraModeContest"), in(*mode, u"Camera") = h.camera, put(*h.camera, u"CameraModes", mode);
+                in(*h.camera, u"ActiveCameraMode") = h.usual, Field<Rotator>(machine, *h.usual, u"Rotation") = { 100, 200, 300 }, yes(*h.contest, u"bEnableContestCamera") = true;
+                Field<Matrix>(machine, *h.camera, u"PawnMatrix") = Matrix::FromRotationAndOrigin({}, {});
+            }
+            else
+                in(*p.person, u"Controller") = nullptr, in(*p.person, u"m_ContestCameraMode") = kind(u"SHGame.CameraModeContest"), vector(*p.person, u"Location") = { 40, -20, 52.19f }, real(*in(*p.person, u"CylinderComponent"), u"CollisionHeight") = 50, Field<Rotator>(machine, *p.person, u"Rotation") = { 0, 8192, 0 };
+            return h;
+        };
+        real(*machine.DefaultObject(kind(u"SHGame.CameraModeContest")), u"CameraAnimRate") = 2;
+        const auto against = [&](Holder& one) -> ScriptObject& {
+            ScriptObject& action = make(u"SHGame.PawnActionStartCloseCombat");
+            in(action, u"m_Enemy") = one.a.p->person;
+            return action;
+        };
+        const auto stage_of = [&](Holder& h) { return byte(*h.state, u"InternalState"); };
+        const auto done = [&](Holder& h) -> bool& { return yes(*h.state, u"bTransitionFinished"); };
+        const auto hears = [&](Holder& h, int32_t which) { Persons::CloseCombatHearsOfEnd(machine, h.a.p->state, *h.state, *h.a.p->body, *h.ways.node, *h.ways.plays[size_t(which)]); };
+        const auto passes_by = [&](Holder& h, float seconds) { Persons::TickCloseCombat(machine, h.a.p->state, *h.state, seconds); };
+        const auto told = [&](Holder& h, ScriptObject& action) { return Persons::CloseCombatTakes(machine, h.a.p->state, *h.state, &action); };
+        const auto busy_with = [&](Holder& h) -> ScriptObject*& { return in(*h.a.p->body, u"m_ActiveAction"); };
+        const auto child_now_of = [&](Holder& h) { return count(*h.ways.node, u"ActiveChildIndex"); };
+        const auto roots = [&](Holder& h) { return byte(*h.a.p->mesh, u"RootMotionMode") * 10 + byte(*h.a.p->mesh, u"RootMotionRotationMode"); };
+        const auto rate_of = [&](Holder& h, int32_t which) -> float& { return real(*h.ways.plays[size_t(which)], u"Rate"); };
+        struct Fight
+        {
+            Holder own, other;
+            ScriptObject* action;
+        };
+        const auto fight = [&](float slow = 0) { // the player is held; the other one stands to the side of them
+            Fight f{ holder(true), holder(false), nullptr };
+            for (Holder* h : { &f.own, &f.other })
+                for (int32_t i = 0; i < 4; i++)
+                {
+                    rate_of(*h, i) = 7;
+                    if (slow > 0 && i == kGrab)
+                        at(*h->ways.node, u"SubTreeInfos", i).Get<float>(u"BlendTime") = slow;
+                }
+            f.action = &against(f.other), byte(*f.own.a.p->person, u"Physics") = byte(*f.other.a.p->person, u"Physics") = 2, yes(*f.own.a.p->mesh, u"bIsLooking") = true;
+            ask(*f.own.a.p, *f.action);
+            return f;
+        };
+        const auto pushing = [&] { // both hold each other, and the player does something against it
+            Fight f = fight();
+            passes_by(f.own, 1), hears(f.own, kGrab), passes_by(f.own, 0.1f);
+            return f;
+        };
+        {
+            Fight f = fight();
+            Person &own = *f.own.a.p, &other = *f.other.a.p;
+            Expect(on_way(*own.body) == f.own.state && stage_of(f.own) == 1 && !done(f.own) && !yes(*f.own.state, u"bIsAttacker") && in(*f.own.state, u"OtherPawn") == other.person && status(*f.action) == ActionStatus::Busy, "somebody is grabbed");
+            Expect(roots(f.own) == 31 && roots(f.other) == 31 && !yes(*own.mesh, u"bIsLooking") && byte(*own.person, u"Physics") == 1 && byte(*other.person, u"Physics") == 1 && Persons::ClassObject(machine, own.mesh->type->id), "both stand on the ground, and their animations move them");
+            Expect(list(*own.mesh, u"IgnoreBlockingActors").count == 1 && first_of(list(*own.mesh, u"IgnoreBlockingActors")) == other.person && list(*own.mesh, u"MeshesToTick").count == 1 && first_of(list(*own.mesh, u"MeshesToTick")) == other.mesh && yes(*other.mesh, u"bStopAnimate") &&
+                       yes(*other.mesh, u"bTickedFromOtherMeshComp") && !yes(*own.mesh, u"bStopAnimate"),
+                   "they are not in each other's way, and the player's frame is that of both");
+            bool same = true;
+            for (int32_t i = 0; i < 4; i++)
+                same &= named(*f.own.ways.plays[size_t(i)], u"AnimSeqName") == name((u"their " + std::u16string(kHoldWays[i])).c_str()) && named(*f.own.ways.plays[size_t(i)], u"AnimSeqName") == named(*f.other.ways.plays[size_t(i)], u"AnimSeqName");
+            Expect(same, "both use the animations of the one who attacks");
+            Expect(child_now_of(f.own) == kGrab && child_now_of(f.other) == kGrab && rate_of(f.own, kGrab) == 1 && rate_of(f.other, kGrab) == 1 && rate_of(f.own, kFail) == 7 && plays(*own.body, f.own.ways, kGrab, 0.2f) && plays(*other.body, f.other.ways, kGrab, 0.2f), "from its beginning, at the usual speed");
+            Expect(in(*f.own.camera, u"ActiveCameraMode") == f.own.contest && Field<Rotator>(machine, *f.own.state, u"PrevCameraModeRotation") == Rotator{ 100, 200, 300 } && Near(real(*f.own.state, u"InterpTime"), 0.2f), "the camera shows it, and remembers how it looked");
+            // They come together
+            passes_by(f.own, 0.05f);
+            Expect(Near(vector(*other.person, u"Location"), { 30, -15, 52.19f }) && Near(real(*f.own.state, u"InterpTime"), 0.15f) && Field<Rotator>(machine, *other.person, u"Rotation").yaw == 6144, "a quarter of the time brings them a quarter closer");
+            passes_by(f.own, 0.15f);
+            Expect(Near(vector(*other.person, u"Location"), { 0, 0, 52.19f }) && Field<Rotator>(machine, *other.person, u"Rotation") == Rotator{}, "then both are at the same place, on the same ground");
+            byte(*own.mesh, u"RootMotionMode") = byte(*other.mesh, u"RootMotionRotationMode") = 0, byte(*own.person, u"Physics") = byte(*other.person, u"Physics") = 2, vector(*other.person, u"Location") = { 5, 5, 5 };
+            Persons::PlaceByCloseCombat(machine, own.state, *f.own.state);
+            Expect(Near(vector(*other.person, u"Location"), { 5, 5, 5 }), "nothing else puts them there yet");
+            passes_by(f.own, 0.15f);
+            Expect(roots(f.own) == 31 && roots(f.other) == 31 && byte(*own.person, u"Physics") == 1 && byte(*other.person, u"Physics") == 1, "all of it stays as it was at the beginning");
+            // The first animation is over
+            hears(f.own, kFail);
+            const bool early = done(f.own);
+            done(f.own) = false, busy_with(f.own) = f.action, count(*f.action, u"m_Status") = 2;
+            Persons::CloseCombatHearsOfEnd(machine, own.state, *f.own.state, *own.arms, *f.own.ways.node, *f.own.ways.plays[kGrab]);
+            Persons::CloseCombatHearsOfEnd(machine, own.state, *f.own.state, *own.body, *own.stands, *own.still);
+            Expect(early && stage_of(f.own) == 1 && status(*f.action) == ActionStatus::Busy, "other animations are not meant");
+            hears(f.own, kGrab);
+            Expect(stage_of(f.own) == 2 && status(*f.action) == ActionStatus::Done && !done(f.own), "they hold each other");
+            hears(f.own, kSuccess - 2);
+            Expect(stage_of(f.own) == 2, "only once");
+            passes_by(f.own, 0.1f);
+            Expect(stage_of(f.own) == 3 && child_now_of(f.own) == kProgress && child_now_of(f.other) == kProgress && count(*f.own.pushes, u"ActiveChildIndex") == 0 && count(*f.other.pushes, u"ActiveChildIndex") == 0 && rate_of(f.own, kProgress) == 1 && rate_of(f.other, kProgress) == 1 && Near(real(*f.own.pushes, u"BlendTimeToGo"), 0.2f), "and the player pushes");
+            vector(*other.person, u"Location") = { 5, 5, 5 }, vector(*own.person, u"Location") = { 1, 2, 42 };
+            passes_by(f.own, 0.1f);
+            const bool stays = Near(vector(*other.person, u"Location"), { 5, 5, 5 });
+            Persons::PlaceByCloseCombat(machine, own.state, *f.own.state);
+            Expect(stays && Near(vector(*other.person, u"Location"), { 1, 2, 52 }), "now the other one is put to the player before the mesh moves");
+            in(*own.person, u"CylinderComponent") = nullptr, vector(*own.person, u"Location").z = 7;
+            Persons::PlaceByCloseCombat(machine, own.state, *f.own.state);
+            const float without = vector(*other.person, u"Location").z;
+            in(*other.person, u"CylinderComponent") = nullptr;
+            Persons::PlaceByCloseCombat(machine, own.state, *f.own.state);
+            Expect(Near(without, 57) && Near(vector(*other.person, u"Location").z, 7), "a body without a shape has no height");
+        }
+        {
+            Fight f = fight(0.5f);
+            Expect(Near(real(*f.own.state, u"InterpTime"), 0.5f), "how long they need is how long the animation needs");
+            in(*f.other.a.p->person, u"CylinderComponent") = nullptr, passes_by(f.own, 1);
+            Expect(Near(vector(*f.other.a.p->person, u"Location"), { 40, -20, 52.19f }), "nobody without a shape is put anywhere");
+            Fight g = fight();
+            in(*g.own.state, u"OtherPawn") = nullptr, byte(*g.own.a.p->person, u"Physics") = 2, passes_by(g.own, 1);
+            Persons::PlaceByCloseCombat(machine, g.own.a.p->state, *g.own.state);
+            Expect(byte(*g.own.a.p->person, u"Physics") == 2, "and nothing happens with nobody");
+        }
+        // The one who attacks only waits
+        {
+            Holder one = holder(false), player = holder(true);
+            ScriptObject& action = against(player);
+            ask(*one.a.p, action);
+            Expect(yes(*one.state, u"bIsAttacker") && stage_of(one) == 0 && !done(one) && status(action) == ActionStatus::Done && roots(one) == 31 && list(*one.a.p->mesh, u"MeshesToTick").count == 0 && list(*one.a.p->mesh, u"IgnoreBlockingActors").count == 1 && child_now_of(one) == -1, "the attacker has nothing to do");
+            byte(*one.a.p->person, u"Physics") = 2, byte(*one.state, u"InternalState") = 3, passes_by(one, 1), Persons::PlaceByCloseCombat(machine, one.a.p->state, *one.state);
+            Expect(byte(*one.a.p->person, u"Physics") == 2 && Near(vector(*player.a.p->person, u"Location"), { 0, 0, 42.19f }), "and leads nobody");
+            byte(*one.state, u"InternalState") = 1, hears(one, kGrab);
+            Expect(stage_of(one) == 1, "nor does the end of an animation matter");
+            ScriptObject &push = make(u"SHGame.PawnActionSetProgress"), &harm = make(u"SHGame.PawnActionDamage"), &stop = make(u"SHGame.PawnActionStopCloseCombat"), &late = make(u"SHGame.PawnActionDamage");
+            byte(*one.state, u"InternalState") = 3, rate_of(one, kProgress) = 7;
+            Expect(told(one, push) && status(push) == ActionStatus::Done && rate_of(one, kProgress) == 7 && told(one, harm) && status(harm) == ActionStatus::Done && !done(one), "blows do nothing meanwhile");
+            Expect(told(one, stop) && busy_with(one) == &stop && status(stop) == ActionStatus::Busy && stage_of(one) == 4 && child_now_of(one) == -1, "it ends for both");
+            Expect(!told(one, late) && done(one) && status(late) == ActionStatus::New, "then a blow is one again");
+            done(one) = false, hears(one, kSuccess);
+            Expect(done(one) && status(stop) == ActionStatus::Done && list(*one.a.p->person, u"m_NewActions").count == 0, "the attacker survives");
+            put(*one.a.p->mesh, u"MeshesToTick", player.a.p->mesh), yes(*player.a.p->mesh, u"bStopAnimate") = true, Persons::LeaveCloseCombat(machine, one.a.p->state, *one.state);
+            Expect(!in(*one.state, u"OtherPawn") && list(*one.a.p->mesh, u"IgnoreBlockingActors").count == 0 && yes(*player.a.p->mesh, u"bStopAnimate"), "and lets go");
+        }
+        // What the player does
+        {
+            Fight f = pushing();
+            ScriptObject &push = make(u"SHGame.PawnActionSetProgress"), &again = make(u"SHGame.PawnActionSetProgress"), &harm = make(u"SHGame.PawnActionDamage"), &weapon = make(u"SHGame.PawnActionWeaponChanged"), &gesture_now = make(u"SHGame.PawnActionGesture");
+            real(push, u"m_Progress") = 0.5f, count(push, u"m_Phase") = 1;
+            Expect(told(f.own, push) && status(push) == ActionStatus::Done && rate_of(f.own, kProgress) == 0.5f && rate_of(f.other, kProgress) == 0.5f && count(*f.own.pushes, u"ActiveChildIndex") == 1 && count(*f.other.pushes, u"ActiveChildIndex") == 1 && real(*f.own.contest, u"CameraAnimRate") == 1 && stage_of(f.own) == 3, "the harder they push the faster it goes");
+            real(*f.own.pushes, u"BlendTimeToGo") = 0.07f, real(again, u"m_Progress") = 0.25f, count(again, u"m_Phase") = 1, in(*f.own.camera, u"ActiveCameraMode") = f.own.usual;
+            Expect(told(f.own, again) && Near(real(*f.own.pushes, u"BlendTimeToGo"), 0.07f) && rate_of(f.own, kProgress) == 0.25f && real(*f.own.contest, u"CameraAnimRate") == 1, "the same phase does not begin again");
+            Expect(told(f.own, harm) && status(harm) == ActionStatus::Done && !done(f.own) && !told(f.own, weapon) && status(weapon) == ActionStatus::New && told(f.own, gesture_now) && status(gesture_now) == ActionStatus::Failed, "nothing else is possible meanwhile, but another weapon");
+            Fight g = fight();
+            ScriptObject& early = make(u"SHGame.PawnActionSetProgress");
+            real(early, u"m_Progress") = 0.5f;
+            Expect(told(g.own, early) && status(early) == ActionStatus::Done && rate_of(g.own, kProgress) == 7, "it is too early at first");
+            Expect(fails([&] { Persons::CloseCombatTakes(machine, g.own.a.p->state, *g.own.state, nullptr); }, "is asked to do nothing"), "nothing is no action");
+        }
+        // How it ends
+        const auto stopped = [&](uint8_t how, uint8_t end = 0) {
+            Fight f = pushing();
+            ScriptObject& stop = make(u"SHGame.PawnActionStopCloseCombat");
+            byte(stop, u"Status") = how, byte(stop, u"CloseCombatEnd") = end, in(*f.own.camera, u"PreviousCameraMode") = f.own.usual, Field<Rotator>(machine, *f.own.usual, u"Rotation") = {};
+            told(f.own, stop), f.action = &stop;
+            return f;
+        };
+        {
+            Fight f = stopped(1);
+            Person &own = *f.own.a.p, &other = *f.other.a.p;
+            Expect(stage_of(f.own) == 4 && busy_with(f.own) == f.action && status(*f.action) == ActionStatus::Busy && child_now_of(f.own) == kFail && child_now_of(f.other) == kFail && rate_of(f.own, kFail) == 1 && rate_of(f.other, kFail) == 1 && rate_of(f.own, kSuccess) == 7, "the player gets free");
+            Expect(in(*f.own.camera, u"ActiveCameraMode") == f.own.usual && Field<Rotator>(machine, *f.own.usual, u"Rotation").yaw == 200 && Near(at(*f.own.camera, u"CameraBlendList", list(*f.own.camera, u"CameraBlendList").count - 1).Get<float>(u"BlendTime2Go"), 0.3f), "the camera looks as it did before");
+            put(*other.mesh, u"IgnoreBlockingActors", own.person), put(*other.mesh, u"IgnoreBlockingActors", own.info);
+            hears(f.own, kFail);
+            Expect(done(f.own) && status(*f.action) == ActionStatus::Done && list(*own.mesh, u"IgnoreBlockingActors").count == 0 && list(*other.mesh, u"IgnoreBlockingActors").count == 1 && list(*own.person, u"m_NewActions").count == 0, "and both are in each other's way again");
+            put(*own.mesh, u"IgnoreBlockingActors", other.person), busy_with(f.own) = f.action, count(*f.action, u"m_Status") = 2;
+            Persons::LeaveCloseCombat(machine, own.state, *f.own.state);
+            Expect(!in(*f.own.state, u"OtherPawn") && list(*own.mesh, u"MeshesToTick").count == 0 && list(*own.mesh, u"IgnoreBlockingActors").count == 0 && !yes(*other.mesh, u"bStopAnimate") && !yes(*other.mesh, u"bTickedFromOtherMeshComp") && status(*f.action) == ActionStatus::Done, "each has a frame of their own");
+            yes(*other.mesh, u"bStopAnimate") = true, in(*f.own.state, u"OtherPawn") = other.person, Persons::LeaveCloseCombat(machine, own.state, *f.own.state);
+            Expect(yes(*other.mesh, u"bStopAnimate"), "which is not changed twice");
+            in(*f.own.state, u"OtherPawn") = nullptr;
+            Expect(fails([&] { hears(f.own, kFail); }, "a fight with nobody"), "nobody gets free of nobody");
+        }
+        {
+            Fight f = stopped(0);
+            Person& own = *f.own.a.p;
+            count(*own.person, u"HealthMax") = 77, vector(*own.person, u"Location") = { 3, 2, 1 };
+            const bool lost = child_now_of(f.own) == kSuccess && child_now_of(f.other) == kSuccess;
+            hears(f.own, kSuccess);
+            ScriptObject* const death = list(*own.person, u"m_NewActions").count == 1 ? first_of(list(*own.person, u"m_NewActions")) : nullptr;
+            const bool dies = death && yes(*death, u"bKill") && in(*death, u"Outer") == own.person && about(*death).Get<ScriptObject*>(u"m_Instigator") == own.person && about(*death).Get<int32_t>(u"m_Damage") == 77 && Near(about(*death).Get<Vector>(u"m_Location"), { 3, 2, 1 });
+            Expect(lost && dies && done(f.own) && status(*f.action) == ActionStatus::Done, "or does not, and dies of it");
+            Fight g = stopped(0, 1);
+            Expect(fails([&] { hears(g.own, kSuccess); }, "like a doll"), "being thrown is not written yet");
+        }
+        {
+            Fight f = pushing();
+            ScriptObject& stop = make(u"SHGame.PawnActionStopCloseCombat");
+            in(*f.own.camera, u"ActiveCameraMode") = f.own.usual, Field<Rotator>(machine, *f.own.usual, u"Rotation") = {}, in(*f.own.camera, u"PreviousCameraMode") = f.own.usual, told(f.own, stop);
+            const bool stays = Field<Rotator>(machine, *f.own.usual, u"Rotation") == Rotator{};
+            Fight g = pushing();
+            in(*g.own.camera, u"PreviousCameraMode") = nullptr, told(g.own, make(u"SHGame.PawnActionStopCloseCombat"));
+            Expect(stays && in(*g.own.camera, u"ActiveCameraMode") == g.own.contest, "a camera that shows something else is left alone, as is one that showed nothing before");
+        }
+        // Without all that it needs
+        {
+            const auto begins = [&](const std::function<void(Fight&)>& with) {
+                Fight f{ holder(true), holder(false), nullptr };
+                f.action = &against(f.other), with(f), ask(*f.own.a.p, *f.action);
+                return f;
+            };
+            const Rotator none = Field<Rotator>(machine, *begins([&](Fight& f) { yes(*f.own.contest, u"bEnableContestCamera") = false; }).own.state, u"PrevCameraModeRotation");
+            Fight plain = begins([&](Fight& f) { in(*f.other.a.p->person, u"m_ContestCameraMode") = nullptr; }), unseen = begins([&](Fight& f) { in(*f.own.a.p->mind, u"PlayerCamera") = nullptr; }), first = begins([&](Fight& f) { in(*f.own.camera, u"ActiveCameraMode") = nullptr; });
+            Expect(none == Rotator{} && in(*plain.own.camera, u"ActiveCameraMode") == plain.own.usual && stage_of(plain.own) == 1 && stage_of(unseen.own) == 1 && in(*first.own.camera, u"ActiveCameraMode") == first.own.contest && Field<Rotator>(machine, *first.own.state, u"PrevCameraModeRotation") == Rotator{}, "not every fight is seen in its own way");
+            Expect(fails([&] { begins([&](Fight& f) { in(*f.other.a.p->person, u"m_ContestCameraMode") = kind(u"SHGame.CameraModeMove"); }); }, "in an unusual way"), "another kind of view is refused");
+            Expect(fails([&] { begins([&](Fight& f) { in(*f.action, u"m_Enemy") = nullptr; }); }, "a fight with nobody") && fails([&] { begins([&](Fight& f) { in(*f.other.a.p->person, u"Mesh") = nullptr; }); }, "a fight with nobody") &&
+                       fails([&] { begins([&](Fight& f) { named(*f.other.ways.node, u"NodeName") = {}; }); }, "without animations") && fails([&] { begins([&](Fight& f) { named(*f.own.ways.node, u"NodeName") = {}; }); }, "without animations"),
+                   "it needs two, and animations for both");
+            Holder h = holder(true);
+            Expect(fails([&] { Persons::EnterCloseCombat(machine, h.a.p->state, *h.state); }, "for no reason"), "and a reason");
+            done(h) = false, yes(*h.state, u"bIsAttacker") = true, busy_with(h) = &against(h), in(*h.a.p->mesh, u"Owner") = nullptr;
+            Persons::EnterCloseCombat(machine, h.a.p->state, *h.state);
+            Expect(done(h) && !yes(*h.state, u"bIsAttacker") && stage_of(h) == 0, "a mesh of nobody is over at once");
+            Fight seen = fight();
+            Expect(at(*seen.own.camera, u"CameraBlendList", list(*seen.own.camera, u"CameraBlendList").count - 1).Get<float>(u"BlendTime2Go") == 0, "the view of a fight comes at once");
+            Fight again = pushing();
+            ScriptObject &before = make(u"SHGame.PawnActionStartCloseCombat"), &stop = make(u"SHGame.PawnActionStopCloseCombat");
+            busy_with(again.own) = &before, count(before, u"m_Status") = 2, told(again.own, stop);
+            Expect(status(before) == ActionStatus::Done && busy_with(again.own) == &stop, "the end of a fight is the end of what began it");
+        }
+
+        // ---- Another way of walking ----
+        struct Walker
+        {
+            Actor a;
+            ScriptObject *state = nullptr, *action = nullptr;
+        };
+        const auto walker = [&](float to, const char16_t* style = u"SHGame.LocomotionStyleStrafe") {
+            Walker w{ able(u"SHGame.AnimStateLocomotionStyle", u"SHGame.PawnActionSetLocomotionStyle") };
+            w.state = w.a.body, w.action = &make(u"SHGame.PawnActionSetLocomotionStyle"), in(*w.action, u"Style") = kind(style), in(*w.state, u"m_PrevState") = w.a.p->stand;
+            vector(*w.a.p->person, u"BodyDirection") = towards(to);
+            return w;
+        };
+        const auto turn_in = [&](Walker& w) { return Inside(machine, *w.state, u"LocoTurnInfo"); };
+        const auto kind_of_turn = [&](Walker& w) -> uint8_t& { return turn_in(w).Get<uint8_t>(u"TurnState"); };
+        const auto is_over = [&](Walker& w) -> bool& { return yes(*w.state, u"bTransitionFinished"); };
+        const auto starts = [&](Walker& w) { in(*w.a.p->body, u"m_ActiveAction") = w.action, count(*w.action, u"m_Status") = 2, Persons::EnterLocomotionStyle(machine, w.a.p->state, *w.state); };
+        const auto goes_on_for = [&](Walker& w, float seconds) { Persons::TickLocomotionStyle(machine, w.a.p->state, *w.state, seconds); };
+        {
+            Walker w = walker(100);
+            Person& p = *w.a.p;
+            starts(w);
+            Expect(!is_over(w) && kind_of_turn(w) == 2 && Near(turn_in(w).Get<float>(u"TurnTime2Go"), 100 * 0.3f / 180) && byte(*p.mesh, u"RootMotionMode") == 3 && byte(*p.mesh, u"RootMotionRotationMode") == 1 && in(*p.mesh, u"LocomotionStyle") == kind(u"SHGame.LocomotionStyleWalk"), "who will walk with the legs to the side turns to where the body points first");
+            StatesHearOfEnd(machine, p.state, *p.mesh, *p.body, *p.stands, *p.still);
+            Persons::LocomotionStyleHearsOfEnd(machine, p.state, *w.state, *p.body, *p.stands, *p.still);
+            const bool waits = !is_over(w);
+            Persons::LocomotionStyleHearsOfEnd(machine, p.state, *w.state, *p.body, *p.stands, *p.turns[4]);
+            Expect(waits && is_over(w), "until that animation ends");
+            is_over(w) = false, kind_of_turn(w) = 0, Persons::LocomotionStyleHearsOfEnd(machine, p.state, *w.state, *p.body, *p.stands, *p.turns[4]);
+            Expect(!is_over(w), "which means nothing if nobody turns");
+            Persons::LeaveLocomotionStyle(machine, p.state, *w.state);
+            Expect(byte(*p.mesh, u"RootMotionMode") == 2 && byte(*p.mesh, u"RootMotionRotationMode") == 0 && status(*w.action) == ActionStatus::Done && in(*p.mesh, u"LocomotionStyle") == kind(u"SHGame.LocomotionStyleStrafe"), "then they walk that way");
+            in(*p.body, u"m_ActiveAction") = nullptr, in(*p.mesh, u"LocomotionStyle") = kind(u"SHGame.LocomotionStyleWalk"), Persons::LeaveLocomotionStyle(machine, p.state, *w.state);
+            Expect(in(*p.mesh, u"LocomotionStyle") == kind(u"SHGame.LocomotionStyleWalk"), "not without having been asked");
+        }
+        {
+            Walker small = walker(20), moves = walker(20), straight = walker(0), back = walker(100, u"SHGame.LocomotionStyleBlock"), from_walk = walker(100), strafing = walker(100), nothing = walker(100), still = walker(100);
+            starts(small), wish(*moves.a.p) = { 1, 0, 0 }, starts(moves), starts(straight), starts(back), in(*from_walk.state, u"m_PrevState") = from_walk.a.p->move, starts(from_walk);
+            in(*strafing.a.p->mesh, u"LocomotionStyle") = kind(u"SHGame.LocomotionStyleStrafe"), starts(strafing), in(*nothing.action, u"Style") = nullptr, starts(nothing), named(*still.a.p->stands, u"NodeName") = {}, starts(still);
+            Expect(!is_over(small) && kind_of_turn(small) == 5 && Near(turn_in(small).Get<float>(u"TurnTime2Go"), 20 * 0.3f / 180), "a small turn is made without an animation");
+            Expect(is_over(moves) && kind_of_turn(moves) == 5 && is_over(straight) && kind_of_turn(straight) == 0 && is_over(back) && is_over(from_walk) && is_over(strafing) && is_over(nothing) && is_over(still), "and no turn is needed otherwise");
+            goes_on_for(small, 0.01f);
+            const bool on = !is_over(small);
+            goes_on_for(small, 1);
+            Expect(on && is_over(small) && Near(turn_of(*small.a.p->person, u"Rotation"), 20 * 65536 / 360.0f, 2), "it goes on until it is made");
+            Walker nowhere = walker(100);
+            in(*nowhere.state, u"m_PrevState") = nullptr;
+            Expect(fails([&] { starts(nowhere); }, "from nowhere"), "it comes from somewhere");
+        }
+        // Without a turn: until standing is seen
+        {
+            const auto sees = [&](const char16_t* child, float weight, float to, const char16_t* style = u"SHGame.LocomotionStyleBlock", bool other = false) {
+                Walker w = walker(100, style);
+                Person& p = *w.a.p;
+                in(*p.body, u"m_ActiveAction") = w.action, kind_of_turn(w) = 0, is_over(w) = false;
+                other ? PlayOnBranch(machine, p.state, *p.moves, 0, 0.2f) : PlayOnBranch(machine, p.state, *p.stands, ChildNamed(machine, *p.stands, name(child)), 0.2f);
+                top(*p.body).Get<float>(u"BlendWeight") = weight, top(*p.body).Get<float>(u"TargetWeight") = to;
+                goes_on_for(w, 0.01f);
+                return std::tuple{ is_over(w), top(*p.body).Get<int32_t>(u"LinkIndex"), top(*p.body).Get<float>(u"BlendTime"), int32_t(kind_of_turn(w)) };
+            };
+            const auto partly = sees(u"Stand", 0.5f, 1), fully = sees(u"Stand", 1, 1), goes_away = sees(u"Stand", 1, 0), elsewhere = sees(u"Stand", 0.5f, 1, u"SHGame.LocomotionStyleBlock", true), turns_now = sees(u"Stand", 1, 1, u"SHGame.LocomotionStyleStrafe");
+            Expect(!std::get<0>(partly) && std::get<0>(fully) && !std::get<0>(goes_away) && std::get<0>(elsewhere) && !std::get<0>(turns_now) && std::get<3>(turns_now) == 2, "it waits until they stand, and then turns if it has to");
+            const auto turning_half = sees(u"Turn", 0.5f, 1), turned_whole = sees(u"Turn", 1, 1);
+            Expect(!std::get<0>(turning_half) && std::get<1>(turning_half) == 1 && !std::get<0>(turned_whole) && std::get<1>(turned_whole) == 0 && Near(std::get<2>(turned_whole), 0.25f), "after a turn they stand first");
+            Walker none = walker(100);
+            is_over(none) = false, ResizeArray(ElementOf(machine, *none.a.p->body, u"ActiveChild"), list(*none.a.p->body, u"ActiveChild"), 0), goes_on_for(none, 0.01f);
+            Walker nobody = walker(100);
+            is_over(nobody) = false, in(*nobody.a.p->mesh, u"Owner") = nullptr, goes_on_for(nobody, 0.01f);
+            Expect(is_over(none) && is_over(nobody), "nothing to see is over at once");
+        }
+        {
+            const auto asked_for = [&](const char16_t* cls) {
+                Walker w = walker(100);
+                is_over(w) = false;
+                ScriptObject& action = make(cls);
+                const bool taken = Persons::LocomotionStyleTakes(machine, w.a.p->state, *w.state, &action);
+                return taken || status(action) != ActionStatus::New ? -1 : int(is_over(w));
+            };
+            Expect(asked_for(u"SHGame.PawnActionDamage") == 1 && asked_for(u"SHGame.PawnActionStartStun") == 1 && asked_for(u"SHGame.PawnActionStartCloseCombat") == 1 && asked_for(u"SHGame.PawnActionActionPointUse") == 1 && asked_for(u"SHGame.PawnActionMove") == 0, "a blow does not wait for it, all else does");
+            Walker w = walker(100);
+            Expect(fails([&] { Persons::LocomotionStyleTakes(machine, w.a.p->state, *w.state, nullptr); }, "is asked to do nothing"), "nothing is no action");
         }
     }
     catch (const std::exception& e)

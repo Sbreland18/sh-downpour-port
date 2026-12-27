@@ -124,7 +124,8 @@ namespace Native
         ScriptObject* TitleMesh(ScriptMachine& m, ScriptObject* mesh) { return As(m, mesh, u"SHGame.SHAnimSkelMeshComponent"); }
 
         ScriptObject* StageAbove(ScriptMachine& m, ScriptObject& node) { return As(m, FirstAbove(m, node), u"OurGameAnim.AnimStageNode"); }
-        ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child)
+        ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child) { return FirstBelow(m, branch, child, u"Engine.AnimNodeSequence"); }
+        ScriptObject* FirstBelow(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls)
         {
             const Children children(m, branch);
             if (child < 0 || child >= children.Count() || !children.Node(child))
@@ -132,7 +133,7 @@ namespace Native
             std::vector<ScriptObject*> all{ children.Node(child) };
             for (size_t i = 0; i < all.size(); i++)
             {
-                if (Is(m, *all[i], u"Engine.AnimNodeSequence"))
+                if (Is(m, *all[i], cls))
                     return all[i];
                 if (!Is(m, *all[i], u"Engine.AnimNodeBlendBase"))
                     continue;
@@ -153,6 +154,13 @@ namespace Native
             return all;
         }
 
+        void StopIgnoring(ScriptMachine& m, ScriptObject& mesh, const ScriptObject& actor)
+        {
+            ScriptArray& all = Field<ScriptArray>(m, mesh, u"IgnoreBlockingActors");
+            for (int32_t i = all.count; i-- > 0;)
+                if (At(all, i) == &actor)
+                    RemoveFromArray(ElementOf(m, mesh, u"IgnoreBlockingActors"), all, i, 1);
+        }
         void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate)
         {
             for (ScriptObject* one : SequencesBelow(m, branch, child))
@@ -202,6 +210,8 @@ namespace Native
                 { u"SHGame.AnimStateDamage", EnterDamage, TickDamage, LeaveDamage, DamageHearsOfEnd, DamageTakes, DamageForbids, u"bDamageFinished" },
                 { u"SHGame.AnimStateAttack", EnterAttack, TickAttack, LeaveAttack, AttackHearsOfEnd, AttackTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 9; }, u"bAttackFinished", MoveByAttack }, // 8303D998
                 { u"SHGame.AnimStateDoor", EnterDoor, TickDoorState, LeaveDoor, DoorHearsOfEnd, DoorTakes, DoorForbids, nullptr },
+                { u"SHGame.AnimStateCloseCombat", EnterCloseCombat, TickCloseCombat, LeaveCloseCombat, CloseCombatHearsOfEnd, CloseCombatTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 16; } }, // 8274FD98
+                { u"SHGame.AnimStateLocomotionStyle", EnterLocomotionStyle, TickLocomotionStyle, LeaveLocomotionStyle, LocomotionStyleHearsOfEnd, LocomotionStyleTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 3; } }, // 823D2EE8
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
             for (const Act& one : kActs)
