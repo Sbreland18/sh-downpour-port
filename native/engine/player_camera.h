@@ -34,6 +34,7 @@ namespace Native
         bool loops = false;
         float lasts = 0.0f;
     };
+    bool ShakeCamera(ScriptMachine& m, EngineState& state, ScriptObject& camera, int32_t strength); // function 948, 82B46778: with one of its four films
     ScriptObject* PlayCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& camera, const CameraFilm& how); // function 896, once at a time
     void StopCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& film);                                   // function 908, at once
 

@@ -4,8 +4,10 @@
 #include "aims.h"
 #include "animation_stages.h"
 #include "animation_trees.h"
+#include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "player_turn.h"
 #include "poses.h"
 #include "test_words.h"
 #include "weapon_animations.h"
@@ -15,8 +17,12 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <set>
 #include <string>
+#include <string_view>
+#include <tuple>
 
 namespace
 {
@@ -152,7 +158,7 @@ namespace
         words.structures["Vector"] = m.Import("Engine", "Vector"), words.structures["Rotator"] = m.Import("Engine", "Rotator");
         const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
         words.Structure("Bits", "whole: High Low");
-        std::vector<Member> of_pawn = words("Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
+        std::vector<Member> of_pawn = words("Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
         of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
         cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter");
         cls("SHAnimSkelMeshComponent", m.Import("OurGameAnim", "AnimSkelMeshComponent"),
@@ -171,14 +177,17 @@ namespace
         cls("AnimStateReload", away, "flag: bTransitionFinished one: ItemTreeNode PlayingSeqNode whole: LoopCounter real: LoopStartTime LoopEndTime name: WeaponName"), cls("AnimStateStun", away, "flag: bStunTerminated one: StunTreeNode whole: StunLinkIdx real: MinLoopRate MaxLoopRate");
         cls("SHSkelControlLookAt", m.Import("Engine", "SkelControlLookAt"), "flag: bIgnoredByHandleLookingFunction");
         words.Structure("View", "Vector: Location Rotator: Rotation"), words.Structure("Cache", "View: POV"), words.Structure("OfActor", "one: CameraActor");
-        cls("SHPlayerCamera", anything, "one: ActiveCameraMode list-OfActor: CameraActors things: CameraPaths Cache: CameraCache");
+        cls("SHPlayerCamera", anything, "one: ActiveCameraMode list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
+        cls("SHPlayerController", m.Import("Engine", "PlayerController"), "");
+        cls("AnimStateAttack", away, "flag: bAttackFinished"), cls("AnimStateDamage", away, "flag: bDamageFinished bRotatePawn bAfterHit bKnockdownSequence bInKnockdown bPawnKilled bDoNotCheckKnockdown one: DamageTreeNode Attacker whole: PrevLinkIndex PrevSeqNodeIndex Vector: RotateDirection real: AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime");
+        cls("PawnActionStandUp", action, ""), cls("PawnActionPushStart", action, "");
         for (const char* one : { "CameraModeStrafe", "CameraModeStrafeLighter", "CameraModeReverse", "CameraModeOrbit" })
             cls(one, anything, "");
         const int32_t turn = cls("PawnActionTurn", action, "Vector: m_DesiredDirection"), attack = cls("PawnActionAttack", action, "one: m_Target Vector: m_TargetPosition real: m_PredictionTime");
         (void)turn;
-        cls("PawnActionAttackStandard", attack, "byte: m_Type"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
-        words.Structure("Harm", "one: m_DamageType"), cls("SHDamageType", anything, "whole: HitReaction");
-        cls("PawnActionDamage", action, "flag: bKill Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
+        cls("PawnActionAttackStandard", attack, "byte: m_Type"), cls("PawnActionAttackName", attack, "flag: m_BreakableByDamage"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
+        words.Structure("Harm", "one: m_DamageType m_Instigator m_AnimSet byte: m_AttackType whole: m_Reaction m_Damage flag: m_Blocked Vector: m_Location name: m_Animation"), cls("SHDamageType", anything, "whole: HitReaction");
+        cls("PawnActionDamage", action, "flag: bKill bPermanentKnockDown bHasBeenHandled Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
         for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionNothing", "PawnActionBlockStop", "PawnActionLand", "PawnActionActionPointUse", "PawnActionSlideStart", "PawnActionDrop", "PawnActionStopStun" })
             cls(one, action, "");
         cls("PawnActionWeaponChanged", action, "one: m_Weapon"), cls("PawnActionReload", action, "flag: m_AllAtOnce whole: m_AmmoAmout"), cls("PawnActionStartStun", action, "byte: m_StunType flag: bWeaponDropped"), cls("PawnActionSetProgress", action, "real: m_Progress");
@@ -1718,6 +1727,325 @@ int main()
             Expect(in(*p.arms, u"m_ActiveState") == a.idle && !in(*p.arms, u"m_ActiveAction") && status(action) == ActionStatus::Done && !yes(*a.arms, u"bDisableItemAdditiveAnimChange") && plays(*p.arms, adds, 0, 0), "then it is added again, and the arms are free");
             leads(*p.stand, u"SHGame.PawnActionSwitchFlashLight", *a.body), ask(p, make(u"SHGame.PawnActionSwitchFlashLight"));
             Expect(now(p) == p.stand, "a lamp never takes the whole body");
+        }
+
+        // Hit, knocked down and standing up
+        static constexpr const char16_t* kBlows[] = { u"Hit Front From Left Soft", u"Hit Front From Right Soft", u"Hit Back From Left Soft", u"Hit Back From Right Soft", u"Hit Front From Left Medium", u"Hit Front From Right Medium", u"Hit Back From Left Medium", u"Hit Back From Right Medium",
+                                                      u"Hit Front From Left Strong", u"Hit Front From Right Strong", u"Hit Back From Left Strong", u"Hit Back From Right Strong", u"Hit Front From Left Superstrong", u"Hit Front From Right Superstrong", u"Hit Back From Left Superstrong", u"Hit Back From Right Superstrong",
+                                                      u"Hit Front From Left Boss1", u"Hit Front From Right Boss1", u"Hit Back From Left Boss1", u"Hit Back From Right Boss1", u"Hit Front From Left Boss2", u"Hit Front From Right Boss2", u"Hit Back From Left Boss2", u"Hit Back From Right Boss2",
+                                                      u"BlockedFull", u"BlockedPartial", u"FinishedFront", u"FinishedBack", u"StandUpFront", u"StandUpBack", u"HitOnGroundFront", u"HitOnGroundBack", u"Custom", u"Death" };
+        const auto child_of = [&](const char16_t* called) { return int32_t(std::find_if(std::begin(kBlows), std::end(kBlows), [&](const char16_t* one) { return std::u16string_view(one) == called; }) - std::begin(kBlows)); };
+        struct Victim
+        {
+            Actor a;
+            Branch hits;
+            ScriptObject* state = nullptr;
+        };
+        const auto victim = [&](bool player = false, bool arms = false) {
+            Victim v{ able(u"SHGame.AnimStateDamage", u"SHGame.PawnActionDamage", !arms, arms), {} };
+            Person& p = *v.a.p;
+            v.state = arms ? v.a.arms : v.a.body, v.hits = grow(p, arms ? *p.arms : *p.body, u"Damage", {});
+            for (const char16_t* one : kBlows)
+                v.hits.plays.push_back(&animation(p, 1)), below(*v.hits.node, *v.hits.plays.back(), one), real(*v.hits.plays.back(), u"AnimEndPct") = 1, more(*v.hits.node, u"SubTreeInfos");
+            for (ScriptObject* one : { v.a.arms, v.a.body })
+                named(*one, u"m_Name") = name(u"Damage"), count(*one, u"PrevLinkIndex") = count(*one, u"PrevSeqNodeIndex") = -1;
+            named(*p.mesh, u"ActualWeaponName") = name(u"Axe"), yes(*p.mesh, u"bIsLooking") = true;
+            if (!player)
+                in(*p.person, u"Controller") = nullptr;
+            return v;
+        };
+        const auto blow = [&](int32_t strength, const Vector& from, uint8_t type = 0) -> ScriptObject& {
+            ScriptObject& action = make(u"SHGame.PawnActionDamage");
+            const Members what = Inside(machine, action, u"m_PawnDamageInfo");
+            what.Get<int32_t>(u"m_Reaction") = strength, what.Get<Vector>(u"m_Location") = from, what.Get<uint8_t>(u"m_AttackType") = type;
+            return action;
+        };
+        const auto about = [&](ScriptObject& action) { return Inside(machine, action, u"m_PawnDamageInfo"); };
+        const auto tells = [&](ScriptObject& plays_it, uint8_t info, float time = 0.5f) {
+            const Members one = more(*in(plays_it, u"AnimSeq"), u"Notifies");
+            byte(*(one.Get<ScriptObject*>(u"Notify") = &make(u"SHGame.AnimNotifySHInfo")), u"Info") = info, one.Get<float>(u"Time") = time;
+        };
+        const auto shows = [&](Victim& v, const char16_t* what, float seconds = 0.1f) { return plays(*v.a.p->body, v.hits, child_of(what), seconds); };
+        const auto stops = [&](Victim& v) -> bool& { return yes(*v.state, u"bDamageFinished"); };
+        const auto hit = [&](Victim& v, ScriptObject& action) -> ScriptObject& { return ask(*v.a.p, action), action; };
+        const Vector kHere{ 0, 0, 42.19f }, kAhead{ 50, 10, 42.19f }, kBehind{ -50, 10, 42.19f }, kRight{ 10, 50, 42.19f }, kLeft{ 10, -50, 42.19f };
+        {
+            constexpr const char16_t* kStrengths[] = { u" Soft", u" Medium", u" Strong", u" Superstrong", u" Boss1", u" Boss2" };
+            for (int32_t strength = -1; strength < 7; strength++)
+                for (const auto& [from, type, way] : { std::tuple{ kAhead, 0, u"Hit Front From Left" }, std::tuple{ kAhead, 3, u"Hit Front From Right" }, std::tuple{ kBehind, 2, u"Hit Back From Left" }, std::tuple{ kBehind, 3, u"Hit Back From Right" },
+                                                       std::tuple{ kRight, 0, u"Hit Back From Right" }, std::tuple{ kRight, 3, u"Hit Front From Right" }, std::tuple{ kLeft, 4, u"Hit Front From Left" }, std::tuple{ kLeft, 3, u"Hit Back From Left" } })
+                {
+                    Victim v = victim();
+                    ScriptObject& action = hit(v, blow(strength, from, uint8_t(type)));
+                    Expect(on_way(*v.a.p->body) == v.state && shows(v, (std::u16string(way) + kStrengths[std::clamp(strength, 0, 5)]).c_str()) && yes(action, u"bHasBeenHandled") && !stops(v), "a blow has its animation, by its strength and where it comes from");
+                }
+            for (const auto& [reaction, expected] : { std::pair{ 1, u"Hit Front From Left Medium" }, std::pair{ -1, u"Hit Front From Left Strong" }, std::pair{ 0, u"Hit Front From Left Soft" } })
+            {
+                Victim v = victim();
+                ScriptObject& action = blow(2, kAhead);
+                about(action).Get<ScriptObject*>(u"m_DamageType") = kind(u"SHGame.SHDamageType"), count(*machine.DefaultObject(kind(u"SHGame.SHDamageType")), u"HitReaction") = reaction;
+                hit(v, action);
+                if (reaction < 0) // that shows nothing if it is asked for; otherwise the blow decides
+                {
+                    const bool nothing = !on_way(*v.a.p->body) && status(action) == ActionStatus::Done;
+                    in(*v.a.p->body, u"m_ActiveAction") = &action, Persons::EnterDamage(machine, v.a.p->state, *v.state);
+                    Expect(nothing, "a kind of damage may show nothing");
+                }
+                Expect(shows(v, expected), "what a kind of damage says about it goes first");
+            }
+            Victim turned = victim(), one = victim(), over = victim();
+            yaw(*turned.a.p) = 16384, hit(turned, blow(0, kRight));
+            hit(one, blow(0, kHere)), hit(over, blow(0, { 0.6f, 0.0f, 43.0f }));
+            Expect(shows(turned, u"Hit Front From Left Soft") && shows(one, u"Hit Back From Left Soft") && shows(over, u"Hit Front From Left Soft"), "as they see it; nowhere counts as behind");
+        }
+        {
+            Victim v = victim();
+            Person& p = *v.a.p;
+            for (const char16_t* flag : { u"bCollideWorld", u"bCollideActors", u"bBlockActors" })
+                yes(*p.person, flag) = false;
+            for (const char16_t* flag : { u"bRotatePawn", u"bAfterHit", u"bInKnockdown", u"bPawnKilled" })
+                yes(*v.state, flag) = true;
+            byte(*p.person, u"Physics") = 2, in(*v.state, u"Attacker") = p.info, byte(*p.mesh, u"RootMotionMode") = 0;
+            ScriptObject& action = hit(v, blow(1, kAhead));
+            Expect(byte(*p.person, u"Physics") == 1 && yes(*p.person, u"bCollideWorld") && yes(*p.person, u"bCollideActors") && yes(*p.person, u"bBlockActors") && byte(*p.mesh, u"RootMotionMode") == 3 && byte(*p.mesh, u"RootMotionRotationMode") == 1 && !yes(*p.mesh, u"bIsLooking") &&
+                       !in(*v.state, u"Attacker") && !yes(*v.state, u"bRotatePawn") && !yes(*v.state, u"bAfterHit") && !yes(*v.state, u"bInKnockdown") && !yes(*v.state, u"bPawnKilled") && !yes(*v.state, u"bKnockdownSequence") && in(*v.state, u"DamageTreeNode") == v.hits.node,
+                   "they stand on the ground, are in the way, and go where the animation goes");
+            Expect(AllForbid(machine, *p.mesh) == 513, "meanwhile they cannot do some things");
+            const float rate = real(*v.hits.plays[4], u"Rate");
+            StatesHearOfEnd(machine, p.state, *p.mesh, *p.arms, *v.hits.node, *v.hits.plays[4]);
+            const bool elsewhere = stops(v);
+            StatesHearOfEnd(machine, p.state, *p.mesh, *p.body, *p.stands, *v.hits.plays[4]);
+            const bool another = stops(v);
+            ends(p, *p.body, v.hits, 5);
+            const bool not_seen = stops(v);
+            in(*v.state, u"Attacker") = p.info, put(*p.mesh, u"IgnoreBlockingActors", p.info), put(*p.mesh, u"IgnoreBlockingActors", p.person), put(*p.mesh, u"IgnoreBlockingActors", p.info);
+            ends(p, *p.body, v.hits, 4);
+            const bool done = stops(v) && Persons::DamageForbids(machine, *v.state) == 1;
+            SetPawnState(machine, *p.person, 11, true, nullptr), tick(p);
+            Expect(rate == 1 && !elsewhere && !another && !not_seen && done && now(p) == p.rest && status(action) == ActionStatus::Done && byte(*p.mesh, u"RootMotionMode") == 2 && byte(*p.mesh, u"RootMotionRotationMode") == 0 && !held(p, 11) &&
+                       list(*p.mesh, u"IgnoreBlockingActors").count == 1,
+                   "until the animation that shows is over");
+        }
+        // Blocked, with an animation of its own, or none
+        {
+            for (const auto& [reaction, expected] : { std::pair{ 0, u"BlockedFull" }, std::pair{ 2, u"BlockedPartial" } })
+            {
+                Victim v = victim();
+                ScriptObject& action = blow(reaction, kBehind);
+                about(action).Get<bool>(u"m_Blocked") = true, hit(v, action);
+                Expect(shows(v, expected) && !yes(*v.state, u"bKnockdownSequence"), "a blow that is held off, or partly");
+            }
+            const auto own = [&](const char16_t* called, ScriptObject* set) {
+                Victim v = victim();
+                ScriptObject& action = blow(1, kAhead);
+                about(action).Get<ScriptName>(u"m_Animation") = name(called), about(action).Get<ScriptObject*>(u"m_AnimSet") = set;
+                hit(v, action);
+                return v;
+            };
+            Victim usual = own(u"other", nullptr), brought = own(u"plain", &plain_set), missing = own(u"plain", nullptr);
+            const auto sequence = [&](Victim& v) { return in(*v.hits.plays[size_t(child_of(u"Custom"))], u"AnimSeq"); };
+            Expect(shows(usual, u"Custom", 0.2f) && named(*sequence(usual), u"SequenceName") == name(u"other") && shows(brought, u"Custom", 0.2f) && named(*sequence(brought), u"SequenceName") == name(u"plain") && in(*sequence(brought), u"Outer") == &plain_set && shows(missing, u"Hit Front From Left Medium"),
+                   "a blow can bring its own animation");
+            Actor bare = able(u"SHGame.AnimStateDamage", u"SHGame.PawnActionDamage"), no_child = able(u"SHGame.AnimStateDamage", u"SHGame.PawnActionDamage");
+            named(*bare.body, u"m_Name") = named(*no_child.body, u"m_Name") = name(u"Damage"), grow(*no_child.p, *no_child.p->body, u"Damage", { u"Soft" });
+            bool all = true;
+            for (Actor* one : { &bare, &no_child })
+            {
+                ScriptObject& action = blow(1, kAhead);
+                ask(*one->p, action);
+                all = all && !yes(action, u"bHasBeenHandled") && yes(*one->body, u"bDamageFinished"), tick(*one->p), all = all && now(*one->p) == one->p->rest;
+            }
+            Victim dies = victim();
+            ScriptObject& kills = blow(1, kAhead);
+            yes(kills, u"bKill") = true, in(*dies.a.p->body, u"m_ActiveAction") = &kills, Persons::EnterDamage(machine, dies.a.p->state, *dies.state);
+            Expect(all && stops(dies) && !in(*dies.state, u"DamageTreeNode"), "without one it is over at once");
+        }
+        // One of several animations, not the same twice
+        {
+            Victim v = victim();
+            Person& p = *v.a.p;
+            ScriptObject &any = node(p, u"Engine.AnimNodeBlendList"), &others = node(p, u"Engine.AnimNodeBlendList"), &empty = animation(p, 1);
+            ScriptObject* some[3]{ &animation(p, 1), &animation(p, 1), &animation(p, 1) };
+            in(empty, u"AnimSeq") = nullptr, below(any, empty), below(any, *some[0]), below(any, others), below(others, *some[1]), below(others, *some[2]);
+            for (ScriptObject* one : { &any, &others })
+                for (int i = 0; i < list(*one, u"Children").count; i++)
+                    more(*one, u"TargetWeight");
+            at(*v.hits.node, u"Children", 0).Get<ScriptObject*>(u"Anim") = &any, put(any, u"ParentNodes", v.hits.node);
+            at(*v.hits.node, u"SubTreeInfos", 0).Get<float>(u"BlendTime") = 0.35f;
+            std::set<int32_t> seen;
+            bool differs = true, leads_there = true;
+            for (int32_t i = 0, last = -1; i < 40; i++)
+            {
+                hit(v, blow(0, kAhead));
+                const int32_t which = count(*v.state, u"PrevSeqNodeIndex");
+                differs = differs && which != last && count(*v.state, u"PrevLinkIndex") == 0, last = which, seen.insert(which);
+                const std::vector<ScriptObject*> nodes = Persons::SequencesBelow(machine, *v.hits.node, 0);
+                ScriptObject& one = *nodes.at(size_t(which));
+                const int32_t to = &one == some[0] ? 1 : 2;
+                leads_there = leads_there && &one != &empty && yes(one, u"bPlaying") && count(any, u"ActiveChildIndex") == to && (to == 1 || count(others, u"ActiveChildIndex") == (&one == some[2]));
+            }
+            Expect(differs && leads_there && seen.size() == 3, "one of several animations, never the same twice in a row");
+            for (ScriptObject* one : { some[1], some[2] })
+                in(*one, u"AnimSeq") = nullptr;
+            hit(v, blow(0, kAhead)), hit(v, blow(0, kAhead));
+            const bool only = yes(*some[0], u"bPlaying") && !stops(v);
+            in(*some[0], u"AnimSeq") = nullptr, hit(v, blow(0, kAhead));
+            const bool none = stops(v);
+            named(*some[0], u"AnimSeqName") = name(u"usual"), in(*p.body, u"m_ActiveAction") = &blow(0, kAhead), Persons::EnterDamage(machine, p.state, *v.state);
+            Expect(only && none && in(*some[0], u"AnimSeq") && !stops(v), "unless there is no other; one that has only a name gets its animation");
+        }
+        // A blow slows them down for a moment, and they turn
+        {
+            for (const int way : { 14, 15, 0 })
+            {
+                Victim v = victim();
+                Person& p = *v.a.p;
+                ScriptObject &other = make(u"SHGame.SHPlayerPawn"), &action = blow(0, kLeft);
+                vector(other, u"Location") = { 40, 30, 90 }, about(action).Get<ScriptObject*>(u"m_Instigator") = &other, yes(*p.person, u"bAfterHitInDamage") = way != 0;
+                real(other, u"AfterHitAnimRate") = 0.2f, real(other, u"AfterHitAnimRateHoldTime") = 0.15f, real(other, u"AfterHitAnimRateRecoveryTime") = 0.25f;
+                ScriptObject& shown_one = *v.hits.plays[0];
+                if (way)
+                    tells(shown_one, uint8_t(way), way == 14 ? 0.0f : 0.5f);
+                hit(v, action);
+                const Vector to = vector(*v.state, u"RotateDirection");
+                Expect(shows(v, u"Hit Front From Left Soft") && real(shown_one, u"Rate") == (way ? 0.2f : 1.0f) && yes(*v.state, u"bRotatePawn") == (way != 0) && yes(*v.state, u"bAfterHit") == (way != 0) && Near(to, way == 14 ? Vector{ 0.8f, 0.6f, 0 } : way == 15 ? Vector{ -0.8f, -0.6f, 0 } : Vector{}),
+                       "where the other one is decides, who also says how it slows them down");
+                if (!way)
+                    continue;
+                const float angle = way == 14 ? std::atan2(0.6f, 0.8f) : std::atan2(-0.6f, -0.8f), units = 32768 / 3.14159265f;
+                tick(p, 0.05f);
+                const float all = std::fabs(angle) * 0.3f / 3.14159265f;
+                const bool first = std::fabs(float(int16_t(yaw(p))) - angle * 0.05f / all * units) < 3;
+                const float then = real(shown_one, u"Rate");
+                tick(p, 0.15f); // 0.05 of it after it has held on
+                const float third = real(shown_one, u"Rate");
+                const bool turned = !yes(*v.state, u"bRotatePawn") || way == 15;
+                tick(p, 0.1f);
+                const float fourth = real(shown_one, u"Rate");
+                tick(p, 0.15f);
+                Expect(first && turned && std::fabs(float(int16_t(yaw(p))) - angle * units) < 3 && !yes(*v.state, u"bRotatePawn"), "half a turn takes them 0.3 seconds");
+                Expect(then == 0.2f && Near(third, 0.2f + 0.8f * (0.15f / 0.2f)) && Near(fourth, 1.0f) && real(shown_one, u"Rate") == 1 && !yes(*v.state, u"bAfterHit") && real(*v.state, u"AfterHitAnimRateRecoveryTime") == 0, "the animation gets back to its speed little by little");
+            }
+        }
+        // Knocked down
+        const auto knocked = [&](const Vector& from = Vector{ 50, 10, 42.19f }) {
+            Victim v = victim();
+            for (const char16_t* one : { u"Hit Front From Left Superstrong", u"Hit Back From Left Superstrong" })
+                tells(*v.hits.plays[size_t(child_of(one))], 8);
+            hit(v, blow(3, from));
+            return v;
+        };
+        for (const bool front : { true, false })
+        {
+            Victim v = knocked(front ? kAhead : kBehind);
+            Person& p = *v.a.p;
+            const int32_t child = child_of(front ? u"Hit Front From Left Superstrong" : u"Hit Back From Left Superstrong");
+            Expect(plays(*p.body, v.hits, child, 0.1f) && yes(*v.state, u"bKnockdownSequence") && !yes(*v.state, u"bInKnockdown"), "a strong blow throws them down");
+            ScriptObject &meanwhile = make(u"SHGame.PawnActionDamage"), &too_early = make(u"SHGame.PawnActionStandUp");
+            const bool ignored = ask(p, meanwhile) == ActionStatus::Done && ask(p, too_early) == ActionStatus::Failed && plays(*p.body, v.hits, child, 0.1f);
+            yes(*v.state, u"bPawnKilled") = true;
+            const bool forbids = AllForbid(machine, *p.mesh) & 16;
+            yes(*v.state, u"bPawnKilled") = false, ends(p, *p.body, v.hits, child);
+            Expect(ignored && forbids && !(AllForbid(machine, *p.mesh) & 16) && shows(v, front ? u"FinishedFront" : u"FinishedBack", 0.3f) && !stops(v) && held(p, 11) && !yes(*p.person, u"bBlockActors") && yes(*v.state, u"bInKnockdown"), "they lie, and nobody stumbles over them");
+            for (int again = 0; again < 2; again++)
+            {
+                ScriptObject& next = blow(1, kAhead);
+                hit(v, next);
+                const bool shakes = shows(v, front ? u"HitOnGroundFront" : u"HitOnGroundBack") && yes(next, u"bHasBeenHandled") && in(*p.body, u"m_ActiveAction") == &next;
+                ends(p, *p.body, v.hits, child_of(front ? u"HitOnGroundFront" : u"HitOnGroundBack"));
+                Expect(shakes && shows(v, front ? u"FinishedFront" : u"FinishedBack", 0.5f) && status(next) == ActionStatus::Done && !stops(v), "who lies can be hit again");
+            }
+            ScriptObject& up = make(u"SHGame.PawnActionStandUp");
+            ask(p, up);
+            Expect(shows(v, front ? u"StandUpFront" : u"StandUpBack") && !held(p, 11) && yes(*p.person, u"bBlockActors") && !yes(*v.state, u"bInKnockdown") && status(up) == ActionStatus::Busy, "they stand up when they are told to");
+            ends(p, *p.body, v.hits, child_of(front ? u"StandUpFront" : u"StandUpBack")), tick(p);
+            Expect(now(p) == p.rest && status(up) == ActionStatus::Done, "and are themselves again");
+        }
+        {
+            Victim player = victim(true), told = victim(), quiet = victim();
+            hit(player, blow(3, kAhead));
+            Expect(shows(player, u"Hit Front From Left Superstrong") && !yes(*player.state, u"bKnockdownSequence"), "the player is never knocked down");
+            hit(quiet, blow(3, kAhead)), ends(*quiet.a.p, *quiet.a.p->body, quiet.hits, child_of(u"Hit Front From Left Superstrong"));
+            Expect(stops(quiet) && !held(*quiet.a.p, 11), "an animation that does not say that they lie is only an animation");
+            const auto count_them = [&](bool counts, int32_t how, bool by_player) {
+                Victim v = knocked();
+                ScriptObject &harm = blow(3, kAhead), &by = make(u"SHGame.SHPlayerPawn");
+                in(by, u"Controller") = &make(by_player ? u"SHGame.SHPlayerController" : u"Engine.PlayerController"), about(harm).Get<ScriptObject*>(u"m_Instigator") = &by, count(harm, u"m_Status") = how;
+                put(*v.a.p->person, u"m_ActiveActions", &make(u"SHGame.PawnActionStand")), put(*v.a.p->person, u"m_ActiveActions", &harm), yes(*v.a.p->person, u"m_CountIntoStatistics") = counts;
+                return fails([&] { ends(*v.a.p, *v.a.p->body, v.hits, child_of(u"Hit Front From Left Superstrong")); }, "counting whom");
+            };
+            Expect(count_them(true, 2, true) && !count_them(false, 2, true) && !count_them(true, 1, true) && !count_them(true, 2, false), "the game counts them, which is not written yet");
+        }
+        // Where there is no room to lie
+        {
+            const auto beside = [&](const Vector& where, bool permanent, bool unchecked = false, bool ghost = false) {
+                Victim v = victim();
+                ScriptObject& block = thing(*v.a.p, u"Engine.Actor", where, 8, 10);
+                if (ghost)
+                    yes(block, u"bBlockActors") = false;
+                yes(*v.state, u"bDoNotCheckKnockdown") = unchecked;
+                ScriptObject& action = blow(3, kAhead);
+                yes(action, u"bPermanentKnockDown") = permanent, hit(v, action);
+                return v;
+            };
+            for (const Vector& where : { Vector{ 25, 0, 10 }, Vector{ -25, 0, 10 }, Vector{ 0, 25, 10 }, Vector{ 0, -25, 10 } })
+            {
+                Victim v = beside(where, false);
+                Expect(shows(v, u"Hit Front From Left Strong") && !yes(*v.state, u"bKnockdownSequence"), "on uneven ground they stay on their feet");
+            }
+            Victim unchecked = beside({ 25, 0, 10 }, false, true), away = beside({ 40, 0, 10 }, false);
+            Expect(yes(*unchecked.state, u"bKnockdownSequence") && yes(*away.state, u"bKnockdownSequence") && fails([&] { beside({ 25, 0, 10 }, true); }, "a blow after which"), "unless nobody looks, or it is further away; a last blow is not written yet");
+        }
+        // What else is asked of them
+        {
+            const auto meanwhile = [&](const char16_t* cls, const std::function<void(ScriptObject&)>& with = {}) {
+                Victim v = victim();
+                hit(v, blow(0, kAhead));
+                ScriptObject& action = make(cls);
+                if (with)
+                    with(action);
+                const bool takes = Persons::DamageTakes(machine, v.a.p->state, *v.state, &action);
+                return std::tuple{ takes, status(action), stops(v), in(*v.a.p->mesh, u"LocomotionStyle") };
+            };
+            const auto breakable = [&](ScriptObject& o) { yes(o, u"m_BreakableByDamage") = true; };
+            const auto is = [&](const auto& got, bool takes, ActionStatus how, bool over) { return std::get<0>(got) == takes && std::get<1>(got) == how && std::get<2>(got) == over; };
+            const auto style = meanwhile(u"SHGame.PawnActionSetLocomotionStyle", [&](ScriptObject& o) { in(o, u"Style") = kind(u"SHGame.LocomotionStyleStrafe"); });
+            Expect(is(meanwhile(u"SHGame.PawnActionStartCloseCombat"), false, ActionStatus::New, true) && is(meanwhile(u"SHGame.PawnActionActionPointUse"), false, ActionStatus::New, true) && is(style, true, ActionStatus::Done, false) && std::get<3>(style) == kind(u"SHGame.LocomotionStyleStrafe") &&
+                       is(meanwhile(u"SHGame.PawnActionPushStart"), true, ActionStatus::Failed, false) && is(meanwhile(u"SHGame.PawnActionAttackStandard"), true, ActionStatus::Failed, false) && is(meanwhile(u"SHGame.PawnActionAttackName", breakable), true, ActionStatus::Failed, false) &&
+                       is(meanwhile(u"SHGame.PawnActionAttackName"), false, ActionStatus::New, false) && is(meanwhile(u"SHGame.PawnActionStand"), false, ActionStatus::New, false),
+                   "a fight ends it, another way of walking is taken over, and nobody strikes meanwhile");
+            Victim v = victim();
+            ScriptObject &first = hit(v, blow(0, kAhead)), &attack = make(u"SHGame.PawnActionAttackName"), &next = blow(1, kAhead);
+            put(*v.a.p->body, u"m_ActionQueue", &make(u"SHGame.PawnActionStand")), put(*v.a.p->body, u"m_ActionQueue", &attack);
+            const bool waits = !Persons::DamageTakes(machine, v.a.p->state, *v.state, &next) && in(*v.a.p->body, u"m_ActiveAction") == &first && shows(v, u"Hit Front From Left Soft");
+            yes(attack, u"m_BreakableByDamage") = true;
+            const bool goes_on = Persons::DamageTakes(machine, v.a.p->state, *v.state, &next) && in(*v.a.p->body, u"m_ActiveAction") == &next && status(first) == ActionStatus::Done && status(next) == ActionStatus::Busy && shows(v, u"Hit Front From Left Medium");
+            Expect(waits && goes_on, "the next blow counts at once, unless an attack comes that nothing stops");
+        }
+        // The arms alone, while the body attacks
+        {
+            Victim v = victim(false, true);
+            Person& p = *v.a.p;
+            ScriptObject& action = blow(1, kBehind);
+            ScriptObject *const stood = now(p), &attack = make(u"SHGame.AnimStateAttack"), &other = make(u"SHGame.AnimStateDrop");
+            const auto tries = [&](ScriptObject* on_the_body) {
+                in(*p.body, u"m_ActiveState") = on_the_body ? nullptr : stood, in(*p.body, u"m_TransitionState") = on_the_body;
+                return Persons::DamageMayBegin(machine, *v.a.arms);
+            };
+            const bool idle = tries(nullptr), drops = tries(&other), strikes = tries(&attack);
+            yes(attack, u"bAttackFinished") = true;
+            Expect(!idle && !drops && !strikes && tries(&attack) && Persons::DamageMayBegin(machine, *v.a.body), "a part of the body shows a blow only at the end of an attack");
+            in(*p.arms, u"m_TransitionState") = v.a.arms, in(*p.arms, u"m_ActiveAction") = &action, byte(*p.mesh, u"RootMotionMode") = 9;
+            Persons::EnterDamage(machine, p.state, *v.a.arms);
+            Expect(plays(*p.arms, v.hits, child_of(u"Hit Back From Left Medium"), 0.2f) && yes(action, u"bHasBeenHandled") && !stops(v) && byte(*p.mesh, u"RootMotionMode") == 9 && yes(*p.mesh, u"bIsLooking"), "that moves nobody");
+            Persons::LeaveDamage(machine, p.state, *v.a.arms);
+            Expect(status(action) == ActionStatus::Done && !in(*p.arms, u"m_ActiveAction") && byte(*p.mesh, u"RootMotionMode") == 9 && top(*p.arms).Get<float>(u"TargetWeight") == 0 && Near(top(*p.arms).Get<float>(u"BlendTime"), 0.1f), "and the arms are free afterwards");
+        }
+        {
+            Victim v = victim();
+            Person& p = *v.a.p;
+            hit(v, blow(0, kAhead));
+            Expect(fails([&] { ends(p, *p.body, v.hits, child_of(u"Death")); }, "like a doll") && fails([&] { Persons::DamageTakes(machine, p.state, *v.state, nullptr); }, "is asked to do nothing"), "falling down dead is not written yet");
         }
 
         // Stunned
