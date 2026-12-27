@@ -315,7 +315,7 @@ namespace
     }
 
     bool Near(float a, float b, float by = 0.001f) { return std::fabs(a - b) < by; }
-    bool Near(const Vector& a, const Vector& b, float by = 0.001f) { return Near(a.x, b.x, by) && Near(a.y, b.y, by) && Near(a.z, b.z, by); }
+    [[maybe_unused]] bool Near(const Vector& a, const Vector& b, float by = 0.001f) { return Near(a.x, b.x, by) && Near(a.y, b.y, by) && Near(a.z, b.z, by); }
 
     // A world with those packages, and what is made in it
     struct People
