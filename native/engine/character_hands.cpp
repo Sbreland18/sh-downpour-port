@@ -145,25 +145,6 @@ namespace Native::Persons
 
     // ---- Loading a weapon ----
 
-    namespace
-    {
-        // 82BACBC8: when an animation tells the title about something, or `otherwise`
-        float TimeOf(ScriptMachine& m, ScriptObject& node, uint8_t info, float otherwise)
-        {
-            if (ScriptObject* sequence = Field<ScriptObject*>(m, node, u"AnimSeq"))
-            {
-                const ScriptArray& notifies = Field<ScriptArray>(m, *sequence, u"Notifies");
-                for (int32_t i = 0; i < notifies.count; i++)
-                {
-                    const Members one = InList(m, *sequence, u"Notifies", notifies, i);
-                    if (ScriptObject* what = As(m, one.Get<ScriptObject*>(u"Notify"), u"SHGame.AnimNotifySHInfo"); what && Field<uint8_t>(m, *what, u"Info") == info)
-                        return one.Get<float>(u"Time");
-                }
-            }
-            return otherwise;
-        }
-    }
-
     void EnterReload(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BE1080
     {
         constexpr uint8_t kFrom = 12, kTo = 13; // the part that is played again for each round
@@ -194,7 +175,7 @@ namespace Native::Persons
                 SetSequence(m, *plays, Field<ScriptName>(m, *plays, u"AnimSeqName"));
             if (!Field<ScriptObject*>(m, *plays, u"AnimSeq"))
                 return;
-            from = TimeOf(m, *plays, kFrom, 0.0f), to = TimeOf(m, *plays, kTo, 0.0f);
+            from = ToldAt(m, *plays, kFrom, 0.0f), to = ToldAt(m, *plays, kTo, 0.0f);
         }
         PlayOnBranch(m, engine, *tree, child, 0.0f, true, false, false);
         Over(m, state) = false;

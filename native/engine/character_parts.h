@@ -74,6 +74,11 @@ namespace Native::Persons
     ScriptObject* StageAbove(ScriptMachine& m, ScriptObject& node);
     ScriptObject* FirstSequence(ScriptMachine& m, ScriptObject& branch, int32_t child);
     std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child);
+    void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
+    // Function 472: goes to the child with a name.
+    void PlayChild(ScriptMachine& m, EngineState& engine, ScriptObject& branch, const char16_t* child, float seconds, bool anew);
+    // 82BACBC8: when the animation of a node tells the title about something (SHGame.AnimNotifySHInfo), or `otherwise`.
+    float ToldAt(ScriptMachine& m, ScriptObject& node, uint8_t info, float otherwise);
 
     // ---- States that a person leaves again ----
 
@@ -105,15 +110,19 @@ namespace Native::Persons
     NATIVE_ACT(Gesture)
     NATIVE_ACT(Hide)
     NATIVE_ACT(PickUp) // character_items.cpp
+    NATIVE_ACT(Damage) // character_harm.cpp
 #undef NATIVE_ACT
     void TickFall(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickWeaponChange(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickReload(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickDrop(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickPickUp(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickDamage(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    uint32_t DamageForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t PickUpForbids(ScriptMachine& m, ScriptObject& state);
     // Whether a state may begin for an action (function 416). `above`: the stage above its own.
     bool PickUpMayBegin(ScriptMachine& m, ScriptObject& state, ScriptObject& action);
+    bool DamageMayBegin(ScriptMachine& m, ScriptObject& state);
     bool AboveDoes(ScriptMachine& m, ScriptObject& above, ScriptObject& action); // 82A9C788: that one or one further up already does it, or it is over
     uint32_t DropForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t GestureForbids(ScriptMachine& m, ScriptObject& state);

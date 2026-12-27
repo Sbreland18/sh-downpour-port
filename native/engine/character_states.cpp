@@ -153,6 +153,30 @@ namespace Native
             return all;
         }
 
+        void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate)
+        {
+            for (ScriptObject* one : SequencesBelow(m, branch, child))
+                Field<float>(m, *one, u"Rate") = rate;
+        }
+        void PlayChild(ScriptMachine& m, EngineState& engine, ScriptObject& branch, const char16_t* child, float seconds, bool anew)
+        {
+            PlayOnBranch(m, engine, branch, ChildNamed(m, branch, Named(m, child)), seconds, true, anew, false);
+        }
+        float ToldAt(ScriptMachine& m, ScriptObject& node, uint8_t info, float otherwise)
+        {
+            if (ScriptObject* sequence = Field<ScriptObject*>(m, node, u"AnimSeq"))
+            {
+                const ScriptArray& notifies = Field<ScriptArray>(m, *sequence, u"Notifies");
+                for (int32_t i = 0; i < notifies.count; i++)
+                {
+                    const Members one = InList(m, *sequence, u"Notifies", notifies, i);
+                    if (ScriptObject* what = As(m, one.Get<ScriptObject*>(u"Notify"), u"SHGame.AnimNotifySHInfo"); what && Field<uint8_t>(m, *what, u"Info") == info)
+                        return one.Get<float>(u"Time");
+                }
+            }
+            return otherwise;
+        }
+
         bool AboveDoes(ScriptMachine& m, ScriptObject& above, ScriptObject& action)
         {
             if (IsOver(m, action))
@@ -175,6 +199,7 @@ namespace Native
                 { u"SHGame.AnimStateGesture", EnterGesture, nullptr, LeaveGesture, GestureHearsOfEnd, GestureTakes, GestureForbids },
                 { u"SHGame.AnimStateHide", EnterHide, nullptr, LeaveHide, HideHearsOfEnd, HideTakes, nothing },
                 { u"SHGame.AnimStatePickUp", EnterPickUp, TickPickUp, LeavePickUp, PickUpHearsOfEnd, PickUpTakes, PickUpForbids },
+                { u"SHGame.AnimStateDamage", EnterDamage, TickDamage, LeaveDamage, DamageHearsOfEnd, DamageTakes, DamageForbids, u"bDamageFinished" },
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
             for (const Act& one : kActs)
@@ -771,6 +796,8 @@ namespace Native
             const std::u16string& cls = ClassOf(m, way);
             if (cls == u"SHGame.AnimStatePickUp")
                 return PickUpMayBegin(m, way, action);
+            if (cls == u"SHGame.AnimStateDamage")
+                return DamageMayBegin(m, way);
             const bool gesture = cls == u"SHGame.AnimStateGesture" && Is(m, action, u"SHGame.PawnActionGesture"); // 82BD6370
             if (!gesture && cls != u"SHGame.AnimStateDrop") // 82BD3DF0
                 return true;

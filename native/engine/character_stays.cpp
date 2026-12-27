@@ -75,11 +75,6 @@ namespace Native::Persons
             constexpr const char16_t* kNames[2][3] = { { u"DeafennedStunStart", u"DeafennedStunLoop", u"DeafennedStunStop" }, { u"OnKneeStunStart", u"OnKneeStunLoop", u"OnKneeStunStop" } };
             return ChildNamed(m, tree, Named(m, kNames[Field<uint8_t>(m, action, u"m_StunType") != 0][part]), false);
         }
-        void SetRate(ScriptMachine& m, ScriptObject& tree, int32_t child, float rate) // function 508 of a branch, 82A9EA70
-        {
-            for (ScriptObject* one : SequencesBelow(m, tree, child))
-                Field<float>(m, *one, u"Rate") = rate;
-        }
         ScriptObject& StunTree(ScriptMachine& m, ScriptObject& state)
         {
             ScriptObject* const tree = Field<ScriptObject*>(m, state, u"StunTreeNode");

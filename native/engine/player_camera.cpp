@@ -1305,6 +1305,12 @@ namespace Native
         }
     }
 
+    bool ShakeCamera(ScriptMachine& m, EngineState& state, ScriptObject& camera, int32_t strength)
+    {
+        constexpr float kFade = 0x1.99999ap-4f;
+        const char16_t* name = strength > 30 ? u"Shake_Extra" : strength > 20 ? u"Shake_Big" : strength > 10 ? u"Shake_Medium" : u"Shake_Light";
+        return PlayFilm(m, state, camera, Field<ScriptObject*>(m, camera, name), { .blend_in = kFade, .blend_out = kFade }, false) != nullptr;
+    }
     ScriptObject* PlayCameraFilm(ScriptMachine& m, EngineState& state, ScriptObject& camera, const CameraFilm& how)
     {
         return PlayFilm(m, state, camera, how.film, { .blend_in = how.blend_in, .blend_out = how.blend_out, .loops = how.loops, .lasts = how.lasts }, true);
@@ -1356,10 +1362,7 @@ namespace Native
         machine.Register(u"SHGame.SHPlayerCamera.FreezeCameraState", [](NativeCall& call) { Freeze(call.machine, *call.self, call.Get(0, false)); }); // 82B3D4F8
         machine.Register(u"SHGame.SHPlayerCamera.IsCameraStateFrozen", [](NativeCall& call) { call.Return(Field<bool>(call.machine, *call.self, u"bCameraStateFrozen")); }); // 82B3D598
         machine.Register(u"SHGame.SHPlayerCamera.PlayShakeAnim", [&state](NativeCall& call) { // 82B3D5E0, 82B46778
-            const int32_t strength = call.Get(0, 0);
-            const char16_t* name = strength > 30 ? u"Shake_Extra" : strength > 20 ? u"Shake_Big" : strength > 10 ? u"Shake_Medium" : u"Shake_Light";
-            constexpr float kFade = 0x1.99999ap-4f;
-            call.Return(PlayFilm(call.machine, state, *call.self, Field<ScriptObject*>(call.machine, *call.self, name), { .blend_in = kFade, .blend_out = kFade }, false) != nullptr);
+            call.Return(ShakeCamera(call.machine, state, *call.self, call.Get(0, 0)));
         });
         machine.Register(u"SHGame.SHPlayerCamera.OnPlayerTeleport", [](NativeCall& call) { CameraTeleported(call.machine, *call.self, call.Get<Vector>(0), call.Get<Rotator>(1)); }); // 82B3D660
         machine.Register(u"SHGame.SHPlayerCamera.SetZoom", [&state](NativeCall& call) { Zoom(call.machine, state, *call.self, call.Get(0, false), call.Get(1, 0.0f)); });     // 82B3D710
