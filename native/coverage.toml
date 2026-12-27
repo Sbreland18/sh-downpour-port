@@ -2501,6 +2501,30 @@ functions = [
 ]
 
 [[subsystem]]
+name = "States of characters: picking up, equipping and swapping things"
+state = "verified"
+files = ["engine/character_items.cpp"]
+test = "native_character_states"
+functions = [
+    "82BDC988", # begins
+    "82BDC6A8", # each frame
+    "82BDD2C0", # ends
+    "82BDD990", # an animation is over
+    "82BDDD78", # what else it takes meanwhile
+    "82BDDC18", # whether it may begin
+    "82BDDFB0", # what it forbids
+    "82BDC940", # walking, the animation does not move the person
+    "82BDC490", # what a thing is called for the animations
+    "82BB5658", # the name of a gadget that is off
+    "82BDE578", # the hand reaches for a thing
+    "82BDEB40", # the steps to it
+    "82BB3438", # where an animation has a bone at a moment
+    "82BB09F8", # whether there are animations for a thing
+    "82AF5798", # a thing in the bag by its name
+    "82A9EDE8", # the other animations below a child stop
+]
+
+[[subsystem]]
 name = "States of characters: busy hands, stunned, gestures, hiding"
 state = "verified"
 files = ["engine/character_hands.cpp", "engine/character_stays.cpp", "engine/weapon_animations.cpp"]

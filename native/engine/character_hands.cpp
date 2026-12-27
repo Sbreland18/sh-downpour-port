@@ -29,14 +29,6 @@ namespace Native::Persons
                 Over(m, state) = true;
             return false;
         }
-        // What a person has in the first hand
-        ScriptObject* Held(ScriptMachine& m, ScriptObject& person)
-        {
-            ScriptObject* const inventory = Field<ScriptObject*>(m, person, u"m_InventoryController");
-            const ScriptArray* const points = inventory ? &Field<ScriptArray>(m, *inventory, u"m_AttachPoints") : nullptr;
-            return points && points->count > 0 ? InList(m, *inventory, u"m_AttachPoints", *points, 0).Get<ScriptObject*>(u"m_Item") : nullptr;
-        }
-
         // ---- Another weapon ----
 
         // 82BEE958: whether something else than standing or going is seen, at least a little

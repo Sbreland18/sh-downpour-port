@@ -109,11 +109,6 @@ namespace Native
             if (ScriptObject* mesh = Is(m, actor, u"Engine.Pawn") ? As(m, Field<ScriptObject*>(m, actor, u"Mesh"), u"OurGameAnim.AnimSkelMeshComponent") : nullptr)
                 PutInPlace(m, state, *mesh);
         }
-        void TurnTo(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Rotator& turned)
-        {
-            MoveActor(m, state, actor, {}, turned);
-            MeshFollows(m, state, actor);
-        }
 
         // 82C0EF40: the solid bodies that are in a volume go along with it
         void BringAlong(ScriptMachine& m, EngineState& state, ScriptObject& volume, const Vector& by, const Rotator& turn)
@@ -136,7 +131,7 @@ namespace Native
                     continue;
                 const Matrix there = ActorToWorld(m, *actor) * way;
                 PutAt(m, state, *actor, { there.m[3][0], there.m[3][1], there.m[3][2] });
-                TurnTo(m, state, *actor, there.ToRotator());
+                TurnAtOnce(m, state, *actor, there.ToRotator());
                 EachComponent(m, *actor, [&](ScriptObject& c) {
                     if (Is(m, c, u"Engine.SkeletalMeshComponent"))
                         CarryBodies(m, state, c, by, turn);
@@ -152,7 +147,7 @@ namespace Native
             if (volume)
                 BringAlong(m, state, *volume, by, turn);
             PutAt(m, state, actor, place);
-            TurnTo(m, state, actor, turned);
+            TurnAtOnce(m, state, actor, turned);
             if (turn.pitch || turn.yaw || turn.roll)
             {
                 const Matrix a = Matrix::FromRotationAndOrigin(turn, {});
@@ -193,6 +188,12 @@ namespace Native
         if (hit.time < 1.0f)
             at = { (end.x - start.x) * hit.time + start.x, (end.y - start.y) * hit.time + start.y, (end.z - start.z) * hit.time + start.z };
         return at;
+    }
+
+    void TurnAtOnce(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Rotator& to)
+    {
+        MoveActor(m, state, actor, {}, to);
+        MeshFollows(m, state, actor);
     }
 
     void PutAt(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place)

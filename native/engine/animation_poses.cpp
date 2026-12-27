@@ -769,9 +769,11 @@ namespace Native
             if (!now)
                 now = Field<ScriptObject*>(m, node, u"m_ActiveState");
             if (now)
-                for (const char16_t* cls : { u"SHGame.AnimStateActionPoint", u"SHGame.AnimStateAttack", u"SHGame.AnimStatePickUp", u"SHGame.AnimStateTrajectory" }) // function 312
+                for (const char16_t* cls : { u"SHGame.AnimStateActionPoint", u"SHGame.AnimStateAttack", u"SHGame.AnimStateTrajectory" }) // function 312
                     if (Is(m, *now, cls))
                         throw NotWritten("what the state of a stage does to the pose");
+            if (now && pose.moves_root && Is(m, *now, u"SHGame.AnimStatePickUp") && Field<bool>(m, *now, u"bWalkToItem")) // 82BDC940: the state moves the person
+                pose.root = { { 0, 0, 0, 1 }, {}, 1.0f }, pose.moves_root = false;
 
             const ScriptArray& kept = Field<ScriptArray>(m, node, u"BonesToStore");
             for (int32_t i = 0; i < kept.count; i++)

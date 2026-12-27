@@ -115,6 +115,17 @@ namespace Native
         SetLeftHand(m, mesh, true, false);
     }
 
+    bool KnowsWeapon(ScriptMachine& m, ScriptObject& mesh, ScriptName name)
+    {
+        ScriptObject* const cls = Field<ScriptObject*>(m, mesh, u"WeaponAnimSetsClass");
+        ScriptObject* const table = cls ? m.DefaultObject(cls) : nullptr;
+        const ScriptArray* const rows = table ? &Field<ScriptArray>(m, *table, u"AnimSetTable") : nullptr;
+        for (int32_t i = 0; rows && i < rows->count; i++)
+            if (InList(m, *table, u"AnimSetTable", *rows, i).Get<ScriptName>(u"Weapon") == name)
+                return true;
+        return false;
+    }
+
     ScriptName SwapAnimation(ScriptMachine& m, ScriptObject& mesh, ScriptName from, ScriptName to)
     {
         ScriptObject* const cls = Field<ScriptObject*>(m, mesh, u"WeaponAnimSetsClass");

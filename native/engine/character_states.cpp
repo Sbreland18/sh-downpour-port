@@ -153,6 +153,16 @@ namespace Native
             return all;
         }
 
+        bool AboveDoes(ScriptMachine& m, ScriptObject& above, ScriptObject& action)
+        {
+            if (IsOver(m, action))
+                return true;
+            for (ScriptObject* one = &above; one; one = StageAbove(m, *one))
+                if (ActionOf(m, *one) == &action)
+                    return true;
+            return false;
+        }
+
         const Act* ActOf(ScriptMachine& m, ScriptObject& state)
         {
             constexpr auto nothing = [](ScriptMachine&, ScriptObject&) -> uint32_t { return 0; }; // 82882AD0
@@ -164,6 +174,7 @@ namespace Native
                 { u"SHGame.AnimStateStun", EnterStun, nullptr, LeaveStun, StunHearsOfEnd, StunTakes, nothing, u"bStunTerminated" },
                 { u"SHGame.AnimStateGesture", EnterGesture, nullptr, LeaveGesture, GestureHearsOfEnd, GestureTakes, GestureForbids },
                 { u"SHGame.AnimStateHide", EnterHide, nullptr, LeaveHide, HideHearsOfEnd, HideTakes, nothing },
+                { u"SHGame.AnimStatePickUp", EnterPickUp, TickPickUp, LeavePickUp, PickUpHearsOfEnd, PickUpTakes, PickUpForbids },
             };
             const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
             for (const Act& one : kActs)
@@ -758,20 +769,15 @@ namespace Native
         bool MayBegin(ScriptMachine& m, ScriptObject& way, ScriptObject& action)
         {
             const std::u16string& cls = ClassOf(m, way);
+            if (cls == u"SHGame.AnimStatePickUp")
+                return PickUpMayBegin(m, way, action);
             const bool gesture = cls == u"SHGame.AnimStateGesture" && Is(m, action, u"SHGame.PawnActionGesture"); // 82BD6370
             if (!gesture && cls != u"SHGame.AnimStateDrop") // 82BD3DF0
                 return true;
-            ScriptObject* above = StageAbove(m, *Field<ScriptObject*>(m, way, u"m_AnimStageNode"));
+            ScriptObject* const above = StageAbove(m, *Field<ScriptObject*>(m, way, u"m_AnimStageNode"));
             if (gesture && Field<bool>(m, action, u"bFullBodyAnim") != !above) // the whole body or, on the other stages, a part
                 return false;
-            if (!above)
-                return true;
-            if (IsOver(m, action)) // 82A9C788
-                return false;
-            for (; above; above = StageAbove(m, *above))
-                if (ActionOf(m, *above) == &action)
-                    return false;
-            return true;
+            return !above || !AboveDoes(m, *above, action);
         }
 
         // 82A9DCE0: the state that an action leads to from this one, by the first way out that it fits, and what is played `on_the_way`. False if there is none.
