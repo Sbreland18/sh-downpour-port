@@ -328,6 +328,7 @@ namespace Native
             m_inside->Layer({ {}, body.is, body.meets, still, body.solid }));
         settings.mFriction = body.friction, settings.mRestitution = body.bounce;
         settings.mLinearDamping = body.linear_damping, settings.mAngularDamping = body.angular_damping;
+        settings.mMaxLinearVelocity = 1.0e6f; // the original has no limit; Jolt would stop at 500 m/s
         settings.mIsSensor = body.ghost;
         settings.mMotionQuality = body.fast ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
         settings.mCollisionGroup = JPH::CollisionGroup(m_inside->families, body.family, body.member);

@@ -164,23 +164,25 @@ namespace
                 return one;
             };
             stow(h, axe), stow(h, fist);
-            Expect(fails([&] { TakeInHand(machine, p.state, *h.hands, 0, 0); }, "no hand before"), "a new form is not there yet");
-            in(blow, u"m_Weapon") = nullptr, in(model, u"m_WpnCacheRec") = nullptr;
+            TakeInHand(machine, p.state, *h.hands, 0, 0);
+            Expect(list(blows, u"m_WpnRecords").count == 1 && in(model, u"m_WpnCacheRec") == slot_of(blows, u"m_WpnRecords") && count(*slot_of(blows, u"m_WpnRecords"), u"m_RefCount") == 1 && list(model, u"m_NData").count == 0, "a form that is not known is looked for");
+            PutAway(machine, p.state, *h.hands, 0, false);
             ScriptObject &of_axe = known(in(*in(axe, u"m_Mesh"), u"SkeletalMesh"), u"", 3, 2, 10), &wrong = known(h.skin, u"LeftHand", 9, 9, 1), &of_fist = known(h.skin, u"RightHand", 1, 4, 5.9f);
             TakeInHand(machine, p.state, *h.hands, 0, 0);
             Expect(count(of_axe, u"m_RefCount") == 2 && in(model, u"m_WpnCacheRec") == &of_axe && in(model, u"m_WeaponModel") == in(axe, u"m_Mesh") && list(model, u"m_NData").count == 3 && list(model, u"m_SData").count == 2 && real(model, u"m_HitAccuracy") == 8,
                    "the form of a weapon is known");
-            in(model, u"m_AnimCacheRec") = &blows, yes(model, u"m_AddSpecSeg") = true;
+            in(model, u"m_AnimCacheRec") = &blows, yes(model, u"m_AddSpecSeg") = yes(model, u"m_DbgDrawTrails") = true;
             for (const char16_t* trail : { u"m_DbgTrailsN", u"m_DbgTrailsS" })
                 InsertInArray(ElementOf(machine, model, trail), list(model, trail), 0, 2);
             TakeInHand(machine, p.state, *h.hands, 0, 1);
             Expect(count(of_axe, u"m_RefCount") == 1 && count(of_fist, u"m_RefCount") == 2 && count(wrong, u"m_RefCount") == 1 && in(model, u"m_WpnCacheRec") == &of_fist && in(model, u"m_WeaponModel") == p.mesh && !in(model, u"m_AnimCacheRec") &&
-                       !yes(model, u"m_AddSpecSeg") && list(model, u"m_DbgTrailsN").count == 0 && list(model, u"m_DbgTrailsS").count == 0 && list(model, u"m_NData").count == 1 && list(model, u"m_SData").count == 4 && real(model, u"m_HitAccuracy") == 5,
+                       yes(model, u"m_AddSpecSeg") && !yes(model, u"m_DbgDrawTrails") && list(model, u"m_DbgTrailsN").count == 0 && list(model, u"m_DbgTrailsS").count == 0 && list(model, u"m_NData").count == 1 && list(model, u"m_SData").count == 4 && real(model, u"m_HitAccuracy") == 5,
                    "a fist is part of the person");
             PutAway(machine, p.state, *h.hands, 0, false);
             Expect(count(of_fist, u"m_RefCount") == 1 && !in(model, u"m_WpnCacheRec") && !in(model, u"m_WeaponModel") && !in(blow, u"m_Weapon"), "an empty hand has none");
-            in(blow, u"m_AttackAction") = &make(u"SHGame.PawnActionLand");
-            Expect(fails([&] { TakeInHand(machine, p.state, *h.hands, 0, 0); }, "does not hurt any more"), "blows end first");
+            ScriptObject& attack = *(in(blow, u"m_AttackAction") = &make(u"SHGame.PawnActionAttackStandard"));
+            in(attack, u"m_Target") = &make(u"Engine.Actor"), TakeInHand(machine, p.state, *h.hands, 0, 0);
+            Expect(!in(blow, u"m_AttackAction") && !in(attack, u"m_Target"), "blows end first");
         }
 
         void Away()

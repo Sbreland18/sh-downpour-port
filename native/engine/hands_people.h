@@ -12,6 +12,8 @@ namespace
     {
         using People::People;
 
+        auto slot_of(ScriptObject& o, const char16_t* n, int32_t i = 0) -> ScriptObject*& { return reinterpret_cast<ScriptObject**>(list(o, n).data)[i]; }
+
         // Somebody with two hands and a bag
         struct Holder
         {

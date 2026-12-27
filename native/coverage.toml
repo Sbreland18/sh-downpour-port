@@ -2944,6 +2944,69 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Throwing a weapon"
+state = "verified"
+files = ["engine/hand_attacks.cpp"]
+test = "native_hand_attacks"
+functions = [
+    "82AF4110", # a weapon is thrown out of the hand
+    "82AF00A0", # how fast, and where to
+    "82BB37D0", # how fast a bone moves in an animation
+    "82B064D0", # where it meets something that moves
+    "82B06620", # how it has to fly to come down there
+    "82A02848", # somewhere near a direction
+]
+
+[[subsystem]]
+name = "Blows: the form of a weapon, how an animation swings it, and who is in reach"
+state = "verified"
+files = ["engine/blows.cpp"]
+test = "native_hand_attacks"
+functions = [
+    "82B0F6E0", # a new form, or one that nobody uses
+    "82B10748", # the points of a form
+    "82B10F48", # a point of a form by its socket
+    "82B110A8", # one point: its socket and bone
+    "82BA51F8", # what a socket says of a weapon
+    "82B10360", # where the points are at a moment of an animation
+    "82BB1180", # a bone at a moment, without the root bone
+    "82B0F9A0", # the parts of an animation in which something strikes
+    "82B0F838", # what a motion consists of
+    "82B0FC98", # its moments when a weapon at a socket strikes
+    "82B10080", # its moments when the body itself strikes
+    "82B0F600", # a motion that is known is looked for
+    "82B0F4E8", # a new motion, or one that nobody uses
+    "82B0B2F8", # the moment before a time
+    "82B0B6C0", # where the points are between two moments
+    "82B0A4E0", # a swing begins
+    "82B0AF98", # a swing ends
+    "82B09080", # an actor that is near enough
+    "82B08EE0", # an actor that is meant
+    "82B0C4A8", # targets by distance
+    "82B08A78", # a blow begins
+    "82B08E70", # a blow ends
+]
+
+[[subsystem]]
+name = "Actors around a place"
+state = "verified"
+files = ["engine/world_checks.cpp"]
+test = "native_hand_attacks"
+functions = [
+    "8267AC00", # those with a part within a distance
+    "826793B0", # how the tree finds them
+]
+
+[[subsystem]]
+name = "Points of a mesh that are followed"
+state = "verified"
+files = ["engine/bone_meshes.cpp"]
+test = "native_hand_attacks"
+functions = [
+    "82BAEF58", # how fast such a point moves and turns
+]
+
+[[subsystem]]
 name = "Solid bodies: how the bodies of a mesh move"
 state = "verified"
 files = ["engine/solid_bodies.cpp"]

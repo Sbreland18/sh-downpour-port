@@ -20,6 +20,47 @@
 namespace Native::Persons
 {
     using namespace Steps;
+    Matrix BoneAt(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, ScriptName name, float seconds)
+    {
+        ScriptObject* const shape = Field<ScriptObject*>(m, mesh, u"SkeletalMesh");
+        return BoneAt(m, state, mesh, node, shape ? BoneNamed(state, shape, name) : -1, seconds);
+    }
+    Matrix BoneAt(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, int32_t bone, float seconds, bool with_root)
+    {
+        Matrix at;
+        for (size_t i = 0; i < 4; i++)
+            at.m[i][i] = 1.0f;
+        ScriptObject *const shape = Field<ScriptObject*>(m, mesh, u"SkeletalMesh"), *const sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
+        if (!shape || !sequence)
+            return at;
+        ScriptObject* const set = Field<ScriptObject*>(m, *sequence, u"Outer");
+        const ScriptArray* const links = set ? &Field<ScriptArray>(m, *set, u"LinkupCache") : nullptr;
+        const int32_t link = Field<int32_t>(m, node, u"AnimLinkupIndex");
+        if (!links || link < 0 || link >= links->count)
+            throw ScriptError("a set of animations that does not know its mesh");
+        const ScriptArray& tracks = InList(m, *set, u"LinkupCache", *links, link).Get<ScriptArray>(u"BoneToTrackTable");
+        if (bone == -1)
+            return at;
+        if (Field<bool>(m, mesh, u"bUseRawData") || Field<ScriptArray>(m, *sequence, u"CurveData").count > 0)
+            throw NotWritten("a hand in an animation that is not compressed");
+        const Skeleton& skeleton = SkeletonOf(state, shape);
+        const AnimationKeys keys(m, *sequence);
+        for (const int32_t first = bone;; bone = skeleton.parents.at(size_t(bone)))
+        {
+            if (bone == 0 && first != 0 && !with_root)
+                return at;
+            if (bone >= tracks.count)
+                throw ScriptError("a bone that a set of animations does not know");
+            const int32_t track = reinterpret_cast<const int32_t*>(tracks.data)[bone];
+            BoneAtom atom = track == -1 ? skeleton.rest.at(size_t(bone)) : keys.At(track, seconds, false);
+            if (track != -1 && bone > 0) // stored the other way round
+                atom.turn.w = -atom.turn.w;
+            at = at * ToMatrix(atom.turn, atom.place);
+            if (bone <= 0)
+                return at;
+        }
+    }
+
     namespace
     {
         constexpr uint32_t kAdditions = 1024; // what a state may forbid
@@ -70,42 +111,6 @@ namespace Native::Persons
                 return Field<Vector>(m, *lies, u"Location");
             const auto& at = Field<Matrix>(m, mesh, u"LocalToWorld").m[3];
             return { at[0], at[1], at[2] };
-        }
-
-        // 82BB3438: where an animation has a bone at a moment, as the mesh sees it
-        Matrix BoneAt(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, ScriptName name, float seconds)
-        {
-            Matrix at;
-            for (size_t i = 0; i < 4; i++)
-                at.m[i][i] = 1.0f;
-            ScriptObject *const shape = Field<ScriptObject*>(m, mesh, u"SkeletalMesh"), *const sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
-            if (!shape || !sequence)
-                return at;
-            ScriptObject* const set = Field<ScriptObject*>(m, *sequence, u"Outer");
-            const ScriptArray* const links = set ? &Field<ScriptArray>(m, *set, u"LinkupCache") : nullptr;
-            const int32_t link = Field<int32_t>(m, node, u"AnimLinkupIndex");
-            if (!links || link < 0 || link >= links->count)
-                throw ScriptError("a set of animations that does not know its mesh");
-            const ScriptArray& tracks = InList(m, *set, u"LinkupCache", *links, link).Get<ScriptArray>(u"BoneToTrackTable");
-            int32_t bone = BoneNamed(state, shape, name);
-            if (bone == -1)
-                return at;
-            if (Field<bool>(m, mesh, u"bUseRawData") || Field<ScriptArray>(m, *sequence, u"CurveData").count > 0)
-                throw NotWritten("a hand in an animation that is not compressed");
-            const Skeleton& skeleton = SkeletonOf(state, shape);
-            const AnimationKeys keys(m, *sequence);
-            for (;; bone = skeleton.parents.at(size_t(bone)))
-            {
-                if (bone >= tracks.count)
-                    throw ScriptError("a bone that a set of animations does not know");
-                const int32_t track = reinterpret_cast<const int32_t*>(tracks.data)[bone];
-                BoneAtom atom = track == -1 ? skeleton.rest.at(size_t(bone)) : keys.At(track, seconds, false);
-                if (track != -1 && bone > 0) // stored the other way round
-                    atom.turn.w = -atom.turn.w;
-                at = at * ToMatrix(atom.turn, atom.place);
-                if (bone <= 0)
-                    return at;
-            }
         }
 
         // 82BDE578: the hand goes there. False if there is no animation for it.

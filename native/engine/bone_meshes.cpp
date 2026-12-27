@@ -410,14 +410,40 @@ namespace Native
         }
     }
 
+    namespace
+    {
+        // Where a socket is now, and how it got there since the last turn of the world
+        void FollowSocket(ScriptMachine& m, const EngineState& state, ScriptObject& c, int32_t index, ScriptObject& moves)
+        {
+            ScriptObject* const mesh = m.Use(MeshOf(m, c));
+            const ScriptArray* const sockets = mesh ? &Field<ScriptArray>(m, *mesh, u"Sockets") : nullptr;
+            ScriptObject* const socket = sockets && index < sockets->count ? m.Use(reinterpret_cast<ScriptObject**>(sockets->data)[index]) : nullptr;
+            if (!socket)
+                throw ScriptError("a mesh that follows a socket which it does not have");
+            const float by = 1.0f / Field<float>(m, *Steps::WorldInfo(state), u"DeltaSeconds");
+            const Matrix now = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *socket, u"RelativeRotation"), Field<Vector>(m, *socket, u"RelativeLocation")) * BoneInWorld(m, c, Field<int32_t>(m, moves, u"BoneIndex"));
+            Vector& place = Field<Vector>(m, moves, u"CurrPos");
+            Quaternion& turn = Field<Quaternion>(m, moves, u"CurrRot");
+            const Vector before = place;
+            const Quaternion was{ -turn.x, -turn.y, -turn.z, turn.w };
+            place = { now.m[3][0], now.m[3][1], now.m[3][2] }, turn = ToQuaternion(now);
+            Field<Vector>(m, moves, u"CurrLinVel") = { (place.x - before.x) * by, (place.y - before.y) * by, (place.z - before.z) * by };
+            const Quaternion turned{ turn.w * was.x + turn.x * was.w + turn.y * was.z - turn.z * was.y, turn.w * was.y - turn.x * was.z + turn.y * was.w + turn.z * was.x,
+                turn.w * was.z + turn.x * was.y - turn.y * was.x + turn.z * was.w, turn.w * was.w - turn.x * was.x - turn.y * was.y - turn.z * was.z };
+            float angle = 0.0f; // the original leaves out by how much it turned: this is only about what axis
+            const Vector axis = ToAxis(turned, angle);
+            Field<Vector>(m, moves, u"CurrAngVel") = { axis.x * by, axis.y * by, axis.z * by };
+        }
+    }
+
     void AfterMeshMoved(ScriptMachine& m, const EngineState& state, ScriptObject& c)
     {
         if (!state.playing || !Is(m, c, u"SHGame.SHAnimSkelMeshComponent") || Field<bool>(m, c, u"bInUpdateTransform"))
             return;
-        const ScriptArray& sockets = Field<ScriptArray>(m, c, u"SocketsData"); // 82BAEF58
-        for (int32_t i = 0; i < sockets.count; i++)
-            if (reinterpret_cast<ScriptObject**>(sockets.data)[i])
-                throw NotWritten("how fast a socket moves");
+        const ScriptArray& followed = Field<ScriptArray>(m, c, u"SocketsData"); // 82BAEF58
+        for (int32_t i = followed.count; i-- > 0;)
+            if (ScriptObject* const moves = m.Use(reinterpret_cast<ScriptObject**>(followed.data)[i]))
+                FollowSocket(m, state, c, i, *moves);
     }
 
     void CarryWithBones(ScriptMachine& m, EngineState& state, ScriptObject& c)

@@ -516,8 +516,8 @@ int main()
         const bool active = refused([&] { MoveComponent(machine, state, grown); });
         in(deeper, u"m_TransitionState") = &quiet_state;
         const bool passing = !refused([&] { MoveComponent(machine, state, grown); });
-        in(grown, u"Animations") = nullptr, *reinterpret_cast<ScriptObject**>(list(grown, u"SocketsData").data) = &socket;
-        Expect(calm && active && passing && refused([&] { MoveComponent(machine, state, grown); }), "states that place their person and sockets that move are not written");
+        in(grown, u"Animations") = nullptr;
+        Expect(calm && active && passing, "states that place their person are not written");
         in(person, u"Mesh") = &body;
 
         // ---- What is not written, and a mesh with nothing ----

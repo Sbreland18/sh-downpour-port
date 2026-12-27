@@ -197,7 +197,6 @@ namespace
 
         // ---- What lies there ----
 
-        auto slot_of(ScriptObject& o, const char16_t* n, int32_t i = 0) -> ScriptObject*& { return reinterpret_cast<ScriptObject**>(list(o, n).data)[i]; }
         struct Around_
         {
             ScriptObject *lists = nullptr, *glows = nullptr, *saves = nullptr;

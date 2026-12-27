@@ -13,6 +13,13 @@
 
 namespace Native
 {
+    Box BoundsOf(ScriptMachine& m, ScriptObject& component)
+    {
+        const Members bounds(m, *component.type->by_name.at({ m.World().Names().Index(u"Bounds"), 0 })->structure,
+                             component.data + component.type->by_name.at({ m.World().Names().Index(u"Bounds"), 0 })->offset);
+        return { bounds.Get<Vector>(u"Origin"), bounds.Get<Vector>(u"BoxExtent") };
+    }
+
     namespace
     {
         constexpr float kSmall = 0x1.5798eep-27f, kSmallest = 0x1.5798ecp-27f; // about 1e-8
@@ -745,13 +752,6 @@ namespace Native
             return std::string(name.begin(), name.end());
         }
 
-        Box BoundsOf(ScriptMachine& m, ScriptObject& component)
-        {
-            const Members bounds(m, *component.type->by_name.at({ m.World().Names().Index(u"Bounds"), 0 })->structure,
-                                 component.data + component.type->by_name.at({ m.World().Names().Index(u"Bounds"), 0 })->offset);
-            return { bounds.Get<Vector>(u"Origin"), bounds.Get<Vector>(u"BoxExtent") };
-        }
-
         // Function 340 of a material: 82409068, 82415B10
         ScriptObject* MadeOf(ScriptMachine& m, ScriptObject* material)
         {
@@ -1093,6 +1093,26 @@ namespace Native
         });
         std::reverse(hits.begin(), hits.end()); // the original puts each in front
         return hits;
+    }
+
+    std::vector<ScriptObject*> ActorsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius)
+    {
+        std::vector<ScriptObject*> found;
+        const float squared = radius * radius;
+        state.tree.Within({ centre.x - radius, centre.y - radius, centre.z - radius }, { centre.x + radius, centre.y + radius, centre.z + radius }, [&](ScriptObject& c) {
+            ScriptObject* const owner = Field<ScriptObject*>(m, c, u"Owner");
+            if (!owner || std::ranges::count(found, owner))
+                return false;
+            const Box box = BoundsOf(m, c);
+            const Vector low = box.Low(), high{ box.centre.x + box.extent.x, box.centre.y + box.extent.y, box.centre.z + box.extent.z };
+            const auto off = [](float at, float from, float to) { return at > to ? at - to : from > at ? at - from : 0.0f; };
+            const float x = off(centre.x, low.x, high.x), y = off(centre.y, low.y, high.y), z = off(centre.z, low.z, high.z);
+            if (squared >= (x * x + y * y) + z * z)
+                found.push_back(owner);
+            return false;
+        });
+        std::reverse(found.begin(), found.end()); // the original puts each in front
+        return found;
     }
 
     LineHit WorldPlace(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags)
