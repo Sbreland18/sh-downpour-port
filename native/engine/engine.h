@@ -167,6 +167,7 @@ namespace Native
         ScriptObject* entities = nullptr;  // SHGame.ActorLists: what a person may use, hear or find
         ScriptObject* presence = nullptr;  // SHGame.RichPresenceManager, which says where in the game the player is
         ScriptObject* pickups = nullptr;   // SHGame.SHPickupsManager: what lies around and appears later
+        ScriptObject* saves = nullptr;     // SHGame.SHGameSaveRegistrator: what a saved game will have in it
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
         ScriptObject* impacts = nullptr;   // SHGame.SHPhysEffectsManager: the sounds and sparks of things that fall and slide
         ScriptObject* animations = nullptr; // SHGame.PlayerAnimCache: which of the player's movements for things are loaded

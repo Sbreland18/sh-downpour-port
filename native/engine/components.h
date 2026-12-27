@@ -39,6 +39,9 @@ namespace Native
     void MarkActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, Change change); // 824AB1B0
 
     // A component of an actor from now on. 826C8A30
+    bool RemoveQuickly(ScriptMachine& m, ScriptObject& from, const char16_t* list, const ScriptObject& what); // 823FD870: all that are it, the last one takes its place
+    void SetLightEnvironment(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* light); // function 592: 828DB5B8
+    void Hide(ScriptMachine& m, EngineState& state, ScriptObject& component, bool hidden);                        // function 580: 8244B990
     void AttachToActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* c);
     void FollowActor(ScriptMachine& m, EngineState& state, ScriptObject& actor); // function 284, 824AB558: its components are where it is now
     void RegisterAttaching(ScriptMachine& machine, EngineState& state);

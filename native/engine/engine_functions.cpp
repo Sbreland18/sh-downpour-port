@@ -1,6 +1,7 @@
 #include "animations.h"
 #include "input_sets.h"
 #include "level_steps.h"
+#include "pickups.h"
 #include "map_marks.h"
 #include "weather.h"
 #include "doors.h"
@@ -211,55 +212,29 @@ namespace Native
         }
 
         // An actor's timers of a function and an object; the object is the actor itself if none is given.
-        template <typename Use> bool ForTimers(NativeCall& call, ScriptName function, ScriptObject* object, bool any_function, Use use)
+        template <typename Use> bool ForTimers(ScriptMachine& m, ScriptObject& actor, ScriptName function, ScriptObject* object, bool any_function, Use use)
         {
-            ScriptArray& timers = Field<ScriptArray>(call.machine, *call.self, u"Timers");
+            ScriptArray& timers = Field<ScriptArray>(m, actor, u"Timers");
             for (int32_t i = 0; i < timers.count; i++)
             {
-                const Members timer = InList(call.machine, *call.self, u"Timers", timers, i);
-                if ((any_function || timer.Get<ScriptName>(u"FuncName") == function) && timer.Get<ScriptObject*>(u"TimerObj") == (object ? object : call.self))
+                const Members timer = InList(m, actor, u"Timers", timers, i);
+                if ((any_function || timer.Get<ScriptName>(u"FuncName") == function) && timer.Get<ScriptObject*>(u"TimerObj") == (object ? object : &actor))
                     if (!use(timer))
                         return true;
             }
             return false;
         }
 
+        template <typename Use> bool ForTimers(NativeCall& call, ScriptName function, ScriptObject* object, bool any_function, Use use)
+        {
+            return ForTimers(call.machine, *call.self, function, object, any_function, use);
+        }
+
         void RegisterTimers(ScriptMachine& machine)
         {
             const auto function = [](NativeCall& call, size_t i) { return call.Get(i, ScriptName{ call.machine.World().Names().Index(u"Timer"), 0 }); };
-            machine.Register(u"Engine.Actor.SetTimer", [function](NativeCall& call) { // 825ADD08, 826C0B90
-                ScriptMachine& m = call.machine;
-                const float rate = call.Get<float>(0);
-                const bool loop = call.Get<bool>(1);
-                const ScriptName name = function(call, 2);
-                ScriptObject* object = call.Get<ScriptObject*>(3);
-                if (Field<bool>(m, *call.self, u"bStatic"))
-                    return;
-                const auto set = [&](const Members& t) {
-                    if (rate == 0.0f)
-                        t.Get<float>(u"Rate") = 0.0f;
-                    else
-                    {
-                        t.Get<bool>(u"bLoop") = loop;
-                        t.Get<float>(u"Rate") = rate;
-                        t.Get<float>(u"Count") = 0.0f;
-                    }
-                    t.Get<bool>(u"bPaused") = false;
-                    return false;
-                };
-                if (ForTimers(call, name, object, false, set))
-                    return;
-                ScriptArray& timers = Field<ScriptArray>(m, *call.self, u"Timers");
-                const ObjectVariable& element = *call.self->type->by_name.at({ m.World().Names().Index(u"Timers"), 0 })->element;
-                InsertInArray(element, timers, timers.count, 1);
-                const Members t(m, *element.structure, timers.data + size_t(timers.count - 1) * element.element_size);
-                t.Get<ScriptObject*>(u"TimerObj") = object ? object : call.self;
-                t.Get<ScriptName>(u"FuncName") = name;
-                t.Get<bool>(u"bLoop") = loop;
-                t.Get<bool>(u"bPaused") = false;
-                t.Get<float>(u"Rate") = rate;
-                t.Get<float>(u"Count") = 0.0f;
-                t.Get<float>(u"TimerTimeDilation") = 1.0f;
+            machine.Register(u"Engine.Actor.SetTimer", [function](NativeCall& call) { // 825ADD08
+                SetTimer(call.machine, *call.self, call.Get<float>(0), call.Get<bool>(1), function(call, 2), call.Get<ScriptObject*>(3));
             });
             machine.Register(u"Engine.Actor.ClearTimer", [function](NativeCall& call) { // 825ADE70, 826C0D60
                 ForTimers(call, function(call, 0), call.Get<ScriptObject*>(1), false, [](const Members& t) { return t.Get<float>(u"Rate") = 0.0f, true; });
@@ -691,6 +666,36 @@ namespace Native
         Field<bool>(m, actor, u"bNetDirty") = true;
     }
 
+    void SetTimer(ScriptMachine& m, ScriptObject& actor, float seconds, bool again, ScriptName function, ScriptObject* object)
+    {
+        if (Field<bool>(m, actor, u"bStatic"))
+            return;
+        const auto set = [&](const Members& t) {
+            if (seconds == 0.0f)
+                t.Get<float>(u"Rate") = 0.0f;
+            else
+            {
+                t.Get<bool>(u"bLoop") = again;
+                t.Get<float>(u"Rate") = seconds;
+                t.Get<float>(u"Count") = 0.0f;
+            }
+            t.Get<bool>(u"bPaused") = false;
+            return false;
+        };
+        if (ForTimers(m, actor, function, object, false, set))
+            return;
+        ScriptArray& timers = Field<ScriptArray>(m, actor, u"Timers");
+        InsertInArray(ElementOf(m, actor, u"Timers"), timers, timers.count, 1);
+        const Members t = InList(m, actor, u"Timers", timers, timers.count - 1);
+        t.Get<ScriptObject*>(u"TimerObj") = object ? object : &actor;
+        t.Get<ScriptName>(u"FuncName") = function;
+        t.Get<bool>(u"bLoop") = again;
+        t.Get<bool>(u"bPaused") = false;
+        t.Get<float>(u"Rate") = seconds;
+        t.Get<float>(u"Count") = 0.0f;
+        t.Get<float>(u"TimerTimeDilation") = 1.0f;
+    }
+
     void RegisterEngineFunctions(ScriptMachine& machine, EngineState& state)
     {
         RegisterLoops(machine, state);
@@ -715,6 +720,7 @@ namespace Native
         RegisterSoundModes(machine, state);
         RegisterMaterials(machine);
         RegisterEntities(machine, state);
+        RegisterPickups(machine, state);
         RegisterStatistics(machine);
         RegisterPlayerTurns(machine, state);
         RegisterDoors(machine, state);

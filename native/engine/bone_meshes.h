@@ -41,5 +41,8 @@ namespace Native
     // Function 308, 82709100, 82A97980, 82BADBA8: everything that a mesh does in a frame.
     void TickMesh(ScriptMachine& m, EngineState& state, ScriptObject& component, float seconds);
 
+    int32_t MaterialCount(ScriptMachine& m, ScriptObject& mesh);              // function 512: 82709600
+    ScriptObject* MaterialOf(ScriptMachine& m, ScriptObject& mesh, int32_t i); // function 632: 82709620
+
     void RegisterBoneMeshes(ScriptMachine& machine, EngineState& state);
 }

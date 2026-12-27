@@ -93,16 +93,6 @@ namespace Native
             return removed;
         }
 
-        // 823FD870: the last one takes its place
-        void RemoveQuickly(ScriptMachine& m, ScriptObject& from, const char16_t* list, const ScriptObject& c)
-        {
-            ScriptArray& a = Field<ScriptArray>(m, from, list);
-            ScriptObject** all = reinterpret_cast<ScriptObject**>(a.data);
-            for (int32_t i = 0; i < a.count; i++)
-                while (i < a.count && all[i] == &c)
-                    all[i] = all[a.count - 1], a.count--;
-        }
-
         // 823D4798
         float Determinant(const Matrix& a)
         {
@@ -761,6 +751,38 @@ namespace Native
         }
     }
 
+    bool RemoveQuickly(ScriptMachine& m, ScriptObject& from, const char16_t* list, const ScriptObject& what)
+    {
+        ScriptArray& a = Field<ScriptArray>(m, from, list);
+        ScriptObject** const all = reinterpret_cast<ScriptObject**>(a.data);
+        const int32_t before = a.count;
+        for (int32_t i = 0; i < a.count; i++)
+            while (i < a.count && all[i] == &what)
+                all[i] = all[--a.count];
+        return a.count != before;
+    }
+
+    void SetLightEnvironment(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject* by)
+    {
+        ScriptObject*& now = Field<ScriptObject*>(m, mesh, u"LightEnvironment");
+        if (now == by)
+            return;
+        const bool attached = Field<bool>(m, mesh, u"bAttached");
+        if (attached)
+            Field<ScriptObject*>(m, mesh, u"PreviousLightEnvironment") = now;
+        now = by;
+        if (attached)
+            MarkComponent(m, state, mesh, Change::Everything);
+    }
+    void Hide(ScriptMachine& m, EngineState& state, ScriptObject& c, bool hidden)
+    {
+        if (bool& now = Field<bool>(m, c, u"HiddenGame"); now != hidden)
+        {
+            now = hidden;
+            MarkComponent(m, state, c, Change::Everything);
+        }
+    }
+
     void AttachToActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* c)
     {
         if (!c || Field<bool>(m, actor, u"bDeleteMe") || actor.pending_kill)
@@ -1033,6 +1055,20 @@ namespace Native
             if (const int i = 31 - ((31 - call.Get<uint8_t>(0)) & 63); i >= 0 && size_t(i) < channels.Type().variables.size())
                 *reinterpret_cast<bool*>(channels.Data() + channels.Type().variables[size_t(i)].offset) = call.Get<bool>(1);
             RenewBodyKind(call.machine, state, *call.self);
+        });
+        machine.Register(u"Engine.PrimitiveComponent.SetActorCollision", [&state](NativeCall& call) { // 8244B470
+            ScriptMachine& m = call.machine;
+            ScriptObject& c = *call.self;
+            const bool collide = call.Get<bool>(0), always = call.Get<bool>(2);
+            Field<bool>(m, c, u"AlwaysCheckCollision") = always;
+            if (bool& now = Field<bool>(m, c, u"CollideActors"); now != collide)
+            {
+                now = collide;
+                MarkComponent(m, state, c, Change::Everything);
+                if (ScriptObject* const owner = OwnerOf(m, c); owner && collide && always)
+                    FindTouching(m, state, *owner);
+            }
+            Field<bool>(m, c, u"BlockActors") = call.Get<bool>(1); // only now: whatever enters the world anew above still has the one from before
         });
         machine.Register(u"Engine.PrimitiveComponent.SetTraceBlocking", [](NativeCall& call) { // 8244B3B0
             Field<bool>(call.machine, *call.self, u"BlockZeroExtent") = call.Get<bool>(0);

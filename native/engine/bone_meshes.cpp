@@ -604,6 +604,19 @@ namespace Native
                 return Hang(m, state, c, part, Field<ScriptName>(m, *one, u"BoneName"), Field<Vector>(m, *one, u"RelativeLocation"), Field<Rotator>(m, *one, u"RelativeRotation"), Field<Vector>(m, *one, u"RelativeScale"));
     }
 
+    // What each part of it is made of
+    int32_t MaterialCount(ScriptMachine& m, ScriptObject& mesh)
+    {
+        ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
+        return shape ? Field<ScriptArray>(m, *shape, u"Materials").count : 0;
+    }
+    ScriptObject* MaterialOf(ScriptMachine& m, ScriptObject& mesh, int32_t i)
+    {
+        const ScriptArray &own = Field<ScriptArray>(m, mesh, u"Materials"), &usual = Field<ScriptArray>(m, *m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh")), u"Materials");
+        ScriptObject* const one = i < own.count ? m.Use(Steps::At(own, i)) : nullptr;
+        return one ? one : i < usual.count ? m.Use(Steps::At(usual, i)) : nullptr;
+    }
+
     void RegisterBoneMeshes(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.SkeletalMeshComponent.AttachComponent", [&state](NativeCall& call) { // 82712498

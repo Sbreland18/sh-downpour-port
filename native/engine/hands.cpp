@@ -3,6 +3,7 @@
 #include "bone_meshes.h"
 #include "character_parts.h"
 #include "components.h"
+#include "pickups.h"
 #include "player_animations.h"
 #include "level_steps.h"
 #include "poses.h"
@@ -55,10 +56,10 @@ namespace Native
                 throw NotWritten("a gadget that comes into a hand or the bag, or out of it");
         }
 
-        void Tell(ScriptMachine& m, ScriptObject& person, uint8_t cause, bool other_grasp, ScriptObject* weapon, int32_t hand) // 82BA3A50 and function 1228
+        void Tell(ScriptMachine& m, const EngineState& state, ScriptObject& person, uint8_t cause, bool other_grasp, ScriptObject* weapon, int32_t hand) // 82BA3A50 and function 1228
         {
             constexpr const char16_t* kNews = u"SHGame.PawnActionWeaponChanged";
-            ScriptObject& news = *m.MakeObject(m.Program().Find(kNews), nullptr, {}, nullptr);
+            ScriptObject& news = *m.MakeObject(m.Program().Find(kNews), state.transient, {}, nullptr);
             Field<uint8_t>(m, news, u"m_Cause") = cause, Field<bool>(m, news, u"m_ChangeGrasp") = other_grasp;
             Field<ScriptObject*>(m, news, u"m_Weapon") = weapon, Field<int32_t>(m, news, u"m_AttachIndex") = hand;
             Append(m, person, u"m_NewActions", &news);
@@ -87,19 +88,6 @@ namespace Native
         {
             MustBePlain(m, item);
             Field<int32_t>(m, item, u"m_AttachPointIndex") = hand, Field<bool>(m, item, u"m_InHolster") = in_holster;
-        }
-
-        // Functions 512 and 632 of a mesh with bones: 82709600, 82709620
-        int32_t MaterialCount(ScriptMachine& m, ScriptObject& mesh)
-        {
-            ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
-            return shape ? Field<ScriptArray>(m, *shape, u"Materials").count : 0;
-        }
-        ScriptObject* MaterialOf(ScriptMachine& m, ScriptObject& mesh, int32_t i)
-        {
-            const ScriptArray &own = Field<ScriptArray>(m, mesh, u"Materials"), &usual = Field<ScriptArray>(m, *m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh")), u"Materials");
-            ScriptObject* const one = i < own.count ? m.Use(At(own, i)) : nullptr;
-            return one ? one : i < usual.count ? m.Use(At(usual, i)) : nullptr;
         }
 
         // What the player's mesh and those on it look like when the camera comes close: 82AEFD68, 82C2C8E0
@@ -132,18 +120,6 @@ namespace Native
                             RemoveFromArray(ElementOf(m, *effect, u"Materials"), all, k, 1);
                 }
         }
-        void Light(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject* by) // 828DB5B8
-        {
-            ScriptObject*& now = Field<ScriptObject*>(m, mesh, u"LightEnvironment");
-            if (now == by)
-                return;
-            const bool attached = Field<bool>(m, mesh, u"bAttached");
-            if (attached)
-                Field<ScriptObject*>(m, mesh, u"PreviousLightEnvironment") = now;
-            now = by;
-            if (attached)
-                MarkComponent(m, state, mesh, Change::Everything);
-        }
         // 82AEFE30
         void Fasten(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject* thing, ScriptName socket, bool seen_near)
         {
@@ -152,7 +128,7 @@ namespace Native
             ScriptObject& mesh = Part(m, person, u"Mesh");
             Field<bool>(m, *thing, u"bSyncActorLocationToRootRigidBody") = false;
             HangOnSocket(m, state, mesh, *thing, socket);
-            Light(m, state, *thing, Field<ScriptObject*>(m, person, u"LightEnvironment"));
+            SetLightEnvironment(m, state, *thing, Field<ScriptObject*>(m, person, u"LightEnvironment"));
             Field<ScriptObject*>(m, *thing, u"ShadowParent") = &mesh;
             if (seen_near)
                 Field<bool>(m, *thing, u"bAllowAmbientOcclusion") = false;
@@ -162,7 +138,7 @@ namespace Native
         {
             if (!m.Use(thing))
                 return;
-            Light(m, state, *thing, nullptr);
+            SetLightEnvironment(m, state, *thing, nullptr);
             TakeOffMesh(m, state, Part(m, person, u"Mesh"), *thing);
             Field<ScriptObject*>(m, *thing, u"ShadowParent") = nullptr, Field<bool>(m, *thing, u"bAllowAmbientOcclusion") = true;
             Fades(m, person, *thing, false);
@@ -286,7 +262,7 @@ namespace Native
                 const Members hand = Hand(m, hands, i);
                 hand.Get<ScriptObject*>(u"m_Item") = nullptr;
                 Disarm(m, state, person, hand);
-                Tell(m, person, 7, false, nullptr, i);
+                Tell(m, state, person, 7, false, nullptr, i);
             }
             Loosen(m, state, person, Field<ScriptObject*>(m, item, u"m_Mesh"));
             Placed(m, item, -1, false);
@@ -332,21 +308,39 @@ namespace Native
             return result;
         }
 
+        ScriptObject* SocketData(ScriptMachine& m, ScriptObject& mesh, const char16_t* name) // 82BAF7A8, 82BAF540: how a point of a mesh moves, if that is followed
+        {
+            ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
+            const ScriptArray& all = Field<ScriptArray>(m, mesh, u"SocketsData");
+            const ScriptName wanted = m.NameFrom(name);
+            for (int32_t i = shape ? Field<ScriptArray>(m, *shape, u"Sockets").count : 0; i-- > 0;)
+                if (ScriptObject* const socket = m.Use(At(Field<ScriptArray>(m, *shape, u"Sockets"), i)); socket && Field<ScriptName>(m, *socket, u"SocketName") == wanted)
+                    return i < all.count ? m.Use(At(all, i)) : nullptr;
+            return nullptr;
+        }
+
+        void LeaveBag(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& item) // 82AF54F8, without a word to the hands
+        {
+            ScriptObject& bag = Part(m, hands, u"m_InvManager");
+            Quietly(m, bag, [&] {
+                const ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
+                for (int32_t i = 0; i < slots.count; i++)
+                    if (IsSame(m, Needed(m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item"))), item))
+                    {
+                        TakeOutOfBag(m, state, bag, i, true);
+                        break;
+                    }
+                return true;
+            });
+        }
+
         // 82AF3090: a gun like one that the person has. It takes that one's place, with what is in both
         void Exchange(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& old, ScriptObject& item)
         {
             ScriptObject &person = Owner(m, hands), &bag = Part(m, hands, u"m_InvManager");
             Loosen(m, state, person, Field<ScriptObject*>(m, old, u"m_Mesh"));
-            Quietly(m, bag, [&] {
-                const ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots); // 82AF54F8
-                for (int32_t i = 0; i < slots.count; i++)
-                    if (IsSame(m, Needed(m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item"))), old))
-                    {
-                        TakeOutOfBag(m, state, bag, i, true);
-                        break;
-                    }
-                return PutInBag(m, state, &bag, &item);
-            });
+            LeaveBag(m, state, hands, old);
+            Quietly(m, bag, [&] { return PutInBag(m, state, &bag, &item); });
             BecomesOwn(m, state, item, true);
             ScriptObject *const before = WeaponIn(m, &old), *const now = WeaponIn(m, &item);
             if (before && now)
@@ -365,7 +359,7 @@ namespace Native
             hand.Get<ScriptObject*>(u"m_Item") = &item, hand.Get<ScriptObject*>(u"m_Weapon") = now;
             Fasten(m, state, person, Field<ScriptObject*>(m, item, u"m_Mesh"), hand.Get<ScriptName>(u"m_Socket"), true);
             if (IdOf(m, old) != IdOf(m, item))
-                Tell(m, person, 7, false, now, i);
+                Tell(m, state, person, 7, false, now, i);
             Placed(m, item, i, false);
         }
     }
@@ -509,6 +503,80 @@ namespace Native
         Placed(m, *item, -1, worn);
     }
 
+    void DropFromHand(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t i)
+    {
+        const Members hand = Hand(m, hands, i);
+        ScriptObject* const item = m.Use(hand.Get<ScriptObject*>(u"m_Item"));
+        if (!item)
+            return;
+        ScriptObject& person = Owner(m, hands);
+        Placed(m, *item, -1, false);
+        TellLevel(m, state, hands, 3, *item);
+
+        TellsAnimations(m, state, person, IdOf(m, *item), false); // 82AF2678
+        Disarm(m, state, person, hand);
+        Loosen(m, state, person, Field<ScriptObject*>(m, *item, u"m_Mesh"));
+        Placed(m, *item, -1, false);
+        LeaveBag(m, state, hands, *item);
+        hand.Get<ScriptObject*>(u"m_Item") = nullptr;
+        Tell(m, state, person, 3, false, nullptr, i);
+
+        // It goes on as the hand moved.
+        Vector velocity, spin;
+        ScriptObject& mesh = Part(m, person, u"Mesh");
+        if (ScriptObject* const moves = SocketData(m, mesh, u"RightHand"))
+        {
+            const Vector &linear = Field<Vector>(m, *moves, u"CurrLinVel"), &angular = Field<Vector>(m, *moves, u"CurrAngVel");
+            velocity = { linear.x * 0.5f, linear.y * 0.5f, linear.z * 0.5f }, spin = { angular.x * 0.08f, angular.y * 0.08f, angular.z * 0.08f };
+        }
+        Vector at;
+        Rotator turned;
+        if (!FindFreePlace(m, state, person, *item, at, turned))
+            velocity = spin = {};
+        else
+        {
+            constexpr float kFastest = 40000.0f; // squared
+            if (const float now = MulAdd(velocity.z, velocity.z, MulAdd(velocity.y, velocity.y, velocity.x * velocity.x)); now > kFastest)
+            {
+                const float by = std::sqrt(kFastest / now);
+                velocity = { by * velocity.x, velocity.y * by, by * velocity.z };
+            }
+            if (velocity.z > 100.0f)
+                velocity.z = -velocity.z;
+        }
+        if (ScriptObject* const pickup = LayOut(m, state, person, *item, at, turned, false))
+            LetFall(m, state, *pickup, velocity, spin);
+    }
+
+    bool PutDown(ScriptMachine& m, EngineState& state, ScriptObject& hands, const std::u16string& id)
+    {
+        ScriptObject &bag = Part(m, hands, u"m_InvManager"), &person = Owner(m, hands);
+        const int32_t at_place = PlaceInBag(m, bag, id);
+        ScriptObject* const item = at_place == -1 ? nullptr : m.Use(Slot(m, bag, at_place).Get<ScriptObject*>(u"m_Item"));
+        if (!item || Field<int32_t>(m, *item, u"m_AttachPointIndex") != -1)
+            return false;
+        if (ScriptObject*& hidden = Field<ScriptObject*>(m, bag, u"m_Hidden"); hidden == item)
+            hidden = nullptr;
+        TellsAnimations(m, state, person, IdOf(m, *item), false);
+        Loosen(m, state, person, Field<ScriptObject*>(m, *item, u"m_Mesh"));
+        LeaveBag(m, state, hands, *item);
+        Placed(m, *item, -1, false);
+        Matrix hand;
+        Vector at;
+        Rotator turned;
+        if (SocketOnMesh(m, state, Part(m, person, u"Mesh"), u"LeftHand", hand))
+            at = { hand.m[3][0], hand.m[3][1], hand.m[3][2] }, turned = hand.ToRotator();
+        else
+        {
+            turned = Field<Rotator>(m, person, u"Rotation");
+            const Vector ahead = Ahead(turned), &own = Field<Vector>(m, person, u"Location");
+            at = { own.x + ahead.x * 100.0f, own.y + ahead.y * 100.0f, own.z + ahead.z * 100.0f };
+        }
+        if (ScriptObject* const pickup = LayOut(m, state, person, *item, at, turned, true))
+            LetFall(m, state, *pickup, {}, {});
+        return true;
+    }
+
     void TouchFound(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action)
     {
         ScriptObject &person = Owner(m, hands), &item = Part(m, action, u"m_Item");
@@ -516,7 +584,7 @@ namespace Native
         Field<ScriptObject*>(m, item, u"m_Owner") = &person;
         Fasten(m, state, person, Field<ScriptObject*>(m, item, u"m_Mesh"), hand.Get<ScriptName>(u"m_Socket"), true);
         hand.Get<int32_t>(u"m_Flags") |= 4;
-        throw NotWritten("what lay around and is in a hand now"); // 82BA3088
+        TakeFromLevel(m, state, action);
     }
 
     void KeepFound(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action)

@@ -342,10 +342,6 @@ namespace Native
                     drops_shell();
                 return;
             }
-            const auto takes_off = [&](int32_t i) { // 82AF2A90
-                if (has(i, u"m_Item"))
-                    throw NotWritten("a thing that falls out of a hand");
-            };
             switch (id)
             {
                 case 1:
@@ -354,9 +350,9 @@ namespace Native
                     return;
                 case 2:
                     if (is(u"SHGame.PawnActionDrop"))
-                        takes_off(Field<int32_t>(m, *action, u"m_AttachIndex"));
+                        DropFromHand(m, engine, hands, Field<int32_t>(m, *action, u"m_AttachIndex"));
                     return;
-                case 3: return takes_off(0);
+                case 3: return DropFromHand(m, engine, hands, 0);
                 case 4:
                     if (is(u"SHGame.PawnActionEquip") || is(u"SHGame.PawnActionSwapItem"))
                     {
