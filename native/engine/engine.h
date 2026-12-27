@@ -167,6 +167,9 @@ namespace Native
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
         ScriptObject* impacts = nullptr;   // SHGame.SHPhysEffectsManager: the sounds and sparks of things that fall and slide
         ScriptObject* noises = nullptr;    // SHGame.SHSoundAnimNotifyManager: the sounds that belong to what somebody does
+        float healing = 0.0f;       // seconds since the player last got some health back, 0x837CFC44
+        float input_checked = 0.0f; // seconds since the inputs last asked what kind of build this is, 0x837AC0B4
+        ScriptObject* foot_steps = nullptr; // SHGame.SHPawnFootStepsManager: the traces of feet
         ScriptObject* lines = nullptr;     // the Engine.LineBatchComponent for lines that stay
         ScriptObject* thoughts = nullptr;  // SHGameAI.SHAIManager, which keeps the artificial intelligence's objects
         ScriptObject* world = nullptr;     // the Engine.World itself

@@ -1226,6 +1226,17 @@ namespace Native
     }
 
     // 82B48FA8
+    Rotator LookFromEyes(ScriptMachine& m, ScriptObject& actor, const Rotator& now)
+    {
+        const ScriptFunction* f = m.FindFunction(actor, m.NameFrom(u"GetActorEyesViewPoint"));
+        if (!f || f->parameters.size() < 2)
+            throw ScriptError("a camera that does not know where it looks");
+        const uint32_t at = f->parameters[1]->offset;
+        Rotator look = now;
+        m.Event(actor, *f, [&](std::byte* values) { *reinterpret_cast<Rotator*>(values + at) = look; }, [&](const std::byte* values) { look = *reinterpret_cast<const Rotator*>(values + at); });
+        return look;
+    }
+
     void LookThrough(ScriptMachine& m, ScriptObject& camera, ScriptObject* actor, const Passage& how)
     {
         actor = As(m, actor, u"Engine.CameraActor");
@@ -1251,13 +1262,8 @@ namespace Native
         ScriptObject* player = Field<ScriptObject*>(m, camera, u"PCOwner");
         now.Get<bool>(u"bCinematicMode") = player && Field<bool>(m, *player, u"bCinematicMode");
         Field<bool>(m, camera, u"bViewRotationCut") = true;
-        // 82B922A8: where it looks
-        const ScriptFunction* f = m.FindFunction(*actor, m.NameFrom(u"GetActorEyesViewPoint"));
-        if (!f || f->parameters.size() < 2)
-            throw ScriptError("a camera that does not know where it looks");
-        const uint32_t at = f->parameters[1]->offset;
-        m.Event(*actor, *f, [&](std::byte* values) { *reinterpret_cast<Rotator*>(values + at) = Field<Rotator>(m, camera, u"ViewRotationCut"); },
-            [&](const std::byte* values) { Field<Rotator>(m, camera, u"ViewRotationCut") = *reinterpret_cast<const Rotator*>(values + at); });
+        Rotator& cut = Field<Rotator>(m, camera, u"ViewRotationCut");
+        cut = LookFromEyes(m, *actor, cut);
         Inside(m, camera, u"ViewTarget").Get<ScriptObject*>(u"Target") = actor;
     }
 
@@ -1314,6 +1320,9 @@ namespace Native
             how.anywhere = call.Get(7, false);
             how.lasts = call.Get(8, 0.0f);
             Play(call.machine, state, *call.self, call.Get<ScriptObject*>(0, nullptr), call.Get<ScriptObject*>(1, nullptr), how);
+        });
+        machine.Register(u"SHGame.SHPlayerCamera.InternalProcessViewRotation", [](NativeCall& call) { // 82B3D8D0
+            TurnCamera(call.machine, *call.self, call.Get<float>(0, 0.0f), call.Get<Rotator>(1), call.Get<Rotator>(2));
         });
         machine.Register(u"Engine.CameraAnimInst.Update", [playing](NativeCall& call) { // 82595680
             Playing how = playing(call, 0);

@@ -14,12 +14,15 @@ namespace Native
             int32_t i = 0;
             while (i < values.count && InList(m, material, list, values, i).Get<ScriptName>(u"ParameterName") != name)
                 i++;
-            if (i == values.count)
+            const bool made = i == values.count;
+            if (made)
             {
                 InsertInArray(ElementOf(m, material, list), values, i, 1);
                 InList(m, material, list, values, i).Get<ScriptName>(u"ParameterName") = name;
             }
-            InList(m, material, list, values, i).Get<T>(u"ParameterValue") = value;
+            // 824224B8, 82422398, 82422580: what is equal is not stored, so that a zero keeps its sign; a new one starts as something else
+            if (T& now = InList(m, material, list, values, i).Get<T>(u"ParameterValue"); made || !(now == value))
+                now = value;
         }
     }
 

@@ -933,10 +933,10 @@ namespace Native
     }
 
     // Also 8267AA90, 82678DF8. The original also asks the solid bodies for the newer kind of ground (829044E8), which the game does not have.
-    LineHit WorldPlace(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags)
+    std::vector<LineHit> WorldPlaces(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags)
     {
         RefuseWalls(state, flags, "a place in a level with walls");
-        LineHit last; // it is the first in the original's list
+        std::vector<LineHit> hits;
         const char16_t* blocks = IsZero(extent) ? u"BlockZeroExtent" : u"BlockNonZeroExtent";
         state.tree.Within({ centre.x - extent.x, centre.y - extent.y, centre.z - extent.z }, { centre.x + extent.x, centre.y + extent.y, centre.z + extent.z }, [&](ScriptObject& c) {
             ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
@@ -945,10 +945,17 @@ namespace Native
             LineHit hit;
             if (!ComponentOverlaps(m, state, c, centre, extent, flags, &hit))
                 return false;
-            last = hit;
+            hits.push_back(hit);
             return (flags & kTraceStopAtAnyHit) != 0;
         });
-        return last;
+        std::reverse(hits.begin(), hits.end()); // the original puts each in front
+        return hits;
+    }
+
+    LineHit WorldPlace(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags)
+    {
+        const std::vector<LineHit> hits = WorldPlaces(m, state, centre, extent, flags);
+        return hits.empty() ? LineHit{} : hits.front();
     }
 
     namespace

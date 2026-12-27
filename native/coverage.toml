@@ -2050,3 +2050,123 @@ functions = [
 # Partly: UWorld::Tick (8260B890) itself, which also has the event graphs, solid bodies, the players' view and the loading of levels between the groups,
 # and a world in which only the players move. Meshes with bones (82709100, 82A97980, 82BADBA8), particles (828AAA08), water (828EA8D0, 828F1380),
 # lines that are drawn for a while (826028D8) and the light around particles once nobody uses it (823E2BE0: written, but never seen in the saved moments).
+
+[[subsystem]]
+name = "The player, each frame"
+state = "verified"
+files = ["engine/player_turn.cpp", "engine/camera_turns.cpp"]
+test = "native_player_turn"
+functions = [
+    "82BF87F8", # how frightened the player is
+    "82B3D8D0", # InternalProcessViewRotation
+    "82AE0480", # whether the player looks into the bag
+    "82AE0590", # whether the player looks into the bag
+    "82A39548", # whether a screen is open
+    "82C25E18", # the controls of a body, if a player has it
+    "82548040", # a part of the way to another angle; at once if it is far
+    "825480F0", # how somebody whom the player watches looks around
+    "82C25D98", # whether a body is wet
+    "82C137E0", # somebody on a floor above the player's has no shadow there
+    "82688840", # what somebody stands on goes first
+    "8267D490", # whether a player controls a body
+    "82AE2C48", # the hints on the screen
+    "82AE34E8", # new hints on the screen
+    "82C1A838", # a state of a body that goes with a thing
+    "82C30BA0", # a second, older line of wetness dries
+    "82C30C40", # how high somebody is wet, and how much
+    "82C30E10", # the materials of a wet body
+    "82C47860", # showers and rain make somebody wet
+    "82C32700", # how fast a shower makes wet
+    "82C326D8", # towards its colour
+    "82C4A2B0", # whether it rains
+    "82C4BA20", # how wet rain makes somebody
+    "823E8BB0", # a number that rises to a limit
+    "82C2C638", # a body that is close to the camera is seen through; whether it did something
+    "82B67328", # the game's own time
+    "82B46738", # where the camera is
+    "82C24420", # the heart hears of a wound, or of health that comes back
+    "82C244F8", # the heart is heard when the health is low, or for a while after a shock
+    "82C19C60", # the breath for running
+    "82C19D58", # the strength for blows
+    "82C31848", # the strength of a picture effect
+    "82C31910", # the picture of death
+    "82A0EB90", # how much of its time is over. Before the world's first moment nothing is
+    "82C51468", # a blow
+    "82C51750", # a scream
+    "82C50FF0", # little health
+    "82C50E18", # balancing
+    "82C51640", # an arm from the dark
+    "8267DF48", # how loud a noise is
+    "82C24C68", # who is killed by shadows fades away, with what is attached
+    "82BF7BB8", # whether a film plays
+    "82BF78C8", # which way the player goes, by the stick and the view
+    "82BF7760", # whether the view has just been cut to look another way
+    "82BF7850", # whether the camera that is active lets the player do something
+    "82BF8508", # with a view that leans to the side, the sticks do too
+    "82B8AC10", # GetWaterVolume
+    "82C1A540", # GetWaterVolume
+    "82B89328", # UpdateChaseMaterialInstances
+    "82B88920", # UpdateWaterEffect
+    "82B88810", # UpdateWaterEffectAndColor
+    "82B88D30", # UpdateDistanceBasedDithering
+    "82B8DF28", # ComputeMoveVelocity
+    "82B8DE98", # IsChangeInViewTarget
+    "82B8DEE0", # IsPlayerInputEnabled
+    "82B8E018", # FixInputToRoll
+    "82B8E870", # DebugAllwaysRun
+    "82B92358", # from one way to look to another, the shorter way around
+    "82B91D10", # between two directions, along the arc
+    "82B494C8", # what the sticks ask for, by the speeds of a way to look, added to how it is turned
+    "82B4DFE8", # around the player. Somebody who walks to a side turns the view there slowly, unless the player turns it
+    "82B3A108", # of the class itself
+    "8234FF38", # the way that a turn looks
+    "82B52440", # beside a target, which the view turns to by itself
+    "82B4A430", # in a fight
+    "82B4D308", # while the player walks
+    "82B49528", # any other way to look
+]
+# Partly: a frame of the player's controls (82BF7418, 826073C8, with what listens to the keys, 827C1790) and body (82C13430, 82C184E8, 82C24820), hints
+# for the keys (82C67F78), what somebody does and has in the hands (82C13A38, 82AF1168, 82AF1590), pictures at the edges (82C314B0, 82C511A0), noises
+# (8267DF78), and the camera's turn (82B462E8), which stops at doors, pushed things, on tracks and for a level's camera that the sticks turn.
+
+[[subsystem]]
+name = "What the game counts"
+state = "verified"
+files = ["engine/statistics.cpp"]
+test = "native_player_turn"
+functions = [
+    "82B95EB8", # whether a name stands for several
+    "82B96B00", # a number by its name
+    "82B96A20", # The same, or a new one
+    "82B95F60", # whether a name fits one with a *
+    "82B96890", # all that fit together, each to the hundredth
+    "82B96178", # whether there is one
+    "82B96628", # as a whole number
+    "82B967F0", # as words
+    "82B95D38", # one as words
+    "82B962F0", # set to a number
+    "82B96278", # set to a whole number
+    "82B96388", # set to words
+    "82B96408", # add to a whole number
+    "82A0E938", # the first variable at the first link of that name
+    "82B97B00", # SeqAct_GetGameStatsValue, for a variable
+    "82B97F20", # SeqAct_SetGameStatsValue, from a variable
+    "82B97D38", # the step that adds to one
+    "82A0E9E0", # a number from a variable
+    "82B97A90", # the step SeqAct_GetGameStatsValue
+    "82B97EB0", # SeqAct_SetGameStatsValue
+    "82B97CC8", # the one that adds
+    "82B97E40", # the one that stops the counting
+    "82B97040", # Contains
+    "82B97100", # GetType
+    "82B97198", # GetValueInt
+    "82B97268", # GetValueFloat
+    "82B97338", # GetValueString
+    "82B97428", # SetValueInt
+    "82B97528", # SetValueFloat
+    "82B97638", # SetValueString
+    "82B97760", # IncreaseValueInt
+    "82B978F8", # DecreaseValueInt
+    "82B97828", # IncreaseValueFloat
+    "82B979C0", # DecreaseValueFloat
+]

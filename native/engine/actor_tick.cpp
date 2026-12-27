@@ -5,6 +5,7 @@
 #include "films.h"
 #include "fields.h"
 #include "game_turn.h"
+#include "player_turn.h"
 #include "sequences.h"
 
 #include <algorithm>
@@ -98,60 +99,63 @@ namespace Native
     namespace
     {
         ScriptObject* At(const ScriptArray& list, int32_t i) { return reinterpret_cast<ScriptObject**>(list.data)[i]; }
+    }
 
-        // 82607A20
-        void RunTimers(ScriptMachine& m, ScriptObject& actor, float seconds)
+    // 82607A20
+    void RunTimers(ScriptMachine& m, ScriptObject& actor, float seconds)
+    {
+        ScriptArray& timers = Field<ScriptArray>(m, actor, u"Timers");
+        const auto timer = [&](int32_t i) { return InList(m, actor, u"Timers", timers, i); };
+        for (int32_t i = 0; i < timers.count; i++)
+            if (const Members t = timer(i); !t.Get<bool>(u"bPaused"))
+                t.Get<float>(u"Count") = MulAdd(t.Get<float>(u"TimerTimeDilation"), seconds, t.Get<float>(u"Count"));
+        for (int32_t i = 0; i < timers.count; i++)
         {
-            ScriptArray& timers = Field<ScriptArray>(m, actor, u"Timers");
-            const auto timer = [&](int32_t i) { return InList(m, actor, u"Timers", timers, i); };
-            for (int32_t i = 0; i < timers.count; i++)
-                if (const Members t = timer(i); !t.Get<bool>(u"bPaused"))
-                    t.Get<float>(u"Count") = MulAdd(t.Get<float>(u"TimerTimeDilation"), seconds, t.Get<float>(u"Count"));
-            for (int32_t i = 0; i < timers.count; i++)
+            if (IsLeaving(m, actor))
+                return;
+            bool over = true;
+            const Members t = timer(i);
+            ScriptObject* object = m.Use(t.Get<ScriptObject*>(u"TimerObj"));
+            const float rate = t.Get<float>(u"Rate");
+            if (rate != 0.0f && object && !IsLeaving(m, *object))
             {
-                if (IsLeaving(m, actor))
-                    return;
-                bool over = true;
-                const Members t = timer(i);
-                ScriptObject* object = m.Use(t.Get<ScriptObject*>(u"TimerObj"));
-                const float rate = t.Get<float>(u"Rate");
-                if (rate != 0.0f && object && !IsLeaving(m, *object))
+                float& count = t.Get<float>(u"Count");
+                if (rate >= count)
+                    continue;
+                const bool loop = t.Get<bool>(u"bLoop");
+                int32_t calls = 1;
+                if (loop)
+                    calls = int32_t(std::clamp(double(count / rate), -2147483648.0, 2147483647.0));
+                const ScriptFunction* function = m.FindFunction(*object, t.Get<ScriptName>(u"FuncName"));
+                if (function && loop)
                 {
-                    float& count = t.Get<float>(u"Count");
-                    if (rate >= count)
-                        continue;
-                    const bool loop = t.Get<bool>(u"bLoop");
-                    int32_t calls = 1;
-                    if (loop)
-                        calls = int32_t(std::clamp(double(count / rate), -2147483648.0, 2147483647.0));
-                    const ScriptFunction* function = m.FindFunction(*object, t.Get<ScriptName>(u"FuncName"));
-                    if (function && loop)
-                    {
-                        count = float(double(count) - double(rate) * float(calls));
-                        over = false;
-                    }
-                    for (; function && calls > 0; calls--)
-                    {
-                        m.Event(*object, *function);
-                        if (IsLeaving(m, actor))
-                            continue;
-                        // The function may have changed the list.
-                        if (i >= timers.count)
-                            throw NotWritten("a timer that takes itself out of the list");
-                        if (timer(i).Get<float>(u"Rate") == 0.0f)
-                        {
-                            over = true;
-                            break;
-                        }
-                        if (timer(i).Get<float>(u"Count") == 0.0f) // set again
-                            over = false;
-                    }
+                    count = float(double(count) - double(rate) * float(calls));
+                    over = false;
                 }
-                if (over && !IsLeaving(m, actor))
-                    RemoveFromArray(ElementOf(m, actor, u"Timers"), timers, i--, 1);
+                for (; function && calls > 0; calls--)
+                {
+                    m.Event(*object, *function);
+                    if (IsLeaving(m, actor))
+                        continue;
+                    // The function may have changed the list.
+                    if (i >= timers.count)
+                        throw NotWritten("a timer that takes itself out of the list");
+                    if (timer(i).Get<float>(u"Rate") == 0.0f)
+                    {
+                        over = true;
+                        break;
+                    }
+                    if (timer(i).Get<float>(u"Count") == 0.0f) // set again
+                        over = false;
+                }
             }
+            if (over && !IsLeaving(m, actor))
+                RemoveFromArray(ElementOf(m, actor, u"Timers"), timers, i--, 1);
         }
+    }
 
+    namespace
+    {
         // 82696928 (function 568)
         void Interpolate(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
         {
@@ -211,60 +215,91 @@ namespace Native
                 PerformPhysics(m, state, actor, seconds);
         }
 
-        // Function 456: what the classes of the engine do besides.
-        void TickSpecial(ScriptMachine& m, ScriptObject& actor)
+        // 82A60C80, 82606970, 82688AF0: what a character's body does besides
+        void TickBreath(ScriptMachine& m, ScriptObject& body, float seconds)
         {
-            Refuse(m, actor,
-                   { u"Engine.EmitterPool", u"Engine.DynamicAnchor", u"Engine.PortalTeleporter", u"Engine.DecalManager", u"Engine.FracturedStaticMeshActor", u"Engine.KActor", u"Engine.Pawn", u"Engine.NxForceField",
-                     u"Engine.NxGenericForceFieldBrush", u"Engine.RB_CylindricalForceActor", u"Engine.RB_RadialForceActor", u"Engine.InteractiveFoliageActor", u"Engine.FluidSurfaceActor", u"GameFramework.GameCrowdAgent",
-                     u"GameFramework.GameCrowdForcePoint", u"GameFramework.GamePlayerController", u"OurGameFramework.OurGameReplicationInfo", u"SHGame.SHPoliceCarBase", u"SHGame.SHSimplePhysObject",
-                     u"SHGame.SkeletalMeshSocketDataActor", u"SHGame.SHPawnFootStepsManager", u"SHGame.SHPickup", u"SHGame.SHTrigger" },
-                   "the special tick of a class");
-            if (Field<bool>(m, actor, u"bCallRigidBodyWakeEvents") && Field<ScriptObject*>(m, actor, u"CollisionComponent")) // 826068A0
-                throw NotWritten("a solid body that falls asleep");
-            if (Is(m, actor, u"Engine.MatineeActor")) // 825D2E80
+            Refuse(m, body, { u"Engine.Vehicle", u"Engine.Scout" }, "the special tick of a class");
+            if (float& breath = Field<float>(m, body, u"BreathTime"); Field<uint8_t>(m, body, u"Role") == kAuthority && breath > 0.0f)
             {
-                if (Field<uint8_t>(m, actor, u"Role") < kAuthority)
-                    throw NotWritten("a film that another machine plays");
+                breath -= seconds;
+                if (breath < 0.001f)
+                {
+                    breath = 0.0f;
+                    m.Event(body, u"BreathTimer");
+                }
             }
-            else if (Is(m, actor, u"Engine.InterpActor")) // 825D2F00
-            {
-                if (Field<bool>(m, actor, u"bMonitorMover"))
-                    throw NotWritten("an elevator that paths wait for");
-                Field<float>(m, actor, u"MaxZVelocity") = 0.0f;
-            }
-            else if (Is(m, actor, u"Engine.SkeletalMeshActor") && Field<ScriptArray>(m, actor, u"ControlTargets").count > 0) // 8271BAA0
-                throw NotWritten("a skeleton that turns towards something");
+            if (Field<uint8_t>(m, body, u"Physics") == kNone)
+                if (ScriptObject* controller = m.Use(Field<ScriptObject*>(m, body, u"Controller")))
+                    Field<float>(m, *controller, u"MoveTimer") -= seconds;
+            if (Field<ScriptObject*>(m, body, u"Mesh") && Field<ScriptArray>(m, body, u"ScalarParameterInterpArray").count > 0)
+                throw NotWritten("values of a body's materials that change with time");
+            if (Is(m, body, u"OurGameFramework.OurPawn") && Field<ScriptArray>(m, body, u"m_NetworkActionSendQueue").count > 0) // 82A61090
+                throw NotWritten("actions for other machines");
         }
+    }
 
-        // 82606E68
-        bool Tick(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+    void TickSpecial(ScriptMachine& m, ScriptObject& actor, float seconds)
+    {
+        if (Is(m, actor, u"Engine.Pawn"))
+            return TickBreath(m, actor, seconds);
+        Refuse(m, actor,
+               { u"Engine.EmitterPool", u"Engine.DynamicAnchor", u"Engine.PortalTeleporter", u"Engine.DecalManager", u"Engine.FracturedStaticMeshActor", u"Engine.KActor", u"Engine.NxForceField",
+                 u"Engine.NxGenericForceFieldBrush", u"Engine.RB_CylindricalForceActor", u"Engine.RB_RadialForceActor", u"Engine.InteractiveFoliageActor", u"Engine.FluidSurfaceActor", u"GameFramework.GameCrowdAgent",
+                 u"GameFramework.GameCrowdForcePoint", u"OurGameFramework.OurGameReplicationInfo", u"SHGame.SHPoliceCarBase", u"SHGame.SHSimplePhysObject",
+                 u"SHGame.SkeletalMeshSocketDataActor", u"SHGame.SHPawnFootStepsManager", u"SHGame.SHPickup", u"SHGame.SHTrigger" },
+               "the special tick of a class");
+        if (Field<bool>(m, actor, u"bCallRigidBodyWakeEvents") && Field<ScriptObject*>(m, actor, u"CollisionComponent")) // 826068A0
+            throw NotWritten("a solid body that falls asleep");
+        if (Is(m, actor, u"GameFramework.GamePlayerController")) // 82948618
         {
-            Field<bool>(m, actor, u"bTicked") = state.ticked;
-            if (state.engine && Field<bool>(m, *state.engine, u"HACK_UseTickFrequency") && (Field<float>(m, actor, u"TickFrequency") != 0.0f || Field<float>(m, actor, u"TickFrequencyAtEndDistance") > 0.0f))
-                throw NotWritten("an actor that is not ticked every time");
-            if (Field<uint8_t>(m, actor, u"RemoteRole") == kAutonomousProxy)
-                throw NotWritten("an actor that a player on another machine moves");
-            const uint8_t role = Field<uint8_t>(m, actor, u"Role");
-            if (role > kSimulatedProxy)
-                TickHere(m, state, actor, seconds);
-            else if (role == kSimulatedProxy)
-                throw NotWritten("an actor that another machine moves");
-            else if (const uint8_t physics = Field<uint8_t>(m, actor, u"Physics"); !Gone(m, actor) && (physics == kFalling || (physics >= kRotating && physics <= kInterpolating)))
-                PerformPhysics(m, state, actor, seconds);
-            if (Gone(m, actor))
-                return true;
-            TickSpecial(m, actor);
-            if (bool& outside = Field<bool>(m, actor, u"bComponentOutsideWorld"))
-            {
-                m.Event(actor, u"OutsideWorldBounds");
-                SetCollision(m, state, actor, false, false, Field<bool>(m, actor, u"bIgnoreEncroachers"));
-                SetPhysics(m, state, actor, kNone);
-                outside = false;
-            }
+            if (Field<bool>(m, actor, u"bWarnCrowdMembers") && Field<ScriptObject*>(m, actor, u"Pawn"))
+                throw NotWritten("a crowd that makes way for the player");
+        }
+        else if (Is(m, actor, u"Engine.MatineeActor")) // 825D2E80
+        {
+            if (Field<uint8_t>(m, actor, u"Role") < kAuthority)
+                throw NotWritten("a film that another machine plays");
+        }
+        else if (Is(m, actor, u"Engine.InterpActor")) // 825D2F00
+        {
+            if (Field<bool>(m, actor, u"bMonitorMover"))
+                throw NotWritten("an elevator that paths wait for");
+            Field<float>(m, actor, u"MaxZVelocity") = 0.0f;
+        }
+        else if (Is(m, actor, u"Engine.SkeletalMeshActor") && Field<ScriptArray>(m, actor, u"ControlTargets").count > 0) // 8271BAA0
+            throw NotWritten("a skeleton that turns towards something");
+    }
+
+    // 82606E68
+    bool TickAsActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+    {
+        Field<bool>(m, actor, u"bTicked") = state.ticked;
+        if (state.engine && Field<bool>(m, *state.engine, u"HACK_UseTickFrequency") && (Field<float>(m, actor, u"TickFrequency") != 0.0f || Field<float>(m, actor, u"TickFrequencyAtEndDistance") > 0.0f))
+            throw NotWritten("an actor that is not ticked every time");
+        if (Field<uint8_t>(m, actor, u"RemoteRole") == kAutonomousProxy)
+            throw NotWritten("an actor that a player on another machine moves");
+        const uint8_t role = Field<uint8_t>(m, actor, u"Role");
+        if (role > kSimulatedProxy)
+            TickHere(m, state, actor, seconds);
+        else if (role == kSimulatedProxy)
+            throw NotWritten("an actor that another machine moves");
+        else if (const uint8_t physics = Field<uint8_t>(m, actor, u"Physics"); !Gone(m, actor) && (physics == kFalling || (physics >= kRotating && physics <= kInterpolating)))
+            PerformPhysics(m, state, actor, seconds);
+        if (Gone(m, actor))
             return true;
+        TickSpecial(m, actor, seconds);
+        if (bool& outside = Field<bool>(m, actor, u"bComponentOutsideWorld"))
+        {
+            m.Event(actor, u"OutsideWorldBounds");
+            SetCollision(m, state, actor, false, false, Field<bool>(m, actor, u"bIgnoreEncroachers"));
+            SetPhysics(m, state, actor, kNone);
+            outside = false;
         }
+        return true;
+    }
 
+    namespace
+    {
         // 82B181F0: what the player breaks in steps
         void TickSmashable(ScriptMachine& m, EngineState& state, ScriptObject& actor)
         {
@@ -360,15 +395,28 @@ namespace Native
     bool TickActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
     {
         Refuse(m, actor,
-               { u"Engine.Controller", u"Engine.Pawn", u"Engine.RB_Thruster", u"GameFramework.GameCrowdAgent", u"GameFramework.GameCrowdPopulationManager", u"IpDrv.InternetLink", u"OurGameFramework.EmitterSound",
+               { u"Engine.RB_Thruster", u"GameFramework.GameCrowdAgent", u"GameFramework.GameCrowdPopulationManager", u"IpDrv.InternetLink", u"OurGameFramework.EmitterSound",
                  u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHPointLightSpawnable",
                  u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSceneRainActor", u"SHGame.SHSunActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume", u"SHGame.SHMaterialModifyingVolume",
                  u"SHGame.SHRainOcclusionActor", u"SHGame.SHShowerVolume", u"SHGame.SHMenuFluidSurfaceActor", u"SHGame.SHVolumetricActor", u"SHGame.SHFlamableActorBase", u"SHGame.SHFlamableActor" },
                "the tick of a class");
+        if (Is(m, actor, u"Engine.Controller"))
+        {
+            if (!Is(m, actor, u"SHGame.SHPlayerController"))
+                throw NotWritten("the tick of a class");
+            TickController(m, state, actor, seconds);
+            return true;
+        }
+        if (Is(m, actor, u"Engine.Pawn"))
+        {
+            if (!Is(m, actor, u"SHGame.SHPawn"))
+                throw NotWritten("the tick of a class");
+            return TickBody(m, state, actor, seconds);
+        }
         const bool game = Is(m, actor, u"SHGame.SHGameInfo");
         if (game)
             BeginGameTurn(m, state, actor, seconds);
-        const bool ticked = Tick(m, state, actor, seconds);
+        const bool ticked = TickAsActor(m, state, actor, seconds);
         if (game)
             EndGameTurn(m, state, actor, seconds, ticked);
         if (!ticked)

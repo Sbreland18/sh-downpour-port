@@ -28,6 +28,7 @@
 #include "light_environments.h"
 #include "map_marks.h"
 #include "sequences.h"
+#include "statistics.h"
 #include "thinking.h"
 #include "machine.h"
 #include "text.h"
@@ -539,6 +540,7 @@ namespace
             m_engine.presence = ObjectFrom(0x837AB8C4); // 82C11F90: lwz r31,-18236(r11)
             m_engine.thoughts = ObjectFrom(0x837AB0A8); // 82CD9F4C: lwz r11,-20312(r11)
             m_engine.world = ObjectFrom(kWorld);
+            m_engine.foot_steps = ObjectFrom(0x837ABEE8); // 82C134D0: lwz r3,-16664(r11)
             m_engine.touched = ObjectFrom(0x837AB5D4), m_engine.pickups = ObjectFrom(0x837ABF50); // 82B9580C: lwz r3,-18988(r11), 82B67478: lwz r31,-16560(r10)
             m_engine.impacts = ObjectFrom(0x837AB7E0), m_engine.noises = ObjectFrom(0x837AC114);  // 82B67440: lwz r3,-18464(r11), 82B67458: lwz r3,-16108(r11)
             if (const uint32_t world = Read32(kWorld))
@@ -4147,11 +4149,11 @@ namespace
 
         void RunTurns(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
-            enum Way { kDoor, kPlaceAtDoor, kSmashable, kUltraviolet, kAction, kGame, kGlow, kEnd, kThoughts, kWays };
+            enum Way { kDoor, kPlaceAtDoor, kSmashable, kUltraviolet, kAction, kGame, kGlow, kEnd, kThoughts, kPlayer, kBody, kWays };
             static constexpr const char* kNames[] = { "the turns of doors", "the turns of places at doors", "the turns of things to smash", "the turns of things in ultraviolet light",
-                                                      "the turns of actions in use", "the turns of the game", "the turns of what glows", "the end of a turn", "how characters think" };
+                                                      "the turns of actions in use", "the turns of the game", "the turns of what glows", "the end of a turn", "how characters think", "the turns of the player's controls", "the turns of the player's body" };
             static constexpr const char16_t* kClasses[] = { u"SHGame.Door", u"SHGame.SHNavigationPointDoor", u"SHGame.SmashableActor", u"SHGame.SHUVLightActor",
-                                                             u"SHGame.ActionPoint2", u"SHGame.SHGameInfo", u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker", u"SHGameAI.SHAIManager" };
+                                                             u"SHGame.ActionPoint2", u"SHGame.SHGameInfo", u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker", u"SHGameAI.SHAIManager", u"SHGame.SHPlayerController", u"SHGame.SHPlayerPawn" };
             constexpr uint32_t kMapTime = 0x837D7720; // 82ACED98: lfs f0,30496(r9)
             uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
             std::map<std::string, uint32_t> reasons[kWays];
@@ -4189,6 +4191,8 @@ namespace
                     const float seconds = i % 2 ? 1.0f / 30.0f : 0.2f * part();
                     const uint32_t times = 1 + Pick(6);
                     ScriptObject* squeak = nullptr;
+                    constexpr uint32_t kHealing = 0x837CFC44, kInputChecked = 0x837AC0B4; // 82C24820: lfs f0,-956(r9), 82B8DD28: lfs f0,-16204(r9)
+                    const float healing = 1.2f * part(), input_checked = 599.0f * part();
                     float map_time = 0;
                     std::vector<uint32_t> map_flags; // of each area: explored, how it gets so, loaded
                     bool other_world = false;
@@ -4460,6 +4464,160 @@ namespace
                     }
                     if (way == kThoughts)
                         MixThoughts(o, put);
+                    const auto way_to = [&](float most) { return Native::Vector{ most * (2.0f * part() - 1.0f), most * (2.0f * part() - 1.0f), Pick(2) ? 0.0f : most * (2.0f * part() - 1.0f) }; };
+                    const auto turned = [&] { return Native::Rotator{ int32_t(Pick(65536)) - 32768, int32_t(Pick(65536)) - 32768, Pick(2) ? 0 : int32_t(Pick(65536)) }; };
+                    if (ScriptObject* body = way == kPlayer ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"Pawn")) : nullptr)
+                    {
+                        As<Native::Vector>(put(*body, u"Velocity")) = Pick(6) ? way_to(Pick(2) ? 200.0f : 400.0f) : Native::Vector{};
+                        As<Native::Vector>(put(*body, u"Location")).x += 10.0f * part();
+                        As<int32_t>(put(*body, u"Health")) = int32_t(Pick(101)), As<uint8_t>(put(*body, u"Physics")) = 0;
+                        static constexpr uint32_t kStates[] = { 26, 0, 2, 3, 15, 10, 32, 27, 1 };
+                        uint32_t bits[2] = {};
+                        if (Pick(2))
+                        {
+                            const uint32_t which = kStates[Pick(uint32_t(std::size(kStates)))];
+                            bits[which < 32] |= 1u << (which & 31);
+                        }
+                        std::memcpy(put(*body, u"m_PawnState"), bits, sizeof(bits));
+                        for (const char16_t* name : { u"InputMove", u"MoveVelocity" })
+                            As<Native::Vector>(put(*body, name)) = Pick(4) ? Native::Vector{ 2.0f * part() - 1.0f, 2.0f * part() - 1.0f, 0 } : Native::Vector{};
+                        As<Native::Rotator>(put(*body, u"ViewRotation")) = turned();
+                        if (ScriptObject* input = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"PlayerInput")))
+                            for (const char16_t* name : { u"aTurn", u"aLookUp", u"aForward", u"aStrafe", u"aBaseY", u"RawJoyUp", u"RawJoyRight", u"RawJoyLookRight", u"RawJoyLookUp" })
+                                As<float>(put(*input, name)) = Pick(3) ? 2.0f * part() - 1.0f : 0.0f;
+                        if (ScriptObject* camera = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"PlayerCamera")))
+                        {
+                            As<bool>(put(*camera, u"bViewRotationCut")) = Pick(2), As<Native::Rotator>(put(*camera, u"ViewRotationCut")) = turned();
+                            if (Pick(4) == 0)
+                                As<Native::Rotator>(put(*camera, u"Rotation")).roll = Pick(2) ? int32_t(Pick(8000)) - 4000 : int32_t(Pick(65536)) - 32768;
+                            As<ScriptObject*>(put(*camera, u"CameraTarget")) = Pick(2) ? any_of(u"Engine.Actor") : nullptr;
+                            const ScriptArray& modes = Native::Field<ScriptArray>(m_machine, *camera, u"CameraModes");
+                            const ScriptArray& mixed = longer(*camera, u"CameraBlendList", 1 + int32_t(Pick(3)));
+                            for (int32_t k = 0; k < mixed.count; k++)
+                            {
+                                const Native::Members one = Native::InList(m_machine, *camera, u"CameraBlendList", mixed, k);
+                                ScriptObject* mode = m_machine.Use(reinterpret_cast<ScriptObject**>(modes.data)[Pick(uint32_t(modes.count))]);
+                                one.Get<ScriptObject*>(u"CameraMode") = mode, one.Get<float>(u"Weight") = Pick(4) ? part() : 1.0f;
+                                if (k == 0 || Pick(2))
+                                    As<ScriptObject*>(put(*camera, u"ActiveCameraMode")) = mode;
+                                As<Native::Rotator>(put(*mode, u"Rotation")) = turned();
+                                if (Native::Steps::Is(m_machine, *mode, u"SHGame.CameraModeOrbit"))
+                                {
+                                    for (const char16_t* name : { u"bAllowInputRotation", u"bAllowInputRotationInStand", u"bDoNotRotateWhenOppositeMove" })
+                                        As<bool>(put(*mode, name)) = Pick(4) != 0 ? name[6] != u'R' || Pick(2) : false;
+                                    for (const char16_t* name : { u"InputRotationSpeed", u"AllowInputRotationDelay" })
+                                        As<float>(put(*mode, name)) = Pick(3) ? part() : 0.0f;
+                                    if (Pick(3) == 0)
+                                        As<float>(put(*mode, u"InputRotationSpeedTime")) = 0.1f * part();
+                                }
+                                if (Native::Steps::Is(m_machine, *mode, u"SHGame.CameraModeCombat"))
+                                    As<bool>(put(*mode, u"bEnableFinishAttackFOV")) = Pick(4) == 0;
+                            }
+                        }
+                        As<ScriptObject*>(put(o, u"m_BrainWrapper")) = nullptr;
+                        As<bool>(put(o, u"bCinematicMode")) = Pick(8) == 0, As<uint8_t>(put(o, u"bRun")) = uint8_t(Pick(4) == 0);
+                        As<float>(put(o, u"SightCounter")) = 0.3f * part() - 0.1f;
+                        const ScriptArray& scares = longer(o, u"ScareImpulses", int32_t(Pick(5)));
+                        for (int32_t k = 0; k < scares.count; k++)
+                        {
+                            const Native::Members one = Native::InList(m_machine, o, u"ScareImpulses", scares, k);
+                            one.Get<float>(u"Value") = part(), one.Get<float>(u"DecayTime") = part(), one.Get<float>(u"Time2Go") = Pick(4) ? 2.0f * part() : seconds;
+                        }
+                        for (const char16_t* name : { u"ScareMinLevel", u"TargetScareMinLevel", u"ScareMinLevelTime2Go", u"ScareMaxLevel", u"TargetScareMaxLevel", u"ScareMaxLevelTime2Go" })
+                            if (Pick(2))
+                                As<float>(put(o, name)) = Pick(4) ? part() : 1.5f * part() - 0.2f;
+                        for (const char16_t* name : { u"TargetViewRotation", u"BlendedTargetViewRotation" })
+                            As<Native::Rotator>(put(o, name)) = turned();
+                        if (Pick(2))
+                        {
+                            Native::Rotator& now = As<Native::Rotator>(put(o, u"BlendedTargetViewRotation"));
+                            now = As<Native::Rotator>(puts[puts.size() - 2].value->data); // near where it goes
+                            for (int32_t* angle : { &now.pitch, &now.yaw, &now.roll })
+                                *angle = (*angle + int32_t(Pick(6000)) - 3000) & 0xFFFF;
+                        }
+                        if (ScriptObject* other = m_world.Find(u"SHGame.Default__SHPawn"); other && Pick(2))
+                            As<ScriptObject*>(put(o, u"ViewTarget")) = m_machine.Use(other), As<bool>(put(*other, u"bSimulateGravity")) = Pick(2);
+                        if (ScriptObject* all = Native::Statistics(m_machine, m_engine))
+                        {
+                            As<bool>(put(*all, u"bSuspended")) = Pick(8) == 0;
+                            const ScriptArray& values = As<ScriptArray>(put(*all, u"Values"));
+                            for (int32_t k = 0; k < values.count; k++)
+                            {
+                                const Native::Members one = Native::InList(m_machine, *all, u"Values", values, k);
+                                one.Get<uint8_t>(u"Type") = uint8_t(Pick(3)), one.Get<int32_t>(u"Int") = int32_t(Pick(1000)), one.Get<float>(u"Float") = 1000.0f * part();
+                            }
+                        }
+                        ScriptObject& game = *m_machine.Use(Native::Field<ScriptObject*>(m_machine, *Native::Steps::WorldInfo(m_engine), u"Game"));
+                        if (ScriptObject* worlds = m_machine.Use(Native::Field<ScriptObject*>(m_machine, game, u"WorldState")))
+                            Native::Members(m_machine, Native::Inside(m_machine, *worlds, u"WorldType").Type(), put(*worlds, u"WorldType")).Get<uint8_t>(u"Current") = uint8_t(Pick(5) ? Pick(2) : 2);
+                        ScriptObject* const view = m_machine.Use(Native::Field<ScriptObject*>(m_machine, *m_engine.engine, u"GameViewport"));
+                        ScriptObject* const bag = m_machine.Use(Native::Field<ScriptObject*>(m_machine, game, u"Inventory"));
+                        if (ScriptObject* screens = view ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *view, u"GuiManager")) : nullptr; screens && bag)
+                        {
+                            ScriptObject* const screen = Native::Field<ScriptObject*>(m_machine, *bag, u"ScreenTemplate");
+                            const ScriptArray& open = longer(*screens, u"Screens", int32_t(Pick(3)));
+                            for (int32_t k = 0; k < open.count; k++)
+                                Native::InList(m_machine, *screens, u"Screens", open, k).Get<Native::ScriptName>(u"Identifier") = m_machine.NameFrom(screen && Pick(2) ? m_machine.NameOf(screen) : u"SHGame");
+                        }
+                    }
+                    if (way == kBody)
+                    {
+                        As<uint8_t>(put(o, u"Physics")) = 0, As<bool>(put(o, u"m_DoNotTick")) = Pick(12) == 0;
+                        As<Native::Rotator>(put(o, u"Rotation")) = turned();
+                        if (ScriptObject* attached = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"SocketDataInstances")))
+                            longer(*attached, u"Instances", 0); // some that no script knows
+                        if (ScriptObject* shower = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"ShowerEffect")))
+                            As<float>(put(*shower, u"WaterIntensity")) = part() * (Pick(3) ? 0.6f : 1.0f);
+                        if (ScriptObject* water = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"WaterEffect")))
+                            for (const char16_t* name : { u"WaterBlendStrength", u"WaterBlendStrength2" })
+                                As<float>(put(*water, name)) = part() * (Pick(3) ? 0.3f : 1.0f);
+                        As<bool>(put(o, u"m_WasWet")) = Pick(2);
+                        if (ScriptObject* manager = m_engine.foot_steps)
+                        {
+                            const ScriptArray& records = longer(*manager, u"m_FootStepRecords", int32_t(Pick(4)));
+                            for (int32_t k = 0; k < records.count; k++)
+                            {
+                                const Native::Members one = Native::InList(m_machine, *manager, u"m_FootStepRecords", records, k);
+                                one.Get<ScriptObject*>(u"m_Mesh") = Pick(2) ? Native::Field<ScriptObject*>(m_machine, o, u"Mesh") : any_of(u"Engine.SkeletalMeshComponent");
+                                one.Get<int32_t>(u"m_Flags") = int32_t(Pick(4));
+                            }
+                            const ScriptArray& wet = longer(*manager, u"m_WetPawns", int32_t(Pick(4)));
+                            for (int32_t k = 0; k < wet.count; k++)
+                                reinterpret_cast<ScriptObject**>(wet.data)[k] = Pick(2) ? &o : nullptr;
+                        }
+                        for (const char16_t* name : { u"WaterHeight", u"WaterHeight2", u"WaterBlendStrength", u"WaterBlendStrength2" })
+                            if (ScriptObject* water = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"WaterEffect")); water && Pick(3) == 0)
+                                As<float>(put(*water, name)) = Pick(3) ? part() : 0.0f;
+                        if (ScriptObject* near_by = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"m_InteractionManager")))
+                            As<ScriptObject*>(put(*near_by, u"m_Pawn")) = nullptr; // what is within reach is not written yet
+                        const int32_t health = int32_t(Pick(101));
+                        As<int32_t>(put(o, u"Health")) = health;
+                        if (ScriptObject* wounds = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"m_HitEffect")))
+                            As<float>(put(*wounds, u"LastPlayersHealth")) = float(health), As<bool>(put(*wounds, u"DataInitialized")) = false, As<bool>(put(*wounds, u"bRenderHalfFrameRateSwitch")) = Pick(2);
+                        if (ScriptObject* heart = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"HeartBeatEffect")))
+                        {
+                            for (const char16_t* name : { u"bDisabled", u"bPlaySound", u"bNormalActive", u"bShockActive", u"bFadeOut", u"bForceHeartBeat", u"ShockCheckStarted" })
+                                As<bool>(put(*heart, name)) = Pick(name[1] == u'D' || name[1] == u'F' ? 4 : 2) == 1;
+                            As<int32_t>(put(*heart, u"PawnHealth")) = int32_t(Pick(101)), As<int32_t>(put(*heart, u"ShockDamage")) = int32_t(Pick(60));
+                            for (const char16_t* name : { u"CurrentInterval", u"CurrentVolume", u"CurrentShockDuration", u"FadeOutTime" })
+                                As<float>(put(*heart, name)) = Pick(3) ? 0.5f * part() : 0.0f;
+                            As<float>(put(*heart, u"ShockAccumTime")) = 5.0f * part();
+                        }
+                        As<bool>(put(o, u"bKilledByShadeMass")) = Pick(4) == 0, As<bool>(put(o, u"ChaseState")) = Pick(4) == 0;
+                        As<float>(put(o, u"ChaseDistanceRatio")) = Pick(3) ? part() : 0.0f;
+                        for (const char16_t* name : { u"m_Stamina", u"m_CombatStamina" })
+                            As<float>(put(o, name)) = 100.0f * part();
+                        As<Native::Vector>(put(o, u"Velocity")) = Pick(3) ? way_to(400.0f) : Native::Vector{};
+                        As<float>(put(o, u"m_BlockedSlowdownTimer")) = Pick(2) ? 0.0f : 0.5f * part(), As<float>(put(o, u"m_BlockedSlowdownRecoveryTime")) = part();
+                        if (ScriptObject* mesh = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"Mesh")))
+                            As<float>(put(*mesh, u"AnimRateScale")) = Pick(3) ? part() : 1.0f, As<bool>(put(*mesh, u"CastShadow")) = Pick(2);
+                        if (ScriptObject* light = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"LightEnvironment")))
+                            As<bool>(put(*light, u"bCastShadows")) = Pick(2);
+                        As<float>(put(o, u"ZShadowFadingDistance")) = 100.0f * part() - 50.0f, As<bool>(put(o, u"DefaultShadowCastSettings")) = Pick(3);
+                        As<float>(put(o, u"BreathTime")) = Pick(2) ? 0.0f : 0.3f * part();
+                        if (Pick(8) == 0)
+                            As<Native::Vector>(put(o, u"Location")).z += 3000.0f;
+                    }
                     if (way == kEnd && m_engine.entities)
                     {
                         const ScriptArray& people = Native::Field<ScriptArray>(m_machine, *m_engine.entities, u"m_Pawns");
@@ -4525,7 +4683,7 @@ namespace
                             }
                             Native::Inside(m_machine, *m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"WorldState")), u"WorldType").Get<uint8_t>(u"Current") = other_world;
                         }
-                        m_engine.map_time = map_time;
+                        m_engine.map_time = map_time, m_engine.healing = healing, m_engine.input_checked = input_checked;
                         for (uint32_t k = 0; k < times; k++)
                         {
                             if (squeak)
@@ -4558,6 +4716,7 @@ namespace
                             GuestMemory::Base()[offset(*Native::Field<ScriptObject*>(m_machine, o, u"WorldState"), u"WorldType")] = other_world;
                         }
                         Write32(kMapTime, std::bit_cast<uint32_t>(map_time)), Write32(kMapTime + 4, 1);
+                        Write32(kHealing, std::bit_cast<uint32_t>(healing)), Write32(kInputChecked, std::bit_cast<uint32_t>(input_checked));
                         uint32_t failed = 0;
                         for (uint32_t k = 0; k < times && !failed; k++)
                         {
@@ -4579,6 +4738,10 @@ namespace
                     const int outcome = Both(kNames[way], std::to_string(times) + " times", o, round, why, native, original, [&](const auto&, const auto& differ) {
                         if (const float now = std::bit_cast<float>(Read32(kMapTime)); way == kGame && now != *m_engine.map_time)
                             differ("since the map was up to date", std::to_string(now), std::to_string(*m_engine.map_time));
+                        if (const float now = std::bit_cast<float>(Read32(kHealing)); now != m_engine.healing)
+                            differ("since the player got health back", std::to_string(now), std::to_string(m_engine.healing));
+                        if (const float now = std::bit_cast<float>(Read32(kInputChecked)); now != m_engine.input_checked)
+                            differ("since the inputs asked for the build", std::to_string(now), std::to_string(m_engine.input_checked));
                         const Contents expected = contents();
                         for (const auto& [area, pairs] : expected)
                         {
