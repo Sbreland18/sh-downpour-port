@@ -1,6 +1,7 @@
 // Actors that are made, put somewhere else, turn, or go.
 
 #include "components.h"
+#include "pickups.h"
 #include "scalar_math.h"
 #include "solid_bodies.h"
 #include "world_checks.h"
@@ -560,7 +561,7 @@ namespace Native
         if (Field<uint8_t>(m, actor, u"Role") != kAuthority && !Field<bool>(m, actor, u"bNetTemporary"))
             return false;
         Refuse(m, actor, { u"Engine.PlayerController", u"SHGame.EntityBase", u"Engine.Pawn", u"Engine.NavigationPoint", u"Engine.Controller", u"SHGame.SHPickupFactory", u"IpDrv.WebConnection", u"IpDrv.WebServer",
-                           u"IpDrv.TcpLink", u"Engine.SplineActor", u"GameFramework.GameCrowdAgent", u"SHGame.SHPickupStack", u"Engine.ProcBuilding", u"SHGame.SHPickup", u"SHGame.SHTrigger", u"SHGame.SHTriggerVolume",
+                           u"IpDrv.TcpLink", u"Engine.SplineActor", u"GameFramework.GameCrowdAgent", u"SHGame.SHPickupStack", u"Engine.ProcBuilding", u"SHGame.SHTrigger", u"SHGame.SHTriggerVolume",
                            u"Engine.RB_ConstraintActor", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.PhysXDestructiblePart", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.Terrain", u"Engine.ReverbVolume", u"Engine.PortalVolume",
                            u"Engine.PostProcessVolume", u"Engine.EnvironmentVolume" },
                "removing a special actor"); // functions 416, 600, 732, 780, 800
@@ -581,6 +582,8 @@ namespace Native
                 return true;
         }
         m.Event(actor, u"Destroyed");
+        if (Is(m, actor, u"SHGame.SHPickup")) // function 416
+            ForgetPickup(m, state, actor);
 
         const Vector up{ 0.0f, 0.0f, 1.0f };
         if (Field<ScriptObject*>(m, actor, u"Base"))

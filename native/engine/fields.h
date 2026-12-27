@@ -93,6 +93,7 @@ namespace Native
     bool PlaceActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to); // puts it somewhere else, not along the way there. 825F88E8
     bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, uint32_t flags = 0); // MoveFlags
     ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator);
+    void SetTimer(ScriptMachine& m, ScriptObject& actor, float seconds, bool again, ScriptName function, ScriptObject* object = nullptr); // 826C0B90: `function` of `object`, or of the actor
     void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // function 496
 
     void Interpolate(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds);   // 82696928: moved by a film

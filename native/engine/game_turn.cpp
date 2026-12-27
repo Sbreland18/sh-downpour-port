@@ -410,6 +410,14 @@ namespace Native
         }
     }
 
+    void NeverGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, const ScriptObject& what)
+    {
+        const ScriptArray& all = Field<ScriptArray>(m, touched, u"m_Actors");
+        for (int32_t i = 0; i < all.count; i++)
+            if (InList(m, touched, u"m_Actors", all, i).Get<ScriptObject*>(u"m_Actor") == &what)
+                return ForgetTouched(m, state, touched, i);
+    }
+
     void TickTouched(ScriptMachine& m, EngineState& state, float seconds)
     {
         if (!state.touched)

@@ -239,8 +239,8 @@ namespace
                 return true;
             };
             Expect(says(nullptr, 1, "") && says(u"SHGame.PawnActionDrop", 1, "") && says(u"SHGame.PawnActionStand", 1, "") && says(u"SHGame.PawnActionPickUp", 2, ""), "a hand takes something up");
-            Expect(says(u"SHGame.PawnActionDrop", 2, "", 1) && says(u"SHGame.PawnActionStand", 3, "") && (point(1).Get<ScriptObject*>(u"m_Item") = &weapon, says(u"SHGame.PawnActionDrop", 2, "falls out", 1)) && says(u"SHGame.PawnActionStand", 3, "") &&
-                       says(u"SHGame.PawnActionStand", 2, "", 1) && (point(0).Get<ScriptObject*>(u"m_Item") = &weapon, says(u"SHGame.PawnActionStand", 3, "falls out")),
+            Expect(says(u"SHGame.PawnActionDrop", 2, "", 1) && says(u"SHGame.PawnActionStand", 3, "") && (point(1).Get<ScriptObject*>(u"m_Item") = &weapon, says(u"SHGame.PawnActionDrop", 2, "something that they need", 1)) && says(u"SHGame.PawnActionStand", 3, "") &&
+                       says(u"SHGame.PawnActionStand", 2, "", 1) && (point(0).Get<ScriptObject*>(u"m_Item") = &weapon, says(u"SHGame.PawnActionStand", 3, "something that they need")),
                    "or lets go of it");
             point(0).Get<ScriptObject*>(u"m_Item") = point(1).Get<ScriptObject*>(u"m_Item") = nullptr;
             Expect(says(u"SHGame.PawnActionEquip", 4, "without a bag") && says(u"SHGame.PawnActionUnequip", 4, ""), "things come from a bag");
@@ -279,8 +279,10 @@ namespace
 
                 ScriptObject& found = thing_called(u"pipe");
                 in(found, u"m_WeaponSpec") = &make(u"SHGame.WeaponSpec"), Inside(machine, *in(found, u"m_WeaponSpec"), u"m_10Basic").Get<ScriptObject*>(u"m_Definition") = &make(u"SHGame.WeaponDefinition"), count(found, u"m_Flags") = 8, in(found, u"m_Mesh") = &make(u"Engine.SkeletalMeshComponent"), in(*in(found, u"m_Mesh"), u"SkeletalMesh") = &make(u"Engine.SkeletalMesh");
-                const auto of_it = [&](bool puts_away) { return [&, puts_away](ScriptObject& act) { in(act, u"m_Item") = &found, yes(act, u"m_Unequip") = puts_away; }; };
-                const bool touched = fails([&] { acts(u"SHGame.PawnActionPickUp", 1, 0, of_it(false)); }, "what lay around");
+                const auto of_it = [&](bool puts_away) { return [&, puts_away](ScriptObject& act) { in(act, u"m_Item") = &found, yes(act, u"m_Unequip") = puts_away, in(*(in(act, u"m_Desc") = &make(u"SHGame.SHInteraction")), u"m_Target") = p.person; }; };
+                acts(u"SHGame.PawnActionPickUp", 1, 0, of_it(false));
+                const bool touched = in(found, u"m_Owner") == p.person;
+                in(found, u"m_Owner") = nullptr;
                 acts(u"SHGame.PawnActionPickUp", 5, 0, of_it(true));
                 const bool before = list(bag, u"m_Slots").count == 2;
                 acts(u"SHGame.PawnActionPickUp", 5, 0, of_it(false));
@@ -323,13 +325,13 @@ namespace
             ScriptObject& over = *(in(*p.body, u"m_ActiveAction") = &make(u"SHGame.PawnActionStand"));
             count(over, u"m_Status") = 3, hears(h, thing_note(3));
             count(*(in(*p.body, u"m_ActiveAction") = &make(u"SHGame.PawnActionDamage")), u"m_Status") = 3;
-            Expect(fails([&] { hears(h, thing_note(3)); }, "falls out"), "what is over does nothing, except for a blow that hit");
+            Expect(fails([&] { hears(h, thing_note(3)); }, "something that they need"), "what is over does nothing, except for a blow that hit");
             count(*in(*p.body, u"m_ActiveAction"), u"m_Status") = 2;
             real(h.node(1), u"NodeTotalWeight") = 0.79f, hears(h, thing_note(3), 1);
             real(h.node(1), u"NodeTotalWeight") = 0.8f;
-            const bool seen = fails([&] { hears(h, thing_note(3), 1); }, "falls out");
+            const bool seen = fails([&] { hears(h, thing_note(3), 1); }, "something that they need");
             real(h.node(), u"NodeTotalWeight") = 0;
-            const bool last = fails([&] { hears(h, thing_note(3)); }, "falls out");
+            const bool last = fails([&] { hears(h, thing_note(3)); }, "something that they need");
             p.state.playing = false, hears(h, thing_note(3)), p.state.playing = true, hears(h, thing_note(0));
             Expect(seen && last, "one that is hardly seen neither, unless the stage came to it last");
             HearNote(machine, p.state, thing_note(3), animation(p, 1));

@@ -30,11 +30,14 @@ namespace Native
     void SolidWorld::Put(Id, const Matrix&) { Missing(); }
     void SolidWorld::Lead(Id, const Matrix&) { Missing(); }
     std::optional<Matrix> SolidWorld::GoalOf(Id) const { Missing(); }
+    void SolidWorld::SetFast(Id, bool) { Missing(); }
+    bool SolidWorld::IsFast(Id) const { Missing(); }
     void SolidWorld::SetFree(Id, bool) { Missing(); }
     bool SolidWorld::IsFree(Id) const { Missing(); }
     bool SolidWorld::IsStill(Id) const { Missing(); }
     bool SolidWorld::IsAwake(Id) const { Missing(); }
     void SolidWorld::Wake(Id, bool) { Missing(); }
+    Vector SolidWorld::CentreOf(Id) const { Missing(); }
     float SolidWorld::MassOf(Id) const { Missing(); }
     Vector SolidWorld::VelocityOf(Id) const { Missing(); }
     Vector SolidWorld::SpinOf(Id) const { Missing(); }

@@ -67,7 +67,7 @@ namespace Native
         float mass = 0;            // instead of that, if it is not 0
         float linear_damping = 0, angular_damping = 0;
         Vector mass_centre;        // how far its centre of mass is from where the shape has it
-        Vector velocity;
+        Vector velocity, spin;
         uint32_t family = 0, member = 0; // bodies of one family may ignore each other (Ignore)
     };
 
@@ -96,11 +96,14 @@ namespace Native
         void Put(Id id, const Matrix& place);  // at once
         void Lead(Id id, const Matrix& place); // there by the end of the next step, pushing what is in the way; for one that is led
         std::optional<Matrix> GoalOf(Id id) const; // where it is led to in the next step
+        void SetFast(Id id, bool fast);        // looks for others along its way
+        bool IsFast(Id id) const;
         void SetFree(Id id, bool free);        // or led; not for one that is still
         bool IsFree(Id id) const;
         bool IsStill(Id id) const; // for ever
         bool IsAwake(Id id) const;
         void Wake(Id id, bool awake = true);
+        Vector CentreOf(Id id) const; // of its mass, in the world
         float MassOf(Id id) const;
         Vector VelocityOf(Id id) const;
         Vector SpinOf(Id id) const; // radians in a second

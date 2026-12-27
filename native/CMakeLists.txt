@@ -23,7 +23,7 @@ add_library(DownpourNative STATIC
     engine/ik_skeletons.cpp
     engine/tree_copies.cpp
     engine/bone_meshes.cpp
-    engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/player_animations.cpp
+    engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/pickups.cpp engine/player_animations.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
     engine/ai_orders.cpp
@@ -200,6 +200,9 @@ add_test(NAME native_animation_notes COMMAND NativeAnimationNotesTest)
 add_executable(NativeHandsTest engine/hands_test.cpp)
 target_link_libraries(NativeHandsTest PRIVATE DownpourNative)
 add_test(NAME native_hands COMMAND NativeHandsTest)
+add_executable(NativePickupsTest engine/pickups_test.cpp)
+target_link_libraries(NativePickupsTest PRIVATE DownpourNative)
+add_test(NAME native_pickups COMMAND NativePickupsTest)
 add_executable(NativeCharacterPointsTest engine/character_points_test.cpp)
 target_link_libraries(NativeCharacterPointsTest PRIVATE DownpourNative)
 add_test(NAME native_character_points COMMAND NativeCharacterPointsTest)

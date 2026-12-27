@@ -16,6 +16,8 @@ namespace Native
     // The hands. `hand` is one of a controller's m_AttachPoints.
     void TakeInHand(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand, int32_t from_bag);                // 82AF32A8
     void PutAway(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand, bool for_now);                       // 82AF34B0
+    void DropFromHand(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand);                                // 82AF2A90
+    bool PutDown(ScriptMachine& m, EngineState& state, ScriptObject& hands, const std::u16string& id);                         // 82AF2DC0: something out of the bag
     void TouchFound(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                          // the hand closes around what is picked up
     void KeepFound(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                           // 82AF27C0: and that is the person's now
     void LoadWeapon(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                          // 82AF3F08

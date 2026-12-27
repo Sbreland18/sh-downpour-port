@@ -332,7 +332,7 @@ namespace Native
         settings.mMotionQuality = body.fast ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
         settings.mCollisionGroup = JPH::CollisionGroup(m_inside->families, body.family, body.member);
         if (free)
-            settings.mLinearVelocity = In(body.velocity);
+            settings.mLinearVelocity = In(body.velocity), settings.mAngularVelocity = { body.spin.x, body.spin.y, body.spin.z };
         if (!still)
         {
             const float whole = body.shape.triangles.corners.empty() ? VolumeOf(body.shape) * body.density : 1.0f;
@@ -436,6 +436,12 @@ namespace Native
         else
             m_inside->Bodies().DeactivateBody(m_inside->Find(id).id);
     }
+    void SolidWorld::SetFast(Id id, bool fast)
+    {
+        m_inside->Bodies().SetMotionQuality(m_inside->Find(id).id, fast ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete);
+    }
+    bool SolidWorld::IsFast(Id id) const { return m_inside->Bodies().GetMotionQuality(m_inside->Find(id).id) == JPH::EMotionQuality::LinearCast; }
+    Vector SolidWorld::CentreOf(Id id) const { return Out(m_inside->Bodies().GetCenterOfMassPosition(m_inside->Find(id).id)); }
     float SolidWorld::MassOf(Id id) const
     {
         const JPH::BodyLockRead lock(m_inside->system.GetBodyLockInterfaceNoLock(), m_inside->Find(id).id);

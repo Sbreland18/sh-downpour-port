@@ -2894,3 +2894,72 @@ functions = [
     "82A9EA70",
     "82A9E4A8",
 ]
+
+[[subsystem]]
+name = "Pickups in the level, and letting go of things"
+state = "verified"
+files = ["engine/pickups.cpp"]
+test = "native_pickups"
+functions = [
+    "82AF0B18", # where a thing can lie that somebody lets go of
+    "82AFC228", # the boxes around the solid bodies that a mesh has there
+    "82AF02D0", # lines through a box
+    "82AF0828", # whether a thing can be there
+    "82AF7B28", # a pickup around a thing
+    "82C330A0",
+    "823FC1C0", # a light environment goes on or off
+    "82B153B0", # from now on it can glow
+    "82B15430",
+    "82B15820",
+    "82B2CC40", # those who know which pickups there are
+    "82B361E8", # the points that a hand aims for
+    "82B362C8",
+    "82C5E660", # it is saved from now on
+    "82C5E708", # or not any more
+    "82C33578", # it falls
+    "82C33628", # it flies
+    "82C360C0", # a place where nothing lies any more
+    "82BA3088", # somebody has taken it
+    "82C33778", # a pickup goes away
+    "82B15660", # what cannot glow any more
+    "82C11B08", # somebody uses something of the level
+    "82AFFBB0", # solid bodies for a thing
+    "82AFFCE8",
+    "82B86758", # the same for scripts
+    "82AFC0D0", # how exactly they are followed on their way
+    "82B3FF10", # scripts follow the points of a mesh
+]
+
+[[subsystem]]
+name = "What is dropped from the hand"
+state = "verified"
+files = ["engine/hands.cpp"]
+test = "native_pickups"
+functions = [
+    "82AF2A90", # dropped from the hand
+    "82AF2678",
+    "82AF2DC0", # put down from the bag
+    "82BAF540", # how a point of a mesh moves
+    "82BAF7A8",
+]
+
+[[subsystem]]
+name = "Solid bodies: how the bodies of a mesh move"
+state = "verified"
+files = ["engine/solid_bodies.cpp"]
+test = "native_pickups"
+functions = [
+    "8277D8B0", # all bodies of a mesh are held or fall
+    "827960B8", # a mesh gets bodies for its bones, or loses them
+    "82BB0728", # the same for the title's own meshes
+    "82BAD348", # whether all of them are led
+    "82790C10", # their speed
+    "8278E370",
+    "8278E448",
+    "82790D20", # how they turn
+    "8278E510",
+    "8278E5E0",
+    "8278EBB8", # whether one moves
+    "8278E050", # whether a script hears of collisions
+    "8244B470", # whether actors are stopped, or noticed
+]

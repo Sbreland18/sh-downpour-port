@@ -114,7 +114,7 @@ namespace Native
         }
 
         // 82C0A3F0: hides the player's person or shows it again
-        void Hide(ScriptMachine& m, EngineState& state, ScriptObject& op, bool hide)
+        void HidePerson(ScriptMachine& m, EngineState& state, ScriptObject& op, bool hide)
         {
             ScriptObject* player = Field<bool>(m, op, u"bHidePlayerPawn") ? FirstPlayer(m, state) : nullptr;
             ScriptObject* person = player ? As(m, Field<ScriptObject*>(m, *player, u"Pawn"), u"SHGame.SHPlayerPawn") : nullptr;
@@ -277,14 +277,14 @@ namespace Native
                 return FireOf(m, op, 1);
             case kLeaves:
                 TakeControls(m, state, op);
-                Hide(m, state, op, false);
+                HidePerson(m, state, op, false);
                 if (ScriptObject* c = camera())
                     SetFilms(m, state, op, *c, u"Leave Anims", u"LeaveCameraAnims");
                 return;
             case kShows:
                 TakeControls(m, state, op);
                 Field<float>(m, op, u"RemainingTime") = Field<float>(m, op, u"AutoDeactivateDelay");
-                Hide(m, state, op, true);
+                HidePerson(m, state, op, true);
                 return FireOf(m, op, 0);
             case kEnters:
                 TakeControls(m, state, op);

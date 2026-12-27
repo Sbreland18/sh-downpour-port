@@ -397,7 +397,7 @@ namespace
                 if (count)
                     std::printf("%s: %u times not zero\n", name.c_str(), count);
             std::printf("settings saved %llu times\n", static_cast<unsigned long long>(m_saved));
-            std::printf("%llu actors and %llu components made, %llu solid bodies compared, %llu of them led somewhere\n", static_cast<unsigned long long>(m_made_actors), static_cast<unsigned long long>(m_made_parts), static_cast<unsigned long long>(m_bodies_compared), static_cast<unsigned long long>(m_bodies_led));
+            std::printf("%llu actors and %llu components made, %llu solid bodies compared, %llu of them led somewhere, %llu free\n", static_cast<unsigned long long>(m_made_actors), static_cast<unsigned long long>(m_made_parts), static_cast<unsigned long long>(m_bodies_compared), static_cast<unsigned long long>(m_bodies_led), static_cast<unsigned long long>(m_bodies_free));
             if (m_level_cameras)
                 std::printf("%llu times with a level's camera that the sticks may turn, with %llu sounds\n", static_cast<unsigned long long>(m_level_cameras), static_cast<unsigned long long>(m_turning_sounds));
             if (g_map_pairs)
@@ -560,6 +560,7 @@ namespace
             };
             m_engine.foot_steps = ObjectFrom(0x837ABEE8); // 82C134D0: lwz r3,-16664(r11)
             m_engine.touched = ObjectFrom(0x837AB5D4), m_engine.pickups = ObjectFrom(0x837ABF50); // 82B9580C: lwz r3,-18988(r11), 82B67478: lwz r31,-16560(r10)
+            m_engine.saves = ObjectFrom(0x837AC070);                                              // 82C5E660: lwz r31,-16272(r11)
             m_engine.animations = ObjectFrom(0x837ABC54);                                         // 82C36534: lwz r11,-17324(r9)
             m_engine.impacts = ObjectFrom(0x837AB7E0), m_engine.noises = ObjectFrom(0x837AC114), m_engine.blows = ObjectFrom(0x837AB52C);  // 82B67440: lwz r3,-18464(r11), 82B67458: lwz r3,-16108(r11)
             if (const uint32_t world = Read32(kWorld))
@@ -912,7 +913,8 @@ namespace
         {
             Native::Matrix place;
             float mass = 0;
-            bool moves = false, led = false, solid = false;
+            bool moves = false, led = false, solid = false, fast = false;
+            Native::Vector velocity, spin;
             uint32_t shapes = 0, is = 0, meets = 0;
         };
         static uint32_t AskBody(PPCContext& ctx, uint32_t of, uint32_t function)
@@ -969,6 +971,17 @@ namespace
                 ctx.r3.u64 = actor;
                 AskBody(ctx, actor, 184); // 8277C5F0
                 r.mass = float(ctx.f1.f64);
+                if (!r.led)
+                {
+                    fill(actor, 232); // 8277B6B8, 8277B768
+                    r.velocity = { real(space) * 50.0f, real(space + 4) * 50.0f, real(space + 8) * 50.0f };
+                    fill(actor, 236);
+                    r.spin = { real(space), real(space + 4), real(space + 8) };
+                    PPCContext& how = NewContext(); // what 82AFC0D0 sets with function 248
+                    how.r3.u64 = actor;
+                    AskBody(how, actor, 252);
+                    r.fast = how.f1.f64 < 1e30;
+                }
             }
             r.solid = !(ask(actor, 108, 1) & 0xFF);
             r.shapes = ask(actor, 76, 0);
@@ -1002,6 +1015,7 @@ namespace
                 using Kind = Native::SolidBody::Kind;
                 const BodyFacts& facts = m_bodies.at(&instance);
                 body.place = facts.place, body.solid = facts.solid, body.is = facts.is, body.meets = facts.meets;
+                body.velocity = facts.velocity, body.spin = facts.spin, body.fast = facts.fast;
                 body.kind = !facts.moves ? Kind::Still : facts.led ? Kind::Led : Kind::Free;
                 if (Native::Field<bool>(m_machine, const_cast<ScriptObject&>(instance), u"bPushBody")) // the person may have become narrower since
                     body.mass = facts.mass;
@@ -1061,6 +1075,17 @@ namespace
                 r += facts.moves ? " only the original moves;" : " only the native one moves;";
             else if (facts.moves && facts.led == world.IsFree(id))
                 r += facts.led ? " only the original is led;" : " only the native one is led;";
+            else if (facts.moves && !facts.led)
+            {
+                const auto apart = [](const Native::Vector& a, const Native::Vector& b, float by) { return !(std::fabs(a.x - b.x) <= by && std::fabs(a.y - b.y) <= by && std::fabs(a.z - b.z) <= by); };
+                if (const Native::Vector now = world.VelocityOf(id); apart(facts.velocity, now, 0.01f))
+                    r += std::format(" velocity: original {} {} {}, native {} {} {};", facts.velocity.x, facts.velocity.y, facts.velocity.z, now.x, now.y, now.z);
+                if (const Native::Vector now = world.SpinOf(id); apart(facts.spin, now, 0.001f))
+                    r += std::format(" spin: original {} {} {}, native {} {} {};", facts.spin.x, facts.spin.y, facts.spin.z, now.x, now.y, now.z);
+                if (facts.fast != world.IsFast(id))
+                    r += facts.fast ? " only the original is fast;" : " only the native one is fast;";
+                m_bodies_free++;
+            }
             if (facts.solid != world.IsSolid(id))
                 r += facts.solid ? " only the original is solid;" : " only the native one is solid;";
             if (const float mass = world.MassOf(id); facts.moves && !world.IsStill(id) && !(std::fabs(mass - facts.mass) <= (OfHulls(instance) ? 0.1f : 0.01f) * facts.mass))
@@ -2488,10 +2513,10 @@ namespace
                     for (const char16_t* cls : { u"Engine.Pawn", u"Engine.Volume", u"Engine.Trigger", u"Engine.InterpActor", u"Engine.DynamicSMActor" })
                         if (const auto id = m_program.Find(cls); id && m_program.IsA(owner->type->id, id))
                             special.push_back(one);
-            enum Kind { kMove, kPut, kSlide, kSpot, kTouch, kPlace, kLine, kKinds };
-            static constexpr const char* kNames[] = { "moves of actors", "moves to a place", "moves with sliding", "moves: free places", "moves: touching", "moves: what is at a place", "moves: lines" };
+            enum Kind { kMove, kPut, kSlide, kSpot, kTouch, kPlace, kLine, kHits, kKinds };
+            static constexpr const char* kNames[] = { "moves of actors", "moves to a place", "moves with sliding", "moves: free places", "moves: touching", "moves: what is at a place", "moves: lines", "moves: all along a line" };
             uint32_t round = 0;
-            for (uint32_t which = 0; which < kKinds; which++)
+            for (uint32_t which = m_only == "moves:hits" ? uint32_t(kHits) : 0u; which < kKinds; which++)
             {
                 uint32_t good = 0, bad = 0, left = 0;
                 uint64_t met = 0;
@@ -2503,7 +2528,7 @@ namespace
                     m_shown = bad >= 3 ? m_show : 0; // three rounds in full
                     g_arena = kArena;
                     m_random.seed(++round);
-                    if (m_only.size() > 6 && std::to_string(round) != m_only.substr(6))
+                    if (m_only.size() > 6 && m_only != "moves:hits" && std::to_string(round) != m_only.substr(6))
                         continue;
                     static constexpr const char16_t* kMovers[] = { u"Engine.Pawn", u"SHGame.SHPawn", u"Engine.InterpActor", u"Engine.StaticMeshActor", u"Engine.Actor", u"Engine.DynamicSMActor", u"Engine.Trigger", u"Engine.Volume" };
                     const auto& all = m_live[m_program.Find(kMovers[Pick(uint32_t(std::size(kMovers)))])];
@@ -2549,6 +2574,9 @@ namespace
                     const Native::Vector end{ there.x + (Pick(3) ? 0.0f : way.x), there.y, there.z + number(-200.0f, 200.0f) };
                     bool answer = false;
                     Native::LineHit hit;
+                    std::vector<Native::LineHit> hits;
+                    const Native::Vector close{ there.x + number(-100.0f, 100.0f), there.y + number(-100.0f, 100.0f), Pick(2) ? there.z : there.z + number(-20.0f, 20.0f) };
+                    const uint32_t looks = Pick(2) ? 0x2097 : 0x22097;
                     Native::Vector place = there;
                     const auto native = [&] {
                         m_machine.Use(actor);
@@ -2562,6 +2590,7 @@ namespace
                         case kSpot: answer = Native::FindSpot(m_machine, m_engine, extent, place, first); break;
                         case kTouch: Native::FindTouching(m_machine, m_engine, *actor); break;
                         case kPlace: hit = Native::WorldPlace(m_machine, m_engine, there, extent, kinds), answer = hit.actor != nullptr; break;
+                        case kHits: hits = Native::WorldHits(m_machine, m_engine, actor, there, close, first ? extent : Native::Vector{}, looks); break;
                         case kLine: hit = Native::WorldLine(m_machine, m_engine, nullptr, there, end, first ? extent : Native::Vector{}, 0x2086), answer = hit.actor != nullptr; break;
                         }
                     };
@@ -2593,6 +2622,7 @@ namespace
                             place_of(block + 80, there), place_of(block + 116, end), place_of(block + 104, first ? extent : Native::Vector{});
                             function = 0x825FB318, ctx.r4.u64 = block, ctx.r5.u64 = 0, ctx.r6.u64 = block + 116, ctx.r7.u64 = block + 80, ctx.r8.u64 = 0x2086, ctx.r9.u64 = block + 104, ctx.r10.u64 = 0;
                             break;
+                        case kHits:
                         case kPlace:
                         {
                             // A place on the engine's stack for passing memory, as 825FAF40 makes it
@@ -2601,6 +2631,11 @@ namespace
                             Write32(mark, kStack), Write32(mark + 4, Read32(kStack)), Write32(mark + 8, Read32(kStack + 12)), Write32(mark + 16, Read32(kStack + 16));
                             Write32(kStack + 24, Read32(kStack + 24) + 1), Write32(kStack + 16, mark);
                             function = 0x825FB018, ctx.r4.u64 = block + 80, ctx.r5.u64 = block + 104, ctx.r6.u64 = kinds;
+                            if (which == kHits)
+                            {
+                                place_of(block + 80, there), place_of(block + 104, first ? extent : Native::Vector{}), place_of(block + 160, close);
+                                function = 0x825FB420, ctx.r4.u64 = block + 160, ctx.r5.u64 = block + 80, ctx.r6.u64 = block + 104, ctx.r7.u64 = looks, ctx.r8.u64 = at, ctx.r9.u64 = 0;
+                            }
                             break;
                         }
                         }
@@ -2617,6 +2652,18 @@ namespace
                                 if (Read32(from + i * 4) != std::bit_cast<uint32_t>(numbers[i]))
                                     differ(std::string(what) + " " + std::to_string(i), text(Read32(from + i * 4)), text(std::bit_cast<uint32_t>(numbers[i])));
                         };
+                        if (which == kHits)
+                        {
+                            const auto shown = [&](const ScriptObject* one, uint32_t time, bool inside) { return (one ? Plain(one->path) : "nobody") + " " + text(time) + (inside ? " inside; " : "; "); };
+                            std::string theirs, ours;
+                            for (uint32_t from = result; from; from = Read32(from), met++)
+                                theirs += shown(Read32(from + 4) ? ObjectFrom(from + 4) : nullptr, Read32(from + 32), Read32(from + 72) != 0);
+                            for (const Native::LineHit& one : hits)
+                                ours += shown(one.actor, std::bit_cast<uint32_t>(one.time), one.inside);
+                            if (theirs != ours)
+                                differ(std::format("what it meets from {} {} {} to {} {} {}, {:X}", there.x, there.y, there.z, close.x, close.y, close.z, looks), theirs, ours);
+                            return;
+                        }
                         if (which != kTouch && which != kLine && (result != 0) != answer)
                             differ("the answer", std::to_string(result), std::to_string(answer));
                         if (which == kSpot)
@@ -5245,6 +5292,32 @@ namespace
                 As<int32_t>(put(action, u"m_AmmoAmout")) = int32_t(Pick(7));
             if (is(u"SHGame.PawnActionPickUp")) // mostly something that is not in the bag yet
                 As<ScriptObject*>(put(action, u"m_Item")) = Pick(6) || !count ? mixed[size_t(count) < mixed.size() ? size_t(count) : 0] : mixed[Pick(uint32_t(count))];
+            if (is(u"SHGame.PawnActionPickUp") && !m_uses.empty()) // out of the level: a pickup, a place for them, or anything else
+            {
+                ScriptObject& use = *m_machine.Use(m_uses[Pick(uint32_t(m_uses.size()))]);
+                As<ScriptObject*>(put(action, u"m_Desc")) = &use;
+                As<ScriptObject*>(put(use, u"m_Instigator")) = Native::Field<ScriptObject*>(m_machine, hands, u"m_Pawn");
+                ScriptObject* target = nullptr;
+                const auto lying = [&](const char16_t* cls) {
+                    for (ScriptObject* one : m_live[m_program.Find(cls)])
+                        if (!m_world.IsClassDefault(*one))
+                            target = m_machine.Use(one);
+                };
+                ScriptObject* const place = any_of(u"SHGame.SHPickupFactory");
+                if (Pick(3))
+                    lying(u"SHGame.SHPickup");
+                if (target)
+                {
+                    if (Pick(3))
+                        As<ScriptObject*>(put(*target, u"m_Item")) = As<ScriptObject*>(put(action, u"m_Item"));
+                    As<ScriptObject*>(put(*target, u"m_Creater")) = Pick(2) ? place : nullptr;
+                }
+                else
+                    target = Pick(6) ? place : Native::Field<ScriptObject*>(m_machine, hands, u"m_Pawn");
+                As<ScriptObject*>(put(use, u"m_Target")) = target;
+                if (place)
+                    As<float>(put(*place, u"m_SpawnTime")) = std::initializer_list<float>{ 0.0f, 2.5f, -1.0f }.begin()[Pick(3)], As<uint8_t>(put(*place, u"m_State")) = uint8_t(Pick(5));
+            }
             for (const char16_t* name : { u"m_ItemName", u"m_ItemID" })
                 if (const auto variable = action.type->by_name.find({ m_world.Names().Index(name), 0 }); variable != action.type->by_name.end() && variable->second->type == VariableType::String)
                     if (ScriptObject* const kind = Pick(8) ? Native::Field<ScriptObject*>(m_machine, *mixed[Pick(uint32_t(mixed.size()))], u"m_Definition") : any_of(u"SHGame.SHInventoryDef"))
@@ -5951,7 +6024,7 @@ namespace
                 static constexpr std::u16string_view kListening[] = { u"SHGame.AnimStateDamage", u"SHGame.AnimStateAttack", u"SHGame.AnimStateFire", u"SHGame.AnimStateActionPoint", u"SHGame.AnimStatePickUp", u"SHGame.AnimStateDrop",
                     u"SHGame.AnimStateReload", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateBlock" };
                 const bool hears = ForNotes() && Pick(8), uses_hands = m_only.ends_with("=Hands");
-                static constexpr std::u16string_view kHanding[] = { u"SHGame.AnimStatePickUp", u"SHGame.AnimStatePickUp", u"SHGame.AnimStateReload" };
+                static constexpr std::u16string_view kHanding[] = { u"SHGame.AnimStatePickUp", u"SHGame.AnimStatePickUp", u"SHGame.AnimStateDrop", u"SHGame.AnimStateReload" };
                 std::vector<std::pair<ScriptObject*, const Stay*>> all;
                 ScriptObject *after = nullptr, *const graph = field(stage, u"m_AnimGraph");
                 if (!graph)
@@ -8108,7 +8181,8 @@ namespace
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down; the playing sounds are compared below.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
-                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents", m_unset, m_unset_too, m_unset_three, m_unset_four,
+                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents",
+                                                      u"Engine.RB_BodySetup.CollisionGeom", u"Engine.RB_BodySetup.CollisionGeomScale3D", m_unset, m_unset_too, m_unset_three, m_unset_four,
                                                       u"Engine.LightComponent.SceneInfo", u"Engine.LightComponent.LightGuid", u"Engine.LightComponent.LightmapGuid" }) // numbers from chance
                             if (name && m_program.Path(v.id) == name)
                                 return;
@@ -8260,7 +8334,7 @@ namespace
         std::vector<ScriptObject*> m_defaults;
         std::unordered_map<const ScriptObject*, BodyFacts> m_bodies;
         std::vector<ScriptObject*> m_spare_bodies, m_spare_joints;
-        uint64_t m_bodies_compared = 0, m_bodies_led = 0;
+        uint64_t m_bodies_compared = 0, m_bodies_led = 0, m_bodies_free = 0;
         std::unordered_map<const ScriptObject*, std::vector<std::pair<const std::byte*, std::vector<std::byte>>>> m_before;
         std::vector<std::unique_ptr<ScriptObject>> m_foreign;
         std::vector<ScriptName> m_names;

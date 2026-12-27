@@ -1,5 +1,6 @@
 #include "solid_bodies.h"
 
+#include "bone_meshes.h"
 #include "components.h"
 #include "poses.h"
 #include "scalar_math.h"
@@ -483,7 +484,7 @@ namespace Native
                 place.NormalizeAxes();
                 if (Field<bool>(m, made, u"bInitBodies"))
                 {
-                    if (!led && !Field<bool>(m, setup, u"bFixed"))
+                    if (!led && !Field<bool>(m, setup, u"bFixed") && joints > 0)
                         throw NotWritten("bones that fall freely");
                     Begin(m, state, one, setup, place, scale, led, mesh, { family, uint32_t(i) });
                 }
@@ -706,6 +707,20 @@ namespace Native
         throw NotWritten("a solid body from before");
     }
 
+    // Function 636
+    static void BeginBones(ScriptMachine& m, EngineState& state, ScriptObject& c, bool led)
+    {
+        MakeBones(m, state, c, led);
+        if (!Is(m, c, u"SHGame.SHAnimSkelMeshComponent")) // 82BB0728, 82BAD348
+            return;
+        bool led_all = true;
+        EachBody(m, c, [&](ScriptObject& one, ScriptObject&) {
+            if (const SolidWorld::Id id = BodyOf(m, state, &one))
+                led_all = led_all && !BodiesIn(state).world.IsFree(id);
+        });
+        Field<bool>(m, c, u"bPhysicsAssetFixed") = led_all;
+    }
+
     ScriptObject* MatterOf(ScriptMachine& m, const EngineState& state, ScriptObject& instance)
     {
         ScriptObject* of = Field<ScriptObject*>(m, instance, u"OwnerComponent");
@@ -753,16 +768,7 @@ namespace Native
         }
         else if (Field<bool>(m, c, u"bHasPhysicsAssetInstance") && Field<ScriptObject*>(m, c, u"SkeletalMesh"))
         {
-            MakeBones(m, state, c, led);
-            if (Is(m, c, u"SHGame.SHAnimSkelMeshComponent")) // 82BB0728, 82BAD348
-            {
-                bool led_all = true;
-                EachBody(m, c, [&](ScriptObject& one, ScriptObject&) {
-                    if (const SolidWorld::Id id = BodyOf(m, state, &one))
-                        led_all = led_all && !BodiesIn(state).world.IsFree(id);
-                });
-                Field<bool>(m, c, u"bPhysicsAssetFixed") = led_all;
-            }
+            BeginBones(m, state, c, led);
         }
         if (Field<bool>(m, c, u"bEnableClothSimulation"))
             throw NotWritten("cloth");
@@ -889,6 +895,34 @@ namespace Native
             throw NotWritten("bones that fall freely");
         Field<bool>(m, c, u"bSkelCompFixed") = led; // 82795F38
         EachBody(m, c, [&](ScriptObject& one, ScriptObject& setup) { Hold(m, state, one, led || Field<bool>(m, setup, u"bFixed")); });
+    }
+
+    void HoldBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool led)
+    {
+        if (!led && HasJoints(m, mesh))
+            throw NotWritten("bones that fall freely");
+        EachBody(m, mesh, [&](ScriptObject& one, ScriptObject&) { Hold(m, state, one, led); });
+    }
+
+    void GiveBoneBodies(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool has)
+    {
+        bool& now = Field<bool>(m, mesh, u"bHasPhysicsAssetInstance");
+        if (has && !now)
+        {
+            PoseMesh(m, state, mesh, 0.0f);
+            BeginBones(m, state, mesh, Field<bool>(m, mesh, u"bSkelCompFixed"));
+        }
+        else if (!has && now)
+            EndBones(m, state, mesh);
+        now = has;
+    }
+
+    void HurryBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool fast)
+    {
+        EachBody(m, mesh, [&](ScriptObject& one, ScriptObject&) {
+            if (const SolidWorld::Id id = BodyOf(m, state, &one); id && !BodiesIn(state).world.IsStill(id))
+                BodiesIn(state).world.SetFast(id, fast);
+        });
     }
 
     void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& c)
@@ -1021,8 +1055,56 @@ namespace Native
         });
     }
 
+    namespace
+    {
+        // The free ones of a component. `use` gets the instance that is said to have the body.
+        template <typename F> void EachFree(ScriptMachine& m, EngineState& state, ScriptObject& c, const F& use)
+        {
+            const auto one = [&](ScriptObject& instance) {
+                if (const SolidWorld::Id id = BodyOf(m, state, &instance); id && BodiesIn(state).world.IsFree(id))
+                    use(BodiesIn(state).world, id);
+            };
+            if (!SingleBody(m, c))
+                EachBody(m, c, [&](ScriptObject& instance, ScriptObject&) { one(instance); });
+            else if (ScriptObject* const instance = Field<ScriptObject*>(m, c, u"BodyInstance"))
+                one(*instance);
+        }
+        // Functions 428 and 432: 82790C10, 8278E370, 82790D20, 8278E510
+        void SetSpeed(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& velocity, bool further)
+        {
+            EachFree(m, state, c, [&](SolidWorld& world, SolidWorld::Id id) { world.SetVelocity(id, further ? velocity + world.VelocityOf(id) : velocity, world.SpinOf(id)); });
+        }
+        void SetSpin(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& spin, bool further)
+        {
+            if (SingleBody(m, c))
+                return EachFree(m, state, c, [&](SolidWorld& world, SolidWorld::Id id) { world.SetVelocity(id, world.VelocityOf(id), further ? spin + world.SpinOf(id) : spin); });
+            ScriptObject* const made = Field<ScriptObject*>(m, c, u"PhysicsAssetInstance");
+            if (!made)
+                return;
+            const int32_t root = Field<int32_t>(m, *made, u"RootBodyIndex");
+            const ScriptArray& bodies = Field<ScriptArray>(m, *made, u"Bodies");
+            const SolidWorld::Id first = root >= 0 && root < bodies.count ? BodyOf(m, state, ObjectAt(bodies, root)) : 0;
+            if (!first)
+                return;
+            const Matrix place = BodiesIn(state).world.PlaceOf(first);
+            EachFree(m, state, c, [&](SolidWorld& world, SolidWorld::Id id) { // all of them around the first
+                const Vector at = world.CentreOf(id), off{ at.x - place.m[3][0], at.y - place.m[3][1], at.z - place.m[3][2] };
+                const Vector around{ MulSub(off.z, spin.y, off.y * spin.z), MulSub(off.x, spin.z, off.z * spin.x), MulSub(off.y, spin.x, off.x * spin.y) };
+                world.SetVelocity(id, further ? around + world.VelocityOf(id) : around, further ? spin + world.SpinOf(id) : spin);
+            });
+        }
+    }
+
     void RegisterSolidBodies(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"Engine.PrimitiveComponent.SetRBLinearVelocity", [&state](NativeCall& call) { SetSpeed(call.machine, state, *call.self, call.Get<Vector>(0), call.Get<bool>(1)); }); // 8278E448
+        machine.Register(u"Engine.PrimitiveComponent.SetRBAngularVelocity", [&state](NativeCall& call) { SetSpin(call.machine, state, *call.self, call.Get<Vector>(0), call.Get<bool>(1)); }); // 8278E5E0
+        machine.Register(u"Engine.PrimitiveComponent.SetNotifyRigidBodyCollision", [](NativeCall& call) { Field<bool>(call.machine, *call.self, u"bNotifyRigidBodyCollision") = call.Get<bool>(0); }); // 8278E050
+        machine.Register(u"Engine.PrimitiveComponent.RigidBodyIsAwake", [&state](NativeCall& call) { // 8278EBB8
+            if (!(call.Get<ScriptName>(0) == ScriptName{}) && !SingleBody(call.machine, *call.self))
+                throw NotWritten("whether one bone moves");
+            call.Return(IsAwake(call.machine, state, *call.self));
+        });
         machine.Register(u"Engine.SkeletalMeshComponent.UpdateRBBonesFromSpaceBases", [&state](NativeCall& call) { LeadBones(call.machine, state, *call.self, call.Get<bool>(0), call.Get<bool>(1)); }); // 82778950
     }
 }
