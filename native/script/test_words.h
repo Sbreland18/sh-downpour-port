@@ -46,6 +46,7 @@ namespace TestPackage
                 else if (kind == "reals") all.push_back(t.List(name, "FloatProperty"));
                 else if (kind == "wholes") all.push_back(t.List(name, "IntProperty"));
                 else if (kind == "four") all.push_back({ name, "FloatProperty", 0, 0, 0, 4 });
+                else if (kind == "trio") all.push_back({ name, "ByteProperty", 0, 0, 0, 3 });
                 else if (kind == "text") all.push_back({ name, "StrProperty" });
                 else if (kind.starts_with("list-")) all.push_back(t.List(name, "StructProperty", structures.at(kind.substr(5))));
                 else all.push_back({ name, "StructProperty", 0, structures.at(kind) });

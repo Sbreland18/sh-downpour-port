@@ -32,7 +32,7 @@ add_library(DownpourNative STATIC
     engine/level_steps.cpp
     engine/scene_steps.cpp
     engine/map_marks.cpp engine/static_cameras.cpp engine/doors.cpp
-    engine/camera_turns.cpp
+    engine/camera_turns.cpp engine/character_states.cpp
     engine/player_camera.cpp
     engine/teleport.cpp
     engine/material_values.cpp
@@ -181,6 +181,9 @@ add_test(NAME native_animation_trees COMMAND NativeAnimationTreesTest)
 add_executable(NativeAnimationTurnsTest engine/animation_turns_test.cpp)
 target_link_libraries(NativeAnimationTurnsTest PRIVATE DownpourNative)
 add_test(NAME native_animation_turns COMMAND NativeAnimationTurnsTest)
+add_executable(NativeCharacterStatesTest engine/character_states_test.cpp)
+target_link_libraries(NativeCharacterStatesTest PRIVATE DownpourNative)
+add_test(NAME native_character_states COMMAND NativeCharacterStatesTest)
 add_executable(NativeBoneMeshesTest engine/bone_meshes_test.cpp)
 target_link_libraries(NativeBoneMeshesTest PRIVATE DownpourNative)
 add_test(NAME native_bone_meshes COMMAND NativeBoneMeshesTest)

@@ -13,6 +13,7 @@ namespace Native
     ScriptObject* ModeOf(ScriptMachine& m, ScriptObject& camera, const ScriptObject* cls);                                         // function 936
     ScriptObject* SetMode(ScriptMachine& m, EngineState& state, ScriptObject& camera, const ScriptObject* cls, float blend_time); // function 924
     void TurnMode(ScriptMachine& m, ScriptObject& mode, const Rotator& to);                                                        // function 288 of a mode
+    Rotator BetweenTurns(const Rotator& from, const Rotator& to, float part);                                                      // 82B92358: the shorter way around
     void Freeze(ScriptMachine& m, ScriptObject& camera, bool frozen);                                                              // function 940
 
     // The player looks through an actor of the level, or no longer. An SHCameraActor has its own way of passing over.

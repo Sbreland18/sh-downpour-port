@@ -77,6 +77,7 @@ namespace Native
         kMoveRegardless = 0x2,    // what it carries may stay behind
         kMoveForMaterial = 0x4,
         kMoveCarried = 0x8,       // along with others on the same base
+        kMoveTrial = 0x10,        // only to see how far it comes: nobody hears of it. 82C1C3E8 with r8
     };
     // 825F8CD8: goes as far as nothing is in the way. `hit` gets what was. False if it does not go at all.
     bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, uint32_t flags, LineHit& hit);

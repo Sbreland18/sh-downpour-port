@@ -2419,3 +2419,59 @@ functions = [
     "827907C8", # whether its body is awake
     "8278EB60",
 ]
+
+[[subsystem]]
+name = "States of characters: standing, turning, going, and what they should do"
+state = "verified"
+files = ["engine/character_states.cpp", "engine/animation_stages.cpp"]
+test = "native_character_states"
+functions = [
+    "82A98570", # what a person should do, given to the stages of its animations
+    "82BAD3F8", # the title's own beginning of that
+    "82BAD810", # what these meshes leave to others
+    "82BAD688",
+    "82BAD8A8", # whether something that waited has become useless
+    "82A97730",
+    "82A98AA0", # what a stage says about an action
+    "82A9C040",
+    "82A9BDC8", # a stage takes it, or lets it wait
+    "82A9BF30", # a stage ends
+    "82A9DCE0", # which state it leads to
+    "82A98180", # asks for the last state
+    "82A983B8", # begins anew
+    "82BE86A8", # standing
+    "82BE8B60",
+    "82BE8C30",
+    "82BE9038",
+    "82BE92F0",
+    "82BE92A0", # whether they want to go
+    "82BE8570",
+    "82BE9400",
+    "82BE9528", # turning on the spot
+    "82BE9750",
+    "82BE9BA8",
+    "82BE9680",
+    "82BE9CA0",
+    "82BE9E78",
+    "82BE9F48",
+    "82BA2798", # where a blow goes to
+    "82BA24B8",
+    "82BDB6F0", # moving
+    "82BDBBA0",
+    "82BDBD10",
+    "82BDBD90",
+    "82C15D40",
+    "82C15BE8", # falls if nothing is below
+    "82C2C4F8", # what makes a coat swing
+    "82A86C70", # on the way between two states
+    "82A9CB88",
+    "82A9CA80",
+    "82A9CBF0",
+    "82A8DA70", # the start of a turn
+    "82A93338",
+    "82A8D368",
+    "82BB2930", # aiming
+    "82BB2698",
+    "82B0EA58",
+    "82C1E888", # whether a person can walk
+]

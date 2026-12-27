@@ -1,4 +1,5 @@
 #include "pawn_moves.h"
+#include "teleport.h"
 #include "scalar_math.h"
 
 #include <cmath>
@@ -99,10 +100,10 @@ namespace Native
         }
 
         // 82C1C3E8
-        void Move(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const Vector& way, LineHit& hit)
+        void Move(ScriptMachine& m, EngineState& state, ScriptObject& pawn, const Vector& way, LineHit& hit, bool trial = false)
         {
             const Rotator turned = Field<Rotator>(m, pawn, u"Rotation");
-            MoveActor(m, state, pawn, way, turned, 0, hit);
+            MoveActor(m, state, pawn, way, turned, trial ? kMoveTrial : 0u, hit);
         }
 
         void StandOn(ScriptMachine& m, ScriptObject& pawn, const LineHit& floor)
@@ -116,7 +117,8 @@ namespace Native
         void TakeAway(Vector& left, const Vector& normal, float into) { left = { left.x - normal.x * into, left.y - normal.y * into, left.z - normal.z * into }; }
 
         // 82C1DDA8: goes the way of the velocity, up and down steps and along walls. False if there is no ground any more; `seconds` are then left.
-        bool WalkAlong(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float& seconds)
+        // `trial`: only to see how far it comes; nobody hears of it, and it still stands on what it stood on.
+        bool WalkAlong(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float& seconds, bool trial = false)
         {
             constexpr float kLongest = 20.0f, kLeast = 0x1.a36e2ep-14f; // 0.0001
             const float reach = Field<float>(m, pawn, u"MaxStepHeight") + kFloorReach, walkable = Field<float>(m, pawn, u"WalkableFloorZ");
@@ -131,7 +133,7 @@ namespace Native
                 const auto go = [&] { // at most 20 units at a time; returns which part of what is left
                     const float length = std::sqrt(MulAdd(left.y, left.y, MulAdd(left.z, left.z, left.x * left.x)));
                     const float by = length > kLongest ? kLongest / length : 1.0f;
-                    Move(m, state, pawn, left * by, hit);
+                    Move(m, state, pawn, left * by, hit, trial);
                     return by;
                 };
                 const auto went = [&](float by) {
@@ -143,7 +145,7 @@ namespace Native
                 bool found = false;
                 if (hit.time < 1.0f && !IsLoose(m, hit.actor))
                 {
-                    if (hit.actor && hit.actor != Field<ScriptObject*>(m, pawn, u"Base"))
+                    if (!trial && hit.actor && hit.actor != Field<ScriptObject*>(m, pawn, u"Base"))
                         RefuseLoose(m, state, hit);
                     const Vector n = hit.normal;
                     if (!(n.z < walkable) && !(MulAdd(n.z, 0.0f, MulAdd(n.x, left.x, n.y * left.y)) > 0.0f)) // up a slope
@@ -165,7 +167,7 @@ namespace Native
                         if (step)
                         {
                             const Vector before = Field<Vector>(m, pawn, u"Location"), wall = UnitFlat(n);
-                            Move(m, state, pawn, { 0.0f, 0.0f, Field<float>(m, pawn, u"MaxStepHeight") }, hit);
+                            Move(m, state, pawn, { 0.0f, 0.0f, Field<float>(m, pawn, u"MaxStepHeight") }, hit, trial);
                             const float by = go();
                             found = FindFloor(m, state, pawn, reach, floor) && !(floor.normal.z < walkable) && !IsLoose(m, floor.actor);
                             if (found)
@@ -182,9 +184,12 @@ namespace Native
                         }
                         else
                         {
-                            PawnHitWall(m, state, pawn, hit);
-                            if (Field<uint8_t>(m, pawn, u"Physics") == kFalling)
-                                return false;
+                            if (!trial)
+                            {
+                                PawnHitWall(m, state, pawn, hit);
+                                if (Field<uint8_t>(m, pawn, u"Physics") == kFalling)
+                                    return false;
+                            }
                             hit.normal = UnitFlat(hit.normal);
                             TakeAway(left, hit.normal, MulAdd(hit.normal.x, left.x, MulAdd(hit.normal.z, left.z, hit.normal.y * left.y)));
                         }
@@ -200,8 +205,9 @@ namespace Native
                     floor.normal = UnitFlat(floor.normal);
                     TakeAway(left, floor.normal, MulAdd(floor.normal.x, left.x, MulAdd(floor.normal.z, left.z, floor.normal.y * left.y)));
                 }
-                StandOn(m, pawn, floor);
-                Move(m, state, pawn, { 0.0f, 0.0f, -down }, floor);
+                if (!trial)
+                    StandOn(m, pawn, floor);
+                Move(m, state, pawn, { 0.0f, 0.0f, -down }, floor, trial);
             }
             return true;
         }
@@ -525,6 +531,43 @@ namespace Native
         case 5: case 6: case 13: return SetPhysics(m, state, pawn, kNone);
         default: throw NotWritten("a pawn that swims, flies, climbs or is a solid body");
         }
+    }
+
+    bool HasGround(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float reach)
+    {
+        LineHit floor;
+        return FindFloor(m, state, pawn, reach, floor);
+    }
+
+    void TryWalking(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float seconds)
+    {
+        Vector& wish = Field<Vector>(m, pawn, u"MoveVelocity");
+        const float squared = MulAdd(wish.y, wish.y, wish.x * wish.x);
+        if (!(double(squared) > 0.0001))
+            return;
+        const Vector before = Field<Vector>(m, pawn, u"Location"), velocity = Field<Vector>(m, pawn, u"Velocity");
+        const float speed = std::sqrt(squared), inverse = 1.0f / speed;
+        float way = speed * seconds;
+        if (Field<bool>(m, pawn, u"bNormalizedMoveVelocity"))
+            way *= 200.0f;
+        way = way - 5.0f >= 0.0f ? way : 5.0f;
+        Field<Vector>(m, pawn, u"Velocity") = { inverse * way * wish.x, wish.y * inverse * way, 0.0f };
+        float left = 1.0f;
+        const bool stands = WalkAlong(m, state, pawn, left, true);
+        const Vector moved = Field<Vector>(m, pawn, u"Location") - before;
+        PutAt(m, state, pawn, before);
+        Field<Vector>(m, pawn, u"Velocity") = velocity;
+        if (!stands)
+            return;
+        const float x = moved.x * moved.x, y = moved.y * moved.y;
+        if (std::sqrt(MulAdd(moved.z, moved.z, y) + x) / way < 0.25f)
+        {
+            wish = {};
+            return;
+        }
+        const float along = std::sqrt(y + x);
+        if (double(along) > 0.0001)
+            wish = { 1.0f / along * moved.x * speed, 1.0f / along * moved.y * speed, 0.0f };
     }
 
     void PerformPawnPhysics(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float seconds)
