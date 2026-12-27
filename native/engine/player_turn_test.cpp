@@ -152,7 +152,7 @@ namespace
         // Hands and the bag
         words.Structure("HandAction", "things: m_Active m_Buffered"), words.Structure("AttachPoint", "one: m_Item m_Weapon m_AttackM m_AttackF"), words.Structure("Slot", "one: m_Item");
         With(m, build, words, "SHInventoryController", anything, "list-HandAction: m_Actions list-AttachPoint: m_AttachPoints one: m_Pawn m_InvManager flag: m_Blocking", { { "PreProcessActions", frame, "" }, { "PostProcessActions", frame, "" } });
-        cls("BagOfThings", anything, "list-Slot: m_Slots"), cls("Blow", anything, "one: m_AttackAction"), cls("Shot", anything, "real: m_LightTime m_Time2Shooting one: m_Light"), cls("ShotLight", anything, "flag: bEnabled");
+        cls("BagOfThings", anything, "list-Slot: m_Slots"), cls("Blow", anything, "one: m_AttackAction m_DmgModel"), cls("Shot", anything, "real: m_LightTime m_Time2Shooting one: m_Light"), cls("ShotLight", anything, "flag: bEnabled");
         const int32_t thing = cls("SHInventory", actor, "one: m_Mesh"), gadget = cls("SHInventory_Gadget", thing, ""), weapon = cls("SHInventory_Weapon", thing, "");
         for (const char* n : { "SHInventory_GadgetFlashUV", "SHInventory_GadgetLighter", "SHInventory_GadgetRecorder", "SHInventory_GadgetWalkieTalkie" })
             cls(n, gadget, "");
@@ -512,7 +512,7 @@ int main()
             Expect(fails([&] { prepare(1); }, "in the hand"), "others are refused"), ResizeArray(kind.ElementOf(u"m_Buffered"), kind.Get<ScriptArray>(u"m_Buffered"), 0);
             ScriptObject &blow = make(u"SHGame.Blow"), &shot = make(u"SHGame.Shot"), &flash = make(u"SHGame.ShotLight");
             point.Get<ScriptObject*>(u"m_AttackM") = &blow, prepare(1), in(blow, u"m_AttackAction") = &hud;
-            Expect(fails([&] { prepare(1); }, "a blow"), "a blow is refused"), in(blow, u"m_AttackAction") = nullptr;
+            Expect(fails([&] { prepare(1); }, "a blow without something"), "a blow goes on, if it has all that it needs"), in(blow, u"m_AttackAction") = nullptr;
             point.Get<ScriptObject*>(u"m_AttackF") = &shot, in(shot, u"m_Light") = &flash, numbers(shot, { { u"m_LightTime", 1.5f }, { u"m_Time2Shooting", 9 } }), prepare(1);
             const bool waiting = real(shot, u"m_LightTime") == 0.5f && real(shot, u"m_Time2Shooting") == 8;
             prepare(1), prepare(1);

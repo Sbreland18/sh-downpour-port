@@ -23,7 +23,7 @@ add_library(DownpourNative STATIC
     engine/ik_skeletons.cpp
     engine/tree_copies.cpp
     engine/bone_meshes.cpp
-    engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/blows.cpp engine/hand_attacks.cpp engine/pickups.cpp engine/player_animations.cpp
+    engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/blows.cpp engine/blow_hits.cpp engine/hand_attacks.cpp engine/pickups.cpp engine/player_animations.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
     engine/ai_orders.cpp

@@ -2988,6 +2988,31 @@ functions = [
 ]
 
 [[subsystem]]
+# Not all of what 82AF1168 does: weapons that break, shots, and what somebody does with a thing in the hand are open. Of 82B00890 breaking (82B00C40) is open, of 82C19378 whom somebody without a player may hit (82C18A00).
+name = "What a blow hits, the harm that it does, and how a weapon wears off"
+state = "verified"
+files = ["engine/blow_hits.cpp"]
+test = "native_hand_attacks"
+functions = [
+    "82B0A788", # the weapon is followed as its animation goes on
+    "82B0A8F8", # its way from one place to another, in steps
+    "82B0B360", # where its points are at a moment of the animation
+    "82B0B0F0", # how fast it is
+    "82B08CC0", # a blow goes on
+    "82B09218", # who is near the way
+    "82B095F8", # what is on a piece of the way
+    "82B09898", # a thing that is on it
+    "82C23920", # the bodies that stand for a person
+    "82B09978", # a weapon meets something
+    "82B07068", # who or what is hit is hurt
+    "82B068B0", # what is heard where a blow meets a surface
+    "82BF5328", # what the title knows of a surface
+    "82BF53B0", # the same by what it is drawn with
+    "82B0DC40", # the player's controller shakes
+    "82B09F58", # how much a weapon wears off
+]
+
+[[subsystem]]
 name = "Actors around a place"
 state = "verified"
 files = ["engine/world_checks.cpp"]

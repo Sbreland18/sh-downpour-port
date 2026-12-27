@@ -13,6 +13,8 @@ namespace Native
     void RunTimers(ScriptMachine& m, ScriptObject& actor, float seconds);                       // 82607A20
     void TickSpecial(ScriptMachine& m, ScriptObject& actor, float seconds);                     // function 456
 
+    void TickHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, float seconds); // 82AF1168: what somebody does with the things in the hands goes on
+
     // 82C1A738, 82C1A808 (functions 1300 and 1304): somebody gets into one of 64 states, with what belongs to it, or out of it.
     bool HasPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which); // 82C1A710
     void SetPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what);

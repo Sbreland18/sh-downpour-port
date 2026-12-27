@@ -7,6 +7,7 @@
 #include "hand_attacks.h"
 #include "blows.h"
 #include "bone_meshes.h"
+#include "player_turn.h"
 #include "scalar_math.h"
 
 namespace
@@ -602,7 +603,454 @@ namespace
             Expect(!in(*s.blow, u"m_AttackAction"), "and ends when it says so");
         }
 
-        void Run() { Throwing(), Notes(), Following(), FormsOfWeapons(), Blows(), Fists(), Targets(), NotesOfBlows(); }
+        // ---- What a blow hits ----
+
+        // Somebody whose axe goes along x from 30 to 270 while the animation gets from 0.1 to 0.9; its handle is 2 beside the middle and its edge 20, 52 and 57 high, its tip is 92 high
+        struct Hitter
+        {
+            Striker s;
+            ScriptObject *plays = nullptr, *power = nullptr;
+            Person& p() const { return s.p(); }
+        };
+        int shakes = 0; // of the player's controller
+        auto hitter()
+        {
+            Hitter h{ striker() };
+            Striker& s = h.s;
+            Person& p = s.p();
+            takes(s);
+            h.plays = s.t.strikes.plays[0], marks(*in(*h.plays, u"AnimSeq"), { { 15, 0.1f }, { 17, 0.9f } });
+            in(*p.person, u"Mesh") = p.mesh, real(*p.person, u"EyeHeight") = 30, real(*p.mesh, u"GlobalAnimRateScale") = 1, real(*h.plays, u"Rate") = 1, real(*in(*h.plays, u"AnimSeq"), u"RateScale") = 1;
+            real(*s.model, u"m_HitAccuracy") = 7, real(*s.blow, u"m_PowerAttackThreshold") = 0.6f, in(*s.blow, u"m_FFWaveform") = &make(u"Engine.Object");
+            h.power = Inside(machine, *s.spec, u"m_10Basic").Get<ScriptObject*>(u"m_Definition");
+            const auto power = [&](const char16_t* which, int32_t harm, int32_t wear) {
+                const Members one = Inside(machine, *h.power, u"m_XMelee").Inside(which);
+                one.Get<int32_t>(u"m_HitDamage") = harm, one.Get<int32_t>(u"m_WearOut") = wear;
+            };
+            power(u"m_Attack", 11, 4), power(u"m_PowerAttack", 20, 10), count(*h.power, u"m_Durability") = 100, real(*s.t.axe, u"m_Durability") = 90, byte(*s.t.axe, u"m_MaterialID") = 5;
+            Inside(machine, *s.spec, u"m_30Melee").Get<uint8_t>(u"m_WpnCharacter") = 2;
+            p.state.surfaces = &make(u"SHGame.SHSemanticMaterial2Manager"), in(*s.t.axe, u"m_Owner") = p.person, shakes = 0;
+            return h;
+        }
+        void strikes(Hitter& h, bool level = false) // from the beginning
+        {
+            EndBlow(machine, *h.s.blow), count(*h.s.t.action, u"m_Status") = 2, real(*h.s.t.axe, u"m_Durability") = 90;
+            BeginBlow(machine, h.p().state, *h.s.blow, h.s.t.action, *h.plays, 0.1f, 0.1f, nullptr), yes(*h.s.blow, u"m_TestLevel") = level;
+        }
+        auto aims(Hitter& h, ScriptObject& at_whom, ScriptObject* component = nullptr, float wear = 1)
+        {
+            const Members one = more(*h.s.blow, u"m_Targets");
+            one.Get<ScriptObject*>(u"m_Actor") = &at_whom, one.Get<ScriptObject*>(u"m_Component") = component, one.Get<float>(u"m_WearOutCoef") = wear;
+        }
+        void goes_on(Hitter& h, float seconds = 0.8f) { GoOnWithBlow(machine, h.p().state, *h.s.blow, seconds); }
+        auto flags(Hitter& h, int32_t i = 0) { return at(*h.s.blow, u"m_Targets", i).Get<int32_t>(u"m_Flags"); }
+        // Something that can be hurt: 10 around, 40 up and down
+        auto vase(Person& p, const Vector& where) -> ScriptObject& { return thing(p, u"SHGame.Vase", where, 10, 40); }
+        auto body_of(ScriptObject& o) -> ScriptObject* { return in(o, u"CollisionComponent"); }
+
+        // The ground hangs over, at x = 200 it is 60 high, or it rises to there: two triangles, seen from both sides. What it is drawn with is given back.
+        auto wall(Person& p, bool rises = false) -> ScriptObject&
+        {
+            ScriptObject &ground = thing(p, u"Engine.Terrain", { 0, 0, 0 }, 1, 1), &plate = make(u"Engine.StaticMeshComponent"), &shape_of = make(u"Engine.Object"), &paint = make(u"Engine.MaterialInstanceConstant");
+            yes(*body_of(ground), u"BlockNonZeroExtent") = yes(*body_of(ground), u"BlockZeroExtent") = false;
+            MeshShape& facts = p.state.meshes[&shape_of];
+            facts.can_be_drawn = true;
+            facts.bounds = { { { 160, 0, 0 }, { 300, 200, 200 } }, 420 }, facts.points = { { 460, -200, -200 }, { 460, 200, -200 }, { 60, 200, 200 }, { 60, -200, 200 } };
+            if (rises)
+                facts.points = { { -140, -200, -200 }, { -140, 200, -200 }, { 260, 200, 200 }, { 260, -200, 200 } };
+            facts.triangles = { { { 0, 1, 2 }, 0 }, { { 0, 2, 3 }, 0 }, { { 2, 1, 0 }, 0 }, { { 3, 2, 0 }, 0 } }, facts.nodes = { { { -140, -200, -200 }, { 460, 200, 200 }, true, 4, 0 } };
+            in(plate, u"StaticMesh") = &shape_of, vector(plate, u"Scale3D") = { 1, 1, 1 }, real(plate, u"Scale") = real(plate, u"BoundsScale") = 1, put(plate, u"Materials", &paint), put(ground, u"Components", &plate);
+            for (const char16_t* flag : { u"CollideActors", u"BlockActors", u"BlockZeroExtent", u"BlockNonZeroExtent" })
+                yes(plate, flag) = true;
+            AttachComponent(machine, p.state, plate, &ground, ActorToWorld(machine, ground));
+            return paint;
+        }
+
+        void WayOfAWeapon()
+        {
+            Hitter h = hitter();
+            Person& p = h.p();
+            ScriptObject &model = *h.s.model, &blow = *h.s.blow;
+            strikes(h);
+            const auto pieces = [&]() -> std::vector<Stroke> { const auto* all = reinterpret_cast<const Stroke*>(list(blow, u"m_Segments").data); return { all, all + list(blow, u"m_Segments").count }; };
+            goes_on(h, 0.01f); // 3 along x, in one step
+            std::vector<Stroke> all = pieces();
+            Expect(all.size() == 2 && all[0].part == 0 && all[1].part == 1 && all[0].extent == 3 && all[1].extent == 4 && Near(all[0].a, { 34, 2, 52 }, 0.03f) && Near(all[0].b, { 34, 20, 57 }, 0.03f) && Near(all[1].b, { 34, 0, 92 }, 0.03f) && Near(all[0].time, 0.01f),
+                   "each part of a weapon goes a piece of its way");
+            Expect(Near(real(model, u"m_CurrTime"), 0.11f) && Near(real(model, u"m_PrevTime"), 0.1f) && count(model, u"m_CurrSample") == 0 && Near(at(model, u"m_NData", 0).Get<Vector>(u"m_Pos"), { 34, 20, 57 }, 0.03f), "and is there then");
+            const int32_t before = count(blow, u"m_DbgGenSegNum");
+            real(*p.mesh, u"GlobalAnimRateScale") = 0.5f, real(*h.plays, u"Rate") = 2, Inside(machine, *in(model, u"m_AnimCacheRec"), u"m_AnimData").Get<float>(u"m_Rate") = 4;
+            goes_on(h, 0.01f); // from 0.11 to 0.15: a way of 12, the first piece of it up to 0.1125
+            all = pieces();
+            bool even = !all.empty() && count(blow, u"m_DbgGenSegNum") == before + int32_t(all.size());
+            float last = 34, time = 0;
+            for (const Stroke& one : all)
+                if (one.part == 0)
+                    even &= one.a.x > last && one.a.x - last <= 7 && one.time > time, last = one.a.x, time = one.time;
+            Expect(even && Near(last, 46, 0.03f) && Near(time, 0.04f) && Near(real(model, u"m_CurrTime"), 0.15f) && count(model, u"m_CurrSample") == 3, "as fast as the animation is played, from sample to sample");
+            real(model, u"m_HitAccuracy") = 0.5f, goes_on(h, 0.00125f); // 1.5
+            all = pieces();
+            Expect(all.size() == 10 && all[4].part == 0 && Near(all[4].a.x - all[2].a.x, 0.375f, 0.01f) && Near(all[9].time, 0.005f), "in more steps if it has to be exact");
+            real(model, u"m_HitAccuracy") = 100, goes_on(h, 1);
+            Expect(Near(real(model, u"m_CurrTime"), 0.9f) && Near(pieces().back().a.x, 271, 0.05f), "up to the end of the blow");
+            goes_on(h, 1);
+            Expect(Near(real(model, u"m_CurrTime"), 0.9f) && Near(pieces().back().a.x, 271, 0.05f), "where it stays");
+
+            // With a segment from the body to the weapon
+            ResizeArray(ElementOf(machine, *p.mesh, u"SpaceBases"), list(*p.mesh, u"SpaceBases"), 2);
+            for (int32_t i = 0; i < 2; i++)
+                at(*p.mesh, u"SpaceBases", i).Get<Quaternion>(u"Rotation").w = 1, at(*p.mesh, u"SpaceBases", i).Get<float>(u"Scale") = 1;
+            vector(*slot_of(*h.s.t.h.skin, u"Sockets"), u"RelativeScale") = { 1, 1, 1 };
+            yes(model, u"m_AddSpecSeg") = true, named(model, u"m_SocketNameSpec") = name(u"RightHand"), strikes(h), goes_on(h, 0.03f);
+            all = pieces();
+            const Stroke& arm = all.back();
+            Expect(arm.part == 2 && arm.extent == 2 && Near(arm.a, { 0, 0, 52 }, 0.03f) && std::abs(arm.b.x - arm.a.x) > 30, "the arm strikes too if it should");
+            ScriptObject& motion = *in(model, u"m_AnimCacheRec");
+            named(model, u"m_SocketNameSpec") = name(u"Nowhere");
+            Expect(fails([&] { goes_on(h, 0.001f); }, "does not have") && fails([&] { goes_on(h, 0.03f); }, "does not have"), "if there is such a point");
+            yes(model, u"m_AddSpecSeg") = false;
+
+            // How fast it is
+            yaw(p) = 16384;
+            Stroke one = all[0];
+            one.time = 0.02f;
+            Expect(Near(SpeedOfSwing(machine, model, one), { 0, 300, 0 }, 0.5f), "it is as fast as its middle");
+            one.time = 5;
+            Expect(Near(SpeedOfSwing(machine, model, one), { 0, 300, 0 }, 0.5f), "at the end as fast as before");
+            one.time = -5;
+            Expect(fails([&] { SpeedOfSwing(machine, model, one); }, "before its animation"), "but not before it");
+            yaw(p) = 0, one.time = 0.02f;
+            Inside(machine, *in(model, u"m_WpnCacheRec"), u"m_DmgModel").InList(u"m_Segments", 0).Get<int32_t>(u"m_NodeA") = 3;
+            Expect(fails([&] { SpeedOfSwing(machine, model, one); }, "its animation does not have"), "and only for what the animation knows");
+            Inside(machine, *in(model, u"m_WpnCacheRec"), u"m_DmgModel").InList(u"m_Segments", 0).Get<int32_t>(u"m_NodeA") = 1;
+            const Members moment = Inside(machine, motion, u"m_AnimData").InList(u"m_Parts", 0).InList(u"m_Samples", 1);
+            strikes(h), moment.Get<ScriptArray>(u"m_Pos").count = 1;
+            Expect(fails([&] { goes_on(h, 0.03f); }, "all points"), "each point of the weapon has to be known");
+            moment.Get<ScriptArray>(u"m_Pos").count = 3, in(model, u"m_WpnCacheRec") = nullptr;
+            Expect(fails([&] { goes_on(h, 0.03f); }, "needs"), "and its form");
+        }
+
+        void HitsPeople()
+        {
+            Hitter h = hitter();
+            Person& p = h.p();
+            ScriptObject &blow = *h.s.blow, &action = *h.s.t.action, &axe = *h.s.t.axe;
+            ScriptObject& victim = thing(p, u"SHGame.SHPawn", { 150, 0, 62 }, 10, 40);
+            ScriptObject& shell = *(in(victim, u"Mesh") = body_of(victim));
+            yes(victim, u"CanBeInjured") = true, count(victim, u"Health") = 100;
+            ScriptObject &mind = make(u"SHGame.SHAIController"), &brain = make(u"OurGameAI.Brain"), &services = make(u"OurGameAI.AIServiceLayerSimple"), &input = make(u"SHGameAI.SHAIServiceInput");
+            in(victim, u"Controller") = &mind, in(mind, u"Pawn") = &victim, in(mind, u"m_BrainWrapper") = &brain, in(brain, u"m_Services") = &services;
+            InsertInArray(ElementOf(machine, services, u"m_ServiceNameBackup"), list(services, u"m_ServiceNameBackup"), 0, 1), put(services, u"m_ServiceBackup", &input);
+            const auto news = [&] { return list(input, u"m_OtherRequests").count; };
+            const auto last = [&] { return harm_in(input, news() - 1); };
+            const auto did = [&]() -> ScriptArray& { return list(*p.person, u"m_NewActions"); };
+            const auto anew = [&](float wear = 1) { ResizeArray(ElementOf(machine, *p.person, u"m_NewActions"), did(), 0), strikes(h), aims(h, victim, nullptr, wear); };
+
+            real(action, u"m_PowerAttackCharge") = 0.5f, anew(), goes_on(h);
+            const Vector where = last().Get<Vector>(u"m_Location");
+            Expect(news() == 1 && flags(h) == 2 && last().Get<int32_t>(u"m_Damage") == 28 && last().Get<int32_t>(u"m_Reaction") == 7 && last().Get<ScriptObject*>(u"m_Instigator") == p.person && last().Get<ScriptObject*>(u"m_DamageType") == kind(u"SHGame.SHDamageType") &&
+                       last().Get<uint8_t>(u"m_AttackType") == 3 && last().Get<uint8_t>(u"m_WpnCharacter") == 2 && last().Get<uint8_t>(u"m_WpnMaterial") == 5 && last().Get<float>(u"m_PowerAttackCharge") == 0.5f && !last().Get<bool>(u"m_Blocked"),
+                   "a blow hurts somebody once");
+            Expect(where.x > 120 && where.x < 150 && last().Get<ScriptObject*>(u"m_Component") == &shell && Near(last().Get<Vector>(u"m_Velocity"), { 300, 0, 0 }, 0.5f) && last().Get<Vector>(u"m_Normal").x < 0 && last().Get<Vector>(u"m_Normal") == vector(blow, u"m_HitNormalsAccum") == false,
+                   "where it meets them");
+            Expect(did().count == 1 && reinterpret_cast<ScriptObject**>(did().data)[0]->type->id == program.Find(u"SHGame.PawnActionHit") && in(*reinterpret_cast<ScriptObject**>(did().data)[0], u"m_Actor") == &victim && shakes == 1 && !yes(blow, u"m_FirstHit"), "whoever strikes feels it");
+            const Vector* const notes = places(blow, u"m_DbgHits");
+            Expect(list(blow, u"m_DbgHits").count == 6 && notes[0] == where && notes[4] == where && notes[1] == last().Get<Vector>(u"m_Normal") && Near(notes[5], { 300, 0, 0 }, 0.5f) && Near(vector(blow, u"m_VisCheckOrigin"), { 0, 0, 72.19f }), "it is written down");
+            Expect(real(axe, u"m_Durability") == 83 && !yes(blow, u"m_ApplyWearOut"), "and the axe wears off once");
+
+            // More or less of it
+            real(action, u"m_PowerAttackCharge") = 0.6f, anew(0.5f), goes_on(h);
+            Expect(last().Get<int32_t>(u"m_Damage") == 50 && last().Get<int32_t>(u"m_Reaction") == 8 && real(axe, u"m_Durability") == 86, "a strong blow is worse");
+            in(action, u"m_Target") = &victim, anew(), in(action, u"m_Target") = &victim, goes_on(h);
+            const bool usual = last().Get<int32_t>(u"m_Damage") == 50;
+            yes(action, u"m_Finishing") = true, anew(), goes_on(h);
+            const bool another = last().Get<int32_t>(u"m_Damage") == 50;
+            anew(), in(action, u"m_Target") = &victim, goes_on(h);
+            Expect(usual && another && last().Get<int32_t>(u"m_Damage") == 123456, "the last one ends whom it is for");
+            yes(action, u"m_Finishing") = false;
+
+            // Who wards it off
+            SetPawnState(machine, victim, 2, true, nullptr);
+            const auto turned = [&](int32_t to) { Field<Rotator>(machine, victim, u"Rotation").yaw = to, anew(), goes_on(h); return did().count == 2; };
+            const bool away = !turned(0) && !turned(16000), towards = turned(32768) && reinterpret_cast<ScriptObject**>(did().data)[1]->type->id == program.Find(u"SHGame.PawnActionBlocked"), aside = turned(16800) && turned(-16800) && !turned(-16000);
+            Expect(away && towards && aside, "somebody wards off what is before them");
+            SetPawnState(machine, victim, 2, false, nullptr);
+
+            // Who is not hit
+            const int32_t so_far = news();
+            anew(), yes(victim, u"bDeleteMe") = true, goes_on(h);
+            const bool gone = list(blow, u"m_Targets").count == 0;
+            yes(victim, u"bDeleteMe") = false, anew(), at(blow, u"m_Targets", 0).Get<ScriptObject*>(u"m_Actor") = nullptr, goes_on(h);
+            const bool nobody = list(blow, u"m_Targets").count == 0;
+            anew(), at(blow, u"m_Targets", 0).Get<int32_t>(u"m_Flags") = 2, goes_on(h);
+            Expect(gone && nobody && news() == so_far && flags(h) == 2, "nobody is hit twice, or after they are gone");
+            yes(victim, u"CanBeInjured") = false, anew(), goes_on(h);
+            Expect(flags(h) == 2 && news() == so_far, "somebody who cannot be hurt is not");
+            yes(victim, u"CanBeInjured") = true;
+            ScriptObject& between = thing(p, u"Engine.Actor", { 60, 0, 72 }, 10, 40);
+            yes(between, u"bWorldGeometry") = true, anew(), goes_on(h);
+            const bool hidden = flags(h) == 0;
+            yes(between, u"bBlockActors") = false, anew(), goes_on(h);
+            Expect(hidden && flags(h) == 2, "nor is somebody behind a wall");
+            yes(*body_of(between), u"BlockZeroExtent") = yes(*body_of(between), u"BlockNonZeroExtent") = false;
+
+            // It stops
+            anew(), yes(blow, u"m_StopOnHit") = true, goes_on(h);
+            const float stopped = real(*p.mesh, u"ForcedDeltaTime");
+            Expect(!in(blow, u"m_AttackAction") && yes(action, u"m_StoppedDueToCollision") && stopped > 0.3f && stopped < 0.4f, "it may stop there");
+
+            // Whoever has no player asks first whom they may hit
+            ScriptObject* const own = in(*p.person, u"Controller");
+            in(*p.person, u"Controller") = &make(u"SHGame.SHAIController"), anew();
+            Expect(fails([&] { goes_on(h); }, "without a player"), "somebody without a player is not done yet");
+            in(*p.person, u"Controller") = nullptr, shakes = 0, anew(), goes_on(h);
+            Expect(flags(h) == 2 && shakes == 0, "nobody's controller shakes");
+            in(*p.person, u"Controller") = own;
+
+            // The bodies that stand for a person
+            ScriptObject &parts = *(in(victim, u"m_DmgModel") = &make(u"SHGame.SHPawnDamageModel")), &matter = make(u"Engine.PhysicalMaterial");
+            in(parts, u"m_SkelMesh") = &shell, vector(parts, u"m_Scale") = { 1, 1, 1 };
+            const auto ball = [&](float z, float radius, const char16_t* bone, int32_t number, bool valid) {
+                ScriptObject& setup = make(u"Engine.RB_BodySetup");
+                named(setup, u"BoneName") = name(bone);
+                const Members geometry = Inside(machine, setup, u"AggGeom");
+                InsertInArray(geometry.ElementOf(u"SphereElems"), geometry.Get<ScriptArray>(u"SphereElems"), 0, 1);
+                geometry.InList(u"SphereElems", 0).Get<Matrix>(u"TM") = Matrix::FromRotationAndOrigin({}, {}), geometry.InList(u"SphereElems", 0).Get<float>(u"Radius") = radius;
+                const Members one = more(parts, u"m_Data");
+                one.Get<ScriptObject*>(u"m_RBodyDef") = &setup, one.Get<ScriptObject*>(u"m_PhysMaterial") = &matter, one.Get<int32_t>(u"m_RBodyIndex") = number, one.Get<bool>(u"m_Valid") = valid, one.Get<Matrix>(u"m_BoneMatrix") = Matrix::FromRotationAndOrigin({}, { 200, 0, z });
+            };
+            const int32_t before = news();
+            ball(60, 40, u"Lost", 3, false), ball(80, 7, u"Head", 4, true), ball(62, 7, u"Hips", 6, true), ball(78, 7, u"Neck", 7, true);
+            const Members around = Inside(machine, parts, u"m_BBox");
+            around.Get<Vector>(u"Min") = { 80, -20, 40 }, around.Get<Vector>(u"Max") = { 212, 20, 80 }, anew(), goes_on(h);
+            Expect(news() == before && flags(h) == 0, "without a box around them they are not there");
+            around.Get<uint8_t>(u"IsValid") = 1;
+            anew(), goes_on(h);
+            Expect(news() == before + 1 && flags(h) == 2 && last().Get<ScriptName>(u"m_BoneName") == name(u"Hips") && last().Get<ScriptObject*>(u"m_PhyMaterial") == &matter && last().Get<Vector>(u"m_Location").x > 180 && last().Get<Vector>(u"m_Location").x < 200, "the first body on the way is hit");
+            around.Get<Vector>(u"Max").y = 1, around.Get<Vector>(u"Min").y = -1, around.Get<Vector>(u"Min").z = 93, around.Get<Vector>(u"Max").z = 95, anew(), goes_on(h);
+            const bool over = flags(h) == 1;
+            around.Get<Vector>(u"Min").z = 40, around.Get<Vector>(u"Min").x = 300, around.Get<Vector>(u"Max").x = 310, anew(), goes_on(h);
+            const bool behind = flags(h) == 1;
+            around.Get<Vector>(u"Min").x = 80, around.Get<Vector>(u"Min").y = 21, around.Get<Vector>(u"Max").y = 30, anew(), goes_on(h);
+            Expect(over && behind && flags(h) == 1 && news() == before + 1, "who is far from the way is left out");
+            around.Get<Vector>(u"Min") = { 80, -20, 40 }, SetPawnState(machine, victim, 11, true, nullptr), anew(), goes_on(h);
+            Expect(news() == before + 2 && last().Get<Vector>(u"m_Location").x < 150, "somebody may be without them for a while");
+            SetPawnState(machine, victim, 11, false, nullptr);
+
+            // A thick weapon meets what is before its middle
+            const Members form = Inside(machine, *in(*h.s.model, u"m_WpnCacheRec"), u"m_DmgModel");
+            for (int32_t i = 0; i < 2; i++)
+                form.InList(u"m_Segments", i).Get<float>(u"m_Extent") = 8;
+            anew(), goes_on(h);
+            const Vector thin = last().Get<Vector>(u"m_Location");
+            for (int32_t i = 0; i < 2; i++)
+                form.InList(u"m_Segments", i).Get<float>(u"m_Extent") = 8.01f;
+            anew(), goes_on(h);
+            const Vector* const thick = places(blow, u"m_DbgHits");
+            Expect(Near(thick[0], thin, 0.1f) && !Near(thick[4], thick[0], 1) && news() == before + 4 && last().Get<Vector>(u"m_Location") == thick[4], "a thick weapon meets them with its side");
+        }
+
+        // Things, and the building
+        void HitsThings()
+        {
+            Hitter h = hitter();
+            Person& p = h.p();
+            ScriptObject &blow = *h.s.blow, &action = *h.s.t.action, &axe = *h.s.t.axe;
+            real(action, u"m_PowerAttackCharge") = 0;
+            ScriptObject& pot = vase(p, { 150, 0, 62 });
+            strikes(h), aims(h, pot, body_of(pot), 0.25f), goes_on(h);
+            const Members info = Inside(machine, pot, u"Where");
+            Expect(flags(h) == 2 && count(pot, u"Damage") == 28 && in(pot, u"By") == p.mind && in(pot, u"Causer") == p.person && in(pot, u"Kind") == kind(u"SHGame.SHDamageType") && Near(vector(pot, u"Speed"), { 300, 0, 0 }, 0.5f) && vector(pot, u"Place").x > 120 && vector(pot, u"Place").x < 150 &&
+                       info.Get<ScriptObject*>(u"HitComponent") == body_of(pot) && list(*p.person, u"m_NewActions").count == 0,
+                   "a thing is told how it was hurt");
+            Expect(real(axe, u"m_Durability") == 89 && list(blow, u"m_Hits").count == 1, "the axe wears off less");
+            ScriptObject& far_one = vase(p, { 500, 0, 62 });
+            strikes(h), aims(h, far_one, body_of(far_one)), goes_on(h);
+            const bool left_out = flags(h) == 1 && count(blow, u"m_DbgActorChecksNum") == 0;
+            ScriptObject& beside = thing(p, u"SHGame.Vase", { 150, 12, 105 }, 3, 40); // near the way
+            strikes(h), aims(h, beside, body_of(beside)), goes_on(h);
+            Expect(left_out && flags(h) == 0 && count(blow, u"m_DbgActorChecksNum") > 0, "it has to meet it");
+            ScriptObject& here = vase(p, { 34, 10, 62 });
+            strikes(h), aims(h, here, body_of(here)), goes_on(h, 0.01f);
+            Expect(flags(h) == 2 && count(blow, u"m_DbgActorChecksNum") == 2, "one that it begins in is looked at from the other end too");
+            yes(here, u"bBlockActors") = yes(beside, u"bBlockActors") = false;
+            yes(pot, u"bBlockActors") = false;
+            ScriptObject& mute = thing(p, u"Engine.Actor", { 150, 0, 62 }, 10, 40);
+            strikes(h), aims(h, mute, body_of(mute));
+            Expect(fails([&] { goes_on(h); }, "cannot be hurt"), "something that hears nothing cannot be hurt");
+            yes(*body_of(mute), u"BlockZeroExtent") = yes(*body_of(mute), u"BlockNonZeroExtent") = false, yes(pot, u"bBlockActors") = true;
+
+            // Thick ones
+            const Members form = Inside(machine, *in(*h.s.model, u"m_WpnCacheRec"), u"m_DmgModel");
+            for (int32_t i = 0; i < 2; i++)
+                form.InList(u"m_Segments", i).Get<float>(u"m_Extent") = 9;
+            strikes(h), aims(h, pot, body_of(pot)), goes_on(h);
+            const Vector* notes = places(blow, u"m_DbgHits");
+            Expect(flags(h) == 2 && vector(pot, u"Place") == notes[4] && std::abs(notes[4].x - 140) < 1.5f && notes[0].x < 134, "a thick weapon meets the side of a thing");
+            for (int32_t i = 0; i < 2; i++)
+                form.InList(u"m_Segments", i).Get<float>(u"m_Extent") = 3;
+
+            // The building
+            wall(p);
+            strikes(h, true), goes_on(h);
+            Expect(!yes(blow, u"m_TestLevel") && list(blow, u"m_DbgHits").count == 6 && std::abs(places(blow, u"m_DbgHits")[0].x - 166) < 5 && count(blow, u"m_DbgLevelChecksNum") > 0 && real(axe, u"m_Durability") == 90, "the building is hit once, which does not wear off an axe");
+            strikes(h, true), yes(blow, u"m_StopOnHit") = true, goes_on(h);
+            Expect(!in(blow, u"m_AttackAction"), "it stops a blow too");
+            strikes(h, false), yes(blow, u"m_StopOnHit") = true, goes_on(h);
+            Expect(list(blow, u"m_DbgHits").count == 0 && in(blow, u"m_AttackAction") == &action, "if it is asked for");
+            for (int32_t i = 0; i < 2; i++)
+                form.InList(u"m_Segments", i).Get<float>(u"m_Extent") = 9;
+            strikes(h, true), goes_on(h);
+            notes = places(blow, u"m_DbgHits");
+            Expect(Near(notes[4], { notes[0].x - notes[1].x * 9, notes[0].y - notes[1].y * 9, notes[0].z - notes[1].z * 9 }, 0.01f) && notes[1].x < -0.5f, "a thick weapon meets the building with its side");
+            p.state.surfaces = nullptr, strikes(h, true);
+            Expect(fails([&] { goes_on(h); }, "no surfaces"), "the title knows surfaces");
+        }
+
+        // What is heard where it hits
+        void Surfaces()
+        {
+            Hitter h = hitter();
+            Person& p = h.p();
+            EngineState& state = p.state;
+            ScriptObject &paint = wall(p), &base = make(u"Engine.MaterialInterface"), &plaster = make(u"Engine.PhysicalMaterial"), &loud = make(u"Engine.SoundCue"), &engine = make(u"Engine.GameEngine"), &player = make(u"Engine.LocalPlayer");
+            in(paint, u"PhysMaterial") = &plaster, real(loud, u"MaxAudibleDistance") = 5000;
+            state.engine = &engine, in(player, u"Actor") = p.mind, put(engine, u"GamePlayers", &player);
+            const auto surface = [&]() -> ScriptObject& { return make(u"SHGame.SHSemanticMaterial2_Standard"); };
+            const auto means = [&](ScriptObject& matter, ScriptObject& what) { in(*(in(matter, u"PhysicalMaterialProperty") = &make(u"SHGame.SHPhysicalMaterialProperty")), u"m_SemanticMaterial") = &what; };
+            const auto sounds = [&](ScriptObject& of, uint8_t world, ScriptObject* sound) -> ScriptObject& {
+                ScriptObject& one = make(u"SHGame.SHSemanticMaterial2Def_Standard");
+                byte(one, u"m_WorldType") = world, Inside(machine, one, u"m_Melee").Get<ScriptObject*>(u"m_Sound") = sound, Inside(machine, one, u"m_Melee").Get<int32_t>(u"m_Decal") = -1, put(of, u"m_Definitions", &one);
+                return one;
+            };
+            const auto heard = [&] { strikes(h, true); return fails([&] { goes_on(h); }, "ClientHearSound"); };
+            const auto silent = [&] { strikes(h, true), goes_on(h); return list(*h.s.blow, u"m_DbgHits").count == 6; };
+            ScriptObject &usual = surface(), &own = surface();
+            Expect(silent(), "where nothing is known nothing is heard");
+            in(*state.surfaces, u"m_DefMaterialStandard") = &usual;
+            const bool nothing = silent();
+            ScriptObject &first = sounds(usual, 0, &loud);
+            sounds(usual, 1, nullptr);
+            Expect(nothing && heard(), "something usual is heard");
+            ScriptObject &game = make(u"SHGame.SHGameInfo"), &world = *(in(game, u"WorldState") = &make(u"SHGame.WorldState"));
+            float* const lasts = &real(game, u"m_WeaponDurabilityMultiplier");
+            lasts[0] = 1, lasts[1] = 2, lasts[2] = 4;
+            in(*p.info, u"Game") = &game, Inside(machine, world, u"WorldType").Get<uint8_t>(u"Current") = 1;
+            const bool another = silent();
+            Inside(machine, world, u"WorldType").Get<uint8_t>(u"Current") = 2;
+            Expect(another && silent(), "in another world something else");
+            Inside(machine, world, u"WorldType").Get<uint8_t>(u"Current") = 0;
+
+            // What it is made of, or what that is a kind of
+            means(plaster, own), Inside(machine, first, u"m_Melee").Get<ScriptObject*>(u"m_Sound") = nullptr;
+            const bool still_usual = silent();
+            ScriptObject& rough = sounds(own, 0, &loud);
+            Expect(still_usual && heard(), "what a wall is made of has a sound of its own");
+            ScriptObject& stone = make(u"Engine.PhysicalMaterial");
+            in(stone, u"Parent") = &plaster, in(paint, u"PhysMaterial") = &stone;
+            const bool of_parent = heard();
+            in(stone, u"PhysicalMaterialProperty") = &make(u"SHGame.SHPhysicalMaterialProperty");
+            Expect(of_parent && heard(), "or that of which it is a kind");
+            const Members special = more(rough, u"m_MeleeSpec");
+            special.Get<uint8_t>(u"m_ID") = 5, special.Get<int32_t>(u"m_Decal") = -1;
+            const bool of_axe = silent();
+            special.Get<uint8_t>(u"m_ID") = 4;
+            Expect(of_axe && heard(), "a kind of weapon may sound in its own way");
+
+            // What a wall is drawn with, or what that is a kind of
+            in(paint, u"PhysMaterial") = nullptr;
+            const bool bare = silent();
+            in(paint, u"Parent") = &base;
+            const bool plain = silent();
+            in(base, u"PhysMaterial") = &plaster;
+            const bool from_below = heard();
+            in(base, u"PhysMaterial") = nullptr, in(paint, u"PhysMaterial") = &plaster;
+            Expect(bare && plain && from_below && heard(), "what a wall is drawn with says what it is made of");
+            Inside(machine, rough, u"m_Melee").Get<ScriptObject*>(u"m_Sound") = nullptr;
+
+            // What flies off, and marks
+            Inside(machine, rough, u"m_Melee").Get<ScriptObject*>(u"m_Particle") = &loud;
+            const bool nowhere = silent();
+            in(*p.info, u"MyEmitterPool") = &loud, strikes(h, true);
+            Expect(nowhere && fails([&] { goes_on(h); }, "flies off"), "what flies off is not done yet");
+            Inside(machine, rough, u"m_Melee").Get<ScriptObject*>(u"m_Particle") = nullptr;
+            int32_t& mark = Inside(machine, rough, u"m_Melee").Get<int32_t>(u"m_Decal");
+            ScriptObject& marks_of = *(in(*p.info, u"MyDecalManager") = &make(u"SHGame.SHDecalManager"));
+            mark = 0;
+            const bool no_mark = silent();
+            put(marks_of, u"m_DecalMaterialsMelee", nullptr), strikes(h, true);
+            const bool marked = fails([&] { goes_on(h); }, "leaves");
+            mark = 1;
+            const bool unknown = silent();
+            Expect(no_mark && marked && unknown, "nor are marks");
+            {
+                Hitter other = hitter(); // the weapon gets into this wall with its handle, from below: there is nothing to see
+                Person& they = other.p();
+                in(wall(they, true), u"PhysMaterial") = &plaster, in(*they.info, u"MyDecalManager") = &marks_of, they.state.engine = &engine, mark = 0;
+                strikes(other, true), goes_on(other);
+                Expect(list(*other.s.blow, u"m_DbgHits").count == 6, "nothing is marked where a weapon is inside already");
+            }
+
+            // The weapon itself
+            mark = -1;
+            const Members effects = Inside(machine, *h.s.spec, u"m_30Melee").Inside(u"m_XEffects");
+            effects.Get<ScriptObject*>(u"m_Sound") = &loud;
+            const bool at_first = heard();
+            strikes(h, true), yes(*h.s.blow, u"m_FirstHit") = false, goes_on(h);
+            effects.Get<ScriptObject*>(u"m_Sound") = nullptr;
+            Expect(at_first, "a weapon is heard when it hits first");
+
+            // How it wears off
+            ScriptObject &axe = *h.s.t.axe, &pot = vase(p, { 150, 0, 62 });
+            float& left = real(axe, u"m_Durability");
+            real(*h.s.t.action, u"m_PowerAttackCharge") = 0.5f; // 7
+            const auto wears = [&](float from, float by = 1) { strikes(h), left = from, aims(h, pot, body_of(pot), by), goes_on(h); return left; };
+            const bool easy = wears(50) == 43;
+            byte(game, u"SHGameDifficulty") = 1;
+            const bool medium = wears(50) == 46; // 3.5 and a half
+            byte(game, u"SHGameDifficulty") = 2;
+            const bool hard = wears(50) == 48;
+            byte(game, u"SHGameDifficulty") = 4;
+            const bool odd = fails([&] { wears(50); }, "a difficulty without");
+            byte(game, u"SHGameDifficulty") = 0;
+            Expect(easy && medium && hard && odd && wears(50, 0) == 50, "how fast it wears off depends on how hard the game is");
+            count(*h.power, u"m_Durability") = 0;
+            const bool for_ever = wears(50) == 50;
+            count(*h.power, u"m_Durability") = 1;
+            Expect(for_ever && wears(50) == 43, "some last for ever");
+            const Members worn = Inside(machine, *h.s.spec, u"m_40Destruction").Inside(u"m_XEffects");
+            worn.Get<ScriptObject*>(u"m_WearOutSound") = &loud;
+            const bool not_yet = wears(14.5f) == 7.5f, soon = fails([&] { wears(14); }, "ClientHearSound");
+            in(axe, u"m_Owner") = nullptr;
+            Expect(not_yet && soon && wears(10) == 3, "it is heard when it nearly breaks");
+            in(axe, u"m_Owner") = p.person, worn.Get<ScriptObject*>(u"m_WearOutParticle") = &loud;
+            Expect(fails([&] { wears(10); }, "nearly breaks"), "what flies off then is not done yet");
+            worn.Get<ScriptObject*>(u"m_WearOutParticle") = worn.Get<ScriptObject*>(u"m_WearOutSound") = nullptr;
+            Expect(fails([&] { wears(7); }, "a weapon that breaks"), "nor is breaking");
+            Inside(machine, *h.s.spec, u"m_30Melee").Get<bool>(u"m_Stuck") = true;
+            Expect(wears(7) == 0, "one that gets stuck does not break by a blow");
+        }
+
+        // As the hands say
+        void HandsStrike()
+        {
+            Hitter h = hitter();
+            Person& p = h.p();
+            ScriptObject &hands = *h.s.t.h.hands, &pot = vase(p, { 150, 0, 62 });
+            for (int32_t i = 0; i < 2; i++)
+                for (const char16_t* time : { u"m_LightTime", u"m_Time2Shooting" })
+                    real(*hand(h.s.t.h, i).Get<ScriptObject*>(u"m_AttackF"), time) = -1;
+            strikes(h), aims(h, pot, body_of(pot)), TickHands(machine, p.state, hands, 0.2f);
+            const bool early = flags(h) == 1;
+            TickHands(machine, p.state, hands, 0.3f);
+            Expect(early && flags(h) == 2 && count(pot, u"Damage") == 28, "whoever strikes goes on with it from time to time");
+        }
+
+        void Run()
+        {
+            machine.Register(u"Engine.PlayerController.ClientPlayForceFeedbackWaveform", [this](NativeCall&) { shakes++; });
+            Throwing(), Notes(), Following(), FormsOfWeapons(), Blows(), Fists(), Targets(), NotesOfBlows(), WayOfAWeapon(), HitsPeople(), HitsThings(), Surfaces(), HandsStrike();
+        }
     };
 }
 

@@ -27,6 +27,7 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "player_turn.h"
 #include "poses.h"
 #include "solid_bodies.h"
 #include "world_checks.h"
@@ -410,7 +411,7 @@ namespace
 
     private:
         // ---- The snapshot's objects ----
-        const char16_t *m_unset = nullptr, *m_unset_too = nullptr, *m_unset_three = nullptr, *m_unset_four = nullptr; // variables that are not compared now
+        const char16_t *m_unset = nullptr, *m_unset_too = nullptr, *m_unset_three = nullptr, *m_unset_four = nullptr, *m_unset_five = nullptr; // variables that are not compared now
         bool m_vectors = false; // numbers too small for the vector unit count as zero
         uint32_t m_name_count = 0; // of the snapshot
         const std::u16string& GuestName(uint32_t index)
@@ -563,7 +564,7 @@ namespace
             m_engine.touched = ObjectFrom(0x837AB5D4), m_engine.pickups = ObjectFrom(0x837ABF50); // 82B9580C: lwz r3,-18988(r11), 82B67478: lwz r31,-16560(r10)
             m_engine.saves = ObjectFrom(0x837AC070);                                              // 82C5E660: lwz r31,-16272(r11)
             m_engine.animations = ObjectFrom(0x837ABC54);                                         // 82C36534: lwz r11,-17324(r9)
-            m_engine.impacts = ObjectFrom(0x837AB7E0), m_engine.noises = ObjectFrom(0x837AC114), m_engine.blows = ObjectFrom(0x837AB52C);  // 82B67440: lwz r3,-18464(r11), 82B67458: lwz r3,-16108(r11)
+            m_engine.impacts = ObjectFrom(0x837AB7E0), m_engine.noises = ObjectFrom(0x837AC114), m_engine.blows = ObjectFrom(0x837AB52C), m_engine.surfaces = ObjectFrom(0x837ABC4C);  // 82B67440: lwz r3,-18464(r11), 82B67458: lwz r3,-16108(r11)
             if (const uint32_t world = Read32(kWorld))
                 m_engine.lines = ObjectFrom(world + 352); // 82B95904: lwz r3,352(r11)
             m_engine.transient = ObjectFrom(0x837A9130); // 82D02B58: lwz r4,-28368(r6)
@@ -5207,7 +5208,9 @@ namespace
         std::optional<std::pair<uint32_t, uint32_t>> m_drawn; // how the renderer showed the mesh, when that is made up
 
         bool ForNotes() const { return m_only.ends_with("=Note") || ForAttacks() || m_only.ends_with("=Hands"); }
-        bool ForAttacks() const { return m_only.ends_with("=Throw") || m_only.ends_with("=Blow"); }
+        bool ForAttacks() const { return m_only.ends_with("=Throw") || ForBlows(); }
+        bool ForBlows() const { return m_only.ends_with("=Blow") || Hits(); }
+        bool Hits() const { return m_only.ends_with("=Hit"); } // a blow that goes on
         // Makes up what is in somebody's hands and bag, and for an action that does something with it, what
         void FillHands(const std::function<std::byte*(ScriptObject&, const char16_t*)>& put, ScriptObject& hands, ScriptObject& action)
         {
@@ -5393,6 +5396,91 @@ namespace
         }
 
         // A blow that begins or ends to hurt: with notes at other places of an animation of the same set, and sometimes with a body as its own weapon
+        std::vector<Native::Vector> m_strikes_at;
+        std::optional<Native::Vector> m_strikes_from; // where the weapon may be at first, and where its person is then
+        // Somebody stands before something that can be hit, and what a hit shows is mostly not of a kind that is not written yet
+        void FillHits(const std::function<std::byte*(ScriptObject&, const char16_t*)>& put, ScriptObject& person, ScriptObject& blow, ScriptObject& action)
+        {
+            const auto part = [&] { return float(Pick(1001)) * 0.001f; };
+            As<float>(put(action, u"m_PowerAttackCharge")) = part(), As<float>(put(blow, u"m_PowerAttackThreshold")) = part();
+            As<bool>(put(action, u"m_Finishing")) = Pick(4) == 0;
+            const ScriptArray& kinds = As<ScriptArray>(put(blow, u"m_TargetsDef"));
+            std::vector<ScriptObject*> some;
+            for (int tries = 0; tries < 60 && kinds.count; tries++)
+            {
+                const Native::Members kind = Native::InList(m_machine, blow, u"m_TargetsDef", kinds, int32_t(Pick(uint32_t(kinds.count))));
+                ScriptObject* const cls = kind.Get<ScriptObject*>(u"m_Class");
+                if (!cls)
+                    continue;
+                for (const auto& [type, live] : m_live)
+                    if (!live.empty() && m_program.IsA(type, cls->stored))
+                        some.push_back(m_machine.Use(live[Pick(uint32_t(live.size()))]));
+                if (!some.empty())
+                    break;
+            }
+            if (some.empty() || Pick(10) == 0)
+                return;
+            ScriptObject& target = *some[Pick(uint32_t(some.size()))];
+            Native::Vector at = Native::Field<Native::Vector>(m_machine, target, u"Location"), extent{ 60.0f, 60.0f, 60.0f };
+            const ScriptArray& parts = Native::Field<ScriptArray>(m_machine, target, u"Components");
+            for (int tries = 0; tries < 8 && parts.count; tries++)
+                if (ScriptObject* const one = m_machine.Use(reinterpret_cast<ScriptObject**>(parts.data)[Pick(uint32_t(parts.count))]); one && m_program.IsA(one->type->id, m_program.Find(u"Engine.PrimitiveComponent")))
+                {
+                    const Native::Box box = Native::BoundsOf(m_machine, *one);
+                    at = box.centre, extent = box.extent;
+                    break;
+                }
+            // Where some line around it meets something, an arm's length away from there
+            for (int tries = 0; tries < 30; tries++)
+            {
+                const auto around = [&](float centre, float half) { return centre + (2.0f * part() - 1.0f) * (std::min(half, 2000.0f) + 60.0f); };
+                const Native::Vector from{ around(at.x, extent.x), around(at.y, extent.y), around(at.z, extent.z) }, to{ around(at.x, extent.x), around(at.y, extent.y), around(at.z, extent.z) };
+                const Native::LineHit hit = Native::WorldLine(m_machine, m_engine, &person, from, to, {}, 0x22C04);
+                if (!hit.actor && !hit.component)
+                    continue;
+                const float away = 25.0f * part();
+                const auto off = [&] { return 30.0f * part() - 15.0f; };
+                m_strikes_at.push_back({ hit.location.x + hit.normal.x * away + off(), hit.location.y + hit.normal.y * away + off(), hit.location.z + hit.normal.z * away + off() });
+            }
+            if (Pick(4) == 0)
+                As<ScriptObject*>(put(action, u"m_Target")) = Pick(2) ? &target : &person;
+            As<bool>(put(person, u"CanBeInjured")) = Pick(4) != 0;
+            if (Pick(3) == 0) // it blocks
+                reinterpret_cast<uint32_t*>(put(person, u"m_PawnState"))[1] |= 1u << 2;
+            if (Pick(3) == 0)
+                As<ScriptObject*>(put(person, u"m_DmgModel")) = nullptr;
+            if (Pick(12)) // particles and marks are not written yet
+            {
+                for (ScriptObject* one : m_live[m_program.Find(u"SHGame.SHSemanticMaterial2Def_Standard")])
+                {
+                    ScriptObject& known = *m_machine.Use(one);
+                    const auto clear = [](const Native::Members& of) { of.Get<ScriptObject*>(u"m_Particle") = nullptr, of.Get<int32_t>(u"m_Decal") = -1; };
+                    clear(Native::Members(m_machine, Native::Inside(m_machine, known, u"m_Melee").Type(), put(known, u"m_Melee")));
+                    const ScriptArray& special = As<ScriptArray>(put(known, u"m_MeleeSpec"));
+                    for (int32_t i = 0; i < special.count; i++)
+                        clear(Native::InList(m_machine, known, u"m_MeleeSpec", special, i));
+                }
+            }
+            // How much the weapon still lasts
+            if (ScriptObject* const weapon = As<ScriptObject*>(put(blow, u"m_Weapon")))
+            {
+                ScriptObject* const spec = m_machine.Use(Native::Field<ScriptObject*>(m_machine, *weapon, u"m_WeaponSpec"));
+                ScriptObject* const kind = spec ? m_machine.Use(Native::Inside(m_machine, *spec, u"m_10Basic").Get<ScriptObject*>(u"m_Definition")) : nullptr;
+                As<float>(put(*weapon, u"m_Durability")) = Pick(3) ? 10.0f + 100.0f * part() : 10.0f * part();
+                if (kind)
+                {
+                    As<int32_t>(put(*kind, u"m_Durability")) = int32_t(Pick(4) ? 100 : 0);
+                    const Native::Members power(m_machine, Native::Inside(m_machine, *kind, u"m_XMelee").Type(), put(*kind, u"m_XMelee"));
+                    for (const char16_t* way : { u"m_Attack", u"m_PowerAttack" })
+                        power.Inside(way).Get<int32_t>(u"m_HitDamage") = int32_t(Pick(80)), power.Inside(way).Get<int32_t>(u"m_WearOut") = int32_t(Pick(30));
+                }
+                if (spec && Pick(3))
+                    Native::Members(m_machine, Native::Inside(m_machine, *spec, u"m_30Melee").Type(), put(*spec, u"m_30Melee")).Get<bool>(u"m_Stuck") = true;
+            }
+            if (m_program.IsA(target.type->id, m_program.Find(u"SHGame.SHPawn")))
+                As<bool>(put(target, u"CanBeInjured")) = Pick(4) != 0;
+        }
+
         bool m_body_strikes = false;
         void FillBlow(const std::function<std::byte*(ScriptObject&, const char16_t*)>& put, ScriptObject& hands, ScriptObject& action, ScriptObject& note, ScriptObject& node)
         {
@@ -5409,7 +5497,7 @@ namespace
                 return;
             const std::string bone = Plain(m_world.Names().Text(point.Get<Native::ScriptName>(u"m_Socket").index));
             const uint8_t first = bone == "LeftHand" ? 19 : 15;
-            As<uint8_t>(put(note, u"m_ID")) = uint8_t(first + (Pick(6) ? Pick(2) : 2 + (Pick(5) == 0)));
+            As<uint8_t>(put(note, u"m_ID")) = uint8_t(first + (Pick(Hits() ? 30 : 6) ? Pick(2) : 2 + (Pick(5) == 0)));
             const bool ends = As<uint8_t>(put(note, u"m_ID")) >= first + 2;
             As<ScriptObject*>(put(*blow, u"m_AttackAction")) = (ends ? Pick(8) : Pick(30) == 0) ? &action : nullptr;
 
@@ -5477,7 +5565,11 @@ namespace
                     }
                 }
                 Native::ResizeArray(Native::ElementOf(m_machine, *model, u"m_NData"), As<ScriptArray>(put(*model, u"m_NData")), count);
+                Native::ResizeArray(Native::ElementOf(m_machine, *model, u"m_SData"), As<ScriptArray>(put(*model, u"m_SData")), kept.Get<ScriptArray>(u"m_Segments").count);
+                for (int32_t i = 0; Hits() && i < kept.Get<ScriptArray>(u"m_Segments").count; i++)
+                    kept.InList(u"m_Segments", i).Get<float>(u"m_Extent") = Pick(3) ? 6.0f * part() : 8.0f + 12.0f * part(); // thick ones are treated in another way
             }
+            As<float>(put(*model, u"m_HitAccuracy")) = 3.0f + 20.0f * part();
             As<bool>(put(*model, u"m_AddSpecSeg")) = false;
             if (Pick(3) == 0 && !m_body_strikes) // the original does not find out where a body is that strikes
                 As<bool>(put(*model, u"m_AddSpecSeg")) = true, As<Native::ScriptName>(put(*model, u"m_SocketNameSpec")) = m_machine.NameFrom(u"LeftHand");
@@ -5494,6 +5586,13 @@ namespace
                     As<ScriptObject*>(put(*blow, u"m_AttackAction")) = nullptr;
                 for (int32_t i = 0; i < nodes.count; i++)
                     in(*model, u"m_NData", i).Get<Native::Vector>(u"m_Pos") = { part(), part(), part() };
+                if (Hits()) // or the way from there would be too long for the memory of the original
+                    for (int32_t i = 0; i < nodes.count; i++)
+                    {
+                        Native::Vector& one = in(*model, u"m_NData", i).Get<Native::Vector>(u"m_Pos");
+                        const Native::Vector here = As<Native::Vector>(put(person, u"Location"));
+                        one = { here.x + one.x, here.y + one.y, here.z + one.z };
+                    }
             }
 
             // Who is near
@@ -5509,6 +5608,8 @@ namespace
                 if (Pick(20) == 0)
                     in(*blow, u"m_TargetsDef", i).Get<ScriptObject*>(u"m_Class") = nullptr;
             }
+            if (Hits())
+                FillHits(put, person, *blow, action);
             if (ScriptObject* const cache = m_engine.blows; cache && Pick(3) == 0)
                 As<int32_t>(put(*cache, u"m_OptimalCachedAnimations")) = int32_t(Pick(3));
         }
@@ -5713,6 +5814,10 @@ namespace
             ScriptObject* attack = nullptr; // a state that moves its person after all else
             bool with_bones = false, at_door = false, at_point = false, shoots = false, fights = false, on_path = false, rides = false;
             ScriptObject *hurt = nullptr, *blow = nullptr;
+            ScriptObject* hands = nullptr; // whose blow goes on
+            uint32_t turns = 0;
+            std::vector<ScriptObject*> strikes; // the blows of both hands
+            bool at_self = false, stops = false; // it is made to look for its own person, and to stop when it hits
             ScriptObject *note = nullptr, *noted = nullptr; // a note in an animation, and the node that comes to it
             std::vector<std::pair<ScriptObject*, ScriptObject*>> brought; // states, and the actions whose animation sets they play
             std::string told;
@@ -6807,10 +6912,10 @@ namespace
                         // Mostly what is due during such an action
                         ScriptObject* const stage = Native::Persons::StageOn(m_machine, *node);
                         ScriptObject* busy = stage ? As<ScriptObject*>(put(*stage, u"m_ActiveAction")) : nullptr;
-                        if (m_only.ends_with("=Blow") && busy && !is(*busy, u"SHGame.PawnActionAttackStandard"))
+                        if (stage && (Hits() || (ForBlows() && busy)) && !(busy && is(*busy, u"SHGame.PawnActionAttackStandard")))
                             if (ScriptObject* const attack = any_of(u"SHGame.PawnActionAttackStandard"))
                                 busy = As<ScriptObject*>(put(*stage, u"m_ActiveAction")) = attack;
-                        if (m_only.ends_with("=Blow") && busy)
+                        if (ForBlows() && busy)
                             As<int32_t>(put(*busy, u"m_Status")) = Pick(20) ? 2 : int32_t(Pick(6));
                         const auto does = [&](const char16_t* cls) { return busy && is(*busy, cls); };
                         using Ids = std::vector<uint8_t>;
@@ -6824,8 +6929,17 @@ namespace
                         if (ScriptObject* const hands = uses_hands ? field(person, u"m_InventoryController") : nullptr; hands && busy)
                         {
                             FillHands(put, *hands, *busy);
+                            if (Hits())
+                            {
+                                m_strikes_at.clear(), deed.action = deed.attack = deed.node = nullptr, deed.blow = nullptr; // only the blow
+                                deed.hands = hands, deed.turns = 1 + Pick(4), deed.at_self = Pick(3) == 0, deed.stops = Pick(3) == 0;
+                                const ScriptArray& points = As<ScriptArray>(put(*hands, u"m_AttachPoints"));
+                                for (int32_t i = 0; i < points.count; i++)
+                                    if (ScriptObject* const one = m_machine.Use(Native::InList(m_machine, *hands, u"m_AttachPoints", points, i).Get<ScriptObject*>(u"m_AttackM")); one)
+                                        deed.strikes.push_back(one);
+                            }
                             if (throws && does(u"SHGame.PawnActionAttackStandard") && Pick(12))
-                                m_only.ends_with("=Blow") ? FillBlow(put, *hands, *busy, *note, *node) : FillThrow(put, *hands, *busy, *note);
+                                ForBlows() ? FillBlow(put, *hands, *busy, *note, *node) : FillThrow(put, *hands, *busy, *note);
                         }
                     }
                     else if (which < 7)
@@ -7156,12 +7270,53 @@ namespace
                             });
                         if (deed.note && !Native::HearNote(m_machine, m_engine, *deed.note, *deed.noted))
                             throw std::runtime_error("a note of a kind that is not known");
+                        m_strikes_from.reset();
+                        for (ScriptObject* strike : deed.strikes) // the way of the weapon was found out by where the mesh is; now somebody gets to where it may meet something
+                            if (Native::Field<ScriptObject*>(m_machine, *strike, u"m_AttackAction") && !m_strikes_at.empty() && !deed.at_self)
+                                if (ScriptObject* const its = Native::Field<ScriptObject*>(m_machine, *strike, u"m_DmgModel"))
+                                {
+                                    ScriptObject& model = *its;
+                                    const Native::Vector here = Native::Field<Native::Vector>(m_machine, *Native::Field<ScriptObject*>(m_machine, *strike, u"m_Pawn"), u"Location");
+                                    if (const ScriptArray& all = Native::Field<ScriptArray>(m_machine, model, u"m_NData"); all.count)
+                                    {
+                                        const Native::Vector one = Native::InList(m_machine, model, u"m_NData", all, 0).Get<Native::Vector>(u"m_Pos");
+                                        for (const Native::Vector& at : m_strikes_at) // where nothing is between the eyes and the weapon, if there is such a place
+                                        {
+                                            m_strikes_from = { at.x + here.x - one.x, at.y + here.y - one.y, at.z + here.z - one.z };
+                                            const Native::LineHit between = Native::WorldLine(m_machine, m_engine, Native::Field<ScriptObject*>(m_machine, *strike, u"m_Pawn"), { m_strikes_from->x, m_strikes_from->y, m_strikes_from->z + 80.0f }, at, {}, 0x2097);
+                                            if (!between.actor && !between.component)
+                                                break;
+                                        }
+                                    }
+                                }
+                        for (ScriptObject* strike : deed.strikes)
+                        {
+                            Native::Field<bool>(m_machine, *strike, u"m_StopOnHit") = deed.stops;
+                            if (m_strikes_from && !deed.at_self)
+                            {
+                                Native::Vector& at = Native::Field<Native::Vector>(m_machine, *Native::Field<ScriptObject*>(m_machine, *strike, u"m_Pawn"), u"Location");
+                                ScriptObject& model = *Native::Field<ScriptObject*>(m_machine, *strike, u"m_DmgModel");
+                                const ScriptArray& nodes = Native::Field<ScriptArray>(m_machine, model, u"m_NData");
+                                for (int32_t i = 0; i < nodes.count; i++)
+                                {
+                                    Native::Vector& one = Native::InList(m_machine, model, u"m_NData", nodes, i).Get<Native::Vector>(u"m_Pos");
+                                    one = { one.x + (m_strikes_from->x - at.x), one.y + (m_strikes_from->y - at.y), one.z + (m_strikes_from->z - at.z) };
+                                }
+                                if (strike == deed.strikes.back())
+                                    at = *m_strikes_from;
+                            }
+                            if (const ScriptArray& all = Native::Field<ScriptArray>(m_machine, *strike, u"m_Targets"); deed.at_self && all.count)
+                                Native::InList(m_machine, *strike, u"m_Targets", all, 0).Get<ScriptObject*>(u"m_Actor") = Native::Field<ScriptObject*>(m_machine, *strike, u"m_Pawn"), Native::InList(m_machine, *strike, u"m_Targets", all, 0).Get<ScriptObject*>(u"m_Component") = nullptr;
+                        }
+                        for (uint32_t k = 0; deed.hands && k < deed.turns; k++)
+                            Native::TickHands(m_machine, m_engine, *deed.hands, seconds);
                         if (ForNotes() && m_engine.noises)
                             Native::TickNoteSounds(m_machine, m_engine, *m_engine.noises);
                         if (deed.node)
                             Native::StatesHearOfEnd(m_machine, m_engine, mesh, *deed.stage, *deed.branch, *deed.node);
                         Native::Field<bool>(m_machine, mesh, u"bStopAnimateWhenTerminated") = !deed.with_bones; // the bones have a comparison of their own
-                        Native::TickMesh(m_machine, m_engine, mesh, seconds);
+                        if (!deed.hands)
+                            Native::TickMesh(m_machine, m_engine, mesh, seconds);
                         if (deed.attack && !deed.with_bones)
                             Native::Persons::MoveByAttack(m_machine, m_engine, *deed.attack, seconds);
                         return;
@@ -7227,6 +7382,31 @@ namespace
                             call(Read32(Read32(m_to_guest.at(deed.hurt)) + 1448), m_to_guest.at(deed.hurt), m_to_guest.at(deed.blow) + offset(*deed.blow, u"m_PawnDamageInfo"), 0);
                         if (deed.note)
                             call(Read32(Read32(m_to_guest.at(deed.note)) + 284), m_to_guest.at(deed.note), m_to_guest.at(deed.noted), 0);
+                        for (ScriptObject* strike : failed ? std::vector<ScriptObject*>{} : deed.strikes)
+                        {
+                            const uint32_t blow = m_to_guest.at(strike);
+                            const auto& flag = Guest(*strike->type->by_name.at({ m_world.Names().Index(u"m_StopOnHit"), 0 }));
+                            Write32(blow + flag.offset, deed.stops ? Read32(blow + flag.offset) | flag.mask : Read32(blow + flag.offset) & ~flag.mask);
+                            if (m_strikes_from && !deed.at_self)
+                            {
+                                const uint32_t at = Read32(blow + offset(*strike, u"m_Pawn")) + 84, model = Read32(blow + offset(*strike, u"m_DmgModel"));
+                                const ScriptObject& its = *Native::Field<ScriptObject*>(m_machine, *strike, u"m_DmgModel");
+                                const uint32_t nodes = model + offset(its, u"m_NData");
+                                for (uint32_t k = 0; k < 3; k++)
+                                {
+                                    const float to = (&m_strikes_from->x)[k], off = to - std::bit_cast<float>(Read32(at + 4 * k));
+                                    for (uint32_t i = 0; i < Read32(nodes + 4); i++) // 16 bytes each, the place first
+                                        Write32(Read32(nodes) + 16 * i + 4 * k, std::bit_cast<uint32_t>(std::bit_cast<float>(Read32(Read32(nodes) + 16 * i + 4 * k)) + off));
+                                    if (strike == deed.strikes.back())
+                                        Write32(at + 4 * k, std::bit_cast<uint32_t>(to));
+                                }
+                            }
+                            const uint32_t all = blow + offset(*strike, u"m_Targets");
+                            if (deed.at_self && Read32(all + 4))
+                                Write32(Read32(all), Read32(blow + offset(*strike, u"m_Pawn"))), Write32(Read32(all) + 4, 0);
+                        }
+                        for (uint32_t k = 0; deed.hands && k < deed.turns; k++) // function 288
+                            call(Read32(Read32(m_to_guest.at(deed.hands)) + 288), m_to_guest.at(deed.hands), 0, 0);
                         if (ForNotes() && m_engine.noises)
                             call(0x82C6A878, m_to_guest.at(m_engine.noises), 0, 0);
                         if (deed.node && !failed)
@@ -7237,7 +7417,8 @@ namespace
                         }
                         const auto& flag = Guest(*actors[0]->type->by_name.at({ m_world.Names().Index(u"bStopAnimateWhenTerminated"), 0 }));
                         Write32(mesh + flag.offset, deed.with_bones ? Read32(mesh + flag.offset) & ~flag.mask : Read32(mesh + flag.offset) | flag.mask);
-                        call(Read32(functions + 308), mesh, 0, 0);
+                        if (!deed.hands)
+                            call(Read32(functions + 308), mesh, 0, 0);
                         if (deed.attack && !deed.with_bones)
                             call(Read32(Read32(m_to_guest.at(deed.attack)) + 316), m_to_guest.at(deed.attack), 0, 0);
                         return failed;
@@ -7301,8 +7482,10 @@ namespace
                     return failed;
                 };
                 std::string why;
+                constexpr const char16_t* kWeights = u"Engine.SkeletalMeshComponent.AnimTickWeightsArray";
                 if (std::any_of(puts.begin(), puts.end(), [&](const Put& one) { return way == kState && m_world.Names().Text(one.variable->name) == u"OtherMeshes"; }))
-                    m_unset = u"Engine.SkeletalMeshComponent.AnimTickWeightsArray"; // things may get another tree; the original does not set the new ones
+                    m_unset = kWeights; // things may get another tree; the original does not set the new ones
+                m_unset_five = Hits() ? kWeights : nullptr;
                 if (m_body_strikes) // what the original keeps of the last two points has no meaning; the others show in m_DbgTrailsN
                     m_unset = u"SHGame.MeleeAttackCache_AnimRecord.m_AnimData";
                 if (ForNotes()) // the original makes room and leaves in it what was there
@@ -7350,7 +7533,7 @@ namespace
                                                      differ(std::string(k % 2 ? "components" : "actors") + " that wait for group " + std::to_string(k / 2 + 1), theirs, ours);
                                              }
                                          });
-                m_unset_too = m_unset_three = m_unset_four = nullptr, m_body_strikes = false;
+                m_unset_too = m_unset_three = m_unset_four = m_unset_five = nullptr, m_body_strikes = false;
                 m_drawn.reset();
                 m_engine.ticking = m_engine.ticked_late = false, m_engine.tick_group = 0, m_engine.made_meanwhile.clear();
                 for (auto& later : m_engine.later)
@@ -8459,7 +8642,7 @@ namespace
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down; the playing sounds are compared below.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
                                                       u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents",
-                                                      u"Engine.RB_BodySetup.CollisionGeom", u"Engine.RB_BodySetup.CollisionGeomScale3D", m_unset, m_unset_too, m_unset_three, m_unset_four,
+                                                      u"Engine.RB_BodySetup.CollisionGeom", u"Engine.RB_BodySetup.CollisionGeomScale3D", m_unset, m_unset_too, m_unset_three, m_unset_four, m_unset_five,
                                                       u"Engine.LightComponent.SceneInfo", u"Engine.LightComponent.LightGuid", u"Engine.LightComponent.LightmapGuid" }) // numbers from chance
                             if (name && m_program.Path(v.id) == name)
                                 return;

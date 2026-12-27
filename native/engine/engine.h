@@ -178,6 +178,7 @@ namespace Native
             std::vector<int32_t> order;
             int32_t now = 0;
         } strikes{}; // numbers by which blows are chosen, 0x837CE020
+        ScriptObject* surfaces = nullptr;  // SHGame.SHSemanticMaterial2Manager: what is heard and seen where something hits a surface
         ScriptObject* blows = nullptr;     // SHGame.MeleeAttackCache: how the weapons are formed that hands strike with
         ScriptObject* noises = nullptr;    // SHGame.SHSoundAnimNotifyManager: the sounds that belong to what somebody does
         float healing = 0.0f;       // seconds since the player last got some health back, 0x837CFC44
