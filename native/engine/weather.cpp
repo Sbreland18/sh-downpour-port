@@ -149,6 +149,12 @@ namespace Native
             InList(m, effects, u"GlobalParameterValues", all, i).Get<int32_t>(u"NumAttemptsToChange") = 0;
     }
 
+    void SetUsualWind(ScriptMachine& m, ScriptObject& effects, float strength)
+    {
+        ForMaterials(m, effects, 2) = { 0.0f, 0.0f, 0.0f, strength };
+        Field<float>(m, effects, u"DefaultWindStrength") = strength;
+    }
+
     void RegisterEffects(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"SHGame.SHSpecialEffectsManager.Tick", [&state](NativeCall& call) { TickEffects(call.machine, state, *call.self, call.Get<float>(0)); });

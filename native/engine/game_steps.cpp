@@ -21,6 +21,7 @@
 #include "thinking.h"
 #include "value_text.h"
 #include "weapon_breaks.h"
+#include "weather.h"
 
 #include <algorithm>
 #include <cmath>
@@ -627,6 +628,96 @@ namespace Native
                         SetMaterialNumber(m, *material, value.Get<ScriptName>(u"ParamName"), value.Get<float>(u"ScalarValue"));
                     }
         }
+        // ---- What the game keeps for the whole level ----
+
+        void SetWind(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82C0E568
+        {
+            ScriptObject* const game = As(m, Field<ScriptObject*>(m, *WorldInfo(state), u"Game"), u"SHGame.SHGameInfo"); // 82BFEA20
+            SetUsualWind(m, Needed(game ? Field<ScriptObject*>(m, *game, u"SHSpecialEffects") : nullptr), Field<float>(m, op, u"WindStrength"));
+            FireIf(m, op, 0);
+            CallTargets(m, state, op);
+        }
+
+        // One of a list goes, and the last one takes its place. 82C36EB0
+        void TakeOut(ScriptMachine& m, ScriptObject& o, const char16_t* list, int32_t i)
+        {
+            ScriptArray& all = Field<ScriptArray>(m, o, list);
+            const ObjectVariable& element = ElementOf(m, o, list);
+            if (const int32_t last = all.count - 1; i != last)
+                CopyValue(element, all.data + size_t(i) * element.element_size, all.data + size_t(last) * element.element_size);
+            ResizeArray(element, all, all.count - 1);
+        }
+
+        void ForgetFootSteps(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82C12020
+        {
+            CallTargets(m, state, op);
+            if (!state.foot_steps)
+                return; // the original notes it in its log
+            ScriptObject& traces = *state.foot_steps;
+            const std::vector<ScriptObject*> targets = Listed(m, op, u"Targets");
+            for (size_t k = targets.size(); k-- > 0;)
+                if (ScriptObject* const person = PersonOf(m, targets[k])) // 82C2DF58
+                {
+                    const ScriptArray& records = Field<ScriptArray>(m, traces, u"m_FootStepRecords");
+                    for (int32_t i = records.count; i-- > 0;)
+                        if (InList(m, traces, u"m_FootStepRecords", records, i).Get<ScriptObject*>(u"m_Mesh") == Field<ScriptObject*>(m, *person, u"Mesh"))
+                            TakeOut(m, traces, u"m_FootStepRecords", i);
+                }
+            FireIf(m, op, 0);
+        }
+
+        int32_t PuddleOf(ScriptMachine& m, ScriptObject& traces, const ScriptObject* decal) // or -1
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, traces, u"m_Splashes");
+            for (int32_t i = 0; i < all.count; i++)
+                if (InList(m, traces, u"m_Splashes", all, i).Get<ScriptObject*>(u"m_Decal") == decal)
+                    return i;
+            return -1;
+        }
+
+        void AddPuddle(ScriptMachine& m, ScriptObject& traces, ScriptObject& actor, float width, float height) // 82C2E3F8
+        {
+            ScriptObject* const decal = Field<ScriptObject*>(m, actor, u"Decal");
+            if (!decal || IsLeaving(m, actor) || PuddleOf(m, traces, decal) >= 0)
+                return;
+            ScriptArray& all = Field<ScriptArray>(m, traces, u"m_Splashes");
+            InsertInArray(ElementOf(m, traces, u"m_Splashes"), all, all.count, 1);
+            const Members puddle = InList(m, traces, u"m_Splashes", all, all.count - 1);
+            puddle.Get<ScriptObject*>(u"m_Decal") = decal;
+            puddle.Get<float>(u"m_RemainingTime") = 1000000.0f;
+            puddle.Get<Vector>(u"m_Dim") = { 15.0f, width * 0.5f, height * 0.5f };
+            puddle.Get<Matrix>(u"m_Matrix") = ActorToWorld(m, actor);
+            puddle.Get<int32_t>(u"m_Flags") = 1;
+        }
+
+        // 82C12120: feet splash where these marks lie, or no longer
+        void ChangePuddles(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            CallTargets(m, state, op);
+            if (!state.foot_steps)
+                return;
+            ScriptObject& traces = *state.foot_steps;
+            const bool adds = HasImpulse(m, op, 0);
+            const ScriptArray& data = Field<ScriptArray>(m, op, u"m_Data");
+            for (int32_t i = 0; i < data.count; i++)
+            {
+                const Members one = InList(m, op, u"m_Data", data, i);
+                ScriptObject* const actor = m.Use(one.Get<ScriptObject*>(u"m_Actor"));
+                ScriptObject* const decal = actor ? Field<ScriptObject*>(m, *actor, u"Decal") : nullptr;
+                if (adds && actor)
+                {
+                    const float width = LessMul(std::fabs(one.Get<float>(u"m_ShrinkW")), 2.0f, Field<float>(m, Needed(decal), u"Width"));
+                    const float height = LessMul(std::fabs(one.Get<float>(u"m_ShrinkH")), 2.0f, Field<float>(m, *decal, u"Height"));
+                    if (width > 0.0f && height > 0.0f)
+                        AddPuddle(m, traces, *actor, width, height);
+                }
+                else if (decal)
+                    if (const int32_t known = PuddleOf(m, traces, decal); known >= 0)
+                        TakeOut(m, traces, u"m_Splashes", known);
+            }
+            FireIf(m, op, adds ? 0 : 1);
+        }
+
         void SetNumbersOfPeople(ScriptMachine& m, ScriptObject& op) // 82C0E5D8
         {
             for (ScriptObject* target : Listed(m, op, u"Targets"))
@@ -805,6 +896,10 @@ namespace Native
         case 0x82BFDCA0: FindThingInRoom(m, op); return true;
         case 0x82BFC1F8: WearOffWeapon(m, state, op); return true;
         case 0x82C71CB0: DealDamage(m, state, op); return true;
+        case 0x82C0FBD0: FireIf(m, op, state.game_was_loaded && !state.chapter_was_chosen ? 1 : 0); return true; // StartedFromSave
+        case 0x82C0E568: SetWind(m, state, op); return true;
+        case 0x82C12020: ForgetFootSteps(m, state, op); return true;
+        case 0x82C12120: ChangePuddles(m, state, op); return true;
         case 0x82C0E5D8: SetNumbersOfPeople(m, op); return true;
         case 0x82C0E860: SetPictureOfPeople(m, op); return true;
         case 0x82C0D110: SwitchLightOfPeople(m, state, op); return true;

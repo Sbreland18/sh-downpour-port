@@ -1389,6 +1389,9 @@ functions = [
     "82BFC1F8", "82BFC010", # a weapon wears off
     "82C71CB0", # hurts people
     "82C0E5D8", "82C0E860", # materials of people
+    "82C0FBD0", # whether the level goes on from a saved game
+    "82C0E568", "82C4B6C8", # how strong the wind usually is
+    "82C12020", "82C2DF58", "82C12120", "82C2E3F8", "82C36EB0", "82C36F60", # traces of feet, and where they splash
     "82C0D110", "82C0D1F0", # the light around people
     "82A5CAE0", "82A5C9A8", "82A62CD8", # values that outlast a level
     "82953410", # sets variables by their names

@@ -252,6 +252,8 @@ namespace Native
             int32_t last = 0; // yaw
             float time = 0.0f;
         } lamp_turn;
+        bool game_was_loaded = false;   // the level goes on from a saved game. 837ABDF8
+        bool chapter_was_chosen = false; // or was chosen from the list of chapters. 837ABD30
         bool lamp_was_on = false; // when a script switched the player's lamp off. 837CFC40
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };

@@ -6,7 +6,9 @@
 #include "level_steps.h"
 #include "sequences.h"
 
+#include <array>
 #include <set>
+#include <string>
 
 namespace
 {
@@ -591,15 +593,81 @@ namespace
             Expect(list(op, u"Targets").count == 3 && vector(*p.mind, u"Location") == Vector{ 1, 2, 3 } && vector(*p.person, u"Location") == Vector{ 1, 2, 3 }, "who then gets everything");
         }
 
+        void Kept() // what the game keeps for the whole level
+        {
+            constexpr uint32_t kSaved = 0x82C0FBD0, kWind = 0x82C0E568, kForget = 0x82C12020, kPuddles = 0x82C12120;
+            Holder h = holder();
+            Person& p = world_of(h);
+            ScriptObject& plain = step(u"SHGame.Step_Value");
+            Expect(runs(p, plain, kSaved) == 0, "a level that begins anew");
+            p.state.game_was_loaded = true;
+            const bool loaded = runs(p, plain, kSaved) == 1;
+            p.state.chapter_was_chosen = true;
+            Expect(loaded && runs(p, plain, kSaved) == 0, "or goes on from a saved game, unless a chapter was chosen");
+
+            ScriptObject &wind = step(u"SHGame.Step_Wind"), &game = make(u"SHGame.SHGameInfo"), &effects = make(u"SHGame.GameEffects");
+            in(*p.info, u"Game") = &game, real(wind, u"WindStrength") = 0.75f;
+            Expect(fails([&] { runs(p, wind, kWind); }, "missing"), "the wind needs the game's effects");
+            in(game, u"SHSpecialEffects") = &effects, more(effects, u"GlobalParameterValues"), more(effects, u"GlobalParameterValues");
+            Expect(fails([&] { runs(p, wind, kWind); }, "for all materials"), "and their numbers");
+            using Four = std::array<float, 4>;
+            more(effects, u"GlobalParameterValues").Get<Four>(u"Data") = { 5, 6, 7, 8 };
+            Expect(runs(p, wind, kWind) == 0 && real(effects, u"DefaultWindStrength") == 0.75f && at(effects, u"GlobalParameterValues", 2).Get<Four>(u"Data") == Four{ 0, 0, 0, 0.75f } &&
+                       at(effects, u"GlobalParameterValues", 1).Get<Four>(u"Data") == Four{},
+                   "how strong it usually is");
+
+            ScriptObject &forget = step(u"SHGame.Step_Value"), &wet = step(u"SHGame.Step_Puddles", 2), &traces = make(u"SHGame.Traces");
+            Expect(runs(p, forget, kForget) == -1 && runs(p, wet, kPuddles) == -1, "nobody keeps traces of feet");
+            p.state.foot_steps = &traces;
+            for (int32_t i = 1; i <= 5; i++)
+            {
+                const Members trace = more(traces, u"m_FootStepRecords");
+                trace.Get<ScriptObject*>(u"m_Mesh") = i == 1 || i == 3 || i == 5 ? p.mesh : nullptr, trace.Get<int32_t>(u"m_Steps") = i;
+            }
+            const auto left = [&] {
+                std::string all;
+                for (int32_t i = 0; i < list(traces, u"m_FootStepRecords").count; i++)
+                    all += char('0' + at(traces, u"m_FootStepRecords", i).Get<int32_t>(u"m_Steps"));
+                return all;
+            };
+            put(forget, u"Targets", nullptr), put(forget, u"Targets", &post(p, 100, 0));
+            Expect(runs(p, forget, kForget) == 0 && left() == "12345", "traces of nobody");
+            in(*p.mind, u"Pawn") = p.person, put(forget, u"Targets", p.mind);
+            Expect(runs(p, forget, kForget) == 0 && left() == "42", "those of a person are forgotten, the last takes the place of each");
+
+            const auto mark = [&](float x) -> ScriptObject& {
+                ScriptObject& one = make(u"SHGame.MarkOnGround");
+                ScriptObject& decal = *(in(one, u"Decal") = &make(u"Engine.DecalComponent"));
+                real(decal, u"Width") = 100, real(decal, u"Height") = 60, vector(one, u"Location") = { x, 2, 3 }, real(one, u"DrawScale") = 1, vector(one, u"DrawScale3D") = { 1, 1, 1 };
+                return one;
+            };
+            const auto asked = [&](ScriptObject* actor, float w, float height) {
+                const Members one = more(wet, u"m_Data");
+                one.Get<ScriptObject*>(u"m_Actor") = actor, one.Get<float>(u"m_ShrinkW") = w, one.Get<float>(u"m_ShrinkH") = height;
+            };
+            ScriptObject &a = mark(10), &b = mark(20), &c = mark(30), &leaving = mark(40);
+            yes(leaving, u"bDeleteMe") = true;
+            asked(nullptr, 0, 0), asked(&a, -10, 5), asked(&a, 0, 0), asked(&b, 50, 0), asked(&b, 0, -30), asked(&leaving, 0, 0), asked(&c, 0, 0);
+            const auto puddle = [&](int32_t i) { return at(traces, u"m_Splashes", i); };
+            const bool two = runs(p, wet, kPuddles, 0) == 0 && list(traces, u"m_Splashes").count == 2 && puddle(0).Get<ScriptObject*>(u"m_Decal") == in(a, u"Decal") && puddle(1).Get<ScriptObject*>(u"m_Decal") == in(c, u"Decal");
+            Expect(two && puddle(0).Get<Vector>(u"m_Dim") == Vector{ 15, 40, 25 } && puddle(0).Get<float>(u"m_RemainingTime") == 1000000 && puddle(0).Get<int32_t>(u"m_Flags") == 1 &&
+                       puddle(0).Get<Matrix>(u"m_Matrix").m[3][0] == 10 && puddle(1).Get<Vector>(u"m_Dim") == Vector{ 15, 50, 30 },
+                   "feet splash on marks that stay large enough, each once");
+            ResizeArray(ElementOf(machine, wet, u"m_Data"), list(wet, u"m_Data"), 0), asked(nullptr, 0, 0), asked(&b, 0, 0), asked(&a, 0, 0);
+            Expect(runs(p, wet, kPuddles, 1) == 1 && list(traces, u"m_Splashes").count == 1 && puddle(0).Get<ScriptObject*>(u"m_Decal") == in(c, u"Decal"), "and no longer");
+            in(b, u"Decal") = nullptr;
+            Expect(runs(p, wet, kPuddles, 1) == 1 && fails([&] { runs(p, wet, kPuddles, 0); }, "missing"), "a mark without its picture");
+        }
+
         void Quiet()
         {
             Holder h = holder();
             ScriptObject& op = step(u"SHGame.Step_Value");
             Expect(runs(h.p(), op, 0x82A5A168) == -1 && runs(h.p(), op, 0x82000000) == -2, "the console's own music is nothing here, and other steps are others'");
-            Expect(told_targets == std::set<uint32_t>{ 0x82A5A168, 0x82A5AC00, 0x82A5B190, 0x82BFBD20, 0x82BFC1F8, 0x82BFC858, 0x82BFC950, 0x82BFD0A8, 0x82BFD2E8, 0x82BFD450, 0x82C0C620, 0x82C0D110, 0x82C0FFD0, 0x82C71CB0, 0x826DDA08 }, "most steps tell their targets");
+            Expect(told_targets == std::set<uint32_t>{ 0x82A5A168, 0x82A5AC00, 0x82A5B190, 0x82BFBD20, 0x82BFC1F8, 0x82BFC858, 0x82BFC950, 0x82BFD0A8, 0x82BFD2E8, 0x82BFD450, 0x82C0C620, 0x82C0D110, 0x82C0E568, 0x82C0FFD0, 0x82C12020, 0x82C12120, 0x82C71CB0, 0x826DDA08 }, "most steps tell their targets");
         }
 
-        void Run() { OverTheScreen(), Hanging(), Events(), Before(), Taking(), Giving(), PuttingDown(), Counting(), Rooms(), Wearing(), Harm(), Looks(), Light(), Values(), Changes(), Quiet(); }
+        void Run() { OverTheScreen(), Hanging(), Events(), Before(), Taking(), Giving(), PuttingDown(), Counting(), Rooms(), Wearing(), Harm(), Looks(), Light(), Values(), Changes(), Kept(), Quiet(); }
     };
 }
 
