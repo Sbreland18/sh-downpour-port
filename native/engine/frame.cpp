@@ -1,7 +1,9 @@
 #include "frame.h"
 
 #include "bone_meshes.h"
+#include "graded_sounds.h"
 #include "light_environments.h"
+#include "lightning.h"
 #include "scalar_math.h"
 #include "sequences.h"
 #include "particles.h"
@@ -29,31 +31,6 @@ namespace Native
             else if (!(part < 1.0f))
                 part = 1.0f;
             Field<float>(m, c, u"PitchMultiplier") = MulAdd(Field<float>(m, c, u"m_DstPitchValue") - from, part, from);
-        }
-
-        // 82C69A30: a sound on its way to another loudness
-        void BlendGrade(ScriptMachine& m, EngineState& state, const Members& grade, float seconds)
-        {
-            ScriptObject* sound = m.Use(grade.Get<ScriptObject*>(u"Sound"));
-            float& left = grade.Get<float>(u"RemainingBlendTime");
-            if (!sound || !(left > 0.0f))
-                return;
-            const float to = grade.Get<float>(u"FinalBlendVolume");
-            float& volume = Field<float>(m, *sound, u"VolumeMultiplier");
-            if (left < seconds)
-            {
-                left = 0.0f;
-                volume = to;
-                if (bool& ends = grade.Get<bool>(u"bFadeOutAnhdStop"); ends) // 82C69AA8, without a time to fade out
-                {
-                    HaltSound(m, state, *sound);
-                    left = 0.0f;
-                    ends = false;
-                }
-                return;
-            }
-            volume = MulAdd((to - volume) / left, seconds, volume);
-            left -= seconds;
         }
 
         // 82616F38: every actor for which time passes, in the levels that stay. The lists may grow meanwhile.
@@ -117,10 +94,9 @@ namespace Native
         else if (Is(m, c, u"SHGame.SHAudioComponent"))
             SlidePitch(m, c);
         else if (Is(m, c, u"SHGame.SHGradedAudioComponent")) // 82C69B28
-        {
-            BlendGrade(m, state, Inside(m, c, u"ActualGrade"), seconds);
-            BlendGrade(m, state, Inside(m, c, u"LastGrade"), seconds);
-        }
+            TickGrades(m, state, c, seconds);
+        else if (Is(m, c, u"SHGame.SHFxLightningBoltComponent")) // 82C42848
+            TickBolt(m, state, c);
         else if (Is(m, c, u"Engine.LineBatchComponent"))
         {
             if (Field<ScriptArray>(m, c, u"BatchedLines").count > 0) // 826028D8
@@ -133,7 +109,7 @@ namespace Native
         else
             for (const auto& [cls, what] : { std::pair(u"Engine.FluidSurfaceComponent", "water"),
                                              std::pair(u"Engine.FluidInfluenceComponent", "what stirs water"), std::pair(u"Engine.ApexStaticDestructibleComponent", "what can be destroyed"),
-                                             std::pair(u"SHGame.SHFxSceneRainSurfaceComponent", "rain on surfaces"), std::pair(u"SHGame.SHFxLightningBoltComponent", "lightning") })
+                                             std::pair(u"SHGame.SHFxSceneRainSurfaceComponent", "rain on surfaces") })
                 if (Is(m, c, cls))
                     throw NotWritten(std::string("the turn of ") + what);
     }

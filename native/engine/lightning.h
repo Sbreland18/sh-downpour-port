@@ -1,0 +1,26 @@
+#pragma once
+// Lightning (SHGame.SHFxSceneRainLightning): the picture and the lights flash, it thunders, and bolts are seen in the volumes for them.
+
+#include "fields.h"
+
+#include <vector>
+
+namespace Native
+{
+    ScriptObject* RainOf(ScriptMachine& m, ScriptObject& effects); // function 296 of the effects of a picture
+
+    // Functions of the effects of a picture (SHGame.SHSpecialEffectsManager): 388 at 82C4B3A8 and 392 at 82C4B4B0. `bolts` are pictures of them, `lights` those that flash.
+    void StartLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects, const ScriptArray& bolts, ScriptObject* thunder, float delay, const std::vector<ScriptObject*>& lights);
+    void StopLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects);
+
+    void ForceLightning(ScriptMachine& m, ScriptObject& lightning);                                     // function 292: 82C43210
+    void TickLightning(ScriptMachine& m, EngineState& state, ScriptObject& lightning, float seconds);   // function 308: 82C42AB8
+    void TickBolt(ScriptMachine& m, EngineState& state, ScriptObject& bolt);                            // SHFxLightningBoltComponent, function 700: 82C424B0
+    struct Corner
+    {
+        Vector high, low;
+    };
+    Corner WhereBoltsAre(ScriptMachine& m, ScriptObject& volume); // SHLightningBoltVolume, function 908: 82C3DEC8
+
+    void RegisterLightning(ScriptMachine& machine, EngineState& state);
+}

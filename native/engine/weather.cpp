@@ -2,6 +2,8 @@
 
 #include "weather.h"
 
+#include "graded_sounds.h"
+#include "lightning.h"
 #include "screen_pictures.h"
 #include "sequences.h"
 
@@ -58,6 +60,35 @@ namespace Native
                 current.Get<Vector>(u"Blends") = desired.Get<Vector>(u"Blends"), current.Get<float>(u"WindStrength") = desired.Get<float>(u"WindStrength");
                 start = lasts = 0.0f;
             }
+        }
+
+        // 82C45600: the sounds of the wind follow its strength
+        void SoundOfWind(ScriptMachine& m, EngineState& state, float strength, float seconds)
+        {
+            for (ScriptObject* const one : Steps::ActorsOf(m, state, u"SHGame.SHDynamicWindSound"))
+            {
+                ScriptObject* const sounds = m.Use(Field<ScriptObject*>(m, *one, u"GradeAudioComponent"));
+                if (!sounds)
+                    throw ScriptError("the sound of the wind without its sounds");
+                const float time = Field<bool>(m, *one, u"bImmediateMode") ? 0.0f : seconds;
+                ChangeGrade(m, state, *sounds, strength, time);
+                PlayGrades(m, state, *sounds, time); // function 892, 82C69680
+            }
+        }
+
+        // It passes to the strength that is wanted, in the time that this takes to come. Functions 292 and 296 of the wind, 82C45310 and 82C45418, with 0
+        void TurnWind(ScriptMachine& m, EngineState& state, ScriptObject& wind)
+        {
+            const Members desired = Inside(m, wind, u"DesiredState");
+            const float takes = desired.Inside(u"Blends").Get<float>(u"BlendInDuration");
+            Field<float>(m, wind, u"CurrentTransitionStartTime") = Field<float>(m, *Steps::WorldInfo(state), u"TimeSeconds");
+            Field<float>(m, wind, u"TransitionBlendDuration") = takes;
+            SoundOfWind(m, state, desired.Get<float>(u"WindStrength"), takes);
+        }
+        ScriptObject& WindOf(ScriptMachine& m, ScriptObject& effects)
+        {
+            ScriptObject* const wind = m.Use(Field<ScriptObject*>(m, effects, u"SceneWindEffect"));
+            return wind ? *wind : throw ScriptError("the effects of a picture have no wind");
         }
 
         // 82C46F88: what is seen below the water
@@ -136,8 +167,8 @@ namespace Native
         if (Field<bool>(m, screen, u"bEnable") || Field<ScriptArray>(m, screen, u"RainSprites").count)
             throw NotWritten("rain on the screen");
         TickWind(m, state, effects, needed(u"SceneWindEffect"));
-        if (ScriptObject* lightning = part(u"SceneRainLightning"); lightning && (Field<bool>(m, *lightning, u"bEnabled") || Field<int32_t>(m, *lightning, u"ForceLightning"))) // 82C42AB8
-            throw NotWritten("lightning");
+        if (ScriptObject* lightning = part(u"SceneRainLightning"))
+            TickLightning(m, state, *lightning, seconds);
         if (ScriptObject* water = part(u"WaterCameraEffect"))
             TickWater(m, state, *water);
         if (part(u"LethalLightning")) // 82C417A0
@@ -153,6 +184,27 @@ namespace Native
     {
         ForMaterials(m, effects, 2) = { 0.0f, 0.0f, 0.0f, strength };
         Field<float>(m, effects, u"DefaultWindStrength") = strength;
+    }
+
+    void StartWind(ScriptMachine& m, EngineState& state, ScriptObject& effects, const Members& info)
+    {
+        ScriptObject& wind = WindOf(m, effects);
+        for (const char16_t* which : { u"LastDesiredStateRequest", u"DesiredState" })
+        {
+            const Members to = Inside(m, wind, which);
+            CopyValues(to.Type(), to.Data(), info.Data());
+        }
+        TurnWind(m, state, wind);
+        Field<bool>(m, wind, u"bEffectEnabled") = true;
+    }
+    void StopWind(ScriptMachine& m, EngineState& state, ScriptObject& effects)
+    {
+        ScriptObject& wind = WindOf(m, effects);
+        if (!Field<bool>(m, wind, u"bEffectEnabled"))
+            return;
+        Inside(m, wind, u"DesiredState").Get<float>(u"WindStrength") = Field<float>(m, effects, u"DefaultWindStrength"); // function 364
+        TurnWind(m, state, wind);
+        Field<bool>(m, wind, u"bEffectEnabled") = false;
     }
 
     void RegisterEffects(ScriptMachine& machine, EngineState& state)

@@ -88,7 +88,7 @@ namespace
                                   { Task{ "SetRBLinearVelocity", "Vector: NewVel flag: bAddToCurrent", "" }, Task{ "SetRBAngularVelocity", "Vector: NewAngVel flag: bAddToCurrent", "" }, Task{ "SetNotifyRigidBodyCollision", "flag: bNewNotify", "" }, Task{ "AddImpulse", "Vector: Impulse Position name: BoneName flag: bVelChange", "" },
                                     Task{ "RigidBodyIsAwake", "name: BoneName", "flag: ReturnValue" }, Task{ "SetActorCollision", "flag: NewCollideActors NewBlockActors NewAlwaysCheck", "" } });
         cls("SpotLightComponent", cls("PointLightComponent", cls("LightComponent", root, "one: Owner Function LightEnvironment whole: LightListIndex flag: bEnabled bAttached bNeedsReattach bNeedsUpdateTransform CastShadows CastDynamicShadows bForceDynamicLight bCastCompositeShadow bAffectCompositeShadowDirection whole: Scene LightColor real: Brightness byte: TickGroup"),
-                                          "Vector: Translation real: Radius FalloffExponent ShadowFalloffExponent"), "Rotator: Rotation real: InnerConeAngle OuterConeAngle"), cls("LightFunction", root, "one: SourceMaterial");
+                                          "Vector: Translation real: Radius FalloffExponent ShadowFalloffExponent"), "Rotator: Rotation real: InnerConeAngle OuterConeAngle"), cls("LightFunction", root, "one: SourceMaterial"), cls("Light", actor, ""), cls("CameraActor", actor, "");
         words.Structure("Room", "Vector: Min Max byte: IsValid"), words.Structure("FlarePart", "flag: bIsEnabled things: LFMaterials"), words.Structure("ShownPart", "things: ElementMaterials");
         cls("LensFlare", root, "FlarePart: SourceElement list-FlarePart: Reflections real: OuterCone InnerCone ConeFudgeFactor Radius flag: bUseFixedRelativeBoundingBox Room: FixedRelativeBoundingBox"),
             cls("LensFlareComponent", shape, "one: Template flag: bAutoActivate bIsActive real: OuterCone InnerCone ConeFudgeFactor Radius list-ShownPart: Materials");
@@ -199,7 +199,7 @@ namespace
         Types t{ m, build, m.Import("Engine", "Object") };
         Words words{ t, {} };
         t.Class("ActorAction", t.anything, words("whole: m_Status"));
-        words.Structure("Stored", "name: VariableName text: StringValue real: FloatValue one: ObjectValue whole: IntValue flag: BoolValue"), t.Class("OurGameInfo", t.anything, words("list-Stored: StoredKismetVariables"));
+        words.Structure("Stored", "name: VariableName text: StringValue real: FloatValue one: ObjectValue whole: IntValue flag: BoolValue"), t.Class("OurGameInfo", m.Import("Engine", "Actor"), words("list-Stored: StoredKismetVariables"));
         return m.Finish();
     }
 
@@ -351,16 +351,19 @@ namespace
         cls("HeartBeat", anything, "flag: bDisabled bPlaySound bFadeOut bForceHeartBeat real: BeatInterval CurrentInterval CurrentVolume FadeOutTime ShockFadeOutTime MinBalanceInterval MaxBalanceInterval MinBalanceVolume MaxBalanceVolume");
         words.Structure("Picture", "one: PlayerPostProcess real: Value"), cls("SHPlayerPostProcess", anything, "list-Picture: PlayerPostProcesses");
         cls("PawnActionOpen", visit, "byte: m_OpenType"), cls("PawnActionCheck", visit, "byte: m_OpenType"), cls("PawnActionClose", visit, "byte: m_CloseType"), cls("PawnActionPeek", action, "real: m_Progress");
-        words.Structure("Eye", "Vector: Location"), words.Structure("Eyes", "Eye: POV"), cls("SHPlayerCamera", anything, "Eyes: CameraCache Vector: Location Rotator: Rotation one: PCOwner ActiveCameraMode PreviousCameraMode things: CameraModes list-Blend: CameraBlendList flag: bOtherWorld bZoomEnabled bViewRotationCut bLockCamera bCameraStateFrozen Rotator: ViewRotationCut Matrix: PawnMatrix real: DistanceInterpTime list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
+        words.Structure("Eye", "Vector: Location"), words.Structure("Eyes", "Eye: POV"), words.Structure("Seen", "one: Target"), cls("SHPlayerCamera", anything, "Eyes: CameraCache Seen: ViewTarget Vector: Location Rotator: Rotation one: PCOwner ActiveCameraMode PreviousCameraMode things: CameraModes list-Blend: CameraBlendList flag: bOtherWorld bZoomEnabled bViewRotationCut bLockCamera bCameraStateFrozen Rotator: ViewRotationCut Matrix: PawnMatrix real: DistanceInterpTime list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
         // A player who looks from where a test says
-        std::vector<Member> sees = words("Vector: SeesFrom Rotator: SeesTo");
+        std::vector<Member> sees = words("Vector: SeesFrom Rotator: SeesTo one: Heard");
         const int32_t looker = m.Add("Class", "Looker", 0);
         m.PutName(m.Data(build.AddClass("Looker", m.Import("Engine", "PlayerController"), sees, {}, 0, "None", looker).defaults), "None");
-        With(m, build, words, "SHPlayerController", looker, "", { Task{ "GetPlayerViewPoint", "Vector: Place Rotator: Turn", "", false, [&](Code& c, const std::vector<Member>& v) {
+        const int32_t seer = With(m, build, words, "SHPlayerController", looker, "", { Task{ "GetPlayerViewPoint", "Vector: Place Rotator: Turn", "", false, [&](Code& c, const std::vector<Member>& v) {
                                                                            for (size_t i = 0; i < 2; i++)
                                                                                c.Do(Op::Let).Variable(Op::LocalOutVariable, v[i].object).Variable(Op::InstanceVariable, sees[i].object);
                                                                            c.Do(Op::Return).Do(Op::Nothing);
                                                                        } } });
+        With(m, build, words, "PlayerWithEars", seer, "", { Task{ "ClientHearSound", "one: Cue Source Vector: SourceLocation flag: bStops bIsOccluded", "", false, [&](Code& c, const std::vector<Member>& v) {
+                                                                      c.Do(Op::Let).Variable(Op::InstanceVariable, sees[2].object).Variable(Op::LocalVariable, v[0].object), c.Do(Op::Return).Do(Op::Nothing);
+                                                                  }, false } });
         cls("AnimStateAttack", away, "real: BlendTime flag: bAttackFinished bNextAttackActionRefused bWeaponLost bFromLeftLeg bToLeftLeg bAttackReleased bAttackAnimFinished bIsFinishingAttack bIsSmashAttack bAfterHit bAttackUpdatePerformed bAttackBlocked Rotator: AttackRotation PawnStartRotation TargetAttackRotation "
                                      "Vector: AttackLocalDirection real: TargetFollowRotationRate one: NextAttackAction ActiveSequenceNode whole: AttackActionCounter PrevAttackLinkIndex PrevSeqNodeIndex byte: AttackAnimDirection "
                                      "real: AccumulatedAttackShift AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime AfterThrowWaitTime BlockPlayForwardTime BlockPlayForwardRate BlockPlayBackwardTime BlockPlayBackwardRate"),
@@ -391,6 +394,19 @@ namespace
         words.Structure("ForMaterials", "LinearColor: Data whole: NumAttemptsToChange"), cls("GameEffects", anything, "list-ForMaterials: GlobalParameterValues real: DefaultWindStrength"), cls("Step_Wind", step, "real: WindStrength");
         words.Structure("Trace", "one: m_Mesh whole: m_Steps"), words.Structure("Puddle", "one: m_Decal real: m_RemainingTime Vector: m_Dim Matrix: m_Matrix whole: m_Flags"), words.Structure("PuddleAsked", "one: m_Actor real: m_ShrinkW m_ShrinkH");
         cls("Traces", m.Import("Engine", "Actor"), "list-Trace: m_FootStepRecords list-Puddle: m_Splashes"), cls("MarkOnGround", m.Import("Engine", "Actor"), "one: Decal"), cls("Step_Puddles", step, "list-PuddleAsked: m_Data");
+        // Lightning and wind
+        words.Structure("Times", "real: BlendInDuration Duration BlendOutDuration"), words.Structure("WindLike", "Times: Blends real: WindStrength"), words.Structure("Corners", "real: HighX HighY HighZ LowX LowY LowZ"), words.Structure("StrikesAt", "Corners: Position real: BoltAnimTime");
+        words.Structure("Strikes", "real: LightningDelayDuration LightsIntensity"), words.Structure("Grade", "real: GradeValue one: SoundCue real: Volume Pitch"), words.Structure("Heard", "whole: GradeIndex one: Sound real: FinalBlendVolume RemainingBlendTime flag: bFadeOutAnhdStop");
+        cls("WeatherEffects", anything, "list-ForMaterials: GlobalParameterValues real: DefaultWindStrength whole: EnabledEffectsMask one: SceneRainEffect SceneRainLightning SceneWindEffect"), cls("SHSceneRainActor", m.Import("Engine", "Actor"), "one: TargetCamera");
+        With(m, build, words, "SHFxSceneRainLightning", anything,
+             "flag: bEnabled bLightningShouldStrike bLightningStrikes real: StartTime DeltaTime TickTime LightingStartTime LightsUpdateDuration one: LightningChain LC_UsingLights LC_NotUsingLights RainActor SoundFlash1 real: LightningDelayDuration LightningStrikingDuration "
+             "FlashInterpolationDuration list-StrikesAt: LightningVolumes things: BoltTextures whole: LastBoltTexture ForceLightning things: Lights reals: OriginalLightIntensity",
+             { Task{ "EnableLightning", "one: Effects real: Delay", "" }, Task{ "DisableLightning", "", "" }, Task{ "ForceDoLightning", "", "" }, Task{ "SetBoltTextureArray", "things: Textures", "" }, Task{ "SetAffectedLights", "things: InLights", "" }, Task{ "SetSoundCue", "one: Cue", "" } });
+        With(m, build, words, "SHFxLightningBoltComponent", m.Import("Engine", "StaticMeshComponent"), "one: BoltMaterial BoltMaterialInstance BoltTexture flag: bEffectInProgress real: EffectDuration EffectStartTime",
+             { Task{ "IsEffectInProgress", "", "flag: ReturnValue" }, Task{ "EnableEffect", "real: Duration", "flag: ReturnValue" }, Task{ "UpdateEffect", "", "" } });
+        cls("SHLightningBoltVolume", m.Import("Engine", "Volume"), "one: BrushComponent real: BoltAnimationTime"), cls("SHFxSceneWind", anything, "WindLike: CurrentState DesiredState LastDesiredStateRequest real: CurrentTransitionStartTime TransitionBlendDuration flag: bEffectEnabled");
+        cls("SHGradedAudioComponent", anything, "one: Owner list-Grade: Grades real: CurrentGradeValue Heard: ActualGrade LastGrade flag: bIsPlaying"), cls("SHDynamicWindSound", m.Import("Engine", "Actor"), "one: GradeAudioComponent flag: bImmediateMode");
+        cls("SeqAct_ToggleSceneLightning", step, "Strikes: SceneRainLightningSettings things: SceneRainLightningTextures one: SceneRainLightningSound"), cls("SeqAct_ToggleSceneRain", step, "");
         cls("Step_Value", step, "name: VariableName one: ObjectData flag: BoolData whole: IntData text: StringData real: FloatData"), cls("Step_Change", step, "list-Change: Properties");
                 cls("PawnActionHit", action, "one: m_Actor"), cls("PawnActionStandUp", action, ""), cls("PawnActionPushStart", visit, ""), cls("PawnActionPushStop", action, "");
         for (const char* one : { "CameraModeStrafe", "CameraModeStrafeLighter", "CameraModeReverse" })

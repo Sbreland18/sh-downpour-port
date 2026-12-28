@@ -8,5 +8,8 @@ namespace Native
 {
     void TickEffects(ScriptMachine& m, EngineState& state, ScriptObject& effects, float seconds); // 82C4A040
     void SetUsualWind(ScriptMachine& m, ScriptObject& effects, float strength); // 82C4B6C8
+    // What the wind of a level's weather is like (an OurEngine.SFxObject.SceneWindInfo) from now on, and the usual wind again. 82C4B238, 82C4B348
+    void StartWind(ScriptMachine& m, EngineState& state, ScriptObject& effects, const Members& wind);
+    void StopWind(ScriptMachine& m, EngineState& state, ScriptObject& effects);
     void RegisterEffects(ScriptMachine& machine, EngineState& state);
 }

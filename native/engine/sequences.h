@@ -71,6 +71,7 @@ namespace Native::Steps
     float Now(ScriptMachine& m, EngineState& state); // the world's time
     ScriptObject* WorldInfo(const EngineState& state);
     std::vector<ScriptObject*> Players(ScriptMachine& m, EngineState& state); // their controllers
+    std::vector<ScriptObject*> ActorsOf(ScriptMachine& m, EngineState& state, const char16_t* kind); // all of a kind in the levels. 823D0F00
 
     // What an action does that has nothing of its own: it calls a function in its targets.
     void CallTargets(ScriptMachine& m, EngineState& state, ScriptObject& op);
