@@ -97,7 +97,7 @@ namespace Native
     }
 
     // The actor goes along with a bone or a named point of a mesh, if that has it.
-    static void StandOnBone(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject& mesh, ScriptName name)
+    static bool StandOnBone(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject& mesh, ScriptName name)
     {
         ScriptObject* const shape = Field<ScriptObject*>(m, mesh, u"SkeletalMesh");
         ScriptObject* const socket = SocketNamed(m, shape, m.World().Names().Text(name).c_str());
@@ -106,7 +106,7 @@ namespace Native
         const bool follows_another = Field<ScriptObject*>(m, mesh, u"ParentAnimComponent");
         const int32_t bone = shape && !(name == ScriptName{}) && !follows_another ? BoneNamed(state, shape, name) : -1;
         if (bone == -1 || !Field<bool>(m, mesh, u"bAttached") || !Field<ScriptObject*>(m, mesh, u"Owner"))
-            return;
+            return false;
         if (socket)
         {
             Field<Vector>(m, actor, u"RelativeLocation") = Field<Vector>(m, *socket, u"RelativeLocation");
@@ -122,6 +122,7 @@ namespace Native
         }
         Field<ScriptObject*>(m, actor, u"BaseSkelComponent") = &mesh;
         Field<ScriptName>(m, actor, u"BaseBoneName") = name;
+        return true;
     }
 
     // 824A80E8, 824A8CB0, 82744838
@@ -163,13 +164,23 @@ namespace Native
         Field<ScriptName>(m, actor, u"BaseBoneName") = {};
         if (base && !Field<bool>(m, *base, u"bWorldGeometry"))
         {
-            if (Field<bool>(m, actor, u"bHardAttach"))
-                throw NotWritten("a base that turns the actor with it");
+            constexpr uint8_t kSimulated = 1, kInCharge = 3; // whether this machine decides about it
+            const uint8_t role = Field<uint8_t>(m, actor, u"Role");
+            const bool fast = Field<bool>(m, actor, u"bHardAttach"); // it turns with the base, and not only its way
             const Vector at = Field<Vector>(m, actor, u"Location"), from = Field<Vector>(m, *base, u"Location");
-            Field<Vector>(m, actor, u"RelativeLocation") = { at.x - from.x, at.y - from.y, at.z - from.z };
-            TurnRelative(m, actor, *base);
-            if (bones)
-                StandOnBone(m, state, actor, *bones, bone);
+            if (!fast || role == kInCharge)
+            {
+                Field<Vector>(m, actor, u"RelativeLocation") = { at.x - from.x, at.y - from.y, at.z - from.z };
+                TurnRelative(m, actor, *base);
+            }
+            const bool on_bone = bones && StandOnBone(m, state, actor, *bones, bone);
+            if (!on_bone && fast && role != kSimulated)
+            {
+                const Matrix back = Matrix::FromRotationAndOrigin({}, { -from.x, -from.y, -from.z }) * TurnBack(Field<Rotator>(m, *base, u"Rotation"));
+                const Matrix relative = Matrix::FromRotationAndOrigin(Field<Rotator>(m, actor, u"Rotation"), at) * back;
+                Field<Vector>(m, actor, u"RelativeLocation") = { relative.m[3][0], relative.m[3][1], relative.m[3][2] };
+                Field<Rotator>(m, actor, u"RelativeRotation") = relative.ToRotator();
+            }
         }
         if (current && !Field<bool>(m, *current, u"bWorldGeometry"))
         {

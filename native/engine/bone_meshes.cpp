@@ -7,8 +7,10 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "mesh_places.h"
 #include "poses.h"
 #include "ragdolls.h"
+#include "root_motion.h"
 #include "solid_joints.h"
 #include "sequences.h"
 #include "solid_bodies.h"
@@ -118,39 +120,6 @@ namespace Native
                 if (const Members one = InList(m, node, u"Children", children, i); one.Get<float>(u"Weight") > 0x1.4f8b58p-17f)
                     if (ScriptObject* child = one.Get<ScriptObject*>(u"Anim"); child && Field<int32_t>(m, *child, u"SearchTag") != state.search)
                         Begin(m, state, c, *child);
-        }
-
-        // 8270DD50: what a pose's animations move of the actor itself. Only for those that move nothing.
-        void MoveByRoot(ScriptMachine& m, ScriptObject& c, bool moves, float seconds)
-        {
-            ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
-            if (owner && Is(m, *owner, u"Engine.Pawn") && Field<bool>(m, *owner, u"bRootMotionFromInterpCurve") && Field<ScriptObject*>(m, *owner, u"Mesh") == &c)
-                throw NotWritten("a person that a curve moves");
-            if (!(seconds > 0.0f))
-                return;
-            constexpr uint8_t kIgnore = 2;
-            uint8_t &mode = Field<uint8_t>(m, c, u"RootMotionMode"), &old = Field<uint8_t>(m, c, u"OldPendingRMM"), &before = Field<uint8_t>(m, c, u"PreviousRMM");
-            const uint8_t next = Field<uint8_t>(m, c, u"PendingRMM");
-            if (int32_t& waits = Field<int32_t>(m, c, u"bRMMOneFrameDelay"); next != old)
-            {
-                if (mode == next)
-                    old = next;
-                else if (next == kIgnore && moves && waits != 1)
-                    waits = 1;
-                else
-                    mode = old = next, waits = 0;
-            }
-            if (moves && (mode != kIgnore || before == 0 || before == 4 || Field<uint8_t>(m, c, u"RootMotionRotationMode") != 0))
-                throw NotWritten("an animation that moves its actor");
-            const Members delta = Inside(m, c, u"RootMotionDelta");
-            delta.Get<Vector>(u"Translation") = {}, delta.Get<Quaternion>(u"Rotation") = { 0, 0, 0, 1 };
-            Field<Vector>(m, c, u"RootMotionVelocity") = {};
-            if (mode != before)
-            {
-                if (Field<bool>(m, c, u"bRootMotionModeChangeNotify") && owner)
-                    m.Event(*owner, u"RootMotionModeChanged", &c);
-                before = mode;
-            }
         }
     }
 
@@ -369,7 +338,7 @@ namespace Native
             {
                 constexpr uint8_t kSolid = 10, kOther = 8;
                 if (const uint8_t physics = Field<uint8_t>(m, *owner, u"Physics"); Field<bool>(m, c, u"bTranslateMesh") && physics != kSolid && physics != kOther)
-                    throw NotWritten("how high a person's mesh is"); // 82BAE1B8
+                    PlaceMeshOfPerson(m, state, c, Field<float>(m, *Steps::WorldInfo(state), u"DeltaSeconds"));
                 Field<bool>(m, c, u"bMeshTraslationUpdated") = true;
             }
             for (int32_t i = 0; i < Field<ScriptArray>(m, c, u"MeshesToTick").count; i++)
@@ -516,6 +485,7 @@ namespace Native
 
         ScriptObject* tree = Field<ScriptObject*>(m, c, u"Animations");
         bool moves = false;
+        BoneAtom way;
         if (tree && !Field<int32_t>(m, c, u"bForceRefpose"))
         {
             state.search++;
@@ -526,7 +496,7 @@ namespace Native
             const std::vector<uint8_t> needed(first, first + list.count);
             Pose pose(count);
             PoseOf(m, state, *tree, needed, pose);
-            moves = pose.moves_root;
+            moves = pose.moves_root, way = pose.root;
             if (seen) // 827114A0; there are no curves yet
                 Resize(m, c, u"ActiveCurveMorphs", 0);
             for (const uint8_t bone : needed)
@@ -534,7 +504,7 @@ namespace Native
         }
         else
             RestPose(m, state, c);
-        MoveByRoot(m, c, moves, seconds);
+        MoveByRoot(m, state, c, way, moves, seconds);
         if (Field<bool>(m, c, u"bForceDiscardRootMotion"))
             atoms(u"LocalAtoms")[0] = {};
         const Vector &root = atoms(u"LocalAtoms")[0].place, &rest = skeleton.rest[0].place;

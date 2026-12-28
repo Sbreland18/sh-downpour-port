@@ -14,6 +14,7 @@ namespace Native
 
     Quaternion Turned(const Quaternion& by, const Quaternion& q); // their product
     Vector Turned(const Quaternion& by, const Vector& v); // 82343550
+    Quaternion OfLengthOne(const Quaternion& q); // from an estimate that is made better once
     Quaternion PartOfTurn(const Quaternion& from, const Quaternion& to, float part); // the shorter way from one to the other, at an even speed. 82351088
     // A bone as the one that carries it sees it, from where that one is. Part of 8270BE00
     BoneAtom Carried(const BoneAtom& by, const BoneAtom& bone);

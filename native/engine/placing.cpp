@@ -157,7 +157,7 @@ namespace Native
             {
                 location = at;
                 rotation = turned;
-                FollowActor(m, state, actor);
+                FollowActor(m, state, actor, state.ticking);
             }
             to_world = ActorToWorld(m, actor);
         }
@@ -194,7 +194,7 @@ namespace Native
             {
                 rotation = before;
                 location = from;
-                FollowActor(m, state, actor);
+                FollowActor(m, state, actor, state.ticking);
                 return true;
             }
             m.Event(actor, u"RanInto", &other);

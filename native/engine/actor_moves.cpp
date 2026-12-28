@@ -58,12 +58,14 @@ namespace Native
         }
     }
 
-    // 8271BB58 does the same unless components are renewed later, which nothing here does.
-    void FollowActor(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    void FollowActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool later)
     {
         MarkActor(m, state, actor, Change::Place);
+        if (later && Is(m, actor, u"Engine.SkeletalMeshActor")) // 8271BB58: with solid bodies all of it waits
+            if (ScriptObject* const mesh = Field<ScriptObject*>(m, actor, u"SkeletalMeshComponent"); mesh && Field<bool>(m, *mesh, u"bHasPhysicsAssetInstance") && !Field<bool>(m, *mesh, u"bEnableClothSimulation"))
+                return;
         if (!Field<bool>(m, actor, u"bDeleteMe") && !actor.pending_kill && !actor.is_template)
-            UpdateActorComponents(m, state, actor);
+            UpdateActorComponents(m, state, actor, later);
     }
 
     // Function 472: 825FBDB0, 825FBEC0
@@ -145,7 +147,7 @@ namespace Native
                 }
             Field<Vector>(m, actor, u"Location") = to;
         }
-        FollowActor(m, state, actor);
+        FollowActor(m, state, actor, state.ticking);
         if (is(u"bCollideActors"))
             FindTouching(m, state, actor);
         if (fits)
@@ -396,7 +398,7 @@ namespace Native
         const auto go = [&] {
             location = { way.x + location.x, way.y + location.y, way.z + location.z }; // even for no way: -0 becomes 0
             rotation = to;
-            FollowActor(m, state, actor);
+            FollowActor(m, state, actor, state.ticking && !state.ticked_late);
         };
         const bool without_base = (flags & kMoveWithoutBase) != 0;
         const uint32_t complex = is(u"bCollideComplex") ? uint32_t(kTraceComplex) : 0;
@@ -451,7 +453,7 @@ namespace Native
         {
             location = { location.x - way.x, location.y - way.y, location.z - way.z };
             rotation = before;
-            FollowActor(m, state, actor);
+            FollowActor(m, state, actor, state.ticking);
             const bool turns = !(before == to);
             for (auto one = carried.rbegin(); one != carried.rend(); ++one)
             {

@@ -269,6 +269,24 @@ int main()
             yes(hat, u"AlwaysCheckCollision") = true, heard.clear();
             MoveActor(machine, p->state, man, { 100, 0, 0 }, {}, 0, hit);
             Expect(without && told(man, u"Touch", &area) == 1 && told(area, u"Touch", &man) == 1, "a part that always looks what it touches");
+
+            // While the actors have their turns, only what something can run into is there at once
+            const auto part_at = [&] { return Field<Matrix>(machine, hat, u"LocalToWorld").m[3][0]; };
+            const auto main_at = [&] { return Field<Matrix>(machine, *in(man, u"CollisionComponent"), u"LocalToWorld").m[3][0]; };
+            const auto goes = [&](float x) { MoveActor(machine, p->state, man, { x - at(man).x, 0, 0 }, {}, 0, hit); };
+            goes(0), p->state.ticking = true, goes(10);
+            Expect(part_at() == 10 && main_at() == 10 && !yes(hat, u"bNeedsUpdateTransform"), "what always looks what it touches goes along at once");
+            yes(hat, u"AlwaysCheckCollision") = false, goes(20);
+            Expect(part_at() == 10 && main_at() == 20 && yes(hat, u"bNeedsUpdateTransform"), "another part waits until all have had their turns");
+            UpdateActorComponents(machine, p->state, man);
+            Expect(part_at() == 20 && !yes(hat, u"bNeedsUpdateTransform"), "and comes then");
+            p->state.ticked_late = true, goes(30);
+            Expect(part_at() == 30, "or at once after that"), p->state.ticked_late = false;
+            PutActor(machine, p->state, man, { 40, 0, 0 }, true, false);
+            Expect(at(man).x == 40 && part_at() == 30 && main_at() == 40, "also when they are put somewhere");
+            yes(hat, u"bAttached") = false, yes(hat, u"AlwaysCheckCollision") = true, goes(50);
+            Expect(!yes(hat, u"bAttached") && main_at() == 50, "and what is not in the world does not come into it"), yes(hat, u"bAttached") = true;
+            p->state.ticking = false;
         }
 
         // Carrying others

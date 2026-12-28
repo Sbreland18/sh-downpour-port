@@ -321,7 +321,7 @@ namespace
         {
             Sliding s = sliding();
             Person& p = s.p();
-            DieSliding(machine, p.state, s.state());
+            EndStates(machine, p.state, *p.mesh);
             Expect(in(*p.mesh, u"PhysicsAsset") == s.before && byte(*p.person, u"Physics") == 10 && real(*p.mesh, u"PhysicsWeight") == 1 && free(p) && joined(s) == 0 && over_view() == 0, "the dead go on as a doll that nothing holds");
         }
 
@@ -490,7 +490,8 @@ namespace
             const auto fired = [&] { return at(op, u"OutputLinks", 0).Get<bool>(u"bHasImpulse"); };
             SetSlideParameters(machine, p.state, op);
             Expect(!fired() && in(state, u"AudioComp_SlideOnWetSurface") == &before, "nobody asks for it");
-            at(op, u"InputLinks", 0).Get<bool>(u"bHasImpulse") = true, SetSlideParameters(machine, p.state, op);
+            at(op, u"InputLinks", 0).Get<bool>(u"bHasImpulse") = true;
+            Expect(ActivateLevelStep(machine, p.state, op, 0x82C0E950), "it is one of the steps of a level");
             bool all = true;
             for (const auto& [to, from] : names)
                 all &= in(state, to) == in(op, from) && in(*in(op, from), u"Owner") == p.person;
@@ -516,7 +517,7 @@ namespace
             const auto put_at = [&](float hips_z, float head_z) {
                 for (int32_t i = 0; i < 2; i++)
                     solid(p).Put(body(p, i), place({ 0, 0, 42.19f + (i ? head_z : hips_z) }));
-                yes(mesh, u"bHasHadPhysicsBlendedIn") = false, PlaceBySlide(machine, p.state, state);
+                yes(mesh, u"bHasHadPhysicsBlendedIn") = false, BeforeMeshMoves(machine, p.state, mesh);
             };
             const auto up = [&](const char16_t* which, int32_t bone) { return at(mesh, which, bone).Get<Vector>(u"Translation").z; };
             put_at(kHipsUp, kHipsUp + 50);
@@ -638,6 +639,8 @@ namespace
             Expect(alive && count(man, u"ToldAmount") == 100 && in(man, u"ToldBy") == s.mind && Near(vector(man, u"ToldAt"), { 5, 6, 40 }, 0.1f), "or it is their end");
             count(man, u"ToldAmount") = 0, put_hips({ 5000, 6, 40 }), goes(0.125f);
             Expect(!count(man, u"ToldAmount") && joined(s) == 3 && Near(Row(matrix(state, u"FloorMatrix"), 2), { 0, 0, 1 }) && Near(Row(matrix(state, u"FloorMatrix"), 3), { 5000, 6, 0 }, 0.3f), "above nothing they go on as before");
+            matrix(state, u"FloorMatrix") = Matrix::FromRotationAndOrigin({ 0, 3000, 0 }, { 5, 6, 30 }), put_hips({ 5, 6, 40 }), goes(0.125f);
+            Expect(Near(Row(matrix(state, u"FloorMatrix"), 2), { 0, 0, 1 }) && std::abs(matrix(state, u"FloorMatrix").m[3][2]) < 2, "the slope is that of what is below them");
         }
 
         void Run()

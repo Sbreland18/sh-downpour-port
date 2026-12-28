@@ -13,6 +13,7 @@
 #include "guest_memory.h"
 #include "host_compat.h"
 #include "engine.h"
+#include "array_growth.h"
 #include "animation_keys.h"
 #include "animation_nodes.h"
 #include "animation_notes.h"
@@ -27,6 +28,9 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "curves.h"
+#include "mesh_places.h"
+#include "root_motion.h"
 #include "particles.h"
 #include "player_turn.h"
 #include "poses.h"
@@ -414,7 +418,7 @@ namespace
                 RunStarts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "copy") && mine())
                 RunCopies(functions, compared, untested, wrong, runs, abandoned, missing);
-            if ((m_only.empty() || m_only == "attach") && mine())
+            if ((m_only.empty() || m_only == "attach" || m_only == "root" || m_only == "places") && mine())
                 RunMeshes(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "marks") && mine())
                 RunMarks(functions, compared, untested, wrong, runs, abandoned, missing);
@@ -486,6 +490,10 @@ namespace
         uint64_t m_slides_joined = 0;
         float m_of_bodies = 1e-3f; // a place far from the middle of the world is known less exactly: what two of them are apart, too
         bool AsBodies(float a, float b) const { return std::fabs(a - b) <= 2.5e-7f * std::fabs(a) + m_of_bodies; }
+        // In whole frames only what hangs on a body has this: a mesh whose bones its bodies lead, and the places of sockets, for which a speed is a place
+        // divided by the time of a frame.
+        std::map<const ScriptObject*, float> m_led;
+        float m_led_time = 0; // of the frame
         bool m_vectors = false; // numbers too small for the vector unit count as zero
         uint32_t m_name_count = 0; // of the snapshot
         const std::u16string& GuestName(uint32_t index)
@@ -3457,7 +3465,7 @@ namespace
         // Meshes with bones: out of the world, in again, their pose now and what hangs on them.
         void RunMeshes(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
-            constexpr size_t kWays = 5;
+            constexpr size_t kWays = 7;
             std::vector<ScriptObject*> meshes, actors, parts;
             for (const auto& [address, o] : m_by_address)
                 if (o->type && !m_world.IsClassDefault(*o) && address == m_to_guest.at(o))
@@ -3470,7 +3478,7 @@ namespace
                     if (is(u"Engine.Actor") && Read32(address + 160) && std::ranges::any_of(m_engine.levels, [&](const Native::Level& l) { return std::ranges::find(l.actors, o) != l.actors.end(); }))
                         actors.push_back(o);
                 }
-            const char* const names[kWays] = { "meshes with bones that leave", "meshes with bones that enter", "whole poses", "meshes with bones that are renewed", "meshes with bones that move" };
+            const char* const names[kWays] = { "meshes with bones that leave", "meshes with bones that enter", "whole poses", "meshes with bones that are renewed", "meshes with bones that move", "ways of a root bone", "places of people's meshes" };
             uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
             std::map<std::string, uint32_t> reasons[kWays];
             for (const auto& [address, object] : m_by_address)
@@ -3478,11 +3486,14 @@ namespace
                 const uint32_t at = address;
                 if (!object->type || m_world.IsClassDefault(*object) || at != m_to_guest.at(object) || !m_program.IsA(object->type->id, m_program.Find(u"Engine.SkeletalMeshComponent")) || !Read32(at + 496) || !Read32(at + 76))
                     continue;
-                for (uint32_t i = 0; i < 100; i++, round++)
+                const bool of_pawn = m_program.IsA(m_to_native.at(Read32(at + 76))->type->id, m_program.Find(u"Engine.Pawn"));
+                for (uint32_t i = 0; i < (of_pawn ? 900u : 120u); i++, round++)
                 {
                     if (round % g_parts != g_part)
                         continue;
                     const size_t way = i % kWays;
+                    if ((m_only == "root" && way != 5) || (m_only == "places" && way != 6) || (way == 6 && (!m_program.IsA(object->type->id, m_program.Find(u"SHGame.SHAnimSkelMeshComponent")) || !of_pawn)))
+                        continue;
                     m_shown = bad[way] ? m_show : 0;
                     g_running = names[way] + std::string(" ") + Plain(object->path);
                     g_arena = kArena;
@@ -3588,6 +3599,96 @@ namespace
                                         Write32(there + 4 * k, std::bit_cast<uint32_t>(std::array<float, 7>{ q.x, q.y, q.z, q.w, 1, 2, 3 }[k]));
                             });
                         }
+                        ScriptObject* const whose = owner ? m_machine.Use(m_to_native.at(owner)) : nullptr;
+                        uint32_t below = 0;
+                        const auto carries = [&](uint32_t what, uint32_t actor) { // or is it
+                            while (actor && actor != what)
+                                actor = Read32(actor + 160);
+                            return actor != 0;
+                        };
+                        const bool pawn = whose && m_program.IsA(whose->type->id, m_program.Find(u"Engine.Pawn"));
+                        if (way == 5 || maybe(2)) // its animations move the actor
+                        {
+                            std::set<uint32_t> known;
+                            const std::function<void(uint32_t)> each = [&](uint32_t node) {
+                                if (!node || !m_to_native.contains(node) || !known.insert(node).second)
+                                    return;
+                                ScriptObject* const one = m_machine.Use(m_to_native.at(node));
+                                const auto is = [&](const char16_t* cls) { return m_program.IsA(one->type->id, m_program.Find(cls)); };
+                                if (is(u"Engine.AnimNodeBlendBase"))
+                                    for (uint32_t k = 0; k < Read32(node + 228); k++)
+                                        each(Read32(Read32(node + 224) + 72 * k + 8));
+                                if (!is(u"Engine.AnimNodeSequence") || !Read32(node + 248))
+                                    return;
+                                const float length = std::bit_cast<float>(Read32(Read32(node + 248) + 104));
+                                give(*one, u"PreviousTime", 244, float(Pick(1001)) / 1000.0f * length);
+                                for (const auto& [there, name] : { std::pair{ 296u, u"RootBoneOption" }, std::pair{ 299u, u"RootRotationOption" } })
+                                    if (const uint8_t option = uint8_t(maybe(4) ? Pick(3) : 2); there == 296u || !maybe(3))
+                                        changes.push_back([this, one, node, there, name, option](bool is_native) {
+                                            std::memset(is_native ? reinterpret_cast<uint8_t*>(&Native::Field<uint8_t>(m_machine, *one, name)) : GuestMemory::Base() + node + there, option, 3);
+                                        });
+                            };
+                            each(Read32(at + 504));
+                            give(*o, u"RootMotionRotationMode", 1420, uint8_t(Pick(3)));
+                            flag(*o, u"bRootMotionExtractedNotify", 940, 0x00800000, maybe(4));
+                            flag(*o, u"bRootMotionModeChangeNotify", 940, 0x01000000, maybe(2));
+                            if (maybe(3))
+                                give(*o, u"RootMotionAccelScale", 1400, Native::Vector{ real(2), 1.0f, real(2) });
+                            if (whose && maybe(2))
+                                flag(*whose, u"bHardAttach", 180, 0x00400000, true);
+                            if (whose && maybe(3) && !actors.empty())
+                                if (const uint32_t base = m_to_guest.at(actors[Pick(uint32_t(actors.size()))]); !carries(owner, base))
+                                    give(*whose, u"Base", 160, m_machine.Use(m_to_native.at(base))), below = base;
+                            if (pawn)
+                                flag(*whose, u"bLockDesiredRotation", 520, 0x100, maybe(4));
+                        }
+                        if (way == 6)
+                        {
+                            const auto part = [&](float most) { return float(Pick(10001)) / 10000.0f * most; };
+                            Native::Vector here = Native::Field<Native::Vector>(m_machine, *whose, u"Location");
+                            if (!maybe(4) && !actors.empty()) // near something else
+                            {
+                                here = Native::Field<Native::Vector>(m_machine, *m_machine.Use(actors[Pick(uint32_t(actors.size()))]), u"Location");
+                                here = { here.x + real(60), here.y + real(60), here.z + real(60) };
+                                give(*whose, u"Location", 84, here);
+                            }
+                            const Native::Vector jump = maybe(4) ? Native::Vector{ real(300), real(300), real(100) } : Native::Vector{ real(20), real(20), maybe(3) ? 0.0f : real(12) };
+                            give(*o, u"PreviousPawnLocation", 1948, Native::Vector{ here.x + jump.x, here.y + jump.y, here.z + jump.z });
+                            give(*o, u"MeshZLocation", 1940, here.z - 90.0f + real(60)), give(*o, u"TargetMeshZLocation", 1944, here.z - 90.0f + real(80));
+                            give(*o, u"AimingItemType", 1936, uint8_t(Pick(6)));
+                            flag(*o, u"bIsAiming", 1696, 0x08000000, !maybe(3)), flag(*o, u"bIsTeleport", 1696, 0x20000, maybe(2));
+                            flag(*o, u"bTickedFromOtherMeshComp", 1696, 0x8000, maybe(6)), flag(*o, u"bMeshTraslationUpdated", 1696, 0x100000, maybe(2));
+                            give(*o, u"ItemMeshDelta", 2012, maybe(3) ? Native::Vector{} : Native::Vector{ real(20), real(20), real(5) });
+                            give(*o, u"ExternalTranslation", 1976, maybe(2) ? Native::Vector{} : Native::Vector{ real(5), real(5), real(5) });
+                            give(*o, u"MeshTranslateMaxPawnSpeedZ", 1988, 50.0f + part(300)), give(*o, u"MeshTranslateMaxInterpTime", 1992, part(0.3f)), give(*o, u"MeshTranslateMinInterpTime", 1996, part(0.1f));
+                            if (maybe(2))
+                                give(*whose, u"Rotation", 96, Native::Rotator{ maybe(3) ? int32_t(Pick(8192)) : 0, int32_t(Pick(65536)), 0 });
+                            const float about = part(6.28f);
+                            give(*whose, u"AimDirection", 1756, Native::Vector{ std::cos(about), std::sin(about), real(0.3f) });
+                        }
+                        if (pawn && maybe(6)) // a curve moves it
+                        {
+                            const uint32_t points = Allocate(3 * 44), count = Pick(4);
+                            std::array<Native::CurvePoint<Native::Vector>, 3> keys{};
+                            for (uint32_t k = 0; k < 3; k++)
+                            {
+                                keys[k] = { float(k) * 0.05f, { real(20), real(20), real(3) }, { real(9), real(9), 0 }, { real(9), 0, real(9) }, uint8_t(Pick(3)) };
+                                for (uint32_t w = 0; w < 10; w++)
+                                    Write32(points + 44 * k + 4 * w, reinterpret_cast<const uint32_t*>(&keys[k])[w]);
+                                GuestMemory::Base()[points + 44 * k + 40] = keys[k].mode;
+                            }
+                            flag(*whose, u"bRootMotionFromInterpCurve", 520, 0x20, true);
+                            give(*whose, u"RootMotionInterpRate", 1088, 1.0f), give(*whose, u"RootMotionInterpCurrentTime", 1092, float(Pick(1000)) * 1e-4f);
+                            give(*whose, u"RootMotionInterpCurveLastValue", 1096, maybe(5) ? keys[0].value : Native::Vector{ real(20), real(20), real(3) });
+                            changes.push_back([this, whose, there = owner + 1068, points, count, keys](bool is_native) {
+                                if (!is_native)
+                                    return Write32(there, points), Write32(there + 4, count), Write32(there + 8, 3);
+                                const Native::Members curve = Native::Inside(m_machine, *whose, u"RootMotionInterpCurve").Inside(u"Curve");
+                                Native::ScriptArray& all = curve.Get<Native::ScriptArray>(u"Points");
+                                Native::ResizeArray(curve.ElementOf(u"Points"), all, int32_t(count));
+                                std::memcpy(all.data, keys.data(), count * sizeof(keys[0]));
+                            });
+                        }
                         if (maybe(3)) // these are made anew
                             changes.push_back([this, at, o](bool is_native) {
                                 is_native ? void(Native::Field<Native::ScriptArray>(m_machine, *o, u"BoneVisibility").count = 0) : Write32(at + 1436, 0);
@@ -3605,7 +3706,7 @@ namespace
                         {
                             ScriptObject* const rider = m_machine.Use(actors[Pick(uint32_t(actors.size()))]);
                             const uint32_t list = Allocate(4), there = m_to_guest.at(rider), bone = Pick(bones);
-                            if (there != owner)
+                            if (there != owner && !carries(there, below ? below : owner))
                             {
                                 give(*rider, u"Base", 160, m_to_native.at(owner));
                                 give(*rider, u"BaseSkelComponent", 356, o);
@@ -3666,10 +3767,26 @@ namespace
                         if (way >= 3)
                             set(u"bNeedsUpdateTransform", 80, 0x10000000, way == 4 || choice > 1, is_native), set(u"bNeedsReattach", 80, 0x20000000, way == 3 && choice % 2, is_native);
                     };
+                    // How far an animation says that the root bone goes
+                    const uint32_t root_there = Allocate(32), moves_there = Allocate(4);
+                    Native::BoneAtom root{ { 0, 0, 0, 1 }, { real(30), real(30), Pick(2) ? 0.0f : real(30) }, 1 };
+                    if (Pick(3))
+                        root.turn = Native::ToQuaternion(Native::Matrix::FromRotationAndOrigin({ Pick(3) ? 0 : int32_t(Pick(65536)), int32_t(Pick(65536)), Pick(3) ? 0 : int32_t(Pick(65536)) }, {}));
+                    if (Pick(6) == 0)
+                        root.place = {};
+                    const bool goes = Pick(8) != 0;
                     const auto native = [&] {
                         m_engine.search = int32_t(Read32(0x837A99EC));
                         prepare(true);
+                        if (way == 5)
+                        {
+                            Native::BoneAtom way_there = root;
+                            bool moves = goes;
+                            return Native::MoveByRoot(m_machine, m_engine, *o, way_there, moves, seconds);
+                        }
                         ScriptObject* const actor = Native::Field<ScriptObject*>(m_machine, *o, u"Owner");
+                        if (way == 6)
+                            return Native::PlaceMeshOfPerson(m_machine, m_engine, *o, seconds);
                         if (way < 2)
                             Native::DetachComponent(m_machine, m_engine, *o, choice > 1);
                         if (way == 1)
@@ -3690,6 +3807,15 @@ namespace
                             return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
                         };
                         prepare(false);
+                        if (way == 5)
+                        {
+                            for (uint32_t k = 0; k < 8; k++)
+                                Write32(root_there + 4 * k, reinterpret_cast<const uint32_t*>(&root)[k]);
+                            Write32(moves_there, goes);
+                            return call(0x8270DD50, { at, 0, root_there, moves_there });
+                        }
+                        if (way == 6)
+                            return call(0x82BAE1B8, { at });
                         uint32_t failed = way < 2 ? call(0x824ABCD0, { at, choice > 1 }) : 0;
                         if (way == 1 && !failed)
                             failed = call(0x824ABBD0, { at, scene, owner, matrix });
@@ -3742,6 +3868,15 @@ namespace
                     if (p.variable->type != VariableType::Bool)
                         std::memset(GuestMemory::Base() + to, 0, guest.element_size);
                     Export(*p.variable, p.value->data + size_t(i) * p.variable->element_size, to);
+                    // The original goes on writing to an entry of this list after its animation has ended and perhaps started another. Its own lists have
+                    // room for that one; without room the list would be elsewhere by then.
+                    if (m_program.Path(p.variable->id) == u"OurGameAnim.AnimNodeCustomSequence.CustomSequenceQueue")
+                        if (const uint32_t count = Read32(to + 4), size = Guest(*p.variable->element).element_size; count)
+                        {
+                            const uint32_t room = uint32_t(Native::ArrayCapacityFor(int32_t(count), 0, int32_t(size))), data = Allocate(room * size);
+                            std::memcpy(GuestMemory::Base() + data, GuestMemory::Base() + Read32(to), size_t(count) * size);
+                            Write32(to, data), Write32(to + 8, room);
+                        }
                 }
             }
         }
@@ -8089,6 +8224,14 @@ namespace
                 }
                 else if (i && way >= kMesh)
                     ShakeMesh(*actors[0], i, puts, drawn);
+                if (way < kSound) // what lies far from the middle of the world and is led by its bodies: PhysX and Jolt are a rounding apart, 0.002 at 41,000
+                    for (ScriptObject* mesh : m_live[m_program.Find(u"Engine.SkeletalMeshComponent")])
+                        if (mesh && Native::Field<ScriptObject*>(m_machine, *m_machine.Use(mesh), u"PhysicsAssetInstance") && Native::Field<float>(m_machine, *mesh, u"PhysicsWeight") > 0.0f)
+                        {
+                            m_led[mesh] = 5e-3f, m_led_time = 0.25f * seconds; // time goes four times slower for some
+                            for (ScriptObject* place : m_live[m_program.Find(u"SHGame.SHSocketRTimeData")])
+                                m_led[place] = 5e-3f;
+                        }
                 const uint32_t new_in = Pick(5), scratch = Allocate(64), list = Allocate(uint32_t(4 * actors.size() + 256));
                 const auto native = [&] {
                     PutNatively(puts);
@@ -8408,6 +8551,7 @@ namespace
                                          });
                 m_unset_too = m_unset_three = m_unset_four = m_unset_five = nullptr, m_body_strikes = false;
                 m_drawn.reset();
+                m_led.clear();
                 m_engine.ticking = m_engine.ticked_late = false, m_engine.tick_group = 0, m_engine.made_meanwhile.clear();
                 for (auto& later : m_engine.later)
                     later = {};
@@ -9513,7 +9657,14 @@ namespace
                     const bool is_new = !m_before.contains(o);
                     if (m_program.IsA(o->type->id, m_program.Find(u"Engine.PrimitiveComponent")) && (Read32(m_to_guest.at(o) + 304) != 0) != m_engine.tree.Has(*o))
                         differ_at(Plain(o->path) + " in the collision tree: " + (m_engine.tree.Has(*o) ? "native only" : "original only"));
+                    const auto led = m_led.find(o);
+                    const std::pair exactly(m_from_bodies, m_of_bodies);
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
+                        if (led != m_led.end())
+                        {
+                            const std::u16string_view name = m_world.Names().Text(v.name.index);
+                            m_from_bodies = true, m_of_bodies = name == u"CurrLinVel" || name == u"CurrAngVel" ? led->second / m_led_time : led->second;
+                        }
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down; the playing sounds are compared below.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.MaterialInterface.ParentRefFence", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
                                                       u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents",
@@ -9617,6 +9768,7 @@ namespace
                         check(v, Plain(o->path) + ":" + Plain(m_world.Names().Text(v.name)), m_to_guest.at(o) + Guest(v).offset + k * Guest(v).element_size,
                               o->data + v.offset + size_t(k) * v.element_size);
                     });
+                    std::tie(m_from_bodies, m_of_bodies) = exactly;
                 }
                 if (m_settings.Changes() != m_stored_settings.Changes())
                 {
