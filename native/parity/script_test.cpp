@@ -9019,33 +9019,8 @@ namespace
                 m_unset_four = ForNotes() ? u"SHGame.PlayerAnimCache.m_AnimSetRecords" : nullptr; // in no order: compared below
                 const int outcome = Both(kNames[way], (way == kState ? deed.told : std::to_string(actors.size()) + " actors") + ", round " + std::to_string(round), *actors[0], round, why, native, original,
                                          way == kParts || way >= kSound ? std::function<void(const Check&, const Differ&)>() : [&](const Check&, const Differ& differ) {
-                                             if (ForNotes() && m_engine.animations)
-                                             {
-                                                 std::set<std::string> theirs, ours; // name, animations, how soon, how often, whether they were missed
-                                                 const auto entry = [](const std::u16string& name, const ScriptObject* set, uint32_t priority, int32_t times, bool missed) {
-                                                     return Plain(name) + " " + (set ? Plain(set->path) : "none") + " " + std::to_string(priority) + " " + std::to_string(times) + (missed ? " missed; " : "; ");
-                                                 };
-                                                 const uint32_t cache = m_to_guest.at(m_engine.animations);
-                                                 for (uint32_t n = 0, at = Read32(cache + 76); n < Read32(cache + 80); n++, at += 24)
-                                                     theirs.insert(entry(m_world.Names().Text(NameFrom(at).index), Read32(at + 8) ? ObjectFrom(at + 8) : nullptr, Read32(at + 12) >> 24, int32_t(Read32(at + 16)), Read32(at + 20) >> 31));
-                                                 const ScriptArray& all = Native::Field<ScriptArray>(m_machine, *m_engine.animations, u"m_AnimSetRecords");
-                                                 for (int32_t n = 0; n < all.count; n++)
-                                                 {
-                                                     const Native::Members one = Native::InList(m_machine, *m_engine.animations, u"m_AnimSetRecords", all, n);
-                                                     ours.insert(entry(m_world.Names().Text(one.Get<Native::ScriptName>(u"m_Name").index), one.Get<ScriptObject*>(u"m_AnimSet"), one.Get<uint8_t>(u"m_Priority"), one.Get<int32_t>(u"m_RefCount"), one.Get<bool>(u"m_NotFound")));
-                                                 }
-                                                 if (theirs != ours)
-                                                 {
-                                                     const auto only = [](const std::set<std::string>& in, const std::set<std::string>& other) {
-                                                         std::string all_of;
-                                                         for (const std::string& one : in)
-                                                             if (!other.contains(one))
-                                                                 all_of += one;
-                                                         return all_of;
-                                                     };
-                                                     differ("sets of animations that are kept", only(theirs, ours), only(ours, theirs));
-                                                 }
-                                             }
+                                             if (ForNotes())
+                                                 CompareAnimSets(differ);
                                              for (uint32_t k = 0; k < 8; k++)
                                              {
                                                  const std::vector<ScriptObject*>& own = k % 2 ? m_engine.later[k / 2].components : m_engine.later[k / 2].actors;
@@ -9503,7 +9478,7 @@ namespace
                 return Pick(10) == 0 ? thing() : who && Pick(5) == 0 ? As<ScriptObject*>(now(*who, u"Controller")) : who;
             };
             if (one_of({ "SeqAct_RemoveInventory", "SeqAct_RemoveInventoryAll", "SeqAct_GetCurrAmmo", "SeqAct_GetCurrInventory", "SeqAct_DamageWeapon", "SeqAct_DealDamage", "SeqAct_ModifyDynamicLightEnvironment", "SeqAct_SetPawnMaterialScalarParameter",
-                    "SeqAct_SetPawnMaterialTextureParameter", "SeqAct_AttachToEvent" }))
+                    "SeqAct_SetPawnMaterialTextureParameter", "SeqAct_AttachToEvent", "SeqAct_PutDownInventory" }) || step.starts_with("SeqAct_AddInventory"))
             {
                 about(person);
                 for (const char16_t* name : { u"m_Pawn", u"m_Target", u"Instigator" })
@@ -9522,7 +9497,7 @@ namespace
                 return As<std::u16string>(definition.data + data.offset + of(*data.structure, u"m_ID").offset);
             };
             const auto any_id = [&]() -> std::u16string { return things.empty() || Pick(5) == 0 ? u"Nothing" : id_of(*As<ScriptObject*>(now(*things[Pick(uint32_t(things.size()))], u"m_Definition"))); };
-            const bool carried = one_of({ "SeqAct_RemoveInventory", "SeqAct_RemoveInventoryAll", "SeqAct_GetCurrAmmo", "SeqAct_GetCurrInventory", "SeqAct_DamageWeapon", "SeqCond_IsItemInVolume", "SeqAct_SpawnInventoryManaged" });
+            const bool carried = one_of({ "SeqAct_RemoveInventory", "SeqAct_RemoveInventoryAll", "SeqAct_GetCurrAmmo", "SeqAct_GetCurrInventory", "SeqAct_DamageWeapon", "SeqCond_IsItemInVolume", "SeqAct_SpawnInventoryManaged", "SeqAct_PutDownInventory" }) || step.starts_with("SeqAct_AddInventory");
             if (carried && player && !things.empty())
             {
                 if (ScriptObject* bag = As<ScriptObject*>(now(*player, u"m_InventoryManager")); bag && Pick(4))
@@ -9603,6 +9578,18 @@ namespace
                         }
                     }
                 }
+            }
+            if (step == "SeqAct_PutDownInventory")
+            {
+                As<bool>(set(op, u"m_DropCurrent")) = Pick(3);
+                std::byte* const records = set(op, u"m_RecList");
+                for (int32_t i = 0, count = length(op, u"m_RecList", records, Pick(4)); i < count; i++)
+                {
+                    As<std::u16string>(part(op, u"m_RecList", records, i, u"m_ItemID")) = any_id(), As<bool>(part(op, u"m_RecList", records, i, u"m_Dynamic")) = Pick(2);
+                    As<ScriptObject*>(part(op, u"m_RecList", records, i, u"m_Proxy")) = Pick(6) ? live(Pick(2) ? u"Engine.StaticMeshActor" : u"SHGame.SHPawn") : nullptr;
+                }
+                if (ScriptObject* bag = player ? As<ScriptObject*>(now(*player, u"m_InventoryManager")) : nullptr; bag && !things.empty())
+                    As<ScriptObject*>(set(*bag, u"m_Hidden")) = Pick(2) ? things[Pick(uint32_t(things.size()))] : nullptr;
             }
             if (step == "SeqAct_GetCurrAmmo")
                 *set(op, u"m_GunType") = std::byte(Pick(5));
@@ -10341,7 +10328,9 @@ namespace
                         return failed;
                     };
                     std::string why;
-                    const int outcome = Both(cls, "round " + std::to_string(n), *op, round, why, native, original, nullptr);
+                    m_unset_four = u"SHGame.PlayerAnimCache.m_AnimSetRecords"; // in no order
+                    const int outcome = Both(cls, "round " + std::to_string(n), *op, round, why, native, original, [&](const Check&, const Differ& differ) { CompareAnimSets(differ); });
+                    m_unset_four = nullptr;
                     good += outcome == 1, bad += outcome == 0, left += outcome < 0;
                     if (outcome < 0)
                         reasons[why]++;
@@ -10353,6 +10342,37 @@ namespace
             }
         }
 
+
+        // The sets of animations that the game keeps are in no order that means something: the original's follows the numbers of their names.
+        void CompareAnimSets(const Differ& differ)
+        {
+            if (!m_engine.animations)
+                return;
+            std::set<std::string> theirs, ours; // name, animations, how soon, how often, whether they were missed
+            const auto entry = [](const std::u16string& name, const ScriptObject* set, uint32_t priority, int32_t times, bool missed) {
+                return Plain(name) + " " + (set ? Plain(set->path) : "none") + " " + std::to_string(priority) + " " + std::to_string(times) + (missed ? " missed; " : "; ");
+            };
+            const uint32_t cache = m_to_guest.at(m_engine.animations);
+            for (uint32_t n = 0, at = Read32(cache + 76); n < Read32(cache + 80); n++, at += 24)
+                theirs.insert(entry(m_world.Names().Text(NameFrom(at).index), Read32(at + 8) ? ObjectFrom(at + 8) : nullptr, Read32(at + 12) >> 24, int32_t(Read32(at + 16)), Read32(at + 20) >> 31));
+            const ScriptArray& all = Native::Field<ScriptArray>(m_machine, *m_engine.animations, u"m_AnimSetRecords");
+            for (int32_t n = 0; n < all.count; n++)
+            {
+                const Native::Members one = Native::InList(m_machine, *m_engine.animations, u"m_AnimSetRecords", all, n);
+                ours.insert(entry(m_world.Names().Text(one.Get<Native::ScriptName>(u"m_Name").index), one.Get<ScriptObject*>(u"m_AnimSet"), one.Get<uint8_t>(u"m_Priority"), one.Get<int32_t>(u"m_RefCount"), one.Get<bool>(u"m_NotFound")));
+            }
+            if (theirs != ours)
+            {
+                const auto only = [](const std::set<std::string>& in, const std::set<std::string>& other) {
+                    std::string all_of;
+                    for (const std::string& one : in)
+                        if (!other.contains(one))
+                            all_of += one;
+                    return all_of;
+                };
+                differ("sets of animations that are kept", only(theirs, ours), only(ours, theirs));
+            }
+        }
 
         // A script function through 8233FAD0, with its parameters at `locals`.
         uint32_t CallOriginal(ScriptObject& self, const Native::ScriptFunction& what, uint32_t locals, uint32_t arguments, uint32_t result_at)

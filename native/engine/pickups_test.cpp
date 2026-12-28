@@ -822,7 +822,7 @@ namespace
             Expect(!(before & 1u << 29) && (solid().KindOf(id(0)).second & 1u << 29), "what is thrown hits people");
             HoldBones(machine, state, mesh, false), WakeBodies(machine, state, mesh);
             const bool was_awake = IsAwake(machine, state, mesh);
-            LieDown(machine, state, one, false);
+            LieDown(machine, state, one, Lying::Still);
             Expect(was_awake && !IsAwake(machine, state, mesh), "what lies there from the beginning is asleep");
             ScriptObject &action = make(u"SHGame.PawnActionPickUp"), &use = *(in(action, u"m_Desc") = &make(u"SHGame.SHInteraction"));
             in(use, u"m_Target") = &one, TakeFromLevel(machine, state, action);

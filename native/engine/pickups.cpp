@@ -387,14 +387,16 @@ namespace Native
     void LetFall(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin, float fast_for) { Falls(m, state, pickup, 1, fast_for, velocity, spin); }
     void LetFly(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin) { Falls(m, state, pickup, 2, 15.0f, velocity, spin); }
 
-    void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, bool falls)
+    void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, Lying how)
     {
+        const bool falls = how != Lying::Still;
         Field<bool>(m, pickup, u"m_Dynamic") = falls, Field<bool>(m, pickup, u"m_SpawnSplash") = false;
         Field<uint8_t>(m, pickup, u"m_State") = 0;
         m.Tell(pickup, u"EnablePhysics", -1.0f, Vector{}, Vector{}); // 82C37A10
         ScriptObject& body = Part(m, pickup, u"CollisionComponent");
-        Field<bool>(m, body, u"bNotifyRigidBodyCollision") = false; // function 464, 82790960: it makes no noise when it lands
-        WakeBodies(m, state, body, false);                          // function 452, 82790700
+        Field<bool>(m, body, u"bNotifyRigidBodyCollision") = how == Lying::Free; // function 464, 82790960
+        if (how != Lying::Free)
+            WakeBodies(m, state, body, false); // function 452, 82790700
         if (falls)
             SetTimer(m, pickup, 1.0f, true, m.NameFrom(u"CheckForRigidBodySleepState"));
     }

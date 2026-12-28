@@ -260,6 +260,104 @@ namespace
             Expect(runs(p, op, 0x82BFD450) == 0, "nobody has nothing");
         }
 
+        void Giving()
+        {
+            constexpr uint32_t kStep = 0x82BFBD20;
+            Holder h = holder();
+            Person& p = world_of(h);
+            in(*p.person, u"m_InventoryManager") = h.bag, yes(*h.bag, u"m_InformController") = false;
+            ScriptObject &skin = shape_with({}), &nothing = step(u"SHGame.SeqAct_AddInventory"), &all = *(p.state.surfaces = &make(u"SHGame.SHSemanticMaterial2Manager"));
+            put(*(in(all, u"m_DefMaterialStandard") = &make(u"SHGame.SHSemanticMaterial2_Standard")), u"m_Definitions", &make(u"SHGame.SHSemanticMaterial2Def_Standard"));
+            const auto [definition, spec] = complete(u"handle", skin);
+            in(nothing, u"m_Pawn") = p.person;
+            Expect(runs(p, nothing, kStep) == 0 && slots(h) == 0, "a step that gives nothing in particular");
+            const auto gives = [&, d = definition](const char16_t* cls, const char16_t* what, ScriptObject* part) -> ScriptObject& {
+                ScriptObject& op = step(cls);
+                const Members asked = Inside(machine, op, u"m_Data");
+                asked.Get<ScriptObject*>(u"m_ItemDef") = d, in(op, u"m_Pawn") = p.person;
+                if (what)
+                    asked.Get<ScriptObject*>(what) = part;
+                return op;
+            };
+            const auto last = [&] { return slot(h, slots(h) - 1).Get<ScriptObject*>(u"m_Item"); };
+            const auto is = [&](ScriptObject* o, const char16_t* cls) { return o && o->type->id == program.Find(cls); };
+
+            ScriptObject &club = gives(u"SHGame.SeqAct_AddInventory_Weapon", u"m_WeaponSpec", spec), &puzzle = gives(u"SHGame.SeqAct_AddInventory_Puzzle", nullptr, nullptr);
+            Expect(fails([&] { runs(p, club, kStep); }, "missing"), "a weapon is of some class");
+            Inside(machine, club, u"m_Data").Get<ScriptObject*>(u"m_WeaponClass") = kind(u"SHGame.SHInventory_Weapon"), in(club, u"m_Pawn") = nullptr;
+            const bool nobody = runs(p, club, kStep) == 0 && slots(h) == 0;
+            in(club, u"m_Pawn") = p.person;
+            Expect(nobody && runs(p, club, kStep) == 0 && slots(h) == 1 && is(last(), u"SHGame.SHInventory_Weapon") && in(*last(), u"m_WeaponSpec") == spec && in(*last(), u"m_Owner") == p.person && !in(*last(), u"m_Creater"), "somebody gets a weapon");
+            in(*p.person, u"m_InventoryController") = h.hands;
+            ResizeArray(ElementOf(machine, *h.bag, u"m_Slots"), list(*h.bag, u"m_Slots"), 0);
+            const bool free = runs(p, club, kStep) == 0 && slots(h) == 1;
+            ResizeArray(ElementOf(machine, *h.bag, u"m_Slots"), list(*h.bag, u"m_Slots"), 0);
+            hand(h, 0).Get<ScriptObject*>(u"m_Weapon") = &weapon(u"axe");
+            const bool full = runs(p, club, kStep) == 0 && slots(h) == 0;
+            Inside(machine, *definition, u"m_Data").Get<ScriptName>(u"m_LinkSocket") = name(u"Belt");
+            Expect(free && full && runs(p, club, kStep) == 0 && slots(h) == 1, "with something in the hand only what can hang on the body");
+            hand(h, 0).Get<ScriptObject*>(u"m_Weapon") = nullptr;
+
+            yes(puzzle, u"m_Ignore") = true;
+            const bool had = runs(p, puzzle, kStep) == 0 && slots(h) == 1;
+            Inside(machine, *definition, u"m_Data").Get<std::u16string>(u"m_ID") = u"key"; // the weapon, too
+            yes(puzzle, u"m_Ignore") = false;
+            const bool more_of = runs(p, puzzle, kStep) == 0 && slots(h) == 2 && is(last(), u"SHGame.SHInventory_Puzzle");
+            ResizeArray(ElementOf(machine, *h.bag, u"m_Slots"), list(*h.bag, u"m_Slots"), 0), yes(puzzle, u"m_Ignore") = true;
+            Expect(had && more_of && runs(p, puzzle, kStep) == 0 && slots(h) == 1, "or only what they do not have");
+
+            ScriptObject &kit = make(u"SHGame.MedikitDefinition"), &heals = gives(u"SHGame.SeqAct_AddInventory_Medikit", u"m_MedikitDef", &kit), &lamp = gives(u"SHGame.SeqAct_AddInventory_Gadget", nullptr, nullptr);
+            const bool useless = runs(p, heals, kStep) == 0 && slots(h) == 1;
+            count(kit, u"m_ModHealth") = 5;
+            Expect(useless && runs(p, heals, kStep) == 0 && slots(h) == 2 && is(last(), u"SHGame.SHInventory_Medikit") && in(*last(), u"m_MedikitDef") == &kit, "medicine");
+            const bool of_no_kind = runs(p, lamp, kStep) == 0 && slots(h) == 2;
+            Inside(machine, lamp, u"m_Data").Get<ScriptObject*>(u"m_GadgetClass") = kind(u"SHGame.SHInventory_Gadget");
+            Expect(of_no_kind && runs(p, lamp, kStep) == 0 && slots(h) == 3 && is(last(), u"SHGame.SHInventory_Gadget"), "gadgets");
+            ScriptObject &shells = make(u"SHGame.AmmoDefinition"), &box = gives(u"SHGame.SeqAct_AddInventory_Ammo", u"m_AmmoDef", &shells);
+            count(shells, u"m_ShellsNum") = 12, byte(shells, u"m_GunType") = 2;
+            for (int32_t i = 0; i < 3; i++)
+                more(*h.bag, u"m_GunTypeAmmo");
+            at(*h.bag, u"m_GunTypeAmmo", 2).Get<ScriptObject*>(u"m_ItemDef") = definition, at(*h.bag, u"m_GunTypeAmmo", 2).Get<ScriptObject*>(u"m_AmmoDef") = &shells;
+            Expect(runs(p, box, kStep) == 0 && is(last(), u"SHGame.SHInventory_Ammo"), "cartridges");
+        }
+
+        void PuttingDown()
+        {
+            constexpr uint32_t kStep = 0x82BFD0A8;
+            Holder h = holder();
+            Person& p = world_of(h);
+            in(*p.person, u"m_InventoryManager") = h.bag, yes(*h.bag, u"m_InformController") = false;
+            ScriptObject &op = step(u"SHGame.Step_PutDown"), &axe = found_thing(u"axe"), &pipe = found_thing(u"pipe"), &club = found_thing(u"club"), &there = post(p, 300, 50);
+            stow(h, axe), stow(h, pipe), stow(h, club);
+            const auto lies = [&](ScriptObject& item, const Vector& where, int32_t yaw, bool free) {
+                ScriptObject* const pickup = in(item, u"m_Owner");
+                return pickup && pickup->type->id == program.Find(u"SHGame.SHPickup") && Near(vector(*pickup, u"Location"), where, 0.05f) && std::abs(Field<Rotator>(machine, *pickup, u"Rotation").yaw - yaw) < 2 && yes(*pickup, u"m_Dynamic") == free &&
+                       yes(*in(item, u"m_Mesh"), u"bNotifyRigidBodyCollision") == free;
+            };
+            in(*p.person, u"m_InventoryController") = h.hands;
+            Expect(runs(p, op, kStep) == 0 && slots(h) == 3, "nobody puts anything down");
+            in(op, u"m_Pawn") = p.person, yes(op, u"m_DropCurrent") = true;
+            Expect(runs(p, op, kStep) == 0 && slots(h) == 3, "nor an empty hand");
+            hand(h, 0).Get<ScriptObject*>(u"m_Item") = &axe, count(axe, u"m_AttachPointIndex") = 0, put_at(axe, { 60, 0, 60 }, { 0, 4000, 0 }), Field<Rotator>(machine, *p.person, u"Rotation") = { 4000, 8192, 0 };
+            yes(op, u"m_DropCurrent") = false;
+            const bool keeps = runs(p, op, kStep) == 0 && slots(h) == 3;
+            yes(op, u"m_DropCurrent") = true, in(*h.bag, u"m_Hidden") = nullptr;
+            Expect(keeps && runs(p, op, kStep) == 0 && slots(h) == 2 && !hand(h, 0).Get<ScriptObject*>(u"m_Item") && lies(axe, { 60, 0, 60 }, 4000, true), "what is in the hand falls where it is");
+            const Vector own = vector(*p.person, u"Location");
+            stow(h, axe), hand(h, 0).Get<ScriptObject*>(u"m_Item") = &axe, in(*h.bag, u"m_Hidden") = &pipe;
+            Expect(runs(p, op, kStep) == 0 && slots(h) == 1 && lies(pipe, { own.x + 52.454f, own.y + 52.454f, own.z + 29.95f }, 0, true), "and what was put away for it before the person");
+            hand(h, 0).Get<ScriptObject*>(u"m_Item") = nullptr, stow(h, axe), Field<Rotator>(machine, there, u"Rotation") = { 0, 500, 0 };
+            ScriptObject& elsewhere = post(p, 300, -200);
+            for (const auto& [id, where, free] : { std::tuple{ u"none", &there, false }, { u"CLUB", static_cast<ScriptObject*>(nullptr), false }, { u"CLUB", &there, false }, { u"axe", &elsewhere, true } })
+            {
+                const Members one = more(op, u"m_RecList");
+                one.Get<std::u16string>(u"m_ItemID") = id, one.Get<ScriptObject*>(u"m_Proxy") = where, one.Get<bool>(u"m_Dynamic") = free;
+            }
+            Expect(runs(p, op, kStep) == 0 && slots(h) == 0 && lies(club, vector(there, u"Location"), 500, false) && lies(axe, vector(elsewhere, u"Location"), 0, true), "others go where the step says");
+            in(*p.person, u"m_InventoryController") = nullptr, stow(h, axe);
+            Expect(runs(p, op, kStep) == 0 && slots(h) == 1, "nobody without hands puts anything down");
+        }
+
         void Counting()
         {
             Holder h = holder();
@@ -498,10 +596,10 @@ namespace
             Holder h = holder();
             ScriptObject& op = step(u"SHGame.Step_Value");
             Expect(runs(h.p(), op, 0x82A5A168) == -1 && runs(h.p(), op, 0x82000000) == -2, "the console's own music is nothing here, and other steps are others'");
-            Expect(told_targets == std::set<uint32_t>{ 0x82A5A168, 0x82A5AC00, 0x82A5B190, 0x82BFC1F8, 0x82BFC858, 0x82BFC950, 0x82BFD2E8, 0x82BFD450, 0x82C0C620, 0x82C0D110, 0x82C0FFD0, 0x82C71CB0, 0x826DDA08 }, "most steps tell their targets");
+            Expect(told_targets == std::set<uint32_t>{ 0x82A5A168, 0x82A5AC00, 0x82A5B190, 0x82BFBD20, 0x82BFC1F8, 0x82BFC858, 0x82BFC950, 0x82BFD0A8, 0x82BFD2E8, 0x82BFD450, 0x82C0C620, 0x82C0D110, 0x82C0FFD0, 0x82C71CB0, 0x826DDA08 }, "most steps tell their targets");
         }
 
-        void Run() { OverTheScreen(), Hanging(), Events(), Before(), Taking(), Counting(), Rooms(), Wearing(), Harm(), Looks(), Light(), Values(), Changes(), Quiet(); }
+        void Run() { OverTheScreen(), Hanging(), Events(), Before(), Taking(), Giving(), PuttingDown(), Counting(), Rooms(), Wearing(), Harm(), Looks(), Light(), Values(), Changes(), Quiet(); }
     };
 }
 

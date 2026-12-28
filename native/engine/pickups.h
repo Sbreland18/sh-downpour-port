@@ -16,7 +16,13 @@ namespace Native
     void LetFall(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin, float fast_for = -1.0f); // 82C33578. So long it looks for others along its way
     void LetFly(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin);  // 82C33628: thrown, so that it hits persons too
 
-    void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, bool falls); // 82C33458: asleep where it is, or until something touches it
+    enum class Lying : uint8_t
+    {
+        Still,   // asleep where it is, and led by the game
+        Free,    // it falls and makes noises
+        Waiting, // it falls when something touches it
+    };
+    void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, Lying how); // 82C33458
 
     void MayGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, ScriptObject& what, ScriptObject& mesh); // 82B153B0, 82B15430, 82B15820: from now on it can glow
     // A small light around an actor's things, with an Engine.DynamicLightEnvironmentComponent

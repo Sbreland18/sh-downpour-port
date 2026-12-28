@@ -1382,6 +1382,8 @@ functions = [
     "82A5A168", # the console's own music
     "82C0C620", "82C0FFD0", "826DDA08", # onto a socket, before the player's eyes, what the camera looks at
     "82BFD2E8", "82BFD450", # things taken away
+    "82BFBD20", "82BFBE70", "82BFBF28", "82BFBF48", "82BFBED0", "82BFBEE8", "82BFBF00", "82BFBF18", # given: weapons, cartridges, gadgets, medicine, puzzles
+    "82BFD0A8", "82AF45B8", # put down, where the step says
     "82BFC858", "82BFC950", "82AFC018", "82AF5870", "82B0EBD8", # cartridges for a kind of gun, what a hand holds
     "82BFDCA0", "82BFDE70", "82BFE8E8", # whether a thing is in a room
     "82BFC1F8", "82BFC010", # a weapon wears off
