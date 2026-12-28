@@ -1,0 +1,239 @@
+#include "small_steps.h"
+
+#include "ai_orders.h"
+#include "diary.h"
+#include "input_sets.h"
+#include "reach.h"
+#include "sequences.h"
+#include "static_cameras.h"
+#include "text.h"
+
+#include <algorithm>
+#include <array>
+#include <string>
+#include <utility>
+
+namespace Native
+{
+    using namespace Steps;
+
+    namespace
+    {
+        // Somebody, or whom a controller plays. 826E8CE0, 82ADA748
+        ScriptObject* PersonOrPlayed(ScriptMachine& m, ScriptObject* who)
+        {
+            ScriptObject* const controller = As(m, who, u"Engine.Controller");
+            return As(m, controller ? Field<ScriptObject*>(m, *controller, u"Pawn") : who, u"SHGame.SHPawn");
+        }
+        ScriptObject* FirstTarget(ScriptMachine& m, ScriptObject& op)
+        {
+            const ScriptArray& targets = Field<ScriptArray>(m, op, u"Targets");
+            return targets.count > 0 ? At(targets, 0) : nullptr;
+        }
+        // Each target, the last one first
+        template <typename Use> void EachTarget(ScriptMachine& m, ScriptObject& op, const Use& use)
+        {
+            for (int32_t i = Field<ScriptArray>(m, op, u"Targets").count; i-- > 0;)
+                use(At(Field<ScriptArray>(m, op, u"Targets"), i));
+        }
+
+        // 82C12878
+        void ChooseTracks(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            CallTargets(m, state, op);
+            EachTarget(m, op, [&](ScriptObject* target) {
+                const int32_t wanted = Field<int32_t>(m, op, u"m_TracklistIndex");
+                if (ScriptObject* const radio = As(m, target, u"SHGame.Radio"))
+                    if (int32_t& now = Field<int32_t>(m, *radio, u"CurrentTrackListIndex"); now != wanted)
+                        now = std::clamp(wanted, 0, 1); // there are two lists
+            });
+            FireIf(m, op, 0);
+        }
+
+        // 82C01490: whether the player's radio hears them
+        void ChangeDetection(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            CallTargets(m, state, op);
+            const bool off = HasImpulse(m, op, 1), on = HasImpulse(m, op, 0);
+            EachTarget(m, op, [&](ScriptObject* target) {
+                ScriptObject* const who = PersonOrPlayed(m, target);
+                if (!who)
+                    return;
+                constexpr uint32_t kSilent = 11; // a state of a person
+                bool& heard = Field<bool>(m, *who, u"m_Detectable");
+                const auto is_heard = [&] { return heard && Field<int32_t>(m, *who, u"Health") > 0 && !HasState(m, *who, kSilent); }; // 82B0DD40
+                heard = !off && (on || !is_heard());
+            });
+            FireIf(m, op, 0);
+        }
+
+        // 82ACBEB0
+        void ShowOnMap(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            CallTargets(m, state, op);
+            ScriptObject* const thing = As(m, FirstTarget(m, op), u"SHGame.EntityBase");
+            ScriptObject* const mark = thing ? m.Use(Field<ScriptObject*>(m, *thing, u"m_MapComponent")) : nullptr;
+            if (mark)
+                Field<uint8_t>(m, *mark, u"Visibility") = Field<uint8_t>(m, op, u"Display");
+            FireNamed(m, op, mark ? u"Success" : u"Fail");
+        }
+
+        // 82ACA9E0
+        void AskForObjective(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            bool there = false;
+            if (ScriptObject* const wanted = Field<ScriptObject*>(m, op, u"Objective"))
+            {
+                ScriptObject* const page = DiaryPart(m, state, u"Objectives", u"SHGame.Objectives"); // 82AC9190
+                if (!page)
+                    throw ScriptError("an objective without a diary");
+                const ScriptName name = Inside(m, *wanted, u"Record").Get<ScriptName>(u"TitleId");
+                const ScriptArray& all = Field<ScriptArray>(m, *page, u"Records");
+                for (int32_t i = 0; i < all.count && !there; i++) // 82ACA980
+                    there = InList(m, *page, u"Records", all, i).Get<ScriptName>(u"TitleId") == name;
+            }
+            FireNamed(m, op, there ? u"True" : u"False");
+        }
+
+        // Function 284 of an achievement: the console's number for it
+        int32_t NumberOf(ScriptMachine& m, ScriptObject& achievement)
+        {
+            static constexpr std::pair<const char16_t*, int32_t> kNumbers[] = { { u"NowYouAreCooking", 1 }, { u"OutOfTheFryingPan", 2 }, { u"GoingOffTheRails", 3 }, { u"FoundAFriend", 4 }, { u"WhateverDoesNotKillYou", 5 },
+                { u"AshesAshes", 6 }, { u"BrokenCycle", 7 }, { u"NoTurningBack", 8 }, { u"EndingA", 9 }, { u"EndingC", 10 }, { u"EndingB", 11 }, { u"EndingD", 12 }, { u"EndingE", 13 }, { u"CapitalPunishment", 14 },
+                { u"GoodBehavior", 15 }, { u"SilentHillTourGuide", 16 }, { u"UselessTrinkets", 17 }, { u"Birdman", 18 }, { u"CallingAllCars", 20 }, { u"NeighborhoodWatch", 22 }, { u"ArtAppreciation", 23 }, { u"SilentAlarm", 24 },
+                { u"WillWorkForFood", 25 }, { u"CuttingRoomFloor", 26 }, { u"TurnBackTime", 27 }, { u"WhatIsYourSign", 29 }, { u"TelltaleHeart", 30 }, { u"DustToDust", 31 }, { u"LongWalkShortPier", 32 }, { u"SpotTheDifference", 33 },
+                { u"SilenceIsGolden", 34 }, { u"ShadowBoxer", 35 }, { u"PinataParty", 36 }, { u"Lockdown", 37 }, { u"TheBiggerTheyAre", 38 }, { u"FightOrFlight", 39 }, { u"SilentHillHistoricSociety", 42 }, { u"StayOfExecution", 43 },
+                { u"GunControl", 44 }, { u"Hypochondriac", 45 }, { u"PuzzleMaster", 46 } };
+            for (const auto& [name, number] : kNumbers)
+                if (As(m, &achievement, (std::u16string(u"SHGame.SHAchievement_") + name).c_str()))
+                    return number;
+            return -1;
+        }
+
+        // 82A510C8: it is given to the player as soon as the console can do that
+        void WinAchievement(ScriptMachine& m, EngineState& state, ScriptObject& achievement)
+        {
+            const auto there = std::ranges::find_if(state.subsystems, [&](ScriptObject* one) { return As(m, one, u"OurGameOnlineSubsystem.OurAchievements") != nullptr; }); // 82A52E70
+            if (there == state.subsystems.end())
+                return;
+            const int32_t number = NumberOf(m, achievement);
+            const ScriptArray& all = Field<ScriptArray>(m, **there, u"Achievements");
+            for (int32_t i = 0; i < all.count; i++)
+                if (const Members one = InList(m, **there, u"Achievements", all, i); one.Get<int32_t>(u"Id") == number)
+                {
+                    constexpr uint8_t kLocked = 0, kWon = 1;
+                    if (uint8_t& now = one.Get<uint8_t>(u"State"); now == kLocked)
+                        now = kWon;
+                    return;
+                }
+        }
+
+        // 82A46B38
+        void SwitchLayerOfInput(ScriptMachine& m, ScriptObject& op)
+        {
+            ScriptObject* const player = As(m, FirstTarget(m, op), u"OurGameInput.OurInputController");
+            const bool on = Links(m, op, u"InputLinks").count > 0 && HasImpulse(m, op, 0);
+            FireNamed(m, op, player && SwitchInputLayer(m, *player, Field<ScriptName>(m, op, u"LayerName"), on, &op) ? u"Success" : u"Failed");
+        }
+
+        // 82C019A8: whether somebody is of one of these kinds, or whether the player has been
+        void AskForKind(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            ScriptObject* const who = PersonOrPlayed(m, FirstTarget(m, op));
+            const std::u16string now = who ? PathOf(m, m.World().Refer(who->type->id.package, who->type->id.object)) : u"";
+            const auto wanted = [&](const std::u16string& kind) { // 82C01898
+                const ScriptArray& kinds = Field<ScriptArray>(m, op, u"PawnTypes");
+                for (int32_t i = 0; i < kinds.count; i++)
+                    if (At(kinds, i) && Folded(PathOf(m, m.Use(At(kinds, i)))) == Folded(kind))
+                        return true;
+                return false;
+            };
+            FireNamedOf(m, op, u"Current", wanted(now) ? u"Current " + now : u"Current Not Found");
+            ScriptObject* const info = WorldInfo(state);
+            if (ScriptObject* const game = info ? As(m, Field<ScriptObject*>(m, *info, u"Game"), u"SHGame.SHGameInfo") : nullptr)
+            {
+                const ScriptArray& before = Field<ScriptArray>(m, *game, u"CurrentPawnClasses");
+                for (int32_t i = 0; i < before.count; i++)
+                    if (const std::u16string& one = reinterpret_cast<const std::u16string*>(before.data)[i]; Folded(one) != Folded(now) && wanted(one))
+                        return FireNamedOf(m, op, u"Previous", u"Previous " + one);
+            }
+            FireNamedOf(m, op, u"Previous", u"Previous Not Found");
+            // The original goes through the step's groups of links now (82BFA390), where this class does nothing (function 444: 82A0BD40).
+        }
+
+        // 82C01E28: a shadow gets its health from somebody else, whom it is a friend of
+        void LinkHealth(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            ScriptObject* const shadow = As(m, PersonOrPlayed(m, Field<ScriptObject*>(m, op, u"m_Slave")), u"SHGame.SHPawnShadowBase");
+            if (!shadow)
+                return;
+            ScriptObject* const heart = PersonOrPlayed(m, Field<ScriptObject*>(m, op, u"m_Master"));
+            Field<ScriptObject*>(m, *shadow, u"m_PawnHeart") = heart;
+            ScriptObject* const listener = heart ? TakesOrders(m, shadow) : nullptr;
+            if (!listener)
+                return;
+            ScriptObject* const agent = As(m, AgentOf(m, state, heart), u"SHGameAI.AIAgentPawn");
+            ScriptObject& request = MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlSetFriend"); // 82BF7160
+            Field<ScriptObject*>(m, request, u"m_Friend") = agent, Field<ScriptObject*>(m, request, u"m_AffectedPawn") = nullptr;
+            PassOrder(m, *listener, request);
+        }
+
+        // 82C12628: something that throws things throws one, or begins to do it again and again, or stops
+        void ThrowThings(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            CallTargets(m, state, op);
+            if (!Field<bool>(m, op, u"m_LoopValid")) // its times were not good
+                return;
+            const bool again = HasImpulse(m, op, 1), once = HasImpulse(m, op, 0);
+            EachTarget(m, op, [&](ScriptObject* target) {
+                ScriptObject* const caster = As(m, target, u"SHGame.ObjectCaster");
+                if (!caster)
+                    return;
+                const bool ready = Field<bool>(m, *caster, u"m_IsEnabled");
+                float& wait = Field<float>(m, *caster, u"m_TimeToCast");
+                const std::array<float, 3> times = Field<std::array<float, 3>>(m, op, u"m_LoopData");
+                if (once)
+                {
+                    if (ready && wait < 0.0f)
+                        wait = 0.0f, Field<bool>(m, *caster, u"m_LoopInProgress") = false; // only once
+                }
+                else if (!again)
+                    wait = -1.0f;
+                else if (ready)
+                {
+                    Field<std::array<float, 3>>(m, *caster, u"m_LoopData") = times;
+                    wait = times[0];
+                    Field<bool>(m, *caster, u"m_LoopInProgress") = true;
+                }
+            });
+        }
+    }
+
+    bool ActivateSmallStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
+    {
+        switch (function)
+        {
+        case 0x82C12878: ChooseTracks(m, state, op); return true;
+        case 0x82C01490: ChangeDetection(m, state, op); return true;
+        case 0x82ACBEB0: ShowOnMap(m, state, op); return true;
+        case 0x82ACA9E0: AskForObjective(m, state, op); return true;
+        case 0x82A51978:
+            if (ScriptObject* const achievement = Field<ScriptObject*>(m, op, u"Achievement"))
+                WinAchievement(m, state, *achievement);
+            CallTargets(m, state, op);
+            return true;
+        case 0x82A46B38: SwitchLayerOfInput(m, op); return true;
+        case 0x82C019A8: AskForKind(m, state, op); return true;
+        case 0x82C12628: ThrowThings(m, state, op); return true;
+        default: return false;
+        }
+    }
+
+    std::optional<bool> UpdateSmallStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
+    {
+        if (function != 0x82C01E28)
+            return std::nullopt;
+        LinkHealth(m, state, op);
+        return true;
+    }
+}

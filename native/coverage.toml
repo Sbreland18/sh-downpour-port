@@ -626,11 +626,23 @@ state = "partial"
 files = ["engine/collectibles.cpp", "engine/player_settings.cpp", "engine/notices.cpp"]
 test = "native_diary"
 functions = [
-    "82B9E498", "82B9E510", "82A64540", # the steps of level scripts
+    "82B9E498", "82B9E510", "82A64540", "82A64450", "82A5A578", # the steps of level scripts
     "82B9DED0", "82B9E370", "82B9DFB0", "82B9E4D8", # which are found, and one more
     "82B68228", "82B6A560", # what the settings keep of that, and having them stored
     "828FDE30", "828FDFA0", "828FD1F0", "828FD110", "82344120", "82A5A608", "82A5A670", "82A0E938", "82A12E60", # one setting changes
     "82AE3D38", # a thing that is found, on the screen
+]
+
+[[subsystem]]
+name = "Small steps of level scripts"
+state = "partial"
+# Not yet: GetURLParam (82A5A220), HighlightInventory (82BFCE30), ForceMaximumStereoscopy (82C0CDA8)
+files = ["engine/small_steps.cpp"]
+test = "native_small_steps"
+functions = [
+    "82C12878", "82C01490", "82B0DD40", "82ACBEB0", "82ACA9E0", "82AC9190", "82ACA980", # tracks of the radio, who it hears, marks on the map, objectives
+    "82A51978", "82A510C8", "82A52E70", # achievements
+    "82A46B38", "82C019A8", "82C01898", "82C01E28", "82C12628", # layers of input, kinds of people, linked health, things that are thrown
 ]
 
 [[subsystem]]

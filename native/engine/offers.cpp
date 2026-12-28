@@ -5,6 +5,7 @@
 #include "doors.h"
 #include "level_steps.h"
 #include "scalar_math.h"
+#include "reach.h"
 #include "sequences.h"
 #include "text.h"
 #include "world_checks.h"
@@ -52,11 +53,6 @@ namespace Native
             reinterpret_cast<T*>(list.data)[list.count - 1] = one;
         }
 
-        bool HasState(ScriptMachine& m, ScriptObject& body, uint32_t which) // function 1296, 82C1A710
-        {
-            const std::array<uint32_t, 2> bits = Field<std::array<uint32_t, 2>>(m, body, u"m_PawnState");
-            return ((uint64_t(bits[0]) << 32 | bits[1]) >> which & 1) != 0;
-        }
         ScriptObject* Person(ScriptMachine& m, ScriptObject* who) { return As(m, who, u"SHGame.SHPawn"); }
         Vector Eyes(ScriptMachine& m, ScriptObject& who) // function 1476, 82C203A0
         {

@@ -9506,6 +9506,154 @@ namespace
             }
         }
 
+        // Small steps: whom and what they are about, and how that is at first
+        template <typename S, typename L, typename A, typename T> void VarySmallStep(ScriptObject& op, const std::string& step, const S& set, const L& live, const A& about, const T& thing)
+        {
+            const auto there = [&](const char16_t* cls) -> ScriptObject* {
+                if (ScriptObject* const one = live(cls))
+                    return one;
+                const std::u16string name = cls;
+                ScriptObject* const pattern = m_world.Find(name.substr(0, name.find(u'.') + 1) + u"Default__" + name.substr(name.find(u'.') + 1));
+                return pattern && m_to_guest.contains(pattern) ? pattern : nullptr;
+            };
+            const auto mostly = [&](const char16_t* cls) -> ScriptObject* { return Pick(8) ? there(cls) : thing(); };
+            const auto person = [&]() -> ScriptObject* {
+                ScriptObject* const who = there(Pick(3) ? u"SHGame.SHPawn" : u"SHGame.SHPlayerPawn");
+                return who && Pick(4) == 0 ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(who), u"Controller") : who;
+            };
+            const auto list = [&](ScriptObject& o, const char16_t* name) -> ScriptArray& { return As<ScriptArray>(set(o, name, true)); };
+            if (step == "SeqAct_SetRadioTracklist")
+            {
+                As<int32_t>(set(op, u"m_TracklistIndex")) = int32_t(Pick(5)) - 1;
+                if (ScriptObject* const radio = there(u"SHGame.Radio"))
+                    As<int32_t>(set(*radio, u"CurrentTrackListIndex")) = int32_t(Pick(4)) - 1;
+                about([&] { return mostly(u"SHGame.Radio"); });
+                if (ScriptArray& outputs = list(op, u"OutputLinks"); outputs.count == 0)
+                    Native::ResizeArray(Native::ElementOf(m_machine, op, u"OutputLinks"), outputs, int32_t(Pick(3)));
+            }
+            else if (step == "SeqAct_DetectableByWalkieTalkie")
+            {
+                about([&] { return Pick(8) ? person() : thing(); });
+                for (const char16_t* cls : { u"SHGame.SHPlayerPawn", u"SHGame.SHPawn", u"SHGame.SHPawn", u"SHGame.SHPawn" })
+                    if (ScriptObject* const who = there(cls))
+                    {
+                        As<bool>(set(*who, u"m_Detectable", true)) = Pick(3) != 0;
+                        As<int32_t>(set(*who, u"Health")) = int32_t(Pick(4)) * 20 - 10;
+                        reinterpret_cast<uint32_t*>(set(*who, u"m_PawnState", true))[1] ^= uint32_t(Pick(2)) << 11;
+                    }
+            }
+            else if (step == "SeqAct_SetMapVisibility")
+            {
+                As<uint8_t>(set(op, u"Display")) = uint8_t(Pick(4));
+                if (ScriptObject* const place = there(u"SHGame.EntityBase"))
+                    As<ScriptObject*>(set(*place, u"m_MapComponent")) = Pick(4) ? there(u"SHGame.SHMapComponent") : nullptr;
+                about([&] { return mostly(u"SHGame.EntityBase"); });
+            }
+            else if (step == "SeqCond_DoesObjectiveExist")
+            {
+                ScriptObject* const wanted = Pick(8) ? there(u"SHGame.SHObjective") : nullptr;
+                As<ScriptObject*>(set(op, u"Objective")) = wanted;
+                about([&] { return Pick(8) ? there(u"SHGame.SHObjective") : nullptr; });
+                for (ScriptObject* page : m_live[m_program.Find(u"SHGame.Objectives")])
+                    if (m_to_guest.contains(page))
+                    {
+                        ScriptArray& all = list(*page, u"Records");
+                        Native::ResizeArray(Native::ElementOf(m_machine, *page, u"Records"), all, int32_t(Pick(5)));
+                        for (int32_t i = 0; i < all.count; i++)
+                            if (ScriptObject* const one = there(u"SHGame.SHObjective"))
+                                Native::InList(m_machine, *page, u"Records", all, i).Get<ScriptName>(u"TitleId") = Native::Inside(m_machine, *one, u"Record").Get<ScriptName>(u"TitleId");
+                    }
+            }
+            else if (step == "SeqAct_OurAchievementUnlock")
+            {
+                As<ScriptObject*>(set(op, u"Achievement")) = Pick(8) ? there(u"SHGame.SHAchievement") : nullptr;
+                for (ScriptObject* one : m_engine.subsystems)
+                    if (one && m_program.IsA(one->type->id, m_program.Find(u"OurGameOnlineSubsystem.OurAchievements")))
+                    {
+                        ScriptArray& all = list(*one, u"Achievements");
+                        Native::ResizeArray(Native::ElementOf(m_machine, *one, u"Achievements"), all, 48);
+                        const int32_t first = int32_t(Pick(3)) - 1;
+                        for (int32_t i = 0; i < all.count; i++)
+                        {
+                            const Native::Members entry = Native::InList(m_machine, *one, u"Achievements", all, i);
+                            entry.Get<int32_t>(u"Id") = first + i / (1 + (first & 1)), entry.Get<uint8_t>(u"State") = uint8_t(Pick(3));
+                        }
+                    }
+            }
+            else if (step == "SeqAct_ActivateInputLayer")
+            {
+                static constexpr const char16_t* kLayers[] = { u"InputLayer_Application", u"InputLayer_Game", u"InputLayer_Gui", u"InputLayer_Rules", u"None" };
+                std::vector<ScriptName> names;
+                for (const char16_t* name : kLayers)
+                    names.push_back(m_machine.NameFrom(name));
+                for (ScriptObject* layer : m_live[m_program.Find(u"OurGameInput.InputLayer")])
+                    if (layer && layer->path.find(u"Default__") == std::u16string::npos)
+                        names.push_back(m_machine.NameFrom(m_machine.NameOf(layer)));
+                As<ScriptName>(set(op, u"LayerName")) = names[Pick(uint32_t(names.size()))];
+                about([&] { return mostly(u"SHGame.SHPlayerController"); });
+            }
+            else if (step == "SeqAct_ObjectCaster")
+            {
+                As<bool>(set(op, u"m_LoopValid", true)) = Pick(8) != 0;
+                for (float& time : *reinterpret_cast<std::array<float, 3>*>(set(op, u"m_LoopData")))
+                    time = float(Pick(9)) * 0.5f;
+                if (ScriptObject* const caster = there(u"SHGame.ObjectCaster"))
+                {
+                    As<bool>(set(*caster, u"m_IsEnabled", true)) = Pick(4) != 0;
+                    As<bool>(set(*caster, u"m_LoopInProgress", true)) = Pick(2);
+                    As<float>(set(*caster, u"m_TimeToCast")) = Pick(3) ? -1.0f : float(Pick(3));
+                }
+                about([&] { return mostly(u"SHGame.ObjectCaster"); });
+            }
+            else if (step == "SeqAct_GetPawnType")
+            {
+                about([&] { return Pick(8) ? person() : thing(); });
+                std::vector<ScriptObject*> kinds;
+                for (const char16_t* cls : { u"SHGame.SHPlayerPawn", u"SHGame.SHPawn", u"SHGame.SHPawn", u"SHGame.SHPawn", u"SHGame.SHPawn" })
+                    if (ScriptObject* const who = there(cls))
+                        if (ScriptObject* const type = m_world.Refer(who->type->id.package, who->type->id.object); type && m_to_guest.contains(type))
+                            kinds.push_back(type);
+                if (kinds.empty())
+                    return;
+                const auto any = [&] { return kinds[Pick(uint32_t(kinds.size()))]; };
+                ScriptArray& wanted = As<ScriptArray>(set(op, u"PawnTypes"));
+                Native::ResizeArray(Native::ElementOf(m_machine, op, u"PawnTypes"), wanted, int32_t(Pick(4)));
+                for (int32_t i = 0; i < wanted.count; i++)
+                    reinterpret_cast<ScriptObject**>(wanted.data)[i] = Pick(6) ? any() : nullptr;
+                ScriptObject* const info = Native::Steps::WorldInfo(m_engine);
+                if (ScriptObject* const game = info ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *info, u"Game")) : nullptr)
+                {
+                    ScriptArray& before = list(*game, u"CurrentPawnClasses");
+                    Native::ResizeArray(Native::ElementOf(m_machine, *game, u"CurrentPawnClasses"), before, int32_t(Pick(4)));
+                    for (int32_t i = 0; i < before.count; i++)
+                        reinterpret_cast<std::u16string*>(before.data)[i] = Pick(6) ? Native::PathOf(m_machine, any()) : u"";
+                }
+                ScriptArray& outputs = list(op, u"OutputLinks");
+                const int32_t each = 3;
+                Native::ResizeArray(Native::ElementOf(m_machine, op, u"OutputLinks"), outputs, 2 * each);
+                for (int32_t i = 0; i < outputs.count; i++)
+                    Native::InList(m_machine, op, u"OutputLinks", outputs, i).Get<std::u16string>(u"LinkDesc") = std::u16string(Pick(9) == 0 ? u"other" : i < each ? u"Current " : u"Previous ") + (i % each == 0 ? std::u16string(u"Not Found") : Native::PathOf(m_machine, any()));
+                ScriptArray& groups = list(op, u"Groups");
+                Native::ResizeArray(Native::ElementOf(m_machine, op, u"Groups"), groups, int32_t(2 - Pick(8) / 7));
+                for (int32_t i = 0; i < groups.count; i++)
+                {
+                    const Native::Members group = Native::InList(m_machine, op, u"Groups", groups, i);
+                    group.Get<std::u16string>(u"m_Name") = i ? u"Previous" : u"Current";
+                    group.Get<int32_t>(u"m_ILinkFirst") = 0, group.Get<int32_t>(u"m_ILinksNum") = 1;
+                    group.Get<int32_t>(u"m_OLinkFirst") = i * each, group.Get<int32_t>(u"m_OLinksNum") = each;
+                }
+            }
+            else if (step == "SeqAct_LinkPawnHealthToAnotherPawn")
+            {
+                if (ScriptObject* const shadow = there(u"SHGame.SHPawnShadowBase"))
+                    if (ScriptObject* const mind = there(u"SHGame.SHPlayerController"); mind && Pick(3))
+                        As<ScriptObject*>(set(*shadow, u"Controller")) = mind;
+                As<ScriptObject*>(set(op, u"m_Slave")) = Pick(8) ? (Pick(6) ? there(u"SHGame.SHPawnShadowBase") : person()) : thing();
+                As<ScriptObject*>(set(op, u"m_Master")) = Pick(8) ? person() : thing();
+                about([&] { return Pick(3) ? there(u"SHGame.SHPawnShadowBase") : person(); });
+            }
+        }
+
         template <typename S> void VaryDiary(ScriptObject& op, const S& set)
         {
             const auto field = [&]<typename T>(ScriptObject& o, const char16_t* name, T value) {
@@ -9852,8 +10000,9 @@ namespace
             }
             if (one_of({ "SeqAct_AddTip", "SeqAct_AddNote", "SeqAct_AddMystery", "SeqAct_InsertMapToDiary", "SeqAct_SetDiaryEnabled", "SeqAct_Subtitle" }))
                 VaryDiary(op, set);
-            if (one_of({ "SeqAct_UnlockCollectibleItem", "SeqCond_IsCollectibleItemUnlocked", "SeqAct_SetProfileSettingsValue" }))
+            if (one_of({ "SeqAct_UnlockCollectibleItem", "SeqCond_IsCollectibleItemUnlocked", "SeqAct_SetProfileSettingsValue", "SeqAct_GetProfileSettingsValue" }))
                 VaryDiary(op, set), VaryCollectibles(op, set);
+            VarySmallStep(op, step, set, live, about, thing);
             if (one_of({ "SeqAct_ToggleSceneRain", "SeqAct_ToggleWeatherSystem" }))
             {
                 const auto real = [&](float most) { return float(Pick(1001)) * 0.001f * most; };

@@ -31,15 +31,6 @@ namespace Native
         constexpr uint8_t kNone = 0, kFalling = 2;                           // of Actor.EPhysics
         constexpr uint8_t kSimulatedProxy = 1, kAutonomousProxy = 2, kAuthority = 3; // of Actor.ENetRole
 
-        bool HasState(ScriptMachine& m, ScriptObject& body, uint32_t which) // 82C1A710
-        {
-            struct Bits
-            {
-                uint32_t high, low;
-            };
-            const Bits bits = Field<Bits>(m, body, u"m_PawnState");
-            return ((uint64_t(bits.high) << 32 | bits.low) >> which & 1) != 0;
-        }
 
         // 82AE0480, 82AE0590: whether the player looks into the bag
         bool IsBagOpen(ScriptMachine& m, EngineState& state, ScriptObject& game)

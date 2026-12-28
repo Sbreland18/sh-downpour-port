@@ -61,8 +61,18 @@ namespace Native
             return true;
         }
 
-        // 82A64540
-        void ChangeByName(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        // 82A5A578: a fraction among them; -1 if there is none
+        float PlayerFraction(ScriptMachine& m, ScriptObject* settings, int32_t which)
+        {
+            const std::optional<Place> place = settings ? Find(m, *settings, which) : std::nullopt; // 828FDBF8
+            if (!place || place->kind.Get<uint8_t>(u"MappingType") != kRaw)
+                return -1.0f;
+            const Members value = place->one.Inside(u"Data");
+            return value.Get<uint8_t>(u"Type") == kFraction ? std::bit_cast<float>(value.Get<int32_t>(u"Value1")) : 0.0f;
+        }
+
+        // 82A64540, 82A64450: between a setting and the variable at a step's link
+        void ExchangeByName(ScriptMachine& m, EngineState& state, ScriptObject& op, bool change)
         {
             ScriptObject* const settings = SettingsOfPlayer(m, state);
             int32_t which = -1;
@@ -88,9 +98,21 @@ namespace Native
             if (value && which != -1)
             {
                 if (As(m, value, u"Engine.SeqVar_Float"))
-                    ChangeSetting(m, *settings, which, Field<float>(m, *value, u"FloatValue"));
+                {
+                    float& number = Field<float>(m, *value, u"FloatValue");
+                    if (change)
+                        ChangeSetting(m, *settings, which, number);
+                    else
+                        number = PlayerFraction(m, settings, which);
+                }
                 else if (As(m, value, u"Engine.SeqVar_Int"))
-                    ChangeSetting(m, *settings, which, Field<int32_t>(m, *value, u"IntValue"));
+                {
+                    int32_t& number = Field<int32_t>(m, *value, u"IntValue");
+                    if (change)
+                        ChangeSetting(m, *settings, which, number);
+                    else
+                        number = PlayerSetting(m, state, which);
+                }
             }
             CallTargets(m, state, op);
         }
@@ -146,9 +168,9 @@ namespace Native
 
     bool ActivateSettingStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
-        if (function != 0x82A64540)
+        if (function != 0x82A64540 && function != 0x82A64450)
             return false;
-        ChangeByName(m, state, op);
+        ExchangeByName(m, state, op, function == 0x82A64540);
         return true;
     }
 }

@@ -45,22 +45,6 @@ namespace Native
             return at == state.cameras.end() ? -1 : int32_t(at - state.cameras.begin());
         }
 
-        // 82BFA710, 82BFA610: an output of one of its groups, by their names
-        void FireNamedOf(ScriptMachine& m, ScriptObject& op, const std::u16string& group, const std::u16string& output)
-        {
-            const ScriptArray& groups = Field<ScriptArray>(m, op, u"Groups");
-            for (int32_t i = 0; i < groups.count; i++)
-            {
-                const Members one = InList(m, op, u"Groups", groups, i);
-                if (Folded(one.Get<std::u16string>(u"m_Name")) != Folded(group))
-                    continue;
-                const int32_t first = one.Get<int32_t>(u"m_OLinkFirst"), count = one.Get<int32_t>(u"m_OLinksNum");
-                for (int32_t k = first; k < first + count; k++)
-                    if (Folded(Output(m, op, k).Get<std::u16string>(u"LinkDesc")) == Folded(output))
-                        return FireIf(m, op, k);
-                return;
-            }
-        }
         // One of the first group's outputs: 0 when it shows, 1 when it is over
         void FireOf(ScriptMachine& m, ScriptObject& op, int32_t which)
         {
@@ -297,6 +281,22 @@ namespace Native
                 return;
             default: return;
             }
+        }
+    }
+
+    void FireNamedOf(ScriptMachine& m, ScriptObject& op, const std::u16string& group, const std::u16string& output)
+    {
+        const ScriptArray& groups = Field<ScriptArray>(m, op, u"Groups");
+        for (int32_t i = 0; i < groups.count; i++)
+        {
+            const Members one = InList(m, op, u"Groups", groups, i);
+            if (Folded(one.Get<std::u16string>(u"m_Name")) != Folded(group))
+                continue;
+            const int32_t first = one.Get<int32_t>(u"m_OLinkFirst"), count = one.Get<int32_t>(u"m_OLinksNum");
+            for (int32_t k = first; k < first + count; k++)
+                if (Folded(Output(m, op, k).Get<std::u16string>(u"LinkDesc")) == Folded(output))
+                    return FireIf(m, op, k);
+            return;
         }
     }
 
