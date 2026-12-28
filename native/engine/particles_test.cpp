@@ -534,7 +534,7 @@ namespace
         s.at(effect, u"Scale3D") = { 1, 2, 3 }, s.real(effect, u"Scale") = 2;
         ScriptObject& owner = s.actor();
         s.real(owner, u"DrawScale") = 3, s.at(owner, u"DrawScale3D") = { 1, 1, 2 };
-        const Vector whole{ 6, 12, 36 }, own{ 2, 4, 6 }; // how large the effect is with its owner, and without
+        // The effect is as large as { 6, 12, 36 } with its owner, and as { 2, 4, 6 } without.
         uint32_t seed = 0;
         const auto begin = [&] { seed = s.state.light_seed; };
         const auto draw = [&] { return NextFraction(seed); };
