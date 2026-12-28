@@ -3,6 +3,7 @@
 
 #include "things_people.h"
 
+#include "player_turn.h"
 #include "solid_bodies.h"
 #include "solid_world.h"
 
@@ -431,6 +432,262 @@ namespace
             Expect(PutDown(machine, p.state, *h.hands, u"pipe") && Near(vector(*falls[1].what, u"Location"), { own.x + 65.567f, own.y + 65.567f, own.z + 37.437f }, 0.05f) && Field<Rotator>(machine, *falls[1].what, u"Rotation").yaw == 8192 && in(*h.bag, u"m_Hidden") == &axe && slots(h) == 0, "or before the person");
         }
 
+        // ---- An actor goes where its body falls ----
+
+        auto body_of(Person& p, ScriptObject& mesh, int32_t i) { return BodyOf(machine, p.state, slot_of(*in(mesh, u"PhysicsAssetInstance"), u"Bodies", i)); }
+
+        void Follows(Person& p, ScriptObject& one, ScriptObject& mesh)
+        {
+            SolidWorld& solid = p.state.solid->world;
+            ScriptObject &bones = *in(mesh, u"PhysicsAssetInstance"), &main = *slot_of(bones, u"Bodies"), &info = *p.info;
+            const SolidWorld::Id id = body_of(p, mesh, 0);
+            int32_t out = 0;
+            bool still_there = true;
+            machine.Register(u"Engine.Actor.FellOutOfWorld", [&](NativeCall& call) {
+                out += call.Get<ScriptObject*>(0) == in(info, u"KillZDamageType") ? 1 : 100;
+                if (!still_there)
+                    yes(one, u"bDeleteMe") = true;
+            });
+            in(info, u"KillZDamageType") = kind(u"SHGame.SHPickup"), in(one, u"WorldInfo") = &info, byte(one, u"Physics") = 10, yes(one, u"bIsMoving") = false;
+            const auto is_at = [&](const Vector& where) { return Near(vector(one, u"Location"), where, 0.01f); };
+            const auto goes = [&](const Vector& where, const Vector& speed = {}, const Vector& spin = {}) {
+                solid.Put(id, Matrix::FromRotationAndOrigin({ 0, 5000, 0 }, where)), solid.SetVelocity(id, speed, spin), FollowBody(machine, p.state, one);
+            };
+            // The body is 50 away from the pickup, whose place is that of its mesh
+            vector(one, u"Location") = { 200, 0, 60 }, Field<Rotator>(machine, one, u"Rotation") = {}, put_at(*in(one, u"m_Item"), { 200, 0, 60 }), vector(main, u"Velocity") = { 7, 8, 9 };
+            goes({ 230, 10, 90 }, { 100, 20, 30 }, { 1, 2, 3 });
+            Expect(is_at({ 230, 10, 90 }) && yes(one, u"bIsMoving") && Field<Rotator>(machine, one, u"Rotation") == Rotator{}, "it goes where the first body is, but does not turn");
+            Expect(Near(vector(one, u"Velocity"), { 100, 20, 30 }) && Near(vector(one, u"AngularVelocity"), { 1, 2, 3 }) && Near(vector(main, u"Velocity"), { 100, 20, 30 }) && vector(main, u"PreviousVelocity") == Vector{ 7, 8, 9 }, "as quickly");
+            const auto settle = [&](const Vector& where) { vector(one, u"Location") = where, put_at(*in(one, u"m_Item"), where); };
+            settle({ 230, 10, 90 }), goes({ 230.005f, 10.005f, 90.005f });
+            const bool almost = vector(one, u"Location") == Vector{ 230, 10, 90 } && !yes(one, u"bIsMoving");
+            goes({ 230.005f, 10.005f, 90.005f });
+            Expect(almost && !yes(one, u"bIsMoving") && vector(one, u"Location") == Vector{ 230, 10, 90 }, "it lies still when that is hardly another place");
+            bool all = true;
+            for (const Vector& by : { Vector{ 0.02f, 0, 0 }, Vector{ 0, 0.02f, 0 }, Vector{ 0, 0, 0.02f } })
+                settle({ 230, 10, 90 }), yes(one, u"bIsMoving") = false, goes(vector(one, u"Location") + by), all = all && yes(one, u"bIsMoving") && !(vector(one, u"Location") == Vector{ 230, 10, 90 });
+            settle({ 230, 10, 90 }), yes(one, u"bIsMoving") = false, yes(one, u"bAlwaysEncroachCheck") = true, goes({ 230, 10, 90 });
+            Expect(all && yes(one, u"bIsMoving"), "else it moves, or if it always looks for what is there");
+            yes(one, u"bAlwaysEncroachCheck") = false;
+            Field<Rotator>(machine, one, u"Rotation").yaw = 16384, vector(one, u"Location") = { 230, 10, 90 }, Field<Matrix>(machine, mesh, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { 230, 10, 90 });
+            goes({ 230, 10, 90 });
+            Expect(std::abs(Field<Rotator>(machine, one, u"Rotation").yaw - 16384) < 2 && !yes(one, u"bIsMoving"), "it stays turned as it is to its mesh");
+            Field<Rotator>(machine, one, u"Rotation") = {}, vector(one, u"Location") = { 230, 10, 90 }, Field<Matrix>(machine, mesh, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { 240, 10, 90 });
+            goes({ 300, 10, 90 });
+            Expect(is_at({ 290, 10, 90 }), "and as far from it");
+
+            // Out of the level
+            settle({ 230, 10, 90 }), out = 0;
+            ScriptObject& wall = thing(p, u"Engine.Actor", { 330, 10, 90 }, 10, 50);
+            blocks(wall, true), yes(wall, u"bWorldGeometry") = true;
+            goes({ 400, 10, 90 });
+            const bool unasked = out == 0 && is_at({ 400, 10, 90 });
+            settle({ 230, 10, 90 }), yes(one, u"bPhysRigidBodyOutOfWorldCheck") = true, goes({ 250, 10, 90 });
+            const bool free_way = out == 0 && is_at({ 250, 10, 90 });
+            settle({ 230, 10, 90 }), goes({ 400, 10, 90 });
+            const bool hears = out == 1 && is_at({ 400, 10, 90 });
+            settle({ 230, 10, 90 }), still_there = false, goes({ 400, 10, 90 });
+            Expect(unasked && free_way && hears && out == 2 && is_at({ 230, 10, 90 }), "through a wall it leaves the world");
+            yes(one, u"bDeleteMe") = yes(one, u"bPhysRigidBodyOutOfWorldCheck") = false, still_there = true, out = 0;
+            settle({ 230, 10, -5001 }), goes({ 0, 0, 0 });
+            const bool below = out == 1 && is_at({});
+            settle({ 230, 10, -5001 }), still_there = false, goes({ 0, 0, 0 });
+            Expect(below && out == 2 && is_at({ 230, 10, -5001 }), "and below it");
+            yes(one, u"bDeleteMe") = false, still_there = true, settle({ 230, 10, 90 }), byte(one, u"Physics") = 0, goes({ 100, 0, 0 });
+            Expect(is_at({ 230, 10, 90 }), "it stays if it does not fall");
+            byte(one, u"Physics") = 10;
+
+            // Those that do not follow
+            const auto gives = [&](const Vector& speed) {
+                vector(one, u"Velocity") = { 1, 1, 1 }, vector(one, u"AngularVelocity") = { 2, 2, 2 }, goes({ 100, 0, 0 });
+                return is_at({ 230, 10, 90 }) && vector(one, u"Velocity") == speed;
+            };
+            yes(mesh, u"bSyncActorLocationToRootRigidBody") = false;
+            const bool none = gives({}) && vector(one, u"AngularVelocity") == Vector{};
+            yes(mesh, u"bSyncActorLocationToRootRigidBody") = true, count(bones, u"RootBodyIndex") = -1;
+            const bool no_first = gives({ 1, 1, 1 });
+            count(bones, u"RootBodyIndex") = 0, in(mesh, u"PhysicsAssetInstance") = nullptr, vector(one, u"Velocity") = { 1, 1, 1 }, FollowBody(machine, p.state, one);
+            const bool no_bones = is_at({ 230, 10, 90 }) && vector(one, u"Velocity") == Vector{ 1, 1, 1 };
+            in(mesh, u"PhysicsAssetInstance") = &bones, in(one, u"CollisionComponent") = nullptr;
+            const bool no_mesh = gives({ 1, 1, 1 });
+            in(one, u"CollisionComponent") = &mesh, HoldBones(machine, p.state, mesh, true), solid.Put(id, Matrix::FromRotationAndOrigin({}, { 260, 10, 90 })), FollowBody(machine, p.state, one);
+            Expect(none && no_first && no_bones && no_mesh && is_at({ 260, 10, 90 }) && vector(one, u"Velocity") == Vector{}, "a held one is followed without speed; without a body nothing is");
+            HoldBones(machine, p.state, mesh, false);
+            // One body for all of it: the pickup turns with it
+            count(mesh, u"bUseSingleBodyPhysics") = 1, in(mesh, u"BodyInstance") = &main, settle({ 230, 10, 90 }), goes({ 250, 10, 90 });
+            const bool whole = is_at({ 250, 10, 90 }) && std::abs(Field<Rotator>(machine, one, u"Rotation").yaw - 5000) < 3;
+            in(mesh, u"BodyInstance") = nullptr, FollowBody(machine, p.state, one);
+            Expect(whole && is_at({ 250, 10, 90 }), "with a single body it turns, too");
+            count(mesh, u"bUseSingleBodyPhysics") = 0, Field<Rotator>(machine, one, u"Rotation") = {}, settle({ 230, 10, 90 });
+        }
+
+        // ---- What pulls on bodies ----
+
+        void Pulls(Person& p, ScriptObject& one, ScriptObject& mesh)
+        {
+            SolidWorld& solid = p.state.solid->world;
+            ScriptObject &info = *p.info, &water = make(u"Engine.PhysicsVolume"), &first = *slot_of(*in(mesh, u"PhysicsAssetInstance"), u"Bodies"), &second = *slot_of(*in(mesh, u"PhysicsAssetInstance"), u"Bodies", 1);
+            const SolidWorld::Id id = body_of(p, mesh, 0), other = body_of(p, mesh, 1);
+            const float mass = solid.MassOf(id);
+            real(info, u"RBPhysicsGravityScaling") = 2, real(first, u"CustomGravityFactor") = real(second, u"CustomGravityFactor") = 1; // -2000
+            in(one, u"PhysicsVolume") = in(info, u"PhysicsVolume") = &water, real(water, u"MaxDampingForce") = 1.0e6f;
+            const auto after = [&](const Vector& before, float seconds = 0.1f) {
+                solid.SetVelocity(id, before, {}), solid.SetVelocity(other, before, {}), PullBody(machine, p.state, one, seconds);
+                return solid.VelocityOf(id);
+            };
+            const bool nothing = Near(after({ 10, 20, 30 }), { 10, 20, 30 }, 0.001f);
+            real(first, u"CustomGravityFactor") = 1.5f;
+            const bool more = Near(after({ 10, 20, 30 }), { 10, 20, -70 }, 0.01f) && Near(solid.VelocityOf(other), { 10, 20, 30 }, 0.001f);
+            real(first, u"CustomGravityFactor") = 0;
+            Expect(nothing && more && Near(after({ 10, 20, 30 }), { 10, 20, 230 }, 0.02f), "a gravity of its own");
+            solid.Wake(id, false), PullBody(machine, p.state, one, 0.1f);
+            Expect(!solid.IsAwake(id), "does not wake it");
+            real(first, u"CustomGravityFactor") = 1, real(water, u"RigidBodyDamping") = -3;
+            const bool never = Near(after({ 100, 0, 0 }), { 100, 0, 0 }, 0.001f);
+            real(water, u"RigidBodyDamping") = 0.25f;
+            const bool little = Near(after({ 100, 0, 0 }), { 97.5f, 0, 0 }, 0.001f);
+            real(water, u"RigidBodyDamping") = 2;
+            const bool slower = Near(after({ 100, 50, -20 }), { 80, 40, -16 }, 0.01f) && Near(solid.VelocityOf(other), { 80, 40, -16 }, 0.01f);
+            vector(water, u"ZoneVelocity") = { 200, 0, 10 };
+            Expect(never && little && slower && Near(after({ 100, 50, -20 }), { 120, 40, -14 }, 0.01f), "water slows it down to its own speed");
+            real(first, u"CustomGravityFactor") = 1.5f;
+            Expect(Near(after({ 100, 50, -20 }), { 120, 40, -114 }, 0.02f), "both, from the speed before");
+            real(first, u"CustomGravityFactor") = 1, vector(water, u"ZoneVelocity") = {}, real(water, u"MaxDampingForce") = 3 * mass; // 150 a second: metres
+            const Vector slow = after({ 200, 100, -200 }); // the force would be four times as much
+            Expect(Near(slow, { 190, 95, -190 }, 0.02f), "with so much force at most");
+            real(water, u"MaxDampingForce") = 1.0e6f, solid.Wake(id, false), solid.SetVelocity(id, { 100, 0, 0 }, {});
+            PullBody(machine, p.state, one, 0.1f);
+            const bool awake = solid.IsAwake(id);
+            solid.SetVelocity(id, {}, {}), solid.Wake(id, false), PullBody(machine, p.state, one, 0.1f);
+            Expect(awake && !solid.IsAwake(id), "what lies in still water sleeps on");
+
+            in(water, u"BrushComponent") = &make(u"Engine.PrimitiveComponent");
+            const bool parts_no = !fails([&] { after({ 1, 0, 0 }); }, "some bones");
+            yes(mesh, u"bPerBoneVolumeEffects") = true;
+            const bool parts = fails([&] { after({ 1, 0, 0 }); }, "some bones");
+            yes(mesh, u"bPerBoneVolumeEffects") = false, in(water, u"BrushComponent") = nullptr;
+            HoldBones(machine, p.state, mesh, true), PullBody(machine, p.state, one, 0.1f), HoldBones(machine, p.state, mesh, false);
+            Expect(parts_no && parts, "bones that are in it, and those that are not");
+            count(mesh, u"bUseSingleBodyPhysics") = 1, in(mesh, u"BodyInstance") = &first;
+            const bool single = Near(after({ 100, 50, -20 }), { 80, 40, -16 }, 0.01f) && Near(solid.VelocityOf(other), { 100, 50, -20 }, 0.01f);
+            in(mesh, u"BodyInstance") = nullptr;
+            const bool without = Near(after({ 100, 0, 0 }), { 100, 0, 0 }, 0.01f);
+            count(mesh, u"bUseSingleBodyPhysics") = 0, in(one, u"CollisionComponent") = nullptr;
+            Expect(single && without && Near(after({ 100, 0, 0 }), { 100, 0, 0 }, 0.01f), "a single body, or none");
+            in(one, u"CollisionComponent") = &mesh, in(one, u"PhysicsVolume") = nullptr, real(first, u"CustomGravityFactor") = 1.5f;
+            const bool nowhere = Near(after({ 100, 0, 0 }), { 100, 0, -100 }, 0.02f);
+            in(one, u"PhysicsVolume") = &water, real(first, u"CustomGravityFactor") = 1;
+            Expect(nowhere, "there may be no volume");
+            // Both parts of a frame
+            const auto frame = [&](bool leaves) {
+                vector(one, u"Location") = { 230, 10, 90 }, put_at(*in(one, u"m_Item"), { 230, 10, 90 }), yes(one, u"bDeleteMe") = leaves;
+                solid.Put(id, Matrix::FromRotationAndOrigin({}, { 260, 10, 90 })), solid.SetVelocity(id, { 100, 0, 0 }, {}), MoveWithBody(machine, p.state, one, 0.1f);
+                yes(one, u"bDeleteMe") = false;
+                return std::pair(vector(one, u"Location").x, solid.VelocityOf(id).x);
+            };
+            const auto [there, slowed] = frame(false);
+            const auto [stays, quick] = frame(true);
+            Expect(std::fabs(there - 260) < 0.01f && std::fabs(slowed - 80) < 0.01f && stays == 230 && std::fabs(quick - 100) < 0.01f, "it follows and is pulled, unless it is about to go");
+            byte(one, u"Physics") = 10, solid.SetVelocity(id, { 100, 0, 0 }, {}), PerformPhysics(machine, p.state, one, 0.1f);
+            Field<Rotator>(machine, one, u"RotationRate").yaw = 0x30000;
+            const bool round = !fails([&] { PerformPhysics(machine, p.state, one, 0.1f); }, "turns by itself");
+            Field<Rotator>(machine, one, u"RotationRate").yaw = 5;
+            Expect(std::fabs(solid.VelocityOf(id).x - 64) < 0.01f && round && fails([&] { PerformPhysics(machine, p.state, one, 0.1f); }, "turns by itself"), "this is its way to move");
+            Field<Rotator>(machine, one, u"RotationRate") = {}, in(one, u"PhysicsVolume") = in(info, u"PhysicsVolume") = &info;
+        }
+
+        // ---- Pushes from scripts ----
+
+        void Pushes(Person& p, ScriptObject& mesh)
+        {
+            SolidWorld& solid = p.state.solid->world;
+            ScriptObject& bones = *in(mesh, u"PhysicsAssetInstance");
+            const SolidWorld::Id first = body_of(p, mesh, 0), second = body_of(p, mesh, 1);
+            const float mass = solid.MassOf(first), its = solid.MassOf(second);
+            const auto push = [&](const Vector& by, const Vector& where = {}, ScriptName bone = {}, bool speed = false) {
+                for (const SolidWorld::Id id : { first, second })
+                    solid.SetVelocity(id, {}, {}), solid.Wake(id, false);
+                machine.Tell(mesh, u"AddImpulse", by, where, bone, speed);
+            };
+            push({ 10 * mass, 0, 0 });
+            const bool plain = Near(solid.VelocityOf(first), { 10, 0, 0 }, 0.001f) && solid.SpinOf(first) == Vector{} && solid.IsAwake(first) && !solid.IsAwake(second);
+            push({ 10, 0, 0 }, {}, {}, true);
+            const bool quick = Near(solid.VelocityOf(first), { 10, 0, 0 }, 0.001f);
+            push({ 10 * its, 0, 0 }, {}, name(u"root"));
+            const bool named_one = Near(solid.VelocityOf(second), { 10, 0, 0 }, 0.001f) && solid.VelocityOf(first) == Vector{};
+            push({ 10, 0, 0 }, {}, name(u"nobody"));
+            Expect(plain && quick && named_one && solid.VelocityOf(first) == Vector{} && solid.VelocityOf(second) == Vector{}, "a push, on the first body or that of a bone");
+            const Vector middle = solid.CentreOf(first);
+            push({ mass, 0, 0 }, middle + Vector{ 0, 10, 0 });
+            const Vector turns = solid.SpinOf(first);
+            bool each = turns.z < 0 && Near(solid.VelocityOf(first), { 1, 0, 0 }, 0.01f);
+            solid.Put(first, Matrix::FromRotationAndOrigin({}, { 0, 0, 0 })); // so that two of the numbers can be 0
+            for (const Vector& where : { Vector{ 5, 0, 0 }, Vector{ 0, 5, 0 }, Vector{ 0, 0, 5 } })
+                push({ 2 * mass, 3 * mass, 5 * mass }, solid.CentreOf(first) + where), each = each && !Near(solid.SpinOf(first), {}, 0.001f);
+            Expect(each && fails([&] { push({ 1, 0, 0 }, { 1, 2, 3 }, {}, true); }, "one place"), "at a place it turns the body");
+            yes(mesh, u"bEnableClothSimulation") = true, push({ 1, 0, 0 });
+            const bool cloth = fails([&] { push({ 1, 0, 0 }, { 1, 0, 0 }); }, "cloth");
+            yes(mesh, u"bEnableClothSimulation") = false, yes(mesh, u"bEnableSoftBodySimulation") = true;
+            Expect(cloth && fails([&] { push({ 1, 0, 0 }, { 0, 0, 1 }); }, "cloth") && fails([&] { push({ 1, 0, 0 }, { 0, 1, 0 }); }, "cloth"), "cloth is not written");
+            yes(mesh, u"bEnableSoftBodySimulation") = false;
+            HoldBones(machine, p.state, mesh, true), push({ 10, 0, 0 });
+            ScriptObject* const asset = std::exchange(in(mesh, u"PhysicsAsset"), nullptr);
+            const bool no_asset = fails([&] { push({ 1, 0, 0 }, {}, name(u"root")); }, "without an asset");
+            in(mesh, u"PhysicsAsset") = asset, in(mesh, u"PhysicsAssetInstance") = nullptr, in(mesh, u"BodyInstance") = slot_of(bones, u"Bodies", 1), HoldBody(machine, p.state, mesh, true);
+            in(mesh, u"PhysicsAssetInstance") = &bones, HoldBones(machine, p.state, mesh, false), in(mesh, u"PhysicsAssetInstance") = nullptr, push({ 10 * its, 0, 0 });
+            const bool single = Near(solid.VelocityOf(second), { 10, 0, 0 }, 0.001f);
+            in(mesh, u"BodyInstance") = nullptr, push({ 10, 0, 0 }), in(mesh, u"PhysicsAssetInstance") = &bones;
+            Expect(no_asset && single, "a mesh with one body");
+        }
+
+        // ---- What they do by themselves ----
+
+        void EachFrame(Person& p, ScriptObject& one, ScriptObject& mesh)
+        {
+            SolidWorld& solid = p.state.solid->world;
+            const SolidWorld::Id id = body_of(p, mesh, 0), other = body_of(p, mesh, 1);
+            const auto ticks = [&](ScriptObject& o) { TickSpecial(machine, p.state, o, 0.25f); };
+            bool& was = yes(one, u"bRigidBodyWasAwake");
+            solid.SetVelocity(id, { 1, 0, 0 }, {}), solid.Wake(id, true), was = false, ticks(one);
+            const bool not_asked = !was;
+            yes(one, u"bCallRigidBodyWakeEvents") = true, ticks(one);
+            const bool wakes = was;
+            solid.Wake(id, false), solid.Wake(other, false), ticks(one);
+            const bool sleeps = !was;
+            in(one, u"CollisionComponent") = nullptr, was = true, ticks(one), in(one, u"CollisionComponent") = &mesh;
+            Expect(not_asked && wakes && sleeps && was, "a body falls asleep and wakes");
+            yes(one, u"bCallRigidBodyWakeEvents") = was = false;
+            ScriptObject* const item = std::exchange(in(one, u"m_Item"), &make(u"SHGame.SHInventory_GadgetLighter"));
+            const bool lamp = fails([&] { ticks(one); }, "a light or a radio");
+            in(one, u"m_Item") = nullptr;
+            Expect(lamp && fails([&] { ticks(one); }, "without a thing"), "a thing that does something each frame");
+            in(one, u"m_Item") = item;
+
+            // One that its level takes away
+            ScriptObject& gone = make(u"SHGame.SHPickup");
+            const auto stays = [&](ScriptObject& o) { ticks(o); return !yes(o, u"bDeleteMe"); };
+            in(gone, u"m_Item") = item, yes(gone, u"m_LevelRemoved") = false, byte(gone, u"Role") = 3, p.state.levels[0].actors.push_back(&gone);
+            const bool there = stays(gone);
+            yes(gone, u"m_LevelRemoved") = true;
+            Expect(there && !stays(gone) && !yes(gone, u"m_LevelRemoved") && stays(one), "it goes with its level");
+            yes(gone, u"m_LevelRemoved") = true, ticks(gone);
+
+            // A part of a weapon that broke
+            byte(*machine.DefaultObject(kind(u"SHGame.SHSimplePhysObject")), u"Role") = 3;
+            const auto piece = [&](float life, float falls_for) -> ScriptObject& {
+                ScriptObject& o = make(u"SHGame.SHSimplePhysObject");
+                p.state.levels[0].actors.push_back(&o), byte(o, u"Role") = 3, real(o, u"m_LifeTime") = life, real(o, u"m_PhysTime") = falls_for;
+                return o;
+            };
+            ScriptObject &part = piece(0.5f, 1), &old = piece(0.25f, 0.25f), &ever = piece(0, 0), &lies = piece(1, 0.25f), &leaves = piece(0.25f, 1);
+            const bool lives = stays(part) && real(part, u"m_LifeTime") == 0.25f && real(part, u"m_PhysTime") == 0.75f, ends = !stays(part) && real(part, u"m_PhysTime") == 0.75f;
+            yes(leaves, u"bPendingDelete") = true;
+            Expect(lives && ends && !stays(old) && stays(ever) && stays(leaves) && real(leaves, u"m_LifeTime") == 0.25f && real(leaves, u"m_PhysTime") == 0.75f, "a part is there for some time");
+            Expect(fails([&] { ticks(lies); }, "DisablePhysics") && real(lies, u"m_LifeTime") == 0.75f && real(lies, u"m_PhysTime") == 0, "and falls for some");
+            ticks(lies);
+            Expect(real(lies, u"m_LifeTime") == 0.5f, "once");
+        }
+
         // ---- Its solid bodies ----
 
         void Solid()
@@ -539,6 +796,8 @@ namespace
             const bool all_held = !solid().IsFree(id(0)) && !solid().IsFree(id(1));
             machine.Tell(bones, u"SetAllBodiesFixed", false);
             Expect(all_held && solid().IsFree(id(0)) && solid().IsFree(id(1)), "scripts hold them");
+            ResizeArray(ElementOf(machine, one, u"Components"), list(one, u"Components"), 1), in(mesh, u"LightEnvironment") = nullptr; // light is tested elsewhere
+            Follows(p, one, mesh), Pulls(p, one, mesh), Pushes(p, mesh), EachFrame(p, one, mesh);
             put(bones, u"Constraints", &make(u"Engine.RB_ConstraintInstance")), machine.Tell(bones, u"SetAllBodiesFixed", true);
             Expect(!solid().IsFree(id(0)) && fails([&] { machine.Tell(bones, u"SetAllBodiesFixed", false); }, "fall freely"), "or let them go without joints");
             ResizeArray(ElementOf(machine, bones, u"Constraints"), list(bones, u"Constraints"), 0);

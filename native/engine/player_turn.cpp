@@ -183,7 +183,7 @@ namespace Native
                 if (ScriptObject* seen = Field<ScriptObject*>(m, controller, u"ViewTarget"); seen && seen != Field<ScriptObject*>(m, controller, u"Pawn") && Is(m, *seen, u"Engine.Pawn"))
                     FollowView(m, controller, *seen, seconds);
                 if (!Gone(m, controller))
-                    TickSpecial(m, controller, seconds);
+                    TickSpecial(m, state, controller, seconds);
             }
             if (Field<uint8_t>(m, controller, u"Role") != kAuthority)
                 return;

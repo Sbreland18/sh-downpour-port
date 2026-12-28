@@ -3048,11 +3048,26 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Actors that go where their solid body falls"
+state = "verified"
+files = ["engine/body_moves.cpp", "engine/actor_tick.cpp"]
+test = "native_pickups"
+functions = [
+    "82772A28", # the way to move of what falls as a solid body
+    "82771DE0", # it goes where its body is
+    "82772470", # a gravity of its own, and water that slows it
+    "82A77DC0", # the gravity of a volume for solid bodies
+    "82C33708", # what a pickup does by itself every frame
+    "82C3DDB0", # what a part of a broken weapon does
+]
+
+[[subsystem]]
 name = "Solid bodies: pushes, and what slows bodies down"
 state = "verified"
 files = ["engine/solid_bodies.cpp", "engine/solid_world.cpp"]
 test = "native_pickups"
 functions = [
+    "8278EDB8", # a push from a script
     "82AFC160", # how fast the bodies of a mesh slow down
     "82795640", # a push on a mesh with bones
     "8278EC50", # on a component with one body

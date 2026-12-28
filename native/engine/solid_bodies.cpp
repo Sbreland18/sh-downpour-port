@@ -933,17 +933,39 @@ namespace Native
         });
     }
 
-    void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& push)
+    void PushBodyAt(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& push, const Vector& place, ScriptName bone, bool speed)
     {
         ScriptObject* body = Field<ScriptObject*>(m, c, u"BodyInstance"); // function 524, 8278FF38
         if (ScriptObject* const bones = Is(m, c, u"Engine.SkeletalMeshComponent") ? Field<ScriptObject*>(m, c, u"PhysicsAssetInstance") : nullptr)
-            body = ObjectAt(Field<ScriptArray>(m, *bones, u"Bodies"), Field<int32_t>(m, *bones, u"RootBodyIndex"));
+        {
+            int32_t at = Field<int32_t>(m, *bones, u"RootBodyIndex");
+            if (!(bone == ScriptName{}))
+            {
+                ScriptObject* const asset = Field<ScriptObject*>(m, c, u"PhysicsAsset"); // 8277A408
+                if (!asset)
+                    throw ScriptError("the body of a bone without an asset that has it");
+                const ScriptArray& setups = Field<ScriptArray>(m, *asset, u"BodySetup");
+                for (at = setups.count - 1; at >= 0; at--)
+                    if (ScriptObject* const one = ObjectAt(setups, at); one && Field<ScriptName>(m, *one, u"BoneName") == bone)
+                        break;
+            }
+            body = ObjectAt(Field<ScriptArray>(m, *bones, u"Bodies"), at);
+        }
+        const bool centre = place.x == 0.0f && place.y == 0.0f && place.z == 0.0f;
         const SolidWorld::Id id = body ? BodyOf(m, state, body) : 0;
-        if (!id || !BodiesIn(state).world.IsFree(id))
-            return;
-        BodiesIn(state).world.Push(id, push);
-        BodiesIn(state).world.Wake(id);
+        if (id && BodiesIn(state).world.IsFree(id))
+        {
+            SolidWorld& world = BodiesIn(state).world;
+            if (speed && !centre)
+                throw NotWritten("another speed for one place of a body");
+            const float by = speed ? world.MassOf(id) : 1.0f;
+            world.Push(id, { push.x * by, push.y * by, push.z * by }, centre ? std::nullopt : std::optional(place));
+            world.Wake(id);
+        }
+        if (Is(m, c, u"Engine.SkeletalMeshComponent") && !centre && (Field<bool>(m, c, u"bEnableClothSimulation") || Field<bool>(m, c, u"bEnableSoftBodySimulation")))
+            throw NotWritten("a push on cloth"); // only at a place
     }
+    void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& push) { PushBodyAt(m, state, c, push, {}, {}, false); }
 
     void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& c)
     {
@@ -1119,6 +1141,9 @@ namespace Native
     {
         machine.Register(u"Engine.PrimitiveComponent.SetRBLinearVelocity", [&state](NativeCall& call) { SetSpeed(call.machine, state, *call.self, call.Get<Vector>(0), call.Get<bool>(1)); }); // 8278E448
         machine.Register(u"Engine.PrimitiveComponent.SetRBAngularVelocity", [&state](NativeCall& call) { SetSpin(call.machine, state, *call.self, call.Get<Vector>(0), call.Get<bool>(1)); }); // 8278E5E0
+        machine.Register(u"Engine.PrimitiveComponent.AddImpulse", [&state](NativeCall& call) { // 8278EDB8
+            PushBodyAt(call.machine, state, *call.self, call.Get<Vector>(0), call.Get(1, Vector{}), call.Get(2, ScriptName{}), call.Get(3, false));
+        });
         machine.Register(u"Engine.PrimitiveComponent.SetNotifyRigidBodyCollision", [](NativeCall& call) { Field<bool>(call.machine, *call.self, u"bNotifyRigidBodyCollision") = call.Get<bool>(0); }); // 8278E050
         machine.Register(u"Engine.PrimitiveComponent.RigidBodyIsAwake", [&state](NativeCall& call) { // 8278EBB8
             if (!(call.Get<ScriptName>(0) == ScriptName{}) && !SingleBody(call.machine, *call.self))

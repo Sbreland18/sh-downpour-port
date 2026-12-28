@@ -46,9 +46,7 @@ namespace Native
         constexpr uint8_t kRigidBody = 10;
         if (Field<uint8_t>(m, o, u"Physics") != kRigidBody)
             return Gravity(m, state, volume ? *volume : world);
-        if (volume)
-            throw NotWritten("gravity of a volume for solid bodies");
-        const float gravity = Gravity(m, state, world);
+        const float gravity = Gravity(m, state, volume ? *volume : world); // function 916 of a volume, 82A77DC0
         return gravity * Field<float>(m, *Field<ScriptObject*>(m, o, u"WorldInfo"), u"RBPhysicsGravityScaling");
     }
 

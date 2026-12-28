@@ -11,7 +11,7 @@ namespace Native
     // Functions 448, 456 and what follows them for any actor, and only the last two
     bool TickAsActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // 82606E68
     void RunTimers(ScriptMachine& m, ScriptObject& actor, float seconds);                       // 82607A20
-    void TickSpecial(ScriptMachine& m, ScriptObject& actor, float seconds);                     // function 456
+    void TickSpecial(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // function 456
 
     void TickHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, float seconds); // 82AF1168: what somebody does with the things in the hands goes on
 
