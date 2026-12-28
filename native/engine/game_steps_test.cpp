@@ -607,7 +607,7 @@ namespace
 
             ScriptObject &wind = step(u"SHGame.Step_Wind"), &game = make(u"SHGame.SHGameInfo"), &effects = make(u"SHGame.GameEffects");
             in(*p.info, u"Game") = &game, real(wind, u"WindStrength") = 0.75f;
-            Expect(fails([&] { runs(p, wind, kWind); }, "missing"), "the wind needs the game's effects");
+            Expect(fails([&] { runs(p, wind, kWind); }, "without its effects"), "the wind needs the game's effects");
             in(game, u"SHSpecialEffects") = &effects, more(effects, u"GlobalParameterValues"), more(effects, u"GlobalParameterValues");
             Expect(fails([&] { runs(p, wind, kWind); }, "for all materials"), "and their numbers");
             using Four = std::array<float, 4>;

@@ -183,7 +183,7 @@ namespace
         Types t{ m, build, anything };
         std::vector<Member> of_mind{ One("m_BrainWrapper", anything) };
         m.PutName(m.Data(build.AddClass("SHAIController", m.Import("OurGameAI", "AIControllerBase"), of_mind, {}, 0, "None", 0, { m.Import("SHGame", "SHCommonAIControllerInterface") }).defaults), "None");
-        t.Class("SHAIManager", anything, { Flag("m_MainAIObjectConstructor"), t.Things("m_PooledObjects"), t.Things("m_ObjectPool"), t.Things("m_ObjectAgents") });
+        t.Class("SHAIManager", anything, { One("m_Services", anything), Flag("m_MainAIObjectConstructor"), t.Things("m_PooledObjects"), t.Things("m_ObjectPool"), t.Things("m_ObjectAgents") });
         t.Class("AIBrainWrapper", base, { One("m_Services", anything) });
         const int32_t service = t.Class("Service", base, {});
         t.Class("AIServiceScriptControl", service, { t.Things("m_NewRequests") });
@@ -271,7 +271,7 @@ int main()
             {
                 what();
             }
-            catch (const NotWritten&)
+            catch (const std::exception&) // NotWritten or ScriptError
             {
                 return true;
             }
@@ -410,6 +410,12 @@ int main()
             ScriptObject &memory = serves(u"SHGameAI.SHAIServiceMemoryBase"), *noted = give(order(u"SetMaximalSpeed"), monster);
             GiveOrder(machine, *monster, *noted);
             Expect(list(memory, u"m_NewRequests").count == 1 && Steps::At(list(memory, u"m_NewRequests"), 0) == noted && byte(*noted, u"m_Status") == 0, "what is to be remembered goes to the memory, once");
+            Expect(refused([&] { RememberForAll(machine, state, u"AI_WeatherLevel", 3); }), "a manager without services");
+            in(manager, u"m_Services") = &services, RememberForAll(machine, state, u"AI_WeatherLevel", 3);
+            const ScriptArray& known = list(memory, u"m_NewRequests");
+            Expect(known.count == 2 && named(*Steps::At(known, 1), u"m_IndexToInsert") == u"AI_WeatherLevel" && real(*in(*Steps::At(known, 1), u"m_ObjectToInsert"), u"m_Value") == 3, "what all characters are to know goes to the memory that they share");
+            state.thoughts = nullptr, RememberForAll(machine, state, u"AI_WeatherLevel", 4), state.thoughts = &manager;
+            Expect(known.count == 2, "without a manager nobody knows it");
             ScriptObject &mood = serves(u"SHGameAI.SHAIServiceState"), *felt = give(order(u"SetMaximalSpeed"), monster);
             Expect(list(mood, u"m_NewRequests").count == 1 && Steps::At(list(mood, u"m_NewRequests"), 0) == felt && !in(mood, u"m_ScriptedInputNew"), "a state takes requests too");
             ScriptObject &first = make(u"SHGameAI.SHAIServiceRequestScriptedInput"), &second = make(u"SHGameAI.SHAIServiceRequestScriptedInputBlend");

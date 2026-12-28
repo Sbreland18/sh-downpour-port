@@ -5,6 +5,7 @@
 #include "bone_meshes.h"
 #include "components.h"
 #include "level_steps.h"
+#include "passing.h"
 #include "screen_pictures.h"
 #include "sequences.h"
 #include "sounds.h"
@@ -368,6 +369,41 @@ namespace Native
         known &= 0x7FFFFFFD;
     }
 
+    void StartLethalLightning(ScriptMachine& m, ScriptObject& effects, const Strikes& how)
+    {
+        ScriptObject*& own = Field<ScriptObject*>(m, effects, u"LethalLightning");
+        if (int32_t& known = Field<int32_t>(m, effects, u"EnabledEffectsMask"); !(known & 4)) // functions 340 and 412
+        {
+            own = m.MakeObject(m.Program().Find(u"SHGame.SHFxLethalLightning"), &effects, {}, nullptr);
+            known |= 4;
+        }
+        ScriptObject* const lightning = m.Use(own); // its function 288, 82C41750
+        if (!lightning)
+            throw ScriptError("deadly lightning that is not there");
+        Field<float>(m, *lightning, u"RangeAroundPlayer") = how.range;
+        Field<float>(m, *lightning, u"Time_AverageLightningDuration") = how.lasts;
+        Field<float>(m, *lightning, u"AverageDamage") = how.damage;
+        Field<float>(m, *lightning, u"Time_AverageLightningDelay") = how.delay;
+        Field<bool>(m, *lightning, u"bGenerateRandomLightning") = true;
+        Field<bool>(m, *lightning, u"bAlwaysVisible") = how.always_seen;
+    }
+    void StopLethalLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects)
+    {
+        int32_t& known = Field<int32_t>(m, effects, u"EnabledEffectsMask");
+        if (!(known & 4))
+            return;
+        known &= 0x7FFFFFFB;
+        ScriptObject*& own = Field<ScriptObject*>(m, effects, u"LethalLightning");
+        ScriptObject* const lightning = m.Use(own); // its function 300, 82C41E00
+        if (!lightning)
+            throw ScriptError("deadly lightning that is not there");
+        for (int32_t i = 0; i < Field<ScriptArray>(m, *lightning, u"ActiveLightnings").count; i++)
+            if (ScriptObject* const seen = m.Use(InList(m, *lightning, u"ActiveLightnings", Field<ScriptArray>(m, *lightning, u"ActiveLightnings"), i).Get<ScriptObject*>(u"SpawnedLightning")))
+                RemoveActor(m, state, *seen);
+        ResizeArray(ElementOf(m, *lightning, u"ActiveLightnings"), Field<ScriptArray>(m, *lightning, u"ActiveLightnings"), 0);
+        own = nullptr;
+    }
+
     void ForceLightning(ScriptMachine& m, ScriptObject& lightning)
     {
         if (Field<bool>(m, lightning, u"bEnabled"))
@@ -393,14 +429,7 @@ namespace Native
             throw ScriptError("lightning without a material");
         const float now = Field<float>(m, *WorldInfo(state), u"RealTimeSeconds"), since = Field<float>(m, bolt, u"EffectStartTime");
         const auto lasts = float(double(Field<float>(m, bolt, u"EffectDuration")) + 1e-8);
-        float dim = 0.0f, part = 0.0f;
-        if (now != 0.0f) // 82A0EB90, 82A0EB20: both stay as they are at the moment that they know, which is 0 at first
-        {
-            const float gone = now - since, share = (gone - lasts >= 0.0f ? lasts : gone) / lasts;
-            const double left = 1.0 - double(share);
-            dim = float(std::fma(left, 1.0, double(0.0f * share)));
-            part = float(std::fma(left, 0.0, double(1.0f * share)));
-        }
+        const float dim = Passing(now, since, lasts, 1.0f, 0.0f), part = Passing(now, since, lasts, 0.0f, 1.0f); // 82A0EB90
         SetMaterialNumber(m, *paint, m.NameFrom(u"Intensity"), dim);
         SetMaterialNumber(m, *paint, m.NameFrom(u"VMask"), part);
         if (part == 1.0f)

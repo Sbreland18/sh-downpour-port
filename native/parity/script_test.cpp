@@ -48,6 +48,7 @@
 #include "level_steps.h"
 #include "light_environments.h"
 #include "lightning.h"
+#include "rain.h"
 #include "weather.h"
 #include "map_marks.h"
 #include "reach.h"
@@ -478,6 +479,7 @@ namespace
                 if (count)
                     std::printf("%s: %u times not zero\n", name.c_str(), count);
             std::printf("settings saved %llu times\n", static_cast<unsigned long long>(m_saved));
+            std::printf("sounds of the weather that left: %u\n", m_sounds_that_left);
             std::printf("%llu actors and %llu components made, %llu solid bodies compared, %llu of them led somewhere, %llu free\n", static_cast<unsigned long long>(m_made_actors), static_cast<unsigned long long>(m_made_parts), static_cast<unsigned long long>(m_bodies_compared), static_cast<unsigned long long>(m_bodies_led), static_cast<unsigned long long>(m_bodies_free));
             if (m_slides_joined)
                 std::printf("%llu joints that keep somebody upright\n", static_cast<unsigned long long>(m_slides_joined));
@@ -2089,6 +2091,14 @@ namespace
         // Every bit of a number must be the same; text with its capitals.
         // The console's vector unit has no numbers below 1.2e-38: they become zero, and the native code keeps them. What they add to others
         // is the only difference that is let through, and only where the original works with vectors.
+        std::unordered_map<uint64_t, std::u16string> m_paths; // making one takes longer than comparing two values
+        const std::u16string& PathOf(Native::DefinitionId id)
+        {
+            const auto [it, made] = m_paths.try_emplace(uint64_t(id.package) << 32 | uint32_t(id.object));
+            if (made)
+                it->second = m_program.Path(id);
+            return it->second;
+        }
         static bool BothNothing(float a, float b) { return std::fabs(a - b) < 1e-36f; }
 
         bool Same(const ObjectVariable& v, std::byte* a, std::byte* b)
@@ -9571,6 +9581,81 @@ namespace
                 if (effects && rain && m_to_guest.contains(rain))
                     As<ScriptObject*>(set(*effects, u"SceneRainEffect")) = Pick(5) ? rain : nullptr;
             }
+            if (one_of({ "SeqAct_ToggleSceneRain", "SeqAct_ToggleWeatherSystem" }))
+            {
+                const auto real = [&](float most) { return float(Pick(1001)) * 0.001f * most; };
+                const auto put_real = [&](ScriptObject& o, std::initializer_list<const char16_t*> names, float most) {
+                    for (const char16_t* name : names)
+                        As<float>(set(o, name)) = Pick(6) ? real(most) : 0.0f;
+                };
+                about([&]() -> ScriptObject* { return Pick(3) ? live(u"Engine.Light") : Pick(3) ? live(u"Engine.CameraActor") : thing(); });
+                std::byte* const planes = set(op, u"SceneRainPlanes");
+                for (int32_t i = 0, count = length(op, u"SceneRainPlanes", planes, Pick(5)); i < count; i++)
+                {
+                    const auto plane = [&](const char16_t* name) { return part(op, u"SceneRainPlanes", planes, i, name); };
+                    As<uint8_t>(plane(u"Orientation")) = uint8_t(Pick(9) / 4);
+                    As<float>(plane(u"RelativeFrustumPosition")) = real(2.4f) - 1.2f;
+                    As<float>(plane(u"Intensity")) = real(2.0f), As<float>(plane(u"Opacity")) = real(1.0f), As<float>(plane(u"OcclusionIntensity")) = Pick(3) ? 0.0f : real(1.0f);
+                    As<ScriptObject*>(plane(u"TextureParameter")) = Pick(4) ? live(u"Engine.Texture2D") : nullptr;
+                    As<ScriptObject*>(plane(u"RainMaterialInstance")) = Pick(4) ? nullptr : live(u"Engine.MaterialInstanceConstant");
+                    As<bool>(plane(u"AffectedByCameraFogVolumes")) = Pick(2);
+                }
+                if (ScriptObject* const effects = live(u"SHGame.SHSpecialEffectsManager"))
+                {
+                    std::byte* const shelters = set(*effects, u"SHRainOcclusionActors");
+                    for (int32_t i = 0, count = length(*effects, u"SHRainOcclusionActors", shelters, Pick(4)); i < count; i++)
+                        if (ScriptObject* const one = objects(shelters)[i] = Pick(60) ? live(u"SHGame.SHRainOcclusionActor") : nullptr)
+                            As<bool>(set(*one, u"bHidden")) = Pick(2);
+                }
+                for (const char16_t* name : { u"SHGame.Default__SHDynamicRainSound", u"SHGame.Default__SHDynamicThunderSound", u"SHGame.Default__SHDynamicWindSound" })
+                    if (ScriptObject* const like = m_world.Find(name); like && m_to_guest.contains(like))
+                    {
+                        As<bool>(set(*like, u"bNoDelete")) = false, As<bool>(set(*like, u"bStatic")) = false;
+                        As<bool>(set(*like, u"bAutoPlay")) = Pick(3) != 0, As<bool>(set(*like, u"bImmediateMode")) = Pick(4) == 0;
+                        if (ScriptObject* const sounds = As<ScriptObject*>(now(*like, u"GradeAudioComponent")); sounds && m_to_guest.contains(sounds))
+                        {
+                            std::byte* const grades = set(*sounds, u"Grades");
+                            float until = 0.0f;
+                            for (int32_t i = 0, count = length(*sounds, u"Grades", grades, Pick(4)); i < count; i++)
+                            {
+                                As<float>(part(*sounds, u"Grades", grades, i, u"GradeValue")) = until += real(0.5f);
+                                As<ScriptObject*>(part(*sounds, u"Grades", grades, i, u"SoundCue")) = live(u"Engine.SoundCue");
+                                As<float>(part(*sounds, u"Grades", grades, i, u"Volume")) = real(2.0f), As<float>(part(*sounds, u"Grades", grades, i, u"Pitch")) = 0.5f + real(1.0f);
+                            }
+                        }
+                    }
+                const auto flash = [&](std::byte* at) { As<bool>(at) = Pick(2), As<float>(at + 4) = real(4.0f), As<float>(at + 8) = real(20.0f); };
+                if (step == "SeqAct_ToggleSceneRain")
+                    put_real(op, { u"SceneRainBlendInTime", u"SceneRainBlendOutTime" }, 3.0f), flash(set(op, u"SceneRainLightningSettings"));
+                else
+                {
+                    const int32_t levels = int32_t(Pick(5)); // the fifth link says which level it is to be
+                    As<int32_t>(set(op, u"WeatherLevelsNum")) = levels;
+                    std::byte* const links = set(op, u"VariableLinks", true);
+                    const int32_t count = length(op, u"VariableLinks", links, uint32_t(levels) + 1 + Pick(2));
+                    for (int32_t i = 0; i < count; i++)
+                    {
+                        const bool chooses = i == levels;
+                        const std::string number = std::to_string(i + (Pick(12) == 0));
+                        const std::u16string name = u"WS level " + std::u16string(number.begin(), number.end());
+                        As<std::u16string>(part(op, u"VariableLinks", links, i, u"LinkDesc")) = chooses ? (Pick(9) ? u"Level To Set" : u"Level") : i < levels ? std::u16string(u"WS level ") + char16_t(u'1' + i) : name;
+                        ScriptArray& to = As<ScriptArray>(part(op, u"VariableLinks", links, i, u"LinkedVariables"));
+                        Native::ResizeArray(*of(*of(*op.type, u"VariableLinks").element->structure, u"LinkedVariables").element, to, 1);
+                        ScriptObject* one = live(chooses ? u"Engine.SeqVar_Int" : u"SHGame.SeqVar_WeatherSystemLevelInfo");
+                        if (ScriptObject* const usual = m_world.Find(u"SHGame.Default__SeqVar_WeatherSystemLevelInfo"); !one && !chooses && usual && m_to_guest.contains(usual))
+                            one = usual;
+                        objects(reinterpret_cast<std::byte*>(&to))[0] = one;
+                        if (one && chooses)
+                            As<int32_t>(set(*one, u"IntValue")) = int32_t(Pick(6));
+                        if (!one || chooses)
+                            continue;
+                        put_real(*one, { u"SceneRainBlendInTime", u"SceneRainTime", u"SceneRainBlendOutTime", u"LethalLightningDelay" }, 3.0f);
+                        put_real(*one, { u"Opacity", u"Intensity", u"OcclusionIntensity", u"UShift", u"VShift", u"AnimationSpeed", u"RainStrength", u"WindStrength", u"WindBlendInTimeRatio", u"CharactersMaximumWetState" }, 1.0f);
+                        As<int32_t>(set(*one, u"MaxSplashCount")) = int32_t(Pick(300)), As<int32_t>(set(*one, u"AILevel")) = int32_t(Pick(5));
+                        flash(set(*one, u"SceneRainLightningSettings"));
+                    }
+                }
+            }
             m_engine.game_was_loaded = step == "SeqAct_StartedFromSave" && Pick(3), m_engine.chapter_was_chosen = step == "SeqAct_StartedFromSave" && Pick(3) == 0;
             if (ScriptObject* const traces = step.starts_with("SeqAct_FootSteps") ? live(u"SHGame.SHPawnFootStepsManager") : nullptr)
             {
@@ -10378,7 +10463,8 @@ namespace
                             As<float>(member(outputs, at_outputs, i, u"ActivateDelay").second) = 1000.0f + 10.0f * float(i);
                         }
                     const std::vector<GadgetWork> work = cls.ends_with("SeqAct_AddInventory_Gadget") ? PlanGadgetWork() : std::vector<GadgetWork>{};
-                    const std::vector<WeatherWork> weather = cls.ends_with("SeqAct_ToggleSceneLightning") ? PlanWeatherWork() : std::vector<WeatherWork>{};
+                    const bool wet = cls.ends_with("SeqAct_ToggleSceneRain") || cls.ends_with("SeqAct_ToggleWeatherSystem");
+                    const std::vector<WeatherWork> weather = wet || cls.ends_with("SeqAct_ToggleSceneLightning") ? PlanWeatherWork(wet) : std::vector<WeatherWork>{};
                     const auto native = [&] {
                         m_engine.cameras.clear();
                         m_machine.Use(op), m_machine.Use(graph), m_machine.Use(info);
@@ -10400,12 +10486,17 @@ namespace
                             As<float>(info->data + variable(*info->type, u"TimeSeconds")->offset) += seconds;
                             Native::UpdateSequence(m_machine, m_engine, *graph, seconds);
                         }
+                        if (ScriptObject* const picture = !wet ? nullptr : Native::Field<ScriptObject*>(m_machine, *m_machine.Use(m_world.Find(u"OurEngine.Default__WetLensPostProcessEffect")), u"RenderTarget"))
+                            Native::Inside(m_machine, *m_machine.Use(picture), u"Resource").Get<int32_t>(u"Dummy") = 0; // see below
                         WorkGadgetNatively(work, *info);
-                        WorkWeatherNatively(weather, *op, *info);
+                        WorkWeatherNatively(weather, *op, *info, *graph);
                     };
                     const auto original = [&] {
                         const uint32_t at = m_to_guest.at(op), g = m_to_guest.at(graph), time = m_to_guest.at(info) + 916, next = Allocate(64);
                         PutInOriginal(puts);
+                        if (ScriptObject* const lens = !wet ? nullptr : m_world.Find(u"OurEngine.Default__WetLensPostProcessEffect"); lens && m_to_guest.contains(lens))
+                            if (const uint32_t picture = Read32(m_to_guest.at(lens) + 104)) // no thread draws here that the original could wait for (82A14B68)
+                                Write32(picture + 188, 0);
                         Write32(g + 260 + 4, 0), Write32(g + 236 + 4, 0);
                         Write32(next, at);
                         Write32(g + 224, next), Write32(g + 224 + 4, 1), Write32(g + 224 + 8, 16);
@@ -10424,7 +10515,36 @@ namespace
                             failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(g) + 380)));
                         }
                         failed = failed ? failed : WorkGadgetOfOriginal(work, m_to_guest.at(info));
-                        return failed ? failed : WorkWeatherOfOriginal(weather, at, m_to_guest.at(info));
+                        failed = failed ? failed : WorkWeatherOfOriginal(weather, at, m_to_guest.at(info), g);
+                        for (const uint32_t made : g_new_objects)
+                            if (wet && GuestPath(Read32(made + 52)).ends_with(u".InstancedComponent"))
+                                for (uint32_t i = 0; i < Read32(made + 104); i++)
+                                    Write32(Read32(made + 100) + 96 * i + 88, 0); // it leaves an actorInstanceIndex as it was on its stack
+                        // The step for rain leaves the strength of the wind (WindStrength) and of the rain, and how wet people get (RainStrength, bUseWaterEffect, CharactersMaximumWetState,
+                        // MaximumCharacterWatering) as they were on its stack; the native one takes 0.
+                        if (cls.ends_with("SeqAct_ToggleSceneRain"))
+                        {
+                            const auto forget = [](uint32_t strength) {
+                                if (const uint32_t v = Read32(strength); v == 0x837B0000 || v == 0x83730000 || v == 0x7F3FFCD0)
+                                    Write32(strength, 0);
+                            };
+                            const uint32_t game = Read32(m_to_guest.at(info) + 1044), effects = game ? Read32(game + 1036) : 0;
+                            if (effects)
+                                forget(effects + 136);
+                            if (const uint32_t wind = effects ? Read32(effects + 152) : 0)
+                                forget(wind + 60 + 12), forget(wind + 76 + 12), forget(wind + 92 + 12);
+                            for (const uint32_t made : g_new_objects)
+                            {
+                                const std::u16string kind = GuestPath(Read32(made + 52));
+                                for (const uint32_t offset : kind.ends_with(u".SHSceneRainActor") ? std::vector<uint32_t>{ 468, 520 } : kind.ends_with(u".SHFxSceneRainSurfaceComponent") ? std::vector<uint32_t>{ 672 } : std::vector<uint32_t>{})
+                                {
+                                    forget(made + offset + 12), forget(made + offset + 48);
+                                    if (Read32(made + offset + 44) & 0x7FFFFFFF) // bUseWaterEffect: one that was set has no other bits
+                                        Write32(made + offset + 44, 0);
+                                }
+                            }
+                        }
+                        return failed;
                     };
                     std::string why;
                     m_unset_four = u"SHGame.PlayerAnimCache.m_AnimSetRecords"; // in no order
@@ -10457,9 +10577,16 @@ namespace
                 kCalm,
                 kStrength,
                 kPlay,
+                kGraph,  // the level's script goes on
+                kRain,   // the numbers are those of an SFxObject.SceneRainInfo
+                kDry,
+                kSound,  // a sound of the weather comes into the level
+                kToggle, // one of these is switched
+                kLeave,  // the part of one that sounds is taken off it
             } kind = kTick;
             float seconds = 0.0f;
             std::array<float, 28> numbers{};
+            uint32_t which = 0;
             ScriptObject* thing = nullptr;
         };
         struct SoundGrade // SHGame.SHGradedAudioComponent.SoundGradeDefinition
@@ -10469,8 +10596,9 @@ namespace
             float volume, pitch;
         };
         std::vector<SoundGrade> m_grades;
+        uint32_t m_sounds_that_left = 0;
         ScriptObject* m_grades_owner = nullptr;
-        std::vector<WeatherWork> PlanWeatherWork()
+        std::vector<WeatherWork> PlanWeatherWork(bool rain)
         {
             std::vector<WeatherWork> work;
             const auto part = [this] { return float(Pick(1000)) * 0.001f; };
@@ -10490,7 +10618,9 @@ namespace
                 {
                     static constexpr WeatherWork::Kind kKinds[] = { WeatherWork::kStart, WeatherWork::kStop, WeatherWork::kForce, WeatherWork::kForce, WeatherWork::kVolumes, WeatherWork::kVolumes, WeatherWork::kBox, WeatherWork::kWind,
                                                                     WeatherWork::kCalm, WeatherWork::kStrength, WeatherWork::kStrength, WeatherWork::kStrength, WeatherWork::kPlay };
-                    one.kind = kKinds[Pick(uint32_t(std::size(kKinds)))];
+                    static constexpr WeatherWork::Kind kOfRain[] = { WeatherWork::kGraph, WeatherWork::kGraph, WeatherWork::kGraph, WeatherWork::kRain, WeatherWork::kRain, WeatherWork::kDry, WeatherWork::kSound, WeatherWork::kToggle, WeatherWork::kLeave, WeatherWork::kWind, WeatherWork::kCalm };
+                    one.kind = rain ? kOfRain[Pick(uint32_t(std::size(kOfRain)))] : kKinds[Pick(uint32_t(std::size(kKinds)))];
+                    one.which = Pick(1000);
                     one.seconds = Pick(3) ? part() : 0.0f;
                     for (float& x : one.numbers)
                         x = one.kind == WeatherWork::kVolumes ? 12000.0f * part() - 6000.0f : 1.4f * part() - 0.2f;
@@ -10504,7 +10634,8 @@ namespace
             }
             return work;
         }
-        void WorkWeatherNatively(const std::vector<WeatherWork>& work, ScriptObject& op, ScriptObject& info)
+        static constexpr const char16_t* kWeatherSounds[] = { u"SHGame.SHDynamicRainSound", u"SHGame.SHDynamicThunderSound", u"SHGame.SHDynamicWindSound" };
+        void WorkWeatherNatively(const std::vector<WeatherWork>& work, ScriptObject& op, ScriptObject& info, ScriptObject& graph)
         {
             if (work.empty())
                 return;
@@ -10519,6 +10650,7 @@ namespace
                 const Native::Members one = Native::InList(m_machine, sounds, u"Grades", grades, i);
                 one.Get<float>(u"GradeValue") = m_grades[i].until, one.Get<ScriptObject*>(u"SoundCue") = m_grades[i].cue, one.Get<float>(u"Volume") = m_grades[i].volume, one.Get<float>(u"Pitch") = m_grades[i].pitch;
             }
+            std::vector<ScriptObject*> actors;
             for (const WeatherWork& w : work)
                 switch (w.kind)
                 {
@@ -10565,13 +10697,44 @@ namespace
                 case WeatherWork::kCalm: Native::StopWind(m_machine, m_engine, effects); break;
                 case WeatherWork::kStrength: Native::ChangeGrade(m_machine, m_engine, sounds, w.numbers[0], w.seconds); break;
                 case WeatherWork::kPlay: Native::PlayGrades(m_machine, m_engine, sounds, w.seconds); break;
+                case WeatherWork::kGraph: Native::Field<float>(m_machine, info, u"TimeSeconds") += w.seconds, Native::UpdateSequence(m_machine, m_engine, graph, w.seconds); break;
+                case WeatherWork::kRain:
+                {
+                    std::array<float, 13> rain{};
+                    std::copy_n(w.numbers.begin(), rain.size(), rain.begin());
+                    rain[10] = std::bit_cast<float>(w.which);
+                    const auto& kind = m_program.Find(u"SHGame.SHSceneRainActor");
+                    const Native::Members info_of(m_machine, Native::Inside(m_machine, *m_machine.DefaultObject(m_world.Refer(kind.package, kind.object)), u"DesiredState").Type(), reinterpret_cast<std::byte*>(rain.data()));
+                    rain[11] = 0.0f;
+                    info_of.Get<bool>(u"bUseWaterEffect") = w.which % 2 != 0;
+                    Native::StartRain(m_machine, m_engine, effects, Native::Field<ScriptArray>(m_machine, op, u"SceneRainPlanes"), info_of, nullptr);
+                    break;
+                }
+                case WeatherWork::kDry: Native::StopRain(m_machine, m_engine, effects); break;
+                case WeatherWork::kSound:
+                {
+                    const auto& kind = m_program.Find(kWeatherSounds[w.which % 3]);
+                    if (ScriptObject* const made = Native::MakeActor(m_machine, m_engine, m_world.Refer(kind.package, kind.object), nullptr, {}, {}, {}, nullptr, false, nullptr))
+                        actors.push_back(made);
+                    break;
+                }
+                case WeatherWork::kToggle:
+                    if (!actors.empty())
+                        Native::ToggleDynamicSound(m_machine, m_engine, *actors[w.which % actors.size()], op);
+                    break;
+                case WeatherWork::kLeave:
+                    if (!actors.empty())
+                        if (ScriptObject& one = *actors[w.which % actors.size()]; ScriptObject* const part = m_machine.Use(Native::Field<ScriptObject*>(m_machine, one, u"GradeAudioComponent")))
+                            Native::DetachFrom(m_machine, m_engine, one, *part);
+                    break;
                 }
         }
-        uint32_t WorkWeatherOfOriginal(const std::vector<WeatherWork>& work, uint32_t op, uint32_t info)
+        uint32_t WorkWeatherOfOriginal(const std::vector<WeatherWork>& work, uint32_t op, uint32_t info, uint32_t graph)
         {
             if (work.empty())
                 return 0;
             const uint32_t effects = Read32(Read32(info + 1044) + 1036);
+            const uint32_t planes_at = GuestPath(Read32(op + 52)).ends_with(u"Rain") ? 264 : 244;
             uint32_t answer = 0;
             const auto call = [&](uint32_t function, std::initializer_list<uint32_t> given, float number = 0.0f, float second = 0.0f) {
                 PPCContext& ctx = NewContext();
@@ -10580,6 +10743,8 @@ namespace
                 for (const uint32_t x : given)
                     registers[i++]->u64 = x;
                 ctx.f1.f64 = number, ctx.f2.f64 = second;
+                for (uint32_t at = 80; at < 112; at += 4) // the ninth argument and those after it
+                    Write32(ctx.r1.u32 + at, 0);
                 const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
                 answer = ctx.r3.u32;
                 return failed;
@@ -10595,6 +10760,7 @@ namespace
             Write32(sounds + 88, grades), Write32(sounds + 92, uint32_t(m_grades.size())), Write32(sounds + 96, uint32_t(m_grades.size()));
             for (uint32_t i = 0; i < m_grades.size(); i++)
                 Write32(grades + 16 * i, bits(m_grades[i].until)), Write32(grades + 16 * i + 4, m_grades[i].cue ? m_to_guest.at(m_grades[i].cue) : 0), Write32(grades + 16 * i + 8, bits(m_grades[i].volume)), Write32(grades + 16 * i + 12, bits(m_grades[i].pitch));
+            std::vector<uint32_t> actors;
             for (const WeatherWork& w : work)
             {
                 uint32_t failed = 0;
@@ -10643,6 +10809,37 @@ namespace
                 case WeatherWork::kCalm: failed = call(of(effects, 400), { effects }); break;
                 case WeatherWork::kStrength: failed = call(0x82C69D18, { sounds }, w.numbers[0], w.seconds); break;
                 case WeatherWork::kPlay: failed = call(0x82C69C40, { sounds }, w.seconds); break;
+                case WeatherWork::kGraph:
+                    Write32(info + 916, bits(std::bit_cast<float>(Read32(info + 916)) + w.seconds));
+                    failed = call(of(graph, 380), { graph }, w.seconds);
+                    break;
+                case WeatherWork::kRain:
+                {
+                    const uint32_t from = Allocate(52);
+                    for (uint32_t i = 0; i < 13; i++)
+                        Write32(from + 4 * i, i == 10 ? w.which : i == 11 ? (w.which % 2) << 31 : bits(w.numbers[i]));
+                    failed = call(of(effects, 380), { effects, op + planes_at, from, 0 });
+                    break;
+                }
+                case WeatherWork::kDry: failed = call(of(effects, 384), { effects }); break;
+                case WeatherWork::kSound:
+                {
+                    const auto& what = m_program.Find(kWeatherSounds[w.which % 3]);
+                    const uint32_t nowhere = Allocate(32);
+                    failed = call(0x825F7170, { Read32(0x837AA1FC), m_to_guest.at(m_world.Refer(what.package, what.object)), 0, nowhere, nowhere, 0, 0, 0 });
+                    if (answer)
+                        actors.push_back(answer);
+                    break;
+                }
+                case WeatherWork::kToggle:
+                    if (!actors.empty())
+                        failed = call(of(actors[w.which % actors.size()], 888), { actors[w.which % actors.size()], op });
+                    break;
+                case WeatherWork::kLeave:
+                    if (!actors.empty())
+                        if (const uint32_t one = actors[w.which % actors.size()], part = Read32(one + 472); part)
+                            failed = call(0x826C8AD8, { one, part }), m_sounds_that_left += (Read32(part + 108) || Read32(part + 128)) ? 1 : 0;
+                    break;
                 }
                 if (failed)
                     return failed;
@@ -10963,6 +11160,7 @@ namespace
                     const auto led = m_led.find(o);
                     const std::pair exactly(m_from_bodies, m_of_bodies);
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
+                        const std::u16string& path = PathOf(v.id);
                         if (led != m_led.end())
                         {
                             const std::u16string_view name = m_world.Names().Text(v.name.index);
@@ -10974,12 +11172,12 @@ namespace
                                                       u"Engine.RB_BodySetup.CollisionGeom", u"Engine.RB_BodySetup.CollisionGeomScale3D", m_unset, m_unset_too, m_unset_three, m_unset_four, m_unset_five,
                                                       u"Engine.EmitterPool.FreeSMComponents", u"Engine.EmitterPool.FreeMatInstConsts", u"Engine.ParticleSystemComponent.EmitterInstances", u"Engine.ParticleSystemComponent.SMComponents", u"Engine.ParticleSystemComponent.SMMaterialInterfaces", u"Engine.ParticleSystemComponent.CachedViewRelevanceFlags", // emitters are compared below; what only the picture needs
                                                       u"Engine.LightComponent.SceneInfo", u"Engine.LightComponent.LightGuid", u"Engine.LightComponent.LightmapGuid" }) // numbers from chance
-                            if (name && m_program.Path(v.id) == name)
+                            if (name && path == name)
                                 return;
                         // Which triangles a mark covers is the renderer's matter. The original only counts those on which it finds one.
-                        if (m_program.Path(v.id) == u"Engine.PrimitiveComponent.DecalList" || m_program.Path(v.id) == u"Engine.PrimitiveComponent.DecalsToReattach" || m_program.Path(v.id) == u"Engine.DecalComponent.ReleaseResourcesFence")
+                        if (path == u"Engine.PrimitiveComponent.DecalList" || path == u"Engine.PrimitiveComponent.DecalsToReattach" || path == u"Engine.DecalComponent.ReleaseResourcesFence")
                             return;
-                        if (m_program.Path(v.id) == u"Engine.DecalComponent.DecalReceivers")
+                        if (path == u"Engine.DecalComponent.DecalReceivers")
                         {
                             const uint32_t at = m_to_guest.at(o) + Guest(v).offset, count = Read32(at + 4);
                             const ScriptArray& ours = As<ScriptArray>(o->data + v.offset);
@@ -10998,9 +11196,9 @@ namespace
                             return;
                         }
                         // The renderer's copy of a mesh, and how its face is, which only the original has: whether there is one.
-                        if (m_world.Names().Text(v.name.index) == u"AnimSetArrayPtr" || m_program.Path(v.id) == u"SHGame.PawnActionTrajectoryEnter.m_CamSettings") // where the original keeps a list; EngineState::brought here
+                        if (m_world.Names().Text(v.name.index) == u"AnimSetArrayPtr" || path == u"SHGame.PawnActionTrajectoryEnter.m_CamSettings") // where the original keeps a list; EngineState::brought here
                             return;
-                        if (m_program.Path(v.id) == u"Engine.SkeletalMeshComponent.MeshObject" || m_program.Path(v.id) == u"Engine.SkeletalMeshComponent.FaceFXActorInstance")
+                        if (path == u"Engine.SkeletalMeshComponent.MeshObject" || path == u"Engine.SkeletalMeshComponent.FaceFXActorInstance")
                         {
                             const bool original = Read32(m_to_guest.at(o) + Guest(v).offset) != 0, native = *reinterpret_cast<const uint32_t*>(o->data + v.offset) != 0;
                             if (original != native)
@@ -11008,7 +11206,7 @@ namespace
                             return;
                         }
                         // Of a bone that the mesh does not ask for the original stores what its memory held before.
-                        if (m_program.Path(v.id) == u"Engine.SkeletalMeshComponent.LocalAtoms" || m_program.Path(v.id) == u"Engine.AnimNode.CachedBoneAtoms")
+                        if (path == u"Engine.SkeletalMeshComponent.LocalAtoms" || path == u"Engine.AnimNode.CachedBoneAtoms")
                             if (ScriptObject* const mesh = m_program.IsA(o->type->id, m_program.Find(u"Engine.AnimNode")) ? Native::Field<ScriptObject*>(m_machine, *o, u"SkelComponent") : o; mesh && mesh->data)
                             {
                                 Block original(v);
@@ -11025,19 +11223,19 @@ namespace
                                     return;
                                 }
                             }
-                        if (m_program.Path(v.id) == u"Engine.DynamicLightEnvironmentComponent.State") // compared below
+                        if (path == u"Engine.DynamicLightEnvironmentComponent.State") // compared below
                         {
                             if (Read32(m_to_guest.at(o) + Guest(v).offset) && !m_engine.surroundings.contains(o))
                                 differ_at(Plain(o->path) + ": surroundings on the original side only");
                             return;
                         }
-                        if (m_program.Path(v.id) == u"Engine.RB_BodyInstance.BodyData") // compared above
+                        if (path == u"Engine.RB_BodyInstance.BodyData") // compared above
                             return;
-                        if (m_program.Path(v.id) == u"Engine.PhysicsAssetInstance.CollisionDisableTable") // `apart` of the engine's state has this
+                        if (path == u"Engine.PhysicsAssetInstance.CollisionDisableTable") // `apart` of the engine's state has this
                             return;
                         for (size_t i = 0; const char16_t* name : { u"SHGame.AnimStateSlide.RootBoneJoint1", u"SHGame.AnimStateSlide.RootBoneJoint2", u"SHGame.AnimStateSlide.DistJoint" })
                         {
-                            if (m_program.Path(v.id) == name)
+                            if (path == name)
                             {
                                 const auto ours = m_engine.solid ? m_engine.solid->slides.find(o) : decltype(m_engine.solid->slides.end()){};
                                 const bool native = m_engine.solid && ours != m_engine.solid->slides.end() && ours->second[i], original = Read32(m_to_guest.at(o) + Guest(v).offset) != 0;
@@ -11048,21 +11246,21 @@ namespace
                             }
                             i++;
                         }
-                        if (m_program.Path(v.id) == u"Engine.RB_ConstraintInstance.ConstraintData") // whether there is a joint
+                        if (path == u"Engine.RB_ConstraintInstance.ConstraintData") // whether there is a joint
                         {
                             if ((Read32(m_to_guest.at(o) + Guest(v).offset) != 0) != (*reinterpret_cast<const uint32_t*>(o->data + v.offset) != 0))
                                 differ_at(Plain(o->path) + ": a joint on one side only");
                             return;
                         }
                         // Of what a flag gives to a variable only whether it is 0: the original stores the flag's own bit.
-                        if (m_program.Path(v.id) == u"Engine.SeqVar_Bool.bValue")
+                        if (path == u"Engine.SeqVar_Bool.bValue")
                         {
                             if (Read32(m_to_guest.at(o) + Guest(v).offset) != 0 != (As<int32_t>(o->data + v.offset) != 0))
                                 differ_at(Plain(o->path) + ": a flag");
                             return;
                         }
                         // Meshes that an effect made for the picture lose their materials when the pool gets them back.
-                        if (m_program.Path(v.id) == u"Engine.MeshComponent.Materials")
+                        if (path == u"Engine.MeshComponent.Materials")
                             if (ScriptObject* const outer = Native::Field<ScriptObject*>(m_machine, *o, u"Outer"); outer && outer->type && m_program.IsA(outer->type->id, m_program.Find(u"Engine.EmitterPool")))
                                 return;
                         // Where the original keeps a new object among the others, and pointers of the engine.

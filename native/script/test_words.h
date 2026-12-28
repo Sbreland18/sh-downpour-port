@@ -16,6 +16,7 @@ namespace TestPackage
     using namespace Native;
 
     // The variables of a class in short: a word for the kind, then the names
+    constexpr uint64_t kOwnPart = 0x80000; // of a variable: each object has its own copy of what it refers to
     struct Words
     {
         Types& t;
@@ -41,6 +42,8 @@ namespace TestPackage
                 else if (kind == "byte") all.push_back(Byte(name));
                 else if (kind == "name") all.push_back(Named(name));
                 else if (kind == "one") all.push_back(One(name, t.anything));
+                else if (kind == "part") all.push_back({ name, "ComponentProperty", kOwnPart, t.anything });
+                else if (kind == "parts") all.push_back(t.List(name, "ComponentProperty", t.anything, kOwnPart));
                 else if (kind == "things") all.push_back(t.Things(name));
                 else if (kind == "names") all.push_back(t.List(name, "NameProperty"));
                 else if (kind == "reals") all.push_back(t.List(name, "FloatProperty"));

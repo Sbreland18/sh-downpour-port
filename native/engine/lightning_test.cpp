@@ -1,4 +1,4 @@
-// Lightning, the wind of the weather and the sounds that follow it, with things made here (no game data).
+// The weather: rain, lightning, wind, the sounds that follow them and the steps of level scripts that change them, with things made here (no game data).
 // The comparison with the original is native/parity/script_test.cpp.
 
 #include "things_people.h"
@@ -7,10 +7,12 @@
 #include "level_steps.h"
 #include "lightning.h"
 #include "particles.h"
+#include "rain.h"
 #include "screen_pictures.h"
 #include "sequences.h"
 #include "sounds.h"
 #include "weather.h"
+#include "weather_steps.h"
 
 namespace
 {
@@ -172,8 +174,6 @@ namespace
             Expect(fails([&] { press(s, op, 0); }, "without a shape"), "a place without a shape");
             in(*s.p().info, u"Game") = nullptr;
             Expect(fails([&] { press(s, op, 0); }, ""), "a level without effects");
-            const std::u16string rain = u"SHGame.SeqAct_ToggleSceneRain";
-            Expect(fails([&] { ActivateGameStep(machine, s.p().state, make(rain), kToggle); }, "rain"), "rain is another matter");
         }
 
         void Deciding()
@@ -470,7 +470,347 @@ namespace
             Expect(goes_on && !yes(bolt, u"bEffectInProgress") && !call(bolt, u"IsEffectInProgress"), "and ends");
         }
 
-        void Run() { Switching(), Deciding(), Flashing(), Bolts(), Ending(), Sounds(), Wind(), Called(); }
+        // ---- Rain ----
+
+        // Rain as this title makes it: a camera that looks down, curtains, and a lens that gets wet
+        struct Made
+        {
+            ScriptObject *depth, *curtains, *lens, *drop, *system;
+        };
+        Made cloud(Sky& s)
+        {
+            ScriptObject& like = *machine.DefaultObject(kind(u"SHGame.SHSceneRainActor"));
+            const auto part = [&](const char16_t* cls, const char16_t* field) {
+                ScriptObject& one = make(cls);
+                in(one, u"Outer") = &like, in(like, field) = &one, named(one, u"Name") = name(field);
+                return &one;
+            };
+            Made all{ part(u"Engine.SceneCaptureDepthComponent", u"DepthCaptureComponent"), part(u"SHGame.SHFxSceneRainSurfaceComponent", u"RainSurfacesComponent"), part(u"SHGame.WetLensCameraComponent", u"WetLensComponent"),
+                      part(u"Engine.StaticMeshComponent", u"SplashMeshComponent"), &make(u"Engine.ParticleSystem") };
+            list(like, u"Components").count = 0;
+            for (ScriptObject* const one : { all.depth, all.curtains, all.lens })
+                put(like, u"Components", one);
+            ScriptObject &depth = *all.depth, &curtains = *all.curtains;
+            for (const char16_t* flag : { u"bEnabled", u"bUpdateMatrices", u"bUseOrthogonalProjection" })
+                yes(depth, flag) = true;
+            real(depth, u"FrameRate") = 1, real(depth, u"NearPlane") = 10, real(depth, u"FarPlane") = 1010, count(depth, u"FrustumSize") = 1000, vector(depth, u"Translation") = { 0, 0, 500 };
+            real(curtains, u"sizecoeff") = 1, real(curtains, u"Scale") = 1, vector(curtains, u"Scale3D") = { 1, 1, 1 };
+            s.p().state.meshes[in(curtains, u"RainPlane") = &make(u"Engine.StaticMesh")].can_be_drawn = true;
+            in(curtains, u"SceneRainMat") = &make(u"Engine.MaterialInterface"), in(curtains, u"SceneRainVMat") = &make(u"Engine.MaterialInterface");
+            Field<std::u16string>(machine, *all.lens, u"WetLensPostProcessName") = u"Wet";
+            in(like, u"SplashComponent") = &make(u"SHGame.InstancedComponent"), in(like, u"NearCameraRainParticleSystemTemplate") = all.system;
+            count(like, u"NumSplashes") = 3, real(like, u"TEMP_SplashScale") = 2, yes(like, u"bMovable") = true, real(like, u"DrawScale") = 1, vector(like, u"DrawScale3D") = { 1, 1, 1 };
+            Person& p = s.p();
+            p.state.scene = 1, makes_effects(p), in(*s.effects, u"Outer") = s.game, in(*s.effects, u"SceneRainEffect") = nullptr;
+            Inside(machine, *s.camera, u"CameraCache").Inside(u"POV").Get<float>(u"FOV") = 90.7f;
+            return all;
+        }
+        auto plane(ScriptObject& op, uint8_t way, float along, float sheltered = 0, bool in_fog = false) -> Members
+        {
+            const Members one = more(op, u"SceneRainPlanes");
+            one.Get<uint8_t>(u"Orientation") = way, one.Get<float>(u"RelativeFrustumPosition") = along, one.Get<float>(u"OcclusionIntensity") = sheltered, one.Get<bool>(u"AffectedByCameraFogVolumes") = in_fog;
+            one.Get<float>(u"Intensity") = 0.6f, one.Get<float>(u"Opacity") = 0.7f, one.Get<ScriptObject*>(u"TextureParameter") = &make(u"Engine.Texture2D");
+            return one;
+        }
+        auto rain_of(Sky& s) -> ScriptObject*& { return in(*s.effects, u"SceneRainEffect"); }
+        auto wished(ScriptObject& rain) { return Inside(machine, rain, u"DesiredState"); }
+        auto sounding(Sky& s, const char16_t* cls) -> ScriptObject&
+        {
+            ScriptObject& one = make(cls);
+            s.p().state.levels[0].actors.push_back(&one);
+            return *(in(one, u"GradeAudioComponent") = &grades(s));
+        }
+        static auto grade_of(ScriptMachine& m, ScriptObject& sounds) { return Inside(m, sounds, u"ActualGrade").Get<int32_t>(u"GradeIndex"); }
+
+        void Raining()
+        {
+            Sky s = sky();
+            EngineState& state = s.p().state;
+            const Made like = cloud(s);
+            ScriptObject &op = make(u"SHGame.SeqAct_ToggleSceneRain"), &wind = sounding(s, u"SHGame.SHDynamicWindSound"), &patter = sounding(s, u"SHGame.SHDynamicRainSound"), &thunder = sounding(s, u"SHGame.SHDynamicThunderSound");
+            for (int i = 0; i < 3; i++)
+                more(op, u"InputLinks");
+            more(op, u"OutputLinks");
+            plane(op, 0, 0.5f, 0.3f), plane(op, 1, 1, 0, true);
+            ScriptObject& own = *(plane(op, 2, -1).Get<ScriptObject*>(u"RainMaterialInstance") = &make(u"Engine.MaterialInstanceConstant"));
+            real(op, u"SceneRainBlendInTime") = 4, real(op, u"SceneRainBlendOutTime") = 6;
+            ScriptObject &fog = make(u"SHGame.SHCameraFogVolume"), &roof = make(u"SHGame.SHRainOcclusionActor"), &shape = *(in(fog, u"BrushComponent") = &make(u"Engine.StaticMeshComponent")), &view = make(u"Engine.CameraActor");
+            Inside(machine, shape, u"Bounds").Get<Vector>(u"Origin") = { 100, 200, 300 }, Inside(machine, shape, u"Bounds").Get<Vector>(u"BoxExtent") = { 10, 20, 30 };
+            real(fog, u"BlendSpeed") = 3, real(fog, u"MaximumRadialFogIntensity") = 5, yes(fog, u"UseRadialFogIntensity") = true, state.levels[0].actors.push_back(&fog);
+            yes(roof, u"bHidden") = true, put(*s.effects, u"SHRainOcclusionActors", nullptr), put(*s.effects, u"SHRainOcclusionActors", &roof), put(op, u"Targets", &view);
+
+            press(s, op, 0);
+            Expect(rain_of(s), "a script lets it rain");
+            ScriptObject &rain = *rain_of(s), &depth = *in(rain, u"DepthCaptureComponent"), &curtains = *in(rain, u"RainSurfacesComponent"), &lens = *in(rain, u"WetLensComponent");
+            Expect(&depth != like.depth && in(depth, u"Outer") == &rain && in(depth, u"Owner") == &rain && yes(depth, u"bAttached") && named(depth, u"TemplateName") == ScriptName{} && ObjectIn(machine, rain, u"Components", 0) == &depth &&
+                       ObjectIn(machine, rain, u"Components", 1) == &curtains && !yes(*like.depth, u"bAttached") && real(depth, u"FarPlane") == 1010,
+                   "each rain has parts of its own");
+            Expect(in(rain, u"TargetCamera") == &view && in(op, u"LinkedCamera") == &view, "it is seen by the camera that the step says");
+            // The camera under the clouds
+            const Matrix &shown = Field<Matrix>(machine, depth, u"ProjMatrix"), &from = Field<Matrix>(machine, depth, u"ViewMatrix");
+            const auto seen = [&](const Vector& at, int k) { return at.x * from.m[0][k] + at.y * from.m[1][k] + at.z * from.m[2][k] + from.m[3][k]; };
+            Expect(close(seen({ 100, 20, 530 }, 0), 20) && close(seen({ 100, 20, 530 }, 1), 30) && close(seen({ 100, 20, 530 }, 2), 100), "its camera sees what is right, above and before it");
+            Expect(shown.m[0][0] == 0.001f && shown.m[1][1] == 0.001f && shown.m[2][2] == 0.001f && std::fabs(shown.m[3][2] + 1e-5f) < 1e-9f && shown.m[3][3] == 1 && real(depth, u"LastUpdateTime") == 10 && real(depth, u"FrameRate") == 1,
+                   "all as large, however far away");
+            // The curtains
+            const auto curtain = [&](int32_t i) { return at(curtains, u"RainSurfaces", i); };
+            const auto mesh = [&](int32_t i) -> ScriptObject& { return *ObjectIn(machine, rain, u"Components", 3 + i); };
+            Expect(list(curtains, u"RainSurfaces").count == 3 && list(rain, u"Components").count >= 6 && yes(curtains, u"bIsInitialized") && real(curtains, u"FullDesiredStateTime") == 6, "it has a curtain for each that the step says");
+            Expect(in(mesh(0), u"StaticMesh") == in(curtains, u"RainPlane") && real(mesh(0), u"Scale") == 1.25f && vector(mesh(0), u"Translation") == Vector{ 250, 0, 0 } && Field<Rotator>(machine, mesh(0), u"Rotation") == Rotator{} && yes(mesh(0), u"bAttached") &&
+                       !yes(mesh(0), u"CastShadow") && count(mesh(0), u"TranslucencySortPriority") == 75,
+                   "one across");
+            Expect(vector(mesh(1), u"Translation") == Vector{ 0, -500, 0 } && Field<Rotator>(machine, mesh(1), u"Rotation").yaw == 16384 && count(mesh(1), u"TranslucencySortPriority") == 100 && vector(mesh(2), u"Translation") == Vector{ 0, 0, 0 }, "one along, and one of neither kind");
+            const Vector small = vector(mesh(0), u"Scale3D"), large = vector(mesh(1), u"Scale3D");
+            Expect(close(small.x, 10) && close(small.y, 10) && close(small.z, 10) && close(large.x, 12.5f) && close(large.y, 12.5f) && close(large.z, 12.5f), "large enough for what the player sees");
+            ScriptObject& paint = *curtain(0).Get<ScriptObject*>(u"MatInst");
+            Expect(in(paint, u"Parent") == in(curtains, u"SceneRainMat") && in(*curtain(1).Get<ScriptObject*>(u"MatInst"), u"Parent") == in(curtains, u"SceneRainVMat") && curtain(2).Get<ScriptObject*>(u"MatInst") == &own && ObjectIn(machine, mesh(2), u"Materials", 0) == &own,
+                   "each with its material");
+            Expect(close(number(paint, u"codeDepthMapV"), 0.25f) && number(paint, u"codeIntensity") == 0.6f && number(paint, u"codeOpacity") == 0.7f && number(paint, u"codeOcclusionIntensity") == 0.3f && number(paint, u"codeRainfallSpeedCoeff") >= 0.5f &&
+                       number(paint, u"codeRainfallSpeedCoeff") <= 1.5f && number(paint, u"codeRainSpeedX") >= 0 && number(paint, u"codeRainSpeedX") <= 0.25f &&
+                       at(paint, u"TextureParameterValues", 0).Get<ScriptObject*>(u"ParameterValue") == at(op, u"SceneRainPlanes", 0).Get<ScriptObject*>(u"TextureParameter") && close(number(own, u"codeFOV_TilingCorrection"), 1),
+                   "that knows the curtain");
+            const Members in_fog = at(curtains, u"FogVolumes", 0);
+            Expect(list(curtains, u"FogSurfacesInfo").count == 1 && *reinterpret_cast<int32_t*>(list(curtains, u"FogSurfacesInfo").data) == 1 && curtain(1).Get<float>(u"DefinedFogIntensity") == 0.6f && curtain(0).Get<float>(u"DefinedFogIntensity") == 0 &&
+                       in_fog.Get<Corner>(u"CenterAndExtents").high == Vector{ 100, 200, 300 } && in_fog.Get<Corner>(u"CenterAndExtents").low == Vector{ 10, 20, 30 } && in_fog.Get<float>(u"MaxIntensity") == 5 && in_fog.Get<float>(u"BlendSpeed") == 3 &&
+                       in_fog.Get<bool>(u"bUseRadialIntensity"),
+                   "and where fog is");
+            // What is near the player
+            const auto drops = effects(s.p());
+            Expect(in(lens, u"PPEffect") && count(*in(lens, u"PPEffect"), u"ComponentRefCount") == 1 && drops.size() == 1 && in(*drops[0], u"Template") == like.system && in(rain, u"NearCameraRainParticleSystemComponent") == drops[0] && in(*drops[0], u"Owner") == &rain,
+                   "water on the lens, and drops before it");
+            Expect(!yes(roof, u"bHidden") && yes(roof, u"bOnlyOwnerSee") && in(roof, u"Owner") == &rain && yes(roof, u"bNetDirty"), "what keeps it off a place is there for the rain only");
+            Expect(wished(rain).Get<int32_t>(u"MaxSplashCount") == 200 && wished(rain).Inside(u"Blends").Get<float>(u"BlendInDuration") == 6 && wished(rain).Inside(u"Blends").Get<float>(u"BlendOutDuration") == 4 && real(rain, u"TransitionBlendDuration") == 6 &&
+                       real(rain, u"CurrentTransitionStartTime") == 30 && real(*s.effects, u"MaximumCharacterWatering") == 0 && count(*s.effects, u"EnabledEffectsMask") == 1,
+                   "it comes little by little");
+            Expect(yes(patter, u"bIsPlaying") && yes(thunder, u"bIsPlaying") && yes(wind, u"bIsPlaying") && grade_of(machine, patter) == 0 && yes(*s.wind, u"bEffectEnabled"), "and is heard");
+
+            // It changes
+            ScriptObject& other = make(u"SHGame.SHSceneRainActor");
+            const Members now = wished(other);
+            now.Get<int32_t>(u"MaxSplashCount") = 1, now.Get<float>(u"RainStrength") = 0.5f, now.Get<bool>(u"bUseWaterEffect") = true, now.Get<float>(u"CharactersMaximumWetState") = 0.8f, now.Inside(u"Blends").Get<float>(u"BlendInDuration") = 2;
+            real(*s.p().info, u"TimeSeconds") = 33; // half of the way to 200 splashes, of which there are only three
+            StartRain(machine, state, *s.effects, {}, now, nullptr);
+            Expect(rain_of(s) == &rain && in(rain, u"TargetCamera") == &view && Inside(machine, rain, u"CurrentState").Get<int32_t>(u"MaxSplashCount") == 200 && wished(rain).Get<int32_t>(u"MaxSplashCount") == 1 && yes(rain, u"ArrayCleanup") &&
+                       count(rain, u"ArrayCleanupSize") == 3 && real(*s.effects, u"MaximumCharacterWatering") == 0.8f && real(curtains, u"FullDesiredStateTime") == 2 && Inside(machine, curtains, u"DesiredStateInfo").Get<float>(u"RainStrength") == 0.5f,
+                   "the same rain can become another");
+            Expect(grade_of(machine, patter) == 1 && grade_of(machine, thunder) == 1 && grade_of(machine, wind) == 0, "and sounds like it");
+            now.Get<int32_t>(u"MaxSplashCount") = 50, real(*s.p().info, u"TimeSeconds") = 35, StartRain(machine, state, *s.effects, {}, now, nullptr);
+            Expect(!yes(rain, u"ArrayCleanup") && count(rain, u"ArrayCleanupSize") == 1, "with more splashes none have to go");
+
+            // It ends
+            const auto refuse = [&](const char* why) { return fails([&] { StopRain(machine, state, *s.effects); }, why); };
+            Expect(refuse("missing"), "a roof that is not there");
+            reinterpret_cast<ScriptObject**>(list(*s.effects, u"SHRainOcclusionActors").data)[0] = &make(u"SHGame.SHRainOcclusionActor");
+            rain_of(s) = &rain, press(s, op, 1);
+            Expect(!rain_of(s) && yes(rain, u"bIsInDeferredDestroyState") && wished(rain).Get<int32_t>(u"MaxSplashCount") == 0 && wished(rain).Get<float>(u"RainStrength") == 0 && wished(rain).Inside(u"Blends").Get<float>(u"Duration") == 1 &&
+                       !(count(*s.effects, u"EnabledEffectsMask") & 1) && yes(roof, u"bHidden") && !yes(roof, u"bOnlyOwnerSee") && !in(roof, u"Owner") && grade_of(machine, patter) == 0 && !yes(*s.wind, u"bEffectEnabled"),
+                   "and it ends, little by little too");
+            press(s, op, 1), press(s, op, 2);
+            Expect(!rain_of(s) && !lightning(s), "what ended does not end again");
+
+            // Without roofs the camera above need not look often; with lightning
+            list(op, u"SceneRainPlanes").count = 1, at(op, u"SceneRainPlanes", 0).Get<float>(u"OcclusionIntensity") = 0;
+            ScriptObject& post = lamp({ 5 });
+            list(op, u"Targets").count = 0, put(op, u"Targets", &post);
+            const Members strikes = Inside(machine, op, u"SceneRainLightningSettings");
+            strikes.Get<bool>(u"bEnabled") = true, strikes.Get<float>(u"LightsIntensity") = 9, strikes.Get<float>(u"LightningDelayDuration") = 3, press(s, op, 0);
+            Expect(real(*in(*rain_of(s), u"DepthCaptureComponent"), u"FrameRate") == 0.01f && !in(op, u"LinkedCamera") && lightning(s) && real(*lightning(s), u"LightningDelayDuration") == 3 && ObjectIn(machine, *lightning(s), u"Lights", 0) == &light_of(post),
+                   "rain with lightning, and nothing that keeps it off");
+            press(s, op, 1), at(op, u"SceneRainPlanes", 0).Get<float>(u"RelativeFrustumPosition") = 1, in(*ObjectIn(machine, *state.engine, u"GamePlayers", 0), u"Actor") = nullptr, press(s, op, 0);
+            const ScriptArray& hangs = list(*rain_of(s), u"Components");
+            Expect(close(vector(*ObjectIn(machine, *rain_of(s), u"Components", 3), u"Scale3D").x, 12.5f) && hangs.count >= 4, "without a player it hangs as for one who sees a quarter of the way around");
+            in(*ObjectIn(machine, *state.engine, u"GamePlayers", 0), u"Actor") = s.mind;
+            press(s, op, 1), in(*s.p().info, u"MyEmitterPool") = nullptr;
+            Expect(fails([&] { press(s, op, 0); }, "particles"), "rain needs a level's particles");
+            rain_of(s) = nullptr, makes_effects(s.p()), yes(*like.depth, u"bUseOrthogonalProjection") = false;
+            Expect(fails([&] { press(s, op, 0); }, "smaller"), "a camera that sees as an eye does");
+        }
+
+        // What scripts ask of rain, and splashes
+        void Splashing()
+        {
+            Sky s = sky();
+            cloud(s);
+            RegisterRain(machine, s.p().state), RegisterDynamicSounds(machine, s.p().state);
+            ScriptObject &rain = make(u"SHGame.SHSceneRainActor"), &view = make(u"Engine.CameraActor"), &many = *(in(rain, u"SplashComponent") = &make(u"SHGame.InstancedComponent"));
+            const auto call = [&](ScriptObject& of, const char16_t* called, ScriptObject* given = nullptr) {
+                const ScriptFunction& f = *machine.FindFunction(of, name(called));
+                alignas(8) std::byte block[16]{}, result[8]{};
+                std::memcpy(block, &given, sizeof given);
+                machine.Call(of, f, block, f.result ? result : nullptr);
+                return result[0] != std::byte{};
+            };
+            call(rain, u"DefineViewCamera", &view), call(rain, u"InitSplashes");
+            const Members first = at(many, u"geomInstances", 0), like = first.Inside(u"InstanceData");
+            Expect(in(rain, u"TargetCamera") == &view && list(many, u"geomInstances").count == 3 && list(rain, u"SplashData").count == 3 && close(real(rain, u"SplashFOV"), 81), "as many splashes as there can be");
+            Expect(first.Get<ScriptObject*>(u"iMeshComponent") == in(rain, u"SplashMeshComponent") && first.Get<int32_t>(u"foliageActorIndex") == -1 && first.Get<bool>(u"bChanged") && like.Get<Vector>(u"Scale") == Vector{ 2, 2, 4 } && like.Get<Vector>(u"YAxis") == Vector{ 0, 1, 0 } &&
+                       like.Get<float>(u"DistanceFactorSquared") == 0.1f && like.Get<bool>(u"bUseInstancedMeshAsBillboard") && like.Get<bool>(u"bUseZRotationOnly"),
+                   "each turned to who looks at it");
+            put(many, u"foliageActors", &view);
+            Expect(fails([&] { call(rain, u"InitSplashes"); }, "drawn already"), "those that are drawn already");
+            in(rain, u"SplashMeshComponent") = nullptr, list(many, u"geomInstances").count = 0, list(many, u"foliageActors").count = 0, yes(*s.camera, u"bLockedFOV") = true, real(*s.camera, u"LockedFOV") = 40, call(rain, u"InitSplashes");
+            Expect(list(many, u"geomInstances").count == 0 && close(real(rain, u"SplashFOV"), 36), "none without a mesh; a camera can hold its angle");
+            in(*s.mind, u"PlayerCamera") = nullptr, real(*s.mind, u"FOVAngle") = 50, count(rain, u"NumSplashes") = 0, call(rain, u"InitSplashes");
+            Expect(close(real(rain, u"SplashFOV"), 45) && list(rain, u"SplashData").count == 0, "a player without a camera");
+            in(*ObjectIn(machine, *s.p().state.engine, u"GamePlayers", 0), u"Actor") = s.p().mind, call(rain, u"InitSplashes");
+            const bool same = close(real(rain, u"SplashFOV"), 45);
+            list(*s.p().state.engine, u"GamePlayers").count = 0, call(rain, u"InitSplashes");
+            Expect(same && close(real(rain, u"SplashFOV"), 45), "with nobody who looks it stays");
+            in(rain, u"RainSurfacesComponent") = &make(u"SHGame.SHFxSceneRainSurfaceComponent");
+            Expect(call(rain, u"InitiateDeferredDestroy") && yes(rain, u"bIsInDeferredDestroyState"), "a script can end it");
+
+            // Sounds of the weather that a script switches
+            ScriptObject &one = make(u"SHGame.SHDynamicRainSound"), &op = toggle(), &sounds = *(in(one, u"GradeAudioComponent") = &grades(s));
+            const auto switched = [&](int32_t input) {
+                for (int32_t i = 0; i < 3; i++)
+                    at(op, u"InputLinks", i).Get<bool>(u"bHasImpulse") = i == input;
+                call(one, u"OnToggle", &op);
+                return yes(sounds, u"bIsPlaying");
+            };
+            Expect(!switched(1) && switched(2) && switched(2) && switched(1), "a script can begin such a sound but, as in the original, not end it");
+            ScriptObject &another = make(u"SHGame.SHDynamicRainSound"), &silent = *(in(another, u"GradeAudioComponent") = &grades(s));
+            at(op, u"InputLinks", 1).Get<bool>(u"bHasImpulse") = false, at(op, u"InputLinks", 0).Get<bool>(u"bHasImpulse") = true, call(another, u"OnToggle", &op);
+            Expect(yes(silent, u"bIsPlaying"), "or begin it at once");
+            Expect(fails([&] { call(one, u"OnToggle"); }, "nothing switches"), "somebody has to switch it");
+        }
+
+        // Sounds of the weather that come into a level, and leave it
+        void Hearing()
+        {
+            Sky s = sky();
+            EngineState& state = s.p().state;
+            const auto comes = [&](const char16_t* cls, bool by_itself = true) -> ScriptObject& {
+                ScriptObject &like = *machine.DefaultObject(kind(cls)), &part = grades(s, false);
+                in(part, u"Outer") = &like, in(like, u"GradeAudioComponent") = &part, yes(like, u"bAutoPlay") = by_itself;
+                list(like, u"Components").count = 0, put(like, u"Components", &part);
+                return *MakeActor(machine, state, kind(cls), nullptr, {}, {}, {}, nullptr, false, nullptr);
+            };
+            const auto sounds = [&](ScriptObject& of) -> ScriptObject& { return *in(of, u"GradeAudioComponent"); };
+            const auto left = [&](ScriptObject& of) { return Inside(machine, sounds(of), u"ActualGrade").Get<float>(u"RemainingBlendTime"); };
+            Expect(!yes(sounds(comes(u"SHGame.SHDynamicRainSound", false)), u"bIsPlaying"), "one that waits for a script");
+            Inside(machine, *s.wind, u"DesiredState").Get<float>(u"WindStrength") = 0.5f, real(*s.effects, u"DefaultWindStrength") = 0.8f;
+            ScriptObject& usual = comes(u"SHGame.SHDynamicWindSound");
+            Expect(yes(sounds(usual), u"bIsPlaying") && grade_of(machine, sounds(usual)) == 2 && left(usual) == 0.5f, "one that sounds as the wind usually is");
+            yes(*s.wind, u"bEffectEnabled") = true, real(*s.wind, u"TransitionBlendDuration") = 9, real(*s.wind, u"CurrentTransitionStartTime") = 27;
+            ScriptObject& windy = comes(u"SHGame.SHDynamicWindSound");
+            Expect(grade_of(machine, sounds(windy)) == 1 && left(windy) == 3, "or as it is now, in as much time as it has been changing");
+            wished(*s.rain).Get<float>(u"RainStrength") = 0.7f;
+            Expect(grade_of(machine, sounds(comes(u"SHGame.SHDynamicThunderSound"))) == 2, "one that sounds like the rain");
+            in(*s.effects, u"SceneRainEffect") = nullptr;
+            Expect(grade_of(machine, sounds(comes(u"SHGame.SHDynamicRainSound"))) == 0, "or as if there were hardly any");
+            in(*s.effects, u"SceneWindEffect") = nullptr;
+            Expect(fails([&] { comes(u"SHGame.SHDynamicWindSound"); }, "no wind"), "a wind that is not there");
+            in(*s.game, u"SHSpecialEffects") = nullptr;
+            ScriptObject& alone = comes(u"SHGame.SHDynamicWindSound");
+            Expect(yes(sounds(alone), u"bIsPlaying") && grade_of(machine, sounds(alone)) == 0 && left(alone) == 0, "in a game without effects it just begins");
+
+            ScriptObject &part = sounds(windy), &heard = *Inside(machine, part, u"ActualGrade").Get<ScriptObject*>(u"Sound");
+            DetachFrom(machine, state, windy, part);
+            Expect(!yes(part, u"bIsPlaying") && !yes(part, u"bAttached") && !in(part, u"Owner") && yes(heard, u"bAutoDestroy") && list(windy, u"Components").count == 1 && ObjectIn(machine, windy, u"Components", 0) == &heard && real(heard, u"FadeOutTargetVolume") == 0 &&
+                       close(real(heard, u"FadeOutStopTime") - real(heard, u"FadeOutStartTime"), 0.5f),
+                   "one that leaves fades out in half a second");
+        }
+
+        // The step that goes from one level of weather to the next
+        void Levels()
+        {
+            Sky s = sky();
+            EngineState& state = s.p().state;
+            cloud(s);
+            ScriptObject &op = make(u"SHGame.SeqAct_ToggleWeatherSystem"), &post = lamp({ 5 }), &view = make(u"Engine.CameraActor");
+            const auto level = [&](const char16_t* called, float strength) -> ScriptObject& {
+                ScriptObject& one = make(u"SHGame.SeqVar_WeatherSystemLevelInfo");
+                const Members link = more(op, u"VariableLinks");
+                link.Get<std::u16string>(u"LinkDesc") = called;
+                InsertInArray(link.ElementOf(u"LinkedVariables"), link.Get<ScriptArray>(u"LinkedVariables"), 0, 1), reinterpret_cast<ScriptObject**>(link.Get<ScriptArray>(u"LinkedVariables").data)[0] = &one;
+                real(one, u"RainStrength") = strength, real(one, u"WindStrength") = strength / 2, real(one, u"WindBlendInTimeRatio") = 0.5f, real(one, u"SceneRainBlendInTime") = 4, real(one, u"SceneRainTime") = 10, real(one, u"SceneRainBlendOutTime") = 3;
+                real(one, u"CharactersMaximumWetState") = 0.9f, real(one, u"UShift") = 0.1f, real(one, u"VShift") = 0.2f, count(one, u"MaxSplashCount") = 7;
+                return one;
+            };
+            for (int i = 0; i < 6; i++)
+                more(op, u"InputLinks");
+            for (int i = 0; i < 3; i++)
+                more(op, u"OutputLinks");
+            plane(op, 0, 0), put(op, u"Targets", &view), put(op, u"Targets", &post);
+            const auto now = Inside(machine, op, u"CurrentWLInfo");
+            const auto press = [&](int32_t input) {
+                for (int32_t i = 0; i < 6; i++)
+                    at(op, u"InputLinks", i).Get<bool>(u"bHasImpulse") = i == input;
+                yes(op, u"bCallHandler") = true, named(op, u"HandlerName") = {};
+                Expect(ActivateGameStep(machine, state, op, 0x82C10D20) && !(named(op, u"HandlerName") == ScriptName{}), "  (the step was there)");
+                for (int32_t i = 0; i < 6 && input != 4; i++) // the one for a level stays, as the step looks at it again
+                    at(op, u"InputLinks", i).Get<bool>(u"bHasImpulse") = false;
+            };
+            const auto pass = [&](float seconds) { return real(*s.p().info, u"TimeSeconds") += seconds, PassWeatherLevels(machine, state, op); };
+            const auto strength = [&] { return rain_of(s) ? wished(*rain_of(s)).Get<float>(u"RainStrength") : -1; };
+            const auto fired = [&](int32_t i) { return at(op, u"OutputLinks", i).Get<bool>(u"bHasImpulse"); };
+            now.Get<int32_t>(u"LevelVariableLinkIndex") = now.Get<int32_t>(u"NextLevelVariableLinkIndex") = -1;
+            press(0);
+            Expect(byte(op, u"WeatherState") == 0 && !yes(op, u"bLatentExecution"), "a step without levels does nothing");
+            level(u"ws level 2", 0.7f), count(op, u"WeatherLevelsNum") = 2, press(0);
+            Expect(now.Get<int32_t>(u"LevelVariableLinkIndex") == -1 && !pass(0) && !rain_of(s), "nor without the first of them"); // which is only noticed as the number moves on
+            now.Get<int32_t>(u"LevelNum") = -1;
+            ScriptObject& first = level(u"WS Level 1", 0.4f);
+            real(first, u"LethalLightningDelay") = 6, Inside(machine, first, u"SceneRainLightningSettings").Get<bool>(u"bEnabled") = true, Inside(machine, first, u"SceneRainLightningSettings").Get<float>(u"LightningDelayDuration") = 8, yes(op, u"bEnablePlayerWaterEffects") = true;
+            count(first, u"AILevel") = 3, press(0);
+            Expect(byte(op, u"WeatherState") == 1 && yes(op, u"bLatentExecution") && now.Get<int32_t>(u"LevelVariableLinkIndex") == 1 && !rain_of(s), "it begins with the first level");
+            Expect(!pass(0) && byte(op, u"WeatherState") == 2 && now.Get<int32_t>(u"LevelNum") == 0 && now.Get<int32_t>(u"NextLevelVariableLinkIndex") == 0 && fired(0) && !fired(1) && strength() == 0.4f, "which makes its rain");
+            ScriptObject& rain = *rain_of(s);
+            Expect(wished(rain).Get<float>(u"VShift") == 0.2f && wished(rain).Get<int32_t>(u"MaxSplashCount") == 7 && wished(rain).Inside(u"Blends").Get<float>(u"Duration") == 10 && real(*s.effects, u"MaximumCharacterWatering") == 0.9f && in(rain, u"TargetCamera") == &view,
+                   "as it says");
+            const Members blows = Inside(machine, *s.wind, u"DesiredState");
+            ScriptObject& deadly = *in(*s.effects, u"LethalLightning");
+            Expect(blows.Get<float>(u"WindStrength") == 0.2f && blows.Inside(u"Blends").Get<float>(u"BlendInDuration") == 2 && blows.Inside(u"Blends").Get<float>(u"BlendOutDuration") == 3 && lightning(s) && real(*lightning(s), u"LightningDelayDuration") == 8, "with wind and lightning");
+            Expect(count(*s.effects, u"EnabledEffectsMask") == 7 && in(deadly, u"Outer") == s.effects && real(deadly, u"RangeAroundPlayer") == 200 && real(deadly, u"Time_AverageLightningDuration") == 1 && real(deadly, u"Time_AverageLightningDelay") == 6 &&
+                       yes(deadly, u"bGenerateRandomLightning") && !yes(deadly, u"bAlwaysVisible"),
+                   "some of it deadly");
+            // Time passes
+            pass(13);
+            const float looked = real(op, u"LastUpdateTime");
+            pass(0.9f);
+            Expect(looked == 43 && real(op, u"LastUpdateTime") == 43 && byte(op, u"WeatherState") == 2, "it looks once in a second");
+            press(5);
+            Expect(count(*lightning(s), u"ForceLightning") == 2, "lightning can be asked for");
+            press(2), pass(20), press(2);
+            Expect(yes(op, u"bPaused") && close(real(op, u"CurrentLevelStartTimeToRealTimeDiff"), 13.9f) && byte(op, u"WeatherState") == 2, "a level can be made to last");
+            press(3);
+            Expect(!yes(op, u"bPaused") && close(now.Get<float>(u"StartTime"), 50), "as long as somebody wants");
+            pass(1.1f); // 65: after 4 to come and 10 to stay
+            Expect(byte(op, u"WeatherState") == 0 && strength() == 0.4f, "then it is over");
+            Expect(!pass(0) && byte(op, u"WeatherState") == 1 && now.Get<int32_t>(u"LevelNum") == 0, "and another one is to begin");
+            Expect(!pass(0) && strength() == 0.7f && rain_of(s) == &rain && now.Get<int32_t>(u"LevelNum") == 1 && now.Get<int32_t>(u"LevelVariableLinkIndex") == 0 && now.Get<int32_t>(u"NextLevelVariableLinkIndex") == 0 && fired(1), "the next");
+            Expect(!lightning(s) && !in(*s.effects, u"LethalLightning") && count(*s.effects, u"EnabledEffectsMask") == 1, "without lightning");
+            press(1);
+            Expect(byte(op, u"WeatherState") == 0 && pass(0) && !rain_of(s) && !yes(*s.wind, u"bEffectEnabled") && count(*s.effects, u"EnabledEffectsMask") == 0, "a script can end the weather");
+
+            // A certain level
+            press(4);
+            Expect(byte(op, u"WeatherState") == 0, "which one is not said");
+            level(u"Level To Set", 0);
+            Expect(fails([&] { press(4); }, "without a description"), "nor is it here");
+            ScriptObject& which = make(u"Engine.SeqVar_Int");
+            reinterpret_cast<ScriptObject**>(at(op, u"VariableLinks", 2).Get<ScriptArray>(u"LinkedVariables").data)[0] = &which;
+            count(which, u"IntValue") = 0, press(4);
+            const bool none = byte(op, u"WeatherState") == 0;
+            count(which, u"IntValue") = 3, press(4);
+            Expect(none && byte(op, u"WeatherState") == 0, "there are not that many");
+            count(which, u"IntValue") = 2, press(4);
+            Expect(byte(op, u"WeatherState") == 1 && now.Get<int32_t>(u"LevelNum") == 0 && now.Get<int32_t>(u"LevelVariableLinkIndex") == 0 && now.Get<int32_t>(u"NextLevelVariableLinkIndex") == 1, "it can go to one at once");
+            at(op, u"InputLinks", 4).Get<bool>(u"bHasImpulse") = false;
+            Expect(!pass(0) && strength() == 0.7f && now.Get<int32_t>(u"LevelNum") == 1, "and make it");
+
+            // Deadly lightning takes away what it has made
+            StartLethalLightning(machine, *s.effects, { .range = 1, .lasts = 2, .damage = 3, .delay = 4, .always_seen = true });
+            ScriptObject &again = *in(*s.effects, u"LethalLightning"), &flash = thing(s.p(), u"Engine.Actor", { 400, 0, 42 }, 5, 30);
+            state.levels[0].actors.push_back(&flash);
+            more(again, u"ActiveLightnings").Get<ScriptObject*>(u"SpawnedLightning") = &flash, more(again, u"ActiveLightnings");
+            StopLethalLightning(machine, state, *s.effects), StopLethalLightning(machine, state, *s.effects);
+            Expect(yes(again, u"bAlwaysVisible") && real(again, u"AverageDamage") == 3 && yes(flash, u"bDeleteMe") && list(again, u"ActiveLightnings").count == 0 && !in(*s.effects, u"LethalLightning"), "deadly lightning takes along what is seen of it");
+            in(*s.p().info, u"Game") = nullptr;
+            Expect(fails([&] { EffectsOfGame(machine, state); }, "without its effects"), "a game without effects");
+        }
+
+        void Run() { Switching(), Deciding(), Flashing(), Bolts(), Ending(), Sounds(), Wind(), Called(), Raining(), Splashing(), Hearing(), Levels(); }
     };
 }
 

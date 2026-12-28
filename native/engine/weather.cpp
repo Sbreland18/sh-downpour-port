@@ -4,6 +4,7 @@
 
 #include "graded_sounds.h"
 #include "lightning.h"
+#include "passing.h"
 #include "screen_pictures.h"
 #include "sequences.h"
 
@@ -47,13 +48,7 @@ namespace Native
                 return;
             const float now = Field<float>(m, *Steps::WorldInfo(state), u"TimeSeconds");
             const Members current = Inside(m, wind, u"CurrentState"), desired = Inside(m, wind, u"DesiredState");
-            float strength = 0.0f;
-            if (now != 0.0f) // 82A0EB20
-            {
-                const auto whole = float(double(lasts + 1.0f) + 1e-8);
-                const float passed = now - start, part = (passed - whole >= 0.0f ? whole : passed) / whole;
-                strength = float(std::fma(1.0 - double(part), double(current.Get<float>(u"WindStrength")), double(desired.Get<float>(u"WindStrength") * part)));
-            }
+            const float strength = Passing(now, start, float(double(lasts + 1.0f) + 1e-8), current.Get<float>(u"WindStrength"), desired.Get<float>(u"WindStrength"));
             ForMaterials(m, effects, 2) = { 0.0f, 0.0f, 0.0f, strength };
             if (now > start + lasts + 1.0f)
             {
@@ -66,14 +61,7 @@ namespace Native
         void SoundOfWind(ScriptMachine& m, EngineState& state, float strength, float seconds)
         {
             for (ScriptObject* const one : Steps::ActorsOf(m, state, u"SHGame.SHDynamicWindSound"))
-            {
-                ScriptObject* const sounds = m.Use(Field<ScriptObject*>(m, *one, u"GradeAudioComponent"));
-                if (!sounds)
-                    throw ScriptError("the sound of the wind without its sounds");
-                const float time = Field<bool>(m, *one, u"bImmediateMode") ? 0.0f : seconds;
-                ChangeGrade(m, state, *sounds, strength, time);
-                PlayGrades(m, state, *sounds, time); // function 892, 82C69680
-            }
+                ChangeDynamicSound(m, state, *one, strength, seconds);
         }
 
         // It passes to the strength that is wanted, in the time that this takes to come. Functions 292 and 296 of the wind, 82C45310 and 82C45418, with 0

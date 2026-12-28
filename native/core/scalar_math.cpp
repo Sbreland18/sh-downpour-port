@@ -150,6 +150,20 @@ namespace Native
         }
     }
 
+    // sub_82FE6670
+    double Tan(double x)
+    {
+        if (x == 0.0)
+            return x;
+        const double turns = std::nearbyint(x * 0x1.45f306dc9c883p-1); // fctid: to the nearest, in pairs to the even one
+        const double r = x - turns * 0x1.921fb54400000p+0 - turns * 0x1.0b4611a600000p-34, z = r * r;
+        const double p = (((0x1.c0e82a63baadfp-9 - z * 0x1.2bab72ea2c724p-16) * z - 0x1.112b5e54d0900p-3) * z + 1.0) * r;
+        const double q = (((z * 0x1.0b774f07678e9p-21 - 0x1.46f6499094841p-12) * z + 0x1.a479ea17e2159p-6) * z - 0x1.ddeb047fbd9d5p-2) * z + 1.0;
+        if (!(std::fabs(x) < 0x1.1c5831add62e4p+28))
+            return kNaN;
+        return int64_t(turns) & 1 ? q / -p : p / q;
+    }
+
     // sub_82FE65A0
     double Asin(double x)
     {
