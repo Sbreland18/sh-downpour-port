@@ -8,6 +8,7 @@
 #include "hands.h"
 #include "level_steps.h"
 #include "light_environments.h"
+#include "pickup_places.h"
 #include "reach.h"
 #include "scalar_math.h"
 #include "screen_pictures.h"
@@ -297,6 +298,46 @@ namespace Native
             FireIf(m, op, 0);
         }
 
+        // 82B11268: how many of a thing somebody shall have, for how hard the game is
+        int32_t EnoughOf(ScriptMachine& m, EngineState& state, const std::u16string& id)
+        {
+            ScriptObject& table = Needed(Field<ScriptObject*>(m, Needed(state.pickups), u"m_SupplyTable"));
+            const ScriptArray& all = Field<ScriptArray>(m, table, u"m_Records");
+            constexpr const char16_t* kEnough[] = { u"m_OnEasy", u"m_OnNormal", u"m_OnHard" };
+            ScriptObject* const game = As(m, Field<ScriptObject*>(m, *WorldInfo(state), u"Game"), u"SHGame.SHGameInfo"); // 82B93250
+            for (int32_t i = 0; i < all.count; i++)
+                if (const Members one = InList(m, table, u"m_Records", all, i); Folded(one.Get<std::u16string>(u"m_ID")) == Folded(id))
+                {
+                    if (const uint8_t difficulty = game ? GameDifficulty(m, state, *game) : 0; difficulty < std::size(kEnough))
+                        return one.Get<int32_t>(kEnough[difficulty]);
+                    break;
+                }
+            return 999999;
+        }
+        template <typename F> void EachPlace(ScriptMachine& m, ScriptObject& op, const F& with)
+        {
+            for (int32_t i = Field<ScriptArray>(m, op, u"Targets").count; i-- > 0;)
+                if (ScriptObject* const place = As(m, At(Field<ScriptArray>(m, op, u"Targets"), i), u"SHGame.SHPickupFactory"))
+                    with(*place);
+        }
+        void LayOutWhatIsMissing(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82BFD670: once, and only what somebody has too few of
+        {
+            CallTargets(m, state, op);
+            if (Field<int32_t>(m, op, u"ActivateCount") > 1)
+                return;
+            ScriptObject* const person = PersonIn(m, op, u"m_Pawn");
+            if (!person)
+                return;
+            EachPlace(m, op, [&](ScriptObject& place) {
+                const std::u16string id = Inside(m, Needed(Field<ScriptObject*>(m, place, u"m_ItemDef")), u"m_Data").Get<std::u16string>(u"m_ID");
+                ScriptObject& bag = Bag(m, *person);
+                const int32_t slot = PlaceInBag(m, bag, id);
+                const int32_t has = slot == -1 ? 0 : InList(m, bag, u"m_Slots", Field<ScriptArray>(m, bag, u"m_Slots"), slot).Get<int32_t>(u"m_Amount");
+                if (has < EnoughOf(m, state, id))
+                    AppearIn(m, state, place, 1, false);
+            });
+            FireIf(m, op, 0);
+        }
         void CountCartridges(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82BFC858
         {
             Field<int32_t>(m, op, u"m_Ammo") = 0;
@@ -609,6 +650,12 @@ namespace Native
         }
         case 0x82BFD2E8: TakeThing(m, state, op); return true;
         case 0x82BFD450: TakeKinds(m, state, op); return true;
+        case 0x82BFD5E8: // SpawnInventory
+            CallTargets(m, state, op);
+            EachPlace(m, op, [&](ScriptObject& place) { AppearIn(m, state, place, 1, false); });
+            FireIf(m, op, 0);
+            return true;
+        case 0x82BFD670: LayOutWhatIsMissing(m, state, op); return true;
         case 0x82BFC858: CountCartridges(m, state, op); return true;
         case 0x82BFC950: NameInHand(m, state, op); return true;
         case 0x82BFDCA0: FindThingInRoom(m, op); return true;

@@ -1,6 +1,7 @@
 #include "animations.h"
 #include "input_sets.h"
 #include "level_steps.h"
+#include "pickup_places.h"
 #include "pickups.h"
 #include "map_marks.h"
 #include "weather.h"
@@ -691,6 +692,7 @@ namespace Native
         RegisterMaterials(machine);
         RegisterEntities(machine, state);
         RegisterPickups(machine, state);
+        RegisterPickupPlaces(machine, state);
         RegisterStatistics(machine);
         RegisterPlayerTurns(machine, state);
         RegisterDoors(machine, state);

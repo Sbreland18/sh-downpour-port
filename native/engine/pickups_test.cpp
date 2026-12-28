@@ -221,7 +221,8 @@ namespace
             Expect(yes(ammo, u"m_Pickable") && list(ammo, u"m_Targeting").count == 0, "all cartridges can be picked up");
             ScriptObject &strange = found_thing(u"strange"), &early = found_thing(u"early");
             in(*in(strange, u"m_Mesh"), u"Outer") = nullptr, in(*in(early, u"m_Mesh"), u"SkeletalMesh") = nullptr;
-            Expect(fails([&] { LayOut(machine, p.state, *p.person, strange, there, turned, false); }, "materials of its own"), "a mesh that belongs to nothing");
+            LayOut(machine, p.state, *p.person, strange, there, turned, false);
+            Expect(at(*around.glows, u"m_Meshes", list(*around.glows, u"m_Meshes").count - 1).Get<int32_t>(u"m_Mask") != 0, "a mesh that belongs to nothing gets materials of its own");
 
             // Alone
             p.state.entities = p.state.touched = p.state.saves = p.state.animations = nullptr;
@@ -819,6 +820,10 @@ namespace
             const uint32_t before = solid().KindOf(id(0)).second;
             LetFly(machine, state, one, {}, {});
             Expect(!(before & 1u << 29) && (solid().KindOf(id(0)).second & 1u << 29), "what is thrown hits people");
+            HoldBones(machine, state, mesh, false), WakeBodies(machine, state, mesh);
+            const bool was_awake = IsAwake(machine, state, mesh);
+            LieDown(machine, state, one, false);
+            Expect(was_awake && !IsAwake(machine, state, mesh), "what lies there from the beginning is asleep");
             ScriptObject &action = make(u"SHGame.PawnActionPickUp"), &use = *(in(action, u"m_Desc") = &make(u"SHGame.SHInteraction"));
             in(use, u"m_Target") = &one, TakeFromLevel(machine, state, action);
             Expect(!in(mesh, u"PhysicsAssetInstance") && solid().Count() == 0 && yes(one, u"bDeleteMe"), "what is taken has no bodies");

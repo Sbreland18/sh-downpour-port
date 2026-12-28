@@ -24,8 +24,10 @@ namespace Native
     // 82B00890: true if it breaks.
     bool WearWeapon(ScriptMachine& m, EngineState& state, ScriptObject& weapon, const Wear& wear, Broken& left);
 
-    ScriptObject* MakeWeapon(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* spec); // 82AFB810: null if they do not fit
-    ScriptObject* MakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject* definition, ScriptObject* kind); // 82AFAF70: as many as there are in a box
+    // Things for the bag and the level. Null if what is known about one is not enough.
+    ScriptObject* MakeThing(ScriptMachine& m, EngineState& state, DefinitionId cls, ScriptObject* creater, ScriptObject* definition); // 82AFFAC0, with its shape
+    ScriptObject* MakeWeapon(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* spec, const ScriptObject* cls = nullptr); // 82AFB810. `cls`: an SHInventory_Weapon if null
+    ScriptObject* MakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject* definition, ScriptObject* kind, ScriptObject* creater = nullptr); // 82AFAF70: as many as there are in a box
     ScriptObject& ShowThing(ScriptMachine& m, EngineState& state, ScriptObject& shape, ScriptObject* outer);                                   // 82AFF950: a mesh for it, with materials of its own
 
     // Small things that only fall. SHGame.SHSimplePhysObject.SimplePhysObjectInitData:

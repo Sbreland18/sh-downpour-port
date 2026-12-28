@@ -43,7 +43,7 @@ namespace Native
     void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& component, const Vector& push);   // function 412, on the centre of the first body: 82795640, 8278EC50
     // The same at a place in the world (the centre if that is 0) and on the body of a bone. `speed`: how much faster it gets, however heavy it is.
     void PushBodyAt(ScriptMachine& m, EngineState& state, ScriptObject& component, const Vector& push, const Vector& place, ScriptName bone, bool speed);
-    void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& component);                    // function 448, without the name of a bone
+    void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& component, bool awake = true); // functions 448 and 452, without the name of a bone
     bool IsAwake(ScriptMachine& m, EngineState& state, ScriptObject& component);                       // function 456, without the name of a bone. 827907C8, 8278EB60
     void SetBlockBodies(ScriptMachine& m, EngineState& state, ScriptObject& component, bool block);    // function 460
     void RenewBodyKind(ScriptMachine& m, EngineState& state, ScriptObject& component);                 // 82790578, 82790410: whom it meets has changed

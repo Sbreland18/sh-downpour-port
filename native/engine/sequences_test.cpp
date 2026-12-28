@@ -161,6 +161,19 @@ int main()
         std::printf("FAIL: %s\n", error.c_str());
         return 1;
     }
+    // Steps of the game's own packages
+    for (auto [owner, name, variables] : { std::tuple{ u"OurGameFramework", "SeqAct_ActivatePostProcess", std::vector<Member>{ byte("CurrentState") } }, std::tuple{ u"SHGame", "SeqAct_ModifyDynamicLightEnvironment", std::vector<Member>{} } })
+    {
+        Maker own;
+        Builder own_build(own);
+        own.PutName(own.Data(own_build.AddClass(name, own.Import("Engine", "SequenceAction"), variables, {}, 0, "None", own.Add("Class", name, 0)).defaults), "None");
+        auto parsed = Package::Parse(own.Finish(), error);
+        if (!parsed || !program.Add(owner, std::move(*parsed), error))
+        {
+            std::printf("FAIL: %s\n", error.c_str());
+            return 1;
+        }
+    }
     try
     {
         ObjectWorld world(program);
@@ -681,6 +694,26 @@ int main()
         const uint64_t found_player = call_it(box, u"GetALocalPlayerController");
         std::memcpy(&local_player, &found_player, sizeof(local_player));
         Expect(local_player == &player, "the player of this machine");
+
+        // Steps of the game itself, from an impulse to what comes after them
+        all_players.count = 0;
+        const auto own_step = [&](const char16_t* cls, int in_links, int out_links) -> ScriptObject& {
+            ScriptObject& o = *world.Create(program.Find(cls), std::u16string(cls).substr(std::u16string_view(cls).find(u'.') + 1));
+            for (int i = 0; i < in_links; i++)
+                link(o, u"InputLinks");
+            for (int i = 0; i < out_links; i++)
+                link(o, u"OutputLinks");
+            put(main, u"SequenceObjects", &o), in(o, u"ParentSequence") = &main;
+            return o;
+        };
+        ScriptObject &picture = own_step(u"OurGameFramework.SeqAct_ActivatePostProcess", 1, 2), &shown = step(&main, u"SeqAct_SetInt"), &not_shown = step(&main, u"SeqAct_SetInt");
+        lead(picture, 0, shown), lead(picture, 1, not_shown);
+        start(picture), tick(), tick();
+        Expect(fired(picture) == 1 && fired(shown) == 0 && fired(not_shown) == 1 && Field<uint8_t>(machine, picture, u"CurrentState") == 0, "a picture that nobody sees goes on another way");
+        ScriptObject &light = own_step(u"SHGame.SeqAct_ModifyDynamicLightEnvironment", 2, 1), &lit_then = step(&main, u"SeqAct_SetInt");
+        lead(light, 0, lit_then);
+        start(light, 1), tick(), tick();
+        Expect(fired(light) == 1 && fired(lit_then) == 1, "a step without anybody goes on");
     }
     catch (const std::exception& e)
     {

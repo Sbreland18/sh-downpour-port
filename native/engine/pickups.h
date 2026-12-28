@@ -11,9 +11,17 @@ namespace Native
     bool FindFreePlace(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& item, Vector& at, Rotator& turned);
 
     // 82AF7B28 and 82C330A0: the pickup around a thing. Null if there is no room for it; `anywhere`: that does not matter.
+    // `anywhere` or not, it lies still until LetFall or LetFly.
     ScriptObject* LayOut(ScriptMachine& m, EngineState& state, ScriptObject& creater, ScriptObject& item, const Vector& at, const Rotator& turned, bool anywhere);
     void LetFall(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin, float fast_for = -1.0f); // 82C33578. So long it looks for others along its way
     void LetFly(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin);  // 82C33628: thrown, so that it hits persons too
+
+    void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, bool falls); // 82C33458: asleep where it is, or until something touches it
+
+    void MayGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, ScriptObject& what, ScriptObject& mesh); // 82B153B0, 82B15430, 82B15820: from now on it can glow
+    // A small light around an actor's things, with an Engine.DynamicLightEnvironmentComponent
+    ScriptObject& SmallLight(ScriptMachine& m, ScriptObject& actor, ScriptObject* outer, float glow);
+    void FindAims(ScriptMachine& m, ScriptObject& what, ScriptObject* shape); // 82B362C8, 82B361E8: where a hand aims for
 
     // 82BA3088: what lay there is in the person's hand now, and the pickup or the place where it was is told.
     void TakeFromLevel(ScriptMachine& m, EngineState& state, ScriptObject& action);

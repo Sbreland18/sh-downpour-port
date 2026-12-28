@@ -615,7 +615,7 @@ functions = [
     "82A0EB20", # between two numbers at a moment
 ]
 # Partly: ASHGameInfo::Tick (82B67330) without changed settings and without sounds of what falls or of what somebody does;
-# what is to appear (82C3AF00) without its appearing; what gets its own materials back (82B15BC0) when it had some; 82C4A088 without rain on the
+# what gets its own materials back (82B15BC0) when it had some; 82C4A088 without rain on the
 # screen, lightning and a camera below the water; and a map that the player gets by going there.
 
 [[subsystem]]
@@ -3102,6 +3102,23 @@ functions = [
     "82A9F338", # the sequences below a child
     "82A9EA70",
     "82A9E4A8",
+]
+
+[[subsystem]]
+name = "Places where things appear"
+state = "partial" # lamps and radios, the pages of the diary, what happens when a level starts or is loaded
+files = ["engine/pickup_places.cpp"]
+test = "native_pickup_places"
+functions = [
+    "82C354B0", # something appears there: for which event, how hard the game is, what has to be won first
+    "82C3ACB0", # it waits for the ground
+    "82C35E90", "82C33458", # the thing itself lies there, asleep or falling
+    "82C35A90", # only a model does
+    "82C35248", # one of so many that lie around
+    "82AFB0C0", "82AFB1F8", "82AFB3E8", "82AFB568", "82AFB6E0", # gadgets, maps, medicine, pages, puzzles
+    "82C35710", "82C35818", "82C36058", # on and off
+    "82B85328", "82B853E8", # the same for scripts
+    "82BFD5E8", "82BFD670", "82B11268", "82B93250", # steps of event graphs: always, or only for somebody who has too few
 ]
 
 [[subsystem]]

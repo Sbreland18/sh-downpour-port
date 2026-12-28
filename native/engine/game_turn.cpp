@@ -5,6 +5,7 @@
 #include "animation_notes.h"
 #include "components.h"
 #include "level_steps.h"
+#include "pickup_places.h"
 #include "sequences.h"
 #include "thinking.h"
 #include "world_checks.h"
@@ -65,9 +66,9 @@ namespace Native
                 ScriptObject* place = one.Get<ScriptObject*>(u"m_Factory");
                 if (place && !IsLeaving(m, *place))
                 {
-                    if (IsAboveGround(m, state, *place)) // 82C354B0
-                        throw NotWritten("something to pick up that appears");
-                    if (now - one.Get<float>(u"m_Time") < 15.0f)
+                    if (IsAboveGround(m, state, *place)) 
+                        AppearIn(m, state, *place, Field<uint8_t>(m, *place, u"m_SpawnEvent"), true);
+                    else if (now - one.Get<float>(u"m_Time") < 15.0f)
                         continue;
                 }
                 TakeOut(ElementOf(m, pickups, u"m_SpawnRecords"), list, i);
