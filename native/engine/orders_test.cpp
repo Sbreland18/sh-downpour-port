@@ -165,7 +165,10 @@ namespace
         const int32_t controls = t.Class("SHCommonAIControllerInterface", anything, {}), does = t.Class("SHInteractionInterface", anything, {});
         t.Class("SHPawnShadowBase", t.Class("SHPawn", m.Import("Engine", "Pawn"), { Real("ReadSpeed") }), { One("m_PawnHeart", anything) }), t.Class("SHAIServiceRequestInput", anything, { Named("m_ServiceID"), Byte("m_Status") });
         std::vector<Member> of_player{ One("m_BrainWrapper", anything) }, none;
-        const Builder::Class player = build.AddClass("SHPlayerController", m.Import("Engine", "PlayerController"), of_player, {}, 0, "None", 0, { controls });
+        const int32_t steered = m.Add("Class", "SHPlayerController", 0);
+        Functions asks{ build, steered, {} };
+        asks.Add("AddRequest", { Given(One("Request", anything)) });
+        const Builder::Class player = build.AddClass("SHPlayerController", m.Import("Engine", "PlayerController"), of_player, asks.all, 0, "None", steered, { controls });
         m.PutName(m.Data(player.defaults), "None");
         m.PutName(m.Data(build.AddClass("Bench", actor, none, {}, 0, "None", 0, { does }).defaults), "None");
         const int32_t line = t.Structure("LocalizedChunk", { Named("Token"), Text("Text"), One("Sound", anything), One("SoundCue", anything) });
@@ -396,7 +399,7 @@ int main()
         {
             ScriptObject &op = make(u"SHGame.SeqAct_LinkPawnHealthToAnotherPawn"), &shadow = make(u"SHGame.SHPawnShadowBase");
             in(op, u"m_Slave") = &shadow, in(op, u"m_Master") = monster, in(shadow, u"m_PawnHeart") = hero;
-            const auto link = [&] { return UpdateSmallStep(machine, state, op, 0x82C01E28) == true; };
+            const auto link = [&] { return Steps::UpdateStep(machine, state, op, 0x82C01E28, 0.1f); };
             const int32_t had = list(service, u"m_NewRequests").count;
             Expect(link() && in(shadow, u"m_PawnHeart") == monster && list(service, u"m_NewRequests").count == had, "a shadow without a mind lives as long as somebody else");
             in(shadow, u"Controller") = mind, in(op, u"m_Master") = player;
@@ -405,6 +408,13 @@ int main()
             Expect(link() && in(shadow, u"m_PawnHeart") == hero, "only a shadow");
             in(op, u"m_Slave") = &shadow;
             Expect(link() && !in(shadow, u"m_PawnHeart") && list(service, u"m_NewRequests").count == had + 1, "a life of its own again");
+
+            ScriptObject* request = received(); // a script asks the player's mind for something
+            const ScriptFunction& ask = *machine.FindFunction(*player, machine.NameFrom(u"AddRequest"));
+            machine.Call(*player, ask, reinterpret_cast<std::byte*>(&request), nullptr);
+            Expect(list(service, u"m_NewRequests").count == had + 2 && received() == request, "a request of a script");
+            request = nullptr;
+            Expect(refused([&] { machine.Call(*player, ask, reinterpret_cast<std::byte*>(&request), nullptr); }), "no request");
         }
         {
             ScriptObject &hears = order(u"SetHearRange"), &sees = order(u"SetSightRange"), &runs = order(u"SetMaximalSpeed");

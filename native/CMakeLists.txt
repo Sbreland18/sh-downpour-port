@@ -40,7 +40,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp engine/conditions.cpp
     engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/root_motion.cpp engine/mesh_places.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -169,6 +169,9 @@ add_test(NAME native_diary COMMAND NativeDiaryTest)
 add_executable(NativeSmallStepsTest engine/small_steps_test.cpp)
 target_link_libraries(NativeSmallStepsTest PRIVATE DownpourNative)
 add_test(NAME native_small_steps COMMAND NativeSmallStepsTest)
+add_executable(NativeConditionsTest engine/conditions_test.cpp)
+target_link_libraries(NativeConditionsTest PRIVATE DownpourNative)
+add_test(NAME native_conditions COMMAND NativeConditionsTest)
 add_executable(NativeMeshChecksTest engine/mesh_checks_test.cpp)
 target_link_libraries(NativeMeshChecksTest PRIVATE DownpourNative)
 add_test(NAME native_mesh_checks COMMAND NativeMeshChecksTest)

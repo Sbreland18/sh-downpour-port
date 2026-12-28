@@ -3,6 +3,7 @@
 #include "ai_orders.h"
 #include "animation_trees.h"
 #include "bone_meshes.h"
+#include "conditions.h"
 #include "diary.h"
 #include "input_sets.h"
 #include "reach.h"
@@ -302,9 +303,12 @@ namespace Native
 
     std::optional<bool> UpdateSmallStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
-        if (function != 0x82C01E28)
-            return std::nullopt;
-        LinkHealth(m, state, op);
-        return true;
+        switch (function)
+        {
+        case 0x82C01E28: LinkHealth(m, state, op); return true;
+        case 0x82CDF4C0: CommandAll(m, state, op); return true;
+        case 0x82C02208: return WatchMind(m, state, op);
+        default: return std::nullopt;
+        }
     }
 }

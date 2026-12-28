@@ -19,6 +19,16 @@ namespace Native
     void TakeTurn(ScriptMachine& m, EngineState& state, ScriptObject& thought);
     void Finish(ScriptMachine& m, EngineState& state, ScriptObject& thought); // 82A75708
 
+    // Its steps, whatever its status says: functions 320, 328 and 324. Before each of them settings of the brain's owner may replace
+    // some of its own (82A759E8).
+    void ReplaceSettings(ScriptMachine& m, ScriptObject& thought);
+    void BeginThought(ScriptMachine& m, EngineState& state, ScriptObject& thought);
+    void GoOnThinking(ScriptMachine& m, EngineState& state, ScriptObject& thought);
+    void EndThought(ScriptMachine& m, EngineState& state, ScriptObject& thought);
+
+    // A service by its name, if there is one. 82A7AF58
+    ScriptObject* ServiceOf(ScriptMachine& m, ScriptObject& services, const char16_t* name);
+
     // One layer after the other. Function 328 of OurGameAI.AIBrain, 82A79068
     void TickBrain(ScriptMachine& m, EngineState& state, ScriptObject& brain);
 

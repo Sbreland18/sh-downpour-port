@@ -647,6 +647,27 @@ functions = [
 ]
 
 [[subsystem]]
+name = "What characters want, and the conditions of it"
+state = "partial"
+# 45 of the 85 kinds of conditions, and two kinds of wishes. Not yet: conditions of the brains alone, such as those with a time of their own
+# (OurGameAICommon.AIStateLimitedValidity, AIStateIsInStateForTimePeriod), and the other wishes.
+files = ["engine/conditions.cpp"]
+test = "native_conditions"
+functions = [
+    "82A75898", "82A79578", "82A795C8", "82A795D8", "82A79618", "82A796B8", "82A79780", "82A797E8",
+    "82A798B0", "82A799C0", "82A79AB8", "82A79B20", "82A79BB0", "82A7B7A0", "82A7B7F8", "82A84CA8",
+    "82AB4EC0", "82AB4F48", "82AB51F8", "82AB5268", "82AB5300", "82AB5AE8", "82C02208", "82C03C70",
+    "82C94168", "82CAEAD0", "82CB8568", "82CB9070", "82CBAEF8", "82CBBA88", "82CBC020", "82CDF4C0",
+    "82CEE0F8", "82CEE5A0", "82CEE760", "82CEE7A8", "82CEE8E0", "82CEE960", "82CEE990", "82CEECB0",
+    "82CEF120", "82CEF4B0", "82CEF590", "82CF0B80", "82CF0C20", "82CF0C50", "82CF0D58", "82CF0D88",
+    "82CF0DB8", "82CF0DE8", "82CF0EF0", "82CF16E8", "82CF1718", "82CF1B10", "82CF1B58", "82CF1E28",
+    "82CF1FB8", "82CF2BC0", "82CF35B8", "82CF38C8", "82CF3A70", "82CF3AE8", "82CF3B60", "82CF3E10",
+    "82CF3E60", "82CF3ED8", "82CF4108", "82CF4208", "82CF42F0", "82CF4748", "82CF4A70", "82CF4AA0",
+    "82CF4B48", "82CF4B78", "82CF4BA8", "82CF4BD8", "82CF4C28", "82CF4C88", "82CF4CB8", "82D037E8",
+    "82D03878", "82D03908", "82D03AE0", "82D03E48", "82D046E0", "82D05990",
+]
+
+[[subsystem]]
 name = "The player's diary, notices and subtitles"
 state = "partial"
 # Not yet: a map that is new to the player (82ACF2A0), pictures of keys within texts (82ABBA90), and what the screen's film shows of it.
