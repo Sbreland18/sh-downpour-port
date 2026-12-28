@@ -1,5 +1,6 @@
 #include "components.h"
 #include "level_steps.h"
+#include "pushed_things.h"
 #include "sequences.h"
 #include "text.h"
 
@@ -151,6 +152,7 @@ namespace Native
         }
     }
 
+    void LeaveInteractions(ScriptMachine& m, EngineState& state, ScriptObject& entity) { Dismiss(m, state, u"m_Interactions", entity); }
     void EnableEntity(ScriptMachine& m, EngineState& state, ScriptObject& entity)
     {
         if (!Field<bool>(m, entity, u"m_IsEnabled"))

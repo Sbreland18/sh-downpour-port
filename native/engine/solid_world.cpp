@@ -33,6 +33,7 @@ namespace Native
 {
     namespace
     {
+        constexpr JPH::uint kPaceSteps = 100; // of a joint that is driven at a speed; usually 10
         constexpr float kMetres = 0x1.47ae14p-6f, kUnits = 50.0f; // of one unit, and units in a metre
         constexpr uint32_t kMostBodies = 16384, kMostPairs = 65536, kMostContacts = 16384;
         constexpr size_t kWorkingMemory = 32 * 1024 * 1024;
@@ -226,6 +227,7 @@ namespace Native
             bool still = false, solid = true;
             std::optional<Matrix> goal{};
             JPH::Vec3 led = JPH::Vec3::sZero(), turned = JPH::Vec3::sZero(); // how fast it was led in the last step, which it keeps once it is free
+            JPH::ShapeRefC plain{}; // its shape without the block that was added
         };
 
         static void Prepare() { static Library library; }
@@ -597,6 +599,57 @@ namespace Native
         const JPH::Quat turn = JointIn(m_inside->joints, joint).made->GetRotationInConstraintSpace();
         return { turn.GetX(), turn.GetY(), turn.GetZ(), turn.GetW() };
     }
+    void SolidWorld::SetPace(Id joint, const SolidPace& pace)
+    {
+        using Axis = JPH::SixDOFConstraint::EAxis;
+        const Inside::Joint& one = JointIn(m_inside->joints, joint);
+        JPH::SixDOFConstraint& made = *one.made;
+        const auto drive = [&](Axis axis, const std::optional<float>& speed) {
+            JPH::MotorSettings& motor = made.GetMotorSettings(axis);
+            motor.SetForceLimit(pace.most), motor.SetTorqueLimit(pace.most);
+            made.SetMotorState(axis, speed ? JPH::EMotorState::Velocity : JPH::EMotorState::Off);
+        };
+        drive(Axis::TranslationX, pace.along), drive(Axis::TranslationY, pace.side), drive(Axis::RotationZ, pace.turn);
+        for (const Axis axis : { Axis::TranslationZ, Axis::RotationX, Axis::RotationY })
+            drive(axis, {});
+        made.SetTargetVelocityCS(In({ pace.along.value_or(0.0f), pace.side.value_or(0.0f), 0.0f }));
+        made.SetTargetAngularVelocityCS({ 0.0f, 0.0f, pace.turn.value_or(0.0f) });
+        // Something may be in the way far from the joint (of the block of who pushes, for one), which takes the solver longer to find a balance for.
+        made.SetNumVelocityStepsOverride(kPaceSteps);
+        for (const Id id : { one.first, one.second })
+            if (id)
+                Wake(id);
+    }
+    void SolidWorld::AddBlock(Id id, const SolidShape::Block& block)
+    {
+        Inside::Body& body = m_inside->Find(id);
+        const float least = std::min({ block.extent.x, block.extent.y, block.extent.z }) * kMetres;
+        if (body.plain)
+            throw std::runtime_error("a solid body with one block too many");
+        if (!(least > 0.0f))
+            return;
+        const JPH::ShapeRefC plain = m_inside->Bodies().GetShape(body.id);
+        JPH::BoxShapeSettings box(In(block.extent), Edges(least));
+        box.SetEmbedded();
+        JPH::StaticCompoundShapeSettings both;
+        both.SetEmbedded();
+        both.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), plain);
+        both.AddShape(In(OriginOf(block.place)), TurnOf(block.place), &box);
+        JPH::ShapeRefC made = Made(both);
+        if (!made)
+            throw std::runtime_error("a block that cannot be added to a solid body");
+        made = new JPH::OffsetCenterOfMassShape(made, plain->GetCenterOfMass() - made->GetCenterOfMass()); // it stays where it was
+        m_inside->Bodies().SetShape(body.id, made, false, JPH::EActivation::DontActivate);
+        body.plain = plain;
+    }
+    void SolidWorld::TakeBlock(Id id)
+    {
+        Inside::Body& body = m_inside->Find(id);
+        if (body.plain)
+            m_inside->Bodies().SetShape(body.id, body.plain, false, JPH::EActivation::DontActivate);
+        body.plain = nullptr;
+    }
+    bool SolidWorld::HasBlock(Id id) const { return m_inside->Find(id).plain != nullptr; }
     void SolidWorld::SetGravity(const Vector& gravity) { m_inside->system.SetGravity(In(gravity)); }
     void SolidWorld::Step(float seconds, float longest, int32_t most)
     {

@@ -351,17 +351,17 @@ namespace Native::Persons
         }
     }
 
+    void TellBoth(ScriptMachine& m, EngineState& engine, ScriptObject& action) // 82BA2E60
+    {
+        ScriptObject* const use = Field<ScriptObject*>(m, action, u"m_Desc");
+        if (!use)
+            throw ScriptError("something is used, but nobody knows what");
+        for (const char16_t* who : { u"m_Target", u"m_Instigator" })
+            HearsWhenUsed(m, engine, Field<ScriptObject*>(m, *use, who), Named(m, u"StartOfAnimPlayback"));
+    }
+
     namespace
     {
-        void TellBoth(ScriptMachine& m, EngineState& engine, ScriptObject& action) // 82BA2E60
-        {
-            ScriptObject* const use = Field<ScriptObject*>(m, action, u"m_Desc");
-            if (!use)
-                throw ScriptError("something is used, but nobody knows what");
-            for (const char16_t* who : { u"m_Target", u"m_Instigator" })
-                HearsWhenUsed(m, engine, Field<ScriptObject*>(m, *use, who), Named(m, u"StartOfAnimPlayback"));
-        }
-
         // ---- The way there ----
 
         Vector PlaceFor(ScriptMachine& m, EngineState& engine, ScriptObject& person, ScriptObject& action)

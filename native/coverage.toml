@@ -1999,6 +1999,30 @@ functions = [
 # somebody stands on stop.
 
 [[subsystem]]
+name = "Pushing heavy things"
+state = "verified"
+files = ["engine/pushed_things.cpp", "engine/character_pushes.cpp"]
+test = "native_pushes"
+functions = [
+    "82BE0758", # SHGame.AnimStatePush begins
+    "82BDFCE8", # each frame
+    "82BE0AE0", # ends
+    "82BE0C48", # which actions it takes
+    "82BE0E40", # how fast an animation of the set goes
+    "82A9C5B8", # and one of its nodes
+    "82B31260", # SHGame.PushableObject is taken hold of
+    "82B32ED0", # what is where then
+    "82B31A00", # and let go
+    "82B31C88", # what drives it
+    "82B30618", # its frame
+    "82B31018", # what the floor sounds like
+    "82B30F30",
+    "82B30FB0", # its sound begins and ends
+    "82B32208", # SHGame.PushableObjectSkelComp goes with its body, and the person with it
+    "82BF5088", # what a place is made of, with water
+]
+
+[[subsystem]]
 name = "States of characters: death"
 state = "verified"
 files = ["engine/character_deaths.cpp"]

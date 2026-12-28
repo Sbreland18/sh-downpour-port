@@ -16,6 +16,7 @@ namespace Native
         std::unordered_map<const ScriptObject*, uint32_t> families; // by the Engine.PhysicsAssetInstance
         uint32_t last_family = 0;
         std::unordered_map<const ScriptObject*, SolidWorld::Id> joints, springs; // by the Engine.RB_ConstraintInstance, and by the RB_BodyInstance (solid_joints.h)
+        std::unordered_map<const ScriptObject*, SolidWorld::Id> pushes; // the joints of things that somebody pushes, by the SHGame.PushableObject (pushed_things.h)
         // For a body that something else made: it is made again from its component, and this says what is different about it. Without this it is refused.
         std::function<void(const ScriptObject& instance, SolidBody& body)> adopt;
     };

@@ -6,6 +6,7 @@
 #include "bone_meshes.h"
 #include "particles.h"
 #include "poses.h"
+#include "pushed_things.h"
 #include "sequences.h"
 #include "sounds.h"
 
@@ -81,7 +82,7 @@ namespace Native
                 return Kind::Fog;
             if (IsExactly(m, c, u"Engine.AudioComponent") || IsExactly(m, c, u"SHGame.SHAudioComponent")) // whose own work each frame is another
                 return Kind::Sound;
-            for (const char16_t* one : { u"Engine.SkeletalMeshComponent", u"OurGameAnim.AnimSkelMeshComponent", u"SHGame.SHAnimSkelMeshComponent" })
+            for (const char16_t* one : { u"Engine.SkeletalMeshComponent", u"OurGameAnim.AnimSkelMeshComponent", u"SHGame.SHAnimSkelMeshComponent", u"SHGame.PushableObjectSkelComp" })
                 if (IsExactly(m, c, one))
                     return Kind::Bones;
             const std::u16string name = m.Program().Name(c.type->id);
@@ -674,6 +675,8 @@ namespace Native
                 MoveSurroundings(m, state, c);
             if (OnlyKnown(kind) || (kind == Kind::Effect && !Field<bool>(m, c, u"bIsActive"))) // 828A9580
                 return;
+            if (kind == Kind::Bones && Is(m, c, u"SHGame.PushableObjectSkelComp"))
+                FollowPushedBody(m, state, c);
             if (kind == Kind::Bones)
                 BeforeMeshMoves(m, state, c), BeforeBones(m, state, c);
             Place(m, c, kind);

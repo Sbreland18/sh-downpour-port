@@ -234,6 +234,7 @@ namespace Native
                 { u"SHGame.AnimStateLocomotionStyle", EnterLocomotionStyle, TickLocomotionStyle, LeaveLocomotionStyle, LocomotionStyleHearsOfEnd, LocomotionStyleTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 3; } }, // 823D2EE8
                 { u"SHGame.AnimStateActionPoint", EnterActionPoint, TickActionPoint, LeaveActionPoint, ActionPointHearsOfEnd, ActionPointTakes, ActionPointForbids },
                 { u"SHGame.AnimStateTrajectory", EnterTrajectory, TickTrajectory, LeaveTrajectory, TrajectoryHearsOfEnd, TrajectoryTakes, TrajectoryForbids, nullptr },
+                { u"SHGame.AnimStatePush", EnterPush, TickPush, LeavePush, PushHearsOfEnd, PushTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 1; } }, // 82A84CA8
                 { u"SHGame.AnimStateRide", EnterRide, TickRide, LeaveRide, RideHearsOfEnd, RideTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 4096; }, nullptr }, // 82BE22A8
                 { u"SHGame.AnimStateFire", EnterFire, TickFire, LeaveFire, FireHearsOfEnd, FireTakes, FireForbids, u"bAttackFinished" },
             };

@@ -343,12 +343,23 @@ namespace Native
     ScriptObject* KnownHere(ScriptMachine& m, EngineState& state, ScriptObject* matter)
     {
         ScriptObject* const surface = SurfaceOf(m, state, matter);
-        if (!surface)
-            return nullptr;
+        return surface ? AsInWorld(m, state, *surface) : nullptr;
+    }
+
+    ScriptObject* KnownAt(ScriptMachine& m, EngineState& state, const LineHit& hit) // 82BF5088, 82BF53B0
+    {
+        if (hit.actor && Is(m, *hit.actor, u"SHGame.SHWaterVolume"))
+            if (ScriptObject* const water = m.Use(Field<ScriptObject*>(m, *hit.actor, u"SemanticMaterial")))
+                return AsInWorld(m, state, *water);
+        return KnownHere(m, state, !hit.actor ? nullptr : hit.phys_material ? hit.phys_material : MatterOfSurface(m, m.Use(hit.material)));
+    }
+
+    ScriptObject* AsInWorld(ScriptMachine& m, EngineState& state, ScriptObject& surface)
+    {
         uint8_t kind = 0; // of the world: the usual one or the other
         if (ScriptObject* const game = m.Use(Field<ScriptObject*>(m, Needed(m.Use(WorldInfo(state))), u"Game")); game && Is(m, *game, u"SHGame.SHGameInfo"))
             kind = Inside(m, Part(m, *game, u"WorldState"), u"WorldType").Get<uint8_t>(u"Current");
-        return KnownAbout(m, state, surface, kind);
+        return KnownAbout(m, state, &surface, kind);
     }
 
     void HurtSomething(ScriptMachine& m, EngineState& state, ScriptObject& whom, const Harm& harm, const LineHit& hit)

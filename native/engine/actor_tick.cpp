@@ -9,6 +9,7 @@
 #include "game_turn.h"
 #include "pawn_moves.h"
 #include "player_turn.h"
+#include "pushed_things.h"
 #include "sequences.h"
 #include "solid_bodies.h"
 
@@ -421,9 +422,11 @@ namespace Native
         // 82B2C320 and its function 908
         void TickEntity(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
         {
-            Refuse(m, actor, { u"SHGame.EdgeActor_Fall", u"SHGame.PushableObject", u"SHGame.ObjectCaster", u"SHGame.Radio", u"SHGame.TalkPrompt" }, "the tick of a thing to use");
+            Refuse(m, actor, { u"SHGame.EdgeActor_Fall", u"SHGame.ObjectCaster", u"SHGame.Radio", u"SHGame.TalkPrompt" }, "the tick of a thing to use");
             if (Is(m, actor, u"SHGame.Door"))
                 TickDoor(m, state, actor, seconds);
+            else if (Is(m, actor, u"SHGame.PushableObject"))
+                TickPushed(m, state, actor, seconds);
             else if (Is(m, actor, u"SHGame.SmashableActor"))
                 TickSmashable(m, state, actor);
             else if (Is(m, actor, u"SHGame.ActionPoint2")) // 82B1C8C8
