@@ -2,7 +2,7 @@
 // state, and calls that must end with an error. The comparison with the original is NativeScriptTest.
 
 #include "machine.h"
-#include "test_package.h"
+#include "test_types.h"
 #include "value_text.h"
 
 #include <cstdio>
@@ -177,6 +177,13 @@ int main()
     m.Data(sleeper).U32(uint32_t(busy)), m.Data(sleeper).U32(uint32_t(busy)), m.Data(sleeper).U32(kBeginAndEnd), m.Data(sleeper).U16(0), m.Data(sleeper).U32(0), m.Data(sleeper).U32(first_label);
     stored(sleeper, 50);
 
+    // class Holder { Object Shared; and copied with it: Holder Own, array<Holder> Several; int Number; }
+    constexpr uint64_t kCopied = 0x400000;
+    Types kinds{ m, build, cls };
+    Member own_one = One("Own", cls);
+    own_one.flags = kCopied;
+    kinds.Class("Holder", cls, { One("Shared", cls), own_one, kinds.List("Several", "ObjectProperty", cls, kCopied), Whole("Number") });
+
     std::string error;
     auto package = Package::Parse(m.Finish(), error);
     ScriptProgram program;
@@ -297,6 +304,48 @@ int main()
         call(sleeper_object, u"Enter", name(u"Busy"));
         Expect(number(sleeper_object) == 50 && machine.StateName(sleeper_object) == name(u"Busy") && sleeper_object.state->probe_mask == kBeginAndEnd,
                "an object that is stored in a state");
+
+        // Things that have things of their own
+        const DefinitionId holders = program.Find(u"Core.Holder");
+        const auto one = [&](ScriptObject& at, const char16_t* n) -> ScriptObject*& { return value(at, n, static_cast<ScriptObject**>(nullptr)); };
+        const auto several = [&](ScriptObject& at) -> ScriptArray& { return value(at, u"Several", static_cast<ScriptArray*>(nullptr)); };
+        const auto of_several = [&](ScriptObject& at, int32_t i) -> ScriptObject*& { return reinterpret_cast<ScriptObject**>(several(at).data)[i]; };
+        const auto in = [](const ScriptObject& what, const ScriptObject& outer) { return what.path.starts_with(outer.path + u"."); };
+        const auto mark = [&](ScriptObject& at) -> int32_t& { return value(at, u"Number", static_cast<int32_t*>(nullptr)); };
+        const auto holder = [&](const char16_t* n, int32_t number_of) -> ScriptObject& {
+            ScriptObject& made_one = *world.Create(holders, n);
+            mark(made_one) = number_of;
+            return made_one;
+        };
+        ScriptObject &first = holder(u"First", 1), &inner = holder(u"Inner", 2), &deep = holder(u"Deep", 3), &listed = holder(u"Listed", 4), &shared = holder(u"Shared", 5);
+        one(first, u"Own") = &inner, one(inner, u"Own") = &deep, one(first, u"Shared") = &shared;
+        ResizeArray(*first.type->by_name.at(name(u"Several"))->element, several(first), 3);
+        of_several(first, 0) = &listed, of_several(first, 2) = &inner; // and nothing between them
+        ScriptObject& copy = *machine.MakeObject(holders, &other, u"Copy", &first);
+        ScriptObject *const own_copy = one(copy, u"Own"), *const deep_copy = own_copy ? one(*own_copy, u"Own") : nullptr;
+        Expect(own_copy && own_copy != &inner && mark(*own_copy) == 2 && in(*own_copy, copy) && deep_copy && deep_copy != &deep && mark(*deep_copy) == 3 && in(*deep_copy, *own_copy),
+               "what an object has for itself is made with it, and what that has in turn");
+        Expect(one(copy, u"Shared") == &shared && one(first, u"Own") == &inner && mark(copy) == 1, "what it only refers to is not");
+        Expect(several(copy).count == 3 && of_several(copy, 0) != &listed && mark(*of_several(copy, 0)) == 4 && in(*of_several(copy, 0), copy) && !of_several(copy, 1) && mark(*of_several(copy, 2)) == 2 &&
+                   of_several(copy, 2) != &inner && of_several(first, 0) == &listed,
+               "the same in a list, where a place may be empty");
+        mark(*own_copy) = 20;
+        Expect(mark(inner) == 2, "each has its own values");
+        const auto refuses = [&](const ScriptObject& from, ScriptObject* outer, uint64_t flags, const char* why) {
+            try
+            {
+                machine.MakeObject(holders, outer, {}, &from, flags);
+                return false;
+            }
+            catch (const std::exception& e)
+            {
+                return std::strstr(e.what(), why) != nullptr;
+            }
+        };
+        Expect(refuses(first, &other, 0x400, "a new template with others of its own"), "a new template with things of its own is refused");
+        one(deep, u"Own") = &first;
+        Expect(refuses(first, &other, 0, "contain each other"), "things that contain each other end with an error");
+        one(deep, u"Own") = nullptr;
     }
     catch (const std::exception& e)
     {
