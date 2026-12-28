@@ -12,6 +12,8 @@
 #include "statistics.h"
 #include "sequences.h"
 #include "components.h"
+#include "marks.h"
+#include "particles.h"
 #include "tree_copies.h"
 #include "bone_meshes.h"
 #include "text.h"
@@ -725,5 +727,27 @@ namespace Native
         RegisterMap(machine, state);
         RegisterEffects(machine, state);
         RegisterPlayerCamera(machine, state);
+        RegisterParticles(machine, state);
+        RegisterMarks(machine, state);
+    }
+
+    void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable)
+    {
+        const ScriptDelegate wanted = Field<ScriptDelegate>(m, sender, variable);
+        ScriptObject* const who = wanted.object ? m.Use(wanted.object) : &sender;
+        if (wanted.function == ScriptName{} || who->pending_kill)
+            return;
+        const ScriptFunction* f = m.FindFunction(*who, wanted.function);
+        if (!f)
+            throw ScriptError("nobody hears what an object tells");
+        const auto fill = [&](std::byte* values) {
+            if (!f->parameters.empty())
+                *reinterpret_cast<ScriptObject**>(values + f->parameters[0]->offset) = &sender;
+        };
+        if (!f->IsNative())
+            return m.Event(*who, *f, fill);
+        std::vector<std::byte> values(f->type->size);
+        fill(values.data());
+        m.Call(*who, *f, values.data(), nullptr);
     }
 }

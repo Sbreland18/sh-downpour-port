@@ -955,9 +955,7 @@ namespace Native
                 if (moved)
                     GatherStill(m, state, c, s, strongest);
                 const auto next = [&](const char16_t* time) { // not all at the same time
-                    state.light_seed = state.light_seed * 196314165u + 907633515u;
-                    const float f = std::bit_cast<float>((state.light_seed & 0x7FFFFF) | 0x3F800000);
-                    return float((double(f - std::trunc(f)) * 0.4 + 0.8) * double(Field<float>(m, c, time)));
+                    return float((double(NextFraction(state.light_seed)) * 0.4 + 0.8) * double(Field<float>(m, c, time)));
                 };
                 s.between_unseen = next(u"InvisibleUpdateTime");
                 s.between = next(u"MinTimeBetweenFullUpdates");

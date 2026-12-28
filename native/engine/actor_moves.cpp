@@ -652,7 +652,7 @@ namespace Native
                 if (ScriptObject* const one = m.Use(InList(m, c, u"Attachments", parts, i).Get<ScriptObject*>(u"Component")); one && Field<bool>(m, *one, u"bAttached"))
                     BeginComponent(m, *one);
         }
-        else if (Is(m, c, u"Engine.DecalComponent") || Is(m, c, u"SHGame.SHMapComponent"))
+        else if ((Is(m, c, u"Engine.DecalComponent") && Field<bool>(m, c, u"bStaticDecal")) || Is(m, c, u"SHGame.SHMapComponent")) // 823AD8A8
             throw NotWritten("a component that begins to play");
     }
 

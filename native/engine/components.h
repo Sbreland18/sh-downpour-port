@@ -3,6 +3,8 @@
 
 #include "fields.h"
 
+#include <functional>
+
 namespace Native
 {
     // From an actor's space to the world's (823A61C0).
@@ -36,6 +38,8 @@ namespace Native
     };
     void MarkComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, Change change);
     void MeasureComponent(ScriptMachine& m, const EngineState& state, ScriptObject& component); // function 360: how large it is
+    bool IsDrawn(ScriptMachine& m, const EngineState& state, ScriptObject& component); // 8244B808: whether the renderer has its own copy of it
+    void WhileOutOfWorld(ScriptMachine& m, EngineState& state, ScriptObject& component, const std::function<void()>& change); // 823D3330, 823D3278
     void MarkActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, Change change); // 824AB1B0
 
     // A component of an actor from now on. 826C8A30

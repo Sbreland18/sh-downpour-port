@@ -223,7 +223,7 @@ namespace
         {
             Hearer h = hearer(u"SHGame.AnimStateDrop", u"Item", { u"Drop", u"Drop" });
             Person& p = h.p();
-            ScriptObject &hands = *(in(*p.person, u"m_InventoryController") = &make(u"SHGame.Hands")), &weapon = make(u"SHGame.SHInventory_Weapon"), &strikes = make(u"SHGame.SHAttack_Melee"), &shoots = make(u"Engine.Object");
+            ScriptObject &hands = *(in(*p.person, u"m_InventoryController") = &make(u"SHGame.Hands")), &weapon = make(u"SHGame.SHInventory_Weapon"), &strikes = make(u"SHGame.SHAttack_Melee"), &shoots = make(u"SHGame.SHAttack_Fire");
             for (const char16_t* bone : { u"RightHand", u"LeftHand" })
                 more(hands, u"m_AttachPoints").Get<ScriptName>(u"m_Socket") = name(bone);
             const auto point = [&](int32_t i) { return at(hands, u"m_AttachPoints", i); };
@@ -297,8 +297,8 @@ namespace
             const bool clubs = says(u"SHGame.PawnActionAttackStandard", 8, "") && says(u"SHGame.PawnActionAttackStandard", 10, "") && says(u"SHGame.PawnActionAttackStandard", 6, "") &&
                                says(u"SHGame.PawnActionAttackStandard", 7, "", 0, 2);
             point(0).Get<ScriptObject*>(u"m_AttackF") = &shoots;
-            Expect(empty && loads && says(u"SHGame.PawnActionReload", 10, "a shell") && says(u"SHGame.PawnActionReload", 11, "") && says(u"SHGame.PawnActionStand", 10, ""), "loads a weapon");
-            Expect(clubs && says(u"SHGame.PawnActionAttackStandard", 8, "a shot") && says(u"SHGame.PawnActionAttackStandard", 10, "a shell") && says(u"SHGame.PawnActionAttackStandard", 8, "", 0, 1) && says(u"SHGame.PawnActionAttackStandard", 10, "", 0, 2),
+            Expect(empty && loads && says(u"SHGame.PawnActionReload", 10, "") && says(u"SHGame.PawnActionReload", 11, "") && says(u"SHGame.PawnActionStand", 10, ""), "loads a weapon");
+            Expect(clubs && (count(weapon, u"m_Ammo") = 2, says(u"SHGame.PawnActionAttackStandard", 8, "a shot without something")) && (yes(shoots, u"m_EjectShell") = true, in(shoots, u"m_Weapon") = &weapon, says(u"SHGame.PawnActionAttackStandard", 10, "a shot without something")) && says(u"SHGame.PawnActionAttackStandard", 8, "", 0, 1) && says(u"SHGame.PawnActionAttackStandard", 10, "", 0, 2),
                    "shoots or throws it");
             point(0).Get<ScriptObject*>(u"m_Weapon") = nullptr;
             Expect(says(u"SHGame.PawnActionAttackStandard", 7, "", 0, 2) && says(u"SHGame.PawnActionAttackStandard", 7, "") && says(u"SHGame.PawnActionAttackStandard", 6, "", 0, 2) && says(u"SHGame.PawnActionAttackStandard", 8, "") &&

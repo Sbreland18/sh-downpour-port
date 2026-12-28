@@ -464,6 +464,12 @@ namespace Native
                     CopyValues(*t, object.data, from->data);
                     break;
                 }
+        // 8236FD58 copies the bytes of such a list; the engine's own constructor then makes it empty.
+        constexpr uint64_t kCopied = 0x400000;
+        EachValue(type, [&](const ObjectVariable& v, size_t at) {
+            if (v.type == VariableType::Array && (v.flags & (kNativeOnly | kCopied)) == kNativeOnly)
+                ResizeArray(*v.element, As<ScriptArray>(object.data + at), 0);
+        });
     }
 
     const ScriptObject* ObjectWorld::TemplateFor(DefinitionId cls, const ScriptObject* given)

@@ -4,6 +4,8 @@
 //
 // Every multiply-add here rounds twice, as in the reference build. The console rounds once (docs/phase8-baseline.md).
 
+#include <bit>
+#include <cmath>
 #include <cstdint>
 
 namespace Native
@@ -31,6 +33,14 @@ namespace Native
         }
         uint32_t seed;
     };
+
+    // The engine's own quick one, from 0 up to but not 1.
+    inline float NextFraction(uint32_t& seed)
+    {
+        seed = seed * 196314165u + 907633515u;
+        const float f = std::bit_cast<float>((seed & 0x7FFFFF) | 0x3F800000);
+        return f - std::trunc(f);
+    }
 
     // a * b + c and a * b - c in the console's order: the product is exact, then one rounding to double and one to float.
     inline float MulAdd(float a, float b, float c) { return float(double(a) * double(b) + double(c)); }

@@ -7,6 +7,7 @@
 #include "reach.h"
 #include "scalar_math.h"
 #include "sequences.h"
+#include "shots.h"
 #include "sounds.h"
 #include "statistics.h"
 #include "hands.h"
@@ -1148,17 +1149,7 @@ namespace Native
                 if (Broken left; GoOnWithBlow(m, state, *blow, seconds, left))
                     ChangeWeapon(m, state, hands, i, left.weapon ? 1 : 2, left.weapon, left.model);
             if (ScriptObject* shot = m.Use(point.Get<ScriptObject*>(u"m_AttackF")))
-            {
-                const auto over = [&](const char16_t* name) {
-                    float& left = Field<float>(m, *shot, name);
-                    return left >= 0.0f && (left -= seconds) <= 0.0f;
-                };
-                if (over(u"m_LightTime"))
-                    if (ScriptObject* light = m.Use(Field<ScriptObject*>(m, *shot, u"m_Light")); !light || Field<bool>(m, *light, u"bEnabled"))
-                        throw NotWritten("the end of a shot's light");
-                if (over(u"m_Time2Shooting")) // 82B07E00
-                    throw NotWritten("a shot");
-            }
+                GoOnWithShot(m, state, *shot, seconds);
         }
     }
 }

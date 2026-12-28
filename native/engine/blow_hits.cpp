@@ -1,10 +1,14 @@
+#include "blow_hits.h"
 #include "blows.h"
+#include "aims.h"
 #include "hands.h"
 
 #include "character_parts.h"
 #include "components.h"
 #include "poses.h"
 #include "mesh_checks.h"
+#include "marks.h"
+#include "particles.h"
 #include "player_turn.h"
 #include "reach.h"
 #include "sequences.h"
@@ -87,33 +91,6 @@ namespace Native
             }
         }
 
-        // 82C23920: the first of the bodies that stand for a person which is on a line
-        bool PartsOnLine(ScriptMachine& m, ScriptObject& parts, const Vector& start, const Vector& end, const Vector& extent, LineHit& hit)
-        {
-            if (!Inside(m, parts, u"m_BBox").Get<uint8_t>(u"IsValid"))
-                return false;
-            hit = {};
-            const Vector way = Less(end, start);
-            const bool thin = extent.x == 0.0f && extent.y == 0.0f && extent.z == 0.0f;
-            ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, parts, u"m_SkelMesh"));
-            const ScriptArray& all = Field<ScriptArray>(m, parts, u"m_Data");
-            for (int32_t i = 0; i < all.count; i++)
-            {
-                const Members one = InList(m, parts, u"m_Data", all, i);
-                if (!one.Get<bool>(u"m_Valid"))
-                    continue;
-                ScriptObject& setup = Needed(m.Use(one.Get<ScriptObject*>(u"m_RBodyDef")));
-                ShapeHit met;
-                BodiesOnLine(m, Inside(m, setup, u"AggGeom"), one.Get<Matrix>(u"m_BoneMatrix"), Field<Vector>(m, parts, u"m_Scale"), start, end, extent, false, met);
-                if (!(met.time < hit.time))
-                    continue;
-                hit.time = met.time, hit.normal = met.normal, hit.location = thin ? met.place : Vector{ way.x * met.time + start.x, way.y * met.time + start.y, way.z * met.time + start.z }, hit.inside = met.inside;
-                hit.item = one.Get<int32_t>(u"m_RBodyIndex"), hit.bone = Field<ScriptName>(m, setup, u"BoneName"), hit.component = mesh;
-                hit.actor = m.Use(Field<ScriptObject*>(m, Needed(mesh), u"Owner")), hit.phys_material = one.Get<ScriptObject*>(u"m_PhysMaterial");
-            }
-            return hit.time < 1.0f;
-        }
-
         // 82C19378: whether a line from somebody meets a person. `wards`: they block, and look that way.
         bool Meets(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& by, const Vector& start, const Vector& end, float extent, bool& wards, LineHit& hit)
         {
@@ -133,19 +110,6 @@ namespace Native
             return ComponentLine(m, state, Part(m, person, u"Mesh"), start, end, { extent, extent, extent }, kOnComponent, hit);
         }
 
-        // Function 340 of what a surface is drawn with, 82409068 and 82415B10: what it is made of
-        ScriptObject* MatterOfSurface(ScriptMachine& m, ScriptObject* material)
-        {
-            for (int32_t depth = 0; material && depth < 32; depth++) // one that is its own parent would be the engine's usual one
-            {
-                ScriptObject* const own = m.Use(Field<ScriptObject*>(m, *material, u"PhysMaterial"));
-                if (own || !Is(m, *material, u"Engine.MaterialInstance"))
-                    return own;
-                material = m.Use(Field<ScriptObject*>(m, *material, u"Parent"));
-            }
-            return nullptr;
-        }
-
         // 82B068B0: what is seen and heard where a blow meets something that is nobody
         void Impact(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t weapon, const LineHit& hit, const Vector& place, float least)
         {
@@ -153,14 +117,8 @@ namespace Native
             ScriptObject* matter = hit.phys_material;
             if (ScriptObject* const own = MatterOfSurface(m, m.Use(hit.material)))
                 matter = own;
-            ScriptObject* const surface = SurfaceOf(m, state, matter);
-            if (!surface)
-                return;
             ScriptObject& world = Needed(m.Use(WorldInfo(state)));
-            uint8_t kind = 0; // of the world: the usual one or the other
-            if (ScriptObject* const game = m.Use(Field<ScriptObject*>(m, world, u"Game")); game && Is(m, *game, u"SHGame.SHGameInfo"))
-                kind = Inside(m, Part(m, *game, u"WorldState"), u"WorldType").Get<uint8_t>(u"Current");
-            ScriptObject* const known = KnownAbout(m, state, surface, kind);
+            ScriptObject* const known = KnownHere(m, state, matter);
             if (!known)
                 return;
 
@@ -172,54 +130,14 @@ namespace Native
             if (!found)
                 found.emplace(Inside(m, *known, u"m_Melee"));
             PlayFor(m, state, world, found->Get<ScriptObject*>(u"m_Sound"), place, false, false);
-            if (found->Get<ScriptObject*>(u"m_Particle") && Field<ScriptObject*>(m, world, u"MyEmitterPool")) // 82BA0CD0
-                throw NotWritten("what flies off where a blow hits");
+            if (ScriptObject* const pool = m.Use(Field<ScriptObject*>(m, world, u"MyEmitterPool")); pool && Is(m, *pool, u"SHGame.SHEmitterPool")) // 82B0C3B8
+                SpawnEffect(m, state, *pool, m.Use(found->Get<ScriptObject*>(u"m_Particle")), place, ToRotator(hit.normal));
             const Vector to = Persons::FlatUnit(Less(Field<Vector>(m, person, u"Location"), place));
             if (MulAdd(hit.normal.z, to.z, MulAdd(hit.normal.y, to.y, hit.normal.x * to.x)) < least)
                 return;
-            if (const int32_t mark = found->Get<int32_t>(u"m_Decal"); mark >= 0 && mark < Field<ScriptArray>(m, Part(m, world, u"MyDecalManager"), u"m_DecalMaterialsMelee").count) // 82BA04E8
-                throw NotWritten("the mark that a blow leaves");
-        }
-
-        // 82B07068: who or what is hit is hurt
-        struct Harm
-        {
-            ScriptObject *person = nullptr, *type = nullptr;
-            uint8_t motion = 0, character = 0, material = 0;
-            float charge = 0.0f;
-            int32_t amount = 0, reaction = 0;
-            bool wards = false;
-            Vector speed;
-        };
-        void Hurt(ScriptMachine& m, EngineState& state, ScriptObject& whom, const Harm& harm, const LineHit& hit)
-        {
-            if (Is(m, whom, u"SHGame.SHPawn"))
-            {
-                if (Field<bool>(m, whom, u"CanBeInjured"))
-                    Persons::HurtPerson(m, state, whom, [&](const Members& news) {
-                        news.Get<ScriptObject*>(u"m_Instigator") = harm.person, news.Get<ScriptObject*>(u"m_DamageType") = harm.type;
-                        news.Get<uint8_t>(u"m_AttackType") = harm.motion, news.Get<uint8_t>(u"m_WpnCharacter") = harm.character, news.Get<uint8_t>(u"m_WpnMaterial") = harm.material;
-                        news.Get<int32_t>(u"m_Damage") = harm.amount, news.Get<int32_t>(u"m_Reaction") = harm.reaction, news.Get<float>(u"m_PowerAttackCharge") = harm.charge;
-                        news.Get<Vector>(u"m_Velocity") = harm.speed, news.Get<bool>(u"m_Blocked") = harm.wards;
-                        news.Get<ScriptObject*>(u"m_Component") = hit.component, news.Get<Vector>(u"m_Location") = hit.location, news.Get<Vector>(u"m_Normal") = hit.normal;
-                        news.Get<ScriptName>(u"m_BoneName") = hit.bone, news.Get<ScriptObject*>(u"m_Material") = hit.material, news.Get<ScriptObject*>(u"m_PhyMaterial") = hit.phys_material;
-                    });
-                return;
-            }
-            const ScriptFunction* const hears = m.FindFunction(whom, m.NameFrom(u"TakeDamage")); // 826A34C0
-            if (!hears)
-                throw ScriptError("something that cannot be hurt");
-            m.Event(whom, *hears, [&](std::byte* block) {
-                const auto set = [&](size_t which, const auto& value) {
-                    if (which >= hears->parameters.size() || hears->parameters[which]->element_size != sizeof(value))
-                        throw ScriptError("damage with other parameters");
-                    std::memcpy(block + hears->parameters[which]->offset, &value, sizeof(value));
-                };
-                set(0, harm.amount), set(1, Field<ScriptObject*>(m, *harm.person, u"Controller")), set(2, hit.location), set(3, harm.speed), set(4, harm.type), set(6, harm.person);
-                const ObjectVariable& where = *hears->parameters.at(5);
-                const Members at(m, *where.structure, block + where.offset);
-                at.Get<int32_t>(u"Item") = hit.item, at.Get<ScriptName>(u"BoneName") = hit.bone, at.Get<ScriptObject*>(u"HitComponent") = hit.component;
-            });
+            LineHit at = hit;
+            at.location = place;
+            LeaveMark(m, state, MarkKind::Blow, found->Get<int32_t>(u"m_Decal"), found->Get<float>(u"m_DecalSizeMin"), found->Get<float>(u"m_DecalSizeMax"), at);
         }
 
         // 82B09978: a weapon meets a target, or the building if there is none
@@ -277,7 +195,7 @@ namespace Native
                 }
             }
             if (whom)
-                Hurt(m, state, *whom, harm, hit);
+                HurtSomething(m, state, *whom, harm, hit);
             if (!somebody)
             {
                 float least = hit.time > 0.0f ? -0.2f : 1.0f; // how much a surface has to face the person to be marked
@@ -381,6 +299,87 @@ namespace Native
             const float amount = float(WholeNumber(float(std::floor(double(MulAdd(wear, most, 0.5f))))));
             return WearWeapon(m, state, weapon, { amount, Unit(Field<Vector>(m, blow, u"m_HitNormalsAccum")), {} }, left);
         }
+    }
+
+    bool PartsOnLine(ScriptMachine& m, ScriptObject& parts, const Vector& start, const Vector& end, const Vector& extent, LineHit& hit)
+    {
+        if (!Inside(m, parts, u"m_BBox").Get<uint8_t>(u"IsValid"))
+            return false;
+        hit = {};
+        const Vector way = Less(end, start);
+        const bool thin = extent.x == 0.0f && extent.y == 0.0f && extent.z == 0.0f;
+        ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, parts, u"m_SkelMesh"));
+        const ScriptArray& all = Field<ScriptArray>(m, parts, u"m_Data");
+        for (int32_t i = 0; i < all.count; i++)
+        {
+            const Members one = InList(m, parts, u"m_Data", all, i);
+            if (!one.Get<bool>(u"m_Valid"))
+                continue;
+            ScriptObject& setup = Needed(m.Use(one.Get<ScriptObject*>(u"m_RBodyDef")));
+            ShapeHit met;
+            BodiesOnLine(m, Inside(m, setup, u"AggGeom"), one.Get<Matrix>(u"m_BoneMatrix"), Field<Vector>(m, parts, u"m_Scale"), start, end, extent, false, met);
+            if (!(met.time < hit.time))
+                continue;
+            hit.time = met.time, hit.normal = met.normal, hit.location = thin ? met.place : Vector{ way.x * met.time + start.x, way.y * met.time + start.y, way.z * met.time + start.z }, hit.inside = met.inside;
+            hit.item = one.Get<int32_t>(u"m_RBodyIndex"), hit.bone = Field<ScriptName>(m, setup, u"BoneName"), hit.component = mesh;
+            hit.actor = m.Use(Field<ScriptObject*>(m, Needed(mesh), u"Owner")), hit.phys_material = one.Get<ScriptObject*>(u"m_PhysMaterial");
+        }
+        return hit.time < 1.0f;
+    }
+
+    // Function 340 of what a surface is drawn with, 82409068 and 82415B10: what it is made of
+    ScriptObject* MatterOfSurface(ScriptMachine& m, ScriptObject* material)
+    {
+        for (int32_t depth = 0; material && depth < 32; depth++) // one that is its own parent would be the engine's usual one
+        {
+            ScriptObject* const own = m.Use(Field<ScriptObject*>(m, *material, u"PhysMaterial"));
+            if (own || !Is(m, *material, u"Engine.MaterialInstance"))
+                return own;
+            material = m.Use(Field<ScriptObject*>(m, *material, u"Parent"));
+        }
+        return nullptr;
+    }
+
+    ScriptObject* KnownHere(ScriptMachine& m, EngineState& state, ScriptObject* matter)
+    {
+        ScriptObject* const surface = SurfaceOf(m, state, matter);
+        if (!surface)
+            return nullptr;
+        uint8_t kind = 0; // of the world: the usual one or the other
+        if (ScriptObject* const game = m.Use(Field<ScriptObject*>(m, Needed(m.Use(WorldInfo(state))), u"Game")); game && Is(m, *game, u"SHGame.SHGameInfo"))
+            kind = Inside(m, Part(m, *game, u"WorldState"), u"WorldType").Get<uint8_t>(u"Current");
+        return KnownAbout(m, state, surface, kind);
+    }
+
+    void HurtSomething(ScriptMachine& m, EngineState& state, ScriptObject& whom, const Harm& harm, const LineHit& hit)
+    {
+        if (Is(m, whom, u"SHGame.SHPawn"))
+        {
+            if (Field<bool>(m, whom, u"CanBeInjured"))
+                Persons::HurtPerson(m, state, whom, [&](const Members& news) {
+                    news.Get<ScriptObject*>(u"m_Instigator") = harm.person, news.Get<ScriptObject*>(u"m_DamageType") = harm.type;
+                    news.Get<uint8_t>(u"m_AttackType") = harm.motion, news.Get<uint8_t>(u"m_WpnCharacter") = harm.character, news.Get<uint8_t>(u"m_WpnMaterial") = harm.material;
+                    news.Get<int32_t>(u"m_Damage") = harm.amount, news.Get<int32_t>(u"m_Reaction") = harm.reaction, news.Get<float>(u"m_PowerAttackCharge") = harm.charge;
+                    news.Get<Vector>(u"m_Velocity") = harm.speed, news.Get<bool>(u"m_Blocked") = harm.wards;
+                    news.Get<ScriptObject*>(u"m_Component") = hit.component, news.Get<Vector>(u"m_Location") = hit.location, news.Get<Vector>(u"m_Normal") = hit.normal;
+                    news.Get<ScriptName>(u"m_BoneName") = hit.bone, news.Get<ScriptObject*>(u"m_Material") = hit.material, news.Get<ScriptObject*>(u"m_PhyMaterial") = hit.phys_material;
+                });
+            return;
+        }
+        const ScriptFunction* const hears = m.FindFunction(whom, m.NameFrom(u"TakeDamage")); // 826A34C0
+        if (!hears)
+            throw ScriptError("something that cannot be hurt");
+        m.Event(whom, *hears, [&](std::byte* block) {
+            const auto set = [&](size_t which, const auto& value) {
+                if (which >= hears->parameters.size() || hears->parameters[which]->element_size != sizeof(value))
+                    throw ScriptError("damage with other parameters");
+                std::memcpy(block + hears->parameters[which]->offset, &value, sizeof(value));
+            };
+            set(0, harm.amount), set(1, Field<ScriptObject*>(m, *harm.person, u"Controller")), set(2, hit.location), set(3, harm.speed), set(4, harm.type), set(6, harm.person);
+            const ObjectVariable& where = *hears->parameters.at(5);
+            const Members at(m, *where.structure, block + where.offset);
+            at.Get<int32_t>(u"Item") = hit.item, at.Get<ScriptName>(u"BoneName") = hit.bone, at.Get<ScriptObject*>(u"HitComponent") = hit.component;
+        });
     }
 
     bool GoOnWithBlow(ScriptMachine& m, EngineState& state, ScriptObject& blow, float seconds, Broken& left)

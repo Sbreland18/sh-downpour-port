@@ -28,5 +28,18 @@ namespace Native
     ScriptObject* MakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject* definition, ScriptObject* kind); // 82AFAF70: as many as there are in a box
     ScriptObject& ShowThing(ScriptMachine& m, EngineState& state, ScriptObject& shape, ScriptObject* outer);                                   // 82AFF950: a mesh for it, with materials of its own
 
+    // Small things that only fall. SHGame.SHSimplePhysObject.SimplePhysObjectInitData:
+    struct PieceStart
+    {
+        Vector at;
+        Rotator turned;
+        uint8_t channel = 0;
+        Vector velocity, spin;
+        float life = 30.0f, moves = 30.0f, fast = 1.0f;
+        bool effects = true;
+    };
+    ScriptObject* MakePiece(ScriptMachine& m, EngineState& state); // 82B0C270
+    void SetUpPiece(ScriptMachine& m, EngineState& state, ScriptObject& piece, const PieceStart& start, ScriptObject* shape, ScriptObject* bodies); // 82C3DCB8
+
     void CountForPlayer(ScriptMachine& m, EngineState& state, ScriptObject* person, const char16_t* what); // 82AFB930
 }

@@ -353,18 +353,22 @@ namespace
             Expect(not_yet && soon && nobody && !wears(f, 10), "and when it nearly breaks");
             in(*f.axe, u"m_Owner") = p.person, effects.Get<ScriptObject*>(u"m_WearOutSound") = nullptr;
             ScriptObject &mesh = *in(*f.axe, u"m_Mesh"), &joint = *slot_of(*in(mesh, u"SkeletalMesh"), u"Sockets");
+            makes_effects(p);
+            ScriptObject& moves = *slot_of(mesh, u"SocketsData");
+            vector(moves, u"CurrPos") = { 1, 2, 3 }, Field<Quaternion>(machine, moves, u"CurrRot") = { 0, 0, 0.70710678f, 0.70710678f };
             for (const char16_t* one : { u"m_Particle", u"m_WearOutParticle" })
             {
                 const float from = one[2] == u'P' ? 5.0f : 10.0f;
-                effects.Get<ScriptObject*>(one) = &place;
-                const bool flies = fails([&] { wears(f, from); }, "flies off");
+                ScriptObject& splinters = *(effects.Get<ScriptObject*>(one) = &make(u"Engine.ParticleSystem"));
+                const auto flown = [&] { return wears(f, from), this->effects(p); };
+                const auto made = flown();
+                const bool flies = made.size() == 1 && in(*made[0], u"Template") == &splinters && Near(vector(*made[0], u"Translation"), { 1, 2, 3 }) && std::abs(Field<Rotator>(machine, *made[0], u"Rotation").yaw - 16384) < 3;
                 yes(joint, u"m_Valid") = true;
-                const bool joined = !fails([&] { wears(f, from); }, "flies off");
-                yes(joint, u"m_Valid") = false;
-                ScriptObject* const moves = std::exchange(slot_of(mesh, u"SocketsData"), nullptr);
-                const bool unseen = !fails([&] { wears(f, from); }, "flies off");
-                slot_of(mesh, u"SocketsData") = moves, effects.Get<ScriptObject*>(one) = nullptr;
-                Expect(flies && joined && unseen, "what flies off where it breaks is not there yet");
+                const bool joined = flown().empty();
+                yes(joint, u"m_Valid") = false, slot_of(mesh, u"SocketsData") = nullptr;
+                const bool unseen = flown().empty();
+                slot_of(mesh, u"SocketsData") = &moves, effects.Get<ScriptObject*>(one) = nullptr;
+                Expect(flies && joined && unseen, "something flies off where it breaks");
             }
         }
 

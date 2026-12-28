@@ -1,0 +1,180 @@
+#pragma once
+// Particles: small pictures or meshes that an effect (Engine.ParticleSystemComponent) throws out and moves. An effect has an emitter for each
+// Engine.ParticleEmitter of its Engine.ParticleSystem; the rules of a particle's life are Engine.ParticleModule objects.
+
+#include "particle_numbers.h"
+
+#include <array>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+
+namespace Native
+{
+    // How a particle circles around its place. Engine.ParticleModuleOrbit
+    struct ParticleOrbit
+    {
+        Vector start, offset;       // as it was when the particle began, and now
+        Vector turned;              // in turns, as the two below
+        Vector start_rate, rate;    // each second
+        Vector before;              // the offset that was drawn last
+    };
+    // Which of a picture's parts a particle shows, in parts of the whole picture.
+    struct ParticleImages
+    {
+        float changed = 0; // when a random one was last chosen
+        float across = 0, down = 0;
+        float blend = 0;   // how much there is of the next one
+        float next_across = 0, next_down = 0;
+        bool operator==(const ParticleImages&) const = default;
+    };
+    struct ParticleMovie
+    {
+        float time = 0; // since the picture last changed
+        int32_t image = 0;
+    };
+
+    struct Particle
+    {
+        enum Flags : uint32_t { kFrozen = 1, kStaysThere = 4, kDoesNotTurn = 8 };
+
+        Vector old_place;
+        float age = 0;           // 1 at the end of its life
+        Vector place;
+        float over_life = 0;     // 1 / how long it lives
+        Vector start_velocity;
+        float turned = 0;
+        Vector velocity;
+        float start_spin = 0;
+        Vector start_size;
+        float spin = 0;
+        Vector size;
+        uint32_t flags = 0;
+        std::array<float, 4> colour{}, start_colour{};
+
+        ParticleImages images;
+        Vector mesh_turned, mesh_spin, mesh_start_spin; // degrees
+        int32_t mesh_number = 0;                        // how many there were before it
+        std::array<float, 4> parameters{};              // for its material
+
+        // For each rule of these kinds
+        std::vector<ParticleOrbit> orbits;
+        std::vector<Vector> pushes;        // accelerations that never change
+        std::vector<float> clocks;         // of the sizes that depend on time
+        std::vector<ParticleMovie> movies;
+    };
+
+    // The space that particles take, in their own space or the world's.
+    struct Extremes
+    {
+        Vector low, high;
+        bool any = false;
+        void Add(const Vector& v);
+        void Add(const Extremes& other);          // 823D46D8
+        Extremes In(const Matrix& to) const;      // 8234FBF0
+        bool Holds(const Vector& v) const;        // 82463CF8: not for one on a side
+    };
+
+    struct Emitter
+    {
+        ScriptObject* rules = nullptr;     // Engine.ParticleEmitter
+        ScriptObject* effect = nullptr;    // Engine.ParticleSystemComponent
+        ScriptObject* detail = nullptr;    // the Engine.ParticleLODLevel that counts now, and its number
+        int32_t detail_level = 0;
+        bool ends_when_stopped = false, ends_when_done = false, halted = false;
+        bool has_images = false, has_parameters = false;
+
+        std::vector<Particle> particles;
+        int32_t room = 0;                  // how many there may be before it must grow
+        float unspawned = 0;               // the part of a particle that is left over from the last frame
+        float seconds = 0, time = 0;       // since it began, and since its present round did
+        float duration = 0, delay = 0;
+        std::vector<float> durations;      // of a round, for each level of detail
+        std::vector<std::vector<bool>> burst; // for each level of detail: which of its bursts have been
+        int32_t rounds = 0;
+        int32_t sort_mode = 0;
+        Vector place, old_place;
+        Extremes bounds;
+        bool changed = false;              // what is drawn must be brought up to date
+        ScriptObject* material = nullptr;
+        ScriptObject* axis_lock = nullptr; // Engine.ParticleModuleOrientationAxisLock
+
+        // Only of meshes
+        ScriptObject* mesh = nullptr;      // Engine.ParticleModuleTypeDataMesh
+        bool mesh_turns = false;
+        int32_t meshes = 0;                // made so far
+        std::vector<ScriptObject*> mesh_materials;
+
+        std::unordered_map<const ScriptObject*, int32_t> places; // of a rule of the finest level: which of its kind it is
+        size_t orbits = 0, pushes = 0, clocks = 0, movies = 0;   // how many there are of each kind
+        std::unordered_map<const ScriptObject*, int32_t> counters; // of rules that take the particles of another emitter in turn
+    };
+
+    struct Particles
+    {
+        std::unordered_map<const ObjectType*, int> kinds; // KindAmong
+        // An effect's emitters; empty where the effect has none for a place in the list
+        std::unordered_map<const ScriptObject*, std::vector<std::unique_ptr<Emitter>>> emitters;
+        std::unordered_map<const ScriptObject*, float> seen_from; // how far away an effect was when it was last drawn; whoever draws sets it
+    };
+    Particles& ParticlesOf(EngineState& state);
+
+    // What a script told an effect, by name (Engine.ParticleSystemComponent.InstanceParameters)
+    struct EffectParameter
+    {
+        enum class Kind : uint8_t { None, Number, Vector, Colour, Actor, Material }; // EParticleSysParamType
+        float number = 0;
+        Vector vector;
+        std::array<uint8_t, 4> colour{}; // blue, green, red, alpha
+        ScriptObject* object = nullptr;
+    };
+    bool FindParameter(ScriptMachine& m, ScriptObject& effect, ScriptName name, EffectParameter::Kind kind, EffectParameter& found); // `kind` None: of any
+
+    ScriptObject* ObjectIn(ScriptMachine& m, ScriptObject& o, const char16_t* list, int32_t i); // from a list of objects; null outside it
+
+    // Rules (particle_rules.cpp)
+    ScriptObject& DetailOf(ScriptMachine& m, EngineState& state, Emitter& e); // 8243E9F0
+    void PlaceRules(ScriptMachine& m, EngineState& state, Emitter& e);        // finds out what each particle needs room for
+    bool TurnsMeshes(ScriptMachine& m, EngineState& state, ScriptObject& rule); // function 380
+    void ApplyAtStart(ScriptMachine& m, EngineState& state, Emitter& e, ScriptObject& rule, const ScriptObject* finest, Particle& p, float time); // function 284
+    void ApplyInTime(ScriptMachine& m, EngineState& state, Emitter& e, ScriptObject& rule, const ScriptObject* finest, float seconds);            // function 288
+    void KillParticle(Emitter& e, size_t i);                                  // 8286D508
+
+    // Emitters (particle_emitters.cpp)
+    void MakeEmitter(ScriptMachine& m, EngineState& state, Emitter& e, ScriptObject& rules, ScriptObject& effect); // function 16
+    void BeginEmitter(ScriptMachine& m, EngineState& state, Emitter& e);                          // function 20
+    void SetDurations(ScriptMachine& m, Emitter& e);                          // 8286D768
+    void TickEmitter(ScriptMachine& m, EngineState& state, Emitter& e, float seconds, bool stop); // function 28
+    void SetDetail(ScriptMachine& m, Emitter& e, int32_t level, bool whole);                      // function 56
+    void ForgetBursts(Emitter& e);                                                                // function 88, 8286B410: they come again
+    void RewindEmitter(Emitter& e);                                                               // function 60
+    void ForceSpawn(ScriptMachine& m, EngineState& state, Emitter& e, float seconds, int32_t count, int32_t burst, const Vector& place, const Vector& velocity); // function 116
+    bool IsDone(ScriptMachine& m, EngineState& state, Emitter& e);                                // function 124
+
+    // Whole effects, each an Engine.ParticleSystemComponent (particle_systems.cpp)
+    void ActivateEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool just_attached);          // 828ABDE8
+    void DeactivateEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);                            // 828AC190: no new particles
+    void StopEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool empty);                      // 828AB9F8: nothing of it is there until it begins again. `empty`: it has no emitters any more
+    void SetEffectTemplate(ScriptMachine& m, EngineState& state, ScriptObject& effect, ScriptObject* system);     // 828ABC20
+    void ResetEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);                                 // 828AC2E8: as when it was made
+    void KillParticles(ScriptMachine& m, EngineState& state, ScriptObject& effect);                               // 828AE5D0
+    void RewindEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);                                // function 644
+    int32_t DetailFrom(ScriptMachine& m, const EngineState& state, ScriptObject& effect, const Vector& place);    // function 688
+    void SetEffectDetail(ScriptMachine& m, EngineState& state, ScriptObject& effect, int32_t level);              // 828AD408
+    void TickEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect, float seconds);                   // 828AAA08
+
+    // What is special about an effect that enters the world, moves in it, leaves it or is measured (components.cpp)
+    bool BeforeEffectEnters(ScriptMachine& m, EngineState& state, ScriptObject& effect); // whether its light must enter too
+    void AfterEffectEntered(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool with_light);
+    void DrawEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);         // from now on, if there is anything to see
+    void BeforeEffectLeaves(ScriptMachine& m, EngineState& state, ScriptObject& effect);
+    MeshBounds MeasureEffect(ScriptMachine& m, const EngineState& state, ScriptObject& effect);
+
+    // From a pool (Engine.EmitterPool), where they are again when they are over. Null if the pool gives none.
+    ScriptObject* SpawnEffect(ScriptMachine& m, EngineState& state, ScriptObject& pool, ScriptObject* system, const Vector& place, const Rotator& rotation);
+    ScriptObject* SpawnEffectOn(ScriptMachine& m, EngineState& state, ScriptObject& pool, ScriptObject* system, const Vector& place, const Rotator& rotation, ScriptObject* actor, bool relative);
+    ScriptObject* SpawnEffectOnMesh(ScriptMachine& m, EngineState& state, ScriptObject& pool, ScriptObject* system, const Vector& place, const Rotator& rotation, ScriptObject* mesh, ScriptName name, bool socket);
+    void TickEffectPool(ScriptMachine& m, EngineState& state, ScriptObject& pool, float seconds);
+    void SetEmitterTemplate(ScriptMachine& m, EngineState& state, ScriptObject& emitter, ScriptObject* system, bool ends); // of an Engine.Emitter
+    void RegisterParticles(ScriptMachine& machine, EngineState& state);
+}

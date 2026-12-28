@@ -8,6 +8,7 @@
 #include "poses.h"
 #include "sequences.h"
 #include "level_steps.h"
+#include "particles.h"
 #include "reach.h"
 #include "scalar_math.h"
 #include "solid_bodies.h"
@@ -137,33 +138,6 @@ namespace Native
             return { r.x * now, r.y * now, r.z * now };
         }
 
-        // SHGame.SHSimplePhysObject.SimplePhysObjectInitData
-        struct Start
-        {
-            Vector at;
-            Rotator turned;
-            uint8_t channel = 0;
-            Vector velocity, spin;
-            float life = 30.0f, moves = 30.0f, fast = 1.0f;
-            bool effects = true;
-        };
-        // 82B0C270, 82C3DCB8: an actor that is only a thing that falls
-        ScriptObject* ThrowPiece(ScriptMachine& m, EngineState& state, const Start& start, ScriptObject* shape, ScriptObject* bodies)
-        {
-            ScriptObject* const made = MakeActor(m, state, ClassObject(m, m.Program().Find(u"SHGame.SHSimplePhysObject")), nullptr, {}, {}, {}, nullptr, true, nullptr);
-            if (!made)
-                return nullptr;
-            ScriptObject& mesh = *m.MakeObject(m.Program().Find(u"Engine.SkeletalMeshComponent"), made, {}, nullptr);
-            Field<ScriptObject*>(m, mesh, u"SkeletalMesh") = shape, Field<ScriptObject*>(m, mesh, u"PhysicsAsset") = bodies, Field<float>(m, mesh, u"PhysicsWeight") = 1.0f;
-            m.Tell(*made, u"Setup", start, &mesh);
-            DampBones(m, state, mesh, 0.3f, 0.4f); // 82AFC160
-            if (start.fast > 0.0f)
-            {
-                HurryBones(m, state, mesh, true);
-                SetTimer(m, *made, start.fast, false, m.NameFrom(u"DisableCCD"));
-            }
-            return made;
-        }
         void Pushed(ScriptMachine& m, EngineState& state, ScriptObject* actor, const Vector& push) // 82AFCFF8
         {
             if (ScriptObject* const body = actor ? m.Use(Field<ScriptObject*>(m, *actor, u"CollisionComponent")) : nullptr)
@@ -171,16 +145,17 @@ namespace Native
         }
 
         ScriptObject* PawnOf(ScriptMachine& m, ScriptObject& weapon) { return As(m, m.Use(Field<ScriptObject*>(m, weapon, u"m_Owner")), u"SHGame.SHPawn"); }
-        // At every place where a weapon can break apart, if somebody follows how it moves
-        void NoParticles(ScriptMachine& m, ScriptObject& weapon, ScriptObject* particle)
+        // What flies off at every place where a weapon can break apart, if somebody follows how it moves
+        void FliesOff(ScriptMachine& m, EngineState& state, ScriptObject& weapon, ScriptObject* particle)
         {
             if (!particle)
                 return;
             ScriptObject& mesh = Part(m, weapon, u"m_Mesh");
             const ScriptArray &sockets = Field<ScriptArray>(m, Part(m, mesh, u"SkeletalMesh"), u"Sockets"), &moves = Field<ScriptArray>(m, mesh, u"SocketsData");
             for (int32_t i = std::min(sockets.count, moves.count); i-- > 0;)
-                if (ScriptObject* const one = m.Use(At(sockets, i)); one && Is(m, *one, kBreakup) && !Field<bool>(m, *one, u"m_Valid") && At(moves, i))
-                    throw NotWritten("what flies off a weapon that breaks"); // 82BA0CD0
+                if (ScriptObject* const one = m.Use(At(sockets, i)); one && Is(m, *one, kBreakup) && !Field<bool>(m, *one, u"m_Valid"))
+                    if (ScriptObject* const now = m.Use(At(moves, i)))
+                        SpawnEffect(m, state, Part(m, Needed(m.Use(WorldInfo(state))), u"MyEmitterPool"), m.Use(particle), Field<Vector>(m, *now, u"CurrPos"), ToMatrix(Field<Quaternion>(m, *now, u"CurrRot")).ToRotator());
         }
 
         // 82B00C40
@@ -205,9 +180,11 @@ namespace Native
                 const std::optional<Piece> piece = ComesOut(m, state, weapon, place, shape);
                 if (!piece)
                     continue;
-                Start start;
+                PieceStart start;
                 start.at = piece->at, start.turned = piece->turned, start.velocity = Bounces(piece->velocity, wear.way, 0.2f);
-                ScriptObject* const flies = ThrowPiece(m, state, start, shape, m.Use(part.Get<ScriptObject*>(u"m_PhyAsset")));
+                ScriptObject* const flies = MakePiece(m, state);
+                if (flies)
+                    SetUpPiece(m, state, *flies, start, shape, m.Use(part.Get<ScriptObject*>(u"m_PhyAsset")));
                 if (!flies)
                     break;
                 Pushed(m, state, flies, wear.push);
@@ -229,7 +206,7 @@ namespace Native
                 left.pickups.push_back(pickup);
             }
 
-            NoParticles(m, weapon, effects.Get<ScriptObject*>(u"m_Particle"));
+            FliesOff(m, state, weapon, effects.Get<ScriptObject*>(u"m_Particle"));
             ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, weapon, u"m_Owner"));
             if (ScriptObject* const sound = effects.Get<ScriptObject*>(u"m_Sound"))
                 PlayFor(m, state, Needed(owner), sound, Field<Vector>(m, Needed(owner), u"Location"), false, false);
@@ -278,6 +255,23 @@ namespace Native
                     RemoveFromArray(ElementOf(m, *place, u"m_Spawned"), all, i, 1);
                 return;
             }
+        }
+    }
+
+    ScriptObject* MakePiece(ScriptMachine& m, EngineState& state)
+    {
+        return MakeActor(m, state, ClassObject(m, m.Program().Find(u"SHGame.SHSimplePhysObject")), nullptr, {}, {}, {}, nullptr, true, nullptr);
+    }
+    void SetUpPiece(ScriptMachine& m, EngineState& state, ScriptObject& piece, const PieceStart& start, ScriptObject* shape, ScriptObject* bodies)
+    {
+        ScriptObject& mesh = *m.MakeObject(m.Program().Find(u"Engine.SkeletalMeshComponent"), &piece, {}, nullptr);
+        Field<ScriptObject*>(m, mesh, u"SkeletalMesh") = shape, Field<ScriptObject*>(m, mesh, u"PhysicsAsset") = bodies, Field<float>(m, mesh, u"PhysicsWeight") = 1.0f;
+        m.Tell(piece, u"Setup", start, &mesh);
+        DampBones(m, state, mesh, 0.3f, 0.4f); // 82AFC160
+        if (start.fast > 0.0f)
+        {
+            HurryBones(m, state, mesh, true);
+            SetTimer(m, piece, start.fast, false, m.NameFrom(u"DisableCCD"));
         }
     }
 
@@ -377,7 +371,7 @@ namespace Native
         if (!owner || durability > amount)
             return false;
         const Members effects = Inside(m, spec, u"m_40Destruction").Inside(u"m_XEffects");
-        NoParticles(m, weapon, effects.Get<ScriptObject*>(u"m_WearOutParticle"));
+        FliesOff(m, state, weapon, effects.Get<ScriptObject*>(u"m_WearOutParticle"));
         PlayFor(m, state, *owner, effects.Get<ScriptObject*>(u"m_WearOutSound"), Field<Vector>(m, *owner, u"Location"), false, false);
         return false;
     }

@@ -28,26 +28,8 @@ namespace Native
         }
     }
 
-    // 8250C0F8: whoever wants to know that a sound has ended. 82344120, 82340550
-    static void TellOfEnd(ScriptMachine& m, ScriptObject& sound)
-    {
-        const ScriptDelegate wanted = Field<ScriptDelegate>(m, sound, u"__OnAudioFinished__Delegate");
-        ScriptObject* const who = wanted.object ? m.Use(wanted.object) : &sound;
-        if (wanted.function == ScriptName{} || who->pending_kill)
-            return;
-        const ScriptFunction* f = m.FindFunction(*who, wanted.function);
-        if (!f)
-            throw ScriptError("nobody hears that a sound has ended");
-        const auto fill = [&](std::byte* values) {
-            if (!f->parameters.empty())
-                *reinterpret_cast<ScriptObject**>(values + f->parameters[0]->offset) = &sound;
-        };
-        if (!f->IsNative())
-            return m.Event(*who, *f, fill);
-        std::vector<std::byte> values(f->type->size);
-        fill(values.data());
-        m.Call(*who, *f, values.data(), nullptr);
-    }
+    // 8250C0F8: whoever wants to know that a sound has ended
+    static void TellOfEnd(ScriptMachine& m, ScriptObject& sound) { TellDelegate(m, sound, u"__OnAudioFinished__Delegate"); }
 
     void StartSound(ScriptMachine& m, EngineState& state, ScriptObject& sound)
     {

@@ -977,17 +977,25 @@ namespace
             Inside(machine, rough, u"m_Melee").Get<ScriptObject*>(u"m_Sound") = nullptr;
 
             // What flies off, and marks
-            Inside(machine, rough, u"m_Melee").Get<ScriptObject*>(u"m_Particle") = &loud;
+            ScriptObject& dust = make(u"Engine.ParticleSystem");
+            Inside(machine, rough, u"m_Melee").Get<ScriptObject*>(u"m_Particle") = &dust;
             const bool nowhere = silent();
-            in(*p.info, u"MyEmitterPool") = &loud, strikes(h, true);
-            Expect(nowhere && fails([&] { goes_on(h); }, "flies off"), "what flies off is not done yet");
+            in(*p.info, u"MyEmitterPool") = &loud;
+            const bool no_pool = silent();
+            makes_effects(p);
+            const bool flies = silent();
+            const auto dusty = effects(p);
+            const Vector* const notes = places(*h.s.blow, u"m_DbgHits"); // the normal is -0.7071, 0, -0.7071, the place is the fifth
+            const Rotator turned = dusty.empty() ? Rotator{} : Field<Rotator>(machine, *dusty[0], u"Rotation");
+            Expect(nowhere && no_pool && flies && dusty.size() == 1 && in(*dusty[0], u"Template") == &dust && yes(*dusty[0], u"bIsActive") && Near(vector(*dusty[0], u"Translation"), notes[4], 0.01f) && std::abs(turned.pitch + 8192) < 3 && std::abs(std::abs(turned.yaw) - 32768) < 3,
+                "something flies off");
             Inside(machine, rough, u"m_Melee").Get<ScriptObject*>(u"m_Particle") = nullptr;
             int32_t& mark = Inside(machine, rough, u"m_Melee").Get<int32_t>(u"m_Decal");
             ScriptObject& marks_of = *(in(*p.info, u"MyDecalManager") = &make(u"SHGame.SHDecalManager"));
             mark = 0;
             const bool no_mark = silent();
             put(marks_of, u"m_DecalMaterialsMelee", nullptr), strikes(h, true);
-            const bool marked = fails([&] { goes_on(h); }, "leaves");
+            const bool marked = fails([&] { goes_on(h); }, "without a pattern");
             mark = 1;
             const bool unknown = silent();
             Expect(no_mark && marked && unknown, "nor are marks");

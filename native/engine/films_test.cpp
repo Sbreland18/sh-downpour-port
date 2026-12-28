@@ -151,14 +151,16 @@ int main()
     const auto number = [&](const char* name) { return structured(name, structure((std::string(name) + "_QWord").c_str(), { whole("A"), whole("B") })); };
     const int32_t notify = add("AnimNotify", root);
     add("AnimNotify_Sound", notify, { one("SoundCue"), flag("bFollowActor"), flag("bIgnoreIfActorHidden"), named("BoneName"), real("PercentToPlay"), real("VolumeMultiplier"), real("PitchMultiplier") }), add("AnimNotify_Script", notify);
+    add("AnimNotify_PlayParticleEffect", notify, { one("PSTemplate"), flag("bSkipIfOwnerIsHidden") });
     add("AnimMetaData_SkelControl", root);
     add("AnimSequence", root, { named("SequenceName"), real("SequenceLength"), whole("NumFrames"), flag("bIsAdditive"), list("MetaData"), list("Notifies", list_of("AnimNotifyEvent", { real("Time"), one("Notify"), real("Duration") })) });
     add("AnimSet", root, { list("Sequences"), list("LinkupCache", list_of("AnimSetMeshLinkup", { number("SkelMeshLinkupRUID") })) });
     add("SkeletalMesh", root, { number("SkelMeshRUID") });
     std::vector<Member> of_mesh{ one("Owner"), one("SkeletalMesh"), one("Animations"), list("AnimTickArray"), list("AnimSets"), list("TemporarySavedAnimSets"), byte("RootMotionMode"), structured("LocalToWorld", matrix) };
-    for (const char* name : { "bAnimTreeInitialised", "bAlwaysUseInstanceWeights", "bDisableWarningWhenAnimNotFound" })
+    for (const char* name : { "bAnimTreeInitialised", "bAlwaysUseInstanceWeights", "bDisableWarningWhenAnimNotFound", "HiddenGame" })
         of_mesh.push_back(flag(name));
-    add("SkeletalMeshComponent", root, of_mesh);
+    const Function plays_effect{ "PlayParticleEffect", { one("Notify") }, true, true };
+    add("SkeletalMeshComponent", root, of_mesh, { plays_effect });
     const int32_t node = add("AnimNode", root, { one("SkelComponent"), named("NodeName"), list("CachedBoneAtoms"), byte("CachedNumDesiredBones"), real("NodeTotalWeight") });
     std::vector<Member> of_sequence{ named("AnimSeqName"), one("AnimSeq"), whole("AnimLinkupIndex"), real("Rate"), real("CurrentTime"), real("PreviousTime"), real("NotifyWeightThreshold"), { "RootBoneOption", "ByteProperty", 0, 0, 0, 3 } };
     for (const char* name : { "bLooping", "bNoNotifies", "bIsIssuingNotifies" })
@@ -200,7 +202,7 @@ int main()
     add("PlayerController", controller, { one("Player"), one("PlayerCamera"), real("Told") }, { { "ClientSetCameraFade", { flag("bOn"), whole("Color"), structured("Alpha", pair), real("Time") }, true } });
     add("Camera", actor, { real("FadeAmount"), real("FadeTimeRemaining"), whole("FadeColor"), place("ColorScale"), flag("bEnableFading"), flag("bEnableColorScaling"), flag("bEnableColorScaleInterp") }), add("LocalPlayer", root, { one("Actor") }), add("Engine", root, { list("GamePlayers"), flag("bUseSound") });
     add("Pawn", actor, { one("Controller"), one("Mesh"), list("SlotNodes") });
-    const int32_t with_mesh = add("SkeletalMeshActor", actor, { one("SkeletalMeshComponent"), list("InterpGroupList") }, { { "MAT_BeginAnimControl", { one("Group") }, true }, { "MAT_FinishAnimControl", { one("Group") }, true } });
+    const int32_t with_mesh = add("SkeletalMeshActor", actor, { one("SkeletalMeshComponent"), list("InterpGroupList") }, { { "MAT_BeginAnimControl", { one("Group") }, true }, { "MAT_FinishAnimControl", { one("Group") }, true }, plays_effect });
     add("SkeletalMeshActorMAT", with_mesh, { list("SlotNodes") },
         { { "MAT_SetAnimPosition", { named("Slot"), whole("Channel"), named("Sequence"), real("Position"), flag("bNotifies"), flag("bLoops"), flag("bRoot") }, true } });
     add("Level", root, {});
@@ -961,6 +963,44 @@ int main()
         SetSequence(machine, base, bowing);
         Expect(in(base, u"AnimSeq") == &step, "no other sequence while one sets something off");
         yes(base, u"bIsIssuingNotifies") = false;
+        {
+            // Particles: the actor makes them, or its mesh.
+            std::vector<ScriptObject*> made;
+            bool takes = true;
+            machine.Register(u"Engine.SkeletalMeshActor.PlayParticleEffect", [&](NativeCall& call) { made.push_back(call.Get<ScriptObject*>(0)), made.push_back(call.self), call.Return(takes); });
+            machine.Register(u"Engine.SkeletalMeshComponent.PlayParticleEffect", [&](NativeCall& call) { made.push_back(call.Get<ScriptObject*>(0)), made.push_back(call.self), call.Return(false); });
+            ScriptObject &sparks = make(u"AnimNotify_PlayParticleEffect"), &world_info = *state.levels[0].actors[0];
+            Field<ScriptArray>(machine, step, u"Notifies").count = 0, mark(0.5f, &sparks);
+            const auto makes = [&] { return made.clear(), go(0.0f, 1.0f), made; };
+            using Made = std::vector<ScriptObject*>;
+            const bool nothing = makes().empty();
+            in(sparks, u"PSTemplate") = &dong;
+            const bool begun = std::exchange(yes(world_info, u"bBegunPlay"), true);
+            const bool actor_does = makes() == Made{ &sparks, &dancer };
+            takes = false;
+            const bool both = makes() == Made{ &sparks, &dancer, &sparks, &figure };
+            yes(world_info, u"bBegunPlay") = false;
+            const bool early = makes() == Made{ &sparks, &figure };
+            in(figure, u"Owner") = nullptr;
+            const bool nobody = makes() == Made{ &sparks, &figure };
+            in(figure, u"Owner") = &dancer, yes(world_info, u"bBegunPlay") = begun;
+            Expect(nothing && actor_does && both && early && nobody, "particles, by its actor or its mesh");
+            yes(figure, u"HiddenGame") = true;
+            const bool still = !makes().empty() && !yes(sparks, u"bSkipIfOwnerIsHidden");
+            yes(sparks, u"bSkipIfOwnerIsHidden") = true;
+            const bool no_mesh = makes().empty();
+            yes(figure, u"HiddenGame") = false;
+            const bool seen = !makes().empty();
+            yes(dancer, u"bHidden") = true;
+            const bool hidden = makes().empty();
+            yes(sparks, u"bSkipIfOwnerIsHidden") = false;
+            const bool once = !makes().empty() && yes(sparks, u"bSkipIfOwnerIsHidden") && makes().empty();
+            yes(dancer, u"bHidden") = false;
+            in(base, u"SkelComponent") = nullptr;
+            const bool of_nothing = refused([&] { go(0.0f, 1.0f); });
+            in(base, u"SkelComponent") = &figure, yes(base, u"bIsIssuingNotifies") = false;
+            Expect(still && no_mesh && seen && hidden && once && of_nothing, "not where nobody sees them");
+        }
         SetSequence(machine, base, name(u"Nothing"));
         Expect(!in(base, u"AnimSeq") && Field<int32_t>(machine, base, u"AnimLinkupIndex") == -1 && go(0.0f, 1.0f) == 0, "a sequence that nobody has");
         put(bow, u"MetaData", &make(u"AnimMetaData_SkelControl"));
