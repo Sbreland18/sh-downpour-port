@@ -1054,6 +1054,14 @@ namespace Native
         return first.value_or(LineHit{});
     }
 
+    std::optional<LineHit> FirstInWay(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags)
+    {
+        for (const LineHit& one : WorldHits(m, state, &person, start, end, extent, flags))
+            if (!one.actor || Stops(m, person, *one.actor, one.component))
+                return one;
+        return {};
+    }
+
     std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags)
     {
         constexpr uint32_t kAnyObject = 0x209B;

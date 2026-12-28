@@ -178,9 +178,8 @@ namespace Native::Persons
             if (!Flag(m, person, u"bCollideWorld"))
                 return { at.x, at.y, at.z + height };
             const Vector start{ at.x, at.y, at.z + 100.0f }, end{ at.x, at.y, at.z - 100.0f };
-            const std::vector<LineHit> hits = WorldHits(m, engine, &person, start, end, { 5.0f, 5.0f, 0.0f }, 8351);
-            const auto hit = std::ranges::find_if(hits, [&](const LineHit& one) { return !one.actor || Stops(m, person, *one.actor, one.component); }); // 82C217D0
-            if (hit == hits.end())
+            const auto hit = FirstInWay(m, engine, person, start, end, { 5.0f, 5.0f, 0.0f }, 8351);
+            if (!hit)
                 return { at.x, at.y, Field<Vector>(m, person, u"Location").z };
             return { (end.x - start.x) * hit->time + start.x, (end.y - start.y) * hit->time + start.y, (end.z - start.z) * hit->time + start.z + height };
         }

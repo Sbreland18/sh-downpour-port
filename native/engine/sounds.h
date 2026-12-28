@@ -16,6 +16,9 @@ namespace Native
     // 8250AE70: a new one at an actor, which plays a cue; none if there is no sound, or the actor is leaving.
     ScriptObject* MakeSound(ScriptMachine& m, EngineState& state, ScriptObject* cue, ScriptObject* actor, bool plays, bool stops_with_actor);
 
+    // 825149E0: whether a cue is worth playing at a place: a long one is always, others if a player is near enough
+    bool IsHeard(ScriptMachine& m, EngineState& state, ScriptObject& cue, const Vector& place);
+
     // 826C4180: one that comes from an actor, for each player who can hear it
     void PlayFor(ScriptMachine& m, EngineState& state, ScriptObject& source, ScriptObject* cue, const Vector& place, bool here_only, bool stops);
 

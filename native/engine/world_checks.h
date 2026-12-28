@@ -3,6 +3,7 @@
 
 #include "fields.h"
 
+#include <optional>
 #include <vector>
 
 namespace Native
@@ -46,6 +47,8 @@ namespace Native
     LineHit WorldLine(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, ScriptObject* light = nullptr);
     // 825FB420: all that is along the way, the nearest first, 64 at most.
     std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
+    // 82C217D0: the first of these that stops somebody, or whatever else there is; none if nobody does
+    std::optional<LineHit> FirstInWay(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
     // 82B0D848: whether nothing of the building is between the eyes and a place at `what`
     bool Sees(ScriptMachine& m, EngineState& state, ScriptObject& who, const Vector& from, ScriptObject& what, const Vector& place, uint32_t flags);
     std::vector<ScriptObject*> ComponentsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius); // 8267B190: whose box is that near

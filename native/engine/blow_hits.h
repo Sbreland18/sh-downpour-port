@@ -17,6 +17,9 @@ namespace Native
     };
     void HurtSomething(ScriptMachine& m, EngineState& state, ScriptObject& whom, const Harm& harm, const LineHit& hit); // 82B07068
 
+    // 826A34C0: tells an actor that something hurts it. Whether it can hear that
+    bool TellHarm(ScriptMachine& m, ScriptObject& whom, int32_t amount, ScriptObject* by, const Vector& place, const Vector& push, ScriptObject* type);
+
     // 82C23920: the first of the bodies that stand for a person (`parts`) which is on a line
     bool PartsOnLine(ScriptMachine& m, ScriptObject& parts, const Vector& start, const Vector& end, const Vector& extent, LineHit& hit);
 

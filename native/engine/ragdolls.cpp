@@ -75,6 +75,15 @@ namespace Native
         return nullptr;
     }
 
+    void LeadFixed(ScriptMachine& m, EngineState& state, ScriptObject& mesh)
+    {
+        if (ScriptObject* const bones = Field<ScriptObject*>(m, mesh, u"PhysicsAssetInstance"))
+            for (int32_t i = 0; i < Field<ScriptArray>(m, *bones, u"Bodies").count; i++)
+                if (ScriptObject* const one = ObjectAt(Field<ScriptArray>(m, *bones, u"Bodies"), i); one && !Field<bool>(m, *one, u"bForceUnfixed"))
+                    if (const SolidWorld::Id id = BodyOf(m, state, one); id && state.solid->world.IsFree(id))
+                        state.solid->world.SetFree(id, false);
+    }
+
     void LoosenDoll(ScriptMachine& m, EngineState& state, ScriptObject& mesh)
     {
         if (!Field<ScriptObject*>(m, mesh, u"PhysicsAssetInstance"))
@@ -177,11 +186,7 @@ namespace Native
                 SetPhysics(m, state, pawn, kFalling);
             return true;
         }
-        if (ScriptObject* const bones = Field<ScriptObject*>(m, *mesh, u"PhysicsAssetInstance"))
-            for (int32_t i = 0; i < Field<ScriptArray>(m, *bones, u"Bodies").count; i++)
-                if (ScriptObject* const one = ObjectAt(Field<ScriptArray>(m, *bones, u"Bodies"), i); one && !Field<bool>(m, *one, u"bForceUnfixed"))
-                    if (const SolidWorld::Id id = BodyOf(m, state, one); id && state.solid->world.IsFree(id))
-                        state.solid->world.SetFree(id, false);
+        LeadFixed(m, state, *mesh);
         if (falls)
         {
             for (const char16_t* flag : { u"bCollideActors", u"bCollideWorld", u"bBlockActors" })

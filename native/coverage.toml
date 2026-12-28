@@ -2023,6 +2023,67 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Sliding down slopes"
+state = "verified"
+files = ["engine/slides.cpp", "engine/character_slides.cpp"]
+test = "native_slides"
+functions = [
+    "82BE4858", # SHGame.AnimStateSlide begins
+    "82BE3A70", # each frame
+    "82BE4A90", # ends
+    "82BE4D58", # the animation of its beginning is over
+    "82BE4E50", # what it forbids meanwhile
+    "82BE4C98", # which actions it takes
+    "82BE4C60", # somebody dies while they slide
+    "82BE4808", # where their bones are
+    "82BE4E70", # other solid bodies, and what keeps them upright
+    "82BE5770", # as before
+    "82BE36F0", # the slope below them
+    "82BE3520", # where they look
+    "82BE35F8", # as their hips see it
+    "82BE3858", # water that flies up
+    "82BE6278", # and where
+    "82BE6630", # the lens is wet
+    "82BE6710", # and dry
+    "82BE6C10", # how long their bones are
+    "82BE71C8", # no longer than that
+    "82BE6E80", # one bone is moved
+    "82BE3948", # one sound instead of another
+    "82BE6950", # a blow is heard
+    "82BE6AD0", # none of them any more
+    "82BE6890", # the sounds that a level has given
+    "82BE6798", # other sounds
+    "82C0E950", # SHGame.SeqAct_SetSlideParams
+    "82BE5D28", # what they run into
+    "825149E0", # whether a sound is worth playing
+    "82B8B968", # SHGame.SHPawn.GetDamage
+]
+# Partly: nobody reports yet what the solid bodies meet, so running into things is written and tested but does not happen in a frame of the world.
+
+[[subsystem]]
+name = "Pictures over the screen"
+state = "verified"
+files = ["engine/screen_pictures.cpp"]
+test = "native_slides"
+functions = [
+    "82A0FEB0", # OurEngine.OurPostProcessManager shows one more
+    "82A0FAF0", # and no longer
+    "82A0F7C8", # the one with this name
+    "82A0F660", # its place
+    "82A0F918", # how many say how the view looks
+    "82A103B0", # it goes over to what one says
+    "82A0F780", # what time it is
+    "82C50A08", # SHGame.WetLensCameraComponent: the lens gets wet
+    "82C50C60", # and dry
+    "82C50DA0", # a splash
+    "82A147A8", # drops come and go
+    "82A14740", # one more needs them
+    "82A14758", # one less
+    "82A14770", # how strong the splash is
+]
+# Partly: a chain with materials of its own (82A10A18).
+
+[[subsystem]]
 name = "States of characters: death"
 state = "verified"
 files = ["engine/character_deaths.cpp"]

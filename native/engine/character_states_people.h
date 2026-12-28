@@ -71,13 +71,13 @@ namespace
                                    { silent("OnWakeRBPhysics", ""), silent("OnSleepRBPhysics", ""), Task{ "FellOutOfWorld", "one: dmgType", "" }, silent("PreBeginPlay", ""), silent("PostBeginPlay", ""), silent("SetInitialState", ""), silent("Touch", "one: Other OtherComp Vector: HitLocation HitNormal"), silent("UnTouch", "one: Other"), silent("PawnLeavingVolume", "one: Other"), silent("PawnEnteredVolume", "one: Other"), silent("ActorLeavingVolume", "one: Other"), silent("ActorEnteredVolume", "one: Other"), silent("HeadVolumeChange", "one: NewHeadVolume"), silent("OnAnimEnd", "one: SeqNode real: PlayedTime ExcessTime"), silent("OnAnimPlay", "one: SeqNode"), silent("PhysicsChangedFor", "one: Other"), silent("BaseChange", ""), silent("Attach", "one: Other"), silent("Detach", "one: Other"), silent("PhysicsVolumeChange", "one: NewVolume"), silent("Falling", ""), silent("PostInitAnimTree", "one: SkelComp"), silent("AnimTreeUpdated", "one: SkelMesh"), silent("PreBeginPlay", ""), silent("PostBeginPlay", ""), silent("SetInitialState", ""), silent("Destroyed", ""), silent("CollisionChanged", ""), silent("EndState", "name: NextStateName") });
         cls("WorldInfo", actor, "byte: NetMode real: TimeSeconds DeltaSeconds RBPhysicsGravityScaling WorldGravityZ GlobalGravityZ DefaultGravityZ KillZ SoftKill TerminalVelocity flag: bBegunPlay bSoftKillZ bWaterVolume one: KillZDamageType Game ControllerList MyEmitterPool MyDecalManager Vector: ZoneVelocity things: StreamingLevels PortalVolumes");
         cls("PortalTeleporter", actor, ""), cls("DmgType_Fell", root, ""), cls("StaticMeshCollectionActor", actor, ""), cls("Terrain", actor, "");
-        With(m, build, words, "Pawn", actor, "one: Controller Mesh CylinderComponent PreRagdollCollisionComponent HeadVolume PhysicsPushBody real: BaseEyeHeight EyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ "
+        With(m, build, words, "Pawn", actor, "flag: bRootMotionFromInterpCurve one: Controller Mesh CylinderComponent PreRagdollCollisionComponent HeadVolume PhysicsPushBody real: BaseEyeHeight EyeHeight MaxStepHeight WalkableFloorZ LedgeCheckThreshold UncrouchTime CrouchHeight CrouchRadius AvgPhysicsTime GroundSpeed AccelRate JumpZ "
                            "AirControl flag: bForceFloorCheck bCrawler bIsCrouched bWantsToCrouch bCanCrouch bTryToUncrouch bSimulateGravity bLimitFallAccel bForceRMVelocity bForceRegularVelocity bDirectHitWall byte: WalkingPhysics whole: Health "
                            "FailedLandingCount Vector: RMVelocity whole: HealthMax",
              { Task{ "InitRagdoll", "", "flag: ReturnValue" }, Task{ "TermRagdoll", "", "flag: ReturnValue" } });
-        const int32_t controller = cls("Controller", actor, "one: Pawn real: MinHitWall MoveTimer flag: bIsPlayer bNotifyApex bNotifyFallingHitWall bNotifyPostLanded BasedPosition: DestinationPosition Rotator: OldBasedRotation");
+        const int32_t controller = cls("Controller", actor, "one: NextController one: Pawn real: MinHitWall MoveTimer flag: bIsPlayer bNotifyApex bNotifyFallingHitWall bNotifyPostLanded BasedPosition: DestinationPosition Rotator: OldBasedRotation");
         cls("LevelStreamingAlwaysLoaded", cls("LevelStreaming", root, "name: PackageName one: LoadedLevel flag: bHasUnloadRequestPending"), "flag: bIsProceduralBuildingLODLevel"), cls("GameEngine", root, "names: LevelsToLoadForPendingMapChange things: GamePlayers one: DefaultPhysMaterial flag: bUseSound");
-        With(m, build, words, "PlayerController", controller, "one: PlayerCamera PlayerInput ViewTarget flag: bCheckSoundOcclusion", { Task{ "ClientPlayForceFeedbackWaveform", "one: FFWaveform FFWaveformInstigator", "" } }), cls("LocalPlayer", root, "one: Actor"), cls("PlayerInput", root, "real: RawJoyRight"), cls("PhysicsVolume", cls("Volume", actor, ""), "one: DamageType BrushComponent real: RigidBodyDamping MaxDampingForce Vector: ZoneVelocity"), cls("AIController", controller, "");
+        With(m, build, words, "PlayerController", controller, "one: PlayerCamera PlayerInput ViewTarget flag: bCheckSoundOcclusion", { Task{ "ClientPlayForceFeedbackWaveform", "one: FFWaveform FFWaveformInstigator", "" } }), cls("LocalPlayer", root, "one: Actor ViewportClient"), cls("PlayerInput", root, "real: RawJoyRight"), cls("PhysicsVolume", cls("Volume", actor, ""), "one: DamageType BrushComponent real: RigidBodyDamping MaxDampingForce Vector: ZoneVelocity"), cls("AIController", controller, "");
         const int32_t shape = With(m, build, words, "PrimitiveComponent", cls("ActorComponent", root, ""),
                                   "one: Owner FogVolumeComponent LightEnvironment PreviousLightEnvironment ShadowParent BodyInstance PhysMaterialOverride Matrix: LocalToWorld CachedParentToWorld BoxSphereBounds: Bounds Vector: Translation Scale3D Rotator: Rotation "
                                   "LightingChannelContainer: LightingChannels real: Scale BoundsScale LocalToWorldDeterminant CachedMaxDrawDistance MaxDrawDistance LastRenderTime whole: Scene things: DecalList DecalsToReattach byte: TickGroup "
@@ -119,7 +119,7 @@ namespace
         const int32_t list = cls("AnimNodeBlendList", blend, "reals: TargetWeight real: BlendTimeToGo whole: ActiveChildIndex flag: bPlayActiveChild bForceChildFullWeightWhenBecomingRelevant bSkipBlendWhenNotRendered");
         cls("AnimNodeBlendBySpeed", list, "reals: Constraints real: Speed BlendUpTime BlendDownTime BlendDownPerc BlendUpDelay BlendDownDelay BlendDelayRemaining whole: LastChannel flag: bUseAcceleration");
         cls("AnimNodeRandom", list, "list-Chance: RandomInfo one: PlayingSeqNode whole: PendingChildIndex flag: bPickedPendingChildIndex");
-        cls("AnimTree", blend, "list-Group: AnimGroups list-Controls: SkelControlLists things: RootMorphNodes AnimTickArray flag: bUseSavedPose bParentNodeArrayBuilt");
+        cls("AnimTree", blend, "names: ComposePrePassBoneNames ComposePostPassBoneNames list-Group: AnimGroups list-Controls: SkelControlLists things: RootMorphNodes AnimTickArray flag: bUseSavedPose bParentNodeArrayBuilt");
         const int32_t control = cls("SkelControlBase", root, "one: SkelComponent NextControl name: ControlName real: ControlStrength BlendInTime BlendOutTime StrengthTarget BlendTimeToGo flag: bPropagateSetActive");
         cls("SkelControlLookAt", control, "Vector: TargetLocation");
         words.Structure("Follow", "one: LinkedOp whole: InputLinkIdx"), words.Structure("InputLink", "flag: bHasImpulse bDisabled one: LinkedOp real: ActivateDelay"), words.Structure("OutputLink", "list-Follow: Links text: LinkDesc flag: bHasImpulse bDisabled");
@@ -128,7 +128,7 @@ namespace
         cls("Sequence", op, "flag: bEnabled things: ActiveSequenceOps SequenceObjects NestedSequences"), cls("SeqAct_Interp", op, "real: Position things: GroupInst");
         cls("InterpGroupInst", root, "one: Group GroupActor"), cls("InterpGroupInstAI", root, "one: Group GroupActor"), cls("InterpGroup", root, "things: InterpTracks GroupAnimSets"), cls("InterpTrack", root, "");
         words.Structure("Clip", "real: StartTime AnimStartOffset AnimEndOffset AnimPlayRate name: AnimSeqName flag: bLooping bReverse"), cls("InterpTrackAnimControl", root, "list-Clip: AnimSeqs");
-        cls("SoundCue", root, "one: FirstNode real: MaxAudibleDistance whole: MaxConcurrentPlayCount CurrentPlayCount");
+        cls("SoundCue", root, "one: FirstNode real: MaxAudibleDistance Duration whole: MaxConcurrentPlayCount CurrentPlayCount");
         {
             std::vector<Member> of_sound = words("one: Owner SoundCue CueFirstNode LastOwner CurrentNotifyBufferFinishedHook whole: Scene name: TemplateName things: InstanceParameters WaveInstances SoundNodeData Vector: Location ComponentLocation Double: LastUpdateTime "
                                                  "flag: bAttached bNeedsReattach bNeedsUpdateTransform bUseOwnerLocation bAutoPlay bAutoDestroy bStopWhenOwnerDestroyed bShouldRemainActiveIfDropped bWasPlaying bFinished bWasOccluded bIsUISound bAllowSpatialization "
@@ -148,8 +148,34 @@ namespace
         m.PutName(m.Data(build.AddClass("MarkKeeper", actor, over, {}, 0, "None", keeper).defaults), "None");
         With(m, build, words, "DecalManager", keeper, "one: DecalTemplate things: PoolDecals whole: MaxActiveDecals real: DecalDepthBias list-ShownMark: ActiveDecals", { Task{ "DecalFinished", "one: Decal", "", false, [&](Code& c, const std::vector<Member>& v) { c.Do(Op::Let).Variable(Op::InstanceVariable, over[0].object).Variable(Op::LocalVariable, v[0].object).Do(Op::Return).Do(Op::Nothing); }, false } });
         cls("AnimNotify_Kismet", cls("AnimNotify", root, ""), "name: NotifyName");
+        {
+            const int32_t picture = cls("PostProcessEffect", root, ""), usual = cls("DOFAndBloomEffect", picture, "real: FalloffExponent BlurKernelSize MaxNearBlurAmount MaxFarBlurAmount FocusInnerRadius FocusDistance BloomScale BloomThreshold BloomScreenBlendThreshold BlurBloomKernelSize "
+                                                                                                                  "whole: ModulateBlurColor BloomTint byte: FocusType Vector: FocusPosition flag: bEnableDepthOfFieldHQ");
+            cls("UberPostProcessEffect", usual, "Vector: SceneShadows SceneHighLights SceneMidTones real: SceneDesaturation flag: bEnableHDRTonemapper"), cls("MaterialEffect", picture, "one: Material"), cls("PostProcessChain", root, "things: Effects");
+            cls("Texture2D", root, "whole: SizeX");
+        }
         const int32_t event = With(m, build, words, "SequenceEvent", op, "one: Originator Instigator whole: TriggerCount MaxTriggerCount flag: bEnabled bPlayerOnly bClientSideOnly real: ActivationTime ReTriggerDelay", { silent("Activated", "") });
         cls("SeqEvent_AnimNotify", event, "name: NotifyName");
+        return m.Finish();
+    }
+
+    std::vector<uint8_t> Pictures() // what lies over the view
+    {
+        Maker m;
+        Builder build{ m };
+        const int32_t anything = m.Import("Engine", "Object");
+        Types t{ m, build, anything };
+        Words words{ t, {} };
+        words.structures["Vector"] = m.Import("Engine", "Vector");
+        const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
+        words.Structure("Looks", "real: Bloom_Scale Bloom_Threshold Bloom_ScreenBlendThreshold DOF_FalloffExponent DOF_BlurKernelSize DOF_BlurBloomKernelSize DOF_MaxNearBlurAmount DOF_MaxFarBlurAmount DOF_FocusInnerRadius DOF_FocusDistance Scene_Desaturation "
+                                 "whole: Bloom_Tint DOF_ModulateBlurColor byte: DOF_FocusType Vector: DOF_FocusPosition Scene_HighLights Scene_MidTones Scene_Shadows");
+        words.Structure("Look", "real: BlendTime Looks: UPPSettings flag: bEnabledHDR bEnabledDOF bEnabledBloom bEnabledColorCorrections HQDOFEnabled real: BorderDarkeningStrength BorderDarkeningSize");
+        words.Structure("OnView", "one: ProcessChain real: BlendTime whole: Priority flag: EffectsDuplicationRequested Persistent"), words.Structure("Drop", "Vector: Position real: Intensity SecondaryIntensity Size");
+        cls("OurUberPostProcessEffect", m.Import("Engine", "DOFAndBloomEffect"), "Vector: SceneShadows SceneHighLights SceneMidTones real: SceneDesaturation DarkeningStrength DarkeningSize flag: bEnableColorCorrections bEnableHDRTonemapper bEnableBloom bEnableDOF");
+        cls("WetLensPostProcessEffect", m.Import("Engine", "PostProcessEffect"), "one: RenderTarget TexApplyMaterial SplashTex real: LastUpdateTime LastSplashStrength DecayTime SecondaryDecayTime list-Drop: WaterSplashes whole: ComponentRefCount");
+        cls("OurPostProcessManager", anything, "list-OnView: DesiredState things: MaterialInstances flag: bPostProcessChanged bEngineShuttingDown byte: PprType Look: LastUberPostProcessSettings CurrentUberPostProcessSettings DesiredUberPostProcessSettings real: UberPostProcessSettingsBlendStarTime");
+        cls("OurEngineViewportClient", anything, "one: PostProcessManager");
         return m.Finish();
     }
 
@@ -215,7 +241,22 @@ namespace
         words.Structure("Bits", "whole: High Low");
         std::vector<Member> of_pawn = words("one: DissolveEffect flag: bIsDissolvableBody bUseDissolveCloud real: TimeUntilDissolvingStarts DissolveDuration things: m_NewActions real: m_MeleeAttack_SamplingAccuracy m_MeleeAttackTargetEnum_Radius Vector: m_MeleeAttackTargetEnum_Center one: LightEnvironment m_ContestCameraMode Bits: m_PawnState Vector: MoveVelocity BodyDirection LookDirection AimDirection Rotator: ViewRotation flag: bNormalizedMoveVelocity bEnableWalkingWhenBlocking bEnableRotationWhenBlocking real: AnimatedTurnAngleLimit FallingThreshold AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime flag: bAfterHitInDamage m_CountIntoStatistics things: m_ActiveActions reals: MaxAllowedAttackShift MaxAllowedFinishingAttackShift AttackAnimRate real: MaxCombatStaminaAnimRate MinCombatStaminaAnimRate m_CombatStamina m_MaximalCombatStamina AcceptAttackTimeShift MaxTimeToChangeAttack flag: bAfterHitInAttack CanBeInjured m_DmgModelUsedForProjectiles one: m_DmgModel Vector: InputMove one: FallAction Contest_Enemy m_InventoryController m_InventoryManager");
         of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
-        cls("SHPawnCharlesBase", cls("SHPlayerPawn", t.Class("SHPawn", m.Import("Engine", "Pawn"), of_pawn), "one: ClothEffect PostProcesses DitherEffect"), "one: HeartBeatEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter"), cls("SHPawnDitherEffect", anything, "things: Materials");
+        words.Structure("Harm", "one: m_DamageType m_Instigator m_AnimSet byte: m_AttackType whole: m_Reaction m_Damage m_WearOut byte: m_WpnCharacter m_WpnMaterial real: m_PowerAttackCharge Vector: m_Velocity m_Normal one: m_Component m_Material m_PhyMaterial name: m_BoneName flag: m_Blocked m_WithoutHUDEffect m_WithoutInjurySound m_WithoutImpactSound m_WithoutParticleEffect m_DoNotStartRagdoll m_DoNotUseDefaultDeathCamera byte: m_OriginalAttackType Vector: m_Location m_Momentum name: m_Animation");
+        const size_t first_told = of_pawn.size();
+        for (const Member& one : words("whole: ToldAmount one: ToldBy Vector: ToldAt"))
+            of_pawn.push_back(one);
+        const int32_t pawn = m.Add("Class", "SHPawn", 0);
+        std::vector<Member> news = words("Harm: DamageInfo");
+        news[0].flags |= kParameter;
+        const int32_t get_damage = build.Add(pawn, "GetDamage", 0, kDefined | kNative, news, nullptr).object;
+        m.PutName(m.Data(build.AddClass("SHPawn", m.Import("Engine", "Pawn"), of_pawn, { { "GetDamage", get_damage } }, 0, "None", pawn).defaults), "None");
+        const int32_t player = With(m, build, words, "SHPlayerPawn", pawn, "one: ClothEffect PostProcesses DitherEffect",
+                                    { Task{ "TakeDamage", "whole: DamageAmount one: EventInstigator Vector: HitLocation Momentum one: DamageType", "", false, [&](Code& c, const std::vector<Member>& v) {
+                                               for (size_t i = 0; i < 3; i++)
+                                                   c.Do(Op::Let).Variable(Op::InstanceVariable, of_pawn[first_told + i].object).Variable(Op::LocalVariable, v[i].object);
+                                               c.Do(Op::Return).Do(Op::Nothing);
+                                           }, false } });
+        cls("SHPawnCharlesBase", player, "one: HeartBeatEffect"), cls("SHFXCloth", anything, "real: ClothMaterialParameter"), cls("SHPawnDitherEffect", anything, "things: Materials");
         With(m, build, words, "SHAnimSkelMeshComponent", m.Import("OurGameAnim", "AnimSkelMeshComponent"),
             "one: LocomotionStyle WantedLocomotionStyle WeaponAnimSetsDeathClass Matrix: InitialLocalToWorld PreviousAnimBoneTransformation PreviousBoneSpringTarget byte: AimingItemType flag: bDoNotStartRagdoll bDisableLookAtLimits bIsAiming bIsLooking bIsLeftHandIK bReverseCamera bIsLookingOld bForceDisableAiming bForceEnableAiming bStopStates bRequestedWeaponName bTranslateMesh name: ActualWeaponName RequestedWeaponName one: WeaponAnimSetsClass real: MeshZLocation TargetMeshZLocation ForcedDeltaTime things: MeshesToTick SocketsData flag: bTickedFromOtherMeshComp SocketsDataInitialized bMeshTraslationUpdated bPhysicsAssetFixed",
             { Task{ "EnableSocketRTimeDataByClass", "one: SocketClass flag: bEnable", "" }, Task{ "StartRagdoll", "flag: bAnimated bRoot", "flag: ReturnValue" } });
@@ -286,7 +327,7 @@ namespace
         cls("HeartBeat", anything, "flag: bDisabled bPlaySound bFadeOut bForceHeartBeat real: BeatInterval CurrentInterval CurrentVolume FadeOutTime ShockFadeOutTime MinBalanceInterval MaxBalanceInterval MinBalanceVolume MaxBalanceVolume");
         words.Structure("Picture", "one: PlayerPostProcess real: Value"), cls("SHPlayerPostProcess", anything, "list-Picture: PlayerPostProcesses");
         cls("PawnActionOpen", visit, "byte: m_OpenType"), cls("PawnActionCheck", visit, "byte: m_OpenType"), cls("PawnActionClose", visit, "byte: m_CloseType"), cls("PawnActionPeek", action, "real: m_Progress");
-        cls("SHPlayerCamera", anything, "Vector: Location Rotator: Rotation one: PCOwner ActiveCameraMode PreviousCameraMode things: CameraModes list-Blend: CameraBlendList flag: bOtherWorld bZoomEnabled bViewRotationCut bLockCamera bCameraStateFrozen Rotator: ViewRotationCut Matrix: PawnMatrix real: DistanceInterpTime list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
+        words.Structure("Eye", "Vector: Location"), words.Structure("Eyes", "Eye: POV"), cls("SHPlayerCamera", anything, "Eyes: CameraCache Vector: Location Rotator: Rotation one: PCOwner ActiveCameraMode PreviousCameraMode things: CameraModes list-Blend: CameraBlendList flag: bOtherWorld bZoomEnabled bViewRotationCut bLockCamera bCameraStateFrozen Rotator: ViewRotationCut Matrix: PawnMatrix real: DistanceInterpTime list-OfActor: CameraActors things: CameraPaths Cache: CameraCache one: Shake_Light Shake_Medium Shake_Big Shake_Extra AnimCameraActor things: ActiveAnims FreeAnims");
         cls("SHPlayerController", m.Import("Engine", "PlayerController"), "");
         cls("AnimStateAttack", away, "real: BlendTime flag: bAttackFinished bNextAttackActionRefused bWeaponLost bFromLeftLeg bToLeftLeg bAttackReleased bAttackAnimFinished bIsFinishingAttack bIsSmashAttack bAfterHit bAttackUpdatePerformed bAttackBlocked Rotator: AttackRotation PawnStartRotation TargetAttackRotation "
                                      "Vector: AttackLocalDirection real: TargetFollowRotationRate one: NextAttackAction ActiveSequenceNode whole: AttackActionCounter PrevAttackLinkIndex PrevSeqNodeIndex byte: AttackAnimDirection "
@@ -308,10 +349,21 @@ namespace
         cls("PushableObjectSkelComp", m.Import("Engine", "SkeletalMeshComponent"), "Matrix: OwnerToRootBodyTM ManipulatorToOwnerTM flag: bUpdatePhysActor bInUpdatePhysActor");
         cls("AnimStatePush", away, "flag: bTransitionFinished one: Object real: MoveSpeedX MoveSpeedY TurnSpeed SpeedInterpTime WaitForFullBlendTime AnimRate MaxSpeedLeft MaxSpeedRight MaxSpeedPush MaxSpeedPull ActMoveSpeedX ActMoveSpeedY byte: OldPhysics");
         cls("SHWaterVolume", m.Import("Engine", "Actor"), "one: SemanticMaterial");
+        words.structures["Pointer"] = m.Import("Engine", "Pointer");
+        cls("AnimStateSlide", away, "flag: bTransitionFinished bInRagdoll bFalling bContactWithWetSurface bContactWithDrySurface bBoneLengthsSet real: ImpulseScale DelayBetweenImpulses ImpulseDelayTime one: SlideTree Pointer: RootBoneJoint1 RootBoneJoint2 DistJoint real: NoContactTimer "
+                                    "Matrix: FloorMatrix one: PhysicsAsset OrigPhysicsAsset real: GlobalMass MinimalImpactVelocity MaximalImpactVelocity whole: MinimalImpactDamage MaximalImpactDamage real: IgnoreContactAngle DamageTestDelay things: IgnoredPhysicalMaterials names: IgnoredBones "
+                                    "real: SlideStartVelocity MinimalSlideVelocity one: SlideParticle SlideRHParticle SlideLHParticle Slide_PSC SlideRH_PSC SlideLH_PSC real: SlideDurationTime MaxSpeedReduction AutoDestructionSpeed AutoDestructionTimer SplashGenMinDelayTime SplashGenMaxDelayTime "
+                                    "SplashGenMinAmount SplashGenMaxAmount SplashGenDelay one: WetLensCameraComponent AudioComp_SlideOnWetSurface AudioComp_SlideOnDrySurface AudioComp_HitWetSurface AudioComp_HitDrySurface AudioComp_Dying WetSurfacePhysMaterial DrySurfacePhysMaterial "
+                                    "reals: BoneLengths real: GenSoundMinImpactVelocity MaxImpactSounds things: ImpactSoundsFree ImpactSoundsPlaying");
+        cls("WetLensCameraComponent", m.Import("Engine", "ActorComponent"), "one: Owner PPEffect whole: Scene flag: bAttached bNeedsReattach bNeedsUpdateTransform text: WetLensPostProcessName");
+        cls("SeqAct_SetSlideParams", m.Import("Engine", "SequenceOp"), "one: SlideOnWetSurface SlideOnDrySurface HitWetSurface HitDrySurface Dying WetSurfacePhysicalMaterial DrySurfacePhysicalMaterial");
         const int32_t turn = cls("PawnActionTurn", action, "Vector: m_DesiredDirection"), attack = cls("PawnActionAttack", action, "one: m_Target Vector: m_TargetPosition real: m_PredictionTime flag: m_StoppedDueToCollision");
         (void)turn;
         cls("PawnActionAttackStandard", attack, "byte: m_Type Vector: m_Direction Vector: m_ThrowProjectileVelocity real: m_FireDispersion m_PowerAttackCharge m_AnimSpeedCoef m_AnimShiftCoef m_WpnReachDiff whole: m_ChainCounter flag: m_SwingPhase m_IsBeingProcessed m_Finishing"), cls("PawnActionAttackName", attack, "flag: m_BreakableByDamage"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
-        words.Structure("Harm", "one: m_DamageType m_Instigator m_AnimSet byte: m_AttackType whole: m_Reaction m_Damage m_WearOut byte: m_WpnCharacter m_WpnMaterial real: m_PowerAttackCharge Vector: m_Velocity m_Normal one: m_Component m_Material m_PhyMaterial name: m_BoneName flag: m_Blocked m_WithoutHUDEffect m_WithoutInjurySound m_WithoutImpactSound m_WithoutParticleEffect m_DoNotStartRagdoll m_DoNotUseDefaultDeathCamera byte: m_OriginalAttackType Vector: m_Location m_Momentum name: m_Animation"), cls("SHDamageType_Stalactite", cls("SHDamageType", anything, "whole: HitReaction flag: CanBeBlocked UseRagdoll DisableCamera DisableRagdoll"), "whole: Damage");
+         {
+            const int32_t kinds = cls("SHDamageType", anything, "whole: HitReaction flag: CanBeBlocked UseRagdoll DisableCamera DisableRagdoll");
+            cls("SHDamageType_Stalactite", kinds, "whole: Damage"), cls("SHDamageType_NoAnimReactionNoCamera", kinds, "");
+        }
         cls("PawnActionDamage", action, "flag: bKill bPermanentKnockDown bHasBeenHandled Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
         for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionNothing", "PawnActionBlockStop", "PawnActionLand", "PawnActionSlideStart", "PawnActionStopStun", "PawnActionAttackReleased", "PawnActionBlocked" })
             cls(one, action, "");
@@ -747,7 +799,7 @@ namespace
         ScriptProgram program;
         try
         {
-            for (const auto& [name, data] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurGameFramework", Actions() }, std::pair{ u"OurGameAnim", Game() }, std::pair{ u"SHGame", Title() }, std::pair{ u"OurGameAI", Services() }, std::pair{ u"SHGameAI", Minds() } })
+            for (const auto& [name, data] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurEngine", Pictures() }, std::pair{ u"OurGameFramework", Actions() }, std::pair{ u"OurGameAnim", Game() }, std::pair{ u"SHGame", Title() }, std::pair{ u"OurGameAI", Services() }, std::pair{ u"SHGameAI", Minds() } })
             {
                 auto package = Package::Parse(data, error);
                 if (!package || !program.Add(name, std::move(*package), error))

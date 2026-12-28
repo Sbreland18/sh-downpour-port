@@ -1,9 +1,12 @@
 #include "level_steps.h"
+
+#include "blow_hits.h"
 #include "player_camera.h"
 #include "reach.h"
 #include "teleport.h"
 #include "components.h"
 #include "scalar_math.h"
+#include "slides.h"
 #include "sequences.h"
 #include "sounds.h"
 #include "text.h"
@@ -87,15 +90,8 @@ namespace Native
                         amount = (1.0f - distance / radius) * amount;
                     if (Field<bool>(m, op, u"bHeal"))
                         m.Tell(hit, u"HealDamage", WholeNumber(amount), by, kind);
-                    else if (const ScriptFunction* f = m.FindFunction(hit, m.NameFrom(u"TakeDamage"))) // 826A34C0
-                        m.Event(hit, *f, [&](std::byte* block) {
-                            const auto set = [&](size_t which, const auto& value) {
-                                if (which >= f->parameters.size() || f->parameters[which]->element_size != sizeof(value))
-                                    throw ScriptError("damage with other parameters");
-                                std::memcpy(block + f->parameters[which]->offset, &value, sizeof(value));
-                            };
-                            set(0, WholeNumber(amount)), set(1, by), set(2, centre), set(3, Vector{ way.x * momentum, way.y * momentum, way.z * momentum }), set(4, kind);
-                        });
+                    else
+                        TellHarm(m, hit, WholeNumber(amount), by, centre, { way.x * momentum, way.y * momentum, way.z * momentum }, kind);
                 }
             }
             CallTargets(m, state, op);
@@ -489,6 +485,7 @@ namespace Native
         case 0x826E6F20: ChangeHealth(m, state, op); return true;
         case 0x82C01F18: Frighten(m, state, op); return true;
         case 0x82C080A0: ChangePlayerCamera(m, state, op); return true;
+        case 0x82C0E950: SetSlideParameters(m, state, op); return true;
         case 0x82C0F290: TeleportActors(m, state, op); return true;
         case 0x82C01FC0: LimitFright(m, state, op); return true;
         case 0x82BFD7F8: ShowWeapons(m, state, op); return true;

@@ -1,3 +1,4 @@
+#include "character_parts.h"
 #include "player_turn.h"
 
 #include "blows.h"
@@ -1101,6 +1102,9 @@ namespace Native
         machine.Register(u"SHGame.SHPawn.CheckActiveActions", [](NativeCall& call) { CheckActions(call.machine, *call.self); }); // 82B8A558
         for (const char16_t* name : { u"SHGame.SHPawn.PawnSpecificTick", u"SHGame.SHPawnCharlesBase.PawnSpecificTick", u"SHGame.SHPawnScreamerBase.PawnSpecificTick" })
             machine.Register(name, [&state](NativeCall& call) { TickSpecifics(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B8AE90
+        machine.Register(u"SHGame.SHPawn.GetDamage", [&state](NativeCall& call) { // 82B8B968
+            Persons::HurtPerson(call.machine, state, *call.self, [&](const Members& news) { CopyValues(news.Type(), news.Data(), call.Place(0)); });
+        });
         machine.Register(u"SHGame.SHPawn.GetWaterVolume", [](NativeCall& call) { // 82B8AC10, 82C1A540
             ScriptMachine& m = call.machine;
             ScriptObject* const volume = Field<ScriptObject*>(m, *call.self, u"WaterVolume");

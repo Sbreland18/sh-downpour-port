@@ -971,17 +971,18 @@ namespace Native
                 if (const Members one = InList(m, c, u"InstanceParameters", all, i); one.Get<ScriptName>(u"Name") == name && (kind == 0 || one.Get<uint8_t>(u"ParamType") == kind))
                     RemoveFromArray(ElementOf(m, c, u"InstanceParameters"), all, i, 1);
         }
-        void SetActive(ScriptMachine& m, EngineState& state, ScriptObject& c, bool yes) // 828AC288
-        {
-            const bool runs = Flag(m, c, u"bIsActive") && !Flag(m, c, u"bWasDeactivated") && !Flag(m, c, u"bWasCompleted");
-            if (runs != yes)
-                yes ? ActivateEffect(m, state, c, false) : DeactivateEffect(m, state, c);
-        }
         Emitter* One(EngineState& state, ScriptObject& c, int32_t i)
         {
             auto& all = EmittersOf(state, c);
             return i >= 0 && size_t(i) < all.size() ? all[size_t(i)].get() : nullptr;
         }
+    }
+
+    void SetEffectActive(ScriptMachine& m, EngineState& state, ScriptObject& c, bool yes)
+    {
+        const bool runs = Flag(m, c, u"bIsActive") && !Flag(m, c, u"bWasDeactivated") && !Flag(m, c, u"bWasCompleted");
+        if (runs != yes)
+            yes ? ActivateEffect(m, state, c, false) : DeactivateEffect(m, state, c);
     }
 
     void RegisterParticles(ScriptMachine& machine, EngineState& state)
@@ -990,7 +991,7 @@ namespace Native
         effect(u"ActivateSystem", [](EngineState& s, NativeCall& call) { ActivateEffect(call.machine, s, *call.self, call.Get<bool>(0)); }); // 825608C8
         effect(u"DeactivateSystem", [](EngineState& s, NativeCall& call) { DeactivateEffect(call.machine, s, *call.self); });                 // 82560968
         effect(u"SetTemplate", [](EngineState& s, NativeCall& call) { SetEffectTemplate(call.machine, s, *call.self, call.Get<ScriptObject*>(0)); }); // 82560840
-        effect(u"SetActive", [](EngineState& s, NativeCall& call) { SetActive(call.machine, s, *call.self, call.Get<bool>(0)); });             // 82562070
+        effect(u"SetActive", [](EngineState& s, NativeCall& call) { SetEffectActive(call.machine, s, *call.self, call.Get<bool>(0)); });             // 82562070
         effect(u"ResetToDefaults", [](EngineState& s, NativeCall& call) { ResetEffect(call.machine, s, *call.self); });                        // 82562100
         effect(u"KillParticlesForced", [](EngineState& s, NativeCall& call) { KillParticles(call.machine, s, *call.self); });                  // 82560978
         effect(u"KillParticlesInEmitter", [](EngineState& s, NativeCall& call) { // 82560988

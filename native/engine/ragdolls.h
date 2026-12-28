@@ -15,6 +15,8 @@ namespace Native
     void LoosenDoll(ScriptMachine& m, EngineState& state, ScriptObject& mesh);           // 82BB05C8: no springs any more
     void FollowAnimation(ScriptMachine& m, EngineState& state, ScriptObject& mesh);      // 82BAFD68: the hips are pulled as the animation moves them
 
+    void LeadFixed(ScriptMachine& m, EngineState& state, ScriptObject& mesh); // the game leads all of its bodies again, but for those that are always free
+
     ScriptObject* BodyOfBone(ScriptMachine& m, ScriptObject& mesh, ScriptName bone); // 8277DFB8: its Engine.RB_BodyInstance, or null
 
     void RegisterRagdolls(ScriptMachine& machine, EngineState& state);

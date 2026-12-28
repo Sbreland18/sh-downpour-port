@@ -2,6 +2,7 @@
 
 #include "weather.h"
 
+#include "screen_pictures.h"
 #include "sequences.h"
 
 #include <array>
@@ -83,7 +84,7 @@ namespace Native
             const ScriptArray& shown = Field<ScriptArray>(m, *pictures, u"DesiredState");
             for (int32_t i = 0; i < shown.count; i++)
                 if (ScriptObject* one = InList(m, *pictures, u"DesiredState", shown, i).Get<ScriptObject*>(u"ProcessChain"); one && Field<ScriptName>(m, *m.Use(one), u"Name") == Field<ScriptName>(m, *m.Use(chain), u"Name"))
-                    throw NotWritten("the end of the picture below the water");
+                    return void(EndPicture(m, state, *pictures, chain));
         }
 
         // 82C4A150: where the camera looks, and how far things have dissolved
