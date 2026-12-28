@@ -1,6 +1,7 @@
 #include "animations.h"
 #include "animation_nodes.h"
 #include "animation_notes.h"
+#include "animation_trees.h"
 #include "character_states.h"
 #include "poses.h"
 #include "sounds.h"
@@ -289,25 +290,6 @@ namespace Native
 
         ScriptObject* MeshOf(ScriptMachine& m, ScriptObject& actor) { return Field<ScriptObject*>(m, actor, Is(m, actor, u"Engine.Pawn") ? u"Mesh" : u"SkeletalMeshComponent"); }
 
-        // 827160D0: the nodes look for their sequences again
-        void RenewSequences(ScriptMachine& m, const EngineState& state, ScriptObject& mesh)
-        {
-            if (!Field<ScriptObject*>(m, mesh, u"Animations"))
-                return;
-            if (!Field<bool>(m, mesh, u"bAnimTreeInitialised"))
-                throw NotWritten("a mesh's tree of animations that begins");
-            for (ScriptObject* node : All(m, mesh, u"AnimTickArray"))
-            {
-                if (!node)
-                    throw ScriptError("no node in a tree of animations");
-                for (const char16_t* cls : { u"Engine.AnimNodeSequenceBlendBase", u"OurGameAnim.AnimNodeUV", u"OurGameAnim.AnimNodeUVMulti", u"OurGameAnim.AnimSubTreeNode", u"OurGameAnim.CombatNode", u"SHGame.AnimNodeBlendByLocomotion" }) // functions 328
-                    if (Is(m, *node, cls))
-                        throw NotWritten("a node of animations that looks for them in its own way");
-                if (Is(m, *node, u"Engine.AnimNodeSequence") && !(Is(m, *node, u"OurGameAnim.AnimNodeCustomSequence") && Field<bool>(m, *node, u"bIgnoreAnimSetsUpdate")))
-                    SetSequence(m, state, *node, Field<ScriptName>(m, *node, u"AnimSeqName"));
-            }
-        }
-
         void CopyList(ScriptMachine& m, ScriptObject& mesh, const char16_t* from, const char16_t* to)
         {
             const std::vector<ScriptObject*> all = All(m, mesh, from);
@@ -336,7 +318,7 @@ namespace Native
         }
 
         // 8271C0C8, 8271BD90
-        void BeginFilm(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject* group)
+        void BeginFilm(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* group)
         {
             if (Is(m, actor, u"Engine.Pawn"))
                 throw NotWritten("a film that animates a pawn");
@@ -354,7 +336,7 @@ namespace Native
                             Append(m, *mesh, u"AnimSets", set);
             bool& quiet = Field<bool>(m, *mesh, u"bDisableWarningWhenAnimNotFound");
             quiet = true;
-            RenewSequences(m, state, *mesh);
+            RenewAnimations(m, state, *mesh);
             quiet = false;
         }
 

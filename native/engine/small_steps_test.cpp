@@ -106,7 +106,7 @@ namespace
             std::vector<Member> nothing;
             m.PutName(m.Data(build.AddClass("Witness", words.t.anything, nothing, { { "Told", told }, { "OnTold", on_told } }, 0, "None", witness).defaults), "None");
             cls("SeqAct_SetRadioTracklist", step, "whole: m_TracklistIndex"), cls("SeqAct_DetectableByWalkieTalkie", step, ""), cls("SeqAct_SetMapVisibility", step, "byte: Display"), cls("SeqCond_DoesObjectiveExist", step, "one: Objective");
-            cls("SeqAct_ObjectCaster", step, "Times: m_LoopData flag: m_LoopValid"), cls("SeqAct_GetPawnType", step, "list-LinkGroup: Groups things: PawnTypes");
+            cls("SeqAct_SwapModel", step, "one: SkelMesh"), cls("SeqAct_ObjectCaster", step, "Times: m_LoopData flag: m_LoopValid"), cls("SeqAct_GetPawnType", step, "list-LinkGroup: Groups things: PawnTypes");
         });
     }
 }
@@ -335,7 +335,7 @@ int main()
                 yes(op, u"bCallHandler") = true, named(op, u"HandlerName") = name(u"OnTold"), heard.clear();
                 return ActivateSmallStep(machine, state, op, function) && heard.size() == 1 && heard[0] == std::pair(&witness, &op);
             };
-            Expect(tells(u"SHGame.SeqAct_SetRadioTracklist", 0x82C12878) && tells(u"SHGame.SeqAct_DetectableByWalkieTalkie", 0x82C01490) && tells(u"SHGame.SeqAct_SetMapVisibility", 0x82ACBEB0) && tells(u"SHGame.SeqAct_ObjectCaster", 0x82C12628)
+            Expect(tells(u"SHGame.SeqAct_SetRadioTracklist", 0x82C12878) && tells(u"SHGame.SeqAct_DetectableByWalkieTalkie", 0x82C01490) && tells(u"SHGame.SeqAct_SetMapVisibility", 0x82ACBEB0) && tells(u"SHGame.SeqAct_ObjectCaster", 0x82C12628) && tells(u"SHGame.SeqAct_SwapModel", 0x82C0FC50)
                     && tells(u"OurGameOnlineSubsystem.SeqAct_OurAchievementUnlock", 0x82A51978) && !tells(u"OurGameInput.SeqAct_ActivateInputLayer", 0x82A46B38) && !tells(u"SHGame.SeqAct_GetPawnType", 0x82C019A8),
                 "some kinds tell what the script names, two do not");
         }

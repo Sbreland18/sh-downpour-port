@@ -16,6 +16,10 @@ namespace Native
     // After it moved: what hangs on it, and the actors that stand on its bones. 82707AC0
     void CarryWithBones(ScriptMachine& m, EngineState& state, ScriptObject& component);
 
+    // It shows another mesh, and stays where it is. With `keeps`, bones of the same name stay as they are until the next pose. 82710998
+    void ChangeBoneMesh(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* mesh, bool keeps);
+    void PlaceSockets(ScriptMachine& m, const EngineState& state, ScriptObject& component); // 82BAEE38, for a title's mesh: a place for what follows each socket
+
     // What the title's own kinds of meshes do around that. 82BAE070, 82A97CE8
     void BeforeMeshMoves(ScriptMachine& m, EngineState& state, ScriptObject& component);
     void AfterMeshMoved(ScriptMachine& m, const EngineState& state, ScriptObject& component);

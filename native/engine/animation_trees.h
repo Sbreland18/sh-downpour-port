@@ -27,6 +27,7 @@ namespace Native
     void ChooseRandom(ScriptMachine& m, EngineState& state, ScriptObject& node, int32_t last, bool plays);
     // Function 328 of a node: its mesh has other animation sets now.
     void RenewNode(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node);
+    void RenewAnimations(ScriptMachine& m, EngineState& state, ScriptObject& mesh); // 827160D0: all of them, unless the tree only starts now
     ScriptObject* FirstAbove(ScriptMachine& m, ScriptObject& node); // the first node that it is a child of, or null
     // 82A9FA58: the branch of the body that a node is in, and which of its children leads there; or null.
     ScriptObject* BranchAbove(ScriptMachine& m, ScriptObject& node, int32_t& index);

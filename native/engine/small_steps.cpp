@@ -1,12 +1,15 @@
 #include "small_steps.h"
 
 #include "ai_orders.h"
+#include "animation_trees.h"
+#include "bone_meshes.h"
 #include "diary.h"
 #include "input_sets.h"
 #include "reach.h"
 #include "sequences.h"
 #include "static_cameras.h"
 #include "text.h"
+#include "weapon_animations.h"
 
 #include <algorithm>
 #include <array>
@@ -209,6 +212,73 @@ namespace Native
         }
     }
 
+    namespace
+    {
+        // 82C0FC50: people, through their controllers, and other actors with bones look like something else. It is over at the first that can't.
+        bool SwapModels(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject& model)
+        {
+            bool any = false;
+            for (int32_t i = 0; i < Field<ScriptArray>(m, op, u"Targets").count; i++)
+            {
+                ScriptObject* const target = At(Field<ScriptArray>(m, op, u"Targets"), i);
+                ScriptObject *person = nullptr, *mesh = nullptr;
+                if (ScriptObject* const controller = As(m, target, u"Engine.Controller"))
+                {
+                    person = As(m, Field<ScriptObject*>(m, *controller, u"Pawn"), u"SHGame.SHPawn");
+                    mesh = person ? Field<ScriptObject*>(m, *person, u"Mesh") : nullptr;
+                }
+                else if (ScriptObject* const actor = As(m, target, u"Engine.SkeletalMeshActor"))
+                    mesh = Field<ScriptObject*>(m, *actor, u"SkeletalMeshComponent");
+                if (!mesh)
+                    return false;
+                ScriptObject* const own_kind = As(m, mesh, u"SHGame.SHAnimSkelMeshComponent");
+                if (own_kind && Field<bool>(m, *own_kind, u"SocketsDataInitialized")) // 82BAEED8
+                {
+                    ResizeArray(ElementOf(m, *own_kind, u"SocketsData"), Field<ScriptArray>(m, *own_kind, u"SocketsData"), 0);
+                    Field<bool>(m, *own_kind, u"SocketsDataInitialized") = false;
+                }
+                any = true;
+                if (person)
+                {
+                    if (const ScriptArray& sets = Field<ScriptArray>(m, op, u"AnimSets"); sets.count > 0)
+                    {
+                        ScriptArray& own = Field<ScriptArray>(m, *mesh, u"AnimSets");
+                        const int32_t from = Field<bool>(m, op, u"ReplaceAnimSets") ? 0 : own.count;
+                        ResizeArray(ElementOf(m, *mesh, u"AnimSets"), own, from + sets.count);
+                        std::copy_n(reinterpret_cast<ScriptObject**>(sets.data), sets.count, reinterpret_cast<ScriptObject**>(own.data) + from);
+                    }
+                    else if (own_kind)
+                        SetWeapon(m, state, *own_kind, Field<ScriptName>(m, *own_kind, u"ActualWeaponName"), true);
+                }
+                ChangeBoneMesh(m, state, *mesh, &model, false);
+                RenewAnimations(m, state, *mesh);
+                if (person)
+                {
+                    ScriptObject* const news = m.MakeObject(m.Program().Find(u"SHGame.PawnActionSwapModelNotify"), &op, {}, nullptr);
+                    ScriptArray& actions = Field<ScriptArray>(m, *person, u"m_NewActions"); // function 1228, 82C1EA70
+                    ResizeArray(ElementOf(m, *person, u"m_NewActions"), actions, actions.count + 1);
+                    reinterpret_cast<ScriptObject**>(actions.data)[actions.count - 1] = news;
+                }
+                if (own_kind)
+                    PlaceSockets(m, state, *own_kind);
+            }
+            return any;
+        }
+        void SwapModel(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            CallTargets(m, state, op);
+            if (Field<ScriptArray>(m, op, u"Targets").count == 0)
+            {
+                m.Warn("a step gives nobody another model");
+                return FireIf(m, op, 1);
+            }
+            ScriptObject* const model = Field<ScriptObject*>(m, op, u"SkelMesh");
+            if (!model)
+                return m.Warn("a step gives somebody no model"); // and nothing goes on after it
+            FireIf(m, op, SwapModels(m, state, op, *model) ? 0 : 1);
+        }
+    }
+
     bool ActivateSmallStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
         switch (function)
@@ -225,6 +295,7 @@ namespace Native
         case 0x82A46B38: SwitchLayerOfInput(m, op); return true;
         case 0x82C019A8: AskForKind(m, state, op); return true;
         case 0x82C12628: ThrowThings(m, state, op); return true;
+        case 0x82C0FC50: SwapModel(m, state, op); return true;
         default: return false;
         }
     }

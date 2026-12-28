@@ -156,7 +156,7 @@ int main()
     add("AnimSequence", root, { named("SequenceName"), real("SequenceLength"), whole("NumFrames"), flag("bIsAdditive"), list("MetaData"), list("Notifies", list_of("AnimNotifyEvent", { real("Time"), one("Notify"), real("Duration") })) });
     add("AnimSet", root, { list("Sequences"), list("LinkupCache", list_of("AnimSetMeshLinkup", { number("SkelMeshLinkupRUID") })) });
     add("SkeletalMesh", root, { number("SkelMeshRUID") });
-    std::vector<Member> of_mesh{ one("Owner"), one("SkeletalMesh"), one("Animations"), list("AnimTickArray"), list("AnimSets"), list("TemporarySavedAnimSets"), byte("RootMotionMode"), structured("LocalToWorld", matrix) };
+    std::vector<Member> of_mesh{ one("Owner"), one("SkeletalMesh"), one("Animations"), list("AnimTickArray"), list("AnimSets"), list("TemporarySavedAnimSets"), byte("RootMotionMode"), whole("TickTag"), structured("LocalToWorld", matrix) };
     for (const char* name : { "bAnimTreeInitialised", "bAlwaysUseInstanceWeights", "bDisableWarningWhenAnimNotFound", "HiddenGame" })
         of_mesh.push_back(flag(name));
     const Function plays_effect{ "PlayParticleEffect", { one("Notify") }, true, true };
@@ -165,8 +165,7 @@ int main()
     std::vector<Member> of_sequence{ named("AnimSeqName"), one("AnimSeq"), whole("AnimLinkupIndex"), real("Rate"), real("CurrentTime"), real("PreviousTime"), real("NotifyWeightThreshold"), { "RootBoneOption", "ByteProperty", 0, 0, 0, 3 } };
     for (const char* name : { "bLooping", "bNoNotifies", "bIsIssuingNotifies" })
         of_sequence.push_back(flag(name));
-    add("AnimNodeSequence", node, of_sequence);
-    add("AnimNodeSequenceBlendBase", node);
+    add("AnimNodeSequenceBlendBase", add("AnimNodeSequence", node, of_sequence));
     add("AnimNodeSlot", node, { list("Children", list_of("AnimBlendChild", { one("Anim"), real("Weight"), flag("bMirrorSkeleton") })) });
 
     // Sounds.
@@ -890,9 +889,8 @@ int main()
         in(figure, u"Animations") = &base, put(figure, u"AnimTickArray", &base);
         Field<ScriptName>(machine, base, u"AnimSeqName") = stepping;
         const auto begin = [&] { machine.Tell(dancer, u"MAT_BeginAnimControl", static_cast<ScriptObject*>(&troupe)); };
-        Expect(refused(begin), "beginning a tree of animations is not written, and says so");
         yes(figure, u"bAnimTreeInitialised") = true;
-        Expect(refused(begin), "nor a set that meets a new mesh");
+        Expect(refused(begin), "a set that meets a new mesh is not written, and says so");
         link(set, u"LinkupCache").Inside(u"SkelMeshLinkupRUID").Get<int32_t>(u"B") = 6;
         link(set, u"LinkupCache").Inside(u"SkelMeshLinkupRUID").Get<int32_t>(u"B") = 7;
         in(base, u"AnimSeq") = nullptr;
