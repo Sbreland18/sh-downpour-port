@@ -10,6 +10,9 @@ namespace Native
     ScriptObject* Notices(ScriptMachine& m, EngineState& state); // 82AE2C48: of the game; null if it has none
     std::u16string AddressOf(ScriptMachine& m, ScriptObject* resource); // 82A35DB0: under what name the interface finds a picture or a film
 
+    std::u16string TextOf(ScriptMachine& m, EngineState& state, ScriptName line); // 82ABC1D8, in the player's language. One of the tips comes in another form for each difficulty.
+
+    void ShowFoundThing(ScriptMachine& m, ScriptObject& screen, const std::u16string& text, ScriptObject* picture, float seconds); // function 376, 82AE3D38
     void ShowBriefText(ScriptMachine& m, EngineState& state, ScriptObject& screen, ScriptName line, float seconds);              // function 344, 82AE3960
     void ShowNewIcon(ScriptMachine& m, EngineState& state, ScriptObject& screen, const std::u16string& picture, bool with_sound); // function 356, 82AE38D8
     void ShowSubtitle(ScriptMachine& m, EngineState& state, ScriptObject& screen, ScriptName line, float seconds, float from);     // function 364, 82AE3BD8

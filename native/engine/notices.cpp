@@ -1,5 +1,6 @@
 #include "notices.h"
 
+#include "player_settings.h"
 #include "reach.h"
 #include "sequences.h"
 #include "sounds.h"
@@ -26,25 +27,6 @@ namespace Native
 
         // What stands for a line that there is not: 82C53788
         std::u16string Unknown(ScriptMachine& m, const EngineState& state, ScriptName line) { return u"?" + state.language + u"?" + m.World().Names().Text(line) + u"?"; }
-
-        // 82ABC1D8: the text of a line. One of the player's tips comes in another form for each difficulty.
-        std::u16string TextOf(ScriptMachine& m, EngineState& state, ScriptName line)
-        {
-            static constexpr const char16_t* kLevels[] = { u"easy", u"normal", u"hard" };
-            std::u16string text;
-            if (ScriptObject* const game = GameOf(m, state)) // 82ABC020
-                if (const uint8_t level = AdventureDifficulty(m, state, *game); level < std::size(kLevels))
-                    if (const auto one = LineNamed(m, state, m.NameFrom(m.World().Names().Text(line) + u"." + kLevels[level])))
-                        text = one->Get<std::u16string>(u"Text");
-            if (text.empty())
-            {
-                const auto one = LineNamed(m, state, line);
-                text = one ? one->Get<std::u16string>(u"Text") : Unknown(m, state, line);
-            }
-            if (text.find(u"%input:") != std::u16string::npos) // 82ABBA90
-                throw NotWritten("a notice with pictures of the keys to press");
-            return text;
-        }
 
         // 82AE4178, 82C75400: one of the screen's own sounds, which comes from nowhere
         void Sound(ScriptMachine& m, EngineState& state, ScriptObject& screen, const char16_t* name)
@@ -189,6 +171,39 @@ namespace Native
         std::u16string path = PathOf(m, resource);
         std::replace(path.begin(), path.end(), u'.', u'/');
         return kind + path;
+    }
+
+    std::u16string TextOf(ScriptMachine& m, EngineState& state, ScriptName line)
+    {
+        static constexpr const char16_t* kLevels[] = { u"easy", u"normal", u"hard" };
+        std::u16string text;
+        if (ScriptObject* const game = GameOf(m, state)) // 82ABC020
+            if (const uint8_t level = AdventureDifficulty(m, state, *game); level < std::size(kLevels))
+                if (const auto one = LineNamed(m, state, m.NameFrom(m.World().Names().Text(line) + u"." + kLevels[level])))
+                    text = one->Get<std::u16string>(u"Text");
+        if (text.empty())
+        {
+            const auto one = LineNamed(m, state, line);
+            text = one ? one->Get<std::u16string>(u"Text") : Unknown(m, state, line);
+        }
+        if (text.find(u"%input:") != std::u16string::npos) // 82ABBA90
+            throw NotWritten("a notice with pictures of the keys to press");
+        return text;
+    }
+
+    void ShowFoundThing(ScriptMachine& m, ScriptObject& screen, const std::u16string& text, ScriptObject* picture, float seconds)
+    {
+        const Members items = Inside(m, screen, u"PendingItems");
+        ScriptArray& all = items.Get<ScriptArray>(u"Data");
+        ResizeArray(items.ElementOf(u"Data"), all, all.count + 1);
+        const Members one = items.InList(u"Data", all.count - 1);
+        one.Get<std::u16string>(u"Text") = text;
+        one.Get<bool>(u"bIsPlainText") = true;
+        one.Get<std::u16string>(u"Image") = AddressOf(m, picture);
+        one.Get<float>(u"Duration") = one.Get<float>(u"DisplayedFor") = seconds;
+        float& longest = items.Get<float>(u"DisplayedFor");
+        longest = longest - seconds >= 0.0f ? longest : seconds;
+        items.Get<bool>(u"bIsDirty") = Field<bool>(m, screen, u"bIsDirty") = true;
     }
 
     void ShowBriefText(ScriptMachine& m, EngineState& state, ScriptObject& screen, ScriptName line, float seconds)

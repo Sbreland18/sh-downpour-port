@@ -2,6 +2,7 @@
 
 #include "notices.h"
 
+#include "player_settings.h"
 #include "reach.h"
 #include "sequences.h"
 #include "text.h"

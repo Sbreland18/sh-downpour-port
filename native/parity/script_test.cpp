@@ -13,6 +13,7 @@
 #include "guest_memory.h"
 #include "host_compat.h"
 #include "engine.h"
+#include "player_settings.h"
 #include "array_growth.h"
 #include "animation_keys.h"
 #include "animation_nodes.h"
@@ -9439,6 +9440,72 @@ namespace
             return places;
         }
         // What is in the player's diary and on the screen already, and what a step adds to them. `set`: a copy of a variable, to be written over
+        // What the player has found and won, their settings, and a value for one of these
+        template <typename S> void VaryCollectibles(ScriptObject& op, const S& set)
+        {
+            ScriptObject* things = nullptr;
+            for (ScriptObject* one : m_engine.subsystems)
+                if (one && m_program.Name(one->type->id) == u"Collectibles")
+                    things = one;
+            const auto list = [&](ScriptObject& o, const char16_t* name) -> ScriptArray& { return As<ScriptArray>(set(o, name, true)); };
+            if (things)
+            {
+                const ScriptArray& all = list(*things, u"Items");
+                const uint32_t most = Pick(4);
+                std::vector<std::u16string> names;
+                for (int32_t i = 0; i < all.count; i++)
+                {
+                    const Native::Members one = Native::InList(m_machine, *things, u"Items", all, i);
+                    one.Get<bool>(u"bUnlocked") = Pick(4) < most;
+                    for (const char16_t* end : { u".label", u".text" })
+                        names.push_back(one.Get<std::u16string>(u"TextID") + end);
+                }
+                if (!std::exchange(m_collectible_names, true))
+                    GiveNames(names);
+            }
+            if (op.type->by_name.contains({ m_world.Names().Index(u"CollectibleItem"), 0 }))
+                As<uint8_t>(set(op, u"CollectibleItem", false)) = uint8_t(Pick(11));
+            if (m_engine.pickups)
+                for (int32_t i = 0; i < list(*m_engine.pickups, u"m_UnlockableRecords").count; i++)
+                    Native::InList(m_machine, *m_engine.pickups, u"m_UnlockableRecords", Native::Field<ScriptArray>(m_machine, *m_engine.pickups, u"m_UnlockableRecords"), i).Get<bool>(u"m_Unlocked") = Pick(2);
+            ScriptObject* const settings = Native::SettingsOfPlayer(m_machine, m_engine);
+            if (!settings)
+                return;
+            const ScriptArray &kinds = list(*settings, u"ProfileMappings"), &all = list(*settings, u"ProfileSettings");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                const Native::Members data = Native::InList(m_machine, *settings, u"ProfileSettings", all, i).Inside(u"ProfileSetting").Inside(u"Data");
+                uint8_t& type = data.Get<uint8_t>(u"Type");
+                if (type != 4 && Pick(3) == 0)
+                    type = uint8_t(Pick(4)), data.Get<int32_t>(u"Value1") = int32_t(Pick(3)) - 1;
+            }
+            Native::Inside(m_machine, *settings, u"SaveInProgress").Get<bool>(u"bInProgress"); // that there is one
+            Native::Members(m_machine, *Native::VariableOf(m_machine, *settings->type, u"SaveInProgress").structure, set(*settings, u"SaveInProgress", false)).Get<bool>(u"bInProgress") = Pick(6) != 0;
+            if (!op.type->by_name.contains({ m_world.Names().Index(u"ValueName"), 0 }))
+                return;
+            if (Pick(8))
+                As<ScriptName>(set(op, u"ValueName", false)) = Native::InList(m_machine, *settings, u"ProfileMappings", kinds, int32_t(Pick(uint32_t(kinds.count)))).Get<ScriptName>(u"Name");
+            ScriptObject* values[2] = {};
+            for (int i = 0; i < 2; i++)
+                if (const auto& them = m_live[m_program.Find(i ? u"Engine.SeqVar_Float" : u"Engine.SeqVar_Int")]; !them.empty())
+                    values[i] = them[Pick(uint32_t(them.size()))];
+            if (values[0])
+                As<int32_t>(set(*values[0], u"IntValue", false)) = int32_t(Pick(9)) - 2;
+            if (values[1])
+                As<float>(set(*values[1], u"FloatValue", false)) = float(Pick(9)) * 0.3f;
+            ScriptArray& links = As<ScriptArray>(set(op, u"VariableLinks", false));
+            Native::ResizeArray(Native::ElementOf(m_machine, op, u"VariableLinks"), links, int32_t(1 + Pick(3)));
+            for (int32_t i = 0; i < links.count; i++)
+            {
+                const Native::Members link = Native::InList(m_machine, op, u"VariableLinks", links, i);
+                link.Get<std::u16string>(u"LinkDesc") = Pick(4) ? u"Value" : Pick(2) ? u"VALUE" : u"Other";
+                ScriptArray& to = link.Get<ScriptArray>(u"LinkedVariables");
+                Native::ResizeArray(link.ElementOf(u"LinkedVariables"), to, int32_t(Pick(5) ? 1 + Pick(2) : 0));
+                for (int32_t k = 0; k < to.count; k++)
+                    reinterpret_cast<ScriptObject**>(to.data)[k] = Pick(9) ? values[Pick(2)] : Pick(2) ? &op : nullptr;
+            }
+        }
+
         template <typename S> void VaryDiary(ScriptObject& op, const S& set)
         {
             const auto field = [&]<typename T>(ScriptObject& o, const char16_t* name, T value) {
@@ -9785,6 +9852,8 @@ namespace
             }
             if (one_of({ "SeqAct_AddTip", "SeqAct_AddNote", "SeqAct_AddMystery", "SeqAct_InsertMapToDiary", "SeqAct_SetDiaryEnabled", "SeqAct_Subtitle" }))
                 VaryDiary(op, set);
+            if (one_of({ "SeqAct_UnlockCollectibleItem", "SeqCond_IsCollectibleItemUnlocked", "SeqAct_SetProfileSettingsValue" }))
+                VaryDiary(op, set), VaryCollectibles(op, set);
             if (one_of({ "SeqAct_ToggleSceneRain", "SeqAct_ToggleWeatherSystem" }))
             {
                 const auto real = [&](float most) { return float(Pick(1001)) * 0.001f * most; };
@@ -11690,7 +11759,7 @@ namespace
         std::vector<std::pair<uint32_t, uint32_t>> m_blocks;
         std::unordered_map<uint32_t, std::u16string> m_guest_names;
         uint32_t m_names_arena = kArena + 0x400000;
-        bool m_diary_names = false;
+        bool m_diary_names = false, m_collectible_names = false;
         std::unordered_map<std::u16string, uint32_t> m_guest_name_index, m_guest_objects;
         std::unordered_map<uint32_t, uint32_t> m_name_to_native;
         std::unordered_map<uint32_t, ScriptObject*> m_to_native;

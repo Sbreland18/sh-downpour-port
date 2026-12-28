@@ -1,0 +1,154 @@
+#include "player_settings.h"
+
+#include "collectibles.h"
+#include "level_steps.h"
+#include "sequences.h"
+#include "text.h"
+
+#include <algorithm>
+#include <bit>
+#include <optional>
+#include <string>
+
+namespace Native
+{
+    using namespace Steps;
+
+    namespace
+    {
+        constexpr uint8_t kRaw = 0;                             // of Settings.EPropertyValueMappingType
+        constexpr uint8_t kWhole = 1, kText = 4, kFraction = 5; // of Settings.ESettingsDataType
+
+        struct Place
+        {
+            Members kind; // what is known of the setting
+            Members one;  // and its value: Settings.SettingsProperty
+        };
+
+        // The first setting with the number that has a value
+        std::optional<Place> Find(ScriptMachine& m, ScriptObject& settings, int32_t which)
+        {
+            const ScriptArray &kinds = Field<ScriptArray>(m, settings, u"ProfileMappings"), &all = Field<ScriptArray>(m, settings, u"ProfileSettings");
+            for (int32_t i = 0; i < kinds.count; i++)
+            {
+                const Members kind = InList(m, settings, u"ProfileMappings", kinds, i);
+                if (kind.Get<int32_t>(u"Id") != which)
+                    continue;
+                for (int32_t k = 0; k < all.count; k++)
+                    if (const Members one = InList(m, settings, u"ProfileSettings", all, k).Inside(u"ProfileSetting"); one.Get<int32_t>(u"PropertyId") == which)
+                        return Place{ kind, one };
+            }
+            return std::nullopt;
+        }
+
+        template <typename T> bool Change(ScriptMachine& m, ScriptObject& settings, int32_t which, uint8_t type, T value)
+        {
+            const std::optional<Place> place = Find(m, settings, which);
+            if (!place || place->kind.Get<uint8_t>(u"MappingType") != kRaw)
+                return false;
+            const Members data = place->one.Inside(u"Data");
+            const ObjectVariable& rest = VariableOf(m, data.Type(), u"Value2");
+            if (data.Get<uint8_t>(u"Type") == kText)
+                throw NotWritten("a setting that was a text");
+            data.Get<uint8_t>(u"Type") = type;
+            data.Get<int32_t>(u"Value1") = std::bit_cast<int32_t>(value);
+            std::fill_n(data.Data() + rest.offset, rest.element_size, std::byte{});
+
+            const ScriptDelegate heard = Field<ScriptDelegate>(m, settings, u"__NotifySettingValueUpdated__Delegate");
+            ScriptObject& who = heard.object ? *m.Use(heard.object) : settings;
+            if (heard.function != ScriptName{} && !who.pending_kill) // 82344120
+                m.Event(who, m.World().Names().Text(heard.function.index), place->kind.Get<ScriptName>(u"Name"));
+            return true;
+        }
+
+        // 82A64540
+        void ChangeByName(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            ScriptObject* const settings = SettingsOfPlayer(m, state);
+            int32_t which = -1;
+            if (settings)
+            {
+                const ScriptArray& kinds = Field<ScriptArray>(m, *settings, u"ProfileMappings"); // 828FD1F0
+                for (int32_t i = 0; i < kinds.count; i++)
+                    if (const Members kind = InList(m, *settings, u"ProfileMappings", kinds, i); kind.Get<ScriptName>(u"Name") == Field<ScriptName>(m, op, u"ValueName"))
+                    {
+                        which = kind.Get<int32_t>(u"Id");
+                        break;
+                    }
+            }
+            ScriptObject* value = nullptr; // 82A0E938: the first variable at the first link with this text
+            const ScriptArray& links = Links(m, op, u"VariableLinks");
+            for (int32_t i = 0; i < links.count; i++)
+                if (const Members link = InList(m, op, u"VariableLinks", links, i); Folded(link.Get<std::u16string>(u"LinkDesc")) == u"value")
+                {
+                    if (const ScriptArray& there = link.Get<ScriptArray>(u"LinkedVariables"); there.count > 0)
+                        value = At(there, 0);
+                    break;
+                }
+            if (value && which != -1)
+            {
+                if (As(m, value, u"Engine.SeqVar_Float"))
+                    ChangeSetting(m, *settings, which, Field<float>(m, *value, u"FloatValue"));
+                else if (As(m, value, u"Engine.SeqVar_Int"))
+                    ChangeSetting(m, *settings, which, Field<int32_t>(m, *value, u"IntValue"));
+            }
+            CallTargets(m, state, op);
+        }
+    }
+
+    ScriptObject* SettingsOfPlayer(ScriptMachine& m, EngineState& state)
+    {
+        if (!state.engine)
+            throw ScriptError("settings of the player without a game engine");
+        ScriptObject* player = nullptr;
+        const ScriptArray& players = Field<ScriptArray>(m, *state.engine, u"GamePlayers");
+        for (int32_t i = 0; i < players.count && !player; i++)
+            if (ScriptObject* one = m.Use(At(players, i)))
+                player = Field<ScriptObject*>(m, *one, u"Actor");
+        ScriptObject* const controller = As(m, player, u"OurGameFramework.OurPlayerController");
+        return controller ? m.Use(Field<ScriptObject*>(m, *controller, u"ProfileSettings")) : nullptr;
+    }
+
+    int32_t PlayerSetting(ScriptMachine& m, EngineState& state, int32_t which)
+    {
+        ScriptObject* const settings = SettingsOfPlayer(m, state);
+        const std::optional<Place> place = settings ? Find(m, *settings, which) : std::nullopt; // 828FDB48
+        if (!place || place->kind.Get<uint8_t>(u"MappingType") != kRaw)
+            return -1;
+        const Members value = place->one.Inside(u"Data");
+        return value.Get<uint8_t>(u"Type") == kWhole ? value.Get<int32_t>(u"Value1") : 0;
+    }
+
+    bool ChangeSetting(ScriptMachine& m, ScriptObject& settings, int32_t which, int32_t value) { return Change(m, settings, which, kWhole, value); }
+    bool ChangeSetting(ScriptMachine& m, ScriptObject& settings, int32_t which, float value) { return Change(m, settings, which, kFraction, value); }
+
+    void StoreSettings(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject* const player = As(m, FirstPlayer(m, state), u"SHGame.SHPlayerController"); // 826C3D38, 82ADA658
+        ScriptObject* const settings = player ? SettingsOfPlayer(m, state) : nullptr;
+        if (!settings)
+            return;
+        const auto put = [&](Setting which, int32_t value) { ChangeSetting(m, *settings, int32_t(which), value); };
+        put(Setting::TimesStored, std::min(PlayerSetting(m, state, int32_t(Setting::TimesStored)) + 1, 1)); // the original counts no further than that
+        if (ScriptObject* const things = Collectibles(m, state))
+            put(Setting::Collectibles, UnlockedCollectibles(m, *things));
+        if (state.pickups)
+        {
+            const ScriptArray& weapons = Field<ScriptArray>(m, *state.pickups, u"m_UnlockableRecords");
+            uint32_t won = 0;
+            for (int32_t i = 0; i < weapons.count; i++)
+                if (InList(m, *state.pickups, u"m_UnlockableRecords", weapons, i).Get<bool>(u"m_Unlocked"))
+                    won |= 1u << (i % 32);
+            put(Setting::Weapons, int32_t(won));
+        }
+        m.AskWith(*settings, u"SaveProfile", player, ScriptDelegate{}); // 82B6A560
+    }
+
+    bool ActivateSettingStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
+    {
+        if (function != 0x82A64540)
+            return false;
+        ChangeByName(m, state, op);
+        return true;
+    }
+}

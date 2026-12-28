@@ -5,6 +5,7 @@
 #include "input_hints.h"
 #include "level_steps.h"
 #include "offers.h"
+#include "player_settings.h"
 #include "player_turn.h"
 #include "reach.h"
 #include "sequences.h"

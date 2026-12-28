@@ -620,6 +620,20 @@ functions = [
 # screen, lightning that kills and a camera below the water; and a map that the player gets by going there.
 
 [[subsystem]]
+name = "Things that stay found, and the player's settings"
+state = "partial"
+# Not yet: a setting that was a text, and writing them where the console keeps them (OnlineSubsystemLive.WriteProfileSettings, 829DE898).
+files = ["engine/collectibles.cpp", "engine/player_settings.cpp", "engine/notices.cpp"]
+test = "native_diary"
+functions = [
+    "82B9E498", "82B9E510", "82A64540", # the steps of level scripts
+    "82B9DED0", "82B9E370", "82B9DFB0", "82B9E4D8", # which are found, and one more
+    "82B68228", "82B6A560", # what the settings keep of that, and having them stored
+    "828FDE30", "828FDFA0", "828FD1F0", "828FD110", "82344120", "82A5A608", "82A5A670", "82A0E938", "82A12E60", # one setting changes
+    "82AE3D38", # a thing that is found, on the screen
+]
+
+[[subsystem]]
 name = "The player's diary, notices and subtitles"
 state = "partial"
 # Not yet: a map that is new to the player (82ACF2A0), pictures of keys within texts (82ABBA90), and what the screen's film shows of it.
