@@ -29,6 +29,7 @@ namespace Native
     Matrix PlaceOnMesh(ScriptMachine& m, const EngineState& state, ScriptObject& component, ScriptObject& part);
     // What hangs on its bones enters, or follows it. 82708038 (function 312)
     void RenewParts(ScriptMachine& m, EngineState& state, ScriptObject& component);
+    void HangOnBone(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& part, ScriptName bone, const Vector& place, const Rotator& turn, const Vector& scale); // 82709680
     void HangOnSocket(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& part, ScriptName socket); // 82709BA0; not at all if it has no such socket
     bool TakeOffMesh(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& part); // 82709C10; whether it hung there
 

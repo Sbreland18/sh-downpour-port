@@ -1107,22 +1107,28 @@ namespace Native
         return hits;
     }
 
-    std::vector<ScriptObject*> ActorsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius)
+    std::vector<ScriptObject*> ComponentsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius)
     {
         std::vector<ScriptObject*> found;
         const float squared = radius * radius;
         state.tree.Within({ centre.x - radius, centre.y - radius, centre.z - radius }, { centre.x + radius, centre.y + radius, centre.z + radius }, [&](ScriptObject& c) {
-            ScriptObject* const owner = Field<ScriptObject*>(m, c, u"Owner");
-            if (!owner || std::ranges::count(found, owner))
-                return false;
             const Box box = BoundsOf(m, c);
             const Vector low = box.Low(), high{ box.centre.x + box.extent.x, box.centre.y + box.extent.y, box.centre.z + box.extent.z };
             const auto off = [](float at, float from, float to) { return at > to ? at - to : from > at ? at - from : 0.0f; };
             const float x = off(centre.x, low.x, high.x), y = off(centre.y, low.y, high.y), z = off(centre.z, low.z, high.z);
             if (squared >= (x * x + y * y) + z * z)
-                found.push_back(owner);
+                found.push_back(&c);
             return false;
         });
+        return found;
+    }
+
+    std::vector<ScriptObject*> ActorsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius)
+    {
+        std::vector<ScriptObject*> found;
+        for (ScriptObject* const c : ComponentsAround(m, state, centre, radius))
+            if (ScriptObject* const owner = Field<ScriptObject*>(m, *c, u"Owner"); owner && !std::ranges::count(found, owner))
+                found.push_back(owner);
         std::reverse(found.begin(), found.end()); // the original puts each in front
         return found;
     }

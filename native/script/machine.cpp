@@ -1331,12 +1331,6 @@ namespace Native
             throw NotWritten("a new local player");
         const ScriptObject* from = object_template ? object_template : DefaultObject(m_world.Refer(cls.package, cls.object));
         const ObjectType& type = m_world.Type(cls);
-        if (object_template && !given && !actor)
-            for (const ObjectType* t = &type; t; t = t->parent)
-                for (const ObjectVariable& v : t->variables)
-                    if (v.flags & kResetWithTemplate)
-                        throw NotWritten("a new object from a template that is not the default object");
-
         ScriptObject* object = Use(m_world.New(cls, outer, NameFrom(name), flags, from));
         Parts own;
         if (!given)
@@ -1345,7 +1339,8 @@ namespace Native
         parts.objects[from] = object;
         if (++parts.depth > 32)
             throw ScriptError("parts of an object that contain each other");
-        if (given)
+        constexpr uint64_t kKeepsPassing = uint64_t(1) << 41; // 82374580: ld r11,8(r31) / rldicr r12,r12,41,63
+        if (given || (object_template && !actor && !(flags & kKeepsPassing)))
             ResetPassing(*object, *from);
         MakeParts(type, object->data, from->data, *object, parts);
         parts.depth--;

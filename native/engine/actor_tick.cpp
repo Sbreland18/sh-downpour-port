@@ -1,6 +1,8 @@
 // What time does to an actor: its Tick event, the code of its state and what that waits for, its timers, and its end.
 
 #include "components.h"
+#include "marks.h"
+#include "particles.h"
 #include "doors.h"
 #include "films.h"
 #include "fields.h"
@@ -93,7 +95,10 @@ namespace Native
         if (Is(m, o, u"Engine.Actor")) // 823A6148
             return Gone(m, o);
         if (Is(m, o, u"Core.Component")) // 82326E80: with what has it
-            throw NotWritten("whether a component is about to go");
+        {
+            ScriptObject* const outer = Field<ScriptObject*>(m, o, u"Outer");
+            return outer && (outer->pending_kill || (m.Use(outer)->type && IsLeaving(m, *outer)));
+        }
         ScriptObject* graph = Is(m, o, u"Engine.SequenceObject") ? Field<ScriptObject*>(m, o, u"ParentSequence") : nullptr; // 826D2208
         return graph && IsLeaving(m, *graph);
     }
@@ -262,8 +267,12 @@ namespace Native
     {
         if (Is(m, actor, u"Engine.Pawn"))
             return TickBreath(m, actor, seconds);
+        if (Is(m, actor, u"Engine.EmitterPool"))
+            return TickEffectPool(m, state, actor, seconds);
+        if (Is(m, actor, u"Engine.DecalManager"))
+            return TickMarks(m, state, actor, seconds);
         Refuse(m, actor,
-               { u"Engine.EmitterPool", u"Engine.DynamicAnchor", u"Engine.PortalTeleporter", u"Engine.DecalManager", u"Engine.FracturedStaticMeshActor", u"Engine.KActor", u"Engine.NxForceField",
+               { u"Engine.DynamicAnchor", u"Engine.PortalTeleporter", u"Engine.FracturedStaticMeshActor", u"Engine.KActor", u"Engine.NxForceField",
                  u"Engine.NxGenericForceFieldBrush", u"Engine.RB_CylindricalForceActor", u"Engine.RB_RadialForceActor", u"Engine.InteractiveFoliageActor", u"Engine.FluidSurfaceActor", u"GameFramework.GameCrowdAgent",
                  u"GameFramework.GameCrowdForcePoint", u"OurGameFramework.OurGameReplicationInfo", u"SHGame.SHPoliceCarBase",
                  u"SHGame.SkeletalMeshSocketDataActor", u"SHGame.SHPawnFootStepsManager", u"SHGame.SHTrigger" },

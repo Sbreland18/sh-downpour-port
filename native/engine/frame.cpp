@@ -4,6 +4,7 @@
 #include "light_environments.h"
 #include "scalar_math.h"
 #include "sequences.h"
+#include "particles.h"
 #include "sounds.h"
 
 #include <algorithm>
@@ -127,8 +128,10 @@ namespace Native
         }
         else if (Is(m, c, u"Engine.SkeletalMeshComponent"))
             TickMesh(m, state, c, seconds);
+        else if (Is(m, c, u"Engine.ParticleSystemComponent"))
+            TickEffect(m, state, c, seconds);
         else
-            for (const auto& [cls, what] : { std::pair(u"Engine.ParticleSystemComponent", "particles"), std::pair(u"Engine.FluidSurfaceComponent", "water"),
+            for (const auto& [cls, what] : { std::pair(u"Engine.FluidSurfaceComponent", "water"),
                                              std::pair(u"Engine.FluidInfluenceComponent", "what stirs water"), std::pair(u"Engine.ApexStaticDestructibleComponent", "what can be destroyed"),
                                              std::pair(u"SHGame.SHFxSceneRainSurfaceComponent", "rain on surfaces"), std::pair(u"SHGame.SHFxLightningBoltComponent", "lightning") })
                 if (Is(m, c, cls))

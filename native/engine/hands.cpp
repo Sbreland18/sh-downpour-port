@@ -11,6 +11,7 @@
 #include "level_steps.h"
 #include "poses.h"
 #include "sequences.h"
+#include "shots.h"
 #include "solid_bodies.h"
 #include "sounds.h"
 #include "weapon_breaks.h"
@@ -164,13 +165,6 @@ namespace Native
 
         // ---- What a hand strikes and shoots with ----
 
-        void Loads(ScriptMachine& m, ScriptObject& shot, ScriptObject* weapon) // 82B076A8
-        {
-            Field<bool>(m, shot, u"m_ValidWeapon") = false;
-            if (Field<ScriptObject*>(m, shot, u"m_Weapon") || (weapon && Field<ScriptObject*>(m, *weapon, u"m_Mesh") && Shoots(m, *weapon)))
-                throw NotWritten("the fire of a weapon that shoots");
-        }
-
         void Empty(ScriptMachine& m, ScriptObject& o, const char16_t* list, int32_t count = 0)
         {
             ScriptArray& all = Field<ScriptArray>(m, o, list);
@@ -191,7 +185,7 @@ namespace Native
         void Arms(ScriptMachine& m, EngineState& state, const Members& hand, ScriptObject* weapon)
         {
             if (ScriptObject* shot = m.Use(hand.Get<ScriptObject*>(u"m_AttackF")))
-                Loads(m, *shot, weapon);
+                ReadyToShoot(m, state, *shot, weapon);
             if (ScriptObject* blow = m.Use(hand.Get<ScriptObject*>(u"m_AttackM")))
                 Strikes(m, state, *blow, weapon);
         }

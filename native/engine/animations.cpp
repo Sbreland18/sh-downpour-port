@@ -144,6 +144,23 @@ namespace Native
             StartSound(m, state, *sound);
         }
 
+        // 82703530: particles at the mesh, which its actor or its script makes
+        void NotifyEffect(ScriptMachine& m, EngineState& state, ScriptObject& notify, ScriptObject& mesh)
+        {
+            if (!Field<ScriptObject*>(m, notify, u"PSTemplate"))
+                return;
+            ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, mesh, u"Owner"));
+            const bool hidden = owner && Field<bool>(m, *owner, u"bHidden");
+            bool& skips = Field<bool>(m, notify, u"bSkipIfOwnerIsHidden");
+            if (skips && (hidden || Field<bool>(m, mesh, u"HiddenGame")))
+                return;
+            if (hidden)
+                skips = true; // the notify itself is changed, for all who have this animation
+            if (ScriptObject* const world = WorldInfo(state); owner && world && Field<bool>(m, *world, u"bBegunPlay") && m.AskWith(*owner, u"PlayParticleEffect", &notify))
+                return;
+            m.AskWith(mesh, u"PlayParticleEffect", &notify);
+        }
+
         // Functions 284, 288 and 292 of a notify: it is passed, goes on, or ends
         enum class Moment { Passed, GoesOn, Ends };
         void Notify(ScriptMachine& m, EngineState& state, ScriptObject& notify, ScriptObject& node, Moment moment)
@@ -162,9 +179,15 @@ namespace Native
                     throw ScriptError("an animation of no mesh");
                 return NotifySound(m, state, notify, *mesh);
             }
+            if (is(u"Engine.AnimNotify_PlayParticleEffect"))
+            {
+                if (!mesh)
+                    throw ScriptError("an animation of no mesh");
+                return NotifyEffect(m, state, notify, *mesh);
+            }
             if (HearNote(m, state, notify, node))
                 return;
-            for (const char16_t* cls : { u"Engine.AnimNotify_CameraEffect", u"Engine.AnimNotify_Footstep", u"Engine.AnimNotify_PlayParticleEffect", u"Engine.AnimNotify_Rumble", u"Engine.AnimNotify_Script",
+            for (const char16_t* cls : { u"Engine.AnimNotify_CameraEffect", u"Engine.AnimNotify_Footstep", u"Engine.AnimNotify_Rumble", u"Engine.AnimNotify_Script",
                      u"Engine.AnimNotify_Scripted", u"Engine.AnimNotify_Trails", u"SHGame.SHAnimNotify_ScreamStart", u"SHGame.SHAnimNotify_ScreamStop",
                      u"SHGame.SHSpeechAnimNotify", u"SHGame.SHAIMemTagAnimNotify", u"SHGame.SHAnimNotify_SocketDataInstance", u"SHGame.SHPawnDamageAnimNotify", u"SHGame.SHPawnMovementAnimNotify",
                      u"SHGame.AnimNotifyActionPointLink", u"SHGame.AnimNotifyControlAnimEnd", u"SHGame.AnimNotifyToggleVertexWeights", u"SHGame.AnimNotify_DiaryPages" })

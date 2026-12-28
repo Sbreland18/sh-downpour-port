@@ -1,8 +1,10 @@
 #include "components.h"
 #include "map_marks.h"
+#include "marks.h"
 #include "light_environments.h"
 
 #include "bone_meshes.h"
+#include "particles.h"
 #include "poses.h"
 #include "sequences.h"
 #include "sounds.h"
@@ -11,6 +13,7 @@
 #include "solid_bodies.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -40,6 +43,8 @@ namespace Native
             Mark,     // on the map, which does not follow it
             Mesh,
             Bones,    // a mesh with bones
+            Effect,   // of particles
+            Decal,    // a mark on what others are made of
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
         bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark; }
@@ -57,7 +62,15 @@ namespace Native
             for (const char16_t* one : { u"Engine.LineBatchComponent", u"SHGame.SHFxSceneRainSurfaceComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Picture;
-            if (IsExactly(m, c, u"Engine.DynamicLightEnvironmentComponent"))
+            if (IsExactly(m, c, u"Engine.ParticleSystemComponent"))
+                return Kind::Effect;
+            if (Is(m, c, u"Engine.DecalComponent"))
+            {
+                if (Field<bool>(m, c, u"bStaticDecal") || Field<ScriptArray>(m, c, u"StaticReceivers").count > 0)
+                    throw NotWritten("a mark that is part of a level");
+                return Kind::Decal;
+            }
+            if (IsExactly(m, c, u"Engine.DynamicLightEnvironmentComponent") || IsExactly(m, c, u"Engine.ParticleLightEnvironmentComponent"))
                 return Kind::Lights;
             for (const char16_t* one : { u"Engine.PointLightComponent", u"Engine.SpotLightComponent", u"Engine.DirectionalLightComponent", u"Engine.SkyLightComponent", u"Engine.SphericalHarmonicLightComponent" })
                 if (IsExactly(m, c, one))
@@ -432,6 +445,10 @@ namespace Native
                 if (const auto it = state.brushes.find(model); it != state.brushes.end())
                     now = Moved(Around(it->second), Field<Matrix>(m, c, u"LocalToWorld"));
             }
+            else if (kind == Kind::Effect)
+                now = MeasureEffect(m, state, c);
+            else if (kind == Kind::Decal)
+                now = std::bit_cast<MeshBounds>(MeasureMark(m, c));
             else if (kind == Kind::Bones)
             {
                 if (!MeasureBones(m, state, c, now))
@@ -523,10 +540,11 @@ namespace Native
             }
             if (kind == Kind::Bones)
                 PrepareDetails(m, state, c);
+            const bool with_light = kind == Kind::Effect && BeforeEffectEnters(m, state, c); // 828A91E8
             if (Field<ScriptObject*>(m, c, u"FogVolumeComponent"))
                 throw NotWritten("a component with fog of its own");
-            if (Field<ScriptArray>(m, c, u"DecalsToReattach").count > 0)
-                throw NotWritten("decals on a component");
+            if (kind == Kind::Decal)
+                BeforeMarkEnters(m, c);
 
             const Members channels = Inside(m, c, u"LightingChannels");
             const auto other_channels = [&] {
@@ -573,21 +591,34 @@ namespace Native
                             parent = o;
                 }
             }
+            SurfaceReturns(m, state, c);
             if (kind == Kind::Bones)
                 WakeMesh(m, state, c);
+            if (kind == Kind::Decal)
+                AfterMarkEntered(m, state, c);
+            if (kind == Kind::Effect)
+            {
+                DrawEffect(m, state, c);
+                AfterEffectEntered(m, state, c, with_light);
+            }
         }
 
         // Function 300: 8244A910, 824ABB88
         // `returns`: only while something about it changes.
         void Leave(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind, bool returns)
         {
+            if (kind == Kind::Effect)
+                BeforeEffectLeaves(m, state, c);
             if (kind == Kind::Mark && !returns) // 82ACDC48
                 LeaveMap(m, state, c);
             if (kind == Kind::Bones && !returns && Field<bool>(m, c, u"bNeedsToDeleteHitMask"))
                 throw NotWritten("the marks of hits on a mesh");
+            if (kind == Kind::Decal)
+                TakeOffSurfaces(m, state, c);
             ScriptObject* owner = OwnerOf(m, c);
             if (!OnlyKnown(kind))
             {
+                SurfaceLeaves(m, state, c, returns);
                 if (Field<ScriptArray>(m, c, u"DecalList").count > 0)
                     throw NotWritten("decals on a component");
                 if (Field<ScriptObject*>(m, c, u"FogVolumeComponent"))
@@ -641,7 +672,7 @@ namespace Native
                 MoveLight(m, state, c);
             if (kind == Kind::Lights)
                 MoveSurroundings(m, state, c);
-            if (OnlyKnown(kind))
+            if (OnlyKnown(kind) || (kind == Kind::Effect && !Field<bool>(m, c, u"bIsActive"))) // 828A9580
                 return;
             if (kind == Kind::Bones)
                 BeforeMeshMoves(m, state, c), BeforeBones(m, state, c);
@@ -654,6 +685,10 @@ namespace Native
                 PutInTree(m, state, c);
             }
             LeadBody(m, state, c);
+            if (kind == Kind::Effect)
+                DrawEffect(m, state, c);
+            if (kind == Kind::Decal)
+                AfterMarkMoved(m, state, c);
             if (kind != Kind::Bones)
                 return;
             // While the actors tick, its bodies may still move the bones: what hangs on them follows later.
@@ -673,6 +708,8 @@ namespace Native
                 Field<float>(m, c, u"Height") = parent.m[3][2];
             else if (kind == Kind::Light)
                 PlaceLight(m, c, parent);
+            else if (kind == Kind::Decal)
+                SetMarkParent(m, c, parent);
             else if (kind == Kind::Sound) // 8250BEE8
                 Field<Vector>(m, c, u"ComponentLocation") = { parent.m[3][0], parent.m[3][1], parent.m[3][2] };
             else if (!OnlyKnown(kind) && !(kind == Kind::Bones && FollowsParent(m, c))) // 82709DB0
@@ -749,6 +786,13 @@ namespace Native
                         return true;
             return false;
         }
+    }
+
+    void WhileOutOfWorld(ScriptMachine& m, EngineState& state, ScriptObject& component, const std::function<void()>& change)
+    {
+        OutOfWorld out(m, state, component);
+        change();
+        out.Return();
     }
 
     bool RemoveQuickly(ScriptMachine& m, ScriptObject& from, const char16_t* list, const ScriptObject& what)

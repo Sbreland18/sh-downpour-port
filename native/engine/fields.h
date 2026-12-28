@@ -101,6 +101,9 @@ namespace Native
     float Gravity(ScriptMachine& m, const EngineState& state, ScriptObject& o);                  // function 320, 82689B90
     ScriptObject& LevelInfo(ScriptMachine& m, const EngineState& state);                         // 82766A70: of the level whose surroundings count
 
+    // Calls the function that a variable of `sender` names, of the object there or of `sender` itself, with `sender`; nothing if there is none. 82344120, 82340550
+    void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable);
+
     bool IsLeaving(ScriptMachine& m, ScriptObject& object); // function 48: whether it is about to go
 
     void RegisterCollision(ScriptMachine& machine, EngineState& state);

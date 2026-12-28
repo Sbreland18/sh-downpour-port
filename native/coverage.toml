@@ -2048,7 +2048,7 @@ functions = [
     "82C69A30", # a sound on its way to another loudness
 ]
 # Partly: UWorld::Tick (8260B890) itself, which also has the event graphs, solid bodies, the players' view and the loading of levels between the groups,
-# and a world in which only the players move. Meshes with bones (82709100, 82A97980, 82BADBA8), particles (828AAA08), water (828EA8D0, 828F1380),
+# and a world in which only the players move. Meshes with bones (82709100, 82A97980, 82BADBA8), water (828EA8D0, 828F1380),
 # lines that are drawn for a while (826028D8) and the light around particles once nobody uses it (823E2BE0: written, but never seen in the saved moments).
 
 [[subsystem]]
@@ -2988,7 +2988,7 @@ functions = [
 ]
 
 [[subsystem]]
-# Of 82AF1168 the end of a shot is open. Of 82C19378 whom somebody without a player may hit (82C18A00).
+# Of 82C19378 whom somebody without a player may hit (82C18A00).
 name = "What a blow hits, the harm that it does, and how a weapon wears off"
 state = "verified"
 files = ["engine/blow_hits.cpp"]
@@ -3013,7 +3013,7 @@ functions = [
 ]
 
 [[subsystem]]
-# Of 82B00C40 the particles (82BA0CD0) are open, and a weapon that breaks while it falls (82BAF808).
+# Of 82B00C40 a weapon that breaks while it falls (82BAF808) is open.
 name = "How a weapon breaks"
 state = "verified"
 files = ["engine/weapon_breaks.cpp", "engine/surfaces.cpp"]
@@ -3035,6 +3035,55 @@ functions = [
     "82C361B0", # the place that a weapon came from hears of it
     "82C3BA30", # the same for a place with several
     "82AFB930", # counting for the player
+]
+
+[[subsystem]]
+name = "Shots, and the shells that a weapon throws out"
+state = "verified"
+files = ["engine/shots.cpp"]
+test = "native_shots"
+functions = [
+    "82B076A8", # a weapon is loaded into what shoots
+    "82AF4458", # a shot, asked for by a note of an animation
+    "82B07A78", # the flash, the sound and the shaking
+    "82B07CB0", # where bullets begin
+    "82B07E00", # they fly
+    "82B07428", # what they meet that is nobody
+    "82B081B8", # what they do to it
+    "82B082D0", # what is seen and heard there
+    "82B08590", # a shell
+]
+
+[[subsystem]]
+# Open: marks that are part of a level (static ones, ReceiverImages), and surfaces of the level itself (HitNodeIndex).
+name = "Marks on surfaces"
+state = "verified"
+files = ["engine/marks.cpp"]
+test = "native_marks"
+functions = [
+    "82BA04E8", # one is made
+    "82BA06D8", # an old one, or a new one
+    "82BA07D0", # its material
+    "823AF810", # who keeps them, in each frame
+    "823ADC38", # one becomes as its pattern is
+    "823ABB30", # its sides
+    "823ADF50", # the box around it
+    "823AE0B8", # its corners
+    "823AC1F0", # its place on its owner
+    "82BA0410", # the title's own can stay
+    "823AC120", # it enters the world
+    "823AC5B0", # it moves
+    "823AD6C0", # it leaves
+    "823AD8A8", # the beginning of play
+    "823ACC78", # on what it lies
+    "823ABA20", # whether it is seen
+    "823AD290", # it is put on something
+    "823AD648", # and taken off
+    "82567F08",
+    "82567F18",
+    "82567FA0",
+    "82567EE8",
+    "82B90C90",
 ]
 
 [[subsystem]]
@@ -3162,4 +3211,211 @@ files = ["engine/weapon_breaks.cpp"]
 test = "native_weapon_breaks"
 functions = [
     "82AFAF70", # a box of them is made
+]
+
+[[subsystem]]
+# Also vectors that scripts set by name (82559210), which no effect in the levels that are compared has: only native_particles checks them.
+name = "The numbers of effects made of particles"
+state = "verified"
+files = ["engine/particle_numbers.cpp", "engine/curves.h"]
+test = "native_particles"
+functions = [
+    "828C5B80", # a number that a script gave an effect
+    "82559138", # the kinds of numbers
+    "825560E0",
+    "82556F08",
+    "82556420",
+    "82557DE0",
+    "82558E08", # mirrored ones
+    "82559210",
+    "8230DB10", # numbers out of a table
+    "82301E88",
+    "82301CB8",
+    "8230D9D8", # vectors out of a table
+    "82301F48",
+    "82301D80",
+]
+
+[[subsystem]]
+# Open: beams, trails, collisions (82BA13A0) and events.
+name = "What rules do with the particles of an effect"
+state = "verified"
+files = ["engine/particle_rules.cpp"]
+test = "native_particles"
+functions = [
+    "828B61B8", # which way particles begin
+    "828B7120", # on a ball
+    "828B6380", # on a cylinder
+    "82403470",
+    "828C31C0", # a colour that a script gives
+    "828B5C40", # where another emitter has its particles
+    "828BA1E0", # which image a particle shows
+    "828BA768",
+    "828B9D30",
+    "828BA4E0",
+    "828B9F20",
+    "82887880", # numbers for the material
+    "82884848",
+    "828C5518", # what draws particles to a point
+    "828C40D8", # a box in which they end
+    "828C2010", # how fast they begin
+    "828C2860",
+    "82886D38",
+    "828BB308", # what a rule does with a new particle
+    "828C30F0",
+    "828C3850",
+    "828C3C70",
+    "828C48F8",
+    "828B5470",
+    "828B8940",
+    "828B8A90",
+    "828B8C08",
+    "82887438",
+    "828B9108",
+    "828B9178",
+    "828B9390",
+    "828B9668",
+    "828B9B30",
+    "828BC6B0",
+    "828C2508",
+    "828C26B8",
+    "828BB5D8", # and with all as time goes by
+    "828BBE30",
+    "828C38F0",
+    "828C3D50",
+    "828B8CC8",
+    "82887660",
+    "828879A8",
+    "828B9738",
+    "828B9B58",
+]
+
+[[subsystem]]
+# Open: emitters of beams and trails, and the components that hold a mesh and its materials for the picture (8286E890).
+name = "What gives an effect its particles"
+state = "verified"
+files = ["engine/particle_emitters.cpp"]
+test = "native_particles"
+functions = [
+    "82350B20", # the turn from one direction to another
+    "8234F070",
+    "82350A58", # a mesh that flies with its nose first
+    "8286A388", # room for more particles
+    "8286A628", # the clocks of an emitter
+    "8286E2A0", # particles that are old enough end
+    "8286B478", # bursts
+    "8286D288", # a new particle
+    "8286D3C0",
+    "8286F560", # the same for meshes
+    "8286C2D0", # how many come in a frame
+    "8286B818", # circles around their way
+    "8286BB68",
+    "8286ADC0", # how they move, and the space that they take
+    "8286F098",
+    "8286B640", # what changes from its first value on
+    "8288F758", # an emitter is made
+    "8286E7D8",
+    "82869BC8", # it begins
+    "8286B2F0", # its images
+    "8286AD70", # from the beginning again
+    "8286D308", # whether it is over
+    "8286CA78", # particles that something else asks for
+    "8286A490", # a frame
+    "8286EE88",
+    "8286A858",
+    "8286A978",
+    "823D46D8", # a space with another one
+    "82463CF8", # whether a place is in it
+    "8243E9F0", # the level of detail
+    "8286D508", # a particle ends
+    "8286D768", # how long it goes on
+    "8286B410", # bursts come again
+]
+
+[[subsystem]]
+# Open: events of particles, and what whoever draws makes of an effect (828DB480 only notes that it is drawn). 82B06C50, 82B082D0, 82B2FC38, 82C2DC28,
+# 82C31D90, 82C33D30, 82C41EC8 and 82C498D8, which also make effects, come with their own pieces.
+name = "Effects made of particles, and the pool that hands them out"
+state = "verified"
+files = ["engine/particle_systems.cpp"]
+test = "native_particles"
+functions = [
+    "828ABDE8", # an effect begins
+    "828AC190", # it stops
+    "828ABC20", # it gets another template
+    "828AB390", # whether its meshes blur
+    "828A8338",
+    "828AB458", # an emitter for each of the template's
+    "828AC690",
+    "828AB9F8",
+    "828AC558", # whether it is over
+    "826C3D38",
+    "828AA5F8", # it turns to the camera
+    "828AA490", # how fine it is
+    "828AC808",
+    "828AC2E8", # as it was made
+    "828AE5D0", # its particles are taken away
+    "828ACCE8",
+    "828AD258",
+    "828AD408",
+    "828AAA08", # a frame
+    "828A91E8", # it enters the world
+    "828A95C8", # and leaves it
+    "828AA7E0", # the space that it takes
+    "82BA09C0", # one out of the title's pool
+    "826C4CD8", # out of the engine's
+    "825AACB0", # back into it
+    "82BA0CD0", # an effect at a place
+    "82BA0D70", # on an actor
+    "824D5480",
+    "82BA0FE8", # on a mesh
+    "82606A48", # a frame of the pool
+    "82BA0938",
+    "828A65B8", # an actor that is only there for its effect
+    "828AD578", # what scripts tell an effect
+    "828AD668",
+    "828AD778",
+    "828AD848",
+    "828AD918",
+    "828ADCE0",
+    "828AC288", # the functions that scripts call
+    "825608C8",
+    "82560968",
+    "82560840",
+    "82562070",
+    "82562100",
+    "82560978",
+    "82560988",
+    "82560A68",
+    "82560AF8",
+    "82560B18",
+    "828ACC10",
+    "82560BD0",
+    "828ACC60",
+    "82560C88",
+    "828ACCA8",
+    "82560D18",
+    "82562110",
+    "82561588",
+    "82561640",
+    "825616C8",
+    "82561758",
+    "82561770",
+    "82561788",
+    "82561838",
+    "825618E0",
+    "82561980",
+    "82561A28",
+    "82561AD0",
+    "82561BD8",
+    "82561CD0",
+    "82561DC8",
+    "82561EC0",
+    "82561FB8",
+    "828A66B0",
+    "825AAFD0",
+    "825AAC68",
+    "82B90720",
+    "82B90870",
+    "82B90A50",
 ]

@@ -84,17 +84,6 @@ namespace Native
             AttachComponent(m, state, part, Field<ScriptObject*>(m, c, u"Owner"), to);
         }
 
-        // Whether the renderer has its own copy of it. 8244B808
-        bool IsDrawn(ScriptMachine& m, const EngineState& state, ScriptObject& c)
-        {
-            constexpr uint8_t kDetail = 2; // what the console shows of everything: the most
-            if (!state.playing)
-                throw NotWritten("a mesh with bones in an editor");
-            ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
-            const bool hidden = Field<bool>(m, c, u"HiddenGame") || (owner && Field<bool>(m, *owner, u"bHidden") && !Field<bool>(m, c, u"bIgnoreOwnerHidden"));
-            return Field<uint8_t>(m, c, u"DetailMode") <= kDetail && (!hidden || Field<bool>(m, c, u"bCastHiddenShadow"));
-        }
-
         // 82708E08; whether it is another one than before
         bool ChooseDetail(ScriptMachine& m, const EngineState& state, ScriptObject& c)
         {
@@ -618,6 +607,21 @@ namespace Native
     }
 
     void BeginNode(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject& node) { Begin(m, state, component, node); }
+
+    bool IsDrawn(ScriptMachine& m, const EngineState& state, ScriptObject& c)
+    {
+        constexpr uint8_t kDetail = 2; // what the console shows of everything: the most
+        if (!state.playing)
+            throw NotWritten("what an editor draws");
+        ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
+        const bool hidden = Field<bool>(m, c, u"HiddenGame") || (owner && Field<bool>(m, *owner, u"bHidden") && !Field<bool>(m, c, u"bIgnoreOwnerHidden"));
+        return Field<uint8_t>(m, c, u"DetailMode") <= kDetail && (!hidden || Field<bool>(m, c, u"bCastHiddenShadow"));
+    }
+
+    void HangOnBone(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject& part, ScriptName bone, const Vector& place, const Rotator& turn, const Vector& scale)
+    {
+        Hang(m, state, c, part, bone, place, turn, scale);
+    }
 
     void HangOnSocket(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject& part, ScriptName socket)
     {

@@ -48,6 +48,7 @@ namespace Native
     std::vector<LineHit> WorldHits(ScriptMachine& m, EngineState& state, ScriptObject* source, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags);
     // 82B0D848: whether nothing of the building is between the eyes and a place at `what`
     bool Sees(ScriptMachine& m, EngineState& state, ScriptObject& who, const Vector& from, ScriptObject& what, const Vector& place, uint32_t flags);
+    std::vector<ScriptObject*> ComponentsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius); // 8267B190: whose box is that near
     // 8267AC00: the actors with a component whose box is that near, the last found first
     std::vector<ScriptObject*> ActorsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius);
     // 825FB018: something at a place. A `hit` without an actor if it is free.

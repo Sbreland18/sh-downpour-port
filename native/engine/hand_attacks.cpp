@@ -28,28 +28,6 @@ namespace Native
             return *one;
         }
 
-        Vector UnitOf(const Vector& v, float squared)
-        {
-            if (squared == 1.0f)
-                return v;
-            if (squared < 0x1.5798eep-27f)
-                return {};
-            const float scale = float(1.0 / std::sqrt(double(squared)));
-            return { v.x * scale, v.y * scale, v.z * scale };
-        }
-
-        // 82A02848: a direction near another one, by chance. `spread` at a distance of 100.
-        Vector Near(ScriptMachine& m, const Vector& way, float spread)
-        {
-            const float up = float(Atan2(way.z, std::sqrt(MulAdd(way.x, way.x, way.y * way.y)))), around = float(Atan2(way.x, way.y));
-            const float most = float(Atan2(spread, 100.0));
-            const auto chance = [&] { return MulSub(float(m.random.Next()), 0x1.0002p-15f, 0.5f); };
-            const float turned = MulAdd(chance(), most, around), raised = MulAdd(chance(), most, up);
-            const float flat = float(Cos(raised));
-            const float x = float(Sin(turned)) * flat, y = float(Cos(turned)) * flat;
-            return { x, y, float(Sin(raised)) };
-        }
-
         // ---- How a throw reaches its target ----
 
         // 82BB37D0: how fast a bone moves in the animation that its mesh plays now, over the last four hundredths of a second
@@ -165,6 +143,27 @@ namespace Native
         }
     }
 
+    Vector UnitVector(const Vector& v, float squared)
+    {
+        if (squared == 1.0f)
+            return v;
+        if (squared < 0x1.5798eep-27f)
+            return {};
+        const float scale = float(1.0 / std::sqrt(double(squared)));
+        return { v.x * scale, v.y * scale, v.z * scale };
+    }
+
+    Vector DirectionNear(ScriptMachine& m, const Vector& way, float spread)
+    {
+        const float up = float(Atan2(way.z, std::sqrt(MulAdd(way.x, way.x, way.y * way.y)))), around = float(Atan2(way.x, way.y));
+        const float most = float(Atan2(spread, 100.0));
+        const auto chance = [&] { return MulSub(float(m.random.Next()), 0x1.0002p-15f, 0.5f); };
+        const float turned = MulAdd(chance(), most, around), raised = MulAdd(chance(), most, up);
+        const float flat = float(Cos(raised));
+        const float x = float(Sin(turned)) * flat, y = float(Cos(turned)) * flat;
+        return { x, y, float(Sin(raised)) };
+    }
+
     void ThrowWeapon(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action, float time)
     {
         const ScriptArray& points = Field<ScriptArray>(m, hands, u"m_AttachPoints");
@@ -184,7 +183,7 @@ namespace Native
         ScriptObject* const moves = MovesOfSocket(m, mesh, hand.Get<ScriptName>(u"m_Socket"));
         const Vector exact = SpeedOfThrow(m, state, mesh, action, from, time);
         const float squared = MulAdd(exact.x, exact.x, MulAdd(exact.y, exact.y, exact.z * exact.z)), speed = std::sqrt(squared);
-        const Vector way = Near(m, UnitOf(exact, squared), Inside(m, Part(m, *weapon, u"m_WeaponSpec"), u"m_30Throw").Get<float>(u"m_Dispersion"));
+        const Vector way = DirectionNear(m, UnitVector(exact, squared), Inside(m, Part(m, *weapon, u"m_WeaponSpec"), u"m_30Throw").Get<float>(u"m_Dispersion"));
         Vector spin; // the original notes it in its log if nobody follows how the hand moves
         if (moves)
         {

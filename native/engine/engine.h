@@ -132,6 +132,8 @@ namespace Native
     // What the original keeps in GEngine and GWorld.
     struct SolidBodies;
 
+    struct Particles; // particles.h
+
     struct EngineState
     {
         ScriptObject* engine = nullptr;
@@ -221,7 +223,7 @@ namespace Native
         LightList still_lights, moving_lights; // what does not belong to one light environment; the first never change
         std::unordered_map<const ScriptObject*, Surroundings> surroundings; // of a light environment
         std::vector<std::u16string> own_light; // the packages, in small letters, whose stored light leaves out other packages' lights
-        uint32_t light_seed = 0; // when light environments look again. 837A0FC8
+        uint32_t light_seed = 0; // the engine's quick random numbers (NextFraction): when light environments look again, and all of particles. 837A0FC8
         // What has struck the surface of water since its waves were last moved on: an Engine.FluidSurfaceComponent, and for how long it pushes
         struct WaterPush
         {
@@ -231,6 +233,9 @@ namespace Native
             bool once;
         };
         std::vector<WaterPush> water_pushes;
+        std::shared_ptr<Particles> particles{}; // of every Engine.ParticleSystemComponent; made when the first one starts
+        std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>> marks_on; // of a component: the marks that lie on it (PrimitiveComponent.DecalList)
+        int32_t marks_made = 10000; // counts the marks, so that a newer one lies on top. 0x8374560C
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 

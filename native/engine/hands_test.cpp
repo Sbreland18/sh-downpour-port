@@ -137,8 +137,9 @@ namespace
 
             // A hand with a gun, and one that blocks
             stow(h, gun);
-            Expect(fails([&] { TakeInHand(machine, p.state, *h.hands, 0, 2); }, "the fire of"), "guns are not there yet");
-            in(gun, u"m_Mesh") = nullptr, hand(h, 0).Get<ScriptObject*>(u"m_AttackF") = nullptr;
+            TakeInHand(machine, p.state, *h.hands, 0, 2);
+            Expect(hand(h, 0).Get<ScriptObject*>(u"m_Weapon") == &gun && hangs(h, gun) == u"RightHand" && !yes(shot, u"m_ValidWeapon"), "a gun without a muzzle is only held");
+            TakeInHand(machine, p.state, *h.hands, 0, 0), in(gun, u"m_Mesh") = nullptr, hand(h, 0).Get<ScriptObject*>(u"m_AttackF") = nullptr;
             yes(*h.hands, u"m_Blocking") = true, TakeInHand(machine, p.state, *h.hands, 0, 2);
             Expect(hand(h, 0).Get<ScriptObject*>(u"m_Weapon") == &gun, "a weapon without a shape is in a hand, too");
             ScriptObject& form_of = *in(*in(pipe, u"m_Mesh"), u"SkeletalMesh");

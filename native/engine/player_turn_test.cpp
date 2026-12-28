@@ -152,7 +152,7 @@ namespace
         // Hands and the bag
         words.Structure("HandAction", "things: m_Active m_Buffered"), cls("Waiting", anything, "whole: m_Status"), words.Structure("AttachPoint", "one: m_Item m_Weapon m_AttackM m_AttackF"), words.Structure("Slot", "one: m_Item");
         With(m, build, words, "SHInventoryController", anything, "list-HandAction: m_Actions list-AttachPoint: m_AttachPoints one: m_Pawn m_InvManager flag: m_Blocking", { { "PreProcessActions", frame, "" }, { "PostProcessActions", frame, "" } });
-        cls("BagOfThings", anything, "list-Slot: m_Slots"), cls("Blow", anything, "one: m_AttackAction m_DmgModel"), cls("Shot", anything, "real: m_LightTime m_Time2Shooting one: m_Light"), cls("ShotLight", anything, "flag: bEnabled");
+        cls("BagOfThings", anything, "list-Slot: m_Slots"), cls("Blow", anything, "one: m_AttackAction m_DmgModel"), cls("Shot", anything, "real: m_LightTime m_Time2Shooting one: m_Light m_Weapon"), cls("ShotLight", anything, "one: Owner flag: bEnabled bAttached bNeedsReattach");
         const int32_t thing = cls("SHInventory", actor, "one: m_Mesh"), gadget = cls("SHInventory_Gadget", thing, ""), weapon = cls("SHInventory_Weapon", thing, "");
         for (const char* n : { "SHInventory_GadgetFlashUV", "SHInventory_GadgetLighter", "SHInventory_GadgetRecorder", "SHInventory_GadgetWalkieTalkie" })
             cls(n, gadget, "");
@@ -517,8 +517,8 @@ int main()
             prepare(1), prepare(1);
             Expect(waiting && real(shot, u"m_LightTime") == -0.5f && real(shot, u"m_Time2Shooting") == 6, "a shot's times go by");
             real(shot, u"m_LightTime") = 0.5f, yes(flash, u"bEnabled") = true;
-            Expect(fails([&] { prepare(1); }, "shot's light"), "its light is refused"), real(shot, u"m_Time2Shooting") = 0.5f;
-            Expect(fails([&] { prepare(1); }, "a shot"), "and the shot itself");
+            Expect(fails([&] { prepare(1); }, "the component ShotLight") && !yes(flash, u"bEnabled"), "its light goes out"), real(shot, u"m_Time2Shooting") = 0.5f;
+            Expect(fails([&] { prepare(1); }, "a shot without something"), "a shot needs its weapon");
 
             const auto finish = [&] { run(hands, u"PostProcessActions", 1.0f); };
             Expect(fails(finish, "or a bag"), "hands have a bag"), in(hands, u"m_InvManager") = &bag;

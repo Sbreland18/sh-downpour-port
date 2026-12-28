@@ -12,6 +12,7 @@
 #include "offers.h"
 #include "poses.h"
 #include "sequences.h"
+#include "shots.h"
 #include "sounds.h"
 
 #include <algorithm>
@@ -292,7 +293,7 @@ namespace Native
             const auto has = [&](int32_t i, const char16_t* what) { return point(i).Get<ScriptObject*>(what) != nullptr; };
             const auto drops_shell = [&] {
                 if (id == 10 && has(0, u"m_Weapon") && has(0, u"m_AttackF")) // 82B08590
-                    throw NotWritten("a shell that a weapon throws out");
+                    ThrowShell(m, engine, *point(0).Get<ScriptObject*>(u"m_AttackF"));
             };
             if (is(u"SHGame.PawnActionAttackStandard"))
             {
@@ -318,7 +319,7 @@ namespace Native
                     ThrowWeapon(m, engine, hands, *action, time);
                 // At note 7 the original looks for the sound of a throw in the weapon that has just left the hand, so that it finds none.
                 if (kind == 0 && id == 8 && has(0, u"m_Weapon") && has(0, u"m_AttackF")) // 82AF4458
-                    throw NotWritten("a shot");
+                    Shoot(m, engine, hands, *action);
                 if (kind == 0)
                     drops_shell();
                 return;
