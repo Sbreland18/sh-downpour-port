@@ -1,3 +1,4 @@
+#include "ai_orders.h"
 #include "character_parts.h"
 #include "player_turn.h"
 
@@ -1129,6 +1130,12 @@ namespace Native
         machine.Register(u"SHGame.SHPawnDitherEffect.UpdateDistanceBasedDithering", [&state](NativeCall& call) { call.Return(FadeNearCamera(call.machine, state, *call.self, call.Get<float>(0, 0.0f))); }); // 82B88D30
         machine.Register(u"SHGame.SHPawnShowerEffect.UpdateMaterialsOnAssociatedActors", [&state](NativeCall& call) { ShowerBody(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); });            // 82B8C398
         machine.Register(u"SHGame.SHPlayerController.ComputeMoveVelocity", [](NativeCall& call) { call.Return(WayToGo(call.Get<Vector>(0), call.Get<Rotator>(1))); }); // 82B8DF28
+        machine.Register(u"SHGame.SHPlayerController.AddRequest", [](NativeCall& call) { // 82B8E480
+            if (ScriptObject* const request = call.Get<ScriptObject*>(0))
+                PassOrder(call.machine, *call.self, *request);
+            else
+                throw ScriptError("no request for the player");
+        });
         machine.Register(u"SHGame.SHPlayerController.IsChangeInViewTarget", [](NativeCall& call) { call.Return(IsViewCut(call.machine, *call.self)); });              // 82B8DE98
         machine.Register(u"SHGame.SHPlayerController.IsPlayerInputEnabled", [](NativeCall& call) { call.Return(MayMove(call.machine, *call.self)); });                // 82B8DEE0
         machine.Register(u"SHGame.SHPlayerController.FixInputToRoll", [](NativeCall& call) { LeanSticks(call.machine, *call.self, call.Get<Rotator>(0)); });          // 82B8E018
