@@ -297,9 +297,17 @@ namespace
         std::vector<Member> of_game = words("byte: SHGameDifficulty one: WorldState GameStats");
         of_game.push_back({ "m_WeaponDurabilityMultiplier", "FloatProperty", 0, 0, 0, 3 });
         t.Class("SHGameInfo", anything, of_game);
-        cls("PawnActionHit", action, "one: m_Actor"), cls("PawnActionStandUp", action, ""), cls("PawnActionPushStart", action, "");
-        for (const char* one : { "CameraModeStrafe", "CameraModeStrafeLighter", "CameraModeReverse", "CameraModeOrbit" })
+        cls("PawnActionHit", action, "one: m_Actor"), cls("PawnActionStandUp", action, ""), cls("PawnActionPushStart", visit, ""), cls("PawnActionPushStop", action, "");
+        for (const char* one : { "CameraModeStrafe", "CameraModeStrafeLighter", "CameraModeReverse" })
             cls(one, anything, "");
+        cls("CameraModeOrbit", mode, "real: AngleUpLimit AngleDownLimit AllowInputRotationDelay InputRotationTime InputRotationSpeed InputRotationSpeedTime CollisionTime flag: bAllowInputRotation bAllowInputRotationInStand bDoNotRotateWhenOppositeMove "
+                                          "Vector: DstDirection Rotator: PrevRotation"), cls("CameraModePushObject", mode, "real: AngleRightLimit AngleLeftLimit LocalRotationZeroTimer Rotator: LocalRotation");
+        words.Structure("Ways", "flag: m_Rotation m_TranslationX m_TranslationY real: m_AnimSpeed");
+        cls("PushableObject", entity, "one: m_SkelMesh m_AudioComponent m_Manipulator flag: m_IsRolling m_WasDisabled m_InitEntryPoints m_IsMoving m_IsRotating bPhysMoveEnabled Ways: m_Movenment real: m_MaterialCheckTime m_SpeedCoef PhysDeltaRotationAngle "
+                                      "Vector: PhysDeltaTranslation PhysDeltaRotationAxis PrevLocation DriftFixLocation DriftFixAxis");
+        cls("PushableObjectSkelComp", m.Import("Engine", "SkeletalMeshComponent"), "Matrix: OwnerToRootBodyTM ManipulatorToOwnerTM flag: bUpdatePhysActor bInUpdatePhysActor");
+        cls("AnimStatePush", away, "flag: bTransitionFinished one: Object real: MoveSpeedX MoveSpeedY TurnSpeed SpeedInterpTime WaitForFullBlendTime AnimRate MaxSpeedLeft MaxSpeedRight MaxSpeedPush MaxSpeedPull ActMoveSpeedX ActMoveSpeedY byte: OldPhysics");
+        cls("SHWaterVolume", m.Import("Engine", "Actor"), "one: SemanticMaterial");
         const int32_t turn = cls("PawnActionTurn", action, "Vector: m_DesiredDirection"), attack = cls("PawnActionAttack", action, "one: m_Target Vector: m_TargetPosition real: m_PredictionTime flag: m_StoppedDueToCollision");
         (void)turn;
         cls("PawnActionAttackStandard", attack, "byte: m_Type Vector: m_Direction Vector: m_ThrowProjectileVelocity real: m_FireDispersion m_PowerAttackCharge m_AnimSpeedCoef m_AnimShiftCoef m_WpnReachDiff whole: m_ChainCounter flag: m_SwingPhase m_IsBeingProcessed m_Finishing"), cls("PawnActionAttackName", attack, "flag: m_BreakableByDamage"), cls("PawnActionBlockStart", action, "Vector: m_Direction");
@@ -333,7 +341,7 @@ namespace
         words.Structure("Slot", "one: m_Item whole: m_Amount"), cls("Bag", anything, "one: m_Controller m_Hidden flag: m_InformController m_Sorted list-Slot: m_Slots list-InBox: m_GunTypeAmmo"), words.Structure("Switched", "name: Enabled Disabled"), cls("GadgetSwitchTable", anything, "list-Switched: GadgetNames"), cls("SHInventoryAnimNotify", anything, "byte: m_ID real: m_Time one: m_DmgType");
         words.Structure("Around", "Vector: Min Max byte: IsValid"), words.Structure("BodyPart", "one: m_RBodyDef m_PhysMaterial whole: m_RBodyIndex Matrix: m_BoneMatrix flag: m_Valid"), cls("SHPawnDamageModel", anything, "one: m_SkelMesh list-BodyPart: m_Data Vector: m_Scale Around: m_BBox");
         words.Structure("Meeting", "one: m_Sound m_Particle whole: m_Decal real: m_DecalSizeMin m_DecalSizeMax"), words.Structure("OwnMeeting", "one: m_Sound m_Particle whole: m_Decal real: m_DecalSizeMin m_DecalSizeMax byte: m_ID");
-        cls("SHSemanticMaterial2Def_Standard", anything, "Meeting: m_Melee m_Bullet list-OwnMeeting: m_MeleeSpec byte: m_WorldType m_ID"), cls("SHSemanticMaterial2_Standard", anything, "things: m_Definitions"), cls("SHSemanticMaterial2Manager", anything, "one: m_DefMaterialStandard");
+        words.Structure("Dragged", "one: m_HaulingSound m_RollingSound"), cls("SHSemanticMaterial2Def_Standard", anything, "Dragged: m_PushPull Meeting: m_Melee m_Bullet list-OwnMeeting: m_MeleeSpec byte: m_WorldType m_ID"), cls("SHSemanticMaterial2_Standard", anything, "things: m_Definitions"), cls("SHSemanticMaterial2Manager", anything, "one: m_DefMaterialStandard");
         cls("SHPhysicalMaterialProperty", anything, "one: m_SemanticMaterial"), words.Structure("Blend", "real: X Y"), words.Structure("DecalDesc", "one: m_Material Vector: m_Location Rotator: m_Orientation real: m_Rotation m_LifeSpan m_Width m_Height m_Thickness flag: m_NoClip m_ProjectOnBSP m_ProjectOnTerrain m_ProjectOnStaticMeshes m_ProjectOnSkeletalMeshes m_ProjectOnBackfaces "
                                                                                                                       "real: m_BackfacesAngle one: m_HitComponent name: m_HitBone whole: m_HitNodeIndex m_HitLevelIndex Blend: m_BlendRange"),
             With(m, build, words, "SHDecalManager", m.Import("Engine", "DecalManager"), "things: m_DecalMaterialsMelee m_DecalMaterialsFire one: m_DecalMaterialTemplateMelee m_DecalMaterialTemplateFire", { Task{ "SpawnManagedDecal", "DecalDesc: Desc", "one: ReturnValue" } }),
@@ -353,7 +361,7 @@ namespace
                      false } });
         cls("SHSoundAnimNotify", anything, "one: m_SoundCue name: m_BoneName flag: m_PlayIfHidden m_AllowOverlaps m_StopPrevious bShouldRemainActiveIfDropped real: m_FTimeOnDestroy m_FTimeOnFailure m_FTimeOnStop");
         cls("AnimNotifyToggleSkelControl", anything, "byte: Operation name: SkelControlName flag: bEnableOnlyWhenAiming"), cls("SHInteractionAnimNotify", anything, "name: Id"), cls("AnimNotifyEntityBase", anything, "name: Id one: Node");
-        cls("SHAnimNotify_Pawn", anything, "name: m_ID"), cls("SeqEvent_Inventory", m.Import("Engine", "SequenceEvent"), "text: m_ItemID byte: m_EventID"), cls("SeqEvent_InteractionAnimNotify", m.Import("Engine", "SequenceEvent"), "name: m_NotifyID"), cls("SHAudioComponent", m.Import("Engine", "AudioComponent"), "");
+        cls("SHAnimNotify_Pawn", anything, "name: m_ID"), cls("SeqEvent_Inventory", m.Import("Engine", "SequenceEvent"), "text: m_ItemID byte: m_EventID"), cls("SeqEvent_InteractionAnimNotify", m.Import("Engine", "SequenceEvent"), "name: m_NotifyID"), cls("SHAudioComponent", m.Import("Engine", "AudioComponent"), "real: m_SrcPitchValue m_SrcPitchTime m_DstPitchValue m_DstPitchTime");
         words.Structure("SoundRecord", "one: m_Sound real: m_FTimeOnDestroy m_FTimeOnFailure m_FTimeOnStop flag: m_AllowOverlaps whole: m_Status"), words.Structure("ActorRecord", "one: m_Actor m_Action list-SoundRecord: m_Sounds whole: m_Status");
         cls("Noises", anything, "list-ActorRecord: m_Records"), cls("AnimStateTurn", state, "");
         With(m, build, words, "SHPickup", m.Import("Engine", "Actor"), "one: m_Interaction m_Creater m_Item m_DynLightEnv byte: m_State flag: m_Pickable m_Dynamic m_SpawnSplash m_LevelRemoved names: m_Targeting",

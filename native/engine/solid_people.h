@@ -30,7 +30,7 @@ namespace
             return o;
         }
         auto local(ScriptObject& mesh, int32_t bone) { return at(mesh, u"LocalAtoms", bone); }
-        auto with_bones(Person& p) -> ScriptObject&
+        auto with_bones(Person& p, bool with_head = true) -> ScriptObject&
         {
             ScriptObject &mesh = *p.mesh, &skin = *(in(mesh, u"SkeletalMesh") = &make(u"Engine.SkeletalMesh")), &asset = *(in(mesh, u"PhysicsAsset") = &make(u"Engine.PhysicsAsset")), &like = *(in(asset, u"DefaultInstance") = &make(u"Engine.PhysicsAssetInstance"));
             Skeleton& bones = p.state.skeletons[&skin];
@@ -47,7 +47,9 @@ namespace
                 }
             }
             vector(mesh, u"Scale3D") = { 1, 1, 1 }, real(mesh, u"Scale") = 1, matrix(mesh, u"LocalToWorld") = place({ 0, 0, 42.19f });
-            put(asset, u"BodySetup", &hips_setup), put(asset, u"BodySetup", &head_setup), put(asset, u"ConstraintSetup", &neck);
+            put(asset, u"BodySetup", &hips_setup);
+            if (with_head)
+                put(asset, u"BodySetup", &head_setup), put(asset, u"ConstraintSetup", &neck);
             named(neck, u"ConstraintBone1") = name(u"Head"), named(neck, u"ConstraintBone2") = name(u"Hips");
             for (const char16_t* n : { u"PriAxis1", u"PriAxis2" })
                 vector(neck, n) = { 1, 0, 0 };
@@ -56,13 +58,15 @@ namespace
             vector(neck, u"Pos1") = { 0, 0, -0.5f }, vector(neck, u"Pos2") = { 0, 0, 0.5f };
             for (const char16_t* n : { u"LinearXSetup", u"LinearYSetup", u"LinearZSetup" })
                 Inside(machine, neck, n).Get<uint8_t>(u"bLimited") = 1;
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < (with_head ? 2 : 1); i++)
             {
                 ScriptObject& one = make(u"Engine.RB_BodyInstance");
                 yes(one, u"bEnableCollisionResponse") = true, put(like, u"Bodies", &one);
             }
             ScriptObject& joint = make(u"Engine.RB_ConstraintInstance");
-            real(joint, u"AngularDriveSpring") = 50, real(joint, u"AngularDriveDamping") = 1, put(like, u"Constraints", &joint);
+            real(joint, u"AngularDriveSpring") = 50, real(joint, u"AngularDriveDamping") = 1;
+            if (with_head)
+                put(like, u"Constraints", &joint);
             for (const char16_t* n : { u"AngularSpringScale", u"AngularDampingScale" })
                 real(like, n) = 1;
             p.state.apart[&asset] = { { 0, 1 } };

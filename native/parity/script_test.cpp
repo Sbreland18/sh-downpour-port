@@ -30,6 +30,7 @@
 #include "particles.h"
 #include "player_turn.h"
 #include "poses.h"
+#include "pushed_things.h"
 #include "solid_bodies.h"
 #include "world_checks.h"
 #include "weapon_breaks.h"
@@ -6462,7 +6463,8 @@ namespace
         {
             ScriptObject *action = nullptr, *stage = nullptr, *branch = nullptr, *node = nullptr; // what is asked of a person, and an animation that is over
             ScriptObject* attack = nullptr; // a state that moves its person after all else
-            bool with_bones = false, at_door = false, at_point = false, shoots = false, fights = false, on_path = false, rides = false;
+            bool with_bones = false, at_door = false, at_point = false, shoots = false, fights = false, on_path = false, rides = false, pushes = false;
+            ScriptObject* pushed = nullptr; // a heavy thing, which has a frame of its own
             ScriptObject *hurt = nullptr, *blow = nullptr;
             ScriptObject* hands = nullptr; // whose blow goes on
             Doings doings;
@@ -6608,6 +6610,35 @@ namespace
                     found.push_back(all[Pick(uint32_t(all.size()))]);
                 return found;
             };
+            Deed deed;
+            // A heavy thing to push. No level that was looked at has one, so it is their pattern, without its mesh: solid bodies are another library's here.
+            const auto pushable = [&]() -> ScriptObject* {
+                ScriptObject* const thing = m_machine.Use(m_machine.DefaultObject(class_of(u"SHGame.PushableObject")));
+                const auto& sounds = m_live[m_program.Find(u"SHGame.SHAudioComponent")];
+                if (!thing || !m_to_guest.contains(thing) || sounds.empty())
+                    return nullptr;
+                if (deed.pushed)
+                    return thing;
+                deed.pushed = thing;
+                As<ScriptObject*>(put(*thing, u"m_SkelMesh")) = nullptr;
+                ScriptObject& sound = *m_machine.Use(sounds[Pick(uint32_t(sounds.size()))]);
+                As<ScriptObject*>(put(*thing, u"m_AudioComponent")) = &sound;
+                for (const char16_t* flag : { u"bWasPlaying", u"bFinished" })
+                    As<bool>(put(sound, flag)) = Pick(2);
+                As<float>(put(sound, u"PitchMultiplier")) = 0.5f + part();
+                for (const char16_t* flag : { u"m_IsRolling", u"m_WasDisabled", u"m_IsMoving", u"m_IsRotating", u"bPhysMoveEnabled" })
+                    As<bool>(put(*thing, flag)) = Pick(3) == 0;
+                As<float>(put(*thing, u"m_MaterialCheckTime")) = 0.1f * part(), As<float>(put(*thing, u"m_SpeedCoef")) = 1.5f * part() - 0.1f;
+                const Native::Vector at = Native::Field<Native::Vector>(m_machine, person, u"Location");
+                As<Native::Vector>(put(*thing, u"Location")) = at + way_to(150.0f) + Native::Vector{ 0.0f, 0.0f, -80.0f }, As<Native::Vector>(put(*thing, u"PrevLocation")) = at + way_to(150.0f);
+                As<Native::Rotator>(put(*thing, u"Rotation")) = { Pick(3) ? 0 : int32_t(Pick(4000)) - 2000, int32_t(Pick(65536)) - 32768, Pick(3) ? 0 : int32_t(Pick(4000)) - 2000 };
+                As<Native::Vector>(put(*thing, u"Velocity")) = Pick(4) ? way_to(Pick(2) ? 100.0f : 3.0f) : Native::Vector{};
+                const Native::Members ways(m_machine, Native::Inside(m_machine, *thing, u"m_Movenment").Type(), put(*thing, u"m_Movenment"));
+                for (const char16_t* flag : { u"m_Rotation", u"m_TranslationX", u"m_TranslationY" })
+                    ways.Get<bool>(flag) = Pick(3) != 0;
+                ways.Get<float>(u"m_AnimSpeed") = Pick(4) ? 2.0f * part() : 6.0f;
+                return thing;
+            };
             const auto with_details = [&](ScriptObject* one) -> ScriptObject* {
                 if (!one)
                     return nullptr;
@@ -6726,6 +6757,16 @@ namespace
                     As<float>(put(*one, u"m_NewPawnCylinderRadius")) = Pick(4) ? 30.0f * part() : 0.0f, As<float>(put(*one, u"m_NewPawnCylinderHeight")) = Pick(4) ? 90.0f * part() : 0.0f;
                     As<float>(put(*one, u"m_BalanceChangeSpeed")) = 2.0f * part(), As<float>(put(*one, u"m_BalanceChangeMinTime")) = part(), As<float>(put(*one, u"m_BalanceChangeMaxTime")) = 1.0f + part(), As<float>(put(*one, u"m_FallTimeout")) = part();
                 }
+                else if (is(*one, u"SHGame.PawnActionPushStart"))
+                {
+                    ScriptObject* const thing = pushable();
+                    if (m_uses.empty() || !thing)
+                        return nullptr;
+                    ScriptObject& use = *m_machine.Use(m_uses[Pick(uint32_t(m_uses.size()))]);
+                    As<ScriptObject*>(put(*one, u"m_Desc")) = &use, As<ScriptObject*>(put(use, u"m_Target")) = thing, As<ScriptObject*>(put(use, u"m_Instigator")) = &person;
+                    As<Native::Vector>(put(*one, u"m_StartPos")) = Native::Field<Native::Vector>(m_machine, person, u"Location") + way_to(60.0f) + Native::Vector{ 0.0f, 0.0f, -80.0f };
+                    As<Native::Vector>(put(*one, u"m_StartDir")) = direction();
+                }
                 else if (is(*one, u"SHGame.PawnActionInteraction"))
                 {
                     const auto& doors = m_live[m_program.Find(u"SHGame.Door")];
@@ -6827,6 +6868,7 @@ namespace
             static constexpr const char16_t* kFightActions[] = { u"SHGame.PawnActionStopCloseCombat", u"SHGame.PawnActionSetProgress", u"SHGame.PawnActionSetProgress", u"SHGame.PawnActionDamage" };
             static constexpr const char16_t* kFireActions[] = { u"SHGame.PawnActionAttackStandard", u"SHGame.PawnActionAttackStandard", u"SHGame.PawnActionAttackName", u"SHGame.PawnActionSetLocomotionStyle", u"SHGame.PawnActionDamage", u"SHGame.PawnActionStartCloseCombat" };
             static constexpr const char16_t* kRideActions[] = { u"SHGame.PawnActionRideLeave", u"SHGame.PawnActionRideLeave", u"SHGame.PawnActionActionPointUse", u"SHGame.PawnActionDamage", u"SHGame.PawnActionDamage" };
+            static constexpr const char16_t* kPushActions[] = { u"SHGame.PawnActionPushStop", u"SHGame.PawnActionPushStop", u"SHGame.PawnActionDamage", u"SHGame.PawnActionPushStart" };
             static constexpr const char16_t* kPathActions[] = { u"SHGame.PawnActionTrajectoryLeave", u"SHGame.PawnActionTrajectoryLeave", u"SHGame.PawnActionActionPointUse", u"SHGame.PawnActionDamage", u"SHGame.PawnActionOpen" };
             static constexpr const char16_t* kPointActions[] = { u"SHGame.PawnActionActionPointUse", u"SHGame.PawnActionStartProgress", u"SHGame.PawnActionSetProgress", u"SHGame.PawnActionStopActionPointUse", u"SHGame.PawnActionDamage", u"SHGame.PawnActionSetLocomotionStyle" };
             const auto likely_action = [&](const char16_t* only = nullptr) -> ScriptObject* {
@@ -6940,7 +6982,6 @@ namespace
                 }
             }
 
-            Deed deed;
             ScriptObject& tree = *field(mesh, u"Animations");
             for (const char16_t* list : { u"AnimGroups" })
             {
@@ -7003,6 +7044,8 @@ namespace
                     { u"SHGame.AnimStateTrajectory", u"SHGame.PawnActionTrajectoryLeave", u"Trajectory", { u"Leave" } },
                     { u"SHGame.AnimStateLocomotionStyle", u"SHGame.PawnActionSetLocomotionStyle", u"Stand", { u"Stand", u"Turn", u"Turn" } },
                     { u"SHGame.AnimStateBlock", u"SHGame.PawnActionBlockStart", u"Stand", { u"Turn" } },
+                    { u"SHGame.AnimStatePush", u"SHGame.PawnActionPushStart", u"Push", { u"Idle", u"Push", u"Pull", u"Left", u"Right" } },
+                    { u"SHGame.AnimStatePush", u"SHGame.PawnActionPushStop", u"Push", { u"Idle", u"Push" } },
                     { u"SHGame.AnimStateDeath", u"SHGame.PawnActionDamage", u"Death", { u"Hit Front From Left", u"Hit Back From Right", u"Ragdoll", u"Finished Front" } },
                 };
                 const bool only_stay = m_only.find('=') != std::string::npos && !ForNotes(); // "frame:states=Attack"
@@ -7037,7 +7080,7 @@ namespace
                     return false;
                 const auto [state, stay] = all[Pick(uint32_t(all.size()))];
                 const bool way = is(*state, u"OurGameAnim.AnimStateTransition");
-                const bool has_action = std::u16string_view(stay->branch) == u"Damage" || std::u16string_view(stay->branch) == u"Combat" || std::u16string_view(stay->branch) == u"Door" || std::u16string_view(stay->branch) == u"CloseCombat" || std::u16string_view(stay->branch) == u"ActionPoint" || std::u16string_view(stay->branch) == u"Fire" || std::u16string_view(stay->branch) == u"Trajectory"; // always, in the game
+                const bool has_action = std::u16string_view(stay->branch) == u"Damage" || std::u16string_view(stay->branch) == u"Combat" || std::u16string_view(stay->branch) == u"Door" || std::u16string_view(stay->branch) == u"CloseCombat" || std::u16string_view(stay->branch) == u"ActionPoint" || std::u16string_view(stay->branch) == u"Fire" || std::u16string_view(stay->branch) == u"Trajectory" || std::u16string_view(stay->branch) == u"Push"; // always, in the game
                 const bool ends_stun = std::u16string_view(stay->branch) == u"Stun" && Pick(4) == 0;
                 ScriptObject*& busy = As<ScriptObject*>(put(stage, u"m_ActiveAction"));
                 busy = nullptr;
@@ -7269,6 +7312,25 @@ namespace
                     };
                     choose_film();
                 }
+                if (has(u"WaitForFullBlendTime"))
+                {
+                    deed.pushes = true;
+                    As<ScriptObject*>(put(*state, u"Object")) = Pick(12) ? pushable() : nullptr, As<int32_t>(put(*branch, u"ActiveChildIndex")) = Pick(8) ? child : -1;
+                    for (const char16_t* speed : { u"MoveSpeedX", u"MoveSpeedY", u"ActMoveSpeedX", u"ActMoveSpeedY" })
+                        As<float>(put(*state, speed)) = Pick(4) ? 60.0f * part() - 30.0f : 0.0f;
+                    for (const char16_t* most : { u"MaxSpeedLeft", u"MaxSpeedRight", u"MaxSpeedPush", u"MaxSpeedPull" })
+                        As<float>(put(*state, most)) = 10.0f + 60.0f * part();
+                    As<float>(put(*state, u"TurnSpeed")) = Pick(3) ? 90.0f * part() - 45.0f : 0.0f, As<float>(put(*state, u"AnimRate")) = 2.0f * part(), As<float>(put(*state, u"SpeedInterpTime")) = Pick(4) ? part() : 0.0f;
+                    As<float>(put(*state, u"WaitForFullBlendTime")) = Pick(2) ? 0.05f * part() : 0.0f, As<uint8_t>(put(*state, u"OldPhysics")) = uint8_t(Pick(3)), As<uint8_t>(put(person, u"Physics")) = 0;
+                    As<Native::Vector>(put(person, u"InputMove")) = Pick(4) ? way_to(1.0f) : Native::Vector{};
+                    const auto& own = m_live[m_program.Find(u"SHGame.CameraModePushObject")];
+                    if (ScriptObject *const player = field(person, u"Controller"), *const camera = player ? field(*player, u"PlayerCamera") : nullptr; camera && is(*camera, u"SHGame.SHPlayerCamera") && !own.empty())
+                    {
+                        if (Pick(2))
+                            As<ScriptObject*>(put(*camera, u"ActiveCameraMode")) = own[0];
+                        As<float>(put(*m_machine.Use(own[0]), u"Weight")) = Pick(2) ? 0.0f : part();
+                    }
+                }
                 if (has(u"TrajectoryTreeNode"))
                 {
                     deed.on_path = true;
@@ -7495,7 +7557,7 @@ namespace
                 if (Pick(2))
                     As<float>(put(*move, u"NodeTotalWeight")) = Pick(2) ? 0.0f : 0.5f, As<int32_t>(put(*move, u"ActiveChildIndex")) = int32_t(Pick(2));
             if (round > 1 && Pick(2))
-                deed.action = (deed.at_door || m_only.ends_with("=Door")) && Pick(4) ? likely_action(kDoorActions[Pick(4)]) : deed.shoots && Pick(4) ? likely_action(kFireActions[Pick(6)]) : deed.on_path && Pick(4) ? likely_action(kPathActions[Pick(5)]) : m_only.ends_with("=Trajectory") ? likely_action(u"SHGame.PawnActionTrajectoryEnter") : deed.rides && Pick(4) ? likely_action(kRideActions[Pick(5)]) : m_only.ends_with("=Ride") ? likely_action(u"SHGame.PawnActionRideEnter") : deed.at_point && Pick(4) ? likely_action(kPointActions[Pick(6)]) : deed.fights && Pick(4) ? likely_action(kFightActions[Pick(4)]) : likely_action();
+                deed.action = (deed.at_door || m_only.ends_with("=Door")) && Pick(4) ? likely_action(kDoorActions[Pick(4)]) : deed.shoots && Pick(4) ? likely_action(kFireActions[Pick(6)]) : deed.on_path && Pick(4) ? likely_action(kPathActions[Pick(5)]) : m_only.ends_with("=Trajectory") ? likely_action(u"SHGame.PawnActionTrajectoryEnter") : deed.rides && Pick(4) ? likely_action(kRideActions[Pick(5)]) : m_only.ends_with("=Ride") ? likely_action(u"SHGame.PawnActionRideEnter") : deed.pushes && Pick(4) ? likely_action(kPushActions[Pick(4)]) : m_only.ends_with("=Push") ? likely_action(u"SHGame.PawnActionPushStart") : deed.at_point && Pick(4) ? likely_action(kPointActions[Pick(6)]) : deed.fights && Pick(4) ? likely_action(kFightActions[Pick(4)]) : likely_action();
             if (m_only.ends_with("=Harm") && round && Pick(6)) // the person is hurt
                 if (ScriptObject* const blow = likely_action(u"SHGame.PawnActionDamage"))
                 {
@@ -8054,6 +8116,8 @@ namespace
                         Native::Field<bool>(m_machine, mesh, u"bStopAnimateWhenTerminated") = !deed.with_bones; // the bones have a comparison of their own
                         if (!deed.hands)
                             Native::TickMesh(m_machine, m_engine, mesh, seconds);
+                        if (deed.pushed)
+                            Native::TickPushed(m_machine, m_engine, *deed.pushed, seconds);
                         if (deed.attack && !deed.with_bones)
                             Native::Persons::MoveByAttack(m_machine, m_engine, *deed.attack, seconds);
                         return;
@@ -8178,6 +8242,8 @@ namespace
                         Write32(mesh + flag.offset, deed.with_bones ? Read32(mesh + flag.offset) & ~flag.mask : Read32(mesh + flag.offset) | flag.mask);
                         if (!deed.hands)
                             call(Read32(functions + 308), mesh, 0, 0);
+                        if (deed.pushed)
+                            call(Read32(Read32(m_to_guest.at(deed.pushed)) + 908), m_to_guest.at(deed.pushed), 0, 0);
                         if (deed.attack && !deed.with_bones)
                             call(Read32(Read32(m_to_guest.at(deed.attack)) + 316), m_to_guest.at(deed.attack), 0, 0);
                         return failed;

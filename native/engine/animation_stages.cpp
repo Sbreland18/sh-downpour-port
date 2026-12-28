@@ -220,7 +220,7 @@ namespace Native
     {
         const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
         constexpr const char16_t *kThree[] = { u"SHGame.AnimStateStand", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateMove", u"SHGame.AnimStateTurn" }, // 823D2EE8
-                                 *kOne[] = { u"SHGame.AnimStateLocomotion", u"SHGame.AnimStateBlock", u"SHGame.AnimStatePush", u"SHGame.AnimStateStep" }, // 82A84CA8
+                                 *kOne[] = { u"SHGame.AnimStateLocomotion", u"SHGame.AnimStateBlock", u"SHGame.AnimStateStep" }, // 82A84CA8
                                  *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay" }; // 82882AD0
         if (const Persons::Act* act = Persons::ActOf(m, state))
             return act->forbids(m, state);

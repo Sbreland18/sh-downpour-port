@@ -21,5 +21,7 @@ namespace Native
     bool PartsOnLine(ScriptMachine& m, ScriptObject& parts, const Vector& start, const Vector& end, const Vector& extent, LineHit& hit);
 
     ScriptObject* MatterOfSurface(ScriptMachine& m, ScriptObject* material); // function 340: what it is made of
+    ScriptObject* AsInWorld(ScriptMachine& m, EngineState& state, ScriptObject& surface); // 82BF53B0: the kind of it that belongs to the world that is there now
+    ScriptObject* KnownAt(ScriptMachine& m, EngineState& state, const LineHit& hit); // 82BF5088: what the title knows about what a line meets, water included
     ScriptObject* KnownHere(ScriptMachine& m, EngineState& state, ScriptObject* matter); // 82BF5328, 82BF53B0: what the title knows about it, in the world that is there now
 }

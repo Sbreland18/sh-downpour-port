@@ -91,6 +91,13 @@ namespace Native
         float way_spring = 0, way_damping = 0;
     };
 
+    // Keeps the first going at a speed, as the second sees it: along the first two axes of the joint, and around the third
+    struct SolidPace
+    {
+        std::optional<float> along, side, turn; // units and radians in a second; none: nothing drives it that way
+        float most = 0;                         // force in newtons, or as much around the axis
+    };
+
     class SolidWorld
     {
     public:
@@ -140,6 +147,12 @@ namespace Native
         void SetDrive(Id joint, const SolidDrive& drive);
         void SetGoal(Id joint, const Quaternion& turn, const Vector& way = {}); // of the first, as the second sees it
         Quaternion BendOf(Id joint) const;              // the same, as it is now
+        void SetPace(Id joint, const SolidPace& pace);  // instead of a drive
+
+        // One more block on a body, as the body sees it: others meet it, but it weighs nothing. One at a time.
+        void AddBlock(Id id, const SolidShape::Block& block);
+        void TakeBlock(Id id);
+        bool HasBlock(Id id) const;
 
         void SetGravity(const Vector& gravity);
         // Time passes, in steps of at most `longest` seconds and at most `most` of them.
