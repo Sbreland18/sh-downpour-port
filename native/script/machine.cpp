@@ -180,7 +180,11 @@ namespace Native
 
     void ScriptMachine::Register(std::u16string_view path, std::function<void(NativeCall&)> native)
     {
-        m_natives[Folded(std::u16string(path))] = std::move(native);
+        auto& known = m_natives[Folded(std::u16string(path))];
+        known = std::move(native);
+        for (const auto& [id, function] : m_functions) // one that was called already gets the new one too
+            if (function && function->IsNative() && Folded(m_program.Path(id)) == Folded(std::u16string(path)))
+                function->native = known;
     }
 
     void ScriptMachine::Warn(std::string text) { m_warnings.push_back(std::move(text)); }

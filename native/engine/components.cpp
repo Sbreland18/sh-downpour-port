@@ -52,6 +52,7 @@ namespace Native
             Flare,    // of a lens that looks into a light
             Grades,   // sounds for each strength of something
             View,     // a camera of its own, which only takes how far everything is
+            Copies,   // many of one mesh, each with its place
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
         bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark || kind == Kind::Grades || kind == Kind::View; }
@@ -69,6 +70,8 @@ namespace Native
             for (const char16_t* one : { u"Engine.LineBatchComponent", u"SHGame.SHFxSceneRainSurfaceComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Picture;
+            if (IsExactly(m, c, u"Engine.FoliageComponent"))
+                return Kind::Copies;
             if (IsExactly(m, c, u"Engine.ParticleSystemComponent"))
                 return Kind::Effect;
             if (IsExactly(m, c, u"Engine.LensFlareComponent"))
@@ -442,6 +445,40 @@ namespace Native
             return r;
         }
 
+        MeshBounds AroundCopies(ScriptMachine& m, const EngineState& state, ScriptObject& c) // 828E0060
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, c, u"LitInstances");
+            Vector low, high;
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                const Vector at = InList(m, c, u"LitInstances", all, i).Get<Vector>(u"Location");
+                if (!i)
+                    low = high = at;
+                for (float Vector::*axis : { &Vector::x, &Vector::y, &Vector::z })
+                {
+                    low.*axis = low.*axis - at.*axis >= 0.0f ? at.*axis : low.*axis;
+                    high.*axis = high.*axis - at.*axis >= 0.0f ? high.*axis : at.*axis;
+                }
+            }
+            if (const ScriptObject* const mesh = Field<ScriptObject*>(m, c, u"InstanceStaticMesh"))
+            {
+                const auto it = state.meshes.find(mesh);
+                if (it == state.meshes.end())
+                    throw NotWritten("the shape of a mesh");
+                const float r = it->second.bounds.radius;
+                low = { low.x - r, low.y - r, low.z - r }, high = { high.x + r, high.y + r, high.z + r };
+            }
+            MeshBounds now;
+            for (float Vector::*axis : { &Vector::x, &Vector::y, &Vector::z }) // 823D4B88
+            {
+                const float half = (high.*axis - low.*axis) * 0.5f;
+                now.box.extent.*axis = half, now.box.centre.*axis = low.*axis + half;
+            }
+            const Vector& e = now.box.extent;
+            now.radius = std::sqrt(MulAdd(e.z, e.z, MulAdd(e.x, e.x, e.y * e.y)));
+            return now;
+        }
+
         // Function 360: how large it is.
         void Measure(ScriptMachine& m, const EngineState& state, ScriptObject& c, Kind kind)
         {
@@ -460,6 +497,8 @@ namespace Native
             }
             else if (kind == Kind::Effect)
                 now = MeasureEffect(m, state, c);
+            else if (kind == Kind::Copies)
+                now = AroundCopies(m, state, c);
             else if (kind == Kind::Decal)
                 now = std::bit_cast<MeshBounds>(MeasureMark(m, c));
             else if (kind == Kind::Flare) // 828E65D0

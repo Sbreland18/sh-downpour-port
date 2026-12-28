@@ -36,37 +36,7 @@ namespace Native
         }
         ScriptObject& PartOf(ScriptMachine& m, ScriptObject& o, const char16_t* name) { return Needed(m.Use(Field<ScriptObject*>(m, o, name))); }
 
-        // 826C3D38 and function 1400 of a player, 82BF7CE8: how much of the way around the first player sees, in whole degrees
-        std::optional<float> SeenAngle(ScriptMachine& m, EngineState& state)
-        {
-            const ScriptArray& players = Field<ScriptArray>(m, *state.engine, u"GamePlayers");
-            for (int32_t i = 0; i < players.count; i++)
-                if (ScriptObject* const player = At(players, i))
-                    if (ScriptObject* const who = Field<ScriptObject*>(m, *player, u"Actor"))
-                    {
-                        if (!Is(m, *who, u"SHGame.SHPlayerController"))
-                            break;
-                        ScriptObject* const camera = m.Use(Field<ScriptObject*>(m, *who, u"PlayerCamera"));
-                        return float(WholeNumber(!camera ? Field<float>(m, *who, u"FOVAngle")
-                                                 : Field<bool>(m, *camera, u"bLockedFOV") ? Field<float>(m, *camera, u"LockedFOV") : Inside(m, *camera, u"CameraCache").Inside(u"POV").Get<float>(u"FOV")));
-                    }
-            return std::nullopt;
-        }
-
         // ---- The curtains (SHGame.SHFxSceneRainSurfaceComponent) ----
-
-        // 82C44588: how large a curtain is where it hangs before the camera
-        Vector SizeOfCurtain(ScriptMachine& m, ScriptObject& curtains, const Members& curtain, float angle)
-        {
-            const Members seen = Inside(m, curtains, u"DepthCameraInfo");
-            const float wide = seen.Get<float>(u"FrustumSizeX"), deep = seen.Get<float>(u"FarPlane") - seen.Get<float>(u"NearPlane");
-            const float half = angle * 0.5f, place = (curtain.Get<float>(u"OrientedDepthFrustumPos") + 1.0f) * 0.5f * wide;
-            const float grown = float(Tan(double(float(double(half) * 0.017453292519943295)))) * place * 0x1.47ae14p-10f;
-            const float times = grown - 1.0f >= 0.0f ? grown : 1.0f;
-            if (ScriptObject* const paint = m.Use(curtain.Get<ScriptObject*>(u"MatInst")))
-                SetMaterialNumber(m, *paint, m.NameFrom(u"codeFOV_TilingCorrection"), times);
-            return { times * (wide * 0.01f), times * (seen.Get<float>(u"FrustumSizeY") * 0.01f), times * (deep * 0.01f) };
-        }
 
         // 82C446A0: where fog is that a camera can be in
         void FindFog(ScriptMachine& m, EngineState& state, ScriptObject& curtains)
@@ -319,6 +289,36 @@ namespace Native
         }
     }
 
+    // 826C3D38 and function 1400 of a player, 82BF7CE8: how much of the way around the first player sees, in whole degrees
+    std::optional<float> SeenAngle(ScriptMachine& m, EngineState& state)
+    {
+        const ScriptArray& players = Field<ScriptArray>(m, *state.engine, u"GamePlayers");
+        for (int32_t i = 0; i < players.count; i++)
+            if (ScriptObject* const player = At(players, i))
+                if (ScriptObject* const who = Field<ScriptObject*>(m, *player, u"Actor"))
+                {
+                    if (!Is(m, *who, u"SHGame.SHPlayerController"))
+                        break;
+                    ScriptObject* const camera = m.Use(Field<ScriptObject*>(m, *who, u"PlayerCamera"));
+                    return float(WholeNumber(!camera ? Field<float>(m, *who, u"FOVAngle")
+                                             : Field<bool>(m, *camera, u"bLockedFOV") ? Field<float>(m, *camera, u"LockedFOV") : Inside(m, *camera, u"CameraCache").Inside(u"POV").Get<float>(u"FOV")));
+                }
+        return std::nullopt;
+    }
+
+    // 82C44588: how large a curtain is where it hangs before the camera
+    Vector SizeOfCurtain(ScriptMachine& m, ScriptObject& curtains, const Members& curtain, float angle)
+    {
+        const Members seen = Inside(m, curtains, u"DepthCameraInfo");
+        const float wide = seen.Get<float>(u"FrustumSizeX"), deep = seen.Get<float>(u"FarPlane") - seen.Get<float>(u"NearPlane");
+        const float half = angle * 0.5f, place = (curtain.Get<float>(u"OrientedDepthFrustumPos") + 1.0f) * 0.5f * wide;
+        const float grown = float(Tan(double(float(double(half) * 0.017453292519943295)))) * place * 0x1.47ae14p-10f;
+        const float times = grown - 1.0f >= 0.0f ? grown : 1.0f;
+        if (ScriptObject* const paint = m.Use(curtain.Get<ScriptObject*>(u"MatInst")))
+            SetMaterialNumber(m, *paint, m.NameFrom(u"codeFOV_TilingCorrection"), times);
+        return { times * (wide * 0.01f), times * (seen.Get<float>(u"FrustumSizeY") * 0.01f), times * (deep * 0.01f) };
+    }
+
     void SoundOfRain(ScriptMachine& m, EngineState& state, float strength, float seconds)
     {
         for (ScriptObject* const one : ActorsOf(m, state, u"SHGame.SHDynamicSoundBase"))
@@ -326,13 +326,18 @@ namespace Native
                 ChangeDynamicSound(m, state, *one, strength, seconds);
     }
 
+    int32_t SplashesOf(ScriptMachine& m, EngineState& state, ScriptObject& rain)
+    {
+        const auto most = [&](const char16_t* which) { return float(Inside(m, rain, which).Get<int32_t>(u"MaxSplashCount")); };
+        const float all = float(Field<int32_t>(m, rain, u"NumSplashes")), now = Field<float>(m, *WorldInfo(state), u"TimeSeconds");
+        const float many = Passing(now, Field<float>(m, rain, u"CurrentTransitionStartTime"), float(double(Field<float>(m, rain, u"TransitionBlendDuration")) + 1e-8), most(u"CurrentState"), most(u"DesiredState"));
+        return WholeNumber(float(Floor(double(many - all >= 0.0f ? all : many))));
+    }
+
     void ChangeRain(ScriptMachine& m, EngineState& state, ScriptObject& rain, const Members& wanted)
     {
         const Members now = Inside(m, rain, u"CurrentState"), next = Inside(m, rain, u"DesiredState");
-        const float time = Field<float>(m, *WorldInfo(state), u"TimeSeconds"), least = float(Field<int32_t>(m, rain, u"NumSplashes"));
-        const float many = Passing(time, Field<float>(m, rain, u"CurrentTransitionStartTime"), float(double(Field<float>(m, rain, u"TransitionBlendDuration")) + 1e-8), float(now.Get<int32_t>(u"MaxSplashCount")),
-                                   float(next.Get<int32_t>(u"MaxSplashCount")));
-        const int32_t splashes = WholeNumber(float(Floor(double(many - least >= 0.0f ? least : many))));
+        const int32_t splashes = SplashesOf(m, state, rain);
         const bool fewer = wanted.Get<int32_t>(u"MaxSplashCount") < splashes;
         Field<bool>(m, rain, u"ArrayCleanup") = fewer;
         int32_t& before = Field<int32_t>(m, rain, u"ArrayCleanupSize");
@@ -341,7 +346,7 @@ namespace Native
         CopyValues(next.Type(), next.Data(), wanted.Data());
         const float takes = next.Inside(u"Blends").Get<float>(u"BlendInDuration");
         Field<float>(m, rain, u"TransitionBlendDuration") = takes;
-        Field<float>(m, rain, u"CurrentTransitionStartTime") = time;
+        Field<float>(m, rain, u"CurrentTransitionStartTime") = Field<float>(m, *WorldInfo(state), u"TimeSeconds");
         SoundOfRain(m, state, next.Get<float>(u"RainStrength"), takes);
         ScriptObject& curtains = PartOf(m, rain, u"RainSurfacesComponent");
         const Members info = Inside(m, curtains, u"DesiredStateInfo");

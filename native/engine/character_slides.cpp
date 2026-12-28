@@ -169,11 +169,7 @@ namespace Native::Persons
         MakeDry(m, engine, state);
     }
 
-    void PlaceBySlide(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BE4808
-    {
-        if (Flag(m, state, u"bInRagdoll"))
-            StretchBack(m, engine, state);
-    }
+    void PlaceBySlide(ScriptMachine& m, EngineState& engine, ScriptObject& state) { StretchBack(m, engine, state); } // 82BE4808
 
     void TickSlide(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds) // 82BE3A70
     {

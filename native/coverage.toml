@@ -639,8 +639,8 @@ functions = [
 [[subsystem]]
 name = "Rain and the levels of weather"
 state = "partial"
-# Not yet: what rain does in each frame (splashes, curtains, what is on the lens), rain on the screen itself, and deadly lightning that strikes.
-files = ["engine/rain.cpp", "engine/weather_steps.cpp", "engine/graded_sounds.cpp", "engine/lightning.cpp", "engine/components.cpp"]
+# Not yet: rain on the screen itself, and deadly lightning that strikes.
+files = ["engine/rain.cpp", "engine/rain_turn.cpp", "engine/weather_steps.cpp", "engine/graded_sounds.cpp", "engine/lightning.cpp", "engine/components.cpp"]
 test = "native_lightning"
 functions = [
     "82BFE5E8", "82C10D20", "82C10D60", "82C10A68", "82C10ED8", "82C11240", "82C11000", # the steps of level scripts
@@ -652,6 +652,9 @@ functions = [
     "82C4ADB0", "82C41750", "82C4AF70", "82C41E00", # deadly lightning begins and ends
     "82C69580", "82C69410", "82C69788", "82C49C88", "82C454E0", "82C69700", "82C69778", "82C69B70", # sounds of the weather in a level
     "826B8900", "826B8C68", "826B92D0", "826B9000", "826B2B08", "826B2CC0", # a camera that only sees how far things are
+    "82C49420", "82C492F0", "82C497B8", "82C49668", "82C47F50", "82C48430", "82C49A60", "82C49B28", "826B88E8", "828ADDD8", # rain in each frame
+    "82C48D38", "82C48B70", "82B16858", "82B16758", "82B16A68", "828E0060", # splashes that begin and end, and all of them drawn as one
+    "82C450E8", "82C449A8", "82C43FD0", "82C44BA0", "82C447E0", # curtains in each frame, with fog
 ]
 
 [[subsystem]]
@@ -1401,7 +1404,7 @@ functions = [
     "82BAEE38", # places for its sockets
     "82BAE070", # USHAnimSkelMeshComponent::UpdateTransform
     "82A97CE8", # UAnimSkelMeshComponent::UpdateTransform
-    "82A86040", # the stage below a node
+    "82A86040", # the stage below a node: its last child
     "823FD870", # out of a list, the last one takes its place
 ]
 

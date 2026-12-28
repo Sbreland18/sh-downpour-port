@@ -199,19 +199,6 @@ namespace Native
             return (part >= 1.0f ? 1.0f : part) - (float(part >= 1.0f ? part : 1.0) - 1.0f);
         }
 
-        // Function 632 of a mesh without bones, 82745870: its own material, or that of the part with this number
-        ScriptObject* PaintOf(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, int32_t i)
-        {
-            const ScriptArray& own = Field<ScriptArray>(m, mesh, u"Materials");
-            if (ScriptObject* const one = i < own.count ? m.Use(At(own, i)) : nullptr)
-                return one;
-            if (const auto shape = state.meshes.find(Field<ScriptObject*>(m, mesh, u"StaticMesh")); shape != state.meshes.end())
-                for (const MeshPart& part : shape->second.parts)
-                    if (part.number == i)
-                        return part.material;
-            return nullptr;
-        }
-
         // 82C42680: a bolt is seen for that long, unless it is seen already
         bool EnableBolt(ScriptMachine& m, EngineState& state, ScriptObject& bolt, float seconds)
         {
@@ -434,6 +421,19 @@ namespace Native
         SetMaterialNumber(m, *paint, m.NameFrom(u"VMask"), part);
         if (part == 1.0f)
             seen = false;
+    }
+
+    // Function 632 of a mesh without bones, 82745870: its own material, or that of the part with this number
+    ScriptObject* PaintOf(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, int32_t i)
+    {
+        const ScriptArray& own = Field<ScriptArray>(m, mesh, u"Materials");
+        if (ScriptObject* const one = i < own.count ? m.Use(At(own, i)) : nullptr)
+            return one;
+        if (const auto shape = state.meshes.find(Field<ScriptObject*>(m, mesh, u"StaticMesh")); shape != state.meshes.end())
+            for (const MeshPart& part : shape->second.parts)
+                if (part.number == i)
+                    return part.material;
+        return nullptr;
     }
 
     void RegisterLightning(ScriptMachine& machine, EngineState& state)

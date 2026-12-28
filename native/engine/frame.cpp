@@ -7,6 +7,7 @@
 #include "scalar_math.h"
 #include "sequences.h"
 #include "particles.h"
+#include "rain.h"
 #include "sounds.h"
 
 #include <algorithm>
@@ -97,6 +98,8 @@ namespace Native
             TickGrades(m, state, c, seconds);
         else if (Is(m, c, u"SHGame.SHFxLightningBoltComponent")) // 82C42848
             TickBolt(m, state, c);
+        else if (Is(m, c, u"SHGame.SHFxSceneRainSurfaceComponent"))
+            TickCurtains(m, state, c, seconds);
         else if (Is(m, c, u"Engine.LineBatchComponent"))
         {
             if (Field<ScriptArray>(m, c, u"BatchedLines").count > 0) // 826028D8
@@ -108,8 +111,7 @@ namespace Native
             TickEffect(m, state, c, seconds);
         else
             for (const auto& [cls, what] : { std::pair(u"Engine.FluidSurfaceComponent", "water"),
-                                             std::pair(u"Engine.FluidInfluenceComponent", "what stirs water"), std::pair(u"Engine.ApexStaticDestructibleComponent", "what can be destroyed"),
-                                             std::pair(u"SHGame.SHFxSceneRainSurfaceComponent", "rain on surfaces") })
+                                             std::pair(u"Engine.FluidInfluenceComponent", "what stirs water"), std::pair(u"Engine.ApexStaticDestructibleComponent", "what can be destroyed") })
                 if (Is(m, c, cls))
                     throw NotWritten(std::string("the turn of ") + what);
     }

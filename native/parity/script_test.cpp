@@ -479,7 +479,7 @@ namespace
                 if (count)
                     std::printf("%s: %u times not zero\n", name.c_str(), count);
             std::printf("settings saved %llu times\n", static_cast<unsigned long long>(m_saved));
-            std::printf("sounds of the weather that left: %u\n", m_sounds_that_left);
+            std::printf("sounds of the weather that left: %u, frames of rain: %u\n", m_sounds_that_left, m_frames_of_rain);
             std::printf("%llu actors and %llu components made, %llu solid bodies compared, %llu of them led somewhere, %llu free\n", static_cast<unsigned long long>(m_made_actors), static_cast<unsigned long long>(m_made_parts), static_cast<unsigned long long>(m_bodies_compared), static_cast<unsigned long long>(m_bodies_led), static_cast<unsigned long long>(m_bodies_free));
             if (m_slides_joined)
                 std::printf("%llu joints that keep somebody upright\n", static_cast<unsigned long long>(m_slides_joined));
@@ -9117,6 +9117,8 @@ namespace
                         if (round % g_parts == g_part)
                             run(kForm, { m_machine.Use(mesh) }, 1 + i);
             if (wanted(kState))
+                std::printf("states from round %u\n", round); // to make one of them again: --from
+            if (wanted(kState))
                 for (ScriptObject* person : m_live[m_program.Find(u"SHGame.SHPlayerPawn")])
                     if (ScriptObject* mesh = m_to_guest.contains(person) && !m_world.IsClassDefault(*person) ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(person), u"Mesh") : nullptr; mesh && m_to_guest.contains(mesh))
                         if (ScriptObject* tree = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(mesh), u"Animations"); tree && is(*m_machine.Use(tree), u"OurGameAnim.CustomAnimTree"))
@@ -10519,7 +10521,8 @@ namespace
                         for (const uint32_t made : g_new_objects)
                             if (wet && GuestPath(Read32(made + 52)).ends_with(u".InstancedComponent"))
                                 for (uint32_t i = 0; i < Read32(made + 104); i++)
-                                    Write32(Read32(made + 100) + 96 * i + 88, 0); // it leaves an actorInstanceIndex as it was on its stack
+                                    if (const uint32_t one = Read32(made + 100) + 96 * i; Read32(one + 84) == 0xFFFFFFFF) // not drawn yet
+                                        Write32(one + 88, 0); // it leaves an actorInstanceIndex as it was on its stack
                         // The step for rain leaves the strength of the wind (WindStrength) and of the rain, and how wet people get (RainStrength, bUseWaterEffect, CharactersMaximumWetState,
                         // MaximumCharacterWatering) as they were on its stack; the native one takes 0.
                         if (cls.ends_with("SeqAct_ToggleSceneRain"))
@@ -10583,6 +10586,9 @@ namespace
                 kSound,  // a sound of the weather comes into the level
                 kToggle, // one of these is switched
                 kLeave,  // the part of one that sounds is taken off it
+                kFall,   // a frame of each rain that there is
+                kLook,   // the player looks somewhere else, or is where somebody else is
+                kFog,    // there is fog around the curtains of rain
             } kind = kTick;
             float seconds = 0.0f;
             std::array<float, 28> numbers{};
@@ -10618,7 +10624,8 @@ namespace
                 {
                     static constexpr WeatherWork::Kind kKinds[] = { WeatherWork::kStart, WeatherWork::kStop, WeatherWork::kForce, WeatherWork::kForce, WeatherWork::kVolumes, WeatherWork::kVolumes, WeatherWork::kBox, WeatherWork::kWind,
                                                                     WeatherWork::kCalm, WeatherWork::kStrength, WeatherWork::kStrength, WeatherWork::kStrength, WeatherWork::kPlay };
-                    static constexpr WeatherWork::Kind kOfRain[] = { WeatherWork::kGraph, WeatherWork::kGraph, WeatherWork::kGraph, WeatherWork::kRain, WeatherWork::kRain, WeatherWork::kDry, WeatherWork::kSound, WeatherWork::kToggle, WeatherWork::kLeave, WeatherWork::kWind, WeatherWork::kCalm };
+                    static constexpr WeatherWork::Kind kOfRain[] = { WeatherWork::kGraph, WeatherWork::kGraph, WeatherWork::kGraph, WeatherWork::kRain, WeatherWork::kRain, WeatherWork::kDry, WeatherWork::kSound, WeatherWork::kToggle, WeatherWork::kLeave, WeatherWork::kWind, WeatherWork::kCalm,
+                                                                      WeatherWork::kFall, WeatherWork::kFall, WeatherWork::kFall, WeatherWork::kFall, WeatherWork::kFall, WeatherWork::kFall, WeatherWork::kLook, WeatherWork::kLook, WeatherWork::kFog };
                     one.kind = rain ? kOfRain[Pick(uint32_t(std::size(kOfRain)))] : kKinds[Pick(uint32_t(std::size(kKinds)))];
                     one.which = Pick(1000);
                     one.seconds = Pick(3) ? part() : 0.0f;
@@ -10627,6 +10634,8 @@ namespace
                     if (one.kind == WeatherWork::kVolumes)
                         for (size_t k = 6; k < one.numbers.size(); k += 7)
                             one.numbers[k] = Pick(2) ? part() : 0.0f;
+                    if (one.kind == WeatherWork::kFall && Pick(4))
+                        one.seconds = 0.033f;
                     if (one.kind == WeatherWork::kBox)
                         one.thing = any(u"Engine.Volume");
                 }
@@ -10727,8 +10736,71 @@ namespace
                         if (ScriptObject& one = *actors[w.which % actors.size()]; ScriptObject* const part = m_machine.Use(Native::Field<ScriptObject*>(m_machine, one, u"GradeAudioComponent")))
                             Native::DetachFrom(m_machine, m_engine, one, *part);
                     break;
+                case WeatherWork::kFall:
+                    Native::Field<float>(m_machine, info, u"TimeSeconds") += w.seconds, Native::Field<float>(m_machine, info, u"RealTimeSeconds") += w.seconds;
+                    for (size_t i = 0; i < m_world.Made().size(); i++)
+                        if (ScriptObject& one = const_cast<ScriptObject&>(m_world.Made()[i]); one.type && m_program.IsA(one.type->id, m_program.Find(u"SHGame.SHSceneRainActor")) && !Native::Field<bool>(m_machine, one, u"bDeleteMe"))
+                        {
+                            if (ScriptObject* const depth = w.which % 4 ? nullptr : m_machine.Use(Native::Field<ScriptObject*>(m_machine, one, u"DepthCaptureComponent")))
+                                Native::Field<float>(m_machine, *depth, u"LastUpdateTime") = Native::Field<float>(m_machine, info, u"TimeSeconds"); // as if it had just seen something
+                            Native::TickRain(m_machine, m_engine, one, w.seconds), m_frames_of_rain++;
+                            if (ScriptObject* const curtains = m_machine.Use(Native::Field<ScriptObject*>(m_machine, one, u"RainSurfacesComponent")))
+                                Native::TickCurtains(m_machine, m_engine, *curtains, w.seconds);
+                        }
+                    break;
+                case WeatherWork::kLook:
+                    if (ScriptObject* const camera = PlayerCamera())
+                    {
+                        const Native::Members view = Native::Inside(m_machine, *m_machine.Use(camera), u"CameraCache").Inside(u"POV");
+                        view.Get<Native::Rotator>(u"Rotation") = { TurnOf(w, 0), TurnOf(w, 1), 0 };
+                        Native::Vector& at = view.Get<Native::Vector>(u"Location");
+                        at = { at.x + ShiftOf(w, 2), at.y + ShiftOf(w, 3), at.z + ShiftOf(w, 4) };
+                        view.Get<float>(u"FOV") = 40.0f + float(w.which % 50);
+                        if (const std::vector<ScriptObject*> people = People(); w.which % 3 && !people.empty())
+                        {
+                            auto& person = Native::Field<Native::Matrix>(m_machine, *camera, u"PawnMatrix").m;
+                            const Native::Vector there = Native::Field<Native::Vector>(m_machine, *m_machine.Use(people[w.which % people.size()]), u"Location");
+                            person[3][0] = there.x, person[3][1] = there.y, person[3][2] = there.z;
+                        }
+                        if (ScriptObject* const mode = m_machine.Use(Native::Field<ScriptObject*>(m_machine, *camera, u"ActiveCameraMode")))
+                            Native::Field<Native::Vector>(m_machine, *mode, u"PivotLocation") = { ShiftOf(w, 2), ShiftOf(w, 3), ShiftOf(w, 4) };
+                    }
+                    break;
+                case WeatherWork::kFog:
+                    for (size_t i = 0; i < m_world.Made().size(); i++)
+                        if (ScriptObject& one = const_cast<ScriptObject&>(m_world.Made()[i]); one.type && m_program.IsA(one.type->id, m_program.Find(u"SHGame.SHFxSceneRainSurfaceComponent")))
+                        {
+                            Native::ScriptArray &fog = Native::Field<Native::ScriptArray>(m_machine, one, u"FogVolumes"), &which = Native::Field<Native::ScriptArray>(m_machine, one, u"FogSurfacesInfo");
+                            const auto type = [&](const char16_t* name) -> const Native::ObjectVariable& { return *Native::VariableOf(m_machine, *one.type, name).element; };
+                            Native::ResizeArray(type(u"FogVolumes"), fog, 2), Native::ResizeArray(type(u"FogSurfacesInfo"), which, 1);
+                            reinterpret_cast<int32_t*>(which.data)[0] = 0;
+                            const auto& at = Native::Field<Native::Matrix>(m_machine, one, u"LocalToWorld").m[3];
+                            for (int32_t k = 0; k < 2; k++)
+                            {
+                                const Native::Members in = Native::InList(m_machine, one, u"FogVolumes", fog, k);
+                                float* const box = reinterpret_cast<float*>(&in.Get<Native::Corner>(u"CenterAndExtents"));
+                                for (uint32_t j = 0; j < 6; j++)
+                                    box[j] = FogOf(w, uint32_t(k), j, j < 3 ? at[j] : 0);
+                                in.Get<bool>(u"bUseRadialIntensity") = w.which % 4 != 0;
+                                in.Get<float>(u"BlendSpeed") = 1 + w.numbers[3], in.Get<float>(u"MaxIntensity") = 2 * w.numbers[4];
+                            }
+                        }
+                    break;
                 }
         }
+        uint32_t m_frames_of_rain = 0;
+        // Boxes of fog around `at`: the first one does not reach it
+        static float FogOf(const WeatherWork& w, uint32_t k, uint32_t j, float at) { return j < 3 ? at + (k ? ShiftOf(w, j) : j == w.which % 3 ? 900.0f : 0.0f) : 120.0f + 300.0f * w.numbers[j - 3]; }
+        std::vector<ScriptObject*> People()
+        {
+            std::vector<ScriptObject*> all;
+            for (const auto& [at, o] : m_by_address)
+                if (m_program.IsA(o->type->id, m_program.Find(u"SHGame.SHPawn")) && !m_world.IsClassDefault(*o))
+                    all.push_back(o);
+            return all;
+        }
+        static int32_t TurnOf(const WeatherWork& w, size_t i) { return int32_t(w.numbers[i] * 32768.0f); }
+        static float ShiftOf(const WeatherWork& w, size_t i) { return (w.numbers[i] - 0.5f) * 200.0f; }
         uint32_t WorkWeatherOfOriginal(const std::vector<WeatherWork>& work, uint32_t op, uint32_t info, uint32_t graph)
         {
             if (work.empty())
@@ -10839,6 +10911,54 @@ namespace
                     if (!actors.empty())
                         if (const uint32_t one = actors[w.which % actors.size()], part = Read32(one + 472); part)
                             failed = call(0x826C8AD8, { one, part }), m_sounds_that_left += (Read32(part + 108) || Read32(part + 128)) ? 1 : 0;
+                    break;
+                case WeatherWork::kFall:
+                    for (const uint32_t at : { info + 916, info + 920 })
+                        Write32(at, bits(std::bit_cast<float>(Read32(at)) + w.seconds));
+                    for (size_t i = 0; i < g_new_objects.size() && !failed; i++)
+                    {
+                        const uint32_t one = g_new_objects[i];
+                        if (!GuestPath(Read32(one + 52)).ends_with(u".SHSceneRainActor") || (Read32(one + 176) & 0x10000000))
+                            continue;
+                        if (w.which % 4 == 0 && Read32(one + 584))
+                            Write32(Read32(one + 584) + 192, Read32(info + 916));
+                        failed = call(of(one, 380), { one }, w.seconds);
+                        if (const uint32_t curtains = Read32(one + 588); curtains && !failed)
+                            failed = call(of(curtains, 308), { curtains }, w.seconds);
+                    }
+                    break;
+                case WeatherWork::kLook:
+                    if (ScriptObject* const camera = PlayerCamera())
+                    {
+                        const uint32_t view = m_to_guest.at(camera) + 764;
+                        for (uint32_t i = 0; i < 3; i++)
+                            Write32(view + 4 * i, bits(std::bit_cast<float>(Read32(view + 4 * i)) + ShiftOf(w, 2 + i)));
+                        Write32(view + 12, uint32_t(TurnOf(w, 0))), Write32(view + 16, uint32_t(TurnOf(w, 1))), Write32(view + 20, 0);
+                        Write32(view + 24, bits(40.0f + float(w.which % 50)));
+                        if (const std::vector<ScriptObject*> people = People(); w.which % 3 && !people.empty())
+                            for (uint32_t i = 0; i < 3; i++)
+                                Write32(m_to_guest.at(camera) + 1344 + 48 + 4 * i, Read32(m_to_guest.at(people[w.which % people.size()]) + 84 + 4 * i));
+                        if (const uint32_t mode = Read32(m_to_guest.at(camera) + 1084))
+                            for (uint32_t i = 0; i < 3; i++)
+                                Write32(mode + 76 + 4 * i, bits(ShiftOf(w, 2 + i)));
+                    }
+                    break;
+                case WeatherWork::kFog:
+                    for (size_t i = 0; i < g_new_objects.size(); i++)
+                        if (const uint32_t one = g_new_objects[i]; GuestPath(Read32(one + 52)).ends_with(u".SHFxSceneRainSurfaceComponent"))
+                        {
+                            const uint32_t fog = Allocate(72), which = Allocate(16);
+                            Write32(which, 0);
+                            for (uint32_t k = 0; k < 2; k++)
+                            {
+                                for (uint32_t j = 0; j < 6; j++)
+                                    Write32(fog + 36 * k + 4 * j, bits(FogOf(w, k, j, j < 3 ? std::bit_cast<float>(Read32(one + 112 + 48 + 4 * j)) : 0)));
+                                Write32(fog + 36 * k + 24, w.which % 4 != 0 ? 0x80000000 : 0);
+                                Write32(fog + 36 * k + 28, bits(1 + w.numbers[3])), Write32(fog + 36 * k + 32, bits(2 * w.numbers[4]));
+                            }
+                            Write32(one + 496, fog), Write32(one + 500, 2), Write32(one + 504, 2);
+                            Write32(one + 508, which), Write32(one + 512, 1), Write32(one + 516, 1);
+                        }
                     break;
                 }
                 if (failed)

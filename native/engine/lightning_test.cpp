@@ -626,6 +626,166 @@ namespace
             Expect(fails([&] { press(s, op, 0); }, "smaller"), "a camera that sees as an eye does");
         }
 
+        // Rain in each frame
+        void Falling()
+        {
+            Sky s = sky();
+            EngineState& state = s.p().state;
+            const Made like = cloud(s);
+            ScriptObject &usual = *machine.DefaultObject(kind(u"SHGame.SHSceneRainActor")), &many = *in(usual, u"SplashComponent"), &view = make(u"Engine.CameraActor");
+            byte(usual, u"Role") = 3, real(usual, u"SplashInnerDistance") = 100, real(usual, u"SplashOuterDistance") = 300, real(usual, u"TEMP_ZOffset") = 2, real(usual, u"NearCameraEffectsOcclusionBlend") = 1;
+            real(*like.curtains, u"WORLDPLANEDISTCOEFF") = 1000, real(*like.curtains, u"UVMovementShiftCoeff") = 100;
+            ScriptObject &drop = make(u"Engine.StaticMesh"), &wet = make(u"Engine.MaterialInterface"), &light = make(u"Engine.LightEnvironmentComponent"), &paint = make(u"Engine.MaterialInstanceConstant");
+            in(*in(usual, u"SplashMeshComponent"), u"StaticMesh") = &drop, put(*in(usual, u"SplashMeshComponent"), u"Materials", &wet);
+            state.meshes[&drop].can_be_drawn = true, state.meshes[&drop].bounds.radius = 7;
+            real(many, u"DrawRadius") = 4000, real(many, u"StaticLightingScale") = 0.5f, vector(many, u"MaxScale") = { 3, 3, 3 }, yes(many, u"bNotInitialized") = true, in(many, u"lightEnv") = &light;
+            // Drops with one emitter of two levels, of which one is not used
+            ScriptObject &drops = make(u"Engine.ParticleEmitter"), &one = make(u"Engine.ParticleLODLevel"), &unused = make(u"Engine.ParticleLODLevel"), &module = make(u"Engine.ParticleModule");
+            put(drops, u"LODLevels", &unused), put(drops, u"LODLevels", &one), yes(one, u"bEnabled") = true, in(one, u"RequiredModule") = &module, in(module, u"Material") = &paint, put(one, u"Modules", &module);
+
+            ScriptObject& op = make(u"SHGame.SeqAct_ToggleSceneRain");
+            for (int i = 0; i < 3; i++)
+                more(op, u"InputLinks");
+            more(op, u"OutputLinks"), plane(op, 0, 0.5f, 0.3f), plane(op, 1, 1, 0, true);
+            put(op, u"Targets", &view), real(op, u"SceneRainBlendInTime") = 2, real(op, u"SceneRainBlendOutTime") = 2;
+            vector(view, u"Location") = { 1000, 0, 100 }, vector(view, u"PrePivot") = { 30, 40, 0 };
+            press(s, op, 0), put(*like.system, u"Emitters", &drops);
+            ScriptObject &rain = *rain_of(s), &depth = *in(rain, u"DepthCaptureComponent"), &curtains = *in(rain, u"RainSurfacesComponent"), &splashes = *in(rain, u"SplashComponent"), &lens = *in(rain, u"WetLensComponent");
+            alignas(8) std::byte nothing[16]{}, result[8]{};
+            RegisterRain(machine, state), machine.Call(rain, *machine.FindFunction(rain, name(u"InitSplashes")), nothing, result);
+            float& now = real(*s.p().info, u"TimeSeconds");
+            const auto frame = [&](float seconds) { now += seconds, real(*s.p().info, u"RealTimeSeconds") += seconds, TickRain(machine, state, rain, seconds), TickCurtains(machine, state, curtains, seconds); };
+            const auto splash = [&](int32_t i) { return at(splashes, u"geomInstances", i).Inside(u"InstanceData"); };
+            const auto where = [&](int32_t i) { return splash(i).Get<Vector>(u"Location"); };
+
+            // Above the ground: a pillar as large as a square
+            state.levels[0].actors.push_back(&thing(s.p(), u"Engine.Actor", { 1000, 0, 0 }, 5000, 50));
+            put(rain, u"Components", nullptr), put(rain, u"Components", &make(u"Engine.StaticMeshComponent"));
+            const int32_t parts = list(rain, u"Components").count;
+            now += 4, frame(0.25f);
+            Expect(close(vector(rain, u"Location").x, 980) && close(vector(rain, u"Location").y, 40) && vector(rain, u"Location").z == 100, "it stays as far behind what is looked at as the camera is from it");
+            const int32_t made = count(rain, u"LastFrameActiveSplashesNum");
+            Expect(made == 3 && close(where(0).z, 52.9f) && splash(0).Get<Vector>(u"CustomParameter").y == 0.6f && splash(0).Get<Vector>(u"CustomParameter").z < 0.75f && where(1).z == 0, "an eighth of the splashes begin in a frame");
+            const Vector at_first = where(0);
+            const float far_off = std::hypot(at_first.x - 980, at_first.y - 40);
+            Expect(far_off > 170 && far_off < 810 && splash(0).Get<Vector>(u"Scale").x == splash(0).Get<Vector>(u"Scale").y && close(splash(0).Get<Vector>(u"Scale").z, splash(0).Get<Vector>(u"Scale").x * 1.75f), "around the player, as large as they are to be");
+            ScriptObject* const drawn = ObjectIn(machine, splashes, u"foliageActors", 0);
+            Expect(drawn && list(*drawn, u"LitInstances").count == 3 && in(*drawn, u"InstanceStaticMesh") == &drop && in(*drawn, u"Material") == &wet && real(*drawn, u"MaxDrawRadius") == 4000 && !yes(splashes, u"bNotInitialized") &&
+                       at(*drawn, u"LitInstances", 0).Get<Vector>(u"Location") == at_first && at(*drawn, u"LitInstances", 0).Get<bool>(u"bUseZRotationOnly") && !at(splashes, u"geomInstances", 0).Get<bool>(u"bChanged") &&
+                       at(splashes, u"geomInstances", 2).Get<int32_t>(u"actorInstanceIndex") == 2,
+                   "all of them are drawn as one");
+            Expect(in(*drawn, u"LightEnvironment") == &light && ObjectIn(machine, light, u"AffectedComponents", 0) == drawn && yes(*drawn, u"bDontUseFoliageLCI") && Inside(machine, *drawn, u"SimpleStaticLightingScale").Get<float>(u"B") == 0.5f, "in a light of their own");
+            Expect(list(rain, u"Components").count == parts && ObjectIn(machine, rain, u"Components", parts - 1) == drawn, "what is gone from its parts gives its place to the last");
+            const bool not_yet = number(paint, u"Opacity") == 0;
+            frame(0.25f), frame(0.25f);
+            Expect(not_yet && number(paint, u"Opacity") == 1, "the drops before the camera are seen as well as the rain, once it has become what it was to be");
+            Expect(close(where(1).z, 52.9f) && close(where(2).z, 52.9f) && where(0) == at_first && at(*drawn, u"LitInstances", 2).Get<Vector>(u"Location") == where(2), "then others begin");
+            Expect(real(depth, u"LastUpdateTime") == real(rain, u"LastDepthCameraUpdateTime"), "it knows from where the camera above has looked");
+
+            // The curtains
+            ScriptObject& cloth = *at(curtains, u"RainSurfaces", 0).Get<ScriptObject*>(u"MatInst");
+            Expect(real(curtains, u"LastCameraFOV") == 90 && number(cloth, u"codeCameraRotator") == 0 && number(cloth, u"codeOcclusionIntensity") == 1 && real(curtains, u"DepthComponentLastUpdateTime") == real(depth, u"LastUpdateTime"), "the curtains know the camera");
+            const Members first = at(curtains, u"RainSurfaces", 0);
+            const float aside = first.Get<float>(u"UShift"), up = first.Get<float>(u"VShift"), along = first.Get<float>(u"AnimationSpeed");
+            vector(view, u"Location").y += 10, vector(view, u"Location").z += 20, vector(view, u"Location").x += 30, frame(0.25f);
+            Expect(close(first.Get<float>(u"UShift"), aside + 0.1f) && close(first.Get<float>(u"VShift"), up - 0.2f) && close(first.Get<float>(u"AnimationSpeed"), along + 0.3f), "drops stay where they are when the camera moves");
+            Inside(machine, curtains, u"CurrentStateInfo").Get<float>(u"Opacity") = Inside(machine, curtains, u"DesiredStateInfo").Get<float>(u"Opacity") = 0, frame(0.25f);
+            Expect(yes(*ObjectIn(machine, rain, u"Components", 3), u"HiddenGame"), "a curtain that can hardly be seen is not drawn");
+            yes(curtains, u"bIsInitialized") = false, real(curtains, u"LastCameraFOV") = 0, frame(0.25f);
+            Expect(real(curtains, u"LastCameraFOV") == 0, "nor one that is not made yet");
+            yes(curtains, u"bIsInitialized") = true;
+
+            // Fog
+            const int32_t foggy = *reinterpret_cast<int32_t*>(list(curtains, u"FogSurfacesInfo").data);
+            const Members in_it = at(curtains, u"RainSurfaces", foggy), fog = more(curtains, u"FogVolumes");
+            const auto thick = [&](const Vector& half, bool radial) {
+                const auto& here = Field<Matrix>(machine, curtains, u"LocalToWorld").m[3];
+                auto& [middle, reach] = fog.Get<Corner>(u"CenterAndExtents");
+                middle = { here[0] + 30, here[1] + 40, here[2] }, reach = half, fog.Get<bool>(u"bUseRadialIntensity") = radial;
+                fog.Get<float>(u"BlendSpeed") = 2, fog.Get<float>(u"MaxIntensity") = 8, in_it.Get<float>(u"Intensity") = 0;
+                TickCurtains(machine, state, curtains, 0.25f);
+                return in_it.Get<float>(u"Intensity");
+            };
+            Expect(close(thick({ 500, 500, 500 }, false), 4) && close(thick({ 500, 100, 500 }, true), 2) && close(thick({ 200, 500, 500 }, true), 3) && close(thick({ 45, 60, 500 }, true), 0) && thick({ 20, 500, 500 }, false) == 0,
+                   "fog comes and goes, and is thinner towards its edge");
+            in_it.Get<float>(u"Intensity") = 1, fog.Get<Corner>(u"CenterAndExtents").low = {}, TickCurtains(machine, state, curtains, 0.25f);
+            Expect(close(in_it.Get<float>(u"Intensity"), 0.75f), "outside of it, little by little");
+
+            // Water on the lens, for one who looks up; a roof
+            float& on_lens = real(*in(lens, u"PPEffect"), u"LastSplashStrength");
+            const float dry = on_lens = 0;
+            Inside(machine, rain, u"CurrentState").Get<float>(u"Intensity") = 0.5f, frame(0.25f);
+            const bool stays_dry = on_lens == dry;
+            Field<Rotator>(machine, view, u"Rotation") = { 16384, 0, 0 }, frame(0.25f);
+            Expect(stays_dry && on_lens == 0.5f, "who looks up gets water on the lens");
+            Field<Rotator>(machine, view, u"Rotation") = {};
+            ScriptObject& roof = thing(s.p(), u"Engine.Actor", { 1000, 0, 520 }, 5000, 20);
+            state.levels[0].actors.push_back(&roof), frame(0.25f);
+            Expect(real(rain, u"NearCameraEffectsOcclusionBlend") == 0.5f, "under a roof there are fewer drops");
+            frame(0.25f), frame(0.25f);
+            const bool none = real(rain, u"NearCameraEffectsOcclusionBlend") == 0;
+            yes(roof, u"bCollideActors") = false, state.levels[0].actors.pop_back(), frame(0.25f);
+            Expect(none && real(rain, u"NearCameraEffectsOcclusionBlend") == 0.5f, "and without it more again");
+
+            // The camera above looks again at once if this one goes far away or turns around
+            const float &seen = real(depth, u"LastUpdateTime"), &real_now = real(*s.p().info, u"RealTimeSeconds");
+            const auto looks = [&] { return frame(0), frame(0), seen == real_now; };
+            const auto calm = [&] { return frame(1.5f), frame(0.25f), frame(0), seen < real_now; };
+            const bool waits = calm();
+            vector(view, u"Location").x += 1900;
+            const bool near_by = !looks();
+            vector(view, u"Location").x += 200;
+            const bool far_away = looks();
+            vector(view, u"Location").x -= 2100;
+            const bool rests = calm();
+            Field<Rotator>(machine, view, u"Rotation").yaw = 15000;
+            const bool still_ahead = !looks();
+            Field<Rotator>(machine, view, u"Rotation").yaw = 16384;
+            Expect(waits && near_by && far_away && rests && still_ahead && looks(), "the camera above looks again at once when it has to");
+            Field<Rotator>(machine, view, u"Rotation").yaw = 0;
+
+            // Over nothing, and over somebody who has no shape there
+            const auto anew = [&] {
+                for (int32_t i = 0; i < 3; i++)
+                    reinterpret_cast<float*>(list(rain, u"SplashData").data)[i] = -100;
+                frame(0.25f);
+                return where(0).z;
+            };
+            ScriptObject& ground = *state.levels[0].actors.back();
+            vector(view, u"Location").z = 3000;
+            Expect(anew() == -99997.0f + -2.0f && std::fabs(where(0).z) > 9e4f, "over nothing they are far away");
+            vector(view, u"Location").z = -300;
+            Expect(anew() == -99999.0f, "nor are they on what is high above");
+            vector(view, u"Location").z = 100, yes(ground, u"bBlockActors") = true;
+
+            // One whose splashes are not known any more, though they are drawn
+            list(splashes, u"geomInstances").count = list(splashes, u"foliageActors").count = 0, frame(0);
+            Expect(list(splashes, u"foliageActors").count == 1 && ObjectIn(machine, splashes, u"foliageActors", 0) == drawn, "it finds what is drawn among its parts");
+            list(splashes, u"geomInstances").count = 3;
+
+            // Nobody looks
+            in(rain, u"TargetCamera") = nullptr, in(*s.mind, u"PlayerCamera") = nullptr;
+            const bool blind = fails([&] { frame(0); }, "nobody sees");
+            in(*ObjectIn(machine, *state.engine, u"GamePlayers", 0), u"Actor") = nullptr;
+            Expect(blind && fails([&] { frame(0); }, "nobody sees"), "rain needs somebody who sees it");
+            in(rain, u"TargetCamera") = &view, TickCurtains(machine, state, curtains, 0);
+            Expect(real(curtains, u"LastCameraFOV") == 90, "without a player its curtains hang as for a quarter of the way around");
+            in(*ObjectIn(machine, *state.engine, u"GamePlayers", 0), u"Actor") = s.mind, in(*s.mind, u"PlayerCamera") = s.camera;
+
+            // It becomes less, then ends
+            const Members wants = wished(rain), is = Inside(machine, rain, u"CurrentState");
+            wants.Get<int32_t>(u"MaxSplashCount") = 1, is.Get<int32_t>(u"MaxSplashCount") = 3, yes(rain, u"ArrayCleanup") = true, count(rain, u"ArrayCleanupSize") = 3, real(rain, u"TransitionBlendDuration") = 1, real(rain, u"CurrentTransitionStartTime") = now, wants.Get<float>(u"RainStrength") = 0.25f;
+            now += 2, frame(0.25f);
+            Expect(count(rain, u"LastFrameActiveSplashesNum") == 1 && where(1).z == -99999 && where(2).z == -99999 && close(where(0).z, 52.9f) && yes(rain, u"ArrayCleanup") && real(rain, u"TransitionBlendDuration") == 0 && is.Get<float>(u"RainStrength") == 0.25f && is.Get<int32_t>(u"MaxSplashCount") == 1,
+                   "splashes that are too many go");
+            wants.Get<int32_t>(u"MaxSplashCount") = 0, is.Get<int32_t>(u"MaxSplashCount") = 0, frame(1);
+            Expect(!yes(rain, u"ArrayCleanup"), "until none is left over");
+            press(s, op, 1), real(rain, u"TransitionBlendDuration") = 1, real(rain, u"CurrentTransitionStartTime") = now, frame(1);
+            const bool still_there = !yes(rain, u"bDeleteMe") && !yes(rain, u"bHidden");
+            frame(1.5f);
+            Expect(still_there && yes(rain, u"bDeleteMe") && yes(rain, u"bHidden") && !yes(rain, u"bIsInDeferredDestroyState"), "and at last the rain itself");
+        }
+
         // What scripts ask of rain, and splashes
         void Splashing()
         {
@@ -810,7 +970,7 @@ namespace
             Expect(fails([&] { EffectsOfGame(machine, state); }, "without its effects"), "a game without effects");
         }
 
-        void Run() { Switching(), Deciding(), Flashing(), Bolts(), Ending(), Sounds(), Wind(), Called(), Raining(), Splashing(), Hearing(), Levels(); }
+        void Run() { Switching(), Deciding(), Flashing(), Bolts(), Ending(), Sounds(), Wind(), Called(), Raining(), Falling(), Splashing(), Hearing(), Levels(); }
     };
 }
 
