@@ -2,6 +2,7 @@
 #include "animation_nodes.h"
 #include "animation_notes.h"
 #include "character_states.h"
+#include "poses.h"
 #include "sounds.h"
 
 #include <algorithm>
@@ -24,13 +25,13 @@ namespace Native
         }
         void Empty(ScriptMachine& m, ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), 0); }
 
-        int32_t LinkFor(ScriptMachine& m, ScriptObject& node, ScriptObject& sequence)
+        int32_t LinkFor(ScriptMachine& m, const EngineState& state, ScriptObject& node, ScriptObject& sequence)
         {
             ScriptObject* component = Field<ScriptObject*>(m, node, u"SkelComponent");
             if (!component)
                 throw ScriptError("an animation of no mesh");
             ScriptObject* mesh = Field<ScriptObject*>(m, *component, u"SkeletalMesh");
-            return mesh ? LinkOf(m, sequence, *mesh) : -1;
+            return mesh ? LinkOf(m, state, sequence, *mesh) : -1;
         }
 
         // Functions 284 and 288 of a sequence's data: only those that steer bones do something
@@ -45,7 +46,7 @@ namespace Native
         float Length(ScriptMachine& m, ScriptObject& sequence) { return Field<float>(m, sequence, u"SequenceLength"); }
 
         // 824E4568
-        void SetPlainSequence(ScriptMachine& m, ScriptObject& node, ScriptName name)
+        void SetPlainSequence(ScriptMachine& m, const EngineState& state, ScriptObject& node, ScriptName name)
         {
             ScriptName& current = Field<ScriptName>(m, node, u"AnimSeqName");
             if (Field<bool>(m, node, u"bIsIssuingNotifies") && !(current == name))
@@ -56,7 +57,7 @@ namespace Native
             current = name, link = -1, sequence = nullptr;
             if (!(name == ScriptName{}) && component && Field<ScriptObject*>(m, *component, u"SkeletalMesh"))
                 if ((sequence = SequenceNamed(m, Field<ScriptArray>(m, *component, u"AnimSets"), name)))
-                    link = LinkFor(m, node, *sequence);
+                    link = LinkFor(m, state, node, *sequence);
             if (sequence == before)
                 return;
             ForgetPose(m, node);
@@ -65,7 +66,7 @@ namespace Native
         }
 
         // 82A8EF68: a node that comes from one sequence to the next slowly
-        void SetBlendedSequence(ScriptMachine& m, ScriptObject& node, ScriptName name)
+        void SetBlendedSequence(ScriptMachine& m, const EngineState& state, ScriptObject& node, ScriptName name)
         {
             ScriptObject*& sequence = Field<ScriptObject*>(m, node, u"AnimSeq");
             ScriptObject* const before = sequence;
@@ -73,14 +74,14 @@ namespace Native
             float &now = Field<float>(m, node, u"CurrentTime"), &earlier = Field<float>(m, node, u"PreviousTime");
             const float length = before ? Length(m, *before) : 0.0f;
             const float part = double(length) > kTiny ? now / length : 0.0f, part_earlier = double(length) > kTiny ? earlier / length : 0.0f;
-            SetPlainSequence(m, node, name);
+            SetPlainSequence(m, state, node, name);
 
             const bool seen = Field<float>(m, node, u"NodeTotalWeight") > kUnseen;
             if (!sequence && Field<bool>(m, node, u"bKeepOldAnimSequence") && before && seen)
             {
                 sequence = before;
                 Field<ScriptName>(m, node, u"AnimSeqName") = name_before;
-                Field<int32_t>(m, node, u"AnimLinkupIndex") = LinkFor(m, node, *before);
+                Field<int32_t>(m, node, u"AnimLinkupIndex") = LinkFor(m, state, node, *before);
                 Field<bool>(m, node, u"bRemoveSeqOnCeaseRelevant") = true;
             }
             ScriptObject*& old = Field<ScriptObject*>(m, node, u"OldAnimSeq");
@@ -106,7 +107,7 @@ namespace Native
                 ForgetPose(m, node);
             }
             if (old)
-                Field<int32_t>(m, node, u"OldAnimLinkupIndex") = LinkFor(m, node, *old);
+                Field<int32_t>(m, node, u"OldAnimLinkupIndex") = LinkFor(m, state, node, *old);
         }
 
         std::string KindName(ScriptMachine& m, const ScriptObject& o)
@@ -289,7 +290,7 @@ namespace Native
         ScriptObject* MeshOf(ScriptMachine& m, ScriptObject& actor) { return Field<ScriptObject*>(m, actor, Is(m, actor, u"Engine.Pawn") ? u"Mesh" : u"SkeletalMeshComponent"); }
 
         // 827160D0: the nodes look for their sequences again
-        void RenewSequences(ScriptMachine& m, ScriptObject& mesh)
+        void RenewSequences(ScriptMachine& m, const EngineState& state, ScriptObject& mesh)
         {
             if (!Field<ScriptObject*>(m, mesh, u"Animations"))
                 return;
@@ -303,7 +304,7 @@ namespace Native
                     if (Is(m, *node, cls))
                         throw NotWritten("a node of animations that looks for them in its own way");
                 if (Is(m, *node, u"Engine.AnimNodeSequence") && !(Is(m, *node, u"OurGameAnim.AnimNodeCustomSequence") && Field<bool>(m, *node, u"bIgnoreAnimSetsUpdate")))
-                    SetSequence(m, *node, Field<ScriptName>(m, *node, u"AnimSeqName"));
+                    SetSequence(m, state, *node, Field<ScriptName>(m, *node, u"AnimSeqName"));
             }
         }
 
@@ -335,7 +336,7 @@ namespace Native
         }
 
         // 8271C0C8, 8271BD90
-        void BeginFilm(ScriptMachine& m, ScriptObject& actor, ScriptObject* group)
+        void BeginFilm(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject* group)
         {
             if (Is(m, actor, u"Engine.Pawn"))
                 throw NotWritten("a film that animates a pawn");
@@ -353,7 +354,7 @@ namespace Native
                             Append(m, *mesh, u"AnimSets", set);
             bool& quiet = Field<bool>(m, *mesh, u"bDisableWarningWhenAnimNotFound");
             quiet = true;
-            RenewSequences(m, *mesh);
+            RenewSequences(m, state, *mesh);
             quiet = false;
         }
 
@@ -380,7 +381,7 @@ namespace Native
                 if (!node)
                     continue;
                 if (!(Field<ScriptName>(m, *node, u"AnimSeqName") == name))
-                    SetSequence(m, *node, name);
+                    SetSequence(m, state, *node, name);
                 child.Get<bool>(u"bMirrorSkeleton") = false;
                 if (ScriptObject* mesh = Field<ScriptObject*>(m, *slot, u"SkelComponent"))
                 {
@@ -463,7 +464,7 @@ namespace Native
         return (Field<bool>(m, node, u"bReverseSync") ? 1.0f - at : at) * Length(m, *sequence);
     }
 
-    int32_t LinkOf(ScriptMachine& m, ScriptObject& sequence, ScriptObject& mesh)
+    int32_t LinkOf(ScriptMachine& m, const EngineState& state, ScriptObject& sequence, ScriptObject& mesh)
     {
         ScriptObject* set = Field<ScriptObject*>(m, sequence, u"Outer");
         if (!set)
@@ -474,7 +475,30 @@ namespace Native
         for (int32_t i = 0; i < links.count; i++)
             if (number(InList(m, *set, u"LinkupCache", links, i).Inside(u"SkelMeshLinkupRUID")) == of_mesh)
                 return i;
-        throw NotWritten("a set of animations that meets a mesh for the first time");
+        // 82700318: which track each of the mesh's bones follows, and what of its place comes from where
+        const Skeleton& skeleton = SkeletonOf(state, &mesh);
+        const auto names = [&](const char16_t* list) -> const ScriptArray& { return Field<ScriptArray>(m, *set, list); };
+        const ScriptArray &tracks = names(u"TrackBoneNames"), &own = names(u"UseTranslationBoneNames"), &meshes = names(u"ForceMeshTranslationBoneNames");
+        const auto place = [](const ScriptArray& all, ScriptName name) {
+            const ScriptName* const from = reinterpret_cast<const ScriptName*>(all.data);
+            const ScriptName* const found = std::find(from, from + all.count, name);
+            return found == from + all.count ? -1 : int32_t(found - from);
+        };
+        const int32_t link = links.count, bones = int32_t(skeleton.bones.size());
+        InsertInArray(ElementOf(m, *set, u"LinkupCache"), links, link, 1);
+        const Members made = InList(m, *set, u"LinkupCache", links, link);
+        for (const char16_t* list : { u"BoneToTrackTable", u"BoneUseAnimTranslation", u"ForceUseMeshTranslation" })
+            ResizeArray(made.ElementOf(list), made.Get<ScriptArray>(list), bones);
+        for (int32_t i = 0; i < bones; i++)
+        {
+            const ScriptName bone = skeleton.bones[size_t(i)];
+            reinterpret_cast<int32_t*>(made.Get<ScriptArray>(u"BoneToTrackTable").data)[i] = place(tracks, bone);
+            reinterpret_cast<uint8_t*>(made.Get<ScriptArray>(u"BoneUseAnimTranslation").data)[i] = place(own, bone) >= 0;
+            reinterpret_cast<uint8_t*>(made.Get<ScriptArray>(u"ForceUseMeshTranslation").data)[i] = place(meshes, bone) >= 0;
+        }
+        const Members id = made.Inside(u"SkelMeshLinkupRUID");
+        id.Get<int32_t>(u"A") = of_mesh.first, id.Get<int32_t>(u"B") = of_mesh.second;
+        return link;
     }
 
     ScriptObject* SequenceNamed(ScriptMachine& m, const ScriptArray& sets, ScriptName name)
@@ -489,9 +513,9 @@ namespace Native
         return nullptr;
     }
 
-    void SetSequence(ScriptMachine& m, ScriptObject& node, ScriptName name)
+    void SetSequence(ScriptMachine& m, const EngineState& state, ScriptObject& node, ScriptName name)
     {
-        Is(m, node, u"OurGameAnim.AnimNodeCustomSequence") ? SetBlendedSequence(m, node, name) : SetPlainSequence(m, node, name);
+        Is(m, node, u"OurGameAnim.AnimNodeCustomSequence") ? SetBlendedSequence(m, state, node, name) : SetPlainSequence(m, state, node, name);
     }
 
     void SetSequencePosition(ScriptMachine& m, EngineState& state, ScriptObject& node, float to, bool notifies)
@@ -547,11 +571,11 @@ namespace Native
         machine.Register(u"OurGameAnim.AnimSkelMeshComponent.DoAction", [&state](NativeCall& call) { DoAction(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); }); // 82A86130, function 660
         machine.Register(u"OurGameAnim.AnimSkelMeshComponent.Terminate", [](NativeCall& call) { AskToEnd(call.machine, *call.self, call.Get<ScriptObject*>(0), call.Get<bool>(1, true), call.Get<bool>(2)); }); // function 664
         machine.Register(u"OurGameAnim.AnimSkelMeshComponent.Restart", [&state](NativeCall& call) { RestartStates(call.machine, state, *call.self); });                                                   // function 668
-        machine.Register(u"Engine.AnimNodeSequence.SetAnim", [](NativeCall& call) { SetSequence(call.machine, *call.self, call.Get<ScriptName>(0)); });           // 82550DD0
-        machine.Register(u"OurGameAnim.AnimNodeCustomSequence.SetAnim", [](NativeCall& call) { SetSequence(call.machine, *call.self, call.Get<ScriptName>(0)); });
+        machine.Register(u"Engine.AnimNodeSequence.SetAnim", [&state](NativeCall& call) { SetSequence(call.machine, state, *call.self, call.Get<ScriptName>(0)); });           // 82550DD0
+        machine.Register(u"OurGameAnim.AnimNodeCustomSequence.SetAnim", [&state](NativeCall& call) { SetSequence(call.machine, state, *call.self, call.Get<ScriptName>(0)); });
         machine.Register(u"Engine.AnimNodeSequence.SetPosition", [&state](NativeCall& call) { SetSequencePosition(call.machine, state, *call.self, call.Get<float>(0), call.Get<bool>(1)); }); // 82550E68
         for (const char16_t* path : { u"Engine.SkeletalMeshActor.MAT_BeginAnimControl", u"Engine.Pawn.MAT_BeginAnimControl" }) // 8254EB18
-            machine.Register(path, [](NativeCall& call) { BeginFilm(call.machine, *call.self, call.Get<ScriptObject*>(0)); });
+            machine.Register(path, [&state](NativeCall& call) { BeginFilm(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); });
         // VERIFIED_NOOP: 8254EBA8, function 896 of a mesh's actor is 82A0BD40, which only returns. The film's sets stay.
         machine.Register(u"Engine.SkeletalMeshActor.MAT_FinishAnimControl", [](NativeCall&) {});
         for (const char16_t* path : { u"Engine.SkeletalMeshActorMAT.MAT_SetAnimPosition", u"Engine.Pawn.MAT_SetAnimPosition" }) // 8254F198, 82597278

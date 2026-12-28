@@ -46,6 +46,10 @@ namespace Native::Persons
     void PlaceMesh(ScriptMachine& m, EngineState& engine, ScriptObject& mesh);                      // 82BAE6C8, character_stays.cpp
     Vector Ahead(const Rotator& r);                                             // 8234FF38
     void TurnTo(ScriptMachine& m, EngineState& state, ScriptObject& person, const Rotator& to); // 826BF0B8
+    // A part of a turn to a direction, half of one in 0.3 seconds; true if it is over. `ahead_first`: in which order the original adds up.
+    bool TurnTowards(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& to, float seconds, bool ahead_first);
+    // Which of an animation for blows from the front, left and right, and from the back, left and right, fits one that comes from there.
+    size_t SideOfBlow(float ahead, float right, bool from_left_hand);
 
     // ---- Turning on the spot ----
 
@@ -93,7 +97,7 @@ namespace Native::Persons
     ScriptObject* FirstBelow(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls); // of another kind of node
     std::vector<ScriptObject*> NodesBelowChild(ScriptMachine& m, ScriptObject& branch, int32_t child, const char16_t* cls); // of another kind
     std::vector<ScriptObject*> SequencesBelow(ScriptMachine& m, ScriptObject& branch, int32_t child);
-    float LongestBelow(ScriptMachine& m, ScriptObject& branch, int32_t child); // function 504, 82A9E8D0: how long the longest of them plays
+    float LongestBelow(ScriptMachine& m, const EngineState& state, ScriptObject& branch, int32_t child); // function 504, 82A9E8D0: how long the longest of them plays
     void SetRate(ScriptMachine& m, ScriptObject& branch, int32_t child, float rate); // function 508, 82A9EA70: of all those
     Matrix BoneAt(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, ScriptName name, float seconds); // 82BB3438: where an animation has a bone at a moment, as the mesh sees it
     Matrix BoneAt(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, int32_t bone, float seconds, bool with_root = true); // without the root: what other bones do in relation to it
@@ -103,7 +107,7 @@ namespace Native::Persons
     void HurtPerson(ScriptMachine& m, EngineState& engine, ScriptObject& person, const std::function<void(const Members&)>& tell);
     // Function 472: goes to the child with a name.
     void PlayChild(ScriptMachine& m, EngineState& engine, ScriptObject& branch, const char16_t* child, float seconds, bool anew);
-    void TakeSequences(ScriptMachine& m, ScriptObject& tree, int32_t child); // function 540, character_stays.cpp
+    void TakeSequences(ScriptMachine& m, const EngineState& state, ScriptObject& tree, int32_t child); // function 540, character_stays.cpp
     void StopIgnoring(ScriptMachine& m, ScriptObject& mesh, const ScriptObject& actor); // function 696, 82A98850: it is in the way of a mesh again
     // One of the animations below a child, but not the last one again if there are others; the lists above it go there. Null if there is none.
     enum class Choice
@@ -147,6 +151,7 @@ namespace Native::Persons
     NATIVE_ACT(Hide)
     NATIVE_ACT(PickUp) // character_items.cpp
     NATIVE_ACT(Damage) // character_harm.cpp
+    NATIVE_ACT(Death) // character_deaths.cpp
     NATIVE_ACT(Attack) // character_attack.cpp
     NATIVE_ACT(Door) // character_doors.cpp
     NATIVE_ACT(CloseCombat) // character_contests.cpp
@@ -162,6 +167,9 @@ namespace Native::Persons
     void TickDrop(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickPickUp(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickDamage(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    void TickDeath(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    // 82BD0170: somebody who is on the ground does not get up any more. `action`: what struck them down, or null.
+    void DieLying(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& person, ScriptObject* action);
     void TickAttack(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickDoorState(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickCloseCombat(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
@@ -177,6 +185,7 @@ namespace Native::Persons
     bool AttackMayBegin(ScriptMachine& m, ScriptObject& action);
     void TickTrajectory(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void PoseOfTrajectory(ScriptMachine& m, EngineState& engine, ScriptObject& state, Pose& pose); // function 312: once the pose of its stage is made
+    void DieOnPath(ScriptMachine& m, EngineState& engine, ScriptObject& state); // function 396
     uint32_t TrajectoryForbids(ScriptMachine& m, ScriptObject& state);
     void TickRide(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TickFire(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);

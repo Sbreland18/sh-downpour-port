@@ -658,7 +658,7 @@ namespace Native
             if (bool& blended = Field<bool>(m, c, u"bHasHadPhysicsBlendedIn"); Field<ScriptObject*>(m, c, u"PhysicsAssetInstance") && !blended && state.ticking && state.ticked_late)
             {
                 if (Field<bool>(m, c, u"bRecentlyRendered") || Field<bool>(m, c, u"bUpdateSkelWhenNotRendered"))
-                    BlendBones(m, c);
+                    BlendBones(m, state, c);
                 blended = true;
             }
         }

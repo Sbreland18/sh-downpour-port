@@ -1013,7 +1013,7 @@ namespace Native
             else if (is(u"Engine.AnimNodeRandom"))
                 TickRandom(m, state, node, seconds);
             else if (is(u"OurGameAnim.AnimStageNode"))
-                TickStage(m, node, seconds);
+                TickStage(m, state, node, seconds);
             else if (is(u"OurGameAnim.AnimNodeBlendByAngularVelocity"))
                 TickByTurning(m, node, seconds);
             else if (is(u"OurGameAnim.AnimNodeBlendByBalance"))
@@ -1143,7 +1143,7 @@ namespace Native
             if (int32_t& known = Field<int32_t>(m, node, u"NodeInitTag"); known != Field<int32_t>(m, mesh, u"InitTag"))
             {
                 known = Field<int32_t>(m, mesh, u"InitTag");
-                BeginAnyNode(m, node);
+                BeginAnyNode(m, state, node);
             }
         };
         const bool paused = Field<bool>(m, mesh, u"bPauseAnims");

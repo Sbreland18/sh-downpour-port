@@ -171,7 +171,7 @@ namespace Native::Persons
                 if (ScriptObject* node = FirstSequence(m, *tree, child))
                 {
                     if (!Field<ScriptObject*>(m, *node, u"AnimSeq"))
-                        SetSequence(m, *node, Field<ScriptName>(m, *node, u"AnimSeqName")); // function 320
+                        SetSequence(m, engine, *node, Field<ScriptName>(m, *node, u"AnimSeqName")); // function 320
                     loads = Field<ScriptObject*>(m, *node, u"AnimSeq");
                 }
         Flag(m, state, u"bReloadAvailable") = loads;

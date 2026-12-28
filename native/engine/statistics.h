@@ -8,6 +8,8 @@ namespace Native
     ScriptObject* Statistics(ScriptMachine& m, EngineState& state); // 82B960C0; null if there is none
 
     void CountOne(ScriptMachine& m, EngineState& state, const char16_t* what); // 82B96408: it happened once more
+    // 82C1BF78: the same about a person, if those are counted. The class of the person takes the place of a * in the name. `most`: how often at most for each person, or -1.
+    void CountPerson(ScriptMachine& m, EngineState& state, ScriptObject& person, const char16_t* what, int32_t more, int32_t most);
 
     void SetStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name, float value);                // 82B962F0
     float AddToStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name, float more, bool create); // 82B96500; what it is then

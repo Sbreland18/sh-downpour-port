@@ -1,4 +1,5 @@
 #include "pawn_moves.h"
+#include "solid_bodies.h"
 #include "teleport.h"
 #include "scalar_math.h"
 
@@ -528,8 +529,9 @@ namespace Native
         case kWalking: return Walk(m, state, pawn, seconds, turn);
         case kFalling: return Fall(m, state, pawn, seconds, turn);
         case kInterpolating: return Interpolate(m, state, pawn, seconds);
+        case kRigidBody: return MoveWithBody(m, state, pawn, seconds);
         case 5: case 6: case 13: return SetPhysics(m, state, pawn, kNone);
-        default: throw NotWritten("a pawn that swims, flies, climbs or is a solid body");
+        default: throw NotWritten("a pawn that swims, flies, or climbs");
         }
     }
 

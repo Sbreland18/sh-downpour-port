@@ -11,6 +11,7 @@
 #include "components.h"
 #include "player_camera.h"
 #include "player_turn.h"
+#include "ragdolls.h"
 #include "scalar_math.h"
 #include "weapon_animations.h"
 #include "world_checks.h"
@@ -63,15 +64,8 @@ namespace Native::Persons
             }
             const float ahead = MulAdd(at[0][0], way.x, MulAdd(at[0][2], way.z, at[0][1] * way.y)), right = MulAdd(at[1][0], way.x, MulAdd(at[1][2], way.z, at[1][1] * way.y));
             const bool other = blow.Get<uint8_t>(u"m_AttackType") == kFromLeftHand;
-            const char16_t* const* names = nullptr;
-            if (right > 0.0f && right > std::fabs(ahead))
-                names = other ? kFrontRight : kBackRight;
-            else if (right < 0.0f && -right > std::fabs(ahead))
-                names = other ? kBackLeft : kFrontLeft;
-            else if (ahead > 0.0f)
-                names = other ? kFrontRight : kFrontLeft;
-            else
-                names = other ? kBackRight : kBackLeft;
+            const char16_t* const* const all[] = { kFrontLeft, kFrontRight, kBackLeft, kBackRight };
+            const char16_t* const* const names = all[SideOfBlow(ahead, right, other)];
             return ChildNamed(m, tree, Named(m, names[strength == -1 ? Strength(m, blow) : strength]), false);
         }
 
@@ -113,12 +107,6 @@ namespace Native::Persons
                     return false;
             }
             return true;
-        }
-
-        void KnockOut(ScriptMachine& m, ScriptObject& state) // 82BD0170
-        {
-            if (!Field<bool>(m, state, u"bPawnKilled"))
-                throw NotWritten("a blow after which somebody does not get up");
         }
 
         // The next of the numbers by which blows are chosen: 30 that are thought up when the game starts, 82BC2FD0, one after the other
@@ -196,7 +184,7 @@ namespace Native::Persons
             {
                 if (Field<bool>(m, *action, u"bPermanentKnockDown"))
                 {
-                    KnockOut(m, state);
+                    DieLying(m, engine, state, person, action);
                     Field<bool>(m, *action, u"bHasBeenHandled") = true;
                     return false;
                 }
@@ -250,6 +238,34 @@ namespace Native::Persons
         }
     }
 
+    size_t SideOfBlow(float ahead, float right, bool from_left_hand)
+    {
+        constexpr size_t kFrontLeft = 0, kFrontRight = 1, kBackLeft = 2, kBackRight = 3;
+        if (right > 0.0f && right > std::fabs(ahead))
+            return from_left_hand ? kFrontRight : kBackRight;
+        if (right < 0.0f && -right > std::fabs(ahead))
+            return from_left_hand ? kBackLeft : kFrontLeft;
+        if (ahead > 0.0f)
+            return from_left_hand ? kFrontRight : kFrontLeft;
+        return from_left_hand ? kBackRight : kBackLeft;
+    }
+
+    bool TurnTowards(ScriptMachine& m, EngineState& engine, ScriptObject& person, const Vector& to, float seconds, bool ahead_first)
+    {
+        const auto at = ActorToWorld(m, person).m;
+        const float angle = float(Atan2(MulAdd(to.z, at[1][2], MulAdd(to.x, at[1][0], to.y * at[1][1])), MulAdd(to.x, at[0][0], MulAdd(to.y, at[0][1], to.z * at[0][2]))));
+        const float time = float(double(std::fabs(angle) * 0.3f) * 0x1.45f306dc9c883p-2); // half a turn in 0.3 seconds
+        if (!(seconds < time))
+            return TurnTo(m, engine, person, ToRotator(to)), true;
+        const float part = seconds / time * angle, y = float(Sin(part)), x = float(Cos(part));
+        const auto along = [&](size_t i) {
+            const float flat = ahead_first ? MulAdd(at[1][i], y, MulAdd(at[0][i], x, at[2][i] * 0.0f)) : MulAdd(at[0][i], x, MulAdd(at[2][i], 0.0f, at[1][i] * y));
+            return MulAdd(at[3][i], 0.0f, flat);
+        };
+        TurnTo(m, engine, person, ToRotator({ along(0), along(1), along(2) }));
+        return false;
+    }
+
     ScriptObject* ChooseOne(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& tree, int32_t child, Choice how)
     {
         if (child < 0 || child >= Children(m, tree).Count())
@@ -267,7 +283,7 @@ namespace Native::Persons
             const int32_t at = (first + i) % count;
             ScriptObject& one = *all[size_t(at)];
             if (!Field<ScriptObject*>(m, one, u"AnimSeq"))
-                SetSequence(m, one, Field<ScriptName>(m, one, u"AnimSeqName"));
+                SetSequence(m, engine, one, Field<ScriptName>(m, one, u"AnimSeqName"));
             if (Field<ScriptObject*>(m, one, u"AnimSeq"))
                 chosen = &one, index = at;
             if (chosen && (last_child != child || last_node != index))
@@ -347,25 +363,8 @@ namespace Native::Persons
             ScriptObject& tree = TreeOf(m, state);
             SetRate(m, tree, Showing(m, tree), rate);
         }
-        if (bool& turns = Field<bool>(m, state, u"bRotatePawn"))
-        {
-            ScriptObject& person = *who.person;
-            const auto at = ActorToWorld(m, person).m;
-            const Vector& to = Field<Vector>(m, state, u"RotateDirection");
-            const float angle = float(Atan2(MulAdd(to.z, at[1][2], MulAdd(to.x, at[1][0], to.y * at[1][1])), MulAdd(to.x, at[0][0], MulAdd(to.y, at[0][1], to.z * at[0][2]))));
-            const float time = float(double(std::fabs(angle) * 0.3f) * 0x1.45f306dc9c883p-2); // half a turn in 0.3 seconds
-            if (seconds < time)
-            {
-                const float part = seconds / time * angle, y = float(Sin(part)), x = float(Cos(part));
-                const auto along = [&](size_t i) { return MulAdd(at[3][i], 0.0f, MulAdd(at[0][i], x, MulAdd(at[2][i], 0.0f, at[1][i] * y))); };
-                TurnTo(m, engine, person, ToRotator({ along(0), along(1), along(2) }));
-            }
-            else
-            {
-                turns = false;
-                TurnTo(m, engine, person, ToRotator(to));
-            }
-        }
+        if (bool& turns = Field<bool>(m, state, u"bRotatePawn"); turns && TurnTowards(m, engine, *who.person, Field<Vector>(m, state, u"RotateDirection"), seconds, false))
+            turns = false;
     }
 
     void LeaveDamage(ScriptMachine& m, EngineState&, ScriptObject& state) // 82BCE2E0
@@ -409,7 +408,7 @@ namespace Native::Persons
             if (!person)
                 throw ScriptError("nobody is knocked down");
             Field<bool>(m, *person, u"bBlockActors") = false;
-            SetPawnState(m, *person, kLies, true, nullptr);
+            LieDown(m, engine, *person);
             Field<bool>(m, state, u"bInKnockdown") = true;
             return;
         }
@@ -420,7 +419,11 @@ namespace Native::Persons
                 return;
             }
         if (IsOneOf(m, branch, child, { u"Death" }))
-            throw NotWritten("somebody who falls down like a doll"); // 82BB05C8
+        {
+            if (ScriptObject* mesh = TitleMesh(m, Field<ScriptObject*>(m, stage, u"SkelComponent")))
+                LoosenDoll(m, engine, *mesh);
+            Over(m, state) = false;
+        }
     }
 
     bool DamageTakes(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* given) // 82BCE908
@@ -573,6 +576,6 @@ namespace Native::Persons
         if (!who)
             throw ScriptError("nobody falls down");
         if (!HasRoomToLie(m, engine, *who.person))
-            KnockOut(m, state);
+            DieLying(m, engine, state, *who.person, HarmOf(m, ActionOf(m, *who.stage)));
     }
 }

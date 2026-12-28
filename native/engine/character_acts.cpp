@@ -61,7 +61,7 @@ namespace Native
             }
         }
 
-        float LongestBelow(ScriptMachine& m, ScriptObject& branch, int32_t child)
+        float LongestBelow(ScriptMachine& m, const EngineState& state, ScriptObject& branch, int32_t child)
         {
             constexpr double kNone = 0x1.5798ee2308c3ap-27;
             float longest = 0.0f;
@@ -70,7 +70,7 @@ namespace Native
                 if (!one || !Is(m, *one, u"Engine.AnimNodeSequence"))
                     continue;
                 if (!Field<ScriptObject*>(m, *one, u"AnimSeq"))
-                    SetSequence(m, *one, Field<ScriptName>(m, *one, u"AnimSeqName")); // function 320
+                    SetSequence(m, state, *one, Field<ScriptName>(m, *one, u"AnimSeqName")); // function 320
                 ScriptObject* const sequence = Field<ScriptObject*>(m, *one, u"AnimSeq");
                 if (!sequence)
                     continue;
@@ -130,7 +130,7 @@ namespace Native
                     falling = true;
                 }
                 const int32_t child = ChildNamed(m, *tree, ByDepth(m, fall, person, u"BeforeImpactFast", u"BeforeImpactMedium", u"BeforeImpactSlow"), false);
-                if (const float time = child != -1 ? LongestBelow(m, *tree, child) : 0.0f; time > 0.0f)
+                if (const float time = child != -1 ? LongestBelow(m, state, *tree, child) : 0.0f; time > 0.0f)
                 {
                     // Whether they will have met something by the end of that animation
                     const auto& place = Field<Matrix>(m, *who.mesh, u"LocalToWorld").m[3];

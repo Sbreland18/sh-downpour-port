@@ -1,13 +1,15 @@
 // Characters who are hit, attack, open doors, and hold each other, with people made here (no game data). The comparison with the original is
 // native/parity/script_test.cpp.
 
-#include "character_states_people.h"
+#include "solid_people.h"
+
+#include "statistics.h"
 
 namespace
 {
-    struct Fights : People
+    struct Fights : Solids
     {
-        using People::People;
+        using Solids::Solids;
 
         // Hit, knocked down and standing up
         static constexpr const char16_t* kBlows[] = { u"Hit Front From Left Soft", u"Hit Front From Right Soft", u"Hit Back From Left Soft", u"Hit Back From Right Soft", u"Hit Front From Left Medium", u"Hit Front From Right Medium", u"Hit Back From Left Medium", u"Hit Back From Right Medium",
@@ -270,9 +272,11 @@ namespace
                     ScriptObject &harm = blow(3, kAhead), &by = make(u"SHGame.SHPlayerPawn");
                     in(by, u"Controller") = &make(by_player ? u"SHGame.SHPlayerController" : u"Engine.PlayerController"), about(harm).Get<ScriptObject*>(u"m_Instigator") = &by, count(harm, u"m_Status") = how;
                     put(*v.a.p->person, u"m_ActiveActions", &make(u"SHGame.PawnActionStand")), put(*v.a.p->person, u"m_ActiveActions", &harm), yes(*v.a.p->person, u"m_CountIntoStatistics") = counts;
-                    return fails([&] { ends(*v.a.p, *v.a.p->body, v.hits, child_of(u"Hit Front From Left Superstrong")); }, "counting whom");
+                    ScriptObject &game = *(in(*v.a.p->info, u"Game") = &make(u"SHGame.SHGameInfo")), &stats = *(in(game, u"GameStats") = &make(u"SHGame.GameStats"));
+                    ends(*v.a.p, *v.a.p->body, v.hits, child_of(u"Hit Front From Left Superstrong"));
+                    return NumberOf(machine, stats, name(u"enemy.incapacitatednotkilled.SHPlayerPawn")) == 1;
                 };
-                Expect(count_them(true, 2, true) && !count_them(false, 2, true) && !count_them(true, 1, true) && !count_them(true, 2, false), "the game counts them, which is not written yet");
+                Expect(count_them(true, 2, true) && !count_them(false, 2, true) && !count_them(true, 1, true) && !count_them(true, 2, false), "the game counts them");
             }
 
             // Where there is no room to lie
@@ -293,7 +297,10 @@ namespace
                     Expect(shows(v, u"Hit Front From Left Strong") && !yes(*v.state, u"bKnockdownSequence"), "on uneven ground they stay on their feet");
                 }
                 Victim unchecked = beside({ 25, 0, 10 }, false, true), away = beside({ 40, 0, 10 }, false);
-                Expect(yes(*unchecked.state, u"bKnockdownSequence") && yes(*away.state, u"bKnockdownSequence") && fails([&] { beside({ 25, 0, 10 }, true); }, "a blow after which"), "unless nobody looks, or it is further away; a last blow is not written yet");
+                Expect(yes(*unchecked.state, u"bKnockdownSequence") && yes(*away.state, u"bKnockdownSequence") && !yes(*away.state, u"bPawnKilled"), "unless nobody looks, or it is further away");
+                Victim last = beside({ 25, 0, 10 }, true);
+                const ScriptArray& asked = list(*last.a.p->person, u"m_NewActions");
+                Expect(yes(*last.state, u"bPawnKilled") && asked.count == 1 && yes(*first_of(asked), u"bKill"), "a last blow kills them where they would have to lie");
             }
 
             // What else is asked of them
@@ -346,7 +353,8 @@ namespace
                 Victim v = victim();
                 Person& p = *v.a.p;
                 hit(v, blow(0, kAhead));
-                Expect(fails([&] { ends(p, *p.body, v.hits, child_of(u"Death")); }, "like a doll") && fails([&] { Persons::DamageTakes(machine, p.state, *v.state, nullptr); }, "is asked to do nothing"), "falling down dead is not written yet");
+                ends(p, *p.body, v.hits, child_of(u"Death"));
+                Expect(!stops(v) && fails([&] { Persons::DamageTakes(machine, p.state, *v.state, nullptr); }, "is asked to do nothing"), "the end of a death is not the end of a blow");
             }
         }
 
@@ -1006,7 +1014,7 @@ namespace
                 Visitor v = visitor();
                 Person& p = *v.a.p;
                 const bool opens = std::u16string_view(cls).ends_with(u"Open");
-                PlayOnBranch(machine, p.state, *v.hands.node, 0, 0, true, true, false), TickStage(machine, *p.arms, 0.1f);
+                PlayOnBranch(machine, p.state, *v.hands.node, 0, 0, true, true, false), TickStage(machine, p.state, *p.arms, 0.1f);
                 byte(*v.door, u"LockState") = locked ? 0 : 1, byte(*p.mesh, u"RootMotionMode") = byte(*p.mesh, u"RootMotionRotationMode") = 9, yes(*p.mesh, u"bIsLooking") = true, in(*v.state, u"PreviousCameraMode") = v.usual, yes(*v.state, u"bUpdatePeeking") = true;
                 ScriptObject& action = visits(v, cls, uint8_t(type));
                 const bool taken = ask(p, action) == ActionStatus::Busy && on_way(*p.body) == v.state;
@@ -1299,7 +1307,7 @@ namespace
             }
         }
 
-        auto first_of(const ScriptArray& a) { return reinterpret_cast<ScriptObject**>(a.data)[0]; }
+        ScriptObject* first_of(const ScriptArray& a) { return reinterpret_cast<ScriptObject**>(a.data)[0]; }
         static constexpr const char16_t* kHoldWays[] = { u"Grab", u"GrabBiteProgress", u"GrabBiteSuccess", u"GrabBiteFail" };
         enum : int32_t { kGrab, kProgress, kSuccess, kFail };
 
@@ -1516,7 +1524,17 @@ namespace
                 const bool dies = death && yes(*death, u"bKill") && in(*death, u"Outer") == own.person && about(*death).Get<ScriptObject*>(u"m_Instigator") == own.person && about(*death).Get<int32_t>(u"m_Damage") == 77 && Near(about(*death).Get<Vector>(u"m_Location"), { 3, 2, 1 });
                 Expect(lost && dies && done(f.own) && status(*f.action) == ActionStatus::Done, "or does not, and dies of it");
                 Fight g = stopped(0, 1);
-                Expect(fails([&] { hears(g.own, kSuccess); }, "like a doll"), "being thrown is not written yet");
+                Person& thrown = *g.own.a.p;
+                with_bones(thrown), solid(thrown).SetGravity({}), Field<Rotator>(machine, *g.own.camera, u"Rotation") = { 0, 16384, 0 };
+                vector(*g.action, u"CloseCombatEndImpulse") = { 100, 200, 300 };
+                hears(g.own, kSuccess);
+                const Vector v = solid(thrown).VelocityOf(body(thrown, 0));
+                Expect(free(thrown) && byte(*thrown.person, u"Physics") == 10 && list(*thrown.person, u"m_NewActions").count == 1 && v.y > 0 && Near(v.x / v.y, -2, 0.01f) && Near(v.z / v.y, 3, 0.01f), "or is thrown away, as the player sees it");
+                Fight unseen = stopped(0, 1);
+                Person& other = *unseen.own.a.p;
+                with_bones(other), solid(other).SetGravity({}), in(*other.person, u"Controller") = nullptr, vector(*unseen.action, u"CloseCombatEndImpulse") = { 100, 0, 0 };
+                hears(unseen.own, kSuccess);
+                Expect(solid(other).VelocityOf(body(other, 0)).x > 0 && Near(solid(other).VelocityOf(body(other, 0)).y, 0), "or as it is");
             }
             {
                 Fight f = pushing();

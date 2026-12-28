@@ -8,6 +8,8 @@
 #include "character_states.h"
 #include "components.h"
 #include "poses.h"
+#include "ragdolls.h"
+#include "solid_joints.h"
 #include "sequences.h"
 #include "solid_bodies.h"
 #include "tree_copies.h"
@@ -299,17 +301,17 @@ namespace Native
         if (int32_t& tag = Field<int32_t>(m, node, u"NodeInitTag"); tag != Field<int32_t>(m, *mesh, u"InitTag"))
         {
             tag = Field<int32_t>(m, *mesh, u"InitTag");
-            BeginAnyNode(m, node);
+            BeginAnyNode(m, state, node);
         }
         Field<int32_t>(m, node, u"SearchTag") = state.search;
     }
 
-    void BeginAnyNode(ScriptMachine& m, ScriptObject& node)
+    void BeginAnyNode(ScriptMachine& m, const EngineState& state, ScriptObject& node)
     {
         if (Is(m, node, u"Engine.AnimNodeAimOffset") || Is(m, node, u"Engine.AnimNodeSequenceBlendBase")) // 824F3338, 824E8570
             throw NotWritten("the beginning of a node with aiming or several animations");
         if (Is(m, node, u"Engine.AnimNodeSequence")) // 824E4550
-            SetSequence(m, node, Field<ScriptName>(m, node, u"AnimSeqName"));
+            SetSequence(m, state, node, Field<ScriptName>(m, node, u"AnimSeqName"));
     }
 
     void TickMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, float seconds)
@@ -337,8 +339,8 @@ namespace Native
             UpdateLooking(m, state, c);
         }
         TickAnimatedMesh(m, state, c, seconds, true);
-        if (body && Field<uint8_t>(m, *owner, u"Physics") == 10 && Field<ScriptObject*>(m, c, u"PhysicsAssetInstance"))
-            throw NotWritten("a body that falls by its joints"); // 82BAFD68
+        if (body && Field<uint8_t>(m, *owner, u"Physics") == 10)
+            FollowAnimation(m, state, c);
         for (int32_t i = 0; i < Field<ScriptArray>(m, c, u"MeshesToTick").count; i++)
             if (ScriptObject* one = reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, c, u"MeshesToTick").data)[i]; one && Field<ScriptObject*>(m, *one, u"Owner"))
                 TickAnimatedMesh(m, state, *one, seconds, false);
@@ -503,13 +505,8 @@ namespace Native
         apart = near_enough > 0.0f && (Field<float>(m, c, u"MaxDistanceFactor") < near_enough || (!seen && !Field<bool>(m, c, u"bUpdateSkelWhenNotRendered")));
         if (apart != was_apart)
             SetBlockBodies(m, state, c, Field<bool>(m, c, u"BlockRigidBody"));
-        if (ScriptObject* solid = Field<ScriptObject*>(m, c, u"PhysicsAssetInstance"); solid && Field<bool>(m, c, u"bUpdateJointsFromAnimation")) // 82778A10
-        {
-            const ScriptArray& joints = Field<ScriptArray>(m, *solid, u"Constraints");
-            for (int32_t i = 0; i < joints.count; i++)
-                if (ScriptObject* one = reinterpret_cast<ScriptObject**>(joints.data)[i]; one && (Field<bool>(m, *one, u"bSwingPositionDrive") || Field<bool>(m, *one, u"bTwistPositionDrive")))
-                    throw NotWritten("joints that follow an animation");
-        }
+        if (Field<ScriptObject*>(m, c, u"PhysicsAssetInstance") && Field<bool>(m, c, u"bUpdateJointsFromAnimation"))
+            LeadJoints(m, state, c);
         if (Field<int32_t>(m, c, u"LowUpdateFrameRate") > 0)
             throw NotWritten("a mesh that moves its bones less often");
         if (int32_t& known = Field<int32_t>(m, c, u"bRequiredBonesUpToDate"); !known)

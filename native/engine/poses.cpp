@@ -1,6 +1,7 @@
 #include "poses.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Native
 {
@@ -113,9 +114,10 @@ namespace Native
         }
 
         // The beginning of 8270AF70: whether something moves this bone besides the animations.
-        void RefuseControls(ScriptMachine& m, ScriptObject& c, ScriptObject& tree, uint8_t bone, bool seen)
+        // `after`: only those that wait until solid bodies have moved the bones, and otherwise only the others
+        void RefuseControls(ScriptMachine& m, ScriptObject& c, ScriptObject& tree, uint8_t bone, bool seen, bool after = false)
         {
-            const Bones places = Read(m, c, u"SkelControlIndex");
+            const Bones places = Read(m, c, after ? u"PostPhysSkelControlIndex" : u"SkelControlIndex");
             if (places.empty() || places.at(bone) == 255)
                 return;
             const ScriptArray& lists = Field<ScriptArray>(m, tree, u"SkelControlLists");
@@ -127,7 +129,8 @@ namespace Native
                 float strength = Field<float>(m, *one, u"ControlStrength");
                 if (Field<bool>(m, *one, u"bControlledByAnimMetada"))
                     strength *= Field<float>(m, *one, u"AnimMetadataWeight");
-                if ((!has_bodies || !Field<bool>(m, *one, u"bPostPhysicsController")) && (seen || !Field<bool>(m, *one, u"bIgnoreWhenNotRendered")) &&
+                const bool waits = Field<bool>(m, *one, u"bPostPhysicsController");
+                if ((after ? waits : !has_bodies || !waits) && (seen || !Field<bool>(m, *one, u"bIgnoreWhenNotRendered")) &&
                     Field<int32_t>(m, c, u"PredictedLODLevel") < Field<int32_t>(m, *one, u"IgnoreAtOrAboveLOD") && strength > 0x1.4f8b58p-17f)
                     throw NotWritten("something that moves a bone besides the animations");
             }
@@ -250,6 +253,92 @@ namespace Native
             local[bone] = skeleton.rest.at(bone);
     }
 
+    // The tree whose controls may move bones of a mesh now, or null
+    static ScriptObject* Controls(ScriptMachine& m, const EngineState& state, ScriptObject& c, bool& seen)
+    {
+        seen = state.playing && Field<float>(m, *state.levels[0].actors[0], u"TimeSeconds") - Field<float>(m, c, u"LastRenderTime") < 1.0f;
+        ScriptObject* const tree = TreeOf(m, c);
+        const bool none = tree && (Field<int32_t>(m, c, u"bIgnoreControllers") || (state.playing && Field<bool>(m, c, u"bIgnoreControllersWhenNotRendered") && !seen));
+        return none ? nullptr : tree;
+    }
+
+    // By which a turn becomes one of length 1; what has no length stays as it is
+    static float OneOver(const Quaternion& q)
+    {
+        const float square = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+        return square > 0.0f ? 1.0f / std::sqrt(square) : 1.0f;
+    }
+
+    Matrix BoneInAnimation(ScriptMachine& m, const EngineState& state, ScriptObject& c, int32_t bone)
+    {
+        const Skeleton& skeleton = SkeletonOf(state, Field<ScriptObject*>(m, c, u"SkeletalMesh"));
+        const BoneAtom* const local = Atoms(m, c, u"LocalAtoms", skeleton.bones.size());
+        const auto matrix = [&](int32_t i) { return ToMatrix(local[i].turn, local[i].place, local[i].scale); };
+        Matrix r = matrix(bone);
+        while (bone)
+            bone = skeleton.parents.at(size_t(bone)), r = r * matrix(bone);
+        return r;
+    }
+
+    void ComposeWithPlaces(ScriptMachine& m, const EngineState& state, ScriptObject& c, float scale, const std::function<std::optional<PlacedBone>(uint8_t bone)>& known)
+    {
+        const Skeleton& skeleton = SkeletonOf(state, Field<ScriptObject*>(m, c, u"SkeletalMesh"));
+        const size_t count = skeleton.bones.size();
+        BoneAtom *local = Atoms(m, c, u"LocalAtoms", count), *space = Atoms(m, c, u"SpaceBases", count);
+        bool seen = false;
+        ScriptObject* const tree = Controls(m, state, c, seen);
+        Matrix mesh = Field<Matrix>(m, c, u"LocalToWorld");
+        mesh.NormalizeAxes();
+        const BoneAtom whole{ ToQuaternion(mesh), { mesh.m[3][0], mesh.m[3][1], mesh.m[3][2] }, 1.0f };
+        // Where bones are in the world: at the places that are known, and the others from the bones that carry them
+        std::vector<std::optional<BoneAtom>> world(count);
+        const auto in_world = [&](size_t bone) -> const BoneAtom& {
+            std::vector<size_t> way;
+            for (size_t i = bone; !world[i]; i = size_t(skeleton.parents.at(i)))
+            {
+                way.push_back(i);
+                if (!i)
+                    break;
+            }
+            while (!way.empty())
+            {
+                const size_t i = way.back();
+                way.pop_back();
+                BoneAtom own = local[i];
+                own.place = { own.place.x * scale, own.place.y * scale, own.place.z * scale };
+                world[i] = Carried(i ? *world[size_t(skeleton.parents.at(i))] : whole, own);
+            }
+            return *world[bone];
+        };
+        for (const uint8_t bone : Read(m, c, u"RequiredBones"))
+        {
+            if (const std::optional<PlacedBone> at = known(bone))
+            {
+                const BoneAtom by = bone ? in_world(size_t(skeleton.parents.at(bone))) : whole;
+                world[bone] = BoneAtom{ at->turn, at->place, 1.0f };
+                const Quaternion back{ -by.turn.x, -by.turn.y, -by.turn.z, by.turn.w };
+                const float shrink = by.scale > 0.0f || by.scale < 0.0f ? 1.0f / by.scale : 0.0f;
+                Vector place = Turned(back, Vector{ at->place.x - by.place.x, at->place.y - by.place.y, at->place.z - by.place.z });
+                const float units = shrink / scale;
+                place = { place.x * units, place.y * units, place.z * units };
+                Quaternion turn = Turned(back, at->turn);
+                const float even = OneOver(turn);
+                turn = { turn.x * even, turn.y * even, turn.z * even, turn.w * even };
+
+                BoneAtom& own = local[bone];
+                const float w = at->weight, rest = 1.0f - w;
+                own.place = { own.place.x + w * (place.x - own.place.x), own.place.y + w * (place.y - own.place.y), own.place.z + w * (place.z - own.place.z) };
+                const float sign = own.turn.x * turn.x + own.turn.y * turn.y + own.turn.z * turn.z + own.turn.w * turn.w >= 0.0f ? rest : -rest;
+                Quaternion mixed{ own.turn.x * sign + turn.x * w, own.turn.y * sign + turn.y * w, own.turn.z * sign + turn.z * w, own.turn.w * sign + turn.w * w };
+                const float size = OneOver(mixed);
+                own.turn = { mixed.x * size, mixed.y * size, mixed.z * size, mixed.w * size };
+            }
+            space[bone] = bone ? Carried(space[skeleton.parents.at(bone)], local[bone]) : local[0];
+            if (tree)
+                RefuseControls(m, c, *tree, bone, seen, true);
+        }
+    }
+
     void ComposePose(ScriptMachine& m, const EngineState& state, ScriptObject& c)
     {
         ScriptObject* mesh = Field<ScriptObject*>(m, c, u"SkeletalMesh");
@@ -261,10 +350,8 @@ namespace Native
             Write(m, c, u"ComposeOrderedRequiredBones", InOrder(m, state, c, Read(m, c, u"RequiredBones")));
             again = false;
         }
-        const bool seen = state.playing && Field<float>(m, *state.levels[0].actors[0], u"TimeSeconds") - Field<float>(m, c, u"LastRenderTime") < 1.0f;
-        ScriptObject* tree = TreeOf(m, c);
-        if (tree && (Field<int32_t>(m, c, u"bIgnoreControllers") || (state.playing && Field<bool>(m, c, u"bIgnoreControllersWhenNotRendered") && !seen)))
-            tree = nullptr;
+        bool seen = false;
+        ScriptObject* const tree = Controls(m, state, c, seen);
         const size_t count = skeleton.bones.size();
         BoneAtom *local = Atoms(m, c, u"LocalAtoms", count), *placed = Atoms(m, c, u"SpaceBases", count);
         const Bones visible = Read(m, c, u"BoneVisibility");

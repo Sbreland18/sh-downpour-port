@@ -386,19 +386,20 @@ namespace Native
         word = on ? word | 1u << (which & 31) : word & ~(1u << (which & 31));
         const ObjectVariable& data = *body.type->by_name.at({ m.World().Names().Index(u"m_PawnStateData"), 0 });
         reinterpret_cast<ScriptObject**>(body.data + data.offset)[which] = on ? what : nullptr;
+    }
 
-        // Whom the player knocks down is counted.
+    void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& body)
+    {
         constexpr uint32_t kLies = 11;
         constexpr int32_t kBusy = 2; // of an action
-        if (!on || which != kLies)
-            return;
+        SetPawnState(m, body, kLies, true, nullptr);
         const ScriptArray& actions = Field<ScriptArray>(m, body, u"m_ActiveActions");
         for (int32_t i = 0; i < actions.count; i++)
             if (ScriptObject* harm = As(m, At(actions, i), u"SHGame.PawnActionDamage"); harm && Field<int32_t>(m, *harm, u"m_Status") == kBusy)
             {
                 ScriptObject* const by = As(m, Inside(m, *harm, u"m_PawnDamageInfo").Get<ScriptObject*>(u"m_Instigator"), u"SHGame.SHPawn");
-                if (by && As(m, Field<ScriptObject*>(m, *by, u"Controller"), u"SHGame.SHPlayerController") && Field<bool>(m, body, u"m_CountIntoStatistics"))
-                    throw NotWritten("counting whom the player knocks down"); // 82C1BF78
+                if (by && As(m, Field<ScriptObject*>(m, *by, u"Controller"), u"SHGame.SHPlayerController"))
+                    CountPerson(m, state, body, u"enemy.incapacitatednotkilled.*", 1, 1);
                 break;
             }
     }

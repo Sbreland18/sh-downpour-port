@@ -3,6 +3,7 @@
 #include "aims.h"
 #include "films.h"
 #include "poses.h"
+#include "ragdolls.h"
 #include "scalar_math.h"
 #include "sequences.h"
 #include "sounds.h"
@@ -545,7 +546,7 @@ namespace Native
         }
 
         // 82B4C210: looks at the bone of someone who dies, from where the player's camera was
-        void BeginDeath(ScriptMachine& m, ScriptObject& mode)
+        void BeginDeath(ScriptMachine& m, EngineState& state, ScriptObject& mode)
         {
             ScriptObject& camera = CameraOf(m, mode);
             ScriptObject* const pawn = Field<ScriptObject*>(m, mode, u"Pawn") = PawnOf(m, camera);
@@ -553,9 +554,12 @@ namespace Native
             if (pawn) // 82B4C7A0
             {
                 ScriptObject* mesh = Field<ScriptObject*>(m, *pawn, u"Mesh");
-                if (mesh && Field<ScriptObject*>(m, *mesh, u"PhysicsAssetInstance") && Field<ScriptName>(m, mode, u"BoneName") != ScriptName{})
-                    throw NotWritten("where the solid body of a bone is");
-                body = ActorToWorld(m, *pawn);
+                const ScriptName name = Field<ScriptName>(m, mode, u"BoneName");
+                ScriptObject* const bone = mesh && name != ScriptName{} ? BodyOfBone(m, *mesh, name) : nullptr;
+                const SolidWorld::Id solid = bone ? BodyOf(m, state, bone) : 0;
+                if (bone && !solid)
+                    throw ScriptError("a bone without its solid body");
+                body = bone ? state.solid->world.PlaceOf(solid) : ActorToWorld(m, *pawn);
             }
             const Vector bone = Field<Vector>(m, mode, u"BoneLocation") = Origin(body);
             const Vector pivot = FromPlayer(Field<Matrix>(m, camera, u"PawnMatrix"), Field<Vector>(m, mode, u"PivotLocation"));
@@ -686,7 +690,7 @@ namespace Native
                 }
             }
             else if (Is(m, mode, u"SHGame.CameraModeDeath"))
-                BeginDeath(m, mode);
+                BeginDeath(m, state, mode);
             else if (Is(m, mode, u"SHGame.CameraModeDoorExt"))
                 BeginAtDoor(m, state, mode);
             else if (Is(m, mode, u"SHGame.CameraModeLinked")) // 82B4CFD8

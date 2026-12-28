@@ -141,7 +141,8 @@ namespace
             hears(h, info(8)), yes(*h.state, u"bDoNotCheckKnockdown") = false;
             vector(*p.person, u"Location").z = 42.19f;
             thing(p, u"Engine.Actor", { 25, 0, 10 }, 8, 10);
-            Expect(fails([&] { hears(h, info(8)); }, "does not get up"), "without room they stay down, which is not written yet");
+            hears(h, info(8));
+            Expect(yes(*h.state, u"bPawnKilled") && list(*p.person, u"m_NewActions").count == 1 && yes(*reinterpret_cast<ScriptObject**>(list(*p.person, u"m_NewActions").data)[0], u"bKill"), "without room they die");
             in(*h.state, u"m_AnimStageNode") = nullptr;
             Expect(fails([&] { hears(h, info(8)); }, "nobody falls"), "somebody has to");
         }

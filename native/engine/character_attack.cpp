@@ -746,7 +746,7 @@ namespace Native::Persons
             if (bool& keeps = Field<bool>(m, *node, u"bIgnoreAnimSetsUpdate"); keeps)
             {
                 keeps = false;
-                SetSequence(m, *node, Field<ScriptName>(m, *node, u"AnimSeqName"));
+                SetSequence(m, engine, *node, Field<ScriptName>(m, *node, u"AnimSeqName"));
             }
         Field<Vector>(m, *who.person, u"Velocity") = Field<Vector>(m, *who.person, u"Acceleration") = {};
         if (ScriptObject* attack = Standard(m, ActionOf(m, *who.stage)); attack && TypeOf(m, *attack) == kThrow && Flag(m, state, u"bWeaponLost"))

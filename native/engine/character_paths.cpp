@@ -302,10 +302,10 @@ namespace Native::Persons
 
         int32_t Find(ScriptMachine& m, ScriptObject& tree, const char16_t* name) { return ChildNamed(m, tree, Named(m, name), false); }
         ScriptObject* SequenceOf(ScriptMachine& m, ScriptObject& tree, const char16_t* child) { return FirstSequence(m, tree, Find(m, tree, child)); }
-        bool HasAnimation(ScriptMachine& m, ScriptObject& node) // it looks for it now, if it did not have it before
+        bool HasAnimation(ScriptMachine& m, const EngineState& state, ScriptObject& node) // it looks for it now, if it did not have it before
         {
             if (!Field<ScriptObject*>(m, node, u"AnimSeq"))
-                SetSequence(m, node, Field<ScriptName>(m, node, u"AnimSeqName")); // function 320
+                SetSequence(m, state, node, Field<ScriptName>(m, node, u"AnimSeqName")); // function 320
             return Field<ScriptObject*>(m, node, u"AnimSeq") != nullptr;
         }
 
@@ -414,7 +414,7 @@ namespace Native::Persons
             }
             PhaseOf(m, state) = kThere;
             float seconds = 0.0f;
-            if (ScriptObject* node = FirstSequence(m, tree, child); node && HasAnimation(m, *node))
+            if (ScriptObject* node = FirstSequence(m, tree, child); node && HasAnimation(m, engine, *node))
             {
                 Flag(m, person, u"bBlockActors") = Flag(m, person, u"bCollideWorld") = false;
                 const Vector& at = Field<Vector>(m, person, u"Location");
@@ -741,7 +741,7 @@ namespace Native::Persons
         {
             if (ScriptObject* tree = BranchNamed(m, stage, Named(m, u"Trajectory")))
                 for (int32_t i = 0; i < Children(m, *tree).Count(); i++)
-                    TakeSequences(m, *tree, i);
+                    TakeSequences(m, engine, *tree, i);
             ResizeArray(ElementOf(m, state, u"AnimSets"), sets, 0);
         }
         RightHandDoes(m, engine, stage, false);
@@ -810,6 +810,22 @@ namespace Native::Persons
         Begin(m, StageOf(m, state), *action);
         PhaseOf(m, state) = kLeaves;
         return true;
+    }
+
+    void DieOnPath(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BEC6A8
+    {
+        uint8_t& phase = PhaseOf(m, state);
+        if (phase == kFalls)
+            return;
+        ScriptObject* const tree = TreeOf(m, state);
+        if (!tree)
+            throw ScriptError("somebody dies on a path without animations for it");
+        const int32_t death = Find(m, *tree, u"Death");
+        ScriptObject* const node = FirstSequence(m, *tree, death);
+        if (!node || !HasAnimation(m, engine, *node))
+            return;
+        PlayOnBranch(m, engine, *tree, death, kPlainStep, true, true, false);
+        phase = kDies;
     }
 
     uint32_t TrajectoryForbids(ScriptMachine& m, ScriptObject& state) // 82BEC780

@@ -226,7 +226,7 @@ namespace Native::Persons
             for (ScriptObject* node : ShownSequences(m, tree))
             {
                 if (!Field<ScriptObject*>(m, *node, u"AnimSeq"))
-                    SetSequence(m, *node, Field<ScriptName>(m, *node, u"AnimSeqName")); // function 320
+                    SetSequence(m, engine, *node, Field<ScriptName>(m, *node, u"AnimSeqName")); // function 320
                 if (ScriptObject* sequence = Field<ScriptObject*>(m, *node, u"AnimSeq"))
                     if (const float length = Field<float>(m, *sequence, u"SequenceLength"); double(length) > 0x1.5798ee2308c3ap-27)
                         Hold(m, engine, *node, length * part, true);
@@ -435,7 +435,7 @@ namespace Native::Persons
             const ScriptName name = Named(m, Flag(m, state, u"bFront") ? u"DoorFrontFinish" : u"DoorBackFinish");
             if (Plays(m, engine, tree(), name, kSoon, false))
             {
-                const float time = LongestBelow(m, tree(), ChildNamed(m, tree(), name, false));
+                const float time = LongestBelow(m, engine, tree(), ChildNamed(m, tree(), name, false));
                 if (camera)
                     CameraGoesBack(m, engine, state, *camera, time);
                 phase = kGoesIn;

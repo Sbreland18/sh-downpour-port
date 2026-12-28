@@ -17,7 +17,8 @@ namespace Native
 
     // 82C1A738, 82C1A808 (functions 1300 and 1304): somebody gets into one of 64 states, with what belongs to it, or out of it.
     bool HasPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which); // 82C1A710
-    void SetPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what);
+    void SetPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what); // 82C1A738; for the state of those who lie on the ground:
+    void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& body); // which also counts whom the player knocks down
 
     void RegisterPlayerTurns(ScriptMachine& machine, EngineState& state); // what the scripts of a turn ask for
 }

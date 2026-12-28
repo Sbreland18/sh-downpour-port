@@ -236,6 +236,7 @@ namespace Native
         std::shared_ptr<Particles> particles{}; // of every Engine.ParticleSystemComponent; made when the first one starts
         std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>> marks_on; // of a component: the marks that lie on it (PrimitiveComponent.DecalList)
         int32_t marks_made = 10000; // counts the marks, so that a newer one lies on top. 0x8374560C
+        std::unordered_map<const ScriptObject*, std::map<ScriptName, int32_t>> counted; // of an SHGame.SHPawn: how often each statistic counted it (m_Statistics)
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 

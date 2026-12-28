@@ -57,7 +57,7 @@ namespace Native::Persons
             ScriptObject* const node = FirstSequence(m, *tree, child);
             if (!node)
                 return false;
-            SetSequence(m, *node, name);
+            SetSequence(m, state, *node, name);
             if (!Field<ScriptObject*>(m, *node, u"AnimSeq"))
                 return false;
             PlayOnBranch(m, state, *tree, child, 0.1f, true, false, false);
@@ -172,7 +172,7 @@ namespace Native::Persons
                 return;
             plays = all.front();
             if (!Field<ScriptObject*>(m, *plays, u"AnimSeq"))
-                SetSequence(m, *plays, Field<ScriptName>(m, *plays, u"AnimSeqName"));
+                SetSequence(m, engine, *plays, Field<ScriptName>(m, *plays, u"AnimSeqName"));
             if (!Field<ScriptObject*>(m, *plays, u"AnimSeq"))
                 return;
             from = ToldAt(m, *plays, kFrom, 0.0f), to = ToldAt(m, *plays, kTo, 0.0f);

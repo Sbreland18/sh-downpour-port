@@ -303,8 +303,8 @@ namespace
                 Expect(!now(*p) && ask(*p, stop) == ActionStatus::Done && now(*p) == p->stand && !yes(*p->mesh, u"bStopStates"), "and gives it back");
                 tick(*p), RestartStates(machine, p->state, *p->mesh);
                 Expect(now(*p) == p->stand && in(*p->body, u"m_PreviousState") == p->move && !in(*p->body, u"m_ActiveAction"), "from the beginning again");
-                in(*p->body, u"m_ActiveState") = &make(u"SHGame.AnimStateDeath");
-                Expect(fails([&] { tick(*p); }, "in an AnimStateDeath"), "other states are refused");
+                in(*p->body, u"m_ActiveState") = &make(u"SHGame.AnimStateTurn");
+                Expect(fails([&] { tick(*p); }, "in an AnimStateTurn"), "other states are refused");
             }
         }
 
@@ -526,7 +526,7 @@ namespace
                     InsertInArray(ElementOf(machine, *p->mesh, u"AnimTickWeightsArray"), list(*p->mesh, u"AnimTickWeightsArray"), 0, 1);
                 real(*p->body, u"NodeTotalWeight") = real(*p->arms, u"NodeTotalWeight") = 1;
                 const auto play = [&](ScriptObject& branch, int32_t child, float seconds, bool anew = true, bool exact = false) { PlayOnBranch(machine, p->state, branch, child, seconds, true, anew, exact); };
-                const auto turn = [&](ScriptObject& stage, float seconds) { TickStage(machine, stage, seconds); };
+                const auto turn = [&](ScriptObject& stage, float seconds) { TickStage(machine, p->state, stage, seconds); };
                 const auto weight = [&](ScriptObject& o, int32_t i) -> float& { return at(o, u"Children", i).Get<float>(u"Weight"); };
                 const auto active = [&](ScriptObject& stage) { return list(stage, u"ActiveChild").count; };
                 const auto entry = [&](ScriptObject& stage, int32_t i, const char16_t* n) -> float& { return at(stage, u"ActiveChild", i).Get<float>(n); };
@@ -881,7 +881,7 @@ namespace
                 Actor b = changer(u"");
                 ask(*b.p, change(nullptr));
                 Actor c = changer(u"Axe");
-                PlayOnBranch(machine, c.p->state, *c.p->stands, 0, 0, true, true, false), TickStage(machine, *c.p->body, 0.1f), real(*c.body, u"DelayTime2Go") = 3, count(*c.body, u"DelayTick2Go") = 3, ask(*c.p, change(nullptr));
+                PlayOnBranch(machine, c.p->state, *c.p->stands, 0, 0, true, true, false), TickStage(machine, c.p->state, *c.p->body, 0.1f), real(*c.body, u"DelayTime2Go") = 3, count(*c.body, u"DelayTick2Go") = 3, ask(*c.p, change(nullptr));
                 Expect(now(*a.p) == a.p->rest && now(*b.p) == b.p->rest && now(*c.p) == c.p->rest && named(*c.p->mesh, u"ActualWeaponName") == ScriptName{}, "the same again, nothing for nothing, or something put away while standing: at once");
             }
             for (const int how : { 0, 1, 2 })
