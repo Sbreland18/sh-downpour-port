@@ -7,6 +7,7 @@
 #include "animation_stages.h"
 #include "animation_trees.h"
 #include "animations.h"
+#include "gadgets.h"
 #include "player_camera.h"
 #include "poses.h"
 #include "scalar_math.h"
@@ -306,8 +307,14 @@ namespace Native::Persons
         }
         else if (is(u"SHGame.PawnActionSwitchFlashLight"))
         {
-            if (Is(m, person, u"SHGame.SHPlayerPawn"))
-                throw NotWritten("a lamp that somebody switches"); // 82C25728
+            if (Is(m, person, u"SHGame.SHPlayerPawn")) // 82C25728
+            {
+                const bool in_hand = SwitchLampOf(m, engine, person, Field<uint8_t>(m, action, u"SwitchType"));
+                Field<bool>(m, state, u"bFlashlightInHand") = in_hand;
+                // It takes until the arm that holds it is up, or down.
+                if (ScriptObject* const held = in_hand ? As(m, Held(m, person), u"SHGame.SHInventory_Gadget") : nullptr; held && (IsGadgetOn(m, *held) || Field<bool>(m, *mesh, u"bIsAiming")))
+                    Over(m, state) = false;
+            }
         }
         else if (is(u"SHGame.PawnActionSwapItem"))
         {

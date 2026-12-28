@@ -2,6 +2,7 @@
 #include "player_turn.h"
 
 #include "blows.h"
+#include "gadgets.h"
 #include "input_hints.h"
 #include "level_steps.h"
 #include "player_camera.h"
@@ -461,7 +462,7 @@ namespace Native
         }
 
         // 82AF1590, function 296
-        void FinishHands(ScriptMachine& m, const EngineState& state, ScriptObject& hands)
+        void FinishHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, float seconds)
         {
             ScriptObject* const body = m.Use(Field<ScriptObject*>(m, hands, u"m_Pawn"));
             ScriptObject* const bag = m.Use(Field<ScriptObject*>(m, hands, u"m_InvManager"));
@@ -484,27 +485,9 @@ namespace Native
                 ScriptObject* const thing = m.Use(InList(m, *bag, u"m_Slots", slots, i).Get<ScriptObject*>(u"m_Item"));
                 if (!thing)
                     throw ScriptError("a place in the bag without a thing");
-                for (const char16_t* busy : { u"SHGame.SHInventory_GadgetFlashUV", u"SHGame.SHInventory_GadgetLighter", u"SHGame.SHInventory_GadgetRecorder", u"SHGame.SHInventory_GadgetWalkieTalkie", u"SHGame.SHInventory_WeaponFlashlight" })
-                    if (Is(m, *thing, busy)) // 82B02DB0, 82B04830, 82B05328, 82B05AA8, 82AFE090
-                        throw NotWritten("lights and radios in the bag, each frame");
+                if (IsGadget(m, *thing))
+                    TickGadget(m, state, *thing, seconds);
             }
-        }
-
-        // 82C25A88: whether somebody has a lamp, in the first hand or the bag
-        bool HasLamp(ScriptMachine& m, ScriptObject& body)
-        {
-            const auto lamp = [&](ScriptObject* thing) { return thing && Is(m, *m.Use(thing), u"SHGame.SHInventory_GadgetFlashUV"); };
-            if (ScriptObject* hands = m.Use(Field<ScriptObject*>(m, body, u"m_InventoryController")))
-                if (const ScriptArray& points = Field<ScriptArray>(m, *hands, u"m_AttachPoints"); points.count > 0 && lamp(InList(m, *hands, u"m_AttachPoints", points, 0).Get<ScriptObject*>(u"m_Item")))
-                    return true;
-            if (ScriptObject* bag = m.Use(Field<ScriptObject*>(m, body, u"m_InventoryManager")))
-            {
-                const ScriptArray& slots = Field<ScriptArray>(m, *bag, u"m_Slots");
-                for (int32_t i = 0; i < slots.count; i++)
-                    if (lamp(InList(m, *bag, u"m_Slots", slots, i).Get<ScriptObject*>(u"m_Item")))
-                        return true;
-            }
-            return false;
         }
 
         // 82AE4BA8, function 284 of the mark in the middle of the picture
@@ -883,9 +866,19 @@ namespace Native
                 {
                     ScriptObject* const player = PlayerCameraOf(m, state) ? m.Use(Field<ScriptObject*>(m, *PlayerCameraOf(m, state), u"PCOwner")) : nullptr;
                     ScriptObject* const body = player ? As(m, m.Use(Field<ScriptObject*>(m, *player, u"Pawn")), u"SHGame.SHPlayerPawn") : nullptr;
-                    if (body && HasLamp(m, *body))
-                        throw NotWritten("a lamp that shines into the camera");
-                    show(u"MaterialInstance1", u"codeFlashlightIntensity", 0.0f);
+                    bool in_hand = false;
+                    ScriptObject* const lamp = body ? LampOf(m, *body, in_hand) : nullptr;
+                    float bright = 0.0f;
+                    if (lamp && Field<bool>(m, *lamp, u"m_Enabled") && Field<bool>(m, *lamp, u"GlowOn"))
+                    {
+                        const Matrix at = FrontOfLamp(m, state, *lamp);
+                        const Vector shines = Persons::Ahead(at.ToRotator()), eyes = ViewpointOf(m, *player).at;
+                        Vector way{ eyes.x - at.m[3][0], eyes.y - at.m[3][1], eyes.z - at.m[3][2] };
+                        way.Normalize();
+                        if (const double into = MulAdd(way.x, shines.x, MulAdd(shines.z, way.z, shines.y * way.y)); into > 0.9)
+                            bright = float((into - 0.9) * f(u"FlashlightPostProcessStrength") * 10.0);
+                    }
+                    show(u"MaterialInstance1", u"codeFlashlightIntensity", bright);
                 }
                 else if (!Is(m, *one, u"SHGame.PlayerPostProcessAddUber") && !Is(m, *one, u"SHGame.PlayerPostProcessDeath")) // 82A0BD40
                     throw NotWritten("another picture effect");
@@ -1112,7 +1105,7 @@ namespace Native
             call.Return(volume);
         });
         machine.Register(u"SHGame.SHInventoryController.PreProcessActions", [&state](NativeCall& call) { TickHands(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B8C010
-        machine.Register(u"SHGame.SHInventoryController.PostProcessActions", [&state](NativeCall& call) { FinishHands(call.machine, state, *call.self); });                              // 82B58490
+        machine.Register(u"SHGame.SHInventoryController.PostProcessActions", [&state](NativeCall& call) { FinishHands(call.machine, state, *call.self, call.Get<float>(0)); });                        // 82B58490
         machine.Register(u"SHGame.SHInteractionManager.Update", [&state](NativeCall& call) { UpdateReach(call.machine, state, *call.self); }); // 82B12EC8
         machine.Register(u"SHGame.SHPlayerPostProcess.Tick", [&state](NativeCall& call) { TickPictures(call.machine, state, *call.self); }); // 82B8C010
         machine.Register(u"SHGame.SHPlayerPawn.UpdateChaseMaterialInstances", [&state](NativeCall& call) { FadeAway(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B89328

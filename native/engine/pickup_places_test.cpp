@@ -161,8 +161,8 @@ namespace
             in(gadget, u"m_ZGadgetClass") = kind(u"SHGame.SHInventory_Gadget");
             Expect(none && is(made(gadget), u"SHGame.SHInventory_Gadget"), "gadgets");
             yes(gadget, u"m_ZSpawnEnabled") = true;
-            Expect(fails([&] { made(gadget); }, "that is on"), "not yet those that are on"), yes(gadget, u"m_ZSpawnEnabled") = false, in(gadget, u"m_ZGadgetClass") = kind(u"SHGame.SHInventory_GadgetLighter");
-            Expect(fails([&] { made(gadget); }, "lamps"), "or have more to them");
+            Expect(yes(*made(gadget), u"m_Enabled"), "some are on"), yes(gadget, u"m_ZSpawnEnabled") = false, in(gadget, u"m_ZGadgetClass") = kind(u"SHGame.SHInventory_GadgetLighter");
+            Expect(fails([&] { made(gadget); }, "without something that it needs"), "a lighter needs its parts");
 
             ScriptObject& first_aid = place(l, u"SHGame.SHPickupFactory_Medikit", kThing, definition);
             const bool no_kit = !made(first_aid);

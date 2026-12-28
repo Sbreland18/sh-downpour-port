@@ -46,6 +46,7 @@ namespace Native
             Bones,    // a mesh with bones
             Effect,   // of particles
             Decal,    // a mark on what others are made of
+            Flare,    // of a lens that looks into a light
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
         bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark; }
@@ -65,6 +66,8 @@ namespace Native
                     return Kind::Picture;
             if (IsExactly(m, c, u"Engine.ParticleSystemComponent"))
                 return Kind::Effect;
+            if (IsExactly(m, c, u"Engine.LensFlareComponent"))
+                return Kind::Flare;
             if (Is(m, c, u"Engine.DecalComponent"))
             {
                 if (Field<bool>(m, c, u"bStaticDecal") || Field<ScriptArray>(m, c, u"StaticReceivers").count > 0)
@@ -450,6 +453,15 @@ namespace Native
                 now = MeasureEffect(m, state, c);
             else if (kind == Kind::Decal)
                 now = std::bit_cast<MeshBounds>(MeasureMark(m, c));
+            else if (kind == Kind::Flare) // 828E65D0
+            {
+                if (ScriptObject* const of = m.Use(Field<ScriptObject*>(m, c, u"Template")); of && Field<bool>(m, *of, u"bUseFixedRelativeBoundingBox"))
+                {
+                    const Members box = Inside(m, *of, u"FixedRelativeBoundingBox");
+                    box.Get<uint8_t>(u"IsValid") = 1;
+                    now = MeasureBox(box, Field<Matrix>(m, c, u"LocalToWorld"));
+                }
+            }
             else if (kind == Kind::Bones)
             {
                 if (!MeasureBones(m, state, c, now))
@@ -546,6 +558,8 @@ namespace Native
                 throw NotWritten("a component with fog of its own");
             if (kind == Kind::Decal)
                 BeforeMarkEnters(m, c);
+            if (kind == Kind::Flare) // 828E6598
+                FillFlare(m, c, false);
 
             const Members channels = Inside(m, c, u"LightingChannels");
             const auto other_channels = [&] {
@@ -827,6 +841,30 @@ namespace Native
         {
             now = hidden;
             MarkComponent(m, state, c, Change::Everything);
+        }
+    }
+
+    void FillFlare(ScriptMachine& m, ScriptObject& flare, bool again)
+    {
+        ScriptArray& all = Field<ScriptArray>(m, flare, u"Materials");
+        const ObjectVariable& element = ElementOf(m, flare, u"Materials");
+        if (again)
+            RemoveFromArray(element, all, 0, all.count);
+        ScriptObject* const of = m.Use(Field<ScriptObject*>(m, flare, u"Template"));
+        if (!of || all.count > 0)
+            return;
+        const ScriptArray& others = Field<ScriptArray>(m, *of, u"Reflections");
+        for (int32_t i = -1; i < others.count; i++) // -1: the light itself
+        {
+            InsertInArray(element, all, all.count, 1);
+            const Members from = i < 0 ? Inside(m, *of, u"SourceElement") : InList(m, *of, u"Reflections", others, i);
+            const ScriptArray& theirs = from.Get<ScriptArray>(u"LFMaterials");
+            if (!from.Get<bool>(u"bIsEnabled") || theirs.count <= 0)
+                continue;
+            const Members to = InList(m, flare, u"Materials", all, all.count - 1);
+            ScriptArray& own = to.Get<ScriptArray>(u"ElementMaterials");
+            InsertInArray(to.ElementOf(u"ElementMaterials"), own, 0, theirs.count);
+            std::copy_n(reinterpret_cast<ScriptObject**>(theirs.data), theirs.count, reinterpret_cast<ScriptObject**>(own.data));
         }
     }
 

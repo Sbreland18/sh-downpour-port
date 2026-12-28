@@ -5,6 +5,7 @@
 #include "reach.h"
 #include "teleport.h"
 #include "components.h"
+#include "gadgets.h"
 #include "scalar_math.h"
 #include "slides.h"
 #include "sequences.h"
@@ -148,17 +149,7 @@ namespace Native
                         throw ScriptError("a place in a bag with nothing in it");
                     if (Field<int32_t>(m, *thing, u"m_AttachPointIndex") == -1 && !(Field<bool>(m, *thing, u"m_InHolster") && all))
                         continue;
-                    for (const char16_t* cls : { u"SHGame.SHInventory_GadgetFlashUV", u"SHGame.SHInventory_GadgetLighter", u"SHGame.SHInventory_WeaponFlashlight" }) // 82B037C8, 82B04E30, 82AFF100
-                        if (Is(m, *thing, cls))
-                            throw NotWritten("showing or hiding a lamp that a person carries");
-                    ScriptObject* mesh = Field<ScriptObject*>(m, *thing, u"m_Mesh");
-                    if (!mesh)
-                        throw ScriptError("a thing in a hand without a mesh");
-                    if (bool& hidden = Field<bool>(m, *mesh, u"HiddenGame"); hidden == shows)
-                    {
-                        hidden = !shows;
-                        MarkComponent(m, state, *mesh, Change::Everything);
-                    }
+                    ShowItem(m, state, *thing, shows);
                 }
             }
             FireIf(m, op, 0);

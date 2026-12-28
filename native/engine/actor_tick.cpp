@@ -1,6 +1,7 @@
 // What time does to an actor: its Tick event, the code of its state and what that waits for, its timers, and its end.
 
 #include "components.h"
+#include "gadgets.h"
 #include "marks.h"
 #include "particles.h"
 #include "doors.h"
@@ -310,10 +311,8 @@ namespace Native
             ScriptObject* const item = m.Use(Field<ScriptObject*>(m, actor, u"m_Item"));
             if (!item)
                 throw ScriptError("a pickup without a thing");
-            for (const char16_t* busy : { u"SHGame.SHInventory_GadgetFlashUV", u"SHGame.SHInventory_GadgetFlashlight", u"SHGame.SHInventory_GadgetUVLight", u"SHGame.SHInventory_GadgetLighter", u"SHGame.SHInventory_GadgetRecorder",
-                                          u"SHGame.SHInventory_GadgetWalkieTalkie", u"SHGame.SHInventory_WeaponFlashlight" }) // their functions 320
-                if (Is(m, *item, busy))
-                    throw NotWritten("a light or a radio that lies in the level");
+            if (IsGadget(m, *item))
+                TickGadget(m, state, *item, seconds); // function 320
         }
         if (Is(m, actor, u"GameFramework.GamePlayerController")) // 82948618
         {

@@ -41,11 +41,11 @@ namespace
             ScriptObject &lamp = make(u"SHGame.SHInventory_GadgetFlashUV"), &bright = make(u"SHGame.SHInventory_WeaponFlashlight");
             Holder other = holder();
             yes(*other.bag, u"m_InformController") = false, stow(other, lamp);
-            const bool gadget = fails([&] { PutInBag(machine, p.state, other.bag, &axe); }, "a gadget");
+            const bool gadget = PutInBag(machine, p.state, other.bag, &axe) >= 0;
             slot(other, 0).Get<ScriptObject*>(u"m_Item") = &bright;
-            const bool torch = fails([&] { PutInBag(machine, p.state, other.bag, &axe); }, "a gadget");
+            const bool torch = fails([&] { PutInBag(machine, p.state, other.bag, &axe); }, "a map or riddle");
             slot(other, 0).Get<ScriptObject*>(u"m_Item") = nullptr;
-            Expect(gadget && torch && fails([&] { PutInBag(machine, p.state, other.bag, &axe); }, "without something"), "gadgets are not there yet");
+            Expect(gadget && torch && fails([&] { PutInBag(machine, p.state, other.bag, &axe); }, "without something"), "a gadget may lie there, a lamp on a weapon not yet");
         }
 
         void Leaving()
@@ -266,8 +266,8 @@ namespace
             in(*(in(action, u"m_Desc") = &make(u"SHGame.SHInteraction")), u"m_Target") = p.person;
             TouchFound(machine, p.state, *h.hands, action);
             Expect(hangs(h, next) == u"RightHand" && in(next, u"m_Owner") == p.person && hand(h, 0).Get<int32_t>(u"m_Flags") == 4, "a hand closes around it first");
-            in(action, u"m_Item") = &make(u"SHGame.SHInventory_GadgetLighter"), in(*in(action, u"m_Item"), u"m_Definition") = in(axe, u"m_Definition");
-            Expect(fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "a gadget"), "gadgets come later");
+            in(action, u"m_Item") = &make(u"SHGame.SHInventory_Mystery"), in(*in(action, u"m_Item"), u"m_Definition") = in(axe, u"m_Definition");
+            Expect(fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "a map or riddle"), "riddles come later");
         }
 
         void Guns() // a gun like one that is there
@@ -503,9 +503,9 @@ namespace
             d.p().state.levels[0].graphs.clear();
             return count(event, u"TriggerCount") == 1;
         }
-        auto lamp_of(const char16_t* id) -> ScriptObject&
+        auto gadget(const char16_t* id) -> ScriptObject&
         {
-            ScriptObject& one = thing_called(id, u"SHGame.SHInventory_GadgetFlashUV");
+            ScriptObject& one = thing_called(id, u"SHGame.SHInventory_Gadget");
             in(one, u"m_Mesh") = &form(), count(one, u"m_AttachPointIndex") = -1;
             return one;
         }
@@ -718,12 +718,13 @@ namespace
             }
             Doer d = doer();
             ScriptObject &one = kit(u"kit"), &axe = weapon(u"hatchet"), &found = make(u"SHGame.PawnActionPickUp");
-            in(found, u"m_Item") = &lamp_of(u"new");
-            Expect(fails([&] { KeepFound(machine, d.p().state, *d.h.hands, found); }, "a gadget that comes") && slots(d.h) == 0, "lamps do not come into the bag yet");
+            ScriptObject& torch = gadget(u"new");
+            in(found, u"m_Item") = &torch, KeepFound(machine, d.p().state, *d.h.hands, found);
+            Expect(slots(d.h) == 1 && in(torch, u"m_Owner") == d.p().person && count(torch, u"m_AttachPointIndex") == -1 && counted(d, u"items.pickedup.gadget") == 1, "a gadget comes into the bag, and is counted");
             for (ScriptObject* thing : { &one, &axe })
                 Inside(machine, *in(*thing, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture") = &one;
             yes(*d.h.bag, u"m_InformController") = true, PutInBag(machine, d.p().state, d.h.bag, &axe, true);
-            Expect(slots(d.h) == 1 && fails([&] { PutInBag(machine, d.p().state, d.h.bag, &one, true); }, "the picture of"), "pictures of new things are not there yet");
+            Expect(slots(d.h) == 2 && fails([&] { PutInBag(machine, d.p().state, d.h.bag, &one, true); }, "the picture of"), "pictures of new things are not there yet");
         }
 
         auto uses(const char16_t* how, std::initializer_list<int32_t> which) -> ScriptObject&
@@ -750,14 +751,16 @@ namespace
             Expect(results(uses(u"Use", { 1, 0 }), 1) && heard(d, hears) && news(d.h) == 1 && slot(d.h, 1).Get<int32_t>(u"m_Amount") == 1 && holds(*d.kept, u"kit") == 1, "a medikit is used");
             Expect(results(uses(u"Use", { 5 }), -1) && results(uses(u"Use", { -1 }), -1) && results(uses(u"Use", {}), -1) && news(d.h) == 1 && slots(d.h) == 2, "but nothing that is not there");
             Expect(results(uses(u"Look", { 0, 1 }), 1) && results(uses(u"Look", { 0, -1 }), -1) && fails([&] { asks(d, uses(u"Look", {})); }, "with nothing"), "the last one is what they chose");
-            stow(d.h, lamp_of(u"lamp")), hand(d.h, 1).Get<ScriptObject*>(u"m_Item") = &lamp_of(u"other");
-            Expect(fails([&] { asks(d, uses(u"Use", { 2 })); }, "a gadget that comes") && slots(d.h) == 3, "nor used up");
+            ScriptObject &lamp = gadget(u"lamp"), &other = gadget(u"other"), &next = gadget(u"new");
+            stow(d.h, lamp), hand(d.h, 1).Get<ScriptObject*>(u"m_Item") = &other;
             ScriptObject& found = make(u"SHGame.PawnActionPickUp");
-            in(found, u"m_Item") = &lamp_of(u"new");
-            Expect(fails([&] { PutAway(machine, p.state, *d.h.hands, 1, false); }, "a gadget that comes") && fails([&] { KeepFound(machine, p.state, *d.h.hands, found); }, "a gadget that comes") && slots(d.h) == 3, "nor found and put away");
-            Expect(fails([&] { asks(d, uses(u"Switch_on", { 2 })); }, "that somebody switches") && fails([&] { asks(d, uses(u"Switch_off", { 2 })); }, "that somebody switches") && results(uses(u"Switch_on", { 1 }), 1) && results(uses(u"Switch_off", { 9 }), 9) &&
+            in(found, u"m_Item") = &next, yes(other, u"m_InHolster") = true;
+            PutAway(machine, p.state, *d.h.hands, 1, false), KeepFound(machine, p.state, *d.h.hands, found);
+            Expect(slots(d.h) == 4 && !hand(d.h, 1).Get<ScriptObject*>(u"m_Item") && count(other, u"m_AttachPointIndex") == -1 && !yes(other, u"m_InHolster"), "gadgets are found and put away");
+            const bool on = results(uses(u"Switch_on", { 2 }), 2) && yes(lamp, u"m_Enabled"), off = results(uses(u"Switch_off", { 2 }), 2) && !yes(lamp, u"m_Enabled");
+            Expect(on && off && results(uses(u"Switch_on", { 1 }), 1) && results(uses(u"Switch_off", { 9 }), 9) &&
                        results(uses(u"Look", { 2 }), 2) && results(uses(u"Switch_on", { -1 }), -1),
-                   "lamps are not switched yet");
+                   "and switched in the bag");
 
             // The bag closes with it
             const auto closes = [&](bool well) {

@@ -2,6 +2,7 @@
 
 #include "ai_orders.h"
 #include "components.h"
+#include "gadgets.h"
 #include "doors.h"
 #include "level_steps.h"
 #include "player_camera.h"
@@ -43,30 +44,6 @@ namespace Native
         bool IsInRange(const Members& range, const Vector& what, const Vector& eye, const Vector& ahead, bool flat)
         {
             return Native::IsInRange({ range.Get<float>(u"m_1stDistXY"), range.Get<float>(u"m_1stDefAngle"), range.Get<float>(u"m_2ndDistXY"), range.Get<float>(u"m_2ndDefAngle"), range.Get<float>(u"m_MaxDistZ") }, what, eye, ahead, flat);
-        }
-
-        // 82C25A88: the player's lamp for traces, and whether it is in the hand
-        ScriptObject* LampOf(ScriptMachine& m, ScriptObject& player, bool& in_hand)
-        {
-            const auto lamp = [&](ScriptObject* thing) { return As(m, thing, u"SHGame.SHInventory_GadgetFlashUV"); };
-            if (ScriptObject* hands = Field<ScriptObject*>(m, player, u"m_InventoryController"))
-            {
-                const ScriptArray& held = Field<ScriptArray>(m, *hands, u"m_AttachPoints");
-                if (held.count > 0)
-                    if (ScriptObject* one = lamp(InList(m, *hands, u"m_AttachPoints", held, 0).Get<ScriptObject*>(u"m_Item")))
-                    {
-                        in_hand = true;
-                        return one;
-                    }
-            }
-            if (ScriptObject* bag = Field<ScriptObject*>(m, player, u"m_InventoryManager"))
-            {
-                const ScriptArray& slots = Field<ScriptArray>(m, *bag, u"m_Slots");
-                for (int32_t i = 0; i < slots.count; i++)
-                    if (ScriptObject* one = lamp(InList(m, *bag, u"m_Slots", slots, i).Get<ScriptObject*>(u"m_Item")))
-                        return one;
-            }
-            return nullptr;
         }
 
         // 82B026B8, 82712090: where the lamp's light comes from. Without a mark for it on the mesh that is nowhere.

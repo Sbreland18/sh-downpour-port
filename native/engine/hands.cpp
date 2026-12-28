@@ -5,6 +5,7 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "gadgets.h"
 #include "offers.h"
 #include "pickups.h"
 #include "player_animations.h"
@@ -56,7 +57,7 @@ namespace Native
             ScriptObject& kind = Needed(m.Use(Inside(m, SpecOf(m, weapon), u"m_10Basic").Get<ScriptObject*>(u"m_Definition")));
             return Inside(m, kind, u"m_XFire").Get<bool>(u"m_Allowed");
         }
-        // What there is besides gadgets, maps and riddles, which do more than these: by what they are counted, and what else has to be the same for two of a kind
+        // What there is besides maps and riddles, which do more than these: by what they are counted, and what else has to be the same for two of a kind
         struct Sort
         {
             const char16_t *cls, *count, *kind;
@@ -64,20 +65,22 @@ namespace Native
         const Sort& SortOf(ScriptMachine& m, ScriptObject& item)
         {
             static constexpr Sort kSorts[] = { { u"SHGame.SHInventory_Weapon", u"items.pickedup.weapon", u"m_WeaponSpec" }, { u"SHGame.SHInventory_Ammo", u"items.pickedup.ammo", u"m_AmmoDef" },
-                                               { u"SHGame.SHInventory_Medikit", u"items.pickedup.medikit", u"m_MedikitDef" }, { u"SHGame.SHInventory_Puzzle", u"items.pickedup.puzzle", nullptr } };
+                                               { u"SHGame.SHInventory_Medikit", u"items.pickedup.medikit", u"m_MedikitDef" }, { u"SHGame.SHInventory_Puzzle", u"items.pickedup.puzzle", nullptr },
+                                               { u"SHGame.SHInventory_Gadget", u"items.pickedup.gadget", nullptr } };
             if (!Is(m, item, u"SHGame.SHInventory_WeaponFlashlight"))
                 for (const Sort& one : kSorts)
                     if (Is(m, item, one.cls))
                         return one;
-            throw NotWritten("a gadget that comes into a hand or the bag, or out of it");
+            throw NotWritten("a map or riddle that comes into a hand or the bag, or out of it");
         }
 
-        // Functions 324 (82AFFD50, 82B00838, 82AFFFF8, 82B00410, 82B00748), 332, 336 and 344 of what is no gadget
+        // Functions 324 (82AFFD50, 82B00838, 82AFFFF8, 82B00410, 82B00748, 82B000F0)
         void BecomesOwn(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& item, bool shows)
         {
             const Sort& sort = SortOf(m, item);
+            const bool gadget = IsGadget(m, item);
             int32_t& flags = Field<int32_t>(m, item, u"m_Flags");
-            if ((shows || !sort.kind) && !(flags & 8))
+            if ((shows || (!sort.kind && !gadget)) && !(flags & 8))
                 CountForPlayer(m, state, &person, sort.count);
             flags |= 8;
             if (shows && !WeaponIn(m, &item) && Inside(m, Part(m, item, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture"))
@@ -90,11 +93,8 @@ namespace Native
             else
                 throw ScriptError("a thing without a shape that a person gets");
             Field<int32_t>(m, item, u"m_AttachPointIndex") = -1, Field<bool>(m, item, u"m_InHolster") = false;
-        }
-        void Placed(ScriptMachine& m, ScriptObject& item, int32_t hand, bool in_holster)
-        {
-            SortOf(m, item);
-            Field<int32_t>(m, item, u"m_AttachPointIndex") = hand, Field<bool>(m, item, u"m_InHolster") = in_holster;
+            if (gadget)
+                GadgetOfPerson(m, state, item, person);
         }
 
         // What the player's mesh and those on it look like when the camera comes close: 82AEFD68, 82C2C8E0
@@ -227,7 +227,7 @@ namespace Native
                 TellOfWeapon(m, state, person, 7, false, nullptr, i);
             }
             Loosen(m, state, person, Field<ScriptObject*>(m, item, u"m_Mesh"));
-            Placed(m, item, -1, false);
+            MoveItem(m, state, item, Goes::Away);
         }
 
         bool IsSame(ScriptMachine& m, ScriptObject& a, ScriptObject& b) // function 312
@@ -328,7 +328,7 @@ namespace Native
                 worn = Holster(m, state, person, item);
             TellsAnimations(m, state, person, IdOf(m, item), true);
             BecomesOwn(m, state, person, item, shows);
-            Placed(m, item, -1, worn);
+            MoveItem(m, state, item, Goes::Bag, -1, worn);
             TellLevel(m, state, hands, 0, item);
         }
 
@@ -351,14 +351,14 @@ namespace Native
             }
             const int32_t i = Field<int32_t>(m, old, u"m_AttachPointIndex");
             if (i == -1)
-                return Placed(m, item, -1, Holster(m, state, person, item));
+                return MoveItem(m, state, item, Goes::Bag, -1, Holster(m, state, person, item));
             const Members hand = Hand(m, hands, i);
             Arms(m, state, hand, now);
             hand.Get<ScriptObject*>(u"m_Item") = &item, hand.Get<ScriptObject*>(u"m_Weapon") = now;
             Fasten(m, state, person, Field<ScriptObject*>(m, item, u"m_Mesh"), hand.Get<ScriptName>(u"m_Socket"), true);
             if (IdOf(m, old) != IdOf(m, item))
                 TellOfWeapon(m, state, person, 7, false, now, i);
-            Placed(m, item, i, false);
+            MoveItem(m, state, item, Goes::Hand, i);
         }
     }
 
@@ -509,7 +509,7 @@ namespace Native
             if (ScriptObject* thing = m.Use(Field<ScriptObject*>(m, *weapon, u"m_Mesh")); thing && Field<bool>(m, hands, u"m_Blocking"))
                 FollowSockets(m, state, *thing, u"SHGame.SHSkeletalMeshSocket_WeaponBreakup", true);
         }
-        Placed(m, *item, i, false);
+        MoveItem(m, state, *item, Goes::Hand, i);
     }
 
     void PutAway(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t i, bool for_now)
@@ -525,7 +525,7 @@ namespace Native
         if (for_now)
             Field<ScriptObject*>(m, Part(m, hands, u"m_InvManager"), u"m_Hidden") = item;
         hand.Get<ScriptObject*>(u"m_Item") = nullptr;
-        Placed(m, *item, -1, worn);
+        MoveItem(m, state, *item, Goes::Bag, -1, worn);
     }
 
     void TellOfWeapon(ScriptMachine& m, const EngineState& state, ScriptObject& person, uint8_t cause, bool other_grasp, ScriptObject* weapon, int32_t hand, ScriptObject* model)
@@ -642,7 +642,7 @@ namespace Native
         TellsAnimations(m, state, person, IdOf(m, *item), false);
         Disarm(m, state, person, hand);
         Loosen(m, state, person, Field<ScriptObject*>(m, *item, u"m_Mesh"));
-        Placed(m, *item, -1, false);
+        MoveItem(m, state, *item, Goes::Away);
         LeaveBag(m, state, hands, *item);
         hand.Get<ScriptObject*>(u"m_Item") = nullptr;
     }
@@ -654,7 +654,7 @@ namespace Native
         if (!item)
             return;
         ScriptObject& person = Owner(m, hands);
-        Placed(m, *item, -1, false);
+        MoveItem(m, state, *item, Goes::Down);
         TellLevel(m, state, hands, 3, *item);
 
         LetGo(m, state, hands, i);
@@ -699,7 +699,7 @@ namespace Native
         TellsAnimations(m, state, person, IdOf(m, *item), false);
         Loosen(m, state, person, Field<ScriptObject*>(m, *item, u"m_Mesh"));
         LeaveBag(m, state, hands, *item);
-        Placed(m, *item, -1, false);
+        MoveItem(m, state, *item, Goes::Down);
         Matrix hand;
         Vector at;
         Rotator turned;
@@ -754,7 +754,9 @@ namespace Native
             BecomesOwn(m, state, person, item, true);
             TellLevel(m, state, hands, 0, item);
             TakeInHand(m, state, hands, i, at);
-            return; // (function 296 of a radio wants to be put away again)
+            if (Is(m, item, u"SHGame.SHInventory_GadgetWalkieTalkie")) // function 296: it does not stay in the hand
+                Field<bool>(m, action, u"m_Unequip") = true;
+            return;
         }
         ScriptObject* const weapon = WeaponIn(m, &item);
         if (weapon && Shoots(m, *weapon))
@@ -769,7 +771,7 @@ namespace Native
         Quietly(m, bag, [&] { return PutInBag(m, state, &bag, &item); });
         const bool worn = Holster(m, state, person, item);
         BecomesOwn(m, state, person, item, true);
-        Placed(m, item, -1, worn);
+        MoveItem(m, state, item, Goes::Bag, -1, worn);
         TellLevel(m, state, hands, 0, item);
     }
 
@@ -968,8 +970,11 @@ namespace Native
                 if (is(u"Reload"))
                     LoadWith(m, state, bag, place(0));
                 else if (is(u"Switch_on") || is(u"Switch_off"))
-                    if (result >= 0 && result < Field<ScriptArray>(m, bag, kSlots).count && As(m, m.Use(Slot(m, bag, result).Get<ScriptObject*>(u"m_Item")), u"SHGame.SHInventory_Gadget"))
-                        throw NotWritten("a gadget that somebody switches");
+                {
+                    ScriptObject* const thing = result >= 0 && result < Field<ScriptArray>(m, bag, kSlots).count ? As(m, m.Use(Slot(m, bag, result).Get<ScriptObject*>(u"m_Item")), u"SHGame.SHInventory_Gadget") : nullptr;
+                    if (thing)
+                        SwitchGadget(m, state, *thing, !Field<bool>(m, *thing, u"m_Enabled"));
+                }
             }
             Finish(m, &action, result != -1);
             Field<int32_t>(m, action, u"m_ResultIndex") = result;

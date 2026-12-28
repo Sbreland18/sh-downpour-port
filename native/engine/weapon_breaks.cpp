@@ -3,6 +3,7 @@
 #include "bone_meshes.h"
 #include "character_parts.h"
 #include "components.h"
+#include "gadgets.h"
 #include "hands.h"
 #include "pickups.h"
 #include "poses.h"
@@ -275,15 +276,20 @@ namespace Native
         }
     }
 
+    void LitBy(ScriptMachine& m, ScriptObject& mesh, std::initializer_list<const char16_t*> channels)
+    {
+        const Members lit = Inside(m, mesh, u"LightingChannels");
+        std::fill_n(lit.Data(), lit.Type().size, std::byte{});
+        for (const char16_t* by : channels)
+            *reinterpret_cast<bool*>(lit.Data() + lit.Type().by_name.at(m.NameFrom(by))->offset) = true;
+    }
+
     ScriptObject& ShowThing(ScriptMachine& m, EngineState& state, ScriptObject& shape, ScriptObject* outer)
     {
         ScriptObject& mesh = *m.MakeObject(m.Program().Find(u"SHGame.SHAnimSkelMeshComponent"), outer ? outer : state.transient, {}, nullptr);
         Field<ScriptObject*>(m, mesh, u"SkeletalMesh") = &shape;
         Field<bool>(m, mesh, u"CastShadow") = Field<bool>(m, mesh, u"bCastDynamicShadow") = Field<bool>(m, mesh, u"bSyncActorLocationToRootRigidBody") = true;
-        const Members lit = Inside(m, mesh, u"LightingChannels"); // function 600 with 0x12000010
-        std::fill_n(lit.Data(), lit.Type().size, std::byte{});
-        for (const char16_t* by : { u"Dynamic", u"Unnamed_1", u"Flashlight" })
-            *reinterpret_cast<bool*>(lit.Data() + lit.Type().by_name.at(m.NameFrom(by))->offset) = true;
+        LitBy(m, mesh, { u"Dynamic", u"Unnamed_1", u"Flashlight" }); // 0x12000010
         for (int32_t i = MaterialCount(m, mesh); i-- > 0;)
         {
             ScriptObject& own = *m.MakeObject(m.Program().Find(u"Engine.MaterialInstanceConstant"), state.transient, {}, nullptr);
@@ -301,11 +307,6 @@ namespace Native
         if (!made)
             return nullptr;
         ScriptObject& one = *made;
-        // Function 316 gets them ready: 82B04E20, 82B04500, 82B04EF0, 82B05980
-        for (const char16_t* kind : { u"SHGame.SHInventory_GadgetFlashUV", u"SHGame.SHInventory_GadgetFlashlight", u"SHGame.SHInventory_GadgetUVLight", u"SHGame.SHInventory_GadgetLighter", u"SHGame.SHInventory_GadgetRecorder",
-                                      u"SHGame.SHInventory_GadgetWalkieTalkie", u"SHGame.SHInventory_WeaponFlashlight" })
-            if (Is(m, one, kind))
-                throw NotWritten("lamps, radios and the like that are made");
         Field<ScriptObject*>(m, one, u"m_Creater") = creater, Field<ScriptObject*>(m, one, u"m_Definition") = definition, Field<ScriptObject*>(m, one, u"m_Owner") = nullptr;
         const Members models = Inside(m, *definition, u"m_ModelAssets");
         ScriptObject& bodies = Needed(m.Use(models.Get<ScriptObject*>(u"m_PhyAsset")));
@@ -329,6 +330,8 @@ namespace Native
         if (!made)
             return nullptr;
         ScriptObject& one = *made;
+        if (Is(m, one, u"SHGame.SHInventory_WeaponFlashlight")) // 82B04E20: no level has one
+            throw NotWritten("a lamp on a weapon");
         Field<ScriptObject*>(m, one, u"m_WeaponSpec") = spec;
         const Members basic = Inside(m, *spec, u"m_10Basic");
         Field<float>(m, one, u"m_Durability") = float(Field<int32_t>(m, Needed(m.Use(basic.Get<ScriptObject*>(u"m_Definition"))), u"m_Durability")) * basic.Get<float>(u"m_DurabilityCoef");
@@ -336,7 +339,13 @@ namespace Native
         return &one;
     }
 
-    ScriptObject* MakeGadget(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, const ScriptObject* cls) { return cls ? MakeThing(m, state, cls->stored, creater, definition) : nullptr; }
+    ScriptObject* MakeGadget(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, const ScriptObject* cls)
+    {
+        ScriptObject* const made = cls ? MakeThing(m, state, cls->stored, creater, definition) : nullptr;
+        if (made)
+            ReadyGadget(m, state, *made);
+        return made;
+    }
 
     ScriptObject* MakeMedicine(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* kit)
     {

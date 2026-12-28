@@ -3,8 +3,10 @@
 
 #include "aims.h"
 #include "blow_hits.h"
+#include "ai_orders.h"
 #include "character_parts.h"
 #include "components.h"
+#include "gadgets.h"
 #include "hands.h"
 #include "level_steps.h"
 #include "light_environments.h"
@@ -16,6 +18,7 @@
 #include "statistics.h"
 #include "teleport.h"
 #include "text.h"
+#include "thinking.h"
 #include "value_text.h"
 #include "weapon_breaks.h"
 
@@ -413,6 +416,69 @@ namespace Native
             FireIf(m, op, 0);
         }
 
+        void SwitchTheirLamp(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82BFC488: the player's lamp for traces
+        {
+            CallTargets(m, state, op);
+            enum Which : uint8_t
+            {
+                kPlain,
+                kUltraviolet,
+                kAny,
+            };
+            const auto which = Field<uint8_t>(m, op, u"LightType");
+            const ScriptArray& targets = Field<ScriptArray>(m, op, u"Targets");
+            ScriptObject* const who = targets.count > 0 ? At(targets, 0) : nullptr;
+            ScriptObject* player = nullptr;
+            if (who)
+            {
+                ScriptObject* const controller = As(m, who, u"Engine.Controller");
+                if (!controller)
+                    throw ScriptError("the lamp of somebody without a controller");
+                player = As(m, m.Use(Field<ScriptObject*>(m, *controller, u"Pawn")), u"SHGame.SHPlayerPawn");
+            }
+            bool in_hand = false;
+            ScriptObject* const lamp = player ? LampOf(m, *player, in_hand) : nullptr;
+            const uint8_t can = lamp ? Field<uint8_t>(m, *lamp, u"LightType") : 0; // the same three
+            const bool plain = can == kPlain || can == kAny, ultraviolet = can == kUltraviolet || can == kAny;
+            if (!lamp || (which == kPlain && !plain) || (which == kUltraviolet && !ultraviolet) || (which == kAny && !plain && !ultraviolet))
+                return FireIf(m, op, 1);
+            const bool sound = Field<bool>(m, op, u"bPlaySwitchSound");
+            if (HasImpulse(m, op, 0))
+                StartFlicker(m, *lamp, Field<float>(m, op, u"FlickerTime"), Field<int32_t>(m, op, u"FlickerFrequency"));
+            else if (HasImpulse(m, op, 1))
+                StopFlicker(m, *lamp);
+            if (HasImpulse(m, op, 2))
+                SwitchLamp(m, state, *lamp, Field<bool>(m, op, u"bForceSwitchOn") || state.lamp_was_on, sound);
+            else if (HasImpulse(m, op, 3))
+                state.lamp_was_on = Field<bool>(m, *lamp, u"m_Enabled"), SwitchLamp(m, state, *lamp, false, sound);
+            const char* const kNot = "Flashlight: lamps are not taken into the hand or put away here";
+            if (HasImpulse(m, op, 4))
+            {
+                if (which != kPlain && which <= kAny)
+                    m.Warn(kNot);
+            }
+            else if (HasImpulse(m, op, 5))
+            {
+                if (which != kPlain && which <= kAny)
+                    m.Warn(kNot);
+                if (in_hand) // 82BF8280
+                {
+                    ScriptObject& request = MakeThought(m, state, u"SHGame.SHAIServiceRequestInput"); // 82BF7060
+                    Field<ScriptName>(m, request, u"m_ID") = m.NameFrom(u"ThrowOrDrop");
+                    Field<std::u16string>(m, request, u"m_Detail").clear();
+                    Inside(m, request, u"m_ContextDependentVariable").Get<ScriptObject*>(u"Object") = nullptr;
+                    GiveOrder(m, *player, request);
+                }
+            }
+            if (HasImpulse(m, op, 6))
+            {
+                const uint8_t shines = Field<uint8_t>(m, *lamp, u"LightState");
+                if (!Field<bool>(m, *lamp, u"m_Enabled") || (which == kPlain && shines != 1) || (which == kUltraviolet && shines != 2))
+                    return FireIf(m, op, 1);
+            }
+            FireIf(m, op, 0);
+        }
+
         void CountCartridges(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82BFC858
         {
             Field<int32_t>(m, op, u"m_Ammo") = 0;
@@ -731,6 +797,7 @@ namespace Native
             FireIf(m, op, 0);
             return true;
         case 0x82BFD670: LayOutWhatIsMissing(m, state, op); return true;
+        case 0x82BFC488: SwitchTheirLamp(m, state, op); return true;
         case 0x82BFBD20: GiveThing(m, state, op); return true;
         case 0x82BFD0A8: PutThingsDown(m, state, op); return true;
         case 0x82BFC858: CountCartridges(m, state, op); return true;

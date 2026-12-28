@@ -153,7 +153,7 @@ namespace
         words.Structure("HandAction", "things: m_Active m_Buffered"), cls("Waiting", anything, "whole: m_Status"), words.Structure("AttachPoint", "one: m_Item m_Weapon m_AttackM m_AttackF"), words.Structure("Slot", "one: m_Item");
         With(m, build, words, "SHInventoryController", anything, "list-HandAction: m_Actions list-AttachPoint: m_AttachPoints one: m_Pawn m_InvManager flag: m_Blocking", { { "PreProcessActions", frame, "" }, { "PostProcessActions", frame, "" } });
         cls("BagOfThings", anything, "list-Slot: m_Slots"), cls("Blow", anything, "one: m_AttackAction m_DmgModel"), cls("Shot", anything, "real: m_LightTime m_Time2Shooting one: m_Light m_Weapon"), cls("ShotLight", anything, "one: Owner flag: bEnabled bAttached bNeedsReattach");
-        const int32_t thing = cls("SHInventory", actor, "one: m_Mesh"), gadget = cls("SHInventory_Gadget", thing, ""), weapon = cls("SHInventory_Weapon", thing, "");
+        const int32_t thing = cls("SHInventory", actor, "one: m_Mesh"), gadget = cls("SHInventory_Gadget", thing, "flag: m_Enabled FireOn bFlicker GlowOn"), weapon = cls("SHInventory_Weapon", thing, "");
         for (const char* n : { "SHInventory_GadgetFlashUV", "SHInventory_GadgetLighter", "SHInventory_GadgetRecorder", "SHInventory_GadgetWalkieTalkie" })
             cls(n, gadget, "");
         cls("SHInventory_WeaponFlashlight", weapon, "");
@@ -532,7 +532,7 @@ int main()
             Inside(machine, body, u"m_PawnState").Get<int32_t>(u"Low") = 4, in(weapon, u"m_Mesh") = &mesh;
             Expect(fails(finish, "Sockets") && yes(hands, u"m_Blocking"), "where a weapon that shows may break is followed"), Inside(machine, body, u"m_PawnState").Get<int32_t>(u"Low") = 0, yes(hands, u"m_Blocking") = false;
             slot.Get<ScriptObject*>(u"m_Item") = &lighter;
-            Expect(fails(finish, "lights and radios"), "and a lighter in the bag"), slot.Get<ScriptObject*>(u"m_Item") = &thing;
+            Expect(fails(finish, "RandomFlickerRemainingTime"), "and a lighter in the bag does something each frame"), slot.Get<ScriptObject*>(u"m_Item") = &thing;
             point.Get<ScriptObject*>(u"m_Item") = nullptr;
             ScriptObject& reach = make(u"SHGame.SHInteractionManager");
             run(reach, u"Update", 1.0f), in(reach, u"m_Pawn") = &body;
@@ -782,9 +782,12 @@ int main()
             const bool dark = seen(lamp, u"codeFlashlightIntensity") == 0;
             ScriptObject*& held = at(hands, u"m_AttachPoints", 0).Get<ScriptObject*>(u"m_Item");
             held = &ultraviolet;
-            const bool in_hand = fails(show, "lamp that shines");
+            yes(ultraviolet, u"m_Enabled") = true, show();
+            const bool unlit = seen(lamp, u"codeFlashlightIntensity") == 0;
+            yes(ultraviolet, u"GlowOn") = true;
+            const bool in_hand = fails(show, "without something that it needs");
             held = nullptr, at(bag, u"m_Slots", 0).Get<ScriptObject*>(u"m_Item") = &ultraviolet;
-            Expect(dark && in_hand && fails(show, "lamp that shines"), "a lamp is refused"), at(bag, u"m_Slots", 0).Get<ScriptObject*>(u"m_Item") = nullptr;
+            Expect(dark && unlit && in_hand && fails(show, "without something that it needs"), "a lamp shines into the camera"), at(bag, u"m_Slots", 0).Get<ScriptObject*>(u"m_Item") = nullptr;
             picture(u"SHGame.PlayerPostProcessDeath", 0), show(), picture(u"SHGame.PlayerPostProcess", 0);
             Expect(fails(show, "another picture"), "others are refused"), at(pictures, u"PlayerPostProcesses", 0).Get<ScriptObject*>(u"PlayerPostProcess") = nullptr;
             Expect(fails(show, "missing"), "and none");

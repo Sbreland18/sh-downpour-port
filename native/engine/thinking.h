@@ -12,6 +12,9 @@ namespace Native
     // Whether two agents stand for the same. 82CBAC18
     bool AreSame(ScriptMachine& m, ScriptObject& a, ScriptObject* b);
 
+    // Function 1416 of a person, 82C18A00: whether somebody is among the enemies that this one's mind remembers
+    bool IsEnemyOf(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& other);
+
     // A thing of a brain has its turn: it begins, goes on or ends. Function 332 of OurGameAI.AIBaseLivingObject, 82A75AA8
     void TakeTurn(ScriptMachine& m, EngineState& state, ScriptObject& thought);
     void Finish(ScriptMachine& m, EngineState& state, ScriptObject& thought); // 82A75708

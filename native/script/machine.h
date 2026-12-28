@@ -256,8 +256,8 @@ namespace Native
         void EvaluateDelegateCall(const ScriptNode& node, Frame& frame, ScriptObject* self, std::byte* result);
         ScriptObject* EvaluateObject(const ScriptNode& node, Frame& frame, ScriptObject* self);
         void ResetPassing(ScriptObject& object, const ScriptObject& from);
-        void MakeParts(const ObjectType& type, std::byte* data, const std::byte* defaults, ScriptObject& owner, Parts& parts);
-        void MakePart(const ObjectVariable& variable, std::byte* value, const std::byte* before, ScriptObject& owner, Parts& parts);
+        void MakeParts(const ObjectType& type, std::byte* data, const std::byte* defaults, ScriptObject& owner, Parts& parts, bool copies);
+        void MakePart(const ObjectVariable& variable, std::byte* value, const std::byte* before, ScriptObject& owner, Parts& parts, bool copies);
         bool IsWanted(ScriptObject& component);
         ScriptObject* CopyComponent(ScriptObject& component_template, ScriptObject& present, ScriptObject& owner, Parts& parts);
         void ZeroResult(const ScriptNode& context, std::byte* result);

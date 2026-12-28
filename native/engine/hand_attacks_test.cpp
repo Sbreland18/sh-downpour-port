@@ -810,7 +810,7 @@ namespace
             // Whoever has no player asks first whom they may hit
             ScriptObject* const own = in(*p.person, u"Controller");
             in(*p.person, u"Controller") = &make(u"SHGame.SHAIController"), anew();
-            Expect(fails([&] { goes_on(h); }, "without a player"), "somebody without a player is not done yet");
+            Expect(fails([&] { goes_on(h); }, "something that thinking needs"), "whoever has no player needs somebody who thinks");
             in(*p.person, u"Controller") = nullptr, shakes = 0, anew(), goes_on(h);
             Expect(flags(h) == 2 && shakes == 0, "nobody's controller shakes");
             in(*p.person, u"Controller") = own;

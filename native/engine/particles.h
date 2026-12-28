@@ -169,6 +169,7 @@ namespace Native
     void AfterEffectEntered(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool with_light);
     void DrawEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);         // from now on, if there is anything to see
     void BeforeEffectLeaves(ScriptMachine& m, EngineState& state, ScriptObject& effect);
+    MeshBounds MeasureBox(const Members& box, const Matrix& place); // around a box that is somewhere: 8234FBF0, 823D4C38
     MeshBounds MeasureEffect(ScriptMachine& m, const EngineState& state, ScriptObject& effect);
 
     // From a pool (Engine.EmitterPool), where they are again when they are over. Null if the pool gives none.

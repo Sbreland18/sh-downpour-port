@@ -36,6 +36,7 @@ namespace Native
     ScriptObject* FirstPlayer(ScriptMachine& m, EngineState& state);                    // 82ADA550: the controller, if it is of this game's kind
 
     // material_values.cpp: a value that a material instance has of its own, and the scripts' functions for them
+    std::optional<float> MaterialNumber(ScriptMachine& m, ScriptObject& material, ScriptName name);                       // function 304: its own, or that of what it was made from
     void SetMaterialNumber(ScriptMachine& m, ScriptObject& material, ScriptName name, float value);                        // 824224B8
     void SetMaterialColour(ScriptMachine& m, ScriptObject& material, ScriptName name, const std::array<float, 4>& value);  // 82422398
     void SetMaterialTexture(ScriptMachine& m, ScriptObject& material, ScriptName name, ScriptObject* value);               // 82422580

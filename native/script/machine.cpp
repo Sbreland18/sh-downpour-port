@@ -1342,7 +1342,8 @@ namespace Native
         constexpr uint64_t kKeepsPassing = uint64_t(1) << 41; // 82374580: ld r11,8(r31) / rldicr r12,r12,41,63
         if (given || (object_template && !whole && !(flags & kKeepsPassing)))
             ResetPassing(*object, *from);
-        MakeParts(type, object->data, from->data, *object, parts);
+        for (const bool copies : { true, false }) // 8237D8A0 while the values are copied, 8231EE58 after that
+            MakeParts(type, object->data, from->data, *object, parts, copies);
         parts.depth--;
         return object;
     }
@@ -1375,31 +1376,43 @@ namespace Native
     }
 
     // 8231EE58: a class's own variables before its parents'
-    void ScriptMachine::MakeParts(const ObjectType& type, std::byte* data, const std::byte* defaults, ScriptObject& owner, Parts& parts)
+    void ScriptMachine::MakeParts(const ObjectType& type, std::byte* data, const std::byte* defaults, ScriptObject& owner, Parts& parts, bool copies)
     {
         for (const ObjectType* t = &type; t; t = t->parent)
             for (const ObjectVariable& v : t->variables)
                 if (!(v.flags & kNative))
                     for (uint32_t i = 0; i < v.count; i++)
-                        MakePart(v, data + v.offset + size_t(i) * v.element_size, defaults ? defaults + v.offset + size_t(i) * v.element_size : nullptr, owner, parts);
+                        MakePart(v, data + v.offset + size_t(i) * v.element_size, defaults ? defaults + v.offset + size_t(i) * v.element_size : nullptr, owner, parts, copies);
     }
 
-    void ScriptMachine::MakePart(const ObjectVariable& v, std::byte* value, const std::byte* before, ScriptObject& owner, Parts& parts)
+    void ScriptMachine::MakePart(const ObjectVariable& v, std::byte* value, const std::byte* before, ScriptObject& owner, Parts& parts, bool copies)
     {
         switch (v.type)
         {
         case VariableType::Object:
-            if ((v.flags & kCopied) && As<ScriptObject*>(value)) // 8237D8A0
-                throw NotWritten("a new object with others of its own, of " + Plain(m_program.Path(owner.type->id)));
+            if (copies && (v.flags & kCopied) && As<ScriptObject*>(value)) // 8237D8A0
+            {
+                constexpr uint64_t kTaken = 0x500000400, kTemplate = 0x400; // of the owner's flags
+                struct Words
+                {
+                    uint32_t high, low;
+                };
+                const Words flags = As<Words>(owner.data + owner.type->by_name.at({ m_world.Names().Index(u"ObjectFlags"), 0 })->offset);
+                const uint64_t taken = (uint64_t(flags.high) << 32 | flags.low) & kTaken;
+                if (taken & kTemplate)
+                    throw NotWritten("a new template with others of its own, of " + Plain(m_program.Path(owner.type->id)));
+                ScriptObject*& one = As<ScriptObject*>(value);
+                one = MakeObject(Use(one)->type->id, &owner, {}, one, taken, &parts);
+            }
             break;
         case VariableType::Interface:
-            if ((v.flags & kInstanced) && As<ScriptObject*>(value))
+            if (copies && (v.flags & kInstanced) && As<ScriptObject*>(value))
                 throw NotWritten("a new object with an interface of its own");
             break;
         case VariableType::Component: // 8237EE60
         {
             ScriptObject*& component = As<ScriptObject*>(value);
-            if (!component)
+            if (copies || !component)
                 break;
             ScriptObject* first = before ? *reinterpret_cast<ScriptObject* const*>(before) : nullptr;
             if (!first)
@@ -1413,10 +1426,10 @@ namespace Native
             const ScriptArray* first = reinterpret_cast<const ScriptArray*>(before);
             if (v.element->type == VariableType::Structure || (v.element->flags & (kInstanced | kCopied)))
                 for (int32_t i = 0; i < list.count; i++)
-                    MakePart(*v.element, list.data + size_t(i) * v.element->element_size, first && i < first->count ? first->data + size_t(i) * v.element->element_size : nullptr, owner, parts);
+                    MakePart(*v.element, list.data + size_t(i) * v.element->element_size, first && i < first->count ? first->data + size_t(i) * v.element->element_size : nullptr, owner, parts, copies);
             break;
         }
-        case VariableType::Structure: MakeParts(*v.structure, value, before, owner, parts); break; // 82383A38
+        case VariableType::Structure: MakeParts(*v.structure, value, before, owner, parts, copies); break; // 82383A38
         default: break;
         }
     }
