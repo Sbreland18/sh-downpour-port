@@ -52,15 +52,7 @@ namespace Native
 
         // Quaternions as the console's vector unit works on them: every product and sum rounded.
         float Dot(const Quaternion& a, const Quaternion& b) { return (a.x * b.x + a.y * b.y) + (a.z * b.z + a.w * b.w); }
-        Quaternion Same(const Quaternion& q) // of length 1, from an estimate that is made better once
-        {
-            const float squares = Dot(q, q);
-            if (!(squares >= 0x1.5798eep-27f))
-                return { 0, 0, 0, 1 };
-            float by = 1.0f / std::sqrt(squares);
-            by = by * (0.5f - squares * 0.5f * (by * by)) + by;
-            return { q.x * by, q.y * by, q.z * by, q.w * by };
-        }
+        Quaternion Same(const Quaternion& q) { return OfLengthOne(q); }
         BoneAtom Part(const BoneAtom& a, float w)
         {
             return { { a.turn.x * w, a.turn.y * w, a.turn.z * w, a.turn.w * w }, { a.place.x * w, a.place.y * w, a.place.z * w }, a.scale * w };

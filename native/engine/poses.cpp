@@ -167,6 +167,16 @@ namespace Native
         return { a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z };
     }
 
+    Quaternion OfLengthOne(const Quaternion& q)
+    {
+        const float squares = (q.x * q.x + q.y * q.y) + (q.z * q.z + q.w * q.w);
+        if (!(squares >= 0x1.5798eep-27f))
+            return { 0, 0, 0, 1 };
+        float by = 1.0f / std::sqrt(squares);
+        by = by * (0.5f - squares * 0.5f * (by * by)) + by;
+        return { q.x * by, q.y * by, q.z * by, q.w * by };
+    }
+
     Quaternion PartOfTurn(const Quaternion& from, const Quaternion& to, float part)
     {
         const float dot = MulAdd(from.w, to.w, MulAdd(from.y, to.y, MulAdd(from.x, to.x, from.z * to.z)));

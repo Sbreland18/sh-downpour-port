@@ -418,10 +418,7 @@ int main()
         const bool quiet = heard.empty() && are(1, 1, 1, 1, 1);
         yes(body, u"bRootMotionModeChangeNotify") = true, modes(1, 2, 1, 1, 0), PoseMesh(machine, state, body, 0.1f);
         Expect(quiet && heard == std::vector<int32_t>{ 3 }, "one that it has already; its person may hear of it");
-        in(person, u"Mesh") = &body, yes(person, u"bRootMotionFromInterpCurve") = true;
-        const bool curve = refused([&] { PoseMesh(machine, state, body, 0.1f); });
-        yes(person, u"bRootMotionFromInterpCurve") = false, modes(2, 2, 2, 2, 0);
-        Expect(curve, "a curve that moves its person is not written");
+        in(person, u"Mesh") = &body, modes(2, 2, 2, 2, 0);
 
         // ---- Another mesh leads it ----
         call(tool, u"SetParentAnimComponent", [&](std::byte* v) { *reinterpret_cast<ScriptObject**>(v) = &body; });

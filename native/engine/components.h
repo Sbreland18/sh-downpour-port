@@ -9,6 +9,7 @@ namespace Native
 {
     // From an actor's space to the world's (823A61C0).
     Matrix ActorToWorld(ScriptMachine& m, ScriptObject& actor);
+    Matrix TurnBack(const Rotator& turn); // 823A63B0: what undoes a turn
     Matrix WorldToActor(ScriptMachine& m, ScriptObject& actor); // function 412: 823A66A0
 
     // Puts a component into the world for an actor, out of it, or where it belongs now. Each does nothing more than its kind needs.
@@ -28,7 +29,7 @@ namespace Native
     Matrix BoneInWorld(ScriptMachine& m, ScriptObject& mesh, int32_t bone);                // 8270F928
     bool CanEnter(ScriptMachine& m, const EngineState& state, ScriptObject& component); // function 316: whether there is anything of it to put into the world
     void PutInPlace(ScriptMachine& m, const EngineState& state, ScriptObject& mesh); // 82A98670: a mesh that moves its bones, where its actor is now, without telling anyone
-    void UpdateActorComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor);                                         // function 792
+    void UpdateActorComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool only_colliding = false); // function 792
 
     // Something about it changed: it is renewed with its actor's next tick, or now if the actor has none. 824AC150, 824AC210
     enum class Change
@@ -47,6 +48,8 @@ namespace Native
     void SetLightEnvironment(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* light); // function 592: 828DB5B8
     void Hide(ScriptMachine& m, EngineState& state, ScriptObject& component, bool hidden);                        // function 580: 8244B990
     void AttachToActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* c);
-    void FollowActor(ScriptMachine& m, EngineState& state, ScriptObject& actor); // function 284, 824AB558: its components are where it is now
+    // Function 284, 824AB558: its components are where it is now. With `later`, as long as the actors have their turns, only what something can
+    // run into is there at once, and the rest when all have had them.
+    void FollowActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool later = false);
     void RegisterAttaching(ScriptMachine& machine, EngineState& state);
 }

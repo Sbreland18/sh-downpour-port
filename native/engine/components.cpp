@@ -757,7 +757,7 @@ namespace Native
         };
 
         // 824AC0A8
-        void Renew(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent)
+        void Renew(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent, bool alone = false)
         {
             if (!Field<bool>(m, c, u"bAttached"))
                 AttachComponent(m, state, c, owner, parent);
@@ -773,7 +773,7 @@ namespace Native
                 SetParent(m, c, kind, parent);
                 Move(m, state, c, kind);
             }
-            if (Is(m, c, u"Engine.SkeletalMeshComponent")) // function 312
+            if (!alone && Is(m, c, u"Engine.SkeletalMeshComponent")) // function 312
                 RenewParts(m, state, c);
         }
 
@@ -888,20 +888,26 @@ namespace Native
         return r;
     }
 
+    Matrix TurnBack(const Rotator& turn)
+    {
+        const float sp = SinOfAngle(turn.pitch), cp = CosOfAngle(turn.pitch), sw = SinOfAngle(turn.yaw), cw = CosOfAngle(turn.yaw), sr = SinOfAngle(turn.roll), cr = CosOfAngle(turn.roll);
+        Matrix yaw, pitch, roll;
+        yaw.m = { { { cw, -sw, 0.0f, 0.0f }, { sw, cw, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
+        pitch.m = { { { cp, 0.0f, -sp, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { sp, 0.0f, cp, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
+        roll.m = { { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, cr, sr, 0.0f }, { 0.0f, -sr, cr, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
+        return yaw * pitch * roll;
+    }
+
     Matrix WorldToActor(ScriptMachine& m, ScriptObject& actor)
     {
         const Rotator& turn = Field<Rotator>(m, actor, u"Rotation");
         const Vector &at = Field<Vector>(m, actor, u"Location"), &each = Field<Vector>(m, actor, u"DrawScale3D"), &pivot = Field<Vector>(m, actor, u"PrePivot");
         const float all = 1.0f / Field<float>(m, actor, u"DrawScale");
-        const float sp = SinOfAngle(turn.pitch), cp = CosOfAngle(turn.pitch), sw = SinOfAngle(turn.yaw), cw = CosOfAngle(turn.yaw), sr = SinOfAngle(turn.roll), cr = CosOfAngle(turn.roll);
-        Matrix from, yaw, pitch, roll, scale, to;
+        Matrix from, scale, to;
         from.m = { { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { -at.x, -at.y, -at.z, 1.0f } } };
-        yaw.m = { { { cw, -sw, 0.0f, 0.0f }, { sw, cw, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } }; // 823A63B0
-        pitch.m = { { { cp, 0.0f, -sp, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { sp, 0.0f, cp, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
-        roll.m = { { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, cr, sr, 0.0f }, { 0.0f, -sr, cr, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
         scale.m = { { { all * (1.0f / each.x), 0.0f, 0.0f, 0.0f }, { 0.0f, (1.0f / each.y) * all, 0.0f, 0.0f }, { 0.0f, 0.0f, (1.0f / each.z) * all, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } };
         to.m = { { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { pivot.x, pivot.y, pivot.z, 1.0f } } };
-        return from * (yaw * pitch * roll) * scale * to;
+        return from * TurnBack(turn) * scale * to;
     }
 
     ScriptObject* SocketNamed(ScriptMachine& m, ScriptObject* mesh, const char16_t* name)
@@ -972,7 +978,7 @@ namespace Native
     }
 
     // 824AB420, 82746F38, 8251D210
-    void UpdateActorComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    void UpdateActorComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool only_colliding)
     {
         for (const char16_t* own : { u"Engine.NavigationPoint", u"Engine.ReverbVolume", u"Engine.PortalVolume", u"Engine.PostProcessVolume", u"Engine.StaticLightCollectionActor", u"Engine.EnvironmentVolume",
                                      u"Engine.AmbientSound", u"Engine.Landscape", u"Engine.Terrain", u"Engine.SplineLoftActor", u"Engine.Pylon" })
@@ -981,7 +987,14 @@ namespace Native
         const Matrix place = ActorToWorld(m, actor);
         const bool collection = Is(m, actor, u"Engine.StaticMeshCollectionActor"); // whose meshes have their own places
         const ScriptArray& list = Field<ScriptArray>(m, actor, u"Components");
-        for (int32_t i = 0; i < list.count; i++)
+        if (only_colliding)
+        {
+            for (int32_t i = 0; i < list.count; i++)
+                if (ScriptObject* c = reinterpret_cast<ScriptObject**>(list.data)[i]; c && Is(m, *c, u"Engine.PrimitiveComponent") && Field<bool>(m, *c, u"bAttached"))
+                    if (c == Field<ScriptObject*>(m, actor, u"CollisionComponent") || Field<bool>(m, *c, u"AlwaysCheckCollision"))
+                        Renew(m, state, *c, &actor, place, true);
+        }
+        for (int32_t i = 0; !only_colliding && i < list.count; i++)
             if (ScriptObject* c = reinterpret_cast<ScriptObject**>(list.data)[i])
                 Renew(m, state, *c, &actor, collection && Is(m, *c, u"Engine.StaticMeshComponent") ? Matrix(Field<Matrix>(m, *c, u"CachedParentToWorld")) : place);
         if (Is(m, actor, u"Engine.CameraActor")) // 8251D210: the lines that show its view in an editor

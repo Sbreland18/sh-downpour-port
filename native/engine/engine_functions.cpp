@@ -7,6 +7,7 @@
 #include "doors.h"
 #include "player_camera.h"
 #include "ragdolls.h"
+#include "root_motion.h"
 #include "solid_bodies.h"
 #include "player_turn.h"
 #include "sounds.h"
@@ -368,42 +369,7 @@ namespace Native
                 });
         }
 
-        // 8267D5C0
-        bool SetDesiredRotation(NativeCall& call)
-        {
-            ScriptMachine& m = call.machine;
-            ScriptObject& o = *call.self;
-            const Rotator to = call.Get<Rotator>(0);
-            const bool lock = call.Get<bool>(1);
-            const float time = call.Get(3, -1.0f);
-            if (Field<bool>(m, o, u"bLockDesiredRotation"))
-                return false;
-            Field<bool>(m, o, u"bLockDesiredRotation") = lock;
-            Field<Rotator>(m, o, u"DesiredRotation") = { to.pitch & 0xFFFF, to.yaw & 0xFFFF, to.roll & 0xFFFF };
-            const Rotator from = Field<Rotator>(m, o, u"Rotation");
-            const bool turns = lock || to != from;
-            Field<bool>(m, o, u"bDesiredRotationSet") = turns;
-            if (!turns)
-                return true;
-            Field<bool>(m, o, u"bUnlockWhenReached") = call.Get<bool>(2);
-            Rotator& rate = Field<Rotator>(m, o, u"RotationRate");
-            if (!(time < 0.0f))
-            {
-                const float times = time > 0.0f ? 1.0f / time : 1000.0f;
-                const auto part = [times](int32_t a, int32_t b) {
-                    const int32_t way = ((b & 0xFFFF) - (a & 0xFFFF)) & 0xFFFF;
-                    return WholeNumber(float(way > 0x7FFF ? way - 0x10000 : way) * times);
-                };
-                rate = { part(from.pitch, to.pitch), part(from.yaw, to.yaw), part(from.roll, to.roll) };
-            }
-            else if (call.Get(4, true))
-            {
-                if (!o.object_template)
-                    throw NotWritten("the turning rate of an object without a template");
-                rate = Field<Rotator>(m, const_cast<ScriptObject&>(*o.object_template), u"RotationRate");
-            }
-            return true;
-        }
+        bool SetDesiredRotation(NativeCall& call) { return WishRotation(call.machine, *call.self, call.Get<Rotator>(0), call.Get<bool>(1), call.Get<bool>(2), call.Get(3, -1.0f), call.Get(4, true)); }
 
         // 826D3E20: the variables that a step of a level script is connected with, of the links with a name or of all.
         void LoopLinked(NativeCall& call)

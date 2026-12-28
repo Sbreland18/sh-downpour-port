@@ -420,6 +420,7 @@ functions = [
     "8268AA88", # APawn::setPhysics
     "8275AB10", # ASVehicle::setPhysics
     "826BEAB8", # AActor::execSetBase
+    "824A80E8", # AActor::SetBase
     "824A8CB0", # APawn::SetBase
     "824A68E0", # AActor::UpdateRelativeRotation
     "824D5510", # AActor::eventUnTouch
@@ -497,6 +498,7 @@ functions = [
     "826C0B40", # AActor::execDestroy
     "826C0898", # AActor::execSpawn
     "824AB558", # AActor::ForceUpdateComponents
+    "8271BB58", # the same of an actor that is a mesh with bones
     "824AB5E0", # AActor::ConditionalForceUpdateComponents
     "825FBDB0", # AActor::SetZone
     "825FBEC0", # APhysicsVolume::SetZone
@@ -1078,6 +1080,7 @@ functions = [
     "82C19FA8", # ASHPawn::IgnoreBlockingBy
     "82B31240", # APushableObject::IgnoreBlockingBy
     "82A98710", # UAnimSkelMeshComponent, function 688: whom it lets through
+    "823A63B0", # what undoes a turn
     "823A66A0", # AActor::WorldToLocal
     "825FAF40", # whether a place is taken
     "825F8148", # a free place above or below
@@ -1346,7 +1349,6 @@ functions = [
     "8270EBF8", # USkeletalMeshComponent::UpdateSkelPose
     "824EA070", # the nodes that count begin
     "824EA0D8",
-    "8270DD50", # an animation that moves its actor: for those that do not
     "82707568", # the place of a bone that something hangs on
     "82708038", # what hangs on its bones follows
     "82709680", # USkeletalMeshComponent::AttachComponent
@@ -1365,6 +1367,25 @@ functions = [
     "82A97CE8", # UAnimSkelMeshComponent::UpdateTransform
     "82A86040", # the stage below a node
     "823FD870", # out of a list, the last one takes its place
+]
+
+[[subsystem]]
+name = "Where people's meshes are"
+state = "verified"
+files = ["engine/mesh_places.cpp"]
+test = "native_mesh_places"
+functions = [
+    "82BAE1B8", # SHGame.SHAnimSkelMeshComponent, each frame: its feet on the ground
+    "82BAE9F0", # away from walls that what they hold would go into
+]
+
+[[subsystem]]
+name = "Animations that move their person"
+state = "verified"
+files = ["engine/root_motion.cpp"]
+test = "native_root_motion"
+functions = [
+    "8270DD50", # what the root bone's way does with the actor
 ]
 
 [[subsystem]]

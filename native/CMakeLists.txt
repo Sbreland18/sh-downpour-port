@@ -40,7 +40,7 @@ add_library(DownpourNative STATIC
     engine/material_values.cpp
     engine/value_steps.cpp
     engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp
-    engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/solid_steps.cpp
+    engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/root_motion.cpp engine/mesh_places.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
     engine/level_start.cpp
@@ -200,6 +200,15 @@ add_executable(NativePushesTest engine/pushes_test.cpp)
 target_link_libraries(NativePushesTest PRIVATE DownpourNative)
 add_test(NAME native_pushes COMMAND NativePushesTest)
 set_tests_properties(native_pushes PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(NativeRootMotionTest engine/root_motion_test.cpp)
+target_link_libraries(NativeRootMotionTest PRIVATE DownpourNative)
+add_test(NAME native_root_motion COMMAND NativeRootMotionTest)
+add_executable(NativeMeshPlacesTest engine/mesh_places_test.cpp)
+target_link_libraries(NativeMeshPlacesTest PRIVATE DownpourNative)
+add_test(NAME native_mesh_places COMMAND NativeMeshPlacesTest)
+add_executable(NativeMeshFramesTest engine/mesh_frames_test.cpp)
+target_link_libraries(NativeMeshFramesTest PRIVATE DownpourNative)
+add_test(NAME native_mesh_frames COMMAND NativeMeshFramesTest)
 add_executable(NativeSlidesTest engine/slides_test.cpp)
 target_link_libraries(NativeSlidesTest PRIVATE DownpourNative)
 add_test(NAME native_slides COMMAND NativeSlidesTest)
