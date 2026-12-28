@@ -8,6 +8,7 @@
 #include "pawn_moves.h"
 #include "player_turn.h"
 #include "sequences.h"
+#include "solid_bodies.h"
 
 #include <algorithm>
 
@@ -17,7 +18,7 @@ namespace Native
     {
         // The numbers of the engine functions that see whether the wait is over, in the original's table of instructions.
         constexpr uint16_t kSleeping = 384, kFinishingAnimation = 385, kTurning = 509, kLanding = 528;
-        constexpr uint8_t kNone = 0, kFalling = 2, kInterpolating = 7, kRotating = 5; // of Actor.EPhysics
+        constexpr uint8_t kNone = 0, kFalling = 2, kInterpolating = 7, kRotating = 5, kRigidBody = 10; // of Actor.EPhysics
         constexpr uint8_t kSimulatedProxy = 1, kAutonomousProxy = 2, kAuthority = 3;                   // of Actor.ENetRole
         constexpr uint32_t kSimulatedState = 0x4;
 
@@ -194,9 +195,16 @@ namespace Native
         const uint8_t physics = Field<uint8_t>(m, actor, u"Physics");
         if (physics == kNone)
             return;
-        if (physics != kInterpolating)
+        if (physics == kInterpolating)
+            Interpolate(m, state, actor, seconds);
+        else if (physics == kRigidBody)
+        {
+            MoveWithBody(m, state, actor, seconds);
+            if (const Rotator& rate = Field<Rotator>(m, actor, u"RotationRate"); !Gone(m, actor) && ((rate.pitch | rate.yaw | rate.roll) & 0xFFFF))
+                throw NotWritten("an actor that turns by itself"); // function 532, 8268B338
+        }
+        else
             throw NotWritten("moving an actor by physics");
-        Interpolate(m, state, actor, seconds);
         if (!Gone(m, actor))
             TellOfTouch(m, actor);
     }
@@ -250,18 +258,53 @@ namespace Native
         }
     }
 
-    void TickSpecial(ScriptMachine& m, ScriptObject& actor, float seconds)
+    void TickSpecial(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
     {
         if (Is(m, actor, u"Engine.Pawn"))
             return TickBreath(m, actor, seconds);
         Refuse(m, actor,
                { u"Engine.EmitterPool", u"Engine.DynamicAnchor", u"Engine.PortalTeleporter", u"Engine.DecalManager", u"Engine.FracturedStaticMeshActor", u"Engine.KActor", u"Engine.NxForceField",
                  u"Engine.NxGenericForceFieldBrush", u"Engine.RB_CylindricalForceActor", u"Engine.RB_RadialForceActor", u"Engine.InteractiveFoliageActor", u"Engine.FluidSurfaceActor", u"GameFramework.GameCrowdAgent",
-                 u"GameFramework.GameCrowdForcePoint", u"OurGameFramework.OurGameReplicationInfo", u"SHGame.SHPoliceCarBase", u"SHGame.SHSimplePhysObject",
-                 u"SHGame.SkeletalMeshSocketDataActor", u"SHGame.SHPawnFootStepsManager", u"SHGame.SHPickup", u"SHGame.SHTrigger" },
+                 u"GameFramework.GameCrowdForcePoint", u"OurGameFramework.OurGameReplicationInfo", u"SHGame.SHPoliceCarBase",
+                 u"SHGame.SkeletalMeshSocketDataActor", u"SHGame.SHPawnFootStepsManager", u"SHGame.SHTrigger" },
                "the special tick of a class");
-        if (Field<bool>(m, actor, u"bCallRigidBodyWakeEvents") && Field<ScriptObject*>(m, actor, u"CollisionComponent")) // 826068A0
-            throw NotWritten("a solid body that falls asleep");
+        if (Is(m, actor, u"SHGame.SHSimplePhysObject")) // 82C3DDB0
+        {
+            if (float& life = Field<float>(m, actor, u"m_LifeTime"); life > 0.0f && !Field<bool>(m, actor, u"bPendingDelete") && !((life -= seconds) > 0.0f))
+            {
+                if (!IsLeaving(m, actor)) // 82B36D58
+                    RemoveActor(m, state, actor);
+                return;
+            }
+            if (float& falls = Field<float>(m, actor, u"m_PhysTime"); falls > 0.0f && !((falls -= seconds) > 0.0f))
+                m.Event(actor, u"DisablePhysics");
+            return;
+        }
+        const bool pickup = Is(m, actor, u"SHGame.SHPickup"); // 82C33708
+        if (pickup)
+            if (bool& removed = Field<bool>(m, actor, u"m_LevelRemoved"))
+            {
+                removed = false;
+                if (!IsLeaving(m, actor))
+                    RemoveActor(m, state, actor);
+                return;
+            }
+        if (ScriptObject* const body = Field<bool>(m, actor, u"bCallRigidBodyWakeEvents") ? m.Use(Field<ScriptObject*>(m, actor, u"CollisionComponent")) : nullptr) // 826068A0
+        {
+            const bool awake = IsAwake(m, state, *body);
+            if (bool& was = Field<bool>(m, actor, u"bRigidBodyWasAwake"); awake != was)
+                was = awake, m.Event(actor, awake ? u"OnWakeRBPhysics" : u"OnSleepRBPhysics");
+        }
+        if (pickup)
+        {
+            ScriptObject* const item = m.Use(Field<ScriptObject*>(m, actor, u"m_Item"));
+            if (!item)
+                throw ScriptError("a pickup without a thing");
+            for (const char16_t* busy : { u"SHGame.SHInventory_GadgetFlashUV", u"SHGame.SHInventory_GadgetFlashlight", u"SHGame.SHInventory_GadgetUVLight", u"SHGame.SHInventory_GadgetLighter", u"SHGame.SHInventory_GadgetRecorder",
+                                          u"SHGame.SHInventory_GadgetWalkieTalkie", u"SHGame.SHInventory_WeaponFlashlight" }) // their functions 320
+                if (Is(m, *item, busy))
+                    throw NotWritten("a light or a radio that lies in the level");
+        }
         if (Is(m, actor, u"GameFramework.GamePlayerController")) // 82948618
         {
             if (Field<bool>(m, actor, u"bWarnCrowdMembers") && Field<ScriptObject*>(m, actor, u"Pawn"))
@@ -299,7 +342,7 @@ namespace Native
             PerformPhysics(m, state, actor, seconds);
         if (Gone(m, actor))
             return true;
-        TickSpecial(m, actor, seconds);
+        TickSpecial(m, state, actor, seconds);
         if (bool& outside = Field<bool>(m, actor, u"bComponentOutsideWorld"))
         {
             m.Event(actor, u"OutsideWorldBounds");

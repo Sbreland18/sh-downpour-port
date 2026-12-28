@@ -89,6 +89,7 @@ namespace Native
     bool PutActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to, bool anywhere, bool carried); // 825F88E8
     bool SlideActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way);                            // 82689D00, MoveSmooth
 
+    void CheckInWorld(ScriptMachine& m, EngineState& state, ScriptObject& actor); // 824A6C70: what falls below the level or leaves the world hears of it
     void AlongTwoWalls(const Vector& direction, Vector& way, const Vector& normal, const Vector& first, float time);           // 826722B0
 
     // placing.cpp

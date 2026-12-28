@@ -344,7 +344,7 @@ namespace Native
                 settings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(JPH::Vec3::sReplicate(1.0f), 1.0f);
             settings.mMassPropertiesOverride.ScaleToMass(body.mass > 0.0f ? body.mass : std::pow(whole, 0.75f) * std::clamp(body.mass_scale, 0x1.47ae14p-7f, 100.0f));
         }
-        const JPH::BodyID made = m_inside->Bodies().CreateAndAddBody(settings, free && body.awake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+        const JPH::BodyID made = m_inside->Bodies().CreateAndAddBody(settings, body.kind != SolidBody::Kind::Still && body.awake ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
         if (made.IsInvalid())
             throw std::runtime_error("too many solid bodies");
         m_inside->settled = false;

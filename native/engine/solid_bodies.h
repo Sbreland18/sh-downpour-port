@@ -37,6 +37,8 @@ namespace Native
     void HurryBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool fast);             // 82AFC0D0: they look for others along their way, or not
     void DampBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, float linear, float angular); // 82AFC160: how soon they come to rest
     void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& component, const Vector& push);   // function 412, on the centre of the first body: 82795640, 8278EC50
+    // The same at a place in the world (the centre if that is 0) and on the body of a bone. `speed`: how much faster it gets, however heavy it is.
+    void PushBodyAt(ScriptMachine& m, EngineState& state, ScriptObject& component, const Vector& push, const Vector& place, ScriptName bone, bool speed);
     void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& component);                    // function 448, without the name of a bone
     bool IsAwake(ScriptMachine& m, EngineState& state, ScriptObject& component);                       // function 456, without the name of a bone. 827907C8, 8278EB60
     void SetBlockBodies(ScriptMachine& m, EngineState& state, ScriptObject& component, bool block);    // function 460
@@ -46,6 +48,11 @@ namespace Native
     void LeadBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool all, bool at_once);
     void BlendBones(ScriptMachine& m, ScriptObject& mesh);                                             // 82777EB0: bones that follow their bodies
     void CarryBodies(ScriptMachine& m, EngineState& state, ScriptObject& mesh, const Vector& by, const Rotator& turn); // 82BB4240: those that are free, with their actor
+
+    // body_moves.cpp
+    void FollowBody(ScriptMachine& m, EngineState& state, ScriptObject& actor);                  // function 628, 82771DE0: an actor goes where its body is
+    void PullBody(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds);     // 82772470: a gravity of its own, and water that slows it
+    void MoveWithBody(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // function 584, 82772A28
 
     void RegisterSolidBodies(ScriptMachine& machine, EngineState& state);
 

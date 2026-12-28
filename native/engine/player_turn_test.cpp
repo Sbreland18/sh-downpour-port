@@ -444,8 +444,7 @@ int main()
             // Its timers, and what else every actor does
             const Members timer = more(player, u"Timers");
             timer.Get<float>(u"TimerTimeDilation") = 2, timer.Get<float>(u"Rate") = 9, timer.Get<ScriptObject*>(u"TimerObj") = &player, frame(1);
-            Expect(timer.Get<float>(u"Count") == 2, "the timers of the controls go on"), clear(player, u"Timers"), yes(player, u"bCallRigidBodyWakeEvents") = true, in(player, u"CollisionComponent") = &body;
-            Expect(fails([&] { frame(1); }, "falls asleep"), "a solid body that falls asleep is refused"), yes(player, u"bCallRigidBodyWakeEvents") = false;
+            Expect(timer.Get<float>(u"Count") == 2, "the timers of the controls go on"), clear(player, u"Timers"), in(player, u"CollisionComponent") = &body;
 
             // What listens to the keys
             ScriptObject &listens = make(u"Engine.Input"), &screen_keys = make(u"Engine.UIInteraction");

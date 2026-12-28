@@ -494,28 +494,28 @@ namespace Native
             }
             acceleration = wanted;
         }
+    }
 
-        // 824A6C70: what falls below the level or leaves the world
-        void CheckInWorld(ScriptMachine& m, EngineState& state, ScriptObject& actor)
-        {
-            ScriptObject& info = LevelInfo(m, state);
-            float lowest = Field<float>(m, info, u"KillZ");
-            if (Flag(m, info, u"bSoftKillZ") && Field<uint8_t>(m, actor, u"Physics") == kFalling)
-                lowest -= Field<float>(m, info, u"SoftKill");
-            if (Field<Vector>(m, actor, u"Location").z < lowest)
-                return m.Tell(actor, u"FellOutOfWorld", Field<ScriptObject*>(m, info, u"KillZDamageType"));
-            ScriptObject* const c = m.Use(Field<ScriptObject*>(m, actor, u"CollisionComponent"));
-            if (!c || !Flag(m, *c, u"bAttached"))
-                return;
-            constexpr float kEnd = 262144.0f;
-            const Members bounds = Inside(m, *c, u"Bounds");
-            const Vector at = bounds.Get<Vector>(u"Origin"), size = bounds.Get<Vector>(u"BoxExtent"), low = at - size, high = at + size;
-            if (!(low.x < -kEnd || low.y < -kEnd || low.z < -kEnd || high.x > kEnd || high.y > kEnd || high.z > kEnd))
-                return;
-            m.Event(actor, u"OutsideWorldBounds");
-            SetCollision(m, state, actor, false, false, Flag(m, actor, u"bIgnoreEncroachers"));
-            SetPhysics(m, state, actor, kNone);
-        }
+    // 824A6C70: what falls below the level or leaves the world
+    void CheckInWorld(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    {
+        ScriptObject& info = LevelInfo(m, state);
+        float lowest = Field<float>(m, info, u"KillZ");
+        if (Flag(m, info, u"bSoftKillZ") && Field<uint8_t>(m, actor, u"Physics") == kFalling)
+            lowest -= Field<float>(m, info, u"SoftKill");
+        if (Field<Vector>(m, actor, u"Location").z < lowest)
+            return m.Tell(actor, u"FellOutOfWorld", Field<ScriptObject*>(m, info, u"KillZDamageType"));
+        ScriptObject* const c = m.Use(Field<ScriptObject*>(m, actor, u"CollisionComponent"));
+        if (!c || !Flag(m, *c, u"bAttached"))
+            return;
+        constexpr float kEnd = 262144.0f;
+        const Members bounds = Inside(m, *c, u"Bounds");
+        const Vector at = bounds.Get<Vector>(u"Origin"), size = bounds.Get<Vector>(u"BoxExtent"), low = at - size, high = at + size;
+        if (!(low.x < -kEnd || low.y < -kEnd || low.z < -kEnd || high.x > kEnd || high.y > kEnd || high.z > kEnd))
+            return;
+        m.Event(actor, u"OutsideWorldBounds");
+        SetCollision(m, state, actor, false, false, Flag(m, actor, u"bIgnoreEncroachers"));
+        SetPhysics(m, state, actor, kNone);
     }
 
     void StartPawnPhysics(ScriptMachine& m, EngineState& state, ScriptObject& pawn, float seconds, int32_t turn)

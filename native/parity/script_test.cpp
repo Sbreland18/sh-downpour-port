@@ -76,6 +76,7 @@ extern "C" void __imp__sub_8236C428(PPCContext& ctx, uint8_t* base); // UObject:
 extern "C" void __imp__sub_826C4F60(PPCContext& ctx, uint8_t* base); // AActor::ProcessState
 extern "C" void __imp__sub_831090C8(PPCContext& ctx, uint8_t* base); // NxActor::moveGlobalPose
 extern "C" void __imp__sub_82759900(PPCContext& ctx, uint8_t* base); // adds a force to a body
+extern "C" void __imp__sub_82770728(PPCContext& ctx, uint8_t* base); // the same, unless it sleeps
 
 namespace
 {
@@ -131,8 +132,35 @@ PPC_FUNC(sub_831090C8)
     __imp__sub_831090C8(ctx, base);
 }
 // The original's bodies take a push when time passes for them, which it does not here: it is given to them at once
+// And a force lasts for a whole frame: those of one call are kept, and GiveForces gives them to the bodies after it
+namespace
+{
+    bool g_keep_forces = false;
+    std::vector<std::pair<uint32_t, std::array<float, 3>>> g_forces;
+    void KeepForce(uint32_t body, uint32_t force)
+    {
+        auto& kept = g_forces.emplace_back(body, std::array<float, 3>{}).second;
+        for (uint32_t i = 0; i < 3; i++)
+            kept[i] = std::bit_cast<float>(Read32(force + 4 * i));
+    }
+}
+PPC_FUNC(sub_82770728)
+{
+    if (!g_keep_forces)
+        return __imp__sub_82770728(ctx, base);
+    PPCContext call = ctx;
+    call.r1.u64 = ctx.r1.u32 - 256;
+    // Function 320 says that a body which was only just let loose sleeps until time passes; how long it stays awake (48 of what is in it) says what it will do
+    const uint32_t inside = Read32(ctx.r3.u32 + 32);
+    call.r3.u64 = inside, call.f1.f64 = 0.0;
+    reinterpret_cast<PPCFunc*>(PPC_LOOKUP_FUNC(base, Read32(Read32(inside) + 48)))(call, base);
+    if (call.f1.f64 > 0.0)
+        KeepForce(ctx.r3.u32, ctx.r4.u32);
+}
 PPC_FUNC(sub_82759900)
 {
+    if (g_keep_forces && ctx.r5.u32 == 0)
+        return KeepForce(ctx.r3.u32, ctx.r4.u32);
     const uint32_t body = ctx.r3.u32, push = ctx.r4.u32, way = ctx.r5.u32, functions = Read32(body);
     const bool wild = std::ranges::any_of(std::array{ 0u, 4u, 8u }, [&](uint32_t i) { return !std::isfinite(std::bit_cast<float>(Read32(push + i))); });
     if ((way != 1 && way != 2) || wild) // an impulse, or a speed
@@ -435,6 +463,10 @@ namespace
     private:
         // ---- The snapshot's objects ----
         const char16_t *m_unset = nullptr, *m_unset_too = nullptr, *m_unset_three = nullptr, *m_unset_four = nullptr, *m_unset_five = nullptr; // variables that are not compared now
+        // Places that come out of a solid body: Jolt keeps where the centre of mass is, in metres, and PhysX where the body is, so the last bit of a place may
+        // differ (0.0005 some thousands of units from the middle, and with it the size of a box around it), and a body that sleeps has no speed at all in Jolt.
+        bool m_from_bodies = false;
+        static bool AsBodies(float a, float b) { return std::fabs(a - b) <= 2.5e-7f * std::fabs(a) + 1e-3f; }
         bool m_vectors = false; // numbers too small for the vector unit count as zero
         uint32_t m_name_count = 0; // of the snapshot
         const std::u16string& GuestName(uint32_t index)
@@ -938,7 +970,7 @@ namespace
         {
             Native::Matrix place;
             float mass = 0;
-            bool moves = false, led = false, solid = false, fast = false;
+            bool moves = false, led = false, solid = false, fast = false, awake = false;
             Native::Vector velocity, spin;
             uint32_t shapes = 0, is = 0, meets = 0;
         };
@@ -996,19 +1028,20 @@ namespace
                 ctx.r3.u64 = actor;
                 AskBody(ctx, actor, 184); // 8277C5F0
                 r.mass = float(ctx.f1.f64);
+                PPCContext& how = NewContext(); // what 82AFC0D0 sets with function 248
+                how.r3.u64 = actor;
+                AskBody(how, actor, 252);
+                r.fast = how.f1.f64 < 1e30;
                 if (!r.led)
                 {
                     fill(actor, 232); // 8277B6B8, 8277B768
                     r.velocity = { real(space) * 50.0f, real(space + 4) * 50.0f, real(space + 8) * 50.0f };
                     fill(actor, 236);
                     r.spin = { real(space), real(space + 4), real(space + 8) };
-                    PPCContext& how = NewContext(); // what 82AFC0D0 sets with function 248
-                    how.r3.u64 = actor;
-                    AskBody(how, actor, 252);
-                    r.fast = how.f1.f64 < 1e30;
                 }
             }
             r.solid = !(ask(actor, 108, 1) & 0xFF);
+            r.awake = r.moves && !(ask(actor, 320, 0) & 0xFF); // 8278EB60
             r.shapes = ask(actor, 76, 0);
             if (r.shapes)
             {
@@ -1040,9 +1073,9 @@ namespace
                 using Kind = Native::SolidBody::Kind;
                 const BodyFacts& facts = m_bodies.at(&instance);
                 body.place = facts.place, body.solid = facts.solid, body.is = facts.is, body.meets = facts.meets;
-                body.velocity = facts.velocity, body.spin = facts.spin, body.fast = facts.fast;
+                body.velocity = facts.velocity, body.spin = facts.spin, body.fast = facts.fast, body.awake = facts.awake;
                 body.kind = !facts.moves ? Kind::Still : facts.led ? Kind::Led : Kind::Free;
-                if (Native::Field<bool>(m_machine, const_cast<ScriptObject&>(instance), u"bPushBody")) // the person may have become narrower since
+                if (m_from_bodies || Native::Field<bool>(m_machine, const_cast<ScriptObject&>(instance), u"bPushBody")) // the person may have become narrower since; and a force does more to what is lighter
                     body.mass = facts.mass;
             };
             std::printf("%zu solid bodies, scene %d\n", m_bodies.size(), m_engine.solid_scene);
@@ -1519,7 +1552,7 @@ namespace
             switch (v.type)
             {
             case VariableType::Float:
-                return std::bit_cast<uint32_t>(As<float>(a)) == std::bit_cast<uint32_t>(As<float>(b)) || (m_vectors && BothNothing(As<float>(a), As<float>(b))) || (std::isnan(As<float>(a)) && std::isnan(As<float>(b)));
+                return std::bit_cast<uint32_t>(As<float>(a)) == std::bit_cast<uint32_t>(As<float>(b)) || (m_vectors && BothNothing(As<float>(a), As<float>(b))) || (m_from_bodies && AsBodies(As<float>(a), As<float>(b))) || (std::isnan(As<float>(a)) && std::isnan(As<float>(b)));
             case VariableType::String: return As<std::u16string>(a) == As<std::u16string>(b);
             case VariableType::Structure:
             {
@@ -3737,12 +3770,162 @@ namespace
                     }
         }
 
+        // What the forces of a frame do to the original's bodies.
+        uint32_t GiveForces(float seconds)
+        {
+            for (const auto& [body, force] : g_forces)
+            {
+                const uint32_t speed = Allocate(16), functions = Read32(body);
+                const auto ask = [&](uint32_t function, uint32_t to, uint32_t from) -> std::pair<uint32_t, float> {
+                    PPCContext& ctx = NewContext();
+                    ctx.r3.u64 = to, ctx.r4.u64 = from;
+                    const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(functions + function)));
+                    return { failed, float(ctx.f1.f64) };
+                };
+                const auto [failed, mass] = ask(184, body, 0);
+                if (failed)
+                    return failed;
+                if (const uint32_t wrong = ask(232, speed, body).first)
+                    return wrong;
+                for (uint32_t i = 0; i < 3; i++)
+                    Write32(speed + 4 * i, std::bit_cast<uint32_t>(std::bit_cast<float>(Read32(speed + 4 * i)) + force[i] * seconds / mass));
+                if (const uint32_t wrong = ask(224, body, speed).first)
+                    return wrong;
+            }
+            return 0;
+        }
+        // A volume that slows down what falls in it, and bodies with a gravity of their own.
+        void FillPull(std::vector<Put>& puts, ScriptObject& actor, ScriptObject& component, std::string& told)
+        {
+            const auto put = [&](ScriptObject& to, const char16_t* name) -> std::byte* {
+                const ObjectVariable& v = *to.type->by_name.at({ m_world.Names().Index(name), 0 });
+                puts.push_back({ &to, &v, std::make_unique<Block>(v) });
+                Native::CopyValue(v, puts.back().value->data, to.data + v.offset);
+                return puts.back().value->data;
+            };
+            ScriptObject* const volume = Native::Field<ScriptObject*>(m_machine, actor, u"PhysicsVolume");
+            if (volume && m_to_guest.contains(volume) && Pick(4))
+            {
+                As<float>(put(*volume, u"RigidBodyDamping")) = std::array{ 0.0f, 0.5f, 3.0f, -1.0f }[Pick(4)];
+                As<float>(put(*volume, u"MaxDampingForce")) = std::array{ 1000000.0f, 5.0f, 0.5f }[Pick(3)];
+                As<Native::Vector>(put(*volume, u"ZoneVelocity")) = { float(Pick(200)), Pick(2) ? 0.0f : -90.0f, float(Pick(60)) };
+                told += std::format(", slowed by {}", Plain(volume->type ? m_program.Path(volume->type->id) : u"?"));
+            }
+            const auto own = [&](ScriptObject* instance) {
+                if (instance && m_to_guest.contains(instance) && Pick(3) == 0)
+                    As<float>(put(*instance, u"CustomGravityFactor")) = std::array{ 0.0f, 0.5f, 2.0f }[Pick(3)], told += ", a gravity of its own";
+            };
+            own(Native::Field<ScriptObject*>(m_machine, component, u"BodyInstance"));
+            if (m_program.IsA(component.type->id, m_program.Find(u"Engine.SkeletalMeshComponent")))
+                if (ScriptObject* const all = Native::Field<ScriptObject*>(m_machine, component, u"PhysicsAssetInstance"))
+                {
+                    const ScriptArray& bodies = Native::Field<ScriptArray>(m_machine, *all, u"Bodies");
+                    for (int32_t i = 0; i < bodies.count; i++)
+                        own(reinterpret_cast<ScriptObject**>(bodies.data)[i]);
+                }
+        }
+
+        // An actor that is not where its solid body is.
+        void FillFollowed(std::vector<Put>& puts, ScriptObject& actor, ScriptObject& component, std::string& told)
+        {
+            const auto put = [&](ScriptObject& to, const char16_t* name) -> std::byte* {
+                const ObjectVariable& v = *to.type->by_name.at({ m_world.Names().Index(name), 0 });
+                puts.push_back({ &to, &v, std::make_unique<Block>(v) });
+                Native::CopyValue(v, puts.back().value->data, to.data + v.offset);
+                return puts.back().value->data;
+            };
+            const auto part = [&] { return 0.001f * float(int32_t(Pick(2001)) - 1000); };
+            const auto off = [&](float most) { return Native::Vector{ most * part(), most * part(), most * part() }; };
+            As<uint8_t>(put(actor, u"Physics")) = Pick(10) ? 10 : uint8_t(Pick(11));
+            As<bool>(put(actor, u"bIsMoving")) = Pick(2), As<bool>(put(actor, u"bAlwaysEncroachCheck")) = Pick(4) == 0, As<bool>(put(actor, u"bPhysRigidBodyOutOfWorldCheck")) = Pick(2);
+            As<Native::Vector>(put(actor, u"Velocity")) = off(300), As<Native::Vector>(put(actor, u"AngularVelocity")) = off(5);
+            if (Pick(6) == 0)
+                As<bool>(put(actor, u"bDeleteMe")) = true;
+            if (Pick(6) == 0)
+                As<ScriptObject*>(put(actor, u"CollisionComponent")) = nullptr;
+            if (ScriptObject* const body = Native::Field<ScriptObject*>(m_machine, component, u"BodyInstance"); body && m_to_guest.contains(body))
+                As<Native::Vector>(put(*body, u"Velocity")) = off(300);
+            if (m_program.IsA(component.type->id, m_program.Find(u"Engine.SkeletalMeshComponent")))
+                As<bool>(put(component, u"bSyncActorLocationToRootRigidBody")) = Pick(4) != 0;
+            const uint32_t how = Pick(6);
+            const float most = std::array{ 0.0f, 0.004f, 0.02f, 30.0f, 400.0f, 30.0f }[how];
+            Native::Vector& at = As<Native::Vector>(put(actor, u"Location"));
+            const Native::Vector by = off(most);
+            at = at + by;
+            if (how != 5) // else the component is not where it belongs in relation to its actor
+            {
+                Native::Matrix& there = As<Native::Matrix>(put(component, u"LocalToWorld"));
+                there.m[3][0] += by.x, there.m[3][1] += by.y, there.m[3][2] += by.z;
+            }
+            if (Pick(3) == 0)
+                As<Native::Rotator>(put(actor, u"Rotation")).yaw += int32_t(Pick(65536));
+            if (ScriptObject* const info = Native::Steps::WorldInfo(m_engine); Pick(12) == 0 && m_to_guest.contains(info))
+                As<float>(put(*info, u"KillZ")) = 100000.0f;
+            told = std::format(", {} away {} {} {}", how, by.x, by.y, by.z);
+        }
+
+        // What actors with solid bodies do by themselves every frame (function 456).
+        void RunSpecialTicks(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const std::string title = "special ticks of actors with bodies";
+            if (!m_only.empty() && ("solid:" + title).find(m_only) == std::string::npos)
+                return;
+            uint32_t round = 0, good = 0, bad = 0, left = 0;
+            std::map<std::string, uint32_t> reasons;
+            std::map<uint32_t, ScriptObject*> actors;
+            for (const auto& [at, o] : m_by_address)
+                if (const auto here = m_to_guest.find(o); here != m_to_guest.end() && here->second == at)
+                {
+                    const bool simple = m_program.IsA(o->type->id, m_program.Find(u"SHGame.SHSimplePhysObject"));
+                    const ScriptObject* const body = m_program.IsA(o->type->id, m_program.Find(u"Engine.Actor")) ? Native::Field<ScriptObject*>(m_machine, *o, u"CollisionComponent") : nullptr;
+                    if (simple || (body && (m_program.IsA(o->type->id, m_program.Find(u"SHGame.SHPickup")) || m_program.IsA(o->type->id, m_program.Find(u"Engine.InterpActor")) || m_program.IsA(o->type->id, m_program.Find(u"SHGame.SmashableActor")))))
+                        actors.emplace(at, o);
+                }
+            for (const auto& [at, o] : actors)
+                for (uint32_t i = 0; i < m_rounds; i++, round++)
+                {
+                    m_shown = bad ? m_show : 0;
+                    g_arena = kArena;
+                    g_runs++;
+                    g_running = title + " " + Plain(o->path);
+                    std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                    m_random.seed(round + g_from);
+                    std::vector<Put> puts;
+                    const auto put = [&](const char16_t* name) -> std::byte* {
+                        const ObjectVariable& v = *o->type->by_name.at({ m_world.Names().Index(name), 0 });
+                        puts.push_back({ o, &v, std::make_unique<Block>(v) });
+                        Native::CopyValue(v, puts.back().value->data, o->data + v.offset);
+                        return puts.back().value->data;
+                    };
+                    const float seconds = 0.01f * float(1 + Pick(5));
+                    const bool real = o->path.find(u"Default__") == std::u16string::npos;
+                    if (m_program.IsA(o->type->id, m_program.Find(u"SHGame.SHSimplePhysObject")))
+                        As<float>(put(u"m_LifeTime")) = real || Pick(2) ? 0.02f * float(Pick(4)) + (real ? 0.0f : 1.0f) : 0.0f, As<float>(put(u"m_PhysTime")) = 0.02f * float(Pick(4));
+                    if (m_program.IsA(o->type->id, m_program.Find(u"SHGame.SHPickup")))
+                        As<bool>(put(u"m_LevelRemoved")) = Pick(4) == 0;
+                    As<bool>(put(u"bCallRigidBodyWakeEvents")) = Pick(3) != 0, As<bool>(put(u"bRigidBodyWasAwake")) = Pick(2);
+                    if (Pick(4) == 0)
+                        As<bool>(put(u"bPendingDelete")) = true;
+                    std::string why;
+                    const int outcome = Both(title, Plain(o->path), *o, round, why, [&] { PutNatively(puts), Native::TickSpecial(m_machine, m_engine, *o, seconds); }, [&]() -> uint32_t {
+                        PutInOriginal(puts);
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = at, ctx.f1.f64 = seconds;
+                        return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(at) + 456)));
+                    }, nullptr);
+                    good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                    if (outcome < 0)
+                        reasons[why]++;
+                }
+            Report(title.c_str(), good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
         // Every solid body of the memory file: what happens to it when its component or actor makes, removes, holds, moves or changes it.
         void RunSolids(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
-            enum Way { kMade, kRemoved, kHeld, kBlocked, kKind, kLed, kBones, kRenewed, kPushes, kWays };
+            enum Way { kMade, kRemoved, kHeld, kBlocked, kKind, kLed, kBones, kRenewed, kPushes, kFollowed, kWays };
             static constexpr const char* kNames[] = { "solid bodies that are made", "solid bodies that are removed", "solid bodies that are held or free", "solid bodies that block or not", "solid bodies of another kind", "solid bodies that follow",
-                "solid bodies that follow bones", "solid bodies of a whole actor", "solid bodies that push others" };
+                "solid bodies that follow bones", "solid bodies of a whole actor", "solid bodies that push others", "solid bodies that their actors follow" };
             uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
             std::map<std::string, uint32_t> reasons[kWays];
             const auto place = [&](ScriptObject& o, const char16_t* name) { // of a variable, in the original
@@ -3767,22 +3950,47 @@ namespace
                     const bool bones = m_program.IsA(c.type->id, m_program.Find(u"Engine.SkeletalMeshComponent"));
                     if (!owner || (way == kBones && !bones) || (way == kPushes && !m_program.IsA(owner->type->id, m_program.Find(u"Engine.Pawn"))))
                         continue;
+                    if (way == kFollowed && Native::Field<ScriptObject*>(m_machine, *owner, u"CollisionComponent") != component)
+                        continue;
                     m_shown = bad[way] ? m_show : 0;
                     g_running = kNames[way] + std::string(" ") + Plain(c.path);
                     g_arena = kArena;
                     std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
-                    m_random.seed(round);
+                    m_random.seed(round + g_from);
                     g_runs++;
                     const bool yes = Pick(2), also = Pick(2);
                     std::array<float, 3> by = none;
                     if ((way == kLed || way == kBones) && Pick(4))
                         for (float& x : by)
                             x = float(int32_t(Pick(2001)) - 1000) / 16.0f;
+                    std::vector<Put> puts;
+                    std::string told;
+                    if (way == kFollowed)
+                        FillFollowed(puts, *m_machine.Use(owner), c, told);
+                    const bool falls = way == kFollowed && Pick(2);
+                    const auto speed = [&](float most) { return Native::Vector{ most * 0.01f * float(int32_t(Pick(201)) - 100), most * 0.01f * float(int32_t(Pick(201)) - 100), most * 0.01f * float(int32_t(Pick(201)) - 100) }; };
+                    const Native::Vector flies = speed(400), spins = speed(6);
+                    const bool pulled = way == kFollowed && Pick(2);
+                    const float seconds = 0.004f * float(1 + Pick(10));
+                    m_from_bodies = way == kFollowed;
+                    if (pulled)
+                        FillPull(puts, *m_machine.Use(owner), c, told);
+                    if (falls)
+                        told += std::format(", flies {} {} {}, spins {} {} {}", flies.x, flies.y, flies.z, spins.x, spins.y, spins.z);
                     const uint8_t channel = uint8_t(Pick(20));
                     const uint32_t channels = uint32_t(m_random()) & 0xFFFFF000;
                     const auto native = [&] {
+                        PutNatively(puts);
                         switch (way)
                         {
+                        case kFollowed:
+                            if (falls)
+                                Native::HoldBody(m_machine, m_engine, c, false), m_machine.Tell(c, u"SetRBAngularVelocity", spins, false), m_machine.Tell(c, u"SetRBLinearVelocity", flies, false);
+                            if (pulled)
+                                Native::MoveWithBody(m_machine, m_engine, *owner, seconds);
+                            else
+                                Native::FollowBody(m_machine, m_engine, *owner);
+                            break;
                         case kMade: Native::EndBody(m_machine, m_engine, c), Native::MakeBody(m_machine, m_engine, c, i < kWays || yes); break;
                         case kRemoved: Native::EndBody(m_machine, m_engine, c); break;
                         case kHeld: Native::HoldBody(m_machine, m_engine, c, i < kWays ? false : yes); break;
@@ -3816,8 +4024,34 @@ namespace
                     };
                     const uint32_t guest = at;
                     const auto original = [&]() -> uint32_t {
+                        PutInOriginal(puts);
                         switch (way)
                         {
+                        case kFollowed:
+                            if (falls)
+                            {
+                                if (const uint32_t failed = call(guest, 328, 0))
+                                    return failed;
+                                const uint32_t vector = Allocate(16);
+                                for (const auto& [function, v] : { std::pair(432u, spins), std::pair(428u, flies) })
+                                {
+                                    Write32(vector, std::bit_cast<uint32_t>(v.x)), Write32(vector + 4, std::bit_cast<uint32_t>(v.y)), Write32(vector + 8, std::bit_cast<uint32_t>(v.z));
+                                    PPCContext& ctx = NewContext();
+                                    ctx.r3.u64 = guest, ctx.r4.u64 = vector, ctx.r5.u64 = 0;
+                                    if (const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(guest) + function))))
+                                        return failed;
+                                }
+                            }
+                            if (pulled)
+                            {
+                                PPCContext& ctx = NewContext();
+                                ctx.r3.u64 = m_to_guest.at(owner), ctx.f1.f64 = seconds;
+                                g_forces.clear(), g_keep_forces = true;
+                                const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(m_to_guest.at(owner)) + 584)));
+                                g_keep_forces = false;
+                                return failed ? failed : GiveForces(seconds);
+                            }
+                            return call(m_to_guest.at(owner), 628, 0);
                         case kMade:
                             if (const uint32_t failed = call(guest, 332, 0))
                                 return failed;
@@ -3854,13 +4088,15 @@ namespace
                         }
                     };
                     std::string why;
-                    const int outcome = Both(kNames[way], std::format("{} {} of {}", yes, also, Plain(m_program.Path(owner->type->id))), c, round, why, native, original, nullptr);
+                    const int outcome = Both(kNames[way], std::format("{} {} of {}{}", yes, also, Plain(m_program.Path(owner->type->id)), told), c, round, why, native, original, nullptr);
+                    m_from_bodies = false;
                     good[way] += outcome == 1, bad[way] += outcome == 0, left[way] += outcome < 0;
                     if (outcome < 0)
                         reasons[way][why]++;
                 }
             for (size_t i = 0; i < kWays; i++)
                 Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
+            RunSpecialTicks(functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
@@ -9126,7 +9362,7 @@ int main(int argc, char** argv)
             g_part = uint32_t(std::strtoul(argv[++i], nullptr, 10)), g_parts = std::max(1u, uint32_t(std::strtoul(argv[++i], nullptr, 10)));
         else if (!std::strcmp(argv[i], "--share") && i + 2 < argc) // K N: every Nth thing to compare from the Kth on
             g_share = uint32_t(std::strtoul(argv[++i], nullptr, 10)), g_shares = std::max(1u, uint32_t(std::strtoul(argv[++i], nullptr, 10)));
-        else if (!std::strcmp(argv[i], "--from") && i + 1 < argc) // N: other numbers thought up, for frames
+        else if (!std::strcmp(argv[i], "--from") && i + 1 < argc) // N: other numbers thought up, for frames and solid bodies
             g_from = uint32_t(std::strtoul(argv[++i], nullptr, 10));
         else if (!std::strcmp(argv[i], "--notes")) // how each run with a note of an animation went
             g_list_notes = true;
