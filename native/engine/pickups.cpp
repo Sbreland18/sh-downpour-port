@@ -159,52 +159,6 @@ namespace Native
 
         // ---- The pickup ----
 
-        // 82B153B0, 82B15430, 82B15820: from now on it can glow
-        void MayGlow(ScriptMachine& m, ScriptObject& touched, ScriptObject& what, ScriptObject& mesh)
-        {
-            const ScriptArray &all = Field<ScriptArray>(m, touched, u"m_Actors"), &meshes = Field<ScriptArray>(m, touched, u"m_Meshes");
-            for (int32_t i = 0; i < all.count; i++)
-                if (InList(m, touched, u"m_Actors", all, i).Get<ScriptObject*>(u"m_Actor") == &what)
-                    return;
-            int32_t which = 0;
-            while (which < meshes.count && InList(m, touched, u"m_Meshes", meshes, which).Get<ScriptObject*>(u"m_Mesh") != &mesh)
-                which++;
-            if (which < meshes.count)
-                InList(m, touched, u"m_Meshes", meshes, which).Get<int32_t>(u"m_RefCounter")++;
-            else
-            {
-                ScriptObject* const outer = m.Use(Field<ScriptObject*>(m, mesh, u"Outer"));
-                if (!As(m, outer, u"SHGame.SHInventory"))
-                    throw NotWritten("materials of its own for what can glow");
-                std::vector<ScriptObject*> materials; // those that can change already
-                for (int32_t i = MaterialCount(m, mesh); i-- > 0;)
-                    if (ScriptObject* const one = As(m, MaterialOf(m, mesh, i), u"Engine.MaterialInstanceConstant"))
-                        materials.push_back(one);
-                if (materials.empty())
-                    which = -1;
-                else
-                {
-                    InsertInArray(ElementOf(m, touched, u"m_Meshes"), Field<ScriptArray>(m, touched, u"m_Meshes"), which, 1);
-                    const Members one = InList(m, touched, u"m_Meshes", meshes, which);
-                    one.Get<ScriptObject*>(u"m_Mesh") = &mesh, one.Get<int32_t>(u"m_Mask") = 0, one.Get<int32_t>(u"m_RefCounter") = 1;
-                    ScriptArray& own = one.Get<ScriptArray>(u"m_Materials");
-                    InsertInArray(one.ElementOf(u"m_Materials"), own, 0, int32_t(materials.size()));
-                    std::copy(materials.begin(), materials.end(), reinterpret_cast<ScriptObject**>(own.data));
-                }
-            }
-            const int32_t at = all.count;
-            InsertInArray(ElementOf(m, touched, u"m_Actors"), Field<ScriptArray>(m, touched, u"m_Actors"), at, 1);
-            const Members one = InList(m, touched, u"m_Actors", all, at);
-            one.Get<ScriptObject*>(u"m_Actor") = &what, one.Get<ScriptObject*>(u"m_Effect") = nullptr;
-            one.Get<std::u16string>(u"m_Name") = what.path.substr(what.path.rfind(u'.') + 1);
-            if (which != -1)
-            {
-                ScriptArray& used = one.Get<ScriptArray>(u"m_Components");
-                InsertInArray(one.ElementOf(u"m_Components"), used, 0, 1);
-                *reinterpret_cast<int32_t*>(used.data) = which;
-            }
-        }
-
         bool IsSaved(ScriptMachine& m, ScriptObject& item)
         {
             const int32_t flags = Field<int32_t>(m, item, u"m_Flags");
@@ -220,24 +174,6 @@ namespace Native
             return all.count;
         }
 
-        // The light around it: a small Engine.DynamicLightEnvironmentComponent
-        ScriptObject& LightAround(ScriptMachine& m, EngineState& state, ScriptObject& pickup)
-        {
-            ScriptObject& light = *m.MakeObject(m.Program().Find(u"Engine.DynamicLightEnvironmentComponent"), state.transient, {}, nullptr);
-            Field<ScriptObject*>(m, pickup, u"m_DynLightEnv") = &light;
-            Field<bool>(m, light, u"bDynamic") = true, Field<bool>(m, light, u"bRequiresNonLatentUpdates") = false;
-            Field<float>(m, light, u"InvisibleUpdateTime") = 8.0f, Field<float>(m, light, u"MinTimeBetweenFullUpdates") = 0.2f;
-            Field<uint8_t>(m, light, u"LightShadowMode") = 1;
-            Field<float>(m, light, u"ModShadowFadeoutTime") = 0.0f, Field<float>(m, light, u"ModShadowFadeoutExponent") = 2.0f;
-            Field<int32_t>(m, light, u"ShadowFadeResolution") = 64;
-            Field<std::array<float, 4>>(m, light, u"AmbientGlow") = {};
-            Field<float>(m, light, u"LightDistance") = 20.0f, Field<float>(m, light, u"ShadowDistance") = 4.0f, Field<float>(m, light, u"LightingBoundsScale") = 0.5f;
-            Field<float>(m, light, u"MinShadowAngle") = 40.0f;
-            Field<std::array<float, 4>>(m, light, u"MaxModulatedShadowColor") = { 0.0125f, 0.0125f, 0.0125f, 1.0f };
-            Field<bool>(m, light, u"bSynthesizeSHLight") = false;
-            AttachToActor(m, state, pickup, &light);
-            return light;
-        }
         void Falls(ScriptMachine& m, EngineState& state, ScriptObject& pickup, uint8_t how, float fast_for, const Vector& velocity, const Vector& spin)
         {
             Field<bool>(m, pickup, u"m_Dynamic") = Field<bool>(m, pickup, u"m_SpawnSplash") = true;
@@ -274,6 +210,89 @@ namespace Native
             }
             RaiseEvents(m, state, place, u"SHGame.SeqEvent_OnUse", who, 0); // 82C11B08
         }
+    }
+
+    void MayGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, ScriptObject& what, ScriptObject& mesh)
+    {
+        const ScriptArray &all = Field<ScriptArray>(m, touched, u"m_Actors"), &meshes = Field<ScriptArray>(m, touched, u"m_Meshes");
+        for (int32_t i = 0; i < all.count; i++)
+            if (InList(m, touched, u"m_Actors", all, i).Get<ScriptObject*>(u"m_Actor") == &what)
+                return;
+        int32_t which = 0;
+        while (which < meshes.count && InList(m, touched, u"m_Meshes", meshes, which).Get<ScriptObject*>(u"m_Mesh") != &mesh)
+            which++;
+        if (which < meshes.count)
+            InList(m, touched, u"m_Meshes", meshes, which).Get<int32_t>(u"m_RefCounter")++;
+        else
+        {
+            std::vector<ScriptObject*> materials;
+            uint32_t made = 0; // which are its own from now on
+            for (int32_t i = MaterialCount(m, mesh); i-- > 0;)
+                if (As(m, m.Use(Field<ScriptObject*>(m, mesh, u"Outer")), u"SHGame.SHInventory")) // those that can change already
+                {
+                    if (ScriptObject* const one = As(m, MaterialOf(m, mesh, i), u"Engine.MaterialInstanceConstant"))
+                        materials.push_back(one);
+                }
+                else
+                {
+                    ScriptObject* const own = m.MakeObject(m.Program().Find(u"Engine.MaterialInstanceConstant"), state.transient, {}, nullptr);
+                    Field<ScriptObject*>(m, *own, u"Parent") = MaterialOf(m, mesh, i); // function 436, 82424E80
+                    PaintMesh(m, state, mesh, i, own);
+                    materials.push_back(own), made |= 1u << (i & 31);
+                }
+            if (materials.empty())
+                which = -1;
+            else
+            {
+                InsertInArray(ElementOf(m, touched, u"m_Meshes"), Field<ScriptArray>(m, touched, u"m_Meshes"), which, 1);
+                const Members one = InList(m, touched, u"m_Meshes", meshes, which);
+                one.Get<ScriptObject*>(u"m_Mesh") = &mesh, one.Get<int32_t>(u"m_Mask") = int32_t(made), one.Get<int32_t>(u"m_RefCounter") = 1;
+                ScriptArray& own = one.Get<ScriptArray>(u"m_Materials");
+                InsertInArray(one.ElementOf(u"m_Materials"), own, 0, int32_t(materials.size()));
+                std::copy(materials.begin(), materials.end(), reinterpret_cast<ScriptObject**>(own.data));
+            }
+        }
+        const int32_t at = all.count;
+        InsertInArray(ElementOf(m, touched, u"m_Actors"), Field<ScriptArray>(m, touched, u"m_Actors"), at, 1);
+        const Members one = InList(m, touched, u"m_Actors", all, at);
+        one.Get<ScriptObject*>(u"m_Actor") = &what, one.Get<ScriptObject*>(u"m_Effect") = nullptr;
+        one.Get<std::u16string>(u"m_Name") = what.path.substr(what.path.rfind(u'.') + 1);
+        if (which != -1)
+        {
+            ScriptArray& used = one.Get<ScriptArray>(u"m_Components");
+            InsertInArray(one.ElementOf(u"m_Components"), used, 0, 1);
+            *reinterpret_cast<int32_t*>(used.data) = which;
+        }
+    }
+
+    ScriptObject& SmallLight(ScriptMachine& m, ScriptObject& actor, ScriptObject* outer, float glow)
+    {
+        ScriptObject& light = *m.MakeObject(m.Program().Find(u"Engine.DynamicLightEnvironmentComponent"), outer, {}, nullptr);
+        Field<ScriptObject*>(m, actor, u"m_DynLightEnv") = &light;
+        Field<uint8_t>(m, light, u"LightShadowMode") = 1;
+        Field<float>(m, light, u"ModShadowFadeoutTime") = 0.0f, Field<float>(m, light, u"ModShadowFadeoutExponent") = 2.0f;
+        Field<int32_t>(m, light, u"ShadowFadeResolution") = 64;
+        Field<std::array<float, 4>>(m, light, u"AmbientGlow") = glow > 0.0f ? std::array<float, 4>{ glow, glow, glow, 1.0f } : std::array<float, 4>{};
+        Field<float>(m, light, u"LightDistance") = 20.0f, Field<float>(m, light, u"ShadowDistance") = 4.0f, Field<float>(m, light, u"LightingBoundsScale") = 0.5f;
+        Field<float>(m, light, u"MinShadowAngle") = 40.0f;
+        Field<std::array<float, 4>>(m, light, u"MaxModulatedShadowColor") = { 0.0125f, 0.0125f, 0.0125f, 1.0f };
+        Field<bool>(m, light, u"bSynthesizeSHLight") = false;
+        return light;
+    }
+
+    void FindAims(ScriptMachine& m, ScriptObject& what, ScriptObject* shape)
+    {
+        ScriptArray& aims = Field<ScriptArray>(m, what, u"m_Targeting");
+        ResizeArray(ElementOf(m, what, u"m_Targeting"), aims, 0);
+        if (!shape)
+            return;
+        const ScriptArray& sockets = Field<ScriptArray>(m, *shape, u"Sockets");
+        for (int32_t i = 0; i < sockets.count; i++)
+            if (ScriptObject* const one = m.Use(At(sockets, i)); one && Is(m, *one, u"SHGame.SHSkeletalMeshSocket_Interaction") && Field<uint8_t>(m, *one, u"m_Type") == 1)
+            {
+                InsertInArray(ElementOf(m, what, u"m_Targeting"), aims, aims.count, 1);
+                reinterpret_cast<ScriptName*>(aims.data)[aims.count - 1] = Field<ScriptName>(m, *one, u"SocketName");
+            }
     }
 
     bool FindFreePlace(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& item, Vector& at, Rotator& turned)
@@ -314,29 +333,20 @@ namespace Native
         Field<bool>(m, mesh, u"bSyncActorLocationToRootRigidBody") = true;
         Field<uint8_t>(m, pickup, u"CollisionType") = 2;
         Field<ScriptObject*>(m, pickup, u"CollisionComponent") = &mesh;
-        ScriptObject& light = LightAround(m, state, pickup);
+        ScriptObject& light = SmallLight(m, pickup, state.transient, 0.0f);
+        Field<bool>(m, light, u"bDynamic") = true, Field<bool>(m, light, u"bRequiresNonLatentUpdates") = false;
+        Field<float>(m, light, u"InvisibleUpdateTime") = 8.0f, Field<float>(m, light, u"MinTimeBetweenFullUpdates") = 0.2f;
+        AttachToActor(m, state, pickup, &light);
         SetLightEnvironment(m, state, mesh, &light);
         SwitchLight(m, state, light, true);
 
-        // 82B362C8, 82B361E8: where a hand aims for
-        ScriptArray& aims = Field<ScriptArray>(m, pickup, u"m_Targeting");
-        ResizeArray(ElementOf(m, pickup, u"m_Targeting"), aims, 0);
-        if (ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh")))
-        {
-            const ScriptArray& sockets = Field<ScriptArray>(m, *shape, u"Sockets");
-            for (int32_t i = 0; i < sockets.count; i++)
-                if (ScriptObject* const one = m.Use(At(sockets, i)); one && Is(m, *one, u"SHGame.SHSkeletalMeshSocket_Interaction") && Field<uint8_t>(m, *one, u"m_Type") == 1)
-                {
-                    InsertInArray(ElementOf(m, pickup, u"m_Targeting"), aims, aims.count, 1);
-                    reinterpret_cast<ScriptName*>(aims.data)[aims.count - 1] = Field<ScriptName>(m, *one, u"SocketName");
-                }
-        }
+        FindAims(m, pickup, m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh")));
 
         if (state.entities)
             for (const char16_t* list : { u"m_Pickups", u"m_Interactions" }) // 82B2CC40
                 AppendNew(m, *state.entities, list, &pickup), Field<float>(m, *state.entities, u"m_TimeToUpdate") = 0.0f;
         if (state.touched)
-            MayGlow(m, *state.touched, pickup, mesh);
+            MayGlow(m, state, *state.touched, pickup, mesh);
         if (state.playing && state.saves && IsSaved(m, item)) // 82C5E660: once
         {
             ScriptObject* const kind = Persons::ClassObject(m, m.Program().Find(u"SHGame.SHPickupSaveData"));
@@ -376,6 +386,18 @@ namespace Native
 
     void LetFall(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin, float fast_for) { Falls(m, state, pickup, 1, fast_for, velocity, spin); }
     void LetFly(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin) { Falls(m, state, pickup, 2, 15.0f, velocity, spin); }
+
+    void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, bool falls)
+    {
+        Field<bool>(m, pickup, u"m_Dynamic") = falls, Field<bool>(m, pickup, u"m_SpawnSplash") = false;
+        Field<uint8_t>(m, pickup, u"m_State") = 0;
+        m.Tell(pickup, u"EnablePhysics", -1.0f, Vector{}, Vector{}); // 82C37A10
+        ScriptObject& body = Part(m, pickup, u"CollisionComponent");
+        Field<bool>(m, body, u"bNotifyRigidBodyCollision") = false; // function 464, 82790960: it makes no noise when it lands
+        WakeBodies(m, state, body, false);                          // function 452, 82790700
+        if (falls)
+            SetTimer(m, pickup, 1.0f, true, m.NameFrom(u"CheckForRigidBodySleepState"));
+    }
 
     void TakeFromLevel(ScriptMachine& m, EngineState& state, ScriptObject& action)
     {

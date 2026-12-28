@@ -373,7 +373,7 @@ namespace
                 m_shown = 0;
                 uint32_t good = 0, bad = 0;
                 std::string why;
-                const uint32_t rounds = f.parameters.empty() && !(f.IsNative() && Plain(m_program.Path(f.id)).starts_with("SHGame.Door.")) ? std::min(uint32_t(selves.size()), m_rounds) : f.IsNative() ? m_rounds * 10 : m_rounds;
+                const uint32_t rounds = f.parameters.empty() && !(f.IsNative() && (name.starts_with("SHGame.Door.") || name.starts_with("SHGame.SHPickupFactory."))) ? std::min(uint32_t(selves.size()), m_rounds) : f.IsNative() ? m_rounds * 10 : m_rounds;
                 for (uint32_t i = 0; i < rounds; i++)
                 {
                     g_runs++;
@@ -2557,6 +2557,14 @@ namespace
             std::vector<Put> puts;
             if (name.starts_with("SHGame.Door.") && !m_world.IsClassDefault(self) && round % 4)
                 VaryDoor(self, puts);
+            if (const std::vector<ScriptObject*> places = name.starts_with("SHGame.SHPickupFactory.") && !m_world.IsClassDefault(self) && round % 4 ? PickupPlaces() : std::vector<ScriptObject*>{}; std::find(places.begin(), places.end(), &self) != places.end())
+                VaryPickupPlace(self, places, [&](ScriptObject& o, const char16_t* variable) {
+                    const ObjectVariable& v = *o.type->by_name.at({ m_world.Names().Index(variable), 0 });
+                    puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                    for (uint32_t i = 0; i < v.count; i++)
+                        Native::CopyValue(v, puts.back().value->data + size_t(i) * v.element_size, o.data + v.offset + size_t(i) * v.element_size);
+                    return puts.back().value->data;
+                });
 
             // Every other time a state is put on top of the present one first, so that there is something to go back to.
             const bool pushed = m_about_states && round % 2 && self.state && !name.ends_with("PushState") && !m_own_states.empty();
@@ -9408,6 +9416,63 @@ namespace
         }
 
         // What the steps of game_steps.cpp are about, so that they mostly find something to do
+        std::vector<ScriptObject*> PickupPlaces()
+        {
+            std::vector<ScriptObject*> places;
+            for (const auto& [at, o] : m_by_address)
+                if (m_program.IsA(o->type->id, m_program.Find(u"SHGame.SHPickupFactory")) && !m_world.IsClassDefault(*o) && Native::Field<ScriptObject*>(m_machine, *o, u"m_ItemDef"))
+                    places.push_back(o);
+            return places;
+        }
+        // Whether something appears there, what, and what became of what appeared before. `set`: a copy of a variable, to be written over
+        template <typename S> void VaryPickupPlace(ScriptObject& place, const std::vector<ScriptObject*>& places, const S& set)
+        {
+            const auto inside = [&](const char16_t* name) { return Native::Members(m_machine, Native::Inside(m_machine, place, name).Type(), set(place, name)); };
+            *set(place, u"m_SpawnType") = std::byte(Pick(10) == 0 ? 3 : Pick(3)), *set(place, u"m_SpawnEvent") = std::byte(Pick(4) != 0), *set(place, u"m_State") = std::byte(Pick(8) == 0 ? 5 : Pick(5));
+            As<bool>(set(place, u"m_Valid")) = Pick(10), As<bool>(set(place, u"m_Enabled")) = Pick(10);
+            const Native::Members on = inside(u"m_SpawnDifficulty"), how = inside(u"m_RenderStuff");
+            on.Get<uint8_t>(u"m_BasedOn") = uint8_t(Pick(2));
+            for (const char16_t* name : { u"m_On1Easy", u"m_On2Normal", u"m_On3Hard" })
+                on.Get<bool>(name) = Pick(2);
+            how.Get<float>(u"m_DrawDist") = float(Pick(3)) * 500.0f, how.Get<bool>(u"m_CastShadows") = Pick(2);
+            if (Pick(5) == 0)
+                As<ScriptObject*>(set(place, u"m_ItemDef")) = Native::Field<ScriptObject*>(m_machine, *places[Pick(uint32_t(places.size()))], u"m_ItemDef");
+            const auto live = [&](const char16_t* cls) -> ScriptObject* {
+                const auto& all = m_live[m_program.Find(cls)];
+                ScriptObject* const one = all.empty() ? nullptr : all[Pick(uint32_t(all.size()))];
+                return one && m_to_guest.contains(one) && !m_world.IsClassDefault(*one) ? one : nullptr;
+            };
+            // The time until it comes again
+            ScriptArray& timers = As<ScriptArray>(set(place, u"Timers"));
+            Native::ResizeArray(Native::ElementOf(m_machine, place, u"Timers"), timers, int32_t(Pick(3)));
+            for (int32_t i = 0; i < timers.count; i++)
+            {
+                const Native::Members one = Native::InList(m_machine, place, u"Timers", timers, i);
+                one.Get<ScriptName>(u"FuncName") = m_machine.NameFrom(Pick(4) ? u"ReSpawnItem" : u"Tick"), one.Get<ScriptObject*>(u"TimerObj") = Pick(6) ? &place : live(u"SHGame.SHPawn");
+                one.Get<bool>(u"bPaused") = Pick(2), one.Get<float>(u"Rate") = 5.0f;
+            }
+            if (Pick(3) == 0)
+                return;
+            As<float>(set(place, u"m_SpawnTime")) = float(Pick(3)) - 1.0f, As<int32_t>(set(place, u"m_SpawnedLimit")) = int32_t(Pick(4));
+            ScriptArray& records = As<ScriptArray>(set(place, u"m_Spawned"));
+            Native::ResizeArray(Native::ElementOf(m_machine, place, u"m_Spawned"), records, 0);
+            Native::ResizeArray(Native::ElementOf(m_machine, place, u"m_Spawned"), records, int32_t(Pick(4)));
+            for (int32_t i = 0; i < records.count; i++)
+            {
+                const Native::Members record = Native::InList(m_machine, place, u"m_Spawned", records, i);
+                ScriptArray& items = record.Get<ScriptArray>(u"m_Items");
+                record.Get<int32_t>(u"m_Updated") = int32_t(Pick(3));
+                Native::ResizeArray(record.ElementOf(u"m_Items"), items, int32_t(Pick(3)));
+                for (int32_t k = 0; k < items.count; k++)
+                {
+                    ScriptObject* const item = Pick(6) ? live(u"SHGame.SHInventory") : nullptr;
+                    reinterpret_cast<ScriptObject**>(items.data)[k] = item;
+                    if (item)
+                        As<ScriptObject*>(set(*item, u"m_Owner")) = Pick(5) == 0 ? nullptr : live(Pick(3) ? u"SHGame.SHPickup" : u"SHGame.SHPawn");
+                }
+            }
+        }
+
         template <typename P, typename L, typename T> void VaryGameStep(ScriptObject& op, const std::string& path, const std::vector<ScriptObject*>& donors, const P& put_in, const L& live_of, const T& thing)
         {
             const std::string step = path.substr(path.rfind('.') + 1);
@@ -9457,7 +9522,7 @@ namespace
                 return As<std::u16string>(definition.data + data.offset + of(*data.structure, u"m_ID").offset);
             };
             const auto any_id = [&]() -> std::u16string { return things.empty() || Pick(5) == 0 ? u"Nothing" : id_of(*As<ScriptObject*>(now(*things[Pick(uint32_t(things.size()))], u"m_Definition"))); };
-            const bool carried = one_of({ "SeqAct_RemoveInventory", "SeqAct_RemoveInventoryAll", "SeqAct_GetCurrAmmo", "SeqAct_GetCurrInventory", "SeqAct_DamageWeapon", "SeqCond_IsItemInVolume" });
+            const bool carried = one_of({ "SeqAct_RemoveInventory", "SeqAct_RemoveInventoryAll", "SeqAct_GetCurrAmmo", "SeqAct_GetCurrInventory", "SeqAct_DamageWeapon", "SeqCond_IsItemInVolume", "SeqAct_SpawnInventoryManaged" });
             if (carried && player && !things.empty())
             {
                 if (ScriptObject* bag = As<ScriptObject*>(now(*player, u"m_InventoryManager")); bag && Pick(4))
@@ -9511,6 +9576,33 @@ namespace
             {
                 float* const factors = reinterpret_cast<float*>(set(*game, u"m_WeaponDurabilityMultiplier"));
                 factors[0] = float(Pick(8)) * 0.3f, factors[1] = float(Pick(8)) * 0.3f, factors[2] = float(Pick(8)) * 0.3f;
+            }
+            if (one_of({ "SeqAct_SpawnInventory", "SeqAct_SpawnInventoryManaged" }))
+            {
+                const std::vector<ScriptObject*> places = PickupPlaces();
+                about([&] { return places.empty() || Pick(12) == 0 ? thing() : places[Pick(uint32_t(places.size()))]; });
+                for (ScriptObject* place : places)
+                    VaryPickupPlace(*place, places, [&](ScriptObject& o, const char16_t* name) { return set(o, name, true); });
+                if (op.type->by_name.contains({ m_world.Names().Index(u"m_Pawn"), 0 }))
+                    As<ScriptObject*>(set(op, u"m_Pawn")) = person(), As<int32_t>(set(op, u"ActivateCount")) = int32_t(Pick(3));
+                if (ScriptObject* pickups = live(u"SHGame.SHPickupsManager"); pickups && !places.empty())
+                {
+                    std::byte* const locked = set(*pickups, u"m_UnlockableRecords", true);
+                    if (Pick(3) == 0)
+                        for (int32_t i = 0, count = As<ScriptArray>(locked).count; i < count; i++)
+                            As<std::u16string>(part(*pickups, u"m_UnlockableRecords", locked, i, u"m_ID")) = id_of(*As<ScriptObject*>(now(*places[Pick(uint32_t(places.size()))], u"m_ItemDef"))), As<bool>(part(*pickups, u"m_UnlockableRecords", locked, i, u"m_Unlocked")) = Pick(2);
+                    if (ScriptObject* table = As<ScriptObject*>(now(*pickups, u"m_SupplyTable")))
+                    {
+                        std::byte* const records = set(*table, u"m_Records", true);
+                        for (int32_t i = 0, count = As<ScriptArray>(records).count; i < count; i++)
+                        {
+                            if (Pick(3) == 0)
+                                As<std::u16string>(part(*table, u"m_Records", records, i, u"m_ID")) = id_of(*As<ScriptObject*>(now(*places[Pick(uint32_t(places.size()))], u"m_ItemDef")));
+                            for (const char16_t* name : { u"m_OnEasy", u"m_OnNormal", u"m_OnHard" })
+                                As<int32_t>(part(*table, u"m_Records", records, i, name)) = int32_t(Pick(6));
+                        }
+                    }
+                }
             }
             if (step == "SeqAct_GetCurrAmmo")
                 *set(op, u"m_GunType") = std::byte(Pick(5));

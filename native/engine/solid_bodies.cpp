@@ -966,11 +966,11 @@ namespace Native
     }
     void PushBody(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& push) { PushBodyAt(m, state, c, push, {}, {}, false); }
 
-    void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& c)
+    void WakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& c, bool awake)
     {
         const auto wake = [&](ScriptObject& instance) {
             if (const SolidWorld::Id id = BodyOf(m, state, &instance))
-                BodiesIn(state).world.Wake(id);
+                BodiesIn(state).world.Wake(id, awake);
         };
         if (Is(m, c, u"Engine.SkeletalMeshComponent") && Field<ScriptObject*>(m, c, u"PhysicsAssetInstance"))
             EachBody(m, c, [&](ScriptObject& one, ScriptObject&) { wake(one); });

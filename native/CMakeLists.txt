@@ -23,7 +23,7 @@ add_library(DownpourNative STATIC
     engine/ik_skeletons.cpp
     engine/tree_copies.cpp
     engine/bone_meshes.cpp engine/faces.cpp engine/face_meshes.cpp
-    engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/blows.cpp engine/blow_hits.cpp engine/weapon_breaks.cpp engine/surfaces.cpp engine/hand_attacks.cpp engine/shots.cpp engine/marks.cpp engine/pickups.cpp engine/player_animations.cpp
+    engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/blows.cpp engine/blow_hits.cpp engine/weapon_breaks.cpp engine/surfaces.cpp engine/hand_attacks.cpp engine/shots.cpp engine/marks.cpp engine/pickups.cpp engine/pickup_places.cpp engine/player_animations.cpp
     engine/particle_numbers.cpp engine/particle_rules.cpp engine/particle_emitters.cpp engine/particle_systems.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
@@ -239,6 +239,9 @@ add_test(NAME native_game_steps COMMAND NativeGameStepsTest)
 add_executable(NativePickupsTest engine/pickups_test.cpp)
 target_link_libraries(NativePickupsTest PRIVATE DownpourNative)
 add_test(NAME native_pickups COMMAND NativePickupsTest)
+add_executable(NativePickupPlacesTest engine/pickup_places_test.cpp)
+target_link_libraries(NativePickupPlacesTest PRIVATE DownpourNative)
+add_test(NAME native_pickup_places COMMAND NativePickupPlacesTest)
 add_executable(NativeWeaponBreaksTest engine/weapon_breaks_test.cpp)
 target_link_libraries(NativeWeaponBreaksTest PRIVATE DownpourNative)
 add_test(NAME native_weapon_breaks COMMAND NativeWeaponBreaksTest)

@@ -45,35 +45,6 @@ namespace
             });
         }
 
-        // The shape of a thing that comes out of a weapon, and how the two fit together
-        auto shape_with(const Vector& where, const char16_t* called = u"joint", bool fits = true) -> ScriptObject&
-        {
-            ScriptObject &skin = make(u"Engine.SkeletalMesh"), &joint = socket(skin, called, u"root", u"SHGame.SHSkeletalMeshSocket_WeaponBreakup");
-            yes(joint, u"m_Valid") = fits, vector(joint, u"RelativeLocation") = where, vector(joint, u"RelativeScale") = { 1, 1, 1 };
-            Skeleton& bones = here->state.skeletons[&skin];
-            bones.bones = { name(u"root") }, bones.parents = { 0 }, bones.rest = { {} }, bones.details = { { { 0 }, {}, false } };
-            put(skin, u"Materials", &make(u"Engine.MaterialInstanceConstant")), put(skin, u"Materials", &make(u"Engine.MaterialInstanceConstant"));
-            return skin;
-        }
-        // A definition and a specification with all that they need
-        auto complete(const char16_t* id, ScriptObject& skin) -> std::pair<ScriptObject*, ScriptObject*>
-        {
-            ScriptObject &definition = make(u"SHGame.ThingDefinition"), &spec = make(u"SHGame.WeaponSpec"), &bodies = make(u"Engine.PhysicsAsset"), &setup = make(u"Engine.RB_BodySetup"), &kind_of = make(u"SHGame.WeaponDefinition");
-            Inside(machine, definition, u"m_Data").Get<std::u16string>(u"m_ID") = id;
-            const Members words = Inside(machine, definition, u"m_Desc"), models = Inside(machine, definition, u"m_ModelAssets");
-            words.Get<ScriptName>(u"m_BDesc") = words.Get<ScriptName>(u"m_DDesc") = name(id), words.Get<ScriptObject*>(u"m_Picture") = &make(u"Engine.Object");
-            models.Get<ScriptObject*>(u"m_Mesh") = &skin, models.Get<ScriptObject*>(u"m_PhyAsset") = &bodies, models.Get<float>(u"m_ZDrawDist") = 900;
-            Inside(machine, definition, u"m_PickupPermission").Get<bool>(u"m_Charles") = true;
-            put(bodies, u"BodySetup", &setup);
-            count(kind_of, u"m_Durability") = 40;
-            const Members basic = Inside(machine, spec, u"m_10Basic"), moves = Inside(machine, spec, u"m_20Animation");
-            basic.Get<ScriptObject*>(u"m_Definition") = &kind_of, basic.Get<float>(u"m_DurabilityCoef") = 1.5f, moves.Get<float>(u"m_AttackShift") = moves.Get<float>(u"m_AttackSpeed") = 1;
-            for (const char16_t* part : { u"m_30Fire", u"m_30Melee", u"m_30Throw" })
-                Inside(machine, spec, part).Get<float>(u"m_DamageCoef") = 1;
-            Inside(machine, spec, u"m_30Fire").Inside(u"m_XAmmo").Get<int32_t>(u"m_ClipAmmo") = 6;
-            return { &definition, &spec };
-        }
-
         // Somebody with an axe in the right hand, at 100, 0, 60 and turned to the left; its joint is 10 along its x, and 3 up by its bones
         struct Fighter
         {
