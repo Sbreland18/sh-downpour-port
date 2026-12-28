@@ -218,6 +218,32 @@ namespace Native
                 return;
     }
 
+    bool IsHeard(ScriptMachine& m, EngineState& state, ScriptObject& cue, const Vector& place)
+    {
+        if (!state.engine)
+            return true;
+        const float lasts = Field<float>(m, cue, u"Duration"); // 82514B28
+        if (lasts == 0.0f && Field<ScriptObject*>(m, cue, u"FirstNode"))
+            throw NotWritten("how long a sound is that has not been measured");
+        if (lasts > 1.0f)
+            return true;
+        const float reach = ReachOf(m, cue);
+        if (!(reach < kEverywhere))
+            return true;
+        // The original asks its audio device where the ears are: where each player's camera is.
+        const ScriptArray& players = Field<ScriptArray>(m, *state.engine, u"GamePlayers");
+        for (int32_t i = 0; i < players.count; i++)
+            if (ScriptObject* const player = At(players, i) ? Field<ScriptObject*>(m, *m.Use(At(players, i)), u"Actor") : nullptr)
+            {
+                ScriptObject* const camera = Field<ScriptObject*>(m, *player, u"PlayerCamera");
+                const Vector ear = camera ? Inside(m, *camera, u"CameraCache").Inside(u"POV").Get<Vector>(u"Location") : Field<Vector>(m, *player, u"Location");
+                const float x = ear.x - place.x, y = ear.y - place.y, z = ear.z - place.z;
+                if (MulAdd(y, y, MulAdd(z, z, x * x)) < reach * reach)
+                    return true;
+            }
+        return false;
+    }
+
     // 8250D048
     void FadeSoundIn(ScriptMachine& m, EngineState& state, ScriptObject& sound, float seconds, float volume)
     {

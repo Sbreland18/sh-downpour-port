@@ -31,6 +31,7 @@
 #include "player_turn.h"
 #include "poses.h"
 #include "pushed_things.h"
+#include "slides.h"
 #include "solid_bodies.h"
 #include "world_checks.h"
 #include "weapon_breaks.h"
@@ -463,6 +464,8 @@ namespace
                     std::printf("%s: %u times not zero\n", name.c_str(), count);
             std::printf("settings saved %llu times\n", static_cast<unsigned long long>(m_saved));
             std::printf("%llu actors and %llu components made, %llu solid bodies compared, %llu of them led somewhere, %llu free\n", static_cast<unsigned long long>(m_made_actors), static_cast<unsigned long long>(m_made_parts), static_cast<unsigned long long>(m_bodies_compared), static_cast<unsigned long long>(m_bodies_led), static_cast<unsigned long long>(m_bodies_free));
+            if (m_slides_joined)
+                std::printf("%llu joints that keep somebody upright\n", static_cast<unsigned long long>(m_slides_joined));
             if (m_level_cameras)
                 std::printf("%llu times with a level's camera that the sticks may turn, with %llu sounds\n", static_cast<unsigned long long>(m_level_cameras), static_cast<unsigned long long>(m_turning_sounds));
             if (g_map_pairs)
@@ -480,7 +483,9 @@ namespace
         // Places that come out of a solid body: Jolt keeps where the centre of mass is, in metres, and PhysX where the body is, so the last bit of a place may
         // differ (0.0005 some thousands of units from the middle, and with it the size of a box around it), and a body that sleeps has no speed at all in Jolt.
         bool m_from_bodies = false;
-        static bool AsBodies(float a, float b) { return std::fabs(a - b) <= 2.5e-7f * std::fabs(a) + 1e-3f; }
+        uint64_t m_slides_joined = 0;
+        float m_of_bodies = 1e-3f; // a place far from the middle of the world is known less exactly: what two of them are apart, too
+        bool AsBodies(float a, float b) const { return std::fabs(a - b) <= 2.5e-7f * std::fabs(a) + m_of_bodies; }
         bool m_vectors = false; // numbers too small for the vector unit count as zero
         uint32_t m_name_count = 0; // of the snapshot
         const std::u16string& GuestName(uint32_t index)
@@ -1112,7 +1117,7 @@ namespace
                 all.world.Remove(id);
             for (const auto& [instance, family] : all.families)
                 all.world.Forget(family);
-            all.of.clear(), all.families.clear();
+            all.of.clear(), all.families.clear(), all.joints.clear(), all.springs.clear(), all.pushes.clear(), all.slides.clear(); // the joints went with their bodies
         }
         // PhysX makes its own bodies with fewer faces out of these, whose volume is not worked out as finely here
         bool OfHulls(ScriptObject& instance)
@@ -7046,6 +7051,7 @@ namespace
                     { u"SHGame.AnimStateBlock", u"SHGame.PawnActionBlockStart", u"Stand", { u"Turn" } },
                     { u"SHGame.AnimStatePush", u"SHGame.PawnActionPushStart", u"Push", { u"Idle", u"Push", u"Pull", u"Left", u"Right" } },
                     { u"SHGame.AnimStatePush", u"SHGame.PawnActionPushStop", u"Push", { u"Idle", u"Push" } },
+                    { u"SHGame.AnimStateSlide", u"SHGame.PawnActionSlideStart", u"Slide", { u"SlideStart", u"Slide", u"Slide", u"SlideFalling" } },
                     { u"SHGame.AnimStateDeath", u"SHGame.PawnActionDamage", u"Death", { u"Hit Front From Left", u"Hit Back From Right", u"Ragdoll", u"Finished Front" } },
                 };
                 const bool only_stay = m_only.find('=') != std::string::npos && !ForNotes(); // "frame:states=Attack"
@@ -7102,6 +7108,48 @@ namespace
                         if (one && is(*one, u"Engine.AnimNodeSequence") && (!node || Pick(2)))
                             node = m_machine.Use(one);
                 const auto has = [&](const char16_t* what) { return state->type->by_name.contains({ m_world.Names().Index(what), 0 }); };
+                m_from_bodies = has(u"SlideTree"); // the bones are where the bodies are
+                m_of_bodies = m_from_bodies ? 5e-3f : 1e-3f;
+                if (m_from_bodies)
+                {
+                    if (ScriptObject* const model = field(mesh, u"SkeletalMesh")) // faces are not written yet
+                        As<ScriptObject*>(put(*m_machine.Use(model), u"FaceFXAsset")) = nullptr;
+                    As<int32_t>(put(mesh, u"bIgnoreControllers")) = 1; // nor is what else moves bones
+                    // No level that was looked at has anybody sliding, so what they need is taken from others, or is a class's pattern
+                    As<ScriptObject*>(put(*state, u"SlideTree")) = branch, As<int32_t>(put(*branch, u"ActiveChildIndex")) = Pick(5) ? child : -1;
+                    for (const char16_t* flag : { u"bInRagdoll", u"bFalling", u"bContactWithWetSurface", u"bContactWithDrySurface" })
+                        As<bool>(put(*state, flag)) = Pick(2);
+                    if (Pick(4))
+                        As<bool>(put(*state, u"bInRagdoll")) = true;
+                    As<bool>(put(*state, u"bBoneLengthsSet")) = false;
+                    As<float>(put(*state, u"SlideDurationTime")) = 1.5f * part(), As<float>(put(*state, u"GlobalMass")) = 60.0f + 30.0f * part();
+                    for (const char16_t* time : { u"ImpulseDelayTime", u"NoContactTimer", u"SplashGenDelay" })
+                        As<float>(put(*state, time)) = 0.3f * part();
+                    As<float>(put(*state, u"MinimalSlideVelocity")) = Pick(2) ? 100.0f * part() : 0.0f, As<float>(put(*state, u"AutoDestructionSpeed")) = Pick(4) ? 0.0f : 25.0f;
+                    const Native::Vector at = Native::Field<Native::Vector>(m_machine, person, u"Location");
+                    Native::Vector up = way_to(0.6f);
+                    up.z = 1.0f, up.Normalize();
+                    As<Native::Matrix>(put(*state, u"FloorMatrix")) = Native::SlopeAt(up, at + way_to(60.0f) + Native::Vector{ 0.0f, 0.0f, Pick(4) ? 60.0f * part() - 120.0f : 60.0f });
+                    ScriptObject *const lens = m_machine.Use(m_machine.DefaultObject(class_of(u"SHGame.WetLensCameraComponent"))), *const wet = m_machine.Use(m_machine.DefaultObject(class_of(u"OurEngine.WetLensPostProcessEffect")));
+                    if (!lens || !wet || !m_to_guest.contains(lens) || !m_to_guest.contains(wet))
+                        return false;
+                    As<ScriptObject*>(put(*state, u"WetLensCameraComponent")) = lens, As<ScriptObject*>(put(*lens, u"PPEffect")) = wet;
+                    As<float>(put(*wet, u"LastSplashStrength")) = part(), As<int32_t>(put(*wet, u"ComponentRefCount")) = int32_t(1 + Pick(2));
+                    const auto from = [&](const char16_t* name, const char16_t* kind) {
+                        const auto& known = m_live[m_program.Find(kind)];
+                        return As<ScriptObject*>(put(*state, name)) = known.empty() || Pick(6) == 0 ? nullptr : m_machine.Use(known[Pick(uint32_t(known.size()))]);
+                    };
+                    for (const char16_t* effect : { u"Slide_PSC", u"SlideRH_PSC", u"SlideLH_PSC" })
+                        for (int32_t tries = 5; tries-- && !from(effect, u"Engine.ParticleSystemComponent");)
+                            ;
+                    for (const char16_t* sound : { u"AudioComp_SlideOnWetSurface", u"AudioComp_SlideOnDrySurface", u"AudioComp_HitWetSurface", u"AudioComp_HitDrySurface", u"AudioComp_Dying" })
+                        if (ScriptObject* const one = from(sound, u"Engine.AudioComponent"))
+                            for (const char16_t* flag : { u"bWasPlaying", u"bFinished" })
+                                As<bool>(put(*one, flag)) = Pick(2);
+                    if (ScriptObject* const player = field(person, u"Controller"); player && is(*player, u"SHGame.SHPlayerController"))
+                        if (ScriptObject* const input = field(*player, u"PlayerInput"))
+                            As<float>(put(*input, u"RawJoyRight")) = Pick(3) ? 2.0f * part() - 1.0f : 0.0f;
+                }
                 if (has(u"DeathAnimTimer"))
                 {
                     for (const char16_t* flag : { u"bRotatePawn", u"bDeathAnim", u"bAllStagesCleared", u"bDoNotPlayRagdoll" })
@@ -8420,7 +8468,7 @@ namespace
                             for (uint32_t i = 0; i < 100 * m_rounds; i++, round++)
                                 if (round % g_parts == g_part)
                                     run(kState, { mesh }, 1 + i);
-            m_vectors = false;
+            m_vectors = m_from_bodies = false, m_of_bodies = 1e-3f;
             for (size_t i = 0; i < kWays; i++)
                 Report(kNames[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
         }
@@ -9533,6 +9581,19 @@ namespace
                             return;
                         if (m_program.Path(v.id) == u"Engine.PhysicsAssetInstance.CollisionDisableTable") // `apart` of the engine's state has this
                             return;
+                        for (size_t i = 0; const char16_t* name : { u"SHGame.AnimStateSlide.RootBoneJoint1", u"SHGame.AnimStateSlide.RootBoneJoint2", u"SHGame.AnimStateSlide.DistJoint" })
+                        {
+                            if (m_program.Path(v.id) == name)
+                            {
+                                const auto ours = m_engine.solid ? m_engine.solid->slides.find(o) : decltype(m_engine.solid->slides.end()){};
+                                const bool native = m_engine.solid && ours != m_engine.solid->slides.end() && ours->second[i], original = Read32(m_to_guest.at(o) + Guest(v).offset) != 0;
+                                m_slides_joined += native && original;
+                                if (native != original)
+                                    differ_at(Plain(o->path) + ": what keeps them upright is there on one side only");
+                                return;
+                            }
+                            i++;
+                        }
                         if (m_program.Path(v.id) == u"Engine.RB_ConstraintInstance.ConstraintData") // whether there is a joint
                         {
                             if ((Read32(m_to_guest.at(o) + Guest(v).offset) != 0) != (*reinterpret_cast<const uint32_t*>(o->data + v.offset) != 0))

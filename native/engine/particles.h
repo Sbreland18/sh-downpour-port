@@ -153,6 +153,7 @@ namespace Native
 
     // Whole effects, each an Engine.ParticleSystemComponent (particle_systems.cpp)
     void ActivateEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool just_attached);          // 828ABDE8
+    void SetEffectActive(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool yes);                   // 828AC288
     void DeactivateEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);                            // 828AC190: no new particles
     void StopEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool empty);                      // 828AB9F8: nothing of it is there until it begins again. `empty`: it has no emitters any more
     void SetEffectTemplate(ScriptMachine& m, EngineState& state, ScriptObject& effect, ScriptObject* system);     // 828ABC20

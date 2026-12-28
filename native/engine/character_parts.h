@@ -159,6 +159,7 @@ namespace Native::Persons
     NATIVE_ACT(ActionPoint) // character_points.cpp
     NATIVE_ACT(Fire) // character_fire.cpp
     NATIVE_ACT(Push) // character_pushes.cpp
+    NATIVE_ACT(Slide) // character_slides.cpp
     NATIVE_ACT(Trajectory) // character_paths.cpp
     NATIVE_ACT(Ride) // character_rides.cpp; `RideTakes`: whether an action is dealt with already and leads nowhere
 #undef NATIVE_ACT
@@ -188,6 +189,10 @@ namespace Native::Persons
     void PoseOfTrajectory(ScriptMachine& m, EngineState& engine, ScriptObject& state, Pose& pose); // function 312: once the pose of its stage is made
     void DieOnPath(ScriptMachine& m, EngineState& engine, ScriptObject& state); // function 396
     uint32_t TrajectoryForbids(ScriptMachine& m, ScriptObject& state);
+    void TickSlide(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
+    uint32_t SlideForbids(ScriptMachine& m, ScriptObject& state);
+    void DieSliding(ScriptMachine& m, EngineState& engine, ScriptObject& state);   // function 396
+    void PlaceBySlide(ScriptMachine& m, EngineState& engine, ScriptObject& state); // function 320: once the pose of the mesh is made
     void TickPush(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);
     void TellBoth(ScriptMachine& m, EngineState& engine, ScriptObject& action); // 82BA2E60, character_points.cpp: who uses something, and what is used, hear that it begins
     void TickRide(ScriptMachine& m, EngineState& engine, ScriptObject& state, float seconds);

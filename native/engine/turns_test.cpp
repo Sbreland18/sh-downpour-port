@@ -151,7 +151,7 @@ namespace
         t.Class("SHFxWaterCamera", anything, { Flag("bEnabled"), One("WaterPostprocess1", anything) });
         t.Class("SHWaterVolume", actor, { Flag("bUseUnderWaterCameraEffect") });
         t.Class("SHViewportClient", anything, { One("PostProcessManager", anything) });
-        t.Class("Pictures", anything, { Flag("bEngineShuttingDown"), t.List("DesiredState", "StructProperty", t.Structure("DesiredPPStateInfo", { One("ProcessChain", anything), Real("BlendTime") })) });
+        t.Class("Pictures", anything, { Flag("bEngineShuttingDown"), Flag("bPostProcessChanged"), Byte("PprType"), t.Things("MaterialInstances"), t.List("DesiredState", "StructProperty", t.Structure("DesiredPPStateInfo", { One("ProcessChain", anything), Real("BlendTime") })) });
         std::vector<Member> effects = things({ "ScreenRainEffect", "SceneWindEffect", "SceneRainLightning", "WaterCameraEffect", "LethalLightning" });
         for (const char* n : { "FrameTime", "Dissolve_StartValue", "Dissolve_EndValue", "Dissolve_Time" })
             effects.push_back(Real(n));
@@ -533,7 +533,8 @@ int main()
         yes(pool, u"bUseUnderWaterCameraEffect") = true;
         Expect(refused([&] { frame(0.5f); }), "a camera below the water is not there yet");
         in(camera, u"Water") = nullptr, entry(pictures, u"DesiredState", 0).Get<ScriptObject*>(u"ProcessChain") = &chain;
-        Expect(refused([&] { frame(0.5f); }), "nor is its way out");
+        frame(0.5f);
+        Expect(!Field<ScriptArray>(machine, pictures, u"DesiredState").count && yes(pictures, u"bPostProcessChanged"), "outside of it its picture goes");
         yes(pictures, u"bEngineShuttingDown") = true, frame(0.5f), in(effects, u"SceneRainLightning") = &flash, frame(0.5f), whole(flash, u"ForceLightning") = 1;
         Expect(refused([&] { frame(0.5f); }), "nor is lightning");
         whole(flash, u"ForceLightning") = 0, yes(rain, u"bEnable") = true;

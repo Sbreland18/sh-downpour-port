@@ -76,7 +76,7 @@ namespace Native
             for (const char16_t* one : { u"Engine.PointLightComponent", u"Engine.SpotLightComponent", u"Engine.DirectionalLightComponent", u"Engine.SkyLightComponent", u"Engine.SphericalHarmonicLightComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Light;
-            if (IsExactly(m, c, u"SHGame.SocketDataInstanceComponent"))
+            if (IsExactly(m, c, u"SHGame.SocketDataInstanceComponent") || IsExactly(m, c, u"SHGame.WetLensCameraComponent"))
                 return Kind::Plain;
             if (IsExactly(m, c, u"Engine.HeightFogComponent"))
                 return Kind::Fog;

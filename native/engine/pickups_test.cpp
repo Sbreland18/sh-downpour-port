@@ -778,10 +778,10 @@ namespace
             solid().Wake(id(1), false), PushBody(machine, state, mesh, { 10 * heavy, 0, 20 * heavy });
             Expect(heavy > 0 && Near(speed(1), { 10, 0, 20 }, 0.01f) && Near(speed(0), {}, 0.01f) && solid().IsAwake(id(1)), "the first of them is pushed");
             HoldBones(machine, state, mesh, true), PushBody(machine, state, mesh, { heavy, 0, 0 });
-            const bool stays = Near(speed(1), {}, 0.01f);
+            const bool stays = Near(speed(1), { 10, 0, 20 }, 0.01f);
             count(*in(mesh, u"PhysicsAssetInstance"), u"RootBodyIndex") = -1, PushBody(machine, state, mesh, { heavy, 0, 0 });
             count(*in(mesh, u"PhysicsAssetInstance"), u"RootBodyIndex") = 0;
-            Expect(stays, "if it is free");
+            Expect(stays, "if it is free; until time passes it keeps the speed it had");
             const auto after = [&](float linear, float angular) { // half a second
                 solid().SetGravity({}), HoldBones(machine, state, mesh, false), DampBones(machine, state, mesh, linear, angular);
                 machine.Tell(mesh, u"SetRBAngularVelocity", Vector{}, false), machine.Tell(mesh, u"SetRBLinearVelocity", Vector{ 100, 0, 0 }, false), solid().SetVelocity(id(1), { 100, 0, 0 }, { 0, 0, 2 });

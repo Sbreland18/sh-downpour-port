@@ -182,9 +182,7 @@ namespace Native
         Vector at = place;
         try
         {
-            const std::vector<LineHit> hits = WorldHits(m, state, &person, start, end, { radius, radius, 0.0f }, kGround);
-            const auto hit = std::ranges::find_if(hits, [&](const LineHit& one) { return !one.actor || Stops(m, person, *one.actor, one.component); }); // 82C217D0
-            if (hit != hits.end() && hit->time < 1.0f)
+            if (const auto hit = FirstInWay(m, state, person, start, end, { radius, radius, 0.0f }, kGround); hit && hit->time < 1.0f)
                 at = { (end.x - start.x) * hit->time + start.x, (end.y - start.y) * hit->time + start.y, (end.z - start.z) * hit->time + start.z };
         }
         catch (...)

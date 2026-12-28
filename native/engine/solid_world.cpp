@@ -447,8 +447,8 @@ namespace Native
             m_inside->Bodies().SetLinearAndAngularVelocity(body.id, body.led, body.turned);
         else
         {
+            m_inside->Bodies().GetLinearAndAngularVelocity(body.id, body.led, body.turned); // which it keeps until time passes
             m_inside->Bodies().SetLinearAndAngularVelocity(body.id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
-            body.led = body.turned = JPH::Vec3::sZero();
         }
     }
     bool SolidWorld::IsFree(Id id) const { return m_inside->Bodies().GetMotionType(m_inside->Find(id).id) == JPH::EMotionType::Dynamic; }

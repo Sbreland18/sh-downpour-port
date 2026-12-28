@@ -362,6 +362,21 @@ namespace Native
         return KnownAbout(m, state, &surface, kind);
     }
 
+    bool TellHarm(ScriptMachine& m, ScriptObject& whom, int32_t amount, ScriptObject* by, const Vector& place, const Vector& push, ScriptObject* type)
+    {
+        const ScriptFunction* const hears = m.FindFunction(whom, m.NameFrom(u"TakeDamage"));
+        if (hears)
+            m.Event(whom, *hears, [&](std::byte* block) {
+                const auto set = [&](size_t which, const auto& value) {
+                    if (which >= hears->parameters.size() || hears->parameters[which]->element_size != sizeof(value))
+                        throw ScriptError("damage with other parameters");
+                    std::memcpy(block + hears->parameters[which]->offset, &value, sizeof(value));
+                };
+                set(0, amount), set(1, by), set(2, place), set(3, push), set(4, type);
+            });
+        return hears != nullptr;
+    }
+
     void HurtSomething(ScriptMachine& m, EngineState& state, ScriptObject& whom, const Harm& harm, const LineHit& hit)
     {
         if (Is(m, whom, u"SHGame.SHPawn"))

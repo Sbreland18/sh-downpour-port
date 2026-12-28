@@ -34,13 +34,13 @@ add_library(DownpourNative STATIC
     engine/scene_steps.cpp
     engine/map_marks.cpp engine/static_cameras.cpp engine/doors.cpp
     engine/camera_turns.cpp engine/character_acts.cpp engine/character_hands.cpp
-    engine/character_attack.cpp engine/character_contests.cpp engine/character_deaths.cpp engine/character_doors.cpp engine/character_fire.cpp engine/character_harm.cpp engine/character_items.cpp engine/character_paths.cpp engine/character_points.cpp engine/character_pushes.cpp engine/character_rides.cpp engine/character_states.cpp engine/character_stays.cpp
+    engine/character_attack.cpp engine/character_contests.cpp engine/character_deaths.cpp engine/character_doors.cpp engine/character_fire.cpp engine/character_harm.cpp engine/character_items.cpp engine/character_paths.cpp engine/character_points.cpp engine/character_pushes.cpp engine/character_slides.cpp engine/character_rides.cpp engine/character_states.cpp engine/character_stays.cpp
     engine/player_camera.cpp
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
     engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp
-    engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/solid_steps.cpp
+    engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
     engine/level_start.cpp
@@ -200,6 +200,10 @@ add_executable(NativePushesTest engine/pushes_test.cpp)
 target_link_libraries(NativePushesTest PRIVATE DownpourNative)
 add_test(NAME native_pushes COMMAND NativePushesTest)
 set_tests_properties(native_pushes PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(NativeSlidesTest engine/slides_test.cpp)
+target_link_libraries(NativeSlidesTest PRIVATE DownpourNative)
+add_test(NAME native_slides COMMAND NativeSlidesTest)
+set_tests_properties(native_slides PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(NativeDollsTest engine/dolls_test.cpp)
 target_link_libraries(NativeDollsTest PRIVATE DownpourNative)
 add_test(NAME native_dolls COMMAND NativeDollsTest)

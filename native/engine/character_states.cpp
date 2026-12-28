@@ -235,6 +235,7 @@ namespace Native
                 { u"SHGame.AnimStateActionPoint", EnterActionPoint, TickActionPoint, LeaveActionPoint, ActionPointHearsOfEnd, ActionPointTakes, ActionPointForbids },
                 { u"SHGame.AnimStateTrajectory", EnterTrajectory, TickTrajectory, LeaveTrajectory, TrajectoryHearsOfEnd, TrajectoryTakes, TrajectoryForbids, nullptr },
                 { u"SHGame.AnimStatePush", EnterPush, TickPush, LeavePush, PushHearsOfEnd, PushTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 1; } }, // 82A84CA8
+                { u"SHGame.AnimStateSlide", EnterSlide, TickSlide, LeaveSlide, SlideHearsOfEnd, SlideTakes, SlideForbids },
                 { u"SHGame.AnimStateRide", EnterRide, TickRide, LeaveRide, RideHearsOfEnd, RideTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 4096; }, nullptr }, // 82BE22A8
                 { u"SHGame.AnimStateFire", EnterFire, TickFire, LeaveFire, FireHearsOfEnd, FireTakes, FireForbids, u"bAttackFinished" },
             };
@@ -928,7 +929,7 @@ namespace Native
                 if (one && Is(m, *one, u"SHGame.AnimStateTrajectory"))
                     DieOnPath(m, engine, *one);
                 else if (one && Is(m, *one, u"SHGame.AnimStateSlide")) // 82BE4C60
-                    throw NotWritten("the end of an AnimStateSlide");
+                    DieSliding(m, engine, *one);
             const ScriptArray& queue = Field<ScriptArray>(m, stage, u"m_ActionQueue");
             for (int32_t i = 0; i < queue.count; i++)
                 Finish(m, At(queue, i), false);
