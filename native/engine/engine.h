@@ -131,6 +131,7 @@ namespace Native
 
     // What the original keeps in GEngine and GWorld.
     struct SolidBodies;
+    struct Faces;
 
     struct Particles; // particles.h
 
@@ -201,6 +202,7 @@ namespace Native
             float size = 0.0f;
         };
         std::function<Seen(ScriptObject& component)> seen;
+        std::shared_ptr<Faces> faces; // what moves faces, once there is any (face_meshes.h)
         float near_plane = 10.0f; // how close to the eye something may be to be drawn
         // The level's cameras that are asked for, each a step (SHGame.SeqAct_StaticCamera); the first one shows. 837CE210
         struct WaitingCamera

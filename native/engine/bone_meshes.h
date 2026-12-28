@@ -23,7 +23,7 @@ namespace Native
     // Which bone of ParentAnimComponent moves each of its own. 82711968
     void MatchParentBones(ScriptMachine& m, const EngineState& state, ScriptObject& component);
     // Its pose now, `seconds` after the last one. 8270EBF8
-    void PoseMesh(ScriptMachine& m, EngineState& state, ScriptObject& component, float seconds);
+    void PoseMesh(ScriptMachine& m, EngineState& state, ScriptObject& component, float seconds, bool face_goes_on = true);
 
     // Where the bone is on which `part` hangs, with the part's own place and turn; if it hangs on none, where the part is. 82707568
     Matrix PlaceOnMesh(ScriptMachine& m, const EngineState& state, ScriptObject& component, ScriptObject& part);

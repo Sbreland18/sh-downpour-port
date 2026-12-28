@@ -7,6 +7,7 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "face_meshes.h"
 #include "mesh_places.h"
 #include "poses.h"
 #include "ragdolls.h"
@@ -161,8 +162,7 @@ namespace Native
         ScriptObject& mesh = *MeshOf(m, c);
         if (Field<uint32_t>(m, c, u"ClothSim"))
             throw NotWritten("cloth that enters the world");
-        ScriptObject* face = Field<ScriptObject*>(m, mesh, u"FaceFXAsset"); // the original keeps the face's present state here
-        Field<uint32_t>(m, c, u"FaceFXActorInstance") = face && Field<uint32_t>(m, *face, u"FaceFXActor");
+        WearFace(m, state, c);
         Field<uint32_t>(m, c, u"MeshObject") = IsDrawn(m, state, c); // the original keeps the renderer's copy here
         if (ScriptObject* own = Field<ScriptObject*>(m, c, u"AnimTreeTemplate"); own && state.playing && !Field<ScriptObject*>(m, c, u"Animations"))
             GiveTree(m, state, c, own);
@@ -233,7 +233,7 @@ namespace Native
             if (changed || ((seen || is(u"bUpdateSkelWhenNotRendered")) && !rests))
             {
                 if (!Field<ScriptObject*>(m, c, u"ParentAnimComponent") && !is(u"bNoSkeletonUpdate"))
-                    PoseMesh(m, state, c, seconds);
+                    PoseMesh(m, state, c, seconds, !has(u"bDisableFaceFxTick"));
                 if (is(u"bForceUpdateAttachmentsInTick"))
                 {
                     if (moves)
@@ -323,7 +323,7 @@ namespace Native
             if (ScriptObject* part = InList(m, c, u"Attachments", parts, i).Get<ScriptObject*>(u"Component"))
                 DetachComponent(m, state, *part, returns);
         if (!returns)
-            Field<uint32_t>(m, c, u"FaceFXActorInstance") = 0;
+            TakeFaceOff(m, state, c);
         Field<uint32_t>(m, c, u"MeshObject") = 0;
     }
 
@@ -436,7 +436,7 @@ namespace Native
         }
     }
 
-    void PoseMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, float seconds)
+    void PoseMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, float seconds, bool face_goes_on)
     {
         ScriptObject* mesh = MeshOf(m, c);
         if (!mesh)
@@ -524,7 +524,7 @@ namespace Native
         if (seen && size(u"ActiveCurveMorphs"))
             throw NotWritten("curves that change the shape of a mesh");
         if (Field<ScriptObject*>(m, *mesh, u"FaceFXAsset"))
-            throw NotWritten("a face that moves");
+            MoveFace(m, state, c, face_goes_on);
         ComposePose(m, state, c);
         if (was_apart && !apart)
             LeadBones(m, state, c, true, true);
