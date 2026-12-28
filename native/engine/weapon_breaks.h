@@ -28,6 +28,8 @@ namespace Native
     ScriptObject* MakeThing(ScriptMachine& m, EngineState& state, DefinitionId cls, ScriptObject* creater, ScriptObject* definition); // 82AFFAC0, with its shape
     ScriptObject* MakeWeapon(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* spec, const ScriptObject* cls = nullptr); // 82AFB810. `cls`: an SHInventory_Weapon if null
     ScriptObject* MakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject* definition, ScriptObject* kind, ScriptObject* creater = nullptr); // 82AFAF70: as many as there are in a box
+    ScriptObject* MakeGadget(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, const ScriptObject* cls); // 82AFB0C0
+    ScriptObject* MakeMedicine(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* kit);      // 82AFB3E8: null if it does nothing
     ScriptObject& ShowThing(ScriptMachine& m, EngineState& state, ScriptObject& shape, ScriptObject* outer);                                   // 82AFF950: a mesh for it, with materials of its own
 
     // Small things that only fall. SHGame.SHSimplePhysObject.SimplePhysObjectInitData:

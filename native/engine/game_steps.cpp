@@ -338,6 +338,81 @@ namespace Native
             });
             FireIf(m, op, 0);
         }
+        ScriptObject* MakeAskedFor(ScriptMachine& m, EngineState& state, ScriptObject& op) // function 440 of an SHGame.SeqAct_AddInventory
+        {
+            if (!op.type->by_name.contains({ m.World().Names().Index(u"m_Data"), 0 }))
+                return nullptr;
+            const Members data = Inside(m, op, u"m_Data");
+            const auto one = [&](const char16_t* name) { return m.Use(data.Get<ScriptObject*>(name)); };
+            ScriptObject* const definition = one(u"m_ItemDef");
+            if (Is(m, op, u"SHGame.SeqAct_AddInventory_Weapon")) // 82BFBF28
+                return MakeWeapon(m, state, nullptr, definition, one(u"m_WeaponSpec"), &Needed(one(u"m_WeaponClass")));
+            if (Is(m, op, u"SHGame.SeqAct_AddInventory_Ammo")) // 82BFBED0
+                return MakeCartridges(m, state, definition, one(u"m_AmmoDef"));
+            if (Is(m, op, u"SHGame.SeqAct_AddInventory_Gadget")) // 82BFBEE8
+                return MakeGadget(m, state, nullptr, definition, one(u"m_GadgetClass"));
+            if (Is(m, op, u"SHGame.SeqAct_AddInventory_Medikit")) // 82BFBF00
+                return MakeMedicine(m, state, nullptr, definition, one(u"m_MedikitDef"));
+            return MakeThing(m, state, m.Program().Find(u"SHGame.SHInventory_Puzzle"), nullptr, definition); // 82BFBF18
+        }
+        void GiveThing(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82BFBD20
+        {
+            CallTargets(m, state, op);
+            ScriptObject* const person = PersonIn(m, op, u"m_Pawn");
+            if (ScriptObject* const thing = person ? MakeAskedFor(m, state, op) : nullptr)
+            {
+                ScriptObject& bag = Bag(m, *person);
+                const Members data = Inside(m, Needed(Field<ScriptObject*>(m, *thing, u"m_Definition")), u"m_Data");
+                bool gets = true;
+                if (Is(m, op, u"SHGame.SeqAct_AddInventory_Weapon")) // 82BFBF48: whoever holds one already needs a place for it on the body
+                {
+                    ScriptObject* const hands = m.Use(Field<ScriptObject*>(m, *person, u"m_InventoryController"));
+                    const ScriptArray* const points = hands ? &Field<ScriptArray>(m, *hands, u"m_AttachPoints") : nullptr;
+                    if (points && points->count > 0 && InList(m, *hands, u"m_AttachPoints", *points, 0).Get<ScriptObject*>(u"m_Weapon"))
+                        gets = !(data.Get<ScriptName>(u"m_LinkSocket") == ScriptName{});
+                }
+                else if (Field<bool>(m, op, u"m_Ignore")) // 82BFBE70: if there is one already
+                    gets = PlaceInBag(m, bag, data.Get<std::u16string>(u"m_ID")) == -1;
+                if (gets)
+                    PutInBag(m, state, &bag, thing, Field<bool>(m, op, u"m_Notify"));
+            }
+            FireIf(m, op, 0);
+        }
+
+        constexpr float kBefore = 80.0f; // so far from a person lies what was put away for now
+        void PutThingsDown(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82BFD0A8
+        {
+            CallTargets(m, state, op);
+            ScriptObject* const person = PersonIn(m, op, u"m_Pawn");
+            ScriptObject* const hands = person ? m.Use(Field<ScriptObject*>(m, *person, u"m_InventoryController")) : nullptr;
+            if (hands)
+            {
+                const auto id = [&](ScriptObject& item) { return Inside(m, Needed(m.Use(Field<ScriptObject*>(m, item, u"m_Definition"))), u"m_Data").Get<std::u16string>(u"m_ID"); };
+                const ScriptArray& points = Field<ScriptArray>(m, *hands, u"m_AttachPoints");
+                ScriptObject* const held = points.count > 0 ? m.Use(InList(m, *hands, u"m_AttachPoints", points, 0).Get<ScriptObject*>(u"m_Item")) : nullptr;
+                ScriptObject* const mesh = held ? m.Use(Field<ScriptObject*>(m, *held, u"m_Mesh")) : nullptr;
+                if (Field<bool>(m, op, u"m_DropCurrent") && mesh)
+                {
+                    ScriptObject& bag = Bag(m, *person);
+                    const Matrix place = Field<Matrix>(m, *mesh, u"LocalToWorld");
+                    PutDownAt(m, state, *hands, id(*held), true, { place.m[3][0], place.m[3][1], place.m[3][2] }, place.ToRotator());
+                    if (ScriptObject* const hidden = m.Use(Field<ScriptObject*>(m, bag, u"m_Hidden"))) // before the person
+                    {
+                        const Matrix axes = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *person, u"Rotation"), {}); // 8234FF38
+                        const Vector& at = Field<Vector>(m, *person, u"Location");
+                        PutDownAt(m, state, *hands, id(*hidden), true, { at.x + axes.m[0][0] * kBefore, at.y + axes.m[0][1] * kBefore, at.z + axes.m[0][2] * kBefore }, {});
+                    }
+                }
+                for (int32_t i = 0, count = Field<ScriptArray>(m, op, u"m_RecList").count; i < count; i++)
+                {
+                    const Members one = InList(m, op, u"m_RecList", Field<ScriptArray>(m, op, u"m_RecList"), i);
+                    if (ScriptObject* const there = m.Use(one.Get<ScriptObject*>(u"m_Proxy")))
+                        PutDownAt(m, state, *hands, one.Get<std::u16string>(u"m_ItemID"), one.Get<bool>(u"m_Dynamic"), Field<Vector>(m, *there, u"Location"), Field<Rotator>(m, *there, u"Rotation"));
+                }
+            }
+            FireIf(m, op, 0);
+        }
+
         void CountCartridges(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82BFC858
         {
             Field<int32_t>(m, op, u"m_Ammo") = 0;
@@ -656,6 +731,8 @@ namespace Native
             FireIf(m, op, 0);
             return true;
         case 0x82BFD670: LayOutWhatIsMissing(m, state, op); return true;
+        case 0x82BFBD20: GiveThing(m, state, op); return true;
+        case 0x82BFD0A8: PutThingsDown(m, state, op); return true;
         case 0x82BFC858: CountCartridges(m, state, op); return true;
         case 0x82BFC950: NameInHand(m, state, op); return true;
         case 0x82BFDCA0: FindThingInRoom(m, op); return true;

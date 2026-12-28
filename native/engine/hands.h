@@ -20,6 +20,7 @@ namespace Native
     void PutAway(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand, bool for_now);                       // 82AF34B0
     void DropFromHand(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand);                                // 82AF2A90
     bool PutDown(ScriptMachine& m, EngineState& state, ScriptObject& hands, const std::u16string& id);                         // 82AF2DC0: something out of the bag
+    bool PutDownAt(ScriptMachine& m, EngineState& state, ScriptObject& hands, const std::u16string& id, bool falls, const Vector& at, const Rotator& turned); // 82AF45B8: also out of a hand
     void TouchFound(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                          // the hand closes around what is picked up
     void KeepFound(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                           // 82AF27C0: and that is the person's now
     void LoadWeapon(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                          // 82AF3F08

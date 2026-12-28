@@ -47,29 +47,15 @@ namespace Native
                 return MakeCartridges(m, state, definition, one(u"m_XAmmoDef"), &place);
             if (Is(m, place, u"SHGame.SHPickupFactory_Puzzle")) // 82C3A9B0, 82AFB6E0
                 return plain(u"SHGame.SHInventory_Puzzle");
-            if (Is(m, place, u"SHGame.SHPickupFactory_Gadget")) // 82C3A4B8, 82AFB0C0
+            if (Is(m, place, u"SHGame.SHPickupFactory_Gadget")) // 82C3A4B8
             {
-                const ScriptObject* const cls = one(u"m_ZGadgetClass");
-                ScriptObject* const thing = cls ? MakeThing(m, state, cls->stored, &place, definition) : nullptr;
+                ScriptObject* const thing = MakeGadget(m, state, &place, definition, one(u"m_ZGadgetClass"));
                 if (thing && Field<bool>(m, place, u"m_ZSpawnEnabled"))
                     throw NotWritten("a gadget that is on when it appears"); // function 360
                 return thing;
             }
-            if (Is(m, place, u"SHGame.SHPickupFactory_Medikit")) // 82C3A648, 82AFB3E8
-            {
-                ScriptObject* const kit = one(u"m_XMedikitDef");
-                if (!kit)
-                    return nullptr;
-                const int32_t less_harm = Field<int32_t>(m, *kit, u"m_ModDamage"); // in percent
-                if ((less_harm < 1 || less_harm > 100) && Field<int32_t>(m, *kit, u"m_ModHealth") < 1)
-                    return nullptr;
-                if (Field<ScriptObject*>(m, *kit, u"m_Effect") && !(Field<float>(m, *kit, u"m_Duration") > 0.0f))
-                    return nullptr;
-                ScriptObject* const thing = plain(u"SHGame.SHInventory_Medikit");
-                if (thing)
-                    Field<ScriptObject*>(m, *thing, u"m_MedikitDef") = kit;
-                return thing;
-            }
+            if (Is(m, place, u"SHGame.SHPickupFactory_Medikit")) // 82C3A648
+                return MakeMedicine(m, state, &place, definition, one(u"m_XMedikitDef"));
             if (Is(m, place, u"SHGame.SHPickupFactory_Map")) // 82C3A5D8, 82AFB1F8
             {
                 const Members from = Inside(m, place, u"m_MapDef");
@@ -179,7 +165,7 @@ namespace Native
             Field<ScriptObject*>(m, place, u"m_Pickup") = pickup;
             if (!pickup)
                 return;
-            LieDown(m, state, *pickup, falls);
+            LieDown(m, state, *pickup, falls ? Lying::Waiting : Lying::Still);
             if (!falls)
                 SetRendering(m, place, Needed(m.Use(Field<ScriptObject*>(m, *thing, u"m_Mesh"))));
             StateOf(m, place) = Lies;

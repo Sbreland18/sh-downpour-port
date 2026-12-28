@@ -297,7 +297,10 @@ namespace Native
     {
         if (!definition || !IsWhole(m, *definition))
             return nullptr;
-        ScriptObject& one = *m.MakeObject(cls, state.transient, {}, nullptr);
+        ScriptObject* const made = m.MakeObject(cls, state.transient, {}, nullptr);
+        if (!made)
+            return nullptr;
+        ScriptObject& one = *made;
         // Function 316 gets them ready: 82B04E20, 82B04500, 82B04EF0, 82B05980
         for (const char16_t* kind : { u"SHGame.SHInventory_GadgetFlashUV", u"SHGame.SHInventory_GadgetFlashlight", u"SHGame.SHInventory_GadgetUVLight", u"SHGame.SHInventory_GadgetLighter", u"SHGame.SHInventory_GadgetRecorder",
                                       u"SHGame.SHInventory_GadgetWalkieTalkie", u"SHGame.SHInventory_WeaponFlashlight" })
@@ -331,6 +334,23 @@ namespace Native
         Field<float>(m, one, u"m_Durability") = float(Field<int32_t>(m, Needed(m.Use(basic.Get<ScriptObject*>(u"m_Definition"))), u"m_Durability")) * basic.Get<float>(u"m_DurabilityCoef");
         Field<int32_t>(m, one, u"m_Ammo") = Inside(m, *spec, u"m_30Fire").Inside(u"m_XAmmo").Get<int32_t>(u"m_ClipAmmo");
         return &one;
+    }
+
+    ScriptObject* MakeGadget(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, const ScriptObject* cls) { return cls ? MakeThing(m, state, cls->stored, creater, definition) : nullptr; }
+
+    ScriptObject* MakeMedicine(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* kit)
+    {
+        if (!kit)
+            return nullptr;
+        const int32_t less_harm = Field<int32_t>(m, *kit, u"m_ModDamage"); // in percent
+        if ((less_harm < 1 || less_harm > 100) && Field<int32_t>(m, *kit, u"m_ModHealth") < 1)
+            return nullptr;
+        if (Field<ScriptObject*>(m, *kit, u"m_Effect") && !(Field<float>(m, *kit, u"m_Duration") > 0.0f))
+            return nullptr;
+        ScriptObject* const thing = MakeThing(m, state, m.Program().Find(u"SHGame.SHInventory_Medikit"), creater, definition);
+        if (thing)
+            Field<ScriptObject*>(m, *thing, u"m_MedikitDef") = kit;
+        return thing;
     }
 
     ScriptObject* MakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject* definition, ScriptObject* kind, ScriptObject* creater)

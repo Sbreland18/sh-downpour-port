@@ -716,6 +716,20 @@ namespace Native
         return true;
     }
 
+    bool PutDownAt(ScriptMachine& m, EngineState& state, ScriptObject& hands, const std::u16string& id, bool falls, const Vector& at, const Rotator& turned)
+    {
+        ScriptObject &bag = Part(m, hands, u"m_InvManager"), &person = Owner(m, hands);
+        const int32_t slot = PlaceInBag(m, bag, id);
+        ScriptObject* const item = slot == -1 ? nullptr : m.Use(Slot(m, bag, slot).Get<ScriptObject*>(u"m_Item"));
+        if (!item)
+            return false;
+        Forget(m, state, hands, *item);
+        LeaveBag(m, state, hands, *item);
+        if (ScriptObject* const pickup = LayOut(m, state, person, *item, at, turned, true))
+            LieDown(m, state, *pickup, falls ? Lying::Free : Lying::Still);
+        return true;
+    }
+
     void TouchFound(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action)
     {
         ScriptObject &person = Owner(m, hands), &item = Part(m, action, u"m_Item");

@@ -367,7 +367,12 @@ namespace
         const int32_t step = m.Import("Engine", "SequenceOp");
         cls("Step_Picture", step, "byte: CurrentState PostProcessChannel things: PostProcesses Shown: PostProcess real: GlobalBlendTime one: ActivatedPostProcess"), cls("Step_Events", step, "flag: bPreferController");
         cls("Step_Socket", step, "one: m_Target things: m_Actors name: m_Socket"), cls("Step_Camera", step, "one: CameraTarget"), cls("Step_Before", step, "one: Target Player real: DistanceFromPlayer HeightOffset");
-        cls("Step_Thing", step, "one: m_Pawn m_Target text: m_ItemID flag: m_RemoveAll things: m_Classes byte: m_ItemAPoint m_GunType whole: m_Ammo m_DamageVal m_DamagePct"), cls("Step_Room", step, "one: m_Volume texts: m_ItemID flag: m_CheckPlayer m_CheckMonster");
+        cls("Step_Thing", step, "one: m_Pawn m_Target text: m_ItemID flag: m_RemoveAll things: m_Classes byte: m_ItemAPoint m_GunType whole: m_Ammo m_DamageVal m_DamagePct"), words.Structure("Given", "one: m_ItemDef m_WeaponSpec m_WeaponClass m_AmmoDef m_GadgetClass m_MedikitDef");
+        const int32_t gives = cls("SeqAct_AddInventory", step, "one: m_Pawn flag: m_Notify m_Ignore");
+        for (const char* what : { "Weapon", "Ammo", "Gadget", "Medikit", "Puzzle" })
+            cls((std::string("SeqAct_AddInventory_") + what).c_str(), gives, "Given: m_Data");
+        words.Structure("PutThere", "one: m_Proxy text: m_ItemID flag: m_Dynamic"), cls("Step_PutDown", step, "one: m_Pawn flag: m_DropCurrent list-PutThere: m_RecList");
+        cls("Step_Room", step, "one: m_Volume texts: m_ItemID flag: m_CheckPlayer m_CheckMonster");
         cls("Step_Harm", step, "one: Instigator Harm: DamageInfo"), cls("Step_Numbers", step, "list-NumberSet: Parameters name: ParamName one: NewTexture"), cls("Step_Light", step, "flag: Enabled LightSettings: UserSettings");
         cls("Step_Value", step, "name: VariableName one: ObjectData flag: BoolData whole: IntData text: StringData real: FloatData"), cls("Step_Change", step, "list-Change: Properties");
                 cls("PawnActionHit", action, "one: m_Actor"), cls("PawnActionStandUp", action, ""), cls("PawnActionPushStart", visit, ""), cls("PawnActionPushStop", action, "");
