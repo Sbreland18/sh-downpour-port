@@ -1,7 +1,9 @@
 // The solid bodies of things on small packages made here (no game data): which are made and of what, how they follow their components, and
 // that nothing is left of them. The comparison with the original is native/parity/script_test.cpp.
 
+#include "poses.h"
 #include "solid_bodies.h"
+#include "solid_joints.h"
 #include "test_types.h"
 
 #include <algorithm>
@@ -56,7 +58,7 @@ namespace
         const int32_t geometry = t.Structure("KAggregateGeom", { t.List("SphereElems", "StructProperty", sphere), t.List("BoxElems", "StructProperty", box), t.List("SphylElems", "StructProperty", capsule), t.List("ConvexElems", "StructProperty", hull) });
         const int32_t channels = t.Structure("RBCollisionChannelContainer", { Flag("Default"), Flag("Nothing"), Flag("Pawn"), Flag("Vehicle") });
 
-        const int32_t actor = t.Class("Actor", root, with({ Of("DrawScale3D", place), Of("Velocity", place), t.Things("Components"), Byte("Physics") }, { "bStatic", "bMovable", "bDeleteMe" }, { "DrawScale" }, { "Owner", "CollisionComponent" }));
+        const int32_t actor = t.Class("Actor", root, with({ Of("DrawScale3D", place), Of("Velocity", place), Of("Location", place), Of("Rotation", t.Structure("Rotator", { Whole("Pitch"), Whole("Yaw"), Whole("Roll") })), t.Things("Components"), Byte("Physics") }, { "bStatic", "bMovable", "bDeleteMe" }, { "DrawScale" }, { "Owner", "CollisionComponent" }));
         t.Class("Pawn", actor, with({}, { "bPushesRigidBodies" }, { "MaxStepHeight", "RBPushRadius" }, { "Mesh", "PhysicsPushBody" }));
         t.Class("PhysicsVolume", actor, { Flag("bWaterVolume") }), t.Class("Terrain", actor, { t.Things("TerrainComponents"), t.Things("DecoLayers") });
 
@@ -66,19 +68,27 @@ namespace
         t.Class("InstancedStaticMeshComponent", still, {}), t.Class("TerrainComponent", primitive, {}), t.Class("PhysXDestructibleComponent", primitive, {});
         t.Class("CylinderComponent", primitive, { Real("CollisionRadius"), Real("CollisionHeight") }), t.Class("BrushComponent", primitive, { One("Brush", root), Of("BrushAggGeom", geometry), Flag("bFluidDrain") });
         const int32_t hangs = t.Structure("Attachment", { One("Component", root) });
-        t.Class("SkeletalMeshComponent", primitive, with({ t.List("SpaceBases", "StructProperty", atom), t.List("ParentBoneMap", "IntProperty"), t.List("Attachments", "StructProperty", hangs), Whole("bUseSingleBodyPhysics") },
-                                                         { "bSkelCompFixed", "bHasPhysicsAssetInstance", "bEnableClothSimulation", "bEnableFullAnimWeightBodies", "bNotUpdatingKinematicDueToDistance" }, { "PhysicsWeight" },
-                                                         { "SkeletalMesh", "PhysicsAsset", "PhysicsAssetInstance", "ParentAnimComponent" }));
+        t.Class("SkeletalMeshComponent", primitive, with({ t.List("SpaceBases", "StructProperty", atom), t.List("LocalAtoms", "StructProperty", atom), t.List("RequiredBones", "ByteProperty"), Whole("FramesPhysicsAsleep"), t.List("ParentBoneMap", "IntProperty"), t.List("Attachments", "StructProperty", hangs), Whole("bUseSingleBodyPhysics") },
+                                                         { "bSkelCompFixed", "bHasPhysicsAssetInstance", "bEnableClothSimulation", "bEnableFullAnimWeightBodies", "bNotUpdatingKinematicDueToDistance", "bSkipAllUpdateWhenPhysicsAsleep" }, { "PhysicsWeight", "LastRenderTime" },
+                                                         { "Animations", "SkeletalMesh", "PhysicsAsset", "PhysicsAssetInstance", "ParentAnimComponent" }));
         t.Class("StaticMesh", root, {}), t.Class("SkeletalMesh", root, {}), t.Class("Model", root, {}), t.Class("World", root, {}), t.Class("GameEngine", root, { One("DefaultPhysMaterial", root) });
 
         t.Class("RB_BodySetup", root, with({ Of("COMNudge", place), Of("AggGeom", geometry), Named("BoneName") }, { "bFixed", "bNoCollision", "bAlwaysFullAnimWeight", "bEnableContinuousCollisionDetection" }, { "MassScale" }, { "PhysMaterial" }));
+        const int32_t way = t.Structure("LinearDOFSetup", { Byte("bLimited"), Real("LimitSize") }), turn = plane;
         t.Class("PhysicalMaterial", root, with({}, {}, { "Friction", "Restitution", "Density", "LinearDamping", "AngularDamping" }));
         t.Class("RB_BodyInstance", root,
                 with({ Whole("BodyIndex"), Whole("SceneIndex"), Of("Velocity", place), Of("PreviousVelocity", place), Of("BodyData", pointer), Of("BoneSpring", pointer), Of("BoneSpringKinActor", pointer) },
-                     { "bEnableCollisionResponse", "bPushBody", "bForceUnfixed", "bEnableBoneSpringLinear", "bEnableBoneSpringAngular", "bInstanceAlwaysFullAnimWeight" }, { "ContactReportForceThreshold", "InstanceMassScale", "InstanceDampingScale" },
+                     { "bEnableCollisionResponse", "bPushBody", "bForceUnfixed", "bEnableBoneSpringLinear", "bEnableBoneSpringAngular", "bInstanceAlwaysFullAnimWeight", "bDisableOnOverextension", "bTeleportOnOverextension", "bUseKinActorForBoneSpring", "bMakeSpringToBaseCollisionComponent" },
+                     { "BoneLinearSpring", "BoneLinearDamping", "BoneAngularSpring", "BoneAngularDamping", "ContactReportForceThreshold", "InstanceMassScale", "InstanceDampingScale" },
                      { "OwnerComponent", "PhysMaterialOverride" }));
-        t.Class("RB_ConstraintInstance", root, with({ Whole("ConstraintIndex"), Whole("SceneIndex"), Of("ConstraintData", pointer), Of("DummyKinActor", pointer) }, { "bTerminated" }, {}, { "Owner", "OwnerComponent" }));
-        t.Class("RB_ConstraintSetup", root, { Named("ConstraintBone1"), Named("ConstraintBone2") });
+        t.Class("RB_ConstraintInstance", root, with({ Whole("ConstraintIndex"), Whole("SceneIndex"), Of("ConstraintData", pointer), Of("DummyKinActor", pointer), Of("AngularPositionTarget", turn) },
+                                                    { "bTerminated", "bLinearXPositionDrive", "bLinearXVelocityDrive", "bLinearYPositionDrive", "bLinearYVelocityDrive", "bLinearZPositionDrive", "bLinearZVelocityDrive", "bSwingPositionDrive", "bSwingVelocityDrive",
+                                                      "bTwistPositionDrive", "bTwistVelocityDrive" },
+                                                    { "AngularDriveSpring", "AngularDriveDamping", "AngularDriveForceLimit" }, { "Owner", "OwnerComponent" }));
+        t.Class("RB_ConstraintSetup", root,
+                with({ Named("ConstraintBone1"), Named("ConstraintBone2"), Of("Pos1", place), Of("PriAxis1", place), Of("SecAxis1", place), Of("Pos2", place), Of("PriAxis2", place), Of("SecAxis2", place), Of("LinearXSetup", way), Of("LinearYSetup", way),
+                       Of("LinearZSetup", way) },
+                     { "bLinearLimitSoft", "bLinearBreakable", "bSwingLimited", "bTwistLimited", "bSwingLimitSoft", "bTwistLimitSoft", "bAngularBreakable", "bIsPulley", "bIsFixed" }, { "Swing1LimitAngle", "Swing2LimitAngle", "TwistLimitAngle" }));
         t.Class("PhysicsAssetInstance", root, with({ t.Things("Bodies"), t.Things("Constraints"), Whole("RootBodyIndex") }, { "bInitBodies" },
                                                    { "LinearSpringScale", "LinearDampingScale", "LinearForceLimitScale", "AngularSpringScale", "AngularDampingScale", "AngularForceLimitScale" }, { "Owner" }));
         t.Class("PhysicsAsset", root, { t.Things("BodySetup"), t.Things("ConstraintSetup"), One("DefaultInstance", root) });
@@ -453,7 +463,6 @@ int main()
         yes(mesh, u"bNotUpdatingKinematicDueToDistance") = true, SetBlockBodies(machine, state, mesh, true);
         Expect(firm && !solid().IsSolid(part(0)) && !solid().IsSolid(part(1)), "far away it blocks nothing");
         yes(mesh, u"bNotUpdatingKinematicDueToDistance") = false;
-        Expect(refused([&] { HoldBody(machine, state, mesh, false); }), "falling with joints is not written");
         ScriptObject& kept = tie();
         EndBodies(machine, state, person);
         Expect(!in(mesh, u"PhysicsAssetInstance") && !in(tool, u"BodyInstance") && solid().Count() == 0 && state.spare_joints == std::vector{ &kept } && yes(kept, u"bTerminated") && !in(kept, u"Owner") && state.solid->families.empty(), "all of it goes");
@@ -471,13 +480,18 @@ int main()
         Expect(own_way && is_at(part(0), { 50, 2000, 200 }), "free bodies follow only when all have to");
         CarryBodies(machine, state, mesh, away, {});
         Expect(is_at(part(0), { 55, 2000, 200 }) && is_at(part(1), { 0, 2000, 100 }), "and are carried with their actor");
-        Expect(refused([&] { CarryBodies(machine, state, mesh, away, { 0, 100, 0 }); }), "a turn is not written");
+        at(person, u"Location") = { 20, 2000, 0 }, Field<Rotator>(machine, person, u"Rotation") = { 0, 16384, 0 }; // from 15, 2000, 0
+        solid().SetVelocity(part(0), { 7, 0, 3 }, { 0, 2, 0 }), CarryBodies(machine, state, mesh, away, { 0, 16384, 0 });
+        const Vector went = solid().VelocityOf(part(0)), spun = solid().SpinOf(part(0));
+        Expect(is_at(part(0), { 20, 2040, 200 }) && is_at(part(1), { 0, 2000, 100 }) && std::fabs(solid().PlaceOf(part(0)).m[0][1] - 1) < 0.001f && std::fabs(went.x) + std::fabs(went.y - 7) + std::fabs(went.z - 3) < 0.01f &&
+                   std::fabs(spun.x + 2) + std::fabs(spun.y) + std::fabs(spun.z) < 0.01f,
+               "and turn around it");
+        at(person, u"Location") = {}, Field<Rotator>(machine, person, u"Rotation") = {};
         EndBodies(machine, state, person);
         yes(hand, u"bAlwaysFullAnimWeight") = true;
         Expect(refused([&] { MakeBodies(machine, state, person); }) && yes(mesh, u"bEnableFullAnimWeightBodies"), "bones that follow their bodies are noticed");
-        Expect(refused([&] { BlendBones(machine, mesh); }), "but not written");
         EndBodies(machine, state, person), yes(hand, u"bAlwaysFullAnimWeight") = yes(mesh, u"bEnableFullAnimWeightBodies") = false;
-        BlendBones(machine, mesh);
+        BlendBones(machine, state, mesh);
         const Members corner = more(Inside(machine, hand, u"AggGeom"), u"ConvexElems");
         ResizeArray(corner.ElementOf(u"VertexData"), corner.Get<ScriptArray>(u"VertexData"), 4);
         for (int32_t i = 0; i < 4; i++)
@@ -487,6 +501,154 @@ int main()
         EndBodies(machine, state, person), at(mesh, u"Scale3D") = { 1, 1, 1 };
         const Members of_hand = Inside(machine, hand, u"AggGeom");
         ResizeArray(of_hand.ElementOf(u"ConvexElems"), of_hand.Get<ScriptArray>(u"ConvexElems"), 0);
+
+        // With a joint: the hand hangs on the spine, 50 before it
+        {
+            const Vector ahead{ 1, 0, 0 }, aside{ 0, 1, 0 };
+            at(joint, u"PriAxis1") = at(joint, u"PriAxis2") = ahead, at(joint, u"SecAxis1") = at(joint, u"SecAxis2") = aside, at(joint, u"Pos1") = { -0.5f, 0, 0 }, at(joint, u"Pos2") = { 0.5f, 0, 0 };
+            for (const char16_t* n : { u"LinearXSetup", u"LinearYSetup", u"LinearZSetup" })
+                Inside(machine, joint, n).Get<uint8_t>(u"bLimited") = 1;
+            put(asset, u"ConstraintSetup", { &joint }), put(like, u"Constraints", { &as_joint }), yes(as_joint, u"bTerminated") = false;
+            at(joint, u"Pos1") = { -1, 0, 0 }, at(joint, u"Pos2") = {}, real(as_joint, u"AngularDriveSpring") = 50, real(as_joint, u"AngularDriveDamping") = 1, real(like, u"AngularDampingScale") = 1;
+            const auto pass = [&](float seconds) {
+                for (int i = 0; i < int(seconds * 60); i++)
+                    solid().Step(1.0f / 60, 1.0f / 60, 4);
+            };
+            const auto begin = [&] { bone(mesh, 1, { 0, 0, 100 }), bone(mesh, 2, { 50, 0, 100 }), MakeBodies(machine, state, person), HoldBody(machine, state, mesh, false), solid().Wake(part(0)); };
+            const auto end = [&] { EndBodies(machine, state, person); };
+            solid().SetGravity({ 0, 0, -500 });
+            begin();
+            const SolidWorld::Id tied = JointOf(state, tie());
+            pass(3);
+            Expect(tied && solid().AreJoined(tied) && solid().Joints() == 1 && solid().PlaceOf(part(0)).m[3][2] < 95 && std::fabs(std::hypot(solid().PlaceOf(part(0)).m[3][0], solid().PlaceOf(part(0)).m[3][2] - 100) - 50) < 2, "a bone hangs on its joint");
+            end();
+            Expect(solid().Joints() == 0 && state.solid->joints.empty() && !solid().AreJoined(tied), "which goes with the bodies");
+
+            // How far it turns
+            const auto lowest = [&] {
+                begin(), pass(3);
+                const float r = std::asin(std::clamp((100 - solid().PlaceOf(part(0)).m[3][2]) / 50, -1.0f, 1.0f)) * 57.29578f;
+                end();
+                return r;
+            };
+            yes(joint, u"bSwingLimited") = true, real(joint, u"Swing1LimitAngle") = 20, real(joint, u"Swing2LimitAngle") = 40;
+            const float side = lowest();
+            real(joint, u"Swing1LimitAngle") = 40, real(joint, u"Swing2LimitAngle") = 20;
+            const float other = lowest();
+            real(joint, u"Swing2LimitAngle") = 4;
+            const float small = lowest();
+            Expect(std::fabs(side - 40) < 3 && std::fabs(other - 20) < 3 && small < 2, "the second angle is that around its side, and a small one is none");
+            yes(joint, u"bSwingLimited") = false, yes(joint, u"bIsFixed") = true;
+            Expect(lowest() < 2, "a fixed one");
+            yes(joint, u"bIsFixed") = false;
+            Inside(machine, joint, u"LinearZSetup").Get<float>(u"LimitSize") = 20, begin(), solid().SetVelocity(part(0), {}, {}), pass(3);
+            Expect(std::hypot(solid().PlaceOf(part(0)).m[3][0], solid().PlaceOf(part(0)).m[3][2] - 100) > 60, "or one that gives way");
+            end(), Inside(machine, joint, u"LinearZSetup").Get<float>(u"LimitSize") = 0;
+            for (const char16_t* soft : { u"bLinearLimitSoft", u"bLinearBreakable", u"bSwingLimitSoft", u"bTwistLimitSoft", u"bAngularBreakable", u"bIsPulley" })
+            {
+                yes(joint, soft) = true;
+                Expect(refused([&] { MakeBodies(machine, state, person); }), "soft joints are not written");
+                end(), yes(joint, soft) = false;
+            }
+            Field<ScriptName>(machine, joint, u"ConstraintBone2") = name(u"nobody"), begin();
+            Expect(!JointOf(state, tie()), "a joint with a bone that is not there is none");
+            end(), Field<ScriptName>(machine, joint, u"ConstraintBone2") = {}, begin();
+            Expect(JointOf(state, tie()) != 0, "one with none is with the main body");
+            end(), Field<ScriptName>(machine, joint, u"ConstraintBone1") = name(u"hand"), Field<ScriptName>(machine, joint, u"ConstraintBone2") = name(u"spine");
+
+            // Bones that follow
+            ResizeArray(ElementOf(machine, mesh, u"LocalAtoms"), list(mesh, u"LocalAtoms"), 4), ResizeArray(ElementOf(machine, mesh, u"RequiredBones"), list(mesh, u"RequiredBones"), 3);
+            const auto local = [&](int32_t i) { return InList(machine, mesh, u"LocalAtoms", list(mesh, u"LocalAtoms"), i); };
+            const auto rest = [&] {
+                for (int32_t i = 0; i < 3; i++)
+                {
+                    reinterpret_cast<uint8_t*>(list(mesh, u"RequiredBones").data)[i] = uint8_t(i);
+                    local(i).Get<Quaternion>(u"Rotation") = { 0, 0, 0, 1 }, local(i).Get<float>(u"Scale") = 1;
+                    local(i).Get<Vector>(u"Translation") = i == 1 ? Vector{ 0, 0, 100 } : i == 2 ? Vector{ 50, 0, 0 } : Vector{};
+                }
+            };
+            const auto shown = [&](int32_t i) { return InList(machine, mesh, u"SpaceBases", list(mesh, u"SpaceBases"), i); };
+            const auto close = [](const Vector& a, const Vector& b) { return std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) < 0.05f; };
+            begin(), rest(), to(mesh, { 0, 2000, 0 });
+            solid().Put(part(0), place({ 0, 2000, 40 }, { 0, 16384, 0 }));
+            BlendBones(machine, state, mesh);
+            const bool none = close(shown(2).Get<Vector>(u"Translation"), { 50, 0, 100 });
+            real(mesh, u"PhysicsWeight") = 1, BlendBones(machine, state, mesh);
+            const Quaternion turned = shown(2).Get<Quaternion>(u"Rotation");
+            Expect(none && close(local(2).Get<Vector>(u"Translation"), { 0, 0, -60 }) && close(shown(2).Get<Vector>(u"Translation"), { 0, 0, 40 }) && close(shown(1).Get<Vector>(u"Translation"), { 0, 0, 100 }) && std::fabs(std::fabs(turned.z) - 0.7071f) < 0.001f &&
+                       std::fabs(std::fabs(turned.w) - 0.7071f) < 0.001f,
+                   "bones go where their bodies are");
+            rest(), real(mesh, u"PhysicsWeight") = 0.5f, BlendBones(machine, state, mesh);
+            Expect(close(shown(2).Get<Vector>(u"Translation"), { 25, 0, 70 }) && std::fabs(std::fabs(shown(2).Get<Quaternion>(u"Rotation").z) - 0.38268f) < 0.001f, "or half the way");
+            rest(), local(1).Get<float>(u"Scale") = 2, real(mesh, u"PhysicsWeight") = 1, real(mesh, u"Scale") = 2, BlendBones(machine, state, mesh);
+            Expect(close(local(2).Get<Vector>(u"Translation"), { 0, 0, -30 }), "as those that carry them and the mesh are larger, their own way is shorter");
+            real(mesh, u"Scale") = 1;
+            rest(), real(mesh, u"PhysicsWeight") = 0, yes(mesh, u"bEnableFullAnimWeightBodies") = yes(hand, u"bAlwaysFullAnimWeight") = true;
+            solid().Put(part(1), place({ 0, 2000, 200 })), BlendBones(machine, state, mesh);
+            Expect(close(shown(2).Get<Vector>(u"Translation"), { 0, 0, -60 }) && close(shown(1).Get<Vector>(u"Translation"), { 0, 0, 100 }), "or only some, wholly, as the body that carries them sees them");
+            rest(), bone(mesh, 2, { 50, 0, 100 }), yes(mesh, u"bNotUpdatingKinematicDueToDistance") = true, BlendBones(machine, state, mesh);
+            Expect(close(shown(2).Get<Vector>(u"Translation"), { 50, 0, 100 }), "but not far away");
+            yes(mesh, u"bNotUpdatingKinematicDueToDistance") = yes(mesh, u"bEnableFullAnimWeightBodies") = yes(hand, u"bAlwaysFullAnimWeight") = false;
+            real(mesh, u"PhysicsWeight") = 1, yes(mesh, u"bSkipAllUpdateWhenPhysicsAsleep") = true, whole(mesh, u"FramesPhysicsAsleep") = 6, byte(person, u"Physics") = 10;
+            solid().Wake(part(0), false), solid().Wake(part(1), false), BlendBones(machine, state, mesh);
+            const bool sleeps = close(shown(2).Get<Vector>(u"Translation"), { 50, 0, 100 });
+            whole(mesh, u"FramesPhysicsAsleep") = 5, BlendBones(machine, state, mesh);
+            Expect(sleeps && close(shown(2).Get<Vector>(u"Translation"), { 0, 0, 40 }), "nor while they have come to rest for long");
+            at(mesh, u"Scale3D") = { 1, 1, 2 }, rest(), bone(mesh, 2, { 50, 0, 100 }), BlendBones(machine, state, mesh);
+            Expect(close(shown(2).Get<Vector>(u"Translation"), { 50, 0, 100 }), "nor of a stretched mesh");
+            at(mesh, u"Scale3D") = { 1, 1, 1 }, yes(mesh, u"bSkipAllUpdateWhenPhysicsAsleep") = false, whole(mesh, u"FramesPhysicsAsleep") = 0, byte(person, u"Physics") = 0, real(mesh, u"PhysicsWeight") = 0;
+            end();
+
+            // Springs in a joint, which turn a bone as the animation has it: the hand turned up by a quarter
+            solid().SetGravity({}), at(joint, u"Pos1") = { -0.3f, 0, 0 }, at(joint, u"Pos2") = { 0.7f, 0, 0 };
+            begin(), rest();
+            local(2).Get<Quaternion>(u"Rotation") = ToQuaternion(Matrix::FromRotationAndOrigin({ 0, 8192, 0 }, {}));
+            LeadJoints(machine, state, mesh);
+            const bool not_yet = Field<Quaternion>(machine, tie(), u"AngularPositionTarget").w == 0;
+            DriveJoints(machine, state, mesh, true), ScaleJoints(machine, state, *in(mesh, u"PhysicsAssetInstance"), 20, 20, 0), LeadJoints(machine, state, mesh);
+            pass(4);
+            const Matrix up = solid().PlaceOf(part(0));
+            Expect(not_yet && yes(tie(), u"bSwingPositionDrive") && yes(tie(), u"bTwistPositionDrive") && std::fabs(up.m[0][0] - 0.7071f) < 0.02f && std::fabs(up.m[0][1] - 0.7071f) < 0.02f, "a spring turns the bone as the animation does");
+            // Over another bone between them
+            const Skeleton usual = state.skeletons[&skin];
+            state.skeletons[&skin].bones = { name(u"root"), name(u"back"), name(u"hand"), name(u"spine") }, state.skeletons[&skin].parents = { 0, 3, 1, 0 };
+            local(1).Get<Quaternion>(u"Rotation") = ToQuaternion(Matrix::FromRotationAndOrigin({ 0, 4096, 0 }, {})), LeadJoints(machine, state, mesh);
+            const Matrix sum = ToMatrix(Field<Quaternion>(machine, tie(), u"AngularPositionTarget"), {}, 1);
+            Expect(std::fabs(sum.m[0][0] - std::cos(3 * 0.392699f)) < 0.001f && std::fabs(sum.m[0][1] - std::sin(3 * 0.392699f)) < 0.001f, "as seen by the bone that holds it, over all between them");
+            const Quaternion last = Field<Quaternion>(machine, tie(), u"AngularPositionTarget");
+            local(3).Get<Quaternion>(u"Rotation") = { 0, 0, 0, 1 }, local(3).Get<float>(u"Scale") = 1;
+            local(2).Get<Quaternion>(u"Rotation") = { 0, 0, 0, 1 }, local(1).Get<float>(u"Scale") = 0, LeadJoints(machine, state, mesh);
+            Field<ScriptName>(machine, joint, u"ConstraintBone2") = name(u"nobody"), local(1).Get<float>(u"Scale") = 1, LeadJoints(machine, state, mesh);
+            Expect(Field<Quaternion>(machine, tie(), u"AngularPositionTarget").z == last.z, "not over one that is nothing, or by one that does not carry it");
+            Field<ScriptName>(machine, joint, u"ConstraintBone2") = name(u"spine"), state.skeletons[&skin] = usual;
+            DriveJoints(machine, state, mesh, false);
+            Expect(!yes(tie(), u"bSwingPositionDrive") && !yes(tie(), u"bTwistPositionDrive"), "or no longer");
+            yes(tie(), u"bLinearXPositionDrive") = true;
+            Expect(refused([&] { DriveJoints(machine, state, mesh, true); }), "other springs are not written");
+            yes(tie(), u"bLinearXPositionDrive") = false, end();
+
+            // A spring that pulls a body
+            put(asset, u"ConstraintSetup", {}), put(like, u"Constraints", {}), begin();
+            ScriptObject& pulled = *one_of(*in(mesh, u"PhysicsAssetInstance"), u"Bodies", 0);
+            const auto dummy = [&](const char16_t* n) { return Inside(machine, pulled, n).Get<int32_t>(u"Dummy"); };
+            yes(pulled, u"bUseKinActorForBoneSpring") = true;
+            SpringBody(machine, state, pulled, true, true, place({ 90, 2000, 100 }, { 0, 16384, 0 })), SetSpring(machine, state, pulled, 100, 20, 100, 20), pass(3);
+            Expect(dummy(u"BoneSpring") && dummy(u"BoneSpringKinActor") && yes(pulled, u"bEnableBoneSpringLinear") && std::fabs(solid().PlaceOf(part(0)).m[3][0] - 90) < 1 && std::fabs(solid().PlaceOf(part(0)).m[0][1] - 1) < 0.03f, "is pulled to its place, and turned");
+            LeadSpring(machine, state, pulled, place({ 20, 2000, 130 })), pass(3);
+            Expect(std::fabs(solid().PlaceOf(part(0)).m[3][0] - 20) < 1 && std::fabs(solid().PlaceOf(part(0)).m[3][2] - 130) < 1, "to another");
+            bone(mesh, 2, { 60, 0, 110 }), LeadBones(machine, state, mesh, false, false), pass(3);
+            Expect(std::fabs(solid().PlaceOf(part(0)).m[3][0] - 60) < 1 && std::fabs(solid().PlaceOf(part(0)).m[3][2] - 110) < 1, "or to its bone");
+            Matrix mirror_place = place({});
+            mirror_place.m[0][0] = -1, LeadSpring(machine, state, pulled, mirror_place);
+            Expect(!dummy(u"BoneSpring") && !dummy(u"BoneSpringKinActor") && !yes(pulled, u"bEnableBoneSpringLinear") && !yes(pulled, u"bEnableBoneSpringAngular") && solid().Joints() == 0, "a mirror ends it");
+            yes(pulled, u"bUseKinActorForBoneSpring") = false, yes(pulled, u"bMakeSpringToBaseCollisionComponent") = true;
+            Expect(refused([&] { SpringBody(machine, state, pulled, true, true, place({})); }), "one to somebody's base is not written");
+            yes(pulled, u"bMakeSpringToBaseCollisionComponent") = false, yes(pulled, u"bDisableOnOverextension") = true;
+            Expect(refused([&] { SpringBody(machine, state, pulled, true, true, place({})); }), "nor one that ends when it is stretched");
+            yes(pulled, u"bDisableOnOverextension") = false;
+            end();
+            Expect(solid().Joints() == 0 && state.solid->springs.empty(), "and it goes with its body");
+        }
 
         // The two parts in one place
         yes(as_spine, u"bEnableCollisionResponse") = Inside(machine, mesh, u"RBCollideWithChannels").Get<bool>(u"Pawn") = true, bone(mesh, 2, { 5, 0, 100 });

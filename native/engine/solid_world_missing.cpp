@@ -43,6 +43,13 @@ namespace Native
     Vector SolidWorld::SpinOf(Id) const { Missing(); }
     void SolidWorld::SetVelocity(Id, const Vector&, const Vector&) { Missing(); }
     void SolidWorld::Push(Id, const Vector&, const std::optional<Vector>&) { Missing(); }
+    SolidWorld::Id SolidWorld::Join(Id, Id, const SolidJoint&) { Missing(); }
+    void SolidWorld::Part(Id) { Missing(); }
+    bool SolidWorld::AreJoined(Id) const { Missing(); }
+    size_t SolidWorld::Joints() const { Missing(); }
+    void SolidWorld::SetDrive(Id, const SolidDrive&) { Missing(); }
+    void SolidWorld::SetGoal(Id, const Quaternion&, const Vector&) { Missing(); }
+    Quaternion SolidWorld::BendOf(Id) const { Missing(); }
     void SolidWorld::SetGravity(const Vector&) { Missing(); }
     void SolidWorld::Step(float, float, int32_t) { Missing(); }
 }

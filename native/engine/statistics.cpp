@@ -276,6 +276,24 @@ namespace Native
             AddWhole(m, *all, m.NameFrom(what), 1, true);
     }
 
+    void CountPerson(ScriptMachine& m, EngineState& state, ScriptObject& person, const char16_t* what, int32_t more, int32_t most)
+    {
+        ScriptObject* const all = Field<bool>(m, person, u"m_CountIntoStatistics") ? Statistics(m, state) : nullptr;
+        if (!all)
+            return;
+        const std::u16string cls = m.Program().Name(person.type->id);
+        std::u16string text = what;
+        for (size_t at = text.find(u'*'); at != std::u16string::npos; at = text.find(u'*', at + cls.size()))
+            text.replace(at, 1, cls);
+        const ScriptName name = m.NameFrom(text);
+        int32_t& before = state.counted[&person][name];
+        if (most > 0 && before >= most)
+            return;
+        AddWhole(m, *all, name, more, true);
+        if (most >= 0)
+            before++;
+    }
+
     ScriptObject* Statistics(ScriptMachine& m, EngineState& state)
     {
         ScriptObject* const game = Field<ScriptObject*>(m, *WorldInfo(state), u"Game");

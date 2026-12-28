@@ -29,7 +29,7 @@ namespace Native::Persons
     }
 
     // Function 540 of a branch, 82A9F910: the sequences of a child are not needed any more, as soon as it is not seen.
-    void TakeSequences(ScriptMachine& m, ScriptObject& tree, int32_t child)
+    void TakeSequences(ScriptMachine& m, const EngineState& state, ScriptObject& tree, int32_t child)
     {
         const Children children(m, tree);
         if (child < 0 || child >= children.Count())
@@ -40,7 +40,7 @@ namespace Native::Persons
             return;
         }
         for (ScriptObject* one : SequencesBelow(m, tree, child))
-            SetSequence(m, *one, {});
+            SetSequence(m, state, *one, {});
     }
 
     namespace
@@ -203,7 +203,7 @@ namespace Native::Persons
             if (const ScriptArray* sets = SetsOf(m, engine, state); tree && sets && sets->count)
                 for (const char16_t* name : { u"Gesture", u"GestureEx" })
                     if (const int32_t child = ChildNamed(m, *tree, Named(m, name), false); child != -1)
-                        TakeSequences(m, *tree, child);
+                        TakeSequences(m, engine, *tree, child);
             engine.brought.erase(&state);
         }
 
@@ -399,7 +399,7 @@ namespace Native::Persons
             return;
         if (ScriptObject* tree = BranchNamed(m, *who.stage, Named(m, u"Hide")))
             for (int32_t i = 0; i < Children(m, *tree).Count(); i++)
-                TakeSequences(m, *tree, i);
+                TakeSequences(m, engine, *tree, i);
         engine.brought.erase(&state);
     }
 

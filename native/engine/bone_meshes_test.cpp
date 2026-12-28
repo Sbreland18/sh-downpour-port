@@ -1,5 +1,6 @@
 // Meshes with bones in the world, made here: a person with a mesh that moves by an animation, something in its hand and a rider on its back.
 
+#include "animations.h"
 #include "bone_meshes.h"
 #include "components.h"
 #include "poses.h"
@@ -96,7 +97,7 @@ namespace
         add("AttachComponentToSocket", { what, bone }), add("DetachComponent", { what }), add("SetParentAnimComponent", { what }), add("UpdateParentBoneMap", {});
         m.PutName(m.Data(build.AddClass("SkeletalMeshComponent", primitive, own, functions, 0, "None", bones).defaults), "None");
         t.Class("DynamicLightEnvironmentComponent", root, { t.Things("AffectedComponents") });
-        t.Class("AnimSet", root, { Flag("bAnimRotationOnly"), t.Things("Sequences"), t.List("LinkupCache", "StructProperty", linkup) });
+        t.Class("AnimSet", root, { Flag("bAnimRotationOnly"), t.Things("Sequences"), t.List("LinkupCache", "StructProperty", linkup), t.List("TrackBoneNames", "NameProperty"), t.List("UseTranslationBoneNames", "NameProperty"), t.List("ForceMeshTranslationBoneNames", "NameProperty") });
         t.Class("AnimSequence", root, { Named("SequenceName"), Real("SequenceLength"), Flag("bIsAdditive"), Real("RateScale"), Whole("NumFrames"), Flag("bNoLoopingInterpolation"), Byte("TranslationCompressionFormat"), Byte("RotationCompressionFormat"), Byte("KeyEncodingFormat"),
             t.List("CompressedTrackOffsets", "IntProperty"), t.Bytes_("CompressedByteStream"), t.Things("CurveData"), t.Things("MetaData") });
         const int32_t node = t.Class("AnimNode", root, { One("SkelComponent", root), t.Things("ParentNodes"), Named("NodeName"), t.List("CachedBoneAtoms", "StructProperty", atom), t.Things("CachedCurveKeys"), Flag("bTickDuringPausedAnims"), Of("CachedRootMotionDelta", atom), Whole("bCachedHasRootMotion"), Byte("CachedNumDesiredBones"),
@@ -519,6 +520,31 @@ int main()
         in(grown, u"Animations") = nullptr;
         Expect(calm && active && passing, "states that place their person are not written");
         in(person, u"Mesh") = &body;
+
+        // ---- A set of animations that meets a mesh for the first time ----
+        {
+            const std::vector<ScriptName>& bones = skeleton.bones;
+            const Members id = Inside(machine, skin, u"SkelMeshRUID");
+            const int32_t before = id.Get<int32_t>(u"A"), known = list(set, u"LinkupCache").count;
+            id.Get<int32_t>(u"A") = 70, id.Get<int32_t>(u"B") = 71;
+            fill(set, u"TrackBoneNames", std::vector<ScriptName>{ name(u"elsewhere"), bones.at(2), bones.at(0) });
+            fill(set, u"UseTranslationBoneNames", std::vector<ScriptName>{ bones.at(1) }), fill(set, u"ForceMeshTranslationBoneNames", std::vector<ScriptName>{ name(u"elsewhere"), bones.at(2) });
+            const int32_t made = LinkOf(machine, state, walk, skin);
+            const Members meets = at(set, u"LinkupCache", made);
+            const auto all = [&](const char16_t* of, auto kind) {
+                const ScriptArray& a = meets.Get<ScriptArray>(of);
+                const auto* from = reinterpret_cast<const decltype(kind)*>(a.data);
+                return std::vector<int32_t>(from, from + a.count);
+            };
+            using Wants = std::vector<int32_t>;
+            Expect(made == known && list(set, u"LinkupCache").count == known + 1 && meets.Inside(u"SkelMeshLinkupRUID").Get<int32_t>(u"A") == 70 && meets.Inside(u"SkelMeshLinkupRUID").Get<int32_t>(u"B") == 71, "a set of animations remembers whom it met");
+            Expect(all(u"BoneToTrackTable", int32_t{}) == Wants{ 2, -1, 1 }, "which of its tracks moves which bone");
+            Expect(all(u"BoneUseAnimTranslation", uint8_t{}) == Wants{ 0, 1, 0 } && all(u"ForceUseMeshTranslation", uint8_t{}) == Wants{ 0, 0, 1 }, "and whose place each bone has");
+            Expect(LinkOf(machine, state, walk, skin) == made && list(set, u"LinkupCache").count == known + 1, "the next time it knows it");
+            id.Get<int32_t>(u"B") = 72;
+            Expect(LinkOf(machine, state, walk, skin) == made + 1, "another mesh is another one");
+            id.Get<int32_t>(u"A") = before, id.Get<int32_t>(u"B") = 0;
+        }
 
         // ---- What is not written, and a mesh with nothing ----
         const auto stops = [&](const auto& set_it, const auto& reset) {

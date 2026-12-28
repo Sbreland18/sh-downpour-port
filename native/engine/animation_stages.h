@@ -29,12 +29,13 @@ namespace Native
     // 82A9A950: a stage lets go of the bones, in the time that it has for that or in `seconds`.
     void FadeStage(ScriptMachine& m, ScriptObject& stage, float seconds);
     // Function 336 of a stage, 82A9AF48: how much each of its branches counts now.
-    void TickStage(ScriptMachine& m, ScriptObject& stage, float seconds);
+    void TickStage(ScriptMachine& m, const EngineState& state, ScriptObject& stage, float seconds);
 
     // 826F1F00: lets a control take hold of its bone or let go, and those behind it that follow.
     void SetControl(ScriptMachine& m, ScriptObject& control, bool on);
     // 82BB2F70: the left hand on a weapon, unless a state has other plans for it.
     void SetLeftHand(ScriptMachine& m, ScriptObject& mesh, bool on, bool force);
+    uint32_t Forbids(ScriptMachine& m, ScriptObject& state); // function 404 of a state: what else the person may not do meanwhile, a bit for each thing
     // 82BB18A8: the head turns to what the person looks at. 82BB1A48: it lets go.
     void LetLook(ScriptMachine& m, ScriptObject& mesh, bool force);
     void StopLooking(ScriptMachine& m, ScriptObject& mesh);

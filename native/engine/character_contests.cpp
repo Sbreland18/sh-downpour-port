@@ -10,6 +10,7 @@
 #include "animations.h"
 #include "character_states.h"
 #include "player_camera.h"
+#include "ragdolls.h"
 #include "sequences.h"
 #include "teleport.h"
 
@@ -78,11 +79,11 @@ namespace Native::Persons
         }
 
         // 82BCC2F0: a child of one branch takes the animations of the same child of the other
-        void TakeAnimations(ScriptMachine& m, const Both& all, const char16_t* child)
+        void TakeAnimations(ScriptMachine& m, const EngineState& state, const Both& all, const char16_t* child)
         {
             const std::vector<ScriptObject*> theirs = SequencesBelow(m, *all.other, ChildNamed(m, *all.other, Named(m, child), false)), own = SequencesBelow(m, *all.own, ChildNamed(m, *all.own, Named(m, child), false));
             for (size_t i = 0; i < std::min(theirs.size(), own.size()); i++)
-                SetSequence(m, *own[i], Field<ScriptName>(m, *theirs[i], u"AnimSeqName"));
+                SetSequence(m, state, *own[i], Field<ScriptName>(m, *theirs[i], u"AnimSeqName"));
         }
 
         // 82BADF60, 82BADFE8: one mesh has its frame together with another
@@ -182,7 +183,7 @@ namespace Native::Persons
             const Both all = BranchesOf(m, *who.stage, other);
             NeedBoth(all);
             for (const char16_t* child : { u"Grab", u"GrabBiteProgress", u"GrabBiteSuccess", u"GrabBiteFail" })
-                TakeAnimations(m, all, child);
+                TakeAnimations(m, engine, all, child);
             TickTogether(m, *who.mesh, mesh, true);
             for (ScriptObject* one : { all.own, all.other })
                 PlayFromStart(m, engine, *one, ChildNamed(m, *one, Named(m, u"Grab"), false));
@@ -271,7 +272,7 @@ namespace Native::Persons
         other = nullptr;
     }
 
-    void CloseCombatHearsOfEnd(ScriptMachine& m, EngineState&, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node) // 82BCD618
+    void CloseCombatHearsOfEnd(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node) // 82BCD618
     {
         if (&stage != Field<ScriptObject*>(m, state, u"m_AnimStageNode") || Field<ScriptName>(m, branch, u"NodeName") != Named(m, u"CloseCombat"))
             return;
@@ -303,7 +304,18 @@ namespace Native::Persons
             {
                 constexpr uint8_t kThrown = 1;
                 if (ScriptObject* action = As(m, ActionOf(m, stage), u"SHGame.PawnActionStopCloseCombat"); action && Field<uint8_t>(m, *action, u"CloseCombatEnd") == kThrown)
-                    throw NotWritten("somebody who falls down like a doll"); // 82BAFCA0
+                {
+                    ScriptObject* const mesh = TitleMesh(m, Field<ScriptObject*>(m, stage, u"SkelComponent"));
+                    if (!mesh)
+                        throw ScriptError("somebody without a mesh is thrown");
+                    StartDoll(m, engine, *mesh, false, false);
+                    ScriptObject *const person = As(m, Field<ScriptObject*>(m, *mesh, u"Owner"), u"Engine.Pawn"), *const player = person ? As(m, Field<ScriptObject*>(m, *person, u"Controller"), u"Engine.PlayerController") : nullptr;
+                    ScriptObject* const camera = player ? Field<ScriptObject*>(m, *player, u"PlayerCamera") : nullptr; // as the player sees it
+                    const auto seen = Matrix::FromRotationAndOrigin(camera ? Field<Rotator>(m, *camera, u"Rotation") : Rotator{}, {}).m;
+                    const Vector& push = Field<Vector>(m, *action, u"CloseCombatEndImpulse");
+                    const auto along = [&](size_t i) { return MulAdd(seen[3][i], 0.0f, MulAdd(seen[1][i], push.y, MulAdd(seen[2][i], push.z, seen[0][i] * push.x))); };
+                    PushBodyAt(m, engine, *mesh, { along(0), along(1), along(2) }, {}, {}, false);
+                }
                 if (const Whose who = WhoseIs(m, state))
                     Kill(m, *who.person);
             }

@@ -272,6 +272,19 @@ int main()
             const bool put = !world.GoalOf(slows);
             world.Lead(slows, At({ 0, 990, 0 })), world.SetFree(slows, true);
             Expect(put && !world.GoalOf(slows), "a goal ends when it is put elsewhere or set free");
+            world.SetFree(slows, false);
+            const bool rests = Near(world.VelocityOf(slows).y, 0, 0.01f);
+            world.Put(slows, At({ 0, 800, 0 })), world.Lead(slows, At({ 0, 801, 0 }, { 0, 100, 0 })), world.Step(1.0f / 60, 1.0f / 60, 4);
+            const Vector led = world.VelocityOf(slows), turned = world.SpinOf(slows);
+            world.SetFree(slows, true);
+            Expect(rests && Near(led.y, 60, 0.1f) && Near(turned.z, float(100.0 / 65536 * 6.283185 * 60), 0.02f) && Near(world.VelocityOf(slows).y, 60, 0.1f) && Near(world.SpinOf(slows).z, turned.z, 0.001f), "one that is let go goes on as fast as it was led");
+            world.SetFree(slows, false), world.Lead(slows, At({ 0, 810, 0 })), world.Step(1.0f / 60, 1.0f / 60, 4), world.Step(1.0f / 60, 1.0f / 60, 4), world.SetFree(slows, true);
+            Expect(Near(world.VelocityOf(slows).y, 0, 0.01f), "unless it stood still since");
+            SolidBody carried = Body(Ball(10), At({ 0, 3000, 0 }), Kind::Led);
+            carried.velocity = { 5, 6, 7 }, carried.spin = { 1, 2, 3 };
+            const auto lands = *world.Add(carried);
+            world.SetFree(lands, true);
+            Expect(Near(world.VelocityOf(lands).z, 7, 0.01f) && Near(world.SpinOf(lands).y, 2, 0.01f), "which one may have from the start");
             SolidBody still = Body(Ball(10), At({ 0, 1500, 0 }), Kind::Still);
             const auto rock = *world.Add(still);
             Expect(Refused([&] { world.SetFree(rock, true); }) && Refused([&] { world.Lead(rock, At({})); }), "what never moves stays so");
@@ -309,6 +322,151 @@ int main()
             const auto stops = *world.Add(bullet);
             Pass(world, 0.5f);
             Expect(PlaceOf(world, slips).x > 100 && PlaceOf(world, stops).x < 5, "a fast body looks along its way");
+        }
+        {
+            // A chain: the first is held by the world, and each further one by the one before
+            const auto turned = [](const SolidWorld& world, SolidWorld::Id joint) { return world.BendOf(joint); };
+            const auto across = [&](float swing, float twist) { // a bar that lies along X, held at its near end
+                SolidJoint joint;
+                joint.way_along = joint.way_side = joint.way_other = 0.0f;
+                joint.first = { { -20, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+                joint.second = { { 0, 0, 100 }, { 1, 0, 0 }, { 0, 1, 0 } };
+                joint.swing_side = joint.swing_other = swing, joint.twist = twist;
+                return joint;
+            };
+            const SolidBody bar = Body(Block({ 20, 3, 3 }), At({ 20, 0, 100 }), Kind::Free);
+            const auto held_end = [&](const SolidWorld& world, SolidWorld::Id id, float x) {
+                const Matrix at = world.PlaceOf(id);
+                return Vector{ at.m[3][0] + at.m[0][0] * x, at.m[3][1] + at.m[0][1] * x, at.m[3][2] + at.m[0][2] * x };
+            };
+            SolidWorld world;
+            world.SetGravity({ 0, 0, -520 });
+            const auto one = *world.Add(bar);
+            const auto joint = world.Join(one, 0, across(4.0f, 4.0f));
+            Pass(world, 0.5f);
+            Vector end = held_end(world, one, -20);
+            Expect(Near(end.x, 0, 0.5f) && Near(end.y, 0, 0.5f) && Near(end.z, 100, 0.5f), "one end stays where it is held");
+            Expect(held_end(world, one, 20).z < 90, "... and the other falls");
+            Expect(world.AreJoined(joint) && world.Joints() == 1, "... a joint is there");
+
+            SolidWorld stiff;
+            stiff.SetGravity({ 0, 0, -520 });
+            const auto two = *stiff.Add(bar);
+            const auto tight = stiff.Join(two, 0, across(0.0f, 0.0f));
+            Pass(stiff, 1.0f);
+            Expect(Near(held_end(stiff, two, 20).z, 100, 2.0f) && std::fabs(turned(stiff, tight).w) > 0.999f, "a joint that lets nothing turn");
+
+            SolidWorld some;
+            some.SetGravity({ 0, 0, -520 });
+            auto damped = bar;
+            damped.angular_damping = 5;
+            const auto three = *some.Add(damped);
+            some.Join(three, 0, across(0.5f, 0.0f));
+            Pass(some, 4.0f);
+            const Vector far_end = held_end(some, three, 20);
+            Expect(Near(std::asin((100 - far_end.z) / 40), 0.5f, 0.06f), "how far it may swing");
+
+            // Only around one of the axes: `side` is Y here, and what falls turns around it
+            SolidWorld one_way;
+            one_way.SetGravity({ 0, 0, -520 });
+            SolidJoint way = across(0.0f, 0.0f);
+            way.swing_other = 1.0f;
+            const auto four = *one_way.Add(damped);
+            const auto fourth = one_way.Join(four, 0, way);
+            Pass(one_way, 2.0f);
+            Expect(Near(held_end(one_way, four, 20).z, 100, 2.0f), "it does not swing around `side`");
+            one_way.Part(fourth);
+            way.swing_side = 1.0f, way.swing_other = 0.0f;
+            one_way.Join(four, 0, way);
+            one_way.Wake(four);
+            Pass(one_way, 2.0f);
+            Expect(held_end(one_way, four, 20).z < 80, "... now it does");
+
+            // Twisting
+            SolidWorld spins;
+            spins.SetGravity({});
+            const auto five = *spins.Add(bar);
+            const auto fifth = spins.Join(five, 0, across(0.0f, 0.4f));
+            spins.SetVelocity(five, {}, { 6, 0, 0 });
+            float most = 0;
+            for (int i = 0; i < 60; i++)
+                Pass(spins, 1.0f / 60), most = std::max(most, 2 * std::fabs(turned(spins, fifth).x));
+            Expect(most > 0.3f && most < 0.5f, "how far it may twist");
+
+            // A way to go along an axis
+            SolidWorld slides;
+            slides.SetGravity({ 0, 0, -520 });
+            SolidJoint rail = across(0.0f, 0.0f);
+            rail.way_other = 10.0f;
+            const auto six = *slides.Add(bar);
+            slides.Join(six, 0, rail);
+            Pass(slides, 1.0f);
+            Expect(Near(PlaceOf(slides, six).z, 90, 1.0f) && Near(PlaceOf(slides, six).x, 20, 1.0f), "how far it may go");
+            slides.Remove(six);
+            rail.way_other.reset();
+            const auto seven = *slides.Add(bar);
+            slides.Join(seven, 0, rail);
+            Pass(slides, 1.0f);
+            Expect(PlaceOf(slides, seven).z < -50, "... without end");
+
+            // Springs that turn it towards a goal
+            SolidWorld springs;
+            springs.SetGravity({});
+            const auto eight = *springs.Add(damped);
+            const auto eighth = springs.Join(eight, 0, across(4.0f, 4.0f));
+            const Quaternion goal{ 0, 0.38268343f, 0, 0.92387953f };
+            springs.SetGoal(eighth, goal);
+            springs.SetDrive(eighth, { true, true, false, 0.0f, 0.0f, 0.0f });
+            springs.Wake(eight);
+            Pass(springs, 1.0f);
+            Expect(turned(springs, eighth).w > 0.9999f, "a spring without strength does nothing");
+            springs.SetDrive(eighth, { true, true, false, 5000.0f, 200.0f, 0.0f });
+            springs.Wake(eight);
+            Pass(springs, 2.0f);
+            Expect(Near(turned(springs, eighth).y, goal.y, 0.02f) && Near(turned(springs, eighth).w, goal.w, 0.02f), "a spring turns it to where it should be");
+            springs.SetDrive(eighth, { true, false, false, 5000.0f, 200.0f, 0.0f });
+            springs.SetGoal(eighth, { 0, 0, 0, 1 });
+            springs.Wake(eight);
+            Pass(springs, 1.0f);
+            Expect(Near(turned(springs, eighth).y, goal.y, 0.03f), "... only the ways that it is for");
+            springs.SetDrive(eighth, { true, true, false, 5000.0f, 200.0f, 0.001f });
+            springs.Wake(eight);
+            Pass(springs, 0.2f);
+            Expect(turned(springs, eighth).y > goal.y * 0.8f, "... and no stronger than it may be");
+
+            // ... and take it there
+            SolidWorld pulls;
+            pulls.SetGravity({});
+            SolidJoint loose = across(4.0f, 4.0f);
+            loose.way_along.reset(), loose.way_side.reset(), loose.way_other.reset(), loose.twist.reset(), loose.swing_side.reset(), loose.swing_other.reset();
+            loose.first.place = loose.second.place = {};
+            auto rests = bar;
+            rests.awake = false;
+            const auto ninth_body = *pulls.Add(rests);
+            const auto pull = pulls.Join(ninth_body, 0, loose);
+            pulls.SetDrive(pull, { false, false, true, 0, 0, 0, 1000.0f, 100.0f });
+            Expect(!pulls.IsAwake(ninth_body), "a spring alone wakes nobody");
+            pulls.SetGoal(pull, { 0, 0, 0, 1 }, { 70, -30, 50 });
+            Expect(pulls.IsAwake(ninth_body), "... a new goal does");
+            Pass(pulls, 3.0f);
+            const Vector there = PlaceOf(pulls, ninth_body);
+            Expect(Near(there.x, 70, 1) && Near(there.y, -30, 1) && Near(there.z, 50, 1), "a spring takes it to its place");
+
+            // Two bodies, of which the game leads one
+            SolidWorld pair;
+            pair.SetGravity({});
+            const auto leads = *pair.Add(Body(Ball(3), At({ 0, 0, 100 }), Kind::Led)), follows = *pair.Add(bar);
+            SolidJoint rope = across(4.0f, 4.0f);
+            rope.second.place = {};
+            const auto ninth = pair.Join(follows, leads, rope);
+            for (int i = 1; i <= 60; i++)
+                pair.Lead(leads, At({ 0, float(i), 100 })), Pass(pair, 1.0f / 60);
+            end = held_end(pair, follows, -20);
+            Expect(Near(end.y, 60, 2.0f) && Near(end.x, 0, 2.0f), "it is pulled along");
+            Expect(Refused([&] { pair.Join(follows, follows, rope); }), "nothing holds itself");
+            pair.Remove(leads);
+            Expect(!pair.AreJoined(ninth) && !pair.Joints() && Refused([&] { pair.Part(ninth); }), "a joint ends with its body");
+            Pass(pair, 0.1f);
         }
     }
     catch (const std::exception& e)

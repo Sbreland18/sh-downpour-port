@@ -799,7 +799,9 @@ namespace
             ResizeArray(ElementOf(machine, one, u"Components"), list(one, u"Components"), 1), in(mesh, u"LightEnvironment") = nullptr; // light is tested elsewhere
             Follows(p, one, mesh), Pulls(p, one, mesh), Pushes(p, mesh), EachFrame(p, one, mesh);
             put(bones, u"Constraints", &make(u"Engine.RB_ConstraintInstance")), machine.Tell(bones, u"SetAllBodiesFixed", true);
-            Expect(!solid().IsFree(id(0)) && fails([&] { machine.Tell(bones, u"SetAllBodiesFixed", false); }, "fall freely"), "or let them go without joints");
+            const bool tied = !solid().IsFree(id(0));
+            machine.Tell(bones, u"SetAllBodiesFixed", false);
+            Expect(tied && solid().IsFree(id(0)), "with joints too");
             ResizeArray(ElementOf(machine, bones, u"Constraints"), list(bones, u"Constraints"), 0);
             machine.Tell(mesh, u"SetHasPhysicsAssetInstance", false);
             const bool without = !in(mesh, u"PhysicsAssetInstance");
@@ -808,8 +810,8 @@ namespace
             HoldBones(machine, state, mesh, true);
 
             put(*in(mesh, u"PhysicsAssetInstance"), u"Constraints", &make(u"Engine.RB_ConstraintInstance")), put(asset, u"ConstraintSetup", &make(u"Engine.RB_ConstraintSetup"));
-            HoldBones(machine, state, mesh, true);
-            Expect(fails([&] { HoldBones(machine, state, mesh, false); }, "fall freely"), "but not with joints");
+            HoldBones(machine, state, mesh, true), HoldBones(machine, state, mesh, false);
+            Expect(solid().IsFree(id(0)), "also with a joint that holds nothing"), HoldBones(machine, state, mesh, true);
             ResizeArray(ElementOf(machine, *in(mesh, u"PhysicsAssetInstance"), u"Constraints"), list(*in(mesh, u"PhysicsAssetInstance"), u"Constraints"), 0), ResizeArray(ElementOf(machine, asset, u"ConstraintSetup"), list(asset, u"ConstraintSetup"), 0);
 
             // Thrown, it meets people.

@@ -67,6 +67,25 @@ namespace Native
                     if (const ScriptName parent = row.Get<ScriptName>(u"ParentWeapon"); !(parent == ScriptName{}))
                         Kinds(m, table, parent, all);
         }
+
+        // 82BB0768: the animations for a weapon, after those for what it counts as
+        void AddKinds(ScriptMachine& m, ScriptObject& table, ScriptName name, ScriptObject& mesh, std::vector<ScriptName>& known)
+        {
+            if (std::find(known.begin(), known.end(), name) != known.end())
+                return;
+            known.push_back(name);
+            const ScriptArray& rows = Field<ScriptArray>(m, table, u"AnimSetTable");
+            for (int32_t i = 0; i < rows.count; i++)
+            {
+                const Members row = InList(m, table, u"AnimSetTable", rows, i);
+                if (row.Get<ScriptName>(u"Weapon") != name)
+                    continue;
+                if (const ScriptName parent = row.Get<ScriptName>(u"ParentWeapon"); parent != ScriptName{})
+                    AddKinds(m, table, parent, mesh, known);
+                if (ScriptObject* set = row.Get<ScriptObject*>(u"AnimSet"))
+                    AddOnce(m, mesh, set);
+            }
+        }
     }
 
     ScriptName WeaponName(ScriptMachine& m, ScriptObject* item)
@@ -113,6 +132,25 @@ namespace Native
             if (ScriptObject* branch = AnyBranchNamed(m, mesh, Named(m, u"Items_ADD")))
                 PlayOnBranch(m, state, *branch, 0, 0.0f, true, true, false);
         SetLeftHand(m, mesh, true, false);
+    }
+
+    void SetDeathAnimations(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptName name)
+    {
+        ScriptObject* const cls = Field<ScriptObject*>(m, mesh, u"WeaponAnimSetsDeathClass");
+        if (!cls)
+            return;
+        ScriptObject* const table = m.DefaultObject(cls);
+        if (!table)
+            throw ScriptError("a kind of weapon animations without a description");
+        const int32_t before = Field<ScriptArray>(m, mesh, u"AnimSets").count;
+        std::vector<ScriptName> known;
+        AddKinds(m, *table, name == ScriptName{} ? Named(m, u"NoWeapon") : name, mesh, known);
+        if (Field<ScriptArray>(m, mesh, u"AnimSets").count == before)
+        {
+            known.clear();
+            AddKinds(m, *table, Named(m, u"DefaultWeapon"), mesh, known);
+        }
+        Renew(m, state, mesh, u"AnimTickArray");
     }
 
     bool KnowsWeapon(ScriptMachine& m, ScriptObject& mesh, ScriptName name)
@@ -175,7 +213,7 @@ namespace Native
         const bool others = std::any_of(only.begin(), only.end(), [](ScriptObject* one) { return one != nullptr; });
         if (others)
             read(Field<ScriptArray>(m, *mesh, u"AnimSets"), usual), write(only);
-        SetSequence(m, node, name);
+        SetSequence(m, state, node, name);
         BeginNode(m, state, node);
         if (others)
             write(usual);

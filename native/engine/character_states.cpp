@@ -167,7 +167,7 @@ namespace Native
             for (ScriptObject* one : SequencesBelow(m, branch, child))
             {
                 if (!Field<ScriptObject*>(m, *one, u"AnimSeq"))
-                    SetSequence(m, *one, Field<ScriptName>(m, *one, u"AnimSeqName")); // function 320
+                    SetSequence(m, engine, *one, Field<ScriptName>(m, *one, u"AnimSeqName")); // function 320
                 if (ScriptObject* sequence = Field<ScriptObject*>(m, *one, u"AnimSeq"))
                     if (const float length = Field<float>(m, *sequence, u"SequenceLength"); double(length) > 0x1.5798ee2308c3ap-27)
                         SetSequencePosition(m, engine, *one, length * part, notifies);
@@ -227,6 +227,7 @@ namespace Native
                 { u"SHGame.AnimStateHide", EnterHide, nullptr, LeaveHide, HideHearsOfEnd, HideTakes, nothing },
                 { u"SHGame.AnimStatePickUp", EnterPickUp, TickPickUp, LeavePickUp, PickUpHearsOfEnd, PickUpTakes, PickUpForbids },
                 { u"SHGame.AnimStateDamage", EnterDamage, TickDamage, LeaveDamage, DamageHearsOfEnd, DamageTakes, DamageForbids, u"bDamageFinished" },
+                { u"SHGame.AnimStateDeath", EnterDeath, TickDeath, LeaveDeath, DeathHearsOfEnd, DeathTakes, nothing, nullptr },
                 { u"SHGame.AnimStateAttack", EnterAttack, TickAttack, LeaveAttack, AttackHearsOfEnd, AttackTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 9; }, u"bAttackFinished", MoveByAttack }, // 8303D998
                 { u"SHGame.AnimStateDoor", EnterDoor, TickDoorState, LeaveDoor, DoorHearsOfEnd, DoorTakes, DoorForbids, nullptr },
                 { u"SHGame.AnimStateCloseCombat", EnterCloseCombat, TickCloseCombat, LeaveCloseCombat, CloseCombatHearsOfEnd, CloseCombatTakes, [](ScriptMachine&, ScriptObject&) -> uint32_t { return 16; } }, // 8274FD98
@@ -919,16 +920,18 @@ namespace Native
             return true;
         }
 
-        void EndStage(ScriptMachine& m, ScriptObject& stage) // function 476, 82A9BF30
+        void EndStage(ScriptMachine& m, EngineState& engine, ScriptObject& stage) // function 476, 82A9BF30
         {
+            ScriptObject *&active = Field<ScriptObject*>(m, stage, u"m_ActiveState"), *&way = Field<ScriptObject*>(m, stage, u"m_TransitionState");
+            for (ScriptObject* one : { way, active }) // function 396: most states do nothing
+                if (one && Is(m, *one, u"SHGame.AnimStateTrajectory"))
+                    DieOnPath(m, engine, *one);
+                else if (one && Is(m, *one, u"SHGame.AnimStateSlide")) // 82BE4C60
+                    throw NotWritten("the end of an AnimStateSlide");
             const ScriptArray& queue = Field<ScriptArray>(m, stage, u"m_ActionQueue");
             for (int32_t i = 0; i < queue.count; i++)
                 Finish(m, At(queue, i), false);
             ResizeArray(ElementOf(m, stage, u"m_ActionQueue"), Field<ScriptArray>(m, stage, u"m_ActionQueue"), 0);
-            ScriptObject *&active = Field<ScriptObject*>(m, stage, u"m_ActiveState"), *&way = Field<ScriptObject*>(m, stage, u"m_TransitionState");
-            for (ScriptObject* one : { way, active })
-                if (one)
-                    KindOf(m, *one); // function 396 does nothing in these
             Field<ScriptObject*>(m, stage, u"m_PreviousState") = active, Field<ScriptObject*>(m, stage, u"m_PreviousTransition") = way;
             active = way = nullptr, Field<ScriptObject*>(m, stage, u"m_PendingState") = nullptr;
             ScriptObject*& action = ActionOf(m, stage);
@@ -1146,7 +1149,7 @@ namespace Native
         ended = true, Field<bool>(m, mesh, u"bTerminationRequested") = false;
         ForgetIgnored(m, mesh);
         for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
-            EndStage(m, *stage);
+            EndStage(m, state, *stage);
         ScriptObject*& last_action = Field<ScriptObject*>(m, mesh, u"TerminalAction");
         ScriptObject *const first = FirstStage(m, mesh), *const last = Field<ScriptObject*>(m, mesh, u"TerminalState");
         if (Field<bool>(m, mesh, u"bActivateTerminalState") && first && last)
@@ -1196,7 +1199,7 @@ namespace Native
             return;
         ForgetIgnored(m, mesh);
         for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
-            EndStage(m, *stage);
+            EndStage(m, state, *stage);
         BeginStages(m, state, mesh, false);
     }
 

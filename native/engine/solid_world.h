@@ -71,6 +71,26 @@ namespace Native
         uint32_t family = 0, member = 0; // bodies of one family may ignore each other (Ignore)
     };
 
+    // What holds two bodies together
+    struct SolidJoint
+    {
+        struct End
+        {
+            Vector place;       // as its body sees it, or in the world if there is no body
+            Vector along, side; // the axis around which it twists, and one across it; both of length 1
+        } first, second;
+        // How far the first may be from where the second holds it. None: as far as it likes. 0: not at all.
+        std::optional<float> way_along, way_side, way_other; // along the three axes of the second
+        std::optional<float> twist, swing_side, swing_other; // radians: around the axis itself, around `side`, and around the third axis
+    };
+    // Turns the first towards a goal, and takes it there, as a spring does
+    struct SolidDrive
+    {
+        bool twist = false, swing = false, way = false;
+        float spring = 0, damping = 0, most = 0; // 0 is without end
+        float way_spring = 0, way_damping = 0;
+    };
+
     class SolidWorld
     {
     public:
@@ -99,18 +119,27 @@ namespace Native
         void SetFast(Id id, bool fast);        // looks for others along its way
         void SetDamping(Id id, float linear, float angular);
         bool IsFast(Id id) const;
-        void SetFree(Id id, bool free);        // or led; not for one that is still
+        void SetFree(Id id, bool free);        // or led; not for one that is still. It goes on as fast as it was led in the last step
         bool IsFree(Id id) const;
         bool IsStill(Id id) const; // for ever
         bool IsAwake(Id id) const;
         void Wake(Id id, bool awake = true);
         Vector CentreOf(Id id) const; // of its mass, in the world
         float MassOf(Id id) const;
-        Vector VelocityOf(Id id) const;
+        Vector VelocityOf(Id id) const; // of one that is led: in the last step
         Vector SpinOf(Id id) const; // radians in a second
         void SetVelocity(Id id, const Vector& velocity, const Vector& spin);
         // A sudden push, in mass times speed; at a place in the world or on the centre of mass.
         void Push(Id id, const Vector& impulse, const std::optional<Vector>& place = {});
+
+        // Two bodies that are held together, also if the game leads one or both; 0 is the world itself. A joint ends with either body.
+        Id Join(Id first, Id second, const SolidJoint& joint);
+        void Part(Id joint);
+        bool AreJoined(Id joint) const;
+        size_t Joints() const;
+        void SetDrive(Id joint, const SolidDrive& drive);
+        void SetGoal(Id joint, const Quaternion& turn, const Vector& way = {}); // of the first, as the second sees it
+        Quaternion BendOf(Id joint) const;              // the same, as it is now
 
         void SetGravity(const Vector& gravity);
         // Time passes, in steps of at most `longest` seconds and at most `most` of them.

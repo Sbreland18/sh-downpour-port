@@ -149,25 +149,6 @@ namespace Native
             fit(u"m_OutputDrawY"), fit(u"m_OutputKnotX"), fit(u"m_OutputKnotY");
         }
 
-        // Function 404 of a state: what else the person may not do meanwhile, a bit for each thing.
-        uint32_t Forbids(ScriptMachine& m, ScriptObject& state)
-        {
-            const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
-            constexpr const char16_t *kThree[] = { u"SHGame.AnimStateStand", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateMove", u"SHGame.AnimStateTurn" }, // 823D2EE8
-                                     *kOne[] = { u"SHGame.AnimStateLocomotion", u"SHGame.AnimStateBlock", u"SHGame.AnimStatePush", u"SHGame.AnimStateStep" }, // 82A84CA8
-                                     *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay" }; // 82882AD0
-            if (const Persons::Act* act = Persons::ActOf(m, state))
-                return act->forbids(m, state);
-            const auto among = [&](const auto& all) { return std::any_of(std::begin(all), std::end(all), [&](const char16_t* one) { return cls == one; }); };
-            if (among(kThree))
-                return 3;
-            if (among(kOne))
-                return 1;
-            if (among(kNothing))
-                return 0;
-            throw NotWritten("what the states of a person forbid");
-        }
-
         // ---- What states do when they begin (function 328) ----
 
         void EnterPlay(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82A9C840
@@ -233,6 +214,24 @@ namespace Native
             Field<uint8_t>(m, state, u"LocomotionState") = 0, Field<ScriptObject*>(m, state, u"AttackAction") = nullptr;
             Field<bool>(m, state, u"CanChangeState") = Field<bool>(m, state, u"ShouldClearPawnState") = true;
         }
+    }
+
+    uint32_t Forbids(ScriptMachine& m, ScriptObject& state)
+    {
+        const std::u16string& cls = m.Program().Path(m.Use(&state)->type->id);
+        constexpr const char16_t *kThree[] = { u"SHGame.AnimStateStand", u"SHGame.AnimStateLocomotionStyle", u"SHGame.AnimStateMove", u"SHGame.AnimStateTurn" }, // 823D2EE8
+                                 *kOne[] = { u"SHGame.AnimStateLocomotion", u"SHGame.AnimStateBlock", u"SHGame.AnimStatePush", u"SHGame.AnimStateStep" }, // 82A84CA8
+                                 *kNothing[] = { u"OurGameAnim.AnimStateVolatile", u"OurGameAnim.AnimStatePlay" }; // 82882AD0
+        if (const Persons::Act* act = Persons::ActOf(m, state))
+            return act->forbids(m, state);
+        const auto among = [&](const auto& all) { return std::any_of(std::begin(all), std::end(all), [&](const char16_t* one) { return cls == one; }); };
+        if (among(kThree))
+            return 3;
+        if (among(kOne))
+            return 1;
+        if (among(kNothing))
+            return 0;
+        throw NotWritten("what the states of a person forbid");
     }
 
     void EnterState(ScriptMachine& m, EngineState& engine, ScriptObject& state)
@@ -543,7 +542,7 @@ namespace Native
         }
     }
 
-    void TickStage(ScriptMachine& m, ScriptObject& stage, float seconds)
+    void TickStage(ScriptMachine& m, const EngineState& state, ScriptObject& stage, float seconds)
     {
         struct Active
         {
@@ -591,7 +590,7 @@ namespace Native
                 if (!again && Children(m, branch).Node(one.child))
                     for (ScriptObject* node : NodesBelow(m, Children(m, branch).Node(one.child)))
                         if (Is(m, *node, u"Engine.AnimNodeSequence"))
-                            SetSequence(m, *node, {});
+                            SetSequence(m, state, *node, {});
             }
             RemoveFromArray(ElementOf(m, stage, u"ActiveChild"), Field<ScriptArray>(m, stage, u"ActiveChild"), from, count);
         };

@@ -15,6 +15,7 @@ namespace Native
         std::unordered_map<const ScriptObject*, SolidWorld::Id> of; // by the Engine.RB_BodyInstance
         std::unordered_map<const ScriptObject*, uint32_t> families; // by the Engine.PhysicsAssetInstance
         uint32_t last_family = 0;
+        std::unordered_map<const ScriptObject*, SolidWorld::Id> joints, springs; // by the Engine.RB_ConstraintInstance, and by the RB_BodyInstance (solid_joints.h)
         // For a body that something else made: it is made again from its component, and this says what is different about it. Without this it is refused.
         std::function<void(const ScriptObject& instance, SolidBody& body)> adopt;
     };
@@ -46,8 +47,10 @@ namespace Native
     void LeadBody(ScriptMachine& m, EngineState& state, ScriptObject& component);                      // function 480: where its component is now
     // 82777F98: the bodies of a mesh's bones to where these are. `all`: also those that are free. `at_once`: without pushing others.
     void LeadBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh, bool all, bool at_once);
-    void BlendBones(ScriptMachine& m, ScriptObject& mesh);                                             // 82777EB0: bones that follow their bodies
+    void BlendBones(ScriptMachine& m, EngineState& state, ScriptObject& mesh);                                       // 82777EB0: bones that follow their bodies
     void CarryBodies(ScriptMachine& m, EngineState& state, ScriptObject& mesh, const Vector& by, const Rotator& turn); // 82BB4240: those that are free, with their actor
+
+    void SetSpeed(ScriptMachine& m, EngineState& state, ScriptObject& component, const Vector& velocity, bool further); // function 428: of those that are free. 82790C10, 8278E370
 
     // body_moves.cpp
     void FollowBody(ScriptMachine& m, EngineState& state, ScriptObject& actor);                  // function 628, 82771DE0: an actor goes where its body is

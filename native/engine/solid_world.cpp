@@ -15,11 +15,13 @@
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -223,6 +225,7 @@ namespace Native
             uint32_t is = 0, meets = 0;
             bool still = false, solid = true;
             std::optional<Matrix> goal{};
+            JPH::Vec3 led = JPH::Vec3::sZero(), turned = JPH::Vec3::sZero(); // how fast it was led in the last step, which it keeps once it is free
         };
 
         static void Prepare() { static Library library; }
@@ -233,6 +236,12 @@ namespace Native
         JPH::Ref<Families> families = new Families;
         JPH::PhysicsSystem system;
         std::unordered_map<Id, Body> bodies;
+        struct Joint
+        {
+            JPH::Ref<JPH::SixDOFConstraint> made;
+            Id first = 0, second = 0;
+        };
+        std::map<Id, Joint> joints; // in order, so that the same things give the same result
         Id last = 0;
         bool settled = true; // the tree of still bodies
 
@@ -255,6 +264,8 @@ namespace Native
     }
     SolidWorld::~SolidWorld()
     {
+        for (const auto& [id, joint] : m_inside->joints)
+            m_inside->system.RemoveConstraint(joint.made);
         for (const auto& [id, body] : m_inside->bodies)
         {
             m_inside->Bodies().RemoveBody(body.id);
@@ -348,12 +359,20 @@ namespace Native
         if (made.IsInvalid())
             throw std::runtime_error("too many solid bodies");
         m_inside->settled = false;
-        m_inside->bodies.emplace(++m_inside->last, Inside::Body{ made, body.is, body.meets, still, body.solid });
+        Inside::Body& known = m_inside->bodies.emplace(++m_inside->last, Inside::Body{ made, body.is, body.meets, still, body.solid }).first->second;
+        if (body.kind == SolidBody::Kind::Led)
+            known.led = In(body.velocity), known.turned = { body.spin.x, body.spin.y, body.spin.z };
         return m_inside->last;
     }
     void SolidWorld::Remove(Id id)
     {
         const Inside::Body body = m_inside->Find(id);
+        std::erase_if(m_inside->joints, [&](const auto& one) {
+            const bool ends = one.second.first == id || one.second.second == id;
+            if (ends)
+                m_inside->system.RemoveConstraint(one.second.made);
+            return ends;
+        });
         // What rests on it has to notice
         m_inside->Bodies().ActivateBodiesInAABox(m_inside->Bodies().GetTransformedShape(body.id).GetWorldSpaceBounds(), JPH::BroadPhaseLayerFilter(), JPH::ObjectLayerFilter());
         m_inside->Bodies().RemoveBody(body.id);
@@ -415,15 +434,20 @@ namespace Native
     std::optional<Matrix> SolidWorld::GoalOf(Id id) const { return m_inside->Find(id).goal; }
     void SolidWorld::SetFree(Id id, bool free)
     {
-        const Inside::Body& body = m_inside->Find(id);
+        Inside::Body& body = m_inside->Find(id);
         if (body.still)
             throw std::runtime_error("a solid body that never moves cannot be set free");
         if (IsFree(id) == free)
             return;
-        m_inside->Find(id).goal.reset();
+        body.goal.reset();
         m_inside->Bodies().SetMotionType(body.id, free ? JPH::EMotionType::Dynamic : JPH::EMotionType::Kinematic, free ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
-        if (!free)
+        if (free) // PhysX lets go of it with the speed it was led with
+            m_inside->Bodies().SetLinearAndAngularVelocity(body.id, body.led, body.turned);
+        else
+        {
             m_inside->Bodies().SetLinearAndAngularVelocity(body.id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+            body.led = body.turned = JPH::Vec3::sZero();
+        }
     }
     bool SolidWorld::IsFree(Id id) const { return m_inside->Bodies().GetMotionType(m_inside->Find(id).id) == JPH::EMotionType::Dynamic; }
     bool SolidWorld::IsStill(Id id) const { return m_inside->Find(id).still; }
@@ -455,10 +479,15 @@ namespace Native
         const JPH::Body& body = lock.GetBody();
         return body.IsStatic() ? 0.0f : 1.0f / body.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
     }
-    Vector SolidWorld::VelocityOf(Id id) const { return Out(m_inside->Bodies().GetLinearVelocity(m_inside->Find(id).id)); }
+    Vector SolidWorld::VelocityOf(Id id) const
+    {
+        const Inside::Body& body = m_inside->Find(id);
+        return Out(body.still || IsFree(id) ? m_inside->Bodies().GetLinearVelocity(body.id) : body.led);
+    }
     Vector SolidWorld::SpinOf(Id id) const
     {
-        const JPH::Vec3 spin = m_inside->Bodies().GetAngularVelocity(m_inside->Find(id).id);
+        const Inside::Body& body = m_inside->Find(id);
+        const JPH::Vec3 spin = body.still || IsFree(id) ? m_inside->Bodies().GetAngularVelocity(body.id) : body.turned;
         return { spin.GetX(), spin.GetY(), spin.GetZ() };
     }
     void SolidWorld::SetVelocity(Id id, const Vector& velocity, const Vector& spin)
@@ -476,6 +505,98 @@ namespace Native
         else
             m_inside->Bodies().AddImpulse(body, In(impulse));
     }
+    SolidWorld::Id SolidWorld::Join(Id first, Id second, const SolidJoint& joint)
+    {
+        using Settings = JPH::SixDOFConstraintSettings;
+        if (first == second)
+            throw std::runtime_error("a solid body that is held by itself");
+        Settings settings;
+        settings.mSpace = JPH::EConstraintSpace::LocalToBodyCOM;
+        settings.mSwingType = JPH::ESwingType::Cone;
+        const JPH::BodyLockInterface& locks = m_inside->system.GetBodyLockInterfaceNoLock();
+        const auto body_of = [&](Id id) -> JPH::Body& { return id ? *locks.TryGetBody(m_inside->Find(id).id) : JPH::Body::sFixedToWorld; };
+        JPH::Body &holder = body_of(second), &held = body_of(first);
+        const auto end = [](const JPH::Body& body, const SolidJoint::End& from, JPH::RVec3& place, JPH::Vec3& x, JPH::Vec3& y) {
+            place = In(from.place) - body.GetShape()->GetCenterOfMass();
+            x = JPH::Vec3(from.along.x, from.along.y, from.along.z).NormalizedOr(JPH::Vec3::sAxisX());
+            const JPH::Vec3 side(from.side.x, from.side.y, from.side.z);
+            y = (side - x * side.Dot(x)).NormalizedOr(x.GetNormalizedPerpendicular());
+        };
+        end(holder, joint.second, settings.mPosition1, settings.mAxisX1, settings.mAxisY1);
+        end(held, joint.first, settings.mPosition2, settings.mAxisX2, settings.mAxisY2);
+        const auto limit = [&](Settings::EAxis axis, const std::optional<float>& most, float in_all) {
+            if (!most || *most >= in_all)
+                settings.MakeFreeAxis(axis);
+            else if (!(*most > 0.0f))
+                settings.MakeFixedAxis(axis);
+            else
+                settings.SetLimitedAxis(axis, -*most, *most);
+        };
+        const auto metres = [](const std::optional<float>& units) { return units ? std::optional(*units * kMetres) : std::nullopt; };
+        limit(Settings::EAxis::TranslationX, metres(joint.way_along), 1.0e6f);
+        limit(Settings::EAxis::TranslationY, metres(joint.way_side), 1.0e6f);
+        limit(Settings::EAxis::TranslationZ, metres(joint.way_other), 1.0e6f);
+        limit(Settings::EAxis::RotationX, joint.twist, JPH::JPH_PI);
+        limit(Settings::EAxis::RotationY, joint.swing_side, JPH::JPH_PI);
+        limit(Settings::EAxis::RotationZ, joint.swing_other, JPH::JPH_PI);
+
+        Inside::Joint made{ static_cast<JPH::SixDOFConstraint*>(settings.Create(holder, held)), first, second };
+        m_inside->system.AddConstraint(made.made);
+        m_inside->joints.emplace(++m_inside->last, std::move(made));
+        return m_inside->last;
+    }
+    static auto& JointIn(auto& joints, SolidWorld::Id id)
+    {
+        const auto at = joints.find(id);
+        if (at == joints.end())
+            throw std::runtime_error("a joint that is not there");
+        return at->second;
+    }
+    void SolidWorld::Part(Id joint)
+    {
+        m_inside->system.RemoveConstraint(JointIn(m_inside->joints, joint).made);
+        m_inside->joints.erase(joint);
+    }
+    bool SolidWorld::AreJoined(Id joint) const { return m_inside->joints.contains(joint); }
+    size_t SolidWorld::Joints() const { return m_inside->joints.size(); }
+    void SolidWorld::SetDrive(Id joint, const SolidDrive& drive)
+    {
+        using Axis = JPH::SixDOFConstraint::EAxis;
+        JPH::SixDOFConstraint& made = *JointIn(m_inside->joints, joint).made;
+        for (const Axis axis : { Axis::RotationX, Axis::RotationY, Axis::RotationZ })
+        {
+            const bool on = axis == Axis::RotationX ? drive.twist : drive.swing;
+            JPH::MotorSettings& motor = made.GetMotorSettings(axis);
+            motor.mSpringSettings = JPH::SpringSettings(JPH::ESpringMode::StiffnessAndDamping, drive.spring, drive.damping);
+            motor.SetTorqueLimit(drive.most > 0.0f ? drive.most : std::numeric_limits<float>::max());
+            made.SetMotorState(axis, on && (drive.spring > 0.0f || drive.damping > 0.0f) ? JPH::EMotorState::Position : JPH::EMotorState::Off);
+        }
+        for (const Axis axis : { Axis::TranslationX, Axis::TranslationY, Axis::TranslationZ })
+        {
+            JPH::MotorSettings& motor = made.GetMotorSettings(axis);
+            motor.mSpringSettings = JPH::SpringSettings(JPH::ESpringMode::StiffnessAndDamping, drive.way_spring, drive.way_damping);
+            motor.SetForceLimit(std::numeric_limits<float>::max());
+            made.SetMotorState(axis, drive.way && (drive.way_spring > 0.0f || drive.way_damping > 0.0f) ? JPH::EMotorState::Position : JPH::EMotorState::Off);
+        }
+    }
+    void SolidWorld::SetGoal(Id joint, const Quaternion& turn, const Vector& way)
+    {
+        const JPH::Quat goal(turn.x, turn.y, turn.z, turn.w);
+        const Inside::Joint& one = JointIn(m_inside->joints, joint);
+        const JPH::Quat to = goal.LengthSq() > 0.0f ? goal.Normalized() : JPH::Quat::sIdentity();
+        const JPH::Vec3 there = In(way);
+        if (one.made->GetTargetPositionCS() == there && one.made->GetTargetOrientationCS() == to)
+            return;
+        one.made->SetTargetOrientationCS(to), one.made->SetTargetPositionCS(there);
+        for (const Id id : { one.first, one.second }) // they have to notice
+            if (id)
+                Wake(id);
+    }
+    Quaternion SolidWorld::BendOf(Id joint) const
+    {
+        const JPH::Quat turn = JointIn(m_inside->joints, joint).made->GetRotationInConstraintSpace();
+        return { turn.GetX(), turn.GetY(), turn.GetZ(), turn.GetW() };
+    }
     void SolidWorld::SetGravity(const Vector& gravity) { m_inside->system.SetGravity(In(gravity)); }
     void SolidWorld::Step(float seconds, float longest, int32_t most)
     {
@@ -489,8 +610,14 @@ namespace Native
         const SolidSteps steps = StepsFor(seconds, longest, most);
         const float whole = steps.seconds * float(steps.count);
         for (auto& [id, body] : m_inside->bodies)
+        {
+            body.led = body.turned = JPH::Vec3::sZero();
             if (body.goal)
+            {
                 m_inside->Bodies().MoveKinematic(body.id, In(OriginOf(*body.goal)), TurnOf(*body.goal), whole);
+                m_inside->Bodies().GetLinearAndAngularVelocity(body.id, body.led, body.turned);
+            }
+        }
         m_inside->system.Update(whole, steps.count, &m_inside->memory, &m_inside->jobs);
         for (auto& [id, body] : m_inside->bodies)
             if (body.goal) // it is there, and stops

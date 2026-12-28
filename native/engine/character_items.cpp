@@ -526,7 +526,7 @@ namespace Native::Persons
         {
             constexpr uint8_t kSwapBegins = 25;
             if (!Field<ScriptObject*>(m, *one, u"AnimSeq"))
-                SetSequence(m, *one, Field<ScriptName>(m, *one, u"AnimSeqName"));
+                SetSequence(m, engine, *one, Field<ScriptName>(m, *one, u"AnimSeqName"));
             const ScriptObject* const sequence = Field<ScriptObject*>(m, *one, u"AnimSeq");
             const float at = ToldAt(m, *one, kSwapBegins, 0.0f), length = sequence ? Field<float>(m, *Field<ScriptObject*>(m, *one, u"AnimSeq"), u"SequenceLength") : 0.0f;
             float part = double(length) > 0x1.5798ee2308c3ap-27 ? at / length : 0.0f;

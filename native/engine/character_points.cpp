@@ -821,7 +821,7 @@ namespace Native::Persons
         {
             if (ScriptObject* tree = OwnBranch(m, state))
                 for (int32_t i = 0; i < Children(m, *tree).Count(); i++)
-                    TakeSequences(m, *tree, i);
+                    TakeSequences(m, engine, *tree, i);
             ResizeArray(ElementOf(m, state, u"AnimSets"), sets, 0);
         }
         if (ScriptObject* player = Field<ScriptObject*>(m, person, u"Controller"); player && Is(m, *player, u"Engine.PlayerController") && Is(m, person, u"SHGame.SHPawn"))

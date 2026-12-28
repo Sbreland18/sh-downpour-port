@@ -960,7 +960,7 @@ int main()
         Field<ScriptName>(machine, tap, u"BoneName") = ScriptName{}, yes(base, u"bIsIssuingNotifies") = false;
         mark(0.8125f, &lasting_one, 0.125f);
         Expect(refused([&] { go(0.0f, 0.875f); }) && refused([&] { go(0.875f, 0.9f); }), "nor what lasts");
-        SetSequence(machine, base, bowing);
+        SetSequence(machine, state, base, bowing);
         Expect(in(base, u"AnimSeq") == &step, "no other sequence while one sets something off");
         yes(base, u"bIsIssuingNotifies") = false;
         {
@@ -1001,10 +1001,10 @@ int main()
             in(base, u"SkelComponent") = &figure, yes(base, u"bIsIssuingNotifies") = false;
             Expect(still && no_mesh && seen && hidden && once && of_nothing, "not where nobody sees them");
         }
-        SetSequence(machine, base, name(u"Nothing"));
+        SetSequence(machine, state, base, name(u"Nothing"));
         Expect(!in(base, u"AnimSeq") && Field<int32_t>(machine, base, u"AnimLinkupIndex") == -1 && go(0.0f, 1.0f) == 0, "a sequence that nobody has");
         put(bow, u"MetaData", &make(u"AnimMetaData_SkelControl"));
-        Expect(refused([&] { SetSequence(machine, base, bowing); }), "steering bones is not written, and says so");
+        Expect(refused([&] { SetSequence(machine, state, base, bowing); }), "steering bones is not written, and says so");
         Field<ScriptArray>(machine, bow, u"MetaData").count = 0;
         state.audible = false, state.sounds.clear();
 
@@ -1017,20 +1017,20 @@ int main()
             k.Get<ScriptObject*>(u"Notify") = &speed;
         }
         put(bow, u"MetaData", &blend_out), yes(bow, u"bIsAdditive") = true;
-        SetSequence(machine, easy, stepping);
+        SetSequence(machine, state, easy, stepping);
         Expect(in(easy, u"AnimSeq") == &step && !in(easy, u"OldAnimSeq"), "the first at once");
         size(easy, u"NodeTotalWeight") = 1.0f, size(easy, u"CurrentTime") = 0.5f, size(easy, u"PreviousTime") = 0.25f, size(easy, u"AnimEndDeltaTime") = 0.125f;
         size(step, u"SequenceLength") = 2.0f, size(bow, u"SequenceLength") = 4.0f;
-        SetSequence(machine, easy, bowing);
+        SetSequence(machine, state, easy, bowing);
         Expect(in(easy, u"AnimSeq") == &bow && in(easy, u"OldAnimSeq") == &step && size(easy, u"SwitchAnimBlendTime2Go") == 0.25f && size(easy, u"CurrentTime") == 1.0f && size(easy, u"PreviousTime") == 0.5f && Field<int32_t>(machine, easy, u"OldAnimLinkupIndex") == 1,
             "the next from the same part of its way");
         Expect(size(easy, u"Speed") == 3.0f && yes(easy, u"bAdditiveSequence") && !yes(easy, u"bForceAnimEndNotify"), "with its speed");
         size(easy, u"AnimEndDeltaTime") = 1.75f;
-        SetSequence(machine, easy, stepping);
+        SetSequence(machine, state, easy, stepping);
         Expect(size(easy, u"CurrentTime") == 0.5f && yes(easy, u"bForceAnimEndNotify") && !yes(easy, u"bAdditiveSequence"), "past the end of the next one at once");
-        SetSequence(machine, easy, bowing);
+        SetSequence(machine, state, easy, bowing);
         yes(easy, u"bKeepOldAnimSequence") = true;
-        SetSequence(machine, easy, name(u"Nothing"));
+        SetSequence(machine, state, easy, name(u"Nothing"));
         Expect(in(easy, u"AnimSeq") == &bow && Field<ScriptName>(machine, easy, u"AnimSeqName") == bowing && yes(easy, u"bRemoveSeqOnCeaseRelevant"), "it keeps the old one where there is no other");
         SetSequencePosition(machine, state, easy, 1.5f, false);
         Expect(size(easy, u"CurrentTime") == 1.5f && size(easy, u"PreviousTime") == 1.5f && yes(easy, u"bKeepPreviousTime"), "its position");
@@ -1042,7 +1042,7 @@ int main()
         Expect(size(easy, u"CurrentTime") == 0.75f && then(1, u"CurrentTime") == 0.75f && then(1, u"PreviousTime") == 0.75f && then(0, u"CurrentTime") == 0, "of several one after the other the last one's");
         yes(easy, u"bUseBlendingQueue") = false;
         yes(easy, u"bExtractSpeedFromRootMotion") = true;
-        Expect(refused([&] { SetSequence(machine, easy, stepping); }), "the root bone's speed is not written, and says so");
+        Expect(refused([&] { SetSequence(machine, state, easy, stepping); }), "the root bone's speed is not written, and says so");
 
         const Film walk = film_of({ { u"Eye", { &eye } } });
         ScriptObject& path = mover(group_at(walk, 0), 0, { 40.0f, 0.0f, 0.0f }, {});

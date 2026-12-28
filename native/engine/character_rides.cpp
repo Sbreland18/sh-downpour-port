@@ -360,7 +360,7 @@ namespace Native::Persons
             ScriptObject& person = *who.person;
             if (ScriptObject* branch = Rides(m, stage))
                 for (int32_t i = 0; i < Children(m, *branch).Count(); i++)
-                    TakeSequences(m, *branch, i);
+                    TakeSequences(m, engine, *branch, i);
             Flag(m, person, u"bCollideWorld") = Flag(m, person, u"bBlockActors") = true;
             Thing(m, person, u"CollisionComponent") = Thing(m, person, u"CylinderComponent");
             SetPhysics(m, engine, person, kFalling);

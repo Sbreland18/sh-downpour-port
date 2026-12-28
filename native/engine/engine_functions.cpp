@@ -6,6 +6,7 @@
 #include "weather.h"
 #include "doors.h"
 #include "player_camera.h"
+#include "ragdolls.h"
 #include "solid_bodies.h"
 #include "player_turn.h"
 #include "sounds.h"
@@ -715,6 +716,7 @@ namespace Native
         RegisterTrees(machine, state);
         RegisterBoneMeshes(machine, state);
         RegisterSolidBodies(machine, state);
+        RegisterRagdolls(machine, state);
         RegisterInputSets(machine);
         RegisterSounds(machine, state);
         RegisterSoundModes(machine, state);

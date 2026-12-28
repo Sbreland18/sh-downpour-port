@@ -1048,13 +1048,10 @@ namespace
                 how.r3.u64 = actor;
                 AskBody(how, actor, 252);
                 r.fast = how.f1.f64 < 1e30;
-                if (!r.led)
-                {
-                    fill(actor, 232); // 8277B6B8, 8277B768
-                    r.velocity = { real(space) * 50.0f, real(space + 4) * 50.0f, real(space + 8) * 50.0f };
-                    fill(actor, 236);
-                    r.spin = { real(space), real(space + 4), real(space + 8) };
-                }
+                fill(actor, 232); // 8277B6B8, 8277B768. One that is led keeps it when it is let go
+                r.velocity = { real(space) * 50.0f, real(space + 4) * 50.0f, real(space + 8) * 50.0f };
+                fill(actor, 236);
+                r.spin = { real(space), real(space + 4), real(space + 8) };
             }
             r.solid = !(ask(actor, 108, 1) & 0xFF);
             r.awake = r.moves && !(ask(actor, 320, 0) & 0xFF); // 8278EB60
@@ -6863,6 +6860,37 @@ namespace
             for (const char16_t* name : { u"bTerminated", u"bTerminationRequested", u"bStopStates" })
                 As<bool>(put(mesh, name)) = Pick(16) == 0;
             As<bool>(put(mesh, u"bActivateTerminalState")) = Pick(2);
+            const bool dies = m_only.ends_with("=Death"), begins_to_die = dies && Pick(3);
+            if (dies)
+            {
+                As<bool>(put(mesh, u"bTerminated")) = !begins_to_die, As<bool>(put(mesh, u"bTerminationRequested")) = begins_to_die, As<bool>(put(mesh, u"bActivateTerminalState")) = true, As<bool>(put(mesh, u"bStopStates")) = false;
+                As<bool>(put(mesh, u"bDoNotStartRagdoll")) = true; // its solid bodies are those of another library
+                As<bool>(put(person, u"bIsDissolvableBody")) = Pick(3) == 0, As<bool>(put(person, u"bUseDissolveCloud")) = Pick(2);
+                As<float>(put(person, u"DissolveDuration")) = 5.0f * part(), As<float>(put(person, u"TimeUntilDissolvingStarts")) = 9.0f * part();
+                ScriptObject* const blow = Pick(12) ? likely_action(u"SHGame.PawnActionDamage") : nullptr;
+                As<ScriptObject*>(put(mesh, u"TerminalAction")) = blow;
+                if (blow)
+                {
+                    const Native::Members info(m_machine, Native::Inside(m_machine, *blow, u"m_PawnDamageInfo").Type(), put(*blow, u"m_PawnDamageInfo"));
+                    if (Pick(5))
+                        info.Get<Native::ScriptName>(u"m_Animation") = {};
+                    if (Pick(5) == 0)
+                    {
+                        const Native::DefinitionId cls = m_program.Find(u"SHGame.DmgType_Fell").object ? m_program.Find(u"SHGame.DmgType_Fell") : m_program.Find(u"Engine.DmgType_Fell");
+                        info.Get<ScriptObject*>(u"m_DamageType") = m_world.Refer(cls.package, cls.object);
+                    }
+                    if (ScriptObject* const type = info.Get<ScriptObject*>(u"m_DamageType"))
+                        if (ScriptObject* const like = m_machine.Use(m_machine.DefaultObject(type)); is(*like, u"SHGame.SHDamageType"))
+                        {
+                            for (const char16_t* flag : { u"DisableCamera", u"DisableRagdoll" })
+                                As<bool>(put(*like, flag)) = Pick(4) == 0;
+                            As<bool>(put(*like, u"UseRagdoll")) = false, As<int32_t>(put(*like, u"HitReaction")) = Pick(6) ? 0 : -1;
+                        }
+                    info.Get<uint8_t>(u"m_AttackType") = uint8_t(Pick(6));
+                }
+                uint32_t& lies = reinterpret_cast<uint32_t*>(put(person, u"m_PawnState"))[1];
+                lies = Pick(5) ? lies & ~(1u << 11) : lies | 1u << 11;
+            }
 
             As<Native::Rotator>(put(person, u"Rotation")) = { Pick(5) ? 0 : int32_t(Pick(2000)), int32_t(Pick(140000)) - 70000, 0 };
             Native::Vector& wish = As<Native::Vector>(put(person, u"MoveVelocity"));
@@ -6975,6 +7003,7 @@ namespace
                     { u"SHGame.AnimStateTrajectory", u"SHGame.PawnActionTrajectoryLeave", u"Trajectory", { u"Leave" } },
                     { u"SHGame.AnimStateLocomotionStyle", u"SHGame.PawnActionSetLocomotionStyle", u"Stand", { u"Stand", u"Turn", u"Turn" } },
                     { u"SHGame.AnimStateBlock", u"SHGame.PawnActionBlockStart", u"Stand", { u"Turn" } },
+                    { u"SHGame.AnimStateDeath", u"SHGame.PawnActionDamage", u"Death", { u"Hit Front From Left", u"Hit Back From Right", u"Ragdoll", u"Finished Front" } },
                 };
                 const bool only_stay = m_only.find('=') != std::string::npos && !ForNotes(); // "frame:states=Attack"
                 static constexpr std::u16string_view kListening[] = { u"SHGame.AnimStateDamage", u"SHGame.AnimStateAttack", u"SHGame.AnimStateFire", u"SHGame.AnimStateActionPoint", u"SHGame.AnimStatePickUp", u"SHGame.AnimStateDrop",
@@ -6985,7 +7014,10 @@ namespace
                 ScriptObject *after = nullptr, *const graph = field(stage, u"m_AnimGraph");
                 if (!graph)
                     return false;
-                for (ScriptObject* one : Native::StatesOf(m_machine, *graph, false))
+                std::vector<ScriptObject*> states = Native::StatesOf(m_machine, *graph, false);
+                if (dies && &stage == Native::FirstStage(m_machine, mesh))
+                    states.push_back(field(mesh, u"TerminalState"));
+                for (ScriptObject* one : states)
                 {
                     for (const Stay& stay : kStays)
                         if (only_stay && !std::u16string_view(stay.state).ends_with(std::u16string(m_only.begin() + ptrdiff_t(m_only.find('=')) + 1, m_only.end())))
@@ -7027,7 +7059,13 @@ namespace
                         if (one && is(*one, u"Engine.AnimNodeSequence") && (!node || Pick(2)))
                             node = m_machine.Use(one);
                 const auto has = [&](const char16_t* what) { return state->type->by_name.contains({ m_world.Names().Index(what), 0 }); };
-                if (has(u"RotateDirection"))
+                if (has(u"DeathAnimTimer"))
+                {
+                    for (const char16_t* flag : { u"bRotatePawn", u"bDeathAnim", u"bAllStagesCleared", u"bDoNotPlayRagdoll" })
+                        As<bool>(put(*state, flag)) = Pick(2);
+                    As<Native::Vector>(put(*state, u"RotateDirection")) = direction(), As<float>(put(*state, u"DeathAnimTimer")) = 0.1f * part(), As<float>(put(mesh, u"PhysicsWeight")) = Pick(3) ? 1.0f : 0.0f;
+                }
+                else if (has(u"RotateDirection"))
                 {
                     const auto& others = m_live[m_program.Find(u"SHGame.SHPawn")];
                     for (const char16_t* flag : { u"bDamageFinished", u"bRotatePawn", u"bAfterHit", u"bKnockdownSequence", u"bInKnockdown", u"bPawnKilled", u"bDoNotCheckKnockdown" })
@@ -7368,13 +7406,17 @@ namespace
                         Native::ResizeArray(*puts.back().variable->element, As<ScriptArray>(put(*stage, u"m_ActionQueue")), int32_t(1 + Pick(3)));
                         for (int32_t k = 0; k < queue.count; k++)
                         {
-                            ScriptObject* const one = likely_action();
+                            ScriptObject* one = likely_action();
+                            while (!one) // the original cannot end a queue with a gap in it, and never makes one
+                                one = likely_action();
                             reinterpret_cast<ScriptObject**>(As<ScriptArray>(put(*stage, u"m_ActionQueue")).data)[k] = one;
                         }
                     }
                     ScriptObject* const busy = Pick(2) ? likely_action() : nullptr;
                     As<ScriptObject*>(put(*stage, u"m_ActiveAction")) = busy;
                 }
+                if (begins_to_die)
+                    continue;
                 if ((Pick(3) == 0 || (m_only.find('=') != std::string::npos && (!(m_only.ends_with("=Trajectory") || m_only.ends_with("=Ride") || ForNotes()) || number || Pick(4)))) && leaves_again(*stage))
                     continue;
                 if (number)

@@ -86,18 +86,18 @@ namespace Native
         }
 
         // 824E44D8: it forgets its sequence but not the name, so that the sequence is found anew when it is needed
-        void StartSequence(ScriptMachine& m, ScriptObject& mesh, ScriptObject& node)
+        void StartSequence(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node)
         {
             StartAnyNode(m, mesh, node);
             const ScriptName name = Field<ScriptName>(m, node, u"AnimSeqName");
-            SetSequence(m, node, {});
+            SetSequence(m, state, node, {});
             Field<ScriptName>(m, node, u"AnimSeqName") = name;
             if (Field<ScriptObject*>(m, node, u"ActiveCameraAnimInstance"))
                 throw NotWritten("an animation that moves the camera");
         }
-        void StartCustomSequence(ScriptMachine& m, ScriptObject& mesh, ScriptObject& node) // 82A8ECE0
+        void StartCustomSequence(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node) // 82A8ECE0
         {
-            StartSequence(m, mesh, node);
+            StartSequence(m, state, mesh, node);
             float& end = Field<float>(m, node, u"AnimEndPct");
             end = end < 0.0f ? 0.0f : end < 1.0f ? end : 1.0f;
             Resize(m, node, u"CustomSequenceQueue", 0);
@@ -525,7 +525,7 @@ namespace Native
             for (uint32_t i = 1; i < 9; i++)
                 if (Field<ScriptObject*>(m, *sequence(i), u"Outer") != Field<ScriptObject*>(m, *sequence(0), u"Outer"))
                     return;
-            const int32_t link = Field<int32_t>(m, node, u"m_AnimLinkupIndex") = LinkOf(m, *sequence(0), *model);
+            const int32_t link = Field<int32_t>(m, node, u"m_AnimLinkupIndex") = LinkOf(m, state, *sequence(0), *model);
             Field<float>(m, node, u"m_Time") = 0.0f;
             float& longest = Field<float>(m, node, u"m_MaxAnimSeqTime");
             longest = LengthOf(m, *sequence(0));
@@ -565,7 +565,7 @@ namespace Native
         }
 
         // 82A967F0: any number of animations side by side, or none of them is good
-        void PrepareFan(ScriptMachine& m, ScriptObject& mesh, ScriptObject& node)
+        void PrepareFan(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node)
         {
             bool &valid = Field<bool>(m, node, u"bValid"), &keeps = Field<bool>(m, node, u"bEnableCaching");
             valid = keeps = Field<bool>(m, node, u"bCached") = false;
@@ -601,7 +601,7 @@ namespace Native
                     ScriptObject* const sequence = e.Get<ScriptObject*>(way.sequence) = Named(m, mesh, e.Get<ScriptName>(way.name));
                     if (!sequence)
                         return;
-                    e.Get<int32_t>(way.link) = LinkOf(m, *sequence, *model);
+                    e.Get<int32_t>(way.link) = LinkOf(m, state, *sequence, *model);
                 }
                 for (const Way& way : kWays)
                     longest = Longer(longest, LengthOf(m, *e.Get<ScriptObject*>(way.sequence)));
@@ -636,7 +636,7 @@ namespace Native
                     if (Adds(m, *like))
                         like = nullptr;
                     else
-                        Field<int32_t>(m, node, u"ReferenceAnimLinkupIndex") = LinkOf(m, *like, *model);
+                        Field<int32_t>(m, node, u"ReferenceAnimLinkupIndex") = LinkOf(m, state, *like, *model);
                 }
             valid = true, keeps = longest < 0.25f;
         }
@@ -657,7 +657,7 @@ namespace Native
         void StartFan(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) // 82A93968
         {
             StartAnyNode(m, mesh, node);
-            PrepareFan(m, mesh, node);
+            PrepareFan(m, state, mesh, node);
             AppendOnce(m, mesh, u"AnimAlwaysTickArray", &node);
             if (!Is(m, node, u"SHGame.AnimNodeLookMulti"))
                 return;
@@ -678,9 +678,9 @@ namespace Native
         void Choice(ScriptMachine& m, EngineState&, ScriptObject& mesh, ScriptObject& node) { StartChoice(m, mesh, node); }
         const Kind kStarts[] = {
             { u"Engine.AnimTree", [](ScriptMachine& m, EngineState&, ScriptObject& mesh, ScriptObject& node) { StartAnyNode(m, mesh, node), Field<bool>(m, mesh, u"bNeedsInstanceWeightUpdate") = true; } }, // 824F0540
-            { u"OurGameAnim.AnimNodeCustomSequence", [](ScriptMachine& m, EngineState&, ScriptObject& mesh, ScriptObject& node) { StartCustomSequence(m, mesh, node); } },
+            { u"OurGameAnim.AnimNodeCustomSequence", [](ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) { StartCustomSequence(m, state, mesh, node); } },
             { u"Engine.AnimNodeSequenceBlendBase", nullptr },
-            { u"Engine.AnimNodeSequence", [](ScriptMachine& m, EngineState&, ScriptObject& mesh, ScriptObject& node) { StartSequence(m, mesh, node); } },
+            { u"Engine.AnimNodeSequence", [](ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& node) { StartSequence(m, state, mesh, node); } },
             { u"Engine.AnimNode_MultiBlendPerBone", nullptr },
             { u"Engine.AnimNodeAdditiveBlending", [](ScriptMachine& m, EngineState&, ScriptObject& mesh, ScriptObject& node) { StartAnyNode(m, mesh, node), Children(m, node).Weight(0) = 1.0f; } }, // 824F8920
             { u"SHGame.AnimNodeBlendPerBoneInverted", nullptr },
@@ -780,12 +780,12 @@ namespace Native
             if (Is(m, node, u"Engine.AnimNodeSequenceBlendBase")) // 824E8570
                 throw NotWritten("other animations for a node that plays several at once");
             if (!Is(m, node, u"OurGameAnim.AnimNodeCustomSequence") || !Field<bool>(m, node, u"bIgnoreAnimSetsUpdate")) // 824E4550, 82A8EF40
-                SetSequence(m, node, Field<ScriptName>(m, node, u"AnimSeqName"));
+                SetSequence(m, state, node, Field<ScriptName>(m, node, u"AnimSeqName"));
         }
         else if (Is(m, node, u"OurGameAnim.AnimNodeUV")) // 82A939D0
             Is(m, node, u"SHGame.AnimNodeLook") ? PrepareLook(m, state, mesh, node) : PrepareSquare(m, state, mesh, node);
         else if (Is(m, node, u"OurGameAnim.AnimNodeUVMulti"))
-            PrepareFan(m, mesh, node);
+            PrepareFan(m, state, mesh, node);
         else if (Is(m, node, u"OurGameAnim.AnimSubTreeNode")) // 82A9E390
             PlaceBranches(m, state, mesh, node);
         else if (Is(m, node, u"SHGame.AnimNodeBlendByLocomotion")) // 82BF0000

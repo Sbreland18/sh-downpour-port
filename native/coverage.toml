@@ -882,6 +882,7 @@ functions = [
     "827005F0", # UAnimSet::FindAnimSequence
     "82711420", # USkeletalMeshComponent::FindAnimSequence
     "827006A0", # UAnimSet::GetMeshLinkupIndex
+    "82700318", # FAnimSetMeshLinkup::BuildLinkup
     "824E4288", # a node's pose no longer holds
     "82550DD0", # AnimNodeSequence.SetAnim
     "824E4568",
@@ -1956,8 +1957,69 @@ functions = [
     "8278C0F8", # whether a matrix is broken
 ]
 # How bodies fall, rest and push each other is Jolt Physics' (native_solid_world), so it is not the same number by number as PhysX's; the steps of
-# time (827A7740) are written, but the world does not tick yet. Partly: joints (8279C680) are made without a body that falls. Bones that fall or follow
-# their bodies (827771E0), springs, cloth and destructible things stop.
+# time (827A7740) are written, but the world does not tick yet. Bones that follow their falling bodies (827771E0), cloth and destructible things stop.
+
+[[subsystem]]
+name = "Joints of a person's bones, and falling down"
+state = "verified"
+files = ["engine/solid_joints.cpp", "engine/ragdolls.cpp"]
+test = "native_dolls"
+functions = [
+    "8279C680", # URB_ConstraintInstance::InitConstraint
+    "8279C188", # how one of the two sees the joint
+    "8279D8B0", # its springs for places
+    "8279DC28", # and for turns
+    "8279DB70", # where these turn it to
+    "82778A10", # joints follow the animation
+    "8277D618", # SetAngularDriveScale
+    "8277B908", # EnableBoneSpring
+    "8277BBA0", # SetBoneSpringParams
+    "8277BC80", # SetBoneSpringTarget
+    "8277A408", # the body of a bone
+    "8277DFB8", # of a mesh
+    "82773B08", # APawn::InitRagdoll
+    "82C163B0", # of SHPawn
+    "82773D90", # APawn::TermRagdoll
+    "82C16420", # of SHPawn
+    "82BAFCA0", # StartRagdoll
+    "82BB0120", # an animation steers it
+    "82BB05C8", # and no longer
+    "82BAFD68", # its hips are pulled along
+    "82BAFB88", # what it is and meets
+    "82BAFC28", # and as before
+    "82597EA8", # execInitRagdoll
+    "82597EF0", # execTermRagdoll
+    "82B400D8", # execStartRagdoll
+    "8255B938", # execSetAngularDriveScale
+    "8255D4A8", # execEnableBoneSpring
+    "8255D5D8", # execSetBoneSpringParams
+    "8255D6F0", # execSetBoneSpringTarget
+]
+# Partly: soft joints, joints that break and pulleys, a drive for the whole turn, a spring that gives way when it is stretched, and a spring to what
+# somebody stands on stop.
+
+[[subsystem]]
+name = "States of characters: death"
+state = "verified"
+files = ["engine/character_deaths.cpp"]
+test = "native_dolls"
+functions = [
+    "82BD0868", # begins
+    "82BD04B0", # each frame
+    "82BD0C98", # an animation is over
+    "82BD0E18", # what it takes meanwhile
+    "82BD0170", # somebody who lies dies
+    "82BD16A0", # an animation of its own
+    "82BD1808", # thrown
+    "82BD0E50", # one of several animations
+    "82BD1050", # by where the blow comes from
+    "82BD02F0", # the player's camera
+    "82C15E08", # monsters begin to fade away
+    "82C472E0",
+    "82BB0DD8", # the animations of a weapon for it
+    "82C1BF78", # who has killed how many
+]
+# Partly: how a body fades away from frame to frame (82C474F8, 82C47700) stops.
 
 [[subsystem]]
 name = "Lights, and the light around actors"
@@ -2262,6 +2324,7 @@ functions = [
     "82BEC208", # TrajectoryHearsOfEnd
     "82BEC430", # TrajectoryTakes
     "82BEC780", # TrajectoryForbids
+    "82BEC6A8", # DieOnPath
     "82BEB320", # PoseOfTrajectory
     "82BDAA70", # InternalState is 0: it is over
     "82BEC7D0", # FollowBase

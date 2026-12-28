@@ -283,6 +283,23 @@ namespace
                 phase(f) = kDies, yes(*f.state, u"bDisableLeftHandIK") = yes(*f.state, u"bDisableItemAdditiveAnim") = false;
                 Expect(Persons::TrajectoryForbids(machine, *f.state) == (4160 | 400), "which is not much to do");
             }
+            {
+                Walker f = on_path();
+                ScriptObject &death = *f.ways.plays[kDeath], *const known = in(death, u"AnimSeq");
+                const uint8_t before = phase(f);
+                in(death, u"AnimSeq") = nullptr, named(death, u"AnimSeqName") = name(u"nothing");
+                Persons::DieOnPath(machine, f.p().state, *f.state);
+                Expect(phase(f) == before && !shows(f, kDeath, Persons::kPlainStep), "a path without an animation for it");
+                in(death, u"AnimSeq") = known, phase(f) = kFalls, Persons::DieOnPath(machine, f.p().state, *f.state);
+                Expect(phase(f) == kFalls && !shows(f, kDeath, Persons::kPlainStep), "who falls already goes on falling");
+                phase(f) = before, Persons::DieOnPath(machine, f.p().state, *f.state);
+                Expect(known && phase(f) == kDies && shows(f, kDeath, Persons::kPlainStep), "dying on a path");
+                phase(f) = before;
+                EndStates(machine, f.p().state, *f.p().mesh);
+                Expect(phase(f) == kDies, "as it does when everything ends");
+                in(*f.state, u"TrajectoryTreeNode") = nullptr;
+                Expect(fails([&] { Persons::DieOnPath(machine, f.p().state, *f.state); }, "dies on a path without"), "nobody dies there without animations");
+            }
             (void)p;
         }
 
