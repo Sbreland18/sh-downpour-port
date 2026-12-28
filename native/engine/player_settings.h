@@ -23,6 +23,6 @@ namespace Native
     // Function 1060 of the game, 82B68228: notes what the player has won, and has the settings stored
     void StoreSettings(ScriptMachine& m, EngineState& state);
 
-    // OurGameFramework.SeqAct_SetProfileSettingsValue
+    // OurGameFramework.SeqAct_SetProfileSettingsValue and SeqAct_GetProfileSettingsValue
     bool ActivateSettingStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
 }

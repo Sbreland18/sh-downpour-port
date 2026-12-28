@@ -109,7 +109,7 @@ namespace
         With(m, build, words, "Profile", teller, "list-SettingsPropertyPropertyMetaData: ProfileMappings list-OnlineProfileSetting: ProfileSettings delegate: __NotifySettingValueUpdated__Delegate", { store, changed });
         words.Structure("Collectible", "one: Resource text: TextID flag: bUnlocked"), cls("Collectibles", anything, "name: TipTextID list-Collectible: Items");
         words.Structure("UnlockableWeapon", "flag: m_Unlocked"), cls("SHPickupsManager", anything, "list-UnlockableWeapon: m_UnlockableRecords");
-        cls("SeqAct_UnlockCollectibleItem", step, "byte: CollectibleItem"), cls("SeqCond_IsCollectibleItemUnlocked", step, "byte: CollectibleItem"), cls("SeqAct_SetProfileSettingsValue", step, "name: ValueName");
+        cls("SeqAct_UnlockCollectibleItem", step, "byte: CollectibleItem"), cls("SeqCond_IsCollectibleItemUnlocked", step, "byte: CollectibleItem"), cls("SeqAct_SetProfileSettingsValue", step, "name: ValueName"), cls("SeqAct_GetProfileSettingsValue", step, "name: ValueName");
         const int32_t content = With(m, build, words, "DiaryContent", teller, "name: Identifier one: BookIcon whole: TimeStamp flag: bDirty", { open });
         words.Structure("TipRecord", "name: BriefTextID FullTextID"), words.Structure("MysteryRecord", "name: Identifier names: Tags one: Renderer");
         cls("Tips", content, "list-TipRecord: Records name: LastAddedRecord"), cls("Notes", content, "names: Records name: LastAddedRecord"), cls("Mysteries", content, "list-MysteryRecord: Records name: LastAddedRecord");
@@ -487,8 +487,20 @@ int main()
             Expect(set(u"Shake") && numbered(1) == 12 && set(u"Unknown") && numbered(2) == 0, "one sets what its first value says");
             reinterpret_cast<ScriptObject**>(InList(machine, setter, u"VariableLinks", list(setter, u"VariableLinks"), 1).Get<ScriptArray>(u"LinkedVariables").data)[0] = &fraction, set(u"Shake");
             Expect(value(1).Get<int32_t>(u"Value1") == 0x3E800000 && value(1).Get<uint8_t>(u"Type") == 5, "a fraction too");
+            const auto get = [&](const char16_t* which) { return named(setter, u"ValueName") = name(which), whole(number, u"IntValue") = 77, real(fraction, u"FloatValue") = 77, ActivateSettingStep(machine, state, setter, 0x82A64450); };
+            const auto first = [&](ScriptObject& variable) { reinterpret_cast<ScriptObject**>(InList(machine, setter, u"VariableLinks", list(setter, u"VariableLinks"), 1).Get<ScriptArray>(u"LinkedVariables").data)[0] = &variable; };
+            Expect(get(u"Shake") && real(fraction, u"FloatValue") == 0.25f && whole(number, u"IntValue") == 77 && value(1).Get<int32_t>(u"Value1") == 0x3E800000, "one asks for a fraction");
+            value(1).Get<uint8_t>(u"Type") = 1, get(u"Shake");
+            Expect(real(fraction, u"FloatValue") == 0, "what is no fraction");
+            first(number), get(u"Shake");
+            Expect(whole(number, u"IntValue") == 0x3E800000 && real(fraction, u"FloatValue") == 77 && get(u"Unknown") && whole(number, u"IntValue") == 77, "one asks for a whole number");
+            uint8_t& mapped = InList(machine, profile, u"ProfileMappings", list(profile, u"ProfileMappings"), 1).Get<uint8_t>(u"MappingType");
+            const uint8_t was = std::exchange(mapped, uint8_t(1));
+            first(fraction), get(u"Shake");
+            Expect(real(fraction, u"FloatValue") == -1, "one of a few choices");
+            mapped = was, value(1).Get<uint8_t>(u"Type") = 5;
             in(player, u"ProfileSettings") = nullptr;
-            Expect(set(u"Shake") && value(1).Get<int32_t>(u"Value1") == 0x3E800000, "without settings nothing");
+            Expect(set(u"Shake") && value(1).Get<int32_t>(u"Value1") == 0x3E800000 && get(u"Shake") && real(fraction, u"FloatValue") == 77, "without settings nothing");
             in(player, u"ProfileSettings") = &profile;
 
             ScriptObject &unlock = step(u"UnlockCollectibleItem"), &ask = make(u"SHGame.SeqCond_IsCollectibleItemUnlocked"), &things = make(u"SHGame.Collectibles"), &weapons = make(u"SHGame.SHPickupsManager");

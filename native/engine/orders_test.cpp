@@ -4,6 +4,7 @@
 #include "ai_orders.h"
 #include "level_steps.h"
 #include "sequences.h"
+#include "small_steps.h"
 #include "sounds.h"
 #include "speech.h"
 #include "test_types.h"
@@ -162,7 +163,7 @@ namespace
         const int32_t anything = m.Import("Engine", "Object"), actor = m.Import("Engine", "Actor");
         Types t{ m, build, anything };
         const int32_t controls = t.Class("SHCommonAIControllerInterface", anything, {}), does = t.Class("SHInteractionInterface", anything, {});
-        t.Class("SHPawn", m.Import("Engine", "Pawn"), { Real("ReadSpeed") }), t.Class("SHAIServiceRequestInput", anything, { Named("m_ServiceID"), Byte("m_Status") });
+        t.Class("SHPawnShadowBase", t.Class("SHPawn", m.Import("Engine", "Pawn"), { Real("ReadSpeed") }), { One("m_PawnHeart", anything) }), t.Class("SHAIServiceRequestInput", anything, { Named("m_ServiceID"), Byte("m_Status") });
         std::vector<Member> of_player{ One("m_BrainWrapper", anything) }, none;
         const Builder::Class player = build.AddClass("SHPlayerController", m.Import("Engine", "PlayerController"), of_player, {}, 0, "None", 0, { controls });
         m.PutName(m.Data(player.defaults), "None");
@@ -171,6 +172,7 @@ namespace
         t.Class("SoundModeSpecialEffect_OtherWorld", m.Import("Engine", "SoundModeSpecialEffect"), {});
         t.Class("LocalizationTable", anything, { t.List("Chunks", "StructProperty", line) });
         t.Class("LocalizedPackageInfo", anything, { One("mLocalizationTable", anything) });
+        t.Class("SeqAct_LinkPawnHealthToAnotherPawn", m.Import("Engine", "SequenceOp"), { One("m_Slave", anything), One("m_Master", anything) });
         t.Class("SeqAct_PlaySpeech", m.Import("Engine", "SequenceOp"), { Text("Id"), Flag("IsGenericSpeech"), Flag("ForceInCM"), Flag("CountSubtitleLength"), Real("PlayTimer"), Real("SpeechEndTime"), Real("VODuckingStartTime"), Real("VODuckingEndTime") });
         return m.Finish();
     }
@@ -390,6 +392,19 @@ int main()
             in(with, u"m_Friend") = monster, in(after, u"m_Leader") = hero;
             ScriptObject *a = give(with, hero), *b = give(after, monster);
             Expect(cls(a) == u"SHGameAI.AIServiceRequestScriptControlSetFriend" && in(*a, u"m_Friend") == of_monster && in(*b, u"m_Leader") == of_player && byte(*give(lonely, monster), u"m_Status") == 2, "friends and leaders");
+        }
+        {
+            ScriptObject &op = make(u"SHGame.SeqAct_LinkPawnHealthToAnotherPawn"), &shadow = make(u"SHGame.SHPawnShadowBase");
+            in(op, u"m_Slave") = &shadow, in(op, u"m_Master") = monster, in(shadow, u"m_PawnHeart") = hero;
+            const auto link = [&] { return UpdateSmallStep(machine, state, op, 0x82C01E28) == true; };
+            const int32_t had = list(service, u"m_NewRequests").count;
+            Expect(link() && in(shadow, u"m_PawnHeart") == monster && list(service, u"m_NewRequests").count == had, "a shadow without a mind lives as long as somebody else");
+            in(shadow, u"Controller") = mind, in(op, u"m_Master") = player;
+            Expect(link() && in(shadow, u"m_PawnHeart") == hero && list(service, u"m_NewRequests").count == had + 1 && cls(received()) == u"SHGameAI.AIServiceRequestScriptControlSetFriend" && in(*received(), u"m_Friend") == of_player && !in(*received(), u"m_AffectedPawn"), "one with a mind is their friend");
+            in(op, u"m_Slave") = monster, in(op, u"m_Master") = nullptr;
+            Expect(link() && in(shadow, u"m_PawnHeart") == hero, "only a shadow");
+            in(op, u"m_Slave") = &shadow;
+            Expect(link() && !in(shadow, u"m_PawnHeart") && list(service, u"m_NewRequests").count == had + 1, "a life of its own again");
         }
         {
             ScriptObject &hears = order(u"SetHearRange"), &sees = order(u"SetSightRange"), &runs = order(u"SetMaximalSpeed");

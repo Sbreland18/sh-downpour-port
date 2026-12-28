@@ -6,6 +6,8 @@
 
 namespace Native
 {
+    bool HasState(ScriptMachine& m, ScriptObject& body, uint32_t which); // one of the states of a person. Function 1296, 82C1A710
+
     // 825CC808: where the player's picture is seen from
     struct Viewpoint
     {

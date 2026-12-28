@@ -35,11 +35,6 @@ namespace Native
             return std::find(all, all + list.count, one) != all + list.count;
         }
 
-        bool HasState(ScriptMachine& m, ScriptObject& body, uint32_t which) // function 1296, 82C1A710
-        {
-            const std::array<uint32_t, 2> bits = Field<std::array<uint32_t, 2>>(m, body, u"m_PawnState");
-            return ((uint64_t(bits[0]) << 32 | bits[1]) >> which & 1) != 0;
-        }
         Vector Ahead(const Rotator& turn) // 8234FF38
         {
             const Matrix axes = Matrix::FromRotationAndOrigin(turn, {});
@@ -394,6 +389,12 @@ namespace Native
         Viewpoint now;
         m.Event(controller, *f, {}, [&](const std::byte* values) { now = { *reinterpret_cast<const Vector*>(values + place), *reinterpret_cast<const Rotator*>(values + turn) }; });
         return now;
+    }
+
+    bool HasState(ScriptMachine& m, ScriptObject& body, uint32_t which)
+    {
+        const std::array<uint32_t, 2> bits = Field<std::array<uint32_t, 2>>(m, body, u"m_PawnState");
+        return ((uint64_t(bits[0]) << 32 | bits[1]) >> which & 1) != 0;
     }
 
     void UpdateReach(ScriptMachine& m, EngineState& state, ScriptObject& reach)
