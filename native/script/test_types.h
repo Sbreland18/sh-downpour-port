@@ -27,11 +27,11 @@ namespace TestPackage
             m.Data(object).U32(0), m.PutName(m.Data(object), "None");
             return object;
         }
-        Member List(const char* name, const char* kind, int32_t detail = 0)
+        Member List(const char* name, const char* kind, int32_t detail = 0, uint64_t flags = 0) // flags: of what is in it
         {
             const int32_t object = m.Add(kind, std::string(name) + "_Element", 0);
             Bytes& b = m.Data(object);
-            b.U32(0), m.PutName(b, "None"), b.U32(0), b.U32(1), b.U32(0), b.U32(0);
+            b.U32(0), m.PutName(b, "None"), b.U32(0), b.U32(1), b.U32(uint32_t(flags >> 32)), b.U32(uint32_t(flags));
             if (detail || std::strcmp(kind, "ByteProperty") == 0)
                 b.U32(uint32_t(detail));
             return { name, "ArrayProperty", 0, object };

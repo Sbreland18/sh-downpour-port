@@ -616,7 +616,24 @@ functions = [
 ]
 # Partly: ASHGameInfo::Tick (82B67330) without changed settings and without sounds of what falls or of what somebody does;
 # what gets its own materials back (82B15BC0) when it had some; 82C4A088 without rain on the
-# screen, lightning and a camera below the water; and a map that the player gets by going there.
+# screen, lightning that kills and a camera below the water; and a map that the player gets by going there.
+
+[[subsystem]]
+name = "Lightning, the wind of the weather, and sounds for each strength"
+state = "partial"
+files = ["engine/lightning.cpp", "engine/graded_sounds.cpp", "engine/weather.cpp", "engine/game_steps.cpp"]
+test = "native_lightning"
+functions = [
+    "82BFE808", "82BFE478", "82BFEA20", # the step of a level script
+    "82C4B3A8", "82C4B4B0", "82C43210", "82C42AB8", # begins, ends, has to strike, each frame
+    "82C42858", "82C429D8", "82C42B40", "82C42BB8", "82C429C8", # where, with which pictures, lights and thunder
+    "82C42CF8", "82C43590", # whether it strikes, and what then flashes
+    "82C43230", "82C43078", "82C42E98", "82C28298", "82C48430", # a bolt, near the camera
+    "82C424B0", "82C42848", "82C42680", "82C42618", "82745870", # each frame of a bolt, how long, and its picture
+    "82C3DEC8", "823D4B88", # the room of a volume
+    "82C4B238", "82C4B348", "82C45310", "82C45418", "82C45600", "82C69680", # the wind of a level's weather, and how it is heard
+    "82C69B28", "82C69D18", "82C69C40", "82C69AA8", "82C69A30", "82C69808", # sounds for each strength
+]
 
 [[subsystem]]
 name = "How characters think: what all share"

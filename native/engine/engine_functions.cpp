@@ -1,6 +1,7 @@
 #include "animations.h"
 #include "input_sets.h"
 #include "level_steps.h"
+#include "lightning.h"
 #include "pickup_places.h"
 #include "pickups.h"
 #include "map_marks.h"
@@ -698,6 +699,7 @@ namespace Native
         RegisterDoors(machine, state);
         RegisterMap(machine, state);
         RegisterEffects(machine, state);
+        RegisterLightning(machine, state);
         RegisterPlayerCamera(machine, state);
         RegisterParticles(machine, state);
         RegisterMarks(machine, state);

@@ -44,8 +44,11 @@
 #include "fields.h"
 #include "frame.h"
 #include "gadgets.h"
+#include "graded_sounds.h"
 #include "level_steps.h"
 #include "light_environments.h"
+#include "lightning.h"
+#include "weather.h"
 #include "map_marks.h"
 #include "reach.h"
 #include "sequences.h"
@@ -9558,6 +9561,16 @@ namespace
                     if (ScriptObject* cls = Pick(6) == 0 || things.empty() ? nullptr : m_world.Refer(things[size_t(Pick(uint32_t(things.size())))]->type->id.package, things[Pick(uint32_t(things.size()))]->type->id.object); !cls || m_to_guest.contains(cls))
                         objects(classes)[i] = cls && m_program.Path(cls->stored).starts_with(u"SHGame.SHInventory") ? cls : nullptr;
             }
+            if (step == "SeqAct_ToggleSceneLightning")
+            {
+                about([&] { return Pick(8) ? live(u"Engine.Light") : thing(); });
+                for (std::byte* const settings = set(op, u"SceneRainLightningSettings"); float& x : *reinterpret_cast<std::array<float, 2>*>(settings))
+                    x = float(Pick(200)) * (Pick(2) ? 0.001f : 0.2f); // how long until it strikes, how bright
+                ScriptObject* const effects = live(u"SHGame.SHSpecialEffectsManager");
+                ScriptObject* const rain = m_world.Find(u"SHGame.Default__SHSceneRainActor");
+                if (effects && rain && m_to_guest.contains(rain))
+                    As<ScriptObject*>(set(*effects, u"SceneRainEffect")) = Pick(5) ? rain : nullptr;
+            }
             m_engine.game_was_loaded = step == "SeqAct_StartedFromSave" && Pick(3), m_engine.chapter_was_chosen = step == "SeqAct_StartedFromSave" && Pick(3) == 0;
             if (ScriptObject* const traces = step.starts_with("SeqAct_FootSteps") ? live(u"SHGame.SHPawnFootStepsManager") : nullptr)
             {
@@ -10365,6 +10378,7 @@ namespace
                             As<float>(member(outputs, at_outputs, i, u"ActivateDelay").second) = 1000.0f + 10.0f * float(i);
                         }
                     const std::vector<GadgetWork> work = cls.ends_with("SeqAct_AddInventory_Gadget") ? PlanGadgetWork() : std::vector<GadgetWork>{};
+                    const std::vector<WeatherWork> weather = cls.ends_with("SeqAct_ToggleSceneLightning") ? PlanWeatherWork() : std::vector<WeatherWork>{};
                     const auto native = [&] {
                         m_engine.cameras.clear();
                         m_machine.Use(op), m_machine.Use(graph), m_machine.Use(info);
@@ -10387,6 +10401,7 @@ namespace
                             Native::UpdateSequence(m_machine, m_engine, *graph, seconds);
                         }
                         WorkGadgetNatively(work, *info);
+                        WorkWeatherNatively(weather, *op, *info);
                     };
                     const auto original = [&] {
                         const uint32_t at = m_to_guest.at(op), g = m_to_guest.at(graph), time = m_to_guest.at(info) + 916, next = Allocate(64);
@@ -10408,7 +10423,8 @@ namespace
                             ctx.f1.f64 = seconds;
                             failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(g) + 380)));
                         }
-                        return failed ? failed : WorkGadgetOfOriginal(work, m_to_guest.at(info));
+                        failed = failed ? failed : WorkGadgetOfOriginal(work, m_to_guest.at(info));
+                        return failed ? failed : WorkWeatherOfOriginal(weather, at, m_to_guest.at(info));
                     };
                     std::string why;
                     m_unset_four = u"SHGame.PlayerAnimCache.m_AnimSetRecords"; // in no order
@@ -10425,6 +10441,214 @@ namespace
             }
         }
 
+
+        // What is done with the weather after a step about it
+        struct WeatherWork
+        {
+            enum Kind
+            {
+                kTick,
+                kStart,
+                kStop,
+                kForce,
+                kVolumes,
+                kBox,
+                kWind,
+                kCalm,
+                kStrength,
+                kPlay,
+            } kind = kTick;
+            float seconds = 0.0f;
+            std::array<float, 28> numbers{};
+            ScriptObject* thing = nullptr;
+        };
+        struct SoundGrade // SHGame.SHGradedAudioComponent.SoundGradeDefinition
+        {
+            float until;
+            ScriptObject* cue;
+            float volume, pitch;
+        };
+        std::vector<SoundGrade> m_grades;
+        ScriptObject* m_grades_owner = nullptr;
+        std::vector<WeatherWork> PlanWeatherWork()
+        {
+            std::vector<WeatherWork> work;
+            const auto part = [this] { return float(Pick(1000)) * 0.001f; };
+            const auto any = [&](const char16_t* kind) -> ScriptObject* {
+                const auto& all = m_live[m_program.Find(kind)];
+                ScriptObject* const one = all.empty() ? nullptr : all[Pick(uint32_t(all.size()))];
+                return one && m_to_guest.contains(one) ? one : nullptr;
+            };
+            m_grades.clear();
+            for (uint32_t i = Pick(5); i > 0; i--)
+                m_grades.push_back({ (m_grades.empty() ? 0.0f : m_grades.back().until) + 0.4f * part(), Pick(6) ? any(u"Engine.SoundCue") : nullptr, 2.0f * part(), 0.5f + part() });
+            m_grades_owner = any(Pick(2) ? u"SHGame.SHPawn" : u"Engine.StaticMeshActor");
+            for (uint32_t i = Pick(80); i-- > 0;)
+            {
+                WeatherWork one{ .seconds = Pick(3) ? 0.033f : 0.4f };
+                if (Pick(2))
+                {
+                    static constexpr WeatherWork::Kind kKinds[] = { WeatherWork::kStart, WeatherWork::kStop, WeatherWork::kForce, WeatherWork::kForce, WeatherWork::kVolumes, WeatherWork::kVolumes, WeatherWork::kBox, WeatherWork::kWind,
+                                                                    WeatherWork::kCalm, WeatherWork::kStrength, WeatherWork::kStrength, WeatherWork::kStrength, WeatherWork::kPlay };
+                    one.kind = kKinds[Pick(uint32_t(std::size(kKinds)))];
+                    one.seconds = Pick(3) ? part() : 0.0f;
+                    for (float& x : one.numbers)
+                        x = one.kind == WeatherWork::kVolumes ? 12000.0f * part() - 6000.0f : 1.4f * part() - 0.2f;
+                    if (one.kind == WeatherWork::kVolumes)
+                        for (size_t k = 6; k < one.numbers.size(); k += 7)
+                            one.numbers[k] = Pick(2) ? part() : 0.0f;
+                    if (one.kind == WeatherWork::kBox)
+                        one.thing = any(u"Engine.Volume");
+                }
+                work.push_back(one);
+            }
+            return work;
+        }
+        void WorkWeatherNatively(const std::vector<WeatherWork>& work, ScriptObject& op, ScriptObject& info)
+        {
+            if (work.empty())
+                return;
+            ScriptObject& effects = *m_machine.Use(Native::Field<ScriptObject*>(m_machine, *m_machine.Use(Native::Field<ScriptObject*>(m_machine, info, u"Game")), u"SHSpecialEffects"));
+            const auto lightning = [&] { return m_machine.Use(Native::Field<ScriptObject*>(m_machine, effects, u"SceneRainLightning")); };
+            ScriptObject& sounds = *m_machine.MakeObject(m_program.Find(u"SHGame.SHGradedAudioComponent"), m_engine.transient, {}, nullptr);
+            Native::Field<ScriptObject*>(m_machine, sounds, u"Owner") = m_grades_owner ? m_machine.Use(m_grades_owner) : nullptr;
+            ScriptArray& grades = Native::Field<ScriptArray>(m_machine, sounds, u"Grades");
+            Native::ResizeArray(Native::ElementOf(m_machine, sounds, u"Grades"), grades, int32_t(m_grades.size()));
+            for (int32_t i = 0; i < grades.count; i++)
+            {
+                const Native::Members one = Native::InList(m_machine, sounds, u"Grades", grades, i);
+                one.Get<float>(u"GradeValue") = m_grades[i].until, one.Get<ScriptObject*>(u"SoundCue") = m_grades[i].cue, one.Get<float>(u"Volume") = m_grades[i].volume, one.Get<float>(u"Pitch") = m_grades[i].pitch;
+            }
+            for (const WeatherWork& w : work)
+                switch (w.kind)
+                {
+                case WeatherWork::kTick:
+                    Native::Field<float>(m_machine, info, u"RealTimeSeconds") += w.seconds, Native::Field<float>(m_machine, info, u"TimeSeconds") += w.seconds;
+                    if (ScriptObject* const one = lightning())
+                        Native::TickLightning(m_machine, m_engine, *one, w.seconds);
+                    for (size_t i = 0; i < m_world.Made().size(); i++)
+                        if (ScriptObject& one = const_cast<ScriptObject&>(m_world.Made()[i]); one.type && m_program.IsA(one.type->id, m_program.Find(u"SHGame.SHFxLightningBoltComponent")))
+                            Native::TickBolt(m_machine, m_engine, one);
+                    Native::TickGrades(m_machine, m_engine, sounds, w.seconds);
+                    break;
+                case WeatherWork::kStart:
+                    Native::StartLightning(m_machine, m_engine, effects, Native::Field<ScriptArray>(m_machine, op, u"SceneRainLightningTextures"), Native::Field<ScriptObject*>(m_machine, op, u"SceneRainLightningSound"), w.seconds, {});
+                    break;
+                case WeatherWork::kStop: Native::StopLightning(m_machine, m_engine, effects); break;
+                case WeatherWork::kForce:
+                    if (ScriptObject* const one = lightning())
+                        Native::ForceLightning(m_machine, *one);
+                    break;
+                case WeatherWork::kVolumes:
+                    if (ScriptObject* const one = lightning())
+                    {
+                        ScriptArray& all = Native::Field<ScriptArray>(m_machine, *one, u"LightningVolumes");
+                        Native::ResizeArray(Native::ElementOf(m_machine, *one, u"LightningVolumes"), all, 4);
+                        std::memcpy(all.data, w.numbers.data(), sizeof(w.numbers));
+                    }
+                    break;
+                case WeatherWork::kBox:
+                    if (w.thing)
+                    {
+                        const Native::Corner where = Native::WhereBoltsAre(m_machine, *m_machine.Use(w.thing));
+                        for (const float x : { where.high.x, where.high.y, where.high.z, where.low.x, where.low.y, where.low.z })
+                            m_gadget_answers[1] += std::to_string(std::bit_cast<uint32_t>(x)) + " ";
+                    }
+                    break;
+                case WeatherWork::kWind:
+                {
+                    std::array<float, 4> wind{ w.numbers[0], w.numbers[1], w.numbers[2], w.numbers[3] };
+                    const Native::Members like = Native::Inside(m_machine, *m_machine.Use(Native::Field<ScriptObject*>(m_machine, effects, u"SceneWindEffect")), u"DesiredState");
+                    Native::StartWind(m_machine, m_engine, effects, Native::Members(m_machine, like.Type(), reinterpret_cast<std::byte*>(wind.data())));
+                    break;
+                }
+                case WeatherWork::kCalm: Native::StopWind(m_machine, m_engine, effects); break;
+                case WeatherWork::kStrength: Native::ChangeGrade(m_machine, m_engine, sounds, w.numbers[0], w.seconds); break;
+                case WeatherWork::kPlay: Native::PlayGrades(m_machine, m_engine, sounds, w.seconds); break;
+                }
+        }
+        uint32_t WorkWeatherOfOriginal(const std::vector<WeatherWork>& work, uint32_t op, uint32_t info)
+        {
+            if (work.empty())
+                return 0;
+            const uint32_t effects = Read32(Read32(info + 1044) + 1036);
+            uint32_t answer = 0;
+            const auto call = [&](uint32_t function, std::initializer_list<uint32_t> given, float number = 0.0f, float second = 0.0f) {
+                PPCContext& ctx = NewContext();
+                PPCRegister* const registers[] = { &ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8, &ctx.r9, &ctx.r10 };
+                size_t i = 0;
+                for (const uint32_t x : given)
+                    registers[i++]->u64 = x;
+                ctx.f1.f64 = number, ctx.f2.f64 = second;
+                const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                answer = ctx.r3.u32;
+                return failed;
+            };
+            const auto of = [](uint32_t object, uint32_t function) { return Read32(Read32(object) + function); };
+            const auto bits = [](float x) { return std::bit_cast<uint32_t>(x); };
+            constexpr uint32_t kMake = 0x82375448, kTransient = 0x837A9130, kErrors = 0x837906FC; // -31877:-28368, -31879:1788
+            const auto& kind = m_program.Find(u"SHGame.SHGradedAudioComponent");
+            if (const uint32_t failed = call(kMake, { m_to_guest.at(m_world.Refer(kind.package, kind.object)), Read32(kTransient), 0, 0, 0, Read32(kErrors), 0, 0 }))
+                return failed;
+            const uint32_t sounds = answer, grades = Allocate(uint32_t(16 * m_grades.size() + 16));
+            Write32(sounds + 76, m_grades_owner ? m_to_guest.at(m_grades_owner) : 0);
+            Write32(sounds + 88, grades), Write32(sounds + 92, uint32_t(m_grades.size())), Write32(sounds + 96, uint32_t(m_grades.size()));
+            for (uint32_t i = 0; i < m_grades.size(); i++)
+                Write32(grades + 16 * i, bits(m_grades[i].until)), Write32(grades + 16 * i + 4, m_grades[i].cue ? m_to_guest.at(m_grades[i].cue) : 0), Write32(grades + 16 * i + 8, bits(m_grades[i].volume)), Write32(grades + 16 * i + 12, bits(m_grades[i].pitch));
+            for (const WeatherWork& w : work)
+            {
+                uint32_t failed = 0;
+                const uint32_t lightning = Read32(effects + 148);
+                switch (w.kind)
+                {
+                case WeatherWork::kTick:
+                    for (const uint32_t at : { info + 920, info + 916 })
+                        Write32(at, bits(std::bit_cast<float>(Read32(at)) + w.seconds));
+                    if (lightning)
+                        failed = call(of(lightning, 308), { lightning }, w.seconds);
+                    for (size_t i = 0; i < g_new_objects.size() && !failed; i++)
+                        if (const Native::DefinitionId cls = m_program.FindObject(Folded(GuestPath(Read32(g_new_objects[i] + 52)))); cls && m_program.IsA(cls, m_program.Find(u"SHGame.SHFxLightningBoltComponent")))
+                            failed = call(of(g_new_objects[i], 308), { g_new_objects[i] }, w.seconds);
+                    failed = failed ? failed : call(of(sounds, 308), { sounds }, w.seconds);
+                    break;
+                case WeatherWork::kStart: failed = call(of(effects, 388), { effects, op + 240, Read32(op + 252), 0, Allocate(16) }, w.seconds); break;
+                case WeatherWork::kStop: failed = call(of(effects, 392), { effects }); break;
+                case WeatherWork::kForce: failed = lightning ? call(of(lightning, 292), { lightning }) : 0; break;
+                case WeatherWork::kVolumes:
+                    if (lightning)
+                    {
+                        const uint32_t to = Allocate(sizeof(w.numbers));
+                        for (uint32_t i = 0; i < w.numbers.size(); i++)
+                            Write32(to + 4 * i, bits(w.numbers[i]));
+                        Write32(lightning + 136, to), Write32(lightning + 140, 4), Write32(lightning + 144, 4);
+                    }
+                    break;
+                case WeatherWork::kBox:
+                    if (w.thing)
+                    {
+                        const uint32_t to = Allocate(32);
+                        failed = call(0x82C3DEC8, { to, m_to_guest.at(w.thing) });
+                        for (uint32_t i = 0; i < 6; i++)
+                            m_gadget_answers[0] += std::to_string(Read32(to + 4 * i)) + " ";
+                    }
+                    break;
+                case WeatherWork::kWind:
+                {
+                    const uint32_t from = Allocate(16);
+                    for (uint32_t i = 0; i < 4; i++)
+                        Write32(from + 4 * i, bits(w.numbers[i]));
+                    failed = call(of(effects, 396), { effects, from });
+                    break;
+                }
+                case WeatherWork::kCalm: failed = call(of(effects, 400), { effects }); break;
+                case WeatherWork::kStrength: failed = call(0x82C69D18, { sounds }, w.numbers[0], w.seconds); break;
+                case WeatherWork::kPlay: failed = call(0x82C69C40, { sounds }, w.seconds); break;
+                }
+                if (failed)
+                    return failed;
+            }
+            return 0;
+        }
 
         // What is done with a gadget that a step has made: its functions, by their places in its table
         struct GadgetWork

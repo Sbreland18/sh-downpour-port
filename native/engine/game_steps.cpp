@@ -9,6 +9,7 @@
 #include "gadgets.h"
 #include "hands.h"
 #include "level_steps.h"
+#include "lightning.h"
 #include "light_environments.h"
 #include "pickup_places.h"
 #include "reach.h"
@@ -630,10 +631,43 @@ namespace Native
         }
         // ---- What the game keeps for the whole level ----
 
+        ScriptObject& Effects(ScriptMachine& m, EngineState& state) // 82BFEA20
+        {
+            ScriptObject* const game = As(m, Field<ScriptObject*>(m, *WorldInfo(state), u"Game"), u"SHGame.SHGameInfo");
+            return Needed(game ? Field<ScriptObject*>(m, *game, u"SHSpecialEffects") : nullptr);
+        }
+
+        // 82BFE808 and function 440, 82BFE478: lightning begins, ends, or strikes once
+        void SwitchLightning(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            if (!Is(m, op, u"SHGame.SeqAct_ToggleSceneLightning"))
+                throw NotWritten("rain that a level script lets fall");
+            CallTargets(m, state, op);
+            if (HasImpulse(m, op, 0))
+            {
+                const ScriptArray& targets = Field<ScriptArray>(m, op, u"Targets");
+                const Members settings = Inside(m, op, u"SceneRainLightningSettings");
+                std::vector<ScriptObject*> lights;
+                for (int32_t i = 0; i < targets.count; i++)
+                    if (ScriptObject* const lamp = As(m, At(targets, i), u"Engine.Light"))
+                        for (ScriptObject* const part : Listed(m, *lamp, u"Components"))
+                            if (ScriptObject* const light = As(m, part, u"Engine.LightComponent"))
+                            {
+                                Field<float>(m, *light, u"Brightness") = settings.Get<float>(u"LightsIntensity");
+                                lights.push_back(light);
+                            }
+                StartLightning(m, state, Effects(m, state), Field<ScriptArray>(m, op, u"SceneRainLightningTextures"), Field<ScriptObject*>(m, op, u"SceneRainLightningSound"), settings.Get<float>(u"LightningDelayDuration"), lights);
+            }
+            else if (HasImpulse(m, op, 1))
+                StopLightning(m, state, Effects(m, state));
+            else if (HasImpulse(m, op, 2))
+                if (ScriptObject* const lightning = m.Use(Field<ScriptObject*>(m, Effects(m, state), u"SceneRainLightning")))
+                    ForceLightning(m, *lightning);
+        }
+
         void SetWind(ScriptMachine& m, EngineState& state, ScriptObject& op) // 82C0E568
         {
-            ScriptObject* const game = As(m, Field<ScriptObject*>(m, *WorldInfo(state), u"Game"), u"SHGame.SHGameInfo"); // 82BFEA20
-            SetUsualWind(m, Needed(game ? Field<ScriptObject*>(m, *game, u"SHSpecialEffects") : nullptr), Field<float>(m, op, u"WindStrength"));
+            SetUsualWind(m, Effects(m, state), Field<float>(m, op, u"WindStrength"));
             FireIf(m, op, 0);
             CallTargets(m, state, op);
         }
@@ -897,6 +931,7 @@ namespace Native
         case 0x82BFC1F8: WearOffWeapon(m, state, op); return true;
         case 0x82C71CB0: DealDamage(m, state, op); return true;
         case 0x82C0FBD0: FireIf(m, op, state.game_was_loaded && !state.chapter_was_chosen ? 1 : 0); return true; // StartedFromSave
+        case 0x82BFE808: SwitchLightning(m, state, op); return true;
         case 0x82C0E568: SetWind(m, state, op); return true;
         case 0x82C12020: ForgetFootSteps(m, state, op); return true;
         case 0x82C12120: ChangePuddles(m, state, op); return true;

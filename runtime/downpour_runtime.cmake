@@ -946,6 +946,9 @@ if(DOWNPOUR_GAME_CODE)
                     --mute --no-pause-unfocused --no-streamline ${stop})
         set_tests_properties(${render} PROPERTIES
             SKIP_RETURN_CODE 77 TIMEOUT 180 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        if(render MATCHES "^level_") # the level must be there after a number of frames: beside other tests it loads too late
+            set_tests_properties(${render} PROPERTIES RUN_SERIAL ON)
+        endif()
     endforeach()
 endif()
 if(DOWNPOUR_FIRST_INSTANCE)

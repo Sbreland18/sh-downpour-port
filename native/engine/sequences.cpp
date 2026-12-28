@@ -69,6 +69,16 @@ namespace Native
             return Field<float>(m, *info, u"TimeSeconds");
         }
 
+        std::vector<ScriptObject*> ActorsOf(ScriptMachine& m, EngineState& state, const char16_t* kind)
+        {
+            std::vector<ScriptObject*> found;
+            for (size_t l = 0; l < state.levels.size(); l++)
+                for (size_t i = l ? 1 : 0; !state.levels[l].leaving && i < state.levels[l].actors.size(); i++) // not the other levels' WorldInfo
+                    if (ScriptObject* const one = As(m, state.levels[l].actors[i], kind))
+                        found.push_back(one);
+            return found;
+        }
+
         std::vector<ScriptObject*> Players(ScriptMachine& m, EngineState& state)
         {
             std::vector<ScriptObject*> players;

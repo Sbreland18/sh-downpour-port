@@ -147,7 +147,7 @@ namespace
         t.Class("SHFxScreenRain", anything, { Flag("bEnable"), t.Things("RainSprites"), Real("FrameTime") });
         const int32_t state = t.Structure("SceneWindInfo", { Of("Blends", place), Real("WindStrength") });
         t.Class("SHFxSceneWind", anything, With({ Of("CurrentState", state), Of("DesiredState", state) }, {}, { "CurrentTransitionStartTime", "TransitionBlendDuration" }));
-        t.Class("SHFxSceneRainLightning", anything, { Flag("bEnabled"), Whole("ForceLightning") });
+        t.Class("SHFxSceneRainLightning", anything, With({ Whole("ForceLightning"), One("LightningChain", anything) }, { "bEnabled", "bLightningStrikes" }, { "DeltaTime", "TickTime", "LightsUpdateDuration", "FlashInterpolationDuration" }));
         t.Class("SHFxWaterCamera", anything, { Flag("bEnabled"), One("WaterPostprocess1", anything) });
         t.Class("SHWaterVolume", actor, { Flag("bUseUnderWaterCameraEffect") });
         t.Class("SHViewportClient", anything, { One("PostProcessManager", anything) });
@@ -535,8 +535,8 @@ int main()
         in(camera, u"Water") = nullptr, entry(pictures, u"DesiredState", 0).Get<ScriptObject*>(u"ProcessChain") = &chain;
         frame(0.5f);
         Expect(!Field<ScriptArray>(machine, pictures, u"DesiredState").count && yes(pictures, u"bPostProcessChanged"), "outside of it its picture goes");
-        yes(pictures, u"bEngineShuttingDown") = true, frame(0.5f), in(effects, u"SceneRainLightning") = &flash, frame(0.5f), whole(flash, u"ForceLightning") = 1;
-        Expect(refused([&] { frame(0.5f); }), "nor is lightning");
+        yes(pictures, u"bEngineShuttingDown") = true, frame(0.5f), in(effects, u"SceneRainLightning") = &flash, frame(0.5f), whole(flash, u"ForceLightning") = 1, frame(0.5f);
+        Expect(whole(flash, u"ForceLightning") == 0 && real(flash, u"DeltaTime") == 0.5f, "lightning has its turn");
         whole(flash, u"ForceLightning") = 0, yes(rain, u"bEnable") = true;
         Expect(refused([&] { frame(0.5f); }), "nor is rain on the screen");
         yes(rain, u"bEnable") = false, in(effects, u"LethalLightning") = &thing;
