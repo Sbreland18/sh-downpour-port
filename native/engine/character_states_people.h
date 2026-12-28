@@ -367,7 +367,7 @@ namespace
             cls("AnimNotifyAttackInfo", anything, "real: MaximumChargeSpeedRate MaximumAfterChargeSpeedRate MinAllowedThrowDistance Vector: RelativeAttackTargetLocation flag: bAllowAttackAnimRateChange"), cls("SmashableActor", m.Import("Engine", "Actor"), ""), cls("CameraModeCombat", anything, "one: NormalMode flag: bEnableFinishAttackFOV real: bFinishAttackOn FinishAttackFOVTimeIn FinishAttackFOVTimeOut Vector: FinishAttackLocation"), cls("AnimStateDamage", away, "flag: bDamageFinished bRotatePawn bAfterHit bKnockdownSequence bInKnockdown bPawnKilled bDoNotCheckKnockdown one: DamageTreeNode Attacker whole: PrevLinkIndex PrevSeqNodeIndex Vector: RotateDirection real: AfterHitAnimRate AfterHitAnimRateHoldTime AfterHitAnimRateRecoveryTime");
         words.Structure("WorldKind", "byte: Current"), cls("WorldState", anything, "WorldKind: WorldType");
         words.Structure("GameStat", "byte: Type whole: Int real: Float text: String"), cls("GameStats", anything, "names: Keys list-GameStat: Values flag: bSuspended");
-        std::vector<Member> of_game = words("byte: SHGameDifficulty SHAdventureDifficulty one: WorldState GameStats");
+        std::vector<Member> of_game = words("byte: SHGameDifficulty SHAdventureDifficulty one: WorldState GameStats SHSpecialEffects");
         of_game.push_back({ "m_WeaponDurabilityMultiplier", "FloatProperty", 0, 0, 0, 3 });
         t.Class("SHGameInfo", m.Import("OurGameFramework", "OurGameInfo"), of_game);
         // The steps of game_steps.h
@@ -387,6 +387,10 @@ namespace
         cls("Step_Room", step, "one: m_Volume texts: m_ItemID flag: m_CheckPlayer m_CheckMonster");
         cls("Step_Harm", step, "one: Instigator Harm: DamageInfo"), cls("Step_Numbers", step, "list-NumberSet: Parameters name: ParamName one: NewTexture"), cls("Step_Light", step, "flag: Enabled LightSettings: UserSettings");
         cls("Step_Lamp", step, "byte: LightType flag: bPlaySwitchSound bForceSwitchOn real: FlickerTime whole: FlickerFrequency");
+        words.structures["LinearColor"] = m.Import("Engine", "LinearColor");
+        words.Structure("ForMaterials", "LinearColor: Data whole: NumAttemptsToChange"), cls("GameEffects", anything, "list-ForMaterials: GlobalParameterValues real: DefaultWindStrength"), cls("Step_Wind", step, "real: WindStrength");
+        words.Structure("Trace", "one: m_Mesh whole: m_Steps"), words.Structure("Puddle", "one: m_Decal real: m_RemainingTime Vector: m_Dim Matrix: m_Matrix whole: m_Flags"), words.Structure("PuddleAsked", "one: m_Actor real: m_ShrinkW m_ShrinkH");
+        cls("Traces", m.Import("Engine", "Actor"), "list-Trace: m_FootStepRecords list-Puddle: m_Splashes"), cls("MarkOnGround", m.Import("Engine", "Actor"), "one: Decal"), cls("Step_Puddles", step, "list-PuddleAsked: m_Data");
         cls("Step_Value", step, "name: VariableName one: ObjectData flag: BoolData whole: IntData text: StringData real: FloatData"), cls("Step_Change", step, "list-Change: Properties");
                 cls("PawnActionHit", action, "one: m_Actor"), cls("PawnActionStandUp", action, ""), cls("PawnActionPushStart", visit, ""), cls("PawnActionPushStop", action, "");
         for (const char* one : { "CameraModeStrafe", "CameraModeStrafeLighter", "CameraModeReverse" })

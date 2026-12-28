@@ -9558,6 +9558,39 @@ namespace
                     if (ScriptObject* cls = Pick(6) == 0 || things.empty() ? nullptr : m_world.Refer(things[size_t(Pick(uint32_t(things.size())))]->type->id.package, things[Pick(uint32_t(things.size()))]->type->id.object); !cls || m_to_guest.contains(cls))
                         objects(classes)[i] = cls && m_program.Path(cls->stored).starts_with(u"SHGame.SHInventory") ? cls : nullptr;
             }
+            m_engine.game_was_loaded = step == "SeqAct_StartedFromSave" && Pick(3), m_engine.chapter_was_chosen = step == "SeqAct_StartedFromSave" && Pick(3) == 0;
+            if (ScriptObject* const traces = step.starts_with("SeqAct_FootSteps") ? live(u"SHGame.SHPawnFootStepsManager") : nullptr)
+            {
+                std::byte* const records = set(*traces, u"m_FootStepRecords");
+                for (int32_t i = 0, count = length(*traces, u"m_FootStepRecords", records, Pick(6)); i < count; i++)
+                    As<ScriptObject*>(part(*traces, u"m_FootStepRecords", records, i, u"m_Mesh")) = player && Pick(2) ? As<ScriptObject*>(now(*player, u"Mesh")) : live(u"Engine.SkeletalMeshComponent"),
+                    As<int32_t>(part(*traces, u"m_FootStepRecords", records, i, u"m_Steps")) = i + 1;
+                std::vector<ScriptObject*> marks;
+                for (int i = 0; i < 4; i++)
+                    if (ScriptObject* const mark = live(u"Engine.DecalActorBase"); mark && std::find(marks.begin(), marks.end(), mark) == marks.end())
+                    {
+                        marks.push_back(mark);
+                        As<bool>(set(*mark, u"bDeleteMe")) = Pick(8) == 0;
+                        const int32_t turn[] = { int32_t(Pick(65536)), int32_t(Pick(65536)), int32_t(Pick(65536)) };
+                        std::memcpy(set(*mark, u"Rotation"), turn, sizeof turn);
+                    }
+                std::byte* const puddles = set(*traces, u"m_Splashes");
+                for (int32_t i = 0, count = length(*traces, u"m_Splashes", puddles, Pick(5)); i < count; i++)
+                    As<ScriptObject*>(part(*traces, u"m_Splashes", puddles, i, u"m_Decal")) = marks.empty() || Pick(3) == 0 ? live(u"Engine.DecalComponent") : As<ScriptObject*>(now(*marks[Pick(uint32_t(marks.size()))], u"Decal")),
+                    As<int32_t>(part(*traces, u"m_Splashes", puddles, i, u"m_Flags")) = i + 1;
+                if (step == "SeqAct_FootSteps_Splashes")
+                {
+                    std::byte* const data = set(op, u"m_Data");
+                    for (int32_t i = 0, count = length(op, u"m_Data", data, Pick(5)); i < count; i++)
+                    {
+                        As<ScriptObject*>(part(op, u"m_Data", data, i, u"m_Actor")) = marks.empty() || Pick(8) == 0 ? nullptr : marks[Pick(uint32_t(marks.size()))];
+                        for (const char16_t* name : { u"m_ShrinkW", u"m_ShrinkH" })
+                            As<float>(part(op, u"m_Data", data, i, name)) = (float(Pick(400)) - 200.0f) * (Pick(4) ? 0.3f : 2.0f);
+                    }
+                }
+                else
+                    about(person);
+            }
             if (step.starts_with("SeqAct_SetPawnMaterial") && Pick(2))
                 about([&] { return live(u"Engine.SkeletalMeshActor"); });
             if (ScriptObject* game = step == "SeqAct_DamageWeapon" ? live(u"SHGame.SHGameInfo") : nullptr)
@@ -10615,6 +10648,7 @@ namespace
             Write32(kThreadBlock + 0x1000 + 332, Read32(kGameThread));
             std::memset(GuestMemory::Base() + kStackTop - 0x40000, 0, 0x40000);
             g_watching = true;
+            Write32(0x837ABDF8, m_engine.game_was_loaded), Write32(0x837ABD30, m_engine.chapter_was_chosen); // 82C0FBD0: lwz r11,-16904(r11), lwz r11,-17104(r11)
             const uint32_t failed = run_original();
             g_watching = false;
 

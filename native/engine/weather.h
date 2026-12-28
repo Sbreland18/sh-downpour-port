@@ -7,5 +7,6 @@
 namespace Native
 {
     void TickEffects(ScriptMachine& m, EngineState& state, ScriptObject& effects, float seconds); // 82C4A040
+    void SetUsualWind(ScriptMachine& m, ScriptObject& effects, float strength); // 82C4B6C8
     void RegisterEffects(ScriptMachine& machine, EngineState& state);
 }
