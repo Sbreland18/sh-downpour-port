@@ -658,10 +658,10 @@ namespace
             in(one, u"CollisionComponent") = nullptr, was = true, ticks(one), in(one, u"CollisionComponent") = &mesh;
             Expect(not_asked && wakes && sleeps && was, "a body falls asleep and wakes");
             yes(one, u"bCallRigidBodyWakeEvents") = was = false;
-            ScriptObject* const item = std::exchange(in(one, u"m_Item"), &make(u"SHGame.SHInventory_GadgetLighter"));
-            const bool lamp = fails([&] { ticks(one); }, "a light or a radio");
+            ScriptObject* const item = std::exchange(in(one, u"m_Item"), &make(u"SHGame.SHInventory_GadgetRecorder"));
+            const bool lamp = fails([&] { ticks(one); }, "without something that it needs");
             in(one, u"m_Item") = nullptr;
-            Expect(lamp && fails([&] { ticks(one); }, "without a thing"), "a thing that does something each frame");
+            Expect(lamp && fails([&] { ticks(one); }, "without a thing"), "a lamp that lies there still does what it does each frame");
             in(one, u"m_Item") = item;
 
             // One that its level takes away

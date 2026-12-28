@@ -55,13 +55,7 @@ namespace Native
             ScriptObject* const controller = As(m, Field<ScriptObject*>(m, who, u"Controller"), u"SHGame.SHPlayerController");
             if (!controller)
                 return;
-            const ScriptFunction* const f = m.FindFunction(*controller, m.NameFrom(u"GetPlayerViewPoint")); // 825CC808
-            if (!f || f->parameters.size() < 2)
-                throw ScriptError("a player who does not know where they look");
-            const uint32_t at = f->parameters[1]->offset;
-            Rotator turn{};
-            m.Event(*controller, *f, {}, [&](const std::byte* values) { turn = *reinterpret_cast<const Rotator*>(values + at); });
-            ahead = Ahead(turn);
+            ahead = Ahead(ViewpointOf(m, *controller).turn);
         }
 
         // 82B23B98: something that is used without asking is used once as long as it stays near
@@ -420,6 +414,17 @@ namespace Native
             }
         }
         return -1;
+    }
+
+    Viewpoint ViewpointOf(ScriptMachine& m, ScriptObject& controller)
+    {
+        const ScriptFunction* const f = m.FindFunction(controller, m.NameFrom(u"GetPlayerViewPoint"));
+        if (!f || f->parameters.size() < 2)
+            throw ScriptError("a player who does not know where they look");
+        const uint32_t place = f->parameters[0]->offset, turn = f->parameters[1]->offset;
+        Viewpoint now;
+        m.Event(controller, *f, {}, [&](const std::byte* values) { now = { *reinterpret_cast<const Vector*>(values + place), *reinterpret_cast<const Rotator*>(values + turn) }; });
+        return now;
     }
 
     void UpdateReach(ScriptMachine& m, EngineState& state, ScriptObject& reach)

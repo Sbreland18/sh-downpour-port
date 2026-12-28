@@ -639,16 +639,28 @@ namespace Native
         ParticlesOf(state).seen_from.erase(&c);
     }
 
+    namespace
+    {
+        MeshBounds Around(const Extremes& all) // 823D4C38
+        {
+            const Vector half = (all.high - all.low) * 0.5f;
+            return { { { half.x + all.low.x, half.y + all.low.y, half.z + all.low.z }, half }, std::sqrt(MulAdd(half.z, half.z, MulAdd(half.x, half.x, half.y * half.y))) };
+        }
+        Extremes BoxIn(const Members& box, const Matrix& place)
+        {
+            Extremes all;
+            all.low = box.Get<Vector>(u"Min"), all.high = box.Get<Vector>(u"Max"), all.any = box.Get<uint8_t>(u"IsValid") != 0;
+            return all.In(place);
+        }
+    }
+    MeshBounds MeasureBox(const Members& box, const Matrix& place) { return Around(BoxIn(box, place)); }
+
     MeshBounds MeasureEffect(ScriptMachine& m, const EngineState& state, ScriptObject& c) // 828AA7E0
     {
         ScriptObject* system = TemplateOf(m, c);
         Extremes all;
         if (system && Field<bool>(m, *system, u"bUseFixedRelativeBoundingBox"))
-        {
-            const Members box = Inside(m, *system, u"FixedRelativeBoundingBox");
-            all.low = box.Get<Vector>(u"Min"), all.high = box.Get<Vector>(u"Max"), all.any = box.Get<uint8_t>(u"IsValid") != 0;
-            all = all.In(Field<Matrix>(m, c, u"LocalToWorld"));
-        }
+            all = BoxIn(Inside(m, *system, u"FixedRelativeBoundingBox"), Field<Matrix>(m, c, u"LocalToWorld"));
         else
         {
             all.Add(PlaceOf(m, c));
@@ -660,8 +672,7 @@ namespace Native
             const Vector more = (all.high - all.low) * 0.5f * 0.1f;
             all.low = all.low - more, all.high = { more.x + all.high.x, more.y + all.high.y, more.z + all.high.z };
         }
-        const Vector half = (all.high - all.low) * 0.5f;
-        return { { { half.x + all.low.x, half.y + all.low.y, half.z + all.low.z }, half }, std::sqrt(MulAdd(half.z, half.z, MulAdd(half.x, half.x, half.y * half.y))) };
+        return Around(all);
     }
 
     // The pool

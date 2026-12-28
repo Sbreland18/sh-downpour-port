@@ -3108,7 +3108,7 @@ functions = [
 
 [[subsystem]]
 name = "Places where things appear"
-state = "partial" # lamps and radios, the pages of the diary, what happens when a level starts or is loaded
+state = "partial" # the pages of the diary, what happens when a level starts or is loaded
 files = ["engine/pickup_places.cpp"]
 test = "native_pickup_places"
 functions = [
@@ -3121,6 +3121,23 @@ functions = [
     "82C35710", "82C35818", "82C36058", # on and off
     "82B85328", "82B853E8", # the same for scripts
     "82BFD5E8", "82BFD670", "82B11268", "82B93250", # steps of event graphs: always, or only for somebody who has too few
+]
+
+[[subsystem]]
+name = "Lamps, lighter, recorder and radio"
+state = "partial" # a lamp on a weapon, what UV light brings out, a recorder that somebody aims, people who hide sounds
+files = ["engine/lamps.cpp", "engine/recorders.cpp"]
+test = "native_gadgets"
+functions = [
+    "8230EFF8", "82AFB998", "82AFDFD0", "82AFFEB8", "82AFFED0", "82AFFEE8", "82B00148", "82B01A18",
+    "82B01E68", "82B01F38", "82B02110", "82B02128", "82B022D0", "82B024D8", "82B02598", "82B02DB0",
+    "82B02F78", "82B03388", "82B03470", "82B036A0", "82B03718", "82B03768", "82B037A0", "82B037C8",
+    "82B038B8", "82B038E0", "82B03930", "82B03AC8", "82B03EF8", "82B04500", "82B04630", "82B046C8",
+    "82B047A0", "82B047D8", "82B04830", "82B04930", "82B04A60", "82B04C50", "82B04D70", "82B04D98",
+    "82B04DC8", "82B04E20", "82B04E30", "82B04EF0", "82B05000", "82B05148", "82B051F0", "82B05260",
+    "82B052D0", "82B05328", "82B056D8", "82B057C0", "82B058E0", "82B05980", "82B05AA8", "82B05D90",
+    "82B05FC8", "82B06078", "82B060F0", "82B06138", "82B0DD40", "82B0E800", "82B0F000", "82B2C790",
+    "82B2CD00", "82B2CDB0", "82BB2BB8", "82C25728", "82C25818", "82C4C550", "82C4C560",
 ]
 
 [[subsystem]]

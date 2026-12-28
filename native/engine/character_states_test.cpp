@@ -345,8 +345,11 @@ namespace
                 Expect(off && aims && type == 0, "a thing that is on");
                 point.Get<ScriptObject*>(u"m_Item") = nullptr, update();
                 Expect(!aims, "with empty hands nobody aims");
-                point.Get<ScriptObject*>(u"m_Item") = &make(u"SHGame.SHInventory_GadgetFlashUV");
-                Expect(fails(update, "a lamp can be aimed"), "lamps are refused");
+                ScriptObject& torch = make(u"SHGame.SHInventory_GadgetFlashUV");
+                point.Get<ScriptObject*>(u"m_Item") = &torch, update();
+                const bool dark = !aims;
+                yes(torch, u"m_Enabled") = true, update();
+                Expect(dark && aims, "a lamp is held up while it is on");
             }
         }
 
@@ -1301,7 +1304,9 @@ namespace
                 Taker t = taker(u"SHGame.PawnActionSwitchFlashLight", u"Axe", true);
                 Person& p = *t.a.p;
                 ScriptObject &lamp = thing_called(u"Pipe", u"SHGame.SHInventory_Gadget"), &action = make(u"SHGame.PawnActionSwitchFlashLight");
-                Expect(fails([&] { ask(p, action); }, "a lamp that somebody switches"), "switching a lamp is not written yet");
+                yes(lamp, u"m_Enabled") = shines, holds(t) = &lamp, yes(*t.state, u"bFlashlightInHand") = true, finished(t) = false;
+                ask(p, action);
+                Expect(!yes(*t.state, u"bFlashlightInHand") && finished(t), "somebody without a lamp in the hand need not wait");
                 in(*p.arms, u"m_ActiveState") = nullptr, in(*p.arms, u"m_TransitionState") = t.state, in(*p.arms, u"m_PendingState") = t.a.idle, in(*p.arms, u"m_ActiveAction") = &action, ResizeArray(ElementOf(machine, *p.arms, u"m_ActionQueue"), list(*p.arms, u"m_ActionQueue"), 0);
                 yes(*t.state, u"bFlashlightInHand") = true, yes(lamp, u"m_Enabled") = shines, holds(t) = &lamp, finished(t) = false;
                 float& up = at(*p.aims, u"Children", 0).Get<float>(u"Weight");

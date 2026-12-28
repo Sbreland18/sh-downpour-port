@@ -1,4 +1,5 @@
 #include "thinking.h"
+#include "ai_orders.h"
 #include "level_steps.h"
 #include "sequences.h"
 
@@ -642,6 +643,21 @@ namespace Native
     }
 
     bool AreSame(ScriptMachine& m, ScriptObject& a, ScriptObject* b) { return b && IsSame(m, a, The(m, b)) && IsSame(m, *b, a); }
+
+    bool IsEnemyOf(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& other)
+    {
+        ScriptObject* const mind = TakesOrders(m, &person);
+        ScriptObject* const brain = mind ? m.Use(Field<ScriptObject*>(m, *mind, u"m_BrainWrapper")) : nullptr;
+        if (!brain)
+            return false;
+        ScriptObject& memory = The(m, As(m, ServiceOf(m, Needed(m, *brain, u"m_Services"), u"Memory"), u"SHGameAI.SHAIServiceMemory"));
+        ScriptObject& agent = The(m, As(m, AgentOf(m, state, &other), u"SHGameAI.AIAgentPawn"));
+        const ScriptArray& all = Field<ScriptArray>(m, memory, u"m_MyEnemies");
+        for (int32_t i = 0; i < all.count; i++)
+            if (AreSame(m, agent, At(all, i)))
+                return true;
+        return false;
+    }
 
     void Finish(ScriptMachine& m, EngineState& state, ScriptObject& thought)
     {

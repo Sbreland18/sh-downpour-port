@@ -6,6 +6,14 @@
 
 namespace Native
 {
+    // 825CC808: where the player's picture is seen from
+    struct Viewpoint
+    {
+        Vector at;
+        Rotator turn;
+    };
+    Viewpoint ViewpointOf(ScriptMachine& m, ScriptObject& controller);
+
     void UpdateReach(ScriptMachine& m, EngineState& state, ScriptObject& reach); // 82B12EC8
 
     // 82A5A508: a whole number among the settings of whoever plays first; -1 if there is none

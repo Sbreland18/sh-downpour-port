@@ -23,7 +23,7 @@ add_library(DownpourNative STATIC
     engine/ik_skeletons.cpp
     engine/tree_copies.cpp
     engine/bone_meshes.cpp engine/faces.cpp engine/face_meshes.cpp
-    engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/blows.cpp engine/blow_hits.cpp engine/weapon_breaks.cpp engine/surfaces.cpp engine/hand_attacks.cpp engine/shots.cpp engine/marks.cpp engine/pickups.cpp engine/pickup_places.cpp engine/player_animations.cpp
+    engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/lamps.cpp engine/recorders.cpp engine/blows.cpp engine/blow_hits.cpp engine/weapon_breaks.cpp engine/surfaces.cpp engine/hand_attacks.cpp engine/shots.cpp engine/marks.cpp engine/pickups.cpp engine/pickup_places.cpp engine/player_animations.cpp
     engine/particle_numbers.cpp engine/particle_rules.cpp engine/particle_emitters.cpp engine/particle_systems.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
@@ -242,6 +242,9 @@ add_test(NAME native_pickups COMMAND NativePickupsTest)
 add_executable(NativePickupPlacesTest engine/pickup_places_test.cpp)
 target_link_libraries(NativePickupPlacesTest PRIVATE DownpourNative)
 add_test(NAME native_pickup_places COMMAND NativePickupPlacesTest)
+add_executable(NativeGadgetsTest engine/gadgets_test.cpp)
+target_link_libraries(NativeGadgetsTest PRIVATE DownpourNative)
+add_test(NAME native_gadgets COMMAND NativeGadgetsTest)
 add_executable(NativeWeaponBreaksTest engine/weapon_breaks_test.cpp)
 target_link_libraries(NativeWeaponBreaksTest PRIVATE DownpourNative)
 add_test(NAME native_weapon_breaks COMMAND NativeWeaponBreaksTest)
@@ -287,6 +290,6 @@ if(NOT DOWNPOUR_HOST_ONLY AND TARGET DownpourRecompLib)
         add_test(NAME native_layouts COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/check_layouts.py" $<TARGET_FILE:NativePackageList>
             "${DOWNPOUR_SOURCE_ROOT}/downpour/game" "${CMAKE_CURRENT_BINARY_DIR}/layouts.mem" $<TARGET_FILE:DownpourHeadless>
             "${DOWNPOUR_SOURCE_ROOT}/downpour/default_unpacked.xex" $<$<TARGET_EXISTS:NativeScriptTest>:$<TARGET_FILE:NativeScriptTest>>)
-        set_tests_properties(native_layouts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 PROCESSORS 8)
+        set_tests_properties(native_layouts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 PROCESSORS 8) # 344 s measured while the PC was busy
     endif()
 endif()

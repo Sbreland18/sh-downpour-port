@@ -6,6 +6,7 @@
 #include "animation_stages.h"
 #include "animations.h"
 #include "components.h"
+#include "gadgets.h"
 #include "level_steps.h"
 #include "pawn_moves.h"
 #include "player_camera.h"
@@ -1384,10 +1385,8 @@ namespace Native
                     throw ScriptError("a weapon without a description");
                 return Inside(m, *what, u"m_XFire").Get<bool>(u"m_Allowed");
             }
-            if (cls == u"SHGame.SHInventory_Gadget" || cls == u"SHGame.SHInventory_GadgetRecorder" || cls == u"SHGame.SHInventory_GadgetWalkieTalkie") // 82B0E7F0
-                return Field<bool>(m, item, u"m_Enabled");
-            if (Is(m, item, u"SHGame.SHInventory_Gadget") || Is(m, item, u"SHGame.SHInventory_WeaponFlashlight"))
-                throw NotWritten("whether a lamp can be aimed");
+            if (IsGadget(m, item))
+                return IsGadgetOn(m, item);
             return false; // 82882AD0
         }
     }

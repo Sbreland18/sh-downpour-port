@@ -537,11 +537,11 @@ namespace
             hidden(held_one) = true, says(u"Else"), says(u"ShowHolsteredItems");
             Expect(hides && !hidden(away) && hidden(held_one), "what is in a holster is hidden and shown");
             yes(lamp, u"m_InHolster") = true;
-            const bool lit = fails([&] { says(u"HideHolsteredItems"); }, "a light in a holster");
+            const bool lit = fails([&] { says(u"HideHolsteredItems"); }, "a lamp on a weapon");
             yes(lamp, u"m_InHolster") = false, in(away, u"m_Mesh") = nullptr;
-            const bool unseen = fails([&] { says(u"HideHolsteredItems"); }, "cannot be seen");
+            const bool unseen = fails([&] { says(u"HideHolsteredItems"); }, "without something that it needs");
             more(bag, u"m_Slots");
-            Expect(lit && unseen && fails([&] { says(u"HideHolsteredItems"); }, "with nothing") && fails([&] { says(u"PlayerKilledByShade"); }, "going slower"), "lights are not there yet");
+            Expect(lit && unseen && fails([&] { says(u"HideHolsteredItems"); }, "with nothing") && fails([&] { says(u"PlayerKilledByShade"); }, "going slower"), "nor a lamp on a weapon, and nothing without a shape");
             in(*p.mesh, u"Owner") = nullptr, says(u"HideHolsteredItems");
         }
 

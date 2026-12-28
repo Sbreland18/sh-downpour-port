@@ -239,6 +239,20 @@ namespace Native
         std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>> marks_on; // of a component: the marks that lie on it (PrimitiveComponent.DecalList)
         int32_t marks_made = 10000; // counts the marks, so that a newer one lies on top. 0x8374560C
         std::unordered_map<const ScriptObject*, std::map<ScriptName, int32_t>> counted; // of an SHGame.SHPawn: how often each statistic counted it (m_Statistics)
+        // Of all lamps and flames together: how they flicker (0x837CFC18 to 0x837D2050), and how the player's lamp follows a quick turn (0x837CFC0C to 0x837CFC14)
+        struct Flicker
+        {
+            float since = 0.0f; // the last change, in seconds
+            uint32_t count = 0;
+            std::optional<float> range; // set once
+        } lamp_flicker, flame_flicker;
+        struct LampTurn
+        {
+            bool turns = false;
+            int32_t last = 0; // yaw
+            float time = 0.0f;
+        } lamp_turn;
+        bool lamp_was_on = false; // when a script switched the player's lamp off. 837CFC40
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };
 

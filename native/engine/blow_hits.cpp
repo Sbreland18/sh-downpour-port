@@ -14,6 +14,7 @@
 #include "sequences.h"
 #include "sounds.h"
 #include "surfaces.h"
+#include "thinking.h"
 #include "weapon_breaks.h"
 #include "world_checks.h"
 
@@ -94,8 +95,8 @@ namespace Native
         // 82C19378: whether a line from somebody meets a person. `wards`: they block, and look that way.
         bool Meets(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& by, const Vector& start, const Vector& end, float extent, bool& wards, LineHit& hit)
         {
-            if (ScriptObject* const mind = Is(m, by, u"SHGame.SHPawn") ? m.Use(Field<ScriptObject*>(m, by, u"Controller")) : nullptr; mind && Is(m, *mind, u"SHGame.SHAIController"))
-                throw NotWritten("whom somebody without a player may hit"); // function 1416, 82C18A00
+            if (ScriptObject* const mind = Is(m, by, u"SHGame.SHPawn") ? m.Use(Field<ScriptObject*>(m, by, u"Controller")) : nullptr; mind && Is(m, *mind, u"SHGame.SHAIController") && !IsEnemyOf(m, state, person, by))
+                return false;
             constexpr uint32_t kBlocks = 2, kWithoutParts = 11; // of m_PawnState
             wards = false, hit.time = 1.0f;
             if (HasPawnState(m, person, kBlocks))

@@ -615,7 +615,7 @@ int main()
             Expect(refused([&] { wanted({ u"Axe" }, false, false); }) == Refusal::Script, "a person without a bag");
             ScriptObject& lamp = make(u"SHGame.SHInventory_GadgetFlashUV");
             one_more(bag, u"m_Slots").Get<ScriptObject*>(u"m_Item") = &lamp;
-            Expect(refused([&] { level(show, 0x82BFD7F8); }) == Refusal::NotWritten, "a lamp is not written");
+            Expect(refused([&] { level(show, 0x82BFD7F8); }) == Refusal::Script, "a lamp needs its parts");
         }
         // Rooms
         {

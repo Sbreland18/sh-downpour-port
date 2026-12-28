@@ -43,6 +43,7 @@
 #include "hands.h"
 #include "fields.h"
 #include "frame.h"
+#include "gadgets.h"
 #include "level_steps.h"
 #include "light_environments.h"
 #include "map_marks.h"
@@ -130,9 +131,13 @@ namespace { std::vector<uint32_t> g_new_objects; } // that the original makes, i
 extern "C" void __imp__sub_82869BC8(PPCContext&, uint8_t*);
 PPC_FUNC(sub_82374580)
 {
+    const size_t place = g_new_objects.size(); // before those that it makes for itself
+    g_new_objects.push_back(0);
     __imp__sub_82374580(ctx, base);
     if (ctx.r3.u32)
-        g_new_objects.push_back(ctx.r3.u32);
+        g_new_objects[place] = ctx.r3.u32;
+    else
+        g_new_objects.erase(g_new_objects.begin() + std::ptrdiff_t(place));
 }
 // PhysX's NxActor::moveGlobalPose (52 bytes into its table): where the original leads its bodies, by the actor
 namespace { std::map<uint32_t, std::array<float, 12>> g_led; }
@@ -2172,6 +2177,14 @@ namespace
             std::vector<ScriptObject*> made;
             for (const ScriptObject& o : m_world.Made())
                 made.push_back(const_cast<ScriptObject*>(&o));
+            for (size_t i = 0; i < made.size() && i < g_new_objects.size(); i++)
+                if (const std::string theirs = Plain(GuestPath(Read32(g_new_objects[i] + 52))), own = Plain(m_program.Path(made[i]->type->id)); made[i]->type && theirs != own)
+                {
+                    if (m_list)
+                        for (size_t k = 0; k < made.size() || k < g_new_objects.size(); k++)
+                            std::printf("    %zu: %s | %s\n", k, k < g_new_objects.size() ? Plain(GuestPath(g_new_objects[k])).c_str() : "", k < made.size() ? Plain(made[k]->path).c_str() : "");
+                    return "number " + std::to_string(i) + " is " + theirs + " in " + Plain(GuestPath(Read32(g_new_objects[i] + 40))) + ", native " + own;
+                }
             for (size_t i = 0; i < made.size() && i < g_new_objects.size(); i++)
             {
                 m_to_native[g_new_objects[i]] = made[i];
@@ -9591,6 +9604,41 @@ namespace
                 if (ScriptObject* bag = player ? As<ScriptObject*>(now(*player, u"m_InventoryManager")) : nullptr; bag && !things.empty())
                     As<ScriptObject*>(set(*bag, u"m_Hidden")) = Pick(2) ? things[Pick(uint32_t(things.size()))] : nullptr;
             }
+            if (step == "SeqAct_AddInventory_Gadget")
+            {
+                // Mostly one that has a mark for the light on it
+                std::vector<ScriptObject*> definitions, fitting, classes;
+                for (ScriptObject* one : m_live[m_program.Find(u"SHGame.SHInventoryDef")])
+                    if (m_to_guest.contains(one) && !m_world.IsClassDefault(*one))
+                    {
+                        definitions.push_back(one);
+                        if (Plain(one->path).find("lashlight") != std::string::npos)
+                            fitting.push_back(one);
+                    }
+                for (const char16_t* one : { u"SHGame.SHInventory_Gadget", u"SHGame.SHInventory_GadgetFlashUV", u"SHGame.SHInventory_GadgetFlashlight", u"SHGame.SHInventory_GadgetUVLight", u"SHGame.SHInventory_GadgetLighter",
+                                             u"SHGame.SHInventory_GadgetRecorder", u"SHGame.SHInventory_GadgetWalkieTalkie" })
+                    if (const Native::DefinitionId id = m_program.Find(one))
+                        if (ScriptObject* const cls = m_world.Refer(id.package, id.object); m_to_guest.contains(cls))
+                            classes.push_back(cls);
+                ScriptObject* const definition = fitting.empty() || Pick(4) == 0 ? definitions.empty() ? nullptr : definitions[Pick(uint32_t(definitions.size()))] : fitting[Pick(uint32_t(fitting.size()))];
+                const Native::Members data(m_machine, Native::Inside(m_machine, op, u"m_Data").Type(), set(op, u"m_Data"));
+                data.Get<ScriptObject*>(u"m_ItemDef") = definition, data.Get<ScriptObject*>(u"m_GadgetClass") = classes.empty() ? nullptr : classes[Pick(uint32_t(classes.size()))];
+                if (definition && Pick(4))
+                    As<ScriptObject*>(Native::Members(m_machine, Native::Inside(m_machine, *definition, u"m_Desc").Type(), set(*definition, u"m_Desc", true)).Data() + of(Native::Inside(m_machine, *definition, u"m_Desc").Type(), u"m_Picture").offset) = nullptr;
+                if (player)
+                {
+                    As<Native::Vector>(set(*player, u"Velocity")) = { float(Pick(300)), float(Pick(300)), 0.0f };
+                    As<int32_t>(set(*player, u"Health")) = int32_t(1 + Pick(100));
+                    ScriptObject* const heard = live(u"SHGame.WalkieTalkieTarget");
+                    if (heard && m_engine.entities)
+                    {
+                        const Native::Vector at = As<Native::Vector>(now(*player, u"Location"));
+                        const auto away = [&] { return float(Pick(2000)) - 1000.0f; };
+                        As<Native::Vector>(set(*heard, u"Location")) = { at.x + away(), at.y + away(), at.z + away() };
+                        As<bool>(set(*heard, u"m_IsEnabled")) = Pick(4) != 0;
+                    }
+                }
+            }
             if (step == "SeqAct_GetCurrAmmo")
                 *set(op, u"m_GunType") = std::byte(Pick(5));
             if (step == "SeqAct_GetCurrInventory")
@@ -10283,6 +10331,7 @@ namespace
                             As<int32_t>(member(v, to, 0, u"InputLinkIdx").second) = i % count;
                             As<float>(member(outputs, at_outputs, i, u"ActivateDelay").second) = 1000.0f + 10.0f * float(i);
                         }
+                    const std::vector<GadgetWork> work = cls.ends_with("SeqAct_AddInventory_Gadget") ? PlanGadgetWork() : std::vector<GadgetWork>{};
                     const auto native = [&] {
                         m_engine.cameras.clear();
                         m_machine.Use(op), m_machine.Use(graph), m_machine.Use(info);
@@ -10304,6 +10353,7 @@ namespace
                             As<float>(info->data + variable(*info->type, u"TimeSeconds")->offset) += seconds;
                             Native::UpdateSequence(m_machine, m_engine, *graph, seconds);
                         }
+                        WorkGadgetNatively(work, *info);
                     };
                     const auto original = [&] {
                         const uint32_t at = m_to_guest.at(op), g = m_to_guest.at(graph), time = m_to_guest.at(info) + 916, next = Allocate(64);
@@ -10325,7 +10375,7 @@ namespace
                             ctx.f1.f64 = seconds;
                             failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(g) + 380)));
                         }
-                        return failed;
+                        return failed ? failed : WorkGadgetOfOriginal(work, m_to_guest.at(info));
                     };
                     std::string why;
                     m_unset_four = u"SHGame.PlayerAnimCache.m_AnimSetRecords"; // in no order
@@ -10342,6 +10392,126 @@ namespace
             }
         }
 
+
+        // What is done with a gadget that a step has made: its functions, by their places in its table
+        struct GadgetWork
+        {
+            uint32_t function = 0; // 0: the camera turns
+            int32_t a = 0, b = 0;
+            float seconds = 0.0f;
+        };
+        std::string m_gadget_answers[2];
+        std::vector<GadgetWork> PlanGadgetWork()
+        {
+            std::vector<GadgetWork> work;
+            for (uint32_t i = Pick(24); i-- > 0;)
+            {
+                GadgetWork one{ 320, 0, 0, Pick(3) ? 0.033f : 0.4f };
+                if (Pick(3) == 0)
+                {
+                    static constexpr uint32_t kPlain[] = { 284, 328, 332, 336, 340, 340, 360, 364, 292, 0, 0, 1512, 1512 }, kLamp[] = { 380, 384, 408, 408, 412 };
+                    one = { Pick(3) ? kPlain[Pick(uint32_t(std::size(kPlain)))] : kLamp[Pick(uint32_t(std::size(kLamp)))], int32_t(Pick(2)), int32_t(Pick(2)), 0.0f };
+                    if (one.function == 408)
+                        one.seconds = float(1 + Pick(10)) * 0.1f, one.a = int32_t(10 + Pick(30));
+                    if (one.function == 1512) // of who has it
+                        one.a = int32_t(Pick(3));
+                    if (one.function == 0)
+                        one.a = int32_t(Pick(65536)), one.b = int32_t(Pick(8000)) - 4000;
+                }
+                work.push_back(one);
+            }
+            return work;
+        }
+        ScriptObject* PlayerCamera()
+        {
+            for (const auto& [at, o] : m_by_address)
+                if (m_program.IsA(o->type->id, m_program.Find(u"SHGame.SHPlayerCamera")) && !m_world.IsClassDefault(*o))
+                    return o;
+            return nullptr;
+        }
+        void WorkGadgetNatively(const std::vector<GadgetWork>& work, ScriptObject& info)
+        {
+            m_gadget_answers[0].clear(), m_gadget_answers[1].clear();
+            ScriptObject* made = nullptr;
+            for (const ScriptObject& o : m_world.Made())
+                if (o.type && m_program.IsA(o.type->id, m_program.Find(u"SHGame.SHInventory_Gadget")))
+                    made = const_cast<ScriptObject*>(&o);
+            if (!made)
+                return;
+            ScriptObject& item = *made;
+            const bool lamp = m_program.IsA(item.type->id, m_program.Find(u"SHGame.SHInventory_GadgetFlashUV"));
+            for (const GadgetWork& w : work)
+                switch (w.function)
+                {
+                case 0:
+                    if (ScriptObject* const camera = PlayerCamera())
+                        Native::Field<Native::Rotator>(m_machine, *m_machine.Use(camera), u"Rotation") = { w.b, w.a, 0 };
+                    break;
+                case 284: Native::ShowItem(m_machine, m_engine, item, w.a); break;
+                case 292: m_gadget_answers[1] += Native::IsGadgetOn(m_machine, item) ? '1' : '0'; break;
+                case 320:
+                    Native::Field<float>(m_machine, *m_machine.Use(&info), u"RealTimeSeconds") += w.seconds;
+                    Native::TickGadget(m_machine, m_engine, item, w.seconds);
+                    break;
+                case 328: Native::MoveItem(m_machine, m_engine, item, Native::Goes::Down); break;
+                case 332: Native::MoveItem(m_machine, m_engine, item, Native::Goes::Hand, w.a); break;
+                case 336: Native::MoveItem(m_machine, m_engine, item, Native::Goes::Bag, -1, w.a); break;
+                case 340: Native::UseGadget(m_machine, m_engine, item); break;
+                case 360:
+                case 364: Native::SwitchGadget(m_machine, m_engine, item, w.function == 360); break;
+                case 380: lamp ? Native::ToggleLamp(m_machine, m_engine, item, w.a) : void(); break;
+                case 384: lamp ? Native::SwitchLamp(m_machine, m_engine, item, w.a, w.b) : void(); break;
+                case 408: lamp ? Native::StartFlicker(m_machine, item, w.seconds, w.a) : void(); break;
+                case 412: lamp ? Native::StopFlicker(m_machine, item) : void(); break;
+                case 1512:
+                    if (ScriptObject* const owner = m_machine.Use(Native::Field<ScriptObject*>(m_machine, item, u"m_Owner")); owner && m_program.IsA(owner->type->id, m_program.Find(u"SHGame.SHPlayerPawn")))
+                        m_gadget_answers[1] += Native::SwitchLampOf(m_machine, m_engine, *owner, uint8_t(w.a)) ? 'h' : 'b';
+                    break;
+                }
+        }
+        uint32_t WorkGadgetOfOriginal(const std::vector<GadgetWork>& work, uint32_t info)
+        {
+            uint32_t item = 0;
+            for (const uint32_t o : g_new_objects)
+                if (const Native::DefinitionId cls = m_program.FindObject(Folded(GuestPath(Read32(o + 52)))); cls && m_program.IsA(cls, m_program.Find(u"SHGame.SHInventory_Gadget")))
+                    item = o;
+            if (!item)
+                return 0;
+            const bool lamp = m_program.IsA(m_program.FindObject(Folded(GuestPath(Read32(item + 52)))), m_program.Find(u"SHGame.SHInventory_GadgetFlashUV"));
+            for (const GadgetWork& w : work)
+            {
+                if (!w.function)
+                {
+                    if (ScriptObject* const camera = PlayerCamera())
+                        for (uint32_t i = 0; i < 3; i++)
+                            Write32(m_to_guest.at(camera) + 96 + 4 * i, uint32_t(i == 0 ? w.b : i == 1 ? w.a : 0));
+                    continue;
+                }
+                if (w.function == 1512)
+                {
+                    const uint32_t owner = Read32(item + 60);
+                    if (!owner || !m_program.IsA(m_program.FindObject(Folded(GuestPath(Read32(owner + 52)))), m_program.Find(u"SHGame.SHPlayerPawn")))
+                        continue;
+                    PPCContext& ctx = NewContext();
+                    ctx.r3.u64 = owner, ctx.r4.u64 = uint32_t(w.a);
+                    if (const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(owner) + w.function))))
+                        return failed;
+                    m_gadget_answers[0] += ctx.r3.u32 ? 'h' : 'b';
+                    continue;
+                }
+                if (w.function >= 380 && !lamp)
+                    continue;
+                if (w.function == 320)
+                    Write32(info + 920, std::bit_cast<uint32_t>(std::bit_cast<float>(Read32(info + 920)) + w.seconds));
+                PPCContext& ctx = NewContext();
+                ctx.r3.u64 = item, ctx.r4.u64 = uint32_t(w.a), ctx.r5.u64 = uint32_t(w.function == 408 ? w.a : w.b), ctx.f1.f64 = w.seconds;
+                if (const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(item) + w.function))))
+                    return failed;
+                if (w.function == 292)
+                    m_gadget_answers[0] += (ctx.r3.u32 & 0xFF) ? '1' : '0';
+            }
+            return 0;
+        }
 
         // The sets of animations that the game keeps are in no order that means something: the original's follows the numbers of their names.
         void CompareAnimSets(const Differ& differ)
@@ -10410,6 +10580,7 @@ namespace
             CountNamesAgain(); // what the comparison made before the first run
             constexpr uint32_t kNearPlane = 0x837374F4; // -31885:29940
             m_engine.near_plane = std::bit_cast<float>(Read32(kNearPlane));
+            m_engine.lamp_flicker = m_engine.flame_flicker = {}, m_engine.lamp_turn = {}, m_engine.lamp_was_on = false; // as in the memory files
             m_engine.seen = [this](ScriptObject& mesh) {
                 if (!m_to_guest.contains(&mesh))
                     return Native::EngineState::Seen{};
@@ -10470,6 +10641,23 @@ namespace
                     differ("how close to the eye things are drawn", std::to_string(near_plane), std::to_string(m_engine.near_plane));
                 if (const std::string counts = PairNewObjects(); !counts.empty())
                     differ_at("new objects: " + counts);
+                const auto same_number = [&](const char* what, uint32_t at, float native) {
+                    if (const float theirs = std::bit_cast<float>(Read32(at)); theirs != native)
+                        differ(what, std::format("{:a}", theirs), std::format("{:a}", native));
+                };
+                const auto same_flicker = [&](const char* what, uint32_t at, uint32_t range, const Native::EngineState::Flicker& own) {
+                    same_number(what, at, own.since), same_number(what, range, own.range.value_or(0.0f));
+                    if (Read32(at + 4) != own.count)
+                        differ(what, std::to_string(Read32(at + 4)), std::to_string(own.count));
+                };
+                same_flicker("how lamps flicker", 0x837CFC18, 0x837D2048, m_engine.lamp_flicker), same_flicker("how flames flicker", 0x837CFC20, 0x837D2040, m_engine.flame_flicker);
+                same_number("how long the lamp turns", 0x837CFC0C, m_engine.lamp_turn.time);
+                if (int32_t(Read32(0x837CFC10)) != m_engine.lamp_turn.last || (Read32(0x837CFC14) != 0) != m_engine.lamp_turn.turns)
+                    differ("where the lamp turns", std::to_string(int32_t(Read32(0x837CFC10))), std::to_string(m_engine.lamp_turn.last));
+                if ((Read32(0x837CFC40) != 0) != m_engine.lamp_was_on)
+                    differ_at("whether the lamp was on");
+                if (m_gadget_answers[0] != m_gadget_answers[1])
+                    differ("whether it is on, each time", m_gadget_answers[0], m_gadget_answers[1]);
                 for (const ScriptObject& o : m_world.Made())
                     if (o.type)
                         m_made_actors += m_program.IsA(o.type->id, m_program.Find(u"Engine.Actor")), m_made_parts += m_program.IsA(o.type->id, m_program.Find(u"Core.Component"));
@@ -10796,6 +10984,10 @@ int main(int argc, char** argv)
         std::printf("crash %08lX at +%llX in %s\n", e->ExceptionRecord->ExceptionCode,
                     static_cast<unsigned long long>(reinterpret_cast<uint64_t>(e->ExceptionRecord->ExceptionAddress) - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr))),
                     g_running.c_str());
+        void* from[24];
+        for (USHORT i = 0, count = CaptureStackBackTrace(0, 24, from, nullptr); i < count; i++)
+            std::printf(" +%llX", static_cast<unsigned long long>(reinterpret_cast<uint64_t>(from[i]) - reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr))));
+        std::printf("\n");
         std::fflush(stdout);
         TerminateProcess(GetCurrentProcess(), 1);
         return EXCEPTION_EXECUTE_HANDLER;

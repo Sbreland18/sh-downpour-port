@@ -2,6 +2,7 @@
 
 #include "bone_meshes.h"
 #include "components.h"
+#include "gadgets.h"
 #include "game_turn.h"
 #include "pickups.h"
 #include "reach.h"
@@ -51,7 +52,7 @@ namespace Native
             {
                 ScriptObject* const thing = MakeGadget(m, state, &place, definition, one(u"m_ZGadgetClass"));
                 if (thing && Field<bool>(m, place, u"m_ZSpawnEnabled"))
-                    throw NotWritten("a gadget that is on when it appears"); // function 360
+                    SwitchGadget(m, state, *thing, true);
                 return thing;
             }
             if (Is(m, place, u"SHGame.SHPickupFactory_Medikit")) // 82C3A648

@@ -6,6 +6,7 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "gadgets.h"
 #include "doors.h"
 #include "hand_attacks.h"
 #include "hands.h"
@@ -134,17 +135,7 @@ namespace Native
                     throw ScriptError("a bag with nothing in one of its places");
                 if (!Field<bool>(m, *item, u"m_InHolster"))
                     continue;
-                for (const char16_t* cls : { u"SHGame.SHInventory_GadgetFlashUV", u"SHGame.SHInventory_GadgetFlashlight", u"SHGame.SHInventory_GadgetUVLight", u"SHGame.SHInventory_GadgetLighter", u"SHGame.SHInventory_WeaponFlashlight" }) // functions 284
-                    if (Is(m, *item, cls))
-                        throw NotWritten("a light in a holster that is hidden or shown");
-                ScriptObject* const mesh = Field<ScriptObject*>(m, *item, u"m_Mesh"); // 82AFFF28
-                if (!mesh)
-                    throw ScriptError("a thing in a holster that cannot be seen");
-                if (bool& hidden = Field<bool>(m, *mesh, u"HiddenGame"); hidden == shows)
-                {
-                    hidden = !shows;
-                    MarkComponent(m, engine, *mesh, Change::Everything);
-                }
+                ShowItem(m, engine, *item, shows);
             }
         }
 

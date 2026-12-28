@@ -1,6 +1,9 @@
 #include "level_steps.h"
 #include "sequences.h"
 
+#include <algorithm>
+#include <vector>
+
 namespace Native
 {
     namespace
@@ -26,6 +29,32 @@ namespace Native
         }
     }
 
+    std::optional<float> MaterialNumber(ScriptMachine& m, ScriptObject& material, ScriptName name)
+    {
+        std::vector<const ScriptObject*> seen;
+        for (ScriptObject* one = &material; m.Use(one);)
+        {
+            if (Steps::Is(m, *one, u"Engine.Material")) // 82408BE8
+            {
+                const ScriptArray& all = Field<ScriptArray>(m, *one, u"Expressions");
+                for (int32_t i = 0; i < all.count; i++)
+                    if (ScriptObject* value = Steps::As(m, Steps::At(all, i), u"Engine.MaterialExpressionScalarParameter"); value && Field<ScriptName>(m, *value, u"ParameterName") == name)
+                        return Field<float>(m, *value, u"DefaultValue");
+                return std::nullopt;
+            }
+            if (Steps::Is(m, *one, u"Engine.MaterialInstanceTimeVarying"))
+                throw NotWritten("a value of a material that changes with time");
+            if (!Steps::Is(m, *one, u"Engine.MaterialInstanceConstant") || std::find(seen.begin(), seen.end(), one) != seen.end()) // 82882AD0, 824228E0
+                return std::nullopt;
+            seen.push_back(one);
+            const ScriptArray& own = Field<ScriptArray>(m, *one, u"ScalarParameterValues");
+            for (int32_t i = 0; i < own.count; i++)
+                if (const Members value = InList(m, *one, u"ScalarParameterValues", own, i); value.Get<ScriptName>(u"ParameterName") == name)
+                    return value.Get<float>(u"ParameterValue");
+            one = Field<ScriptObject*>(m, *one, u"Parent");
+        }
+        return std::nullopt;
+    }
     void SetMaterialNumber(ScriptMachine& m, ScriptObject& material, ScriptName name, float value) { SetValue(m, material, u"ScalarParameterValues", name, value); }
     void SetMaterialColour(ScriptMachine& m, ScriptObject& material, ScriptName name, const std::array<float, 4>& value) { SetValue(m, material, u"VectorParameterValues", name, value); }
     void SetMaterialTexture(ScriptMachine& m, ScriptObject& material, ScriptName name, ScriptObject* value) { SetValue(m, material, u"TextureParameterValues", name, value); }

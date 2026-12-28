@@ -47,6 +47,7 @@ namespace Native
     bool RemoveQuickly(ScriptMachine& m, ScriptObject& from, const char16_t* list, const ScriptObject& what); // 823FD870: all that are it, the last one takes its place
     void SetLightEnvironment(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* light); // function 592: 828DB5B8
     void Hide(ScriptMachine& m, EngineState& state, ScriptObject& component, bool hidden);                        // function 580: 8244B990
+    void FillFlare(ScriptMachine& m, ScriptObject& flare, bool again); // 828E67E8: the materials of each part of a lens flare
     void AttachToActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject* c);
     // Function 284, 824AB558: its components are where it is now. With `later`, as long as the actors have their turns, only what something can
     // run into is there at once, and the rest when all have had them.
