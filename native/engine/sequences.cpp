@@ -907,6 +907,13 @@ namespace Native
             }
         }
 
+        void FireAll(ScriptMachine& m, ScriptObject& op) // 826D4858, if the step has not chosen itself
+        {
+            if (Field<bool>(m, op, u"bAutoActivateOutputLinks"))
+                for (int32_t i = 0; i < Outputs(m, op); i++)
+                    Fire(Output(m, op, i));
+        }
+
         // Function 388
         void Deactivated(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
@@ -914,13 +921,19 @@ namespace Native
             switch (own)
             {
             case kNothing: return;
-            case 0x82C09238: EndCamera(m, state, op); [[fallthrough]]; // StaticCamera, then as below
+            case 0x82C09238: EndCamera(m, state, op); return FireAll(m, op); // StaticCamera
+            case 0x82A5AC68: // ActivatePostProcess: one of its outputs says how it went
+            {
+                uint8_t& went = Field<uint8_t>(m, op, u"CurrentState");
+                if (went < 128)
+                    FireIf(m, op, went);
+                went = 0;
+                return FireAll(m, op);
+            }
+            case 0x82BFE8E8: FireIf(m, op, 0); return FireAll(m, op); // ModifyDynamicLightEnvironment, ToggleSceneRain and the like
             case 0: // 826D4858
             case 0x82C00350: // the same, for TogglePawn
-                if (Field<bool>(m, op, u"bAutoActivateOutputLinks"))
-                    for (int32_t i = 0; i < Outputs(m, op); i++)
-                        Fire(Output(m, op, i));
-                return;
+                return FireAll(m, op);
             case 0x826DA1F0: // Latent
             case 0x82C71F40: // the same, for WaitForLocalizedPackages
             {

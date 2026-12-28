@@ -160,6 +160,26 @@ namespace
                 Expect(real(man, u"RootMotionInterpCurrentTime") == 4 && delta(p).place == Vector{}, "but only for the person's own mesh");
             }
             {
+                // Somebody who shall turn
+                Moving s = somebody(0, 0, 1, step);
+                ScriptObject& man = *s.of->person;
+                ScriptObject& like = make(u"Engine.Pawn");
+                const auto turn = [&](const char16_t* n) -> Rotator& { return Field<Rotator>(machine, man, n); };
+                const auto wishes = [&](const Rotator& to, bool lock, bool unlocks, float time, bool as_usual) {
+                    turn(u"Rotation") = { 100, 65000, 0 }, turn(u"RotationRate") = { 1, 2, 3 };
+                    return WishRotation(machine, man, to, lock, unlocks, time, as_usual);
+                };
+                Expect(wishes({ 100, 65000, 0 }, false, true, 2, true) && !yes(man, u"bDesiredRotationSet") && !yes(man, u"bUnlockWhenReached") && turn(u"RotationRate") == Rotator{ 1, 2, 3 }, "who looks there already need not turn");
+                Expect(wishes({ 65636, 1000, -100 }, false, true, 2, true) && yes(man, u"bDesiredRotationSet") && yes(man, u"bUnlockWhenReached") && turn(u"DesiredRotation") == Rotator{ 100, 1000, 65436 } && turn(u"RotationRate") == Rotator{ 0, 768, -50 },
+                    "others turn the shorter way in the time that they have");
+                Expect(wishes({ 100, 65001, 2 }, false, false, 0, true) && !yes(man, u"bUnlockWhenReached") && turn(u"RotationRate") == Rotator{ 0, 1000, 2000 }, "or in a thousandth of a second");
+                man.object_template = &like, Field<Rotator>(machine, like, u"RotationRate") = { 7, 8, 9 };
+                Expect(wishes({ 1, 2, 3 }, false, false, -1, false) && turn(u"RotationRate") == Rotator{ 1, 2, 3 } && wishes({ 1, 2, 3 }, false, false, -1, true) && turn(u"RotationRate") == Rotator{ 7, 8, 9 }, "without a time, as fast as they did or as their kind does");
+                man.object_template = nullptr;
+                Expect(fails([&] { wishes({ 1, 2, 3 }, false, false, -1, true); }, "without a template"), "if it is known");
+                Expect(wishes({ 100, 65000, 0 }, true, true, 1, false) && yes(man, u"bDesiredRotationSet") && yes(man, u"bLockDesiredRotation") && !wishes({ 1, 2, 3 }, false, false, 1, false) && turn(u"DesiredRotation") == Rotator{ 100, 65000, 0 }, "a turn can be kept against others");
+            }
+            {
                 Moving s = somebody(0, 0, 1, { quarter, { 3, 4, 5 }, 1 });
                 in(*s.of->mesh, u"Owner") = nullptr, goes(s);
                 Expect(Near(delta(*s.of).place, { 96, 203, 305 }) && same(delta(*s.of).turn, quarter), "what belongs to nobody moves nobody");

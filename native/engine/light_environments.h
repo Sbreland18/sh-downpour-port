@@ -20,6 +20,8 @@ namespace Native
     void LeaveSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment);
     void TickSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment, float seconds);
 
+    void SwitchLight(ScriptMachine& m, EngineState& state, ScriptObject& environment, bool on); // 823FC1C0
+
     // All of it worked out anew. 823DEB58
     void RenewSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment, Surroundings& s);
     // The lights made from it, if they are not as good as the last ones. 823DF2D8

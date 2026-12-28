@@ -31,6 +31,7 @@ add_library(DownpourNative STATIC
     engine/speech.cpp
     engine/entities.cpp
     engine/level_steps.cpp
+    engine/game_steps.cpp
     engine/scene_steps.cpp
     engine/map_marks.cpp engine/static_cameras.cpp engine/doors.cpp
     engine/camera_turns.cpp engine/character_acts.cpp engine/character_hands.cpp
@@ -232,6 +233,9 @@ add_test(NAME native_hands COMMAND NativeHandsTest)
 add_executable(NativeHandAttacksTest engine/hand_attacks_test.cpp)
 target_link_libraries(NativeHandAttacksTest PRIVATE DownpourNative)
 add_test(NAME native_hand_attacks COMMAND NativeHandAttacksTest)
+add_executable(NativeGameStepsTest engine/game_steps_test.cpp)
+target_link_libraries(NativeGameStepsTest PRIVATE DownpourNative)
+add_test(NAME native_game_steps COMMAND NativeGameStepsTest)
 add_executable(NativePickupsTest engine/pickups_test.cpp)
 target_link_libraries(NativePickupsTest PRIVATE DownpourNative)
 add_test(NAME native_pickups COMMAND NativePickupsTest)

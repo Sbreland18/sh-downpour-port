@@ -9407,6 +9407,250 @@ namespace
             }
         }
 
+        // What the steps of game_steps.cpp are about, so that they mostly find something to do
+        template <typename P, typename L, typename T> void VaryGameStep(ScriptObject& op, const std::string& path, const std::vector<ScriptObject*>& donors, const P& put_in, const L& live_of, const T& thing)
+        {
+            const std::string step = path.substr(path.rfind('.') + 1);
+            const auto of = [&](const Native::ObjectType& type, const char16_t* name) -> const ObjectVariable& { return *type.by_name.at({ m_world.Names().Index(name), 0 }); };
+            const auto set = [&](ScriptObject& o, const char16_t* name, bool keep = false) { return put_in(o, of(*o.type, name), keep); };
+            const auto now = [&](ScriptObject& o, const char16_t* name) { return o.data + of(*o.type, name).offset; };
+            const auto live = [&](const char16_t* cls) { return live_of(m_program.Find(cls)); };
+            const auto is = [&](ScriptObject* o, const char16_t* cls) { return o && m_program.IsA(o->type->id, m_program.Find(cls)); };
+            const auto part = [&](ScriptObject& o, const char16_t* list, std::byte* at, int32_t i, const char16_t* name) {
+                const ObjectVariable& element = *of(*o.type, list).element;
+                return As<ScriptArray>(at).data + size_t(i) * element.element_size + of(*element.structure, name).offset;
+            };
+            const auto length = [&](ScriptObject& o, const char16_t* list, std::byte* at, uint32_t count) {
+                Native::ResizeArray(*of(*o.type, list).element, As<ScriptArray>(at), int32_t(count));
+                return As<ScriptArray>(at).count;
+            };
+            const auto objects = [&](std::byte* at) { return reinterpret_cast<ScriptObject**>(As<ScriptArray>(at).data); };
+            const auto about = [&](const auto& what) { // what the step's own link brings
+                for (ScriptObject* donor : donors)
+                    if (donor->type->by_name.contains({ m_world.Names().Index(u"ObjValue"), 0 }))
+                        As<ScriptObject*>(set(*donor, u"ObjValue")) = what();
+            };
+            const auto one_of = [&](std::initializer_list<const char*> names) { return std::any_of(names.begin(), names.end(), [&](const char* n) { return step == n; }); };
+
+            ScriptObject* const player = live(u"SHGame.SHPlayerPawn");
+            const auto person = [&]() -> ScriptObject* {
+                ScriptObject* const who = Pick(3) ? player : live(u"SHGame.SHPawn");
+                return Pick(10) == 0 ? thing() : who && Pick(5) == 0 ? As<ScriptObject*>(now(*who, u"Controller")) : who;
+            };
+            if (one_of({ "SeqAct_RemoveInventory", "SeqAct_RemoveInventoryAll", "SeqAct_GetCurrAmmo", "SeqAct_GetCurrInventory", "SeqAct_DamageWeapon", "SeqAct_DealDamage", "SeqAct_ModifyDynamicLightEnvironment", "SeqAct_SetPawnMaterialScalarParameter",
+                    "SeqAct_SetPawnMaterialTextureParameter", "SeqAct_AttachToEvent" }))
+            {
+                about(person);
+                for (const char16_t* name : { u"m_Pawn", u"m_Target", u"Instigator" })
+                    if (op.type->by_name.contains({ m_world.Names().Index(name), 0 }))
+                        As<ScriptObject*>(set(op, name)) = person();
+            }
+
+            // Things in the player's bag and hands
+            std::vector<ScriptObject*> things;
+            for (const char16_t* cls : { u"SHGame.SHInventory", u"SHGame.SHInventory_Weapon", u"SHGame.SHInventory_Ammo" })
+                for (ScriptObject* o : m_live[m_program.Find(cls)])
+                    if (m_to_guest.contains(o) && As<ScriptObject*>(now(*o, u"m_Definition")) && (!is(o, u"SHGame.SHInventory_Weapon") || As<ScriptObject*>(now(*o, u"m_WeaponSpec"))))
+                        things.push_back(o);
+            const auto id_of = [&](ScriptObject& definition) {
+                const ObjectVariable& data = of(*definition.type, u"m_Data");
+                return As<std::u16string>(definition.data + data.offset + of(*data.structure, u"m_ID").offset);
+            };
+            const auto any_id = [&]() -> std::u16string { return things.empty() || Pick(5) == 0 ? u"Nothing" : id_of(*As<ScriptObject*>(now(*things[Pick(uint32_t(things.size()))], u"m_Definition"))); };
+            const bool carried = one_of({ "SeqAct_RemoveInventory", "SeqAct_RemoveInventoryAll", "SeqAct_GetCurrAmmo", "SeqAct_GetCurrInventory", "SeqAct_DamageWeapon", "SeqCond_IsItemInVolume" });
+            if (carried && player && !things.empty())
+            {
+                if (ScriptObject* bag = As<ScriptObject*>(now(*player, u"m_InventoryManager")); bag && Pick(4))
+                {
+                    std::byte* const slots = set(*bag, u"m_Slots");
+                    std::shuffle(things.begin(), things.end(), m_random);
+                    const int32_t count = length(*bag, u"m_Slots", slots, Pick(uint32_t(std::min<size_t>(things.size(), 6)) + 1));
+                    for (int32_t i = 0; i < count; i++)
+                        As<ScriptObject*>(part(*bag, u"m_Slots", slots, i, u"m_Item")) = things[size_t(i)], As<int32_t>(part(*bag, u"m_Slots", slots, i, u"m_Amount")) = 1 + int32_t(Pick(9));
+                    for (int32_t i = 0; i < count; i++)
+                        if (is(things[size_t(i)], u"SHGame.SHInventory_Weapon"))
+                            As<int32_t>(set(*things[size_t(i)], u"m_Ammo")) = int32_t(Pick(7));
+                }
+                if (ScriptObject* hands = As<ScriptObject*>(now(*player, u"m_InventoryController")); hands && Pick(4))
+                {
+                    std::byte* const points = set(*hands, u"m_AttachPoints", true);
+                    std::vector<ScriptObject*> weapons;
+                    for (ScriptObject* o : things)
+                        if (is(o, u"SHGame.SHInventory_Weapon"))
+                            weapons.push_back(o);
+                    if (As<ScriptArray>(points).count && !weapons.empty())
+                    {
+                        ScriptObject* const weapon = weapons[Pick(uint32_t(weapons.size()))];
+                        const int32_t hand = Pick(3) ? 0 : int32_t(Pick(uint32_t(As<ScriptArray>(points).count)));
+                        As<ScriptObject*>(part(*hands, u"m_AttachPoints", points, hand, u"m_Item")) = Pick(6) ? weapon : nullptr;
+                        As<ScriptObject*>(part(*hands, u"m_AttachPoints", points, hand, u"m_Weapon")) = weapon;
+                        As<float>(set(*weapon, u"m_Durability")) = float(Pick(200));
+                        As<ScriptObject*>(set(*weapon, u"m_Owner")) = player;
+                    }
+                }
+            }
+            if (one_of({ "SeqAct_RemoveInventory" }))
+            {
+                const std::u16string id = any_id();
+                As<std::u16string>(set(op, u"m_ItemID")) = id;
+                for (ScriptObject* donor : donors)
+                    if (donor->type->by_name.contains({ m_world.Names().Index(u"StrValue"), 0 }))
+                        As<std::u16string>(set(*donor, u"StrValue")) = id;
+            }
+            if (step == "SeqAct_RemoveInventoryAll")
+            {
+                std::byte* const classes = set(op, u"m_Classes");
+                const int32_t count = length(op, u"m_Classes", classes, Pick(4));
+                for (int32_t i = 0; i < count; i++)
+                    if (ScriptObject* cls = Pick(6) == 0 || things.empty() ? nullptr : m_world.Refer(things[size_t(Pick(uint32_t(things.size())))]->type->id.package, things[Pick(uint32_t(things.size()))]->type->id.object); !cls || m_to_guest.contains(cls))
+                        objects(classes)[i] = cls && m_program.Path(cls->stored).starts_with(u"SHGame.SHInventory") ? cls : nullptr;
+            }
+            if (step.starts_with("SeqAct_SetPawnMaterial") && Pick(2))
+                about([&] { return live(u"Engine.SkeletalMeshActor"); });
+            if (ScriptObject* game = step == "SeqAct_DamageWeapon" ? live(u"SHGame.SHGameInfo") : nullptr)
+            {
+                float* const factors = reinterpret_cast<float*>(set(*game, u"m_WeaponDurabilityMultiplier"));
+                factors[0] = float(Pick(8)) * 0.3f, factors[1] = float(Pick(8)) * 0.3f, factors[2] = float(Pick(8)) * 0.3f;
+            }
+            if (step == "SeqAct_GetCurrAmmo")
+                *set(op, u"m_GunType") = std::byte(Pick(5));
+            if (step == "SeqAct_GetCurrInventory")
+                *set(op, u"m_ItemAPoint") = std::byte(Pick(3) ? Pick(3) : Pick(6));
+            if (step == "SeqAct_DamageWeapon")
+                As<int32_t>(set(op, u"m_DamageVal")) = int32_t(Pick(40)) - 4, As<int32_t>(set(op, u"m_DamagePct")) = Pick(2) ? int32_t(Pick(110)) : 0;
+            if (step == "SeqCond_IsItemInVolume")
+            {
+                std::byte* const ids = set(op, u"m_ItemID");
+                const int32_t count = length(op, u"m_ItemID", ids, Pick(4));
+                std::vector<ScriptObject*> inside;
+                for (const char16_t* cls : { u"SHGame.SHPickup", u"SHGame.SHPickupFactory", u"SHGame.SHPickupFactory", u"SHGame.SHPlayerPawn", u"SHGame.SHPawn", u"Engine.Actor" })
+                    if (ScriptObject* o = Pick(2) ? live(cls) : nullptr)
+                        inside.push_back(o);
+                for (int32_t i = 0; i < count; i++)
+                    reinterpret_cast<std::u16string*>(As<ScriptArray>(ids).data)[i] = any_id();
+                for (ScriptObject* o : inside)
+                {
+                    ScriptObject* definition = nullptr;
+                    if (is(o, u"SHGame.SHPickupFactory"))
+                        definition = As<ScriptObject*>(now(*o, u"m_ItemDef")), *set(*o, u"m_State") = std::byte(Pick(4) ? 2 : Pick(6));
+                    else if (is(o, u"SHGame.SHPickup"))
+                    {
+                        ScriptObject* item = As<ScriptObject*>(now(*o, u"m_Item"));
+                        if (!item && !things.empty())
+                            As<ScriptObject*>(set(*o, u"m_Item")) = item = things[0];
+                        definition = item ? As<ScriptObject*>(now(*item, u"m_Definition")) : nullptr;
+                    }
+                    if (definition && count && Pick(3) == 0)
+                        reinterpret_cast<std::u16string*>(As<ScriptArray>(ids).data)[0] = id_of(*definition);
+                }
+                ScriptObject* const room = Pick(10) ? live(u"Engine.Volume") : thing();
+                about([&] { return room; });
+                As<ScriptObject*>(set(op, u"m_Volume")) = room;
+                As<bool>(set(op, u"m_CheckPlayer")) = Pick(3) != 0, As<bool>(set(op, u"m_CheckMonster")) = Pick(2) != 0;
+                if (is(room, u"Engine.Volume"))
+                {
+                    std::byte* const touching = set(*room, u"Touching");
+                    length(*room, u"Touching", touching, uint32_t(inside.size()));
+                    std::copy(inside.begin(), inside.end(), objects(touching));
+                }
+            }
+            if (step == "SeqAct_DealDamage")
+            {
+                const ObjectVariable& harm = of(*op.type, u"DamageInfo");
+                std::byte* const at = put_in(op, harm, false);
+                As<int32_t>(at + of(*harm.structure, u"m_Damage").offset) = int32_t(Pick(60));
+                *(at + of(*harm.structure, u"m_AttackType").offset) = std::byte(Pick(8));
+            }
+            if (step == "SeqAct_ActivatePostProcess" || step == "SeqAct_ActivatePriorityPostProcess")
+            {
+                about([&] { return Pick(4) ? live(u"Engine.PlayerController") : thing(); });
+                if (step == "SeqAct_ActivatePostProcess")
+                {
+                    std::byte* const pictures = set(op, u"PostProcesses");
+                    const int32_t count = length(op, u"PostProcesses", pictures, Pick(6) ? uint32_t(As<ScriptArray>(now(op, u"InputLinks")).count - 1) : Pick(4));
+                    for (int32_t i = 0; i < count; i++)
+                        objects(pictures)[i] = Pick(6) ? live(u"Engine.PostProcessChain") : nullptr;
+                    *set(op, u"PostProcessChannel") = std::byte(Pick(4) == 0);
+                }
+                if (ScriptObject* shown = live(u"OurEngine.OurPostProcessManager"); shown && Pick(2))
+                    As<ScriptObject*>(set(*shown, u"KismetPostProcessChain")) = live(u"Engine.PostProcessChain");
+            }
+            if (step == "SeqAct_AttachToSocket")
+            {
+                ScriptObject* const target = person();
+                As<ScriptObject*>(set(op, u"m_Target")) = target;
+                about([&] { return Pick(2) ? target : live(u"Engine.Actor"); });
+                ScriptObject* const body = is(target, u"Engine.Pawn") ? As<ScriptObject*>(now(*target, u"Mesh")) : nullptr;
+                ScriptObject* const shape = body ? As<ScriptObject*>(now(*body, u"SkeletalMesh")) : nullptr;
+                if (const ScriptArray* sockets = shape ? &As<ScriptArray>(now(*shape, u"Sockets")) : nullptr; sockets && sockets->count && Pick(5))
+                    if (ScriptObject* const socket = reinterpret_cast<ScriptObject**>(sockets->data)[Pick(uint32_t(sockets->count))])
+                        As<ScriptName>(set(op, u"m_Socket")) = As<ScriptName>(now(*socket, u"SocketName"));
+                std::byte* const actors = set(op, u"m_Actors");
+                const int32_t count = length(op, u"m_Actors", actors, 1 + Pick(3));
+                for (int32_t i = 0; i < count; i++)
+                {
+                    ScriptObject* const actor = objects(actors)[i] = Pick(3) ? live(u"Engine.SkeletalMeshActor") : live(u"Engine.StaticMeshActor");
+                    if (is(actor, u"Engine.Actor") && is(target, u"Engine.Actor") && Pick(2) && actor != target)
+                        As<ScriptObject*>(set(*actor, u"Base")) = target;
+                }
+            }
+            if (step == "SeqAct_AttachToEvent")
+            {
+                std::byte* const links = set(op, u"EventLinks", true);
+                for (int32_t i = 0; i < As<ScriptArray>(links).count; i++)
+                {
+                    std::byte* const events = part(op, u"EventLinks", links, i, u"LinkedEvents");
+                    const ObjectVariable& element = *of(*of(*op.type, u"EventLinks").element->structure, u"LinkedEvents").element;
+                    Native::ResizeArray(element, As<ScriptArray>(events), int32_t(Pick(4)));
+                    for (int32_t k = 0; k < As<ScriptArray>(events).count; k++)
+                        objects(events)[k] = live(u"Engine.SequenceEvent");
+                }
+            }
+            if (step == "SeqAct_SetCameraTarget")
+                about([&] { return Pick(4) ? live(u"Engine.Actor") : live(u"Core.Object"); });
+            if (step == "SeqAct_TeleportToPlayerView")
+            {
+                ScriptObject* const seen = live(u"SHGame.SHPlayerController");
+                As<ScriptObject*>(set(op, u"Player")) = Pick(10) ? seen : thing();
+                As<ScriptObject*>(set(op, u"Target")) = Pick(4) ? live(u"SHGame.SHPawn") : thing();
+                As<float>(set(op, u"DistanceFromPlayer")) = float(Pick(600)), As<float>(set(op, u"HeightOffset")) = float(Pick(100));
+                about([&] { return Pick(2) ? seen : live(u"SHGame.SHPawn"); });
+            }
+            if (step == "SeqAct_StoreVariable" || step == "SeqAct_RetrieveVariable")
+            {
+                static constexpr const char16_t* kNames[] = { u"Trigger", u"None", u"Location", u"Player" };
+                const auto any = [&] { return m_machine.NameFrom(kNames[Pick(4)]); };
+                As<ScriptName>(set(op, u"VariableName")) = any();
+                if (ScriptObject* game = live(u"OurGameFramework.OurGameInfo"); game && Pick(6))
+                {
+                    std::byte* const all = set(*game, u"StoredKismetVariables");
+                    const int32_t count = length(*game, u"StoredKismetVariables", all, Pick(4));
+                    for (int32_t i = 0; i < count; i++)
+                    {
+                        const auto at = [&](const char16_t* name) { return part(*game, u"StoredKismetVariables", all, i, name); };
+                        As<ScriptName>(at(u"VariableName")) = any(), As<std::u16string>(at(u"StringValue")) = Pick(2) ? u"kept" : u"";
+                        As<float>(at(u"FloatValue")) = float(Pick(9)), As<int32_t>(at(u"IntValue")) = int32_t(Pick(9)), As<bool>(at(u"BoolValue")) = Pick(2) != 0;
+                        As<ScriptObject*>(at(u"ObjectValue")) = thing();
+                    }
+                }
+            }
+            if (step == "SeqAct_ModifyProperty")
+            {
+                static constexpr const char16_t* kChanges[][2] = { { u"Health", u"37" }, { u"bHidden", u"True" }, { u"DrawScale", u"1.5" }, { u"Tag", u"Player" }, { u"Location", u"(X=1,Y=2.5,Z=-3)" }, { u"GroundSpeed", u"250" },
+                    { u"Health", u"nothing" }, { u"Trigger", u"1" }, { u"Rotation", u"(Yaw=16384)" }, { u"Physics", u"PHYS_Falling" } };
+                about([&] { return Pick(3) ? person() : thing(); });
+                std::byte* const changes = set(op, u"Properties");
+                const int32_t count = length(op, u"Properties", changes, 1 + Pick(4));
+                for (int32_t i = 0; i < count; i++)
+                {
+                    const auto& change = kChanges[Pick(uint32_t(std::size(kChanges)))];
+                    As<ScriptName>(part(op, u"Properties", changes, i, u"PropertyName")) = m_machine.NameFrom(change[0]);
+                    As<std::u16string>(part(op, u"Properties", changes, i, u"PropertyValue")) = change[1];
+                    As<bool>(part(op, u"Properties", changes, i, u"bModifyProperty")) = Pick(5) != 0;
+                }
+            }
+        }
+
         // Steps of every kind, also those that no level of the snapshot has: a class's default object as part of a graph, with
         // values at random, variables of the snapshot at its links, and something arriving at some of its inputs.
         void RunLooseSteps(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
@@ -9913,6 +10157,7 @@ namespace
                                     As<bool>(put(*o, *variable(*o->type, u"bHidden"), false)) = Pick(3) == 0;
                         }
                     }
+                    VaryGameStep(*op, Plain(m_program.Path(op->type->id)), donors, put, live, thing);
                     if (op->type->id == kind(u"SHGame.SeqAct_AreKeywordsDefined"))
                     {
                         static constexpr const char16_t* kWords[] = { u"Trigger", u"None", u"Location", u"Actor", u"Player" };

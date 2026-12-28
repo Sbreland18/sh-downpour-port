@@ -163,6 +163,7 @@ namespace Native
         // each object knows about itself. The object can be found by its path.
         ScriptObject* New(DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template = nullptr);
         // The number that the next made-up name of a class tries; one less than it, as the class keeps it.
+        ScriptName FreeName(DefinitionId cls, const ScriptObject* outer, const std::u16string& text); // that text with the next number for the class that nothing there has
         int32_t& LastNumber(DefinitionId cls) { return m_last_number.try_emplace(cls, -1).first->second; }
         // The classes for which names were made up since it was last asked.
         std::vector<DefinitionId> TakeNamed() { return std::exchange(m_named, {}); }

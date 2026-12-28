@@ -500,18 +500,22 @@ namespace Native
         return Make(m_made, cls, outer, name, flags, object_template);
     }
 
+    ScriptName ObjectWorld::FreeName(DefinitionId cls, const ScriptObject* outer, const std::u16string& text) // 823742B0
+    {
+        ScriptName name{ m_names.Index(text), 0 };
+        m_named.push_back(cls);
+        do
+            name.number = uint32_t(++LastNumber(cls));
+        while (m_by_path.contains(Folded((outer ? outer->path + u"." : std::u16string()) + m_names.Text(name))));
+        return name;
+    }
+
     ScriptObject* ObjectWorld::Make(std::deque<ScriptObject>& where, DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template)
     {
         const auto& definition = std::get<ClassDefinition>(m_program.Get(cls).what);
         const auto path_of = [&](ScriptName n) { return (outer ? outer->path + u"." : std::u16string()) + m_names.Text(n); };
-        if (name == ScriptName{}) // 823742B0
-        {
-            name.index = m_names.Index(m_program.Name(cls));
-            m_named.push_back(cls);
-            do
-                name.number = uint32_t(++LastNumber(cls));
-            while (m_by_path.contains(Folded(path_of(name))));
-        }
+        if (name == ScriptName{})
+            name = FreeName(cls, outer, m_program.Name(cls));
         if (m_by_path.contains(Folded(path_of(name))))
             throw FormatError("a new object in the place of another");
         const ObjectType& type = Type(cls);

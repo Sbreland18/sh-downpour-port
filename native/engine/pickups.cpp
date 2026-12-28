@@ -5,6 +5,7 @@
 #include "components.h"
 #include "game_turn.h"
 #include "hands.h"
+#include "light_environments.h"
 #include "player_animations.h"
 #include "poses.h"
 #include "scalar_math.h"
@@ -237,20 +238,6 @@ namespace Native
             AttachToActor(m, state, pickup, &light);
             return light;
         }
-        void SwitchLight(ScriptMachine& m, EngineState& state, ScriptObject& light, bool on) // 823FC1C0
-        {
-            if (bool& now = Field<bool>(m, light, u"bEnabled"); now == on)
-                return;
-            else
-                now = on;
-            const ScriptArray& lit = Field<ScriptArray>(m, light, u"AffectedComponents");
-            for (int32_t i = 0; i < lit.count; i++)
-                if (ScriptObject* const one = At(lit, i); one && Field<bool>(m, *one, u"bAttached"))
-                    MarkComponent(m, state, *one, Change::Everything);
-            if (Field<bool>(m, light, u"bAttached"))
-                MarkComponent(m, state, light, Change::Everything);
-        }
-
         void Falls(ScriptMachine& m, EngineState& state, ScriptObject& pickup, uint8_t how, float fast_for, const Vector& velocity, const Vector& spin)
         {
             Field<bool>(m, pickup, u"m_Dynamic") = Field<bool>(m, pickup, u"m_SpawnSplash") = true;

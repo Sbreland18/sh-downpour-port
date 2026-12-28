@@ -969,4 +969,18 @@ namespace Native
             MakeLights(m, state, c, s, strongest, factor, false);
         }
     }
+
+    void SwitchLight(ScriptMachine& m, EngineState& state, ScriptObject& light, bool on) // 823FC1C0
+    {
+        if (bool& now = Field<bool>(m, light, u"bEnabled"); now == on)
+            return;
+        else
+            now = on;
+        const ScriptArray& lit = Field<ScriptArray>(m, light, u"AffectedComponents");
+        for (int32_t i = 0; i < lit.count; i++)
+            if (ScriptObject* const one = Steps::At(lit, i); one && Field<bool>(m, *one, u"bAttached"))
+                MarkComponent(m, state, *one, Change::Everything);
+        if (Field<bool>(m, light, u"bAttached"))
+            MarkComponent(m, state, light, Change::Everything);
+    }
 }

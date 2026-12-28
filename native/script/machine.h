@@ -191,7 +191,8 @@ namespace Native
             std::unordered_map<const ScriptObject*, ScriptObject*> objects, components; // by what they were copied from
             int depth = 0;
         };
-        ScriptObject* MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template, uint64_t flags = 0, Parts* parts = nullptr, bool actor = false);
+        // `whole`: also what is only meant for the time being is as in the template.
+        ScriptObject* MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template, uint64_t flags = 0, Parts* parts = nullptr, bool whole = false);
         // A copy of an object, which is no template of it. Its parts stay those of the first one. `whole`: also what is only meant for the time being.
         ScriptObject& CopyObject(const ScriptObject& from, ScriptObject* outer, bool whole);
         ScriptName NameFrom(const std::u16string& text);

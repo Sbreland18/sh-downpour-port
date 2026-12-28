@@ -1309,7 +1309,7 @@ namespace Native
     }
 
     // 82375448
-    ScriptObject* ScriptMachine::MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template, uint64_t flags, Parts* given, bool actor)
+    ScriptObject* ScriptMachine::MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template, uint64_t flags, Parts* given, bool whole)
     {
         constexpr uint32_t kAbstract = 0x1, kConfiguredAlone = 0x400;
         const auto& c = std::get<ClassDefinition>(m_program.Get(cls).what);
@@ -1340,7 +1340,7 @@ namespace Native
         if (++parts.depth > 32)
             throw ScriptError("parts of an object that contain each other");
         constexpr uint64_t kKeepsPassing = uint64_t(1) << 41; // 82374580: ld r11,8(r31) / rldicr r12,r12,41,63
-        if (given || (object_template && !actor && !(flags & kKeepsPassing)))
+        if (given || (object_template && !whole && !(flags & kKeepsPassing)))
             ResetPassing(*object, *from);
         MakeParts(type, object->data, from->data, *object, parts);
         parts.depth--;
