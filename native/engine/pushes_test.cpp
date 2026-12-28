@@ -50,7 +50,7 @@ namespace
         struct Pushing
         {
             Actor a;
-            Branch push, things;
+            Branch push = {}, things = {};
             ScriptObject *object = nullptr, *start = nullptr, *stop = nullptr, *camera = nullptr, *usual = nullptr, *own = nullptr, *orbit = nullptr;
             Person& p() { return *a.p; }
             ScriptObject& state() { return *a.body; }
