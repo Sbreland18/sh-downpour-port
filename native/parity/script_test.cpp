@@ -34,6 +34,7 @@
 #include "particles.h"
 #include "player_turn.h"
 #include "poses.h"
+#include "face_meshes.h"
 #include "pushed_things.h"
 #include "slides.h"
 #include "solid_bodies.h"
@@ -420,6 +421,8 @@ namespace
                 RunCopies(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "attach" || m_only == "root" || m_only == "places") && mine())
                 RunMeshes(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "faces") && mine())
+                RunFaces(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "marks") && mine())
                 RunMarks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sequence") && mine())
@@ -1222,6 +1225,7 @@ namespace
                         part.points.push_back(vector(Read32(guest + 576) + 12 * i));
                 }
             std::printf("%zu pieces of ground in %zu parts\n", m_engine.grounds.size(), m_engine.ground_parts.size());
+            LoadFaces();
         }
 
         void Replant()
@@ -1238,7 +1242,507 @@ namespace
                 PlantTree();
             if (!m_loose_emitters)
                 LoadEffects();
+            PutFacesBack();
         }
+
+        using Check = std::function<void(const ObjectVariable&, const std::string&, uint32_t, std::byte*)>;
+        using Differ = std::function<void(const std::string&, const std::string&, const std::string&)>;
+
+        // ---- Faces that move ----
+        // FxName: what it refers to refers to its text (its letters at 8, how many at 16). 830294F0
+        static std::string FaceNameAt(uint32_t at)
+        {
+            const uint32_t name = Read32(at), text = name ? Read32(name) : 0;
+            return text ? std::string(reinterpret_cast<const char*>(GuestMemory::Base() + Read32(text + 8)), Read32(text + 16)) : std::string();
+        }
+        // The groups of a face as 8302CA88 looks through them, by where they are: 24664 its own, 24684 and 24692 the others, 24696 the mounted ones in a ring
+        static std::vector<uint32_t> FaceGroupsAt(uint32_t face, bool mounted)
+        {
+            std::vector<uint32_t> groups;
+            if (const uint32_t ring = Read32(face + 24696); mounted && ring)
+                for (uint32_t one = Read32(ring + 20); one != ring; one = Read32(one + 20))
+                    groups.push_back(one);
+            if (!mounted)
+            {
+                groups.push_back(face + 24664);
+                for (uint32_t i = 0; i < Read32(face + 24692); i++)
+                    groups.push_back(Read32(face + 24684) + 20 * i);
+            }
+            return groups;
+        }
+        // Reads the files of the faces in memory from the packages, and looks whether the original made the same of them.
+        void LoadFaces()
+        {
+            const auto real = [](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
+            const auto bits = [](float x) { return std::bit_cast<uint32_t>(x); };
+            size_t read = 0, animations = 0, keys = 0;
+            for (const auto& [guest, native] : m_to_native)
+            {
+                const std::u16string kind = GuestPath(Read32(guest + 52));
+                const bool is_face = kind == u"Engine.FaceFXAsset", is_set = kind == u"Engine.FaceFXAnimSet";
+                const uint32_t there = is_face || is_set ? Read32(guest + 64) : 0;
+                if (!there)
+                    continue;
+                const std::u16string path = Folded(GuestPath(guest));
+                std::string wrong = "its file is in none of the packages";
+                for (uint32_t p = 0; p < m_program.PackageCount() && !wrong.empty(); p++)
+                {
+                    const Native::Package& package = m_program.PackageAt(p);
+                    for (size_t i = 0; i < package.Exports().size() && !wrong.empty(); i++)
+                    {
+                        if (package.ClassName(package.Exports()[i]) != kind.substr(7) || !path.ends_with(Folded(package.Path(int32_t(i) + 1))))
+                            continue;
+                        const std::span<const uint8_t> data = package.Data(package.Exports()[i]);
+                        static constexpr uint8_t kMark[] = { 'F', 'A', 'C', 'B' };
+                        const auto at = std::search(data.begin(), data.end(), std::begin(kMark), std::end(kMark));
+                        if (at == data.end())
+                            continue;
+                        const auto file = data.subspan(size_t(at - data.begin()));
+                        wrong.clear();
+                        const auto differs = [&](bool differ, const std::string& what) {
+                            if (differ && wrong.empty())
+                                wrong = what;
+                        };
+                        const auto group = [&](const Native::FaceGroup& g, uint32_t place) {
+                            differs(FaceNameAt(place + 4) != g.name || Read32(place + 16) != g.animations.size(), "group " + g.name);
+                            for (size_t k = 0; k < g.animations.size() && wrong.empty(); k++)
+                            {
+                                const Native::FaceAnimation& a = g.animations[k];
+                                const uint32_t one = Read32(place + 8) + 84 * uint32_t(k);
+                                differs(FaceNameAt(one + 4) != a.name || Read32(one + 20) != a.curves.size() || real(one + 24) != a.begins || real(one + 28) != a.ends || Read32(one + 48) != 0, "animation " + a.name);
+                                const uint32_t sound = Read32(one + 80), sounds = guest + (is_face ? 116 : 92);
+                                differs(sound != (a.sound < Read32(sounds + 4) ? Read32(Read32(sounds) + 4 * a.sound) : 0), "the sound of " + a.name);
+                                animations++;
+                                for (size_t j = 0; j < a.curves.size() && wrong.empty(); j++)
+                                {
+                                    const Native::FaceCurve& c = a.curves[j];
+                                    const uint32_t curve = Read32(one + 12) + 32 * uint32_t(j);
+                                    differs(FaceNameAt(curve + 4) != c.name || Read32(curve + 20) != c.keys.size() || Read32(curve + 28) != c.kind || int32_t(Read32(curve + 24)) != c.last, "curve " + c.name + " of " + a.name);
+                                    for (size_t n = 0; n < c.keys.size() && wrong.empty(); n++, keys++)
+                                    {
+                                        const uint32_t key = Read32(curve + 12) + 20 * uint32_t(n);
+                                        differs(real(key) != c.keys[n].time || real(key + 4) != c.keys[n].value || real(key + 8) != c.keys[n].slope_in || real(key + 12) != c.keys[n].slope_out, "a key of " + c.name);
+                                    }
+                                }
+                            }
+                        };
+                        try
+                        {
+                            if (is_set)
+                            {
+                                auto set = std::make_shared<Native::FaceSet>(Native::ReadFaceSet(file, native));
+                                const uint32_t list = Read32(guest + 64);
+                                m_face_set_group = 0; // 8302FFF8 says where its group is
+                                PPCContext& ctx = NewContext();
+                                ctx.r3.u64 = list;
+                                RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x8302FFF8));
+                                m_face_set_group = ctx.r3.u32;
+                                group(set->group, m_face_set_group);
+                                Native::FacesOf(m_engine).sets[native] = set;
+                            }
+                            else
+                            {
+                                auto face = std::make_shared<Native::FaceActor>(Native::ReadFace(file, native));
+                                differs(FaceNameAt(there + 4) != face->name || Read32(there + 24) != face->bones.size() || Read32(there + 68) != face->nodes.size() || Read32(there + 24692) != face->groups.size(), "how much there is of it");
+                                const auto pose = [&](uint32_t place, const Native::FacePose& pose) {
+                                    const std::array<float, 7> mine{ pose.place.x, pose.place.y, pose.place.z, pose.turn.w, pose.turn.x, pose.turn.y, pose.turn.z };
+                                    for (uint32_t k = 0; k < 7; k++)
+                                        differs(Read32(place + 4 * k) != bits(mine[k]), "a pose");
+                                };
+                                for (size_t k = 0; k < face->bones.size() && wrong.empty(); k++)
+                                {
+                                    const Native::FaceBone& b = face->bones[k];
+                                    const uint32_t bone = Read32(there + 16) + 88 * uint32_t(k);
+                                    differs(FaceNameAt(bone + 4) != b.name || Read32(bone + 84) != b.poses.size(), "bone " + b.name);
+                                    pose(bone + 8, b.rest);
+                                    differs(real(bone + 48) != b.back.w || real(bone + 52) != b.back.x || real(bone + 56) != b.back.y || real(bone + 60) != b.back.z, "how " + b.name + " is turned back");
+                                    for (size_t n = 0; n < b.poses.size() && wrong.empty(); n++)
+                                    {
+                                        const uint32_t one = Read32(bone + 76) + 52 * uint32_t(n);
+                                        differs(Read32(one) != b.poses[n].first, "a pose of another node");
+                                        pose(one + 12, b.poses[n].second);
+                                    }
+                                }
+                                for (size_t k = 0; k < face->nodes.size() && wrong.empty(); k++)
+                                {
+                                    const Native::FaceNode& n = face->nodes[k];
+                                    const uint32_t node = Read32(there + 60) + 72 * uint32_t(k);
+                                    differs(Read32(node) != n.kind || Read32(node + 36) != n.joins || real(node + 8) != n.least || real(node + 12) != n.one_over_least || real(node + 16) != n.most || real(node + 20) != n.one_over_most || Read32(node + 56) != n.links.size(), "node " + n.name);
+                                    for (size_t j = 0; j < n.links.size() && wrong.empty(); j++)
+                                    {
+                                        const uint32_t link = Read32(node + 48) + 20 * uint32_t(j);
+                                        differs(Read32(link) != n.links[j].from || Read32(link + 4) != n.links[j].function || Read32(link + 16) != n.links[j].numbers.size(), "a link to " + n.name);
+                                        for (size_t q = 0; q < n.links[j].numbers.size() && wrong.empty(); q++)
+                                            differs(real(Read32(link + 8) + 4 * uint32_t(q)) != n.links[j].numbers[q], "a link's number of " + n.name);
+                                    }
+                                }
+                                const std::vector<uint32_t> groups = FaceGroupsAt(there, false);
+                                group(face->own, groups[0]);
+                                for (size_t k = 0; k < face->groups.size() && wrong.empty(); k++)
+                                    group(face->groups[k], groups[k + 1]);
+                                Native::FacesOf(m_engine).faces[native] = face;
+                            }
+                        }
+                        catch (const std::exception& e)
+                        {
+                            wrong = e.what();
+                        }
+                    }
+                }
+                if (wrong.empty())
+                    read++;
+                else
+                    std::printf("DIFFERENT: the face file %s: %s\n", Plain(GuestPath(guest)).c_str(), wrong.c_str());
+            }
+            for (const auto& [guest, native] : m_to_native)
+                if (native->type && m_program.IsA(native->type->id, m_program.Find(u"Engine.SkeletalMeshComponent")) && m_to_guest.at(native) == guest)
+                    if (const uint32_t worn = Read32(guest + 1424))
+                        for (const auto& [asset, face] : Native::FacesOf(m_engine).faces)
+                            if (Read32(m_to_guest.at(asset) + 64) == Read32(worn + 8))
+                                m_faces_worn.emplace_back(native, face);
+            std::printf("%zu face files with %zu animations of %zu keys, the same in memory\n", read, animations, keys);
+            PutFacesBack();
+        }
+        uint32_t m_face_set_group = 0;
+        std::vector<std::pair<const ScriptObject*, std::shared_ptr<Native::FaceActor>>> m_faces_worn;
+
+        // As they are in memory now
+        void PutFacesBack()
+        {
+            if (!m_engine.faces)
+                return;
+            Native::Faces& all = *m_engine.faces;
+            for (const auto& [c, face] : all.worn)
+                if (face.plays)
+                    for (Native::FaceCurve& curve : face.plays->curves)
+                        curve.last = -1;
+            all.worn.clear(), all.registers.clear();
+            for (const auto& [asset, face] : all.faces)
+            {
+                const uint32_t there = Read32(m_to_guest.at(asset) + 64);
+                face->found = GuestMemory::Base()[there + 8] == 0;
+                face->mounted.clear();
+                for (Native::FaceNode& n : face->nodes)
+                    n.value = n.led = n.asked = 0, n.how = 0;
+                for (size_t i = 0; i < face->bones.size(); i++)
+                    face->bones[i].bone = int32_t(Read32(Read32(there + 16) + 88 * uint32_t(i) + 64));
+                for (const auto& [a, g] : m_face_played)
+                    if (g == face.get())
+                        for (Native::FaceCurve& c : a->curves)
+                            c.last = -1;
+            }
+            m_face_played.clear();
+            for (const auto& [c, face] : m_faces_worn)
+                all.worn[c].Wear(face);
+        }
+        std::vector<std::pair<Native::FaceAnimation*, const Native::FaceActor*>> m_face_played;
+
+        // What only the engine knows of a mesh's face, on both sides
+        void CompareFace(uint32_t at, const ScriptObject& c, const Differ& differ)
+        {
+            const uint32_t there = Read32(at + 1424);
+            const Native::WornFace* const face = Native::FaceOn(m_engine, c);
+            if (!there != !face)
+                return differ("the face", there ? "there" : "none", face ? "there" : "none");
+            if (!face)
+                return;
+            const auto same = [&](const std::string& what, uint32_t place, auto native) {
+                const uint32_t original = Read32(place), mine = std::bit_cast<uint32_t>(native);
+                if (original != mine && !(std::is_same_v<decltype(native), float> && std::isnan(std::bit_cast<float>(original)) && std::isnan(std::bit_cast<float>(mine))))
+                    differ("the face's " + what, std::format("{:08X} ({})", original, std::bit_cast<float>(original)), std::format("{:08X} ({})", mine, std::bit_cast<float>(mine)));
+            };
+            same("state", there + 48, face->state), same("time", there + 36, face->at), same("wait", there + 40, face->waits);
+            const uint64_t since = std::bit_cast<uint64_t>(face->since);
+            same("beginning", there + 28, uint32_t(since >> 32)), same("beginning's end", there + 32, uint32_t(since));
+            const auto truth = [&](const std::string& what, uint32_t place, bool native) {
+                if ((GuestMemory::Base()[place] != 0) != native)
+                    differ("whether the face's " + what, std::to_string(GuestMemory::Base()[place]), std::to_string(native));
+            };
+            truth("sound has begun", there + 44, face->sounds), truth("animation begins at once", there + 45, face->at_once), truth("nodes know what was", there + 64, face->changed);
+            for (const auto& [place, name] : { std::pair(there + 20, &face->animation), std::pair(there + 16, &face->group) })
+                if (const std::string original = FaceNameAt(place); original != *name && !(original == "NAME_None" && name->empty()))
+                    differ("what the face plays", original, *name);
+            if ((Read32(there + 24) != 0) != (face->plays != nullptr))
+                differ("whether the face plays anything", std::to_string(Read32(there + 24)), std::to_string(face->plays != nullptr));
+            if (Read32(there + 60) != face->registers.size())
+                return differ("the face's registers", std::to_string(Read32(there + 60)), std::to_string(face->registers.size()));
+            const uint32_t actor = Read32(there + 8);
+            for (uint32_t i = 0; i < face->registers.size(); i++)
+            {
+                const uint32_t r = Read32(there + 52) + 48 * i, n = Read32(actor + 60) + 72 * i;
+                const Native::FaceRegister& mine = face->registers[i];
+                const Native::FaceNode& node = face->actor->nodes[i];
+                const std::string of = " of " + node.name;
+                same("register's value" + of, r, mine.value), same("register's start" + of, r + 4, mine.from), same("register's end" + of, r + 8, mine.to), same("register's next end" + of, r + 12, mine.then);
+                same("register's number" + of, r + 16, mine.now), same("register's speed" + of, r + 20, mine.speed), same("register's next speed" + of, r + 24, mine.next_speed), same("register's time" + of, r + 28, mine.since);
+                same("change" + of, r + 32, mine.changes_by), same("register's way" + of, r + 36, mine.how), same("register's next way" + of, r + 40, mine.next);
+                truth("register" + of + " has begun", r + 44, mine.begun);
+                same("value" + of, n + 32, node.value), same("animation" + of, n + 24, node.led), same("number asked" + of, n + 28, node.asked);
+            }
+            for (uint32_t i = 0; i < face->actor->bones.size(); i++)
+                same("bone " + face->actor->bones[i].name, Read32(actor + 16) + 88 * i + 64, face->actor->bones[i].bone);
+            std::string original, native;
+            for (const uint32_t group : FaceGroupsAt(actor, true))
+                original += FaceNameAt(group + 4) + " ";
+            for (const Native::FaceGroup& g : face->actor->mounted)
+                native += g.name + " ";
+            if (original != native)
+                differ("the face's mounted animations", original, native);
+        }
+
+        void RunFaces(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            constexpr size_t kWays = 6;
+            const char* const names[kWays] = { "faces that move", "faces that begin to play", "faces that stop", "faces' registers", "faces' animation sets", "faces of meshes that enter" };
+            uint32_t round = 0, good[kWays] = {}, bad[kWays] = {}, left[kWays] = {};
+            std::map<std::string, uint32_t> reasons[kWays];
+            const auto some = [&](const char16_t* cls) {
+                std::vector<ScriptObject*> all;
+                for (ScriptObject* o : m_live[m_program.Find(cls)])
+                    if (m_to_guest.contains(o))
+                        all.push_back(o);
+                return all;
+            };
+            const std::vector<ScriptObject*> sets = some(u"Engine.FaceFXAnimSet"), sounds = some(u"Engine.AudioComponent"), cues = some(u"Engine.SoundCue");
+            for (ScriptObject* const object : some(u"Engine.SkeletalMeshComponent"))
+            {
+                const uint32_t at = m_to_guest.at(object), worn = Read32(at + 1424);
+                if (!worn || !Read32(at + 496) || !Read32(at + 76))
+                    continue;
+                for (uint32_t i = 0; i < 60 * m_rounds; i++, round++)
+                {
+                    if (round % g_parts != g_part)
+                        continue;
+                    const size_t way = i % 12 < 7 ? 0 : i % 12 - 6;
+                    m_shown = bad[way] ? m_show : 0;
+                    g_running = names[way] + std::string(" ") + Plain(object->path);
+                    g_arena = kArena;
+                    std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                    m_random.seed(round);
+                    g_runs++;
+                    ScriptObject* const o = m_machine.Use(object);
+                    const auto part = [&] { return float(Pick(10001)) * 0.0001f; };
+                    const auto maybe = [&](uint32_t one_of) { return Pick(one_of) == 0; };
+                    const uint32_t actor = Read32(worn + 8);
+                    const std::shared_ptr<Native::FaceActor> face = Native::FaceOn(m_engine, *o)->actor;
+                    const float now = std::bit_cast<float>(Read32(Read32(Read32(at + 76) + 236) + 924));
+
+                    // What it does already
+                    const std::vector<uint32_t> groups = FaceGroupsAt(actor, false);
+                    std::vector<uint32_t> full;
+                    for (uint32_t k = 0; k < groups.size(); k++)
+                        if (Read32(groups[k] + 16))
+                            full.push_back(k);
+                    const bool plays = !full.empty() && Pick(6);
+                    const uint32_t group = plays ? full[Pick(uint32_t(full.size()))] : 0, which = plays ? Pick(Read32(groups[group] + 16)) : 0;
+                    Native::FaceGroup& of = group ? face->groups[group - 1] : face->own;
+                    Native::WornFace made;
+                    made.Wear(face);
+                    if (plays)
+                    {
+                        Native::FaceAnimation& a = of.animations[which];
+                        made.plays = &a, made.animation = a.name, made.group = of.name, made.state = 1;
+                        m_face_played.emplace_back(&a, face.get());
+                        made.sounds = Pick(2), made.at_once = maybe(3);
+                        if (Pick(8))
+                        {
+                            made.waits = maybe(2) ? 0.0f : part();
+                            made.since = double(now) - double(made.waits) - double(a.begins + (a.ends - a.begins) * (part() * 1.2f - 0.1f));
+                        }
+                    }
+                    for (Native::FaceRegister& r : made.registers)
+                        if (maybe(8))
+                        {
+                            r = { part(), part(), 2 * part() - 0.5f, part(), part(), maybe(3) ? 0.0f : 0.5f + 5 * part(), maybe(2) ? 0.0f : 3 * part(), now - part(), part(), int32_t(Pick(4)), int32_t(Pick(8)) - 1, Pick(4) != 0 };
+                        }
+                    made.changed = Pick(2);
+                    std::vector<std::array<float, 3>> values(face->nodes.size());
+                    for (auto& v : values)
+                        v = { maybe(3) ? part() * (maybe(4) ? -1.0f : 1.0f) : 0.0f, 0, 0 };
+                    const bool found = maybe(2), alone = Pick(2), renews = maybe(2), untouched = maybe(4);
+                    ScriptObject* const sound = !sounds.empty() && Pick(3) ? m_machine.Use(sounds[Pick(uint32_t(sounds.size()))]) : nullptr;
+                    ScriptObject* const cue = !cues.empty() && Pick(3) ? m_machine.Use(cues[Pick(uint32_t(cues.size()))]) : nullptr;
+                    ScriptObject* const set = !sets.empty() && Pick(4) ? m_machine.Use(sets[Pick(uint32_t(sets.size()))]) : nullptr;
+                    ScriptObject* const before = !sets.empty() && Pick(2) ? m_machine.Use(sets[Pick(uint32_t(sets.size()))]) : nullptr;
+                    const float played = maybe(3) ? 0.0f : 3 * part(), pitch = 0.5f + part();
+                    const bool ended = maybe(3), stands = maybe(6);
+                    const uint32_t asset = Read32(Read32(at + 496) + 340);
+                    ScriptObject* const native_asset = m_machine.Use(m_to_native.at(asset));
+
+                    std::vector<Put> puts;
+                    const auto put = [&](ScriptObject& to, const char16_t* name) -> std::byte* {
+                        const ObjectVariable& v = *to.type->by_name.at({ m_world.Names().Index(name), 0 });
+                        puts.push_back({ &to, &v, std::make_unique<Block>(v) });
+                        return puts.back().value->data;
+                    };
+                    As<uint8_t>(put(*o, u"FaceFXBlendMode")) = alone;
+                    As<int32_t>(put(*o, u"bDisableFaceFxTick")) = stands;
+                    As<int32_t>(put(*o, u"bIgnoreControllers")) = 1;
+                    As<bool>(put(*o, u"bDisableFaceFXMaterialInstanceCreation")) = maybe(3);
+                    As<ScriptObject*>(put(*o, u"CachedFaceFXAudioComp")) = sound;
+                    if (sound)
+                    {
+                        As<ScriptObject*>(put(*sound, u"SoundCue")) = maybe(4) ? nullptr : cue;
+                        As<float>(put(*sound, u"PlaybackTime")) = played, As<float>(put(*sound, u"CurrentPitchMultiplier")) = pitch, As<bool>(put(*sound, u"bFinished")) = ended;
+                    }
+                    if (maybe(3)) // the mesh's own materials
+                        As<Native::ScriptArray>(put(*o, u"Materials")) = {};
+
+                    // What is asked for
+                    std::string animation = "none_such", in_group = "none_such";
+                    if (Pick(5))
+                    {
+                        const Native::FaceGroup* const from = set && Pick(2) ? &Native::FacesOf(m_engine).sets.at(set)->group : full.empty() ? nullptr : [&] {
+                            const uint32_t g = full[Pick(uint32_t(full.size()))];
+                            return g ? &face->groups[g - 1] : &face->own;
+                        }();
+                        if (from)
+                            in_group = from->name, animation = from->animations.empty() || maybe(6) ? animation : from->animations[Pick(uint32_t(from->animations.size()))].name;
+                    }
+                    const std::string node = maybe(6) ? "none_such" : face->nodes[Pick(uint32_t(face->nodes.size()))].name;
+                    const std::array<float, 4> numbers{ 2 * part() - 0.5f, maybe(3) ? 0.0f : part(), part(), maybe(3) ? 0.0f : part() };
+                    const uint8_t how = uint8_t(Pick(5));
+                    const bool declared = Pick(6), once = Pick(2), takes_away = Pick(2);
+                    const auto wide = [](const std::string& s) { return std::u16string(s.begin(), s.end()); };
+                    const auto text = [&](const std::string& s) {
+                        const uint32_t string = Allocate(12), letters = Allocate(2 * uint32_t(s.size()) + 2);
+                        for (uint32_t k = 0; k < s.size(); k++)
+                            GuestMemory::Base()[letters + 2 * k + 1] = uint8_t(s[k]);
+                        Write32(string, letters), Write32(string + 4, uint32_t(s.size()) + 1), Write32(string + 8, uint32_t(s.size()) + 1);
+                        return string;
+                    };
+                    const uint32_t animation_there = text(animation), group_there = text(in_group), node_there = text(node), name_there = Allocate(8);
+                    const uint32_t owner = Read32(at + 76), scene = Read32(at + 72), matrix = Allocate(64);
+                    Native::Matrix parent;
+                    for (uint32_t k = 0; k < 16; k++)
+                        parent.m[k / 4][k % 4] = std::bit_cast<float>(Read32(at + 352 + 4 * k)), Write32(matrix + 4 * k, Read32(at + 352 + 4 * k));
+
+                    ScriptObject* const its_owner = Native::Field<ScriptObject*>(m_machine, *o, u"Owner");
+                    const auto native = [&] {
+                        m_engine.search = int32_t(Read32(0x837A99EC));
+                        PutNatively(puts);
+                        Native::Field<float>(m_machine, *o, u"LastRenderTime") = 1.0e6f;
+                        Native::Field<int32_t>(m_machine, *o, u"bRequiredBonesUpToDate") = 0;
+                        if (!untouched)
+                        {
+                            *Native::FaceOn(m_engine, *o) = made;
+                            for (size_t k = 0; k < values.size(); k++)
+                                face->nodes[k].value = values[k][0];
+                            if (found)
+                                Native::FacesOf(m_engine).faces.at(native_asset)->found = true;
+                        }
+                        if (before)
+                            Native::MountFaceSet(m_machine, m_engine, *native_asset, before);
+                        const auto call = [&](const char16_t* name, const auto&... values) {
+                            const Native::ScriptFunction* const f = m_machine.FindFunction(*o, m_machine.NameFrom(name));
+                            m_machine.Event(*o, *f, [&](std::byte* block) {
+                                size_t k = 0;
+                                const auto give = [&]<typename T>(const T& value) { *reinterpret_cast<T*>(block + f->parameters[k++]->offset) = value; };
+                                (give(values), ...);
+                            });
+                        };
+                        switch (way)
+                        {
+                        case 0: Native::PoseMesh(m_machine, m_engine, *o, 0.02f, !stands); break;
+                        case 1: m_face_answer = Native::PlayFace(m_machine, m_engine, *o, set, wide(animation), wide(in_group), cue); break;
+                        case 2: Native::StopFace(m_machine, m_engine, *o); break;
+                        case 3:
+                            if (declared)
+                                call(u"DeclareFaceFXRegister", wide(node));
+                            once ? call(u"SetFaceFXRegister", wide(node), numbers[0], how, numbers[1]) : call(u"SetFaceFXRegisterEx", wide(node), how, numbers[0], numbers[1], numbers[2], numbers[3]);
+                            break;
+                        case 4: takes_away ? Native::TakeFaceSetAway(m_machine, m_engine, *native_asset, renews ? before : set) : Native::MountFaceSet(m_machine, m_engine, *native_asset, set); break;
+                        default:
+                            Native::DetachComponent(m_machine, m_engine, *o, renews);
+                            Native::AttachComponent(m_machine, m_engine, *o, its_owner, parent);
+                        }
+                    };
+                    uint32_t answer = 0;
+                    const auto original = [&] {
+                        const auto call = [&](uint32_t function, std::initializer_list<uint32_t> values, std::initializer_list<float> reals = {}) {
+                            PPCContext& ctx = NewContext();
+                            PPCRegister* const registers[] = { &ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7, &ctx.r8 };
+                            PPCRegister* const real[] = { &ctx.f1, &ctx.f2, &ctx.f3, &ctx.f4 };
+                            size_t n = 0;
+                            for (const uint32_t value : values)
+                                registers[n++]->u64 = value;
+                            n = 0;
+                            for (const float value : reals)
+                                real[n++]->f64 = value;
+                            const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                            answer = ctx.r3.u32;
+                            return failed;
+                        };
+                        PutInOriginal(puts);
+                        Write32(at + 464, std::bit_cast<uint32_t>(1.0e6f)), Write32(at + 924, 0);
+                        if (!untouched)
+                        {
+                            const auto real = [](uint32_t to, float x) { Write32(to, std::bit_cast<uint32_t>(x)); };
+                            const uint64_t since = std::bit_cast<uint64_t>(made.since);
+                            Write32(worn + 28, uint32_t(since >> 32)), Write32(worn + 32, uint32_t(since));
+                            real(worn + 36, made.at), real(worn + 40, made.waits);
+                            GuestMemory::Base()[worn + 44] = made.sounds, GuestMemory::Base()[worn + 45] = made.at_once, GuestMemory::Base()[worn + 64] = made.changed;
+                            Write32(worn + 48, uint32_t(made.state));
+                            if (plays)
+                            {
+                                const uint32_t a = Read32(groups[group] + 8) + 84 * which;
+                                Write32(worn + 24, a), Write32(worn + 20, Read32(a + 4)), Write32(worn + 16, Read32(groups[group] + 4));
+                                for (const uint32_t name : { Read32(a + 4), Read32(groups[group] + 4) }) // how many use it
+                                    Write32(Read32(name) + 4, Read32(Read32(name) + 4) + 100);
+                            }
+                            for (uint32_t k = 0; k < made.registers.size(); k++)
+                            {
+                                const Native::FaceRegister& r = made.registers[k];
+                                const uint32_t to = Read32(worn + 52) + 48 * k;
+                                real(to, r.value), real(to + 4, r.from), real(to + 8, r.to), real(to + 12, r.then), real(to + 16, r.now), real(to + 20, r.speed), real(to + 24, r.next_speed), real(to + 28, r.since), real(to + 32, r.changes_by);
+                                Write32(to + 36, uint32_t(r.how)), Write32(to + 40, uint32_t(r.next)), GuestMemory::Base()[to + 44] = r.begun;
+                                real(Read32(actor + 60) + 72 * k + 32, values[k][0]);
+                            }
+                            if (found)
+                                GuestMemory::Base()[actor + 8] = 0;
+                        }
+                        uint32_t failed = before ? call(0x82936F70, { asset, m_to_guest.at(before) }) : 0;
+                        if (failed)
+                            return failed;
+                        switch (way)
+                        {
+                        case 0: return call(0x8270EBF8, { at, 0, !stands }, { 0.02f });
+                        case 1: return call(0x8270D398, { at, set ? m_to_guest.at(set) : 0, animation_there, group_there, cue ? m_to_guest.at(cue) : 0 });
+                        case 2: return call(0x8270D568, { at });
+                        case 3:
+                            if (declared)
+                            {
+                                failed = call(0x82362B38, { name_there, Read32(node_there), 0, 1, 1 });
+                                failed = failed ? failed : call(0x82937CE8, { name_there });
+                            }
+                            if (failed)
+                                return failed;
+                            return once ? call(0x8270D5E0, { at, node_there, 0, how }, { numbers[0], numbers[1] }) : call(0x8270D6D8, { at, node_there, how }, { numbers[0], numbers[1], numbers[2], numbers[3] });
+                        case 4: return call(takes_away ? 0x829370B8 : 0x82936F70, { asset, (takes_away && renews ? before : set) ? m_to_guest.at(takes_away && renews ? before : set) : 0 });
+                        default:
+                            failed = call(0x824ABCD0, { at, renews });
+                            return failed ? failed : call(0x824ABBD0, { at, scene, owner, matrix });
+                        }
+                    };
+                    std::string why;
+                    m_vectors = true;
+                    m_unset = u"Engine.SkeletalMeshComponent.LocalAtoms";
+                    m_unset_too = u"Engine.AnimNode.CachedBoneAtoms";
+                    const int outcome = Both(names[way], "way " + std::to_string(i) + (untouched ? " untouched" : "") + (found ? " found" : "") + (plays ? " plays" : "") + (before ? " mounted" : ""), *o, round, why, native, original, [&](const Check&, const Differ& differ) {
+                        if (way == 1 && (answer != 0) != m_face_answer)
+                            differ("whether it plays", std::to_string(answer), std::to_string(m_face_answer));
+                    });
+                    m_vectors = false;
+                    m_unset = m_unset_too = nullptr;
+                    good[way] += outcome == 1, bad[way] += outcome == 0, left[way] += outcome < 0;
+                    if (outcome < 0)
+                        reasons[way][why]++;
+                }
+            }
+            for (size_t i = 0; i < kWays; i++)
+                Report(names[i], good[i], bad[i], left[i], reasons[i], functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+        bool m_face_answer = false;
         // The audio device's list of components, at 92 (8250BF20: addi r3,r3,92 / bl 0x82581108)
         // What the thing that plays sounds keeps in maps (20 or 44 bytes for each thing, bits for those that are there at 12, or
         // elsewhere if there are many) and in its effects. 82509450, 8250E860
@@ -7247,9 +7751,7 @@ namespace
                 m_of_bodies = m_from_bodies ? 5e-3f : 1e-3f;
                 if (m_from_bodies)
                 {
-                    if (ScriptObject* const model = field(mesh, u"SkeletalMesh")) // faces are not written yet
-                        As<ScriptObject*>(put(*m_machine.Use(model), u"FaceFXAsset")) = nullptr;
-                    As<int32_t>(put(mesh, u"bIgnoreControllers")) = 1; // nor is what else moves bones
+                    As<int32_t>(put(mesh, u"bIgnoreControllers")) = 1; // which are not written yet
                     // No level that was looked at has anybody sliding, so what they need is taken from others, or is a class's pattern
                     As<ScriptObject*>(put(*state, u"SlideTree")) = branch, As<int32_t>(put(*branch, u"ActiveChildIndex")) = Pick(5) ? child : -1;
                     for (const char16_t* flag : { u"bInRagdoll", u"bFalling", u"bContactWithWetSurface", u"bContactWithDrySurface" })
@@ -9514,8 +10016,6 @@ namespace
             }
         }
 
-        using Check = std::function<void(const ObjectVariable&, const std::string&, uint32_t, std::byte*)>;
-        using Differ = std::function<void(const std::string&, const std::string&, const std::string&)>;
 
         // A script function through 8233FAD0, with its parameters at `locals`.
         uint32_t CallOriginal(ScriptObject& self, const Native::ScriptFunction& what, uint32_t locals, uint32_t arguments, uint32_t result_at)
@@ -9784,6 +10284,8 @@ namespace
                 CompareLights(differ_at);
                 if (!m_loose_emitters)
                     CompareEffects(differ);
+                for (const auto& [c, face] : m_faces_worn)
+                    CompareFace(m_to_guest.at(c), *c, differ);
                 if (SoundsFrom() != m_engine.sounds)
                     differ_at("the list of playing sounds");
                 if (const Native::SoundMixer mixer = MixerFrom(); mixer != m_engine.mixer)

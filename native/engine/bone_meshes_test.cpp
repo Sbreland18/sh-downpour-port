@@ -3,6 +3,7 @@
 #include "animations.h"
 #include "bone_meshes.h"
 #include "components.h"
+#include "face_meshes.h"
 #include "poses.h"
 #include "test_types.h"
 
@@ -69,6 +70,7 @@ namespace
         m.PutName(m.Data(build.AddClass("Pawn", actor, person, events, 0, "None", pawn).defaults), "None");
         t.Class("WorldInfo", actor, { Real("TimeSeconds") });
         t.Class("SkeletalMesh", root, with({ Of("SkelMeshRUID", guid), Of("Bounds", bounds), Of("Origin", place), Of("RotOrigin", turns) }, {}, { "BoundsPreviewAsset", "FaceFXAsset" }, { "Sockets", "SkelMirrorTable", "PerPolyCollisionBones" }));
+        t.Class("FaceFXAsset", root, { Of("FaceFXActor", pointer) });
         t.Class("SkeletalMeshSocket", root, { Named("SocketName"), Named("BoneName"), Of("RelativeLocation", place), Of("RelativeRotation", turns), Of("RelativeScale", place) });
         const int32_t primitive = t.Class("PrimitiveComponent", root,
             with({ Of("LocalToWorld", matrix), Of("CachedParentToWorld", matrix), Of("Bounds", bounds), Of("Translation", place), Of("Scale3D", place), Of("Rotation", turns), Of("LightingChannels", channels), Whole("Scene"), Byte("TickGroup"), Byte("DetailMode") },
@@ -88,6 +90,7 @@ namespace
         for (const char* n : { "bForceRawOffset", "bTransformFromAnimParent", "bUseSingleBodyPhysics", "FramesPhysicsAsleep", "bForceRefpose", "bIgnoreControllers", "TickTag", "InitTag", "CachedAtomsTag", "bRequiredBonesUpToDate", "LowUpdateFrameRate", "ForcedLodModel", "MinLodModel",
                                "PredictedLODLevel", "OldPredictedLODLevel", "bRMMOneFrameDelay" })
             own.push_back(Whole(n));
+        own.push_back(Byte("FaceFXBlendMode"));
         const int32_t bones = m.Add("Class", "SkeletalMeshComponent", 0);
         const auto given = [](Member v) { return v.flags |= kParameter, v; };
         std::vector<std::pair<const char*, int32_t>> functions;
@@ -551,14 +554,29 @@ int main()
             return r;
         };
         Expect(stops([&] { count(body, u"LowUpdateFrameRate") = 1; }, [&] { count(body, u"LowUpdateFrameRate") = 0; }) &&
-                   stops([&] { in(skin, u"FaceFXAsset") = &ring; }, [&] { in(skin, u"FaceFXAsset") = nullptr; }) && stops([&] { size(body, u"LastRenderTime") = 100, fill(*own, u"RootMorphNodes", Objects{ &ring }); }, [&] { list(*own, u"RootMorphNodes").count = 0; }),
-            "fewer poses, faces and shapes are not written, and say so");
-        in(skin, u"FaceFXAsset") = &ring;
-        const bool face = refused([&] { enters(); });
-        in(skin, u"FaceFXAsset") = nullptr, pointer(body, u"ClothSim") = 1;
+                   stops([&] { size(body, u"LastRenderTime") = 100, fill(*own, u"RootMorphNodes", Objects{ &ring }); }, [&] { list(*own, u"RootMorphNodes").count = 0; }),
+            "fewer poses and shapes are not written, and say so");
+
+        // ---- A face ----
+        ScriptObject& looks = make(u"Engine.FaceFXAsset");
+        pointer(looks, u"FaceFXActor") = 1, in(skin, u"FaceFXAsset") = &looks;
+        const bool unread = refused([&] { enters(); });
+        FaceActor head;
+        head.bones.resize(1), head.bones[0].name = "hand", head.bones[0].rest = { { 7, -8, 9 }, straight }, head.bones[0].back = straight;
+        FacesOf(state).faces[&looks] = std::make_shared<FaceActor>(head);
+        size(body, u"LastRenderTime") = 100, enters();
+        const WornFace* const moving = FaceOn(state, body);
+        PoseMesh(machine, state, body, 0);
+        const Vector before = of(body, 2), back = of(body, 1);
+        PoseMesh(machine, state, body, 0, false);
+        const Vector after = of(body, 2);
+        Expect(unread && moving && pointer(body, u"FaceFXActorInstance") && std::fabs(before.x - after.x) > 1 && std::fabs(std::hypot(after.x - back.x, after.y - back.y, after.z - back.z) - std::hypot(7.0f, 8.0f, 9.0f)) < 0.01f, "a face moves the bones that it knows before they are put together");
+        DetachComponent(machine, state, body);
+        Expect(!FaceOn(state, body) && !pointer(body, u"FaceFXActorInstance"), "it is taken off when the mesh leaves"), in(skin, u"FaceFXAsset") = nullptr;
+        pointer(body, u"ClothSim") = 1;
         const bool cloth = refused([&] { enters(); });
         pointer(body, u"ClothSim") = 0, state.playing = false, yes(body, u"bAttached") = false, in(body, u"AnimTreeTemplate") = nullptr;
-        Expect(face && cloth && refused([&] { enters(); }), "nor when it enters, nor in an editor");
+        Expect(cloth && refused([&] { enters(); }), "nor is cloth, nor an editor");
         state.playing = true, state.skeletons[&skin] = {}, PoseMesh(machine, state, body, 0);
         const bool none = list(body, u"SpaceBases").count == 0 && count(body, u"bIgnoreControllers") == 7;
         in(body, u"SkeletalMesh") = nullptr, size(body, u"LastRenderTime") = 0, yes(body, u"bRecentlyRendered") = true, PoseMesh(machine, state, body, 0);

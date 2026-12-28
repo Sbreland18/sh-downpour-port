@@ -1370,6 +1370,23 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Faces that move"
+state = "verified"
+files = ["engine/faces.cpp", "engine/face_meshes.cpp"]
+test = "native_faces"
+functions = [
+    "8270C360", # a mesh's face at a moment: its bones and materials
+    "8270D398", "8270D568", # plays an animation, stops
+    "82716150", "82716328", "82716338", "82716370", "82716440", "82716530", "82716680", # the same and the registers, for scripts
+    "8270D5E0", "8270D6D8", "82937C78", "82937CE8", # a register's number, and which nodes have one
+    "82936F70", "829370B8", "825A4D70", "825A4DF8", "8302FBA0", # sets of animations
+    "82937A80", # the material that a node changes
+    "83030628", "830315C8", # a curve, the nodes
+    "8302C0A8", "8302C1B0", "8302C440", "8302C498", "8302CA88", "8302D038", "8302BF58", "8302D508", "8302E5E8", # who wears a face, and what it plays
+    "8302A598", "83029CA8", # how long an animation is, names
+]
+
+[[subsystem]]
 name = "Where people's meshes are"
 state = "verified"
 files = ["engine/mesh_places.cpp"]

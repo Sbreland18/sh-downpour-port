@@ -18,6 +18,7 @@
 #include "particles.h"
 #include "tree_copies.h"
 #include "bone_meshes.h"
+#include "face_meshes.h"
 #include "text.h"
 #include "vector_math.h"
 
@@ -681,6 +682,7 @@ namespace Native
         RegisterAnimations(machine, state);
         RegisterTrees(machine, state);
         RegisterBoneMeshes(machine, state);
+        RegisterFaces(machine, state);
         RegisterSolidBodies(machine, state);
         RegisterRagdolls(machine, state);
         RegisterInputSets(machine);

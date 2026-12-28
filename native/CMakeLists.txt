@@ -22,7 +22,7 @@ add_library(DownpourNative STATIC
     engine/animation_trees.cpp engine/animation_turns.cpp
     engine/ik_skeletons.cpp
     engine/tree_copies.cpp
-    engine/bone_meshes.cpp
+    engine/bone_meshes.cpp engine/faces.cpp engine/face_meshes.cpp
     engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/blows.cpp engine/blow_hits.cpp engine/weapon_breaks.cpp engine/surfaces.cpp engine/hand_attacks.cpp engine/shots.cpp engine/marks.cpp engine/pickups.cpp engine/player_animations.cpp
     engine/particle_numbers.cpp engine/particle_rules.cpp engine/particle_emitters.cpp engine/particle_systems.cpp
     engine/sequences.cpp
@@ -209,6 +209,12 @@ add_test(NAME native_mesh_places COMMAND NativeMeshPlacesTest)
 add_executable(NativeMeshFramesTest engine/mesh_frames_test.cpp)
 target_link_libraries(NativeMeshFramesTest PRIVATE DownpourNative)
 add_test(NAME native_mesh_frames COMMAND NativeMeshFramesTest)
+add_executable(NativeFacesTest engine/faces_test.cpp)
+target_link_libraries(NativeFacesTest PRIVATE DownpourNative)
+add_test(NAME native_faces COMMAND NativeFacesTest)
+add_executable(NativeFaceMeshesTest engine/face_meshes_test.cpp)
+target_link_libraries(NativeFaceMeshesTest PRIVATE DownpourNative)
+add_test(NAME native_face_meshes COMMAND NativeFaceMeshesTest)
 add_executable(NativeSlidesTest engine/slides_test.cpp)
 target_link_libraries(NativeSlidesTest PRIVATE DownpourNative)
 add_test(NAME native_slides COMMAND NativeSlidesTest)
