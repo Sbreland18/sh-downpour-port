@@ -2,6 +2,7 @@
 // made here (no game data). The comparison with the original is native/parity/script_test.cpp.
 
 #include "character_states_people.h"
+#include "small_steps.h"
 
 namespace
 {
@@ -832,6 +833,54 @@ namespace
             }
         }
 
+        // A level's script lets people and other things look like something else
+        void AnotherModel()
+        {
+            Actor a = able(u"SHGame.AnimStateDrop", u"SHGame.PawnActionDrop");
+            Person& p = *a.p;
+            ScriptObject &mesh = *p.mesh, &op = make(u"SHGame.SeqAct_SwapModel"), &coat = make(u"Engine.SkeletalMesh"), &statue = make(u"Engine.SkeletalMeshActor"), &stone = make(u"Engine.SkeletalMeshComponent"), &mind = make(u"Engine.Controller"), &axe_set = make(u"Engine.AnimSet"), &socket = make(u"Engine.SkeletalMeshSocket");
+            p.state.skeletons[&coat].bones = { name(u"root"), name(u"hood") }, p.state.skeletons[&coat].parents = { 0, 0 }, p.state.skeletons[&coat].rest = { {}, {} };
+            put(coat, u"Sockets", &socket), put(coat, u"Sockets", &socket), vector(coat, u"Origin") = { 0, 0, 3 };
+            in(statue, u"SkeletalMeshComponent") = &stone, in(mind, u"Pawn") = p.person;
+            more(op, u"OutputLinks"), more(op, u"OutputLinks");
+            const auto fired = [&] {
+                const int now = (at(op, u"OutputLinks", 0).Get<bool>(u"bHasImpulse") ? 1 : 0) + (at(op, u"OutputLinks", 1).Get<bool>(u"bHasImpulse") ? 2 : 0);
+                for (int32_t i = 0; i < 2; i++)
+                    at(op, u"OutputLinks", i).Get<bool>(u"bHasImpulse") = false;
+                return now;
+            };
+            const auto swap = [&](std::initializer_list<ScriptObject*> whom, ScriptObject* to) {
+                list(op, u"Targets").count = 0;
+                for (ScriptObject* one : whom)
+                    put(op, u"Targets", one);
+                in(op, u"SkelMesh") = to;
+                return ActivateSmallStep(machine, p.state, op, 0x82C0FC50) ? fired() : -1;
+            };
+            const auto sets = [&] { return std::vector<ScriptObject*>(reinterpret_cast<ScriptObject**>(list(mesh, u"AnimSets").data), reinterpret_cast<ScriptObject**>(list(mesh, u"AnimSets").data) + list(mesh, u"AnimSets").count); };
+            const auto before = sets();
+            ScriptObject* const old = in(mesh, u"SkeletalMesh");
+            Expect(swap({}, &coat) == 2 && swap({ &mind }, nullptr) == 0 && in(mesh, u"SkeletalMesh") == old, "nobody gets another model, or somebody none");
+            Expect(swap({ p.person, &statue }, &coat) == 2 && !in(stone, u"SkeletalMesh") && swap({ nullptr }, &coat) == 2, "somebody whom no controller leads is not found, and those after them stay as they are");
+
+            const int32_t news = list(*p.person, u"m_NewActions").count;
+            put(op, u"AnimSets", &axe_set), yes(mesh, u"SocketsDataInitialized") = true, list(mesh, u"SocketsData").count = 0, put(mesh, u"SocketsData", nullptr);
+            const Matrix place = Field<Matrix>(machine, mesh, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { 1, 2, 5 });
+            const int swapped = swap({ &mind }, &coat);
+            auto with_axe = before;
+            with_axe.push_back(&axe_set);
+            Expect(swapped == 1 && in(mesh, u"SkeletalMesh") == &coat && sets() == with_axe && yes(mesh, u"bAnimTreeInitialised"), "a person looks different, with more animations");
+            Expect(list(mesh, u"SocketsData").count == 2 && yes(mesh, u"SocketsDataInitialized") && std::fabs(Field<Matrix>(machine, mesh, u"LocalToWorld").m[3][2] - place.m[3][2] - 3) < 0.01f, "with the places for its sockets, where the new mesh is");
+            ScriptObject* const told = list(*p.person, u"m_NewActions").count == news + 1 ? reinterpret_cast<ScriptObject**>(list(*p.person, u"m_NewActions").data)[news] : nullptr;
+            Expect(told && told->type->id == program.Find(u"SHGame.PawnActionSwapModelNotify") && in(*told, u"Outer") == &op, "and hears of it");
+            yes(op, u"ReplaceAnimSets") = true, swap({ &mind }, old);
+            const bool only = sets() == std::vector<ScriptObject*>{ &axe_set } && list(mesh, u"SocketsData").count == 0;
+            list(op, u"AnimSets").count = 0, named(mesh, u"ActualWeaponName") = name(u"axe");
+            swap({ &mind }, &coat);
+            const auto of_axe = sets();
+            Expect(only && of_axe.size() == 2 && of_axe[0] != &axe_set && named(mesh, u"ActualWeaponName") == name(u"axe"), "or with other animations in place of theirs, or again with those of their weapon");
+            Expect(swap({ &statue, p.person }, &coat) == 2 && in(stone, u"SkeletalMesh") == &coat, "a thing with bones, too");
+        }
+
         // Another weapon
         auto change(ScriptObject* to) -> ScriptObject&
         {
@@ -1545,6 +1594,7 @@ namespace
             Falling();
             Blocking();
             AnimationsOfWeapons();
+            AnotherModel();
             AnotherWeapon();
             Loading();
             LettingGo();

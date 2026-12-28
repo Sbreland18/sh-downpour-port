@@ -9643,6 +9643,25 @@ namespace
                     group.Get<int32_t>(u"m_OLinkFirst") = i * each, group.Get<int32_t>(u"m_OLinksNum") = each;
                 }
             }
+            else if (step == "SeqAct_SwapModel")
+            {
+                As<ScriptObject*>(set(op, u"SkelMesh")) = Pick(10) ? there(u"Engine.SkeletalMesh") : nullptr;
+                As<bool>(set(op, u"ReplaceAnimSets", true)) = Pick(2);
+                ScriptArray& sets = list(op, u"AnimSets");
+                Native::ResizeArray(Native::ElementOf(m_machine, op, u"AnimSets"), sets, int32_t(Pick(3)));
+                for (int32_t i = 0; i < sets.count; i++)
+                    reinterpret_cast<ScriptObject**>(sets.data)[i] = there(u"Engine.AnimSet");
+                about([&]() -> ScriptObject* {
+                    if (Pick(12) == 0)
+                        return thing();
+                    if (Pick(2))
+                        return there(u"Engine.SkeletalMeshActor");
+                    ScriptObject* const who = there(Pick(4) ? u"SHGame.SHPawn" : u"SHGame.SHPlayerPawn");
+                    return who ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(who), u"Controller") : nullptr;
+                });
+                if (ScriptArray& outputs = list(op, u"OutputLinks"); outputs.count == 0)
+                    Native::ResizeArray(Native::ElementOf(m_machine, op, u"OutputLinks"), outputs, int32_t(Pick(3)));
+            }
             else if (step == "SeqAct_LinkPawnHealthToAnotherPawn")
             {
                 if (ScriptObject* const shadow = there(u"SHGame.SHPawnShadowBase"))

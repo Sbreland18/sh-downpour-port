@@ -643,6 +643,7 @@ functions = [
     "82C12878", "82C01490", "82B0DD40", "82ACBEB0", "82ACA9E0", "82AC9190", "82ACA980", # tracks of the radio, who it hears, marks on the map, objectives
     "82A51978", "82A510C8", "82A52E70", # achievements
     "82A46B38", "82C019A8", "82C01898", "82C01E28", "82C12628", # layers of input, kinds of people, linked health, things that are thrown
+    "82C0FC50", # somebody or something gets another model
 ]
 
 [[subsystem]]
@@ -1427,6 +1428,8 @@ functions = [
     "82708F68", # its levels of detail
     "82708E08", # the level of detail it is drawn with
     "82711968", # which bones of another mesh move its own
+    "82710998", "82713878", # another mesh takes its place
+    "82BAEED8", # places for what follows its sockets are made anew
     "8270EBF8", # USkeletalMeshComponent::UpdateSkelPose
     "824EA070", # the nodes that count begin
     "824EA0D8",

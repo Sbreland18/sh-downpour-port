@@ -136,7 +136,7 @@ namespace
         const int32_t list = cls("AnimNodeBlendList", blend, "reals: TargetWeight real: BlendTimeToGo whole: ActiveChildIndex flag: bPlayActiveChild bForceChildFullWeightWhenBecomingRelevant bSkipBlendWhenNotRendered");
         cls("AnimNodeBlendBySpeed", list, "reals: Constraints real: Speed BlendUpTime BlendDownTime BlendDownPerc BlendUpDelay BlendDownDelay BlendDelayRemaining whole: LastChannel flag: bUseAcceleration");
         cls("AnimNodeRandom", list, "list-Chance: RandomInfo one: PlayingSeqNode whole: PendingChildIndex flag: bPickedPendingChildIndex");
-        cls("AnimTree", blend, "names: ComposePrePassBoneNames ComposePostPassBoneNames list-Group: AnimGroups list-Controls: SkelControlLists things: RootMorphNodes AnimTickArray flag: bUseSavedPose bParentNodeArrayBuilt");
+        cls("AnimTree", blend, "names: ComposePrePassBoneNames ComposePostPassBoneNames list-Group: AnimGroups list-Controls: SkelControlLists things: RootMorphNodes AnimTickArray flag: bUseSavedPose bParentNodeArrayBuilt list-BoneAtom: SavedPose");
         const int32_t control = cls("SkelControlBase", root, "one: SkelComponent NextControl name: ControlName real: ControlStrength BlendInTime BlendOutTime StrengthTarget BlendTimeToGo flag: bPropagateSetActive");
         cls("SkelControlLookAt", control, "Vector: TargetLocation");
         words.Structure("Follow", "one: LinkedOp whole: InputLinkIdx"), words.Structure("InputLink", "flag: bHasImpulse bDisabled one: LinkedOp real: ActivateDelay"), words.Structure("OutputLink", "list-Follow: Links text: LinkDesc flag: bHasImpulse bDisabled");
@@ -452,6 +452,7 @@ namespace
                                     "SplashGenMinAmount SplashGenMaxAmount SplashGenDelay one: WetLensCameraComponent AudioComp_SlideOnWetSurface AudioComp_SlideOnDrySurface AudioComp_HitWetSurface AudioComp_HitDrySurface AudioComp_Dying WetSurfacePhysMaterial DrySurfacePhysMaterial "
                                     "reals: BoneLengths real: GenSoundMinImpactVelocity MaxImpactSounds things: ImpactSoundsFree ImpactSoundsPlaying");
         cls("WetLensCameraComponent", m.Import("Engine", "ActorComponent"), "one: Owner PPEffect whole: Scene flag: bAttached bNeedsReattach bNeedsUpdateTransform text: WetLensPostProcessName");
+        cls("SeqAct_SwapModel", m.Import("Engine", "SequenceOp"), "one: SkelMesh things: AnimSets flag: ReplaceAnimSets");
         cls("SeqAct_SetSlideParams", m.Import("Engine", "SequenceOp"), "one: SlideOnWetSurface SlideOnDrySurface HitWetSurface HitDrySurface Dying WetSurfacePhysicalMaterial DrySurfacePhysicalMaterial");
         const int32_t turn = cls("PawnActionTurn", action, "Vector: m_DesiredDirection"), attack = cls("PawnActionAttack", action, "one: m_Target Vector: m_TargetPosition real: m_PredictionTime flag: m_StoppedDueToCollision");
         (void)turn;
@@ -460,7 +461,7 @@ namespace
             const int32_t kinds = cls("SHDamageType", anything, "whole: HitReaction flag: CanBeBlocked UseRagdoll DisableCamera DisableRagdoll");
             cls("SHDamageType_Stalactite", kinds, "whole: Damage"), cls("SHDamageType_NoAnimReactionNoCamera", kinds, "");
         }
-        cls("PawnActionDamage", action, "flag: bKill bPermanentKnockDown bHasBeenHandled Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
+        cls("PawnActionDamage", action, "flag: bKill bPermanentKnockDown bHasBeenHandled Harm: m_PawnDamageInfo"), cls("PawnActionLookAt", action, "flag: m_Enable"), cls("PawnActionSwapModelNotify", action, ""), cls("PawnActionStartCloseCombat", action, "one: m_Enemy"), cls("PawnActionSetLocomotionStyle", action, "one: Style");
         for (const char* one : { "PawnActionMove", "PawnActionStand", "PawnActionFall", "PawnActionSpeech", "PawnActionExternalControlStart", "PawnActionExternalControlStop", "PawnActionNothing", "PawnActionBlockStop", "PawnActionLand", "PawnActionSlideStart", "PawnActionStopStun", "PawnActionAttackReleased", "PawnActionBlocked" })
             cls(one, action, "");
         cls("PawnActionWeaponChanged", action, "one: m_Weapon m_WeaponModel byte: m_Cause flag: m_ChangeGrasp whole: m_AttachIndex"), cls("PawnActionReload", action, "flag: m_AllAtOnce whole: m_AmmoAmout m_AttachIndex"), cls("PawnActionDrop", action, "whole: m_AttachIndex"), cls("PawnActionStartStun", action, "byte: m_StunType flag: bWeaponDropped"), cls("PawnActionSetProgress", action, "real: m_Progress whole: m_Phase");

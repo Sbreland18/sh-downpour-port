@@ -98,7 +98,7 @@ namespace Native
             const bool drawn = Field<uint32_t>(m, c, u"MeshObject") != 0;
             const EngineState::Seen seen = drawn && state.seen ? state.seen(c) : EngineState::Seen{};
             int32_t& now = Field<int32_t>(m, c, u"PredictedLODLevel");
-            now = forced > 0 ? std::min(forced - 1, last) : drawn ? std::max(std::min(seen.detail, last), 0) : last;
+            now = forced > 0 ? std::min(forced - 1, last) : drawn ? seen.detail < 0 ? 0 : std::min(seen.detail, last) : last;
             if (least > 0 && least <= last)
                 now = now < least ? least : std::min(now, last);
             int32_t& before = Field<int32_t>(m, c, u"OldPredictedLODLevel");
@@ -160,7 +160,6 @@ namespace Native
 
     void WakeMesh(ScriptMachine& m, EngineState& state, ScriptObject& c)
     {
-        ScriptObject& mesh = *MeshOf(m, c);
         if (Field<uint32_t>(m, c, u"ClothSim"))
             throw NotWritten("cloth that enters the world");
         WearFace(m, state, c);
@@ -185,11 +184,101 @@ namespace Native
         Field<bool>(m, c, u"bForceMeshObjectUpdate") = true;
         MoveComponent(m, state, c);
         Field<bool>(m, c, u"bForceMeshObjectUpdate") = false;
-        if (state.playing && Is(m, c, u"SHGame.SHAnimSkelMeshComponent") && !Field<bool>(m, c, u"SocketsDataInitialized")) // 82BAEE38
+        if (Is(m, c, u"SHGame.SHAnimSkelMeshComponent"))
+            PlaceSockets(m, state, c);
+    }
+
+    void PlaceSockets(ScriptMachine& m, const EngineState& state, ScriptObject& c)
+    {
+        if (!state.playing || Field<bool>(m, c, u"SocketsDataInitialized"))
+            return;
+        ScriptObject* const mesh = MeshOf(m, c);
+        if (!mesh)
+            throw ScriptError("sockets of no mesh");
+        Resize(m, c, u"SocketsData", size_t(Field<ScriptArray>(m, c, u"SocketsData").count + Field<ScriptArray>(m, *mesh, u"Sockets").count));
+        Field<bool>(m, c, u"SocketsDataInitialized") = true;
+    }
+
+    namespace
+    {
+        std::vector<BoneAtom> Atoms(ScriptMachine& m, ScriptObject& o, const char16_t* name)
         {
-            Resize(m, c, u"SocketsData", size_t(Field<ScriptArray>(m, c, u"SocketsData").count + Field<ScriptArray>(m, mesh, u"Sockets").count));
-            Field<bool>(m, c, u"SocketsDataInitialized") = true;
+            const ScriptArray& list = Field<ScriptArray>(m, o, name);
+            std::vector<BoneAtom> all;
+            for (int32_t i = 0; i < list.count; i++)
+            {
+                const Members one = InList(m, o, name, list, i);
+                all.push_back({ one.Get<Quaternion>(u"Rotation"), one.Get<Vector>(u"Translation"), one.Get<float>(u"Scale") });
+            }
+            return all;
         }
+        void PutAtom(ScriptMachine& m, ScriptObject& o, const char16_t* name, int32_t i, const BoneAtom& atom)
+        {
+            const ScriptArray& list = Field<ScriptArray>(m, o, name);
+            if (i < 0 || i >= list.count)
+                throw ScriptError("a bone that a mesh has no place for");
+            const Members one = InList(m, o, name, list, i);
+            one.Get<Quaternion>(u"Rotation") = atom.turn, one.Get<Vector>(u"Translation") = atom.place, one.Get<float>(u"Scale") = atom.scale;
+        }
+        // The place and turn of a mesh in its component
+        Matrix OwnPlace(ScriptMachine& m, ScriptObject& c, ScriptObject& mesh)
+        {
+            const Matrix place = Matrix::FromRotationAndOrigin({}, Field<int32_t>(m, c, u"bForceRawOffset") ? Vector{} : Field<Vector>(m, mesh, u"Origin"));
+            return place * Matrix::FromRotationAndOrigin(Field<Rotator>(m, mesh, u"RotOrigin"), {});
+        }
+        // The pose that a tree of animations keeps
+        void KeepPose(ScriptMachine& m, const EngineState& state, ScriptObject& tree, ScriptObject* before, ScriptObject* mesh, bool keeps)
+        {
+            const std::vector<BoneAtom> old = Atoms(m, tree, u"SavedPose");
+            const size_t bones = before ? SkeletonOf(state, before).bones.size() : 0;
+            if (!keeps || !mesh || old.size() != bones)
+            {
+                Resize(m, tree, u"SavedPose", 0);
+                Field<bool>(m, tree, u"bUseSavedPose") = false;
+                return;
+            }
+            const Skeleton& skeleton = SkeletonOf(state, mesh);
+            Resize(m, tree, u"SavedPose", skeleton.bones.size()); // all of them are set below
+            for (size_t i = 0; i < skeleton.bones.size(); i++)
+            {
+                const int32_t was = before ? BoneNamed(state, before, skeleton.bones[i]) : -1;
+                PutAtom(m, tree, u"SavedPose", int32_t(i), was >= 0 ? old.at(size_t(was)) : skeleton.rest.at(i));
+            }
+        }
+    }
+
+    void ChangeBoneMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* to, bool keeps)
+    {
+        ScriptObject* const before = MeshOf(m, c);
+        if (to == before)
+            return;
+        std::vector<BoneAtom> pose;
+        if (keeps && before)
+            pose = Atoms(m, c, u"SpaceBases");
+        TakeFaceOff(m, state, c);
+        const Matrix was = before ? OwnPlace(m, c, *before) : Matrix::FromRotationAndOrigin({}, {});
+        Field<bool>(m, c, u"bAnimTreeInitialised") = false;
+        WhileOutOfWorld(m, state, c, [&] {
+            Field<ScriptObject*>(m, c, u"SkeletalMesh") = to;
+            Resize(m, c, u"SpaceBases", 0);
+            if (ScriptObject* const root = Field<ScriptObject*>(m, c, u"Animations"); root && Is(m, *root, u"Engine.AnimTree")) // function 376
+                KeepPose(m, state, *root, before, to, keeps);
+            Matrix& place = Field<Matrix>(m, c, u"LocalToWorld");
+            place = was.Inverse() * place;
+            if (to)
+                place = OwnPlace(m, c, *to) * place;
+            MatchParentBones(m, state, c);
+            Field<int32_t>(m, c, u"bRequiredBonesUpToDate") = 0;
+        });
+        if (!pose.empty() && Field<ScriptArray>(m, c, u"SpaceBases").count > 0)
+        {
+            const auto& bones = SkeletonOf(state, before).bones;
+            for (size_t i = 0; i < bones.size(); i++)
+                if (const int32_t now = BoneNamed(state, MeshOf(m, c), bones[i]); now >= 0)
+                    PutAtom(m, c, u"SpaceBases", now, i < pose.size() ? pose[i] : throw ScriptError("a bone without its pose"));
+        }
+        // 82711758, the map of a face's shapes, is nothing that a script can see.
+        PrepareDetails(m, state, c);
     }
 
     namespace
@@ -634,6 +723,10 @@ namespace Native
         machine.Register(u"Engine.SkeletalMeshComponent.DetachComponent", [&state](NativeCall& call) { // 827126A8
             if (ScriptObject* part = call.Get<ScriptObject*>(0))
                 TakeOffMesh(call.machine, state, *call.self, *part);
+        });
+        machine.Register(u"Engine.SkeletalMeshComponent.SetSkeletalMesh", [&state](NativeCall& call) { // 82713878
+            ScriptObject* const mesh = call.Get<ScriptObject*>(0);
+            ChangeBoneMesh(call.machine, state, *call.self, mesh, call.Get(1, false));
         });
         machine.Register(u"Engine.SkeletalMeshComponent.UpdateParentBoneMap", [&state](NativeCall& call) { MatchParentBones(call.machine, state, *call.self); }); // 82715120
         machine.Register(u"Engine.SkeletalMeshComponent.SetParentAnimComponent", [&state](NativeCall& call) { // 82713A90

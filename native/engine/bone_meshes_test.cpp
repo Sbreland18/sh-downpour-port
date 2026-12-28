@@ -1,5 +1,6 @@
 // Meshes with bones in the world, made here: a person with a mesh that moves by an animation, something in its hand and a rider on its back.
 
+#include "animation_trees.h"
 #include "animations.h"
 #include "bone_meshes.h"
 #include "components.h"
@@ -98,6 +99,7 @@ namespace
         const Member what = given(One("Component", root)), bone = given(Named("BoneName"));
         add("AttachComponent", { what, bone, given(Of("RelativeLocation", place)), given(Of("RelativeRotation", turns)), given(Of("RelativeScale", place)) });
         add("AttachComponentToSocket", { what, bone }), add("DetachComponent", { what }), add("SetParentAnimComponent", { what }), add("UpdateParentBoneMap", {});
+        add("SetSkeletalMesh", { given(One("NewMesh", root)), given(Flag("bKeepSpaceBases")) });
         m.PutName(m.Data(build.AddClass("SkeletalMeshComponent", primitive, own, functions, 0, "None", bones).defaults), "None");
         t.Class("DynamicLightEnvironmentComponent", root, { t.Things("AffectedComponents") });
         t.Class("AnimSet", root, { Flag("bAnimRotationOnly"), t.Things("Sequences"), t.List("LinkupCache", "StructProperty", linkup), t.List("TrackBoneNames", "NameProperty"), t.List("UseTranslationBoneNames", "NameProperty"), t.List("ForceMeshTranslationBoneNames", "NameProperty") });
@@ -573,6 +575,84 @@ int main()
         Expect(unread && moving && pointer(body, u"FaceFXActorInstance") && std::fabs(before.x - after.x) > 1 && std::fabs(std::hypot(after.x - back.x, after.y - back.y, after.z - back.z) - std::hypot(7.0f, 8.0f, 9.0f)) < 0.01f, "a face moves the bones that it knows before they are put together");
         DetachComponent(machine, state, body);
         Expect(!FaceOn(state, body) && !pointer(body, u"FaceFXActorInstance"), "it is taken off when the mesh leaves"), in(skin, u"FaceFXAsset") = nullptr;
+
+        // ---- Another mesh, with bones of its own and some of the same ----
+        {
+            ScriptObject& coat = make(u"Engine.SkeletalMesh");
+            Skeleton& other = state.skeletons[&coat];
+            other.bones = { name(u"root"), name(u"horn"), name(u"hand"), name(u"tip") }, other.parents = { 0, 0, 1, 2 };
+            other.rest = { {}, { straight, { 0, 0, 9 }, 1 }, { straight, { 1, 0, 0 }, 1 }, { straight, { 0, 1, 0 }, 1 } }, other.details = { { { 0, 1, 2, 3 }, {}, false } };
+            place(coat, u"Origin") = { 0, 0, 4 }, Field<Rotator>(machine, coat, u"RotOrigin") = { 0, 16384, 0 }, place(skin, u"Origin") = { 1, 0, 0 };
+            ScriptObject& has = *in(body, u"Animations");
+            const auto swap = [&](ScriptObject* to, bool keeps) {
+                call(body, u"SetSkeletalMesh", [&](std::byte* v) { *reinterpret_cast<ScriptObject**>(v) = to, *reinterpret_cast<bool*>(v + 8) = keeps; });
+            };
+            const auto saved = [&](const std::vector<Vector>& places) {
+                ResizeArray(ElementOf(machine, has, u"SavedPose"), list(has, u"SavedPose"), int32_t(places.size()));
+                for (size_t i = 0; i < places.size(); i++)
+                {
+                    const Members one = at(has, u"SavedPose", int32_t(i));
+                    one.Get<Vector>(u"Translation") = places[i], one.Get<Quaternion>(u"Rotation") = straight, one.Get<float>(u"Scale") = 1;
+                }
+                yes(has, u"bUseSavedPose") = !places.empty();
+            };
+            const auto keeps = [&](const std::vector<Vector>& places) {
+                bool same = list(has, u"SavedPose").count == int32_t(places.size()) && yes(has, u"bUseSavedPose") == !places.empty();
+                for (size_t i = 0; same && i < places.size(); i++)
+                    same = near(at(has, u"SavedPose", int32_t(i)).Get<Vector>(u"Translation"), places[i]) && at(has, u"SavedPose", int32_t(i)).Get<float>(u"Scale") == 1;
+                return same;
+            };
+            Field<Matrix>(machine, body, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { 10, 20, 30 });
+            saved({ { 1, 0, 0 }, { 2, 0, 0 }, { 3, 0, 0 } }), count(body, u"bRequiredBonesUpToDate") = 1, yes(body, u"bAnimTreeInitialised") = true, pointer(body, u"FaceFXActorInstance") = 5;
+            swap(&coat, true);
+            const Matrix& now = Field<Matrix>(machine, body, u"LocalToWorld");
+            Expect(in(body, u"SkeletalMesh") == &coat && list(body, u"SpaceBases").count == 0 && list(body, u"LODInfo").count == 1 && !count(body, u"bRequiredBonesUpToDate") && !yes(body, u"bAnimTreeInitialised") && !pointer(body, u"FaceFXActorInstance"),
+                "a mesh out of the world becomes another one, without its face");
+            // The first mesh lies one to the side, the second four up and turned.
+            Expect(near(where(body), { 9, 20, 34 }) && std::fabs(now.m[0][1] - 1) < 0.001f && std::fabs(now.m[1][0] + 1) < 0.001f && now.m[2][2] == 1, "its component stays where it was");
+            Expect(keeps({ { 1, 0, 0 }, { 0, 0, 9 }, { 3, 0, 0 }, { 0, 1, 0 } }), "a pose that was kept: what both have stays, the rest is as it was built");
+            in(body, u"ParentAnimComponent") = &tool, swap(&skin, true), swap(&coat, true);
+            Expect(map(body) == std::vector<int32_t>{ 0, -1, -1, -1 }, "whose bones another mesh may move");
+            in(body, u"ParentAnimComponent") = nullptr;
+            yes(body, u"bAnimTreeInitialised") = true, swap(&coat, false);
+            Expect(yes(body, u"bAnimTreeInitialised") && list(has, u"SavedPose").count == 4, "the same mesh again changes nothing");
+            swap(nullptr, true);
+            Expect(!in(body, u"SkeletalMesh") && near(where(body), { 9, 20, 30 }) && keeps({}), "no mesh");
+            const bool was_none = (saved({}), swap(&skin, true), near(where(body), { 10, 20, 30 }));
+            Expect(was_none && list(has, u"SavedPose").count == 3 && near(at(has, u"SavedPose", 1).Get<Vector>(u"Translation"), { 0, 0, 5 }), "and one out of none has the pose that it was built with");
+            saved({ { 1, 0, 0 } }), swap(&coat, true);
+            const bool too_few = keeps({});
+            saved({ { 1, 0, 0 }, { 1, 0, 0 }, { 1, 0, 0 }, { 1, 0, 0 } }), swap(&skin, false);
+            Expect(too_few && keeps({}), "no pose of another number of bones, nor if it need not stay");
+
+            place(skin, u"Origin") = {}, list(coat, u"Sockets").count = 0, list(body, u"AnimSets").count = 0, enters();
+            const auto put_bone = [&](int32_t i, const Vector& v) { at(body, u"SpaceBases", i).Get<Vector>(u"Translation") = v; };
+            put_bone(0, { 5, 5, 5 }), put_bone(1, { 6, 6, 6 }), put_bone(2, { 7, 7, 7 });
+            swap(&coat, true);
+            Expect(yes(body, u"bAttached") && in(body, u"Owner") == &person && list(body, u"SpaceBases").count == 4 && near(of(body, 0), { 5, 5, 5 }) && near(of(body, 1), { 0, 0, 9 }) && near(of(body, 2), { 7, 7, 7 }) && near(of(body, 3), { 1, 1, 9 }),
+                "in the world, bones of the same name stay until the next pose");
+            swap(&skin, false);
+            Expect(near(of(body, 0), {}) && near(of(body, 1), { 0, 0, 5 }) && near(of(body, 2), { 3, 0, 5 }) && near(where(body), place(person, u"Location")), "or none do");
+            in(body, u"ParentAnimComponent") = &tool, swap(&coat, false);
+            const bool led = map(body) == std::vector<int32_t>{ 0, -1, -1, -1 };
+            in(body, u"ParentAnimComponent") = nullptr, simple = {}, swap(&tool_skin, false);
+            Expect(led && count(body, u"PredictedLODLevel") == -1 && list(body, u"LODInfo").count == 0, "another mesh leads it, and one without any level of detail");
+            swap(&skin, false);
+
+            // Its tree of animations begins again, or looks for them again
+            fill(body, u"AnimSets", Objects{ &set });
+            const int32_t begun = count(body, u"TickTag");
+            RenewAnimations(machine, state, body);
+            const bool looked = in(playing, u"AnimSeq") == &walk && count(body, u"TickTag") == begun;
+            list(body, u"AnimSets").count = 0, yes(body, u"bAnimTreeInitialised") = false, list(has, u"AnimTickArray").count = 0;
+            in(playing, u"AnimSeq") = nullptr, fill(body, u"AnimSets", Objects{ &set });
+            RenewAnimations(machine, state, body);
+            Expect(looked && count(body, u"TickTag") == begun + 1 && !in(playing, u"AnimSeq") && list(body, u"AnimTickArray").count == 3, "its animations are looked for again, or its tree begins, and they are when they count");
+            in(body, u"Animations") = nullptr, RenewAnimations(machine, state, body);
+            Expect(count(body, u"TickTag") == begun + 1, "nothing without a tree");
+            in(body, u"Animations") = &has;
+            DetachComponent(machine, state, body);
+        }
         pointer(body, u"ClothSim") = 1;
         const bool cloth = refused([&] { enters(); });
         pointer(body, u"ClothSim") = 0, state.playing = false, yes(body, u"bAttached") = false, in(body, u"AnimTreeTemplate") = nullptr;

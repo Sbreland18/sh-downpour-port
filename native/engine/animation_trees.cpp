@@ -794,6 +794,16 @@ namespace Native
             throw NotWritten("other animations for a node of a fight");
     }
 
+    void RenewAnimations(ScriptMachine& m, EngineState& state, ScriptObject& mesh)
+    {
+        const int32_t tag = Field<int32_t>(m, mesh, u"TickTag");
+        StartTree(m, state, mesh, false);
+        if (Field<int32_t>(m, mesh, u"TickTag") != tag || !Field<ScriptObject*>(m, mesh, u"Animations"))
+            return;
+        for (ScriptObject* node : Nodes(m, mesh, u"AnimTickArray"))
+            RenewNode(m, state, mesh, node ? *node : throw ScriptError("no node in a tree of animations"));
+    }
+
     std::vector<ScriptObject*> NodesBelow(ScriptMachine& m, ScriptObject* node)
     {
         std::vector<ScriptObject*> all{ node };
