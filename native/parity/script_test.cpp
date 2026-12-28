@@ -9507,6 +9507,180 @@ namespace
         }
 
         // Small steps: whom and what they are about, and how that is at first
+        // What the player's mind knows, and conditions about it
+        template <typename S, typename L, typename E, typename T> void VaryMinds(ScriptObject& op, bool watches, const S& set, const L& live, const E& there, const T& thing)
+        {
+            const auto field = [&](ScriptObject* o, const char16_t* name) -> ScriptObject* { return o ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(o), name) : nullptr; };
+            const auto has = [&](ScriptObject& o, const char16_t* name) { return o.type->by_name.contains({ m_world.Names().Index(name), 0 }); };
+            const auto fill = [&](ScriptObject& o, const char16_t* name, uint32_t most, const auto& make) {
+                ScriptArray& list = As<ScriptArray>(set(o, name));
+                Native::ResizeArray(Native::ElementOf(m_machine, o, name), list, int32_t(Pick(most)));
+                for (int32_t i = 0; i < list.count; i++)
+                    reinterpret_cast<ScriptObject**>(list.data)[i] = make();
+            };
+            ScriptObject* const player = there(u"SHGame.SHPlayerController");
+            ScriptObject* const mind = field(player, u"m_BrainWrapper");
+            const auto service = [&](const char16_t* name) { return mind ? Native::ServiceOf(m_machine, *m_machine.Use(field(mind, u"m_Services")), name) : nullptr; };
+            ScriptObject *const state = service(u"State"), *const memory = service(u"Memory"), *const input = service(u"Input"), *const resources = service(u"Resources");
+            const auto enemy = [&]() -> ScriptObject* { return Pick(5) ? there(u"SHGameAI.AIAgentPawn") : nullptr; };
+            for (int i = 0; i < 2; i++) // whom the agents stand for
+                if (ScriptObject* const agent = there(u"SHGameAI.AIAgentPawn"))
+                    As<ScriptObject*>(set(*agent, u"m_WrappedObject")) = Pick(6) ? there(Pick(2) ? u"SHGame.SHPawn" : u"SHGame.SHPlayerPawn") : thing();
+            for (int i = 0; i < 2; i++)
+                if (ScriptObject* const person = there(i ? u"SHGame.SHPawn" : u"SHGame.SHPlayerPawn"))
+                    for (int k = 0; k < 2; k++)
+                        reinterpret_cast<uint32_t*>(set(*person, u"m_PawnState"))[k] = uint32_t(m_random()) & uint32_t(m_random());
+            if (mind)
+                As<uint8_t>(set(*mind, u"m_Status")) = Pick(12) ? 2 : uint8_t(Pick(5));
+            if (state)
+            {
+                static constexpr const char16_t* kFlags[] = { u"m_InCombat", u"m_InStrafeMode", u"m_WeaponReady", u"m_ThrowWeaponReady", u"m_FireWeaponReady", u"m_ScriptDriven", u"m_PlayerDriven", u"m_Stunned", u"m_KnockedDown",
+                                                              u"m_Blocking", u"m_Interacting", u"m_LookAtEnabled", u"m_CinematicMode", u"m_LocomotionStyleFrozen", u"m_Attacker", u"m_GameReady" };
+                for (const char16_t* name : kFlags)
+                    As<bool>(set(*state, name)) = Pick(2) != 0;
+                As<float>(set(*state, u"m_HealthPercentage")) = float(Pick(5)) * 0.25f;
+                As<int32_t>(set(*state, u"m_FireWeaponAmmoActual")) = int32_t(Pick(3)) - 1, As<int32_t>(set(*state, u"m_FireWeaponAmmoAvailable")) = int32_t(Pick(3)) - 1;
+                As<uint8_t>(set(*state, u"m_AdventureDifficulty")) = uint8_t(Pick(3)), As<uint8_t>(set(*state, u"m_GameDifficulty")) = uint8_t(Pick(3));
+                As<ScriptObject*>(set(*state, u"m_Me")) = Pick(8) ? there(u"SHGameAI.AIAgentPawn") : nullptr;
+                As<ScriptObject*>(set(*state, u"m_CloseCombatEnemy")) = enemy();
+                As<ScriptObject*>(set(*state, u"m_PushedObject")) = enemy(), As<ScriptObject*>(set(*state, u"m_DoorPeeked")) = enemy();
+            }
+            if (memory)
+            {
+                As<ScriptObject*>(set(*memory, u"m_PriorityEnemy")) = enemy(), As<ScriptObject*>(set(*memory, u"m_Leader")) = Pick(2) ? enemy() : nullptr;
+                fill(*memory, u"m_MyEnemies", 4, [&] { return there(u"SHGameAI.AIAgentPawn"); });
+            }
+            if (input)
+            {
+                for (const char16_t* name : { u"m_CameraStatic", u"m_CameraFrozen", u"m_CameraZoomingDesired", u"m_CameraRevertingDesired", u"m_StrafingDesired", u"m_RunningDesired", u"m_BlockingDesired" })
+                    As<bool>(set(*input, name)) = Pick(2) != 0;
+                for (const char16_t* name : { u"m_InputMoveGlobal", u"m_CameraRotation", u"m_CameraInputVector", u"m_LastMoveGlobal" })
+                    As<Native::Vector>(set(*input, name)) = Pick(4) ? Native::Vector{ float(Pick(100)) * 0.01f, float(Pick(100)) * -0.01f, float(Pick(100)) * 0.01f } : Native::Vector{};
+            }
+            if (resources)
+            {
+                for (const char16_t* name : { u"m_Blocking", u"m_Running", u"m_Strafing", u"m_CameraReverting", u"m_CameraZooming" })
+                    if (ScriptObject* const holder = has(*resources, name) ? field(resources, name) : nullptr)
+                        As<bool>(set(*holder, u"m_Act")) = Pick(2) != 0;
+                if (ScriptObject *const place = field(resources, u"m_Position"), *const person = there(Pick(2) ? u"SHGame.SHPawn" : u"SHGame.SHPlayerPawn"); place && person)
+                {
+                    Native::Vector at = Native::Field<Native::Vector>(m_machine, *m_machine.Use(person), u"Location");
+                    at.x += float(Pick(1000)), at.y -= float(Pick(1000)), at.z += float(Pick(200));
+                    As<Native::Vector>(set(*place, u"m_Act")) = at;
+                }
+                if (Pick(3) == 0)
+                    As<ScriptObject*>(set(*resources, u"m_AttackInProgress")) = nullptr, As<ScriptObject*>(set(*resources, u"m_DamageInProgress")) = nullptr;
+                else if (ScriptObject *const attack = there(u"SHGame.ScreamerActionAttack"), *const agent = there(u"SHGameAI.AIAgentActor"); attack && agent)
+                {
+                    As<ScriptObject*>(set(*resources, u"m_AttackInProgress")) = agent, As<ScriptObject*>(set(*resources, u"m_DamageInProgress")) = Pick(2) ? agent : nullptr;
+                    As<ScriptObject*>(set(*agent, u"m_WrappedObject")) = Pick(6) ? attack : thing();
+                    As<uint8_t>(set(*attack, u"m_AttackType")) = uint8_t(Pick(4) ? 1 : Pick(4)), As<bool>(set(*attack, u"m_CloseCombatInitPhasePossible")) = Pick(4) != 0;
+                }
+                for (const char16_t* name : { u"m_AnimBody", u"m_AnimHands" })
+                    if (ScriptObject* const holder = field(resources, name))
+                        for (const char16_t* which : { u"m_Req", u"m_Act" })
+                            if (ScriptObject* const action = there(u"OurGameAI.AIBehaviourEmpty"))
+                                As<ScriptObject*>(set(*holder, which)) = Pick(4) ? action : nullptr, As<uint8_t>(set(*action, u"m_Status")) = uint8_t(Pick(3));
+            }
+            // Conditions of all kinds; those with others of their own have none of the kinds that have others, so that none is its own
+            static constexpr const char16_t* kOften[] = { u"SHGameAI.SHAIStateHealthPercentage", u"SHGameAI.SHAIStateMy", u"SHGameAI.SHAIStateEnemyClose", u"SHGameAI.SHAIStateReceivedDamage", u"SHGameAI.SHAIStatePlayer" };
+            static constexpr const char16_t* kSome[] = {
+                u"OurGameAI.AIStateAlwaysIn", u"SHGameAI.SHAIStateEnemy", u"SHGameAI.SHAIStateHasEnemy", u"SHGameAI.SHAIStateHasLeader", u"SHGameAI.SHAIStateHasWeapon", u"SHGameAI.SHAIStateAdventureDifficulty",
+                u"SHGameAI.SHAIStateGameDifficulty", u"SHGameAI.SHAIStateLocomotion", u"SHGameAI.SHAIStateIsInCloseCombat", u"SHGameAI.SHAIStateIsPushingObject", u"SHGameAI.SHAIStateIsPeeking", u"SHGameAI.SHAIStateIsBeingInjured",
+                u"SHGameAI.SHAIStatePotentialCloseCombatInitiation", u"SHGameAI.SHAIStatePlayingBodyAnimation", u"SHGameAI.SHAIStatePlayingHandAnimation", u"SHGameAI.SHAIStatePlayerInput", u"SHGameAI.SHAIStateIsMoving",
+                u"SHGameAI.SHAIStateCameraFrozen", u"SHGameAI.SHAIStateStaticCamera", u"SHGameAI.SHAIStateBlocking", u"SHGameAI.SHAIStateCameraReverted", u"SHGameAI.SHAIStateCameraZoomed", u"SHGameAI.SHAIStateRunning", u"SHGameAI.SHAIStateStrafing",
+                u"SHGameAI.SHAIStateCinematicMode", u"SHGameAI.SHAIStateGameReady", u"SHGameAI.SHAIStateHasWeaponFire", u"SHGameAI.SHAIStateIAmAttacker", u"SHGameAI.SHAIStateIsBlocking", u"SHGameAI.SHAIStateIsInCombat", u"SHGameAI.SHAIStateIsInStrafeMode",
+                u"SHGameAI.SHAIStateIsInteracting", u"SHGameAI.SHAIStateIsKnockedDown", u"SHGameAI.SHAIStateIsLookAtEnabled", u"SHGameAI.SHAIStateIsStunned", u"SHGameAI.SHAIStateLocomotionFrozen", u"SHGameAI.SHAIStateScriptDriven" };
+            std::vector<ScriptObject*> used;
+            const auto vary = [&](ScriptObject& o) {
+                used.push_back(&o);
+                for (const char16_t* name : { u"m_Negated", u"m_LowerOrEqual", u"m_UnknownEnemyCheckRequired", u"m_PlayerRequest", u"m_ReceivedNow", u"m_Throw", u"m_Melee", u"m_Fire", u"m_FireAmmoLoaded", u"m_FireAmmoAvailable" })
+                    if (has(o, name))
+                        As<bool>(set(o, name)) = Pick(2) != 0;
+                for (const char16_t* name : { u"m_PawnState", u"m_Difficulty", u"m_DifficultyCompare", u"m_Direction", u"m_Operation" })
+                    if (has(o, name))
+                        As<uint8_t>(set(o, name)) = uint8_t(Pick(name[2] == u'P' ? 66 : name[2] == u'O' ? 3 : 5));
+                for (const char16_t* name : { u"m_HealthPercentage", u"m_MinimalHealthPercentageLost", u"m_LastHealthState", u"m_DeadZone" })
+                    if (has(o, name))
+                        As<float>(set(o, name)) = float(Pick(5)) * 0.25f;
+                if (has(o, u"m_Distance"))
+                    As<float>(set(o, u"m_Distance")) = float(Pick(2000));
+                if (has(o, u"m_SpecificPawn") && Pick(2))
+                    As<ScriptObject*>(set(o, u"m_SpecificPawn")) = nullptr;
+                if (has(o, u"m_LocomotionStyleType") && Pick(2))
+                    As<ScriptObject*>(set(o, u"m_LocomotionStyleType")) = field(state, u"m_LocomotionStyle");
+                if (has(o, u"m_EnemyType") && Pick(4) == 0)
+                {
+                    ScriptObject *const type = there(u"SHGameAI.AIActorTypePawn"), *const about = there(u"SHGameAI.SHAIStateHealthPercentage");
+                    As<ScriptObject*>(set(o, u"m_EnemyType")) = type;
+                    if (type && about)
+                        As<ScriptObject*>(set(*type, u"m_State")) = about, As<bool>(set(*type, u"m_Negated")) = Pick(2) != 0;
+                }
+                else if (has(o, u"m_EnemyType"))
+                    if (ScriptObject* const type = As<ScriptObject*>(set(o, u"m_EnemyType")) = Pick(3) ? there(u"SHGameAI.AIActorTypeDirect") : nullptr)
+                    {
+                        As<bool>(set(*type, u"m_Negated")) = Pick(2) != 0, As<uint8_t>(set(*type, u"m_Operation")) = uint8_t(Pick(3));
+                        static constexpr const char16_t* kClasses[] = { u"SHGame.SHPawn", u"SHGame.SHPlayerPawn", u"Engine.Actor", u"Engine.Controller" };
+                        fill(*type, u"m_ActorType", 4, [&]() -> ScriptObject* {
+                            const Native::DefinitionId id = m_program.Find(kClasses[Pick(4)]);
+                            ScriptObject* const cls = Pick(6) ? m_world.Refer(id.package, id.object) : nullptr;
+                            return cls && m_to_guest.contains(cls) ? cls : nullptr;
+                        });
+                    }
+            };
+            const auto one = [&]() -> ScriptObject* {
+                for (int tries = 0; tries < 8; tries++)
+                    if (ScriptObject* const o = there(Pick(2) ? kOften[Pick(uint32_t(std::size(kOften)))] : kSome[Pick(uint32_t(std::size(kSome)))]))
+                    {
+                        vary(*o);
+                        return o;
+                    }
+                return nullptr;
+            };
+            const auto condition = [&]() -> ScriptObject* {
+                static constexpr const char16_t* kMany[] = { u"OurGameAICommon.AIStateAnd", u"OurGameAICommon.AIStateOr", u"SHGameAI.SHAIStateClause" };
+                ScriptObject* const many = Pick(3) ? nullptr : there(kMany[Pick(3)]);
+                if (!many)
+                    return one();
+                vary(*many);
+                fill(*many, u"m_MyStates", 4, one);
+                return many;
+            };
+            const auto wish = [&]() -> ScriptObject* {
+                ScriptObject* const o = there(u"OurGameAI.AIDesireEnvelopeIsInState");
+                ScriptObject *const inner = there(u"OurGameAI.AIDesireSimple"), *const nothing = there(u"OurGameAI.AIBehaviourEmpty");
+                if (!o || !inner || !nothing)
+                    return nullptr;
+                fill(*o, u"m_MyStates", 4, condition);
+                As<float>(set(*o, u"m_BaseDesirability")) = Pick(6) ? 1.0f : float(Pick(3)) - 1.0f;
+                As<float>(set(*o, u"m_ActualDesirability")) = float(Pick(3)) - 1.0f;
+                As<ScriptObject*>(set(*o, u"m_InnerDesire")) = inner, As<ScriptObject*>(set(*inner, u"m_AssociatedBehaviour")) = nothing;
+                As<float>(set(*inner, u"m_BaseDesirability")) = Pick(6) ? 1.0f : float(Pick(3)) - 1.0f;
+                for (ScriptObject* thought : { o, inner, nothing })
+                    used.push_back(thought), As<uint8_t>(set(*thought, u"m_Status")) = Pick(4) ? 2 : uint8_t(Pick(5));
+                return Pick(6) ? o : inner;
+            };
+            if (watches)
+            {
+                const auto whom = [&]() -> ScriptObject* { return Pick(6) ? (Pick(2) ? player : field(player, u"Pawn")) : Pick(2) ? there(u"SHGame.SHPawn") : thing(); };
+                As<ScriptObject*>(set(op, u"m_DesireToCheck")) = wish();
+                As<ScriptObject*>(set(op, u"m_Target")) = whom();
+                used.clear();
+                ScriptObject* const old = Pick(2) ? wish() : nullptr;
+                As<ScriptObject*>(set(op, u"m_ActualDesire")) = old;
+                As<ScriptObject*>(set(op, u"m_ActualPawn")) = old ? (Pick(5) ? field(player, u"Pawn") : there(u"SHGame.SHPawn")) : nullptr;
+                if (old)
+                    for (ScriptObject* const part : used) // all of it belongs to the mind
+                        As<ScriptObject*>(set(*part, u"m_BrainWrapper")) = mind;
+            }
+            else
+            {
+                As<ScriptObject*>(set(op, u"m_StateToCheck")) = Pick(10) ? condition() : nullptr;
+                As<ScriptObject*>(set(op, u"m_CommandToExecute")) = Pick(10) ? there(u"SHGameAI.SHAICommandDamage") : nullptr;
+                As<uint8_t>(set(op, u"m_CommandPriority")) = uint8_t(Pick(4));
+            }
+        }
+
         template <typename S, typename L, typename A, typename T> void VarySmallStep(ScriptObject& op, const std::string& step, const S& set, const L& live, const A& about, const T& thing)
         {
             const auto there = [&](const char16_t* cls) -> ScriptObject* {
@@ -9662,6 +9836,8 @@ namespace
                 if (ScriptArray& outputs = list(op, u"OutputLinks"); outputs.count == 0)
                     Native::ResizeArray(Native::ElementOf(m_machine, op, u"OutputLinks"), outputs, int32_t(Pick(3)));
             }
+            else if (step == "SeqEvent_PawnAIState" || step == "SeqAct_AllMonstersCommand")
+                VaryMinds(op, step == "SeqEvent_PawnAIState", set, live, there, thing);
             else if (step == "SeqAct_LinkPawnHealthToAnotherPawn")
             {
                 if (ScriptObject* const shadow = there(u"SHGame.SHPawnShadowBase"))
@@ -10374,7 +10550,7 @@ namespace
             std::vector<ScriptObject*> steps;
             const std::string wanted = m_only.starts_with("loose:") ? m_only.substr(6) : "";
             for (ScriptObject* o : m_defaults)
-                if (m_world.IsClassDefault(*o) && !m_program.IsA(o->type->id, kind(u"Engine.SeqAct_Interp")) && (m_program.IsA(o->type->id, kind(u"Engine.SequenceAction")) || m_program.IsA(o->type->id, kind(u"Engine.SequenceCondition"))) &&
+                if (m_world.IsClassDefault(*o) && !m_program.IsA(o->type->id, kind(u"Engine.SeqAct_Interp")) && (m_program.IsA(o->type->id, kind(u"Engine.SequenceAction")) || m_program.IsA(o->type->id, kind(u"Engine.SequenceCondition")) || o->type->id == kind(u"SHGame.SeqEvent_PawnAIState")) &&
                     Plain(m_program.Path(o->type->id)).find(wanted) != std::string::npos)
                     steps.push_back(o);
             uint32_t round = 0;
@@ -10425,7 +10601,7 @@ namespace
                     m_small_numbers = Pick(4) != 0;
                     As<ScriptObject*>(put(*op, *variable(*op->type, u"ParentSequence"), false)) = graph;
                     // What only this kind of step has
-                    for (const Native::ObjectType* t = op->type; t && t->id != kind(u"Engine.SequenceAction") && t->id != kind(u"Engine.SequenceCondition"); t = t->parent)
+                    for (const Native::ObjectType* t = op->type; t && t->id != kind(u"Engine.SequenceAction") && t->id != kind(u"Engine.SequenceCondition") && t->id != kind(u"Engine.SequenceEvent"); t = t->parent)
                         for (const ObjectVariable& v : t->variables)
                             if (t->id != kind(u"Engine.SeqAct_Latent") && t->id != kind(u"SHGame.SHSequenceAction") && t->id != kind(u"SHGameAI.ScriptControl_Base") && Pick(5))
                             {

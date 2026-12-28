@@ -30,15 +30,17 @@ namespace Native
         }
 
         // 8236FC10: a used one is as if it had just been made
-        void Renew(ScriptMachine& m, ScriptObject& thought)
+        void Renew(ScriptMachine& m, ScriptObject& thought, const ScriptObject* pattern)
         {
-            constexpr uint64_t kPart = 0x80000;
-            const ScriptObject& like = *m.DefaultObject(m.World().Refer(thought.type->id.package, thought.type->id.object));
+            constexpr uint64_t kPart = 0x80000, kCopied = 0x400000;
+            const ScriptObject& like = pattern ? *pattern : *m.DefaultObject(m.World().Refer(thought.type->id.package, thought.type->id.object));
             for (const ObjectType* t = thought.type; t && t->parent; t = t->parent) // all but its name and owner
                 for (const ObjectVariable& v : t->variables)
                 {
                     if (v.flags & kPart)
                         throw NotWritten("a used command with parts of its own");
+                    if (pattern && v.type == VariableType::Object && (v.flags & kCopied) && *reinterpret_cast<ScriptObject* const*>(like.data + v.offset))
+                        throw NotWritten("a used command that gets things of its own");
                     CopyValue(v, thought.data + v.offset, like.data + v.offset);
                 }
             Field<bool>(m, thought, u"m_ReferenceCountingEnabled") = true;
@@ -264,35 +266,40 @@ namespace Native
         }
     }
 
-    ScriptObject& MakeThought(ScriptMachine& m, EngineState& state, const char16_t* cls)
+    namespace
     {
-        const auto& kind = m.Program().Find(cls);
-        ScriptObject* manager = Manager(m, state);
-        bool keeps = false;
-        if (manager && Field<bool>(m, *manager, u"m_MainAIObjectConstructor"))
+        ScriptObject& Make(ScriptMachine& m, EngineState& state, DefinitionId kind, const ScriptObject* pattern)
         {
-            const ScriptArray& kept = Field<ScriptArray>(m, *manager, u"m_PooledObjects");
-            for (int32_t i = 0; i < kept.count && !keeps; i++)
-                keeps = At(kept, i) && m.Program().IsA(kind, m.Use(At(kept, i))->stored);
+            ScriptObject* manager = Manager(m, state);
+            bool keeps = false;
+            if (manager && Field<bool>(m, *manager, u"m_MainAIObjectConstructor"))
+            {
+                const ScriptArray& kept = Field<ScriptArray>(m, *manager, u"m_PooledObjects");
+                for (int32_t i = 0; i < kept.count && !keeps; i++)
+                    keeps = At(kept, i) && m.Program().IsA(kind, m.Use(At(kept, i))->stored);
+            }
+            if (keeps)
+            {
+                const ScriptArray& pool = Field<ScriptArray>(m, *manager, u"m_ObjectPool");
+                for (int32_t i = 0; i < pool.count; i++)
+                    if (ScriptObject* one = At(pool, i); one && m.Use(one)->type->id == kind && IsFree(m, *one))
+                    {
+                        Renew(m, *one, pattern);
+                        return *one;
+                    }
+            }
+            ScriptObject* made = m.MakeObject(kind, state.transient, {}, pattern);
+            if (keeps)
+            {
+                Append(m, *manager, u"m_ObjectPool", made);
+                Field<bool>(m, *made, u"m_ReferenceCountingEnabled") = true;
+            }
+            return *made;
         }
-        if (keeps)
-        {
-            const ScriptArray& pool = Field<ScriptArray>(m, *manager, u"m_ObjectPool");
-            for (int32_t i = 0; i < pool.count; i++)
-                if (ScriptObject* one = At(pool, i); one && m.Use(one)->type->id == kind && IsFree(m, *one))
-                {
-                    Renew(m, *one);
-                    return *one;
-                }
-        }
-        ScriptObject* made = m.MakeObject(kind, state.transient, {}, nullptr);
-        if (keeps)
-        {
-            Append(m, *manager, u"m_ObjectPool", made);
-            Field<bool>(m, *made, u"m_ReferenceCountingEnabled") = true;
-        }
-        return *made;
     }
+
+    ScriptObject& MakeThought(ScriptMachine& m, EngineState& state, const char16_t* cls) { return Make(m, state, m.Program().Find(cls), nullptr); }
+    ScriptObject& MakeThoughtLike(ScriptMachine& m, EngineState& state, ScriptObject& pattern) { return Make(m, state, m.Use(&pattern)->type->id, &pattern); }
 
     ScriptObject* AgentOf(ScriptMachine& m, EngineState& state, ScriptObject* of)
     {

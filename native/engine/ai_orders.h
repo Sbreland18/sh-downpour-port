@@ -9,6 +9,7 @@ namespace Native
     // A new object of the artificial intelligence. The manager keeps commands and actions, counts who uses them, and gives out old
     // ones again. 82CD9F68
     ScriptObject& MakeThought(ScriptMachine& m, EngineState& state, const char16_t* cls);
+    ScriptObject& MakeThoughtLike(ScriptMachine& m, EngineState& state, ScriptObject& pattern); // with the values of another one
 
     // What the artificial intelligence knows an object by. 82B12628
     ScriptObject* AgentOf(ScriptMachine& m, EngineState& state, ScriptObject* of);

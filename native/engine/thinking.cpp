@@ -1,4 +1,5 @@
 #include "thinking.h"
+#include "conditions.h"
 #include "ai_orders.h"
 #include "level_steps.h"
 #include "sequences.h"
@@ -173,18 +174,21 @@ namespace Native
                     AppendNew(m, agent, u"m_SpheresOfInfluence", &one);
             }
         }
+    }
 
-        // A service by its name, if there is one. 82A7AF58
-        ScriptObject* ServiceOf(ScriptMachine& m, ScriptObject& services, const char16_t* name)
-        {
-            const ScriptArray &names = Field<ScriptArray>(m, services, u"m_ServiceNameBackup"), &all = Field<ScriptArray>(m, services, u"m_ServiceBackup");
-            const ScriptName wanted = m.NameFrom(name);
-            for (int32_t i = 0; i < std::min(names.count, all.count); i++)
-                if (reinterpret_cast<const ScriptName*>(names.data)[i] == wanted)
-                    return At(all, i);
-            return nullptr;
-        }
+    // A service by its name, if there is one. 82A7AF58
+    ScriptObject* ServiceOf(ScriptMachine& m, ScriptObject& services, const char16_t* name)
+    {
+        const ScriptArray &names = Field<ScriptArray>(m, services, u"m_ServiceNameBackup"), &all = Field<ScriptArray>(m, services, u"m_ServiceBackup");
+        const ScriptName wanted = m.NameFrom(name);
+        for (int32_t i = 0; i < std::min(names.count, all.count); i++)
+            if (reinterpret_cast<const ScriptName*>(names.data)[i] == wanted)
+                return At(all, i);
+        return nullptr;
+    }
 
+    namespace
+    {
         // 82CBBBE8: who the agent stands for; which areas concern them, now and then; and where they will soon be
         void TickPerson(ScriptMachine& m, EngineState& state, ScriptObject& agent, ScriptObject& manager)
         {
@@ -468,14 +472,17 @@ namespace Native
             for (int32_t i = 0; i < all.count; i++)
                 TickService(m, state, The(m, At(all, i)), services, late);
         }
+    }
 
-        // 82A759E8: settings of the brain's owner that replace some of a thing's own
-        void Override(ScriptMachine& m, ScriptObject& thought)
-        {
-            if (Field<ScriptArray>(m, thought, u"m_PropertyOverride").count > 0)
-                throw NotWritten("settings that a character gives to its behaviour");
-        }
+    // 82A759E8: settings of the brain's owner that replace some of a thing's own
+    void ReplaceSettings(ScriptMachine& m, ScriptObject& thought)
+    {
+        if (Field<ScriptArray>(m, thought, u"m_PropertyOverride").count > 0)
+            throw NotWritten("settings that a character gives to its behaviour");
+    }
 
+    namespace
+    {
         // What m_Operation makes of the behaviours in a holder
         enum Operation : uint8_t { kAll, kAllLeaving, kAllStaying, kWithFirst, kWithFirstLeaving, kInTurn, kFirstEnds };
 
@@ -484,37 +491,42 @@ namespace Native
             ScriptObject* info = WorldInfo(state);
             return info ? As(m, Field<ScriptObject*>(m, *info, u"Game"), u"SHGame.SHGameInfo") : nullptr;
         }
+    }
 
-        // Function 320
-        void Begin(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+    // Function 320
+    void BeginThought(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+    {
+        if (BeginJudging(m, state, thought))
+            return;
+        uint8_t& life = Status(m, thought);
+        const auto settings = [&](std::initializer_list<const char16_t*> names) { // each for three difficulties; it tries again until there is a game
+            ScriptObject* game = GameOf(m, state);
+            for (const char16_t* name : names)
+                if (game)
+                    std::copy_n(&Field<float>(m, thought, name), 3, &Field<float>(m, *game, name));
+            life = game ? kEnds : kBegins;
+        };
+        if (IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty")) // 82A776D8
+            life = kGoesOn;
+        else if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7B8B8
         {
-            uint8_t& life = Status(m, thought);
-            const auto settings = [&](std::initializer_list<const char16_t*> names) { // each for three difficulties; it tries again until there is a game
-                ScriptObject* game = GameOf(m, state);
-                for (const char16_t* name : names)
-                    if (game)
-                        std::copy_n(&Field<float>(m, thought, name), 3, &Field<float>(m, *game, name));
-                life = game ? kEnds : kBegins;
-            };
-            if (IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty")) // 82A776D8
-                life = kGoesOn;
-            else if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7B8B8
-            {
-                life = kGoesOn;
-                const ScriptArray& all = Field<ScriptArray>(m, thought, u"m_SubBehaviours");
-                CopyValue(*thought.type->by_name.at({ m.World().Names().Index(u"m_SubBehavioursForTicking"), 0 }), reinterpret_cast<std::byte*>(&Field<ScriptArray>(m, thought, u"m_SubBehavioursForTicking")),
-                          reinterpret_cast<const std::byte*>(&all));
-                if (const uint8_t how = Field<uint8_t>(m, thought, u"m_Operation"); (how == kWithFirst || how == kWithFirstLeaving) && all.count == 0)
-                    life = kEnds;
-            }
-            else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers")) // 82CD9018
-                settings({ u"m_ReceivedDamageMultiplierPlayer", u"m_ReceivedDamageMultiplierAIMelee", u"m_ReceivedDamageMultiplierAIThrown", u"m_ReceivedDamageMultiplierAIGunshot" });
-            else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers")) // 82CD90F0
-                settings({ u"m_WeaponDurabilityMultiplier" });
-            else
-                throw NotWritten("how " + KindOf(m, thought) + " begins");
+            life = kGoesOn;
+            const ScriptArray& all = Field<ScriptArray>(m, thought, u"m_SubBehaviours");
+            CopyValue(*thought.type->by_name.at({ m.World().Names().Index(u"m_SubBehavioursForTicking"), 0 }), reinterpret_cast<std::byte*>(&Field<ScriptArray>(m, thought, u"m_SubBehavioursForTicking")),
+                      reinterpret_cast<const std::byte*>(&all));
+            if (const uint8_t how = Field<uint8_t>(m, thought, u"m_Operation"); (how == kWithFirst || how == kWithFirstLeaving) && all.count == 0)
+                life = kEnds;
         }
+        else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers")) // 82CD9018
+            settings({ u"m_ReceivedDamageMultiplierPlayer", u"m_ReceivedDamageMultiplierAIMelee", u"m_ReceivedDamageMultiplierAIThrown", u"m_ReceivedDamageMultiplierAIGunshot" });
+        else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers")) // 82CD90F0
+            settings({ u"m_WeaponDurabilityMultiplier" });
+        else
+            throw NotWritten("how " + KindOf(m, thought) + " begins");
+    }
 
+    namespace
+    {
         // 82A7B9B8: a holder of behaviours, which have their turn at the same time or one after the other
         void TickHolder(ScriptMachine& m, EngineState& state, ScriptObject& holder)
         {
@@ -564,54 +576,60 @@ namespace Native
             if (ends)
                 Status(m, holder) = kEnds;
         }
+    }
 
-        // Function 328
-        void Continue(ScriptMachine& m, EngineState& state, ScriptObject& thought)
-        {
-            if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder"))
-                TickHolder(m, state, thought);
-            else if (!IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty") && !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers") &&
-                     !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers"))
-                throw NotWritten("how " + KindOf(m, thought) + " goes on");
-        }
+    // Function 328
+    void GoOnThinking(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+    {
+        if (GoOnJudging(m, state, thought))
+            return;
+        if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder"))
+            TickHolder(m, state, thought);
+        else if (!IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty") && !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers") &&
+                 !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers"))
+            throw NotWritten("how " + KindOf(m, thought) + " goes on");
+    }
 
-        // Function 324
-        void End(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+    // Function 324
+    void EndThought(ScriptMachine& m, EngineState& state, ScriptObject& thought)
+    {
+        const bool judged = EndJudging(m, state, thought);
+        if (!judged && IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7BB90
         {
-            if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7BB90
+            const uint8_t how = Field<uint8_t>(m, thought, u"m_Operation");
+            const ScriptArray& on = Field<ScriptArray>(m, thought, u"m_SubBehavioursForTicking");
+            for (int32_t i = 0; i < on.count && how <= kFirstEnds; i++)
             {
-                const uint8_t how = Field<uint8_t>(m, thought, u"m_Operation");
-                const ScriptArray& on = Field<ScriptArray>(m, thought, u"m_SubBehavioursForTicking");
-                for (int32_t i = 0; i < on.count && how <= kFirstEnds; i++)
+                ScriptObject& one = The(m, At(on, i));
+                if (how == kFirstEnds)
                 {
-                    ScriptObject& one = The(m, At(on, i));
-                    if (how == kFirstEnds)
-                    {
-                        if (i > 0) // the others get one more turn
-                            TakeTurn(m, state, one);
-                        Finish(m, state, one);
-                    }
-                    else if (Status(m, one) == kEnds || Status(m, one) == kGoesOn)
-                        Finish(m, state, one);
+                    if (i > 0) // the others get one more turn
+                        TakeTurn(m, state, one);
+                    Finish(m, state, one);
                 }
-                if (how <= kFirstEnds)
-                    Empty(m, thought, u"m_SubBehavioursForTicking");
+                else if (Status(m, one) == kEnds || Status(m, one) == kGoesOn)
+                    Finish(m, state, one);
             }
-            else if (!IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty") && !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers") &&
-                     !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers")) // 82A750A8
-                throw NotWritten("how " + KindOf(m, thought) + " ends");
-            Status(m, thought) = kGone;
+            if (how <= kFirstEnds)
+                Empty(m, thought, u"m_SubBehavioursForTicking");
         }
+        else if (!judged && !IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty") && !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers") &&
+                 !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers")) // 82A750A8
+            throw NotWritten("how " + KindOf(m, thought) + " ends");
+        Status(m, thought) = kGone;
+    }
 
+    namespace
+    {
         // 82A79FE0: the main behaviour of a layer; the commands that it gives are for the layer below
         void TickLayer(ScriptMachine& m, EngineState& state, ScriptObject& layer)
         {
             if (!IsJust(m, layer, u"OurGameAI.AITacticalLayerSimple"))
                 throw NotWritten("the turn of the layer " + KindOf(m, layer));
-            Override(m, layer);
+            ReplaceSettings(m, layer);
             ScriptObject& behaviour = Needed(m, layer, u"m_MainBehaviour");
-            Override(m, behaviour);
-            Continue(m, state, behaviour);
+            ReplaceSettings(m, behaviour);
+            GoOnThinking(m, state, behaviour);
         }
     }
 
@@ -667,8 +685,8 @@ namespace Native
             life = kGone;
             return;
         }
-        Override(m, thought);
-        End(m, state, thought);
+        ReplaceSettings(m, thought);
+        EndThought(m, state, thought);
     }
 
     void TakeTurn(ScriptMachine& m, EngineState& state, ScriptObject& thought)
@@ -677,9 +695,9 @@ namespace Native
         if (life == kGone)
             life = kBegins;
         if (life == kBegins)
-            Override(m, thought), Begin(m, state, thought);
+            ReplaceSettings(m, thought), BeginThought(m, state, thought);
         if (life == kGoesOn)
-            Override(m, thought), Continue(m, state, thought);
+            ReplaceSettings(m, thought), GoOnThinking(m, state, thought);
         if (life == kEnds)
             Finish(m, state, thought);
     }
@@ -693,7 +711,7 @@ namespace Native
             throw NotWritten("the commands of a behaviour");
         if (!IsJust(m, actions, u"OurGameAI.AIActionLayerSimpleMapping")) // 82A7A590
             throw NotWritten("the turn of the layer " + KindOf(m, actions));
-        Override(m, actions);
+        ReplaceSettings(m, actions);
         if (Field<ScriptArray>(m, actions, u"m_InputCommands").count > 0 || Field<ScriptArray>(m, actions, u"m_ActionsBeingProcessed").count > 0)
             throw NotWritten("the actions of a character");
     }
@@ -703,7 +721,7 @@ namespace Native
         // 82A75CC0
         ScriptObject &services = Needed(m, manager, u"m_Services"), &brain = Needed(m, manager, u"m_Brain");
         TickServices(m, state, services, false);
-        Override(m, brain);
+        ReplaceSettings(m, brain);
         if (!IsJust(m, brain, u"OurGameAI.AIBrain"))
             throw NotWritten("the turn of the brain " + KindOf(m, brain));
         TickBrain(m, state, brain);
