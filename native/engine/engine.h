@@ -194,6 +194,8 @@ namespace Native
         ScriptObject* audio = nullptr;     // Engine.AudioDevice, if there is one
         SoundMixer mixer;                  // and what it keeps besides
         std::vector<std::pair<std::u16string, ScriptObject*>> texts; // SHGame.LocalizedPackageInfo by name, in the order in which they are looked through
+        std::u16string language = u"INT"; // the one they are in
+        std::function<bool(ScriptObject& film)> film_shows; // whether a film of the interface (GFxUI.GFxMoviePlayer) is open and can be seen; without it none can
         int32_t texts_on_the_way = 0; // how many of these are still being loaded
         // How the renderer showed a mesh with bones last: with which level of detail, and how large. Without it as if from near by and not at all.
         struct Seen

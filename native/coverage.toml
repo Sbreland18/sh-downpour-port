@@ -620,6 +620,22 @@ functions = [
 # screen, lightning that kills and a camera below the water; and a map that the player gets by going there.
 
 [[subsystem]]
+name = "The player's diary, notices and subtitles"
+state = "partial"
+# Not yet: a map that is new to the player (82ACF2A0), pictures of keys within texts (82ABBA90), and what the screen's film shows of it.
+files = ["engine/diary.cpp", "engine/notices.cpp", "engine/ai_orders.cpp"]
+test = "native_diary"
+functions = [
+    "82AD1CC8", "82AC8948", "82AD42E8", "82ACBD38", "82AC6E48", "82AE07B8", # the steps of level scripts
+    "82AD24C0", "82AC82B8", "82AD3950", "82AD1D28", "82AD2D90", "82AE8748", # tips, notes and mysteries, and where they are kept
+    "82ACBE28", "82ACF4E0", "82AE8D10", "82AC5E20", "82AC5C38", "82AE7900",
+    "82AE2C48", "82AE3008", "82AE38D8", "82AE3960", "82AE39D0", "82AE4178", "82A35DB0", # notices, small pictures, and the screen's own sounds
+    "82ABC1D8", "82ABC020", # the game's texts
+    "82AE2420", "82AE2150", "82AE22D8", "82AE2250", "82AE3C20", "82A04040", "82A04328", "82356DD8", "82AF6CF8", "82AF6C70", # subtitles
+    "82B8E480", # a request for the player's own service, which opens the diary
+]
+
+[[subsystem]]
 name = "Lightning, the wind of the weather, and sounds for each strength"
 state = "partial"
 files = ["engine/lightning.cpp", "engine/graded_sounds.cpp", "engine/weather.cpp", "engine/game_steps.cpp"]

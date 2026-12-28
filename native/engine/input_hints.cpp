@@ -1,5 +1,7 @@
 #include "input_hints.h"
 
+#include "notices.h"
+
 #include "reach.h"
 #include "sequences.h"
 #include "text.h"
@@ -25,7 +27,6 @@ namespace Native
         bool IsNone(ScriptName name) { return name == ScriptName{}; }
         void Clear(ScriptMachine& m, ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), 0); }
 
-        ScriptObject* GameOf(ScriptMachine& m, EngineState& state) { return As(m, Field<ScriptObject*>(m, *WorldInfo(state), u"Game"), u"SHGame.SHGameInfo"); }
 
         // 82A45B88: whether a key is one of a gamepad, or stands for one
         bool BeginsWith(const std::u16string& text, std::initializer_list<const char16_t*> with)

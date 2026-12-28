@@ -1,0 +1,460 @@
+// The player's diary and the notices on the screen: what level scripts add to them, on small packages made here (no game data). The
+// comparison with the original is native/parity/script_test.cpp.
+
+#include "diary.h"
+#include "notices.h"
+#include "sequences.h"
+#include "test_words.h"
+#include "text.h"
+
+#include <cstdio>
+#include <functional>
+#include <initializer_list>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace
+{
+    using namespace Native;
+    using namespace TestPackage;
+
+    int g_failures = 0;
+    void Expect(bool ok, const char* what)
+    {
+        std::printf("%s: %s\n", ok ? "ok  " : "FAIL", what);
+        if (!ok)
+            g_failures++;
+    }
+
+    std::vector<uint8_t> Engine()
+    {
+        Maker m;
+        Builder build{ m };
+        const int32_t root = m.Add("Class", "Object", 0);
+        Types t{ m, build, root };
+        Words words{ t, {} };
+        words.Usual(), words.Structure("QWord", "whole: A B");
+        const auto cls = [&](const char* name, int32_t parent, const std::string& members, int32_t object = 0) { return t.Class(name, parent, words(members), object); };
+        cls("Object", 0, "one: Outer name: Name one: Class ObjectArchetype QWord: ObjectFlags", root);
+        const int32_t actor = cls("Actor", root, "Vector: Location flag: bDeleteMe");
+        cls("WorldInfo", actor, "one: Game ControllerList real: TimeSeconds RealTimeSeconds"), cls("GameEngine", root, "things: GamePlayers"), cls("LocalPlayer", root, "one: Actor");
+        cls("PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player ProfileSettings");
+        cls("Texture2D", cls("Texture", root, ""), ""), cls("SoundCue", root, "one: FirstNode whole: MaxConcurrentPlayCount CurrentPlayCount"), cls("AudioDevice", root, "");
+        cls("AudioComponent", root, "one: SoundCue CueFirstNode Owner LastOwner things: WaveInstances real: PlaybackTime FadeInStartTime FadeInStopTime FadeInTargetVolume FadeOutStartTime FadeOutStopTime FadeOutTargetVolume CurrAdjustVolumeTargetVolume "
+                                    "AdjustVolumeStartTime AdjustVolumeStopTime AdjustVolumeTargetVolume flag: bAllowSpatialization bStopWhenOwnerDestroyed bNoReverb bAutoDestroy bIgnoreForFlushing bIsUISound bWasPlaying bFinished");
+        words.Structure("SeqOpInputLink", "flag: bHasImpulse"), words.Structure("SeqOpOutputLink", "flag: bHasImpulse bDisabled text: LinkDesc"), words.Structure("SeqVarLink", "text: LinkDesc things: LinkedVariables");
+        cls("SequenceOp", root, "list-SeqOpInputLink: InputLinks list-SeqOpOutputLink: OutputLinks list-SeqVarLink: VariableLinks things: Targets flag: bCallHandler bActive bLatentExecution bAutoActivateOutputLinks name: HandlerName whole: ActivateCount PlayerIndex");
+        return m.Finish();
+    }
+
+    std::vector<uint8_t> Films()
+    {
+        Maker m;
+        Builder build{ m };
+        const int32_t anything = m.Import("Engine", "Object");
+        Types t{ m, build, anything };
+        t.Class("SwfMovie", anything, {}), t.Class("GFxMoviePlayer", anything, { One("MovieInfo", anything) });
+        return m.Finish();
+    }
+
+    std::vector<uint8_t> Controls()
+    {
+        Maker m;
+        Builder build{ m };
+        const int32_t anything = m.Import("Engine", "Object");
+        Types t{ m, build, anything };
+        t.Class("OurPlayerController", m.Import("Engine", "PlayerController"), {});
+        return m.Finish();
+    }
+
+    std::vector<uint8_t> Game()
+    {
+        Maker m;
+        Builder build{ m };
+        const int32_t anything = m.Import("Engine", "Object"), actor = m.Import("Engine", "Actor"), step = m.Import("Engine", "SequenceOp");
+        Types t{ m, build, anything };
+        Words words{ t, {} };
+        words.Usual();
+        const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
+
+        cls("SHPlayerController", m.Import("OurGameFramework", "OurPlayerController"), "");
+        words.Structure("GameStat", "byte: Type whole: Int real: Float text: String"), cls("GameStats", anything, "names: Keys list-GameStat: Values flag: bSuspended");
+        cls("SHGameInfo", actor, "one: GameStats HUD BookCase MapWorker byte: SHAdventureDifficulty");
+        words.Structure("SettingsData", "byte: Type whole: Value1"), words.Structure("SettingsProperty", "whole: PropertyId SettingsData: Data"), words.Structure("OnlineProfileSetting", "SettingsProperty: ProfileSetting");
+        words.Structure("SettingsPropertyPropertyMetaData", "whole: Id byte: MappingType"), cls("Profile", anything, "list-SettingsPropertyPropertyMetaData: ProfileMappings list-OnlineProfileSetting: ProfileSettings");
+        words.Structure("LocalizedChunk", "name: Token text: Text one: Sound SoundCue names: Flags"), cls("LocalizationTable", anything, "list-LocalizedChunk: Chunks"), cls("LocalizedPackageInfo", anything, "one: mLocalizationTable");
+
+        words.Structure("GuiSound", "name: Ident one: Sound"), words.Structure("HudInfo", "text: Text flag: bIsPlainText real: Duration DisplayedFor flag: bIsDirty"), words.Structure("HudNotifyIcons", "texts: Icons real: DisplayedFor");
+        words.Structure("HudSubtitle", "text: Text real: StartTime Duration flag: bActive bIsSpeech bTrimLeft"), words.Structure("HudSubtitleTrack", "list-HudSubtitle: Subtitles name: TextID real: Elapsed");
+        std::vector<Member> tracks = words("HudSubtitleTrack: Tracks flag: bForceUpdate");
+        tracks[0].count = 3, t.Class("SHHudSubtitles", anything, tracks);
+        cls("SHHudWorker", anything, "one: Movie Subtitles list-HudInfo: PendingInfos HudNotifyIcons: PendingNotifyIcons real: NotifyAfter NotifyDelay list-GuiSound: Sounds flag: bIsDirty");
+
+        cls("BookCase", anything, "things: Books names: ForbiddenBooks one: CurrentBook"), cls("DiaryBook", cls("BookBase", anything, "name: Identifier things: Contents"), "");
+        const int32_t teller = m.Add("Class", "Teller", 0), opened = build.Add(teller, "Opened", 0, kDefined | kNative, { { "Who", "ObjectProperty", kParameter, anything } }, nullptr).object;
+        std::vector<Member> nothing;
+        m.PutName(m.Data(build.AddClass("Teller", anything, nothing, { { "Opened", opened } }, 0, "None", teller).defaults), "None");
+        const Task open{ "OpenDiary", "one: Controller", "", false, [opened](Code& c, const std::vector<Member>& v) { c.Variable(Op::FinalFunction, opened).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); }, false };
+        Task told = open;
+        told.name = "OnTold", With(m, build, words, "Witness", teller, "", { told });
+        const int32_t content = With(m, build, words, "DiaryContent", teller, "name: Identifier one: BookIcon whole: TimeStamp flag: bDirty", { open });
+        words.Structure("TipRecord", "name: BriefTextID FullTextID"), words.Structure("MysteryRecord", "name: Identifier names: Tags one: Renderer");
+        cls("Tips", content, "list-TipRecord: Records name: LastAddedRecord"), cls("Notes", content, "names: Records name: LastAddedRecord"), cls("Mysteries", content, "list-MysteryRecord: Records name: LastAddedRecord");
+        words.Structure("SHMapInfo", "text: PathName"), With(m, build, words, "SHMapWorker", teller, "list-SHMapInfo: CollectedMaps flag: bForceUpdate", { open });
+        cls("SeqAct_AddTip", step, "name: TipBriefText TipFullText flag: bTipNotify bTipOpenDiary"), cls("SeqAct_AddNote", step, "name: RecordID flag: bRecordNotify bRecordOpenDiary");
+        cls("SeqAct_AddMystery", step, "one: RecordRenderer names: RecordTags flag: bRecordNotify bRecordOpenDiary"), cls("SeqAct_InsertMapToDiary", step, "one: Map things: Maps flag: bNotifyPlayer bOpenDiary");
+        cls("SeqAct_SetDiaryEnabled", step, ""), cls("SeqAct_Subtitle", step, "name: TextID real: DisplayFor");
+        return m.Finish();
+    }
+}
+
+int main()
+{
+    std::string error;
+    ScriptProgram program;
+    for (const auto& [name, bytes] : { std::pair{ u"Engine", Engine() }, std::pair{ u"GFxUI", Films() }, std::pair{ u"OurGameFramework", Controls() }, std::pair{ u"SHGame", Game() } })
+    {
+        auto package = Package::Parse(bytes, error);
+        if (!package || !program.Add(name, std::move(*package), error))
+        {
+            std::printf("FAIL: %s\n", error.c_str());
+            return 1;
+        }
+    }
+    try
+    {
+        ObjectWorld world(program);
+        ScriptMachine machine(program, world);
+        EngineState state;
+        int made = 0;
+        const auto make = [&](const std::u16string& kind) -> ScriptObject& { made++; return *world.Create(program.Find(kind), u"Thing" + std::u16string(1, char16_t(u'A' + made / 26)) + char16_t(u'a' + made % 26)); };
+        const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(machine, o, n); };
+        const auto yes = [&](ScriptObject& o, const char16_t* n) -> bool& { return Field<bool>(machine, o, n); };
+        const auto real = [&](ScriptObject& o, const char16_t* n) -> float& { return Field<float>(machine, o, n); };
+        const auto whole = [&](ScriptObject& o, const char16_t* n) -> int32_t& { return Field<int32_t>(machine, o, n); };
+        const auto named = [&](ScriptObject& o, const char16_t* n) -> ScriptName& { return Field<ScriptName>(machine, o, n); };
+        const auto list = [&](ScriptObject& o, const char16_t* n) -> ScriptArray& { return Field<ScriptArray>(machine, o, n); };
+        const auto name = [&](const char16_t* text) { return machine.NameFrom(text); };
+        const auto text = [&](ScriptName n) { return world.Names().Text(n); };
+        const auto one_more = [&](ScriptObject& o, const char16_t* n) {
+            ScriptArray& all = list(o, n);
+            InsertInArray(ElementOf(machine, o, n), all, all.count, 1);
+            return InList(machine, o, n, all, all.count - 1);
+        };
+        const auto put_names = [&](const ObjectVariable& element, ScriptArray& all, std::initializer_list<const char16_t*> what) {
+            ResizeArray(element, all, int32_t(what.size()));
+            int32_t i = 0;
+            for (const char16_t* one : what)
+                reinterpret_cast<ScriptName*>(all.data)[i++] = name(one);
+        };
+        const auto names_of = [&](const ScriptArray& all) {
+            std::u16string joined;
+            for (int32_t i = 0; i < all.count; i++)
+                joined += text(reinterpret_cast<const ScriptName*>(all.data)[i]) + u" ";
+            return joined;
+        };
+        const auto refused = [&]<typename Problem>(const std::function<void()>& what, Problem*) {
+            try
+            {
+                what();
+            }
+            catch (const Problem&)
+            {
+                return true;
+            }
+            return false;
+        };
+        NotWritten* const not_written = nullptr;
+        ScriptError* const wrong = nullptr;
+
+        // A game with a player, a diary and a screen
+        ScriptObject &info = make(u"Engine.WorldInfo"), &game = make(u"SHGame.SHGameInfo"), &numbers = make(u"SHGame.GameStats"), &engine = make(u"Engine.GameEngine"), &local = make(u"Engine.LocalPlayer"), &player = make(u"SHGame.SHPlayerController");
+        state.levels.emplace_back().actors = { &info }, state.engine = &engine;
+        in(info, u"Game") = &game, in(info, u"ControllerList") = &player, real(info, u"RealTimeSeconds") = 72.9f, in(game, u"GameStats") = &numbers;
+        Steps::Append(machine, engine, u"GamePlayers", &local), in(local, u"Actor") = &player;
+        ScriptObject& profile = *(in(player, u"ProfileSettings") = &make(u"SHGame.Profile"));
+        one_more(profile, u"ProfileMappings").Get<int32_t>(u"Id") = 50;
+        const Members setting = one_more(profile, u"ProfileSettings").Inside(u"ProfileSetting");
+        setting.Get<int32_t>(u"PropertyId") = 50, setting.Inside(u"Data").Get<uint8_t>(u"Type") = 1;
+        int32_t& tips_wanted = setting.Inside(u"Data").Get<int32_t>(u"Value1");
+        tips_wanted = 1;
+        ScriptObject &screen = make(u"SHGame.SHHudWorker"), &film = make(u"GFxUI.GFxMoviePlayer"), &words_on_it = make(u"SHGame.SHHudSubtitles"), &cue = make(u"Engine.SoundCue"), &device = make(u"Engine.AudioDevice");
+        in(game, u"HUD") = &screen, in(screen, u"Movie") = &film, in(screen, u"Subtitles") = &words_on_it;
+        one_more(screen, u"PendingInfos"), one_more(screen, u"PendingInfos");
+        one_more(screen, u"Sounds").Get<ScriptName>(u"Ident") = name(u"Notify");
+        const Members sound = one_more(screen, u"Sounds");
+        sound.Get<ScriptName>(u"Ident") = name(u"TipDisplay"), sound.Get<ScriptObject*>(u"Sound") = &cue;
+        real(screen, u"NotifyDelay") = 0.5f;
+        bool shows = true;
+        state.audible = true, state.audio = &device, state.film_shows = [&](ScriptObject& one) { return &one == &film && shows; };
+        ScriptObject &shelf = make(u"SHGame.BookCase"), &other_book = make(u"SHGame.BookBase"), &diary = make(u"SHGame.DiaryBook"), &tips = make(u"SHGame.Tips"), &notes = make(u"SHGame.Notes"), &mysteries = make(u"SHGame.Mysteries");
+        in(game, u"BookCase") = &shelf, named(other_book, u"Identifier") = name(u"Book"), named(diary, u"Identifier") = name(u"Diary");
+        Steps::Append(machine, shelf, u"Books", nullptr), Steps::Append(machine, shelf, u"Books", &other_book), Steps::Append(machine, shelf, u"Books", &diary);
+        for (const auto& [part, called] : { std::pair{ &tips, u"Tips" }, std::pair{ &notes, u"Notes" }, std::pair{ &mysteries, u"Mysteries" } })
+            named(*part, u"Identifier") = name(called), Steps::Append(machine, diary, u"Contents", part);
+        ScriptObject& picture = *world.Create(program.Find(u"Engine.Texture2D"), u"Icons.New");
+        in(notes, u"BookIcon") = &picture;
+        std::vector<std::pair<ScriptObject*, ScriptObject*>> opened;
+        machine.Register(u"SHGame.Teller.Opened", [&](NativeCall& c) { opened.push_back({ c.self, c.Get<ScriptObject*>(0) }); });
+        const auto counted = [&](const char16_t* what) {
+            const ScriptArray& keys = list(numbers, u"Keys");
+            for (int32_t i = 0; i < keys.count; i++)
+                if (reinterpret_cast<ScriptName*>(keys.data)[i] == name(what))
+                    return InList(machine, numbers, u"Values", list(numbers, u"Values"), i).Get<int32_t>(u"Int");
+            return 0;
+        };
+
+        // The game's texts
+        ScriptObject &package = make(u"SHGame.LocalizedPackageInfo"), &table = make(u"SHGame.LocalizationTable");
+        state.texts.push_back({ u"Loc_Diary", &package }), in(package, u"mLocalizationTable") = &table;
+        const auto line = [&](const char16_t* token, const char16_t* what, ScriptObject* of = nullptr, std::initializer_list<const char16_t*> flags = {}) {
+            const Members one = one_more(table, u"Chunks");
+            one.Get<ScriptName>(u"Token") = name(token), one.Get<std::u16string>(u"Text") = what, one.Get<ScriptObject*>(u"SoundCue") = of;
+            put_names(one.ElementOf(u"Flags"), one.Get<ScriptArray>(u"Flags"), flags);
+        };
+        line(u"Run", u"Run!"), line(u"Hide", u"Hide."), line(u"Hide.easy", u"Hide in a cupboard."), line(u"Hide.hard", u""), line(u"Use", u"Press %input:Use% to use it."), line(u"Half", u"Half of 100%");
+
+        // Notices
+        const auto notice = [&](int32_t i = 1) { return InList(machine, screen, u"PendingInfos", list(screen, u"PendingInfos"), i); };
+        const auto shown = [&](const char16_t* what) {
+            notice().Get<std::u16string>(u"Text").clear(), yes(screen, u"bIsDirty") = false, notice().Get<bool>(u"bIsDirty") = false;
+            ShowBriefText(machine, state, screen, name(what), 5.0f);
+            return notice().Get<std::u16string>(u"Text");
+        };
+        uint8_t& level = Field<uint8_t>(machine, game, u"SHAdventureDifficulty");
+        level = 1;
+        Expect(shown(u"Diary.Run") == u"Run!" && notice().Get<bool>(u"bIsPlainText") && notice().Get<float>(u"Duration") == 5 && notice().Get<float>(u"DisplayedFor") == 5 && notice().Get<bool>(u"bIsDirty") && yes(screen, u"bIsDirty") &&
+                   notice(0).Get<std::u16string>(u"Text").empty() && whole(cue, u"CurrentPlayCount") == 1, "a short text on the screen, with a sound");
+        ScriptObject& heard = *state.sounds.at(0);
+        Expect(in(heard, u"SoundCue") == &cue && yes(heard, u"bIsUISound") && yes(heard, u"bAutoDestroy") && yes(heard, u"bIgnoreForFlushing") && yes(heard, u"bWasPlaying") && !yes(heard, u"bAllowSpatialization") && !yes(heard, u"bNoReverb") &&
+                   !yes(heard, u"bStopWhenOwnerDestroyed"), "which comes from nowhere");
+        Expect(shown(u"Diary.Hide") == u"Hide.", "for whom it is neither easy nor hard");
+        level = 0;
+        Expect(shown(u"Diary.Hide") == u"Hide in a cupboard." && shown(u"Run") == u"Run!", "a tip for beginners");
+        level = 2;
+        Expect(shown(u"Diary.Hide") == u"Hide.", "an empty one doesn't count");
+        level = 7;
+        Expect(shown(u"Half") == u"Half of 100%" && shown(u"Diary.What") == u"?INT?Diary.What?", "one that there is not");
+        Expect(refused([&] { shown(u"Use"); }, not_written), "with pictures of keys is not written, and says so");
+        shows = false;
+        Expect(shown(u"Run").empty() && !yes(screen, u"bIsDirty"), "nothing while the screen can't be seen");
+        shows = true, in(screen, u"Movie") = nullptr;
+        Expect(shown(u"Run").empty(), "or without a film for it");
+        in(screen, u"Movie") = &film, tips_wanted = 0;
+        Expect(shown(u"Run").empty() && !yes(screen, u"bIsDirty"), "or if the player wants no tips");
+        tips_wanted = 1, state.audio = nullptr;
+        Expect(shown(u"Run") == u"Run!" && whole(cue, u"CurrentPlayCount") == int32_t(state.sounds.size()), "without sound");
+        state.audio = &device, sound.Get<ScriptObject*>(u"Sound") = nullptr;
+        const size_t before = state.sounds.size();
+        Expect(shown(u"Run") == u"Run!" && state.sounds.size() == before, "nor with a sound that is missing");
+        sound.Get<ScriptObject*>(u"Sound") = &cue, ResizeArray(ElementOf(machine, screen, u"PendingInfos"), list(screen, u"PendingInfos"), 1);
+        Expect(refused([&] { ShowBriefText(machine, state, screen, name(u"Run"), 1); }, wrong), "a screen without a place for it");
+        one_more(screen, u"PendingInfos");
+
+        Expect(AddressOf(machine, nullptr).empty() && AddressOf(machine, &picture) == u"img://" + [&] { std::u16string p = PathOf(machine, &picture); for (char16_t& c : p) c = c == u'.' ? u'/' : c; return p; }(), "where a picture is");
+        ScriptObject& movie = make(u"GFxUI.SwfMovie");
+        Expect(AddressOf(machine, &movie) == u"gfx://" + PathOf(machine, &movie) && AddressOf(machine, &film) == PathOf(machine, &film) && (in(film, u"MovieInfo") = &movie) && AddressOf(machine, &film) == u"gfx://" + PathOf(machine, &movie) &&
+                   AddressOf(machine, &cue) == PathOf(machine, &cue), "or a film, or what shows one; anything else has only its name");
+        const Members icons = Inside(machine, screen, u"PendingNotifyIcons");
+        const ScriptArray& all_icons = icons.Get<ScriptArray>(u"Icons");
+        shows = false, yes(screen, u"bIsDirty") = false;
+        ShowNewIcon(machine, state, screen, u"img://A", true);
+        Expect(all_icons.count == 1 && icons.Get<float>(u"DisplayedFor") == 1 && real(screen, u"NotifyAfter") == 0 && yes(screen, u"bIsDirty"), "a small picture");
+        shows = true, ShowNewIcon(machine, state, screen, u"img://B", false);
+        const bool silent = real(screen, u"NotifyAfter") == 0;
+        ShowNewIcon(machine, state, screen, u"IMG://a", true);
+        Expect(silent && all_icons.count == 2 && real(screen, u"NotifyAfter") == 0.5f && reinterpret_cast<std::u16string*>(all_icons.data)[1] == u"img://B", "each only once, and its sound a little later");
+
+        // Steps
+        const auto step = [&](const char16_t* kind) -> ScriptObject& {
+            ScriptObject& op = make(std::u16string(u"SHGame.SeqAct_") + kind);
+            one_more(op, u"InputLinks").Get<bool>(u"bHasImpulse") = true, one_more(op, u"InputLinks"), whole(op, u"PlayerIndex") = -1;
+            return op;
+        };
+        const auto pressed = [&](ScriptObject& op, int32_t i) { for (int32_t k = 0; k < 2; k++) Steps::Input(machine, op, k).Get<bool>(u"bHasImpulse") = k == i; };
+
+        // Whether each of them tells an object that the script names
+        {
+            ScriptObject& witness = make(u"SHGame.Witness");
+            const auto tells = [&](const char16_t* kind, uint32_t function) {
+                ScriptObject& op = step(kind);
+                yes(op, u"bCallHandler") = true, named(op, u"HandlerName") = name(u"OnTold"), Steps::Append(machine, op, u"Targets", &witness), opened.clear();
+                return ActivateDiaryStep(machine, state, op, function) && opened.size() == 1 && opened[0] == std::pair(&witness, &op);
+            };
+            in(game, u"BookCase") = nullptr;
+            Expect(tells(u"AddTip", 0x82AD1CC8) && tells(u"AddNote", 0x82AC8948) && tells(u"AddMystery", 0x82AD42E8) && tells(u"InsertMapToDiary", 0x82ACBD38) && tells(u"Subtitle", 0x82AE07B8), "each kind of step says that it was here");
+            in(game, u"BookCase") = &shelf, opened.clear();
+        }
+
+        // Tips
+        {
+            ScriptObject& op = step(u"AddTip");
+            const auto go = [&] { return ActivateDiaryStep(machine, state, op, 0x82AD1CC8); };
+            const ScriptArray& all = list(tips, u"Records");
+            named(op, u"TipBriefText") = name(u"Diary.Run");
+            Expect(go() && all.count == 0 && text(named(tips, u"LastAddedRecord")) == u"Diary.Run" && counted(u"diary.collected.Tips") == 0 && !yes(tips, u"bDirty"), "a tip without more to read is not kept");
+            notice().Get<std::u16string>(u"Text").clear(), yes(op, u"bTipNotify") = true, named(op, u"TipFullText") = name(u"Diary.Hide");
+            go();
+            Expect(all.count == 1 && notice().Get<std::u16string>(u"Text") == u"Run!" && notice().Get<float>(u"Duration") == 5 && counted(u"diary.collected.Tips") == 1 && yes(tips, u"bDirty") && whole(tips, u"TimeStamp") == 72 && opened.empty(),
+                   "a tip that is kept, and shown for five seconds");
+            const Members one = InList(machine, tips, u"Records", all, 0);
+            Expect(text(one.Get<ScriptName>(u"BriefTextID")) == u"Diary.Run" && text(one.Get<ScriptName>(u"FullTextID")) == u"Diary.Hide", "with both of its texts");
+            notice().Get<std::u16string>(u"Text").clear(), yes(op, u"bTipOpenDiary") = true, named(tips, u"LastAddedRecord") = {};
+            go();
+            Expect(all.count == 1 && notice().Get<std::u16string>(u"Text").empty() && opened.empty() && named(tips, u"LastAddedRecord") == ScriptName{}, "but not twice");
+            named(op, u"TipBriefText") = name(u"Diary.Half"), in(game, u"HUD") = nullptr, go(), in(game, u"HUD") = &screen;
+            Expect(all.count == 2 && opened.size() == 1 && opened[0] == std::pair(&tips, &player) && counted(u"diary.collected.Tips") == 2, "the diary opens there, for the player");
+        }
+        // Notes
+        {
+            ScriptObject& op = step(u"AddNote");
+            const auto go = [&](const char16_t* what) { named(op, u"RecordID") = what ? name(what) : ScriptName{}; return ActivateDiaryStep(machine, state, op, 0x82AC8948); };
+            go(nullptr);
+            const ScriptArray& all = list(notes, u"Records");
+            Expect(all.count == 0 && !yes(notes, u"bDirty"), "no note");
+            go(u"Letter");
+            Expect(names_of(all) == u"Letter " && all_icons.count == 2 && yes(notes, u"bDirty") && whole(notes, u"TimeStamp") == 72 && counted(u"diary.collected.Notes") == 1 && opened.size() == 1, "a note");
+            yes(op, u"bRecordNotify") = yes(op, u"bRecordOpenDiary") = true, go(u"Letter");
+            Expect(all.count == 1 && opened.size() == 1 && all_icons.count == 2, "only once");
+            go(u"Ticket");
+            Expect(names_of(all) == u"Letter Ticket " && text(named(notes, u"LastAddedRecord")) == u"Ticket" && all_icons.count == 3 && reinterpret_cast<std::u16string*>(all_icons.data)[2] == AddressOf(machine, &picture) && opened.back().first == &notes,
+                   "with its picture, and the diary opens there");
+        }
+        // Mysteries
+        {
+            ScriptObject& op = step(u"AddMystery");
+            const auto go = [&](ScriptObject* what, std::initializer_list<const char16_t*> tags) {
+                in(op, u"RecordRenderer") = what, put_names(ElementOf(machine, op, u"RecordTags"), list(op, u"RecordTags"), tags);
+                return ActivateDiaryStep(machine, state, op, 0x82AD42E8);
+            };
+            const ScriptArray& all = list(mysteries, u"Records");
+            const auto record = [&](int32_t i) { return InList(machine, mysteries, u"Records", all, i); };
+            const auto order = [&] {
+                std::u16string joined;
+                for (int32_t i = 0; i < all.count; i++)
+                    joined += names_of(record(i).Get<ScriptArray>(u"Tags")) + u"/ ";
+                return joined;
+            };
+            go(nullptr, {});
+            Expect(all.count == 0 && counted(u"items.pickedup.mystery") == 1 && !yes(mysteries, u"bDirty"), "a mystery without a film counts, but is none");
+            ScriptObject *const a = &make(u"GFxUI.SwfMovie"), *const b = &make(u"GFxUI.SwfMovie"), *const c = &make(u"GFxUI.SwfMovie"), *const d = &make(u"GFxUI.SwfMovie"), *const e = &make(u"GFxUI.SwfMovie");
+            go(a, { u"Town", u"Bus" }), go(b, { u"Mine" });
+            Expect(order() == u"Town Bus / Mine / " && record(0).Get<ScriptObject*>(u"Renderer") == a && text(record(0).Get<ScriptName>(u"Identifier")) == PathOf(machine, a) && counted(u"diary.collected.Mysteries") == 2 && all_icons.count == 3 && opened.size() == 2,
+                   "each with its tags, at the end");
+            go(c, { u"Fire", u"Bus" });
+            Expect(order() == u"Town Bus / Fire Bus / Mine / ", "or behind the one that it belongs to");
+            go(d, { u"Bus", u"Mine" });
+            Expect(order() == u"Town Bus / Fire Bus / Bus Mine / Mine / ", "the last of them, by its first tag that any has");
+            yes(op, u"bRecordNotify") = yes(op, u"bRecordOpenDiary") = true, in(mysteries, u"BookIcon") = &movie;
+            whole(mysteries, u"TimeStamp") = 0, go(a, {});
+            Expect(all.count == 4 && counted(u"diary.collected.Mysteries") == 4 && all_icons.count == 3 && named(mysteries, u"LastAddedRecord") == record(0).Get<ScriptName>(u"Identifier") && whole(mysteries, u"TimeStamp") == 72 && opened.size() == 3,
+                   "one that is there already is only looked at again");
+            go(e, { u"Mine" });
+            Expect(order() == u"Town Bus / Fire Bus / Bus Mine / Mine / Mine / " && all_icons.count == 4 && opened.back() == std::pair(&mysteries, &player) && counted(u"items.pickedup.mystery") == 7, "a new one has its picture shown");
+        }
+        // Maps
+        {
+            ScriptObject &op = step(u"InsertMapToDiary"), &maps = make(u"SHGame.SHMapWorker"), &other = make(u"Engine.Texture2D");
+            const auto go = [&] { return ActivateDiaryStep(machine, state, op, 0x82ACBD38); };
+            in(op, u"Map") = &picture;
+            Expect(go() && in(op, u"Map") == &picture, "nobody keeps maps");
+            in(game, u"MapWorker") = &maps, in(op, u"Map") = nullptr, go();
+            Expect(!yes(maps, u"bForceUpdate"), "no map");
+            in(op, u"Map") = &picture;
+            one_more(maps, u"CollectedMaps"), one_more(maps, u"CollectedMaps").Get<std::u16string>(u"PathName") = Folded(PathOf(machine, &picture));
+            yes(op, u"bOpenDiary") = true, go();
+            Expect(!in(op, u"Map") && list(op, u"Maps").count == 1 && Steps::At(list(op, u"Maps"), 0) == &picture && yes(maps, u"bForceUpdate") && opened.back() == std::pair(&maps, &player) && opened.size() == 5, "a map that the player has: the diary opens there");
+            Steps::Append(machine, op, u"Maps", nullptr), Steps::Append(machine, op, u"Maps", &picture), in(op, u"Map") = &other, go();
+            Expect(opened.size() == 6 && in(op, u"Map") == &other, "for the first one only");
+            Steps::Append(machine, op, u"Maps", &other);
+            Expect(refused(go, not_written), "a new map is not written, and says so");
+        }
+        // Whether the diary may be opened
+        {
+            ScriptObject& op = step(u"SetDiaryEnabled");
+            const auto go = [&](int32_t input) { pressed(op, input); return ActivateDiaryStep(machine, state, op, 0x82AC6E48) ? names_of(list(shelf, u"ForbiddenBooks")) : u"?"; };
+            put_names(ElementOf(machine, shelf, u"ForbiddenBooks"), list(shelf, u"ForbiddenBooks"), { u"Book" });
+            Expect(go(1) == u"Book Diary " && go(1) == u"Book Diary ", "the diary is taken away");
+            put_names(ElementOf(machine, shelf, u"ForbiddenBooks"), list(shelf, u"ForbiddenBooks"), { u"Diary", u"Book", u"Diary", u"Diary" });
+            Expect(go(0) == u"Book ", "and given back");
+            ResizeArray(ElementOf(machine, op, u"InputLinks"), list(op, u"InputLinks"), 0);
+            Expect(ActivateDiaryStep(machine, state, op, 0x82AC6E48) && names_of(list(shelf, u"ForbiddenBooks")) == u"Book Diary ", "without an input it is taken away");
+        }
+        // Subtitles
+        {
+            ScriptObject& op = step(u"Subtitle");
+            const auto track = [&](int32_t i) {
+                const ObjectVariable& tracks = VariableOf(machine, *words_on_it.type, u"Tracks");
+                return Members(machine, *tracks.structure, words_on_it.data + tracks.offset + size_t(i) * tracks.element_size);
+            };
+            const auto parts = [&](int32_t i) { return track(i).Get<ScriptArray>(u"Subtitles").count; };
+            const auto part = [&](int32_t i, int32_t k) { return track(i).InList(u"Subtitles", k); };
+            const auto go = [&](const char16_t* what, int32_t input) {
+                pressed(op, input), named(op, u"TextID") = what ? name(what) : ScriptName{}, yes(screen, u"bIsDirty") = false;
+                return ActivateDiaryStep(machine, state, op, 0x82AE07B8);
+            };
+            real(op, u"DisplayFor") = 3.5f;
+            ScriptObject& usual = *world.Create(program.Find(u"Engine.SoundCue"), u"DefaultSpeechCue");
+            line(u"Cry", u"Help!", &cue), line(u"Whisper", u"Psst", &usual), line(u"Thought", u"Hm.", nullptr, { u"Title", u"speech" });
+            const std::u16string timed = u"1\n00:00:00,000 --> 00:00:01,500\nFirst\nand more\n2\n00:01:02,250 --> 00:01:03,000\nSecond\n\n\n3\n01:00:00,000 --> 01:00:01,000\nLast\n";
+            line(u"Tale", timed.c_str(), &cue, { u"timing" }), line(u"Untimed", u"Only one", nullptr, { u"timing" }), line(u"BadTale", u"1\n00:00 --> 00:01\nX", nullptr, { u"timing" }), line(u"EmptyTale", u"0\n1\n00:00:00,000 --> 00:00:01,500", nullptr, { u"timing" });
+            Expect(go(nullptr, 0) && !yes(screen, u"bIsDirty"), "no subtitle");
+            track(2).Get<float>(u"Elapsed") = 2, go(u"Diary.Run", 0);
+            Expect(parts(2) == 1 && part(2, 0).Get<std::u16string>(u"Text") == u"Run!" && part(2, 0).Get<float>(u"Duration") == 3.5f && !part(2, 0).Get<bool>(u"bIsSpeech") && track(2).Get<ScriptName>(u"TextID") == name(u"Diary.Run") && track(2).Get<float>(u"Elapsed") == 0 &&
+                       yes(screen, u"bIsDirty"), "a line that nobody says");
+            go(u"Thought", 0);
+            Expect(parts(2) == 1 && part(2, 0).Get<bool>(u"bIsSpeech") && !part(2, 0).Get<bool>(u"bTrimLeft"), "one that somebody thinks takes its place");
+            go(u"Cry", 0), go(u"Whisper", 0);
+            Expect(parts(0) == 1 && parts(1) == 1 && part(1, 0).Get<std::u16string>(u"Text") == u"Help!" && part(0, 0).Get<std::u16string>(u"Text") == u"Psst" && part(0, 0).Get<bool>(u"bIsSpeech"), "what is heard has places of its own");
+            go(u"Nothing", 0);
+            Expect(part(0, 0).Get<std::u16string>(u"Text") == u"?INT?Nothing?" && !part(0, 0).Get<bool>(u"bIsSpeech"), "a line that is missing");
+            ShowSubtitle(machine, state, screen, name(u"Tale"), 1, 0);
+            Expect(parts(1) == 3 && part(1, 0).Get<std::u16string>(u"Text") == u"First\nand more" && part(1, 0).Get<float>(u"StartTime") == 0 && part(1, 0).Get<float>(u"Duration") == 1.5f && part(1, 1).Get<std::u16string>(u"Text") == u"Second" &&
+                       part(1, 1).Get<float>(u"StartTime") == 62.25f && part(1, 1).Get<float>(u"Duration") == 0.75f && part(1, 2).Get<float>(u"StartTime") == 3600 && !part(1, 0).Get<bool>(u"bTrimLeft") && part(1, 2).Get<bool>(u"bIsSpeech"), "a tale in parts, each with its time");
+            ShowSubtitle(machine, state, screen, name(u"Tale"), 1, 1.5f);
+            Expect(parts(1) == 2 && part(1, 0).Get<float>(u"StartTime") == 60.75f && part(1, 0).Get<bool>(u"bTrimLeft") && !part(1, 1).Get<bool>(u"bTrimLeft"), "from somewhere in the middle");
+            ShowSubtitle(machine, state, screen, name(u"Cry"), 1, 0.5f);
+            Expect(part(1, 0).Get<bool>(u"bTrimLeft") && part(1, 0).Get<float>(u"StartTime") == 0, "the same for one without times");
+            go(u"Untimed", 0);
+            Expect(parts(2) == 1 && part(2, 0).Get<std::u16string>(u"Text") == u"Only one", "one that should have times and has none");
+            Expect(refused([&] { go(u"BadTale", 0); }, wrong) && refused([&] { go(u"EmptyTale", 0); }, wrong), "times that are none");
+            go(u"Untimed", 0), go(u"Cry", 1);
+            Expect(parts(0) == 1 && parts(1) == 0 && parts(2) == 1 && !yes(words_on_it, u"bForceUpdate") && yes(screen, u"bIsDirty"), "one is taken away");
+            HideSubtitle(machine, screen, {});
+            Expect(parts(0) == 0 && parts(2) == 0 && yes(words_on_it, u"bForceUpdate"), "all of them");
+            yes(screen, u"bIsDirty") = false, ShowSubtitle(machine, state, screen, {}, 1, 0);
+            const bool looked = yes(screen, u"bIsDirty");
+            in(screen, u"Subtitles") = nullptr, go(u"Cry", 0), go(u"Cry", 1);
+            Expect(looked && parts(1) == 0 && !yes(screen, u"bIsDirty"), "a screen without subtitles");
+            in(game, u"HUD") = nullptr;
+            Expect(go(u"Cry", 0) && !Notices(machine, state), "no screen");
+        }
+        // Without some of it
+        {
+            in(shelf, u"CurrentBook") = &diary;
+            const bool open = DiaryPart(machine, state, u"Tips", u"SHGame.Tips") == &tips;
+            in(shelf, u"CurrentBook") = &other_book;
+            Expect(open && DiaryPart(machine, state, u"Tips", u"SHGame.Tips") == &tips && !DiaryPart(machine, state, u"Tips", u"SHGame.Notes") && !DiaryPart(machine, state, u"Objectives", u"SHGame.Tips"), "parts of the diary");
+            Steps::At(list(diary, u"Contents"), 0), reinterpret_cast<ScriptObject**>(list(diary, u"Contents").data)[0] = nullptr;
+            Expect(refused([&] { DiaryPart(machine, state, u"Notes", u"SHGame.Notes"); }, wrong), "one with a page torn out");
+            named(diary, u"Identifier") = name(u"Else");
+            Expect(!DiaryPart(machine, state, u"Tips", u"SHGame.Tips"), "no diary on the shelf");
+            const size_t before_that = opened.size();
+            for (const auto& [kind, function] : { std::pair{ u"AddTip", 0x82AD1CC8u }, std::pair{ u"AddNote", 0x82AC8948u }, std::pair{ u"AddMystery", 0x82AD42E8u } })
+                ActivateDiaryStep(machine, state, step(kind), function);
+            in(game, u"BookCase") = nullptr;
+            Expect(!DiaryPart(machine, state, u"Tips", u"SHGame.Tips") && ActivateDiaryStep(machine, state, step(u"SetDiaryEnabled"), 0x82AC6E48) && opened.size() == before_that && counted(u"items.pickedup.mystery") == 7, "no shelf");
+            in(info, u"Game") = nullptr;
+            Expect(!GameOf(machine, state) && !Notices(machine, state) && !DiaryPart(machine, state, u"Tips", u"SHGame.Tips"), "no game");
+            Expect(!ActivateDiaryStep(machine, state, step(u"AddTip"), 0x82000000), "other steps are others'");
+        }
+    }
+    catch (const std::exception& e)
+    {
+        Expect(false, e.what());
+    }
+    std::printf(g_failures ? "%d failures\n" : "all passed\n", g_failures);
+    return g_failures ? 1 : 0;
+}

@@ -86,6 +86,8 @@
 
 extern "C" void __imp__sub_8233FAD0(PPCContext& ctx, uint8_t* base); // UObject::CallFunction
 extern "C" void __imp__sub_82869BC8(PPCContext& ctx, uint8_t* base); // the beginning of an emitter
+extern "C" void __imp__sub_829A6580(PPCContext& ctx, uint8_t* base); // whether a film of the interface is the one that plays
+extern "C" void __imp__sub_829A66F0(PPCContext& ctx, uint8_t* base); // whether it can be seen
 extern "C" void __imp__sub_82374580(PPCContext& ctx, uint8_t* base); // StaticAllocateObject
 extern "C" void __imp__sub_8236C428(PPCContext& ctx, uint8_t* base); // UObject::InitExecution
 extern "C" void __imp__sub_826C4F60(PPCContext& ctx, uint8_t* base); // AActor::ProcessState
@@ -645,6 +647,8 @@ namespace
             if (const uint32_t texts = Read32(0x837AC01C))
                 for (uint32_t i = 0; i < Read32(texts + 64); i++)
                     m_engine.texts.push_back({ TextFrom(Read32(texts + 60) + 24 * i), ObjectFrom(Read32(texts + 60) + 24 * i + 12) });
+            if (const uint32_t texts = Read32(0x837AC01C))
+                m_engine.language = TextFrom(texts + 180); // 82C537EC: lwz r5,180(r31)
             m_engine.entities = ObjectFrom(0x837AB7B4); // 82ACE310: lwz r3,-18508(r11)
             m_engine.presence = ObjectFrom(0x837AB8C4); // 82C11F90: lwz r31,-18236(r11)
             m_engine.thoughts = ObjectFrom(0x837AB0A8); // 82CD9F4C: lwz r11,-20312(r11)
@@ -1838,6 +1842,32 @@ namespace
                         m_guest_name_index.emplace(Folded(GuestName(i)), i);
             const auto it = m_guest_name_index.find(Folded(text));
             return it == m_guest_name_index.end() ? ~0u : it->second;
+        }
+
+        // Names that the original would only make now, so that what is made up can have them. They stay there
+        void GiveNames(const std::vector<std::u16string>& all)
+        {
+            const uint32_t before_that = std::exchange(g_arena, m_names_arena);
+            g_watching = true;
+            for (const std::u16string& text : all)
+            {
+                const uint32_t name = Allocate(8), words = Allocate(uint32_t(2 * text.size() + 2));
+                for (uint32_t k = 0; k < text.size(); k++)
+                    GuestMemory::Base()[words + 2 * k] = uint8_t(text[k] >> 8), GuestMemory::Base()[words + 2 * k + 1] = uint8_t(text[k]);
+                PPCContext& ctx = NewContext();
+                ctx.r3.u64 = name, ctx.r4.u64 = words, ctx.r5.u64 = 0, ctx.r6.u64 = 1, ctx.r7.u64 = 1;
+                if (RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82362B38)))
+                    throw std::runtime_error("the original gives no names");
+            }
+            g_watching = false;
+            for (const auto& [page, old] : g_changed)
+            {
+                DWORD before;
+                VirtualProtect(GuestMemory::Base() + page, kPage, PAGE_READONLY, &before);
+            }
+            g_changed.clear();
+            m_guest_name_index.clear();
+            m_names_arena = std::exchange(g_arena, before_that);
         }
 
         struct GuestVariable
@@ -8593,27 +8623,8 @@ namespace
                         all.push_back(actor);
             if (ForNotes()) // names that the game's code would only give now, so that notes can have them
             {
-                g_arena = kArena + 0x400000; // it stays there
-                g_watching = true;
-                for (const std::u16string_view text : { u"NotifyOpenStart", u"NotifyPeekStart", u"NotifyOpenFromPeekStart", u"NotifyUnpeekStart", u"NotifyCloseFrontLeft", u"NotifyCloseFrontRight", u"NotifyCloseBackLeft", u"NotifyCloseBackRight",
-                         u"HideHolsteredItems", u"ShowHolsteredItems", u"PlayDoorCheck", u"PlayDoorClose", u"PlayDoorLatch", u"PlayDoorLock", u"PlayDoorOpen", u"PlayDoorSlam", u"PlayDoorRelease", u"PlayDoorUnlock", u"Check", u"Latch", u"Slam" })
-                {
-                    const uint32_t name = Allocate(8), words = Allocate(uint32_t(2 * text.size() + 2));
-                    for (uint32_t k = 0; k < text.size(); k++)
-                        GuestMemory::Base()[words + 2 * k + 1] = uint8_t(text[k]);
-                    PPCContext& ctx = NewContext();
-                    ctx.r3.u64 = name, ctx.r4.u64 = words, ctx.r5.u64 = 0, ctx.r6.u64 = 1, ctx.r7.u64 = 1;
-                    if (RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82362B38)))
-                        throw std::runtime_error("the original gives no names");
-                }
-                g_watching = false;
-                for (const auto& [page, old] : g_changed)
-                {
-                    DWORD before;
-                    VirtualProtect(GuestMemory::Base() + page, kPage, PAGE_READONLY, &before);
-                }
-                g_changed.clear();
-                m_guest_name_index.clear();
+                GiveNames({ u"NotifyOpenStart", u"NotifyPeekStart", u"NotifyOpenFromPeekStart", u"NotifyUnpeekStart", u"NotifyCloseFrontLeft", u"NotifyCloseFrontRight", u"NotifyCloseBackLeft", u"NotifyCloseBackRight",
+                            u"HideHolsteredItems", u"ShowHolsteredItems", u"PlayDoorCheck", u"PlayDoorClose", u"PlayDoorLatch", u"PlayDoorLock", u"PlayDoorOpen", u"PlayDoorSlam", u"PlayDoorRelease", u"PlayDoorUnlock", u"Check", u"Latch", u"Slam" });
             }
             constexpr uint32_t kLists = 0x837C5610; // who waits, 24 bytes for each group: the actors, and at 12 the components
             m_vectors = true;
@@ -9427,6 +9438,195 @@ namespace
                     places.push_back(o);
             return places;
         }
+        // What is in the player's diary and on the screen already, and what a step adds to them. `set`: a copy of a variable, to be written over
+        template <typename S> void VaryDiary(ScriptObject& op, const S& set)
+        {
+            const auto field = [&]<typename T>(ScriptObject& o, const char16_t* name, T value) {
+                if (o.type->by_name.contains({ m_world.Names().Index(name), 0 }))
+                    As<T>(set(o, name, false)) = value;
+            };
+            const auto object = [&](ScriptObject& o, const char16_t* name) { return Native::Field<ScriptObject*>(m_machine, *m_machine.Use(&o), name); };
+            const auto any = [&](const char16_t* cls) -> ScriptObject* {
+                const auto& all = m_live[m_program.Find(cls)];
+                ScriptObject* const one = all.empty() ? nullptr : all[Pick(uint32_t(all.size()))];
+                return one && m_to_guest.contains(one) ? one : nullptr;
+            };
+            if (!std::exchange(m_diary_names, true))
+            {
+                std::vector<std::u16string> all{ u"Loc_No.such_line", u"NoSuchLine", u"Diary", u"Book", u"Map", u"Mood", u"Town", u"Monastery", u"Letters", u"Quest", u"Police" };
+                for (const auto& [name, package] : m_engine.texts)
+                    if (ScriptObject* const table = package ? object(*package, u"mLocalizationTable") : nullptr)
+                        for (int32_t i = 0, count = Native::Field<ScriptArray>(m_machine, *m_machine.Use(table), u"Chunks").count; i < count; i++)
+                        {
+                            const std::u16string token = m_world.Names().Text(Native::InList(m_machine, *table, u"Chunks", Native::Field<ScriptArray>(m_machine, *table, u"Chunks"), i).Get<ScriptName>(u"Token"));
+                            all.push_back(token), all.push_back(name.substr(4) + u"." + token);
+                        }
+                for (const char16_t* cls : { u"GFxUI.SwfMovie", u"Engine.Texture2D" })
+                    for (ScriptObject* one : m_live[m_program.Find(cls)])
+                        if (one) // mysteries are known by their films' names
+                            all.push_back(m_machine.Use(one)->path), all.push_back(one->stored ? Native::PathOf(m_machine, one) : one->path);
+                GiveNames(all);
+            }
+            // Lines of the game's texts: of few packages, so that some come again
+            const auto line = [&]() -> ScriptName {
+                if (Pick(12) == 0)
+                    return Pick(2) ? ScriptName{} : m_machine.NameFrom(Pick(2) ? u"Loc_No.such_line" : u"NoSuchLine");
+                for (int tries = 0; tries < 20; tries++)
+                {
+                    const auto& [name, package] = m_engine.texts[Pick(uint32_t(m_engine.texts.size()))];
+                    ScriptObject* const table = package ? object(*package, u"mLocalizationTable") : nullptr;
+                    if (!table)
+                        continue;
+                    const ScriptArray& lines = Native::Field<ScriptArray>(m_machine, *m_machine.Use(table), u"Chunks");
+                    if (!lines.count)
+                        continue;
+                    const Native::Members one = Native::InList(m_machine, *table, u"Chunks", lines, int32_t(Pick(Pick(2) ? std::min(lines.count, 12) : lines.count)));
+                    const std::u16string token = m_world.Names().Text(one.Get<ScriptName>(u"Token"));
+                    return m_machine.NameFrom(Pick(3) ? name.substr(4) + u"." + token : token);
+                }
+                return {};
+            };
+            for (const char16_t* name : { u"TipBriefText", u"TipFullText", u"RecordID", u"TextID" })
+                field(op, name, line());
+            for (const char16_t* name : { u"bTipNotify", u"bTipOpenDiary", u"bRecordNotify", u"bRecordOpenDiary", u"bNotifyPlayer", u"bOpenDiary" })
+                field(op, name, Pick(2) != 0);
+            field(op, u"DisplayFor", float(Pick(100)) * 0.1f);
+            const auto fill_names = [&](ScriptArray& all, const ObjectVariable& element, uint32_t most, const std::function<ScriptName()>& make) {
+                Native::ResizeArray(element, all, int32_t(Pick(most + 1)));
+                for (int32_t i = 0; i < all.count; i++)
+                    reinterpret_cast<ScriptName*>(all.data)[i] = make();
+            };
+            static constexpr const char16_t* kTags[] = { u"Mood", u"Town", u"Monastery", u"Letters", u"Quest", u"Police" };
+            const std::function<ScriptName()> tag = [&] { return m_machine.NameFrom(kTags[Pick(6)]); };
+            const std::function<ScriptName()> any_line = line;
+            const bool mystery = op.type->by_name.contains({ m_world.Names().Index(u"RecordTags"), 0 });
+            if (mystery)
+            {
+                fill_names(As<ScriptArray>(set(op, u"RecordTags", false)), Native::ElementOf(m_machine, op, u"RecordTags"), 4, tag);
+                field(op, u"RecordRenderer", Pick(10) ? any(Pick(2) ? u"GFxUI.SwfMovie" : u"Engine.Texture2D") : nullptr);
+            }
+            ScriptObject* const game = m_engine.levels.empty() ? nullptr : object(*m_engine.levels[0].actors[0], u"Game");
+            if (!game)
+                return;
+            if (ScriptObject* const screen = object(*game, u"HUD"))
+            {
+                if (Pick(20) == 0)
+                    field(*game, u"HUD", static_cast<ScriptObject*>(nullptr));
+                if (Pick(8) == 0)
+                    field(*screen, u"Movie", static_cast<ScriptObject*>(nullptr));
+                field(*screen, u"NotifyDelay", float(Pick(10)) * 0.1f), field(*screen, u"NotifyAfter", 0.0f);
+                ScriptObject* const subtitles = object(*screen, u"Subtitles");
+                const ObjectVariable& tracks = Native::VariableOf(m_machine, *subtitles->type, u"Tracks");
+                std::byte* const at = set(*subtitles, u"Tracks", false);
+                std::vector<ScriptName*> same_line;
+                for (uint32_t i = 0; i < tracks.count; i++)
+                {
+                    const Native::Members track(m_machine, *tracks.structure, at + size_t(i) * tracks.element_size);
+                    track.Get<float>(u"Elapsed") = float(Pick(50)) * 0.1f, track.Get<ScriptName>(u"TextID") = line();
+                    ScriptArray& parts = track.Get<ScriptArray>(u"Subtitles");
+                    Native::ResizeArray(track.ElementOf(u"Subtitles"), parts, int32_t(Pick(4)));
+                    for (int32_t k = 0; k < parts.count; k++)
+                    {
+                        const Native::Members one = track.InList(u"Subtitles", k);
+                        one.Get<std::u16string>(u"Text") = u"Before", one.Get<float>(u"Duration") = float(Pick(9)), one.Get<bool>(u"bIsSpeech") = Pick(2), one.Get<bool>(u"bTrimLeft") = Pick(2);
+                    }
+                    if (op.type->by_name.contains({ m_world.Names().Index(u"TextID"), 0 }) && Pick(2))
+                        same_line.push_back(&track.Get<ScriptName>(u"TextID"));
+                }
+                if (!same_line.empty()) // subtitles of the line that the step is about
+                {
+                    const ScriptName wanted = line();
+                    field(op, u"TextID", wanted);
+                    for (ScriptName* one : same_line)
+                        *one = wanted;
+                }
+            }
+            if (ScriptObject* const keeper = object(*game, u"MapWorker"); keeper && op.type->by_name.contains({ m_world.Names().Index(u"Maps"), 0 }))
+            {
+                std::byte* const maps = set(op, u"Maps", false);
+                Native::ResizeArray(Native::ElementOf(m_machine, op, u"Maps"), As<ScriptArray>(maps), int32_t(Pick(4)));
+                ScriptArray& all = As<ScriptArray>(set(*keeper, u"CollectedMaps", false));
+                Native::ResizeArray(Native::ElementOf(m_machine, *keeper, u"CollectedMaps"), all, 5);
+                ScriptObject* some[4] = {};
+                for (int32_t i = 0; i < 4; i++)
+                    if ((some[i] = any(Pick(2) ? u"GFxUI.SwfMovie" : u"Engine.Texture2D")))
+                        Native::InList(m_machine, *keeper, u"CollectedMaps", all, i + 1).Get<std::u16string>(u"PathName") = Native::Folded(m_machine.Use(some[i])->path);
+                field(op, u"Map", Pick(4) ? some[3] : nullptr);
+                for (int32_t i = 0; i < As<ScriptArray>(maps).count; i++)
+                    reinterpret_cast<ScriptObject**>(As<ScriptArray>(maps).data)[i] = Pick(8) ? some[i] : nullptr;
+                field(*keeper, u"bForceUpdate", false);
+            }
+            ScriptObject* const shelf = object(*game, u"BookCase");
+            if (!shelf)
+                return;
+            fill_names(As<ScriptArray>(set(*shelf, u"ForbiddenBooks", false)), Native::ElementOf(m_machine, *shelf, u"ForbiddenBooks"), 5, [&] { return m_machine.NameFrom(Pick(2) ? u"Diary" : Pick(2) ? u"Book" : u"Map"); });
+            const ScriptArray& books = Native::Field<ScriptArray>(m_machine, *shelf, u"Books");
+            for (int32_t i = 0; i < books.count; i++)
+            {
+                ScriptObject* const book = reinterpret_cast<ScriptObject**>(books.data)[i];
+                if (!book)
+                    continue;
+                field(*shelf, u"CurrentBook", Pick(2) ? book : nullptr);
+                const ScriptArray parts = Native::Field<ScriptArray>(m_machine, *m_machine.Use(book), u"Contents");
+                for (int32_t k = 0; k < parts.count; k++)
+                {
+                    ScriptObject* const part = m_machine.Use(reinterpret_cast<ScriptObject**>(parts.data)[k]);
+                    if (!part)
+                        continue;
+                    field(*part, u"bDirty", false), field(*part, u"TimeStamp", int32_t(0));
+                    const auto is = [&](const char16_t* cls) { return m_program.IsA(part->type->id, m_program.Find(cls)); };
+                    if (is(u"SHGame.Notes"))
+                    {
+                        fill_names(As<ScriptArray>(set(*part, u"Records", false)), Native::ElementOf(m_machine, *part, u"Records"), 5, any_line);
+                        if (Pick(3) == 0)
+                            fill_names(As<ScriptArray>(set(*part, u"Records", false)), Native::ElementOf(m_machine, *part, u"Records"), 3, [&] { return m_machine.NameFrom(u"Quest"); }), field(op, u"RecordID", m_machine.NameFrom(u"Quest"));
+                    }
+                    if (is(u"SHGame.Tips"))
+                    {
+                        ScriptArray& all = As<ScriptArray>(set(*part, u"Records", false));
+                        const ObjectVariable& element = Native::ElementOf(m_machine, *part, u"Records");
+                        Native::ResizeArray(element, all, int32_t(Pick(5)));
+                        const bool known = Pick(4) == 0;
+                        for (int32_t r = 0; r < all.count; r++)
+                        {
+                            const Native::Members one = Native::InList(m_machine, *part, u"Records", all, r);
+                            one.Get<ScriptName>(u"BriefTextID") = line(), one.Get<ScriptName>(u"FullTextID") = line();
+                            if (known)
+                                field(op, u"TipBriefText", one.Get<ScriptName>(u"BriefTextID"));
+                        }
+                    }
+                    if (is(u"SHGame.Mysteries"))
+                    {
+                        ScriptArray& all = As<ScriptArray>(set(*part, u"Records", false));
+                        const ObjectVariable& element = Native::ElementOf(m_machine, *part, u"Records");
+                        Native::ResizeArray(element, all, int32_t(Pick(6)));
+                        const bool known = Pick(4) == 0;
+                        for (int32_t r = 0; r < all.count; r++)
+                        {
+                            const Native::Members one = Native::InList(m_machine, *part, u"Records", all, r);
+                            ScriptObject* const film = any(u"GFxUI.SwfMovie");
+                            one.Get<ScriptObject*>(u"Renderer") = film, one.Get<ScriptName>(u"Identifier") = film ? m_machine.NameFrom(m_machine.Use(film)->path) : ScriptName{};
+                            fill_names(one.Get<ScriptArray>(u"Tags"), one.ElementOf(u"Tags"), 3, tag);
+                            if (known && mystery)
+                                field(op, u"RecordRenderer", film);
+                        }
+                    }
+                }
+            }
+            field(*game, u"SHAdventureDifficulty", uint8_t(Pick(4)));
+            ScriptObject* player = nullptr;
+            for (ScriptObject* one : m_live[m_program.Find(u"SHGame.SHPlayerController")])
+                if (!m_world.IsClassDefault(*one))
+                    player = one;
+            if (ScriptObject* const settings = player ? object(*player, u"ProfileSettings") : nullptr)
+            {
+                const ScriptArray& all = As<ScriptArray>(set(*settings, u"ProfileSettings", true));
+                for (int32_t k = 0; k < all.count; k++)
+                    if (const Native::Members one = Native::InList(m_machine, *settings, u"ProfileSettings", all, k).Inside(u"ProfileSetting"); one.Get<int32_t>(u"PropertyId") == 50)
+                        one.Inside(u"Data").Get<int32_t>(u"Value1") = Pick(5) ? 1 : int32_t(Pick(3)) - 1;
+            }
+        }
+
         // Whether something appears there, what, and what became of what appeared before. `set`: a copy of a variable, to be written over
         template <typename S> void VaryPickupPlace(ScriptObject& place, const std::vector<ScriptObject*>& places, const S& set)
         {
@@ -9583,6 +9783,8 @@ namespace
                 if (effects && rain && m_to_guest.contains(rain))
                     As<ScriptObject*>(set(*effects, u"SceneRainEffect")) = Pick(5) ? rain : nullptr;
             }
+            if (one_of({ "SeqAct_AddTip", "SeqAct_AddNote", "SeqAct_AddMystery", "SeqAct_InsertMapToDiary", "SeqAct_SetDiaryEnabled", "SeqAct_Subtitle" }))
+                VaryDiary(op, set);
             if (one_of({ "SeqAct_ToggleSceneRain", "SeqAct_ToggleWeatherSystem" }))
             {
                 const auto real = [&](float most) { return float(Pick(1001)) * 0.001f * most; };
@@ -11155,6 +11357,18 @@ namespace
             constexpr uint32_t kNearPlane = 0x837374F4; // -31885:29940
             m_engine.near_plane = std::bit_cast<float>(Read32(kNearPlane));
             m_engine.lamp_flicker = m_engine.flame_flicker = {}, m_engine.lamp_turn = {}, m_engine.lamp_was_on = false; // as in the memory files
+            m_engine.film_shows = [this](ScriptObject& film) {
+                if (!m_to_guest.contains(&film))
+                    return false;
+                for (PPCFunc* const asks : { __imp__sub_829A6580, __imp__sub_829A66F0 }) // of the library that shows it
+                {
+                    PPCContext& ctx = NewContext();
+                    ctx.r3.u64 = m_to_guest.at(&film);
+                    if (RunOriginal(ctx, asks) || !ctx.r3.u32)
+                        return false;
+                }
+                return true;
+            };
             m_engine.seen = [this](ScriptObject& mesh) {
                 if (!m_to_guest.contains(&mesh))
                     return Native::EngineState::Seen{};
@@ -11475,6 +11689,8 @@ namespace
         std::mt19937_64 m_random;
         std::vector<std::pair<uint32_t, uint32_t>> m_blocks;
         std::unordered_map<uint32_t, std::u16string> m_guest_names;
+        uint32_t m_names_arena = kArena + 0x400000;
+        bool m_diary_names = false;
         std::unordered_map<std::u16string, uint32_t> m_guest_name_index, m_guest_objects;
         std::unordered_map<uint32_t, uint32_t> m_name_to_native;
         std::unordered_map<uint32_t, ScriptObject*> m_to_native;

@@ -3,6 +3,7 @@
 #include "reach.h"
 #include "doors.h"
 #include "level_steps.h"
+#include "notices.h"
 #include "scalar_math.h"
 #include "sequences.h"
 
@@ -71,7 +72,6 @@ namespace Native
             return false;
         }
 
-        ScriptObject* GameOf(ScriptMachine& m, EngineState& state) { return As(m, Field<ScriptObject*>(m, *WorldInfo(state), u"Game"), u"SHGame.SHGameInfo"); }
 
         ScriptObject* Maps(ScriptMachine& m, EngineState& state) // 82ACED00
         {
