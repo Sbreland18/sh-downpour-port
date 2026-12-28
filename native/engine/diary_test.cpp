@@ -1,12 +1,15 @@
 // The player's diary and the notices on the screen: what level scripts add to them, on small packages made here (no game data). The
 // comparison with the original is native/parity/script_test.cpp.
 
+#include "collectibles.h"
 #include "diary.h"
 #include "notices.h"
+#include "player_settings.h"
 #include "sequences.h"
 #include "test_words.h"
 #include "text.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <initializer_list>
@@ -44,8 +47,9 @@ namespace
         cls("Texture2D", cls("Texture", root, ""), ""), cls("SoundCue", root, "one: FirstNode whole: MaxConcurrentPlayCount CurrentPlayCount"), cls("AudioDevice", root, "");
         cls("AudioComponent", root, "one: SoundCue CueFirstNode Owner LastOwner things: WaveInstances real: PlaybackTime FadeInStartTime FadeInStopTime FadeInTargetVolume FadeOutStartTime FadeOutStopTime FadeOutTargetVolume CurrAdjustVolumeTargetVolume "
                                     "AdjustVolumeStartTime AdjustVolumeStopTime AdjustVolumeTargetVolume flag: bAllowSpatialization bStopWhenOwnerDestroyed bNoReverb bAutoDestroy bIgnoreForFlushing bIsUISound bWasPlaying bFinished");
-        words.Structure("SeqOpInputLink", "flag: bHasImpulse"), words.Structure("SeqOpOutputLink", "flag: bHasImpulse bDisabled text: LinkDesc"), words.Structure("SeqVarLink", "text: LinkDesc things: LinkedVariables");
+        words.Structure("SeqOpInputLink", "flag: bHasImpulse"), words.Structure("SeqOpOutputLink", "flag: bHasImpulse bDisabled text: LinkDesc"), words.Structure("SeqVarLink", "one: ExpectedType text: LinkDesc things: LinkedVariables name: PropertyName flag: bModifiesLinkedObject bAllowAnyType");
         cls("SequenceOp", root, "list-SeqOpInputLink: InputLinks list-SeqOpOutputLink: OutputLinks list-SeqVarLink: VariableLinks things: Targets flag: bCallHandler bActive bLatentExecution bAutoActivateOutputLinks name: HandlerName whole: ActivateCount PlayerIndex");
+        cls("SeqVar_Int", root, "whole: IntValue"), cls("SeqVar_Float", root, "real: FloatValue");
         return m.Finish();
     }
 
@@ -82,23 +86,30 @@ namespace
         cls("SHPlayerController", m.Import("OurGameFramework", "OurPlayerController"), "");
         words.Structure("GameStat", "byte: Type whole: Int real: Float text: String"), cls("GameStats", anything, "names: Keys list-GameStat: Values flag: bSuspended");
         cls("SHGameInfo", actor, "one: GameStats HUD BookCase MapWorker byte: SHAdventureDifficulty");
-        words.Structure("SettingsData", "byte: Type whole: Value1"), words.Structure("SettingsProperty", "whole: PropertyId SettingsData: Data"), words.Structure("OnlineProfileSetting", "SettingsProperty: ProfileSetting");
-        words.Structure("SettingsPropertyPropertyMetaData", "whole: Id byte: MappingType"), cls("Profile", anything, "list-SettingsPropertyPropertyMetaData: ProfileMappings list-OnlineProfileSetting: ProfileSettings");
+        words.Structure("SettingsData", "byte: Type whole: Value1 Value2"), words.Structure("SettingsProperty", "whole: PropertyId SettingsData: Data"), words.Structure("OnlineProfileSetting", "SettingsProperty: ProfileSetting");
+        words.Structure("SettingsPropertyPropertyMetaData", "whole: Id name: Name byte: MappingType");
         words.Structure("LocalizedChunk", "name: Token text: Text one: Sound SoundCue names: Flags"), cls("LocalizationTable", anything, "list-LocalizedChunk: Chunks"), cls("LocalizedPackageInfo", anything, "one: mLocalizationTable");
 
-        words.Structure("GuiSound", "name: Ident one: Sound"), words.Structure("HudInfo", "text: Text flag: bIsPlainText real: Duration DisplayedFor flag: bIsDirty"), words.Structure("HudNotifyIcons", "texts: Icons real: DisplayedFor");
+        words.Structure("GuiSound", "name: Ident one: Sound"), words.Structure("HudInfo", "text: Text Image flag: bIsPlainText real: Duration DisplayedFor flag: bIsDirty"), words.Structure("HudItems", "list-HudInfo: Data real: DisplayedFor flag: bIsDirty"), words.Structure("HudNotifyIcons", "texts: Icons real: DisplayedFor");
         words.Structure("HudSubtitle", "text: Text real: StartTime Duration flag: bActive bIsSpeech bTrimLeft"), words.Structure("HudSubtitleTrack", "list-HudSubtitle: Subtitles name: TextID real: Elapsed");
         std::vector<Member> tracks = words("HudSubtitleTrack: Tracks flag: bForceUpdate");
         tracks[0].count = 3, t.Class("SHHudSubtitles", anything, tracks);
-        cls("SHHudWorker", anything, "one: Movie Subtitles list-HudInfo: PendingInfos HudNotifyIcons: PendingNotifyIcons real: NotifyAfter NotifyDelay list-GuiSound: Sounds flag: bIsDirty");
+        cls("SHHudWorker", anything, "one: Movie Subtitles list-HudInfo: PendingInfos HudItems: PendingItems HudNotifyIcons: PendingNotifyIcons real: NotifyAfter NotifyDelay list-GuiSound: Sounds flag: bIsDirty");
 
         cls("BookCase", anything, "things: Books names: ForbiddenBooks one: CurrentBook"), cls("DiaryBook", cls("BookBase", anything, "name: Identifier things: Contents"), "");
-        const int32_t teller = m.Add("Class", "Teller", 0), opened = build.Add(teller, "Opened", 0, kDefined | kNative, { { "Who", "ObjectProperty", kParameter, anything } }, nullptr).object;
+        const int32_t teller = m.Add("Class", "Teller", 0), opened = build.Add(teller, "Opened", 0, kDefined | kNative, { { "Who", "ObjectProperty", kParameter, anything } }, nullptr).object, heard = build.Add(teller, "Heard", 0, kDefined | kNative, { { "What", "NameProperty", kParameter } }, nullptr).object;
         std::vector<Member> nothing;
-        m.PutName(m.Data(build.AddClass("Teller", anything, nothing, { { "Opened", opened } }, 0, "None", teller).defaults), "None");
+        m.PutName(m.Data(build.AddClass("Teller", anything, nothing, { { "Opened", opened }, { "Heard", heard } }, 0, "None", teller).defaults), "None");
         const Task open{ "OpenDiary", "one: Controller", "", false, [opened](Code& c, const std::vector<Member>& v) { c.Variable(Op::FinalFunction, opened).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); }, false };
         Task told = open;
-        told.name = "OnTold", With(m, build, words, "Witness", teller, "", { told });
+        const Task changed{ "OnChanged", "name: Which", "", false, [heard](Code& c, const std::vector<Member>& v) { c.Variable(Op::FinalFunction, heard).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); }, false };
+        told.name = "OnTold", With(m, build, words, "Witness", teller, "", { told, changed });
+        Task store = open;
+        store.name = "SaveProfile", store.parameters = "one: PC delegate: InOnFinished", store.result = "flag: ReturnValue";
+        With(m, build, words, "Profile", teller, "list-SettingsPropertyPropertyMetaData: ProfileMappings list-OnlineProfileSetting: ProfileSettings delegate: __NotifySettingValueUpdated__Delegate", { store, changed });
+        words.Structure("Collectible", "one: Resource text: TextID flag: bUnlocked"), cls("Collectibles", anything, "name: TipTextID list-Collectible: Items");
+        words.Structure("UnlockableWeapon", "flag: m_Unlocked"), cls("SHPickupsManager", anything, "list-UnlockableWeapon: m_UnlockableRecords");
+        cls("SeqAct_UnlockCollectibleItem", step, "byte: CollectibleItem"), cls("SeqCond_IsCollectibleItemUnlocked", step, "byte: CollectibleItem"), cls("SeqAct_SetProfileSettingsValue", step, "name: ValueName");
         const int32_t content = With(m, build, words, "DiaryContent", teller, "name: Identifier one: BookIcon whole: TimeStamp flag: bDirty", { open });
         words.Structure("TipRecord", "name: BriefTextID FullTextID"), words.Structure("MysteryRecord", "name: Identifier names: Tags one: Renderer");
         cls("Tips", content, "list-TipRecord: Records name: LastAddedRecord"), cls("Notes", content, "names: Records name: LastAddedRecord"), cls("Mysteries", content, "list-MysteryRecord: Records name: LastAddedRecord");
@@ -197,6 +208,8 @@ int main()
         ScriptObject& picture = *world.Create(program.Find(u"Engine.Texture2D"), u"Icons.New");
         in(notes, u"BookIcon") = &picture;
         std::vector<std::pair<ScriptObject*, ScriptObject*>> opened;
+        std::vector<std::pair<ScriptObject*, ScriptName>> told;
+        machine.Register(u"SHGame.Teller.Heard", [&](NativeCall& c) { told.push_back({ c.self, c.Get<ScriptName>(0) }); });
         machine.Register(u"SHGame.Teller.Opened", [&](NativeCall& c) { opened.push_back({ c.self, c.Get<ScriptObject*>(0) }); });
         const auto counted = [&](const char16_t* what) {
             const ScriptArray& keys = list(numbers, u"Keys");
@@ -281,10 +294,10 @@ int main()
             const auto tells = [&](const char16_t* kind, uint32_t function) {
                 ScriptObject& op = step(kind);
                 yes(op, u"bCallHandler") = true, named(op, u"HandlerName") = name(u"OnTold"), Steps::Append(machine, op, u"Targets", &witness), opened.clear();
-                return ActivateDiaryStep(machine, state, op, function) && opened.size() == 1 && opened[0] == std::pair(&witness, &op);
+                return (ActivateDiaryStep(machine, state, op, function) || ActivateCollectibleStep(machine, state, op, function) || ActivateSettingStep(machine, state, op, function)) && opened.size() == 1 && opened[0] == std::pair(&witness, &op);
             };
             in(game, u"BookCase") = nullptr;
-            Expect(tells(u"AddTip", 0x82AD1CC8) && tells(u"AddNote", 0x82AC8948) && tells(u"AddMystery", 0x82AD42E8) && tells(u"InsertMapToDiary", 0x82ACBD38) && tells(u"Subtitle", 0x82AE07B8), "each kind of step says that it was here");
+            Expect(tells(u"AddTip", 0x82AD1CC8) && tells(u"AddNote", 0x82AC8948) && tells(u"AddMystery", 0x82AD42E8) && tells(u"InsertMapToDiary", 0x82ACBD38) && tells(u"Subtitle", 0x82AE07B8) && tells(u"UnlockCollectibleItem", 0x82B9E498) && tells(u"SetProfileSettingsValue", 0x82A64540), "each kind of step says that it was here");
             in(game, u"BookCase") = &shelf, opened.clear();
         }
 
@@ -430,6 +443,109 @@ int main()
             Expect(looked && parts(1) == 0 && !yes(screen, u"bIsDirty"), "a screen without subtitles");
             in(game, u"HUD") = nullptr;
             Expect(go(u"Cry", 0) && !Notices(machine, state), "no screen");
+        }
+        // Things that stay found, and the player's settings
+        {
+            in(game, u"HUD") = &screen, in(screen, u"Subtitles") = &words_on_it;
+            for (int32_t id : { 1, 27, 51, 53, 56, 60 })
+            {
+                one_more(profile, u"ProfileMappings").Get<int32_t>(u"Id") = id;
+                one_more(profile, u"ProfileSettings").Inside(u"ProfileSetting").Get<int32_t>(u"PropertyId") = id;
+            }
+            const auto kind = [&](int32_t i) { return InList(machine, profile, u"ProfileMappings", list(profile, u"ProfileMappings"), i); };
+            const auto value = [&](int32_t i) { return InList(machine, profile, u"ProfileSettings", list(profile, u"ProfileSettings"), i).Inside(u"ProfileSetting").Inside(u"Data"); };
+            const auto numbered = [&](int32_t i) { return value(i).Get<uint8_t>(u"Type") == 1 ? value(i).Get<int32_t>(u"Value1") : -100; };
+            for (const auto& [i, called] : { std::pair{ 1, u"Shake" }, std::pair{ 2, u"Times" }, std::pair{ 3, u"Text" }, std::pair{ 6, u"Shake" } })
+                kind(i).Get<ScriptName>(u"Name") = name(called);
+            kind(6).Get<uint8_t>(u"MappingType") = 3, value(3).Get<uint8_t>(u"Type") = 4, value(1).Get<int32_t>(u"Value2") = 7;
+
+            Expect(ChangeSetting(machine, profile, 1, 5) && numbered(1) == 5 && value(1).Get<int32_t>(u"Value2") == 0 && PlayerSetting(machine, state, 1) == 5 && told.empty(), "a setting gets a whole number");
+            Expect(ChangeSetting(machine, profile, 1, 0.5f) && value(1).Get<uint8_t>(u"Type") == 5 && value(1).Get<int32_t>(u"Value1") == 0x3F000000 && PlayerSetting(machine, state, 1) == 0, "or a fraction");
+            Expect(!ChangeSetting(machine, profile, 60, 5) && numbered(6) == -100 && !ChangeSetting(machine, profile, 99, 5), "not one of another kind, or that there is not");
+            Expect(refused([&] { ChangeSetting(machine, profile, 51, 5); }, not_written), "a setting that was a text is not written, and says so");
+            ScriptDelegate& wanted = Field<ScriptDelegate>(machine, profile, u"__NotifySettingValueUpdated__Delegate");
+            wanted.function = name(u"OnChanged"), ChangeSetting(machine, profile, 1, 6);
+            Expect(told.size() == 1 && told[0] == std::pair(&profile, name(u"Shake")), "the settings hear of it");
+            ScriptObject& listener = make(u"SHGame.Witness");
+            wanted.object = &listener, ChangeSetting(machine, profile, 27, 1);
+            Expect(told.size() == 2 && told[1] == std::pair(&listener, name(u"Times")), "or somebody else");
+            listener.pending_kill = true, ChangeSetting(machine, profile, 27, 0);
+            Expect(told.size() == 2 && numbered(2) == 0, "who is still there");
+            wanted = {};
+
+            ScriptObject &setter = step(u"SetProfileSettingsValue"), &number = make(u"Engine.SeqVar_Int"), &fraction = make(u"Engine.SeqVar_Float");
+            whole(number, u"IntValue") = 12, real(fraction, u"FloatValue") = 0.25f;
+            const auto link = [&](const char16_t* called, std::initializer_list<ScriptObject*> to) {
+                const Members one = one_more(setter, u"VariableLinks");
+                one.Get<std::u16string>(u"LinkDesc") = called;
+                ScriptArray& all = one.Get<ScriptArray>(u"LinkedVariables");
+                ResizeArray(one.ElementOf(u"LinkedVariables"), all, int32_t(to.size())), std::copy(to.begin(), to.end(), reinterpret_cast<ScriptObject**>(all.data));
+            };
+            const auto set = [&](const char16_t* which) { return named(setter, u"ValueName") = name(which), ActivateSettingStep(machine, state, setter, 0x82A64540); };
+            Expect(set(u"Shake") && numbered(1) == 6, "a step without a value");
+            link(u"Other", { &fraction }), link(u"VALUE", { &number, &fraction }), link(u"Value", { &fraction });
+            Expect(set(u"Shake") && numbered(1) == 12 && set(u"Unknown") && numbered(2) == 0, "one sets what its first value says");
+            reinterpret_cast<ScriptObject**>(InList(machine, setter, u"VariableLinks", list(setter, u"VariableLinks"), 1).Get<ScriptArray>(u"LinkedVariables").data)[0] = &fraction, set(u"Shake");
+            Expect(value(1).Get<int32_t>(u"Value1") == 0x3E800000 && value(1).Get<uint8_t>(u"Type") == 5, "a fraction too");
+            in(player, u"ProfileSettings") = nullptr;
+            Expect(set(u"Shake") && value(1).Get<int32_t>(u"Value1") == 0x3E800000, "without settings nothing");
+            in(player, u"ProfileSettings") = &profile;
+
+            ScriptObject &unlock = step(u"UnlockCollectibleItem"), &ask = make(u"SHGame.SeqCond_IsCollectibleItemUnlocked"), &things = make(u"SHGame.Collectibles"), &weapons = make(u"SHGame.SHPickupsManager");
+            for (const char16_t* exit : { u"True", u"False" })
+                one_more(ask, u"OutputLinks").Get<std::u16string>(u"LinkDesc") = exit;
+            const auto found = [&](uint8_t which) {
+                Field<uint8_t>(machine, ask, u"CollectibleItem") = which;
+                for (int32_t i = 0; i < 2; i++)
+                    Steps::Output(machine, ask, i).Get<bool>(u"bHasImpulse") = false;
+                ActivateCollectibleStep(machine, state, ask, 0x82B9E510);
+                return Steps::Output(machine, ask, 0).Get<bool>(u"bHasImpulse") && !Steps::Output(machine, ask, 1).Get<bool>(u"bHasImpulse");
+            };
+            const auto win = [&](uint8_t which) { return Field<uint8_t>(machine, unlock, u"CollectibleItem") = which, ActivateCollectibleStep(machine, state, unlock, 0x82B9E498); };
+            const Members shown = Inside(machine, screen, u"PendingItems");
+            const ScriptArray& pictures = shown.Get<ScriptArray>(u"Data");
+            opened.clear();
+            Expect(!found(2) && win(2) && pictures.count == 0, "nothing to collect");
+            state.subsystems = { nullptr, &shelf, &things };
+            Expect(refused([&] { win(2); }, wrong), "fewer things than there are");
+            for (int i = 0; i < 10; i++)
+                one_more(things, u"Items").Get<std::u16string>(u"TextID") = u"Diary.Gem" + std::u16string(1, char16_t(u'0' + i));
+            const auto thing = [&](int32_t i) { return InList(machine, things, u"Items", list(things, u"Items"), i); };
+            line(u"Gem2.label", u"A gem"), line(u"Gem2.text", u"It shines.", &cue), line(u"Gems", u"Gems are kept"), named(things, u"TipTextID") = name(u"Gems");
+            thing(2).Get<ScriptObject*>(u"Resource") = &picture, thing(9).Get<bool>(u"bUnlocked") = true;
+            for (int i = 0; i < 34; i++)
+                one_more(weapons, u"m_UnlockableRecords").Get<bool>(u"m_Unlocked") = i == 1 || i == 4;
+            yes(screen, u"bIsDirty") = false, win(10);
+            Expect(!yes(screen, u"bIsDirty") && opened.empty() && !found(10) && !found(2) && found(9), "one of ten is found");
+            win(9);
+            Expect(!yes(screen, u"bIsDirty") && opened.empty(), "which nobody finds again");
+            win(2);
+            Expect(found(2) && UnlockedCollectibles(machine, things) == 0x204 && numbered(2) == 1 && numbered(4) == 0x204 && numbered(5) == -100 && opened.size() == 1 && opened[0] == std::pair(&profile, &player), "another, which the settings keep");
+            const Members gem = shown.InList(u"Data", 0);
+            const Members track(machine, *VariableOf(machine, *words_on_it.type, u"Tracks").structure, Inside(machine, words_on_it, u"Tracks").Data());
+            const auto said = [&] {
+                for (int32_t i = 0; i < 3; i++)
+                    if (const Members one(machine, track.Type(), track.Data() + size_t(i) * VariableOf(machine, *words_on_it.type, u"Tracks").element_size); one.Get<ScriptArray>(u"Subtitles").count)
+                        return one.InList(u"Subtitles", 0).Get<std::u16string>(u"Text") + (one.InList(u"Subtitles", 0).Get<float>(u"Duration") == 5 && !one.InList(u"Subtitles", 0).Get<bool>(u"bTrimLeft") ? u"" : u"?");
+                return std::u16string();
+            };
+            Expect(pictures.count == 1 && gem.Get<std::u16string>(u"Text") == u"A gem\n2/10" && gem.Get<bool>(u"bIsPlainText") && gem.Get<std::u16string>(u"Image") == AddressOf(machine, &picture) && gem.Get<float>(u"Duration") == 5 &&
+                       gem.Get<float>(u"DisplayedFor") == 5 && shown.Get<float>(u"DisplayedFor") == 5 && shown.Get<bool>(u"bIsDirty") && yes(screen, u"bIsDirty"),
+                   "its picture, and how many there are");
+            Expect(said() == u"It shines." && notice().Get<std::u16string>(u"Text") == u"Gems are kept" && notice().Get<float>(u"Duration") == 5, "what it is, and where to look at it");
+            state.pickups = &weapons, shown.Get<float>(u"DisplayedFor") = 8, win(3);
+            Expect(numbered(2) == 1 && numbered(4) == 0x20C && numbered(5) == 0x12 && pictures.count == 2 && shown.InList(u"Data", 1).Get<std::u16string>(u"Text") == u"?INT?Diary.Gem3.label?\n3/10" && shown.Get<float>(u"DisplayedFor") == 8, "the weapons are kept too");
+            in(info, u"ControllerList") = nullptr, in(game, u"HUD") = nullptr, win(4);
+            in(info, u"ControllerList") = &player, in(game, u"HUD") = &screen;
+            in(info, u"Game") = nullptr, win(5), in(info, u"Game") = &game;
+            in(player, u"ProfileSettings") = nullptr, win(6), in(player, u"ProfileSettings") = &profile;
+            Expect(UnlockedCollectibles(machine, things) == 0x27C && opened.size() == 2 && numbered(4) == 0x20C && pictures.count == 3, "without a player, a game, settings or a screen");
+            state.subsystems.erase(state.subsystems.begin() + 2), StoreSettings(machine, state);
+            Expect(numbered(4) == 0x20C && opened.size() == 3, "the settings are stored without them too");
+
+            state.pickups = nullptr, state.subsystems.clear(), opened.clear(), told.clear();
+            for (int32_t i = 0; i < 3; i++)
+                ResizeArray(track.ElementOf(u"Subtitles"), reinterpret_cast<ScriptArray&>(*(track.Data() + size_t(i) * VariableOf(machine, *words_on_it.type, u"Tracks").element_size + VariableOf(machine, track.Type(), u"Subtitles").offset)), 0);
         }
         // Without some of it
         {

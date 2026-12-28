@@ -2,10 +2,12 @@
 // come and go.
 
 #include "ai_orders.h"
+#include "collectibles.h"
 #include "diary.h"
 #include "films.h"
 #include "input_sets.h"
 #include "level_steps.h"
+#include "player_settings.h"
 #include "speech.h"
 #include "statistics.h"
 #include "text.h"
@@ -374,7 +376,7 @@ namespace Native::Steps
         case 0x82C0D638: return StartSpeech(m, state, op);
         case 0x82CDA870: return StartOrders(m, state, op);
         default:
-            if (!ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateGameStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function) && !ActivateStatisticStep(m, state, op, function) && !ActivateDiaryStep(m, state, op, function))
+            if (!ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateGameStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function) && !ActivateStatisticStep(m, state, op, function) && !ActivateDiaryStep(m, state, op, function) && !ActivateCollectibleStep(m, state, op, function) && !ActivateSettingStep(m, state, op, function))
                 Missing(m, op);
         }
     }

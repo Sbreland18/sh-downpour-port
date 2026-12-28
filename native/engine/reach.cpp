@@ -6,6 +6,7 @@
 #include "input_sets.h"
 #include "level_steps.h"
 #include "offers.h"
+#include "player_settings.h"
 #include "scalar_math.h"
 #include "sequences.h"
 #include "text.h"
@@ -383,38 +384,6 @@ namespace Native
 
     uint8_t AdventureDifficulty(ScriptMachine& m, EngineState& state, ScriptObject& game) { return Difficulty(m, state, game, u"SHAdventureDifficulty", 42, 0); }
     uint8_t GameDifficulty(ScriptMachine& m, EngineState& state, ScriptObject& game) { return Difficulty(m, state, game, u"SHGameDifficulty", 12, 1); }
-
-    int32_t PlayerSetting(ScriptMachine& m, EngineState& state, int32_t which)
-    {
-        if (!state.engine)
-            throw ScriptError("settings of the player without a game engine");
-        ScriptObject* player = nullptr; // 82A651F0
-        const ScriptArray& players = Field<ScriptArray>(m, *state.engine, u"GamePlayers");
-        for (int32_t i = 0; i < players.count && !player; i++)
-            if (ScriptObject* one = m.Use(At(players, i)))
-                player = Field<ScriptObject*>(m, *one, u"Actor");
-        ScriptObject* const controller = As(m, player, u"OurGameFramework.OurPlayerController");
-        ScriptObject* const settings = controller ? m.Use(Field<ScriptObject*>(m, *controller, u"ProfileSettings")) : nullptr;
-        if (!settings)
-            return -1;
-        const ScriptArray &kinds = Field<ScriptArray>(m, *settings, u"ProfileMappings"), &all = Field<ScriptArray>(m, *settings, u"ProfileSettings"); // 828FDB48
-        for (int32_t i = 0; i < kinds.count; i++)
-        {
-            const Members kind = InList(m, *settings, u"ProfileMappings", kinds, i);
-            if (kind.Get<int32_t>(u"Id") != which)
-                continue;
-            for (int32_t k = 0; k < all.count; k++)
-            {
-                const Members one = InList(m, *settings, u"ProfileSettings", all, k).Inside(u"ProfileSetting");
-                if (one.Get<int32_t>(u"PropertyId") != which)
-                    continue;
-                constexpr uint8_t kRaw = 0, kWhole = 1; // of Settings.EPropertyValueMappingType and ESettingsDataType
-                const Members value = one.Inside(u"Data");
-                return kind.Get<uint8_t>(u"MappingType") != kRaw ? -1 : value.Get<uint8_t>(u"Type") == kWhole ? value.Get<int32_t>(u"Value1") : 0;
-            }
-        }
-        return -1;
-    }
 
     Viewpoint ViewpointOf(ScriptMachine& m, ScriptObject& controller)
     {
