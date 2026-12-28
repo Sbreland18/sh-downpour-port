@@ -511,8 +511,6 @@ namespace
             Sliding s = sliding(false);
             Person& p = s.p();
             ScriptObject &state = s.state(), &mesh = *p.mesh;
-            PlaceBySlide(machine, p.state, state);
-            Expect(!yes(state, u"bBoneLengthsSet"), "nobody slides yet");
             in(state, u"PhysicsAsset") = in(mesh, u"PhysicsAsset"), ask(p, *s.action); // both bones have solid bodies
             const auto put_at = [&](float hips_z, float head_z) {
                 for (int32_t i = 0; i < 2; i++)
@@ -523,6 +521,8 @@ namespace
             put_at(kHipsUp, kHipsUp + 50);
             const ScriptArray& lengths = list(state, u"BoneLengths");
             Expect(yes(state, u"bBoneLengthsSet") && lengths.count == 2 && std::abs(reinterpret_cast<float*>(lengths.data)[0] - kHipsUp) < 0.1f && std::abs(reinterpret_cast<float*>(lengths.data)[1] - 50) < 0.1f, "how long their bones are");
+            yes(state, u"bInRagdoll") = yes(state, u"bBoneLengthsSet") = false, PlaceBySlide(machine, p.state, state);
+            Expect(yes(state, u"bBoneLengthsSet"), "also of somebody who doesn't lie on the slope"), yes(state, u"bInRagdoll") = true;
             put_at(kHipsUp, kHipsUp + 51.5f);
             Expect(std::abs(up(u"SpaceBases", 2) - kHipsUp - 51.5f) < 0.05f, "a little longer is as well");
             put_at(kHipsUp, kHipsUp + 80);

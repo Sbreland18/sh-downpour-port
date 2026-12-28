@@ -31,5 +31,7 @@ namespace Native
     };
     Corner WhereBoltsAre(ScriptMachine& m, ScriptObject& volume); // SHLightningBoltVolume, function 908: 82C3DEC8
 
+    ScriptObject* PaintOf(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, int32_t part); // the material of a part of a StaticMeshComponent
+
     void RegisterLightning(ScriptMachine& machine, EngineState& state);
 }

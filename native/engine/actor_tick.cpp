@@ -10,6 +10,7 @@
 #include "game_turn.h"
 #include "pawn_moves.h"
 #include "player_turn.h"
+#include "rain.h"
 #include "pushed_things.h"
 #include "sequences.h"
 #include "solid_bodies.h"
@@ -463,7 +464,7 @@ namespace Native
         Refuse(m, actor,
                { u"Engine.RB_Thruster", u"GameFramework.GameCrowdAgent", u"GameFramework.GameCrowdPopulationManager", u"IpDrv.InternetLink", u"OurGameFramework.EmitterSound",
                  u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHPointLightSpawnable",
-                 u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSceneRainActor", u"SHGame.SHSunActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume", u"SHGame.SHMaterialModifyingVolume",
+                 u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSunActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume", u"SHGame.SHMaterialModifyingVolume",
                  u"SHGame.SHRainOcclusionActor", u"SHGame.SHShowerVolume", u"SHGame.SHMenuFluidSurfaceActor", u"SHGame.SHVolumetricActor", u"SHGame.SHFlamableActorBase", u"SHGame.SHFlamableActor" },
                "the tick of a class");
         if (Is(m, actor, u"Engine.Controller"))
@@ -478,6 +479,11 @@ namespace Native
             if (!Is(m, actor, u"SHGame.SHPawn"))
                 throw NotWritten("the tick of a class");
             return TickBody(m, state, actor, seconds);
+        }
+        if (Is(m, actor, u"SHGame.SHSceneRainActor"))
+        {
+            TickRain(m, state, actor, seconds);
+            return true;
         }
         const bool game = Is(m, actor, u"SHGame.SHGameInfo");
         if (game)

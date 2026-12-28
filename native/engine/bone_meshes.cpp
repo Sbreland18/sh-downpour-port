@@ -1,6 +1,7 @@
 #include "bone_meshes.h"
 
 #include "animation_poses.h"
+#include "animation_stages.h"
 #include "animation_trees.h"
 #include "animation_turns.h"
 #include "animations.h"
@@ -350,13 +351,7 @@ namespace Native
                 }
         }
         // 82A97CE8: the states of its stages, one after the other
-        ScriptObject* tree = Field<ScriptObject*>(m, c, u"Animations");
-        const auto stage_below = [&](ScriptObject& node) -> ScriptObject* { // 82A86040
-            const ScriptArray& children = Field<ScriptArray>(m, node, u"Children");
-            ScriptObject* one = children.count ? InList(m, node, u"Children", children, 0).Get<ScriptObject*>(u"Anim") : nullptr;
-            return one && Is(m, *one, u"OurGameAnim.AnimStageNode") ? one : nullptr;
-        };
-        for (ScriptObject* stage = tree && Is(m, *tree, u"OurGameAnim.CustomAnimTree") ? stage_below(*tree) : nullptr; stage; stage = stage_below(*stage))
+        for (ScriptObject* stage = FirstStage(m, c); stage; stage = StageBelow(m, *stage))
         {
             ScriptObject* now = Field<ScriptObject*>(m, *stage, u"m_TransitionState");
             if (!now)
