@@ -121,7 +121,12 @@ namespace Native
     ScriptObject* PicturesOnScreen(ScriptMachine& m, EngineState& state)
     {
         const ScriptArray* const players = state.engine ? &Field<ScriptArray>(m, *state.engine, u"GamePlayers") : nullptr;
-        ScriptObject* const view = players && players->count > 0 && At(*players, 0) ? Field<ScriptObject*>(m, *m.Use(At(*players, 0)), u"ViewportClient") : nullptr;
+        return players && players->count > 0 && At(*players, 0) ? PicturesOf(m, *m.Use(At(*players, 0))) : nullptr;
+    }
+
+    ScriptObject* PicturesOf(ScriptMachine& m, ScriptObject& player)
+    {
+        ScriptObject* const view = Field<ScriptObject*>(m, player, u"ViewportClient");
         return view && Is(m, *view, u"OurEngine.OurEngineViewportClient") ? Field<ScriptObject*>(m, *view, u"PostProcessManager") : nullptr;
     }
 
@@ -159,6 +164,15 @@ namespace Native
         if (settings)
             TakeSettings(m, state, pictures, *SettingsIn(m, *chain), seconds);
         return place;
+    }
+
+    void SwapPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, ScriptObject& chain, float seconds)
+    {
+        ScriptObject*& shown = Field<ScriptObject*>(m, pictures, u"KismetPostProcessChain");
+        if (shown && PlaceOf(m, pictures, *shown) != -1)
+            EndPicture(m, state, pictures, shown);
+        ShowPicture(m, state, pictures, &chain, seconds, false, true, 0);
+        shown = &chain;
     }
 
     bool EndPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, ScriptObject* chain)

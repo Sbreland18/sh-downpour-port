@@ -455,6 +455,21 @@ namespace Native
         return slots.count - 1;
     }
 
+    int32_t CartridgesFor(ScriptMachine& m, ScriptObject& bag, uint8_t kind)
+    {
+        int32_t all = 0;
+        for (int32_t i = Field<ScriptArray>(m, bag, kSlots).count; i-- > 0;)
+        {
+            const Members slot = Slot(m, bag, i);
+            ScriptObject* const item = slot.Get<ScriptObject*>(u"m_Item");
+            if (FitsKind(m, item, kind))
+                all += slot.Get<int32_t>(u"m_Amount");
+            else if (ScriptObject* const weapon = As(m, item, u"SHGame.SHInventory_Ammo") ? nullptr : WeaponIn(m, item); weapon && Shoots(m, *weapon) && Inside(m, SpecOf(m, *weapon), u"m_30Fire").Get<uint8_t>(u"m_GunType") == kind)
+                all += Field<int32_t>(m, *weapon, u"m_Ammo");
+        }
+        return all;
+    }
+
     int32_t TakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject& bag, uint8_t kind, int32_t count)
     {
         int32_t taken = 0;

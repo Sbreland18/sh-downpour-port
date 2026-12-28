@@ -18,6 +18,9 @@ namespace Native
     std::optional<bool> UpdateLevelStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);
     bool DeactivateLevelStep(ScriptMachine& m, ScriptObject& op, uint32_t function);
 
+    // game_steps.cpp: more of them, about pictures over the screen, what people carry, and values that outlast a level
+    bool ActivateGameStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
+
     // scene_steps.cpp: those about people and what is around them
     bool ActivateSceneStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
     std::optional<bool> UpdateSceneStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);

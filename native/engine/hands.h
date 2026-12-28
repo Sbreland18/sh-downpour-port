@@ -13,6 +13,8 @@ namespace Native
     int32_t PutCartridges(ScriptMachine& m, EngineState& state, ScriptObject& bag, uint8_t kind, int32_t count, bool tells);   // 82AF5F38
     int32_t TakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject& bag, uint8_t kind, int32_t count);              // 82AF60B0: how many there were
 
+    int32_t CartridgesFor(ScriptMachine& m, ScriptObject& bag, uint8_t kind); // 82AF5870: also those in the weapons that they are for
+
     // The hands. `hand` is one of a controller's m_AttachPoints.
     void TakeInHand(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand, int32_t from_bag);                // 82AF32A8
     void PutAway(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand, bool for_now);                       // 82AF34B0
