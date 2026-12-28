@@ -15,6 +15,12 @@ namespace Native
         throw NotWritten("an engine function on an object without its variable " + std::string(name, name + std::char_traits<char16_t>::length(name)));
     }
 
+    inline const ObjectVariable& VariableOf(ScriptMachine& m, const ObjectType& type, const char16_t* name)
+    {
+        const auto it = type.by_name.find({ m.World().Names().Index(name), 0 });
+        return it != type.by_name.end() ? *it->second : throw ScriptError("something without its variable " + std::string(name, name + std::char_traits<char16_t>::length(name)));
+    }
+
     // The variables of a structure by name, for one inside a list or an object.
     class Members
     {
@@ -29,11 +35,11 @@ namespace Native
         }
         Members Inside(const char16_t* name) const
         {
-            const ObjectVariable& v = *m_type.by_name.at({ m_machine.World().Names().Index(name), 0 });
+            const ObjectVariable& v = VariableOf(m_machine, m_type, name);
             return Members(m_machine, *v.structure, m_data + v.offset);
         }
         // What a list among them holds, and one of these
-        const ObjectVariable& ElementOf(const char16_t* list) const { return *m_type.by_name.at({ m_machine.World().Names().Index(list), 0 })->element; }
+        const ObjectVariable& ElementOf(const char16_t* list) const { return *VariableOf(m_machine, m_type, list).element; }
         Members InList(const char16_t* list, int32_t i) const
         {
             const ObjectVariable& element = ElementOf(list);
@@ -50,13 +56,13 @@ namespace Native
 
     inline Members InList(ScriptMachine& m, const ScriptObject& object, const char16_t* list, const ScriptArray& a, int32_t i)
     {
-        const ObjectVariable& element = *object.type->by_name.at({ m.World().Names().Index(list), 0 })->element;
+        const ObjectVariable& element = *VariableOf(m, *object.type, list).element;
         return Members(m, *element.structure, a.data + size_t(i) * element.element_size);
     }
 
     inline const ObjectVariable& ElementOf(ScriptMachine& m, const ScriptObject& object, const char16_t* list)
     {
-        return *object.type->by_name.at({ m.World().Names().Index(list), 0 })->element;
+        return *VariableOf(m, *object.type, list).element;
     }
 
     // A structure among an object's variables.

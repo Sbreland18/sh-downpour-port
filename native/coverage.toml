@@ -18,6 +18,7 @@ functions = [
     "82FE5960", # Atan2
     "82FE62E8", # Sin
     "82FE63C8", # Cos
+    "82FE6670", # Tan
     "82FE65A0", # Asin
     "82FE6668", # Acos
     "82FE6748", # Ceil
@@ -633,6 +634,24 @@ functions = [
     "82C3DEC8", "823D4B88", # the room of a volume
     "82C4B238", "82C4B348", "82C45310", "82C45418", "82C45600", "82C69680", # the wind of a level's weather, and how it is heard
     "82C69B28", "82C69D18", "82C69C40", "82C69AA8", "82C69A30", "82C69808", # sounds for each strength
+]
+
+[[subsystem]]
+name = "Rain and the levels of weather"
+state = "partial"
+# Not yet: what rain does in each frame (splashes, curtains, what is on the lens), rain on the screen itself, and deadly lightning that strikes.
+files = ["engine/rain.cpp", "engine/weather_steps.cpp", "engine/graded_sounds.cpp", "engine/lightning.cpp", "engine/components.cpp"]
+test = "native_lightning"
+functions = [
+    "82BFE5E8", "82C10D20", "82C10D60", "82C10A68", "82C10ED8", "82C11240", "82C11000", # the steps of level scripts
+    "82C11198", # what characters that think know of the weather
+    "82C4AFE0", "82C4B1B0", "82C489E8", "82C49D70", # rain begins, ends, becomes another, and is heard
+    "82C498D8", "82C498D0", "82C49BF0", "82C47E90", # what belongs to it, whose camera it follows, and what keeps it off a place
+    "82C437E0", "82C443A8", "82C44588", "82C446A0", "82C3E008", "82BF7CE8", # curtains, as large as the player's view, and where fog is
+    "82C486D0", "82B8D818", "82B16370", "82B16980", # splashes
+    "82C4ADB0", "82C41750", "82C4AF70", "82C41E00", # deadly lightning begins and ends
+    "82C69580", "82C69410", "82C69788", "82C49C88", "82C454E0", "82C69700", "82C69778", "82C69B70", # sounds of the weather in a level
+    "826B8900", "826B8C68", "826B92D0", "826B9000", "826B2B08", "826B2CC0", # a camera that only sees how far things are
 ]
 
 [[subsystem]]

@@ -36,6 +36,7 @@ REFERENCE(82FE5960);
 REFERENCE(82FE62E8);
 REFERENCE(82FE63C8);
 REFERENCE(82FE65A0);
+REFERENCE(82FE6670);
 REFERENCE(82FE6668);
 REFERENCE(82FE6748);
 REFERENCE(82FE97A0);
@@ -217,6 +218,7 @@ int main(int argc, char** argv)
     CompareMath("Cos", rounds * 5, __imp__sub_82FE63C8, Native::Cos, -40, 28);
     CompareMath("Exp", rounds * 5, __imp__sub_82FE49E8, Native::Exp, -40, 10);
     CompareMath("Log", rounds * 5, __imp__sub_82FE4AC8, Native::Log, -40, 40);
+    CompareMath("Tan", rounds * 5, __imp__sub_82FE6670, Native::Tan, -40, 29);
     CompareMath("Asin", rounds * 5, __imp__sub_82FE65A0, Native::Asin, -40, 1);
     CompareMath("Acos", rounds * 5, __imp__sub_82FE6668, Native::Acos, -40, 1);
     Compare("Atan2", rounds * 5, [](uint32_t i)

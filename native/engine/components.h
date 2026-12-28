@@ -42,6 +42,7 @@ namespace Native
     bool IsDrawn(ScriptMachine& m, const EngineState& state, ScriptObject& component); // 8244B808: whether the renderer has its own copy of it
     void WhileOutOfWorld(ScriptMachine& m, EngineState& state, ScriptObject& component, const std::function<void()>& change); // 823D3330, 823D3278
     void MarkActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, Change change); // 824AB1B0
+    bool ChangeStaticMesh(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* mesh, bool even_the_same = false); // function 636: 82744F10
 
     // A component of an actor from now on. 826C8A30
     bool RemoveQuickly(ScriptMachine& m, ScriptObject& from, const char16_t* list, const ScriptObject& what); // 823FD870: all that are it, the last one takes its place

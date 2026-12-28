@@ -1,9 +1,11 @@
 #include "components.h"
+#include "aims.h"
 #include "map_marks.h"
 #include "marks.h"
 #include "light_environments.h"
 
 #include "bone_meshes.h"
+#include "graded_sounds.h"
 #include "particles.h"
 #include "poses.h"
 #include "pushed_things.h"
@@ -17,6 +19,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 namespace Native
 {
@@ -47,9 +50,11 @@ namespace Native
             Effect,   // of particles
             Decal,    // a mark on what others are made of
             Flare,    // of a lens that looks into a light
+            Grades,   // sounds for each strength of something
+            View,     // a camera of its own, which only takes how far everything is
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
-        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark; }
+        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark || kind == Kind::Grades || kind == Kind::View; }
         Kind KindOf(ScriptMachine& m, ScriptObject& c)
         {
             if (Is(m, c, u"Engine.CylinderComponent"))
@@ -81,6 +86,10 @@ namespace Native
                     return Kind::Light;
             if (IsExactly(m, c, u"SHGame.SocketDataInstanceComponent") || IsExactly(m, c, u"SHGame.WetLensCameraComponent"))
                 return Kind::Plain;
+            if (IsExactly(m, c, u"SHGame.SHGradedAudioComponent"))
+                return Kind::Grades;
+            if (IsExactly(m, c, u"Engine.SceneCaptureDepthComponent"))
+                return Kind::View;
             if (IsExactly(m, c, u"Engine.HeightFogComponent"))
                 return Kind::Fog;
             if (IsExactly(m, c, u"Engine.AudioComponent") || IsExactly(m, c, u"SHGame.SHAudioComponent")) // whose own work each frame is another
@@ -525,10 +534,73 @@ namespace Native
             return it->second.can_be_drawn;
         }
 
+        // 826B8900, 826B2B08: numbers that a camera can work with
+        void BoundView(ScriptMachine& m, ScriptObject& c)
+        {
+            float &nearest = Field<float>(m, c, u"NearPlane"), &farthest = Field<float>(m, c, u"FarPlane"), &angle = Field<float>(m, c, u"FieldOfView");
+            nearest = nearest - 1.0f >= 0.0f ? nearest : 1.0f;
+            if (farthest > 0.0f)
+                farthest = farthest < nearest ? nearest : farthest < std::numeric_limits<float>::max() ? farthest : std::numeric_limits<float>::max();
+            angle = angle < 1.0f ? 1.0f : angle < 179.0f ? angle : 179.0f;
+            if (Field<bool>(m, c, u"bEnablePostProcess") && Field<ScriptObject*>(m, c, u"PostProcess"))
+                throw NotWritten("a camera of its own with effects for its picture");
+        }
+
+        // Function 288 of such a camera, 826B8C68: it only follows when it takes its next picture
+        void SetViewParent(ScriptMachine& m, const EngineState& state, ScriptObject& c, const Matrix& parent)
+        {
+            if (!Field<bool>(m, c, u"bForceUpdate") && Field<float>(m, *Steps::WorldInfo(state), u"RealTimeSeconds") - Field<float>(m, c, u"LastUpdateTime") < 1.0f / Field<float>(m, c, u"FrameRate"))
+                return;
+            if (!Field<bool>(m, c, u"bUpdateMatrices"))
+                return;
+            Matrix by = parent;
+            if (Field<bool>(m, c, u"AbsoluteTranslation"))
+                by.m[3][0] = by.m[3][1] = by.m[3][2] = 0.0f;
+            if (Field<bool>(m, c, u"AbsoluteRotation"))
+            {
+                const auto length = [&](int column) {
+                    return std::sqrt(MulAdd(by.m[2][column], by.m[2][column], MulAdd(by.m[0][column], by.m[0][column], by.m[1][column] * by.m[1][column])));
+                };
+                const float sizes[] = { length(0), length(1), length(2) };
+                for (int row = 0; row < 3; row++)
+                    for (int column = 0; column < 3; column++)
+                        by.m[row][column] = row == column ? sizes[row] : 0.0f;
+            }
+            const Matrix place = Transform({ 1.0f, 1.0f, 1.0f }, ToRotator(Field<Vector>(m, c, u"Rotation")), Field<Vector>(m, c, u"Translation")); // "Rotation" is where it looks
+            constexpr Matrix kLooks{ { std::array{ 0.0f, 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } } }; // a picture's right, up and depth
+            Field<Matrix>(m, c, u"ViewMatrix") = (place * by).Inverse() * kLooks;
+        }
+
+        // The renderer takes in such a camera when it enters and when it moves, which counts as a picture. Function 340, 826B92D0 and 826B9000
+        void ShowView(ScriptMachine& m, const EngineState& state, ScriptObject& c)
+        {
+            if (!Field<uint32_t>(m, c, u"Scene") || !Field<bool>(m, c, u"bEnabled"))
+                return;
+            const float now = Field<float>(m, *Steps::WorldInfo(state), u"RealTimeSeconds");
+            float& last = Field<float>(m, c, u"LastUpdateTime");
+            if (!Field<bool>(m, c, u"bForceUpdate") && now - last < 1.0f / Field<float>(m, c, u"FrameRate"))
+                return;
+            Field<bool>(m, c, u"bForceUpdate") = false;
+            last = now;
+            if (!Field<bool>(m, c, u"bUpdateMatrices"))
+                return;
+            if (!Field<bool>(m, c, u"bUseOrthogonalProjection"))
+                throw NotWritten("a camera of its own that sees things smaller when they are farther away");
+            const float nearest = Field<float>(m, c, u"NearPlane"), deep = Field<float>(m, c, u"FarPlane") - nearest, size = float(Field<int32_t>(m, c, u"FrustumSize"));
+            Matrix seen{};
+            seen.m[0][0] = seen.m[1][1] = 1.0f / size;
+            seen.m[2][2] = 1.0f / deep;
+            seen.m[3][2] = -(seen.m[2][2] / deep * nearest); // divided once too often
+            seen.m[3][3] = 1.0f;
+            Field<Matrix>(m, c, u"ProjMatrix") = seen;
+        }
+
         // Function 292: 8244A420, 82746120, 824ABB40
         void Enter(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
             ScriptObject* owner = OwnerOf(m, c);
+            if (kind == Kind::View)
+                BoundView(m, c);
             if (OnlyKnown(kind))
             {
                 Field<bool>(m, c, u"bAttached") = true;
@@ -540,6 +612,8 @@ namespace Native
                     EnterMap(m, state, c);
                 if (kind == Kind::Light)
                     EnterLight(m, state, c);
+                if (kind == Kind::View)
+                    ShowView(m, state, c);
                 if (kind == Kind::Lights)
                     EnterSurroundings(m, state, c);
                 return;
@@ -624,6 +698,8 @@ namespace Native
         {
             if (kind == Kind::Effect)
                 BeforeEffectLeaves(m, state, c);
+            if (kind == Kind::Grades)
+                LeaveWithGrades(m, state, c);
             if (kind == Kind::Mark && !returns) // 82ACDC48
                 LeaveMap(m, state, c);
             if (kind == Kind::Bones && !returns && Field<bool>(m, c, u"bNeedsToDeleteHitMask"))
@@ -685,6 +761,8 @@ namespace Native
                 return;
             if (kind == Kind::Light)
                 MoveLight(m, state, c);
+            if (kind == Kind::View)
+                ShowView(m, state, c);
             if (kind == Kind::Lights)
                 MoveSurroundings(m, state, c);
             if (OnlyKnown(kind) || (kind == Kind::Effect && !Field<bool>(m, c, u"bIsActive"))) // 828A9580
@@ -719,8 +797,10 @@ namespace Native
             AfterMeshMoved(m, state, c);
         }
 
-        void SetParent(ScriptMachine& m, ScriptObject& c, Kind kind, const Matrix& parent) // function 288
+        void SetParent(ScriptMachine& m, const EngineState& state, ScriptObject& c, Kind kind, const Matrix& parent) // function 288
         {
+            if (kind == Kind::View)
+                return SetViewParent(m, state, c, parent);
             if (kind == Kind::Fog) // 823F2B78
                 Field<float>(m, c, u"Height") = parent.m[3][2];
             else if (kind == Kind::Light)
@@ -784,7 +864,7 @@ namespace Native
             {
                 const Kind kind = KindOf(m, c);
                 Field<bool>(m, c, u"bNeedsUpdateTransform") = false;
-                SetParent(m, c, kind, parent);
+                SetParent(m, state, c, kind, parent);
                 Move(m, state, c, kind);
             }
             if (!alone && Is(m, c, u"Engine.SkeletalMeshComponent")) // function 312
@@ -881,7 +961,7 @@ namespace Native
     void PlaceComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, const Matrix& parent)
     {
         Field<bool>(m, c, u"bNeedsUpdateTransform") = false;
-        SetParent(m, c, KindOf(m, c), parent);
+        SetParent(m, state, c, KindOf(m, c), parent);
         MoveComponent(m, state, c);
     }
     void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* owner, const Matrix& parent) { Renew(m, state, c, owner, parent); }
@@ -903,7 +983,7 @@ namespace Native
         if (!owner)
             return;
         ScriptObject* on = Field<ScriptObject*>(m, c, u"AttachedToSkelComponent");
-        SetParent(m, c, Kind::Bones, on ? PlaceOnMesh(m, state, *on, c) : ActorToWorld(m, *owner));
+        SetParent(m, state, c, Kind::Bones, on ? PlaceOnMesh(m, state, *on, c) : ActorToWorld(m, *owner));
         Place(m, c, Kind::Bones);
     }
 
@@ -977,7 +1057,7 @@ namespace Native
         Field<uint32_t>(m, c, u"Scene") = state.scene;
         OwnerOf(m, c) = owner;
         Field<bool>(m, c, u"bNeedsReattach") = Field<bool>(m, c, u"bNeedsUpdateTransform") = false;
-        SetParent(m, c, kind, parent);
+        SetParent(m, state, c, kind, parent);
         if (Valid(m, state, c, kind))
             Enter(m, state, c, kind);
     }
@@ -1060,6 +1140,22 @@ namespace Native
             Move(m, state, c, KindOf(m, c));
     }
 
+    bool ChangeStaticMesh(ScriptMachine& m, EngineState& state, ScriptObject& c, ScriptObject* to, bool even_the_same)
+    {
+        ScriptObject*& mesh = Field<ScriptObject*>(m, c, u"StaticMesh");
+        ScriptObject* owner = OwnerOf(m, c);
+        if ((to == mesh && !even_the_same) || (owner && Field<bool>(m, *owner, u"bStatic")))
+            return false;
+        EndBody(m, state, c);
+        OutOfWorld out(m, state, c);
+        mesh = to;
+        out.Return();
+        constexpr uint8_t kRigidBody = 10;
+        if (Field<bool>(m, c, u"bAttached"))
+            MakeBody(m, state, c, (owner = OwnerOf(m, c)) && Field<uint8_t>(m, *owner, u"Physics") != kRigidBody);
+        return true;
+    }
+
     void MarkActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, Change change)
     {
         const ScriptArray& list = Field<ScriptArray>(m, actor, u"AllComponents");
@@ -1123,22 +1219,8 @@ namespace Native
             }
             MarkComponent(call.machine, state, *call.self, Change::Place);
         });
-        machine.Register(u"Engine.StaticMeshComponent.SetStaticMesh", [&state](NativeCall& call) { // 82744FF8, 82744F10
-            ScriptMachine& m = call.machine;
-            ScriptObject& c = *call.self;
-            ScriptObject*& mesh = Field<ScriptObject*>(m, c, u"StaticMesh");
-            ScriptObject* to = call.Get<ScriptObject*>(0);
-            ScriptObject* owner = OwnerOf(m, c);
-            if ((to == mesh && !call.Get(1, false)) || (owner && Field<bool>(m, *owner, u"bStatic")))
-                return call.Return(false);
-            EndBody(m, state, c);
-            OutOfWorld out(m, state, c);
-            mesh = to;
-            out.Return();
-            constexpr uint8_t kRigidBody = 10;
-            if (Field<bool>(m, c, u"bAttached"))
-                MakeBody(m, state, c, (owner = OwnerOf(m, c)) && Field<uint8_t>(m, *owner, u"Physics") != kRigidBody);
-            call.Return(true);
+        machine.Register(u"Engine.StaticMeshComponent.SetStaticMesh", [&state](NativeCall& call) { // 82744FF8
+            call.Return(ChangeStaticMesh(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get(1, false)));
         });
         machine.Register(u"Engine.PrimitiveComponent.SetBlockRigidBody", [&state](NativeCall& call) { // 8278DF38
             SetBlockBodies(call.machine, state, *call.self, call.Get<bool>(0));

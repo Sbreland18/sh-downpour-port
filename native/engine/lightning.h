@@ -13,6 +13,15 @@ namespace Native
     void StartLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects, const ScriptArray& bolts, ScriptObject* thunder, float delay, const std::vector<ScriptObject*>& lights);
     void StopLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects);
 
+    // Lightning that strikes around the player. 82C4ADB0, 82C4AF70
+    struct Strikes
+    {
+        float range, lasts, damage, delay;
+        bool always_seen;
+    };
+    void StartLethalLightning(ScriptMachine& m, ScriptObject& effects, const Strikes& how);
+    void StopLethalLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects);
+
     void ForceLightning(ScriptMachine& m, ScriptObject& lightning);                                     // function 292: 82C43210
     void TickLightning(ScriptMachine& m, EngineState& state, ScriptObject& lightning, float seconds);   // function 308: 82C42AB8
     void TickBolt(ScriptMachine& m, EngineState& state, ScriptObject& bolt);                            // SHFxLightningBoltComponent, function 700: 82C424B0

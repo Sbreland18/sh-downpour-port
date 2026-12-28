@@ -2,6 +2,8 @@
 #include "input_sets.h"
 #include "level_steps.h"
 #include "lightning.h"
+#include "graded_sounds.h"
+#include "rain.h"
 #include "pickup_places.h"
 #include "pickups.h"
 #include "map_marks.h"
@@ -700,6 +702,8 @@ namespace Native
         RegisterMap(machine, state);
         RegisterEffects(machine, state);
         RegisterLightning(machine, state);
+        RegisterRain(machine, state);
+        RegisterDynamicSounds(machine, state);
         RegisterPlayerCamera(machine, state);
         RegisterParticles(machine, state);
         RegisterMarks(machine, state);

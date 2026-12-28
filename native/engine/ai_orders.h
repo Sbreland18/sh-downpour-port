@@ -23,6 +23,9 @@ namespace Native
     ScriptObject* TakesOrders(ScriptMachine& m, ScriptObject* pawn);
     void PassOrder(ScriptMachine& m, ScriptObject& controller, ScriptObject& request);
 
+    // All characters together remember a number under a name. 82C11198
+    void RememberForAll(ScriptMachine& m, EngineState& state, const char16_t* name, float value);
+
     // SHGameAI.ScriptControl_Base: 82CDA870, 82CDA9F0 (returns whether all requests are done), 82CDAB20
     void StartOrders(ScriptMachine& m, EngineState& state, ScriptObject& op);
     bool FollowOrders(ScriptMachine& m, ScriptObject& op);

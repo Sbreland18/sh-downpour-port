@@ -11,6 +11,7 @@
 #include "sequences.h"
 #include "static_cameras.h"
 #include "text.h"
+#include "weather_steps.h"
 
 #include <cmath>
 
@@ -403,6 +404,7 @@ namespace Native
         case 0x82C0BA08: return GoOnLooking(m, state, op, seconds);
         case 0x82C09278: return KeepCamera(m, state, op, seconds);
         case 0x82C71F48: return WaitForTexts(m, state, op);
+        case 0x82C10D60: return PassWeatherLevels(m, state, op);
         case 0x826E6E70: return !state.clear_up; // ForceGarbageCollection
         default: return std::nullopt;
         }

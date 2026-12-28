@@ -58,18 +58,14 @@ namespace Native
             return As(m, target, u"SHGame.SHPawn");
         }
 
-        // 82C680A0, 82BF7B38: from the controller to the service that the request is for. 82A75D78, 82A7AE50, 82CE0958
-        void Pass(ScriptMachine& m, ScriptObject& controller, ScriptObject& request)
+        // From a brain to the service that the request is for. 82A75D78, 82A7AE50, 82CE0958
+        void PassOn(ScriptMachine& m, ScriptObject& brain, ScriptObject& request)
         {
             const auto fails = [&] { Field<uint8_t>(m, request, u"m_Status") = kFailed; };
-            ScriptObject* brain = Field<ScriptObject*>(m, controller, u"m_BrainWrapper");
-            if (!brain)
-            {
-                if (Is(m, request, u"SHGameAI.AIServiceRequestScriptControlCommand") && Inside(m, request, u"m_ScriptCommand").Get<ScriptObject*>(u"m_AICommand"))
-                    throw NotWritten("a command that is given up");
-                return fails();
-            }
-            ScriptObject& services = *m.Use(Field<ScriptObject*>(m, *brain, u"m_Services"));
+            ScriptObject* const layer = m.Use(Field<ScriptObject*>(m, brain, u"m_Services"));
+            if (!layer)
+                throw ScriptError("a brain without services");
+            ScriptObject& services = *layer;
             if (!Is(m, services, u"OurGameAI.AIServiceLayerSimple"))
                 throw NotWritten("other layers of services");
             const ScriptArray& names = Field<ScriptArray>(m, services, u"m_ServiceNameBackup");
@@ -100,6 +96,15 @@ namespace Native
                     return Append(m, service, u"m_NewRequests", &request);
                 }
             fails();
+        }
+
+        void Pass(ScriptMachine& m, ScriptObject& controller, ScriptObject& request) // 82C680A0, 82BF7B38
+        {
+            if (ScriptObject* const brain = m.Use(Field<ScriptObject*>(m, controller, u"m_BrainWrapper")))
+                return PassOn(m, *brain, request);
+            if (Is(m, request, u"SHGameAI.AIServiceRequestScriptControlCommand") && Inside(m, request, u"m_ScriptCommand").Get<ScriptObject*>(u"m_AICommand"))
+                throw NotWritten("a command that is given up");
+            Field<uint8_t>(m, request, u"m_Status") = kFailed;
         }
 
         // What a service is to remember of a person: something under a name, or that there is nothing. 82C1EC18
@@ -325,6 +330,15 @@ namespace Native
 
     ScriptObject* TakesOrders(ScriptMachine& m, ScriptObject* pawn) { return Controller(m, pawn); }
     void PassOrder(ScriptMachine& m, ScriptObject& controller, ScriptObject& request) { Pass(m, controller, request); }
+    void RememberForAll(ScriptMachine& m, EngineState& state, const char16_t* name, float value)
+    {
+        ScriptObject* const manager = Manager(m, state);
+        if (!manager)
+            return;
+        ScriptObject& number = MakeThought(m, state, u"SHGameAI.SHAIHolderFloat");
+        Field<float>(m, number, u"m_Value") = value;
+        PassOn(m, *manager, Remembered(m, state, m.NameFrom(name), &number));
+    }
 
     void GiveOrder(ScriptMachine& m, ScriptObject& pawn, ScriptObject& request)
     {
