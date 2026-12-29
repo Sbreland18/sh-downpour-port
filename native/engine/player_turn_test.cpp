@@ -883,8 +883,8 @@ int main()
             };
             ScriptObject& sockets = make(u"SHGame.Sockets");
             in(above, u"SocketDataInstances") = &sockets;
-            EngineState::SocketEffect effect{ &make(u"SHGame.Point") };
-            effect.ticks = true, effect.delay = 5, state.socket_effects[&sockets] = { effect }, speed(1);
+            EngineState::SocketEffect effect;
+            effect.what = &make(u"SHGame.Point"), effect.ticks = true, effect.delay = 5, state.socket_effects[&sockets] = { effect }, speed(1);
             Expect(state.socket_effects[&sockets][0].delay == 4, "what is at the points of a mesh goes on"), state.socket_effects.clear(), in(above, u"SocketDataInstances") = nullptr;
             Expect(refuses(u"DissolveEffect", &info, "dissolves") && refuses(u"Controller", &make(u"Engine.Controller"), "without the player's controls"), "what is not written is refused");
             ScriptObject& someone = make(u"SHGame.SHPawn");
