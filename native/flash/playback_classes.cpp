@@ -302,6 +302,14 @@ namespace Native::Flash
                     return {};
                 }), u"prototype").AsObject();
             };
+            const auto written = [&](Object* prototype, std::vector<const char16_t*> members) {
+                m.Method(prototype, u"toString", [members](Call& c) -> Value {
+                    std::u16string text;
+                    for (const char16_t* const one : members)
+                        text += (text.empty() ? u"(" : u", ") + std::u16string(one) + u"=" + c.machine.ToText(c.machine.Get(c.self, one));
+                    return text + u")";
+                });
+            };
             const auto copy = [&](Object* prototype, const char16_t* name, std::vector<const char16_t*> members) {
                 m.Method(prototype, u"clone", [members, path = std::u16string(u"flash.geom.") + name, &play](Call& c) -> Value {
                     std::vector<Value> values;
@@ -309,6 +317,7 @@ namespace Native::Flash
                         values.push_back(c.machine.Get(c.self, one));
                     return c.machine.New(play.GetVariable(u"_global." + path), values);
                 });
+                written(prototype, members);
             };
             Object* const point = make(u"Point", { { u"x", 0 }, { u"y", 0 } });
             copy(point, u"Point", { u"x", u"y" });
@@ -375,6 +384,7 @@ namespace Native::Flash
             });
 
             Object* const colors = make(u"ColorTransform", { { u"redMultiplier", 1 }, { u"greenMultiplier", 1 }, { u"blueMultiplier", 1 }, { u"alphaMultiplier", 1 }, { u"redOffset", 0 }, { u"greenOffset", 0 }, { u"blueOffset", 0 }, { u"alphaOffset", 0 } });
+            written(colors, { u"redMultiplier", u"greenMultiplier", u"blueMultiplier", u"alphaMultiplier", u"redOffset", u"greenOffset", u"blueOffset", u"alphaOffset" });
             colors->Put(u"rgb", {}, Property::Hidden);
             colors->Own(u"rgb")->getter = m.MakeFunction([](Call& c) -> Value {
                 return double(uint32_t(c.machine.ToInt(c.machine.Get(c.self, u"redOffset"))) << 16 | uint32_t(c.machine.ToInt(c.machine.Get(c.self, u"greenOffset"))) << 8 | uint32_t(c.machine.ToInt(c.machine.Get(c.self, u"blueOffset"))));

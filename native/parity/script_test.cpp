@@ -705,6 +705,8 @@ namespace
                 RunFilmsTick(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "press-films") && mine())
                 RunFilmKeys(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "values-of-films") && mine())
+                RunFilmValues(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("own-keys")) && mine())
                 RunPlayerKeys(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "marks") && mine())
@@ -3809,6 +3811,258 @@ namespace
                     reasons[why]++;
             }
             Report("tick of films", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // What scripts set, make, read and call in a film, one thing after another. A step's own functions are scripts', as only these hand their parameters on
+        void RunFilmValues(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const auto there = InterfaceFilmsThere();
+            ScriptObject* const player = there && !there->on_textures.empty() ? there->on_textures[0]->owner : nullptr;
+            if (!player)
+                return;
+            ScriptObject* book = nullptr;
+            for (ScriptObject* const o : m_defaults)
+                if (o->type->id == m_program.Find(u"SHGame.BookMovie"))
+                    book = o;
+            enum Who { kPlayer, kThing, kWidget, kBook };
+            struct Value
+            {
+                std::u16string text;
+                float number = 0;
+                int32_t made = -1; // a thing that an earlier step made
+                ScriptName function;
+                bool left_out = false;
+            };
+            struct Step
+            {
+                const Native::ScriptFunction* f = nullptr;
+                Who who = kPlayer;
+                int32_t made = -1;
+                std::vector<Value> values;
+                std::unique_ptr<Block> block, result;
+                uint32_t result_at = 0;
+                bool ran = false;
+            };
+            constexpr const char16_t* kWays[] = { u"a", u"b", u"a.b", u"b.a", u"a.x", u"a.0", u"a.1", u"a.length", u"_root.a", u"_root.b", u"_global.a", u"/a", u"nowhere.a", u"a.Pitch", u"a.splitText", u"a.addEventListener", u"_root" };
+            constexpr const char16_t* kFrame = u"_root._currentframe";
+            constexpr const char16_t* kTexts[] = { u"", u"5", u"-2.5", u"true", u"CLIK_a", u"a.b.c", u"some words", u"0", u"." };
+            constexpr float kNumbers[] = { 0, 1, -1, 2.5f, 1e6f, -0.1f, 3e9f, 0.3333333f, 1e14f, -1.5e15f, 1e20f, 0.0001f, 3e-5f, 1.25e-7f, 1e-20f, 2e13f, 123456.789f };
+            constexpr const char16_t* kClasses[] = { u"Object", u"Array", u"flash.geom.Point", u"Nothing", u"MovieClip" };
+            constexpr const char16_t* kMembers[] = { u"splitText", u"addEventListener", u"removeAllEventListeners", u"splitText", u"x" };
+            constexpr const char16_t* kHeard[] = { u"Split", u"GetRightMost", u"FPctByRange", u"MakeRotator", u"IsZero", u"ProjectOnTo", u"MakeLinearColor", u"JoinArray", u"NoSuchThing", u"Split" };
+            constexpr const char16_t* kFrames[] = { u"fadeout", u"2", u"nowhere", u"" };
+            uint32_t good = 0, bad = 0, left = 0;
+            std::map<std::string, uint32_t> reasons, by_name;
+            for (uint32_t round = 0; round < m_rounds; round++)
+            {
+                m_shown = bad >= 40 ? m_show : 0, g_running = "values of films", g_arena = kArena;
+                m_random.seed(round);
+                std::vector<Step> steps;
+                std::vector<std::pair<int32_t, bool>> things; // the steps that make things, and whether these are widgets
+                std::string shown = "round " + std::to_string(round);
+                const auto text = [](const char16_t* t) { Value v; v.text = t; return v; };
+                const auto of = [](int32_t made) { Value v; v.made = made; return v; };
+                const auto some = [&](const auto& list) { return text(list[Pick(uint32_t(std::size(list)))]); };
+                const auto add = [&](const char16_t* name, Who who, int32_t made, std::vector<Value> values) {
+                    Step s;
+                    s.f = &m_machine.Function(m_program.Find(name)), s.who = who, s.made = made, s.values = std::move(values);
+                    shown += (steps.empty() ? ": " : "; ") + std::to_string(steps.size()) + " " + Plain(name).substr(Plain(name).find_last_of('.') + 1) + (made >= 0 ? " of " + std::to_string(made) : "") + "(";
+                    for (const Value& v : s.values)
+                        shown += (v.made >= 0 ? "#" + std::to_string(v.made) : v.left_out ? "-" : "'" + Plain(v.text) + "' " + std::to_string(v.number)) + ", ";
+                    shown += ")";
+                    steps.push_back(std::move(s));
+                };
+                const auto thing = [&] { return things.empty() ? -1 : things[Pick(uint32_t(things.size()))].first; };
+                const auto to_set = [&] { return text(kWays[Pick(uint32_t(std::size(kWays) - 1))]); }; // not `_root` itself, which the original covers with a variable of this name
+                const auto widget = [&] {
+                    for (size_t i = things.size(); i--;)
+                        if (things[i].second)
+                            return things[i].first;
+                    return -1;
+                };
+                // The film there has played already, so what is in it now can only be compared once it was sent to a frame
+                const bool went = Pick(3) == 0;
+                if (went)
+                {
+                    Value type;
+                    type.text = u"GFxUI.GFxObject", things.push_back({ 0, false });
+                    add(u"GFxUI.GFxMoviePlayer.GetVariableObject", kPlayer, -1, { text(u"_root"), type });
+                    add(u"GFxUI.GFxObject.GotoAndPlay", kThing, 0, { text(Pick(2) ? u"2" : u"3") });
+                }
+                for (uint32_t count = 6 + Pick(14); count--;)
+                {
+                    Value type = text(u""), number;
+                    const bool is_widget = Pick(2) != 0;
+                    type.text = is_widget ? u"GFxUI.GFxClikWidget" : u"GFxUI.GFxObject", type.left_out = !is_widget && Pick(2);
+                    number.number = kNumbers[Pick(uint32_t(std::size(kNumbers)))];
+                    switch (const uint32_t what = Pick(14))
+                    {
+                    case 0: number.number = float(Pick(2)), add(u"GFxUI.GFxMoviePlayer.SetVariableBool", kPlayer, -1, { to_set(), number }); break;
+                    case 1:
+                    {
+                        const Value way = to_set();
+                        if (way.text == u"a.length") // the original has no memory for any length
+                            number.number = float(Pick(9));
+                        add(u"GFxUI.GFxMoviePlayer.SetVariableNumber", kPlayer, -1, { way, number });
+                        break;
+                    }
+                    case 2: add(u"GFxUI.GFxMoviePlayer.SetVariableString", kPlayer, -1, { to_set(), some(kTexts) }); break;
+                    case 3:
+                    case 4:
+                    {
+                        const Value way = to_set();
+                        add(u"GFxUI.GFxMoviePlayer.SetVariableObject", kPlayer, -1, { way.text == u"a.length" ? text(u"a") : way, of(thing()) }); // it cannot make a length of a thing: 82E88430
+                        break;
+                    }
+                    case 5: add(u"GFxUI.GFxMoviePlayer.GetVariableBool", kPlayer, -1, { some(kWays) }); break;
+                    case 6: add(u"GFxUI.GFxMoviePlayer.GetVariableNumber", kPlayer, -1, { went && Pick(2) ? text(kFrame) : some(kWays) }); break;
+                    case 7: add(u"GFxUI.GFxMoviePlayer.GetVariableString", kPlayer, -1, { went && Pick(2) ? text(kFrame) : some(kWays) }); break;
+                    case 8:
+                    case 9:
+                        things.push_back({ int32_t(steps.size()), is_widget });
+                        if (what == 8)
+                            add(u"GFxUI.GFxMoviePlayer.GetVariableObject", kPlayer, -1, { some(kWays), type });
+                        else
+                            add(u"GFxUI.GFxMoviePlayer.CreateObject", kPlayer, -1, { some(kClasses), type });
+                        break;
+                    case 10:
+                    case 11:
+                        if (const int32_t w = widget(); w >= 0)
+                        {
+                            Value heard;
+                            heard.function = { m_world.Names().Index(kHeard[Pick(uint32_t(std::size(kHeard)))]), 0 };
+                            add(u"GFxUI.GFxClikWidget.SetListener", kWidget, w, { of(Pick(3) ? w : thing()), some(kMembers), heard });
+                        }
+                        break;
+                    case 12:
+                        if (const int32_t w = widget(); w >= 0 && Pick(4))
+                            add(u"GFxUI.GFxClikWidget.ASAddEventListener", kWidget, w, { some(kTexts), of(thing()), some(kTexts) });
+                        else if (w >= 0)
+                            add(u"GFxUI.GFxClikWidget.ASRemoveAllEventListeners", kWidget, w, { some(kTexts) });
+                        break;
+                    case 13:
+                        if (const int32_t t = thing(); t >= 0 && book && Pick(3))
+                        {
+                            things.push_back({ int32_t(steps.size()), false });
+                            add(u"SHGame.BookMovie.CallSplitText", kBook, t, { some(kTexts) });
+                        }
+                        else if (t >= 0)
+                            add(u"GFxUI.GFxObject.GotoAndPlay", kThing, t, { some(kFrames) });
+                        break;
+                    }
+                }
+                const auto made_natively = [&](int32_t i) { return i >= 0 && steps[size_t(i)].ran ? As<ScriptObject*>(steps[size_t(i)].result->data) : nullptr; };
+                const auto native = [&] {
+                    for (Step& s : steps)
+                    {
+                        ScriptObject* const self = s.who == kPlayer ? player : s.who == kBook ? book : made_natively(s.made);
+                        if (!self || (s.who == kBook && !made_natively(s.made)))
+                            continue;
+                        if (s.who == kBook)
+                            Native::Field<ScriptObject*>(m_machine, *m_machine.Use(book), u"Renderer") = made_natively(s.made);
+                        s.block = std::make_unique<Block>(*s.f->type);
+                        if (s.f->result)
+                            s.result = std::make_unique<Block>(*s.f->result);
+                        uint64_t left_out = 0;
+                        for (size_t i = 0; i < s.values.size(); i++)
+                        {
+                            const ObjectVariable& v = *s.f->parameters[i];
+                            std::byte* const at = s.block->data + v.offset;
+                            left_out |= uint64_t(s.values[i].left_out) << i;
+                            switch (v.type)
+                            {
+                            case VariableType::Bool: As<bool>(at) = s.values[i].number != 0; break;
+                            case VariableType::Float: As<float>(at) = s.values[i].number; break;
+                            case VariableType::String: As<std::u16string>(at) = s.values[i].text; break;
+                            case VariableType::Class: As<ScriptObject*>(at) = s.values[i].left_out ? nullptr : m_world.Find(s.values[i].text); break;
+                            case VariableType::Object: As<ScriptObject*>(at) = made_natively(s.values[i].made); break;
+                            case VariableType::Delegate: As<Native::ScriptDelegate>(at) = { player, s.values[i].function }; break;
+                            case VariableType::Array:
+                                Native::ResizeArray(*v.element, As<ScriptArray>(at), 2);
+                                for (int32_t k = 0; k < 2; k++) // GFxUI.GFxMoviePlayer.ASValue
+                                {
+                                    std::byte* const one = As<ScriptArray>(at).data + size_t(k) * v.element->element_size;
+                                    const auto member = [&](const char16_t* name) { return one + v.element->structure->by_name.at({ m_world.Names().Index(name), 0 })->offset; };
+                                    As<uint8_t>(member(u"Type")) = uint8_t(3 + k), As<float>(member(u"n")) = float(k) + 0.5f, As<std::u16string>(member(u"s")) = s.values[i].text, As<bool>(member(u"b")) = k != 0;
+                                }
+                                break;
+                            default: throw Native::NotWritten("a value of this kind in the comparison");
+                            }
+                        }
+                        m_machine.Call(*self, *s.f, s.block->data, s.result ? s.result->data : nullptr, left_out);
+                        s.ran = true;
+                    }
+                };
+                const auto made_there = [&](int32_t i) { return i >= 0 && steps[size_t(i)].ran ? Read32(steps[size_t(i)].result_at) : 0; };
+                const auto original = [&]() -> uint32_t {
+                    for (Step& s : steps)
+                    {
+                        if (!s.ran)
+                            continue;
+                        const uint32_t self = s.who == kPlayer ? m_to_guest.at(player) : s.who == kBook ? m_to_guest.at(book) : made_there(s.made);
+                        if (!self || (s.who == kBook && !made_there(s.made)))
+                            continue;
+                        if (s.who == kBook)
+                            Write32(self + Guest(*book->type->by_name.at({ m_world.Names().Index(u"Renderer"), 0 })).offset, made_there(s.made));
+                        uint64_t left_out = 0;
+                        for (size_t i = 0; i < s.values.size(); i++)
+                        {
+                            const ObjectVariable& v = *s.f->parameters[i];
+                            left_out |= uint64_t(s.values[i].left_out) << i;
+                            if (v.type == VariableType::Object)
+                                As<ScriptObject*>(s.block->data + v.offset) = nullptr;
+                            else if (v.type == VariableType::Delegate)
+                                As<Native::ScriptDelegate>(s.block->data + v.offset) = {};
+                        }
+                        const Handed to = HandOver(*s.f, *s.block, left_out);
+                        for (size_t i = 0; i < s.values.size(); i++)
+                        {
+                            const uint32_t at = to.locals + Guest(*s.f->parameters[i]).offset;
+                            if (s.f->parameters[i]->type == VariableType::Object)
+                                Write32(at, made_there(s.values[i].made));
+                            else if (s.f->parameters[i]->type == VariableType::Delegate)
+                                Write32(at, m_to_guest.at(player)), Write32(at + 4, GuestIndex(m_world.Names().Text(s.values[i].function))), Write32(at + 8, 0);
+                        }
+                        s.result_at = Allocate(16);
+                        if (const uint32_t failed = CallOriginal(self, *s.f, to.locals, to.code, s.result_at))
+                        {
+                            if (m_shown < m_show)
+                                std::printf("  the original stops in step %d, on a value of %08X %08X %08X\n", int(&s - steps.data()), Read32(self + 60), Read32(self + 64), Read32(self + 68));
+                            return failed;
+                        }
+                    }
+                    return 0;
+                };
+                std::string why;
+                const int outcome = Both("values of films", shown, *player, round, why, native, original, [&](const Check& check, const Differ& differ) {
+                    for (size_t i = 0; i < steps.size(); i++)
+                    {
+                        const Step& s = steps[i];
+                        by_name[Plain(m_program.Path(s.f->id))] += s.ran;
+                        if (!s.ran || !s.result)
+                            continue;
+                        const std::string what = "the answer of step " + std::to_string(i);
+                        if (s.f->result->type == VariableType::Object)
+                        {
+                            if (bool(Read32(s.result_at)) != bool(As<ScriptObject*>(s.result->data)))
+                                differ(what, Read32(s.result_at) ? "a thing" : "none", As<ScriptObject*>(s.result->data) ? "a thing" : "none");
+                        }
+                        else if (s.f->result->type == VariableType::Bool)
+                        {
+                            if ((Read32(s.result_at) != 0) != As<bool>(s.result->data))
+                                differ(what, Read32(s.result_at) ? "true" : "false", As<bool>(s.result->data) ? "true" : "false");
+                        }
+                        else
+                            check(*s.f->result, what, s.result_at, s.result->data);
+                    }
+                });
+                good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                if (outcome < 0)
+                    reasons[why]++;
+            }
+            for (const auto& [name, count] : by_name)
+                std::printf("  %s: %u steps\n", name.c_str(), count);
+            Report("values of films", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
         // 82987758, 82A37ED0 and 82987BE0: a key or a stick for the films of the interface
@@ -13955,13 +14209,17 @@ namespace
         // A script function through 8233FAD0, with its parameters at `locals`.
         uint32_t CallOriginal(ScriptObject& self, const Native::ScriptFunction& what, uint32_t locals, uint32_t arguments, uint32_t result_at)
         {
+            return CallOriginal(m_to_guest.at(&self), what, locals, arguments, result_at);
+        }
+        uint32_t CallOriginal(uint32_t self, const Native::ScriptFunction& what, uint32_t locals, uint32_t arguments, uint32_t result_at)
+        {
             const uint32_t function = m_guest_objects.at(Folded(m_program.Path(what.id))), frame = Allocate(64);
             Write32(frame + 16, function);
-            Write32(frame + 20, m_to_guest.at(&self));
+            Write32(frame + 20, self);
             Write32(frame + 24, arguments);
             Write32(frame + 28, locals);
             PPCContext& ctx = NewContext();
-            ctx.r3.u64 = m_to_guest.at(&self);
+            ctx.r3.u64 = self;
             ctx.r4.u64 = frame;
             ctx.r5.u64 = result_at;
             ctx.r6.u64 = function;

@@ -250,6 +250,7 @@ namespace Native::Flash
 
         // Variables and functions by their ways: "_root.menu.title"
         Value GetVariable(const std::u16string& way);
+        std::optional<Value> FindVariable(const std::u16string& way); // one may be there and yet be undefined
         bool SetVariable(const std::u16string& way, const Value& v);
         Value Invoke(const std::u16string& way, std::span<const Value> values);
 
