@@ -122,17 +122,6 @@ namespace Native
             film->time = TimeFor(m, state, film->clock);
         }
 
-        // 82990A98: a GFxUI.GFxObject for something in a film
-        ScriptObject* Wrap(ScriptMachine& m, InterfaceFilm& film, const Flash::Value& v)
-        {
-            ScriptObject* const one = m.MakeObject(m.Program().Find(u"GFxUI.GFxObject"), film.owner, {}, nullptr);
-            if (!one)
-                throw ScriptError("no object for something in a film");
-            film.things[one] = v;
-            Append(m, *film.owner, u"ObjectValues", one);
-            return one;
-        }
-
         // 82982378: a film calls the scripts
         Flash::Value CallScripts(ScriptMachine& m, InterfaceFilm& film, const std::u16string& name, std::span<const Flash::Value> values)
         {
@@ -148,28 +137,7 @@ namespace Native
             const ScriptFunction* const f = who ? m.FindFunction(*m.Use(who), m.NameFrom(name)) : nullptr;
             if (!f)
                 return {};
-            const auto fill = [&](std::byte* block) {
-                for (size_t i = 0; i < f->parameters.size() && i < values.size(); i++)
-                    ToScript(m, film, *f->parameters[i], block + f->parameters[i]->offset, values[i]);
-            };
-            if (!f->result)
-                return m.Event(*who, *f, fill), Flash::Value();
-            struct Result
-            {
-                const ObjectVariable& variable;
-                std::vector<std::byte> room;
-                std::byte* at;
-                explicit Result(const ObjectVariable& v) : variable(v), room(v.element_size + v.alignment)
-                {
-                    void* place = room.data();
-                    size_t space = room.size();
-                    at = static_cast<std::byte*>(std::align(v.alignment, v.element_size, place, space));
-                    ConstructValue(v, at);
-                }
-                ~Result() { DestroyValue(variable, at); }
-            } result(*f->result);
-            m.Event(*who, *f, fill, {}, result.at);
-            return FromScript(m, film, *f->result, result.at);
+            return CallScript(m, film, *who, *f, values);
         }
 
         // 8298F448 with 8298F768 or 8298F828: a part of a film that the scripts may want to know is there, or goes
@@ -181,7 +149,7 @@ namespace Native
                 throw NotWritten("parts of a film with classes of their own");
             const auto name = [&](size_t i) { return m.NameFrom(call[i].text ? *call[i].text : call.machine.ToText(call[i])); };
             const ScriptName its_name = name(0), its_way = name(1);
-            ScriptObject* const part = Wrap(m, film, call[2]);
+            ScriptObject* const part = ThingInFilm(m, film, call[2]);
             if (event == std::u16string_view(u"WidgetInitialized"))
                 Field<bool>(m, *film.owner, u"bWidgetsInitializedThisFrame") = true;
             m.AskWith(*film.owner, event, its_name, its_way, part);
@@ -654,6 +622,43 @@ namespace Native
         return film ? film->owner : nullptr;
     }
 
+    // 82990A98
+    ScriptObject* ThingInFilm(ScriptMachine& m, InterfaceFilm& film, const Flash::Value& v, DefinitionId kind)
+    {
+        ScriptObject* const one = m.MakeObject(kind ? kind : m.Program().Find(u"GFxUI.GFxObject"), film.owner, {}, nullptr);
+        if (!one)
+            throw ScriptError("no object for something in a film");
+        film.things[one] = v;
+        Append(m, *film.owner, u"ObjectValues", one);
+        return one;
+    }
+
+    Flash::Value CallScript(ScriptMachine& m, InterfaceFilm& film, ScriptObject& who, const ScriptFunction& f, std::span<const Flash::Value> values)
+    {
+        const auto fill = [&](std::byte* block) {
+            for (size_t i = 0; i < f.parameters.size() && i < values.size(); i++)
+                ToScript(m, film, *f.parameters[i], block + f.parameters[i]->offset, values[i]);
+        };
+        if (!f.result)
+            return m.Event(who, f, fill), Flash::Value();
+        struct Result
+        {
+            const ObjectVariable& variable;
+            std::vector<std::byte> room;
+            std::byte* at;
+            explicit Result(const ObjectVariable& v) : variable(v), room(v.element_size + v.alignment)
+            {
+                void* place = room.data();
+                size_t space = room.size();
+                at = static_cast<std::byte*>(std::align(v.alignment, v.element_size, place, space));
+                ConstructValue(v, at);
+            }
+            ~Result() { DestroyValue(variable, at); }
+        } result(*f.result);
+        m.Event(who, f, fill, {}, result.at);
+        return FromScript(m, film, *f.result, result.at);
+    }
+
     void ToScript(ScriptMachine& m, InterfaceFilm& film, const ObjectVariable& to, std::byte* value, const Flash::Value& from)
     {
         using Flash::Value;
@@ -701,7 +706,7 @@ namespace Native
         {
             const auto& definition = std::get<VariableDefinition>(m.Program().Get(to.id).what);
             if (m.Program().IsA(m.Program().Resolve(to.id.package, definition.detail), m.Program().Find(u"GFxUI.GFxObject")))
-                *reinterpret_cast<ScriptObject**>(value) = Wrap(m, film, from);
+                *reinterpret_cast<ScriptObject**>(value) = ThingInFilm(m, film, from);
         }
     }
 
@@ -843,5 +848,6 @@ namespace Native
             call.Return(std::find(all, all + keys.count, call.Get<ScriptName>(0)) != all + keys.count);
         });
         machine.Register(u"OurGameGFx.OurGFxMovie.ClearPressedKeys", [](NativeCall& call) { call.Return(std::exchange(Field<bool>(call.machine, *call.self, u"bClearPressedKeys"), false)); }); // 82A381C8
+        RegisterFilmValues(machine, state);
     }
 }

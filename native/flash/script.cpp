@@ -89,9 +89,9 @@ namespace Native::Flash
         if (name == u"length")
             return out = double(values.size()), true;
         const int64_t i = IndexOf(name);
-        if (i < 0 || size_t(i) >= values.size())
+        if (i < 0)
             return false;
-        return out = values[size_t(i)], true;
+        return out = size_t(i) < values.size() ? values[size_t(i)] : Value(), true; // the original has every one
     }
     bool List::SetSpecial(Machine& m, const std::u16string& name, const Value& v)
     {
@@ -207,9 +207,9 @@ namespace Native::Flash
                 out.insert(out.begin(), u"0123456789abcdefghijklmnopqrstuvwxyz"[left % uint64_t(base)]);
             return minus ? u"-" + out : out;
         }
-        // Fifteen digits, without the zeros at their end
+        // Fourteen digits as the original ("%.14g"), without the zeros at their end
         char raw[64];
-        const auto end = std::to_chars(raw, raw + sizeof(raw), std::fabs(v), std::chars_format::scientific, 14);
+        const auto end = std::to_chars(raw, raw + sizeof(raw), std::fabs(v), std::chars_format::scientific, 13);
         std::string digits(1, raw[0]);
         const std::string_view all(raw, size_t(end.ptr - raw));
         const size_t e = all.find('e');
@@ -220,12 +220,12 @@ namespace Native::Flash
         std::from_chars(all.data() + e + (all[e + 1] == '+' ? 2 : 1), all.data() + all.size(), power);
         std::string out = v < 0 ? "-" : "";
         const int count = int(digits.size());
-        if (power >= 15 || power < -5)
+        if (power >= 14 || power < -4)
         {
             out += digits[0];
             if (count > 1)
                 out += "." + digits.substr(1);
-            out += (power < 0 ? "e-" : "e+") + std::to_string(std::abs(power));
+            out += (power < 0 ? "e-" : "e+") + std::string(std::abs(power) < 10 ? "00" : std::abs(power) < 100 ? "0" : "") + std::to_string(std::abs(power));
         }
         else if (power < 0)
             out += "0." + std::string(size_t(-power - 1), '0') + digits;

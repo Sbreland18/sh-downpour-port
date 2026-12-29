@@ -1196,8 +1196,12 @@ namespace Native::Flash
         if (!at)
             at = m_root;
         size_t i = 0;
-        if (!path.empty() && path[0] == u'/')
+        if (path.empty())
+            return at;
+        if (path[0] == u'/')
             at = m_root, i = 1;
+        else if (path[0] == u'.' && !path.starts_with(u".."))
+            return nullptr;
         while (i < path.size() && at)
         {
             size_t end = path.find_first_of(u"/.:", i);
@@ -1240,30 +1244,41 @@ namespace Native::Flash
             m_host.command(url.substr(kCommand.size()), target);
     }
 
-    Value Playback::GetVariable(const std::u16string& way)
+    Value Playback::GetVariable(const std::u16string& way) { return FindVariable(way).value_or(Value()); }
+    std::optional<Value> Playback::FindVariable(const std::u16string& way)
     {
+        const auto member = [this](const Value& of, const std::u16string& name) -> std::optional<Value> {
+            if (Value out; of.AsObject() && m_machine.Find(of.AsObject(), name, out))
+                return out;
+            if (of.IsText() && name == u"length")
+                return m_machine.Get(of, name);
+            return std::nullopt;
+        };
+        if (const size_t last = way.find_last_of(u"/:"); last != std::u16string::npos) // the older way of writing one
+        {
+            Object* const of = last ? Target(m_root, way.substr(0, last)) : m_root;
+            return !of ? std::nullopt : last + 1 == way.size() ? std::optional<Value>(of) : member(of, way.substr(last + 1));
+        }
         Value at = m_root;
         for (size_t from = 0; from <= way.size();)
         {
+            const bool is_first = from == 0;
             const size_t end = std::min(way.find(u'.', from), way.size());
             const std::u16string part = way.substr(from, end - from);
             from = end + 1;
-            if (part == u"_global" && at.AsObject() == m_root)
-                at = m_machine.global;
-            else if (at.AsObject())
-            {
-                const Value next = m_machine.Get(at, part);
-                at = next.IsUndefined() && at.AsObject() == m_root ? m_machine.Get(m_machine.global, part) : next;
-            }
-            else
-                return {};
+            std::optional<Value> next = part == u"_global" && at.AsObject() == m_root ? std::optional<Value>(m_machine.global) : member(at, part);
+            if (!next && is_first)
+                next = member(m_machine.global, part);
+            if (!next)
+                return std::nullopt;
+            at = *next;
         }
         return at;
     }
     bool Playback::SetVariable(const std::u16string& way, const Value& v)
     {
-        const size_t dot = way.find_last_of(u'.');
-        const Value of = dot == std::u16string::npos ? Value(m_root) : GetVariable(way.substr(0, dot));
+        const size_t dot = way.find_last_of(u"./:");
+        const Value of = dot == std::u16string::npos ? Value(m_root) : way[dot] == u'.' ? GetVariable(way.substr(0, dot)) : Value(Target(m_root, way.substr(0, dot)));
         if (!of.AsObject())
             return false;
         m_machine.Set(of, way.substr(dot == std::u16string::npos ? 0 : dot + 1), v);

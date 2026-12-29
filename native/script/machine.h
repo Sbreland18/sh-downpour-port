@@ -118,6 +118,12 @@ namespace Native
         }
         std::byte* Result() const { return m_result; }
 
+        // Whose code calls: the function, or null for a state's code, and what it was given itself.
+        const ScriptFunction* caller = nullptr;
+        std::span<std::byte* const> caller_places;
+        std::byte* caller_locals = nullptr;
+        std::byte* CallerPlace(size_t i) const { return i < caller_places.size() ? caller_places[i] : caller_locals + caller->parameters[i]->offset; }
+
     private:
         [[noreturn]] void Mismatch(size_t i) const;
 

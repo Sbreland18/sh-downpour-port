@@ -4183,6 +4183,40 @@ functions = [
 ]
 
 [[subsystem]]
+name = "What scripts read, set and call in films"
+state = "verified"
+files = ["engine/film_values.cpp"]
+test = "native_film_values"
+functions = [
+    "82975B78", # GetVariableBool, as scripts call it
+    "82991118", # GetVariableBool
+    "82975C20", # GetVariableNumber, as scripts call it
+    "82991210", # GetVariableNumber
+    "82975CC0", # GetVariableString, as scripts call it
+    "82991318", # GetVariableString
+    "82975D88", # GetVariableObject, as scripts call it
+    "82990B38", # GetVariableObject
+    "82975F80", # SetVariableBool, as scripts call it
+    "82991640", # SetVariableBool
+    "82976058", # SetVariableNumber, as scripts call it
+    "82991720", # SetVariableNumber
+    "82976130", # SetVariableString, as scripts call it
+    "829917F8", # SetVariableString
+    "82976220", # SetVariableObject, as scripts call it
+    "82990E00", # SetVariableObject
+    "82976D10", # CreateObject, as scripts call it
+    "82990C68", # CreateObject
+    "829AC4B8", # the player of a film that a thing is from
+    "829AC860", # a script function that is one of a thing in a film
+    "82995FB0", # ActionScriptVoid of a thing
+    "82996110", # ActionScriptObject of a thing
+    "82996858", # ActionScriptSetFunctionOn
+    "82996188", # a function of a film that is one of the scripts
+    "8297A3A8", # GotoAndPlay, as scripts call it
+    "82992E00", # GotoAndPlay
+]
+
+[[subsystem]]
 name = "What the player's commands do"
 state = "verified"
 files = ["engine/player_commands.cpp"]

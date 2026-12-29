@@ -86,6 +86,12 @@ namespace Native
     bool KeyInInterface(ScriptMachine& m, EngineState& state, ScriptObject& interaction, int32_t controller, ScriptName key, KeyEvent event); // 82A37ED0: of OurGFxInteraction
     bool StickInFilms(ScriptMachine& m, EngineState& state, int32_t controller, ScriptName axis, float amount, bool gamepad);   // 82987BE0
 
+    // ---- What scripts and films say to each other: film_values.cpp ----
+    // A GFxUI.GFxObject, or one of a class of these, for something in a film. 82990A98
+    ScriptObject* ThingInFilm(ScriptMachine& m, InterfaceFilm& film, const Flash::Value& v, DefinitionId kind = {});
+    // A film calls a function of the scripts. 82982378 and 82996188 from where it is found
+    Flash::Value CallScript(ScriptMachine& m, InterfaceFilm& film, ScriptObject& who, const ScriptFunction& f, std::span<const Flash::Value> values);
+    void RegisterFilmValues(ScriptMachine& machine, EngineState& state);
     // Between the values of a film and variables of the scripts. 82696EF8, 8297D7F0
     void ToScript(ScriptMachine& m, InterfaceFilm& film, const ObjectVariable& to, std::byte* value, const Flash::Value& from);
     Flash::Value FromScript(ScriptMachine& m, InterfaceFilm& film, const ObjectVariable& from, const std::byte* value);

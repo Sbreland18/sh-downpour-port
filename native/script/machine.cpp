@@ -1140,6 +1140,7 @@ namespace Native
         if (native)
         {
             NativeCall call(*this, f, self, inner.places, given, result);
+            call.caller = frame.function && frame.function->type ? frame.function : nullptr, call.caller_places = frame.places, call.caller_locals = frame.locals;
             f.native(call);
             return;
         }
