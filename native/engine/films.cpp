@@ -1189,20 +1189,6 @@ namespace Native::Steps
             return found;
         }
 
-        // 826D78D0: the variables with a name, each once
-        void VariablesNamed(ScriptMachine& m, ScriptObject& graph, ScriptName name, bool everywhere, std::vector<ScriptObject*>& found)
-        {
-            if (name == ScriptName{})
-                return;
-            for (ScriptObject* o : All(m, graph, u"SequenceObjects"))
-            {
-                if (As(m, o, u"Engine.SequenceVariable") && Field<ScriptName>(m, *o, u"VarName") == name && std::find(found.begin(), found.end(), o) == found.end())
-                    found.push_back(o);
-                if (everywhere && As(m, o, u"Engine.Sequence"))
-                    VariablesNamed(m, *o, name, true, found);
-            }
-        }
-
         ScriptObject* RootOf(ScriptMachine& m, ScriptObject& film)
         {
             ScriptObject* root = Root(m, film);
@@ -1548,6 +1534,19 @@ namespace Native::Steps
             const Vector axis = ToAxis(ToQuaternion(Matrix::FromRotationAndOrigin({ minus(to.pitch, from.pitch), minus(to.yaw, from.yaw), minus(to.roll, from.roll) }, {})), angle);
             const float often = 1.0f / seconds;
             return { (axis.x * angle) * often, (axis.y * angle) * often, (axis.z * angle) * often };
+        }
+    }
+
+    void VariablesNamed(ScriptMachine& m, ScriptObject& graph, ScriptName name, bool everywhere, std::vector<ScriptObject*>& found)
+    {
+        if (name == ScriptName{})
+            return;
+        for (ScriptObject* o : All(m, graph, u"SequenceObjects"))
+        {
+            if (As(m, o, u"Engine.SequenceVariable") && Field<ScriptName>(m, *o, u"VarName") == name && std::find(found.begin(), found.end(), o) == found.end())
+                found.push_back(o);
+            if (everywhere && As(m, o, u"Engine.Sequence"))
+                VariablesNamed(m, *o, name, true, found);
         }
     }
 

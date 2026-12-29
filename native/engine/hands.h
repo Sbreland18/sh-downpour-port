@@ -15,6 +15,11 @@ namespace Native
 
     int32_t CartridgesFor(ScriptMachine& m, ScriptObject& bag, uint8_t kind); // 82AF5870: also those in the weapons that they are for
 
+    // What was saved. `data`: of another kind, nothing comes back.
+    void EmptyBag(ScriptMachine& m, EngineState& state, ScriptObject& bag);                                                    // 82AF6408
+    void FillBag(ScriptMachine& m, EngineState& state, ScriptObject& bag, ScriptObject* data);                                 // 82AF64C8
+    void FillHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject* data);                             // 82AF5030
+
     // The hands. `hand` is one of a controller's m_AttachPoints.
     void TakeInHand(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand, int32_t from_bag);                // 82AF32A8
     void PutAway(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand, bool for_now);                       // 82AF34B0
@@ -29,6 +34,7 @@ namespace Native
     void DoWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject* action); // function 292, 82AF1490: they do that now, or as soon as the person begins with it
     void GoOnWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands);                     // each frame: what is over ends, what waited begins
 
+    ScriptObject* MakeSaved(ScriptMachine& m, EngineState& state, const Members& saved); // 82AFBD38: out of a SHGame.SHInventory.InventorySaveData. Null if it is not known
     int32_t PlaceInBag(ScriptMachine& m, ScriptObject& bag, ScriptObject& item); // 82AF5668: the slot of a bag with the same thing, or -1
     void LetGo(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand);                                       // 82AF2678: what is there belongs to nobody any more
     // 82BA3A50 and function 1228 of a person: they will hear that they hold something else.

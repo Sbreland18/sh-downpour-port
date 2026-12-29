@@ -7,6 +7,8 @@
 #include "pickups.h"
 #include "reach.h"
 #include "sequences.h"
+#include "solid_bodies.h"
+#include "teleport.h"
 #include "weapon_breaks.h"
 
 #include "text.h"
@@ -162,7 +164,7 @@ namespace Native
             ScriptObject* const thing = MakeForLevel(m, state, place);
             if (!thing)
                 return; // the original notes in its log that it could not be made
-            ScriptObject* const pickup = LayOut(m, state, place, *thing, Field<Vector>(m, place, u"Location"), Field<Rotator>(m, place, u"Rotation"), true);
+            ScriptObject* const pickup = LayOut(m, state, &place, *thing, Field<Vector>(m, place, u"Location"), Field<Rotator>(m, place, u"Rotation"), true);
             Field<ScriptObject*>(m, place, u"m_Pickup") = pickup;
             if (!pickup)
                 return;
@@ -319,6 +321,27 @@ namespace Native
         else if (now == Waits)
             PauseWaiting(m, place, true);
         Field<bool>(m, place, u"m_Enabled") = false;
+    }
+
+    void LoadPlace(ScriptMachine& m, EngineState& state, ScriptObject& place, ScriptObject& data)
+    {
+        const uint8_t now = StateOf(m, place) = uint8_t(Field<int32_t>(m, data, u"m_State"));
+        Field<bool>(m, place, u"m_Enabled") = Field<bool>(m, data, u"m_Enabled");
+        if (now == Waits)
+        {
+            if (const float time = Field<float>(m, place, u"m_SpawnTime"); time > 0.0f)
+                SetTimer(m, place, time, false, m.NameFrom(u"ReSpawnItem"));
+            return;
+        }
+        if (now == Gone || now == 0)
+            return;
+        StateOf(m, place) = 0;
+        AppearIn(m, state, place, Field<uint8_t>(m, place, u"m_SpawnEvent"), true);
+        ScriptObject* const pickup = m.Use(Field<ScriptObject*>(m, place, u"m_Pickup"));
+        if (!pickup || Field<uint8_t>(m, place, u"m_SpawnType") != 2)
+            return;
+        PutAt(m, state, *pickup, Field<Vector>(m, data, u"m_PickupLoc")), TurnAtOnce(m, state, *pickup, Field<Rotator>(m, data, u"m_PickupRot"));
+        WakeBodies(m, state, Needed(m.Use(Field<ScriptObject*>(m, *pickup, u"CollisionComponent"))), false); // function 452
     }
 
     void RegisterPickupPlaces(ScriptMachine& machine, EngineState& state)

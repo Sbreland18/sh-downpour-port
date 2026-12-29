@@ -503,46 +503,41 @@ namespace Native
         }
     }
 
-    namespace
+    ScriptObject* FindObject(ScriptMachine& m, std::u16string path, ScriptObject* cls, bool in_packages)
     {
-        // 8236FA18, 82372B78: the object at a path, in any letters, if it is of a class. It may be written with that class, as Class'Path'.
-        // `in_packages`: not those inside of other objects.
-        ScriptObject* FindObject(ScriptMachine& m, std::u16string path, ScriptObject* cls, bool in_packages)
-        {
-            std::u16string small = path;
-            for (char16_t& c : small)
-                c = c >= u'A' && c <= u'Z' ? char16_t(c + 32) : c;
-            for (const char16_t* ini : { u"engine-ini:", u"game-ini:", u"input-ini:", u"editor-ini:", u"ui-ini:" })
-                if (small.starts_with(ini) && small.find(u'.') != std::u16string::npos)
-                    throw NotWritten("the name of an object from the settings");
-            if (const size_t first = path.find(u'\''), last = path.rfind(u'\''); first != std::u16string::npos && last > first)
-                path = path.substr(first + 1, last - first - 1);
-            for (char16_t& c : path)
-                c = c == u':' ? u'.' : c;
-            if (path.empty() || path.find(u"..") != std::u16string::npos || path.starts_with(u'.') || path.ends_with(u'.'))
+        std::u16string small = path;
+        for (char16_t& c : small)
+            c = c >= u'A' && c <= u'Z' ? char16_t(c + 32) : c;
+        for (const char16_t* ini : { u"engine-ini:", u"game-ini:", u"input-ini:", u"editor-ini:", u"ui-ini:" })
+            if (small.starts_with(ini) && small.find(u'.') != std::u16string::npos)
+                throw NotWritten("the name of an object from the settings");
+        if (const size_t first = path.find(u'\''), last = path.rfind(u'\''); first != std::u16string::npos && last > first)
+            path = path.substr(first + 1, last - first - 1);
+        for (char16_t& c : path)
+            c = c == u':' ? u'.' : c;
+        if (path.empty() || path.find(u"..") != std::u16string::npos || path.starts_with(u'.') || path.ends_with(u'.'))
+            return nullptr;
+        if (const size_t dot = path.rfind(u'.'); in_packages && dot == std::u16string::npos)
+            return nullptr;
+        else if (in_packages && path.find(u'.') != dot)
+            if (const DefinitionId outer = m.Program().FindObject(path.substr(0, dot)); !outer || m.Program().Kind(outer) != u"Package")
                 return nullptr;
-            if (const size_t dot = path.rfind(u'.'); in_packages && dot == std::u16string::npos)
-                return nullptr;
-            else if (in_packages && path.find(u'.') != dot)
-                if (const DefinitionId outer = m.Program().FindObject(path.substr(0, dot)); !outer || m.Program().Kind(outer) != u"Package")
-                    return nullptr;
-            for (size_t end = path.find(u'.'); end != std::u16string::npos; end = path.find(u'.', end + 1))
-                if (m.Program().IsShared(path.substr(0, end)))
-                    throw NotWritten("which one of two objects of the same name has another inside");
-            if (m.Program().IsShared(path))
-                throw NotWritten("which one of two objects of the same name");
-            ScriptObject* object = m.World().Find(path);
-            if (!object || !cls || cls->path == u"Core.Object")
-                return object;
-            const bool is_class = object->stored && m.Program().Resolve(object->stored.package, object->stored.object) && std::holds_alternative<ClassDefinition>(m.Program().Get(object->stored).what);
-            if (is_class || cls->path == u"Core.Class")
-                return is_class && cls->path == u"Core.Class" ? object : nullptr;
-            if (!cls->stored)
-                throw NotWritten("finding an object of a class that no package has");
-            if (!m.Use(object)->type)
-                throw NotWritten("finding an object without variables");
-            return m.Program().IsA(object->type->id, cls->stored) ? object : nullptr;
-        }
+        for (size_t end = path.find(u'.'); end != std::u16string::npos; end = path.find(u'.', end + 1))
+            if (m.Program().IsShared(path.substr(0, end)))
+                throw NotWritten("which one of two objects of the same name has another inside");
+        if (m.Program().IsShared(path))
+            throw NotWritten("which one of two objects of the same name");
+        ScriptObject* object = m.World().Find(path);
+        if (!object || !cls || cls->path == u"Core.Object")
+            return object;
+        const bool is_class = object->stored && m.Program().Resolve(object->stored.package, object->stored.object) && std::holds_alternative<ClassDefinition>(m.Program().Get(object->stored).what);
+        if (is_class || cls->path == u"Core.Class")
+            return is_class && cls->path == u"Core.Class" ? object : nullptr;
+        if (!cls->stored)
+            throw NotWritten("finding an object of a class that no package has");
+        if (!m.Use(object)->type)
+            throw NotWritten("finding an object without variables");
+        return m.Program().IsA(object->type->id, cls->stored) ? object : nullptr;
     }
 
     std::u16string PathOf(ScriptMachine& machine, const ScriptObject* object) { return FullPath(machine, object); }

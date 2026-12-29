@@ -13,5 +13,7 @@ namespace Native
     void EnablePlace(ScriptMachine& m, EngineState& state, ScriptObject& place);  // 82C35710: what it has appears, or the time until then goes on
     void DisablePlace(ScriptMachine& m, EngineState& state, ScriptObject& place); // 82C35818: what lies there goes, and nothing appears
 
+    void LoadPlace(ScriptMachine& m, EngineState& state, ScriptObject& place, ScriptObject& data); // 82C36900: as it was in a saved game
+
     void RegisterPickupPlaces(ScriptMachine& machine, EngineState& state);
 }

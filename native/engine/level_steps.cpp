@@ -261,52 +261,6 @@ namespace Native
             FireIf(m, op, 1);
         }
 
-        // 826EF820, 8276AB38: other music, with the old one fading out
-        void PlayMusic(ScriptMachine& m, EngineState& state, ScriptObject& op)
-        {
-            ScriptObject& info = *WorldInfo(state);
-            const Members track = Inside(m, op, u"MusicTrack"), current = Inside(m, info, u"CurrentMusicTrack");
-            ScriptObject* cue = track.Get<ScriptObject*>(u"TheSoundCue");
-            ScriptObject*& music = Field<ScriptObject*>(m, info, u"MusicComp");
-            if (music)
-            {
-                if (cue == current.Get<ScriptObject*>(u"TheSoundCue"))
-                    return;
-                FadeSoundOut(m, state, *music, current.Get<float>(u"FadeOutTime"), current.Get<float>(u"FadeOutVolumeLevel"));
-            }
-            const bool stays = track.Get<bool>(u"bPersistentAcrossLevels");
-            ScriptObject* sound = nullptr;
-            if (stays || (cue && state.engine && Field<bool>(m, *state.engine, u"bUseSound")))
-                sound = m.MakeObject(m.Program().Find(u"Engine.AudioComponent"), state.transient, {}, nullptr);
-            if (sound && stays)
-            {
-                HaltSound(m, state, *sound);
-                Field<ScriptObject*>(m, *sound, u"SoundCue") = cue;
-            }
-            else if (sound)
-            {
-                for (const char16_t* flag : { u"bIsUISound", u"bUseOwnerLocation", u"bAutoPlay", u"bAutoDestroy", u"bStopWhenOwnerDestroyed" })
-                    Field<bool>(m, *sound, flag) = false;
-                Field<ScriptObject*>(m, *sound, u"SoundCue") = cue;
-                Matrix here;
-                for (size_t i = 0; i < 4; i++)
-                    here.m[i][i] = 1.0f;
-                AttachComponent(m, state, *sound, nullptr, here);
-            }
-            if ((music = sound))
-            {
-                Field<bool>(m, *sound, u"bAllowSpatialization") = false;
-                for (const char16_t* flag : { u"bAutoDestroy", u"bShouldRemainActiveIfDropped", u"bIsMusic" })
-                    Field<bool>(m, *sound, flag) = true;
-                Field<bool>(m, *sound, u"bAutoPlay") = track.Get<bool>(u"bAutoPlay");
-                Field<bool>(m, *sound, u"bIgnoreForFlushing") = stays;
-                FadeSoundIn(m, state, *sound, track.Get<float>(u"FadeInTime"), track.Get<float>(u"FadeInVolumeLevel"));
-            }
-            for (const char16_t* name : { u"CurrentMusicTrack", u"ReplicatedMusicTrack" })
-                CopyValue(*info.type->by_name.at({ m.World().Names().Index(name), 0 }), Inside(m, info, name).Data(), track.Data());
-            Field<bool>(m, info, u"bNetDirty") = true;
-        }
-
         // The game's keeper of saved games
         ScriptObject* Saves(ScriptMachine& m, EngineState& state)
         {
@@ -408,14 +362,6 @@ namespace Native
             return false;
         }
 
-        // 82B9D930: tells the player's friends
-        void TellFriends(ScriptMachine& m, EngineState& state)
-        {
-            const std::vector<ScriptObject*> players = Players(m, state);
-            ScriptObject* player = players.empty() ? nullptr : As(m, Field<ScriptObject*>(m, *players[0], u"Player"), u"Engine.LocalPlayer");
-            m.Tell(*state.presence, u"UpdateRichPresence", player ? Field<int32_t>(m, *player, u"ControllerId") : -1);
-        }
-
         // 82BFA390: each of a step's groups of links on its own, if something arrives at one of its inputs
         void RunGroups(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
@@ -440,7 +386,7 @@ namespace Native
                     const int32_t where = Field<int32_t>(m, *told, u"m_LocationVal") = Field<uint8_t>(m, op, u"m_Location");
                     if (where == 0)
                         Field<int32_t>(m, *told, u"m_ActivityVal") = 0;
-                    TellFriends(m, state);
+                    TellFriends(m, state, *state.presence);
                 }
                 else if (told) // 82C11D58
                 {
@@ -456,7 +402,7 @@ namespace Native
                     {
                         now = value;
                         if (!Field<bool>(m, *told, u"m_InCombat"))
-                            TellFriends(m, state);
+                            TellFriends(m, state, *state.presence);
                     }
                 }
                 if (const Members outputs = InList(m, op, u"Groups", groups, 0); outputs.Get<int32_t>(u"m_OLinksNum") > 0)
@@ -466,6 +412,64 @@ namespace Native
     }
 
     ScriptObject* FirstPlayer(ScriptMachine& m, EngineState& state) { return ThePlayer(m, state); }
+
+    // 8276AB38: other music, with the old one fading out
+    void PlayMusic(ScriptMachine& m, EngineState& state, const Members& track)
+    {
+        ScriptObject& info = *WorldInfo(state);
+        const Members current = Inside(m, info, u"CurrentMusicTrack");
+        ScriptObject* cue = track.Get<ScriptObject*>(u"TheSoundCue");
+        ScriptObject*& music = Field<ScriptObject*>(m, info, u"MusicComp");
+        if (music)
+        {
+            if (cue == current.Get<ScriptObject*>(u"TheSoundCue"))
+                return;
+            FadeSoundOut(m, state, *music, current.Get<float>(u"FadeOutTime"), current.Get<float>(u"FadeOutVolumeLevel"));
+        }
+        const bool stays = track.Get<bool>(u"bPersistentAcrossLevels");
+        ScriptObject* sound = nullptr;
+        if (stays || (cue && state.engine && Field<bool>(m, *state.engine, u"bUseSound")))
+            sound = m.MakeObject(m.Program().Find(u"Engine.AudioComponent"), state.transient, {}, nullptr);
+        if (sound && stays)
+        {
+            HaltSound(m, state, *sound);
+            Field<ScriptObject*>(m, *sound, u"SoundCue") = cue;
+        }
+        else if (sound)
+        {
+            for (const char16_t* flag : { u"bIsUISound", u"bUseOwnerLocation", u"bAutoPlay", u"bAutoDestroy", u"bStopWhenOwnerDestroyed" })
+                Field<bool>(m, *sound, flag) = false;
+            Field<ScriptObject*>(m, *sound, u"SoundCue") = cue;
+            Matrix here;
+            for (size_t i = 0; i < 4; i++)
+                here.m[i][i] = 1.0f;
+            AttachComponent(m, state, *sound, nullptr, here);
+        }
+        if ((music = sound))
+        {
+            Field<bool>(m, *sound, u"bAllowSpatialization") = false;
+            for (const char16_t* flag : { u"bAutoDestroy", u"bShouldRemainActiveIfDropped", u"bIsMusic" })
+                Field<bool>(m, *sound, flag) = true;
+            Field<bool>(m, *sound, u"bAutoPlay") = track.Get<bool>(u"bAutoPlay");
+            Field<bool>(m, *sound, u"bIgnoreForFlushing") = stays;
+            FadeSoundIn(m, state, *sound, track.Get<float>(u"FadeInTime"), track.Get<float>(u"FadeInVolumeLevel"));
+        }
+        for (const char16_t* name : { u"CurrentMusicTrack", u"ReplicatedMusicTrack" })
+            CopyValue(*info.type->by_name.at({ m.World().Names().Index(name), 0 }), Inside(m, info, name).Data(), track.Data());
+        Field<bool>(m, info, u"bNetDirty") = true;
+    }
+
+    void TellFriends(ScriptMachine& m, EngineState& state, ScriptObject& presence)
+    {
+        const std::vector<ScriptObject*> players = Players(m, state);
+        ScriptObject* player = players.empty() ? nullptr : As(m, Field<ScriptObject*>(m, *players[0], u"Player"), u"Engine.LocalPlayer");
+        const ScriptFunction* const update = m.FindFunction(presence, m.NameFrom(u"UpdateRichPresence"));
+        if (!update || update->parameters.empty() || update->parameters[0]->type != VariableType::Int)
+            throw ScriptError("nothing to tell friends with");
+        std::vector<std::byte> answer(update->result ? size_t(update->result->element_size) : 0);
+        const int32_t number = player ? Field<int32_t>(m, *player, u"ControllerId") : -1;
+        m.Event(presence, *update, [&](std::byte* block) { *reinterpret_cast<int32_t*>(block + update->parameters[0]->offset) = number; }, {}, answer.data()); // what it answers is not looked at
+    }
 
     bool ActivateLevelStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
@@ -484,7 +488,7 @@ namespace Native
         case 0x82BFE330: SwitchEntities(m, state, op); return true;
         case 0x82C0B5F0: AreInRoom(m, op); return true;
         case 0x82C02088: IsAnyoneInRoom(m, op); return true;
-        case 0x826EF820: PlayMusic(m, state, op); return true;
+        case 0x826EF820: PlayMusic(m, state, Inside(m, op, u"MusicTrack")); return true;
         case 0x82C0CF40: AskWhetherLoading(m, state, op); return true;
         case 0x82C0CAB8: StartBlend(m, op); return true;
         case 0x82BFA390: RunGroups(m, state, op); return true;

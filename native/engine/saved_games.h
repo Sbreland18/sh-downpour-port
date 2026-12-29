@@ -47,5 +47,9 @@ namespace Native
     std::u16string PackageOf(ScriptMachine& m, const ScriptObject* o); // the name of what is around it and all else
     std::u16string PackageOfThing(ScriptMachine& m, EngineState& state, ScriptObject& thing, ScriptObject& container); // function 316 of the kind of container
 
+    ScriptObject* LoadingService(ScriptMachine& m, EngineState& state); // 82B9ECC8: who brings people who wait to appear
+    void ForgetThingsOf(ScriptMachine& m, EngineState& state, const std::u16string& package); // 82C612D8: those of a level that goes
+    void ForgetGone(ScriptMachine& m, ScriptObject& saves);            // 82C5F000: things that are not there any more leave the list of those to save
+
     void RegisterSavedGames(ScriptMachine& machine, EngineState& state);
 }

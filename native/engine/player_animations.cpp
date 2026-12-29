@@ -207,4 +207,29 @@ namespace Native
         if (const std::u16string other = OtherName(m, item); !other.empty())
             LetGo(m, *state.animations, other);
     }
+
+    void FindAnimations(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject& cache = *state.animations;
+        const ScriptArray &sets = Field<ScriptArray>(m, cache, kSets), &items = Field<ScriptArray>(m, cache, kItems);
+        for (int32_t i = 0; i < sets.count && state.animations_in_memory; i++)
+        {
+            const Members set = InList(m, cache, kSets, sets, i);
+            const ScriptName name = set.Get<ScriptName>(u"m_Name");
+            ScriptObject*& animations = set.Get<ScriptObject*>(u"m_AnimSet");
+            if (animations || set.Get<bool>(u"m_NotFound") || !(animations = state.animations_in_memory(m.World().Names().Text(name))))
+                continue;
+            for (int32_t k = 0; k < items.count; k++) // 82BF6B70: who waits for it
+            {
+                const Members item = InList(m, cache, kItems, items, k);
+                const ScriptArray& names = item.Get<ScriptArray>(u"m_AnimSetNames");
+                for (int32_t n = 0; n < names.count && item.Get<int32_t>(u"m_ToLoad") > 0; n++)
+                    if (NameIn(names, n) == name)
+                    {
+                        reinterpret_cast<ScriptObject**>(item.Get<ScriptArray>(u"m_AnimSets").data)[n] = animations, item.Get<int32_t>(u"m_ToLoad")--;
+                        break;
+                    }
+            }
+        }
+    }
 }

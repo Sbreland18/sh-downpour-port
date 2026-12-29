@@ -1675,6 +1675,8 @@ functions = [
     "8253DF00", # UpdateSoundModeSlots
     "8253DF40", # FindSoundClass
     "8250A3D8", # the mode that counts now
+    "82505CE0", # everything at once as it is meant to be
+    "8250E6F0",
     "82509450", # it begins
     "825090D8", # how loud each class is
     "82508FB8", # those below a class
@@ -3810,7 +3812,7 @@ functions = [
 [[subsystem]]
 name = "Saved games: what things say, and the files"
 state = "partial"
-# Not yet: loading them. Whole saved games are in the next part.
+# Loading them and whole saved games are in parts of their own.
 files = ["engine/saved_games.cpp"]
 test = "native_saved_games"
 functions = [
@@ -3827,7 +3829,7 @@ functions = [
 [[subsystem]]
 name = "Saving a whole game"
 state = "partial"
-# Not yet: the player's own saved games from the menu (their list is written), dialogs about missing room, and loading.
+# Not yet: the player's own saved games from the menu (their list is written), and dialogs about missing room.
 files = ["engine/saving.cpp", "core/sha1.cpp"]
 test = "native_saving"
 functions = [
@@ -3837,3 +3839,67 @@ functions = [
     "82C5CED8", "82C5D6F8", "82C5D840", "82C5D8F0", "82C5DCE0", "82C5DE30", "82C65070", "82C653D8",
     "82C65490", "82C65E18", "82C65EF0",
 ]
+
+[[subsystem]]
+name = "Wounds that can be seen"
+state = "partial"
+# What paints them (paint_wounds) is not connected to the renderer yet.
+files = ["engine/wounds.cpp"]
+test = "native_wounds"
+functions = [
+    "827E1BF0", "82C2F418", "82C2F4D8", "82C2F890", "82C2FA78", "82C2FFB0", "82C300F0", "82C301A0",
+    "82C30260", "82C30340", "82C30558", "82C305D0", "82C30688", "82C308E0", "82C309B8",
+]
+
+[[subsystem]]
+name = "Loading: what things are told"
+state = "partial"
+# Not yet: a new body for the player, somebody who hangs from the ceiling, radios that play, and packages that have to be loaded first.
+files = ["engine/loading.cpp", "engine/loaded_things.cpp"]
+test = "native_loading"
+functions = [
+    "82A03170", "82A03A08", "82A03CD8", "82A110E0", "82A11350", "82AC83D0", "82ACA388", "82ACD7D8",
+    "82ACF700", "82ACFB80", "82AD0960", "82AD2628", "82AD3C90", "82AD5B18", "82AD5DA0", "82AE9930",
+    "82AFBD38", "82B11178", "82B111F0", "82B185D8", "82B194D0", "82B1A090", "82B1D0B8", "82B2C058",
+    "82B2F380", "82B2F3E8", "82B2FD38", "82B30560", "82B311C8", "82B66C40", "82B9DB38", "82B9DBB8",
+    "82B9F288", "82B9F3A0", "82B9F6D8", "82B9F7D0", "82B9F940", "82BA4C90", "82BF9A38", "82BF9AE8",
+    "82C13E00", "82C240B0", "82C24930", "82C27B40", "82C34980", "82C3D280", "82C3FBF8", "82C599E8",
+    "82C60128", "82C601F0", "82C72A20",
+]
+
+[[subsystem]]
+name = "Loading a whole game"
+state = "partial"
+# Not yet: loading the map itself (EngineState.saved.go_to is left to whoever does that), and the dialogs about a broken file.
+files = ["engine/loading_game.cpp"]
+test = "native_loading"
+functions = [
+    "825C63D0", "82B68650", "82B95DC8", "82B96CA0", "82C55F28", "82C57EF8", "82C585E8", "82C590C0",
+    "82C59488", "82C5A770", "82C5A8D8", "82C5B070", "82C5B790", "82C5B900", "82C5C568", "82C5CDD0",
+    "82C5CFC0", "82C5ECD8", "82C612D8", "82C63570", "82C64678", "82C655F8", "82C658F8",
+]
+
+[[subsystem]]
+name = "Settings that the game asks for"
+state = "partial"
+# Not yet: SHLoadConfig and what follows a change of the profile (82B68598, 82B680D8, 82B68488).
+files = ["engine/game_settings.cpp"]
+test = "native_loading"
+functions = [
+    "823B8180", "829DED30", "829ED848", "82A113A8", "82A3C8B0", "82A4B270", "82B67570", "82B676A0",
+    "82B67788", "82B677B8", "82B678A0", "82B678D0", "82B679B8", "82B679C0", "82B67AB0", "82B67AE0",
+    "82B67BC8", "82B67BF8", "82B67CE0", "82B67D48", "82B67E60", "82B67F48", "82B67F70", "82B67FB0",
+    "82B67FB8", "82B67FF8", "82B86970", "82B8D040", "82B8D0D0", "82B8F338", "82B8F3D8", "82B8F420",
+    "82B8F4B0", "82B8F4F8", "82B8F588", "82B8F5D0", "82B8F670", "82B8F6B8", "82B8F758", "82B8F7A0",
+    "82B8F838", "82B8F880", "82B8F920", "82B8F968", "82B8FA08", "82B8FAA8", "82B8FB48", "82B8FB90",
+    "82B8FC30", "82B8FC78", "82B8FD08", "82B8FD50", "82B90000", "82B900B0", "82B912C8", "82C49EF0",
+    "82C49F68",
+]
+
+[[subsystem]]
+name = "Loading screens"
+state = "partial"
+# Not yet: what plays the films (EngineState.loading_films is left to whoever does that).
+files = ["engine/loading_screens.cpp"]
+test = "native_loading_screens"
+functions = ["82579D78", "82A073C0", "82A074C0", "82A0AD58", "82AE5538", "82AE5610"]

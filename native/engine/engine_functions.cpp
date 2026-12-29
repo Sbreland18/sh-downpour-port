@@ -1,6 +1,7 @@
 #include "animations.h"
 #include "input_sets.h"
 #include "level_steps.h"
+#include "loading.h"
 #include "lightning.h"
 #include "graded_sounds.h"
 #include "rain.h"
@@ -29,6 +30,7 @@
 #include "face_meshes.h"
 #include "text.h"
 #include "vector_math.h"
+#include "wounds.h"
 
 #include <cmath>
 
@@ -582,6 +584,13 @@ namespace Native
             machine.Register(u"Engine.Engine.IsSplitScreen", [&state](NativeCall& call) { call.Return(Field<ScriptArray>(call.machine, *state.engine, u"GamePlayers").count > 1); }); // 825AFF30
             for (const char16_t* path : { u"Engine.Engine.GetCurrentWorldInfo", u"Engine.SequenceObject.GetWorldInfo" }) // 825AFD30, 8252DC28
                 machine.Register(path, [&state](NativeCall& call) { call.Return(state.levels.empty() || state.levels[0].actors.empty() ? nullptr : state.levels[0].actors[0]); });
+            machine.Register(u"SHGame.RichPresenceManager.GetPresenceID", [](NativeCall& call) { // 82B912C8: exploring is the second of what friends can be told, fighting the first
+                const uint8_t what = call.Get<uint8_t>(0);
+                call.Return(what == 0 ? 1 : what == 1 ? 0 : -1);
+            });
+            // 829DED30, 829ED848: hands the console what the player does (XUserSetContext), for friends to see.
+            // VERIFIED_NOOP: nothing of the game's own changes there, it has no answer, and here nobody is signed in to be told about
+            machine.Register(u"OnlineSubsystemLive.OnlineSubsystemLive.SetOnlineStatus", [](NativeCall&) {});
             machine.Register(u"Engine.UIRoot.GetCurrentUIController", [&state](NativeCall& call) { // 827E6D30
                 ScriptObject* view = state.engine ? Field<ScriptObject*>(call.machine, *state.engine, u"GameViewport") : nullptr;
                 call.Return(view ? Field<ScriptObject*>(call.machine, *view, u"UIController") : nullptr);
@@ -708,6 +717,8 @@ namespace Native
         RegisterNewcomers(machine, state);
         RegisterMinds(machine, state);
         RegisterSavedGames(machine, state);
+        RegisterLoading(machine, state);
+        RegisterWounds(machine, state);
         RegisterEffects(machine, state);
         RegisterLightning(machine, state);
         RegisterRain(machine, state);

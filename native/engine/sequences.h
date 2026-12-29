@@ -70,6 +70,7 @@ namespace Native::Steps
 
     float Now(ScriptMachine& m, EngineState& state); // the world's time
     ScriptObject* WorldInfo(const EngineState& state);
+    bool WorldWaits(ScriptMachine& m, const EngineState& state); // 8260A848: whether nothing goes on in it at the moment
     std::vector<ScriptObject*> Players(ScriptMachine& m, EngineState& state); // their controllers
     std::vector<ScriptObject*> ActorsOf(ScriptMachine& m, EngineState& state, const char16_t* kind); // all of a kind in the levels. 823D0F00
 

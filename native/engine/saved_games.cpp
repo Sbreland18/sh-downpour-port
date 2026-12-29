@@ -414,14 +414,6 @@ namespace Native
             }
         }
 
-        ScriptObject* Loading(ScriptMachine& m, EngineState& state) // 82B9ECC8
-        {
-            for (ScriptObject* const one : state.subsystems)
-                if (As(m, one, u"SHGame.LoadingSubsystem"))
-                    return one;
-            return nullptr;
-        }
-
         // The first of the levels that come and go with a name
         ScriptObject* StreamedLevel(ScriptMachine& m, EngineState& state, ScriptName name)
         {
@@ -447,12 +439,35 @@ namespace Native
         }
     }
 
+    ScriptObject* LoadingService(ScriptMachine& m, EngineState& state)
+    {
+        for (ScriptObject* const one : state.subsystems)
+            if (As(m, one, u"SHGame.LoadingSubsystem"))
+                return one;
+        return nullptr;
+    }
+
+    void ForgetGone(ScriptMachine& m, ScriptObject& saves)
+    {
+        for (int32_t i = Entries(m, saves); i-- > 0;)
+            if (!Entry(m, saves, i).Get<ScriptObject*>(u"Registrator"))
+                RemoveFromArray(ElementOf(m, saves, u"RegistredEntries"), Field<ScriptArray>(m, saves, u"RegistredEntries"), i, 1);
+    }
+
+    void ForgetThingsOf(ScriptMachine& m, EngineState& state, const std::u16string& package)
+    {
+        ScriptObject& saves = Needed(m.Use(state.saves));
+        for (int32_t i = Entries(m, saves); i-- > 0;)
+            if (Belongs(m, state, Entry(m, saves, i), package))
+                RemoveFromArray(ElementOf(m, saves, u"RegistredEntries"), Field<ScriptArray>(m, saves, u"RegistredEntries"), i, 1);
+    }
+
     std::u16string PackageOf(ScriptMachine& m, const ScriptObject* o)
     {
         if (!o)
             return {};
-        const std::u16string path = PathOf(m, o);
-        return path.substr(0, path.find_first_of(u".:"));
+        NameTable& names = m.World().Names();
+        return names.Text({ names.Index(o->path.substr(0, o->path.find_first_of(u".:"))), 0 }); // as it was first written
     }
 
     // 82A03838: the variables of an object, its own first, then its parents', as text. Those with objects are left out, and texts and
@@ -564,9 +579,7 @@ namespace Native
     {
         ScriptObject& saves = Needed(m.Use(state.saves));
         TellAll(m, state, saves, package, u"BeforeSave");
-        for (int32_t i = Entries(m, saves); i-- > 0;) // 82C5F000
-            if (!Entry(m, saves, i).Get<ScriptObject*>(u"Registrator"))
-                RemoveFromArray(ElementOf(m, saves, u"RegistredEntries"), Field<ScriptArray>(m, saves, u"RegistredEntries"), i, 1);
+        ForgetGone(m, saves);
         // Then the original means to put those first that others need (82C5ED70). It asks for the thing itself where it should ask for what the
         // thing needs, so that all stay where they are.
 
@@ -582,7 +595,7 @@ namespace Native
         const size_t start = out.Place();
         int32_t count = 0;
         out.Int(0), out.Int(0);
-        if (ScriptObject* const loading = Loading(m, state)) // 82B9F5C8: people who were to appear from an older saved game, and have not yet
+        if (ScriptObject* const loading = LoadingService(m, state)) // 82B9F5C8: people who were to appear from an older saved game, and have not yet
         {
             constexpr const char16_t* kWaiting = u"m_SaveDataForLoad";
             ScriptArray& all = Field<ScriptArray>(m, *loading, kWaiting);

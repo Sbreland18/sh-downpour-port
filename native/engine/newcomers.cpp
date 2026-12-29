@@ -7,12 +7,16 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "diary.h"
+#include "films.h"
 #include "level_steps.h"
+#include "notices.h"
 #include "pickups.h"
 #include "poses.h"
 #include "sequences.h"
 #include "statistics.h"
 #include "text.h"
+#include "wounds.h"
 #include "tree_copies.h"
 #include "weapon_animations.h"
 
@@ -86,7 +90,10 @@ namespace Native
         // 82A97588: how many stages a mesh's tree has, and the state in which its person ends
         void FindLastState(ScriptMachine& m, ScriptObject& mesh)
         {
-            // Function 716 goes through all states first to list what they can do; here that is looked up when it is asked
+            // Function 716 goes through all states first to list what they can do. Here that is looked up when it is asked, and only its marks are left
+            for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
+                if (ScriptObject* const graph = m.Use(Field<ScriptObject*>(m, *stage, u"m_AnimGraph")))
+                    StatesOf(m, *graph);
             int32_t& stages = Field<int32_t>(m, mesh, u"StageNum");
             stages = 0;
             ScriptObject*& last = Field<ScriptObject*>(m, mesh, u"TerminalState");
@@ -189,38 +196,6 @@ namespace Native
             chosen.Get<ScriptObject*>(u"m_Actor") = nullptr, chosen.Get<bool>(u"m_ForceUpdate") = false;
             Field<bool>(m, reach, u"m_CollectOnly") = true;
             Field<bool>(m, reach, u"m_UseHighlighting") = Field<bool>(m, reach, u"m_UseAltSignalization") = false;
-        }
-
-        // SHPawnHitEffectBase.Initialize, 82C2F5C8: the picture that wounds are painted into, for those whose wounds are described
-        void BeginWounds(ScriptMachine& m, EngineState& state, ScriptObject& wounds)
-        {
-            constexpr int32_t kSize = 128;
-            ScriptObject* const picture = m.MakeObject(m.Program().Find(u"Engine.TextureRenderTarget2D"), state.transient, {}, nullptr);
-            Field<ScriptObject*>(m, wounds, u"RTResource") = picture;
-            Field<int32_t>(m, *picture, u"SizeX") = Field<int32_t>(m, *picture, u"SizeY") = kSize;
-            Field<uint8_t>(m, *picture, u"Format") = 2;
-            Field<bool>(m, *picture, u"bForceLinearGamma") = true;
-            // 82C2FD90
-            ScriptObject* const person = As(m, Field<ScriptObject*>(m, wounds, u"Outer"), u"SHGame.SHPawn");
-            ScriptObject* const mesh = person ? As(m, Field<ScriptObject*>(m, *person, u"Mesh"), u"Engine.SkeletalMeshComponent") : nullptr;
-            if (!mesh)
-                throw ScriptError("wounds without a mesh");
-            ScriptObject* const info = WorldInfo(state);
-            if (ScriptObject* const game = info ? As(m, Field<ScriptObject*>(m, *info, u"Game"), u"SHGame.SHGameInfo") : nullptr)
-            {
-                ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, *mesh, u"SkeletalMesh"));
-                const std::u16string looks = shape ? m.Program().Name(shape->type->id) + u" " + PathOf(m, shape) : u"None";
-                const ScriptArray& known = Field<ScriptArray>(m, *game, u"m_PawnHitZonesData");
-                for (int32_t i = 0; i < known.count; i++)
-                {
-                    std::u16string name = m.World().Names().Text(InList(m, *game, u"m_PawnHitZonesData", known, i).Get<ScriptName>(u"SkeletalMeshResource"));
-                    std::ranges::replace(name, u'\'', u' '); // SkeletalMesh'package.name'
-                    name.resize(name.find_last_not_of(u" \t") + 1);
-                    if (CompareText(name, looks) == 0)
-                        throw NotWritten("the wounds of somebody new: " + std::string(looks.begin(), looks.end()));
-                }
-            }
-            Field<bool>(m, wounds, u"DataInitialized") = false;
         }
 
         // Controller.SetFocalPoint, 8259A8F0 and 8249D718: a place, also as the actor sees it that it moves with
@@ -338,14 +313,18 @@ namespace Native
                         reinterpret_cast<ScriptName*>(names.data)[names.count - 1] = Field<ScriptName>(m, *variable, u"VarName");
                     }
             }
-            // 82C1F520: everybody who waits for people to be there hears of it
-            const Level& main = state.levels.at(0);
-            const std::vector<ScriptObject*> waiting = AllInside(m, main.graphs.empty() ? nullptr : main.graphs[0], u"SHGame.SeqEvent_PawnLoaded");
-            for (size_t i = waiting.size(); i-- > 0;)
-                RaiseEvent(m, state, *waiting[i], person, person, 0);
+            SayThatThere(m, state, *person, 0);
             Output(m, op, 0).Get<bool>(u"bHasImpulse") = true;
             return true;
         }
+    }
+
+    void SayThatThere(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t output)
+    {
+        const Level& main = state.levels.at(0);
+        const std::vector<ScriptObject*> waiting = AllInside(m, main.graphs.empty() ? nullptr : main.graphs[0], u"SHGame.SeqEvent_PawnLoaded");
+        for (size_t i = waiting.size(); i-- > 0;)
+            RaiseEvent(m, state, *waiting[i], &person, &person, output);
     }
 
     bool MayAppear(ScriptMachine& m, ScriptObject& like)
@@ -429,6 +408,101 @@ namespace Native
             FindLastState(m, mesh);
         if (Is(m, mesh, u"SHGame.SHAnimSkelMeshComponent"))
             BeginPersonsMesh(m, state, mesh);
+    }
+
+    ScriptObject* BringSaved(ScriptMachine& m, EngineState& state, ScriptObject& data)
+    {
+        constexpr int32_t kCounts = 3, kLooks = 4; // the first versions that say who counts, and like whom they are
+        constexpr int32_t kNoTeam = 255;
+        const int32_t version = Field<int32_t>(m, data, u"Version");
+        if (version < 1)
+            return nullptr;
+        ScriptObject* const like = version >= kLooks ? m.Use(FindObject(m, Field<std::u16string>(m, data, u"PawnArchetype"), Persons::ClassObject(m, m.Program().Find(u"SHGame.SHPawn")), false)) : nullptr;
+        DefinitionId kind = like ? like->type->id : m.Program().Find(Field<std::u16string>(m, data, u"PawnClassName"));
+        if (!kind || !m.Program().IsClass(kind) || !m.Program().IsA(kind, m.Program().Find(u"SHGame.SHPawn")))
+        {
+            m.Warn("somebody in a saved game of a kind that is not known");
+            return nullptr;
+        }
+        if (Field<bool>(m, data, u"PlayerPawn"))
+            throw NotWritten("a new body for the player of a saved game");
+        const Vector at = Field<Vector>(m, data, u"Location");
+        const Rotator turn = Field<Rotator>(m, data, u"Rotation");
+        ScriptObject* const person = As(m, MakeActor(m, state, Persons::ClassObject(m, kind), nullptr, {}, at, turn, like, true, nullptr), u"SHGame.SHPawn");
+        if (!person)
+            return nullptr;
+        Field<int32_t>(m, *person, u"Health") = WholeNumber(Field<float>(m, data, u"Health"));
+        const Matrix axes = Matrix::FromRotationAndOrigin(turn, {});
+        for (const char16_t* one : { u"LookDirection", u"AimDirection", u"BodyDirection" })
+            Field<Vector>(m, *person, one) = { axes.m[0][0], axes.m[0][1], axes.m[0][2] };
+        if (version >= kCounts)
+            Field<bool>(m, *person, u"m_CountIntoStatistics") = Field<bool>(m, data, u"CountIntoStatistics");
+        if (ScriptObject* const mind = MakeActor(m, state, Persons::ClassObject(m, m.Program().Find(u"SHGame.SHAIController")), nullptr, {}, at, turn, nullptr, false, nullptr))
+        {
+            m.Tell(*mind, u"SetTeam", kNoTeam);
+            m.Tell(*mind, u"Possess", person, false);
+            KeepInSaves(m, state, *person, u"SHGame.SHPawnSaveData");
+        }
+        m.Tell(Needed(m, *WorldInfo(state), u"Game"), u"AddDefaultInventory", person);
+        return person;
+    }
+
+    // What somebody loaded was like: SHPawn.Load, 82C13E00
+    void LoadPerson(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& data)
+    {
+        constexpr int32_t kCounts = 3; // the first version that says who counts
+        constexpr uint8_t kMonster = 1, kKnowsPlayer = 1, kSeesPlayer = 2;
+        if (Field<int32_t>(m, data, u"Version") >= kCounts)
+            Field<bool>(m, person, u"m_CountIntoStatistics") = Field<bool>(m, data, u"CountIntoStatistics");
+        ScriptObject* const mind = m.Use(Field<ScriptObject*>(m, person, u"Controller"));
+        const bool player = mind && Field<bool>(m, *mind, u"bIsPlayer"); // function 364
+        if (player)
+        {
+            Field<int32_t>(m, person, u"Health") = std::exchange(state.healed, false) ? Field<int32_t>(m, person, u"HealthMax") : WholeNumber(Field<float>(m, data, u"Health"));
+            if (As(m, mind, u"Engine.PlayerController"))
+                m.Tell(*mind, u"ResetCameraMode");
+            ScriptObject* const game = GameOf(m, state);
+            if (ScriptObject* const diary = game ? m.Use(Field<ScriptObject*>(m, *game, u"BookCase")) : nullptr)
+                PrepareBooks(m, *diary);
+        }
+        ScriptObject& mesh = Needed(m, person, u"Mesh");
+        ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
+        if (const std::u16string& looks = Field<std::u16string>(m, data, u"ModelName"); CompareText(looks, shape ? PathOf(m, shape) : u"None") != 0)
+        {
+            if (ScriptObject* const other = m.Use(FindObject(m, looks, Persons::ClassObject(m, m.Program().Find(u"Engine.SkeletalMesh")), false)))
+                ChangeBoneMesh(m, state, mesh, other, false);
+            else
+                m.Warn("somebody in a saved game with looks that are not there");
+        }
+        RenewWounds(m, state, Needed(m, person, u"m_HitEffect"));
+        ScriptArray& names = Field<ScriptArray>(m, person, u"m_MyNamedVariables");
+        CopyValue(VariableOf(m, *person.type, u"m_MyNamedVariables"), reinterpret_cast<std::byte*>(&names), reinterpret_cast<const std::byte*>(&Field<ScriptArray>(m, data, u"m_MyNamedVariables")));
+        if (player)
+            return;
+        if (Field<uint8_t>(m, person, u"m_SuperType") == kMonster) // loading is no new meeting
+            CountPerson(m, state, person, u"enemy.spawned.*", -1, -1), CountPerson(m, state, person, u"enemy.escaped.*", -1, -1);
+
+        ScriptObject* const controller = FirstPlayer(m, state);
+        if (ScriptObject* const enemy = controller ? As(m, Field<ScriptObject*>(m, *controller, u"Pawn"), u"SHGame.SHPlayerPawn") : nullptr)
+        {
+            ScriptObject* const agent = As(m, AgentOf(m, state, enemy), u"SHGameAI.AIAgentPawn");
+            const uint8_t setting = Field<uint8_t>(m, data, u"EnemySetting");
+            if (setting == kKnowsPlayer || setting == kSeesPlayer)
+                GiveOrder(m, person, EnemyRequest(m, state, agent));
+            if (setting == kSeesPlayer)
+                m.Event(mind ? *mind : throw ScriptError("somebody without a mind who sees the player"), u"SeePlayer", enemy);
+        }
+        const Level& main = state.levels.at(0);
+        if (names.count > 0 && !main.graphs.empty() && main.graphs[0]) // level scripts know them by these names
+        {
+            std::vector<ScriptObject*> variables;
+            for (int32_t i = 0; i < names.count; i++)
+                VariablesNamed(m, *main.graphs[0], reinterpret_cast<const ScriptName*>(names.data)[i], true, variables);
+            for (ScriptObject* const variable : variables)
+                for (int32_t i = 0; ScriptObject** const place = ObjectOf(m, state, *variable, i); i++)
+                    *place = &person;
+        }
+        SayThatThere(m, state, person, 1);
     }
 
     std::u16string ModelOfKind(ScriptMachine& m, uint8_t kind)
@@ -540,6 +614,5 @@ namespace Native
             Field<ScriptObject*>(m, pockets, u"m_Controller") = call.self;
             Field<bool>(m, pockets, u"m_InformController") = true;
         });
-        machine.Register(u"SHGame.SHPawnHitEffectBase.Initialize", [&state](NativeCall& call) { BeginWounds(call.machine, state, *call.self); });
     }
 }

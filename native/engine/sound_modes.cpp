@@ -271,6 +271,24 @@ namespace Native
         return ChooseMode(m, state);
     }
 
+    void RestartMixing(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject& device = Device(m, state);
+        SoundMixer& mixer = state.mixer;
+        for (const char16_t* name : { u"InteriorStartTime", u"InteriorEndTime", u"ExteriorEndTime", u"InteriorLPFEndTime", u"ExteriorLPFEndTime" })
+            SetMoment(m, device, name, 0.0);
+        for (const char16_t* name : { u"InteriorVolumeInterp", u"InteriorLPFInterp", u"ExteriorVolumeInterp", u"ExteriorLPFInterp" })
+            Field<float>(m, device, name) = 0.0f;
+        for (const auto& [name, cls] : mixer.classes)
+            mixer.now[name] = mixer.before[name] = mixer.aimed[name] = PropertiesOf(m, *m.Use(cls));
+        const ScriptName ordinary = Field<ScriptName>(m, device, u"BaseSoundModeName") = m.NameFrom(kOrdinary);
+        ChooseMode(m, state);
+        // 8250E6F0. It means to begin without an echo, too, but whether that counts depends on what the original's stack held before.
+        mixer.eq_mode = nullptr;
+        if (ScriptObject* const mode = ModeNamed(m, mixer, ordinary))
+            SetEqualiser(m, mixer, *mode);
+    }
+
     void RegisterSoundModes(ScriptMachine& machine, EngineState& state)
     {
         // Only the one device that plays: the others are templates.

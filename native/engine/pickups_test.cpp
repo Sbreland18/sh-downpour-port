@@ -168,7 +168,7 @@ namespace
             byte(socket(skin, u"grip", u"root", u"SHGame.SHSkeletalMeshSocket_Interaction"), u"m_Type") = 1, put(skin, u"Sockets", nullptr), byte(socket(skin, u"end", u"root", u"SHGame.SHSkeletalMeshSocket_Interaction"), u"m_Type") = 1;
             const Vector there{ 200, 30, 60 };
             const Rotator turned{ 0, 900, 0 };
-            ScriptObject* const made_one = LayOut(machine, p.state, *p.person, axe, there, turned, false);
+            ScriptObject* const made_one = LayOut(machine, p.state, p.person, axe, there, turned, false);
             Expect(made_one && program.IsA(made_one->type->id, program.Find(u"SHGame.SHPickup")), "a pickup is made");
             if (!made_one)
                 return;
@@ -200,43 +200,43 @@ namespace
             Expect(holds(kept, u"axe") == 1 && byte(axe, u"m_InHolster") == 0, "its animations are kept");
 
             // Others
-            ScriptObject& again = *LayOut(machine, p.state, *p.person, axe, there, turned, false);
+            ScriptObject& again = *LayOut(machine, p.state, p.person, axe, there, turned, false);
             Expect(at(*around.glows, u"m_Meshes", 0).Get<int32_t>(u"m_RefCounter") == 2 && list(*around.glows, u"m_Meshes").count == 1 && *reinterpret_cast<int32_t*>(lit(1).Get<ScriptArray>(u"m_Components").data) == 0 && list(*around.lists, u"m_Pickups").count == 2 &&
                        list(*around.saves, u"RegistredEntries").count == 2 && saved(1).Get<ScriptObject*>(u"Registrator") == &again,
                    "two with one mesh");
             ScriptObject& pipe = found_thing(u"pipe");
             slot_of(*in(*in(pipe, u"m_Mesh"), u"SkeletalMesh"), u"Materials") = &make(u"Engine.MaterialInterface"), count(pipe, u"m_Flags") = 24, Inside(machine, *in(pipe, u"m_WeaponSpec"), u"m_10Basic").Get<bool>(u"m_Pickable") = true;
-            ScriptObject& third = *LayOut(machine, p.state, *p.person, pipe, there, turned, false);
+            ScriptObject& third = *LayOut(machine, p.state, p.person, pipe, there, turned, false);
             Expect(list(*around.glows, u"m_Actors").count == 3 && lit(2).Get<ScriptArray>(u"m_Components").count == 0 && list(*around.glows, u"m_Meshes").count == 1 && yes(third, u"m_Pickable") && list(*around.saves, u"RegistredEntries").count == 2,
                    "one that cannot change, that people can pick up again, and that is not saved");
             const auto saves_it = [&](int32_t flags, const char16_t* id) {
                 ScriptObject& other = found_thing(id);
                 const int32_t before = list(*around.saves, u"RegistredEntries").count;
-                count(other, u"m_Flags") = flags, LayOut(machine, p.state, *p.person, other, there, turned, false);
+                count(other, u"m_Flags") = flags, LayOut(machine, p.state, p.person, other, there, turned, false);
                 return list(*around.saves, u"RegistredEntries").count - before;
             };
             Expect(saves_it(25, u"a") == 1 && saves_it(9, u"b") == 1 && saves_it(1, u"c") == 0 && saves_it(17, u"d") == 0, "only some things are saved");
             ScriptObject &shells = cartridges(u"shells", 2), &of_shells = *in(shells, u"m_Mesh");
             in(of_shells, u"Outer") = &shells, in(of_shells, u"SkeletalMesh") = nullptr;
-            ScriptObject& ammo = *LayOut(machine, p.state, *p.person, shells, there, turned, false);
+            ScriptObject& ammo = *LayOut(machine, p.state, p.person, shells, there, turned, false);
             Expect(yes(ammo, u"m_Pickable") && list(ammo, u"m_Targeting").count == 0, "all cartridges can be picked up");
             ScriptObject &strange = found_thing(u"strange"), &early = found_thing(u"early");
             in(*in(strange, u"m_Mesh"), u"Outer") = nullptr, in(*in(early, u"m_Mesh"), u"SkeletalMesh") = nullptr;
-            LayOut(machine, p.state, *p.person, strange, there, turned, false);
+            LayOut(machine, p.state, p.person, strange, there, turned, false);
             Expect(at(*around.glows, u"m_Meshes", list(*around.glows, u"m_Meshes").count - 1).Get<int32_t>(u"m_Mask") != 0, "a mesh that belongs to nothing gets materials of its own");
 
             // Alone
             p.state.entities = p.state.touched = p.state.saves = p.state.animations = nullptr;
-            Expect(LayOut(machine, p.state, *p.person, found_thing(u"lonely"), there, turned, false), "it needs nobody who knows of it");
+            Expect(LayOut(machine, p.state, p.person, found_thing(u"lonely"), there, turned, false), "it needs nobody who knows of it");
             const Around_ later = surroundings(p);
-            p.state.playing = false, LayOut(machine, p.state, *p.person, early, there, turned, false), p.state.playing = true;
+            p.state.playing = false, LayOut(machine, p.state, p.person, early, there, turned, false), p.state.playing = true;
             Expect(list(*later.saves, u"RegistredEntries").count == 0 && list(*later.lists, u"m_Pickups").count == 1, "nothing is saved outside of the game");
             bool& collides = yes(*machine.DefaultObject(kind(u"SHGame.SHPickup")), u"bCollideWorld");
             collides = true;
             ScriptObject& buried = found_thing(u"buried");
             const Vector below_ground{ 0, 0, -50 };
-            const bool refused = !LayOut(machine, p.state, *p.person, buried, below_ground, turned, false) && !in(buried, u"m_Owner");
-            const bool forced = LayOut(machine, p.state, *p.person, buried, below_ground, turned, true);
+            const bool refused = !LayOut(machine, p.state, p.person, buried, below_ground, turned, false) && !in(buried, u"m_Owner");
+            const bool forced = LayOut(machine, p.state, p.person, buried, below_ground, turned, true);
             collides = false;
             Expect(refused && forced, "it needs room, or does not");
         }
@@ -247,7 +247,7 @@ namespace
         {
             Holder h = holder();
             Person& p = world_of(h);
-            ScriptObject &one = *LayOut(machine, p.state, *p.person, found_thing(u"axe"), { 200, 0, 60 }, {}, false), &mesh = *in(one, u"CollisionComponent");
+            ScriptObject &one = *LayOut(machine, p.state, p.person, found_thing(u"axe"), { 200, 0, 60 }, {}, false), &mesh = *in(one, u"CollisionComponent");
             const Vector way{ 1, 2, 3 }, spin{ 4, 5, 6 };
             yes(one, u"m_Dynamic") = false;
             const auto passes = [&] { return !Inside(machine, mesh, u"RBCollideWithChannels").Get<bool>(u"Pawn"); };
@@ -297,7 +297,7 @@ namespace
             take(p.person);
             Expect(!yes(*p.person, u"bDeleteMe"), "something else stays");
 
-            ScriptObject &other = *LayOut(machine, p.state, *p.person, pipe, { 200, 0, 60 }, {}, false), &one = *LayOut(machine, p.state, place, axe, { 300, 0, 60 }, {}, false);
+            ScriptObject &other = *LayOut(machine, p.state, p.person, pipe, { 200, 0, 60 }, {}, false), &one = *LayOut(machine, p.state, &place, axe, { 300, 0, 60 }, {}, false);
             ScriptObject &event = event_on(p, place), &glow = make(u"SHGame.SHInteractionEffect_EnvironmentHighlighting"), &before = make(u"SHGame.SHInteractionEffect_EnvironmentHighlighting");
             at(*around.glows, u"m_Actors", 1).Get<ScriptObject*>(u"m_Effect") = &glow, in(glow, u"m_PrevEffect") = &before, yes(glow, u"m_Active") = yes(before, u"m_Active") = true;
             in(place, u"m_Pickup") = &one, byte(place, u"m_State") = 3, real(*around.lists, u"m_TimeToUpdate") = 5;
@@ -318,7 +318,7 @@ namespace
             put(light, u"AffectedComponents", &round), put(light, u"AffectedComponents", nullptr), put(light, u"AffectedComponents", &out);
             yes(round, u"bNeedsReattach") = yes(out, u"bNeedsReattach") = false;
             const bool was_there = yes(round, u"bAttached");
-            RemoveActor(machine, p.state, *LayOut(machine, p.state, *p.person, found_thing(u"lamp"), { 200, 90, 60 }, {}, false));
+            RemoveActor(machine, p.state, *LayOut(machine, p.state, p.person, found_thing(u"lamp"), { 200, 90, 60 }, {}, false));
             Expect(was_there && yes(round, u"bNeedsReattach") && !yes(out, u"bNeedsReattach"), "whoever its light reaches is seen anew");
             ResizeArray(ElementOf(machine, light, u"AffectedComponents"), list(light, u"AffectedComponents"), 0);
 
@@ -336,7 +336,7 @@ namespace
             p.state.touched = around.glows;
 
             // One that nobody knows of
-            ScriptObject &club = found_thing(u"club"), &last = *LayOut(machine, p.state, *p.person, club, { 300, 0, 60 }, {}, false);
+            ScriptObject &club = found_thing(u"club"), &last = *LayOut(machine, p.state, p.person, club, { 300, 0, 60 }, {}, false);
             HoldAnimations(machine, p.state, u"club", 0);
             p.state.playing = false, ForgetPickup(machine, p.state, last), p.state.playing = true;
             const bool kept_all = list(*around.lists, u"m_Pickups").count == 2 && holds(kept, u"club") == 2;
@@ -441,7 +441,7 @@ namespace
             Holder h = holder();
             Person& p = world_of(h);
             surroundings(p), RegisterSavedGames(machine, p.state);
-            ScriptObject &axe = found_thing(u"axe"), &one = *LayOut(machine, p.state, *p.person, axe, { 200, 0, 60 }, { 0, 5000, 0 }, false), &data = make(u"SHGame.SHPickupSaveData");
+            ScriptObject &axe = found_thing(u"axe"), &one = *LayOut(machine, p.state, p.person, axe, { 200, 0, 60 }, { 0, 5000, 0 }, false), &data = make(u"SHGame.SHPickupSaveData");
             real(*in(axe, u"m_Mesh"), u"CachedMaxDrawDistance") = 900;
             const auto save = [&](ScriptObject& what, ScriptObject& to, bool game) { p.state.saving = game, machine.Tell(what, u"Save", &to); };
             save(one, data, true);
@@ -782,7 +782,7 @@ namespace
             yes(like, u"bInitBodies") = true, real(*machine.DefaultObject(kind(u"Engine.RB_BodyInstance")), u"InstanceMassScale") = 1;
             ScriptObject& like_it = *machine.DefaultObject(kind(u"SHGame.SHPickup"));
             real(like_it, u"DrawScale") = 1, vector(like_it, u"DrawScale3D") = { 1, 1, 1 }, yes(like_it, u"bMovable") = true;
-            ScriptObject& one = *LayOut(machine, state, *p.person, axe, { 200, 0, 60 }, {}, false);
+            ScriptObject& one = *LayOut(machine, state, p.person, axe, { 200, 0, 60 }, {}, false);
             const auto id = [&](int32_t i) { return BodyOf(machine, state, slot_of(*in(mesh, u"PhysicsAssetInstance"), u"Bodies", i)); };
             const auto solid = [&]() -> SolidWorld& { return state.solid->world; };
             yes(mesh, u"bSkelCompFixed") = true;
@@ -892,7 +892,7 @@ namespace
             Expect(!in(mesh, u"PhysicsAssetInstance") && solid().Count() == 0 && yes(one, u"bDeleteMe"), "what is taken has no bodies");
 
             // One body for all of it
-            ScriptObject& whole = *LayOut(machine, state, *p.person, axe, { 200, 0, 60 }, {}, false);
+            ScriptObject& whole = *LayOut(machine, state, p.person, axe, { 200, 0, 60 }, {}, false);
             count(mesh, u"bUseSingleBodyPhysics") = 1, MakeBody(machine, state, mesh, false);
             const SolidWorld::Id only = in(mesh, u"BodyInstance") ? BodyOf(machine, state, in(mesh, u"BodyInstance")) : 0;
             Expect(only && solid().IsFree(only), "one body for the whole mesh");

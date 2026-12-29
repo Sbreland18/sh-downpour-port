@@ -20,6 +20,8 @@ namespace Native
     void AddToWholeStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name, int32_t more); // 82B96408, also where there was none
     void KeepStatistics(ScriptMachine& m, ScriptObject& all, ScriptObject& details);              // 82B96E78: all of them, in what is known of a saved game
 
+    void RecallStatistics(ScriptMachine& m, ScriptObject& all, ScriptObject& details);            // 82B96CA0: and all of them from there
+
     // SeqAct_GetGameStatsValue, _SetGameStatsValue, _IncDecGameStatsValue and _PauseGameStatsCollecting, by the original's function
     bool ActivateStatisticStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
 

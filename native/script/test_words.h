@@ -53,6 +53,7 @@ namespace TestPackage
                 else if (kind == "trio") all.push_back({ name, "ByteProperty", 0, 0, 0, 3 });
                 else if (kind == "texts") all.push_back(t.List(name, "StrProperty"));
                 else if (kind == "text") all.push_back({ name, "StrProperty" });
+                else if (kind == "delegates") all.push_back(t.List(name, "DelegateProperty"));
                 else if (kind == "delegate") all.push_back({ name, "DelegateProperty" });
                 else if (kind.starts_with("list-")) all.push_back(t.List(name, "StructProperty", structures.at(kind.substr(5))));
                 else all.push_back({ name, "StructProperty", 0, structures.at(kind) });

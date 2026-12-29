@@ -8,6 +8,8 @@ namespace Native
 {
     // 82B67330: a frame of the game's own actor (SHGame.SHGameInfo), before and after what is done for every actor
     void BeginGameTurn(ScriptMachine& m, EngineState& state, ScriptObject& game, float seconds);
+    // 82B67FF8: function CallConfigChangedDelegates of the game, at once if that is asked for or the world waits, or else at the beginning of its next turn
+    void SayThatSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& game, bool now);
     void EndGameTurn(ScriptMachine& m, EngineState& state, ScriptObject& game, float seconds, bool ticked);
 
     void TickTouched(ScriptMachine& m, EngineState& state, float seconds); // 82B16118: what glows because it can be used

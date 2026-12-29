@@ -18,6 +18,8 @@ namespace Native
 
     void UpdateReach(ScriptMachine& m, EngineState& state, ScriptObject& reach); // 82B12EC8
 
+    void HintSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& game); // 82B86970, function HandleConfigChanges
+
     // How hard the puzzles and the fights are, from 0 to 2: as the game has it or, if it leaves that open, as the settings have it.
     uint8_t AdventureDifficulty(ScriptMachine& m, EngineState& state, ScriptObject& game); // function 972, 82B67528
     uint8_t GameDifficulty(ScriptMachine& m, EngineState& state, ScriptObject& game);      // 82B67658

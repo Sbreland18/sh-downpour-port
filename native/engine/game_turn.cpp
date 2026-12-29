@@ -325,7 +325,16 @@ namespace Native
         Field<float>(m, game, u"DeltaTime") = seconds, Field<float>(m, game, u"RealDeltaTime") = now - last;
         last = now;
         if (Field<bool>(m, game, u"bConfigChanged")) // 82B67FF8
-            throw NotWritten("a setting that was changed while the game was on");
+            SayThatSettingsChanged(m, state, game, true);
+    }
+
+    void SayThatSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& game, bool now)
+    {
+        // Setting 47, whether films have words under them, is asked for by whoever shows them
+        now = now || Steps::WorldWaits(m, state);
+        Field<bool>(m, game, u"bConfigChanged") = !now;
+        if (now)
+            m.Tell(game, u"CallConfigChangedDelegates");
     }
 
     void EndGameTurn(ScriptMachine& m, EngineState& state, ScriptObject& game, float seconds, bool ticked)

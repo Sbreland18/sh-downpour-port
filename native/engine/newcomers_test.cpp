@@ -131,23 +131,6 @@ namespace
             Expect(in(man, u"m_DmgModel") && list(*in(man, u"m_DmgModel"), u"m_Data").count == 0, "without bones there are no parts");
             in(man, u"m_DmgModel") = nullptr, in(man, u"Mesh") = nullptr;
             Expect(fails([&] { PrepareNewcomer(machine, p.state, man); }, "without something they need"), "a description of nothing");
-
-            // The picture of wounds
-            ScriptObject &wounds = make(u"SHGame.SHPawnHitEffectBase"), &game = *(in(*p.info, u"Game") = &make(u"SHGame.SHGameInfo"));
-            Expect(fails([&] { machine.Tell(wounds, u"Initialize"); }, "without a mesh"), "nobody has wounds");
-            in(wounds, u"Outer") = &man, in(man, u"Mesh") = &mesh, yes(wounds, u"DataInitialized") = true;
-            machine.Tell(wounds, u"Initialize");
-            ScriptObject* const picture = in(wounds, u"RTResource");
-            Expect(is(picture, u"Engine.TextureRenderTarget2D") && count(*picture, u"SizeX") == 128 && count(*picture, u"SizeY") == 128 && byte(*picture, u"Format") == 2 && yes(*picture, u"bForceLinearGamma") && !yes(wounds, u"DataInitialized"), "a picture for wounds");
-            in(mesh, u"SkeletalMesh") = &skin;
-            const std::u16string path = PathOf(machine, &skin);
-            more(game, u"m_PawnHitZonesData").Get<ScriptName>(u"SkeletalMeshResource") = name(u"SkeletalMesh'other.thing'");
-            machine.Tell(wounds, u"Initialize");
-            Expect(in(wounds, u"RTResource") != picture, "others are described");
-            more(game, u"m_PawnHitZonesData").Get<ScriptName>(u"SkeletalMeshResource") = name((u"skeletalmesh'" + path + u"'").c_str());
-            Expect(fails([&] { machine.Tell(wounds, u"Initialize"); }, "the wounds of somebody new"), "somebody described");
-            in(*p.info, u"Game") = nullptr, machine.Tell(wounds, u"Initialize");
-            Expect(!yes(wounds, u"DataInitialized"), "without a game nobody is");
         }
 
         void Trees()

@@ -316,7 +316,7 @@ namespace Native
         return false;
     }
 
-    ScriptObject* LayOut(ScriptMachine& m, EngineState& state, ScriptObject& creater, ScriptObject& item, const Vector& at, const Rotator& turned, bool anywhere)
+    ScriptObject* LayOut(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject& item, const Vector& at, const Rotator& turned, bool anywhere, float far_away)
     {
         ScriptObject* const made = MakeActor(m, state, Persons::ClassObject(m, m.Program().Find(kPickup)), nullptr, {}, at, turned, nullptr, anywhere, nullptr);
         if (!made)
@@ -324,12 +324,12 @@ namespace Native
         ScriptObject& pickup = *made;
         ScriptObject &mesh = Part(m, item, u"m_Mesh"), &definition = Part(m, item, u"m_Definition");
         Field<ScriptObject*>(m, pickup, u"m_Item") = &item, Field<ScriptObject*>(m, item, u"m_Owner") = &pickup;
-        Field<ScriptObject*>(m, pickup, u"m_Creater") = &creater;
+        Field<ScriptObject*>(m, pickup, u"m_Creater") = creater;
         Field<uint8_t>(m, pickup, u"m_State") = 0;
         Field<bool>(m, pickup, u"m_Dynamic") = true, Field<bool>(m, pickup, u"m_LevelRemoved") = false;
         Field<bool>(m, pickup, u"m_Pickable") = !Is(m, item, u"SHGame.SHInventory_Weapon") || Inside(m, Part(m, item, u"m_WeaponSpec"), u"m_10Basic").Get<bool>(u"m_Pickable");
         AttachToActor(m, state, pickup, &mesh);
-        Field<float>(m, mesh, u"CachedMaxDrawDistance") = Inside(m, definition, u"m_ModelAssets").Get<float>(u"m_ZDrawDist");
+        Field<float>(m, mesh, u"CachedMaxDrawDistance") = far_away > 0.0f ? far_away : Inside(m, definition, u"m_ModelAssets").Get<float>(u"m_ZDrawDist");
         Field<bool>(m, mesh, u"bSyncActorLocationToRootRigidBody") = true;
         Field<uint8_t>(m, pickup, u"CollisionType") = 2;
         Field<ScriptObject*>(m, pickup, u"CollisionComponent") = &mesh;

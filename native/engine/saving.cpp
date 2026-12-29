@@ -76,14 +76,7 @@ namespace Native
             ScriptObject* const engine = As(m, state.engine, u"Engine.GameEngine");
             return engine ? std::optional(Inside(m, *engine, u"LastURL")) : std::nullopt;
         }
-        std::u16string Option(const Members& address, const std::u16string& name) // 8275E410, with what it is without one
-        {
-            const ScriptArray& options = address.Get<ScriptArray>(u"Op");
-            for (int32_t i = 0; i < options.count; i++)
-                if (const std::u16string& one = reinterpret_cast<const std::u16string*>(options.data)[i]; Folded(one.substr(0, name.size())) == name)
-                    return one.substr(name.size());
-            return address.Get<std::u16string>(u"Map");
-        }
+        std::u16string Option(const Members& address, const std::u16string& name) { return OptionOf(address, name).value_or(address.Get<std::u16string>(u"Map")); }
 
         // The saved games that the manager knows
         ScriptArray& Known(ScriptMachine& m, ScriptObject& manager, ScriptObject*& list)
@@ -148,16 +141,6 @@ namespace Native
         }
 
         // Function 380 of what draws over the game, 82AE3F20: the sign that the game is being saved
-        void ShowSaving(ScriptMachine& m, EngineState& state, bool shown)
-        {
-            ScriptObject* const screen = Notices(m, state);
-            if (!screen)
-                return;
-            ShowActivity(m, *screen, Field<ScriptName>(m, *screen, u"GameSavingTextID"), shown);
-            if (shown)
-                Field<int32_t>(m, *screen, u"GameSavedTimes")++;
-        }
-
         // ---- How far the player is ----
 
         using Lines = std::map<ScriptName, Members>;
@@ -253,30 +236,6 @@ namespace Native
             kGame = 4 // what belongs to no level
         };
 
-        // 82C65490. A part that is there already keeps its place.
-        void Put(ScriptMachine& m, EngineState& state, ScriptObject& manager, Part kind, const std::u16string& name, const std::u16string& name_short, const SaveWriter& bytes)
-        {
-            auto& parts = state.saved.parts;
-            auto part = std::ranges::find_if(parts, [&](const auto& one) { return one.kind == kind && Folded(one.name) == Folded(name); });
-            if (part == parts.end())
-                part = parts.insert(part, { kind, name, {} });
-            part->bytes = bytes.Bytes();
-
-            ScriptObject& list = Needed(m.Use(Field<ScriptObject*>(m, manager, u"Templist")));
-            ScriptArray& all = Field<ScriptArray>(m, list, u"List");
-            int32_t i = 0;
-            for (; i < all.count; i++)
-                if (const Members one = InList(m, list, u"List", all, i); one.Get<int32_t>(u"save_type") == kind && Folded(one.Get<std::u16string>(u"Path")) == Folded(name))
-                    break;
-            const bool is_new = i == all.count;
-            if (is_new)
-                InsertInArray(ElementOf(m, list, u"List"), all, i, 1);
-            const Members entry = InList(m, list, u"List", all, i);
-            if (is_new)
-                entry.Get<int32_t>(u"save_type") = kind, entry.Get<std::u16string>(u"Path") = name;
-            entry.Get<std::u16string>(u"ShortPath") = name_short, entry.Get<int32_t>(u"Size") = int32_t(bytes.Bytes().size());
-        }
-
         // 82A01F50: the levels around the player that are loaded, by the first of their name. The one that is always there is not among them.
         std::vector<std::u16string> LoadedLevels(ScriptMachine& m, EngineState& state)
         {
@@ -307,26 +266,15 @@ namespace Native
             const bool in_menu = address && Folded(address->Get<std::u16string>(u"Map")) == u"shmenu";
             SaveWriter levels, game;
             WriteLevels(m, state, levels);
-            Put(m, state, manager, kLevels, u"T_PART_VISIBILITY", u"T_PART_VISIBILITY", levels);
+            PutPart(m, state, manager, kLevels, u"T_PART_VISIBILITY", u"T_PART_VISIBILITY", levels.Bytes());
             state.saving = true;
             WriteGame(m, state, game);
-            Put(m, state, manager, kGame, u"T_TRANSIENT", u"T_TRANSIENT", game);
+            PutPart(m, state, manager, kGame, u"T_TRANSIENT", u"T_TRANSIENT", game.Bytes());
             for (const std::u16string& name : LoadedLevels(m, state))
             {
                 if (HasThings(m, state, name) && !in_menu)
-                {
-                    const std::u16string own = NewSaveName(state);
-                    SaveWriter things;
-                    WriteThings(m, state, name, things);
-                    Put(m, state, manager, kThings, u"T_R_" + Capitals(name), own, things);
-                }
-                if (const std::vector<ScriptObject*> events = KeptValues(m, state, name); !events.empty())
-                {
-                    const std::u16string own = NewSaveName(state);
-                    SaveWriter values;
-                    WriteValues(m, events, values);
-                    Put(m, state, manager, kValues, u"T_V_" + Capitals(name), own, values);
-                }
+                    KeepThings(m, state, manager, name);
+                KeepValues(m, state, manager, name);
             }
             state.saving = false;
         }
@@ -382,6 +330,73 @@ namespace Native
             Field<float>(m, manager, u"SaveIconTimeToHide") = !(shown > 1.0f) ? 1.0f - shown : !(shown > 3.0f) ? 3.0f - shown : 0.0f;
         }
     }
+
+    void ShowSaving(ScriptMachine& m, EngineState& state, bool shown)
+    {
+        ScriptObject* const screen = Notices(m, state);
+        if (!screen)
+            return;
+        ShowActivity(m, *screen, Field<ScriptName>(m, *screen, u"GameSavingTextID"), shown);
+        if (shown)
+            Field<int32_t>(m, *screen, u"GameSavedTimes")++;
+    }
+
+    // 82C65490. A part that is there already keeps its place.
+    void PutPart(ScriptMachine& m, EngineState& state, ScriptObject& manager, int32_t kind, const std::u16string& name, const std::u16string& name_short, std::span<const std::byte> bytes)
+    {
+        auto& parts = state.saved.parts;
+        auto part = std::ranges::find_if(parts, [&](const auto& one) { return one.kind == kind && Folded(one.name) == Folded(name); });
+        if (part == parts.end())
+            part = parts.insert(part, { kind, name, {} });
+        part->bytes.assign(bytes.begin(), bytes.end());
+
+        ScriptObject& list = Needed(m.Use(Field<ScriptObject*>(m, manager, u"Templist")));
+        ScriptArray& all = Field<ScriptArray>(m, list, u"List");
+        int32_t i = 0;
+        for (; i < all.count; i++)
+            if (const Members one = InList(m, list, u"List", all, i); one.Get<int32_t>(u"save_type") == kind && Folded(one.Get<std::u16string>(u"Path")) == Folded(name))
+                break;
+        const bool is_new = i == all.count;
+        if (is_new)
+            InsertInArray(ElementOf(m, list, u"List"), all, i, 1);
+        const Members entry = InList(m, list, u"List", all, i);
+        if (is_new)
+            entry.Get<int32_t>(u"save_type") = kind, entry.Get<std::u16string>(u"Path") = name;
+        entry.Get<std::u16string>(u"ShortPath") = name_short, entry.Get<int32_t>(u"Size") = int32_t(bytes.size());
+    }
+
+    std::optional<std::u16string> OptionOf(const Members& address, const std::u16string& name)
+    {
+        const ScriptArray& options = address.Get<ScriptArray>(u"Op");
+        for (int32_t i = 0; i < options.count; i++)
+            if (const std::u16string& one = reinterpret_cast<const std::u16string*>(options.data)[i]; Folded(one.substr(0, name.size())) == name)
+                return one.substr(name.size());
+        return std::nullopt;
+    }
+
+    std::u16string LevelPart(bool values, const std::u16string& package) { return (values ? u"T_V_" : u"T_R_") + Capitals(package); }
+
+    void KeepThings(ScriptMachine& m, EngineState& state, ScriptObject& manager, const std::u16string& package)
+    {
+        const std::u16string own = NewSaveName(state);
+        SaveWriter things;
+        WriteThings(m, state, package, things);
+        PutPart(m, state, manager, kThings, LevelPart(false, package), own, things.Bytes());
+    }
+
+    bool KeepValues(ScriptMachine& m, EngineState& state, ScriptObject& manager, const std::u16string& package)
+    {
+        const std::vector<ScriptObject*> events = KeptValues(m, state, package);
+        if (events.empty())
+            return false;
+        const std::u16string own = NewSaveName(state);
+        SaveWriter values;
+        WriteValues(m, events, values);
+        PutPart(m, state, manager, kValues, LevelPart(true, package), own, values.Bytes());
+        return true;
+    }
+
+    void KeepLastDetails(ScriptMachine& m, ScriptObject& manager, ScriptObject& details) { Refer(m, manager, u"LastSaveDetails", &details); }
 
     ScriptObject* SaveManager(ScriptMachine& m, EngineState& state)
     {

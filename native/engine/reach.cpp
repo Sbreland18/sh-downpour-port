@@ -397,6 +397,23 @@ namespace Native
         return ((uint64_t(bits[0]) << 32 | bits[1]) >> which & 1) != 0;
     }
 
+    void HintSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& game)
+    {
+        const bool shown = HintsWanted(m, state, game, false);
+        bool& other_way = Field<bool>(m, reach, u"m_UseAltSignalization");
+        if (other_way != shown)
+            return;
+        ScriptObject* const user = m.Use(Field<ScriptObject*>(m, reach, u"m_Pawn"));
+        if (!user)
+            throw ScriptError("hints for nobody");
+        ScriptObject& who = *user;
+        if (ScriptObject* const hints = HintsOf(m, who)) // 82B13EE0
+            RemoveRules(m, *hints);
+        other_way = !shown;
+        if (Inside(m, reach, u"m_Selected").Get<ScriptObject*>(u"m_Actor"))
+            ShowHints(m, reach, who);
+    }
+
     void UpdateReach(ScriptMachine& m, EngineState& state, ScriptObject& reach)
     {
         constexpr uint32_t kFights = 28;

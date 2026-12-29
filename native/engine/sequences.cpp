@@ -61,6 +61,17 @@ namespace Native
         {
             return state.levels.empty() || state.levels[0].actors.empty() ? nullptr : state.levels[0].actors[0];
         }
+
+        bool WorldWaits(ScriptMachine& m, const EngineState& state)
+        {
+            ScriptObject* info = WorldInfo(state);
+            if (!info)
+                return false;
+            constexpr uint8_t kClient = 3;
+            return (Field<ScriptObject*>(m, *info, u"Pauser") && Field<float>(m, *info, u"TimeSeconds") >= Field<float>(m, *info, u"PauseDelay")) ||
+                   (Field<bool>(m, *info, u"bRequestedBlockOnAsyncLoading") && Field<uint8_t>(m, *info, u"NetMode") == kClient) ||
+                   (state.engine && Is(m, *state.engine, u"Engine.GameEngine") && Field<bool>(m, *state.engine, u"bShouldCommitPendingMapChange"));
+        }
         float Now(ScriptMachine& m, EngineState& state)
         {
             ScriptObject* info = WorldInfo(state);

@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Native
@@ -139,6 +140,7 @@ namespace Native
     struct EngineState
     {
         ScriptObject* engine = nullptr;
+        std::optional<float> gamma; // of the screen, once the player has changed it. Client + 68
         std::vector<Level> levels; // the first is the persistent one
         std::vector<ScriptObject*> subsystems; // in the order in which the engine looks through them
         ScriptObject* current = nullptr; // the level that new actors go to, unless their owner is in another
@@ -198,7 +200,29 @@ namespace Native
             std::function<bool()> ready{};                                                         // whether there is somebody to save for, and room; without it there is
             std::function<void(const std::u16string& name, const std::vector<std::byte>&)> store{}; // keeps a file; without it nothing can be saved
             std::function<bool()> stored{};                                                        // whether that is done; without it at once
+
+            // And of one that is being loaded
+            std::function<void(const std::u16string& name)> fetch{};    // asks for a file, for TakeSavedGame; without it nothing can be loaded
+            std::function<void(const std::u16string& address)> go_to{}; // loads a map, once nothing is on its way in or out any more
+            std::function<void()> silence{};                            // stops all sounds
+            std::optional<std::vector<std::byte>> levels, game;         // the parts that are not read yet. -31875:-6976, -6964
+            std::vector<std::pair<ScriptName, int32_t>> returned;       // levels that have come back, and in how many frames their things are told. -31875:-6904
+            std::vector<ScriptName> present;                            // levels that are there. -31875:-6864
+            std::vector<std::u16string> areas;                          // the paths of those in which levels appear that are switched off. -31875:-6952
+            int32_t asks_for_levels_in = 0, goes_on_in = 0;             // frames until the next steps. 8379016C, 83790168
+            int32_t gives_up_in = 0;                                    // the same if the file is broken. 83790180
+            bool broken = false;                                        // it was, and that is long enough ago for the player to be told. 837ACBBC
+            bool changes_map = false;                                   // while the map is loaded nothing is kept of the old one. 83790188
+            bool sign_is_there = false;                                 // the sign that says so was shown before the old levels go. 83790150
+            bool check_achievements = false;                            // what was counted is as in a saved game. 837AB7D8
+            std::u16string next_map;                                    // which one is on its way, 837CDDE4
         } saved{};
+        // Films over the whole screen while something is loaded
+        struct
+        {
+            std::function<bool(const std::u16string& film)> show;                   // whether one plays then; a name that nobody knows changes nothing
+            std::function<bool(float after, bool to_the_end, bool at_once)> stop;   // whether one still plays
+        } loading_films{};
         std::function<void()> give_achievements; // before the game is saved: the player gets those that they have earned meanwhile
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
         ScriptObject* impacts = nullptr;   // SHGame.SHPhysEffectsManager: the sounds and sparks of things that fall and slide
@@ -224,6 +248,10 @@ namespace Native
         SoundMixer mixer;                  // and what it keeps besides
         std::vector<std::pair<std::u16string, ScriptObject*>> texts; // SHGame.LocalizedPackageInfo by name, in the order in which they are looked through
         std::u16string language = u"INT"; // the one they are in
+        struct Spot { float x, y, width, height; std::array<float, 4> colour; };
+        // Paints the wounds of somebody anew: black, and on it these spots, added up. Without it nobody sees them.
+        std::function<void(ScriptObject& picture, ScriptObject* spot, const std::vector<Spot>& spots)> paint_wounds;
+        bool healed = false; // whether the player of the next saved game that is loaded has all of their health, 0x837ABE7C
         std::function<bool(ScriptObject& film)> film_shows; // whether a film of the interface (GFxUI.GFxMoviePlayer) is open and can be seen; without it none can
         int32_t texts_on_the_way = 0; // how many of these are still being loaded
         // How the renderer showed a mesh with bones last: with which level of detail, and how large. Without it as if from near by and not at all.
@@ -252,6 +280,8 @@ namespace Native
         std::unordered_map<const ScriptObject*, std::map<ScriptName, std::u16string>> action_pictures;
         ScriptObject* followed = nullptr;  // the mark whose place says in which area the player is, if it isn't the player. 837AB3D4
         std::optional<float> map_time; // since the player's map was last brought up to date. 837D7720
+        bool levels_change = false; // which levels are wanted may be different from now on, World + 668
+        std::unordered_set<const ScriptObject*> levels_to_show; // that somebody waits to see, Level + 676
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
         LightList still_lights, moving_lights; // what does not belong to one light environment; the first never change
         std::unordered_map<const ScriptObject*, Surroundings> surroundings; // of a light environment

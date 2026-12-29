@@ -112,7 +112,6 @@ namespace
         const int32_t plane = t.Structure("Plane", { Real("X"), Real("Y"), Real("Z"), Real("W") }), matrix = t.Structure("Matrix", { Of("XPlane", plane), Of("YPlane", plane), Of("ZPlane", plane), Of("WPlane", plane) });
 
         // The game's own actor, and what it looks after
-        t.Class("SHGameInfo", actor, With({ One("m_AIManager", anything), One("MapWorker", anything) }, { "bConfigChanged" }, { "LastRealTickTime", "DeltaTime", "RealDeltaTime" }));
         t.Class("SHPostAsyncTicker", actor, {}), t.Class("SHPostUpdateTicker", actor, {});
         t.Class("SHPickup", actor, { Flag("m_Dynamic") }), t.Class("SHPickupFactory", actor, {});
         t.Class("SHPickupsManager", anything, With({ t.List("m_SpawnRecords", "StructProperty", t.Structure("SpawnRecord", { One("m_Factory", anything), Real("m_Time") })), t.Things("m_RemovedLevels") }, {}, { "m_TimeToSpawnAttempt", "m_TimeToGroundCheck" }));
@@ -168,7 +167,11 @@ namespace
         const Builder::Class wet = build.AddClass("WetCamera", m.Import("Engine", "Camera"), eye);
         m.PutName(m.Data(wet.defaults), "None");
         const int32_t camera = m.Add("Class", "SHPlayerCamera", 0);
-        std::vector<Member> none;
+        std::vector<Member> none, heard{ Flag("Heard") };
+        const Builder::Class hears = build.AddClass("Hears", actor, heard); // the function needs the number of this
+        m.PutName(m.Data(hears.defaults), "None");
+        with_function("SHGameInfo", hears.object, With({ One("m_AIManager", anything), One("MapWorker", anything) }, { "bConfigChanged" }, { "LastRealTickTime", "DeltaTime", "RealDeltaTime" }), "CallConfigChangedDelegates", kDefined, {},
+                      [&](Code& c, const std::vector<Member>&) { c.Do(Op::LetBool).Do(Op::BoolVariable).Variable(Op::InstanceVariable, heard[0].object).Do(Op::True).Do(Op::Return).Do(Op::Nothing); });
         std::vector<std::pair<const char*, int32_t>> functions{ { "GetTouchingSHWaterVolume", build.Add(camera, "GetTouchingSHWaterVolume", 0, kDefined, { result(One("ReturnValue", anything)) }, [&](Code& c, const std::vector<Member>&) { c.Do(Op::Return).Variable(Op::InstanceVariable, eye[0].object); }).object } };
         m.PutName(m.Data(build.AddClass("SHPlayerCamera", wet.object, none, functions, 0, "None", camera).defaults), "None");
         return m.Finish();
@@ -307,8 +310,11 @@ int main()
         put(noises, u"m_Records", { nullptr });
         Expect(refused([&] { turn(game, 0.5f); }), "sounds of what falls are not there yet");
         list(noises, u"m_Records").count = 0, yes(game, u"bConfigChanged") = true;
-        Expect(refused([&] { turn(game, 0.5f); }), "nor are changed settings");
-        yes(game, u"bConfigChanged") = false, in(game, u"m_AIManager") = &thing;
+        turn(game, 0.5f);
+        const bool once = yes(game, u"Heard") && !yes(game, u"bConfigChanged");
+        yes(game, u"Heard") = false, turn(game, 0.5f);
+        Expect(once && !yes(game, u"Heard"), "whoever wants to know hears once that settings changed");
+        in(game, u"m_AIManager") = &thing;
         bool thought = false;
         try
         {

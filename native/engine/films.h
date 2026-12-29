@@ -19,6 +19,9 @@ namespace Native::Steps
     // Where the animations of a group (some of its Engine.InterpTrackAnimControl) have a bone at a moment, as the one that carries it sees it. False if there is none for it. 82BE2660
     bool BoneInFilm(ScriptMachine& m, const std::vector<ScriptObject*>& tracks, float time, ScriptName bone, bool raw, BoneAtom& at);
 
+    // 826D78D0: the variables of an event graph with a name, each once; `everywhere` also of the graphs in it
+    void VariablesNamed(ScriptMachine& m, ScriptObject& graph, ScriptName name, bool everywhere, std::vector<ScriptObject*>& found);
+
     // The points of a camera's path (SHGame.InterpTrackCameraPath); for a number that has none, zero.
     int32_t CameraPoints(ScriptMachine& m, ScriptObject& track);                       // 825E6428
     float CameraPointTime(ScriptMachine& m, ScriptObject& track, int32_t i);           // 82B432B0

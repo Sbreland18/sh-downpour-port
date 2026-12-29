@@ -2,6 +2,7 @@
 
 #include "weather.h"
 
+#include "player_settings.h"
 #include "graded_sounds.h"
 #include "lightning.h"
 #include "passing.h"
@@ -10,6 +11,7 @@
 
 #include <array>
 #include <cmath>
+#include <ranges>
 
 namespace Native
 {
@@ -198,5 +200,33 @@ namespace Native
     void RegisterEffects(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"SHGame.SHSpecialEffectsManager.Tick", [&state](NativeCall& call) { TickEffects(call.machine, state, *call.self, call.Get<float>(0)); });
+        // 82B8D040, function 432 (82C49EF0): how the picture is made for a screen that shows depth, by setting 49. This version has no such pictures.
+        machine.Register(u"SHGame.SHSpecialEffectsManager.Set3DMode", [&state](NativeCall& call) {
+            ScriptObject* const game = call.machine.Use(call.Get<ScriptObject*>(0));
+            if (!PicturesOnScreen(call.machine, state))
+                return;
+            if (!game || !Steps::Is(call.machine, *game, u"SHGame.SHGameInfo")) // whom the original asks for it
+                throw ScriptError("settings without a game");
+            if (uint8_t(PlayerSetting(call.machine, state, int32_t(Setting::Depth))) != 0) // otherwise as it is: function 324 of the pictures over the screen (82A10E20) does nothing
+                throw NotWritten("a picture for a screen that shows depth");
+        });
+        // 82B8D0D0, function 436 (82C49F68): how much depth, by setting 57; kept for when there is a screen for it
+        machine.Register(u"SHGame.SHSpecialEffectsManager.SetMaximumStereoscopy", [&state](NativeCall& call) {
+            ScriptMachine& m = call.machine;
+            ScriptObject* const pictures = PicturesOnScreen(m, state);
+            if (!pictures)
+                return;
+            ScriptObject* const game = m.Use(call.Get<ScriptObject*>(0));
+            if (!game || !Steps::Is(m, *game, u"SHGame.SHGameInfo"))
+                throw ScriptError("settings without a game");
+            const float depth = PlayerFraction(m, SettingsOfPlayer(m, state), int32_t(Setting::EyeSeparation));
+            ScriptObject* const all = m.Use(Field<ScriptObject*>(m, *pictures, u"GlobalPostProcessChain")); // function 328, 82A113A8
+            if (!all)
+                return;
+            Field<float>(m, *pictures, u"MaximumStereoscopy") = depth;
+            for (const ScriptArray& effects = Field<ScriptArray>(m, *all, u"Effects"); const int32_t i : std::views::iota(0, effects.count))
+                if (ScriptObject* const one = Steps::As(m, Steps::At(effects, i), u"Engine.DepthSimulationPostProcess"))
+                    Field<float>(m, *one, u"MaxStereoscopy") = depth; // function 316, 823B8180
+        });
     }
 }

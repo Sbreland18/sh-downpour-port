@@ -11,8 +11,8 @@ namespace Native
     bool FindFreePlace(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& item, Vector& at, Rotator& turned);
 
     // 82AF7B28 and 82C330A0: the pickup around a thing. Null if there is no room for it; `anywhere`: that does not matter.
-    // `anywhere` or not, it lies still until LetFall or LetFly.
-    ScriptObject* LayOut(ScriptMachine& m, EngineState& state, ScriptObject& creater, ScriptObject& item, const Vector& at, const Rotator& turned, bool anywhere);
+    // `far_away`: how far it can be seen, if not as its definition says. `anywhere` or not, it lies still until LetFall or LetFly.
+    ScriptObject* LayOut(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject& item, const Vector& at, const Rotator& turned, bool anywhere, float far_away = 0.0f);
     void LetFall(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin, float fast_for = -1.0f); // 82C33578. So long it looks for others along its way
     void LetFly(ScriptMachine& m, EngineState& state, ScriptObject& pickup, const Vector& velocity, const Vector& spin);  // 82C33628: thrown, so that it hits persons too
 

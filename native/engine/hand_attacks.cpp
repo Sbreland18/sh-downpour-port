@@ -190,7 +190,7 @@ namespace Native
             const Vector& of_hand = Field<Vector>(m, *moves, u"CurrAngVel");
             spin = { of_hand.x * 0.08f, of_hand.y * 0.08f, of_hand.z * 0.08f };
         }
-        if (ScriptObject* const pickup = LayOut(m, state, person, *weapon, from, lies.ToRotator(), true))
+        if (ScriptObject* const pickup = LayOut(m, state, &person, *weapon, from, lies.ToRotator(), true))
             LetFly(m, state, *pickup, { way.x * speed, way.y * speed, way.z * speed }, spin);
         TellOfWeapon(m, state, person, 4, false, nullptr, 0);
     }

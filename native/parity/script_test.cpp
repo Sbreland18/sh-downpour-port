@@ -53,6 +53,8 @@
 #include "weather.h"
 #include "map_marks.h"
 #include "notices.h"
+#include "loading.h"
+#include "loading_game.h"
 #include "saved_games.h"
 #include "saving.h"
 #include "sha1.h"
@@ -97,6 +99,15 @@ extern "C" void __imp__sub_82374580(PPCContext& ctx, uint8_t* base); // StaticAl
 extern "C" void __imp__sub_8236C428(PPCContext& ctx, uint8_t* base); // UObject::InitExecution
 extern "C" void __imp__sub_826C4F60(PPCContext& ctx, uint8_t* base); // AActor::ProcessState
 extern "C" void __imp__sub_831090C8(PPCContext& ctx, uint8_t* base); // NxActor::moveGlobalPose
+extern "C" void __imp__sub_82B647A0(PPCContext& ctx, uint8_t* base); // SHGameEngine: loads a map
+extern "C" void __imp__sub_827640A8(PPCContext& ctx, uint8_t* base); // the world: levels come and go
+extern "C" void __imp__sub_82317090(PPCContext& ctx, uint8_t* base); // waits until everything is loaded
+extern "C" void __imp__sub_82764A08(PPCContext& ctx, uint8_t* base); // whether some are still on their way out
+extern "C" void __imp__sub_8250AD70(PPCContext& ctx, uint8_t* base); // the audio device: stops all sounds
+extern "C" void __imp__sub_82A08370(PPCContext& ctx, uint8_t* base); // what shows films over the whole screen: begins one
+extern "C" void __imp__sub_82A08830(PPCContext& ctx, uint8_t* base); // ends it
+extern "C" void __imp__sub_82A082B0(PPCContext& ctx, uint8_t* base); // whether one of a kind plays
+extern "C" void __imp__sub_82A096C0(PPCContext& ctx, uint8_t* base); // whether one plays
 extern "C" void __imp__sub_82759900(PPCContext& ctx, uint8_t* base); // adds a force to a body
 extern "C" void __imp__sub_82770728(PPCContext& ctx, uint8_t* base); // the same, unless it sleeps
 
@@ -224,6 +235,13 @@ PPC_FUNC(sub_82FE61C8) { (void)base; ctx.r3.u64 = Allocate(ctx.r3.u32); } // mal
 PPC_FUNC(sub_82FE6168) { (void)ctx, (void)base; }
 PPC_FUNC(sub_82356AC0) { (void)base, g_warnings++, g_warned_from = uint32_t(ctx.lr); }
 PPC_FUNC(sub_82356B70) { (void)base, g_warnings++, g_warned_from = uint32_t(ctx.lr); }
+// Loading a package, and the rest of one. No files are read here: all that the game has loaded is there already, as in the native game.
+PPC_FUNC(sub_823738C0)
+{
+    ctx.r3.u64 = ctx.r4.u32;
+    sub_82372668(ctx, base);
+}
+PPC_FUNC(sub_82326338) { (void)ctx, (void)base; }
 PPC_FUNC(sub_829C6860)
 {
     (void)base;
@@ -280,6 +298,106 @@ PPC_FUNC(sub_82A60380) // the end of a file that is written: its list of bytes i
     const uint32_t file = ctx.r3.u32, list = Read32(file + 144);
     const uint8_t* const from = base + Read32(list);
     g_written.push_back({ file + 128, Read32(file + 148), { from, from + Read32(list + 4) } });
+}
+// Loading a map, and what is on its way in and out before: nothing is loaded, only noted (RunLevels)
+namespace
+{
+    bool g_no_maps = false;
+    struct
+    {
+        std::vector<std::u16string> map; // and which chapter
+        bool silent = false;
+    } g_asked;
+    std::u16string TextAt(uint32_t at)
+    {
+        std::u16string text;
+        for (uint32_t i = 0; i + 1 < Read32(at + 4); i++)
+            text += char16_t(GuestMemory::Read16(Read32(at) + 2 * i));
+        return text;
+    }
+}
+PPC_FUNC(sub_82B647A0)
+{
+    if (!g_no_maps)
+        return __imp__sub_82B647A0(ctx, base);
+    const uint32_t address = ctx.r4.u32;
+    g_asked.map = { TextAt(address + 28) };
+    for (uint32_t i = 0; i < Read32(address + 44); i++)
+        g_asked.map.push_back(TextAt(Read32(address + 40) + 12 * i));
+    ctx.r3.u64 = 1;
+}
+PPC_FUNC(sub_827640A8)
+{
+    if (!g_no_maps)
+        __imp__sub_827640A8(ctx, base);
+}
+PPC_FUNC(sub_82317090)
+{
+    if (!g_no_maps)
+        __imp__sub_82317090(ctx, base);
+}
+PPC_FUNC(sub_82764A08)
+{
+    if (!g_no_maps)
+        return __imp__sub_82764A08(ctx, base);
+    ctx.r3.u64 = 0;
+}
+PPC_FUNC(sub_8250AD70)
+{
+    if (!g_no_maps)
+        return __imp__sub_8250AD70(ctx, base);
+    g_asked.silent = true;
+}
+// Films while something is loaded: none is shown, only noted. One whose name nobody knows changes nothing.
+namespace
+{
+    struct LoadingFilms
+    {
+        std::vector<std::u16string> known, shown;
+        std::vector<std::tuple<float, bool, bool>> ended;
+        bool plays = false, go_on = false; // whether it still plays after it was told to end
+        bool Show(const std::u16string& film)
+        {
+            shown.push_back(film);
+            return plays |= std::find(known.begin(), known.end(), film) != known.end();
+        }
+        bool End(float after, bool to_the_end, bool at_once)
+        {
+            const bool did = plays;
+            ended.push_back({ after, to_the_end, at_once });
+            plays &= go_on;
+            return did && plays;
+        }
+        bool operator==(const LoadingFilms&) const = default;
+    } g_films;
+    bool g_no_films = false;
+}
+PPC_FUNC(sub_82A08370)
+{
+    if (!g_no_films)
+        return __imp__sub_82A08370(ctx, base);
+    std::u16string film;
+    for (uint32_t at = ctx.r5.u32; GuestMemory::Read16(at); at += 2)
+        film += char16_t(GuestMemory::Read16(at));
+    g_films.Show(film);
+}
+PPC_FUNC(sub_82A08830)
+{
+    if (!g_no_films)
+        return __imp__sub_82A08830(ctx, base);
+    g_films.End(float(ctx.f1.f64), ctx.r5.u32 != 0, ctx.r6.u32 != 0);
+}
+PPC_FUNC(sub_82A082B0)
+{
+    if (!g_no_films)
+        return __imp__sub_82A082B0(ctx, base);
+    ctx.r3.u64 = g_films.plays;
+}
+PPC_FUNC(sub_82A096C0)
+{
+    if (!g_no_films)
+        return __imp__sub_82A096C0(ctx, base);
+    ctx.r3.u64 = g_films.plays;
 }
 PPC_FUNC(sub_82FE5058) { (void)base; ctx.r3.s64 = g_guest_random.Next(); }
 
@@ -449,7 +567,7 @@ namespace
                 m_shown = 0;
                 uint32_t good = 0, bad = 0;
                 std::string why;
-                const uint32_t rounds = f.parameters.empty() && !(f.IsNative() && (name.starts_with("SHGame.Door.") || name.starts_with("SHGame.SHPickupFactory."))) ? std::min(uint32_t(selves.size()), m_rounds) : f.IsNative() ? m_rounds * 10 : m_rounds;
+                const uint32_t rounds = f.parameters.empty() && !(f.IsNative() && (name.starts_with("SHGame.Door.") || name.starts_with("SHGame.SHPickupFactory.") || name.starts_with("SHGame.SHPawnHitEffectBase."))) ? std::min(uint32_t(selves.size()), m_rounds) : f.IsNative() ? m_rounds * 10 : m_rounds;
                 for (uint32_t i = 0; i < rounds; i++)
                 {
                     g_runs++;
@@ -503,6 +621,10 @@ namespace
                 RunSaves(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "saved") && mine())
                 RunSavedGames(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "loads") && mine())
+                RunLoads(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "levels") && mine())
+                RunLevels(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "marks") && mine())
                 RunMarks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sequence") && mine())
@@ -1974,6 +2096,8 @@ namespace
                 g.offset = Read32(g.property + 84);
                 g.element_size = Read32(g.property + 68);
                 g.mask = v.type == VariableType::Bool ? Read32(g.property + 116) : 0;
+                if (g.mask && m_program.Path(v.id) == u"SHGame.SHPawnHitEffectBase.UsedHits.UsedHits") // the original writes 1 into this list, and asks for anything but zero
+                    g.mask = 1;
             }
             return g;
         }
@@ -2237,6 +2361,18 @@ namespace
         // The console's vector unit has no numbers below 1.2e-38: they become zero, and the native code keeps them. What they add to others
         // is the only difference that is let through, and only where the original works with vectors.
         std::unordered_map<uint64_t, std::u16string> m_paths; // making one takes longer than comparing two values
+        // For what a saved game says. The path of what no package has and the native side knows nothing of is written with dots only.
+        std::u16string SavedPath(ScriptObject* o)
+        {
+            try
+            {
+                return Native::PathOf(m_machine, o);
+            }
+            catch (const Native::NotWritten&)
+            {
+                return o->path;
+            }
+        }
         const std::u16string& PathOf(Native::DefinitionId id)
         {
             const auto [it, made] = m_paths.try_emplace(uint64_t(id.package) << 32 | uint32_t(id.object));
@@ -2460,7 +2596,7 @@ namespace
                     if ((o->state != nullptr) == with_state && selves.size() < 31)
                         selves.push_back(o);
             // One object of every class with settings, made or default, in any order.
-            if (m_program.Name(function).ends_with(u"SaveConfig"))
+            if (m_program.Name(function).ends_with(u"SaveConfig") && m_program.Name(function) != u"SHSaveConfig")
             {
                 std::map<Native::DefinitionId, ScriptObject*> by_class;
                 const auto stands_in = [&](const ScriptObject* o) { // its class is the original's alone, and has settings of its own
@@ -2708,6 +2844,8 @@ namespace
                                 t = t->parent;
                             As<ScriptObject*>(block.data + v.offset) = m_world.Refer(t->id.package, t->id.object);
                         }
+                        if (name == "SHGame.SHPawnHitEffectBase.Initialize") // how many scars
+                            As<int32_t>(block.data + v.offset) = int32_t(Pick(12)) - 2;
                         ScriptObject* const data = DataForSaving(name);
                         if ((name == "SHGame.Door.Save" || name == "SHGame.Door.Load") && Pick(8))
                         {
@@ -2737,9 +2875,18 @@ namespace
             }
 
             std::vector<Put> puts;
+            const bool is_map = name == "SHGame.SHMapWorker.Load" || name == "SHGame.SHMap.Load";
             const bool is_save = name.starts_with("SHGame.") && name.ends_with(".Save"), saving = round % 2 != 0;
+            if (name.starts_with("SHGame.SHPawnHitEffectBase.") && !m_world.IsClassDefault(self) && round % 5)
+                VaryWounds(self, puts);
             if (is_save && round % 5)
                 VarySaved(self, puts);
+            if (ScriptObject* const data = name.ends_with(".Load") ? DataForSaving(name) : nullptr; data && round % 5)
+            {
+                if (Pick(2))
+                    VarySaved(self, puts);
+                VaryLoaded(self, *data, puts);
+            }
             if (name.starts_with("SHGame.Door.") && !m_world.IsClassDefault(self) && round % 4)
                 VaryDoor(self, puts);
             if (const std::vector<ScriptObject*> places = name.starts_with("SHGame.SHPickupFactory.") && !m_world.IsClassDefault(self) && round % 4 ? PickupPlaces() : std::vector<ScriptObject*>{}; std::find(places.begin(), places.end(), &self) != places.end())
@@ -2769,10 +2916,10 @@ namespace
             }
 
             const auto native = [&] {
-                if (is_save)
+                if (is_save || is_map)
                 {
                     ScriptObject* const game = Native::GameOf(m_machine, m_engine);
-                    m_engine.map_contents = MapContentsFrom(game ? Native::Field<ScriptObject*>(m_machine, *game, u"MapWorker") : nullptr), m_engine.saving = saving;
+                    m_engine.map_contents = MapContentsFrom(game ? Native::Field<ScriptObject*>(m_machine, *game, u"MapWorker") : nullptr), m_engine.saving = is_save && saving;
                 }
                 PutNatively(puts);
                 if (pushed)
@@ -2780,7 +2927,9 @@ namespace
                 m_machine.Call(self, f, block.data, result ? result->data : nullptr, left_out);
             };
             const auto original = [&] {
-                if (is_save)
+                if (is_map)
+                    PutSavedInOriginal(puts);
+                else if (is_save)
                     PutSavedInOriginal(puts), Write32(kSaving, saving);
                 else
                     PutInOriginal(puts);
@@ -2788,6 +2937,17 @@ namespace
                 return failed ? failed : CallOriginal(self, f, outer, code, result_at);
             };
             const auto results = [&](const Check& check, const Differ& differ) {
+                if (is_map)
+                {
+                    ScriptObject* const game = Native::GameOf(m_machine, m_engine);
+                    auto here = m_engine.map_contents, there = MapContentsFrom(game ? Native::Field<ScriptObject*>(m_machine, *game, u"MapWorker") : nullptr);
+                    std::erase_if(here, [](const auto& one) { return one.second.empty(); });
+                    std::string text;
+                    for (const auto& [area, marks] : there)
+                        text += std::to_string(area[0]) + ":" + std::to_string(marks.size()) + " ";
+                    if (here != there)
+                        differ("the marks in the areas of the map", text, std::to_string(here.size()) + " areas");
+                }
                 if (f.result && ((name.starts_with("Engine.Actor.") && (name.ends_with("Trace") || name.ends_with("Component"))) || name.ends_with("Object")))
                     m_met[name] += Read32(result_at) != 0;
                 if (result && f.result->type == VariableType::Bool)
@@ -11239,6 +11399,33 @@ namespace
                         if (all.count)
                             As<int32_t>(member(groups, reinterpret_cast<std::byte*>(&all), 0, u"m_OLinksNum").second) = count - int32_t(Pick(3) == 0);
                     }
+                    LoadingFilms films;
+                    ScriptObject* const engine = m_engine.engine;
+                    const bool of_loading = op->type->id == kind(u"OurEngine.SeqAct_LoadingScreen") && engine && m_to_guest.contains(engine);
+                    if (of_loading)
+                    {
+                        const ObjectVariable& address = *variable(*engine->type, u"LastURL");
+                        std::byte* const at = put(*engine, address, false);
+                        As<std::u16string>(at + variable(*address.structure, u"Map")->offset) = Pick(6) ? u"SomeLevel" : u"";
+                        const ObjectVariable& options = *variable(*address.structure, u"Op");
+                        ScriptArray& all = As<ScriptArray>(at + options.offset);
+                        Native::ResizeArray(*options.element, all, int32_t(Pick(4)));
+                        for (int32_t i = 0; i < all.count; i++)
+                        {
+                            static constexpr const char16_t* kOptions[] = { u"chapter=2", u"Chapter=Two", u"chapter=", u"chapter", u"chapters=3", u"Name=chapter=4", u"" };
+                            reinterpret_cast<std::u16string*>(all.data)[i] = kOptions[Pick(uint32_t(std::size(kOptions)))];
+                        }
+                        for (const char16_t* name : { u"SomeLevel.2", u"SomeLevel.Two", u"SomeLevel", u"CommonLoader", u"" })
+                            if (Pick(2))
+                                films.known.push_back(name);
+                        films.plays = Pick(3) == 0, films.go_on = Pick(2) != 0;
+                        if (ScriptObject* const device = m_engine.audio; device && m_to_guest.contains(device)) // indoors or out, for a while
+                            for (const char16_t* name : { u"InteriorStartTime", u"InteriorEndTime", u"ExteriorEndTime", u"InteriorLPFEndTime", u"ExteriorLPFEndTime", u"InteriorVolumeInterp", u"InteriorLPFInterp", u"ExteriorVolumeInterp", u"ExteriorLPFInterp" })
+                            {
+                                const ObjectVariable& v = *variable(*device->type, name);
+                                choose(choose, v, put(*device, v, false), 0);
+                            }
+                    }
                     m_small_numbers = false;
                     const float seconds = round % 3 ? 0.033f : 0.6f;
                     const uint32_t again = Pick(6), input = Pick(4);
@@ -11264,6 +11451,9 @@ namespace
                         m_engine.cameras.clear();
                         m_machine.Use(op), m_machine.Use(graph), m_machine.Use(info);
                         PutNatively(puts);
+                        if (of_loading) // sounds are quieter than they are meant to be
+                            for (auto& [name, sound] : m_engine.mixer.now)
+                                sound.volume = 0.25f;
                         const auto list = [&](const char16_t* name) -> std::pair<const ObjectVariable&, ScriptArray&> {
                             const ObjectVariable& v = *variable(*graph->type, name);
                             return { *v.element, As<ScriptArray>(graph->data + v.offset) };
@@ -11286,9 +11476,20 @@ namespace
                         WorkGadgetNatively(work, *info);
                         WorkWeatherNatively(weather, *op, *info, *graph);
                     };
+                    LoadingFilms own = films;
+                    g_films = films, g_no_films = of_loading;
+                    m_engine.loading_films.show = [&own](const std::u16string& film) { return own.Show(film); };
+                    m_engine.loading_films.stop = [&own](float after, bool to_the_end, bool at_once) { return own.End(after, to_the_end, at_once); };
                     const auto original = [&] {
                         const uint32_t at = m_to_guest.at(op), g = m_to_guest.at(graph), time = m_to_guest.at(info) + 916, next = Allocate(64);
                         PutInOriginal(puts);
+                        if (of_loading && m_engine.audio && m_to_guest.contains(m_engine.audio))
+                        {
+                            const uint32_t now = m_to_guest.at(m_engine.audio) + 332, bits = Read32(now + 28) ? Read32(now + 28) : now + 12;
+                            for (uint32_t i = 0; i < Read32(now + 4); i++)
+                                if (Read32(bits + 4 * (i / 32)) >> (i % 32) & 1)
+                                    Write32(Read32(now) + 44 * i + 8, 0x3E800000);
+                        }
                         if (ScriptObject* const lens = !wet ? nullptr : m_world.Find(u"OurEngine.Default__WetLensPostProcessEffect"); lens && m_to_guest.contains(lens))
                             if (const uint32_t picture = Read32(m_to_guest.at(lens) + 104)) // no thread draws here that the original could wait for (82A14B68)
                                 Write32(picture + 188, 0);
@@ -11344,8 +11545,12 @@ namespace
                     };
                     std::string why;
                     m_unset_four = u"SHGame.PlayerAnimCache.m_AnimSetRecords"; // in no order
-                    const int outcome = Both(cls, "round " + std::to_string(n), *op, round, why, native, original, [&](const Check&, const Differ& differ) { CompareAnimSets(differ); });
-                    m_unset_four = nullptr;
+                    const int outcome = Both(cls, "round " + std::to_string(n), *op, round, why, native, original, [&](const Check&, const Differ& differ) {
+                        CompareAnimSets(differ);
+                        if (g_films != own)
+                            differ("films over the whole screen", std::to_string(g_films.shown.size()) + " " + std::to_string(g_films.ended.size()), std::to_string(own.shown.size()) + " " + std::to_string(own.ended.size()));
+                    });
+                    m_unset_four = nullptr, g_no_films = false, m_engine.loading_films = {};
                     good += outcome == 1, bad += outcome == 0, left += outcome < 0;
                     if (outcome < 0)
                         reasons[why]++;

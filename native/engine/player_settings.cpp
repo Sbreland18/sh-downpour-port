@@ -67,16 +67,6 @@ namespace Native
             return true;
         }
 
-        // 82A5A578: a fraction among them; -1 if there is none
-        float PlayerFraction(ScriptMachine& m, ScriptObject* settings, int32_t which)
-        {
-            const std::optional<Place> place = settings ? Find(m, *settings, which) : std::nullopt; // 828FDBF8
-            if (!place || place->kind.Get<uint8_t>(u"MappingType") != kRaw)
-                return -1.0f;
-            const Members value = place->one.Inside(u"Data");
-            return value.Get<uint8_t>(u"Type") == kFraction ? std::bit_cast<float>(value.Get<int32_t>(u"Value1")) : 0.0f;
-        }
-
         // 82A64540, 82A64450: between a setting and the variable at a step's link
         void ExchangeByName(ScriptMachine& m, EngineState& state, ScriptObject& op, bool change)
         {
@@ -135,6 +125,15 @@ namespace Native
                 player = Field<ScriptObject*>(m, *one, u"Actor");
         ScriptObject* const controller = As(m, player, u"OurGameFramework.OurPlayerController");
         return controller ? m.Use(Field<ScriptObject*>(m, *controller, u"ProfileSettings")) : nullptr;
+    }
+
+    float PlayerFraction(ScriptMachine& m, ScriptObject* settings, int32_t which)
+    {
+        const std::optional<Place> place = settings ? Find(m, *settings, which) : std::nullopt; // 828FDBF8
+        if (!place || place->kind.Get<uint8_t>(u"MappingType") != kRaw)
+            return -1.0f;
+        const Members value = place->one.Inside(u"Data");
+        return value.Get<uint8_t>(u"Type") == kFraction ? std::bit_cast<float>(value.Get<int32_t>(u"Value1")) : 0.0f;
     }
 
     int32_t PlayerSetting(ScriptMachine& m, EngineState& state, int32_t which)
@@ -240,6 +239,7 @@ namespace Native
 
     void RegisterPlayerSettings(ScriptMachine& machine, EngineState& state)
     {
+        RegisterGameSettings(machine, state);
         machine.Register(u"OnlineSubsystemLive.OnlineSubsystemLive.WriteProfileSettings", [&state](NativeCall& call) {
             ScriptMachine& m = call.machine;
             const uint8_t user = call.Get<uint8_t>(0);

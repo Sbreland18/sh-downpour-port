@@ -516,18 +516,6 @@ namespace Native
             return *light;
         }
 
-        // 8260A848: whether the world waits, so that nothing else would work it out
-        bool Waits(ScriptMachine& m, const EngineState& state)
-        {
-            ScriptObject* info = Steps::WorldInfo(state);
-            if (!info)
-                return false;
-            constexpr uint8_t kClient = 3;
-            return (Field<ScriptObject*>(m, *info, u"Pauser") && Field<float>(m, *info, u"TimeSeconds") >= Field<float>(m, *info, u"PauseDelay")) ||
-                   (Field<bool>(m, *info, u"bRequestedBlockOnAsyncLoading") && Field<uint8_t>(m, *info, u"NetMode") == kClient) ||
-                   (state.engine && Is(m, *state.engine, u"Engine.GameEngine") && Field<bool>(m, *state.engine, u"bShouldCommitPendingMapChange"));
-        }
-
         Surroundings& Of(ScriptMachine& m, EngineState& state, ScriptObject& environment)
         {
             const auto [it, made] = state.surroundings.try_emplace(&environment); // 823DC640
@@ -886,14 +874,14 @@ namespace Native
         if (!Field<bool>(m, environment, u"bEnabled"))
             return;
         Surroundings& s = Of(m, state, environment);
-        if (Waits(m, state))
+        if (Steps::WorldWaits(m, state))
             RenewSurroundings(m, state, environment, s);
         MakeLights(m, state, environment, s, Field<ScriptObject*>(m, environment, u"AffectingDominantLight"), s.factor, true);
     }
 
     void MoveSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment)
     {
-        if (Field<bool>(m, environment, u"bEnabled") && Waits(m, state))
+        if (Field<bool>(m, environment, u"bEnabled") && Steps::WorldWaits(m, state))
             RenewSurroundings(m, state, environment, Of(m, state, environment));
     }
 

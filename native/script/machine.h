@@ -271,7 +271,7 @@ namespace Native
             if (!f)
                 throw ScriptError("no event " + std::string(name.begin(), name.end()));
             if (answers != (f->result != nullptr) || (answers && f->result->type != VariableType::Bool))
-                throw ScriptError("an event with another answer");
+                throw ScriptError("an event with another answer: " + std::string(name.begin(), name.end()));
             bool answer = false;
             Event(object, *f, [&](std::byte* block) {
                 size_t i = 0;
@@ -322,6 +322,9 @@ namespace Native
 
     // The path as the original writes it, with a colon where the inside of an object begins.
     std::u16string PathOf(ScriptMachine& machine, const ScriptObject* object);
+    // 8236FA18, 82372B78: the object at a path, in any letters, if it is of a class. It may be written with that class, as Class'Path'.
+    // `in_packages`: not those inside of other objects. A name alone is a package here; the original also finds anything else that is called so.
+    ScriptObject* FindObject(ScriptMachine& m, std::u16string path, ScriptObject* cls, bool in_packages);
 
     // settings_functions.cpp
     void RegisterSettingsFunctions(ScriptMachine& machine); // RegisterObjectFunctions calls it

@@ -22,5 +22,9 @@ namespace Native
     bool BringNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& op);  // and goes on: 82C724C8; whether it is done
     std::u16string ModelOfKind(ScriptMachine& m, uint8_t kind);                  // 82B935C0: SHTypes.EPawnType as the path of what it looks like
 
+    ScriptObject* BringSaved(ScriptMachine& m, EngineState& state, ScriptObject& data); // 82C240B0: somebody whom a saved game tells of appears
+    void LoadPerson(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& data);           // SHPawn.Load, 82C13E00
+    void SayThatThere(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t output); // 82C1F520: to everybody who waits for people to be there
+
     void RegisterNewcomers(ScriptMachine& machine, EngineState& state);
 }

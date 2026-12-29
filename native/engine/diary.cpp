@@ -216,6 +216,15 @@ namespace Native
         Finish(m, state, mysteries, open);
     }
 
+    void PrepareBooks(ScriptMachine& m, ScriptObject& shelf)
+    {
+        const ScriptArray& books = Field<ScriptArray>(m, shelf, u"Books");
+        for (int32_t i = 0; i < books.count; i++)
+            if (ScriptObject* const book = m.Use(At(books, i)))
+                if (ScriptObject* const looks = m.Use(Field<ScriptObject*>(m, *book, u"Scenery")); looks && (!Field<bool>(m, *looks, u"bInitialized") || !Field<ScriptObject*>(m, *looks, u"Components")))
+                    throw NotWritten("what a book looks like that was put away");
+    }
+
     bool ActivateDiaryStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
         const auto name = [&](const char16_t* called) { return Field<ScriptName>(m, op, called); };

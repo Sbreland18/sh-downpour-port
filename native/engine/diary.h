@@ -12,6 +12,9 @@ namespace Native
     void AddNote(ScriptMachine& m, EngineState& state, ScriptObject& notes, ScriptName note, bool notify, bool open);                                                  // 82AC82B8
     void AddMystery(ScriptMachine& m, EngineState& state, ScriptObject& mysteries, ScriptObject* film, const ScriptArray& tags, bool notify, bool open); // 82AD3950
 
+    // Whoever holds the books is loaded: what the books look like in their hands is there once more. 82AE8EF0 with 82ABA7E0
+    void PrepareBooks(ScriptMachine& m, ScriptObject& shelf);
+
     // SeqAct_AddTip, _AddMystery, _AddNote, _InsertMapToDiary, _SetDiaryEnabled and _Subtitle, by the original's function
     bool ActivateDiaryStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
 }

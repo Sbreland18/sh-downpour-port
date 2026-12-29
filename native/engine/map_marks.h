@@ -9,5 +9,6 @@ namespace Native
     void LeaveMap(ScriptMachine& m, EngineState& state, ScriptObject& mark); // 82ACDED0: before it leaves
     bool IsInside(ScriptMachine& m, ScriptObject& area, const Vector& place); // 82ACE4E0: whether a place is in the brush of a volume
     void SaveMaps(ScriptMachine& m, EngineState& state, ScriptObject& maps, ScriptObject& data); // function 296, 82AD10E0: into an SHGame.SHMapSaveData
+    void LoadMaps(ScriptMachine& m, EngineState& state, ScriptObject& maps, ScriptObject& data); // 82AD0960: out of one
     void RegisterMap(ScriptMachine& machine, EngineState& state);
 }

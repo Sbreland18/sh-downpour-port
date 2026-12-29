@@ -199,7 +199,7 @@ namespace Native
                 if (!item)
                     continue;
                 goes_on(*item);
-                ScriptObject* const pickup = LayOut(m, state, Needed(m.Use(Field<ScriptObject*>(m, weapon, u"m_Owner"))), *item, piece->at, piece->turned, true);
+                ScriptObject* const pickup = LayOut(m, state, &Needed(m.Use(Field<ScriptObject*>(m, weapon, u"m_Owner"))), *item, piece->at, piece->turned, true);
                 if (!pickup)
                     continue;
                 LetFall(m, state, *pickup, Bounces(piece->velocity, wear.way, 0.2f), {}, 1.0f);

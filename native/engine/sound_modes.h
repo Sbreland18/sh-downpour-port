@@ -43,6 +43,7 @@ namespace Native
 
     bool SetSoundMode(ScriptMachine& m, EngineState& state, ScriptName name);   // 8250A100; "Default" and "Default_OW" end all modes
     bool ClearSoundMode(ScriptMachine& m, EngineState& state, ScriptName name); // 8250A320
+    void RestartMixing(ScriptMachine& m, EngineState& state);                   // 82505CE0: every class at once as it is meant to be
     void MixClasses(ScriptMachine& m, EngineState& state);                      // 825090D8: `aimed` without what a mode changes
     void ApplyMode(ScriptMachine& m, EngineState& state);                       // 82509348: what the mode changes in `aimed`
     void RegisterSoundModes(ScriptMachine& machine, EngineState& state);

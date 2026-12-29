@@ -300,9 +300,9 @@ namespace Native
             tell(action);
             Append(m, person, u"m_NewActions", &action);
         }
-        void AsksToEquip(ScriptMachine& m, const EngineState& state, ScriptObject& person, const std::u16string& id) // 82BA29A8
+        void AsksToEquip(ScriptMachine& m, const EngineState& state, ScriptObject& person, const std::u16string& id, int32_t hand = 0) // 82BA29A8
         {
-            Asks(m, state, person, u"SHGame.PawnActionEquipInstant", [&](ScriptObject& a) { Field<std::u16string>(m, a, u"m_ItemName") = id, Field<int32_t>(m, a, u"m_AttachIndex") = 0; });
+            Asks(m, state, person, u"SHGame.PawnActionEquipInstant", [&](ScriptObject& a) { Field<std::u16string>(m, a, u"m_ItemName") = id, Field<int32_t>(m, a, u"m_AttachIndex") = hand; });
         }
 
         // 82AF4B58: something new in the bag. A player with nothing in the hand takes it at once
@@ -362,6 +362,45 @@ namespace Native
         }
     }
 
+    // Out of a SHGame.SHInventory.InventorySaveData. Null if it is not known, or of a kind that nobody carries around, as maps
+    ScriptObject* MakeSaved(ScriptMachine& m, EngineState& state, const Members& saved) // 82AFBD38
+    {
+        const auto named = [&](const char16_t* name, const char16_t* cls) {
+            return m.Use(FindObject(m, saved.Get<std::u16string>(name), ClassObject(m, m.Program().Find(cls)), false));
+        };
+        ScriptObject *const definition = named(u"m_ResCommon", u"SHGame.SHInventoryDef"), *const kind = named(u"m_ResSpecific", u"Core.Object");
+        if (!definition || (!kind && !saved.Get<std::u16string>(u"m_ResSpecific").empty()))
+            return nullptr;
+        ScriptObject* const cls = m.Use(saved.Get<ScriptObject*>(u"m_Class"));
+        const int32_t number = saved.Get<int32_t>(u"m_ItemData");
+        const auto exactly = [&](const char16_t* name) { return cls && cls->stored == m.Program().Find(name); };
+        const auto sort_of = [&](const char16_t* name) { return cls && m.Program().IsA(cls->stored, m.Program().Find(name)); };
+        ScriptObject* item = nullptr;
+        if (exactly(u"SHGame.SHInventory_Ammo"))
+            item = MakeCartridges(m, state, definition, As(m, kind, u"SHGame.SHInventoryDef_Ammo"));
+        else if (exactly(u"SHGame.SHInventory_Medikit"))
+            item = MakeMedicine(m, state, nullptr, definition, As(m, kind, u"SHGame.SHInventoryDef_Medikit"));
+        else if (exactly(u"SHGame.SHInventory_Puzzle"))
+            item = MakeThing(m, state, cls->stored, nullptr, definition);
+        else if (sort_of(u"SHGame.SHInventory_Weapon"))
+        {
+            item = &Needed(MakeWeapon(m, state, nullptr, definition, As(m, kind, u"SHGame.SHInventoryDef_WeaponSpec"), cls));
+            if (Shoots(m, *item))
+                Field<int32_t>(m, *item, u"m_Ammo") = number;
+        }
+        else if (sort_of(u"SHGame.SHInventory_Gadget"))
+        {
+            item = MakeGadget(m, state, nullptr, definition, cls);
+            if (item && saved.Get<bool>(u"m_Enabled"))
+                SwitchGadget(m, state, *item, true);
+            if (sort_of(u"SHGame.SHInventory_GadgetFlashUV"))
+                SetLightType(m, state, Needed(item), uint8_t(number));
+        }
+        if (item)
+            Field<int32_t>(m, *item, u"m_Flags") = saved.Get<int32_t>(u"m_Flags");
+        return item;
+    }
+
     // ---- The bag ----
 
     int32_t PlaceInBag(ScriptMachine& m, ScriptObject& bag, const std::u16string& id)
@@ -418,6 +457,80 @@ namespace Native
         }
         Field<int32_t>(m, item, u"m_Amount") = slot.Get<int32_t>(u"m_Amount"), Field<ScriptObject*>(m, item, u"m_Owner") = nullptr;
         RemoveFromArray(ElementOf(m, bag, kSlots), Field<ScriptArray>(m, bag, kSlots), at, 1);
+    }
+
+    // ---- What was saved ----
+
+    void EmptyBag(ScriptMachine& m, EngineState& state, ScriptObject& bag)
+    {
+        ScriptObject& person = Owner(m, Part(m, bag, u"m_Controller"));
+        const ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
+        for (int32_t i = 0; i < slots.count && IsPlayer(m, person); i++)
+            LetGoOfAnimations(m, state, IdOf(m, Needed(m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item")))));
+        for (int32_t i = slots.count; i-- > 0;)
+            if (i < slots.count)
+                TakeOutOfBag(m, state, bag, i, true);
+        Field<ScriptObject*>(m, bag, u"m_Hidden") = nullptr;
+    }
+
+    void FillBag(ScriptMachine& m, EngineState& state, ScriptObject& bag, ScriptObject* data)
+    {
+        EmptyBag(m, state, bag); // function 292
+        ScriptObject* const hands = m.Use(Field<ScriptObject*>(m, bag, u"m_Controller"));
+        if (!data || !Is(m, *data, u"SHGame.SHInventoryManagerSaveData") || !hands)
+            return;
+        ScriptObject& person = Owner(m, *hands);
+        ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
+        const ScriptArray& saved = Field<ScriptArray>(m, *data, kSlots);
+        for (int32_t i = 0; i < saved.count; i++)
+        {
+            const Members one = InList(m, *data, kSlots, saved, i);
+            ScriptObject* const item = MakeSaved(m, state, one);
+            if (!item)
+                continue; // the original notes in its log that it could not be made
+            ResizeArray(ElementOf(m, bag, kSlots), slots, slots.count + 1);
+            const Members slot = Slot(m, bag, slots.count - 1);
+            slot.Get<ScriptObject*>(u"m_Item") = item, slot.Get<int32_t>(u"m_Amount") = one.Get<int32_t>(u"m_Amount");
+            Field<ScriptObject*>(m, *item, u"m_Owner") = &person;
+            const bool worn = Holster(m, state, person, *item);
+            BecomesOwn(m, state, person, *item, false);
+            MoveItem(m, state, *item, Goes::Bag, -1, worn);
+        }
+        Field<bool>(m, bag, u"m_Sorted") = false;
+        if (const int32_t hidden = Field<int32_t>(m, *data, u"m_Hidden"); hidden != -1)
+            Field<ScriptObject*>(m, bag, u"m_Hidden") = hidden >= 0 && hidden < slots.count ? Slot(m, bag, hidden).Get<ScriptObject*>(u"m_Item") : nullptr;
+        if (!IsPlayer(m, person) || !state.animations)
+            return;
+        for (int32_t i = 0; i < slots.count; i++)
+            HoldAnimations(m, state, IdOf(m, *m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item"))), 2);
+        FindAnimations(m, state);
+    }
+
+    void FillHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject* data)
+    {
+        if (!data || !Is(m, *data, u"SHGame.SHInventoryControllerSaveData"))
+            return;
+        ScriptObject* const person = m.Use(Field<ScriptObject*>(m, hands, u"m_Pawn"));
+        for (int32_t i = 0; i < Field<ScriptArray>(m, hands, u"m_AttachPoints").count; i++)
+        {
+            const Members hand = Hand(m, hands, i);
+            ScriptObject* const item = m.Use(hand.Get<ScriptObject*>(u"m_Item"));
+            if (!item)
+                continue;
+            Loosen(m, state, Needed(person), Field<ScriptObject*>(m, *item, u"m_Mesh"));
+            Arms(m, state, hand, nullptr);
+            hand.Get<ScriptObject*>(u"m_Item") = hand.Get<ScriptObject*>(u"m_Weapon") = nullptr;
+        }
+        const ScriptArray& saved = Field<ScriptArray>(m, *data, u"m_ItemID");
+        for (int32_t i = saved.count; i-- > 0;)
+        {
+            const std::u16string& id = reinterpret_cast<const std::u16string*>(saved.data)[i];
+            if (id.empty())
+                continue;
+            ScriptObject& bag = Part(m, hands, u"m_InvManager");
+            if (const int32_t at = PlaceInBag(m, bag, id); at != -1) // otherwise the original notes in its log that it is not there
+                AsksToEquip(m, state, Needed(person), IdOf(m, Needed(m.Use(Slot(m, bag, at).Get<ScriptObject*>(u"m_Item")))), i);
+        }
     }
 
     int32_t PutCartridges(ScriptMachine& m, EngineState& state, ScriptObject& bag, uint8_t kind, int32_t count, bool tells)
@@ -685,7 +798,7 @@ namespace Native
             if (velocity.z > 100.0f)
                 velocity.z = -velocity.z;
         }
-        if (ScriptObject* const pickup = LayOut(m, state, person, *item, at, turned, false))
+        if (ScriptObject* const pickup = LayOut(m, state, &person, *item, at, turned, false))
             LetFall(m, state, *pickup, velocity, spin);
     }
 
@@ -713,7 +826,7 @@ namespace Native
             const Vector ahead = Ahead(turned), &own = Field<Vector>(m, person, u"Location");
             at = { own.x + ahead.x * 100.0f, own.y + ahead.y * 100.0f, own.z + ahead.z * 100.0f };
         }
-        if (ScriptObject* const pickup = LayOut(m, state, person, *item, at, turned, true))
+        if (ScriptObject* const pickup = LayOut(m, state, &person, *item, at, turned, true))
             LetFall(m, state, *pickup, {}, {});
         return true;
     }
@@ -727,7 +840,7 @@ namespace Native
             return false;
         Forget(m, state, hands, *item);
         LeaveBag(m, state, hands, *item);
-        if (ScriptObject* const pickup = LayOut(m, state, person, *item, at, turned, true))
+        if (ScriptObject* const pickup = LayOut(m, state, &person, *item, at, turned, true))
             LieDown(m, state, *pickup, falls ? Lying::Free : Lying::Still);
         return true;
     }

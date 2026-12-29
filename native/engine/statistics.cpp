@@ -346,6 +346,31 @@ namespace Native
     int32_t WholeStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name) { return WholeNumberOf(m, all, name); }
     void AddToWholeStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name, int32_t more) { AddWhole(m, all, name, more, true); }
 
+    void RecallStatistics(ScriptMachine& m, ScriptObject& all, ScriptObject& details)
+    {
+        const ScriptArray &names = Field<ScriptArray>(m, details, u"gamestats_keys"), &types = Field<ScriptArray>(m, details, u"gamestats_types"), &words = Field<ScriptArray>(m, details, u"gamestats_values");
+        if (types.count < names.count || words.count < names.count)
+            throw ScriptError("a statistic without its value");
+        ScriptArray &keys = Field<ScriptArray>(m, all, u"Keys"), &values = Field<ScriptArray>(m, all, u"Values");
+        ResizeArray(ElementOf(m, all, u"Keys"), keys, names.count);
+        ResizeArray(ElementOf(m, all, u"Values"), values, 0);
+        ResizeArray(ElementOf(m, all, u"Values"), values, names.count);
+        for (int32_t i = 0; i < names.count; i++)
+        {
+            reinterpret_cast<ScriptName*>(keys.data)[i] = m.NameFrom(reinterpret_cast<const std::u16string*>(names.data)[i]);
+            const std::u16string& text = reinterpret_cast<const std::u16string*>(words.data)[i];
+            const uint8_t type = uint8_t(reinterpret_cast<const int32_t*>(types.data)[i]);
+            const Members one = InList(m, all, u"Values", values, i); // 82B95DC8
+            one.Get<uint8_t>(u"Type") = type;
+            if (type == kInt)
+                one.Get<int32_t>(u"Int") = ParseInt(text);
+            else if (type == kFloat)
+                one.Get<float>(u"Float") = ParseFloat(text);
+            else if (type == kText)
+                one.Get<std::u16string>(u"String") = text;
+        }
+    }
+
     void KeepStatistics(ScriptMachine& m, ScriptObject& all, ScriptObject& details)
     {
         const ScriptArray &keys = Field<ScriptArray>(m, all, u"Keys"), &values = Field<ScriptArray>(m, all, u"Values");
