@@ -69,6 +69,7 @@
 #include "thinking.h"
 #include "mind_ends.h"
 #include "machine.h"
+#include "playback.h"
 #include "text.h"
 
 #include <ppc_recomp_shared.h>
@@ -162,6 +163,28 @@ namespace
 // The original's allocator, its warnings and its random numbers, for one thread and without anything to give back.
 namespace { std::vector<uint32_t> g_new_objects; } // that the original makes, in order
 extern "C" void __imp__sub_82869BC8(PPCContext&, uint8_t*);
+// What the films ask of the game (82982378), and what they tell it of their sounds (8298F8D8) and parts (8298F448)
+namespace { bool g_films_fake = false; std::vector<std::string> g_films_calls; std::function<std::string(uint32_t)> g_films_value; }
+extern "C" void __imp__sub_8298FB28(PPCContext& ctx, uint8_t* base); // GFxMoviePlayer.Start
+extern "C" void __imp__sub_82991210(PPCContext& ctx, uint8_t* base); // GetVariableNumber
+extern "C" void __imp__sub_82991318(PPCContext& ctx, uint8_t* base); // GetVariableString
+extern "C" void __imp__sub_82982378(PPCContext& ctx, uint8_t* base);
+extern "C" void __imp__sub_8298F8D8(PPCContext& ctx, uint8_t* base);
+extern "C" void __imp__sub_8298F448(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_82982378)
+{
+    if (!g_films_fake)
+        return __imp__sub_82982378(ctx, base);
+    std::string all;
+    for (uint32_t at = ctx.r5.u32; PPC_LOAD_U8(at); at++)
+        all.push_back(char(PPC_LOAD_U8(at)));
+    all += "(";
+    for (uint32_t i = 0; i < ctx.r7.u32; i++)
+        all += g_films_value(ctx.r6.u32 + 16 * i) + ", ";
+    g_films_calls.push_back(all);
+}
+PPC_FUNC(sub_8298F8D8) { if (!g_films_fake) __imp__sub_8298F8D8(ctx, base); }
+PPC_FUNC(sub_8298F448) { if (!g_films_fake) __imp__sub_8298F448(ctx, base); }
 PPC_FUNC(sub_82374580)
 {
     const size_t place = g_new_objects.size(); // before those that it makes for itself
@@ -682,6 +705,8 @@ namespace
                 RunLooseSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("views")) && mine())
                 RunViews(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.starts_with("films") && mine())
+                RunFilms(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sockets") && mine())
                 RunSockets(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("mindparts")) && mine())
@@ -5200,6 +5225,7 @@ namespace
 
 #include "particles_parity.inl"
 #include "saves_parity.inl"
+#include "films_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
         void RunLights(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
