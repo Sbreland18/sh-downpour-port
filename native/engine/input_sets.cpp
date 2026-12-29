@@ -421,6 +421,11 @@ namespace Native
 
     void RegisterInputSets(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"OurGameInput.InputLayer.SetEnabled", [](NativeCall& call) { SwitchLayer(call.machine, *call.self, call.Get<bool>(0), call.Get<ScriptObject*>(1)); });
+        machine.Register(u"OurGameInput.OurPlayerInput.IgnoreInput", [](NativeCall& call) { Field<bool>(call.machine, *call.self, u"bIgnoreInput") = call.Get<bool>(0); }); // 82A44A88
+        machine.Register(u"OurGameInput.OurPlayerInput.CanIgnoreInput", [](NativeCall& call) { // 82A45E98
+            call.Return(Field<bool>(call.machine, *call.self, u"bIgnoreInput") && !Field<bool>(call.machine, *call.self, u"bIsFlushing"));
+        });
         machine.Register(u"OurGameInput.OurInputController.ActivateInputLayer", [](NativeCall& call) { // 82A3D608
             call.Return(SwitchInputLayer(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<bool>(1), call.Get<ScriptObject*>(2)));
         });

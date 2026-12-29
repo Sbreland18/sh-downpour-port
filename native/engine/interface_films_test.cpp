@@ -282,6 +282,7 @@ int main()
             });
             machine.Register(u"SHGame.Listener.GivesPart", [&](NativeCall& c) { c.Return(part); }), machine.Register(u"SHGame.Listener.GivesOther", [&](NativeCall& c) { c.Return(&listener); });
             Expect(call(one, u"Start", false) && yes(one, u"bMovieIsOpen") && all.open.size() == 1 && all.loaded == all.open && all.layers[2] == all.open && all.focused == all.open, "a film is opened, and gets the keys");
+            Expect(!asked, "its scripts wait until it moves on"), AdvanceFilm(machine, state, one, 0.0f);
             Expect(asked == 1 && right, "it asks the scripts, who get what they expect");
             Expect(part && Steps::Is(machine, *part, u"GFxUI.GFxObject") && list(one, u"ObjectValues").count == 1 && film(one)->things.contains(part), "a part of the film is an object for them");
             const auto number = [&](const char16_t* way) { return PlaybackOf(machine, state, film(one)).Scripts().ToNumber(variable(one, way)); };

@@ -98,22 +98,18 @@ namespace Native
             PlaybackOf(m, state, film).SetView(film->place[2], film->place[3]);
         }
 
-        // 82986DA8
+        // 82986DA8. Its scripts wait until time first goes on.
         void Run(ScriptMachine& m, EngineState& state, const Film& film, ScriptObject* texture, bool plays)
         {
             Flash::Playback& play = PlaybackOf(m, state, film);
             film->plays = plays, film->texture = texture, film->active = film->shown = true;
             if (!texture)
             {
-                play.Advance(0);
                 Fit(m, state, film);
                 Add(m, state, film);
             }
             else
             {
-                const uint8_t mode = film->owner ? Field<uint8_t>(m, *film->owner, u"RenderTextureMode") : uint8_t(0);
-                if (mode == 1 || mode == 2)
-                    play.Advance(0);
                 film->place = { 0.0f, 0.0f, float(Field<int32_t>(m, *texture, u"SizeX")), float(Field<int32_t>(m, *texture, u"SizeY")) };
                 play.SetView(film->place[2], film->place[3]);
                 Insert(m, FilmsOf(state).on_textures, film);
@@ -195,9 +191,20 @@ namespace Native
             InterfaceFilm* const one = film.get();
             Flash::Host host;
             host.load = [&m, &state](const std::u16string& file, const std::shared_ptr<const Flash::Movie>& by) { return OtherMovie(m, state, file, by); };
-            host.font = [](const std::u16string& name, bool, bool) { return name.size() > 1 && name[0] == u'$' ? name.substr(1) : std::u16string(); };
-            if (const auto letters = MovieOf(m, state, m.World().Find(u"fonts_en.fonts_en")))
+            const auto texts = [&m](const char16_t* section) { return m.World().Settings() ? m.World().Settings()->Find(uR"(..\..\SHGame\Localization\INT\GFxUI.int)", section) : nullptr; };
+            // "$hydra" stands for the font that the texts name so: "hydra,Normal"
+            host.font = [fonts = texts(u"Fonts")](const std::u16string& name, bool, bool) {
+                if (name.size() < 2 || name[0] != u'$')
+                    return std::u16string();
+                const std::u16string* const font = fonts ? fonts->Find(name.substr(1)) : nullptr;
+                return font ? font->substr(0, font->find(u',')) : name.substr(1);
+            };
+            const SettingsSection* const library = texts(u"FontLib");
+            const std::u16string* const which = library ? library->Find(u"FontLib") : nullptr;
+            if (const auto letters = MovieOf(m, state, m.World().Find(which ? *which : u"fonts_en.fonts_en")))
                 host.fonts.push_back(letters);
+            else if (FilmsOf(state).letters)
+                host.fonts.push_back(FilmsOf(state).letters);
             host.random = [&random = FilmsOf(state).random] { return std::uniform_real_distribution<>()(random); }; // it has numbers of its own
             host.call = [&m, one](Flash::Playback&, const std::u16string& name, std::span<const Flash::Value> values) { return CallScripts(m, *one, name, values); };
             host.command = [](const std::u16string&, const std::u16string&) { throw NotWritten("a command of a film"); }; // 82982048
@@ -316,20 +323,11 @@ namespace Native
             return clouds;
         }
 
-        // 82ABD000: a part of a film's stage as one of the screen, from the upper left to the lower right corner
-        std::array<CloudPlace, 2> OnScreen(ScriptMachine& m, EngineState& state, ScriptObject& player, const std::array<float, 4>& edges)
+        std::array<CloudPlace, 2> PlaceOf(ScriptMachine& m, EngineState& state, ScriptObject& player, const std::array<float, 4>& edges)
         {
             const Film film = FilmsOf(state).Of(&player);
             const Flash::Box seen = film ? PlaybackOf(m, state, film).Visible() : Flash::Box(); // 82990548
-            const auto& screen = FilmsOf(state).screen;
-            if (!screen || !state.engine || !Field<ScriptObject*>(m, *state.engine, u"GameViewport"))
-                return {};
-            const auto [left, top, right, bottom] = edges;
-            const float width = seen.right - seen.left, height = seen.bottom - seen.top, across = 1.0f / width;
-            const float whole = (*screen)[1] * (width / (*screen)[0]), down = 1.0f / whole, above = (whole - height) * 0.5f;
-            const auto less = [](float a, float b) { return a - b >= 0.0f ? b : a; };
-            const auto more = [](float a, float b) { return a - b >= 0.0f ? a : b; };
-            return { CloudPlace{ less(left, right) * across, (less(top, bottom) + above) * down }, CloudPlace{ more(left, right) * across, (more(top, bottom) + above) * down } };
+            return OnScreen(m, state, edges, seen.right - seen.left, seen.bottom - seen.top);
         }
 
         // 82985700
@@ -372,7 +370,7 @@ namespace Native
         }
 
         // 829926A0 (function 288), 82AEBF80
-        void Advanced(ScriptMachine& m, EngineState& state, ScriptObject& player, float seconds)
+        void AdvancedBy(ScriptMachine& m, EngineState& state, ScriptObject& player, float seconds)
         {
             if (Is(m, player, u"SHGame.SHModalDialog"))
             {
@@ -580,7 +578,7 @@ namespace Native
                 const float seconds = float(film->time - before);
                 PlaybackOf(m, state, film).Advance(seconds);
                 if (film->owner)
-                    Advanced(m, state, *film->owner, seconds);
+                    AdvancedBy(m, state, *film->owner, seconds);
             }
     }
 
@@ -608,6 +606,28 @@ namespace Native
         if (Is(m, player, u"SHGame.SHMovie")) // function 408, 82ABD7E8: its cloud goes with it
             if (ScriptObject* const clouds = CloudsOf(m, state))
                 ShowCloud(m, *clouds, ClassName(m, player), shown);
+    }
+
+    void AdvanceFilm(ScriptMachine& m, EngineState& state, ScriptObject& player, float seconds)
+    {
+        const Film film = FilmsOf(state).Of(&player);
+        if (!film)
+            return;
+        PlaybackOf(m, state, film).Advance(seconds);
+        AdvancedBy(m, state, player, seconds);
+    }
+
+    std::array<CloudPlace, 2> OnScreen(ScriptMachine& m, EngineState& state, const std::array<float, 4>& edges, float width, float height)
+    {
+        const auto& screen = FilmsOf(state).screen;
+        if (!screen || !state.engine || !Field<ScriptObject*>(m, *state.engine, u"GameViewport"))
+            return {};
+        const auto [left, top, right, bottom] = edges;
+        const float across = 1.0f / width;
+        const float whole = (*screen)[1] * (width / (*screen)[0]), down = 1.0f / whole, above = (whole - height) * 0.5f;
+        const auto less = [](float a, float b) { return a - b >= 0.0f ? b : a; };
+        const auto more = [](float a, float b) { return a - b >= 0.0f ? a : b; };
+        return { CloudPlace{ less(left, right) * across, (less(top, bottom) + above) * down }, CloudPlace{ more(left, right) * across, (more(top, bottom) + above) * down } };
     }
 
     bool FilmShows(const EngineState& state, const ScriptObject& player)
@@ -771,12 +791,8 @@ namespace Native
             machine.Register(name, [&state, start](NativeCall& call) { call.Return(start(call.machine, state, *call.self, call.Get(0, false))); });
         player(u"Close", [&state](NativeCall& call) { CloseMovie(call.machine, state, *call.self, call.Get(0, true)); });
         player(u"SetPause", [&state](NativeCall& call) { PauseFilm(state, *call.self, call.Get(0, true)); });
-        player(u"Advance", [&state, of](NativeCall& call) { // 82992620
-            if (const Film film = of(call))
-            {
-                PlaybackOf(call.machine, state, film).Advance(call.Get<float>(0));
-                Advanced(call.machine, state, *call.self, call.Get<float>(0));
-            }
+        player(u"Advance", [&state](NativeCall& call) {
+                AdvanceFilm(call.machine, state, *call.self, call.Get<float>(0));
         });
         player(u"SetTimingMode", [&state, of](NativeCall& call) { // 82990340
             const uint8_t clock = Field<uint8_t>(call.machine, *call.self, u"TimingMode") = call.Get<uint8_t>(0);
@@ -827,14 +843,14 @@ namespace Native
         };
         const auto edges = [](NativeCall& call) { return std::array{ call.Get<float>(0), call.Get<float>(1), call.Get<float>(2), call.Get<float>(3) }; };
         cloud(u"CreateCloud", [&state, edges](NativeCall& call, ScriptObject& clouds, ScriptName name) { // 82ABD3D8
-            const auto [from, to] = OnScreen(call.machine, state, *call.self, edges(call));
+            const auto [from, to] = PlaceOf(call.machine, state, *call.self, edges(call));
             if (const float strength = call.Get(4, -1.0f); strength >= 0.0f)
                 ChangeCloud(call.machine, clouds, name, from, to, strength, call.Get(5, -1.0f));
             else
                 AddCloud(call.machine, state, clouds, name, from, to);
         });
         cloud(u"UpdateCloud", [&state, edges](NativeCall& call, ScriptObject& clouds, ScriptName name) { // 82ABD5F8
-            const auto [from, to] = OnScreen(call.machine, state, *call.self, edges(call));
+            const auto [from, to] = PlaceOf(call.machine, state, *call.self, edges(call));
             const float strength = call.Get<float>(4), time = call.Get<float>(5);
             if (ChangeCloud(call.machine, clouds, name, from, to, strength, time))
                 return;

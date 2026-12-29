@@ -4,6 +4,8 @@
 
 #include "fields.h"
 
+#include <vector>
+
 namespace Native
 {
     // The bag. Where in it something is, or -1.
@@ -14,6 +16,17 @@ namespace Native
     int32_t TakeCartridges(ScriptMachine& m, EngineState& state, ScriptObject& bag, uint8_t kind, int32_t count);              // 82AF60B0: how many there were
 
     int32_t CartridgesFor(ScriptMachine& m, ScriptObject& bag, uint8_t kind); // 82AF5870: also those in the weapons that they are for
+
+    // What the bag shows on its screen, sorted: riddles' things last, before them cartridges, gadgets, medikits and all others. A weapon that does not
+    // shoot is not among it. 82AF5928
+    struct BagThing
+    {
+        int32_t place;            // in the bag
+        ScriptObject* definition; // an SHGame.SHInventoryDef
+        ScriptName action;        // what can be done with it now, or none
+        int32_t amount, most;     // of what a gun has loaded; otherwise how many there are, and -1
+    };
+    std::vector<BagThing> ThingsInBag(ScriptMachine& m, EngineState& state, ScriptObject& bag);
 
     void GetFirstThings(ScriptMachine& m, EngineState& state, ScriptObject& person); // function 1288 of a person, 82C1AF88: hands, and what somebody new has from the start
 

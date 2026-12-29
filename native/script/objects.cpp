@@ -455,7 +455,8 @@ namespace Native
     {
         object.type = &type;
         object.object_template = from;
-        object.data = Allocate(std::max<size_t>(type.size, 1), type.alignment);
+        if (!object.data) // else in the place of one that ended
+            object.data = Allocate(std::max<size_t>(type.size, 1), type.alignment);
         ConstructValues(type, object.data);
         if (from && from->data)
             for (const ObjectType* t = from->type; t; t = t->parent)
@@ -494,6 +495,15 @@ namespace Native
         return &object;
     }
 
+    uint64_t ObjectWorld::FlagsOf(const ScriptObject& object)
+    {
+        const auto v = object.type->by_name.find({ m_names.Index(u"ObjectFlags"), 0 });
+        uint32_t words[2]{}; // the high one first
+        if (v != object.type->by_name.end() && v->second->element_size == sizeof(words))
+            std::memcpy(words, object.data + v->second->offset, sizeof(words));
+        return uint64_t(words[0]) << 32 | words[1];
+    }
+
     // 82374580, 8236FD58
     ScriptObject* ObjectWorld::New(DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template)
     {
@@ -516,13 +526,23 @@ namespace Native
         const auto path_of = [&](ScriptName n) { return (outer ? outer->path + u"." : std::u16string()) + m_names.Text(n); };
         if (name == ScriptName{})
             name = FreeName(cls, outer, m_program.Name(cls));
-        if (m_by_path.contains(Folded(path_of(name))))
-            throw FormatError("a new object in the place of another");
         const ObjectType& type = Type(cls);
         const ScriptObject* from = TemplateFor(cls, object_template);
-        ScriptObject& object = where.emplace_back();
-        m_by_path[Folded(path_of(name))] = &object;
-        object.path = path_of(name);
+        const auto there = m_by_path.find(Folded(path_of(name)));
+        const bool again = there != m_by_path.end();
+        // One of the same class with this name ends, and the new one is made where it was: whoever still refers to it has the new one then.
+        if (again && (!there->second || there->second->type != &type || !there->second->data || there->second == from))
+            throw FormatError("a new object in the place of another");
+        ScriptObject& object = again ? *there->second : where.emplace_back();
+        if (again)
+        {
+            constexpr uint64_t kStay = 0x0C00018000086000; // 82374F9C: of its flags
+            flags |= FlagsOf(object) & kStay;
+            DestroyValues(type, object.data), std::memset(object.data, 0, type.size);
+            object.state.reset(), object.singular = object.pending_kill = false;
+        }
+        else
+            m_by_path[Folded(path_of(name))] = &object, object.path = path_of(name);
         object.loaded = true;
         Construct(object, type, from);
         object.is_template = (flags & kTemplate) != 0;

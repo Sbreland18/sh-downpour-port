@@ -606,7 +606,12 @@ namespace Native::Flash
                     return {};
                 return play.Outside().call(play, c.machine.ToText(c[0]), c.values.subspan(1));
             });
-            m.Method(cls, u"addCallback", [](Call&) -> Value { return true; });
+            m.Method(cls, u"addCallback", [&play](Call& c) -> Value {
+                if (!dynamic_cast<Function*>(c[2].AsObject()))
+                    return false;
+                play.Offer(c.machine.ToText(c[0]), c[1], c[2]);
+                return true;
+            });
 
             for (const bool once : { false, true })
                 m.Method(m.global, once ? u"setTimeout" : u"setInterval", [&play, once](Call& c) -> Value {

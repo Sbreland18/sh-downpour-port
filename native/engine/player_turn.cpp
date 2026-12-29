@@ -6,6 +6,7 @@
 #include "blows.h"
 #include "gadgets.h"
 #include "input_hints.h"
+#include "interface_screens.h"
 #include "level_steps.h"
 #include "player_camera.h"
 #include "player_pictures.h"
@@ -44,12 +45,7 @@ namespace Native
             ScriptObject* const screens = view ? m.Use(Field<ScriptObject*>(m, *view, u"GuiManager")) : nullptr;
             if (!screens)
                 return false;
-            const ScriptName name = m.NameFrom(m.NameOf(screen));
-            const ScriptArray& open = Field<ScriptArray>(m, *screens, u"Screens"); // 82A39548
-            for (int32_t i = 0; i < open.count; i++)
-                if (InList(m, *screens, u"Screens", open, i).Get<ScriptName>(u"Identifier") == name)
-                    return true;
-            return false;
+            return ScreenIsOpen(m, *screens, m.NameFrom(m.NameOf(screen)));
         }
 
         // How somebody gets from one place to another, for the statistics

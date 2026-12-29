@@ -17,6 +17,21 @@ namespace Native
 {
     using namespace Steps;
 
+    void PlayInterfaceSound(ScriptMachine& m, EngineState& state, ScriptObject* cue)
+    {
+        if (!cue || !state.audio)
+            return;
+        ScriptObject* const sound = m.MakeObject(m.Program().Find(u"Engine.AudioComponent"), state.audio, {}, nullptr);
+        if (!sound)
+            return;
+        Field<ScriptObject*>(m, *sound, u"SoundCue") = cue;
+        for (const char16_t* flag : { u"bAllowSpatialization", u"bStopWhenOwnerDestroyed", u"bNoReverb" })
+            Field<bool>(m, *sound, flag) = false;
+        for (const char16_t* flag : { u"bAutoDestroy", u"bIgnoreForFlushing", u"bIsUISound" })
+            Field<bool>(m, *sound, flag) = true;
+        StartSound(m, state, *sound);
+    }
+
     namespace
     {
         // 82AE3008 (function 300): the screen's film is open and can be seen
@@ -29,7 +44,7 @@ namespace Native
         // What stands for a line that there is not: 82C53788
         std::u16string Unknown(ScriptMachine& m, const EngineState& state, ScriptName line) { return u"?" + state.language + u"?" + m.World().Names().Text(line) + u"?"; }
 
-        // 82AE4178, 82C75400: one of the screen's own sounds, which comes from nowhere
+        // 82AE4178: one of the screen's own sounds
         void Sound(ScriptMachine& m, EngineState& state, ScriptObject& screen, const char16_t* name)
         {
             const ScriptArray& all = Field<ScriptArray>(m, screen, u"Sounds");
@@ -38,19 +53,7 @@ namespace Native
                 const Members one = InList(m, screen, u"Sounds", all, i);
                 if (one.Get<ScriptName>(u"Ident") != m.NameFrom(name))
                     continue;
-                ScriptObject* const cue = one.Get<ScriptObject*>(u"Sound");
-                if (!cue || !state.audio)
-                    return;
-                ScriptObject* const sound = m.MakeObject(m.Program().Find(u"Engine.AudioComponent"), state.audio, {}, nullptr);
-                if (!sound)
-                    return;
-                Field<ScriptObject*>(m, *sound, u"SoundCue") = cue;
-                for (const char16_t* flag : { u"bAllowSpatialization", u"bStopWhenOwnerDestroyed", u"bNoReverb" })
-                    Field<bool>(m, *sound, flag) = false;
-                for (const char16_t* flag : { u"bAutoDestroy", u"bIgnoreForFlushing", u"bIsUISound" })
-                    Field<bool>(m, *sound, flag) = true;
-                StartSound(m, state, *sound);
-                return;
+                return PlayInterfaceSound(m, state, one.Get<ScriptObject*>(u"Sound"));
             }
         }
 
@@ -190,6 +193,72 @@ namespace Native
         if (text.find(u"%input:") != std::u16string::npos) // 82ABBA90
             throw NotWritten("a notice with pictures of the keys to press");
         return text;
+    }
+
+    void HideHud(ScriptMachine& m, EngineState& state, ScriptObject& screen, bool at_once)
+    {
+        if (!Shows(m, state, screen) && !at_once)
+            return;
+        Field<bool>(m, screen, u"bPendingVisibility") = false;
+        if (at_once)
+            PutHudIntoEffect(m, state, screen);
+        else
+            Field<bool>(m, screen, u"bIsDirty") = true;
+    }
+
+    void ShowHud(ScriptMachine& m, EngineState& state, ScriptObject& screen)
+    {
+        if (!Shows(m, state, screen))
+            Field<bool>(m, screen, u"bPendingVisibility") = Field<bool>(m, screen, u"bIsDirty") = true;
+    }
+
+    void PutHudIntoEffect(ScriptMachine& m, EngineState& state, ScriptObject& screen)
+    {
+        const auto wanted = [&] { return Field<bool>(m, screen, u"bPendingVisibility"); };
+        if (Shows(m, state, screen) == wanted())
+            return;
+        ScriptObject*& film = Field<ScriptObject*>(m, screen, u"Movie");
+        if (!film)
+        {
+            film = m.MakeObject(m.Program().Find(u"SHGame.SHHudMovie"), &screen, u"HudMovie", nullptr, uint64_t(1) << 46);
+            ScriptObject& like = *m.Use(Field<ScriptObject*>(m, screen, u"MovieTemplate"));
+            for (const char16_t* one : { u"MovieInfo", u"RenderTexture" })
+                Field<ScriptObject*>(m, *film, one) = Field<ScriptObject*>(m, like, one);
+            for (const char16_t* one : { u"RenderTextureMode", u"TimingMode" })
+                Field<uint8_t>(m, *film, one) = Field<uint8_t>(m, like, one);
+            StartMovie(m, state, *film, false);
+            AdvanceFilm(m, state, *film, 0.0f);
+        }
+        PauseFilm(state, *film, !wanted());
+        ShowFilm(m, state, *film, wanted());
+    }
+
+    void SetHudLayout(ScriptMachine& m, ScriptObject& screen, uint8_t layout)
+    {
+        Inside(m, screen, u"LayoutType").Get<int32_t>(u"PendingType") = layout;
+        Field<bool>(m, screen, u"bIsDirty") = true;
+    }
+
+    void GiveHudActions(ScriptMachine& m, ScriptObject& screen, const std::vector<Members>& actions)
+    {
+        const Members pending = Inside(m, screen, u"PendingActions");
+        ScriptArray& all = pending.Get<ScriptArray>(u"Actions");
+        const ObjectVariable& element = pending.ElementOf(u"Actions");
+        for (const Members& one : actions)
+            if (one.Get<bool>(u"ShowHint"))
+            {
+                InsertInArray(element, all, all.count, 1);
+                CopyValue(element, all.data + size_t(all.count - 1) * element.element_size, one.Data());
+            }
+        pending.Get<bool>(u"bDisplayed") = pending.Get<bool>(u"bIsDirty") = Field<bool>(m, screen, u"bIsDirty") = true;
+    }
+
+    void ClearHudActions(ScriptMachine& m, ScriptObject& screen)
+    {
+        const Members pending = Inside(m, screen, u"PendingActions");
+        ResizeArray(pending.ElementOf(u"Actions"), pending.Get<ScriptArray>(u"Actions"), 0);
+        pending.Get<bool>(u"bDisplayed") = false;
+        pending.Get<bool>(u"bIsDirty") = Field<bool>(m, screen, u"bIsDirty") = true;
     }
 
     void ShowFoundThing(ScriptMachine& m, ScriptObject& screen, const std::u16string& text, ScriptObject* picture, float seconds)

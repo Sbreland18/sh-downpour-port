@@ -93,7 +93,7 @@ namespace Native
             Flash::Playback& play = PlaybackOf(call.machine, state, film);
             const std::vector<Value> values = Given(call, *film);
             const std::u16string& name = call.Get<std::u16string>(0);
-            Answer(call, state, film, play.FindVariable(name) ? std::optional<Value>(play.Invoke(name, values)) : std::nullopt);
+            Answer(call, state, film, play.Answers(name) ? std::optional<Value>(play.Invoke(name, values)) : std::nullopt);
         }
 
         // 82996858, 829965F8: a member of a thing in the film becomes a function that calls the first delegate that the caller was given

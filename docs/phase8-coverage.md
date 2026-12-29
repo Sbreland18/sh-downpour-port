@@ -9,15 +9,15 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | AI and navigation | 2,924 | 1,971 | 1,083 | 310 |
 | Animation | 1,648 | 1,611 | 1,038 | 652 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 407 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 409 |
 | Actors and gameplay framework | 1,699 | 1,002 | 780 | 212 |
-| Rendering | 1,669 | 1,258 | 679 | 139 |
+| Rendering | 1,669 | 1,258 | 679 | 150 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 231 |
-| Engine source files | 219 | 1,146 | 426 | 19 |
-| Interface (Scaleform) | 891 | 654 | 386 | 73 |
+| Engine source files | 219 | 1,146 | 426 | 20 |
+| Interface (Scaleform) | 891 | 654 | 386 | 173 |
 | World and levels | 524 | 664 | 340 | 47 |
 | Particles | 774 | 540 | 306 | 125 |
-| Input and control | 772 | 419 | 229 | 276 |
+| Input and control | 772 | 419 | 229 | 280 |
 | Online and network | 572 | 411 | 220 | 4 |
 | Objects and scripts | 532 | 286 | 185 | 186 |
 | Sound | 385 | 275 | 136 | 69 |
@@ -26,8 +26,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Saves | 260 | 193 | 109 | 11 |
 | Editor remains | 243 | 88 | 55 | 3 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 458 |
-| **All** | **18,443** | **47,650** | **16,576** | **3,417** |
+| Unplaced | 0 | 30,487 | 8,080 | 469 |
+| **All** | **18,443** | **47,650** | **16,576** | **3,546** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -242,6 +242,7 @@ knows as an event does nothing when the object's state does not want it.
 | Keys for films (`native/engine/film_keys`) | Which film gets a key, a stick or the mouse; keys that a film keeps, leaves to others or takes one at a time; the settings' maps of keys; a stick's direction as a key that is held and comes again | 4,500 comparisons in the title screen, the bus and the monastery (`--only press-films`), with the settings' keys of each screen: 4,187 the same, none different, 313 of the title screen left out because the path of a player there is not known; `native_film_keys` on a film made in the test. The port sends the mouse to films as well, which the console version has the code for but no player ever used: an intentional improvement |
 | The player's keys (`native/engine/player_keys`, `input_rules`) | A key, a stick or the mouse goes through the input layers (system, films, rules, what is nearby, the game) and becomes a command of the settings; commands call functions with their parameters or change what scripts read; keys held, let go, pressed anew, the cross, keys that a level waits for; rules of one key, a stick or several keys in order | 13,500 comparisons in three snapshots (`--only own-keys`): pressed, sticks, letting go, rules and commands. None different, 18 left out, because they call functions that are not written. `native_player_keys` has the rest. Not written, and refused by name: a stick that is turned around, which the game does not use, keys bound without the layers, leaving out a film by a key, and commands about an object |
 | What scripts and films say to each other (`native/engine/film_values`) | Variables of a film by their way, as yes or no, a number, a text or a thing, with the film's own rules for turning one into another; new things of the film's classes; script functions that hand their parameters to a function of the film and get its answer; functions of a film that are the scripts'; a clip that goes to a frame | Chains of 6 to 21 steps in a row on the open film of the title screen, the bus and the monastery (`--only values-of-films`): 3,000 in each, 2,761 the same, none different, 239 left out, nearly all because the original calls a function of nothing there and crashes (82E7A1E8). Each reading and setting function alone on random ways: 1,000 runs in each snapshot, none different. `native_film_values` on a film made in the test. Written from the original's code but not compared, as no script of the game uses them: ActionScriptFloat, ActionScriptString, ActionScriptSetFunction and the four of a player that go by a way. They are not counted |
+| Screens of the interface (`native/engine/interface_screens`, `interface_clients`) | Menus, the bag, dialogues and what else lies over the game: their manager opens, fades, covers and closes them, gives the keys to the uppermost, stops the game under them and says what is shown while playing; what their films ask the game for: what one can do there and by which keys, sounds, clouds, words, the things in the bag and what is done with them | Rounds of several steps (opening, closing, time, focus, questions to the player) on the real screens (`--only screens`): 60 each in the crashed bus and the monastery: 59 of 60 the same, the last left out; 20 more after the last repairs, all the same. Of 20 in the title screen 8 are the same and 12 left out, because the main menu's own client is not written yet; none is different. The functions that films and scripts call (`--only SHGame.GuiClient`, `OurGameGFx.OurGFxPlayerController`): about 5,500 runs in each, none different, with a bag, actions and sounds made up for it. `native_interface_screens` on small packages and a film made in the test. Not written: what is special to puzzles, books and the main menu, somebody else who hears a screen's commands, and pictures of keys that are not in memory |
 | What the player's commands do (`native/engine/player_commands`) | The commands that the settings give to keys: running, zooming and looking back are switches; hitting, blocking, throwing, the light, changing what is in hand and healing are asked of the character's mind; and what scripts ask the player: how much of the game is a film now, where they search, how wide the camera sees, whether this is the menu; the makers' flying camera is switched, but does not fly yet | With the scripts of the same class (`--only SHPlayerController`): 121 functions in three snapshots, none different; 6 or 7 of the older ones wait for parts that are not written. `native_player_commands` without the game's files |
 
 The first comparison failed in `upk.py`: its decoder expected a padding byte that the console's encoder leaves out after an uncompressed
@@ -258,7 +259,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-3,417 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+3,546 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project. PhysX is replaced by Jolt
 Physics 5.7.0 (MIT), which Spencer approved. Scaleform is replaced by a player of the port's own (`native/flash`), written from Adobe's published
 file format; it is not counted in the number above, because it does not follow the original function by function. It reads and runs the films and makes

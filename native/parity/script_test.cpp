@@ -73,6 +73,7 @@
 #include "playback.h"
 #include "input_rules.h"
 #include "interface_films.h"
+#include "interface_screens.h"
 #include "text.h"
 
 #include <ppc_recomp_shared.h>
@@ -167,6 +168,7 @@ namespace
 namespace { std::vector<uint32_t> g_new_objects; } // that the original makes, in order
 extern "C" void __imp__sub_82869BC8(PPCContext&, uint8_t*);
 // What the films ask of the game (82982378), and what they tell it of their sounds (8298F8D8) and parts (8298F448)
+    std::filesystem::path g_letters_file; // the package with the letters of the interface
 namespace { bool g_films_fake = false; std::vector<std::string> g_films_calls; std::function<std::string(uint32_t)> g_films_value; }
 extern "C" void __imp__sub_8298FB28(PPCContext& ctx, uint8_t* base); // GFxMoviePlayer.Start
 extern "C" void __imp__sub_82991210(PPCContext& ctx, uint8_t* base); // GetVariableNumber
@@ -703,6 +705,8 @@ namespace
                 RunLevels(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "tick-films") && mine())
                 RunFilmsTick(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "screens") && mine())
+                RunScreens(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "press-films") && mine())
                 RunFilmKeys(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "values-of-films") && mine())
@@ -1243,6 +1247,9 @@ namespace
                     }
                 else if (kind_of(guest) == u"SHGame.SHInputAvatars" && Read32(guest + 124) != 0)
                     throw std::runtime_error("pictures for the player's hints, which are not read");
+                else if (kind_of(guest) == u"SHGame.SHInputAvatars") // 60: a picture for each key
+                    for (uint32_t i = 0; i < Read32(guest + 64); i++)
+                        m_engine.key_pictures[native][NameFrom(Read32(guest + 60) + 28 * i)] = GuestText(Read32(guest + 60) + 28 * i + 8);
             for (const auto& [guest, native] : m_to_native)
                 if (GuestPath(Read32(guest + 52)) == u"Engine.StaticMesh")
                     m_engine.meshes[native] = { Read32(guest + 140) != 0, Read32(guest + 196) != 0, Read32(guest + 200) != 0, Read32(guest + 204) != 0, Read32(guest + 64) != 0 && int32_t(Read32(Read32(Read32(guest + 60)) + 128)) > 0,
@@ -2933,6 +2940,7 @@ namespace
             if (f.result)
                 result.emplace(*f.result);
             uint64_t left_out = 0;
+            const bool about_screens = !m_world.IsClassDefault(self) && (name.starts_with("SHGame.GuiClientSH.") || name.starts_with("SHGame.GuiClient_InteractiveDialogue."));
             if (m_about_states)
                 ChooseStateNames(self);
             std::string shown;
@@ -2976,6 +2984,10 @@ namespace
                         }
                         else if (data && Pick(12))
                             As<ScriptObject*>(block.data + v.offset) = data;
+                        if (about_screens && v.type == VariableType::String && Pick(6))
+                            As<std::u16string>(block.data + v.offset) = kScreenWords[Pick(uint32_t(kScreenWords.size()))];
+                        if (name.starts_with("SHGame.GuiClient_Inventory.") && v.type == VariableType::Int && Pick(8))
+                            As<int32_t>(block.data + v.offset) = int32_t(Pick(6)) - 1;
                         if (name == "Engine.Actor.Spawn")
                             ChooseToMake(i, v, block.data + v.offset);
                         Export(v, block.data + v.offset + size_t(k) * v.element_size, outer + Guest(v).offset + k * Guest(v).element_size);
@@ -3008,6 +3020,10 @@ namespace
                     VarySaved(self, puts);
                 VaryLoaded(self, *data, puts);
             }
+            if (name.starts_with("SHGame.GuiClient_Inventory.") && !m_world.IsClassDefault(self) && round % 4)
+                VaryBagScreen(self, puts);
+            if (about_screens && round % 4)
+                VaryScreen(self, puts);
             if (name.starts_with("SHGame.Door.") && !m_world.IsClassDefault(self) && round % 4)
                 VaryDoor(self, puts);
             if (const std::vector<ScriptObject*> places = name.starts_with("SHGame.SHPickupFactory.") && !m_world.IsClassDefault(self) && round % 4 ? PickupPlaces() : std::vector<ScriptObject*>{}; std::find(places.begin(), places.end(), &self) != places.end())
@@ -3075,6 +3091,12 @@ namespace
                 {
                     if ((Read32(result_at) != 0) != As<bool>(result->data))
                         differ("result", Read32(result_at) ? "true" : "false", Show(*f.result, result->data));
+                }
+                else if (result && name == "OurGameGFx.GuiClient.Translate") // it may give back the name it was asked for, whose letters each side writes as it first met them
+                {
+                    const std::u16string there = GuestText(result_at), &here = *reinterpret_cast<const std::u16string*>(result->data);
+                    if (Folded(there) != Folded(here))
+                        differ("result", Plain(there), Plain(here));
                 }
                 else if (result)
                     for (uint32_t k = 0; k < f.result->count; k++)
@@ -5733,6 +5755,87 @@ namespace
             const ObjectVariable* variable;
             std::unique_ptr<Block> value;
         };
+        // A screen with sounds and with things to do
+        void VaryScreen(ScriptObject& client, std::vector<Put>& puts)
+        {
+            ScriptObject* const screen = Native::Steps::As(m_machine, Native::Field<ScriptObject*>(m_machine, client, u"Outer"), u"SHGame.GuiScreenSH");
+            if (!screen)
+                return;
+            const auto list = [&](const char16_t* name, uint32_t most, const std::function<void(const Native::Members&)>& fill) {
+                const ObjectVariable &v = *screen->type->by_name.at({ m_world.Names().Index(name), 0 }), &element = Native::ElementOf(m_machine, *screen, name);
+                puts.push_back({ screen, &v, std::make_unique<Block>(v) });
+                ScriptArray& all = As<ScriptArray>(puts.back().value->data);
+                Native::ResizeArray(element, all, int32_t(Pick(most + 1)));
+                for (int32_t i = 0; i < all.count; i++)
+                    if (std::byte* const at = all.data + size_t(i) * element.element_size; fill)
+                        fill(Native::Members(m_machine, *element.structure, at));
+                    else if (const auto& some = m_live[m_program.Find(u"Engine.SoundCue")]; !some.empty())
+                        As<ScriptObject*>(at) = m_machine.Use(some[Pick(std::min<uint32_t>(4, uint32_t(some.size())))]);
+            };
+            const auto known = [&](const auto& words) { // a name that the original has too
+                const char16_t* const one = words[Pick(uint32_t(words.size()))];
+                return GuestIndex(one) == ~0u ? ScriptName{} : m_machine.NameFrom(one);
+            };
+            const auto& cues = m_live[m_program.Find(u"Engine.SoundCue")];
+            list(u"Sounds", 5, [&](const Native::Members& one) {
+                one.Get<ScriptName>(u"Ident") = known(kScreenWords);
+                one.Get<ScriptObject*>(u"Sound") = cues.empty() || Pick(8) == 0 ? nullptr : m_machine.Use(cues[Pick(std::min<uint32_t>(4, uint32_t(cues.size())))]);
+                one.Get<float>(u"FadeOutTime") = 0.25f * float(Pick(4));
+            });
+            list(u"LoopedSounds", 4, nullptr);
+            list(u"Actions", 5, [&](const Native::Members& one) {
+                one.Get<ScriptName>(u"Ident") = known(kScreenWords);
+                one.Get<ScriptName>(u"TextID") = Pick(3) ? known(std::array{ u"HUD", u"Yes", u"No", u"Diary", u"Inventory" }) : ScriptName{};
+                one.Get<bool>(u"ShowHint") = Pick(2), one.Get<std::u16string>(u"KeyState") = Pick(2) ? u"KeyDown" : u"";
+                ScriptArray& keys = one.Get<ScriptArray>(u"Keys");
+                Native::ResizeArray(one.ElementOf(u"Keys"), keys, int32_t(Pick(4)));
+                for (int32_t k = 0; k < keys.count; k++)
+                    reinterpret_cast<ScriptName*>(keys.data)[k] = known(std::array{ u"XboxTypeS_A", u"XboxTypeS_B", u"XboxTypeS_X", u"XboxTypeS_Y", u"Enter", u"LeftMouseButton", u"Use", u"Inventory", u"Fire", u"MouseX" });
+            });
+        }
+        static constexpr std::array kScreenWords{ u"open", u"select", u"Decided", u"back", u"yes" };
+        // The screen of the bag as if it were open for the player, who has all kinds of things
+        void VaryBagScreen(ScriptObject& client, std::vector<Put>& puts)
+        {
+            const auto put = [&](ScriptObject& o, const char16_t* name) -> std::byte* {
+                const ObjectVariable& v = *o.type->by_name.at({ m_world.Names().Index(name), 0 });
+                for (const Put& one : puts) // what was made up of it before
+                    if (one.object == &o && one.variable == &v)
+                        return one.value->data;
+                puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                Native::CopyValue(v, puts.back().value->data, o.data + v.offset);
+                return puts.back().value->data;
+            };
+            ScriptObject* const screen = Native::Steps::As(m_machine, Native::Field<ScriptObject*>(m_machine, client, u"Outer"), u"SHGame.GuiScreen_Inventory");
+            ScriptObject* const player = Native::FirstPlayer(m_machine, m_engine);
+            ScriptObject* const person = player ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *player, u"Pawn")) : nullptr;
+            const auto fallback = [&](const char16_t* cls) { return m_machine.Use(m_machine.DefaultObject(Native::Persons::ClassObject(m_machine, m_program.Find(cls)))); };
+            ScriptObject* manager = nullptr;
+            for (const auto& [o, at] : m_to_guest)
+                if (o && o->type && !m_world.IsClassDefault(*o) && m_program.IsA(o->type->id, m_program.Find(u"SHGame.GuiManagerSH")))
+                    manager = m_machine.Use(const_cast<ScriptObject*>(o));
+            ScriptObject* const hands = person ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *person, u"m_InventoryController")) : nullptr;
+            if (!screen || !manager || !hands)
+                return;
+            As<ScriptObject*>(put(*screen, u"Outer")) = manager;
+            As<int32_t>(put(*person, u"Health")) = Pick(2) ? Native::Field<int32_t>(m_machine, *person, u"HealthMax") : 20;
+            FillHands(put, *hands, *fallback(u"SHGame.PawnActionInventory"));
+            ScriptArray& items = As<ScriptArray>(put(*screen, u"Items"));
+            const ObjectVariable& item = Native::ElementOf(m_machine, *screen, u"Items");
+            Native::ResizeArray(item, items, 0), Native::ResizeArray(item, items, int32_t(Pick(5)));
+            for (int32_t i = 0; i < items.count; i++)
+            {
+                const Native::Members one(m_machine, *item.structure, items.data + size_t(i) * item.element_size);
+                one.Get<int32_t>(u"Ident") = int32_t(Pick(6));
+                ScriptArray& does = one.Get<ScriptArray>(u"Actions");
+                Native::ResizeArray(one.ElementOf(u"Actions"), does, int32_t(Pick(3)));
+                for (int32_t k = 0; k < does.count; k++)
+                    reinterpret_cast<ScriptName*>(does.data)[k] = m_machine.NameFrom(std::array{ u"Use", u"Equip", u"Unequip", u"Reload" }[Pick(4)]);
+            }
+            ScriptObject* const action = fallback(u"SHGame.PawnActionInventory");
+            As<ScriptObject*>(put(*screen, u"PawnAction")) = Pick(3) ? nullptr : action;
+            As<int32_t>(put(*action, u"m_Status")) = int32_t(Pick(6)), As<int32_t>(put(*action, u"m_ResultIndex")) = int32_t(Pick(4)) - 1;
+        }
         void PutNatively(const std::vector<Put>& puts)
         {
             for (const Put& p : puts)
@@ -6146,6 +6249,7 @@ namespace
 #include "particles_parity.inl"
 #include "saves_parity.inl"
 #include "films_parity.inl"
+#include "screens_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
         void RunLights(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
@@ -7588,7 +7692,7 @@ namespace
                     inside(*spec, u"m_30Melee").Get<bool>(u"m_Stuck") = Pick(2), inside(*spec, u"m_30Fire").Get<uint8_t>(u"m_GunType") = uint8_t(Pick(3));
                 }
             }
-            if (Acts())
+            if (Acts() || m_only.find("GuiClient_Inv") != std::string::npos)
                 for (const char16_t* cls : { u"SHGame.SHInventory_Medikit", u"SHGame.SHInventory_Puzzle" })
                     if (ScriptObject* const some = m_machine.Use(m_machine.DefaultObject(Native::Persons::ClassObject(m_machine, m_program.Find(cls)))); some && m_to_guest.contains(some))
                     {
@@ -14349,7 +14453,32 @@ namespace
                         all->interaction = NativeAt(Read32(view + 248));
             constexpr uint32_t kClock = 0x837A0FB8; // 82986F40: lfd f0,4024(r11)
             all->clock = [] { return std::bit_cast<double>(uint64_t(Read32(kClock)) << 32 | Read32(kClock + 4)); };
+            all->letters = Letters();
+            for (const auto& [offset, keys] : { std::pair{ 176u, &all->usual_keys }, std::pair{ 236u, &all->keys } }) // those of the screen that is open
+                for (uint32_t i = 0; i < Read32(engine + offset + 4); i++)
+                    if (const uint32_t one = Read32(engine + offset) + 24 * i; true)
+                        (*keys)[NameFrom(one)] = { int32_t(Read32(one + 8)), int32_t(Read32(one + 12)) };
             return all;
+        }
+        // The original's own film player has read this package and let go of it
+        static std::shared_ptr<const Native::Flash::Movie> Letters()
+        {
+            static const auto letters = []() -> std::shared_ptr<const Native::Flash::Movie> {
+                std::string error;
+                const auto package = Native::Package::Load(g_letters_file, error);
+                if (!package)
+                    return nullptr;
+                for (uint32_t i = 0; i < package->Exports().size(); i++)
+                    if (package->Path(int32_t(i + 1)) == u"fonts_en.fonts_en")
+                    {
+                        const auto data = package->Data(package->Exports()[i]);
+                        for (size_t at = 0; at + 8 < data.size(); at++)
+                            if (data[at] == 'G' && data[at + 1] == 'F' && data[at + 2] == 'X' && data[at + 3] < 20)
+                                return Native::Flash::ReadMovie(data.subspan(at));
+                    }
+                return nullptr;
+            }();
+            return letters;
         }
         void CompareFilms(const std::function<void(const std::string&, const std::string&, const std::string&)>& differ)
         {
@@ -14887,6 +15016,7 @@ int main(int argc, char** argv)
         return 77;
     }
     std::setvbuf(stdout, nullptr, _IOLBF, 4096);
+    g_letters_file = std::filesystem::path(files[2]).parent_path() / "fonts_en_SF.xxx";
     Native::ScriptProgram program;
     for (size_t i = 2; i < files.size(); i++)
     {

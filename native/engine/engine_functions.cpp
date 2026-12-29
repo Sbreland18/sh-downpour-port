@@ -12,6 +12,7 @@
 #include "mind_ends.h"
 #include "crosshair.h"
 #include "interface_films.h"
+#include "interface_screens.h"
 #include "screen_clouds.h"
 #include "minds.h"
 #include "newcomers.h"
@@ -769,6 +770,8 @@ namespace Native
         RegisterScreenClouds(machine, state);
         RegisterCrosshair(machine, state);
         RegisterInterfaceFilms(machine, state);
+        RegisterInterfaceScreens(machine, state);
+        RegisterScreenClients(machine, state);
         RegisterSavedGames(machine, state);
         RegisterLoading(machine, state);
         RegisterWounds(machine, state);
