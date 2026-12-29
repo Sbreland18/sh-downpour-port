@@ -6,14 +6,14 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 141 |
-| Animation | 1,648 | 1,611 | 1,038 | 651 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 142 |
+| Animation | 1,648 | 1,611 | 1,038 | 652 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
 | Downpour gameplay | 2,273 | 1,551 | 780 | 336 |
 | Actors and gameplay framework | 1,699 | 1,002 | 780 | 210 |
 | Rendering | 1,669 | 1,258 | 679 | 135 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 231 |
-| Engine source files | 219 | 1,146 | 426 | 18 |
+| Engine source files | 219 | 1,146 | 426 | 19 |
 | Interface (Scaleform) | 891 | 654 | 386 | 20 |
 | World and levels | 524 | 664 | 340 | 46 |
 | Particles | 774 | 540 | 306 | 125 |
@@ -22,12 +22,12 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Objects and scripts | 532 | 286 | 185 | 186 |
 | Sound | 385 | 275 | 136 | 69 |
 | Physics | 260 | 159 | 126 | 29 |
-| Camera | 327 | 153 | 125 | 102 |
+| Camera | 327 | 153 | 125 | 166 |
 | Saves | 260 | 193 | 109 | 8 |
 | Editor remains | 243 | 88 | 55 | 3 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
 | Unplaced | 0 | 30,487 | 8,080 | 434 |
-| **All** | **18,443** | **47,650** | **16,576** | **2,875** |
+| **All** | **18,443** | **47,650** | **16,576** | **2,942** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -205,7 +205,8 @@ knows as an event does nothing when the object's state does not want it.
 | Loading screens (`native/engine/loading_screens`) | The step of level scripts that shows a film over the whole screen while something is loaded: that of the chapter, of the map, or any from the settings. The game is quiet meanwhile, and all its sounds come back when the film is told to end. Also the step that plays, pauses and stops any film over the screen | `loose:SeqAct_LoadingScreen` compared 300 times on each of two levels with made-up names, options and films, none different, and `loose:SeqAct_PlayFullscreenMovie` 300 times; mistakes made on purpose are noticed. `native_loading_screens` runs without game data. What plays the films is not connected yet |
 | Chapters (`native/engine/chapters`) | What level scripts prepare before the player goes on to the next part of the world: where they come out, the level in between, whose sounds go on and whose event graphs are cut loose; the journey that waits until the next parts are there, saves the game and loads it again; where the player comes out; what the map's address says; loading a saved game by its name | `loose:SeqAct_Chapter`, `_ChapterTravel`, `_ChapterEntryLocation`, `_GetURLParam`, `_SHLoadGame` compared 300 to 600 times on each of two levels, the first three also on the title screen, none different; a count shows that all lines but the refusals were reached. `native_chapters` runs without game data. What follows once the next level is there belongs to level streaming (open) |
 | Endings and the main menu's steps (`native/engine/front_end`) | Which ending the player gets: from two decisions, the share of enemies killed and spared, and the games in the monastery; the rain on the main menu's water; how far apart what both eyes see may be; whether a code was given | `loose:SeqAct_DeduceEnding`, `_FrontendTransitionInfo`, `_SHMenuDynamicEffects`, `_ForceMaximumStereoscopy`, `loose:SeqCond_IsRedeemCodeUnlocked` compared 300 to 600 times on each of two levels, most also on the title screen, none different. `native_chapters` runs without game data |
-| The player becomes somebody else (`native/engine/player_change`, `player_pictures`) | A level script has the player play another person and later the one before again: what the one before had goes along if it should, the books on the hands are put away and brought back, and the screen shows all once. With it, all that the new body needs: what the player sees when hurt, screamed at, bleeding, balancing or dying, materials that come and go with a picture, water on the body, a body that fades, what the camera looks at, and the list of what is saved | `NativeScriptTest --only loose:SeqAct_ChangePawn`: 332 of 420 runs in two levels, none different. 88 are left out: in the frame in which the new person appears, the player's camera has to look at it (`SHPlayerCamera.InternalUpdateViewTarget`), or the mind of the one who goes has to end; neither is written. All natives of `SHPlayerPostProcess`, `SHPawnWaterEffect`, `SHPawnDitherEffect` and `SHGameSaveRegistrator`: none different. `native_player_change` checks all of it on packages made here |
+| The player becomes somebody else (`native/engine/player_change`, `player_pictures`) | A level script has the player play another person and later the one before again: what the one before had goes along if it should, the books on the hands are put away and brought back, and the screen shows all once. With it, all that the new body needs: what the player sees when hurt, screamed at, bleeding, balancing or dying, materials that come and go with a picture, water on the body, a body that fades, what the camera looks at, and the list of what is saved | `NativeScriptTest --only loose:SeqAct_ChangePawn`: 256 of 300 runs in two levels, none different. 44 are left out: the mind of the one who goes has to end, which is not written. All natives of `SHPlayerPostProcess`, `SHPawnWaterEffect`, `SHPawnDitherEffect` and `SHGameSaveRegistrator`: none different. `native_player_change` checks all of it on packages made here |
+| What the player's camera shows in each frame (`native/engine/camera_frame`, `camera_views`) | Every way the camera looks at the player: around them, walking, in fights and struggles, on a beam, at doors, falling and dying; how it fades from one to the next; along paths; through the level's own cameras, which the player may turn, move and zoom; films and shakes that move it; and that it stays in front of walls, before they are in its way | `NativeScriptTest --only views` varies each of the 41 ways to look with paths, level cameras, fights, shakes and changes of the world, for one to four frames: 6,713 runs in two levels, none different, 87 left out (an unusual attack's aim, a mesh whose bones are not loaded, made-up lists with nothing in them). `SHPlayerCamera.InternalUpdateViewTarget`, `CameraModifier.UpdateAlpha` and the shaking modifier 600 runs each, none different; the comparison found five mistakes of mine, which are corrected. `native_camera_views` runs without game data |
 | Dissolving materials (`native/engine/weather`) | The step that dissolves things in the world, or brings them back, from as far as they are | `NativeScriptTest --only loose:SeqAct_DissolveMaterials`: 200 runs in two levels, none different. The comparison notices a deliberate error in the time |
 | Wounds that can be seen (`native/engine/wounds`) | The picture of somebody's wounds: which part of the skin was hit, how the spots grow with the harm and fade when health comes back, scars, and what happens to them when somebody gets another mesh | Compared with the original together with loading people. `native_wounds` runs without game data. What paints the picture is not connected to the renderer yet |
 | What characters want, and the conditions of it (`native/engine/conditions`) | Wishes that count only while their conditions hold; 45 kinds of conditions, alone or several together: how healthy somebody is and whether they were just hurt, what they are doing, which enemy is close and of what kind, which weapon is ready, what the player asks for with the sticks and buttons; the step that says when a mind begins and ends to want something; the step that gives everybody of whom something is so a command | `NativeScriptTest --only loose:SeqEvent_PawnAIState` and `loose:SeqAct_AllMonstersCommand`: 9,877 runs on two levels are the same, none different, 123 left out. Each of the 45 kinds is reached. `native_conditions` notices 92 of 101 deliberate errors; the others repeat a check, only end what nobody uses any longer, or shift a limit that the game's values do not come near. Not written: 40 kinds of conditions that only the characters' own brains use, and other wishes |
@@ -246,7 +247,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-2,875 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+2,942 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project; how to replace them is
 open. PhysX is replaced by Jolt Physics 5.7.0 (MIT), which Spencer approved.
 

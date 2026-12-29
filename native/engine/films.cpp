@@ -1550,6 +1550,38 @@ namespace Native::Steps
         }
     }
 
+    bool MoveAlong(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& track, ScriptObject& instance, float time, float seconds)
+    {
+        if (CurveOf<Vector>(m, track, u"EulerTrack").points.count == 0) // 825DAC78
+            return false;
+        if (Field<uint8_t>(m, track, u"RotMode") != 0)
+            throw NotWritten("a film that turns something in a way of its own");
+        const Place to = InWorld(m, track, instance, KeyPlace(m, track, time));
+        const auto now = [&] { return Place{ Field<Vector>(m, actor, u"Location"), Field<Rotator>(m, actor, u"Rotation") }; };
+        const Place before = now();
+        MoveActor(m, state, actor, { to.at.x - before.at.x, to.at.y - before.at.y, to.at.z - before.at.z }, to.turned);
+        const Place after = now();
+        Vector speed, turning;
+        if (double(seconds) > 0x1.a36e2eb1c432dp-14)
+        {
+            const float often = 1.0f / seconds;
+            speed = { often * (after.at.x - before.at.x), (after.at.y - before.at.y) * often, (after.at.z - before.at.z) * often };
+            turning = TurningSpeed(before.turned, to.turned, seconds);
+        }
+        Field<Vector>(m, actor, u"Velocity") = speed;
+        Field<Vector>(m, actor, u"AngularVelocity") = turning;
+        const bool moved = !(before.turned == after.turned) || !(before.at == after.at);
+        if (ScriptObject* base = Field<ScriptObject*>(m, actor, u"Base"))
+        {
+            if (Field<ScriptObject*>(m, actor, u"BaseSkelComponent"))
+                throw NotWritten("a film with an actor on a bone");
+            const Matrix relative = Matrix::FromRotationAndOrigin(after.turned, after.at) * Matrix::FromRotationAndOrigin(Field<Rotator>(m, *base, u"Rotation"), Field<Vector>(m, *base, u"Location")).Inverse();
+            Field<Vector>(m, actor, u"RelativeLocation") = { relative.m[3][0], relative.m[3][1], relative.m[3][2] };
+            Field<Rotator>(m, actor, u"RelativeRotation") = relative.ToRotator();
+        }
+        return moved;
+    }
+
     bool MoveByFilm(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds, bool& moved)
     {
         moved = false;
@@ -1568,35 +1600,8 @@ namespace Native::Steps
         const Movement by = MovementOf(m, actor);
         if (!by.track)
             return false;
-        // 82696338 (function 560)
         const float time = Applies(m, *by.track, by.film) ? Field<float>(m, *by.film, u"Position") : 0.0f;
-        if (CurveOf<Vector>(m, *by.track, u"EulerTrack").points.count == 0) // 825DAC78
-            return true;
-        if (Field<uint8_t>(m, *by.track, u"RotMode") != 0)
-            throw NotWritten("a film that turns something in a way of its own");
-        const Place to = InWorld(m, *by.track, *by.instance, KeyPlace(m, *by.track, time));
-        const auto now = [&] { return Place{ Field<Vector>(m, actor, u"Location"), Field<Rotator>(m, actor, u"Rotation") }; };
-        const Place before = now();
-        MoveActor(m, state, actor, { to.at.x - before.at.x, to.at.y - before.at.y, to.at.z - before.at.z }, to.turned);
-        const Place after = now();
-        Vector speed, turning;
-        if (double(seconds) > 0x1.a36e2eb1c432dp-14)
-        {
-            const float often = 1.0f / seconds;
-            speed = { often * (after.at.x - before.at.x), (after.at.y - before.at.y) * often, (after.at.z - before.at.z) * often };
-            turning = TurningSpeed(before.turned, to.turned, seconds);
-        }
-        Field<Vector>(m, actor, u"Velocity") = speed;
-        Field<Vector>(m, actor, u"AngularVelocity") = turning;
-        moved = !(before.turned == after.turned) || !(before.at == after.at);
-        if (ScriptObject* base = Field<ScriptObject*>(m, actor, u"Base"))
-        {
-            if (Field<ScriptObject*>(m, actor, u"BaseSkelComponent"))
-                throw NotWritten("a film with an actor on a bone");
-            const Matrix relative = Matrix::FromRotationAndOrigin(after.turned, after.at) * Matrix::FromRotationAndOrigin(Field<Rotator>(m, *base, u"Rotation"), Field<Vector>(m, *base, u"Location")).Inverse();
-            Field<Vector>(m, actor, u"RelativeLocation") = { relative.m[3][0], relative.m[3][1], relative.m[3][2] };
-            Field<Rotator>(m, actor, u"RelativeRotation") = relative.ToRotator();
-        }
+        moved = MoveAlong(m, state, actor, *by.track, *by.instance, time, seconds);
         return true;
     }
 
@@ -1702,6 +1707,8 @@ namespace Native::Steps
     }
 
     void PlayGroup(ScriptMachine& m, EngineState& state, ScriptObject& group, ScriptObject& definition, ScriptObject* actor) { StartGroup(m, state, group, definition, actor); }
+    void UpdateFilmGroup(ScriptMachine& m, EngineState& state, ScriptObject& group, float time, bool jump) { UpdateGroup(m, state, group, time, false, jump); }
+    ScriptObject* FilmActorOf(ScriptMachine& m, ScriptObject& group) { return ActorOf(m, group); }
     void HaltGroup(ScriptMachine& m, EngineState& state, ScriptObject& group) { EndGroup(m, state, group); }
 
     ScriptObject* InstanceFor(ScriptMachine& m, ScriptObject& film, ScriptObject& actor)

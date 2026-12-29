@@ -1923,7 +1923,6 @@ functions = [
 ]
 # Only in the test without game data: a film that goes on after it had begun to end (8251D620), one that ends slowly, points of a path in one place,
 # and going on from another path on the same line. Partly: struggles (82B4BC60) stop at meshes with a simple shape and at brushes.
-# Not yet: the camera's work of each frame.
 
 [[subsystem]]
 name = "Teleporting"
@@ -3928,12 +3927,13 @@ functions = [
 [[subsystem]]
 name = "The player becomes somebody else"
 state = "partial"
-# Not yet: how the camera sees a new person in the frame in which it appears, how the mind of whoever goes ends, and books with a light of their own.
+# Not yet: how the mind of whoever goes ends, and books with a light of their own.
 files = ["engine/player_change.cpp", "engine/diary.cpp", "engine/newcomers.cpp", "engine/hands.cpp"]
 test = "native_player_change"
 functions = [
     "82C00CC0", "82C00C30", "82C00D80", "82C01278", "82C00E08", "82C00F58", "82C01148", "82AE83D0", # the step
     "82ABA918", "82AB9868", "82AB93C8", "82ABB560", "82ABB4F8", "82AB9DB8", # books in the hands
+    "82B8E960", "82BF9050", # whether a film covers the screen
     "82AF0EA0", "82C24B40", "82C24790", # hands that are left, and a new player
 ]
 
@@ -3962,3 +3962,19 @@ state = "verified"
 files = ["engine/weather.cpp", "engine/saved_games.cpp", "engine/pickups.cpp"]
 test = "native_player_change"
 functions = ["82C71EA0", "82C71DE0", "82C4B718", "82C5E630", "82C5EA20", "82C5EBD8", "82C5EBF0", "82C5EC20"]
+
+[[subsystem]]
+name = "What the player's camera shows in each frame"
+state = "verified"
+# Its ways to look, paths, the level's cameras, films and shaking, and walls in its way. Not yet: the makers' own camera that flies around (82B48D50).
+# A person's bones, for the view after a fall, are only reached in the comparison.
+files = ["engine/camera_frame.cpp", "engine/camera_views.cpp", "engine/player_camera.cpp"]
+test = "native_camera_views"
+functions = [
+    "82342EE0", "8251AEB0", "8251B548", "8251C020", "8251C170", "8251C208", "8251C230", "8251C2E8", "8251C308", "8251C380", "8251CC28", "8251D328",
+    "825951F8", "82595370", "82595B10", "8266DCE8", "82B3D388", "82B3D7D8", "82B3E210", "82B443C0", "82B451C8", "82B45238", "82B45458", "82B455B0",
+    "82B46C80", "82B46D20", "82B47718", "82B47788", "82B47E90", "82B48288", "82B48AB0", "82B495D0", "82B49858", "82B49968", "82B49DC0", "82B49F60",
+    "82B4A060", "82B4A490", "82B4ACA8", "82B4AEA8", "82B4B0B8", "82B4B2C0", "82B4B658", "82B4B980", "82B4C088", "82B4C490", "82B4CB80", "82B4CE20",
+    "82B4D020", "82B4D398", "82B4DAE0", "82B4DC08", "82B4E390", "82B4E708", "82B4F2A0", "82B4F6B0", "82B4FDF8", "82B507A0", "82B50A50", "82B50FA8",
+    "82B51890", "82B520C0", "82B52190", "82B527F0", "82B53008", "82B92030", "82B92108",
+]

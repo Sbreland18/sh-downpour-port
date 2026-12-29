@@ -1079,6 +1079,7 @@ namespace Native
         machine.Register(u"SHGame.SHPlayerController.IsChangeInViewTarget", [](NativeCall& call) { call.Return(IsViewCut(call.machine, *call.self)); });              // 82B8DE98
         machine.Register(u"SHGame.SHPlayerController.IsPlayerInputEnabled", [](NativeCall& call) { call.Return(MayMove(call.machine, *call.self)); });                // 82B8DEE0
         machine.Register(u"SHGame.SHPlayerController.FixInputToRoll", [](NativeCall& call) { LeanSticks(call.machine, *call.self, call.Get<Rotator>(0)); });          // 82B8E018
+        machine.Register(u"SHGame.SHPlayerController.IsLoadingScreenVisible", [&state](NativeCall& call) { call.Return(state.loading_films.plays && state.loading_films.plays()); }); // 82B8E960, 82BF9050
         machine.Register(u"SHGame.SHPlayerController.DebugAllwaysRun", [](NativeCall& call) { call.Return(false); });                                                  // 82B8E870, 82882AD0
     }
 

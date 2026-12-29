@@ -1,40 +1,23 @@
-#include "player_camera.h"
+#include "camera_parts.h"
 #include "components.h"
-#include "aims.h"
-#include "films.h"
 #include "poses.h"
 #include "ragdolls.h"
-#include "scalar_math.h"
-#include "sequences.h"
 #include "sounds.h"
 #include "world_checks.h"
 
 #include <cmath>
+#include <map>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
 
 namespace Native
 {
     using namespace Steps;
 
-    namespace
+    namespace CameraParts
     {
-        constexpr double kNothing = 0x1.5798ee2308c3ap-27; // 1e-8
-        constexpr float kUnits = 0x1.6c16c2p+7f;           // 65,536 / 360
-        constexpr float kDegrees = 0x1.68p-8f;             // 360 / 65,536
-        constexpr float kFar = 0x1.ff933cp+127f;
-
-        // 823438B8: each angle within half a turn of 0
-        Rotator Near(const Rotator& r)
-        {
-            const auto one = [](int32_t a) { return int32_t(int16_t(uint16_t(uint32_t(a)))); };
-            return { one(r.pitch), one(r.yaw), one(r.roll) };
-        }
-        int32_t Plus(int32_t a, int32_t b) { return int32_t(uint32_t(a) + uint32_t(b)); }
-        Rotator Plus(const Rotator& a, const Rotator& b) { return { Plus(a.pitch, b.pitch), Plus(a.yaw, b.yaw), Plus(a.roll, b.roll) }; }
-        Vector Less(const Vector& a, const Vector& b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
-
-        // The sums' order differs from place to place in the original.
-        float SquareXzy(const Vector& v) { return MulAdd(v.x, v.x, MulAdd(v.z, v.z, v.y * v.y)); }
-
         Matrix Identity()
         {
             Matrix r;
@@ -42,7 +25,6 @@ namespace Native
                 r.m[i][i] = 1.0f;
             return r;
         }
-        Vector Origin(const Matrix& a) { return { a.m[3][0], a.m[3][1], a.m[3][2] }; }
 
         // From the player's space to the world's
         Vector FromPlayer(const Matrix& a, const Vector& v)
@@ -71,7 +53,6 @@ namespace Native
             return m.World().Refer(id.package, id.object);
         }
 
-        // 82B4A180: whether a mode is of a class, or a variant of one
         bool Counts(ScriptMachine& m, ScriptObject& mode, const ScriptObject* cls)
         {
             if (!cls)
@@ -170,28 +151,14 @@ namespace Native
 
         void Lock(ScriptMachine& m, ScriptObject& camera, bool locked) { Field<bool>(m, camera, u"bLockCamera") = locked; }
 
-        // Along a path: a track of points and turns, which may be relative to an actor.
-        struct Path
+        Rotator Path::TurnedAt(float time) const { return ToMatrix(Turned(Field<Quaternion>(m, mode, u"RefQuat"), TurnAlongCamera(m, track, time)), {}).ToRotator(); }
+        Vector Path::InWorld(const Vector& v) const
         {
-            ScriptMachine& m;
-            ScriptObject &mode, &track;
-
-            int32_t Count() const { return CameraPoints(m, track); }                       // 825E6428
-            float Time(int32_t i) const { return CameraPointTime(m, track, i); }           // 82B432B0
-            Vector Point(int32_t i) const { return InWorld(CameraPoint(m, track, i)); }    // 82B4F818
-            Vector At(float time) const { return InWorld(AlongCamera(m, track, time)); }   // 82B4F498
-            Rotator TurnedAt(float time) const                                             // 82B4F598
-            {
-                return ToMatrix(Turned(Field<Quaternion>(m, mode, u"RefQuat"), TurnAlongCamera(m, track, time)), {}).ToRotator();
-            }
-            Vector InWorld(const Vector& v) const
-            {
-                const auto& r = Field<Matrix>(m, mode, u"RefMatrix").m;
-                return { MulAdd(r[0][0], v.x, MulAdd(r[1][0], v.y, r[2][0] * v.z)) + r[3][0],
-                         MulAdd(r[2][1], v.z, MulAdd(r[0][1], v.x, r[1][1] * v.y)) + r[3][1],
-                         MulAdd(r[2][2], v.z, MulAdd(r[0][2], v.x, r[1][2] * v.y)) + r[3][2] };
-            }
-        };
+            const auto& r = Field<Matrix>(m, mode, u"RefMatrix").m;
+            return { MulAdd(r[0][0], v.x, MulAdd(r[1][0], v.y, r[2][0] * v.z)) + r[3][0],
+                     MulAdd(r[2][1], v.z, MulAdd(r[0][1], v.x, r[1][1] * v.y)) + r[3][1],
+                     MulAdd(r[2][2], v.z, MulAdd(r[0][2], v.x, r[1][2] * v.y)) + r[3][2] };
+        }
 
         // Function 384: the point of the player that a path's camera looks at. 82B4F168
         Vector TargetOf(ScriptMachine& m, ScriptObject& mode)
@@ -232,22 +199,16 @@ namespace Native
             return true;
         }
 
-        // 82B50340: a place on a path counts if it is closer to a distance from `centre` than the best one
-        struct Best
+        void Best::Try(const Vector& place, const Vector& centre, int32_t i, float distance)
         {
-            Vector at;
-            int32_t segment = -1;
-            void Try(const Vector& place, const Vector& centre, int32_t i, float distance)
-            {
-                const Vector a = Less(place, centre), b = Less(at, centre);
-                const float wanted = distance * distance;
-                const float now = MulAdd(a.y, a.y, MulAdd(a.x, a.x, a.z * a.z)), before = MulAdd(b.y, b.y, MulAdd(b.z, b.z, b.x * b.x));
-                if (segment != -1 && !(std::fabs(now - wanted) < std::fabs(before - wanted)))
-                    return;
-                segment = i;
-                at = place;
-            }
-        };
+            const Vector a = Less(place, centre), b = Less(at, centre);
+            const float wanted = distance * distance;
+            const float now = MulAdd(a.y, a.y, MulAdd(a.x, a.x, a.z * a.z)), before = MulAdd(b.y, b.y, MulAdd(b.z, b.z, b.x * b.x));
+            if (segment != -1 && !(std::fabs(now - wanted) < std::fabs(before - wanted)))
+                return;
+            segment = i;
+            at = place;
+        }
 
         // 82B503E0: the place on a path at the wanted distance from the player
         Best BeginCurve(const Path& path, const Vector& start)
@@ -301,11 +262,6 @@ namespace Native
             return MulAdd(path.Time(i + 1) - from, part, from);
         }
 
-        struct Moment
-        {
-            float time;
-            ScriptName name;
-        };
         // 82B3E170: the moments of a path's first track of events
         std::vector<Moment> MomentsOf(ScriptMachine& m, ScriptObject& path)
         {
@@ -545,23 +501,27 @@ namespace Native
             }
         }
 
+        // 82B4C7A0: the bone of someone who dies, or where they are
+        Matrix DyingBone(ScriptMachine& m, EngineState& state, ScriptObject& mode)
+        {
+            ScriptObject* const pawn = Field<ScriptObject*>(m, mode, u"Pawn");
+            if (!pawn)
+                return Identity();
+            ScriptObject* mesh = Field<ScriptObject*>(m, *pawn, u"Mesh");
+            const ScriptName name = Field<ScriptName>(m, mode, u"BoneName");
+            ScriptObject* const bone = mesh && name != ScriptName{} ? BodyOfBone(m, *mesh, name) : nullptr;
+            const SolidWorld::Id solid = bone ? BodyOf(m, state, bone) : 0;
+            if (bone && !solid)
+                throw ScriptError("a bone without its solid body");
+            return bone ? state.solid->world.PlaceOf(solid) : ActorToWorld(m, *pawn);
+        }
+
         // 82B4C210: looks at the bone of someone who dies, from where the player's camera was
         void BeginDeath(ScriptMachine& m, EngineState& state, ScriptObject& mode)
         {
             ScriptObject& camera = CameraOf(m, mode);
-            ScriptObject* const pawn = Field<ScriptObject*>(m, mode, u"Pawn") = PawnOf(m, camera);
-            Matrix body = Identity();
-            if (pawn) // 82B4C7A0
-            {
-                ScriptObject* mesh = Field<ScriptObject*>(m, *pawn, u"Mesh");
-                const ScriptName name = Field<ScriptName>(m, mode, u"BoneName");
-                ScriptObject* const bone = mesh && name != ScriptName{} ? BodyOfBone(m, *mesh, name) : nullptr;
-                const SolidWorld::Id solid = bone ? BodyOf(m, state, bone) : 0;
-                if (bone && !solid)
-                    throw ScriptError("a bone without its solid body");
-                body = bone ? state.solid->world.PlaceOf(solid) : ActorToWorld(m, *pawn);
-            }
-            const Vector bone = Field<Vector>(m, mode, u"BoneLocation") = Origin(body);
+            Field<ScriptObject*>(m, mode, u"Pawn") = PawnOf(m, camera);
+            const Vector bone = Field<Vector>(m, mode, u"BoneLocation") = Origin(DyingBone(m, state, mode));
             const Vector pivot = FromPlayer(Field<Matrix>(m, camera, u"PawnMatrix"), Field<Vector>(m, mode, u"PivotLocation"));
             const Vector eye = Origin(Field<Matrix>(m, mode, u"CameraMatrix") * Matrix::FromRotationAndOrigin(Field<Rotator>(m, mode, u"Rotation"), {})) + pivot;
             Field<Vector>(m, mode, u"CameraLocation") = eye;
@@ -729,16 +689,17 @@ namespace Native
                 release(false);
         }
 
-        // 82B46128: the first in a list of what the camera fades between leaves. No class of modes has copies to give back (function 320).
-        void DropFirst(ScriptMachine& m, EngineState& state, ScriptObject& camera, const char16_t* list)
+        // No class of modes has copies to give back (function 320).
+        void Drop(ScriptMachine& m, EngineState& state, ScriptObject& camera, const char16_t* list, int32_t first, int32_t count)
         {
             ScriptArray& all = Field<ScriptArray>(m, camera, list);
-            if (ScriptObject* mode = InList(m, camera, list, all, 0).Get<ScriptObject*>(u"CameraMode"))
-            {
-                End(m, state, *mode);
-                Field<float>(m, *mode, u"Weight") = 0.0f;
-            }
-            RemoveFromArray(ElementOf(m, camera, list), all, 0, 1);
+            for (int32_t i = first; i < first + count; i++)
+                if (ScriptObject* mode = InList(m, camera, list, all, i).Get<ScriptObject*>(u"CameraMode"))
+                {
+                    End(m, state, *mode);
+                    Field<float>(m, *mode, u"Weight") = 0.0f;
+                }
+            RemoveFromArray(ElementOf(m, camera, list), all, first, count);
         }
 
         constexpr int32_t kMostBlends = 5;
@@ -747,7 +708,7 @@ namespace Native
         {
             ScriptArray& all = Field<ScriptArray>(m, camera, list);
             if (all.count > kMostBlends)
-                DropFirst(m, state, camera, list);
+                Drop(m, state, camera, list, 0, 1);
             InsertInArray(ElementOf(m, camera, list), all, all.count, 1); // 82B697F0
             const Members blend = InList(m, camera, list, all, all.count - 1);
             blend.Get<float>(u"TargetWeight") = 1.0f;
@@ -937,12 +898,6 @@ namespace Native
             m.Event(camera, u"StopShakeForceFeedbackWaveform"); // 82B3DBE0
         }
 
-        // 82B48918: how strong the shaking is where the player is
-        struct Strength
-        {
-            float scale = 1.0f, rate = 1.0f;
-            uint8_t left, right;
-        };
         Strength StrengthOf(ScriptMachine& m, ScriptObject& camera)
         {
             const auto number = [&](const char16_t* name) { return Field<float>(m, camera, name); };
@@ -1017,7 +972,7 @@ namespace Native
         {
             for (const char16_t* list : { u"CameraActors", u"CameraBlendList", u"CameraPaths" })
                 while (Field<ScriptArray>(m, camera, list).count != 0)
-                    DropFirst(m, state, camera, list);
+                    Drop(m, state, camera, list, 0, 1);
             ScriptObject& fresh = *m.DefaultObject(Field<ScriptObject*>(m, camera, u"Class"));
             for (const char16_t* name : { u"CameraOffsetModifier", u"CameraFOVModifier" })
                 Field<float>(m, camera, name) = Field<float>(m, fresh, name);
@@ -1035,6 +990,29 @@ namespace Native
                 Field<Matrix>(m, camera, u"PawnMatrix") = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *pawn, u"Rotation"), Field<Vector>(m, *pawn, u"Location"));
         }
 
+        // Function 916: 82B455B0. One way to look of each class there is, in the original's order: that of its classes, each followed by those
+        // that come from it, then those of other packages
+        void MakeModes(ScriptMachine& m, EngineState& state, ScriptObject& camera)
+        {
+            constexpr uint32_t kAbstract = 0x1;
+            const ScriptProgram& program = m.Program();
+            const DefinitionId top = program.Find(u"SHGame.CameraMode");
+            ResizeArray(ElementOf(m, camera, u"CameraModes"), Field<ScriptArray>(m, camera, u"CameraModes"), 0);
+            std::map<std::pair<bool, std::vector<std::u16string>>, DefinitionId> all; // a class that several levels bring counts once
+            for (const auto& [id, definition] : program.All())
+                if (const auto* cls = std::get_if<ClassDefinition>(&definition.what); cls && !(cls->flags & kAbstract) && program.IsA(id, top))
+                {
+                    std::vector<std::u16string> line;
+                    for (DefinitionId one = id; one != top; one = program.Resolve(one.package, program.Get(one).parent))
+                        line.insert(line.begin(), program.Name(one));
+                    all.insert({ { id.package != top.package, line }, id });
+                }
+            for (const auto& [line, id] : all)
+                Append(m, camera, u"CameraModes", m.MakeObject(id, &camera, {}, nullptr));
+            ResizeArray(ElementOf(m, camera, u"CameraModeInstancePool"), Field<ScriptArray>(m, camera, u"CameraModeInstancePool"), 0);
+            Reset(m, state, camera);
+        }
+
         // Function 956: 82B46A48
         void Zoom(ScriptMachine& m, EngineState& state, ScriptObject& camera, bool on, float time)
         {
@@ -1046,6 +1024,7 @@ namespace Native
                 SetMode(m, state, camera, ClassOf(m, *active), time);
         }
     }
+    using namespace CameraParts;
 
     ScriptObject* PlayerCameraOf(ScriptMachine& m, EngineState& state)
     {
@@ -1229,17 +1208,28 @@ namespace Native
         }
     }
 
-    // 82B48FA8
-    Rotator LookFromEyes(ScriptMachine& m, ScriptObject& actor, const Rotator& now)
+    namespace
     {
-        const ScriptFunction* f = m.FindFunction(actor, m.NameFrom(u"GetActorEyesViewPoint"));
-        if (!f || f->parameters.size() < 2)
-            throw ScriptError("a camera that does not know where it looks");
-        const uint32_t at = f->parameters[1]->offset;
-        Rotator look = now;
-        m.Event(actor, *f, [&](std::byte* values) { *reinterpret_cast<Rotator*>(values + at) = look; }, [&](const std::byte* values) { look = *reinterpret_cast<const Rotator*>(values + at); });
-        return look;
+        // Its script says so (GetActorEyesViewPoint), which may leave both as they are.
+        View FromEyes(ScriptMachine& m, ScriptObject& actor, const Vector& at, const Rotator& now)
+        {
+            const ScriptFunction* f = m.FindFunction(actor, m.NameFrom(u"GetActorEyesViewPoint"));
+            if (!f || f->parameters.size() < 2)
+                throw ScriptError("a camera that does not know where it looks");
+            const uint32_t place = f->parameters[0]->offset, turn = f->parameters[1]->offset;
+            View view{ at, now };
+            const auto give = [&](std::byte* values) { *reinterpret_cast<Vector*>(values + place) = view.at, *reinterpret_cast<Rotator*>(values + turn) = view.turned; };
+            m.Event(actor, *f, give, [&](const std::byte* values) {
+                view.at = *reinterpret_cast<const Vector*>(values + place);
+                view.turned = *reinterpret_cast<const Rotator*>(values + turn);
+            });
+            return view;
+        }
     }
+
+    // 82B48FA8
+    Rotator LookFromEyes(ScriptMachine& m, ScriptObject& actor, const Rotator& now) { return FromEyes(m, actor, {}, now).turned; }
+    CameraParts::View CameraParts::EyesOf(ScriptMachine& m, ScriptObject& actor) { return FromEyes(m, actor, {}, {}); }
 
     namespace
     {
@@ -1435,6 +1425,7 @@ namespace Native
         machine.Register(u"SHGame.SHPlayerCamera.InternalProcessViewRotation", [&state](NativeCall& call) { // 82B3D8D0
             TurnCamera(call.machine, state, *call.self, call.Get<float>(0, 0.0f), call.Get<Rotator>(1), call.Get<Rotator>(2));
         });
+        RegisterCameraFrame(machine, state);
         machine.Register(u"Engine.CameraAnimInst.Update", [playing](NativeCall& call) { // 82595680
             Playing how = playing(call, 0);
             how.lasts = call.Get(4, 0.0f);
@@ -1492,6 +1483,7 @@ namespace Native
         machine.Register(u"SHGame.SHPlayerCamera.GetCameraRotation", [](NativeCall& call) { // 82B3DA98
             call.Return(Inside(call.machine, *call.self, u"CameraCache").Inside(u"POV").Get<Rotator>(u"Rotation"));
         });
+        machine.Register(u"SHGame.SHPlayerCamera.InitCameraModes", [&state](NativeCall& call) { MakeModes(call.machine, state, *call.self); }); // 82B3D388
         machine.Register(u"SHGame.SHPlayerCamera.Reset", [&state](NativeCall& call) { Reset(call.machine, state, *call.self); }); // 82B3DBC0
     }
 }

@@ -1,7 +1,7 @@
 // How the sticks turn the player's camera (SHGame.SHPlayerCamera, function 964: 82B462E8). Each way to look has its own turn, and what the
 // player sees is a blend of them.
 
-#include "player_camera.h"
+#include "camera_parts.h"
 #include "aims.h"
 #include "components.h"
 #include "scalar_math.h"
@@ -238,17 +238,21 @@ namespace Native
                 !(Field<float>(m, *sound, u"PlaybackTime") < Field<float>(m, *sound, u"FadeOutStopTime")))
                 FadeSoundOut(m, state, *sound, Field<float>(m, actor, u"AudioComponent_FadeOutTime"), 0.0f);
         }
-        void Heard(ScriptMachine& m, EngineState& state, ScriptObject& actor, int32_t way, const char16_t* more, const char16_t* less)
-        {
-            if (way == 0)
-                return Quiet(m, state, actor, more), Quiet(m, state, actor, less);
-            ScriptObject* const sound = m.Use(Field<ScriptObject*>(m, actor, way > 0 ? more : less));
-            if (sound && Field<ScriptObject*>(m, *sound, u"SoundCue") && !(Field<bool>(m, *sound, u"bWasPlaying") && !Field<bool>(m, *sound, u"bFinished") &&
-                                                                         Field<float>(m, *sound, u"PlaybackTime") > Field<float>(m, *sound, u"FadeOutStopTime")))
-                FadeSoundIn(m, state, *sound, Field<float>(m, actor, u"AudioComponent_FadeInTime"), 1.0f);
-            Quiet(m, state, actor, way > 0 ? less : more);
-        }
+    }
 
+    void CameraParts::Heard(ScriptMachine& m, EngineState& state, ScriptObject& actor, int32_t way, const char16_t* more, const char16_t* less)
+    {
+        if (way == 0)
+            return Quiet(m, state, actor, more), Quiet(m, state, actor, less);
+        ScriptObject* const sound = m.Use(Field<ScriptObject*>(m, actor, way > 0 ? more : less));
+        if (sound && Field<ScriptObject*>(m, *sound, u"SoundCue") && !(Field<bool>(m, *sound, u"bWasPlaying") && !Field<bool>(m, *sound, u"bFinished") &&
+                                                                     Field<float>(m, *sound, u"PlaybackTime") > Field<float>(m, *sound, u"FadeOutStopTime")))
+            FadeSoundIn(m, state, *sound, Field<float>(m, actor, u"AudioComponent_FadeInTime"), 1.0f);
+        Quiet(m, state, actor, way > 0 ? less : more);
+    }
+
+    namespace
+    {
         // Function 888 of a level's camera, 82B439C0: the sticks turn it within its limits, and something else along with it, such as a searchlight
         void TurnLevelsCamera(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Rotator& input)
         {
@@ -304,8 +308,8 @@ namespace Native
                     PutAt(m, state, actor, { one(0), one(1), one(2) });
                 }
             }
-            Heard(m, state, actor, by.yaw, u"AudioComponent_TurnRight", u"AudioComponent_TurnLeft");
-            Heard(m, state, actor, by.pitch, u"AudioComponent_TurnUp", u"AudioComponent_TurnDown");
+            CameraParts::Heard(m, state, actor, by.yaw, u"AudioComponent_TurnRight", u"AudioComponent_TurnLeft");
+            CameraParts::Heard(m, state, actor, by.pitch, u"AudioComponent_TurnUp", u"AudioComponent_TurnDown");
         }
     }
 

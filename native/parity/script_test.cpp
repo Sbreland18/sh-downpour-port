@@ -33,6 +33,8 @@
 #include "mesh_places.h"
 #include "root_motion.h"
 #include "particles.h"
+#include "camera_parts.h"
+#include "player_camera.h"
 #include "player_turn.h"
 #include "poses.h"
 #include "face_meshes.h"
@@ -676,6 +678,8 @@ namespace
                 RunSteps(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("loose")) && mine())
                 RunLooseSteps(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only.starts_with("views")) && mine())
+                RunViews(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("lights")) && mine())
                 RunLights(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("turns")) && mine())
@@ -11080,6 +11084,418 @@ namespace
 
         // Steps of every kind, also those that no level of the snapshot has: a class's default object as part of a graph, with
         // values at random, variables of the snapshot at its links, and something arriving at some of its inputs.
+        // The player's camera in a frame: each of its ways to look, several that fade, paths, cameras of the level and films that shake it.
+        void RunViews(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const auto kind = [&](const char16_t* cls) { return m_program.Find(cls); };
+            const auto live = [&](const char16_t* cls) -> ScriptObject* {
+                const auto& all = m_live[kind(cls)];
+                ScriptObject* o = all.empty() ? nullptr : all[Pick(uint32_t(all.size()))];
+                return o && m_to_guest.contains(o) ? o : nullptr;
+            };
+            ScriptObject *const camera = live(u"SHGame.SHPlayerCamera"), *const person = camera ? Native::Field<ScriptObject*>(m_machine, *Native::Field<ScriptObject*>(m_machine, *camera, u"PCOwner"), u"Pawn") : nullptr;
+            if (!camera || !person || !m_to_guest.contains(person))
+                return;
+            const uint32_t at = m_to_guest.at(camera);
+            std::vector<ScriptObject*> modes;
+            for (ScriptObject* o : m_defaults)
+                if (m_world.IsClassDefault(*o) && m_program.IsA(o->type->id, kind(u"SHGame.CameraMode")) && m_to_guest.contains(o))
+                    modes.push_back(o);
+            const auto templates = [&](const char16_t* cls) -> ScriptObject* {
+                for (ScriptObject* o : m_defaults)
+                    if (m_world.IsClassDefault(*o) && o->type->id == kind(cls) && m_to_guest.contains(o))
+                        return o;
+                return nullptr;
+            };
+            static constexpr uint32_t kFilms = 1028, kShaking = 1208; // ActiveAnims, ShakeCameraAnimInst
+            uint32_t round = 0;
+            for (ScriptObject* mode : modes)
+            {
+                const std::string title = "views " + Plain(m_program.Path(mode->type->id));
+                if (m_only.starts_with("views:") && title.find(m_only.substr(6)) == std::string::npos)
+                    continue;
+                uint32_t good = 0, bad = 0, left = 0;
+                std::map<std::string, uint32_t> reasons;
+                for (uint32_t n = 0; n < m_rounds; n++, round++)
+                {
+                    m_shown = bad ? m_show : 0;
+                    g_arena = kArena;
+                    g_runs++;
+                    g_running = title;
+                    std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
+                    m_random.seed(round + g_from);
+                    std::vector<Put> puts;
+                    const auto put = [&](ScriptObject& o, const char16_t* name) -> std::byte* {
+                        const ObjectVariable& v = *o.type->by_name.at({ m_world.Names().Index(name), 0 });
+                        for (Put& p : puts) // set before
+                            if (p.object == &o && p.variable == &v)
+                                return p.value->data;
+                        puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                        for (uint32_t i = 0; i < v.count; i++)
+                            Native::CopyValue(v, puts.back().value->data + size_t(i) * v.element_size, o.data + v.offset + size_t(i) * v.element_size);
+                        return puts.back().value->data;
+                    };
+                    const auto part = [&] { return float(Pick(1001)) * 0.001f; };
+                    const auto between = [&](float a, float b) { return a + (b - a) * part(); };
+                    const auto off = [&](float most) { return Native::Vector{ between(-most, most), between(-most, most), between(-most, most) }; };
+                    const auto turn = [&](int32_t most) { return Native::Rotator{ int32_t(Pick(uint32_t(most))) - most / 2, int32_t(Pick(65536)) - 32768, Pick(3) ? 0 : int32_t(Pick(uint32_t(most))) - most / 2 }; };
+                    const Native::Vector where = Native::Field<Native::Vector>(m_machine, *m_machine.Use(person), u"Location");
+                    const auto real = [&](ScriptObject& o, const char16_t* name, float value) { As<float>(put(o, name)) = value; };
+                    const auto flag = [&](ScriptObject& o, const char16_t* name, bool value) { As<bool>(put(o, name)) = value; };
+                    const auto refer = [&](ScriptObject& o, const char16_t* name, ScriptObject* value) { As<ScriptObject*>(put(o, name)) = value; };
+                    const float seconds = std::array{ 0.016f, 0.033f, 0.1f, 0.35f }[Pick(4)];
+                    ScriptObject* path = live(u"SHGame.CameraModePath");
+                    ScriptObject* const film = path ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(path), u"CameraPath") : nullptr;
+
+                    // A mode with other numbers than the title's
+                    const auto vary = [&](ScriptObject& o) {
+                        refer(o, u"Camera", camera);
+                        for (const Native::ObjectType* t = o.type; t && t->id != kind(u"Core.Object"); t = t->parent)
+                            for (const ObjectVariable& v : t->variables)
+                            {
+                                const std::u16string name = m_program.Path(v.id).substr(m_program.Path(v.id).rfind(u'.') + 1);
+                                const auto has = [&](const char16_t* text) { return name.find(text) != std::u16string::npos; };
+                                if (name == u"Camera" || name == u"UpdateTag" || (Pick(3) && !has(u"Matrix") && !has(u"Quat") && !has(u"LineLocation")))
+                                    continue;
+                                if (v.type == VariableType::Float)
+                                    for (uint32_t i = 0; i < v.count; i++)
+                                    {
+                                        float& to = As<float>(put(o, name.c_str()) + size_t(i) * sizeof(float));
+                                        to = has(u"Time") || has(u"Duration") ? (Pick(4) ? between(0.0f, 1.0f) : 0.0f) : has(u"Multiplier") ? between(0.5f, 2.0f) : has(u"FOV") ? between(40.0f, 110.0f)
+                                           : has(u"Weight") ? 1.0f : has(u"YawRatio") || has(u"Balance") ? between(-1.1f, 1.1f) : has(u"Ratio") ? part() : has(u"Rate") ? between(0.0f, 3.0f)
+                                           : has(u"bFinish") ? float(Pick(2)) : has(u"Limit") ? between(-90.0f, 90.0f) : has(u"MinDistance") ? between(0.0f, 200.0f) : has(u"Distance") ? between(0.0f, 600.0f)
+                                           : has(u"Speed") ? between(-150.0f, 150.0f) : has(u"Velocity") ? between(0.0f, Pick(2) ? 900.0f : 9000.0f) : has(u"Exp") ? between(0.5f, 3.0f) : has(u"Roll") ? between(-30.0f, 30.0f) : between(0.0f, 90.0f);
+                                    }
+                                else if (v.type == VariableType::Bool)
+                                    As<bool>(put(o, name.c_str())) = Pick(2) != 0;
+                                else if (v.type == VariableType::Structure && v.structure->id == kind(u"Core.Object.Vector"))
+                                    for (uint32_t i = 0; i < v.count; i++)
+                                        As<Native::Vector>(put(o, name.c_str()) + size_t(i) * v.element_size) = has(u"LineLocation") || name == u"CameraLocation" || name == u"BoneLocation" || has(u"AttackLocation") ? where + off(300.0f) : off(has(u"Camera") ? 250.0f : 60.0f);
+                                else if (v.type == VariableType::Structure && v.structure->id == kind(u"Core.Object.Rotator"))
+                                    As<Native::Rotator>(put(o, name.c_str())) = turn(8000);
+                                else if (name == u"CameraMatrix")
+                                    As<Native::Matrix>(put(o, name.c_str())) = Native::Matrix::FromRotationAndOrigin(turn(6000), { between(-300.0f, -20.0f), between(-60.0f, 60.0f), between(-40.0f, 60.0f) });
+                                else if (name == u"RefMatrix")
+                                    As<Native::Matrix>(put(o, name.c_str())) = Native::Matrix::FromRotationAndOrigin(turn(6000), Pick(2) ? Native::Vector{} : off(50.0f));
+                                else if (name == u"RefQuat")
+                                    As<Native::Quaternion>(put(o, name.c_str())) = Native::ToQuaternion(Native::Matrix::FromRotationAndOrigin(turn(6000), {}));
+                                else if (name == u"LinePointIdx")
+                                    As<int32_t>(put(o, name.c_str())) = int32_t(Pick(5)) - 1;
+                                else if (name == u"CameraAnim")
+                                    refer(o, name.c_str(), Native::Field<ScriptObject*>(m_machine, *m_machine.Use(camera), std::array{ u"Shake_Light", u"Shake_Medium", u"Shake_Big" }[Pick(3)]));
+                                else if (name == u"Actor" || name == u"ReferenceActor" || name == u"Base")
+                                    refer(o, name.c_str(), Pick(4) ? live(u"Engine.Actor") : nullptr);
+                            }
+                        if (m_program.IsA(o.type->id, kind(u"SHGame.CameraModePath")))
+                            refer(o, u"CameraPath", Pick(8) ? film : nullptr);
+                        if (m_program.IsA(o.type->id, kind(u"SHGame.CameraModeTrajectory")) && Pick(2))
+                            refer(o, u"Base", Native::Field<ScriptObject*>(m_machine, *m_machine.Use(person), u"Base"));
+                        if (o.type->by_name.contains({ m_world.Names().Index(u"BoneName"), 0 }) && Pick(3))
+                            As<ScriptName>(put(o, u"BoneName")) = m_machine.NameFrom(Pick(4) ? u"Hips" : u"Head");
+                        if (m_program.IsA(o.type->id, kind(u"SHGame.CameraModeDeath")))
+                            refer(o, u"Pawn", Pick(6) ? person : nullptr);
+                    };
+                    vary(*mode);
+                    refer(*camera, u"ActiveCameraMode", mode);
+
+                    // A path near the player, with moments to stop at and its own widths
+                    ScriptObject* const group = film ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(film), u"CameraPathInterpGroup") : nullptr;
+                    if (group && m_to_guest.contains(group) && Pick(3))
+                    {
+                        ScriptArray& tracks = As<ScriptArray>(put(*group, u"InterpTracks"));
+                        const ObjectVariable& track = *group->type->by_name.at({ m_world.Names().Index(u"InterpTracks"), 0 })->element;
+                        std::vector<float> times{ 0.0f };
+                        for (uint32_t k = 0, many = 1 + Pick(6); k < many; k++)
+                            times.push_back(times.back() + 0.1f + part() * (Pick(2) ? 0.5f : 2.0f));
+                        const auto points = [&](ScriptObject& o, const char16_t* curve, const auto& what) {
+                            const ObjectVariable& v = *o.type->by_name.at({ m_world.Names().Index(curve), 0 });
+                            const ObjectVariable& list = *v.structure->by_name.at({ m_world.Names().Index(u"Points"), 0 });
+                            ScriptArray& all = As<ScriptArray>(put(o, curve) + list.offset);
+                            Native::ResizeArray(*list.element, all, Pick(8) ? int32_t(times.size()) : int32_t(Pick(2)));
+                            for (int32_t k = 0; k < all.count; k++)
+                            {
+                                const Native::Members one(m_machine, *list.element->structure, all.data + size_t(k) * list.element->element_size);
+                                one.Get<float>(u"InVal") = times[size_t(k)];
+                                one.Get<uint8_t>(u"InterpMode") = uint8_t(Pick(5));
+                                what(one, k);
+                            }
+                        };
+                        const int32_t before = tracks.count;
+                        ScriptObject *const widths = templates(u"Engine.InterpTrackFloatProp"), *const moments = templates(u"Engine.InterpTrackEvent");
+                        const auto add = [&](ScriptObject* o) {
+                            Native::ResizeArray(track, tracks, tracks.count + 1);
+                            reinterpret_cast<ScriptObject**>(tracks.data)[tracks.count - 1] = o;
+                        };
+                        for (int32_t k = 0; k < before; k++)
+                            if (ScriptObject* const o = reinterpret_cast<ScriptObject**>(tracks.data)[k]; o && m_program.IsA(o->type->id, kind(u"Engine.InterpTrackMove")))
+                            {
+                                Native::Vector there = where + off(150.0f);
+                                if (m_program.IsA(mode->type->id, kind(u"SHGame.CameraModePath")) && Pick(2)) // the camera is at one of its points
+                                    As<Native::Vector>(put(*mode, u"LineLocation")) = there, As<int32_t>(put(*mode, u"LinePointIdx")) = 0;
+                                points(*o, u"PosTrack", [&](const Native::Members& one, int32_t) { one.Get<Native::Vector>(u"OutVal") = there, there = there + off(Pick(2) ? 40.0f : 200.0f); });
+                                points(*o, u"EulerTrack", [&](const Native::Members& one, int32_t) { one.Get<Native::Vector>(u"OutVal") = off(60.0f); });
+                            }
+                        if (widths && Pick(3))
+                        {
+                            As<ScriptName>(put(*widths, u"PropertyName")) = m_machine.NameFrom(Pick(6) ? u"FOVAngle" : u"DrawScale");
+                            points(*widths, u"FloatTrack", [&](const Native::Members& one, int32_t) { one.Get<float>(u"OutVal") = between(40.0f, 100.0f); });
+                            add(widths);
+                        }
+                        if (moments && Pick(4))
+                        {
+                            const ObjectVariable& v = *moments->type->by_name.at({ m_world.Names().Index(u"EventTrack"), 0 });
+                            ScriptArray& all = As<ScriptArray>(put(*moments, u"EventTrack"));
+                            Native::ResizeArray(*v.element, all, 0);
+                            for (const float time : times)
+                                if (Pick(4))
+                                {
+                                    Native::ResizeArray(*v.element, all, all.count + 1);
+                                    Native::Members(m_machine, *v.element->structure, all.data + size_t(all.count - 1) * v.element->element_size).Get<float>(u"Time") = time + (Pick(4) ? 0.0f : 0.0005f);
+                                }
+                            add(moments);
+                        }
+                    }
+
+                    // What fades
+                    const auto list = [&](const char16_t* name, int32_t count, const auto& what) {
+                        ScriptArray& all = As<ScriptArray>(put(*camera, name));
+                        const ObjectVariable& element = *camera->type->by_name.at({ m_world.Names().Index(name), 0 })->element;
+                        Native::ResizeArray(element, all, 0);
+                        Native::ResizeArray(element, all, count);
+                        for (int32_t i = 0; i < count; i++)
+                        {
+                            const Native::Members one(m_machine, *element.structure, all.data + size_t(i) * element.element_size);
+                            const float target = name[6] == u'B' || Pick(3) ? 1.0f : 0.0f;
+                            one.Get<float>(u"Weight") = Pick(4) == 0 ? target : std::array{ 0.0f, 1.0f, part(), part() }[Pick(4)];
+                            one.Get<float>(u"TargetWeight") = target;
+                            one.Get<float>(u"BlendTime2Go") = Pick(4) ? between(0.0f, 1.0f) : 0.0f;
+                            one.Get<float>(u"BlendExponent") = between(0.5f, 4.0f);
+                            one.Get<uint8_t>(u"BlendType") = uint8_t(Pick(8));
+                            one.Get<float>(u"HoldTime") = Pick(3) ? 0.0f : part() * 0.2f;
+                            one.Get<bool>(u"bBlended") = Pick(2) != 0;
+                            one.Get<Native::Rotator>(u"SrcRotation") = turn(6000), one.Get<Native::Rotator>(u"DstRotation") = turn(6000);
+                            what(one, i);
+                        }
+                    };
+                    std::set<ScriptObject*> used{ mode };
+                    const auto other = [&](bool of_path) -> ScriptObject* {
+                        for (int tries = 0; tries < 60; tries++)
+                            if (ScriptObject* const o = modes[Pick(uint32_t(modes.size()))]; m_program.IsA(o->type->id, kind(u"SHGame.CameraModePath")) == of_path && o->type->id != kind(u"SHGame.CameraMode") && used.insert(o).second)
+                                return vary(*o), o;
+                        return nullptr;
+                    };
+                    const bool on_path = m_program.IsA(mode->type->id, kind(u"SHGame.CameraModePath")) && mode->type->id != kind(u"SHGame.CameraModePath");
+                    const int32_t many = Pick(3) ? 1 : 2 + int32_t(Pick(3));
+                    list(u"CameraBlendList", many, [&](const Native::Members& one, int32_t i) {
+                        ScriptObject* const o = i == many - 1 ? mode : other(false);
+                        one.Get<ScriptObject*>(u"CameraMode") = o;
+                        if (many == 1)
+                            one.Get<float>(u"Weight") = 1.0f;
+                        if (o)
+                            real(*o, u"Weight", one.Get<float>(u"Weight"));
+                    });
+                    const int32_t paths = film && (on_path || Pick(4) == 0) ? 1 + int32_t(Pick(3)) : 0;
+                    list(u"CameraPaths", paths, [&](const Native::Members& one, int32_t i) { one.Get<ScriptObject*>(u"CameraMode") = i == paths - 1 && on_path ? mode : other(true); });
+                    list(u"CameraActors", Pick(3) ? 0 : 1 + int32_t(Pick(3)), [&](const Native::Members& one, int32_t) {
+                        ScriptObject* const actor = Pick(3) ? live(u"SHGame.SHCameraActor") : templates(Pick(2) ? u"SHGame.SHCameraActor" : u"Engine.CameraActor");
+                        one.Get<ScriptObject*>(u"CameraActor") = Pick(12) ? actor : nullptr;
+                        if (!actor)
+                            return;
+                        flag(*actor, u"bConstrainAspectRatio", Pick(2) != 0);
+                        if (!m_program.IsA(actor->type->id, kind(u"SHGame.SHCameraActor")))
+                            return;
+                        for (const char16_t* name : { u"bRotationControlledByPlayerCamera", u"bTracePlayer", u"bEnableZoom", u"bEnableTranslation", u"bMatineeAnimated", u"bHardAttach" })
+                            flag(*actor, name, Pick(2) != 0);
+                        real(*actor, u"ZoomSpeedRatio", between(-4.0f, 4.0f)), real(*actor, u"MinZoomAngle", between(20.0f, 60.0f)), real(*actor, u"MaxZoomAngle", between(60.0f, 100.0f)), real(*actor, u"TranslationTime", part() * 0.3f);
+                        real(*actor, u"AngleUpLimit", between(0.0f, 60.0f)), real(*actor, u"AngleDownLimit", between(-60.0f, 0.0f)), real(*actor, u"AngleRightLimit", between(0.0f, 90.0f)), real(*actor, u"AngleLeftLimit", between(-90.0f, 0.0f));
+                        for (const char16_t* name : { u"PlayerTracePointOffset", u"InputTranslation", u"AppliedInputTranslation" })
+                            As<Native::Vector>(put(*actor, name)) = off(40.0f);
+                        for (const char16_t* name : { u"InitRotation", u"LocalRotation" })
+                            As<Native::Rotator>(put(*actor, name)) = turn(5000);
+                        for (const char16_t* name : { u"MinTranslation", u"MaxTranslation" })
+                            As<std::array<float, 2>>(put(*actor, name)) = { between(0.0f, 50.0f), between(0.0f, 50.0f) };
+                        refer(*actor, u"Base", Pick(3) ? nullptr : live(u"Engine.StaticMeshActor"));
+                    });
+                    if (ScriptObject* const input = live(u"SHGame.SHPlayerInput"))
+                        for (const char16_t* name : { u"RawJoyUp", u"RawJoyRight" })
+                            real(*input, name, Pick(3) ? between(-1.0f, 1.0f) : 0.0f);
+
+                    // The camera itself
+                    for (const auto& [value, target, time, most] : { std::tuple{ u"CameraOffsetModifier", u"TargetCameraOffsetModifier", u"CameraOffsetModifierInterpTime2Go", 2.0f },
+                                                                     std::tuple{ u"CameraFOVModifier", u"TargetCameraFOVModifier", u"CameraFOVModifierInterpTime2Go", 1.5f }, std::tuple{ u"RollAngle", u"TargetRollAngle", u"Time2TargetRollAngle", 40.0f } })
+                        if (Pick(3) == 0)
+                            real(*camera, value, between(0.5f, most)), real(*camera, target, between(0.5f, most)), real(*camera, time, Pick(3) ? part() * 0.3f : 0.0f);
+                    if (Pick(2))
+                    {
+                        real(*camera, u"PreviousDistance", between(0.0f, 300.0f)), real(*camera, u"DistanceInterpTime", part()), real(*camera, u"MeshShift", between(0.0f, 30.0f));
+                        real(*camera, u"MeshShiftTestDistance", between(50.0f, 300.0f)), real(*camera, u"MeshShiftMaxDistance", between(5.0f, 60.0f)), real(*camera, u"MeshShiftInterpTime", part());
+                        real(*camera, u"CameraRadius", between(5.0f, 30.0f)), flag(*camera, u"bCamActorBlendRotSet", Pick(2) != 0);
+                    }
+                    if (Pick(3) == 0)
+                    {
+                        ScriptArray& wider = As<ScriptArray>(put(*camera, u"CameraFOVModifierClasses"));
+                        const ObjectVariable& element = *camera->type->by_name.at({ m_world.Names().Index(u"CameraFOVModifierClasses"), 0 })->element;
+                        Native::ResizeArray(element, wider, 1);
+                        reinterpret_cast<ScriptObject**>(wider.data)[0] = m_world.Refer(mode->type->id.package, mode->type->id.object);
+                        if (Pick(2))
+                            reinterpret_cast<ScriptObject**>(wider.data)[0] = m_world.Refer(kind(u"SHGame.CameraModeDoorExt").package, kind(u"SHGame.CameraModeDoorExt").object);
+                        real(*camera, u"CameraFOVModifier", between(0.7f, 1.3f));
+                    }
+                    if (ScriptObject* const game = Pick(8) ? nullptr : live(u"SHGame.SHGameInfo")) // through to the other world
+                        if (ScriptObject* const world = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(game), u"WorldState"); world && m_to_guest.contains(world))
+                        {
+                            const ObjectVariable& v = *world->type->by_name.at({ m_world.Names().Index(u"WorldType"), 0 });
+                            uint8_t& now = Native::Members(m_machine, *v.structure, put(*world, u"WorldType")).Get<uint8_t>(u"Current");
+                            now = now == 1 ? 0 : 1;
+                        }
+                    if (Pick(8) == 0 && m_program.IsA(mode->type->id, kind(u"SHGame.CameraModeOrbit"))) // neither turns nor goes
+                        As<Native::Rotator>(put(*mode, u"PrevRotation")) = As<Native::Rotator>(put(*mode, u"Rotation")), As<Native::Vector>(put(*person, u"Velocity")) = {};
+                    if (Pick(8) == 0)
+                        As<Native::Vector>(put(*mode, u"SafeLocation")) = { 0.0f, 0.0f, between(50.0f, 130.0f) };
+                    if (ScriptObject* const usual = templates(u"Engine.CameraAnimInst"); usual && Pick(2))
+                    {
+                        *put(*usual, u"PlaySpace") = std::byte(Pick(3));
+                        for (ScriptObject* one : m_live[kind(u"Engine.CameraAnimInst")])
+                            if (m_to_guest.contains(one))
+                                As<Native::Matrix>(put(*one, u"UserPlaySpaceMatrix")) = Native::Matrix::FromRotationAndOrigin(turn(9000), {});
+                    }
+                    for (const char16_t* name : { u"Shake_Light", u"Shake_Medium", u"Shake_Big" })
+                        if (ScriptObject* const anim = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(camera), name); anim && m_to_guest.contains(anim) && Pick(2))
+                            real(*anim, u"AnimLength", 0.05f + part() * 0.4f);
+                    Native::Matrix& frame = As<Native::Matrix>(put(*camera, u"PawnMatrix"));
+                    frame.m[3][2] += between(-60.0f, 80.0f);
+
+                    // Whom it looks at
+                    As<Native::Rotator>(put(*person, u"Rotation")).yaw += int32_t(Pick(3) ? Pick(65536) : 0);
+                    if (Pick(2))
+                    {
+                        As<Native::Vector>(put(*person, u"Velocity")) = { between(-300.0f, 300.0f), between(-300.0f, 300.0f), Pick(3) ? 0.0f : between(-100.0f, 100.0f) };
+                        As<Native::Vector>(put(*person, u"MoveVelocity")) = { between(-1.5f, 1.5f), between(-1.5f, 1.5f), 0.0f };
+                        As<Native::Vector>(put(*person, u"InputMove")) = off(1.2f);
+                        flag(*person, u"bNormalizedMoveVelocity", Pick(3) != 0);
+                        As<Native::Vector>(put(*person, u"BodyDirection")) = off(1.0f);
+                    }
+                    if (m_program.IsA(mode->type->id, kind(u"SHGame.CameraModeTrajectory")) && Pick(2))
+                        flag(*mode, u"bOnDeath", true), real(*mode, u"TraceTime", Pick(4) ? part() : 0.0f);
+                    if (Pick(6) == 0 || (m_program.IsA(mode->type->id, kind(u"SHGame.CameraModeDeath")) && Pick(2)))
+                        As<int32_t>(put(*person, u"Health")) = 0;
+                    if (ScriptObject* const mesh = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(person), u"Mesh"); mesh && m_to_guest.contains(mesh))
+                    {
+                        if (Pick(3) == 0)
+                            for (const char16_t* style : { u"SHGame.LocomotionStyleBlock" })
+                                if (ScriptObject* const cls = m_world.Refer(kind(style).package, kind(style).object); m_to_guest.contains(cls))
+                                    refer(*mesh, u"LocomotionStyle", cls);
+                        ScriptObject* const tree = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(mesh), u"Animations");
+                        const ScriptArray* const children = tree && m_program.IsA(tree->type->id, kind(u"OurGameAnim.CustomAnimTree")) ? &Native::Field<ScriptArray>(m_machine, *tree, u"Children") : nullptr;
+                        if (children && children->count)
+                            if (ScriptObject* const node = Native::InList(m_machine, *tree, u"Children", *children, 0).Get<ScriptObject*>(u"Anim"); node && m_to_guest.contains(node) && m_program.IsA(node->type->id, kind(u"OurGameAnim.AnimStageNode")))
+                            {
+                                if (ScriptObject* const attack = Pick(3) == 0 ? templates(Pick(6) ? u"SHGame.PawnActionAttackStandard" : u"SHGame.PawnActionAttack") : nullptr)
+                                {
+                                    refer(*node, u"m_ActiveAction", attack);
+                                    if (m_program.IsA(attack->type->id, kind(u"SHGame.PawnActionAttackStandard")))
+                                        As<Native::Vector>(put(*attack, u"m_TargetPosition")) = where + off(200.0f), refer(*attack, u"m_Target", Pick(2) ? nullptr : live(u"SHGame.SHPawn"));
+                                    if (attack->type->by_name.contains({ m_world.Names().Index(u"m_SHPawn"), 0 }))
+                                        refer(*attack, u"m_SHPawn", person);
+                                }
+                                if (ScriptObject* const moves = Pick(3) == 0 ? templates(u"SHGame.AnimStateMove") : nullptr)
+                                    refer(*node, Pick(2) ? u"m_ActiveState" : u"m_TransitionState", moves);
+                            }
+                    }
+
+                    // Films, and what shakes without one
+                    const uint32_t shaking = Pick(3) ? 0 : 1 + Pick(2), strength = Pick(4), times = 1 + Pick(4);
+                    if (shaking)
+                    {
+                        for (const auto& [name, most] : { std::pair{ u"ShakeDuration", 0.3f }, std::pair{ u"ShakeBlendOut", 0.2f }, std::pair{ u"ShakeBlendWeight", 1.0f }, std::pair{ u"ShakeBlendTime2Go", 0.3f }, std::pair{ u"ShakeMaxDistance", 900.0f },
+                                                          std::pair{ u"ShakeMinDistanceScale", 1.5f }, std::pair{ u"ShakeMaxDistanceScale", 1.5f }, std::pair{ u"ShakeMinDistanceRate", 2.0f }, std::pair{ u"ShakeMaxDistanceRate", 2.0f } })
+                            real(*camera, name, Pick(3) ? most * part() : 0.0f);
+                        real(*camera, u"ShakeBlendTargetWeight", Pick(2) ? 0.0f : 1.0f);
+                        for (const char16_t* name : { u"ShakeMinLeftAmplitude", u"ShakeMaxLeftAmplitude", u"ShakeMinRightAmplitude", u"ShakeMaxRightAmplitude" })
+                            *put(*camera, name) = std::byte(Pick(200));
+                        refer(*camera, u"ShakeCameraTarget", Pick(3) ? live(u"Engine.Actor") : nullptr);
+                    }
+                    if (ScriptObject* const modifier = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(camera), u"CameraShakeCamMod"), *const source = templates(u"Engine.CameraShake"); modifier && source && m_to_guest.contains(modifier) && Pick(3) == 0)
+                    {
+                        real(*modifier, u"AlphaInTime", Pick(3) ? part() * 0.3f : 0.0f), real(*modifier, u"AlphaOutTime", Pick(3) ? part() * 0.3f : 0.0f), real(*modifier, u"Alpha", part());
+                        flag(*modifier, u"bPendingDisable", Pick(4) == 0), flag(*modifier, u"bDisabled", Pick(8) == 0);
+                        real(*source, u"OscillationBlendInTime", part() * 0.3f), real(*source, u"OscillationBlendOutTime", part() * 0.3f);
+                        for (const char16_t* name : { u"LocOscillation", u"RotOscillation", u"FOVOscillation" })
+                        {
+                            const ObjectVariable& v = *source->type->by_name.at({ m_world.Names().Index(name), 0 });
+                            const auto swing = [&](const Native::Members& one) { one.Get<float>(u"Amplitude") = Pick(5) ? between(0.0f, name[0] == u'R' ? 500.0f : 10.0f) : 0.0f, one.Get<float>(u"Frequency") = between(0.0f, 30.0f); };
+                            const Native::Members all(m_machine, *v.structure, put(*source, name));
+                            if (name[0] == u'F')
+                                swing(all);
+                            else
+                                for (const char16_t* axis : { name[0] == u'L' ? u"X" : u"Pitch", name[0] == u'L' ? u"Y" : u"Yaw", name[0] == u'L' ? u"Z" : u"Roll" })
+                                    swing(all.Inside(axis));
+                        }
+                        ScriptArray& all = As<ScriptArray>(put(*modifier, u"ActiveShakes"));
+                        const ObjectVariable& element = *modifier->type->by_name.at({ m_world.Names().Index(u"ActiveShakes"), 0 })->element;
+                        Native::ResizeArray(element, all, int32_t(Pick(4)));
+                        for (int32_t i = 0; i < all.count; i++)
+                        {
+                            const Native::Members one(m_machine, *element.structure, all.data + size_t(i) * element.element_size);
+                            one.Get<ScriptObject*>(u"SourceShake") = Pick(8) ? source : nullptr;
+                            one.Get<float>(u"OscillatorTimeRemaining") = Pick(4) ? part() * 0.5f : 0.0f;
+                            one.Get<bool>(u"bBlendingIn") = Pick(2) != 0, one.Get<bool>(u"bBlendingOut") = Pick(3) == 0;
+                            one.Get<float>(u"CurrentBlendInTime") = part() * 0.2f, one.Get<float>(u"CurrentBlendOutTime") = part() * 0.2f;
+                            one.Get<float>(u"Scale") = between(0.0f, 2.0f);
+                            one.Get<Native::Vector>(u"LocSinOffset") = off(3.0f), one.Get<Native::Vector>(u"RotSinOffset") = off(3.0f), one.Get<float>(u"FOVSinOffset") = part();
+                            one.Get<uint8_t>(u"PlaySpace") = uint8_t(Pick(3));
+                            one.Get<Native::Matrix>(u"UserPlaySpaceMatrix") = Native::Matrix::FromRotationAndOrigin(turn(9000), {});
+                        }
+                    }
+
+                    std::string why;
+                    const auto native = [&] {
+                        PutNatively(puts);
+                        if (shaking)
+                        {
+                            Native::ShakeCamera(m_machine, m_engine, *camera, int32_t(strength));
+                            if (ScriptArray& films = Native::Field<ScriptArray>(m_machine, *camera, u"ActiveAnims"); shaking == 2 && films.count) // as the one that a step plays
+                            {
+                                Native::Field<ScriptObject*>(m_machine, *camera, u"ShakeCameraAnimInst") = Native::Steps::At(films, films.count - 1);
+                                Native::RemoveFromArray(Native::ElementOf(m_machine, *camera, u"ActiveAnims"), films, films.count - 1, 1);
+                            }
+                        }
+                        for (uint32_t i = 0; i < times; i++)
+                            Native::CameraParts::UpdateView(m_machine, m_engine, *camera, Native::Inside(m_machine, *camera, u"ViewTarget"), seconds);
+                    };
+                    const auto original = [&]() -> uint32_t {
+                        PutInOriginal(puts);
+                        const auto call = [&](uint32_t function, uint32_t second, float time) {
+                            PPCContext& ctx = NewContext();
+                            ctx.r3.u64 = at, ctx.r4.u64 = second, ctx.f1.f64 = time;
+                            return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(at) + function)));
+                        };
+                        if (shaking)
+                        {
+                            if (const uint32_t failed = call(948, strength, 0.0f))
+                                return failed;
+                            if (const uint32_t count = Read32(at + kFilms + 4); shaking == 2 && count)
+                                Write32(at + kShaking, Read32(Read32(at + kFilms) + 4 * (count - 1))), Write32(at + kFilms + 4, count - 1);
+                        }
+                        for (uint32_t i = 0; i < times; i++)
+                        {
+                            std::memset(GuestMemory::Base() + kStackTop - 0x4100, 0, 0x4000); // without a camera of the level to look through it uses what was there
+                            if (const uint32_t failed = call(960, at + 824, seconds))
+                                return failed;
+                        }
+                        return 0;
+                    };
+                    const int outcome = Both(title, std::format("round {}: {} times {}, {} modes, {} paths, shaking {}", round, times, seconds, many, paths, shaking), *camera, round, why, native, original, nullptr);
+                    good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                    if (outcome < 0)
+                        reasons[why]++;
+                    if (bad > 5)
+                        break;
+                }
+                Report(title.c_str(), good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+            }
+        }
+
         void RunLooseSteps(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
             const auto kind = [&](const char16_t* cls) { return m_program.Find(cls); };

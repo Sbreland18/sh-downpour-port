@@ -14,6 +14,11 @@ namespace Native::Steps
     void PlayGroup(ScriptMachine& m, EngineState& state, ScriptObject& group, ScriptObject& definition, ScriptObject* actor); // function 300: 825D7830
     void HaltGroup(ScriptMachine& m, EngineState& state, ScriptObject& group);                                               // function 304: 825D7A28
 
+    void UpdateFilmGroup(ScriptMachine& m, EngineState& state, ScriptObject& group, float time, bool jump); // function 284: 825D6E48
+    ScriptObject* FilmActorOf(ScriptMachine& m, ScriptObject& group); // whom it is about, or null
+    // 82696338, function 560 of an actor: to where a track of a movement has it at a moment. Whether it is somewhere else then.
+    bool MoveAlong(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& track, ScriptObject& instance, float time, float seconds);
+
     // What a film does with an actor (825D6650), or null.
     ScriptObject* InstanceFor(ScriptMachine& m, ScriptObject& film, ScriptObject& actor);
     // Where the animations of a group (some of its Engine.InterpTrackAnimControl) have a bone at a moment, as the one that carries it sees it. False if there is none for it. 82BE2660
