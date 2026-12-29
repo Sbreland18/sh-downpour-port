@@ -14,6 +14,7 @@ namespace Native::Flash
     {
         Fill::Kind kind = Fill::Solid;
         Color color;                              // of Solid
+        bool letters = false;                     // Solid, of a text
         std::vector<GradientStop> stops;          // of a gradient
         uint8_t spread = 0;                       // what is beyond its ends: the last color, mirrored, again
         float focus = 0;                          // from -1 to 1, of Focal
