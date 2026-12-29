@@ -440,7 +440,7 @@ namespace
 
         void Progress()
         {
-            ScriptObject &package = make(u"LocalizedPackageInfo"), &empty = make(u"LocalizedPackageInfo");
+            ScriptObject& package = make(u"LocalizedPackageInfo");
             table = &make(u"LocalizationTable"), in(package, u"mLocalizationTable") = table;
             const auto line = [&](ScriptObject& where, const char16_t* token, std::initializer_list<const char16_t*> tags) {
                 const Members one = more(of(where), u"Chunks");
