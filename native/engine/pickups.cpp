@@ -347,20 +347,25 @@ namespace Native
                 AppendNew(m, *state.entities, list, &pickup), Field<float>(m, *state.entities, u"m_TimeToUpdate") = 0.0f;
         if (state.touched)
             MayGlow(m, state, *state.touched, pickup, mesh);
-        if (state.playing && state.saves && IsSaved(m, item)) // 82C5E660: once
-        {
-            ScriptObject* const kind = Persons::ClassObject(m, m.Program().Find(u"SHGame.SHPickupSaveData"));
-            ScriptArray& all = Field<ScriptArray>(m, *state.saves, u"RegistredEntries");
-            if (const int32_t i = PlaceInSaves(m, *state.saves, pickup, kind); i == all.count)
-            {
-                InsertInArray(ElementOf(m, *state.saves, u"RegistredEntries"), all, i, 1);
-                const Members entry = InList(m, *state.saves, u"RegistredEntries", all, i);
-                entry.Get<ScriptObject*>(u"Registrator") = &pickup, entry.Get<ScriptObject*>(u"Container") = kind;
-            }
-        }
+        if (IsSaved(m, item))
+            KeepInSaves(m, state, pickup, u"SHGame.SHPickupSaveData");
         if (state.animations)
             HoldAnimations(m, state, IdOf(m, item), 0);
         return made;
+    }
+
+    void KeepInSaves(ScriptMachine& m, EngineState& state, ScriptObject& what, const char16_t* data)
+    {
+        if (!state.playing || !state.saves)
+            return;
+        ScriptObject* const kind = Persons::ClassObject(m, m.Program().Find(data));
+        ScriptArray& all = Field<ScriptArray>(m, *state.saves, u"RegistredEntries");
+        if (const int32_t i = PlaceInSaves(m, *state.saves, what, kind); i == all.count)
+        {
+            InsertInArray(ElementOf(m, *state.saves, u"RegistredEntries"), all, i, 1);
+            const Members entry = InList(m, *state.saves, u"RegistredEntries", all, i);
+            entry.Get<ScriptObject*>(u"Registrator") = &what, entry.Get<ScriptObject*>(u"Container") = kind;
+        }
     }
 
     void ForgetPickup(ScriptMachine& m, EngineState& state, ScriptObject& pickup)

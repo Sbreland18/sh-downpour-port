@@ -3,6 +3,7 @@
 
 #include "ai_orders.h"
 #include "conditions.h"
+#include "minds.h"
 #include "sequences.h"
 #include "small_steps.h"
 #include "test_words.h"
@@ -65,12 +66,12 @@ namespace
     std::vector<uint8_t> Minds()
     {
         return Classes([](Maker&, Builder&, Words& words, const AddClass& cls) {
-            words.Structure("PropertyOverride", "name: m_PropertyOverridename");
+            words.Structure("PropertyOverride", "name: m_PropertyOverridename m_MyPropertyName"), cls("AIGameSpecificBridge", 0, "one: m_PropertyOverride"), cls("Given", 0, "flag: m_Turned real: m_Wish m_Long");
             const int32_t base = cls("AIBase", 0, "whole: m_ReferencersNumber flag: m_ReferenceCountingEnabled list-PropertyOverride: m_PropertyOverride");
             const int32_t living = cls("AIBaseLivingObject", cls("AIBaseServiceOwner", base, "one: m_BrainWrapper"), "byte: m_Status");
-            cls("AICommand", base, "real: m_MaxTime"), cls("AIBehaviourEmpty", living, "real: m_Time"), cls("AIBehaviourBehaviourHolder", living, ""), cls("AIServiceLayerSimple", base, "names: m_ServiceNameBackup things: m_ServiceBackup");
+            cls("AICommand", base, "real: m_MaxTime"), cls("AIBehaviourEmpty", living, "real: m_Time"), cls("AIBehaviourBehaviourHolder", living, "things: m_SubBehaviours"), cls("AIServiceLayerSimple", base, "names: m_ServiceNameBackup things: m_ServiceBackup");
             const int32_t wish = cls("AIDesire", living, "real: m_BaseDesirability");
-            cls("AIDesireSimple", wish, "real: m_ActualDesirability one: m_AssociatedBehaviour"), cls("AIDesireEnvelopeIsInState", wish, "one: m_InnerDesire real: m_ActualDesirability things: m_MyStates"), cls("AIDesireOther", wish, "");
+            cls("AIDesireSimple", wish, "real: m_ActualDesirability one: m_AssociatedBehaviour"), cls("AIDesireEnvelopeIsInState", cls("AIDesireEnvelope", wish, "one: m_InnerDesire"), "real: m_ActualDesirability things: m_MyStates"), cls("AIDesireOther", wish, "");
             cls("AIStateAlwaysIn", cls("AIState", living, "flag: m_Negated"), "");
         });
     }
@@ -109,7 +110,7 @@ namespace
             const int32_t base = m.Import("OurGameAI", "AIBase"), condition = m.Import("OurGameAI", "AIState"), living = m.Import("OurGameAI", "AIBaseLivingObject");
             static std::deque<std::string> names;
             const auto kind = [&](const std::string& name, const std::string& members) { cls(names.emplace_back("SHAIState" + name).c_str(), condition, members); };
-            cls("AIBrainWrapper", living, "one: m_Services"), cls("SHAIManager", base, "flag: m_MainAIObjectConstructor things: m_PooledObjects m_ObjectPool");
+            cls("AIBrainWrapper", living, "one: m_Services m_Bridge"), cls("SHAIManager", base, "flag: m_MainAIObjectConstructor things: m_PooledObjects m_ObjectPool");
             const int32_t agent = cls("AIAgentActor", base, "one: m_WrappedObject"), person = cls("AIAgentPawn", agent, "byte: m_AgentPawnType");
             cls("AIAgentDoor", agent, ""), cls("AIAgentAttacker", person, "one: m_AttackAction"), cls("AIAgentInteract", agent, "");
             const int32_t type = cls("AIActorTypeBase", base, "flag: m_Negated");
@@ -220,6 +221,14 @@ int main()
         ScriptObject &of_hero = agent(&hero), &of_monster = agent(&monster), &here = make(u"SHGameAI.PlaceHolder");
         in(knows, u"m_Me") = &of_hero, in(resources, u"m_Position") = &here;
 
+        // What this person gives to the parts of the mind
+        ScriptObject &bridge = make(u"OurGameAI.AIGameSpecificBridge"), &given = make(u"OurGameAI.Given");
+        in(mind, u"m_Bridge") = &bridge, in(bridge, u"m_PropertyOverride") = &given;
+        const auto replaces = [&](ScriptObject& part, const char16_t* own, const char16_t* theirs) {
+            const Members one = one_more(part, u"m_PropertyOverride");
+            one.Get<ScriptName>(u"m_MyPropertyName") = machine.NameFrom(own), one.Get<ScriptName>(u"m_PropertyOverridename") = machine.NameFrom(theirs);
+        };
+
         // Whether a new condition holds, after it began and went on once
         const auto of_kind = [&](const char* name) -> ScriptObject& { return make(u"SHGameAI.SHAIState" + wide(name)); };
         const auto join = [&](ScriptObject& condition) -> ScriptObject& { return JoinMind(machine, condition, &mind), condition; };
@@ -239,8 +248,10 @@ int main()
             LeaveMind(machine, always);
             Expect(!in(always, u"m_BrainWrapper"), "and belongs to nobody");
             Expect(refused([&] { holds(make(u"OurGameAICommon.AIStatePlatform")); }), "a condition of another kind");
-            one_more(always, u"m_PropertyOverride");
-            Expect(refused([&] { holds(always); }), "settings that replace its own");
+            replaces(always, u"m_Negated", u"m_Turned"), yes(always, u"m_Negated") = false;
+            Expect(holds(always) == !yes(always, u"m_Negated") && !yes(always, u"m_Negated"), "settings that are given");
+            yes(given, u"m_Turned") = true;
+            Expect(!holds(always) && yes(always, u"m_Negated"), "replace its own");
         }
         for (const auto& [name, flag] : kFlags)
         {
@@ -552,17 +563,16 @@ int main()
             byte(behaviour, u"m_Status") = 1, byte(inner, u"m_Status") = 2;
             Finish(machine, state, inner);
             Expect(byte(behaviour, u"m_Status") == 1, "a behaviour that never began does not end");
-            for (ScriptObject* part : { &inner, &behaviour })
-            {
-                one_more(*part, u"m_PropertyOverride");
-                Expect(refused([&] { join(wish); }), "settings that replace those of a part");
-                list(*part, u"m_PropertyOverride").count = 0;
-            }
+            replaces(inner, u"m_BaseDesirability", u"m_Wish"), replaces(behaviour, u"m_Time", u"m_Long"), real(given, u"m_Wish") = 7, real(given, u"m_Long") = 8;
+            in(inner, u"m_BrainWrapper") = in(behaviour, u"m_BrainWrapper") = &mind, join(wish);
+            Expect(real(inner, u"m_BaseDesirability") == 7 && real(behaviour, u"m_Time") == 8, "settings that replace those of a part");
             ScriptObject &damage = of_kind("ReceivedDamage"), &hurt = wish_of({ &damage });
             real(knows, u"m_HealthPercentage") = 1.0f, join(hurt), BeginThought(machine, state, hurt), real(knows, u"m_HealthPercentage") = 0.5f, GoOnThinking(machine, state, hurt);
             Expect(IsWanted(machine, hurt), "its conditions go on, too");
-            in(inner, u"m_AssociatedBehaviour") = &make(u"OurGameAI.AIBehaviourBehaviourHolder");
-            Expect(refused([&] { join(wish); }) && refused([&] { join(make(u"OurGameAI.AIDesireOther")); }), "other behaviours and wishes");
+            ScriptObject &many = *(in(inner, u"m_AssociatedBehaviour") = &make(u"OurGameAI.AIBehaviourBehaviourHolder")), &one = make(u"OurGameAI.AIBehaviourEmpty");
+            Steps::Append(machine, many, u"m_SubBehaviours", &one), join(wish);
+            Expect(in(many, u"m_BrainWrapper") == &mind && in(one, u"m_BrainWrapper") == &mind, "and those of many behaviours");
+            Expect(refused([&] { BeginThought(machine, state, join(make(u"OurGameAI.AIDesireOther"))); }), "other wishes");
         }
 
         // A step that watches a mind
@@ -657,8 +667,11 @@ int main()
             ScriptObject& damage = of_kind("ReceivedDamage");
             in(op, u"m_StateToCheck") = &damage, real(damage, u"m_LastHealthState") = 5.0f;
             Expect(run() == 0, "the condition begins with each of them");
-            one_more(*machine.DefaultObject(world.Refer(envelope.package, envelope.object)), u"m_PropertyOverride");
-            Expect(refused([&] { run(); }), "settings that replace those of the wish");
+            in(op, u"m_StateToCheck") = &stunned, yes(stunned, u"m_Negated") = false;
+            replaces(*machine.DefaultObject(world.Refer(envelope.package, envelope.object)), u"m_BaseDesirability", u"m_Wish");
+            const bool wanted = run() == 1;
+            real(given, u"m_Wish") = 0;
+            Expect(wanted && run() == 0, "settings that replace those of the wish");
         }
     }
     catch (const std::exception& problem)

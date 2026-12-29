@@ -320,11 +320,11 @@ namespace Native::Persons
     }
 
     // 82BAE6C8: a mesh is where its person's kind has it, at once
-    void PlaceMesh(ScriptMachine& m, EngineState& engine, ScriptObject& mesh)
+    void PlaceMesh(ScriptMachine& m, EngineState& engine, ScriptObject& mesh, bool always)
     {
         constexpr uint32_t kPlaces = 32;
         ScriptObject* const person = As(m, Field<ScriptObject*>(m, mesh, u"Owner"), u"Engine.Pawn");
-        if (!person || Field<ScriptObject*>(m, *person, u"Mesh") != &mesh || !Field<bool>(m, mesh, u"bTranslateMesh") || IsForbidden(m, mesh, kPlaces))
+        if (!person || Field<ScriptObject*>(m, *person, u"Mesh") != &mesh || (!always && (!Field<bool>(m, mesh, u"bTranslateMesh") || IsForbidden(m, mesh, kPlaces))))
             return;
         ScriptObject* const model = m.DefaultObject(m.World().Refer(person->type->id.package, person->type->id.object));
         ScriptObject* const usual = model ? Field<ScriptObject*>(m, *model, u"Mesh") : nullptr;

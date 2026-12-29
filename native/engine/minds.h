@@ -1,0 +1,23 @@
+#pragma once
+// A mind of one's own. What a character thinks with is a tree of objects: services, layers, behaviours, wishes, conditions and actions. Its plan
+// was drawn in the game's editor, and each box of it (OurGameAI.AIEditorEnvelope) holds the pattern of one object. When a character appears, the
+// plan is copied into a mind (OurGameAI.AIBrainWrapper), all parts learn whose they are, and the mind begins.
+
+#include "fields.h"
+
+namespace Native
+{
+    // The mind of a person after their plan, or null if they have none or it does not fit together. 82C19E80
+    ScriptObject* BuildMind(ScriptMachine& m, EngineState& state, ScriptObject& person);
+
+    // A part and all below it belong to a mind from now on, and wait to begin. Functions 308 and 344; `holder`: the wish that asks a condition
+    void JoinMind(ScriptMachine& m, ScriptObject& part, ScriptObject* mind, ScriptObject* holder = nullptr);
+
+    // Function 320 of layers, services and behaviours with wishes; false for other things
+    bool BeginPart(ScriptMachine& m, EngineState& state, ScriptObject& part);
+
+    // Whether a condition, or a kind of person or thing that it asks for, has all that it needs. Functions 340 and 324
+    bool IsComplete(ScriptMachine& m, ScriptObject& part);
+
+    void RegisterMinds(ScriptMachine& machine, EngineState& state);
+}

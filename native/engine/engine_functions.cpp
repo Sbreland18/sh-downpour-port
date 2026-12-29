@@ -7,6 +7,8 @@
 #include "pickup_places.h"
 #include "pickups.h"
 #include "map_marks.h"
+#include "minds.h"
+#include "newcomers.h"
 #include "weather.h"
 #include "doors.h"
 #include "player_camera.h"
@@ -700,6 +702,8 @@ namespace Native
         RegisterPlayerTurns(machine, state);
         RegisterDoors(machine, state);
         RegisterMap(machine, state);
+        RegisterNewcomers(machine, state);
+        RegisterMinds(machine, state);
         RegisterEffects(machine, state);
         RegisterLightning(machine, state);
         RegisterRain(machine, state);

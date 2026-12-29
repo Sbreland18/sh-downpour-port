@@ -146,7 +146,7 @@ namespace Native
         high |= kHasStates;
         object.state = std::make_unique<StateFrame>();
         object.state->state = object.state->code = &State(object.type->id);
-        object.state->probe_mask = object.state->state->definition->probe_mask;
+        object.state->probe_mask = ~0u; // until it goes to a state
     }
 
     void ScriptMachine::TakeStoredState(ScriptObject& object)

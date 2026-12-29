@@ -35,6 +35,7 @@ namespace Native
 
     void SetStyle(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject* style); // 82BB3360: another way of walking, a class
     void UpdateAiming(ScriptMachine& m, EngineState& state, ScriptObject& mesh);                  // 82BB2CE0: whether what is in the hand is aimed
+    void StopAiming(ScriptMachine& m, ScriptObject& mesh, float seconds);                         // 82BB2930: it no longer is, after so long
     void UpdateLooking(ScriptMachine& m, const EngineState& state, ScriptObject& mesh);           // 82BB1CF0: where the head turns to
 
     // The states' own beginnings, for EnterState

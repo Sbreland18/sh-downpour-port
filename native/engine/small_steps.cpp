@@ -6,6 +6,7 @@
 #include "conditions.h"
 #include "diary.h"
 #include "input_sets.h"
+#include "newcomers.h"
 #include "reach.h"
 #include "sequences.h"
 #include "static_cameras.h"
@@ -296,6 +297,7 @@ namespace Native
         case 0x82A46B38: SwitchLayerOfInput(m, op); return true;
         case 0x82C019A8: AskForKind(m, state, op); return true;
         case 0x82C12628: ThrowThings(m, state, op); return true;
+        case 0x82C72AC8: AskForNewcomer(m, state, op); return true;
         case 0x82C0FC50: SwapModel(m, state, op); return true;
         default: return false;
         }
@@ -307,6 +309,7 @@ namespace Native
         {
         case 0x82C01E28: LinkHealth(m, state, op); return true;
         case 0x82CDF4C0: CommandAll(m, state, op); return true;
+        case 0x82C724C8: return BringNewcomer(m, state, op);
         case 0x82C02208: return WatchMind(m, state, op);
         default: return std::nullopt;
         }

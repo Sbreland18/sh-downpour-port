@@ -1,0 +1,26 @@
+#pragma once
+// People who appear while a level is played: what a new body, its things and the controller that thinks for it do when they begin
+// (SHGame.SHPawn, SHGame.SHAIController), and the step of event graphs that makes them (SHGame.SeqAct_AIPawnFactory).
+
+#include "fields.h"
+
+#include <optional>
+
+namespace Native
+{
+    bool MayAppear(ScriptMachine& m, ScriptObject& like);                       // of the people and controllers, those that MakeActor can make
+    void CountNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& actor); // the end of function 388: 825413B8
+    void PrepareNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& actor); // of 484: 82C19A38
+    void WelcomeNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& actor); // of 488: 82C19AF8, 825477A0
+    void LeaveWorld(ScriptMachine& m, EngineState& state, ScriptObject& actor);      // 416: 8267D3D8, 82547810: the world's lists of all people and controllers are without them
+    // A mesh with bones begins when its actor does: function 304. Its tree and first pose, 827074A0; and once what hangs on it has begun too,
+    // the stages of the tree, 82A97588, and what a person's mesh does, 82BAD950.
+    void BeginBoneMesh(ScriptMachine& m, EngineState& state, ScriptObject& mesh);
+    void BeginStages(ScriptMachine& m, EngineState& state, ScriptObject& mesh);
+
+    void AskForNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& op); // the step is switched on: 82C72AC8
+    bool BringNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& op);  // and goes on: 82C724C8; whether it is done
+    std::u16string ModelOfKind(ScriptMachine& m, uint8_t kind);                  // 82B935C0: SHTypes.EPawnType as the path of what it looks like
+
+    void RegisterNewcomers(ScriptMachine& machine, EngineState& state);
+}

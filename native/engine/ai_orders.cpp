@@ -1,5 +1,6 @@
 #include "ai_orders.h"
 #include "sequences.h"
+#include "thinking.h"
 
 namespace Native
 {
@@ -324,7 +325,25 @@ namespace Native
                 std::swap(reinterpret_cast<ScriptObject**>(agents.data)[i], reinterpret_cast<ScriptObject**>(agents.data)[i - 1]);
             return &one;
         }
-        throw NotWritten("a character or place that the artificial intelligence meets for the first time");
+        // 82B12628, 82CDA2A8: it meets it for the first time
+        const ScriptArray& kinds = Field<ScriptArray>(m, *manager, u"m_AgentsForClasses");
+        for (int32_t i = 0; i < kinds.count; i++)
+        {
+            const Members one = InList(m, *manager, u"m_AgentsForClasses", kinds, i);
+            ScriptObject* const cls = m.Use(one.Get<ScriptObject*>(u"m_ObjectClass"));
+            if (!cls || !m.Program().IsA(m.Use(of)->type->id, cls->stored))
+                continue;
+            ScriptObject* const kind = m.Use(one.Get<ScriptObject*>(u"m_AgentClass"));
+            if (!kind)
+                throw ScriptError("something that the artificial intelligence knows without a way to know it");
+            ScriptObject& agent = Make(m, state, kind->stored, nullptr);
+            Field<ScriptObject*>(m, agent, u"m_WrappedObject") = of;
+            if (IsThere(m, agent))
+                TickAgent(m, state, agent, *manager);
+            Append(m, *manager, u"m_ObjectAgents", &agent);
+            return &agent;
+        }
+        throw NotWritten("something that the artificial intelligence has no way to know");
     }
 
     ScriptObject& RequestFor(ScriptMachine& m, EngineState& state, ScriptObject& command, uint8_t priority)

@@ -2,6 +2,7 @@
 #include "conditions.h"
 #include "ai_orders.h"
 #include "level_steps.h"
+#include "minds.h"
 #include "sequences.h"
 
 #include <algorithm>
@@ -233,14 +234,18 @@ namespace Native
             }
         }
 
-        // Function 304 of an agent
-        void TickAgent(ScriptMachine& m, EngineState& state, ScriptObject& agent, ScriptObject& manager)
-        {
-            if (Is(m, agent, u"SHGameAI.AIAgentPawn"))
-                TickPerson(m, state, agent, manager);
-            else if (Is(m, agent, u"SHGameAI.AIAgentInterestingPoint") || Is(m, agent, u"SHGameAI.AIAgentInteractCustomAction")) // 82CBB738, 82CBB610
-                throw NotWritten("the turn of an agent for " + KindOf(m, agent));
-        }
+    }
+
+    void TickAgent(ScriptMachine& m, EngineState& state, ScriptObject& agent, ScriptObject& manager)
+    {
+        if (Is(m, agent, u"SHGameAI.AIAgentPawn"))
+            TickPerson(m, state, agent, manager);
+        else if (Is(m, agent, u"SHGameAI.AIAgentInterestingPoint") || Is(m, agent, u"SHGameAI.AIAgentInteractCustomAction")) // 82CBB738, 82CBB610
+            throw NotWritten("the turn of an agent for " + KindOf(m, agent));
+    }
+
+    namespace
+    {
 
         // Function 340 of the services that weigh requests against each other: 82CF64C0, 82CF9380. All requests of the same person
         // are together, the newest last.
@@ -474,11 +479,37 @@ namespace Native
         }
     }
 
+    static bool SameKind(ScriptMachine& m, const ObjectVariable& a, const ObjectVariable& b) // whether both would be declared alike in C++
+    {
+        const auto cls = [&](const ObjectVariable& v) {
+            const auto* d = std::get_if<VariableDefinition>(&m.Program().Get(v.id).what);
+            return d ? m.Program().Resolve(v.id.package, d->detail) : DefinitionId{};
+        };
+        const bool of_class = a.type == VariableType::Object || a.type == VariableType::Component || a.type == VariableType::Interface;
+        return a.type == b.type && a.structure == b.structure && !a.element == !b.element && (!a.element || SameKind(m, *a.element, *b.element)) && (!of_class || cls(a) == cls(b));
+    }
+
     // 82A759E8: settings of the brain's owner that replace some of a thing's own
     void ReplaceSettings(ScriptMachine& m, ScriptObject& thought)
     {
-        if (Field<ScriptArray>(m, thought, u"m_PropertyOverride").count > 0)
-            throw NotWritten("settings that a character gives to its behaviour");
+        const ScriptArray& all = Field<ScriptArray>(m, thought, u"m_PropertyOverride");
+        if (all.count <= 0)
+            return;
+        if (!Is(m, thought, u"OurGameAI.AIBaseServiceOwner"))
+            throw NotWritten("settings that a character gives to " + KindOf(m, thought));
+        ScriptObject* const mind = m.Use(Field<ScriptObject*>(m, thought, u"m_BrainWrapper")); // 82A758A8
+        ScriptObject* const bridge = mind ? As(m, Field<ScriptObject*>(m, *mind, u"m_Bridge"), u"OurGameAI.AIGameSpecificBridge") : nullptr;
+        ScriptObject* const given = bridge ? m.Use(Field<ScriptObject*>(m, *bridge, u"m_PropertyOverride")) : nullptr;
+        for (int32_t i = 0; given && i < all.count; i++) // 82A758B8
+        {
+            const Members one = InList(m, thought, u"m_PropertyOverride", all, i);
+            const auto from = given->type->by_name.find(one.Get<ScriptName>(u"m_PropertyOverridename")), to = thought.type->by_name.find(one.Get<ScriptName>(u"m_MyPropertyName"));
+            if (from == given->type->by_name.end() || to == thought.type->by_name.end() || !SameKind(m, *from->second, *to->second))
+                continue;
+            for (uint32_t k = 0; k < to->second->count; k++) // the original also reads past what is given if there is less of it
+                if (k < from->second->count)
+                    CopyValue(*to->second, thought.data + to->second->offset + size_t(k) * to->second->element_size, given->data + from->second->offset + size_t(k) * from->second->element_size);
+        }
     }
 
     namespace
@@ -496,7 +527,7 @@ namespace Native
     // Function 320
     void BeginThought(ScriptMachine& m, EngineState& state, ScriptObject& thought)
     {
-        if (BeginJudging(m, state, thought))
+        if (BeginPart(m, state, thought) || BeginJudging(m, state, thought))
             return;
         uint8_t& life = Status(m, thought);
         const auto settings = [&](std::initializer_list<const char16_t*> names) { // each for three difficulties; it tries again until there is a game

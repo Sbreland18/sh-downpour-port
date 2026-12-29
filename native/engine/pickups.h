@@ -32,6 +32,7 @@ namespace Native
     // 82BA3088: what lay there is in the person's hand now, and the pickup or the place where it was is told.
     void TakeFromLevel(ScriptMachine& m, EngineState& state, ScriptObject& action);
 
+    void KeepInSaves(ScriptMachine& m, EngineState& state, ScriptObject& what, const char16_t* data); // 82C5E660: saves have it from now on, once, as an object of the class `data`
     void ForgetPickup(ScriptMachine& m, EngineState& state, ScriptObject& pickup); // 82C33778: it goes, and nobody knows of it any more
 
     void EnableBodies(ScriptMachine& m, EngineState& state, ScriptObject& item, bool fast, bool free); // 82AFFBB0: a thing's own solid bodies

@@ -647,6 +647,39 @@ functions = [
 ]
 
 [[subsystem]]
+name = "People who appear while a level is played"
+state = "partial"
+# Not yet: players, Charles, people with weapons from the start (82C1AF88), a miner that stones fall from (82C27438), looks that have to be loaded first (82B9ED80).
+files = ["engine/newcomers.cpp", "engine/animation_turns.cpp"]
+test = "native_newcomers"
+functions = [
+    "82424E80", "8249D718", "825413B8", "825477A0", "82547810", "8259A8F0", "8267D3D8", "8267DB80",
+    "82766978", "82A97588", "82AF0E70", "82B128C8", "82B12AD0", "82B935C0", "82B9ECC8", "82BAD950",
+    "82BB3F78", "82C076B8", "82C13928", "82C13998", "82C19A38", "82C19AF8", "82C1A578", "82C1A998",
+    "82C1AE30", "82C1AF88", "82C1F520", "82C23310", "82C2F5C8", "82C2FD90", "82C724C8", "82C72AC8",
+    "82CB7A40", "82CB7A98",
+]
+
+[[subsystem]]
+name = "How a character gets a mind"
+state = "partial"
+# The parts that a monster's mind has. Not yet: the minds of players, and all that a mind does with its turn.
+files = ["engine/minds.cpp", "engine/thinking.cpp", "engine/sequences.cpp"]
+test = "native_minds"
+functions = [
+    "82A75890", "82A758A8", "82A758B8", "82A75B48", "82A75C48", "82A78F40", "82A78FD0", "82A792F0",
+    "82A79730", "82A79F38", "82A79F40", "82A79F90", "82A7A228", "82A7A2A0", "82A7AA00", "82A7ADE8",
+    "82A7AED0", "82A7AFA0", "82A7B088", "82A7B658", "82A7B840", "82A7BD20", "82A7D740", "82A7D7C0",
+    "82A7D850", "82A7DA28", "82A7DCA0", "82A7DDF8", "82A7E450", "82A7E590", "82A7E758",
+    "82A7E930", "82A7E9E0", "82A7EB58", "82A7EBD0", "82A7F100", "82A7F298", "82A7F2B8", "82A805B0",
+    "82A83158", "82AB5DB8", "82C02C28", "82C19E80", "82C1EA70", "82C1EB70", "82C682A8", "82C68350",
+    "82CA1AD8", "82CB8608", "82CB9178", "82CE21C8", "82CE6440",
+    "82CE6540", "82CE6AC8", "82CE7CB0", "82CEE310", "82CEE750", "82CF12B8", "82CF16A0", "82CF1970",
+    "82CF1F58", "82CF2670", "82CF2808", "82CF40B8", "82CF4A38", "82CFA180", "82CFA260", "82CFE160",
+    "82CFECC0", "82D060D8", "82D10088",
+]
+
+[[subsystem]]
 name = "What characters want, and the conditions of it"
 state = "partial"
 # 45 of the 85 kinds of conditions, and two kinds of wishes. Not yet: conditions of the brains alone, such as those with a time of their own

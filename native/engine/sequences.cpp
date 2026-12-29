@@ -1032,9 +1032,20 @@ namespace Native
             }
             for (const char16_t* cls : { u"Engine.SeqEvent_AISeeEnemy", u"Engine.SeqEvent_GetInventory", u"Engine.SeqEvent_ParticleEvent", u"Engine.SeqEvent_ProjectileLanded", u"Engine.SeqEvent_SeeDeath",
                                          u"Engine.SeqEvent_Used", u"GameFramework.SeqEvent_CrowdAgentReachedDestination", u"SHGame.SeqEvent_PawnDead", u"SHGame.SeqEvent_PawnKilledByStreaming",
-                                         u"SHGame.SeqEvent_PawnLoaded", u"SHGame.SeqEvent_PawnsDead", u"SHGame.SeqEvent_Shockwave" })
+                                         u"SHGame.SeqEvent_PawnsDead", u"SHGame.SeqEvent_Shockwave" })
                 if (Is(m, event, cls))
                     throw NotWritten("an event of level scripts with conditions of its own");
+            if (Is(m, event, u"SHGame.SeqEvent_PawnLoaded")) // 82C02C28: somebody is there, one of those that it waits for, if it names any
+            {
+                const auto person = [&](ScriptObject* o) { return o && Is(m, *o, u"Engine.Controller") ? As(m, Field<ScriptObject*>(m, *o, u"Pawn"), u"SHGame.SHPawn") : As(m, o, u"SHGame.SHPawn"); };
+                ScriptObject* const who = Field<bool>(m, event, u"bEnabled") && !test ? person(originator) : nullptr;
+                if (!who)
+                    return false;
+                const std::u16string name = u"Pawn";
+                const std::vector<ScriptObject**> awaited = Objects(m, state, event, &name);
+                if (!awaited.empty() && std::ranges::none_of(awaited, [&](ScriptObject** one) { return person(*one) == who; }))
+                    return false;
+            }
             ScriptObject* info = WorldInfo(state);
             if (!info || Field<uint8_t>(m, *info, u"NetMode") == (Field<bool>(m, event, u"bClientSideOnly") ? 1 : 3) || !Field<bool>(m, *info, u"bBegunPlay") || IsLeaving(m, event))
                 return false;
