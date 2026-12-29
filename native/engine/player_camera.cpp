@@ -1,8 +1,11 @@
 #include "camera_parts.h"
 #include "components.h"
+#include "loading_game.h"
 #include "poses.h"
 #include "ragdolls.h"
+#include "saving.h"
 #include "sounds.h"
+#include "thinking.h"
 #include "world_checks.h"
 
 #include <cmath>
@@ -1451,6 +1454,17 @@ namespace Native
 
         machine.Register(u"Engine.Camera.CheckViewTarget", [&state](NativeCall& call) { // 82595C00
             CheckView(call.machine, state, *call.self, Members(call.machine, *call.function.parameters[0]->structure, call.Place(0)));
+        });
+        // VERIFIED_NOOP: 82599C28 calls function 1148, for this class 82A0BD40, which only returns. Its camera follows whoever is played by itself.
+        machine.Register(u"SHGame.SHPlayerController.SetViewTarget", [](NativeCall&) {});
+        machine.Register(u"SHGame.SHPlayerController.PostInitAI", [&state](NativeCall& call) { MeetEnemies(call.machine, state, *call.self); }); // function 1380
+        machine.Register(u"SHGame.SHPlayerController.RestoreStateAfterRespawn", [&state](NativeCall& call) { // function 1260, 82BF7A40
+            ScriptObject* const manager = SaveManager(call.machine, state);
+            bool& wanted = Field<bool>(call.machine, *call.self, u"bRestoreStateAfterRespawn");
+            if (!manager || !wanted)
+                return call.machine.Warn("a player who comes back without anything that is to come back");
+            ReadGameAgain(call.machine, state, *manager);
+            wanted = false;
         });
         machine.Register(u"Engine.Camera.SetViewTarget", [&state](NativeCall& call) { // 82595CB0
             ScriptMachine& m = call.machine;

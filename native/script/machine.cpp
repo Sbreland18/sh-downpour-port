@@ -1363,6 +1363,19 @@ namespace Native
                         CopyWhole(v, object.data + v.offset, plain->data + v.offset);
     }
 
+    // 82375448 in the place of an object that is there
+    void ScriptMachine::MakeAgain(ScriptObject& object, const ScriptObject& from)
+    {
+        for (const ObjectType* t = object.type; t && t->parent; t = t->parent) // all but its name and owner
+            for (const ObjectVariable& v : t->variables)
+                CopyWhole(v, object.data + v.offset, from.data + v.offset);
+        ResetPassing(object, from);
+        Parts parts{ &from, &object, {}, {}, 1 };
+        parts.objects[&from] = &object;
+        for (const bool copies : { true, false })
+            MakeParts(*object.type, object.data, from.data, object, parts, copies);
+    }
+
     ScriptObject& ScriptMachine::CopyObject(const ScriptObject& from, ScriptObject* outer, bool whole)
     {
         const DefinitionId cls = from.type->id;

@@ -22,6 +22,7 @@ namespace Native
     };
     void StartGlow(ScriptMachine& m, ScriptObject& touched, ScriptObject& what, ScriptObject* who, Glow how); // 82B15D10
     void EndGlow(ScriptMachine& m, ScriptObject& touched, const ScriptObject* what, bool at_once);            // 82B16048
+    void ForgetWhoTouches(ScriptMachine& m, ScriptObject& touched, ScriptObject& person);                      // 82B15278: nothing glows for them any more
     void NeverGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, const ScriptObject& what);     // 82B15660: it cannot glow any more
     void FinishTurn(ScriptMachine& m, EngineState& state);                 // 82B95880, without what is done for every actor
     void TickAction(ScriptMachine& m, ScriptObject& place, float seconds); // 82B1C8C8: an action (SHGame.ActionPoint2) in use

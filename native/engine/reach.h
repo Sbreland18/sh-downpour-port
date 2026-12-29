@@ -16,6 +16,8 @@ namespace Native
     };
     Viewpoint ViewpointOf(ScriptMachine& m, ScriptObject& controller);
 
+    void BeginReach(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject* person); // 82B12AD0: whose reach it is
+    void EndReach(ScriptMachine& m, EngineState& state, ScriptObject& reach);                         // 82B12C50: and nobody's any more
     void UpdateReach(ScriptMachine& m, EngineState& state, ScriptObject& reach); // 82B12EC8
 
     void HintSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& game); // 82B86970, function HandleConfigChanges

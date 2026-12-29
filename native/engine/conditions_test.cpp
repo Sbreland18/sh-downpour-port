@@ -3,6 +3,7 @@
 
 #include "ai_orders.h"
 #include "conditions.h"
+#include "mind_ends.h"
 #include "minds.h"
 #include "sequences.h"
 #include "small_steps.h"
@@ -245,7 +246,7 @@ int main()
             Expect(byte(always, u"m_Status") == 2, "and goes on");
             Finish(machine, state, always);
             Expect(byte(always, u"m_Status") == 4, "and ends");
-            LeaveMind(machine, always);
+            LeavePart(machine, always);
             Expect(!in(always, u"m_BrainWrapper"), "and belongs to nobody");
             Expect(refused([&] { holds(make(u"OurGameAICommon.AIStatePlatform")); }), "a condition of another kind");
             replaces(always, u"m_Negated", u"m_Turned"), yes(always, u"m_Negated") = false;
@@ -307,7 +308,7 @@ int main()
                 byte(first, u"m_Status") = 1;
                 Finish(machine, state, condition);
                 const bool ended = byte(condition, u"m_Status") == 4 && byte(first, u"m_Status") == 4 && byte(second, u"m_Status") == 4;
-                LeaveMind(machine, condition);
+                LeavePart(machine, condition);
                 Expect(joined && begun && ended && !in(condition, u"m_BrainWrapper") && !in(first, u"m_BrainWrapper") && !in(second, u"m_BrainWrapper"), "its parts do what it does");
             }
             ScriptObject &outer = many(kAll, {}), &damage = of_kind("ReceivedDamage");

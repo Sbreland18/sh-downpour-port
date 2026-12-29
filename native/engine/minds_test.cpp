@@ -112,27 +112,37 @@ namespace
             With(m, build, words, "SHPawn", m.Import("Engine", "Pawn"), "one: m_BrainTemplate things: m_NewActions", { { "CreateBrainWrapperNative", "", "one: ReturnValue", true } });
             With(m, build, words, "SHAIGameSpecificBridge", m.Import("OurGameAI", "AIGameSpecificBridge"), "one: m_Controller m_Input m_Pawn real: m_DeltaTime flag: m_Initialized",
                  { { "Initialize", "one: inController inInput inPawn", "", true }, { "Deinitialize", "", "", true } });
-            cls("SHPlayerController", m.Import("Engine", "Controller"), ""), cls("SHAnimSkelMeshComponent", 0, "one: Animations Owner"), cls("LocomotionStyle", 0, ""), cls("LocomotionStyleWalk", m.Import("SHGame", "LocomotionStyle"), "");
+            cls("SHPlayerPawn", m.Import("SHGame", "SHPawn"), ""), cls("Crosshair", 0, "name: CrossInfoName flag: bDirty"), cls("SHPlayerController", m.Import("Engine", "Controller"), "one: m_Crosshair"), cls("SHAnimSkelMeshComponent", 0, "one: Animations Owner"), cls("LocomotionStyle", 0, ""), cls("LocomotionStyleWalk", m.Import("SHGame", "LocomotionStyle"), "");
             cls("PawnActionDodge", 0, "flag: bDodgeRequest"), cls("Settings", 0, "real: m_Far whole: m_Count flag: m_Bold one: m_Thing Vector: m_Way things: m_Many names: m_Names four: m_Four");
         });
     }
 
     std::vector<uint8_t> GameMinds()
     {
-        return Classes([](Maker& m, Builder&, Words&, const AddClass& cls) {
+        return Classes([](Maker& m, Builder&, Words& words, const AddClass& cls) {
             const int32_t base = m.Import("OurGameAI", "AIBase"), condition = m.Import("OurGameAI", "AIState"), service = m.Import("OurGameAI", "AIService"), behaviour = m.Import("OurGameAI", "AIBehaviour");
             cls("SHAIManager", base, "flag: m_MainAIObjectConstructor things: m_PooledObjects m_ObjectPool m_ObjectAgents"), cls("AIAgentPawn", cls("AIAgentActor", base, "one: m_WrappedObject"), "byte: m_AgentPawnType");
             cls("SHAIServiceNavigation", service, "flag: m_UseCustomPathFinding one: m_CustomAlgorithm Vector: m_RealPawnExtent m_ExtentForPathFinding real: m_ZExtentForPathFindingOverride things: m_PathConstraints");
             cls("SHAIServiceState", m.Import("OurGameAI", "AIServiceState"), "one: m_Me"), cls("SHAIServiceMemory", service, "things: m_DataStoreBackUp"), cls("SHAIHolderFloat", base, "real: m_Value");
-            cls("SHAIServicePathFollowingSteering", service, ""), cls("SHAIServicePathFollowingSteering2", service, "things: m_SteeringBehaviours one: m_ActualPathRequest");
+            cls("SHAIServicePathFollowingSteering", service, "things: m_SteeringBehaviours"), cls("SHAIServicePathFollowingSteering2", service, "things: m_SteeringBehaviours one: m_ActualPathRequest");
             const int32_t resources = cls("SHAIServiceResources", m.Import("OurGameAI", "AIServiceResources"), "whole: m_LastActiveActionNumber flag: m_AcquireDodgeInformationRequired reals: m_Speeds things: m_Proxies");
-            cls("SHAIServiceResourcesDoll", resources, ""), cls("SHAIServiceResourcesPlayer", resources, "");
+            cls("SHAIServiceResourcesDoll", resources, ""), cls("SHAIServiceResourcesPlayer", resources, "one: m_AutoTargetedEntities m_AutoTargetedEntitiesFinishing m_AutoTargetedEntitiesBlock m_AutoTargetedEntitiesFireAndThrow m_AutoTargetedEntitiesBlindFireAndThrow name: m_CrosshairID");
+            const int32_t request = cls("AIServiceRequest", base, "byte: m_Status name: m_ServiceID");
+            cls("SHAIServiceRequestMemoryInsert", request, "name: m_IndexToInsert one: m_ObjectToInsert"), cls("SHAIServiceRequestExternal", request, "one: m_RequestToPass m_Target"), cls("AIActorTypeIndirect", base, "things: m_SubTest one: m_BrainWrapper");
             cls("SHAIUtilRequestActionProxy", base, "one: m_AIRequest m_PawnAction byte: m_ActionStatusInLastTick real: m_ExecutionTime");
-            for (const char* name : { "AIServiceScriptControl", "SHAIServiceDebug", "SHAIServiceInput", "SHAIServiceCollectLocalInformation", "SHAIServiceExternalCommunication", "SHAIServiceOther" })
+            for (const char* name : { "AIServiceScriptControl", "SHAIServiceDebug", "SHAIServiceInput", "SHAIServiceCollectLocalInformation", "SHAIServiceOther" })
                 cls(name, service, "");
+            cls("SHAIServiceExternalCommunication", service, "things: m_NewRequests");
             cls("Walker", m.Import("OurGameAI", "AIBaseLivingObject"), "real: m_Near m_Three whole: m_Number flag: m_Brave one: m_What Vector: m_Where things: m_All names: m_Called four: m_Fours");
-            for (const char* name : { "SHAIBehaviourDoor", "SHAIBehaviourPlayerWalks" })
-                cls(name, behaviour, "");
+            cls("SHAIBehaviourFSM", behaviour, ""), cls("SHAIBehaviourPlayerWalks", behaviour, ""), cls("SHAIBehaviourDoor", behaviour, "one: m_StopPeekingState m_FastOpenState"), words.Structure("Setting", "one: m_State");
+            cls("SHAIBehaviourPlayerCustomizable2", behaviour, "list-Setting: m_Setting"), cls("SHAIActionFollowPathComplex", behaviour, "list-Setting: m_SpecialActions");
+            cls("SHAIBehaviourShadeClose", behaviour, "things: m_FunctionAppliedOnDistance m_FunctionAppliedOnDistanceForGameSpeed m_FunctionAppliedOnHealthPercentage m_FunctionAppliedOnDistanceForDrainingPerSecond");
+            cls("SHAIBehaviourPlayerContest", behaviour, "one: m_Contest m_Animation m_Instigator things: m_OtherActors m_ContestWinningCondition m_ContestLoosingCondition m_ContestCancelCondition");
+            cls("SHAIBehaviourPlayerContestPresses", behaviour, "one: m_Animation");
+            const int32_t film = cls("SHAIBehaviourPlayerContestAnimate", behaviour, "one: m_Contest m_Instigator things: m_OtherActors");
+            cls("SHAIBehaviourPlayerContestAnimateSpeed", film, "things: m_IntensityToProgressConversion");
+            const int32_t decides = cls("SHAIBehaviourPlayerContestCondition", behaviour, "one: m_Contest m_Animation");
+            cls("SHAIBehaviourPlayerContestConditionActualIntensity", decides, "things: m_IntensityConversion"), cls("SHAIBehaviourPlayerContestConditionClause", decides, "things: m_Conditions"), cls("SHAIBehaviourPlayerContestConditionAIState", decides, "one: m_State");
             const auto kind = [&](const char* name, const char* members) { cls(name, condition, members); };
             kind("SHAIStateNothing", ""), kind("SHAIStateReserveEnemy", "one: m_ParentDesire"), kind("SHAIStateAreInAssociatedSpheresOfInfluence", "one: m_MySphereOfInfluence m_EnemySphereOfInfluence"), kind("SHAIStateIsInSphereOfInfluence", "one: m_SphereOfInfluence");
             kind("SHAIStateBasedOn", "one: m_BaseType"), kind("SHAIStateEnemyState", "one: m_DesireToCheck"), kind("SHAIStateCamera", "one: m_CameraMode"), kind("SHAIStateInventory", "one: m_ItemType");
@@ -553,8 +563,39 @@ int main()
             ScriptObject& check = make(u"OurGameAI.AICheckState");
             Field<uint8_t>(machine, asks, u"m_Status") = 0, put(check, u"m_MyStates", { &asks }), join(check);
             Expect(joined(asks) && !in(asks, u"m_ParentDesire"), "one before an action has none");
-            Expect(refused([&] { join(make(u"SHGameAI.SHAIBehaviourDoor")); }) && refused([&] { join(make(u"SHGameAI.SHAIBehaviourPlayerWalks")); }) && refused([&] { join(make(u"SHGameAI.SHAIServicePathFollowingSteering")); }), "parts that do more are not written");
-            Expect(!BeginPart(machine, state, empty) && !BeginPart(machine, state, make(u"SHGameAI.SHAIServiceResourcesPlayer")), "nor how they begin");
+            Expect(refused([&] { join(make(u"SHGameAI.SHAIBehaviourFSM")); }) && !BeginPart(machine, state, empty), "a behaviour of states is not written, and some begin with nothing");
+            ScriptObject &old_way = make(u"SHGameAI.SHAIServicePathFollowingSteering"), &bends = make(u"SHGameAI.Walker"), &indirect = make(u"SHGameAI.AIActorTypeIndirect"), &test = make(u"SHGameAI.AIActorTypeIndirect");
+            put(old_way, u"m_SteeringBehaviours", { &bends }), join(old_way), put(indirect, u"m_SubTest", { &test }), join(indirect);
+            Expect(joined(old_way) && joined(bends) && in(test, u"m_BrainWrapper") == &mind, "steps of a way, and tests of tests");
+        }
+        {
+            // Conditions that lack something are left out
+            const auto whole_one = [&]() -> ScriptObject& { return make(u"SHGameAI.SHAIStateNothing"); };
+            ScriptObject &door = make(u"SHGameAI.SHAIBehaviourDoor"), &good = whole_one(), &bad = make(u"OurGameAICommon.AIStateAnd");
+            in(door, u"m_StopPeekingState") = &good, in(door, u"m_FastOpenState") = &bad, join(door);
+            Expect(joined(door) && joined(good) && in(door, u"m_StopPeekingState") == &good && !in(door, u"m_FastOpenState"), "a door asks only conditions that are complete");
+            for (const auto& [cls, settings] : { std::pair{ u"SHGameAI.SHAIBehaviourPlayerCustomizable2", u"m_Setting" }, std::pair{ u"SHGameAI.SHAIActionFollowPathComplex", u"m_SpecialActions" } })
+            {
+                ScriptObject &several = make(cls), &one = whole_one();
+                ResizeArray(ElementOf(machine, several, settings), list(several, settings), 3);
+                const auto condition = [&](int32_t i) -> ScriptObject*& { return InList(machine, several, settings, list(several, settings), i).Get<ScriptObject*>(u"m_State"); };
+                condition(0) = &bad, condition(2) = &one, join(several);
+                Expect(!condition(0) && !condition(1) && condition(2) == &one && joined(one), "nor do settings and jumps");
+            }
+            ScriptObject &shade = make(u"SHGameAI.SHAIBehaviourShadeClose"), &curve = make(u"SHGameAI.Walker");
+            put(shade, u"m_FunctionAppliedOnHealthPercentage", { &curve }), join(shade);
+            Expect(joined(curve), "what a shade does by distance");
+
+            ScriptObject &duel = make(u"SHGameAI.SHAIBehaviourPlayerContest"), &presses = make(u"SHGameAI.SHAIBehaviourPlayerContestPresses"), &film = make(u"SHGameAI.SHAIBehaviourPlayerContestAnimateSpeed"), &speed = make(u"SHGameAI.Walker"),
+                         &wins = make(u"SHGameAI.SHAIBehaviourPlayerContestConditionClause"), &fast = make(u"SHGameAI.SHAIBehaviourPlayerContestConditionActualIntensity"), &when = make(u"SHGameAI.SHAIBehaviourPlayerContestConditionAIState"), &rate = make(u"SHGameAI.Walker");
+            Expect(wrong([&] { join(duel); }), "a contest without what it consists of");
+            in(duel, u"m_Contest") = &presses, in(duel, u"m_Animation") = &film, in(duel, u"m_Instigator") = &info, put(duel, u"m_OtherActors", { &info });
+            put(film, u"m_IntensityToProgressConversion", { &speed }), put(duel, u"m_ContestWinningCondition", { &wins }), put(wins, u"m_Conditions", { &fast, &when }), put(fast, u"m_IntensityConversion", { &rate }), in(when, u"m_State") = &bad;
+            join(duel);
+            for (ScriptObject* one : { &presses, &film, &speed, &wins, &fast, &when, &rate })
+                Expect(joined(*one), "all of a contest belongs to the mind");
+            Expect(in(presses, u"m_Animation") == &film && in(film, u"m_Contest") == &presses && in(film, u"m_Instigator") == &info && nth(&film, u"m_OtherActors", 0) == &info, "how it looks, and who takes part");
+            Expect(in(fast, u"m_Contest") == &presses && in(when, u"m_Animation") == &film && !in(when, u"m_State"), "and what decides it");
         }
         {
             ScriptObject &ways = make(u"SHGameAI.SHAIServiceNavigation"), &finder = make(u"SHGameAI.Walker");
@@ -607,7 +648,19 @@ int main()
             ScriptObject *const both = nth(&resources, u"m_Proxies", 0), *const dodge = nth(&person, u"m_NewActions", 0);
             Expect(both && is(dodge, u"SHGame.PawnActionDodge") && yes(*dodge, u"bDodgeRequest") && in(*both, u"m_PawnAction") == dodge && is(in(*both, u"m_AIRequest"), u"OurGameAI.AIRequestCommand") && real(*both, u"m_ExecutionTime") == 12, "some ask first where they could step aside");
             in(bridge, u"m_Controller") = &make(u"SHGame.SHPlayerController");
-            Expect(refused([&] { BeginPart(machine, state, resources); }), "a new player");
+            ScriptObject &outside = make(u"SHGameAI.SHAIServiceExternalCommunication"), &hero = make(u"SHGame.SHPlayerPawn"), &known = make(u"SHGameAI.AIAgentPawn");
+            Steps::Append(machine, services_of, u"m_ServiceBackup", &outside), put_name(services_of, u"m_ServiceNameBackup", u"ExternalCommunication");
+            named(*machine.DefaultObject(class_of(u"SHGameAI.SHAIServiceRequestExternal")), u"m_ServiceID") = machine.NameFrom(u"ExternalCommunication");
+            in(known, u"m_WrappedObject") = &hero, put(manager, u"m_ObjectAgents", { &agent, &known }), in(bridge, u"m_Pawn") = &hero;
+            BeginPart(machine, state, resources);
+            ScriptObject* const news = nth(&outside, u"m_NewRequests", 0);
+            ScriptObject* const remembered = news ? in(*news, u"m_RequestToPass") : nullptr;
+            Expect(is(remembered, u"SHGameAI.SHAIServiceRequestMemoryInsert") && named(*remembered, u"m_IndexToInsert") == machine.NameFrom(u"AI_Player") && in(*remembered, u"m_ObjectToInsert") == &known && speeds() == std::vector{ 200.0f }, "everybody hears who is played");
+            ScriptObject &own = make(u"SHGameAI.SHAIServiceResourcesPlayer"), &aims = make(u"SHGameAI.AIActorTypeIndirect"), &mark = make(u"SHGame.Crosshair");
+            in(own, u"m_AutoTargetedEntitiesBlock") = &aims, named(own, u"m_CrosshairID") = machine.NameFrom(u"Rifle"), join(own);
+            in(*in(bridge, u"m_Controller"), u"m_Crosshair") = &mark, join(own);
+            Expect(joined(own) && named(mark, u"CrossInfoName") == machine.NameFrom(u"Rifle") && yes(mark, u"bDirty"), "a player aims with a mark of their own");
+            in(bridge, u"m_Pawn") = &person;
             in(bridge, u"m_Controller") = &controller, yes(resources, u"m_AcquireDodgeInformationRequired") = false;
         }
 

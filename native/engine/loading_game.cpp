@@ -401,6 +401,16 @@ namespace Native
             LoadThings(m, state, in, kNoLevel, LoadFor::All);
     }
 
+    void ReadGameAgain(ScriptMachine& m, EngineState& state, ScriptObject& manager)
+    {
+        const std::vector<std::byte>* const part = PartOf(m, state, manager, u"T_TRANSIENT"); // 82C64A40
+        if (!part)
+            return;
+        const std::vector<std::byte> bytes = *part; // whoever comes back may have the parts changed
+        SaveReader in(bytes);
+        ReadGame(m, state, in);
+    }
+
     void GoOnAs(ScriptMachine& m, EngineState& state, ScriptObject& game, ScriptObject& details)
     {
         Field<uint8_t>(m, game, u"SHGameDifficulty") = uint8_t(Field<int32_t>(m, details, u"difficulty_game"));

@@ -2,6 +2,7 @@
 #include "conditions.h"
 #include "ai_orders.h"
 #include "level_steps.h"
+#include "mind_ends.h"
 #include "minds.h"
 #include "sequences.h"
 
@@ -67,19 +68,6 @@ namespace Native
         }
 
         void Empty(ScriptMachine& m, ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), 0); }
-
-        // 82AB24A0: a number that is drawn anew each time, or only once
-        float Draw(ScriptMachine& m, const Members& chance)
-        {
-            float& drawn = chance.Get<float>(u"m_TossedValue");
-            if (!chance.Get<bool>(u"m_TossOnce") || !chance.Get<bool>(u"m_Tossed"))
-            {
-                const float most = chance.Get<float>(u"m_PM"), least = -most;
-                drawn = MulAdd(float(m.random.Next()) * (most - least), 0x1.0002p-15f, least) + chance.Get<float>(u"m_Value"); // 82463C90
-                chance.Get<bool>(u"m_Tossed") = true;
-            }
-            return drawn;
-        }
 
         // What an agent stands for, as an actor. 82D04078
         ScriptObject* ActorOf(ScriptMachine& m, ScriptObject& agent) { return As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"Engine.Actor"); }
@@ -552,6 +540,29 @@ namespace Native
             settings({ u"m_ReceivedDamageMultiplierPlayer", u"m_ReceivedDamageMultiplierAIMelee", u"m_ReceivedDamageMultiplierAIThrown", u"m_ReceivedDamageMultiplierAIGunshot" });
         else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers")) // 82CD90F0
             settings({ u"m_WeaponDurabilityMultiplier" });
+        else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourExecuteCommand")) // 82CD59A0
+        {
+            life = kGoesOn;
+            ScriptObject* const pattern = m.Use(Field<ScriptObject*>(m, thought, u"m_Template"));
+            if (!pattern)
+                return;
+            const CommandPlace command(Inside(m, thought, u"m_Command"));
+            Hold(m, command, &MakeThoughtLike(m, state, *pattern));
+            LookAfter(m, command);
+            const ScriptName whose = Field<ScriptName>(m, thought, u"m_MemoryTag");
+            if (whose == ScriptName{})
+                return GiveCommand(m, thought, command.command, command.status);
+            // Somebody else is to do it
+            ScriptObject& mind = Needed(m, thought, u"m_BrainWrapper");
+            ScriptObject& memory = The(m, As(m, ServiceOf(m, Needed(m, mind, u"m_Services"), u"Memory"), u"SHGameAI.SHAIServiceMemory"));
+            ScriptObject* const agent = As(m, KeptInMind(m, state, memory, whose), u"SHGameAI.AIAgentPawn");
+            if (!agent || !IsThere(m, *agent))
+                return EndCommand(m, The(m, command.command), false);
+            ScriptObject& tell = MakeThought(m, state, u"SHGameAI.SHAIServiceRequestExternal");
+            Field<ScriptObject*>(m, tell, u"m_Target") = agent;
+            Field<ScriptObject*>(m, tell, u"m_RequestToPass") = &RequestFor(m, state, The(m, command.command), Field<uint8_t>(m, thought, u"m_CommandPriority"), command.status);
+            PassToService(m, mind, tell);
+        }
         else
             throw NotWritten("how " + KindOf(m, thought) + " begins");
     }
@@ -616,37 +627,55 @@ namespace Native
             return;
         if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder"))
             TickHolder(m, state, thought);
+        else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourExecuteCommand")) // 82CD5AE0
+        {
+            if (!GoesOn(m, The(m, CommandPlace(Inside(m, thought, u"m_Command")).command)))
+                Status(m, thought) = kEnds;
+        }
         else if (!IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty") && !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers") &&
                  !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers"))
             throw NotWritten("how " + KindOf(m, thought) + " goes on");
     }
 
+    float Draw(ScriptMachine& m, const Members& chance)
+    {
+        float& drawn = chance.Get<float>(u"m_TossedValue");
+        if (!chance.Get<bool>(u"m_TossOnce") || !chance.Get<bool>(u"m_Tossed"))
+        {
+            const float most = chance.Get<float>(u"m_PM"), least = -most;
+            drawn = MulAdd(float(m.random.Next()) * (most - least), 0x1.0002p-15f, least) + chance.Get<float>(u"m_Value"); // 82463C90
+            chance.Get<bool>(u"m_Tossed") = true;
+        }
+        return drawn;
+    }
+
+    void EndTogether(ScriptMachine& m, EngineState& state, ScriptObject& holder)
+    {
+        const uint8_t how = Field<uint8_t>(m, holder, u"m_Operation");
+        const ScriptArray& on = Field<ScriptArray>(m, holder, u"m_SubBehavioursForTicking");
+        for (int32_t i = 0; i < on.count && how <= kFirstEnds; i++)
+        {
+            ScriptObject& one = The(m, At(on, i));
+            if (how == kFirstEnds)
+            {
+                if (i > 0) // the others get one more turn
+                    TakeTurn(m, state, one);
+                Finish(m, state, one);
+            }
+            else if (Status(m, one) == kEnds || Status(m, one) == kGoesOn)
+                Finish(m, state, one);
+        }
+        if (how <= kFirstEnds)
+            Empty(m, holder, u"m_SubBehavioursForTicking");
+    }
+
     // Function 324
     void EndThought(ScriptMachine& m, EngineState& state, ScriptObject& thought)
     {
-        const bool judged = EndJudging(m, state, thought);
-        if (!judged && IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7BB90
-        {
-            const uint8_t how = Field<uint8_t>(m, thought, u"m_Operation");
-            const ScriptArray& on = Field<ScriptArray>(m, thought, u"m_SubBehavioursForTicking");
-            for (int32_t i = 0; i < on.count && how <= kFirstEnds; i++)
-            {
-                ScriptObject& one = The(m, At(on, i));
-                if (how == kFirstEnds)
-                {
-                    if (i > 0) // the others get one more turn
-                        TakeTurn(m, state, one);
-                    Finish(m, state, one);
-                }
-                else if (Status(m, one) == kEnds || Status(m, one) == kGoesOn)
-                    Finish(m, state, one);
-            }
-            if (how <= kFirstEnds)
-                Empty(m, thought, u"m_SubBehavioursForTicking");
-        }
-        else if (!judged && !IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty") && !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers") &&
-                 !IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalWeaponDurabilityMultipliers")) // 82A750A8
-            throw NotWritten("how " + KindOf(m, thought) + " ends");
+        if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder"))
+            EndTogether(m, state, thought);
+        else
+            EndPart(m, state, thought);
         Status(m, thought) = kGone;
     }
 
@@ -747,20 +776,47 @@ namespace Native
             throw NotWritten("the actions of a character");
     }
 
-    void Think(ScriptMachine& m, EngineState& state, ScriptObject& manager)
+    void TickMind(ScriptMachine& m, EngineState& state, ScriptObject& mind)
     {
-        // 82A75CC0
-        ScriptObject &services = Needed(m, manager, u"m_Services"), &brain = Needed(m, manager, u"m_Brain");
+        ScriptObject &services = Needed(m, mind, u"m_Services"), &brain = Needed(m, mind, u"m_Brain");
         TickServices(m, state, services, false);
         ReplaceSettings(m, brain);
         if (!IsJust(m, brain, u"OurGameAI.AIBrain"))
             throw NotWritten("the turn of the brain " + KindOf(m, brain));
         TickBrain(m, state, brain);
         TickServices(m, state, services, true);
+    }
+
+    void Think(ScriptMachine& m, EngineState& state, ScriptObject& manager)
+    {
+        TickMind(m, state, manager);
+        TickAgents(m, state, manager);
+    }
+
+    void TickAgents(ScriptMachine& m, EngineState& state, ScriptObject& manager)
+    {
         ForgetLost(m, manager, u"m_ObjectAgents");
         const ScriptArray& agents = Field<ScriptArray>(m, manager, u"m_ObjectAgents");
         for (int32_t i = 0; i < agents.count; i++)
             if (ScriptObject& agent = The(m, At(agents, i)); IsThere(m, agent))
                 TickAgent(m, state, agent, manager);
+    }
+
+    void MeetEnemies(ScriptMachine& m, EngineState& state, ScriptObject& controller)
+    {
+        ScriptObject* const manager = As(m, state.thoughts, u"SHGameAI.SHAIManager");
+        if (!manager)
+            return;
+        TickAgents(m, state, *manager);
+        ScriptObject* const mind = m.Use(Field<ScriptObject*>(m, controller, u"m_BrainWrapper"));
+        ScriptObject* const shared = mind ? As(m, ServiceOf(m, Needed(m, *manager, u"m_Services"), u"Memory"), u"SHGameAI.SHAIServiceMemoryBase") : nullptr; // 82C03578
+        ScriptObject* const enemies = shared ? As(m, KeptInMind(m, state, *shared, m.NameFrom(u"AI_PlayerEnemies")), u"OurGameAI.UtilArrayOfObjects") : nullptr;
+        ScriptObject* const own = enemies ? As(m, ServiceOf(m, Needed(m, *mind, u"m_Services"), u"Memory"), u"SHGameAI.SHAIServiceMemory") : nullptr; // 82C03C70
+        if (!own)
+            return;
+        const ScriptArray& all = Field<ScriptArray>(m, *enemies, u"m_Array");
+        for (int32_t i = 0; i < all.count; i++)
+            if (ScriptObject* const one = As(m, At(all, i), u"SHGameAI.AIAgentPawn"))
+                Append(m, *own, u"m_MyEnemies", one);
     }
 }

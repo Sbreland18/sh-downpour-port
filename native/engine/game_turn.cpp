@@ -420,6 +420,34 @@ namespace Native
         }
     }
 
+    void ForgetWhoTouches(ScriptMachine& m, ScriptObject& touched, ScriptObject& person)
+    {
+        ScriptArray& people = Field<ScriptArray>(m, touched, u"m_Instigators");
+        ScriptObject** const first = reinterpret_cast<ScriptObject**>(people.data);
+        ScriptObject** const own = std::find(first, first + people.count, &person);
+        if (own == first + people.count)
+            return;
+        *own = first[people.count - 1]; // 82C4CF40
+        ResizeArray(ElementOf(m, touched, u"m_Instigators"), people, people.count - 1);
+        const ScriptArray& all = Field<ScriptArray>(m, touched, u"m_Actors");
+        for (int32_t i = 0; i < all.count; i++)
+        {
+            ScriptObject*& shown = InList(m, touched, u"m_Actors", all, i).Get<ScriptObject*>(u"m_Effect");
+            ScriptObject** place = &shown;
+            bool any = false;
+            while (ScriptObject* const glow = *place)
+            {
+                ScriptObject*& before = Field<ScriptObject*>(m, *m.Use(glow), u"m_PrevEffect");
+                if (Field<ScriptObject*>(m, *glow, u"m_Instigator") == &person)
+                    StopGlow(m, *glow), *place = before, any = true;
+                else
+                    place = &before;
+            }
+            if (any && shown)
+                ResumeGlow(m, *shown);
+        }
+    }
+
     void NeverGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, const ScriptObject& what)
     {
         const ScriptArray& all = Field<ScriptArray>(m, touched, u"m_Actors");

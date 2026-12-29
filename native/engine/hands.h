@@ -15,6 +15,8 @@ namespace Native
 
     int32_t CartridgesFor(ScriptMachine& m, ScriptObject& bag, uint8_t kind); // 82AF5870: also those in the weapons that they are for
 
+    void GetFirstThings(ScriptMachine& m, EngineState& state, ScriptObject& person); // function 1288 of a person, 82C1AF88: hands, and what somebody new has from the start
+
     // What was saved. `data`: of another kind, nothing comes back.
     void EmptyBag(ScriptMachine& m, EngineState& state, ScriptObject& bag);                                                    // 82AF6408
     void FillBag(ScriptMachine& m, EngineState& state, ScriptObject& bag, ScriptObject* data);                                 // 82AF64C8

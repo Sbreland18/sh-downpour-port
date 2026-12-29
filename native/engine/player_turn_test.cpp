@@ -2,6 +2,7 @@
 // fades, what is seen at the edges, noises, the sticks, how they turn the camera, and the numbers that the game keeps of all this.
 // The comparison with the original is native/parity/script_test.cpp.
 
+#include "crosshair.h"
 #include "level_steps.h"
 #include "player_camera.h"
 #include "player_turn.h"
@@ -97,9 +98,10 @@ namespace
              { { "Contains", what + " byte: Type", yes }, { "GetType", what, "byte: ReturnValue" }, { "GetValueInt", what, "whole: ReturnValue" }, { "GetValueFloat", what, "real: ReturnValue" }, { "GetValueString", what, "text: ReturnValue" },
                { "SetValueInt", what + " whole: Value", yes }, { "SetValueFloat", what + " real: Value", yes }, { "SetValueString", what + " text: Value", yes }, { "IncreaseValueInt", what + " whole: By", "whole: ReturnValue" },
                { "DecreaseValueInt", what + " whole: By", "whole: ReturnValue" }, { "IncreaseValueFloat", what + " real: By", "real: ReturnValue" }, { "DecreaseValueFloat", what + " real: By", "real: ReturnValue" } });
+        With(m, build, words, "PsychoProfile", anything, "", { { "UpdateStats", "byte: Kind", yes }, { "ConvertCategoryToString", "byte: Kind", "text: ReturnValue" }, { "ConvertStringToCategory", "text: Kind", "byte: ReturnValue" } });
         cls("Step", m.Import("Engine", "SequenceOp"), "name: ValueName flag: bCreateIfNeeded real: Addend");
         words.Structure("WorldTypeInfo", "byte: Current"), cls("SHWorldState", anything, "WorldTypeInfo: WorldType");
-        cls("SHGameInfo", actor, "one: GameStats WorldState Inventory HUD SHSpecialEffects real: RealDeltaTime"), cls("Bag", anything, "one: ScreenTemplate");
+        cls("SHGameInfo", actor, "delegates: CleanRequesters one: GameStats WorldState Inventory HUD SHSpecialEffects real: RealDeltaTime"), cls("Bag", anything, "one: ScreenTemplate");
         cls("SHSpecialEffects", anything, "whole: EnabledEffectsMask real: MaximumCharacterWatering");
         words.Structure("HudLayout", "whole: CurrentType"), words.Structure("HudHints", "things: Hints real: Time flag: bDisplayed bIsDirty"), cls("Hud", anything, "HudLayout: LayoutType HudHints: PendingHints flag: bIsDirty");
 
@@ -141,13 +143,15 @@ namespace
              { { "UpdateWaterEffect", "real: Depth DeltaTime", yes }, { "UpdateWaterEffectAndColor", "real: Depth DeltaTime LinearColor: Color", yes } });
         With(m, build, words, "SHPawnDitherEffect", anything, "real: DitherStrength TransitionTime TresholdDistance things: Materials flag: bIsEnabled", { { "UpdateDistanceBasedDithering", frame, yes } });
         With(m, build, words, "SHPawnHitEffectBase", anything, "real: LastPlayersHealth flag: bRenderHalfFrameRateSwitch DataInitialized", { { "UpdateHitEffect", "", "" } });
-        With(m, build, words, "Crosshair", anything, "flag: bDirty", { { "Tick", frame, "" } });
+        words.Structure("Two", "real: X Y"), words.Structure("Four", "real: R G B A"), words.Structure("Picture", "one: Resource");
+        With(m, build, words, "Crosshair", anything, "flag: bDirty bVisible name: CrossInfoName Two: CrossLocation CrossScaleMult Four: CrossColorMult Picture: CrossInfo",
+             { { "Tick", frame, "" }, { "IsVisible", "", yes }, { "Show", "", yes }, { "SetCrosshair", "name: Which", "" }, { "SetScreenPos", "Two: Where", "" }, { "SetColor", "Four: Which", "" }, { "SetScale", "Two: By", "" }, { "SetResource", "one: Which", "" } });
         cls("Heart", anything, "whole: ShockDamage PawnHealth flag: bForceHeartBeat ShockCheckStarted bShockActive bDisabled bFadeOut bPlaySound bNormalActive one: HeartBeatAudio "
                                "real: ShockAccumTime MaxShockAccumTime ShockTreshold BeatInterval ShockInterval CurrentVolume ShockVolume FadeOutTime CurrentInterval NormalTreshold NormalInterval NormalVolume NormalFadeOutTime CurrentShockDuration "
                                "ShockDuration ShockFadeOutTime");
 
         words.Structure("FootStepRecord", "one: m_Mesh whole: m_Flags"), cls("FootSteps", actor, "list-FootStepRecord: m_FootStepRecords things: m_WetPawns"), cls("Surroundings", anything, "flag: bCastShadows");
-        cls("SHAnimSkelMeshComponent", m.Import("Engine", "SkeletalMeshComponent"), "real: AnimRateScale"), words.Structure("Instance", "one: Thing"), cls("Sockets", anything, "list-Instance: Instances");
+        cls("SHAnimSkelMeshComponent", m.Import("Engine", "SkeletalMeshComponent"), "real: AnimRateScale"), words.Structure("Instance", "one: Thing"), cls("Sockets", anything, "one: Owner SkeletalMesh"), words.Structure("Sound", "one: SoundCue"), cls("Point", anything, "name: DataName Sound: SData");
 
         // Hands and the bag
         words.Structure("HandAction", "things: m_Active m_Buffered"), cls("Waiting", anything, "whole: m_Status"), words.Structure("AttachPoint", "one: m_Item m_Weapon m_AttackM m_AttackF"), words.Structure("Slot", "one: m_Item");
@@ -213,7 +217,7 @@ int main()
         ObjectWorld world(program);
         ScriptMachine machine(program, world);
         EngineState state;
-        RegisterStatistics(machine), RegisterPlayerTurns(machine, state), RegisterPlayerCamera(machine, state);
+        RegisterStatistics(machine), RegisterPlayerTurns(machine, state), RegisterPlayerCamera(machine, state), RegisterCrosshair(machine, state);
         const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(machine, o, n); };
         const auto yes = [&](ScriptObject& o, const char16_t* n) -> bool& { return Field<bool>(machine, o, n); };
         const auto real = [&](ScriptObject& o, const char16_t* n) -> float& { return Field<float>(machine, o, n); };
@@ -283,6 +287,17 @@ int main()
         ScriptObject &info = make(u"Engine.WorldInfo"), &game = make(u"SHGame.SHGameInfo"), &numbers_kept = make(u"SHGame.GameStats"), &worlds = make(u"SHGame.SHWorldState"), &engine = make(u"Engine.GameEngine");
         state.levels.emplace_back().actors = { &info }, state.engine = &engine, state.playing = true;
         in(info, u"Game") = &game, in(game, u"GameStats") = &numbers_kept, in(game, u"WorldState") = &worlds;
+
+        // What the game believes of whoever plays
+        {
+            ScriptObject& profile = make(u"SHGame.PsychoProfile");
+            const auto text = [&](uint8_t kind) { return call(profile, u"ConvertCategoryToString", std::u16string(), kind); };
+            const auto kind = [&](const char16_t* name) { return call(profile, u"ConvertStringToCategory", uint8_t(0), std::u16string(name)); };
+            Expect(!call(profile, u"UpdateStats", false, uint8_t(0)) && call(profile, u"UpdateStats", false, uint8_t(1)) && call(profile, u"UpdateStats", false, uint8_t(6)) && !call(profile, u"UpdateStats", false, uint8_t(7)), "six things are counted of somebody who plays");
+            Expect(text(0) == u"default" && text(3) == u"sanity" && text(6) == u"sexuality" && text(7) == u"invalid CategoryId", "each has a name");
+            const size_t before = machine.Warnings().size();
+            Expect(kind(u"Logic") == 4 && kind(u"default") == 0 && machine.Warnings().size() == before && kind(u"courage") == 0 && machine.Warnings().size() == before + 1, "by which it is found");
+        }
 
         // The numbers that the game keeps
         {
@@ -545,6 +560,21 @@ int main()
             ScriptObject& mark = make(u"SHGame.Crosshair");
             run(mark, u"Tick", 1.0f), yes(mark, u"bDirty") = true;
             Expect(fails([&] { run(mark, u"Tick", 1.0f); }, "aiming"), "the mark for aiming");
+            const auto changes = [&](const char16_t* function, const auto& value) { // whether it is drawn again, and then not for the same
+                yes(mark, u"bDirty") = false, run(mark, function, value);
+                const bool first = yes(mark, u"bDirty");
+                yes(mark, u"bDirty") = false, run(mark, function, value);
+                return first && !yes(mark, u"bDirty");
+            };
+            Expect(changes(u"SetCrosshair", nameof(u"Rifle")) && changes(u"SetCrosshair", ScriptName{}) && Field<ScriptName>(machine, mark, u"CrossInfoName") == nameof(u"Normal"), "it has a usual form");
+            Expect(changes(u"SetScreenPos", std::array<float, 2>{ 3, 4 }) && changes(u"SetScale", std::array<float, 2>{ 2, 2 }) && changes(u"SetColor", std::array<float, 4>{ 1, 0, 0, 1 }) && changes(u"SetResource", &info), "it is drawn again when it looks different");
+            const ScriptObject* const over = state.world;
+            const auto ask = [&](const char16_t* what) { return call(mark, what, false); };
+            state.world = nullptr;
+            const bool nowhere = !ask(u"Show") && !ask(u"IsVisible");
+            state.world = &info;
+            Expect(nowhere && ask(u"Show") && ask(u"IsVisible") && ask(u"Show") && count(game, u"CleanRequesters") == 1, "in a game it is shown, and goes with it");
+            state.world = const_cast<ScriptObject*>(over);
             ScriptObject& wounds = make(u"SHGame.SHPawnHitEffectBase");
             in(wounds, u"Outer") = &body, real(wounds, u"LastPlayersHealth") = 50.9f, run(wounds, u"UpdateHitEffect");
             const bool once = yes(wounds, u"bRenderHalfFrameRateSwitch");
@@ -852,8 +882,11 @@ int main()
                 return good;
             };
             ScriptObject& sockets = make(u"SHGame.Sockets");
-            in(above, u"SocketDataInstances") = &sockets, speed(1), more(sockets, u"Instances");
-            Expect(refuses(u"SocketDataInstances", &sockets, "attached") && refuses(u"DissolveEffect", &info, "dissolves") && refuses(u"Controller", &make(u"Engine.Controller"), "without the player's controls"), "what is not written is refused");
+            in(above, u"SocketDataInstances") = &sockets;
+            EngineState::SocketEffect effect{ &make(u"SHGame.Point") };
+            effect.ticks = true, effect.delay = 5, state.socket_effects[&sockets] = { effect }, speed(1);
+            Expect(state.socket_effects[&sockets][0].delay == 4, "what is at the points of a mesh goes on"), state.socket_effects.clear(), in(above, u"SocketDataInstances") = nullptr;
+            Expect(refuses(u"DissolveEffect", &info, "dissolves") && refuses(u"Controller", &make(u"Engine.Controller"), "without the player's controls"), "what is not written is refused");
             ScriptObject& someone = make(u"SHGame.SHPawn");
             byte(someone, u"Role") = 3;
             Expect(fails([&] { TickBody(machine, state, someone, 1); }, "not the player"), "and others than the player");

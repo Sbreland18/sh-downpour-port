@@ -3927,7 +3927,7 @@ functions = [
 [[subsystem]]
 name = "The player becomes somebody else"
 state = "partial"
-# Not yet: how the mind of whoever goes ends, and books with a light of their own.
+# Not yet: books with a light of their own.
 files = ["engine/player_change.cpp", "engine/diary.cpp", "engine/newcomers.cpp", "engine/hands.cpp"]
 test = "native_player_change"
 functions = [
@@ -3977,4 +3977,91 @@ functions = [
     "82B4A060", "82B4A490", "82B4ACA8", "82B4AEA8", "82B4B0B8", "82B4B2C0", "82B4B658", "82B4B980", "82B4C088", "82B4C490", "82B4CB80", "82B4CE20",
     "82B4D020", "82B4D398", "82B4DAE0", "82B4DC08", "82B4E390", "82B4E708", "82B4F2A0", "82B4F6B0", "82B4FDF8", "82B507A0", "82B50A50", "82B50FA8",
     "82B51890", "82B520C0", "82B52190", "82B527F0", "82B53008", "82B92030", "82B92108",
+]
+
+[[subsystem]]
+name = "Commands that the parts of a mind give"
+state = "verified"
+files = ["engine/ai_commands.cpp"]
+test = "native_mind_ends"
+functions = [
+    "82A0BD40", "82A6A3F8", "82A6A450", "82A76138", "82A761A0", "82A77DD0", "82A77F90", "82A780E8", "82A78508", "82A78540",
+    "82A785B8", "82A78608", "82A78688", "82A786E0", "82A787A8", "82A78900", "82A78BE8", "82A78CD0", "82A78ED8", "82A78EF0",
+    "82A78F20", "82A78F30", "82A81F38", "82A82228", "82A822B8", "82A82498", "82C9A770", "82C9A7B0", "82CD9218", "82CD9230",
+    "82CD92A8", "82CD9300",
+]
+
+[[subsystem]]
+name = "How minds end, and parts of a mind that join it"
+state = "verified"
+# Not yet: behaviours made of states (82CD0240, 82CD0320), and one that still loads something (82B9EF70).
+files = ["engine/mind_ends.cpp", "engine/minds.cpp", "engine/thinking.cpp", "engine/ai_orders.cpp"]
+test = "native_mind_ends"
+functions = [
+    "823408E8", "82463C90", "82A75780", "82A75840", "82A75D38", "82A75FA0", "82A77BB0", "82A77D08", "82A791C0", "82A79208",
+    "82A793B0", "82A79878", "82A79E90", "82A7A028", "82A7A898", "82A7B0F8", "82A7C000", "82A82898", "82A82A98", "82A82DF0",
+    "82AB4E80", "82BF91E8", "82C03578", "82C75840", "82C758D8", "82C759F8", "82C93298", "82C94178", "82CA1A48",
+    "82CB0478", "82CB1120", "82CB1178", "82CB1408", "82CB55C0", "82CB5818", "82CB5C40", "82CB88A0", "82CB8AB8", "82CB8C78",
+    "82CB8DE0", "82CB9D00", "82CB9F28", "82CBA3E0", "82CBC9A0", "82CBC9F0", "82CBCAB8", "82CBCE30", "82CBDB50", "82CBE1B8",
+    "82CBF1C8", "82CBF240", "82CC0178", "82CC30A0", "82CC4CF0", "82CC4EC8", "82CC50C8", "82CC5178", "82CC5370", "82CC53B0",
+    "82CC56F0", "82CC5868", "82CC5BD8", "82CC5C50", "82CC5E50", "82CC5FC0", "82CC5FF8", "82CC6090", "82CC60F0", "82CC6228",
+    "82CC62E8", "82CC6390", "82CC7170", "82CC7438", "82CC7610", "82CC7680", "82CC7B40", "82CCBDF8", "82CCBFE0", "82CCCB10",
+    "82CCCDF8", "82CCD0C0", "82CCD7F0", "82CCF908", "82CD0060", "82CD0F18", "82CD1D20", "82CD29E0", "82CD3508", "82CD3AD8",
+    "82CD4848", "82CD4D40", "82CD5500", "82CD56D8", "82CD59A0", "82CD5AE0", "82CD5B30", "82CD6218", "82CD6270", "82CD6388",
+    "82CD6600", "82CD6698", "82CD6900", "82CD7670", "82CD7850", "82CD7958", "82CD7E88", "82CD8330", "82CD8518", "82CD8950",
+    "82CD8F58", "82CD9A60", "82CDA650", "82CE0400", "82CE0BA8", "82CE1240", "82CE12D0", "82CE1488", "82CE1518", "82CE6A28",
+    "82CECE70", "82CF0540", "82CF23C8", "82CF4080", "82CF5230", "82CF5C50", "82CF5D58", "82CF5FA0", "82CF6490", "82CF67B0",
+    "82CF7290", "82CF8D30", "82CF8DC0", "82CF8E18", "82CF9350", "82CFA330", "82CFA770", "82CFC0E8", "82CFD9F8", "82CFDAE8",
+    "82CFEC38", "82CFECF8", "82D033F0", "82D04950", "82D055E0", "82D10130",
+]
+
+[[subsystem]]
+name = "Clouds over the screen"
+state = "verified"
+# Not yet: how they are drawn, and texts that change (82AEDAF0).
+files = ["engine/screen_clouds.cpp"]
+test = "native_screen_clouds"
+functions = [
+    "826E7DC8", "82A077F0", "82AE04E0", "82AED440", "82AED530", "82AED608", "82AED6E8", "82AED7A8", "82AED900", "82C402E8",
+    "82C40308", "82C40468", "82C40488", "82C40788", "82C6C638",
+]
+
+[[subsystem]]
+name = "The mark for aiming"
+state = "verified"
+# Not yet: drawing it (82AE4BA8 onwards).
+files = ["engine/crosshair.cpp"]
+test = "native_player_turn"
+functions = [
+    "82AE4C50", "82AE4C60", "82AE4DE0", "82AE4EC8", "82AE4F78", "82AE4F98", "82AE5010",
+]
+
+[[subsystem]]
+name = "Sparks and sounds at the points of a mesh"
+state = "partial"
+# Not yet: lights (82BA5B90), the wave of a hammer (82C25E90) and things that fly (82C29D00).
+files = ["engine/socket_effects.cpp"]
+test = "native_newcomers"
+functions = [
+    "82BAB230", "82BAB570", "82BAB750", "82BAB800", "82BAB930", "82BABA58", "82BABB40", "82BABC78", "82BABDB8", "82C28480",
+]
+
+[[subsystem]]
+name = "First things, reach and the end of being controlled"
+state = "verified"
+files = ["engine/hands.cpp", "engine/reach.cpp", "engine/newcomers.cpp", "engine/game_turn.cpp", "engine/loading_game.cpp"]
+test = "native_weapon_breaks"
+functions = [
+    "82599C28", "825A8490", "82A613A0", "82A75F48", "82AF0F40", "82B07588", "82B087A0", "82B0A400", "82B12C50", "82B14150",
+    "82B15278", "82BF7A40", "82C1AAC0", "82C24818", "82C4CF40", "82C64A40",
+]
+
+[[subsystem]]
+name = "What the player's body answers, and the player's profile"
+state = "verified"
+files = ["engine/engine_functions.cpp", "engine/statistics.cpp"]
+test = "native_player_turn"
+functions = [
+    "82B88E80", "82BF9750", "82BF9770", "82BF9830", "82C258E8", "82C25B58", "82C25C80", "82C25D18", "82C25D20", "82C25D28",
+    "82C25D30", "82C25D60",
 ]

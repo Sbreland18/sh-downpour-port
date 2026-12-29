@@ -11,6 +11,7 @@
 #include "reach.h"
 #include "scalar_math.h"
 #include "sequences.h"
+#include "socket_effects.h"
 #include "shots.h"
 #include "sounds.h"
 #include "statistics.h"
@@ -343,8 +344,8 @@ namespace Native
         Field<Vector>(m, body, u"m_MeleeAttackTargetEnum_Center") = { at.x + turned.m[0][0] * by, at.y + turned.m[0][1] * by, at.z + turned.m[0][2] * by };
         if (Field<ScriptObject*>(m, body, u"DissolveEffect"))
             throw NotWritten("a body that dissolves");
-        if (ScriptObject* attached = m.Use(Field<ScriptObject*>(m, body, u"SocketDataInstances")); attached && Field<ScriptArray>(m, *attached, u"Instances").count > 0) // 82BABDB8
-            throw NotWritten("what is attached to a body");
+        if (ScriptObject* const sockets = m.Use(Field<ScriptObject*>(m, body, u"SocketDataInstances")))
+            TickSocketEffects(m, state, *sockets, seconds);
         ScriptObject* const controller = m.Use(Field<ScriptObject*>(m, body, u"Controller")); // 8267D490
         if (!controller || !Is(m, *controller, u"Engine.PlayerController"))
             throw NotWritten("a character without the player's controls");
@@ -481,13 +482,6 @@ namespace Native
                 if (IsGadget(m, *thing))
                     TickGadget(m, state, *thing, seconds);
             }
-        }
-
-        // 82AE4BA8, function 284 of the mark in the middle of the picture
-        void TickCrosshair(ScriptMachine& m, ScriptObject& mark)
-        {
-            if (Field<bool>(m, mark, u"bDirty"))
-                throw NotWritten("the mark for aiming");
         }
 
         // 82C305D0, function 288 of what draws a body's wounds
@@ -1004,6 +998,7 @@ namespace Native
                 throw ScriptError("no layer whose keys have gone");
             RulesHaveGone(call.machine, *call.self, *layer);
         });
+        machine.Register(u"SHGame.SHPlayerPawn.IsWet", [](NativeCall& call) { call.Return(IsWet(call.machine, *call.self)); }); // 82C25D98
         machine.Register(u"SHGame.SHPlayerInput.UpdateHud", [&state](NativeCall& call) { UpdateHints(call.machine, state, *call.self); }); // 82B86290
         machine.Register(u"SHGame.SHPlayerInput.Update", [&state](NativeCall& call) { // 82B8DD28: every ten minutes, for all inputs together
             state.input_checked += call.Get<float>(0, 0.0f);
@@ -1033,7 +1028,6 @@ namespace Native
             if (ScriptObject* by = m.Use(Field<ScriptObject*>(m, *call.self, u"Instigator")); by && Field<uint8_t>(m, *WorldInfo(state), u"NetMode") != kClient)
                 MakeNoise(m, state, *by, *call.self, call.Get<float>(0, 0.0f));
         });
-        machine.Register(u"SHGame.Crosshair.Tick", [](NativeCall& call) { TickCrosshair(call.machine, *call.self); });                                                       // 82B8C398
         machine.Register(u"SHGame.SHPawnHitEffectBase.UpdateHitEffect", [](NativeCall& call) { TickWounds(call.machine, *call.self); });                                // 82B904C0
         machine.Register(u"SHGame.SHPawnWaterEffect.UpdateWaterEffect", [](NativeCall& call) { // 82B88920
             WetBody(call.machine, *call.self, call.Get<float>(0, 0.0f), call.Get<float>(1, 0.0f));

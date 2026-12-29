@@ -25,6 +25,10 @@ namespace Native
     void BeginThought(ScriptMachine& m, EngineState& state, ScriptObject& thought);
     void GoOnThinking(ScriptMachine& m, EngineState& state, ScriptObject& thought);
     void EndThought(ScriptMachine& m, EngineState& state, ScriptObject& thought);
+    void EndTogether(ScriptMachine& m, EngineState& state, ScriptObject& holder); // what an OurGameAI.AIBehaviourBehaviourHolder does then, 82A7BB90
+
+    // A number that is drawn anew each time, or only once (OurGameAI.AIUtilities.SRandomFloatValue). 82AB24A0
+    float Draw(ScriptMachine& m, const Members& chance);
 
     // A service by its name, if there is one. 82A7AF58
     ScriptObject* ServiceOf(ScriptMachine& m, ScriptObject& services, const char16_t* name);
@@ -34,6 +38,9 @@ namespace Native
 
     // Function 304 of an agent: what the manager knows of its object now
     void TickAgent(ScriptMachine& m, EngineState& state, ScriptObject& agent, ScriptObject& manager);
+    void TickMind(ScriptMachine& m, EngineState& state, ScriptObject& mind); // 82A75CC0: the turn of one, with all of its services
+    void TickAgents(ScriptMachine& m, EngineState& state, ScriptObject& manager); // of all that are still there; the others go
+    void MeetEnemies(ScriptMachine& m, EngineState& state, ScriptObject& controller); // 82BF91E8: a new player is to know who their enemies are
     // 82CDA580: the turn of the manager
     void Think(ScriptMachine& m, EngineState& state, ScriptObject& manager);
 }

@@ -6,13 +6,9 @@
 
 namespace Native
 {
-    // A wish or condition belongs to no mind any more. Function 312
-    void LeaveMind(ScriptMachine& m, ScriptObject& thought);
-
-    // Functions 320, 328 and 324 of a wish or condition; false for other things
+    // Functions 320 and 328 of a wish or condition; false for other things
     bool BeginJudging(ScriptMachine& m, EngineState& state, ScriptObject& thought);
     bool GoOnJudging(ScriptMachine& m, EngineState& state, ScriptObject& thought);
-    bool EndJudging(ScriptMachine& m, EngineState& state, ScriptObject& thought);
 
     // Whether a condition is as it is asked for: true, or false if it is negated. Function 336, 82A7B7A0
     bool HoldsAsWanted(ScriptMachine& m, EngineState& state, ScriptObject& condition);

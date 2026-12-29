@@ -461,6 +461,100 @@ namespace Native
 
     // ---- What was saved ----
 
+    namespace
+    {
+        ScriptObject& New(ScriptMachine& m, const EngineState& state, const char16_t* cls) { return Needed(m.Use(m.MakeObject(m.Program().Find(cls), state.transient, {}, nullptr))); }
+
+        // 82B087A0: how a hand strikes
+        ScriptObject& MakeStrikes(ScriptMachine& m, const EngineState& state, ScriptObject& person, ScriptName socket, ScriptName other)
+        {
+            ScriptObject& strikes = New(m, state, u"SHGame.SHAttack_Melee");
+            Field<ScriptObject*>(m, strikes, u"m_Pawn") = &person, Field<ScriptName>(m, strikes, u"m_AttachSocket") = socket;
+            const float reach = Field<float>(m, person, u"m_MeleeAttackTargetEnum_Radius");
+            Field<float>(m, strikes, u"m_TargetsEnumSqrRad") = reach * reach;
+
+            ScriptObject& form = New(m, state, u"SHGame.SHMeleeWeaponDamageModel");
+            Field<ScriptObject*>(m, strikes, u"m_DmgModel") = &form;
+            Field<ScriptObject*>(m, form, u"m_Pawn") = &person;
+            Field<ScriptName>(m, form, u"m_SocketName") = socket, Field<ScriptName>(m, form, u"m_SocketNameSpec") = other;
+            Field<bool>(m, form, u"m_AddSpecSeg") = Field<bool>(m, form, u"m_DbgDrawTrails") = false; // and 82B0A400: it has no form yet
+
+            const ScriptArray& targets = Field<ScriptArray>(m, strikes, u"m_TargetsDef");
+            for (int32_t i = targets.count; i-- > 0;)
+                if (!InList(m, strikes, u"m_TargetsDef", targets, i).Get<ScriptObject*>(u"m_Class"))
+                    RemoveFromArray(ElementOf(m, strikes, u"m_TargetsDef"), Field<ScriptArray>(m, strikes, u"m_TargetsDef"), i, 1);
+            return strikes;
+        }
+
+        // 82B07588: how it shoots, with the light and the smoke of the shot
+        ScriptObject& MakeShots(ScriptMachine& m, EngineState& state, ScriptObject& person)
+        {
+            ScriptObject &shots = New(m, state, u"SHGame.SHAttack_Fire"), &light = New(m, state, u"Engine.PointLightComponent");
+            Field<ScriptObject*>(m, shots, u"m_Pawn") = &person;
+            Field<ScriptObject*>(m, shots, u"m_Light") = &light;
+            Field<float>(m, light, u"Radius") = 500.0f;
+            const Members color = Inside(m, light, u"LightColor");
+            color.Get<uint8_t>(u"R") = color.Get<uint8_t>(u"A") = 255, color.Get<uint8_t>(u"G") = 210, color.Get<uint8_t>(u"B") = 100;
+            Field<bool>(m, light, u"bUseVolumes") = false;
+            Inside(m, light, u"LightingChannels").Get<bool>(u"Dynamic") = true;
+            if (bool& on = Field<bool>(m, light, u"bEnabled"); on)
+                on = false, MarkComponent(m, state, light, Change::Everything);
+            ScriptObject& smoke = New(m, state, u"Engine.ParticleSystemComponent");
+            Field<ScriptObject*>(m, shots, u"m_Particle") = &smoke;
+            constexpr uint8_t kAfterMoves = 3;
+            Field<bool>(m, smoke, u"bAutoActivate") = false, Field<uint8_t>(m, smoke, u"TickGroup") = kAfterMoves;
+            return shots;
+        }
+
+        // 82AF0F40: one more hand, if the mesh has a point for it
+        bool AddHand(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptName socket, ScriptName other, bool attacks)
+        {
+            constexpr int32_t kAttacks = 1;
+            ScriptObject& person = Owner(m, hands);
+            const ScriptArray& points = Field<ScriptArray>(m, Part(m, Part(m, person, u"Mesh"), u"SkeletalMesh"), u"Sockets"); // 8271B7A0
+            bool there = false;
+            for (int32_t i = 0; i < points.count && !there && !(socket == ScriptName{}); i++)
+                there = At(points, i) && Field<ScriptName>(m, *m.Use(At(points, i)), u"SocketName") == socket;
+            if (!there)
+                return false;
+            ScriptObject *const strikes = attacks ? &MakeStrikes(m, state, person, socket, other) : nullptr, *const shots = attacks ? &MakeShots(m, state, person) : nullptr;
+            ScriptArray& all = Field<ScriptArray>(m, hands, kHands);
+            InsertInArray(ElementOf(m, hands, kHands), all, all.count, 1);
+            const Members hand = Hand(m, hands, all.count - 1);
+            hand.Get<ScriptName>(u"m_Socket") = socket, hand.Get<int32_t>(u"m_Flags") = attacks ? kAttacks : 0;
+            hand.Get<ScriptObject*>(u"m_AttackM") = strikes, hand.Get<ScriptObject*>(u"m_AttackF") = shots;
+            return true;
+        }
+    }
+
+    void GetFirstThings(ScriptMachine& m, EngineState& state, ScriptObject& person)
+    {
+        constexpr int32_t kFromTheStart = 8;
+        constexpr uint8_t kSoon = 2;
+        const bool player = IsPlayer(m, person);
+        bool& tells = Field<bool>(m, Part(m, person, u"m_InventoryManager"), u"m_InformController");
+        tells = false;
+        const ScriptArray& things = Field<ScriptArray>(m, person, u"m_ItemsAttachement");
+        int32_t hand = 0;
+        for (int32_t i = 0; i < things.count; i++)
+        {
+            const Members thing = InList(m, person, u"m_ItemsAttachement", things, i);
+            const bool attacks = thing.Get<bool>(u"m_AllowAttacks");
+            const bool holds = AddHand(m, state, Part(m, person, u"m_InventoryController"), thing.Get<ScriptName>(u"m_Socket"), thing.Get<ScriptName>(u"m_SocketSpec"), attacks);
+            if (ScriptObject* const weapon = MakeWeapon(m, state, nullptr, m.Use(thing.Get<ScriptObject*>(u"m_WpnDef")), m.Use(thing.Get<ScriptObject*>(u"m_WpnSpec"))))
+            {
+                Field<int32_t>(m, *weapon, u"m_Flags") |= kFromTheStart;
+                if (thing.Get<bool>(u"m_ForceEquip") && holds)
+                    AsksToEquip(m, state, person, IdOf(m, *weapon), hand);
+                PutInBag(m, state, Field<ScriptObject*>(m, person, u"m_InventoryManager"), weapon);
+                if (player)
+                    HoldAnimations(m, state, IdOf(m, *weapon), kSoon);
+            }
+            hand += holds;
+        }
+        tells = true;
+    }
+
     void EmptyBag(ScriptMachine& m, EngineState& state, ScriptObject& bag)
     {
         ScriptObject& person = Owner(m, Part(m, bag, u"m_Controller"));

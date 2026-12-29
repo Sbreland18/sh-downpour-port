@@ -25,6 +25,9 @@ namespace Native
     void MoveItem(ScriptMachine& m, EngineState& state, ScriptObject& item, Goes where, int32_t hand = -1, bool in_holster = false);
     void ShowItem(ScriptMachine& m, EngineState& state, ScriptObject& item, bool shown); // function 284 of any thing
 
+    // What somebody has in the first hand, or else the first in the bag, of a class. `in_hand` stays as it is if it is in the bag or nowhere.
+    ScriptObject* FirstCarried(ScriptMachine& m, ScriptObject& person, const char16_t* cls, bool& in_hand, const char16_t* held_as = u"m_Item");
+
     // The lamps for traces
     ScriptObject* LampOf(ScriptMachine& m, ScriptObject& person, bool& in_hand);                           // 82C25A88: in the first hand or the bag
     void StartFlicker(ScriptMachine& m, ScriptObject& lamp, float seconds, int32_t times);                 // 82B038B8: only if it is on

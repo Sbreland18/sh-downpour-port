@@ -6,6 +6,7 @@
 #include "components.h"
 #include "test_words.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -119,13 +120,13 @@ namespace
         const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
         const auto from = [&](const char* name) { return m.Import("Engine", name); };
         words.Structure("Blend", "real: Weight TargetWeight BlendTime2Go BlendExponent one: CameraMode CameraActor byte: BlendType real: HoldTime flag: bCinematicMode bBlended Rotator: SrcRotation DstRotation");
-        With(m, build, words, "SHPlayerCamera", from("Camera"), "whole: UpdateTag flag: bDebugCamera bLockCamera bCameraStateFrozen bZoomEnabled bOtherWorld bViewRotationCut bCamActorBlendRotSet things: CameraModes CameraOffsetModifierClasses "
+        With(m, build, words, "SHPlayerCamera", from("Camera"), "whole: UpdateTag flag: bDebugCamera bLockCamera bCameraStateFrozen bZoomEnabled bOtherWorld bViewRotationCut bCamActorBlendRotSet things: CameraModes CameraModeInstancePool CameraOffsetModifierClasses "
             "CameraFOVModifierClasses one: ActiveCameraMode PreviousCameraMode ShakeCameraAnimInst ShakeCameraTarget ShakeForceFeedbackWaveform list-Blend: CameraBlendList CameraActors CameraPaths real: CameraOffsetModifier TargetCameraOffsetModifier "
             "CameraOffsetModifierInterpTime2Go CameraFOVModifier TargetCameraFOVModifier CameraFOVModifierInterpTime2Go SwitchWorldBlendTime CameraRadius MinFOV MaxFOV PreviousDistance DistanceInterpTime ShakeDuration ShakeMinDistance "
             "ShakeMaxDistance ShakeMinDistanceScale ShakeMaxDistanceScale ShakeMinDistanceRate ShakeMaxDistanceRate ShakeBlendOut ShakeBlendWeight ShakeBlendTargetWeight ShakeBlendTime2Go RollAngle TargetRollAngle Time2TargetRollAngle MeshShift "
             "MeshShiftTestDistance MeshShiftMaxDistance MeshShiftInterpTime byte: ShakeMinLeftAmplitude ShakeMaxLeftAmplitude ShakeMinRightAmplitude ShakeMaxRightAmplitude Rotator: ViewRotationCut CameraActorViewRotation CamActorBlendSrcRot "
             "CamActorBlendDstRot Matrix: PawnMatrix",
-            { { "StopShakeForceFeedbackWaveform", "", "", false } });
+            { { "StopShakeForceFeedbackWaveform", "", "", false }, { "InitCameraModes", "", "", true } });
         const int32_t mode = cls("CameraMode", t.anything, "one: Camera ZoomedMode NormalMode OtherWorldMode NormalWorldMode real: Weight BlendExp BlendTime FOV HorizontalSpeedRate VerticalSpeedRate AnimFOVDuration AnimFOVTime AnimFOVMin AnimFOVMax "
             "byte: BlendFunction Vector: PivotLocation CameraOffset CameraTarget SafeLocation Rotator: Rotation Matrix: CameraMatrix whole: UpdateTag flag: bAnimFOV bSinusAnimFOV bSphericalBlend");
         const int32_t orbit = cls("CameraModeOrbit", mode, "real: AngleUpLimit AngleDownLimit AllowInputRotationDelay InputRotationSpeed CollisionTime Vector: DstDirection Rotator: PrevRotation");
@@ -370,11 +371,45 @@ namespace
             turned(*person, u"Rotation").yaw = 0, turned(strafe, u"Rotation").yaw = 16384, yes(strafe, u"bSphericalBlend") = true, the<Matrix>(strafe, u"CameraMatrix") = the<Matrix>(*orbit, u"CameraMatrix"), only(strafe, orbit, 1), v = see();
             Expect(Near(v.at, { -70.71f, -70.71f, 50 }) && Near(v.turned, { 0, 8192, 0 }), "around the player");
             turned(strafe, u"Rotation") = {};
+            ScriptObject& closer = mode(u"Strafe", { -50, 0, 0 });
+            constexpr float kModes[] = { 0.25f, 0.15625f, 0.0625f, 0.5f, 0.125f }; // a quarter of the way, as each kind shows it
+            for (uint8_t kind = 0; kind < 5; kind++)
+            {
+                only(closer, orbit, 4);
+                const Members second = InList(machine, *camera, u"CameraBlendList", the<ScriptArray>(*camera, u"CameraBlendList"), 1);
+                second.Get<uint8_t>(u"BlendType") = kind, second.Get<float>(u"BlendExponent") = 2, v = see(1);
+                Expect(Near(v.at.x, MulAdd(50.0f, kModes[kind], -100.0f), 0.01f), "each kind of fading from one way to look to another");
+            }
 
             ScriptObject &game = thing(u"SHGame.SHGameInfo", {}), &now = make(u"SHGame.SHWorldState"), &far = mode(u"OrbitOTW", { -30, 0, 0 });
             in(*info, u"Game") = &game, in(game, u"WorldState") = &now, Inside(machine, now, u"WorldType").Get<uint8_t>(u"Current") = 1, in(*orbit, u"OtherWorldMode") = class_of(u"SHGame.CameraModeOrbitOTW"), only(*orbit), v = see();
             Expect(yes(*camera, u"bOtherWorld") && in(*camera, u"ActiveCameraMode") == &far && Near(v.at, { -30, 0, 50 }), "another view in the Otherworld");
             in(*info, u"Game") = nullptr, yes(*camera, u"bOtherWorld") = false, in(*orbit, u"OtherWorldMode") = nullptr, only(*orbit), see();
+        }
+
+        // One way to look of each class: the classes of a class behind it, in the order of the alphabet
+        void Kinds()
+        {
+            ScriptObject& old = *orbit;
+            show(u"CameraActors", films, 1, 1, 0, true), Steps::Append(machine, *camera, u"CameraModeInstancePool", &old), real(*camera, u"CameraFOVModifierInterpTime2Go") = 3;
+            alignas(8) std::byte block[16]{};
+            machine.Call(*camera, *machine.FindFunction(*camera, machine.NameFrom(u"InitCameraModes")), block, nullptr);
+            const ScriptArray& modes = the<ScriptArray>(*camera, u"CameraModes");
+            std::vector<std::u16string> names;
+            bool known = true;
+            for (int32_t i = 0; i < modes.count; i++)
+            {
+                ScriptObject& one = *reinterpret_cast<ScriptObject**>(modes.data)[i];
+                names.push_back(program.Name(one.type->id)), known &= in(one, u"Camera") == camera && real(one, u"HorizontalSpeedRate") == 1;
+            }
+            const auto at = [&](const char16_t* name) { return std::find(names.begin(), names.end(), name) - names.begin(); };
+            Expect(known && at(u"CameraMode") == 0 && at(u"CameraModeOrbit") < modes.count && at(u"CameraModeCombat") == at(u"CameraModeOrbit") + 1 && at(u"CameraModeMove") == at(u"CameraModeOrbit") + 2 && at(u"CameraModeOrbitOTW") == at(u"CameraModeOrbit") + 3 &&
+                       at(u"CameraModePushObject") == at(u"CameraModeFixed") + 1,
+                   "a way to look of each class");
+            ScriptObject* const active = in(*camera, u"ActiveCameraMode");
+            Expect(active && active != &old && program.Name(active->type->id) == u"CameraModeOrbit" && count(*camera, u"CameraModeInstancePool") == 0 && count(*camera, u"CameraActors") == 0 && count(*camera, u"CameraBlendList") == 1 &&
+                       real(*camera, u"CameraFOVModifierInterpTime2Go") == 0,
+                   "and it begins with the one around the player");
         }
 
         void Walls()
@@ -537,6 +572,18 @@ namespace
                        yes(*camera, u"bCamActorBlendRotSet"), "half way to a camera of the level");
             v = see();
             Expect(Near(v.at.x, 500) && !yes(*camera, u"bCamActorBlendRotSet"), "then only through that");
+            constexpr float kKinds[] = { 0.25f, 0.15625f, 0.1464466f, 0.125f, 0.0625f, 0.03125f, 0.015625f, 0.0625f };
+            for (uint8_t kind = 0; kind < 8; kind++)
+            {
+                clear(*camera, u"CameraActors"), show(u"CameraActors", &plain, 0, 1, 4, true);
+                const Members one = InList(machine, *camera, u"CameraActors", the<ScriptArray>(*camera, u"CameraActors"), 0);
+                one.Get<uint8_t>(u"BlendType") = kind, one.Get<float>(u"BlendExponent") = 2, v = see(1);
+                Expect(Near(one.Get<float>(u"Weight"), kKinds[kind], 0.0001f) && one.Get<float>(u"BlendTime2Go") == 3, "each kind of fading to a camera of the level");
+                see(2);
+                const bool on_its_way = one.Get<float>(u"Weight") < 1;
+                see(1);
+                Expect(on_its_way && one.Get<float>(u"Weight") == 1, "which all come to their end");
+            }
             clear(*camera, u"CameraActors"), show(u"CameraActors", &plain, 1, 0, 0, true), show(u"CameraActors", &own, 0, 1, 0, true), v = see();
             Expect(count(*camera, u"CameraActors") == 1 && Near(v.at.x, 700), "another one hides it");
             ScriptObject& input = *in(*player, u"PlayerInput");
@@ -594,7 +641,16 @@ namespace
             Expect(Near(v.at, { -95, 0, 50 }) && real(modifier, u"Alpha") == 0.5f && Near(real(one, u"TransientScaleModifier"), 0.5f), "it trembles");
             see();
             Expect(count(modifier, u"ActiveShakes") == 0 && real(modifier, u"Alpha") == 1, "for a time"), yes(modifier, u"bPendingDisable") = true, real(modifier, u"AlphaOutTime") = 2, see();
-            Expect(real(modifier, u"Alpha") == 0.75f, "and less and less"), clear(*camera, u"ModifierList");
+            Expect(real(modifier, u"Alpha") == 0.75f, "and less and less");
+            const Members slow = add(modifier, u"ActiveShakes");
+            slow.Get<ScriptObject*>(u"SourceShake") = &source, slow.Get<float>(u"Scale") = 1, slow.Get<float>(u"OscillatorTimeRemaining") = 4, slow.Get<bool>(u"bBlendingIn") = true, yes(modifier, u"bPendingDisable") = false, real(modifier, u"AlphaInTime") = real(modifier, u"AlphaOutTime") = 0;
+            real(source, u"OscillationBlendInTime") = real(source, u"OscillationBlendOutTime") = 2, way.Get<float>(u"Frequency") = 3.1415927f * 2;
+            const auto trembles_by = [&](float seconds) { return slow.Get<Vector>(u"LocSinOffset").x = 3.1415927f * (0.5f - 2 * seconds), see(seconds).at.x + 100; }; // always at the end of its way
+            const float quarter = trembles_by(0.5f), half = trembles_by(0.5f);
+            Expect(Near(quarter, 2.5f, 0.01f) && Near(half, 5, 0.01f) && slow.Get<bool>(u"bBlendingIn") && slow.Get<float>(u"CurrentBlendInTime") == 1, "one that comes bit by bit");
+            const float all = trembles_by(1), later = trembles_by(0.5f);
+            Expect(Near(all, 10, 0.01f) && Near(later, 7.5f, 0.01f) && !slow.Get<bool>(u"bBlendingIn") && slow.Get<bool>(u"bBlendingOut"), "and goes so");
+            Expect(Near(trembles_by(1), 2.5f, 0.01f) && Near(trembles_by(0.5f), 0) && count(modifier, u"ActiveShakes") == 0, "until it is over"), clear(*camera, u"ModifierList");
         }
 
         void Falls()
@@ -671,7 +727,7 @@ int main()
             return 1;
         }
     }
-    for (const auto part : { &Test::Player, &Test::Fading, &Test::Walls, &Test::Own, &Test::Walking, &Test::Fights, &Test::Paths, &Test::Level, &Test::Shakes, &Test::Falls, &Test::Refusals })
+    for (const auto part : { &Test::Player, &Test::Kinds, &Test::Fading, &Test::Walls, &Test::Own, &Test::Walking, &Test::Fights, &Test::Paths, &Test::Level, &Test::Shakes, &Test::Falls, &Test::Refusals })
         try
         {
             Test test(program);

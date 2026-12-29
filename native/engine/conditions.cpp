@@ -1,4 +1,5 @@
 #include "conditions.h"
+#include "mind_ends.h"
 
 #include "ai_orders.h"
 #include "minds.h"
@@ -80,7 +81,7 @@ namespace Native
                     ReplaceSettings(m, condition), GoOnThinking(m, state, condition);
                     is = HoldsAsWanted(m, state, condition);
                     Finish(m, state, condition);
-                    LeaveMind(m, condition);
+                    LeavePart(m, condition);
                 }
             }
             else
@@ -365,14 +366,6 @@ namespace Native
         }
         float& Strength(ScriptMachine& m, ScriptObject& wish) { return Field<float>(m, wish, u"m_ActualDesirability"); } // function 348
         uint8_t& Status(ScriptMachine& m, ScriptObject& o) { return Field<uint8_t>(m, o, u"m_Status"); }
-        void EndAll(ScriptMachine& m, EngineState& state, ScriptObject& of) { EachCondition(m, of, [&](ScriptObject& one) { Finish(m, state, one); }); }
-    }
-
-    void LeaveMind(ScriptMachine& m, ScriptObject& thought)
-    {
-        Field<ScriptObject*>(m, thought, u"m_BrainWrapper") = nullptr; // 82A75898
-        if (KindOf(m, thought).IsMany()) // 82AB5300
-            EachCondition(m, thought, [&](ScriptObject& one) { LeaveMind(m, one); });
     }
 
     bool BeginJudging(ScriptMachine& m, EngineState& state, ScriptObject& thought)
@@ -436,24 +429,6 @@ namespace Native
             Field<bool>(m, thought, u"m_ReceivedNow") = last - now > Field<float>(m, thought, u"m_MinimalHealthPercentageLost");
             last = now;
         }
-        return entry.kind != Kind::kNone;
-    }
-
-    bool EndJudging(ScriptMachine& m, EngineState& state, ScriptObject& thought)
-    {
-        const Wish wish = WishOf(m, thought);
-        if (wish == Wish::kSimple) // 82A795D8, 82A796B8
-        {
-            if (ScriptObject& behaviour = Needed(m, thought, u"m_AssociatedBehaviour"); Status(m, behaviour) == kGoesOn)
-                Finish(m, state, behaviour);
-        }
-        else if (wish == Wish::kConditional) // 82A79B20
-            EndAll(m, state, thought), Finish(m, state, Needed(m, thought, u"m_InnerDesire"));
-        if (wish != Wish::kNone)
-            return true;
-        const Entry entry = KindOf(m, thought);
-        if (entry.IsMany()) // 82AB5268
-            EndAll(m, state, thought);
         return entry.kind != Kind::kNone;
     }
 

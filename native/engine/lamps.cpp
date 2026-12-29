@@ -56,26 +56,6 @@ namespace Native
         ScriptObject& Part(ScriptMachine& m, ScriptObject& o, const char16_t* name) { return Needed(m.Use(Field<ScriptObject*>(m, o, name))); }
         ScriptObject* Carrier(ScriptMachine& m, ScriptObject& item) { return m.Use(Field<ScriptObject*>(m, Part(m, item, u"m_Mesh"), u"Owner")); } // whose mesh it hangs on
 
-        // What somebody has in the first hand, or else the first in the bag, of a class
-        ScriptObject* FirstCarried(ScriptMachine& m, ScriptObject& person, const char16_t* cls, bool& in_hand)
-        {
-            if (ScriptObject* const hands = m.Use(Field<ScriptObject*>(m, person, u"m_InventoryController")))
-                if (const ScriptArray& held = Field<ScriptArray>(m, *hands, u"m_AttachPoints"); held.count > 0)
-                    if (ScriptObject* one = As(m, InList(m, *hands, u"m_AttachPoints", held, 0).Get<ScriptObject*>(u"m_Item"), cls))
-                    {
-                        in_hand = true;
-                        return one;
-                    }
-            if (ScriptObject* const bag = m.Use(Field<ScriptObject*>(m, person, u"m_InventoryManager")))
-            {
-                const ScriptArray& slots = Field<ScriptArray>(m, *bag, u"m_Slots");
-                for (int32_t i = 0; i < slots.count; i++)
-                    if (ScriptObject* one = As(m, InList(m, *bag, u"m_Slots", slots, i).Get<ScriptObject*>(u"m_Item"), cls))
-                        return one;
-            }
-            return nullptr;
-        }
-
         ScriptObject& PlayerHere(ScriptMachine& m, const EngineState& state) // 826C3D38
         {
             if (!state.engine)
@@ -517,12 +497,31 @@ namespace Native
         return Matrix::FromRotationAndOrigin(at.ToRotator(), { at.m[3][0], at.m[3][1], at.m[3][2] }); // by way of whole angles
     }
 
+    ScriptObject* FirstCarried(ScriptMachine& m, ScriptObject& person, const char16_t* cls, bool& in_hand, const char16_t* held_as)
+    {
+        if (ScriptObject* const hands = m.Use(Field<ScriptObject*>(m, person, u"m_InventoryController")))
+            if (const ScriptArray& held = Field<ScriptArray>(m, *hands, u"m_AttachPoints"); held.count > 0)
+                if (ScriptObject* one = As(m, InList(m, *hands, u"m_AttachPoints", held, 0).Get<ScriptObject*>(held_as), cls))
+                {
+                    in_hand = true;
+                    return one;
+                }
+        if (ScriptObject* const bag = m.Use(Field<ScriptObject*>(m, person, u"m_InventoryManager")))
+        {
+            const ScriptArray& slots = Field<ScriptArray>(m, *bag, u"m_Slots");
+            for (int32_t i = 0; i < slots.count; i++)
+                if (ScriptObject* one = As(m, InList(m, *bag, u"m_Slots", slots, i).Get<ScriptObject*>(u"m_Item"), cls))
+                    return one;
+        }
+        return nullptr;
+    }
+
     ScriptObject* LampOf(ScriptMachine& m, ScriptObject& person, bool& in_hand) { return FirstCarried(m, person, kLamp, in_hand); }
 
     bool HasLampOnWeapon(ScriptMachine& m, ScriptObject& person)
     {
         bool in_hand = false;
-        return FirstCarried(m, person, u"SHGame.SHInventory_WeaponFlashlight", in_hand) != nullptr;
+        return FirstCarried(m, person, u"SHGame.SHInventory_WeaponFlashlight", in_hand, u"m_Weapon") != nullptr;
     }
 
     bool SetLightType(ScriptMachine& m, EngineState& state, ScriptObject& lamp, uint8_t type)

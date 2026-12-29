@@ -6,6 +6,7 @@
 #include "level_steps.h"
 #include "bone_meshes.h"
 #include "newcomers.h"
+#include "socket_effects.h"
 #include "sequences.h"
 #include "ai_orders.h"
 #include "animation_turns.h"
@@ -301,20 +302,18 @@ namespace
             Expect(in(reach, u"m_Pawn") == &man && byte(reach, u"m_State") == 0 && count(reach, u"m_FramesToEnable") == -1 && yes(reach, u"m_CollectOnly") && !yes(reach, u"m_UseHighlighting") && !yes(reach, u"m_UseAltSignalization"), "whose reach it is");
             Expect(!Inside(machine, reach, u"m_Selected").Get<ScriptObject*>(u"m_Actor") && !Inside(machine, reach, u"m_Selected").Get<bool>(u"m_ForceUpdate"), "with nothing in it");
             Expect(fails([&] { machine.Tell(reach, u"Init", nobody); }, "nobody"), "somebody's");
-            in(man, u"Controller") = &make(u"SHGame.SHPlayerController");
-            Expect(fails([&] { machine.Tell(reach, u"Init", &man); }, "a new player"), "but not a player's yet");
+            in(man, u"Controller") = &make(u"SHGame.SHPlayerController"), machine.Tell(reach, u"Init", &man);
+            Expect(!yes(reach, u"m_CollectOnly"), "also a player's");
             in(man, u"m_InventoryManager") = &bag, yes(hands, u"m_Blocking") = true;
             machine.Tell(hands, u"ControllerInit", &man);
             Expect(in(hands, u"m_Pawn") == &man && in(hands, u"m_InvManager") == &bag && in(bag, u"m_Controller") == &hands && yes(bag, u"m_InformController") && !yes(hands, u"m_Blocking"), "whose hands, and which bag");
             Expect(fails([&] { machine.Tell(hands, u"ControllerInit", nobody); }, "nobody"), "somebody's, too");
             yes(bag, u"m_InformController") = false, machine.Tell(man, u"AddDefaultInventory");
             Expect(yes(bag, u"m_InformController"), "who has nothing at first");
-            more(man, u"m_ItemsAttachement");
-            Expect(fails([&] { machine.Tell(man, u"AddDefaultInventory"); }, "weapons from the start"), "or weapons");
             ScriptObject& skin = *in(*in(man, u"Mesh"), u"SkeletalMesh");
             socket(skin, u"hand", u"hand"), machine.Tell(man, u"AttachSocketDataInstances");
             socket(skin, u"eye", u"eye", u"SHGame.SHSkeletalMeshDataSocket");
-            Expect(fails([&] { machine.Tell(man, u"AttachSocketDataInstances"); }, "has something for its person"), "places on a mesh that bring something");
+            Expect(fails([&] { machine.Tell(man, u"AttachSocketDataInstances"); }, "without"), "places on a mesh need somebody who keeps what they bring");
 
             // Points of the paths
             ScriptObject &one = make(u"Engine.NavigationPoint"), &two = make(u"Engine.NavigationPoint");
@@ -509,7 +508,70 @@ namespace
         auto slot_in(ScriptObject& event) -> ScriptObject*& { return reinterpret_cast<ScriptObject**>(at(event, u"VariableLinks", 0).Get<ScriptArray>(u"LinkedVariables").data)[0]; }
         auto at_text(ScriptObject& loader) -> std::u16string { return reinterpret_cast<std::u16string*>(list(loader, u"m_ThisFrameSpawnedPawns").data)[0]; }
 
-        void Run() { Counting(), Looks(), Wounds(), Trees(), Gaits(), Controlled(), Things_(), Kinds(), Step(); }
+        // What the points of a mesh bring
+        void Points()
+        {
+            Person& p = world();
+            ScriptObject &man = make(u"SHGame.SHPawnShadeMassBase"), &mesh = *(in(man, u"Mesh") = &make(u"SHGame.SHAnimSkelMeshComponent")), &skin = *(in(mesh, u"SkeletalMesh") = &make(u"Engine.SkeletalMesh")), &holder_ = make(u"SHGame.SocketDataInstanceComponent");
+            in(mesh, u"Owner") = in(holder_, u"Owner") = &man, in(holder_, u"SkeletalMesh") = &mesh, in(man, u"SocketDataInstances") = &holder_;
+            p.state.skeletons[&skin].bones = { name(u"root") };
+            ScriptObject &point = socket(skin, u"back", u"root", u"SHGame.SHSkeletalMeshDataSocket"), &hum = make(u"SHGame.SocketData_ParticleSoundEffect"), &normal = make(u"SHGame.SocketData_ParticleSoundEffect");
+            ScriptObject& cue = make(u"Engine.SoundCue");
+            const Members sound = Inside(machine, hum, u"SData");
+            sound.Get<ScriptObject*>(u"SoundCue") = &cue, sound.Get<float>(u"VolumeMultiplier") = 0.5f, sound.Get<float>(u"PitchMultiplier") = 2, sound.Get<bool>(u"LoopingSound") = true, sound.Get<float>(u"FadeInTime") = 1, sound.Get<float>(u"FadeOutTime") = 1;
+            named(hum, u"DataName") = name(u"Hum"), named(normal, u"DataName") = name(u"NormalEffect"), yes(hum, u"AutoStartInstance") = true, real(hum, u"DelayMin") = real(hum, u"DelayMax") = 3;
+            put(point, u"SocketData", nullptr), put(point, u"SocketData", &hum), put(point, u"SocketData", &make(u"SHGame.SocketData_WeaponDamageModel")), put(point, u"SocketData", &normal);
+            machine.Tell(man, u"AttachSocketDataInstances");
+            std::vector<EngineState::SocketEffect>& all = p.state.socket_effects[&holder_];
+            Expect(all.size() == 2 && all[0].what == &hum && all[0].socket == name(u"back") && all[0].ticks && !all[1].ticks && !all[1].sound, "what a point has for somebody, some of it at once");
+            ScriptObject* const heard = all[0].sound;
+            Expect(heard && in(*heard, u"SoundCue") == &cue && real(*heard, u"VolumeMultiplier") == 0.5f && real(*heard, u"PitchMultiplier") == 2 && yes(*heard, u"bUseOwnerLocation") && all[0].keeps_sounding && all[0].delay == 3 && list(mesh, u"Attachments").count == 1, "a sound on their body");
+            TickSocketEffects(machine, p.state, holder_, 1);
+            const bool waits = all[0].delay == 2;
+            TickSocketEffects(machine, p.state, holder_, 2.5f);
+            Expect(waits && all[0].delay == 3 && all[0].sound == heard, "that starts again and again");
+            yes(man, u"FadeOut") = true, StartSocketEffects(machine, p.state, holder_, name(u"NormalEffect"));
+            const bool shows = !yes(man, u"FadeOut") && all[1].ticks && all[0].ticks;
+            StopSocketEffects(machine, p.state, holder_, name(u"NormalEffect"), false);
+            Expect(shows && yes(man, u"FadeOut") && !all[1].ticks && all[0].ticks, "one of them by its name, and a shade learns of it");
+            StopSocketEffects(machine, p.state, holder_, {}, false);
+            Expect(!all[0].ticks && !all[0].keeps_sounding, "or all");
+            ScriptObject &hammer = make(u"SHGame.SHPawnBogeymanBase");
+            named(hum, u"DataName") = name(u"AttackSlam"), in(holder_, u"Owner") = &hammer;
+            Expect(fails([&] { StartSocketEffects(machine, p.state, holder_, {}); }, "hammer"), "a wave of a hammer is not written"), in(holder_, u"Owner") = nullptr;
+            StartSocketEffects(machine, p.state, make(u"SHGame.SocketDataInstanceComponent"), {}), RemoveSocketEffects(machine, p.state, holder_);
+            Expect(!p.state.socket_effects.contains(&holder_), "in the end there are none");
+            put(point, u"SocketData", &make(u"SHGame.SocketData_Light")), in(holder_, u"Owner") = &man;
+            Expect(fails([&] { machine.Tell(man, u"AttachSocketDataInstances"); }, "a light"), "nor is a light");
+        }
+
+        // Nobody controls them any more
+        void Leaves()
+        {
+            Person& p = world();
+            const Around_ around = surroundings(p);
+            ScriptObject &man = monster(), &mind = make(u"SHGame.SHAIController"), &other = monster(), &does = make(u"SHGame.PawnActionLand"), &game = *(in(*p.info, u"Game") = &make(u"SHGame.SHGameInfo"));
+            in(game, u"GameStats") = &make(u"SHGame.GameStats");
+            const auto left = [&] { machine.Tell(man, u"OnUnpossess"); };
+            Expect(fails(left, "nobody controlled"), "whom nobody controlled nobody can leave");
+            in(man, u"Controller") = &mind, byte(man, u"m_SuperType") = 1, count(man, u"Health") = 5;
+            for (ScriptObject* one : { &man, &other, &man })
+                put(*around.lists, u"m_Pawns", one), put(*around.lists, u"m_HiddenSounds", one);
+            put(man, u"m_ActiveActions", &does), left();
+            Expect(count(does, u"m_Status") == 4 && list(man, u"m_ActiveActions").count == 0 && yes(man, u"m_ReadyToDestroy"), "what they did is over");
+            Expect(list(*around.lists, u"m_Pawns").count == 1 && nth(*around.lists, u"m_Pawns", 0) == &other && list(*around.lists, u"m_HiddenSounds").count == 1 && real(*around.lists, u"m_TimeToUpdate") == 0, "nobody looks for them");
+            ScriptObject &player = make(u"SHGame.SHPlayerController"), &wall = make(u"Engine.Actor");
+            yes(player, u"bIsPlayer") = true, in(man, u"Controller") = &player, put(*around.glows, u"m_Instigators", &man), put(*around.glows, u"m_Instigators", &other);
+            const auto glow = [&](ScriptObject& who, ScriptObject* below) -> ScriptObject& { ScriptObject& one = make(u"SHGame.SHInteractionEffect_EnvironmentHighlighting"); return in(one, u"m_Instigator") = &who, in(one, u"m_PrevEffect") = below, one; };
+            ScriptObject &last = glow(man, nullptr), &middle = glow(other, &last), &top = glow(man, &middle);
+            const Members touched = more(*around.glows, u"m_Actors");
+            touched.Get<ScriptObject*>(u"m_Actor") = &wall, touched.Get<ScriptObject*>(u"m_Effect") = &top, left();
+            Expect(list(*around.glows, u"m_Instigators").count == 1 && nth(*around.glows, u"m_Instigators", 0) == &other && at(*around.glows, u"m_Actors", 0).Get<ScriptObject*>(u"m_Effect") == &middle && !in(middle, u"m_PrevEffect"), "nor does anything glow for them");
+            left();
+            Expect(list(*around.glows, u"m_Instigators").count == 1, "once");
+        }
+
+        void Run() { Points(), Leaves(), Counting(), Looks(), Wounds(), Trees(), Gaits(), Controlled(), Things_(), Kinds(), Step(); }
     };
 }
 

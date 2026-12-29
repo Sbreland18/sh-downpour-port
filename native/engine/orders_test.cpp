@@ -194,6 +194,8 @@ namespace
         t.Class("AIServiceScriptControl", service, { t.Things("m_NewRequests") });
         t.Class("SHAIServiceMemoryBase", service, { t.Things("m_NewRequests") }), t.Class("SHAIServiceState", service, { t.Things("m_NewRequests"), One("m_ScriptedInputNew", anything) });
         t.Class("SHAIServiceInput", service, { t.Things("m_InputRequests"), t.Things("m_OtherRequests") });
+        for (const auto& [name, list] : { std::pair{ "SHAIServiceExternalCommunication", "m_NewRequests" }, std::pair{ "SHAIServiceCollectLocalInformation", "m_Requests" }, std::pair{ "SHAIGlobalServiceNavigation", "m_Requests" }, std::pair{ "SHAIServiceNavigation", "m_NewRequests" } })
+            t.Class(name, service, { t.Things(list) });
         const int32_t agent = t.Class("AIAgentActor", base, { One("m_WrappedObject", anything) });
         t.Class("AIAgentPawn", agent, { Byte("m_AgentPawnType") });
         t.Class("UtilArrayOfAgents", base, { t.Things("m_Array") });
@@ -201,6 +203,8 @@ namespace
         const int32_t held = t.Structure("Held", { One("m_AICommand", anything), Byte("m_Status"), Flag("m_ReferenceCountingEnabled") });
         const int32_t request = t.Class("AIServiceRequest", base, { Named("m_ServiceID"), Byte("m_Status") });
         t.Class("SHAIServiceRequestMemoryInsert", request, { Named("m_IndexToInsert"), One("m_ObjectToInsert", anything) });
+        for (const char* name : { "SHAIServiceRequestExternal", "SHAIServiceRequestInformation", "AIRequestPath" })
+            t.Class(name, request, {});
         const int32_t control = t.Class("AIServiceRequestScriptControl", request, {});
         t.Class("SHAIServiceRequestScriptedInput", request, {}), t.Class("SHAIServiceRequestScriptedInputBlend", request, {});
         t.Class("AIServiceRequestScriptControlCommand", control, { Of("m_ScriptCommand", held), Byte("m_CommandPriority") });
@@ -422,7 +426,8 @@ int main()
             ScriptObject *a = give(hears, monster), *b = give(sees, monster);
             Expect(cls(a) == u"SHGameAI.AIServiceRequestScriptControlSetHearRange" && real(*a, u"m_Range") == 10 && cls(b) == u"SHGameAI.AIServiceRequestScriptControlSetSightRange" && real(*b, u"m_Range") == 20, "how far it hears and sees");
             Expect(byte(*give(order(u"SetMaximalSpeed"), monster), u"m_Status") == 2, "nobody answers for what a mind does not have");
-            Expect(refused([&] { offer(u"Memory", other_service), give(runs, monster); }), "a request for another service is not written");
+            offer(u"Memory", other_service);
+            Expect(byte(*give(runs, monster), u"m_Status") == 2, "nor does a service that takes no requests");
             const ScriptArray& all = list(runs, u"m_Requests");
             ScriptObject& speed = *Steps::At(all, 0);
             Expect(named(speed, u"m_IndexToInsert") == u"AI_MaximalRelativeSpeed" && real(*in(speed, u"m_ObjectToInsert"), u"m_Value") == 0.5f, "and how fast it is");
@@ -432,6 +437,15 @@ int main()
                 reinterpret_cast<ScriptObject**>(offered.data)[offered.count - 1] = &one;
                 return one;
             };
+            for (const auto& [kind, good, where] : { std::tuple{ u"SHAIServiceExternalCommunication", u"SHAIServiceRequestExternal", u"m_NewRequests" }, std::tuple{ u"SHAIServiceCollectLocalInformation", u"SHAIServiceRequestInformation", u"m_Requests" },
+                     std::tuple{ u"SHAIGlobalServiceNavigation", u"AIRequestPath", u"m_Requests" }, std::tuple{ u"SHAIServiceNavigation", u"SHAIServiceRequestMemoryInsert", u"m_NewRequests" } })
+            {
+                ScriptObject &takes = serves((std::u16string(u"SHGameAI.") + kind).c_str()), &right = make((std::u16string(u"SHGameAI.") + good).c_str()), &odd = make(u"SHGameAI.AIServiceRequest");
+                Field<ScriptName>(machine, right, u"m_ServiceID") = Field<ScriptName>(machine, odd, u"m_ServiceID") = machine.NameFrom(u"Memory");
+                GiveOrder(machine, *monster, right), GiveOrder(machine, *monster, right), GiveOrder(machine, *monster, odd);
+                const bool any = kind == std::u16string(u"SHAIServiceNavigation");
+                Expect(list(takes, where).count == (any ? 3 : 2) && Steps::At(list(takes, where), 1) == &right && byte(right, u"m_Status") == 0 && byte(odd, u"m_Status") == (any ? 0 : 2), "other services take what is meant for them");
+            }
             ScriptObject &memory = serves(u"SHGameAI.SHAIServiceMemoryBase"), *noted = give(order(u"SetMaximalSpeed"), monster);
             GiveOrder(machine, *monster, *noted);
             Expect(list(memory, u"m_NewRequests").count == 1 && Steps::At(list(memory, u"m_NewRequests"), 0) == noted && byte(*noted, u"m_Status") == 0, "what is to be remembered goes to the memory, once");

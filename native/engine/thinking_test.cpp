@@ -261,8 +261,10 @@ int main()
         Finish(machine, state, holder);
         Expect(byte(holder, u"m_Status") == 4, "what has ended stays so");
         ScriptObject& odd = make(u"OurGameAI.OddBehaviour");
-        for (uint8_t life : { 1, 2, 3 })
+        for (uint8_t life : { 1, 2 })
             Expect(refused([&] { byte(odd, u"m_Status") = life, TakeTurn(machine, state, odd); }), "other behaviours are not there yet");
+        byte(odd, u"m_Status") = 3, TakeTurn(machine, state, odd);
+        Expect(byte(odd, u"m_Status") == 4, "but every one can end");
 
         // What agents stand for
         const auto agent = [&](const char16_t* kind, ScriptObject* of) -> ScriptObject& {

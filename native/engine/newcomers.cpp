@@ -10,13 +10,19 @@
 #include "diary.h"
 #include "films.h"
 #include "hands.h"
+#include "game_turn.h"
 #include "level_steps.h"
+#include "mind_ends.h"
 #include "notices.h"
 #include "pickups.h"
+#include "player_turn.h"
 #include "poses.h"
+#include "reach.h"
 #include "sequences.h"
+#include "socket_effects.h"
 #include "statistics.h"
 #include "text.h"
+#include "thinking.h"
 #include "wounds.h"
 #include "tree_copies.h"
 #include "weapon_animations.h"
@@ -183,20 +189,72 @@ namespace Native
                 CountPerson(m, state, person, u"enemy.spawned.*", 1, 1);
         }
 
-        // SHInteractionManager.Init, 82B12AD0: whose reach it is
-        void BeginReach(ScriptMachine& m, ScriptObject& reach, ScriptObject* person)
+        // SHPawn.OnUnpossess, 82C1AAC0: and by nobody any more
+        void Unpossessed(ScriptMachine& m, EngineState& state, ScriptObject& person)
         {
-            if (!person)
-                throw ScriptError("the reach of nobody");
-            if (IsPlayers(m, *m.Use(person)))
-                throw NotWritten("the reach of a new player");
-            Field<ScriptObject*>(m, reach, u"m_Pawn") = person;
-            Field<uint8_t>(m, reach, u"m_State") = 0;
-            Field<int32_t>(m, reach, u"m_FramesToEnable") = -1;
-            const Members chosen = Inside(m, reach, u"m_Selected");
-            chosen.Get<ScriptObject*>(u"m_Actor") = nullptr, chosen.Get<bool>(u"m_ForceUpdate") = false;
-            Field<bool>(m, reach, u"m_CollectOnly") = true;
-            Field<bool>(m, reach, u"m_UseHighlighting") = Field<bool>(m, reach, u"m_UseAltSignalization") = false;
+            constexpr uint8_t kMonster = 1;
+            constexpr int32_t kOver = 4; // of an action
+            const auto clear = [&](const char16_t* list) { ResizeArray(ElementOf(m, person, list), Field<ScriptArray>(m, person, list), 0); };
+            const ScriptArray& actions = Field<ScriptArray>(m, person, u"m_ActiveActions");
+            for (int32_t i = 0; i < actions.count; i++)
+                if (ScriptObject* const action = m.Use(At(actions, i)))
+                    Field<int32_t>(m, *action, u"m_Status") = kOver; // function 328, 82A613A0
+                else
+                    throw ScriptError("somebody who does nothing at all");
+            clear(u"m_ActiveActions");
+            ScriptObject* const controller = m.Use(Field<ScriptObject*>(m, person, u"Controller"));
+            bool& ready = Field<bool>(m, person, u"m_ReadyToDestroy");
+            if (controller && !Field<bool>(m, *controller, u"bIsPlayer") && !ready) // function 364, 8267D490
+            {
+                ready = true;
+                if (Field<uint8_t>(m, person, u"m_SuperType") == kMonster && Field<int32_t>(m, person, u"Health") > 0 && !HasPawnState(m, person, 12) && !HasPawnState(m, person, 11))
+                    CountPerson(m, state, person, u"enemy.escaped.*", 1, 1);
+                ScriptObject* const thinker = TakesOrders(m, controller);
+                if (ScriptObject* const mind = thinker ? m.Use(Field<ScriptObject*>(m, *thinker, u"m_BrainWrapper")) : nullptr)
+                {
+                    // Its thoughts are told, have one more turn, and end
+                    ScriptObject* const agent = As(m, AgentOf(m, state, &person), u"SHGameAI.AIAgentPawn");
+                    ScriptObject& off = MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlSetAI"); // 82B128C8
+                    Field<ScriptObject*>(m, off, u"m_AffectedPawn") = agent, Field<bool>(m, off, u"m_Value") = false;
+                    PassToService(m, *mind, off);
+                    TickMind(m, state, *mind);
+                    if (uint8_t& life = Field<uint8_t>(m, *mind, u"m_Status"); life == 2 || life == 3) // 82A75F48
+                        EndMind(m, state, *mind);
+                    else if (life != 0)
+                        life = 4;
+                }
+            }
+            const auto strike_off = [&](const char16_t* list) {
+                if (!state.entities)
+                    return;
+                ScriptArray& all = Field<ScriptArray>(m, *state.entities, list);
+                const int32_t before = all.count;
+                for (int32_t i = 0; i < all.count;) // 823FD870: the last one takes the place
+                    if (At(all, i) == &person)
+                    {
+                        reinterpret_cast<ScriptObject**>(all.data)[i] = At(all, all.count - 1);
+                        ResizeArray(ElementOf(m, *state.entities, list), all, all.count - 1);
+                    }
+                    else
+                        i++;
+                if (all.count != before)
+                    Field<float>(m, *state.entities, u"m_TimeToUpdate") = 0.0f;
+            };
+            strike_off(u"m_Pawns");
+            ScriptObject* const by = Field<ScriptObject*>(m, person, u"Controller");
+            if (!by)
+                throw ScriptError("somebody whom nobody controlled");
+            if (!Is(m, *by, u"Engine.PlayerController"))
+                strike_off(u"m_HiddenSounds");
+            else if (state.touched)
+                ForgetWhoTouches(m, *state.touched, person);
+            const ScriptArray& bats = Field<ScriptArray>(m, person, u"m_SpawnedBats");
+            for (int32_t i = 0; i < bats.count; i++)
+                if (ScriptObject* const bat = At(bats, i))
+                    RemoveActor(m, state, *bat);
+            clear(u"m_SpawnedBats");
+            if (ScriptObject* const sockets = m.Use(Field<ScriptObject*>(m, person, u"SocketDataInstances")))
+                RemoveSocketEffects(m, state, *sockets);
         }
 
         // Controller.SetFocalPoint, 8259A8F0 and 8249D718: a place, also as the actor sees it that it moves with
@@ -585,12 +643,12 @@ namespace Native
             if (!IsPlayers(m, person)) // function 732 of the controller
                 Field<ScriptObject*>(m, *next, u"AnchoredPawn") = &person;
         });
-        machine.Register(u"SHGame.SHPawn.AttachSocketDataInstances", [](NativeCall& call) { // 82C13928
+        machine.Register(u"SHGame.SHPawn.AttachSocketDataInstances", [&state](NativeCall& call) { // 82C13928
             ScriptMachine& m = call.machine;
             const ScriptArray& sockets = Field<ScriptArray>(m, Needed(m, Needed(m, *call.self, u"Mesh"), u"SkeletalMesh"), u"Sockets");
             for (int32_t i = 0; i < sockets.count; i++)
-                if (As(m, At(sockets, i), u"SHGame.SHSkeletalMeshDataSocket"))
-                    throw NotWritten("a socket that has something for its person");
+                if (ScriptObject* const one = As(m, At(sockets, i), u"SHGame.SHSkeletalMeshDataSocket"))
+                    AttachSocketEffects(m, state, Needed(m, *call.self, u"SocketDataInstances"), *one);
         });
         machine.Register(u"SHGame.SHPawn.SetPostBeginMaterials", [&state](NativeCall& call) { // 82C13998
             ScriptMachine& m = call.machine;
@@ -605,14 +663,14 @@ namespace Native
             call.Return(fits);
         });
         machine.Register(u"SHGame.SHPawn.OnPossess", [&state](NativeCall& call) { Possessed(call.machine, state, *call.self); });
-        machine.Register(u"SHGame.SHPawn.AddDefaultInventory", [](NativeCall& call) { // 82C1AF88
-            ScriptMachine& m = call.machine;
-            ScriptObject& pockets = Needed(m, *call.self, u"m_InventoryManager");
-            if (Field<ScriptArray>(m, *call.self, u"m_ItemsAttachement").count != 0)
-                throw NotWritten("somebody new who has weapons from the start");
-            Field<bool>(m, pockets, u"m_InformController") = true;
+        machine.Register(u"SHGame.SHPawn.OnUnpossess", [&state](NativeCall& call) { Unpossessed(call.machine, state, *call.self); });
+        for (const char16_t* name : { u"SHGame.SHPawn.AddDefaultInventory", u"SHGame.SHPawnCharlesBase.AddDefaultInventory" }) // 82C24818
+            machine.Register(name, [&state](NativeCall& call) { GetFirstThings(call.machine, state, *call.self); });
+        machine.Register(u"Engine.WorldInfo.GetGameSequence", [&state](NativeCall& call) { // 825A8490
+            call.Return(state.levels.empty() || state.levels[0].graphs.empty() ? nullptr : state.levels[0].graphs[0]);
         });
-        machine.Register(u"SHGame.SHInteractionManager.Init", [](NativeCall& call) { BeginReach(call.machine, *call.self, call.Get<ScriptObject*>(0)); });
+        machine.Register(u"SHGame.SHInteractionManager.Init", [&state](NativeCall& call) { BeginReach(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); });
+        machine.Register(u"SHGame.SHInteractionManager.Done", [&state](NativeCall& call) { EndReach(call.machine, state, *call.self); });
         machine.Register(u"SHGame.SHInventoryController.ControllerDone", [&state](NativeCall& call) { LeaveHands(call.machine, state, *call.self); });
         machine.Register(u"SHGame.SHInventoryController.ControllerInit", [](NativeCall& call) { // 82AF0E70
             ScriptMachine& m = call.machine;

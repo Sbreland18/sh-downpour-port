@@ -95,7 +95,7 @@ namespace
         words.Usual();
         const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent, words(members)); };
         words.Structure("Range", "real: m_1stDistXY m_1stDefAngle m_2ndDistXY m_2ndDefAngle m_MaxDistZ");
-        cls("SHGameInfo", actor, "one: HUD byte: SHGameDifficulty SHAdventureDifficulty list-Range: m_InteractionRangeDesc");
+        cls("SHGameInfo", actor, "delegates: ConfigChangedDelegates one: HUD byte: SHGameDifficulty SHAdventureDifficulty list-Range: m_InteractionRangeDesc");
 
         // The hints
         words.Structure("Spot", "real: X Y"), words.Structure("Align", "one: Object name: Socket Spot: Offset"), words.Structure("HudHintInfo", "name: Input ActionName text: ActionIcon CustomIcon Align: Align flag: bNotActive");
@@ -272,6 +272,29 @@ int main()
             set(12, 0);
             Expect(own && chosen && AdventureDifficulty(machine, state, game) == 0 && GameDifficulty(machine, state, game) == 0, "how hard the game is, also from the settings");
             byte(game, u"SHAdventureDifficulty") = 0;
+        }
+
+        // Whose reach it is, from its beginning to its end
+        {
+            ScriptObject &reach = make(u"SHGame.SHInteractionManager"), &other = make(u"SHGame.SHInteractionManager"), &man = make(u"SHGame.SHPlayerPawn");
+            const auto listeners = [&] { return count(game, u"ConfigChangedDelegates"); };
+            state.world = &info;
+            BeginReach(machine, state, reach, &man);
+            Expect(yes(reach, u"m_CollectOnly") && listeners() == 0 && !yes(reach, u"m_UseAltSignalization"), "only a player can do more than take things");
+            in(man, u"Controller") = &player, set(12, 1), BeginReach(machine, state, reach, &man);
+            Expect(!yes(reach, u"m_CollectOnly") && listeners() == 1 && in(reach, u"m_Pawn") == &man && whole(reach, u"m_FramesToEnable") == -1, "and hears when the settings change");
+            BeginReach(machine, state, reach, &man), BeginReach(machine, state, other, &man);
+            const ScriptDelegate* const all = reinterpret_cast<const ScriptDelegate*>(Field<ScriptArray>(machine, game, u"ConfigChangedDelegates").data);
+            Expect(listeners() == 2 && all[0].object == &reach && all[1].object == &other && all[0].function == nameof(u"HandleConfigChanges"), "once each");
+            byte(game, u"SHAdventureDifficulty") = 2, BeginReach(machine, state, reach, &man);
+            Expect(yes(reach, u"m_UseAltSignalization"), "without hints things are shown in another way"), byte(game, u"SHAdventureDifficulty") = 0;
+            put(reach, u"m_WhiteList", &info), put(reach, u"m_CurrInRange", &info), more(reach, u"m_AutoExecution"), more(reach, u"m_EnumAList");
+            Inside(machine, reach, u"m_Selected").Get<ScriptObject*>(u"m_Actor") = &info;
+            EndReach(machine, state, reach);
+            Expect(listeners() == 1 && all[0].object == &other && !in(reach, u"m_Pawn") && !Inside(machine, reach, u"m_Selected").Get<ScriptObject*>(u"m_Actor") && count(reach, u"m_WhiteList") == 0 && count(reach, u"m_CurrInRange") == 0 && count(reach, u"m_AutoExecution") == 0 && count(reach, u"m_EnumAList") == 0, "then nothing is left of it");
+            EndReach(machine, state, reach), EndReach(machine, state, other);
+            Expect(listeners() == 0 && fails([&] { BeginReach(machine, state, reach, nullptr); }, "nobody"), "each ends once, and is somebody's");
+            state.world = nullptr, set(12, 0);
         }
 
         // Hints

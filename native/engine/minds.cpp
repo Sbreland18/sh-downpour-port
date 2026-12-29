@@ -2,6 +2,7 @@
 
 #include "ai_orders.h"
 #include "animation_turns.h"
+#include "crosshair.h"
 #include "sequences.h"
 #include "thinking.h"
 #include "world_checks.h"
@@ -356,37 +357,6 @@ namespace Native
         ScriptObject& MindOf(ScriptMachine& m, ScriptObject& part) { return Needed(m, part, u"m_BrainWrapper"); }
         ScriptObject& BridgeOf(ScriptMachine& m, ScriptObject& part) { return The(m, As(m, Field<ScriptObject*>(m, MindOf(m, part), u"m_Bridge"), u"SHGame.SHAIGameSpecificBridge")); } // 82D060D8
 
-        // 82CA1AD8: a memory keeps something under a name, instead of what was there
-        void Keep(ScriptMachine& m, EngineState& state, ScriptObject& memory, ScriptName name, ScriptObject* what)
-        {
-            auto& known = state.memories[&memory];
-            const ScriptArray& all = Field<ScriptArray>(m, memory, u"m_DataStoreBackUp");
-            if (size_t(all.count) != known.size())
-                throw NotWritten("a memory that began before");
-            const auto count = [&](ScriptObject* one, int32_t by) {
-                if (one && Is(m, *one, u"OurGameAI.AIBase"))
-                    Field<int32_t>(m, *one, u"m_ReferencersNumber") += by;
-            };
-            const auto old = std::find_if(known.begin(), known.end(), [&](const auto& one) { return one.first == name; });
-            if (old != known.end())
-            {
-                int32_t i = 0;
-                while (i < all.count && At(all, i) != old->second)
-                    i++;
-                if (i == all.count)
-                    throw ScriptError("something in a memory that is not there");
-                reinterpret_cast<ScriptObject**>(all.data)[i] = At(all, all.count - 1);
-                RemoveFromArray(ElementOf(m, memory, u"m_DataStoreBackUp"), Field<ScriptArray>(m, memory, u"m_DataStoreBackUp"), all.count - 1, 1);
-                count(old->second, -1);
-                known.erase(old);
-            }
-            if (!what)
-                throw NotWritten("something that is forgotten");
-            count(what, 1);
-            Append(m, memory, u"m_DataStoreBackUp", what);
-            known.emplace_back(name, what);
-        }
-
         // 82CE6440: something that a person is to do, and the request that is over when it is done
         void Undertake(ScriptMachine& m, EngineState& state, ScriptObject& resources, ScriptObject& person, ScriptObject& request, ScriptObject& action)
         {
@@ -401,8 +371,14 @@ namespace Native
         void BeginResources(ScriptMachine& m, EngineState& state, ScriptObject& service) // 82CE6AC8
         {
             ScriptObject& bridge = BridgeOf(m, service);
-            if (As(m, Field<ScriptObject*>(m, bridge, u"m_Controller"), u"SHGame.SHPlayerController"))
-                throw NotWritten("the mind of a new player");
+            if (As(m, Field<ScriptObject*>(m, bridge, u"m_Controller"), u"SHGame.SHPlayerController")) // everybody is to know who is played now
+            {
+                ScriptObject* const known = As(m, AgentOf(m, state, As(m, Field<ScriptObject*>(m, bridge, u"m_Pawn"), u"SHGame.SHPlayerPawn")), u"SHGameAI.AIAgentPawn"); // 82B12628, 82B1F580
+                ScriptObject& remembered = MemoryRequest(m, state, m.NameFrom(u"AI_Player"), known);
+                ScriptObject& news = MakeThought(m, state, u"SHGameAI.SHAIServiceRequestExternal"); // 82D033F0
+                Field<ScriptObject*>(m, news, u"m_RequestToPass") = &remembered, Field<ScriptObject*>(m, news, u"m_Target") = nullptr;
+                PassToService(m, MindOf(m, service), news); // function 304, 82A75840
+            }
             ScriptObject& person = The(m, As(m, Field<ScriptObject*>(m, bridge, u"m_Pawn"), u"SHGame.SHPawn"));
             if (Field<bool>(m, service, u"m_AcquireDodgeInformationRequired")) // where they could step aside
             {
@@ -440,7 +416,7 @@ namespace Native
             {
                 ScriptObject& number = MakeThought(m, state, u"SHGameAI.SHAIHolderFloat"); // 82C1EB70
                 Field<float>(m, number, u"m_Value") = 100.0f;
-                Keep(m, state, memory, m.NameFrom(name), &number);
+                KeepInMind(m, state, memory, m.NameFrom(name), &number);
             }
         }
     }
@@ -500,7 +476,7 @@ namespace Native
             return !(Field<ScriptName>(m, part, u"m_MemRec") == ScriptName{});
         if (just({ u"SHGameAI.AIActorTypeDirect", u"SHGameAI.AIActorTypeDirectObject" })) // 82CB8608
         {
-            const ScriptArray& classes = Field<ScriptArray>(m, part, u"m_ActorType");
+            const ScriptArray& classes = Field<ScriptArray>(m, part, Is(m, part, u"SHGameAI.AIActorTypeDirect") ? u"m_ActorType" : u"m_ObjectType");
             for (int32_t i = 0; i < classes.count; i++)
                 if (!At(classes, i))
                     return false;
@@ -508,9 +484,63 @@ namespace Native
         }
         if (just({ u"SHGameAI.AIActorTypePawn" })) // 82CB9178
             return !has(u"m_State") || complete(u"m_State");
-        if (just({ u"SHGameAI.AIActorTypeInMySphere", u"SHGameAI.AIActorTypeInVolume", u"SHGameAI.AIActorTypeIndirect" })) // 82CB8C78, 82CB8DE0, 82CB88A0
-            throw NotWritten("whether " + KindOf(m, part) + " is complete");
+        if (just({ u"SHGameAI.AIActorTypeInMySphere" })) // 82CB8C78
+            return has(u"m_SphereOfInfluence");
+        if (just({ u"SHGameAI.AIActorTypeInVolume" })) // 82CB8DE0
+            return complete(u"m_SupportedVolumes");
+        if (just({ u"SHGameAI.AIActorTypeIndirect" })) // 82CB88A0
+        {
+            const ScriptArray& tests = Field<ScriptArray>(m, part, u"m_SubTest");
+            for (int32_t i = 0; i < tests.count; i++)
+                if (ScriptObject* const test = m.Use(At(tests, i)); !test || !IsComplete(m, *test))
+                    return false;
+            return true;
+        }
         return true; // 82A84CA8
+    }
+
+    namespace
+    {
+        // A condition that lacks something is left out, and then there is none
+        void JoinIfComplete(ScriptMachine& m, ScriptObject*& condition, ScriptObject* mind)
+        {
+            if (condition && IsComplete(m, *m.Use(condition)))
+                JoinMind(m, *condition, mind, nullptr);
+            else
+                condition = nullptr;
+        }
+
+        // Function 340 of what decides a contest: 82C94178, 82CC5FF8, 82CC62E8, 82CC60F0
+        void JoinDecision(ScriptMachine& m, ScriptObject& decision, ScriptObject& mind, ScriptObject& contest, ScriptObject& film)
+        {
+            Field<ScriptObject*>(m, decision, u"m_Contest") = &contest, Field<ScriptObject*>(m, decision, u"m_Animation") = &film;
+            if (Is(m, decision, u"SHGameAI.SHAIBehaviourPlayerContestConditionActualIntensity"))
+                Each(m, decision, u"m_IntensityConversion", [&](ScriptObject& one) { JoinMind(m, one, &mind); });
+            else if (Is(m, decision, u"SHGameAI.SHAIBehaviourPlayerContestConditionClause"))
+                Each(m, decision, u"m_Conditions", [&](ScriptObject& one) { JoinMind(m, one, &mind), JoinDecision(m, one, mind, contest, film); });
+            else if (Is(m, decision, u"SHGameAI.SHAIBehaviourPlayerContestConditionAIState"))
+                JoinIfComplete(m, Field<ScriptObject*>(m, decision, u"m_State"), &mind);
+        }
+
+        // 82CC4EC8: who presses fastest, how it looks, and what decides it
+        void JoinContest(ScriptMachine& m, ScriptObject& part, ScriptObject& mind)
+        {
+            ScriptObject& contest = Needed(m, part, u"m_Contest");
+            JoinMind(m, contest, &mind);
+            ScriptObject& film = Needed(m, part, u"m_Animation");
+            Field<ScriptObject*>(m, contest, u"m_Animation") = &film;
+            JoinMind(m, film, &mind); // its function 336, 82C93298
+            Field<ScriptObject*>(m, film, u"m_Contest") = &contest;
+            const ScriptArray& others = Field<ScriptArray>(m, part, u"m_OtherActors");
+            for (int32_t i = 0; i < others.count; i++)
+                Append(m, film, u"m_OtherActors", At(others, i));
+            for (const char16_t* kind : { u"Blend2NonLooped", u"Blend2Looped", u"Speed", u"SpeedLooped", u"VirtualProgress" }) // 82CC53B0, 82CC5178, 82CC5868, 82CC5C50
+                if (IsJustAny(m, film, { (std::u16string(u"SHGameAI.SHAIBehaviourPlayerContestAnimate") + kind).c_str() }))
+                    Each(m, film, u"m_IntensityToProgressConversion", [&](ScriptObject& one) { JoinMind(m, one, &mind); });
+            Field<ScriptObject*>(m, film, u"m_Instigator") = Field<ScriptObject*>(m, part, u"m_Instigator");
+            for (const char16_t* list : { u"m_ContestWinningCondition", u"m_ContestLoosingCondition", u"m_ContestCancelCondition" })
+                Each(m, part, list, [&](ScriptObject& one) { JoinMind(m, one, &mind), JoinDecision(m, one, mind, contest, film); });
+        }
     }
 
     void JoinMind(ScriptMachine& m, ScriptObject& part, ScriptObject* mind, ScriptObject* holder)
@@ -528,11 +558,11 @@ namespace Native
             Field<uint8_t>(m, part, u"m_Status") = kBegins;
             return;
         }
-        if (just({ u"SHGameAI.SHAIBehaviourDoor", u"SHGameAI.SHAIBehaviourFSM", u"SHGameAI.SHAIBehaviourFSMTest", u"SHGameAI.SHAIBehaviourShadeClose", u"SHGameAI.SHAIStateNoCollisionTowardEnemy",
-                u"SHGameAI.SHAIServicePathFollowingSteering", u"SHGameAI.SHAIServiceResourcesPlayer", u"SHGameAI.SHAIActionFollowPathComplex", u"OurGameAI.AIActionLayerSimpleMapping" }) ||
-            KindOf(m, part).find("SHAIBehaviourPlayer") != std::string::npos)
+        if (just({ u"SHGameAI.SHAIBehaviourFSM", u"SHGameAI.SHAIBehaviourFSMTest", u"SHGameAI.SHAIStateNoCollisionTowardEnemy" })) // 82CD0240
             throw NotWritten("how a mind gets " + KindOf(m, part));
         Field<ScriptObject*>(m, part, u"m_BrainWrapper") = mind; // 82C94168
+        if (just({ u"SHGameAI.AIActorTypeIndirect" })) // 82CB8AB8
+            return Each(m, part, u"m_SubTest", join);
         if (!is(u"OurGameAI.AIBaseLivingObject")) // 82A75890
             return;
         Field<uint8_t>(m, part, u"m_Status") = kBegins;
@@ -556,8 +586,35 @@ namespace Native
             Field<float>(m, part, u"m_Time") = Field<float>(m, part, u"m_HealthPercentage") = 0.0f;
         else if (is(u"SHGameAI.SHAIServicePathFollowingSteering2")) // 82CFECC0
             Each(m, part, u"m_SteeringBehaviours", join);
+        else if (is(u"SHGameAI.SHAIServicePathFollowingSteering")) // 82CFDAE8
+            Each(m, part, u"m_SteeringBehaviours", join);
         else if (is(u"SHGameAI.SHAIServiceResources")) // 82CE21C8
+        {
             Field<int32_t>(m, part, u"m_LastActiveActionNumber") = 0;
+            if (is(u"SHGameAI.SHAIServiceResourcesPlayer")) // 82CECE70. The original also puts some of its variables in a table under their names.
+            {
+                for (const char16_t* name : { u"m_AutoTargetedEntities", u"m_AutoTargetedEntitiesFinishing", u"m_AutoTargetedEntitiesBlock", u"m_AutoTargetedEntitiesFireAndThrow", u"m_AutoTargetedEntitiesBlindFireAndThrow" })
+                    if (ScriptObject* const kind = m.Use(Field<ScriptObject*>(m, part, name)))
+                        join(*kind);
+                ScriptObject* const controller = As(m, Field<ScriptObject*>(m, BridgeOf(m, part), u"m_Controller"), u"SHGame.SHPlayerController");
+                if (ScriptObject* const mark = controller ? m.Use(Field<ScriptObject*>(m, *controller, u"m_Crosshair")) : nullptr)
+                    ChooseCrosshair(m, *mark, Field<ScriptName>(m, part, u"m_CrosshairID"));
+            }
+        }
+        else if (is(u"SHGameAI.SHAIBehaviourPlayerContest")) // 82CC4EC8
+            JoinContest(m, part, *mind);
+        else if (is(u"SHGameAI.SHAIBehaviourDoor")) // 82CBC9F0
+            for (const char16_t* name : { u"m_StopPeekingState", u"m_FastOpenState" })
+                JoinIfComplete(m, Field<ScriptObject*>(m, part, name), mind);
+        else if (is(u"SHGameAI.SHAIBehaviourPlayerCustomizable2") || is(u"SHGameAI.SHAIActionFollowPathComplex")) // 82CC7680, 82CB9D00
+        {
+            const char16_t* const list = is(u"SHGameAI.SHAIActionFollowPathComplex") ? u"m_SpecialActions" : u"m_Setting";
+            for (int32_t i = 0; i < Field<ScriptArray>(m, part, list).count; i++)
+                JoinIfComplete(m, InList(m, part, list, Field<ScriptArray>(m, part, list), i).Get<ScriptObject*>(u"m_State"), mind);
+        }
+        else if (is(u"SHGameAI.SHAIBehaviourShadeClose")) // 82CD8950
+            for (const char16_t* list : { u"m_FunctionAppliedOnDistance", u"m_FunctionAppliedOnDistanceForGameSpeed", u"m_FunctionAppliedOnHealthPercentage", u"m_FunctionAppliedOnDistanceForDrainingPerSecond" })
+                Each(m, part, list, join);
         else if (is(u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7B840
             Each(m, part, u"m_SubBehaviours", join);
         else if (is(u"OurGameAI.AIBehaviourDesireHolder") || is(u"OurGameAI.AIDesireComposite")) // 82A7BD20, 82A792F0
@@ -601,11 +658,69 @@ namespace Native
             goes_on(), BeginStateService(m, state, part);
         else if (just({ u"SHGameAI.SHAIServicePathFollowingSteering2" })) // 82CFE160
             goes_on(), Field<ScriptObject*>(m, part, u"m_ActualPathRequest") = nullptr;
-        else if (Is(m, part, u"SHGameAI.SHAIServiceResources") && !Is(m, part, u"SHGameAI.SHAIServiceResourcesPlayer")) // 82CE7CB0
+        else if (Is(m, part, u"SHGameAI.SHAIServiceResources")) // 82CE7CB0
             goes_on(), BeginResources(m, state, part);
         else
             return false;
         return true;
+    }
+
+    namespace
+    {
+        std::vector<std::pair<ScriptName, ScriptObject*>>& KnownTo(ScriptMachine& m, EngineState& state, ScriptObject& memory)
+        {
+            auto& known = state.memories[&memory];
+            if (std::count_if(known.begin(), known.end(), [](const auto& one) { return one.second != nullptr; }) != Field<ScriptArray>(m, memory, u"m_DataStoreBackUp").count)
+                throw NotWritten("a memory that began before");
+            return known;
+        }
+        void CountUse(ScriptMachine& m, ScriptObject* one, int32_t by) // 82A82898
+        {
+            if (one && Is(m, *one, u"OurGameAI.AIBase"))
+                Field<int32_t>(m, *one, u"m_ReferencersNumber") += by;
+        }
+    }
+
+    ScriptObject* KeptInMind(ScriptMachine& m, EngineState& state, ScriptObject& memory, ScriptName name)
+    {
+        for (const auto& [known, what] : KnownTo(m, state, memory))
+            if (known == name)
+                return what;
+        return nullptr;
+    }
+
+    void KeepInMind(ScriptMachine& m, EngineState& state, ScriptObject& memory, ScriptName name, ScriptObject* what)
+    {
+        auto& known = KnownTo(m, state, memory);
+        auto one = std::find_if(known.begin(), known.end(), [&](const auto& k) { return k.first == name; });
+        if (one != known.end() && one->second)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, memory, u"m_DataStoreBackUp");
+            int32_t i = 0;
+            while (i < all.count && At(all, i) != one->second)
+                i++;
+            if (i == all.count)
+                throw ScriptError("something in a memory that is not there");
+            reinterpret_cast<ScriptObject**>(all.data)[i] = At(all, all.count - 1);
+            RemoveFromArray(ElementOf(m, memory, u"m_DataStoreBackUp"), Field<ScriptArray>(m, memory, u"m_DataStoreBackUp"), all.count - 1, 1);
+            CountUse(m, one->second, -1);
+        }
+        CountUse(m, what, 1);
+        if (what)
+            Native::Steps::Append(m, memory, u"m_DataStoreBackUp", what);
+        if (one != known.end())
+            one->second = what; // the name stays, even for nothing
+        else
+            known.emplace_back(name, what);
+    }
+
+    void ForgetAll(ScriptMachine& m, EngineState& state, ScriptObject& memory)
+    {
+        KnownTo(m, state, memory).clear();
+        ScriptArray& all = Field<ScriptArray>(m, memory, u"m_DataStoreBackUp");
+        for (int32_t i = 0; i < all.count; i++)
+            CountUse(m, At(all, i), -1);
+        ResizeArray(ElementOf(m, memory, u"m_DataStoreBackUp"), all, 0);
     }
 
     void RegisterMinds(ScriptMachine& machine, EngineState& state)

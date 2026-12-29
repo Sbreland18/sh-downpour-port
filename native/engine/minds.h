@@ -19,5 +19,10 @@ namespace Native
     // Whether a condition, or a kind of person or thing that it asks for, has all that it needs. Functions 340 and 324
     bool IsComplete(ScriptMachine& m, ScriptObject& part);
 
+    // What a memory (SHGameAI.SHAIServiceMemoryBase) keeps under a name, and changing it: null forgets it. 823408E8, 82CA1AD8; and forgetting everything, 82CF5D58
+    ScriptObject* KeptInMind(ScriptMachine& m, EngineState& state, ScriptObject& memory, ScriptName name);
+    void KeepInMind(ScriptMachine& m, EngineState& state, ScriptObject& memory, ScriptName name, ScriptObject* what);
+    void ForgetAll(ScriptMachine& m, EngineState& state, ScriptObject& memory);
+
     void RegisterMinds(ScriptMachine& machine, EngineState& state);
 }

@@ -1,4 +1,5 @@
 #include "animations.h"
+#include "gadgets.h"
 #include "input_sets.h"
 #include "level_steps.h"
 #include "loading.h"
@@ -8,6 +9,9 @@
 #include "pickup_places.h"
 #include "pickups.h"
 #include "map_marks.h"
+#include "mind_ends.h"
+#include "crosshair.h"
+#include "screen_clouds.h"
 #include "minds.h"
 #include "newcomers.h"
 #include "weather.h"
@@ -512,24 +516,66 @@ namespace Native
                 call.Return(behavior && Field<bool>(call.machine, *behavior, u"bIsPanicked"));
             });
             machine.Register(u"SHGame.SHPawn.GetDoNotTick", [](NativeCall& call) { call.Return(Field<bool>(call.machine, *call.self, u"m_DoNotTick")); }); // 82B89B08, 82C13420
-            machine.Register(u"SHGame.SHPlayerPawn.GetFlashUV", [](NativeCall& call) { // 82B89080, 82C25A88: the lamp in the hand, or else in a pocket
-                ScriptMachine& m = call.machine;
-                const auto lamp = [&](ScriptObject* owner, const char16_t* list, int32_t i) {
-                    return Steps::As(m, InList(m, *owner, list, Field<ScriptArray>(m, *owner, list), i).Get<ScriptObject*>(u"m_Item"), u"SHGame.SHInventory_GadgetFlashUV");
-                };
-                ScriptObject *hands = Field<ScriptObject*>(m, *call.self, u"m_InventoryController"), *pockets = Field<ScriptObject*>(m, *call.self, u"m_InventoryManager"), *found = nullptr;
-                if (hands && Field<ScriptArray>(m, *hands, u"m_AttachPoints").count > 0)
-                    found = lamp(hands, u"m_AttachPoints", 0);
-                if (found)
-                    call.Get<int32_t>(0) = 1;
-                else
-                {
-                    for (int32_t i = 0; !found && pockets && i < Field<ScriptArray>(m, *pockets, u"m_Slots").count; i++)
-                        found = lamp(pockets, u"m_Slots", i);
+            // 82C25A88, 82C258E8 and 82C25818: a lamp in the hand, or else in a pocket
+            struct Lamp
+            {
+                const char16_t *function, *cls, *held_as;
+            };
+            static constexpr Lamp kLamps[] = { { u"GetFlashUV", u"SHGame.SHInventory_GadgetFlashUV", u"m_Item" }, { u"GetUVLight", u"SHGame.SHInventory_GadgetUVLight", u"m_Item" },
+                { u"GetFlashLight", u"SHGame.SHInventory_WeaponFlashlight", u"m_Weapon" }, { u"GetFlashLightWeapon", u"SHGame.SHInventory_WeaponFlashlight", u"m_Weapon" } };
+            for (const Lamp& lamp : kLamps)
+                machine.Register(std::u16string(u"SHGame.SHPlayerPawn.") + lamp.function, [&lamp](NativeCall& call) {
+                    bool in_hand = false;
+                    ScriptObject* const found = FirstCarried(call.machine, *call.self, lamp.cls, in_hand, lamp.held_as);
                     if (found)
-                        call.Get<int32_t>(0) = 0;
-                }
-                call.Return(found);
+                        call.Get<int32_t>(0) = in_hand;
+                    call.Return(found);
+                });
+            machine.Register(u"SHGame.SHPlayerPawn.SwitchFlashLight", [&state](NativeCall& call) { call.Return(SwitchLampOf(call.machine, state, *call.self, call.Get<uint8_t>(0))); }); // 82B88E80
+            machine.Register(u"SHGame.SHPlayerPawn.GetLighter", [](NativeCall& call) { // 82C25C80: in the first hand
+                ScriptMachine& m = call.machine;
+                ScriptObject* const hands = m.Use(Field<ScriptObject*>(m, *call.self, u"m_InventoryController"));
+                const ScriptArray* const all = hands ? &Field<ScriptArray>(m, *hands, u"m_AttachPoints") : nullptr;
+                call.Return(all && all->count > 0 ? Steps::As(m, InList(m, *hands, u"m_AttachPoints", *all, 0).Get<ScriptObject*>(u"m_Item"), u"SHGame.SHInventory_GadgetLighter") : nullptr);
+            });
+            machine.Register(u"SHGame.SHPlayerPawn.GetGoldenWatch", [](NativeCall& call) { // 82C25B58
+                ScriptMachine& m = call.machine;
+                ScriptObject* const bag = m.Use(Field<ScriptObject*>(m, *call.self, u"m_InventoryManager"));
+                if (!bag)
+                    throw ScriptError("a player without a bag");
+                const ScriptArray& slots = Field<ScriptArray>(m, *bag, u"m_Slots");
+                ScriptObject* last = nullptr;
+                for (int32_t i = 0; i < slots.count; i++)
+                    if ((last = Steps::As(m, InList(m, *bag, u"m_Slots", slots, i).Get<ScriptObject*>(u"m_Item"), u"SHGame.SHInventory_Puzzle")))
+                    {
+                        ScriptObject* const kind = m.Use(Field<ScriptObject*>(m, *last, u"m_Definition"));
+                        if (!kind)
+                            throw ScriptError("a thing that is of no kind");
+                        if (CompareText(Inside(m, *kind, u"m_Data").Get<std::u16string>(u"m_ID"), u"GoldenWatch") == 0)
+                            break;
+                    }
+                call.Return(last); // without a watch: what the last slot has, if it is one for riddles
+            });
+            struct Seen
+            {
+                const char16_t *function, *variable;
+            };
+            static constexpr Seen kSeen[] = { { u"GetPlayerClothEffect", u"ClothEffect" }, { u"GetPlayerDitherEffect", u"DitherEffect" }, { u"GetPlayerPostProcess", u"PostProcesses" } }; // 82C25D28, 82C25D18, 82C25D20
+            for (const Seen& seen : kSeen)
+                machine.Register(std::u16string(u"SHGame.SHPlayerPawn.") + seen.function, [&seen](NativeCall& call) { call.Return(Field<ScriptObject*>(call.machine, *call.self, seen.variable)); });
+            machine.Register(u"SHGame.SHPlayerPawn.OnEdgeTouch", [](NativeCall& call) { // 82C25D30
+                ScriptObject* const volume = call.Get<ScriptObject*>(0);
+                ScriptArray& all = Field<ScriptArray>(call.machine, *call.self, u"IntersectedEdgeVolumes");
+                for (int32_t i = 0; i < all.count; i++)
+                    if (Steps::At(all, i) == volume)
+                        return;
+                Steps::Append(call.machine, *call.self, u"IntersectedEdgeVolumes", volume);
+            });
+            machine.Register(u"SHGame.SHPlayerPawn.OnEdgeUnTouch", [](NativeCall& call) { // 82C25D60
+                ScriptArray& all = Field<ScriptArray>(call.machine, *call.self, u"IntersectedEdgeVolumes");
+                for (int32_t i = all.count; i-- > 0;)
+                    if (Steps::At(all, i) == call.Get<ScriptObject*>(0))
+                        RemoveFromArray(ElementOf(call.machine, *call.self, u"IntersectedEdgeVolumes"), all, i, 1);
             });
             machine.Register(u"SHGame.SHPawn.PawnStateIs", [](NativeCall& call) { // 82B8A048, 82C1A710: one bit for each state
                 struct Bits
@@ -716,6 +762,9 @@ namespace Native
         RegisterMap(machine, state);
         RegisterNewcomers(machine, state);
         RegisterMinds(machine, state);
+        RegisterMindEnds(machine, state);
+        RegisterScreenClouds(machine, state);
+        RegisterCrosshair(machine, state);
         RegisterSavedGames(machine, state);
         RegisterLoading(machine, state);
         RegisterWounds(machine, state);

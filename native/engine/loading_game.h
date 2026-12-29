@@ -29,5 +29,6 @@ namespace Native
     void AskForLevels(ScriptMachine& m, EngineState& state, ScriptObject& manager);               // 82C5B900
     bool LevelsAreThere(ScriptMachine& m, EngineState& state, ScriptObject& manager);             // 82C5B790
     void ReadGame(ScriptMachine& m, EngineState& state, SaveReader& in);                          // 82C5A770: what belongs to no level
+    void ReadGameAgain(ScriptMachine& m, EngineState& state, ScriptObject& manager);              // 82BF7A40: the same from the parts that are still there
     void GoOnAs(ScriptMachine& m, EngineState& state, ScriptObject& game, ScriptObject& details); // 82B68650: how difficult it is, what was counted, and the time
 }

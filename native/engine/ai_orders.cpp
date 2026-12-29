@@ -1,4 +1,5 @@
 #include "ai_orders.h"
+#include "ai_commands.h"
 #include "sequences.h"
 #include "thinking.h"
 
@@ -21,29 +22,10 @@ namespace Native
             return Is(m, thought, u"OurGameAI.AICommand") && Field<int32_t>(m, thought, u"m_ReferencersNumber") == 0;
         }
 
-        // 82A6A320: a request, or another command, uses a command
-        void Hold(ScriptMachine& m, const Members& place, ScriptObject& command)
-        {
-            place.Get<ScriptObject*>(u"m_AICommand") = &command;
-            place.Get<uint8_t>(u"m_Status") = 0;
-            if (place.Get<bool>(u"m_ReferenceCountingEnabled") = Field<bool>(m, command, u"m_ReferenceCountingEnabled"); place.Get<bool>(u"m_ReferenceCountingEnabled"))
-                Field<int32_t>(m, command, u"m_ReferencersNumber")++;
-        }
-
         // 8236FC10: a used one is as if it had just been made
         void Renew(ScriptMachine& m, ScriptObject& thought, const ScriptObject* pattern)
         {
-            constexpr uint64_t kPart = 0x80000, kCopied = 0x400000;
-            const ScriptObject& like = pattern ? *pattern : *m.DefaultObject(m.World().Refer(thought.type->id.package, thought.type->id.object));
-            for (const ObjectType* t = thought.type; t && t->parent; t = t->parent) // all but its name and owner
-                for (const ObjectVariable& v : t->variables)
-                {
-                    if (v.flags & kPart)
-                        throw NotWritten("a used command with parts of its own");
-                    if (pattern && v.type == VariableType::Object && (v.flags & kCopied) && *reinterpret_cast<ScriptObject* const*>(like.data + v.offset))
-                        throw NotWritten("a used command that gets things of its own");
-                    CopyValue(v, thought.data + v.offset, like.data + v.offset);
-                }
+            m.MakeAgain(thought, pattern ? *pattern : *m.DefaultObject(m.World().Refer(thought.type->id.package, thought.type->id.object)));
             Field<bool>(m, thought, u"m_ReferenceCountingEnabled") = true;
         }
 
@@ -92,11 +74,21 @@ namespace Native
                         next = &request;
                         return;
                     }
-                    if (!Is(m, service, u"SHGameAI.AIServiceScriptControl"))
-                        throw NotWritten("a request for another service");
-                    if (!Is(m, request, u"SHGameAI.AIServiceRequestScriptControl"))
-                        return fails();
-                    return Append(m, service, u"m_NewRequests", &request);
+                    struct Kind
+                    {
+                        const char16_t *service, *request; // null for requests of any kind
+                        const char16_t* list;
+                    };
+                    static constexpr Kind kKinds[] = { { u"SHGameAI.AIServiceScriptControl", u"SHGameAI.AIServiceRequestScriptControl", u"m_NewRequests" },
+                        { u"SHGameAI.SHAIServiceExternalCommunication", u"SHGameAI.SHAIServiceRequestExternal", u"m_NewRequests" },                // 82CE1488
+                        { u"SHGameAI.SHAIServiceCollectLocalInformation", u"SHGameAI.SHAIServiceRequestInformation", u"m_Requests" },             // 82CE1240
+                        { u"SHGameAI.SHAIGlobalServiceNavigation", u"SHGameAI.AIRequestPath", u"m_Requests" },                                                       // 82CF8D30
+                        { u"SHGameAI.SHAIGlobalServiceSpaceDivision", nullptr, u"m_NewRequests" }, { u"SHGameAI.SHAIGlobalServiceAttackerSelection", nullptr, u"m_NewRequests" }, // 82CF9350, 82CF6490
+                        { u"SHGameAI.SHAIGlobalServiceDynamicSpawning", nullptr, u"m_NewRequests" }, { u"SHGameAI.SHAIServiceNavigation", nullptr, u"m_NewRequests" } };           // 82CF7290, 82CFA770
+                    for (const Kind& kind : kKinds)
+                        if (Is(m, service, kind.service))
+                            return kind.request && !Is(m, request, kind.request) ? fails() : Append(m, service, kind.list, &request);
+                    return fails(); // 82CFECF8
                 }
             fails();
         }
@@ -174,11 +166,7 @@ namespace Native
                 ScriptObject& command = MakeThought(m, state, u"SHGameAI.SHAICommandRequest");
                 Field<ScriptObject*>(m, command, u"m_ServiceRequest") = &request;
                 Field<uint8_t>(m, command, u"m_TargetType") = 0; // its own person
-                ScriptArray& commands = Field<ScriptArray>(m, together, u"m_InputCommands"); // 82A77ED8
-                InsertInArray(ElementOf(m, together, u"m_InputCommands"), commands, commands.count, 1);
-                const Members one = InList(m, together, u"m_InputCommands", commands, commands.count - 1);
-                Hold(m, one.Inside(u"m_Command"), command);
-                one.Get<bool>(u"m_Master") = false;
+                AddCommand(m, together, command, false);
             }
             return &RequestFor(m, state, together, kPriority);
         }
@@ -346,13 +334,16 @@ namespace Native
         throw NotWritten("something that the artificial intelligence has no way to know");
     }
 
-    ScriptObject& RequestFor(ScriptMachine& m, EngineState& state, ScriptObject& command, uint8_t priority)
+    ScriptObject& RequestFor(ScriptMachine& m, EngineState& state, ScriptObject& command, uint8_t priority, CommandStatus status)
     {
         ScriptObject& request = MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlCommand");
-        Hold(m, Inside(m, request, u"m_ScriptCommand"), command);
+        Hold(m, CommandPlace(Inside(m, request, u"m_ScriptCommand")), &command, status);
         Field<uint8_t>(m, request, u"m_CommandPriority") = priority;
         return request;
     }
+
+    void PassToService(ScriptMachine& m, ScriptObject& mind, ScriptObject& request) { PassOn(m, mind, request); }
+    ScriptObject& MemoryRequest(ScriptMachine& m, EngineState& state, ScriptName name, ScriptObject* what) { return Remembered(m, state, name, what); }
 
     ScriptObject* TakesOrders(ScriptMachine& m, ScriptObject* pawn) { return Controller(m, pawn); }
     void PassOrder(ScriptMachine& m, ScriptObject& controller, ScriptObject& request) { Pass(m, controller, request); }

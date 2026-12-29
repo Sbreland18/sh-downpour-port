@@ -418,6 +418,23 @@ namespace Native
         const auto add = [&](const std::u16string& name, auto what) {
             machine.Register(u"SHGame.GameStats." + name, [what](NativeCall& call) { what(call, call.machine, *call.self, call.Get<ScriptName>(0)); });
         };
+        // How somebody plays, by kind: SHGame.PsychoProfile. The table itself is kept by its script.
+        static constexpr const char16_t* kKinds[] = { u"default", u"honesty", u"temper", u"sanity", u"logic", u"drugs", u"sexuality" };
+        machine.Register(u"SHGame.PsychoProfile.UpdateStats", [](NativeCall& call) { // 82BF9750
+            const uint8_t kind = call.Get<uint8_t>(0);
+            call.Return(kind > 0 && kind < std::size(kKinds));
+        });
+        machine.Register(u"SHGame.PsychoProfile.ConvertCategoryToString", [](NativeCall& call) { // 82BF9770
+            const uint8_t kind = call.Get<uint8_t>(0);
+            call.Return(std::u16string(kind < std::size(kKinds) ? kKinds[kind] : u"invalid CategoryId"));
+        });
+        machine.Register(u"SHGame.PsychoProfile.ConvertStringToCategory", [](NativeCall& call) { // 82BF9830
+            const auto kind = std::ranges::find_if(kKinds, [&](const char16_t* name) { return CompareText(call.Get<std::u16string>(0), name) == 0; });
+            if (kind == std::end(kKinds))
+                call.machine.Warn("a kind of player that does not exist");
+            call.Return(uint8_t(kind == std::end(kKinds) ? 0 : kind - kKinds));
+        });
+
         add(u"Contains", [](NativeCall& call, ScriptMachine& m, ScriptObject& all, ScriptName name) { call.Return(Contains(m, all, name, call.Get<uint8_t>(1, kAny))); }); // 82B97040
         add(u"GetType", [](NativeCall& call, ScriptMachine& m, ScriptObject& all, ScriptName name) { // 82B97100
             const auto one = Entry(m, all, name);

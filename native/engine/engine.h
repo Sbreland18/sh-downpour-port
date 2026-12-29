@@ -333,6 +333,18 @@ namespace Native
             double since = 0;               // when it was left. 837ABD40
             std::function<double()> clock{}; // the seconds that the computer counts; without it its own
         } chapter{};
+        // What the points of a mesh have for whoever it is of (socket_effects.h), by the SHGame.SocketDataInstanceComponent that holds it
+        struct SocketEffect
+        {
+            ScriptObject *what = nullptr, *mesh = nullptr; // an SHGame.SocketData_ParticleSoundEffect
+            ScriptName socket;
+            bool ticks = false;
+            float delay = 0.0f; // until it starts again
+            ScriptObject *sparks = nullptr, *sound = nullptr;
+            bool keeps_sounding = false;
+        };
+        std::unordered_map<const ScriptObject*, std::vector<SocketEffect>> socket_effects;
+        std::vector<ScriptObject*> drawn_before_interface; // the Core.Components that draw themselves on the screen under the interface's films. 837A931C + 8
         std::vector<ScriptObject*> heard;  // the Engine.AudioComponents whose sounds are played at this moment
         bool lamp_was_on = false; // when a script switched the player's lamp off. 837CFC40
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at

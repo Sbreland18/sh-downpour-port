@@ -2,7 +2,7 @@
 // How event graphs give orders to characters: a step makes a request (SHGameAI.AIServiceRequest...) for each of its targets and
 // hands it to the character's controller; that gives it to a service of its artificial intelligence and says when it is done.
 
-#include "fields.h"
+#include "ai_commands.h"
 
 namespace Native
 {
@@ -15,7 +15,7 @@ namespace Native
     ScriptObject* AgentOf(ScriptMachine& m, EngineState& state, ScriptObject* of);
 
     // A request that carries out `command`, which it keeps in use. 82B12998
-    ScriptObject& RequestFor(ScriptMachine& m, EngineState& state, ScriptObject& command, uint8_t priority);
+    ScriptObject& RequestFor(ScriptMachine& m, EngineState& state, ScriptObject& command, uint8_t priority, CommandStatus status = CommandStatus::New);
 
     // Gives a request to a person: their controller passes it on, or it has failed at once. 82C19700
     void GiveOrder(ScriptMachine& m, ScriptObject& pawn, ScriptObject& request);
@@ -23,6 +23,11 @@ namespace Native
     // What gives a person orders: their controller, if it is one that takes any (82C1F4A8), or null. And giving it a request: 82C680A0, 82BF7B38
     ScriptObject* TakesOrders(ScriptMachine& m, ScriptObject* pawn);
     void PassOrder(ScriptMachine& m, ScriptObject& controller, ScriptObject& request);
+
+    // Gives a request to the service of a mind that it is for. 82A75D78
+    void PassToService(ScriptMachine& m, ScriptObject& mind, ScriptObject& request);
+    // A request that a memory keeps something under a name, or forgets what is there. 82C1EC18
+    ScriptObject& MemoryRequest(ScriptMachine& m, EngineState& state, ScriptName name, ScriptObject* what);
 
     // All characters together remember a number under a name. 82C11198
     void RememberForAll(ScriptMachine& m, EngineState& state, const char16_t* name, float value);

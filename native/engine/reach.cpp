@@ -245,6 +245,13 @@ namespace Native
             return As(m, LayerOfInput(m, input, m.NameFrom(u"Interactions")), u"OurGameInput.InputLayer_Rules");
         }
 
+        // The game itself, if it is this one's kind
+        ScriptObject* GameOf(ScriptMachine& m, const EngineState& state)
+        {
+            ScriptObject* const info = state.world ? WorldInfo(state) : nullptr;
+            return info ? As(m, Field<ScriptObject*>(m, *info, u"Game"), u"SHGame.SHGameInfo") : nullptr;
+        }
+
         // 82B13F60: the key for one way to use something
         ScriptObject& HintFor(ScriptMachine& m, ScriptObject& reach, ScriptObject& way)
         {
@@ -395,6 +402,61 @@ namespace Native
     {
         const std::array<uint32_t, 2> bits = Field<std::array<uint32_t, 2>>(m, body, u"m_PawnState");
         return ((uint64_t(bits[0]) << 32 | bits[1]) >> which & 1) != 0;
+    }
+
+    namespace
+    {
+        // 82B14150: whether it hears of changed settings. Only the player's does.
+        void Listen(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& who, bool on)
+        {
+            ScriptObject* const game = As(m, Field<ScriptObject*>(m, who, u"Controller"), u"Engine.PlayerController") ? GameOf(m, state) : nullptr;
+            if (!game)
+                return;
+            const ObjectVariable& element = ElementOf(m, *game, u"ConfigChangedDelegates");
+            ScriptArray& all = Field<ScriptArray>(m, *game, u"ConfigChangedDelegates");
+            const ScriptDelegate own{ &reach, m.NameFrom(u"HandleConfigChanges") };
+            int32_t place = 0; // 82A4B270
+            for (; place < all.count; place++)
+                if (const ScriptDelegate& there = reinterpret_cast<const ScriptDelegate*>(all.data)[place]; there.object == own.object && there.function == own.function)
+                    break;
+            if (on && place == all.count)
+                Add(element, all, own);
+            else if (!on && place < all.count)
+                RemoveFromArray(element, all, place, 1);
+        }
+    }
+
+    void BeginReach(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject* person)
+    {
+        if (!person)
+            throw ScriptError("the reach of nobody");
+        Field<ScriptObject*>(m, reach, u"m_Pawn") = m.Use(person);
+        Field<uint8_t>(m, reach, u"m_State") = 0;
+        Field<int32_t>(m, reach, u"m_FramesToEnable") = -1;
+        const Members chosen = Inside(m, reach, u"m_Selected");
+        chosen.Get<ScriptObject*>(u"m_Actor") = nullptr, chosen.Get<bool>(u"m_ForceUpdate") = false;
+        const bool player = As(m, Field<ScriptObject*>(m, *person, u"Controller"), u"Engine.PlayerController") != nullptr;
+        Field<bool>(m, reach, u"m_CollectOnly") = !player;
+        Field<bool>(m, reach, u"m_UseHighlighting") = Field<bool>(m, reach, u"m_UseAltSignalization") = false;
+        if (ScriptObject* const game = player ? GameOf(m, state) : nullptr)
+            Field<bool>(m, reach, u"m_UseAltSignalization") = !HintsWanted(m, state, *game, false);
+        Listen(m, state, reach, *person, true);
+    }
+
+    void EndReach(ScriptMachine& m, EngineState& state, ScriptObject& reach)
+    {
+        ScriptObject*& person = Field<ScriptObject*>(m, reach, u"m_Pawn");
+        if (!person)
+            return;
+        Listen(m, state, reach, *m.Use(person), false);
+        if (ScriptObject* const hints = HintsOf(m, *person)) // 82B13EE0
+            RemoveRules(m, *hints);
+        person = nullptr;
+        const Members chosen = Inside(m, reach, u"m_Selected");
+        chosen.Get<ScriptObject*>(u"m_Actor") = nullptr, chosen.Get<bool>(u"m_ForceUpdate") = false;
+        ResizeArray(chosen.ElementOf(u"m_Interactions"), chosen.Get<ScriptArray>(u"m_Interactions"), 0);
+        for (const char16_t* list : { u"m_WhiteList", u"m_EnumAList", u"m_EnumIList", u"m_PrevInRange", u"m_CurrInRange", u"m_AutoExecution" })
+            Clear(m, reach, list);
     }
 
     void HintSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& game)

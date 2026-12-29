@@ -508,9 +508,50 @@ namespace
             state.bodies = false;
         }
 
+        auto made_as(ScriptObject* o, const char16_t* cls) -> bool { return o && o->type->id == program.Find(cls); }
+        // What somebody has in their hands from the start
+        void FirstThings()
+        {
+            Fighter f = fighter();
+            Holder& h = f.h;
+            Person& p = f.p();
+            ScriptObject &man = *p.person, &skin = shape_with({});
+            in(man, u"m_InventoryManager") = h.bag;
+            const auto [definition, spec] = complete(u"handle", skin);
+            brings(u"handle", u"nothing");
+            ResizeArray(ElementOf(machine, *h.bag, u"m_Slots"), list(*h.bag, u"m_Slots"), 0);
+            ResizeArray(ElementOf(machine, *h.hands, u"m_AttachPoints"), list(*h.hands, u"m_AttachPoints"), 0);
+            const auto has = [&, d = definition, s = spec](const char16_t* where, bool attacks, bool armed, bool at_once) {
+                const Members one = more(man, u"m_ItemsAttachement");
+                one.Get<ScriptName>(u"m_Socket") = name(where), one.Get<ScriptName>(u"m_SocketSpec") = name(u"Belt"), one.Get<bool>(u"m_AllowAttacks") = attacks, one.Get<bool>(u"m_ForceEquip") = at_once;
+                if (armed)
+                    one.Get<ScriptObject*>(u"m_WpnDef") = d, one.Get<ScriptObject*>(u"m_WpnSpec") = s;
+            };
+            has(u"Belt", false, false, false), has(u"Nowhere", true, false, false), has(u"RightHand", true, true, true);
+            real(man, u"m_MeleeAttackTargetEnum_Radius") = 30;
+            more(*machine.DefaultObject(kind(u"SHGame.SHAttack_Melee")), u"m_TargetsDef"), more(*machine.DefaultObject(kind(u"SHGame.SHAttack_Melee")), u"m_TargetsDef").Get<ScriptObject*>(u"m_Class") = kind(u"Engine.Pawn");
+            yes(*machine.DefaultObject(kind(u"Engine.PointLightComponent")), u"bEnabled") = true;
+            const int32_t before = news(h);
+            GetFirstThings(machine, p.state, man);
+            Expect(list(*h.hands, u"m_AttachPoints").count == 2 && hand(h, 0).Get<ScriptName>(u"m_Socket") == name(u"Belt") && hand(h, 0).Get<int32_t>(u"m_Flags") == 0 && !hand(h, 0).Get<ScriptObject*>(u"m_AttackM"), "somebody has a hand for each place on their mesh");
+            ScriptObject *const strikes = hand(h, 1).Get<ScriptObject*>(u"m_AttackM"), *const shots = hand(h, 1).Get<ScriptObject*>(u"m_AttackF");
+            Expect(hand(h, 1).Get<int32_t>(u"m_Flags") == 1 && made_as(strikes, u"SHGame.SHAttack_Melee") && in(*strikes, u"m_Pawn") == &man && real(*strikes, u"m_TargetsEnumSqrRad") == 900 && list(*strikes, u"m_TargetsDef").count == 1, "which may strike");
+            ScriptObject* const model = in(*strikes, u"m_DmgModel");
+            Expect(model && named(*model, u"m_SocketName") == name(u"RightHand") && named(*model, u"m_SocketNameSpec") == name(u"Belt"), "with a form");
+            ScriptObject* const light = in(*shots, u"m_Light");
+            Expect(light && real(*light, u"Radius") == 500 && !yes(*light, u"bEnabled") && Inside(machine, *light, u"LightColor").Get<uint8_t>(u"G") == 210 && made_as(in(*shots, u"m_Particle"), u"Engine.ParticleSystemComponent"), "and shoot, with a light and smoke");
+            ScriptObject* const own = slots(h) == 1 ? slot(h, 0).Get<ScriptObject*>(u"m_Item") : nullptr;
+            Expect(own && in(*own, u"m_WeaponSpec") == spec && (count(*own, u"m_Flags") & 8) && yes(*h.bag, u"m_InformController"), "a weapon is in the bag");
+            bool asks = false;
+            for (int32_t i = before; i < news(h); i++)
+                if (ScriptObject* const one = reinterpret_cast<ScriptObject**>(list(man, u"m_NewActions").data)[i]; made_as(one, u"SHGame.PawnActionEquipInstant"))
+                    asks = Field<std::u16string>(machine, *one, u"m_ItemName") == u"handle" && count(*one, u"m_AttachIndex") == 1;
+            Expect(asks, "and will be in the hand at once");
+        }
+
         void Run()
         {
-            Making(), Parts(), Items(), PlaceHears(), Counting(), InHand(), Begins();
+            FirstThings(), Making(), Parts(), Items(), PlaceHears(), Counting(), InHand(), Begins();
             try // without the library for solid bodies
             {
                 Solid();
