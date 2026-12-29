@@ -4071,7 +4071,7 @@ functions = [
 name = "Opening and closing the films of the interface"
 state = "verified"
 # Partly, and not counted: what a film asks of scripts (82982378), making its player (8298F208), parts that say they are there (8298F448), what follows a frame (829926A0).
-# Not yet: keys for films (82A37ED0 onwards), variables of a film (82975AB0 onwards), pictures from elsewhere, the game's bound data (8297DF40), sounds of
+# Not yet: variables of a film (82975AB0 onwards), pictures from elsewhere, the game's bound data (8297DF40), sounds of
 # parts, commands (82982048), and what the screen after the player's death does (82AECCA8).
 files = ["engine/interface_films.cpp"]
 test = "native_interface_films"
@@ -4082,4 +4082,193 @@ functions = [
     "8298CC80", "8298F8D8", "8298FB28", "82990320", "82990340", "829903A0", "82990408", "82990548", "82990A98", "82992620",
     "829A62F0", "829A6508", "829A67F8", "82A34360", "82A343A8", "82A34430", "82A38170", "82A38180", "82A38190", "82A381C8",
     "82ABD000", "82ABD3D8", "82ABD570", "82ABD5F8", "82ABD7E8", "82B82A70", "82B82C10", "82B82C20",
+]
+
+[[subsystem]]
+name = "Keys, sticks and the mouse for the interface's films"
+state = "verified"
+files = ["engine/film_keys.cpp"]
+test = "native_film_keys"
+functions = [
+    "82A37ED0", # OurGFxInteraction, slot of a key: KeyInInterface
+    "82987758", # KeyInFilms
+    "82987260", # KeyInFilm
+    "82987BE0", # StickInFilms
+    "82982AB0", # ReadFilmKeys
+    "82982EB8", # the settings of sticks: ReadOnce
+    "829832A0", # the usual keys: UsualKeys, ReadOnce
+    "82987888", # Wanted
+    "82988F30", # PlayerWith
+    "8235AA50", # ValueIn
+]
+
+[[subsystem]]
+name = "The player's keys, sticks and commands"
+state = "verified"
+files = ["engine/player_keys.cpp"]
+test = "native_player_keys"
+functions = [
+    "82C672D0", # KeyForPlayer
+    "82C67358", # StickForPlayer
+    "82A44A98", # KeyForPlayer
+    "82A44CC8", # StickForPlayer
+    "82A448B8", # LetGoOfKeys
+    "82A45770", # RunCommand
+    "82A45858", # RunLine
+    "82A44658", # the word for a key that is let go: RunLine
+    "8236C4B8", # CallByText
+    "8235B020", # Line::Takes
+    "8235B258", # Line::Word
+    "8235B498", # CommandsOf
+    "82358928", # After
+    "82A416E8", # AliasOf
+    "82A44738", # InputFor
+    "82A46D88", # HearGame
+    "82A46C28", # HearSystem
+    "82A471B8", # HearFilms, keys
+    "82A47120", # HearFilms, sticks
+    "82A478D0", # Hear, sticks for rules
+    "82A47880", # Hear, keys for rules
+    "82C67050", # MayHear
+    "82A3D440", # HearsEvent
+    "82A47400", # HearsEvent, with rules
+    "82A4CB68", # HearLayers, keys
+    "82A4CD18", # HearLayers, sticks
+    "82A4D938", # the set of names of a layer: HearLayers
+    "82A451D8", # IsTrapped
+    "82A45328", # IsTrapped, sticks
+    "82A453E8", # IsTrapped, keys
+    "82A453F8", # IsTrapped, commands
+    "82A44568", # CrossCounts
+    "82A454A8", # BeforeKey
+    "82A45578", # AfterKey
+    "82A45610", # PressedAnew
+    "82C67188", # PressedLater
+    "82A45298", # the key of a stick's direction: StickForPlayer
+    "827C1B28", # the engine's own part of a key: KeyForPlayer
+    "827C1C98", # the engine's own part of a stick: StickForPlayer
+    "827C0990", # Changes, buttons
+    "827C0B00", # Changes, sticks
+    "827C0F90", # OwnCommand
+    "827C1D18", # IsGamepadKey
+    "827C21F8", # an axis moves: OwnCommand
+]
+
+[[subsystem]]
+name = "Rules about what the player presses"
+state = "verified"
+files = ["engine/input_rules.cpp"]
+test = "native_player_keys"
+functions = [
+    "82A4A5F0", # SetState
+    "82A4A6C8", # Finish
+    "82A4B200", # IsInTime
+    "82A4AEF8", # WaitsFor, one key
+    "82A4B130", # WaitsFor, a sequence
+    "82A4AF60", # Hear, one key
+    "82A4A820", # Hear, a stick
+    "82A4A788", # Hear, by value
+    "82A4D620", # Hear, a sequence
+    "82A4A748", # StartRule, a stick
+    "82A4AFE8", # StartRule, a sequence
+    "82A4D180", # HearRules
+    "82A4D2B8", # HearRules, sticks
+    "82A4D9B8", # HearRules, whether one accepts a key
+    "82A4DAA0", # HearRules, whether one accepts a stick
+    "82A472A8", # TickRules
+    "82A40630", # IsFinished
+    "82A401A8", # TickRules, whether one may begin anew
+    "82A4AE58", # TickRules, one key
+    "82A4B078", # TickRules, a sequence
+]
+
+[[subsystem]]
+name = "What the player's commands do"
+state = "verified"
+files = ["engine/player_commands.cpp"]
+test = "native_player_commands"
+functions = [
+    "82B8E160", # ToggleFlashLight, as scripts and keys call it
+    "82BF7D48", # ToggleFlashLight
+    "82B8E180", # StartRun, as scripts and keys call it
+    "82BF7DC0", # StartRun
+    "82B8E1A0", # StopRun, as scripts and keys call it
+    "82BF7DD0", # StopRun
+    "82B8E1C0", # ToggleRun, as scripts and keys call it
+    "82BF7DE0", # ToggleRun
+    "82B89FE0", # Fire, as scripts and keys call it
+    "82BF7DF8", # Fire
+    "82B8E1E0", # FireOrThrow, as scripts and keys call it
+    "82BF7E70", # FireOrThrow
+    "82B8E200", # MeleePressed, as scripts and keys call it
+    "82BF7E80", # MeleePressed
+    "82B8E220", # MeleeReleased, as scripts and keys call it
+    "82BF7EF8", # MeleeReleased
+    "82B8E240", # StartCombat, as scripts and keys call it
+    "82BF7F70", # StartCombat
+    "82B8E260", # StopCombat, as scripts and keys call it
+    "82BF7FE8", # StopCombat
+    "82B8E280", # StartStrafe, as scripts and keys call it
+    "82BF8060", # StartStrafe
+    "82B8E2A0", # StopStrafe, as scripts and keys call it
+    "82BF80E8", # StopStrafe
+    "82B8E2C0", # StartBlock, as scripts and keys call it
+    "82BF80F8", # StartBlock
+    "82B8E2E0", # StopBlock, as scripts and keys call it
+    "82BF8180", # StopBlock
+    "82B8E300", # ThrowItem, as scripts and keys call it
+    "82BF8190", # ThrowItem
+    "82B8A558", # DropItem, as scripts and keys call it
+    "82BF8208", # DropItem
+    "82B8E320", # ThrowOrDropItem, as scripts and keys call it
+    "82BF8280", # ThrowOrDropItem
+    "82B8E340", # SwapWeapon, as scripts and keys call it
+    "82BF82F8", # SwapWeapon
+    "82B8E360", # SwapLight, as scripts and keys call it
+    "82BF8358", # SwapLight
+    "82B8E380", # UseMedikit, as scripts and keys call it
+    "82BF83B8", # UseMedikit
+    "82B8E3A0", # TurnInCameraDirection, as scripts and keys call it
+    "82BF8418", # TurnInCameraDirection
+    "82B8E3C0", # CameraZoomStart, as scripts and keys call it
+    "82BF8490", # CameraZoomStart
+    "82B8E3E0", # CameraZoomStop, as scripts and keys call it
+    "82BF84A0", # CameraZoomStop
+    "82B8E400", # ToggleCameraZoom, as scripts and keys call it
+    "82BF84B0", # ToggleCameraZoom
+    "82B8E420", # ToggleCameraReverting, as scripts and keys call it
+    "82BF84C8", # ToggleCameraReverting
+    "82B8ABF0", # RevertCameraStart, as scripts and keys call it
+    "82BF84E0", # RevertCameraStart
+    "82B8E440", # RevertCameraStop, as scripts and keys call it
+    "82BF84F0", # RevertCameraStop
+    "82C06330", # FilmMode, whether they can walk
+    "82BF89F8", # SwitchFlyingCamera
+    "82BF90D0", # IsInStartScreen
+    "82ABD938", # IsInMainMenu
+    "82ABF080", # IsInMainMenu
+    "82BF8AD0", # DebugCameraControl
+    "82BF8B28", # DebugCameraLock
+    "82BF7D40", # GetCrosshair
+    "82BF91A8", # SetExternalUIOpen
+    "82BF91B8", # IsExternalUIOpen
+    "82C6D820", # GetSearchStart
+    "82C6D7E8", # GetSearchExtent
+    "82B8DE50", # GetCinematicMode, as scripts call it
+    "82B8E510", # GetIncomingEvents, as scripts call it
+    "82B8E590", # GetEdgeZAdjust, as scripts call it
+    "82B8E628", # GetSearchStart, as scripts call it
+    "82B8E690", # AbleToSearch, as scripts call it
+    "82B8E6D8", # GetSearchExtent, as scripts call it
+    "82B8E740", # GetMyBrainWrapper, as scripts call it
+    "82B8E790", # GetSHPawn, as scripts call it
+    "82B8E7E0", # GetCurrentFOV, as scripts call it
+    "82B8E828", # GetCrosshair, as scripts call it
+    "82B8E8B8", # DebugCamera, as scripts call it
+    "82B8E8D8", # DebugCameraControl, as scripts call it
+    "82B8E8F8", # DebugCameraLock, as scripts call it
+    "82B8E9A8", # IsInMainMenu, as scripts call it
+    "82B8E9F0", # SetExternalUIOpen, as scripts call it
+    "82B8EA90", # IsExternalUIOpen, as scripts call it
+    "82B8EAD8", # IsInStartScreen, as scripts call it
 ]

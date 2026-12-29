@@ -2,6 +2,7 @@
 #include "character_parts.h"
 #include "player_turn.h"
 
+#include "player_keys.h"
 #include "blows.h"
 #include "gadgets.h"
 #include "input_hints.h"
@@ -89,7 +90,7 @@ namespace Native
         }
 
         // 827C1790: a frame of what listens to the player's keys; -1 for the time when the frame's work is done
-        void TickInput(ScriptMachine& m, ScriptObject& input, float seconds)
+        void TickInput(ScriptMachine& m, EngineState& state, ScriptObject& input, float seconds)
         {
             if (Is(m, input, u"Engine.UIInteraction"))
                 throw NotWritten("something else that listens to the player's keys");
@@ -97,8 +98,13 @@ namespace Native
                 ;
             else if (seconds != -1.0f)
             {
-                if (Field<ScriptArray>(m, input, u"PressedKeys").count > 0) // 82C67358
-                    throw NotWritten("keys that are held down");
+                // 827C1790: a key that is held is like a stick that is moved as far as it goes
+                for (int32_t i = 0; i < Field<ScriptArray>(m, input, u"PressedKeys").count; i++)
+                {
+                    if (!Is(m, input, u"SHGame.SHPlayerInput"))
+                        throw NotWritten("keys that are held down, for another kind of input");
+                    StickForPlayer(m, state, input, 0, reinterpret_cast<const ScriptName*>(Field<ScriptArray>(m, input, u"PressedKeys").data)[i], 1.0f, seconds, false);
+                }
             }
             else // what the scripts read of the sticks is for one frame. The original has a list of these variables, AxisArray.
                 for (const ObjectType* type = input.type; type; type = type->parent)
@@ -165,7 +171,7 @@ namespace Native
                     const ScriptArray& all = Field<ScriptArray>(m, controller, u"Interactions");
                     for (int32_t i = 0; i < all.count; i++)
                         if (ScriptObject* one = At(all, i))
-                            TickInput(m, *one, time);
+                            TickInput(m, state, *one, time);
                 };
                 listeners(seconds);
                 if (Field<ScriptObject*>(m, controller, u"PlayerInput"))
@@ -986,11 +992,17 @@ namespace Native
 
     void RegisterPlayerTurns(ScriptMachine& machine, EngineState& state)
     {
-        machine.Register(u"SHGame.SHPlayerInput.SequenceRuleAdded", [&state](NativeCall& call) { // 82B8DAB0
-            ScriptObject* const rule = call.machine.Use(call.Get<ScriptObject*>(0));
-            if (!rule)
-                throw ScriptError("nothing that was to be pressed");
-            RuleHasCome(call.machine, state, *call.self, *rule);
+        for (const char16_t* name : { u"SHGame.SHPlayerInput.SequenceRuleAdded", u"SHGame.SHPlayerInput.SequenceRuleChanged" }) // 82B8DAB0, 82B8DB40
+            machine.Register(name, [&state](NativeCall& call) {
+                ScriptObject* const rule = call.machine.Use(call.Get<ScriptObject*>(0));
+                if (!rule)
+                    throw ScriptError("nothing that was to be pressed");
+                RuleHasCome(call.machine, state, *call.self, *rule);
+            });
+        machine.Register(u"SHGame.SHPlayerInput.GetUnmodifiedAxisValue", [&state](NativeCall& call) { // 82B8DDC8, 82C673F0
+            const auto& sticks = KeysOfPlayer(state, *call.self).sticks;
+            const auto found = sticks.find(call.Get<ScriptName>(0));
+            call.Return(found == sticks.end() ? 0.0f : found->second);
         });
         machine.Register(u"SHGame.SHPlayerInput.SequenceRulesRemoved", [](NativeCall& call) { // 82B8DBD0
             ScriptObject* const layer = call.machine.Use(call.Get<ScriptObject*>(0));

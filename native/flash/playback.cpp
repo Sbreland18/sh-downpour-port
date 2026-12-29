@@ -820,6 +820,7 @@ namespace Native::Flash
                 m_machine.RunMethod(timer.self, timer.method, timer.values);
         }
         RunQueue();
+        HearEntered();
         const double frame = 1.0 / std::max(1.0, double(m_movie->rate));
         for (int32_t i = 0; m_frame_time >= frame; i++)
         {
@@ -950,6 +951,43 @@ namespace Native::Flash
             m_machine.RunMethod(focus, event, values);
         Broadcast(key, event, values);
         RunQueue();
+    }
+
+    void Playback::Enter(const Input& input)
+    {
+        constexpr size_t kMost = 100;
+        if (input.kind == Input::Mouse && input.event == MouseEvent::Move)
+        {
+            m_moved[input.who % m_moved.size()] = input;
+            return;
+        }
+        if (input.kind == Input::Key && input.what >= 0 && size_t(input.what) < keys.size())
+            keys[size_t(input.what)] = input.down; // what a script asks for is so at once
+        if (input.kind == Input::Mouse) // 82ED92B8: it says where the mouse is
+            m_moved[input.who % m_moved.size()].reset();
+        if (m_entered.size() == kMost)
+            m_entered.pop_front();
+        m_entered.push_back(input);
+    }
+
+    // 82EEA7C8, 82ED93A0: the moves are heard when nothing else is left
+    void Playback::HearEntered()
+    {
+        const auto hear = [&](const Input& one) {
+            if (one.kind == Input::Key)
+                KeyChanged(one.what, one.letter, one.down, one.who);
+            else
+                MouseChanged(one.event, one.x, one.y, one.what, one.who);
+        };
+        while (!m_entered.empty())
+        {
+            const Input one = m_entered.front();
+            m_entered.pop_front();
+            hear(one);
+        }
+        for (std::optional<Input>& moved : m_moved)
+            if (const std::optional<Input> one = std::exchange(moved, std::nullopt))
+                hear(*one);
     }
 
     // ---- The mouse ----

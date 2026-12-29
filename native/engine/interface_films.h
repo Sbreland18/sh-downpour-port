@@ -5,6 +5,7 @@
 #include "fields.h"
 
 #include <array>
+#include <map>
 #include <memory>
 #include <random>
 #include <set>
@@ -46,6 +47,19 @@ namespace Native
         std::unordered_map<const ScriptObject*, std::shared_ptr<InterfaceFilm>> by_player;
         std::unordered_map<const ScriptObject*, std::set<ScriptName>> captured, ignored; // keys: that a player gets without the focus, or leaves to others with it
         std::unordered_map<const ScriptObject*, std::shared_ptr<const Flash::Movie>> movies;
+
+        // What the keys of the game are for a film: Flash's number of the key, or a button of the mouse, where 3 and 4 are its wheel
+        struct FilmKey { int32_t code = 0, button = -1; bool operator==(const FilmKey&) const = default; };
+        struct Stick { std::array<ScriptName, 2> as; bool presses = false; }; // which keys an axis of a stick stands for, in its two directions
+        struct Held { ScriptName axis; double again = 0; };                    // until when it does nothing more
+        std::map<ScriptName, FilmKey> usual_keys, keys;                         // `keys` by the settings, for what is on the screen
+        std::map<ScriptName, Stick> sticks;
+        bool keys_read = false;
+        float stick_edge = 0.9f, again_after = 0.2f, first_again = 1.5f, next_again = 0.5f; // UIJoystickDeadZone, AxisRepeatDelay…First, …Next
+        std::array<std::vector<Held>, 4> held;
+        ScriptObject* interaction = nullptr;                                    // Engine.GameViewportClient.ScaleformInteraction: hears the keys first
+        std::map<int32_t, std::vector<ScriptName>> let_go;                      // keys that films no longer get until they are pressed anew, by controller
+        std::array<int32_t, 2> mouse{};                                         // where it is on the screen
         std::optional<std::array<float, 2>> screen; // its size; 1280 x 720 until there is one
         std::mt19937 random{ std::random_device()() };
         std::function<double()> clock;              // seconds on the wall; without it, the computer's
@@ -64,6 +78,13 @@ namespace Native
     void ShowFilm(ScriptMachine& m, EngineState& state, ScriptObject& player, bool shown);    // 829A6760
     bool FilmShows(const EngineState& state, const ScriptObject& player);                     // 829A6580 and 829A66F0: it is open and can be seen
     ScriptObject* FocusedPlayer(const EngineState& state, int32_t player);                    // 82988F88
+
+    // ---- Keys for films: film_keys.cpp ----
+    enum class KeyEvent : uint8_t { Pressed, Released, Again, Twice, Axis }; // Object.EInputEvent
+    void ReadFilmKeys(ScriptMachine& m, EngineState& state, const std::u16string& map);                                         // 82982AB0: GFxUI.KeyMap:<map> of the settings
+    bool KeyInFilms(ScriptMachine& m, EngineState& state, int32_t controller, ScriptName key, KeyEvent event);                  // 82987758; whether nobody else gets it
+    bool KeyInInterface(ScriptMachine& m, EngineState& state, ScriptObject& interaction, int32_t controller, ScriptName key, KeyEvent event); // 82A37ED0: of OurGFxInteraction
+    bool StickInFilms(ScriptMachine& m, EngineState& state, int32_t controller, ScriptName axis, float amount, bool gamepad);   // 82987BE0
 
     // Between the values of a film and variables of the scripts. 82696EF8, 8297D7F0
     void ToScript(ScriptMachine& m, InterfaceFilm& film, const ObjectVariable& to, std::byte* value, const Flash::Value& from);

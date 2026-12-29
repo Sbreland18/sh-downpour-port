@@ -4,6 +4,7 @@
 #include "script.h"
 
 #include <array>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -226,6 +227,21 @@ namespace Native::Flash
         void Advance(double seconds);
         void KeyChanged(int32_t code, char16_t letter, bool down, uint8_t controller = 0);
         void MouseChanged(MouseEvent event, float x, float y, int32_t button_or_delta = 0, uint8_t mouse = 0);
+        // The same, but the scripts hear it when time goes on next, after the timers. Of more than a hundred the oldest are forgotten, and of
+        // moves of the mouse only the last counts.
+        struct Input
+        {
+            enum Kind : uint8_t { Key, Mouse } kind = Key;
+            int32_t what = 0;       // the key, the button or how far the wheel turned
+            uint8_t who = 0;        // the controller or mouse
+            bool down = false;
+            char16_t letter = 0;
+            MouseEvent event = MouseEvent::Move;
+            float x = 0, y = 0;
+            bool operator==(const Input&) const = default;
+        };
+        void Enter(const Input& input); // 82EDC420
+        const std::deque<Input>& Entered() const { return m_entered; }
 
         Machine& Scripts() { return m_machine; }
         Clip& Root() { return *m_root; }
@@ -327,6 +343,7 @@ namespace Native::Flash
         void MakeTextClasses();
         void MarkAll(Marker& marker);
         void MoveDragged();
+        void HearEntered();
 
         std::shared_ptr<const Movie> m_movie;
         Host m_host;
@@ -342,6 +359,8 @@ namespace Native::Flash
         bool m_drag_centered = false;
         Point m_drag_from;
         std::optional<Box> m_drag_within;
+        std::deque<Input> m_entered;
+        std::array<std::optional<Input>, 4> m_moved;
         Point m_mouse{}; // in pixels of the stage
         double m_time = 0, m_frame_time = 0;
         uint64_t m_numbers = 0;

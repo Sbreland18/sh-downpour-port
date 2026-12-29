@@ -466,11 +466,7 @@ namespace Native
                     m.Warn(kNot);
                 if (in_hand) // 82BF8280
                 {
-                    ScriptObject& request = MakeThought(m, state, u"SHGame.SHAIServiceRequestInput"); // 82BF7060
-                    Field<ScriptName>(m, request, u"m_ID") = m.NameFrom(u"ThrowOrDrop");
-                    Field<std::u16string>(m, request, u"m_Detail").clear();
-                    Inside(m, request, u"m_ContextDependentVariable").Get<ScriptObject*>(u"Object") = nullptr;
-                    GiveOrder(m, *player, request);
+                    GiveOrder(m, *player, InputRequest(m, state, u"ThrowOrDrop"));
                 }
             }
             if (HasImpulse(m, op, 6))

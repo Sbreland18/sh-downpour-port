@@ -13,6 +13,7 @@
 #include "guest_memory.h"
 #include "host_compat.h"
 #include "engine.h"
+#include "player_keys.h"
 #include "player_settings.h"
 #include "array_growth.h"
 #include "animation_keys.h"
@@ -70,6 +71,7 @@
 #include "mind_ends.h"
 #include "machine.h"
 #include "playback.h"
+#include "input_rules.h"
 #include "interface_films.h"
 #include "text.h"
 
@@ -701,6 +703,10 @@ namespace
                 RunLevels(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "tick-films") && mine())
                 RunFilmsTick(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "press-films") && mine())
+                RunFilmKeys(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only.starts_with("own-keys")) && mine())
+                RunPlayerKeys(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "marks") && mine())
                 RunMarks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sequence") && mine())
@@ -1219,7 +1225,9 @@ namespace
                 }
             const auto kind_of = [&](uint32_t guest) { return GuestPath(Read32(guest + 52)); };
             for (const auto& [guest, native] : m_to_native)
-                if (kind_of(guest) == u"OurGameInput.InputAliases") // 60: its sets, 128 bytes each, with 36 for each name after 8; 16 of these: the keys
+                if (kind_of(guest) == u"SHGame.SHPlayerInput" && !m_world.IsClassDefault(*native) && Read32(guest + 396))
+                    m_listening.push_back(native);
+                else if (kind_of(guest) == u"OurGameInput.InputAliases") // 60: its sets, 128 bytes each, with 36 for each name after 8; 16 of these: the keys
                     for (uint32_t i = 0; i < Read32(guest + 64); i++)
                     {
                         auto& names = m_engine.named_keys[native].emplace_back();
@@ -2321,12 +2329,14 @@ namespace
             return *m_memories;
         }
         // Whether the same things are under the same names in a map of the original (elements of 20 bytes: name, object, next, chain) as in the lists that a part of a mind has natively.
-        bool SameIndex(ScriptObject& o, const std::u16string& path, uint32_t map)
+        bool SameIndex(ScriptObject& o, const std::u16string& path, uint32_t map, bool is_new)
         {
             std::map<std::u16string, ScriptObject*> original, native;
             const auto text = [&](ScriptName n) { return Folded(m_world.Names().Text(n.index)) + u"_" + std::u16string(size_t(n.number), u'#'); };
             for (uint32_t i = 0, at = Read32(map); i < Read32(map + 4); i++, at += 20)
                 original[text(NameFrom(at))] = ObjectFrom(at + 8);
+            if (is_new && original.empty() && !path.ends_with(u"m_DataStore"))
+                return true; // made, but not begun: the original fills these from the lists then, which are compared as they are
             const auto lists = [&](const char16_t* names, const char16_t* things) {
                 const ScriptArray &keys = Native::Field<ScriptArray>(m_machine, o, names), &all = Native::Field<ScriptArray>(m_machine, o, things);
                 for (int32_t i = 0; i < keys.count && i < all.count; i++)
@@ -3799,6 +3809,615 @@ namespace
                     reasons[why]++;
             }
             Report("tick of films", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // 82987758, 82A37ED0 and 82987BE0: a key or a stick for the films of the interface
+        void RunFilmKeys(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            const auto there = InterfaceFilmsThere();
+            if (!there || there->on_textures.empty())
+                return;
+            std::vector<ScriptObject*> players{ there->on_textures[0]->owner };
+            ScriptObject* interaction = nullptr;
+            for (const auto& [at, o] : m_by_address)
+                if (o->type && !m_world.IsClassDefault(*o) && m_to_guest.contains(o) && m_to_guest.at(o) == at)
+                {
+                    if (m_program.IsA(o->type->id, m_program.Find(u"OurGameGFx.OurGFxMovie")))
+                        players.push_back(o);
+                    else if (m_program.IsA(o->type->id, m_program.Find(u"OurGameGFx.OurGFxInteraction")))
+                        interaction = o;
+                }
+            enum { kPlain, kFiltered, kStick };
+            const char* const kNames[] = { "press for films", "press for the interface", "stick for films" };
+            for (const int which : { kPlain, kFiltered, kStick })
+            {
+                uint32_t good = 0, bad = 0, left = 0;
+                uint64_t yes = 0, given = 0;
+                std::map<std::string, uint32_t> reasons;
+                for (uint32_t round = 0; round < m_rounds && (which != kFiltered || interaction); round++)
+                {
+                    m_shown = bad ? m_show : 0, g_running = kNames[which], g_arena = kArena;
+                    m_random.seed(round);
+                    const uint32_t engine = Read32(0x837AA8F0), film = Read32(Read32(engine + 156)), movie = Read32(film + 52);
+                    ScriptObject* const player = players[which == kFiltered && Pick(4) ? Pick(uint32_t(players.size())) : Pick(3) ? 0 : Pick(uint32_t(players.size()))];
+                    const uint32_t player_at = m_to_guest.at(player);
+                    const bool focused = Pick(4) != 0, open = Pick(2) != 0, shown = Pick(5) != 0, takes = Pick(5) != 0, held = Pick(2) != 0, waits = Pick(2) != 0;
+                    const uint32_t event = Pick(4), controller = Pick(8) ? 0 : Pick(4);
+                    const std::pair<const char16_t*, uint32_t> kFlags[] = { { u"bCaptureInput", 0x40000 }, { u"bOnlyOwnerFocusable", 0x100000 }, { u"bDiscardNonOwnerInput", 0x80000 }, { u"bIgnoreMouseInput", 0x20000 } };
+                    const uint32_t flags = Pick(16);
+                    const bool filters = Pick(4) != 0, clears = Pick(5) == 0;
+                    const int32_t mouse[2] = { int32_t(Pick(1280)), int32_t(Pick(720)) };
+                    // Keys that the film knows, some that the mouse has, and one that it does not know
+                    const auto some_key = [&] {
+                        const uint32_t keys = Read32(engine + 236), count = Read32(engine + 240), kind = Pick(8);
+                        for (uint32_t i = Pick(count);; i = (i + 1) % count)
+                            if (kind != 0 || Read32(keys + 24 * i + 12) < 5)
+                                return kind == 1 ? Read32(engine + 320) : keys + 24 * i;
+                    };
+                    uint32_t key = which == kStick ? Read32(engine + 320) + 52 * Pick(Read32(engine + 324)) : some_key();
+                    constexpr float kAmounts[] = { 0.0f, 0.05f, 0.3f, 0.4f, 0.7f, 1.0f, -0.05f, -0.3f, -0.4f, -0.8f, -1.0f };
+                    const float amount = kAmounts[Pick(uint32_t(std::size(kAmounts)))];
+                    const bool gamepad = Pick(6) != 0;
+                    const uint32_t stick_key = which == kStick ? key + 28 + 8 * Pick(2) : 0;
+                    std::vector<uint32_t> captured, ignored, filtered, pressed;
+                    for (auto* const list : { &captured, &ignored, &filtered, &pressed })
+                        for (uint32_t i = Pick(3); i--;)
+                            list->push_back(Pick(2) ? key : some_key());
+                    if (stick_key && Pick(2))
+                        captured.push_back(stick_key);
+                    if (Pick(3) == 0)
+                        ignored.clear();
+                    const bool of_it = Pick(3) != 0;
+                    // The keys of one screen or another, as the settings have them, or of one that they do not have
+                    static constexpr const char16_t* kMaps[] = { u"Menu", u"", u"Inventory", u"Book", u"Puzzle", u"InteractiveDialogue", u"Nowhere" };
+                    const std::u16string map = kMaps[Pick(uint32_t(std::size(kMaps)))];
+                    bool result = false;
+                    Native::InterfaceFilm* native_film = nullptr;
+                    const auto native = [&] {
+                        Native::InterfaceFilms& all = *m_engine.films;
+                        const std::shared_ptr<Native::InterfaceFilm> one = all.on_textures[0];
+                        native_film = one.get();
+                        one->owner = m_machine.Use(player), one->shown = shown, one->takes_keys = takes;
+                        all.focused.assign(all.focused.size(), nullptr);
+                        if (focused && !all.focused.empty())
+                            all.focused[0] = one;
+                        if (open)
+                            all.open.push_back(one);
+                        all.mouse = { mouse[0], mouse[1] }, all.clock = [] { return 1000000.0; };
+                        for (size_t i = 0; i < std::size(kFlags); i++)
+                            Native::Field<bool>(m_machine, *player, kFlags[i].first) = (flags >> i & 1) != 0;
+                        for (const uint32_t k : captured)
+                            all.captured[player].insert({ NameFrom(k).index, 0 });
+                        for (const uint32_t k : ignored)
+                            all.ignored[player].insert({ NameFrom(k).index, 0 });
+                        Native::ReadFilmKeys(m_machine, m_engine, map);
+                        if (held && which == kStick && controller < 4)
+                            all.held[controller].push_back({ NameFrom(key), waits ? 1e12 : 0.0 });
+                        if (which == kFiltered)
+                        {
+                            if (player != players[0])
+                            {
+                                Native::Field<bool>(m_machine, *player, u"bFilterKeys") = filters, Native::Field<bool>(m_machine, *player, u"bClearPressedKeys") = clears;
+                                ScriptArray& list = Native::Field<ScriptArray>(m_machine, *player, u"KeysToFilter");
+                                Native::ResizeArray(Native::ElementOf(m_machine, *player, u"KeysToFilter"), list, int32_t(filtered.size()));
+                                for (size_t i = 0; i < filtered.size(); i++)
+                                    reinterpret_cast<ScriptName*>(list.data)[i] = NameFrom(filtered[i]);
+                            }
+                            const Native::Members info = Native::Inside(m_machine, *m_machine.Use(interaction), u"PressedKeys");
+                            info.Get<std::u16string>(u"MoviePathName") = of_it ? Native::PathOf(m_machine, player) : std::u16string();
+                            ScriptArray& list = info.Get<ScriptArray>(u"Keys");
+                            Native::ResizeArray(info.ElementOf(u"Keys"), list, int32_t(pressed.size()));
+                            for (size_t i = 0; i < pressed.size(); i++)
+                                reinterpret_cast<ScriptName*>(list.data)[i] = NameFrom(pressed[i]);
+                        }
+                        result = which == kStick ? Native::StickInFilms(m_machine, m_engine, int32_t(controller), NameFrom(key), amount, gamepad)
+                            : which == kPlain ? Native::KeyInFilms(m_machine, m_engine, int32_t(controller), NameFrom(key), Native::KeyEvent(event))
+                                              : Native::KeyInInterface(m_machine, m_engine, *interaction, int32_t(controller), NameFrom(key), Native::KeyEvent(event));
+                    };
+                    uint32_t answer = 0, first = 0, count = 0;
+                    const auto original = [&] {
+                        const auto call = [&](uint32_t function, std::initializer_list<uint64_t> values) {
+                            PPCContext& ctx = NewContext();
+                            PPCRegister* const registers[] = { &ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7 };
+                            size_t i = 0;
+                            for (const uint64_t v : values)
+                                registers[i++]->u64 = v;
+                            return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                        };
+                        const auto wide = [&](uint32_t at) { return uint64_t(Read32(at)) << 32 | Read32(at + 4); };
+                        const auto text = [&](uint32_t at, const std::u16string& of) {
+                            const uint32_t data = Allocate(2 * uint32_t(of.size()) + 8);
+                            for (uint32_t i = 0; i < of.size() + 2; i += 2)
+                                Write32(data + 2 * i, (i < of.size() ? uint32_t(of[i]) << 16 : 0) | (i + 1 < of.size() ? of[i + 1] : 0));
+                            Write32(at, of.empty() ? 0 : data), Write32(at + 4, of.empty() ? 0 : uint32_t(of.size()) + 1), Write32(at + 8, of.empty() ? 0 : uint32_t(of.size()) + 1);
+                        };
+                        // The keys of the screen, which take the place of those that were picked from: these are kept
+                        for (auto* const list : { &captured, &ignored, &filtered, &pressed })
+                            list->push_back(key);
+                        for (auto* const list : { &captured, &ignored, &filtered, &pressed })
+                            for (uint32_t& k : *list)
+                            {
+                                const uint32_t own = Allocate(8);
+                                Write32(own, Read32(k)), Write32(own + 4, Read32(k + 4)), k = own;
+                            }
+                        key = captured.back();
+                        for (auto* const list : { &captured, &ignored, &filtered, &pressed })
+                            list->pop_back();
+                        const uint32_t name_of_map = Allocate(12);
+                        text(name_of_map, map);
+                        if (const uint32_t failed = call(0x82982AB0, { engine, name_of_map }))
+                            return failed;
+                        Write32(film + 92, player_at), Write32(film + 68, shown), Write32(film + 84, takes);
+                        for (uint32_t i = 0; i < Read32(engine + 48); i++)
+                            Write32(Read32(engine + 44) + 4 * i, focused && i == 0 ? film : 0);
+                        if (open)
+                        {
+                            const uint32_t list = Allocate(4);
+                            Write32(list, film), Write32(engine + 20, list), Write32(engine + 24, 1), Write32(engine + 28, 1);
+                        }
+                        Write32(engine + 388, uint32_t(mouse[0])), Write32(engine + 392, uint32_t(mouse[1]));
+                        uint32_t word = Read32(player_at + 200);
+                        for (size_t i = 0; i < std::size(kFlags); i++)
+                            word = flags >> i & 1 ? word | kFlags[i].second : word & ~kFlags[i].second;
+                        Write32(player_at + 200, word);
+                        for (const auto& [offset, list] : { std::pair<uint32_t, const std::vector<uint32_t>*>{ 64, &captured }, { 68, &ignored } })
+                            if (!list->empty())
+                            {
+                                uint32_t set = Read32(player_at + offset);
+                                if (!set)
+                                {
+                                    set = Allocate(60);
+                                    if (const uint32_t failed = call(0x8247EB88, { set }))
+                                        return failed;
+                                    Write32(player_at + offset, set);
+                                }
+                                for (const uint32_t k : *list)
+                                {
+                                    if (const uint32_t failed = call(0x825C8A50, { Allocate(16), set, Read32(k) }))
+                                        return failed;
+                                }
+                            }
+                        if (held && which == kStick && controller < 4)
+                        {
+                            const uint32_t at = engine + 456 + 16 * controller;
+                            Write32(at + 8, 4);
+                            if (const uint32_t failed = call(0x8230EDA0, { at, 4, 16 })) // the list gets memory of its own, which it gives back
+                                return failed;
+                            const uint32_t list = Read32(at);
+                            Write32(list, Read32(key)), Write32(list + 4, Read32(key + 4));
+                            const uint64_t time = std::bit_cast<uint64_t>(waits ? 1e12 : 0.0);
+                            Write32(list + 8, uint32_t(time >> 32)), Write32(list + 12, uint32_t(time));
+                            Write32(at + 4, 1);
+                        }
+                        const auto names = [&](uint32_t at, const std::vector<uint32_t>& list) {
+                            const uint32_t data = Allocate(8 * 8);
+                            for (uint32_t i = 0; i < list.size(); i++)
+                                Write32(data + 8 * i, Read32(list[i])), Write32(data + 8 * i + 4, Read32(list[i] + 4));
+                            Write32(at, data), Write32(at + 4, uint32_t(list.size())), Write32(at + 8, 8);
+                        };
+                        if (which == kFiltered)
+                        {
+                            if (player != players[0])
+                                Write32(player_at + 388, (Read32(player_at + 388) & 0x3FFFFFFF) | (filters ? 0x80000000 : 0) | (clears ? 0x40000000 : 0)), names(player_at + 392, filtered);
+                            const uint32_t at = m_to_guest.at(interaction) + 112;
+                            text(at, of_it ? Native::PathOf(m_machine, player) : std::u16string()), names(at + 12, pressed);
+                        }
+                        first = Read32(movie + 292 + 2004);
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = which == kFiltered ? m_to_guest.at(interaction) : which == kStick ? controller : engine;
+                        ctx.r4.u64 = which == kStick ? wide(key) : controller, ctx.r5.u64 = wide(key), ctx.r6.u64 = which == kStick ? uint32_t(gamepad) : event, ctx.f1.f64 = amount;
+                        const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), which == kPlain ? 0x82987758 : which == kFiltered ? 0x82A37ED0 : 0x82987BE0));
+                        answer = ctx.r3.u32, count = Read32(movie + 292 + 2004);
+                        return failed;
+                    };
+                    std::string why;
+                    const int outcome = Both(kNames[which], "round " + std::to_string(round), *player, round, why, native, original, [&](const Check&, const Differ& differ) {
+                        if ((answer & 0xFF) != uint32_t(result))
+                            differ("the answer", std::to_string(answer), std::to_string(result));
+                        yes += answer != 0;
+                        std::vector<std::string> a, b;
+                        for (uint32_t i = first; i < count; i++)
+                        {
+                            const uint32_t e = movie + 292 + 20 * ((Read32(movie + 292 + 2000) + i) % 100);
+                            const auto number = [&](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
+                            if (Read32(e) == 1) // a key: its number, whether it is pressed, and the controller
+                                a.push_back(std::format("key {} {} {}", Read32(e + 8) >> 16, Read32(e + 12) >> 16 & 0xFF, Read32(e + 12) >> 24));
+                            else
+                                a.push_back(std::format("mouse {} {} what {:08x} {:08x}", number(e + 4), number(e + 8), Read32(e + 12), Read32(e + 16) >> 24));
+                        }
+                        const bool has_mouse = Read32(movie + 2484) != 0; // the console's films have none, those of the port do
+                        if (native_film->playback)
+                            for (const auto& one : native_film->playback->Entered())
+                            {
+                                if (one.kind == Native::Flash::Playback::Input::Mouse && !has_mouse)
+                                    continue;
+                                else if (one.kind == Native::Flash::Playback::Input::Key)
+                                    b.push_back(std::format("key {} {} {}", one.what, int(one.down), one.who));
+                                else // the button's bit, a byte for the wheel, and whether it is pressed, let go or turned
+                                    b.push_back(std::format("mouse {} {} what {:08x} {:08x}", one.x, one.y, one.event == Native::Flash::MouseEvent::Wheel ? uint32_t(uint8_t(one.what)) << 8 | 32 : 1u << (16 + one.what) | (one.event == Native::Flash::MouseEvent::Down ? 128u : 0u), 0u));
+                            }
+                        given += b.size();
+                        const auto all = [](const std::vector<std::string>& list) { std::string s; for (const std::string& one : list) s += one + "; "; return s; };
+                        if (a != b)
+                            differ("what the film gets", all(a), all(b));
+                        for (uint32_t c = 0; which == kStick && c < 4; c++)
+                        {
+                            std::string x, y;
+                            for (uint32_t i = 0; i < Read32(engine + 456 + 16 * c + 4); i++)
+                            {
+                                const uint32_t e = Read32(engine + 456 + 16 * c) + 16 * i;
+                                x += Plain(m_world.Names().Text(NameFrom(e))) + (std::bit_cast<double>(uint64_t(Read32(e + 8)) << 32 | Read32(e + 12)) == 1e12 ? " waits " : " new ");
+                            }
+                            for (const auto& one : m_engine.films->held[c])
+                                y += Plain(m_world.Names().Text(one.axis)) + (one.again == 1e12 ? " waits " : " new ");
+                            if (x != y)
+                                differ("what is held by " + std::to_string(c) + " after " + std::to_string(amount) + " of " + std::to_string(controller) + (held ? " held" : "") + (waits ? " waits" : "") + (gamepad ? " gamepad" : ""), x, y);
+                        }
+                        if (which == kStick)
+                            return;
+                        for (const auto& [offset, keys] : { std::pair<uint32_t, const std::map<ScriptName, Native::InterfaceFilms::FilmKey>*>{ 176, &m_engine.films->usual_keys }, { 236, &m_engine.films->keys } })
+                        {
+                            const uint32_t at = Read32(engine + offset), n = Read32(engine + offset + 4);
+                            if (n != keys->size())
+                                differ("how many keys", std::to_string(n), std::to_string(keys->size()));
+                            for (uint32_t i = 0; i < n; i++)
+                                if (const auto it = keys->find(NameFrom(at + 24 * i)); it == keys->end() || it->second != Native::InterfaceFilms::FilmKey{ int32_t(Read32(at + 24 * i + 8)), int32_t(Read32(at + 24 * i + 12)) })
+                                    differ("a key", Plain(m_world.Names().Text(NameFrom(at + 24 * i))), it == keys->end() ? "none" : std::to_string(it->second.code));
+                        }
+                    });
+                    good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                    if (outcome < 0)
+                        reasons[why]++;
+                }
+                std::printf("%s: yes %llu, given to the film %llu\n", kNames[which], static_cast<unsigned long long>(yes), static_cast<unsigned long long>(given));
+                Report(kNames[which], good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+            }
+        }
+
+        // The player's keys and sticks, from the controller to the functions that the settings name. These functions only note that they were called.
+        void RunPlayerKeys(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            if (m_listening.empty())
+                return;
+            constexpr std::pair<const char16_t*, uint32_t> kCommands[] = {
+                { u"StartRun", 0x82B8E180 }, { u"StopRun", 0x82B8E1A0 }, { u"Fire", 0x82B89FE0 }, { u"MeleePressed", 0x82B8E200 }, { u"MeleeReleased", 0x82B8E220 }, { u"StartStrafe", 0x82B8E280 },
+                { u"StopStrafe", 0x82B8E2A0 }, { u"StartBlock", 0x82B8E2C0 }, { u"StopBlock", 0x82B8E2E0 }, { u"ThrowItem", 0x82B8E300 }, { u"ThrowOrDropItem", 0x82B8E320 }, { u"SwapWeapon", 0x82B8E340 },
+                { u"SwapLight", 0x82B8E360 }, { u"UseMedikit", 0x82B8E380 }, { u"TurnInCameraDirection", 0x82B8E3A0 }, { u"CameraZoomStart", 0x82B8E3C0 }, { u"CameraZoomStop", 0x82B8E3E0 },
+                { u"RevertCameraStart", 0x82B8ABF0 }, { u"RevertCameraStop", 0x82B8E440 }, { u"DropItem", 0x82B8A558 }, { u"ToggleFlashLight", 0x82B8E160 },
+            };
+            static std::vector<uint32_t> called_there; // by their addresses
+            std::vector<uint32_t> called_here;
+            std::vector<std::pair<uint32_t, PPCFunc*>> originals;
+            for (const auto& [name, address] : kCommands)
+            {
+                originals.emplace_back(address, PPC_LOOKUP_FUNC(GuestMemory::Base(), address));
+                PPC_LOOKUP_FUNC(GuestMemory::Base(), address) = [](PPCContext& ctx, uint8_t*) { called_there.push_back(uint32_t(ctx.ctr.u32)); };
+                m_machine.Register(u"SHGame.SHPlayerController." + std::u16string(name), [&called_here, address](Native::NativeCall&) { called_here.push_back(address); });
+            }
+            ScriptObject& input = *m_listening[0];
+            const uint32_t input_at = m_to_guest.at(&input), aliases = Read32(input_at + 396);
+            const auto variable = [&](ScriptObject& o, const char16_t* name) -> const ObjectVariable& { return *o.type->by_name.at({ m_world.Names().Index(name), 0 }); };
+            std::vector<ScriptObject*> layers, rules;
+            for (const auto& [at, o] : m_by_address)
+                if (o->type && !m_world.IsClassDefault(*o) && m_to_guest.contains(o) && m_to_guest.at(o) == at)
+                {
+                    if (m_program.IsA(o->type->id, m_program.Find(u"OurGameInput.InputLayer")) && Read32(at + 40) == Read32(input_at + 384))
+                        layers.push_back(o);
+                    else if (m_program.IsA(o->type->id, m_program.Find(u"OurGameInput.InputRule")))
+                        rules.push_back(o);
+                }
+            // Every key that has a name in some set, the sticks, and some that nobody waits for
+            std::vector<ScriptName> keys, sticks, names;
+            const Native::PlayerKeys there = PlayerKeysThere(input);
+            for (const auto& set : there.names)
+                for (const auto& [key, alias] : set)
+                    if (std::ranges::find(keys, key) == keys.end())
+                        keys.push_back(key);
+            for (const auto& [alias, heard] : there.heard)
+                names.push_back(alias.second);
+            for (const auto& [stick, as] : there.directions)
+                sticks.push_back(stick);
+            std::ranges::sort(names), std::ranges::sort(keys), std::ranges::sort(sticks);
+            const auto named = [&](const char16_t* text) { return m_machine.NameFrom(text); };
+            const std::vector<ScriptName> crosses{ named(u"XboxTypeS_DPad_Up"), named(u"XboxTypeS_DPad_Down"), named(u"XboxTypeS_DPad_Right"), named(u"XboxTypeS_DPad_Left") };
+            for (const char16_t* more : { u"F4", u"LeftAlt", u"RightShift", u"LeftControl", u"LeftMouseButton" })
+                if (GuestIndex(more) != ~0u)
+                    keys.push_back(named(more));
+            sticks.push_back(crosses[0]), sticks.push_back(named(u"XboxTypeS_LeftTriggerAxis"));
+
+            ScriptObject* console = nullptr;
+            for (const auto& [at, o] : m_by_address)
+                if (o->type && !m_world.IsClassDefault(*o) && m_program.IsA(o->type->id, m_program.Find(u"Engine.Console")) && m_to_guest.contains(o) && m_to_guest.at(o) == at)
+                    console = o;
+            enum { kKey, kStick, kLetGo, kRules, kText };
+            const char* const kNames[] = { "own-keys pressed", "own-keys sticks", "own-keys let go", "own-keys rules", "own-keys commands" };
+            for (const int which : { kKey, kStick, kLetGo, kRules, kText })
+            {
+                uint32_t good = 0, bad = 0, left = 0;
+                uint64_t yes = 0, commands = 0;
+                std::map<std::string, uint32_t> reasons;
+                for (uint32_t round = 0; round < m_rounds; round++)
+                {
+                    m_shown = bad ? m_show : 0, g_running = kNames[which], g_arena = kArena;
+                    m_random.seed(round);
+                    called_here.clear(), called_there.clear();
+                    std::vector<Put> puts;
+                    const auto put = [&](ScriptObject& o, const char16_t* name) -> std::byte* {
+                        const ObjectVariable& v = variable(o, name);
+                        puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                        Native::CopyValue(v, puts.back().value->data, o.data + v.offset);
+                        return puts.back().value->data;
+                    };
+                    const auto any = [&](const auto& list) { return list[Pick(uint32_t(list.size()))]; };
+                    const auto some_key = [&] { return Pick(6) == 0 ? any(crosses) : any(keys); };
+                    const ScriptName key = which == kStick ? any(sticks) : some_key();
+                    const uint32_t event = Pick(8) ? Pick(3) : 3, controller = Pick(8) ? 0 : 1;
+                    constexpr float kAmounts[] = { 0.0f, 0.03f, 0.1f, 0.24f, 0.25f, 0.3f, 0.4f, 0.7f, 1.0f, -0.04f, -0.2f, -0.3f, -0.4f, -0.8f, -1.0f };
+                    const float amount = kAmounts[Pick(uint32_t(std::size(kAmounts)))], seconds = 0.001f * float(1 + Pick(60));
+                    const bool gamepad = Pick(4) != 0;
+                    As<bool>(put(input, u"bFilterDPadAxis")) = Pick(4) != 0, As<bool>(put(input, u"bUseOurInputSystem")) = Pick(12) != 0;
+                    As<bool>(put(input, u"bIgnoreInput")) = Pick(10) == 0, As<bool>(put(input, u"bUsingGamepad")) = Pick(2) != 0;
+                    if (which != kLetGo)
+                        As<bool>(put(input, u"bIsFlushing")) = Pick(12) == 0;
+                    As<bool>(put(input, u"bEnableFOVScaling")) = Pick(2) != 0, As<float>(put(input, u"MouseSensitivity")) = 0.5f * float(1 + Pick(60));
+                    if (Pick(2))
+                        As<ScriptName>(put(input, u"LastAxisKeyName")) = Pick(2) ? any(sticks) : any(keys);
+                    if (Pick(3) == 0)
+                        As<float>(put(input, u"aBaseY")) = 0.5f;
+                    const bool other_layers = Pick(2) != 0;
+                    for (ScriptObject* const layer : layers)
+                    {
+                        if (!other_layers)
+                            break;
+                        if (Pick(3) == 0)
+                            As<bool>(put(*layer, u"bEnabled")) = Pick(2) != 0;
+                        if (Pick(4) == 0)
+                            As<uint8_t>(put(*layer, u"Opacity")) = uint8_t(Pick(3));
+                        if (Pick(6) == 0)
+                            As<float>(put(*layer, u"DeltaTreshold")) = 0.1f * float(Pick(12));
+                        if (Pick(6) == 0 && m_program.IsA(layer->type->id, m_program.Find(u"OurGameInput.InputLayer_Rules")))
+                            As<uint8_t>(put(*layer, u"LastEvent")) = uint8_t(Pick(5)), As<ScriptName>(put(*layer, u"LastAlias")) = any(names);
+                    }
+                    if (ScriptObject* const player = Native::FirstPlayer(m_machine, m_engine); player && Pick(4) == 0)
+                        As<bool>(put(*player, u"bCinematicMode")) = Pick(2) != 0;
+                    if (ScriptObject* const game = Native::GameOf(m_machine, m_engine); game && Pick(6) == 0)
+                        As<bool>(put(*game, u"bGameIsReadyToGo")) = Pick(2) != 0;
+                    // Some rules in one of the layers that have them
+                    std::vector<ScriptObject*> chosen;
+                    ScriptObject* of_rules = nullptr;
+                    for (ScriptObject* const layer : layers)
+                        if (m_program.IsA(layer->type->id, m_program.Find(u"OurGameInput.InputLayer_Rules")) && (!of_rules || Pick(2)))
+                            of_rules = layer;
+                    for (uint32_t i = Pick(which == kRules ? 5 : 4) * Pick(2 + (which == kRules)); i-- && of_rules && !rules.empty();)
+                        if (ScriptObject* const rule = any(rules); std::ranges::find(chosen, rule) == chosen.end())
+                        {
+                            chosen.push_back(rule);
+                            As<uint8_t>(put(*rule, u"Transparency")) = uint8_t(Pick(3)), As<uint8_t>(put(*rule, u"State")) = uint8_t(Pick(3)), As<uint8_t>(put(*rule, u"Result")) = uint8_t(Pick(3) ? 0 : Pick(4));
+                            As<float>(put(*rule, u"ElapsedTime")) = 0.1f * float(Pick(20)), As<ScriptObject*>(put(*rule, u"Owner")) = of_rules;
+                            if (Pick(3) == 0)
+                                As<float>(put(*rule, u"DeltaTreshold")) = 0.25f * float(Pick(6));
+                            if (m_program.IsA(rule->type->id, m_program.Find(u"OurGameInput.InputRule_SimpleSequence")))
+                            {
+                                const ObjectVariable& v = variable(*rule, u"Rules");
+                                std::byte* const list = put(*rule, u"Rules");
+                                const int32_t count = As<ScriptArray>(list).count;
+                                for (int32_t i2 = 0; i2 < count; i2++)
+                                {
+                                    const auto member = [&](const char16_t* name) { return As<ScriptArray>(list).data + size_t(i2) * v.element->element_size + v.element->structure->by_name.at({ m_world.Names().Index(name), 0 })->offset; };
+                                    As<float>(member(u"TimeOut")) = Pick(2) ? 0.0f : 0.3f;
+                                    if (Pick(2))
+                                        As<ScriptName>(member(u"Alias")) = Pick(3) ? AliasThere(there, aliases, key, of_rules) : any(names);
+                                }
+                                As<int32_t>(put(*rule, u"CurrentRule")) = int32_t(Pick(uint32_t(count) + (which == kRules ? 1 : 0))) - (which == kRules ? 1 : 0);
+                                As<float>(put(*rule, u"ElapsedRuleTime")) = 0.1f * float(Pick(6)), As<uint8_t>(put(*rule, u"IgnoreFailures")) = uint8_t(Pick(4));
+                            }
+                            else
+                            {
+                                As<bool>(put(*rule, u"bCanReactivate")) = Pick(2) != 0;
+                                if (Pick(2))
+                                {
+                                    const ObjectVariable& v = variable(*rule, u"Data");
+                                    As<ScriptName>(put(*rule, u"Data") + v.structure->by_name.at({ m_world.Names().Index(u"Alias"), 0 })->offset) = AliasThere(there, aliases, key, of_rules);
+                                }
+                            }
+                        }
+                    if (!chosen.empty())
+                    {
+                        const ObjectVariable& v = variable(*of_rules, u"Rules");
+                        std::byte* const list = put(*of_rules, u"Rules");
+                        Native::ResizeArray(*v.element, As<ScriptArray>(list), int32_t(chosen.size()));
+                        for (size_t i = 0; i < chosen.size(); i++)
+                            reinterpret_cast<ScriptObject**>(As<ScriptArray>(list).data)[i] = chosen[i];
+                        if (Pick(3))
+                            As<bool>(put(*of_rules, u"bEnabled")) = true;
+                        if (Pick(2))
+                        {
+                            const ObjectVariable& a = variable(*of_rules, u"ActiveAliases");
+                            std::byte* const active = put(*of_rules, u"ActiveAliases");
+                            Native::ResizeArray(*a.element, As<ScriptArray>(active), 2);
+                            for (int i = 0; i < 2; i++)
+                                reinterpret_cast<ScriptName*>(As<ScriptArray>(active).data)[i] = Pick(2) ? AliasThere(there, aliases, key, of_rules) : any(names);
+                        }
+                    }
+                    const auto listens = [&](ScriptObject& o, const char16_t* name, const char16_t* function) {
+                        if (console)
+                            As<Native::ScriptDelegate>(put(o, name)) = { console, m_machine.NameFrom(function) };
+                    };
+                    if (Pick(4) == 0)
+                        listens(input, u"__OnReceivedNativeInputKey__Delegate", u"InputKey");
+                    if (Pick(3) == 0)
+                    {
+                        ScriptObject& layer = *any(layers);
+                        if (m_program.IsA(layer.type->id, m_program.Find(u"OurGameInput.InputLayer_Game")))
+                        {
+                            if (Pick(4))
+                                listens(layer, u"__OnPerformInteraction__Delegate", u"SetCursorPos");
+                            const ObjectVariable& v = variable(layer, u"Interactions");
+                            std::byte* const list = put(layer, u"Interactions");
+                            Native::ResizeArray(*v.element, As<ScriptArray>(list), int32_t(1 + Pick(3)));
+                            for (int32_t i = 0; i < As<ScriptArray>(list).count; i++)
+                                Native::Members(m_machine, *v.element->structure, As<ScriptArray>(list).data + size_t(i) * v.element->element_size).Get<ScriptName>(u"Input") = Pick(2) ? AliasThere(there, aliases, key, &layer) : any(names);
+                        }
+                    }
+                    if (Pick(2))
+                        As<float>(put(input, u"SmoothedMouse")) = 0.5f;
+                    // A command, with some that the game's settings do not have
+                    constexpr const char16_t* kTexts[] = { u"Button bStrafe", u"button  bXAxis", u"Pulse bYAxis", u"Toggle bXAxis", u"Count bStrafe", u"Button", u"Toggle Nowhere", u"Axis aUp Speed=2.5 Invert=-1 DeadZone=0.3",
+                        u"Axis aBaseX Speed=-200.0 DeadZone=0.2 AbsoluteAxis=100", u"AXIS aUp invert=2", u"Axis", u"Axis aNothing Speed=1", u"Axis \"aUp\" XSpeed=3 Speed=0.5", u"SetSensitivity 3.5", u"SetSensitivity +.25e1 more",
+                        u"SetSensitivity fast", u"SetSensitivity", u"FOV 71", u"FOV ; nothing\n 64.5f", u"StartRun", u"MeleePressed | OnRelease MeleeReleased | OnFlush StopRun", u"onhold StartBlock|OnRelease StopBlock",
+                        u"OnDelayedRelease SwapLight | OnRelease SwapWeapon | OnHold Fire", u"cmd_Fire", u"cmd_CameraZoom", u"cmd_LookDown", u"Nothing at all", u"\"StopStrafe\"", u"SetShowScores", u"SetShowSubtitles True",
+                        u"ActivateInputLayer Gui False", u"ActivateInputLayer", u"SaveClassConfig" , u"StartRun // a remark | StopRun", u"KeyBinding F4", u"AxisStrange aUp" };
+                    const std::u16string command = std::u16string(kTexts[Pick(uint32_t(std::size(kTexts)))]) + (Pick(4) ? u"" : std::u16string(u" | ") + kTexts[Pick(uint32_t(std::size(kTexts)))]);
+                    if (which == kText)
+                    {
+                        As<uint8_t>(put(input, u"CurrentEvent")) = uint8_t(Pick(5)), As<ScriptName>(put(input, u"CurrentKey")) = key;
+                        As<float>(put(input, u"CurrentDelta")) = amount, As<float>(put(input, u"CurrentDeltaTime")) = seconds;
+                        As<uint8_t>(put(input, u"bXAxis")) = uint8_t(Pick(3));
+                    }
+                    // What is held, and what has a new meaning
+                    std::vector<ScriptName> pressed, again;
+                    std::vector<std::pair<ScriptName, uint32_t>> down;
+                    for (uint32_t i = Pick(4); i--;)
+                        if (const ScriptName k = Pick(3) ? some_key() : key; std::ranges::find(pressed, k) == pressed.end())
+                        {
+                            pressed.push_back(k);
+                            if (Pick(6))
+                                down.emplace_back(k, Pick(3));
+                        }
+                    for (uint32_t i = Pick(3); i--;)
+                        again.push_back(Pick(2) ? AliasThere(there, aliases, key) : any(names));
+                    const uint32_t set = Pick(3) ? ~0u : Pick(Read32(aliases + 64));
+                    const int32_t cross = int32_t(Pick(5)) - 1;
+                    const float cross_since = std::bit_cast<float>(Read32(m_to_guest.at(Native::Steps::WorldInfo(m_engine)) + 916)) - 0.05f * float(Pick(5));
+                    bool result = false;
+                    const auto native = [&] {
+                        PutNatively(puts);
+                        Native::PlayerKeys& own = Native::KeysOfPlayer(m_engine, input);
+                        const auto list = [&](const char16_t* name, const std::vector<ScriptName>& all) {
+                            ScriptArray& to = Native::Field<ScriptArray>(m_machine, input, name);
+                            Native::ResizeArray(Native::ElementOf(m_machine, input, name), to, int32_t(all.size()));
+                            std::ranges::copy(all, reinterpret_cast<ScriptName*>(to.data));
+                        };
+                        list(u"PressedKeys", pressed), list(u"KeyAliasesToReactivate", again);
+                        const float now = Native::Field<float>(m_machine, *Native::Steps::WorldInfo(m_engine), u"TimeSeconds");
+                        for (const auto& [k, state] : down)
+                            own.down[k] = { now, uint8_t(state) };
+                        own.cross = cross, own.cross_since = cross_since, m_engine.input_checked = 7.0f;
+                        if (set != ~0u)
+                            Native::Inside(m_machine, *m_machine.Use(Native::Field<ScriptObject*>(m_machine, input, u"Aliases")), u"ActiveAliasSet").Get<int32_t>(u"Dummy") = int32_t(set) + 1;
+                        if (which == kKey)
+                            result = Native::KeyForPlayer(m_machine, m_engine, input, int32_t(controller), key, Native::KeyEvent(event), 1.0f, gamepad);
+                        else if (which == kStick)
+                            result = Native::StickForPlayer(m_machine, m_engine, input, int32_t(controller), key, amount, seconds, gamepad);
+                        else if (which == kText)
+                            Native::RunCommand(m_machine, m_engine, input, command);
+                        else if (which == kLetGo)
+                            Native::LetGoOfKeys(m_machine, m_engine, input);
+                        else if (of_rules)
+                            Native::TickRules(m_machine, *of_rules, seconds);
+                    };
+                    uint32_t answer = 0;
+                    const auto original = [&] {
+                        PutInOriginal(puts);
+                        const auto call = [&](uint32_t function, std::initializer_list<uint64_t> values) {
+                            PPCContext& ctx = NewContext();
+                            PPCRegister* const registers[] = { &ctx.r3, &ctx.r4, &ctx.r5, &ctx.r6, &ctx.r7 };
+                            size_t i = 0;
+                            for (const uint64_t v : values)
+                                registers[i++]->u64 = v;
+                            return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                        };
+                        const auto wide = [&](ScriptName n) { return uint64_t(GuestIndex(m_world.Names().Text({ n.index, 0 }))) << 32 | uint32_t(n.number); };
+                        const auto list = [&](uint32_t at, const std::vector<ScriptName>& all) { // in memory that the original may give back
+                            Write32(at, 0), Write32(at + 4, 0), Write32(at + 8, 8);
+                            if (const uint32_t failed = call(0x8230EDA0, { at, 8, 8 }))
+                                return failed;
+                            for (uint32_t i = 0; i < all.size(); i++)
+                                Write32(Read32(at) + 8 * i, uint32_t(wide(all[i]) >> 32)), Write32(Read32(at) + 8 * i + 4, uint32_t(wide(all[i])));
+                            Write32(at + 4, uint32_t(all.size()));
+                            return 0u;
+                        };
+                        if (const uint32_t failed = list(input_at + 120, pressed))
+                            return failed;
+                        if (const uint32_t failed = list(input_at + 484, again))
+                            return failed;
+                        for (const auto& [k, state] : down)
+                        {
+                            if (const uint32_t failed = call(0x82A454A8, { input_at, 0, wide(k) }))
+                                return failed;
+                            EachPair(input_at + 416, 32, [&](uint32_t e) {
+                                if (NameFrom(e) == k)
+                                    GuestMemory::Base()[e + 20] = uint8_t(state);
+                            });
+                        }
+                        Write32(0x837AC0B4, std::bit_cast<uint32_t>(7.0f)); // 82C673A4: stfs f0,-16204(r10)
+                        Write32(0x83741AB8, uint32_t(cross)), Write32(0x83741ABC, std::bit_cast<uint32_t>(cross_since));
+                        if (set != ~0u)
+                            Write32(aliases + 132, Read32(aliases + 60) + 128 * set);
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = which == kRules ? (of_rules ? m_to_guest.at(of_rules) + 244 : 0) : input_at;
+                        uint32_t text = 0;
+                        if (which == kText)
+                        {
+                            const uint32_t length = uint32_t(command.size()) + 1, data = Allocate(2 * length + 2);
+                            text = Allocate(12);
+                            for (uint32_t i = 0; i < length; i += 2)
+                                Write32(data + 2 * i, uint32_t(command.c_str()[i]) << 16 | (i + 1 < length ? command.c_str()[i + 1] : 0));
+                            Write32(text, data), Write32(text + 4, length), Write32(text + 8, length);
+                        }
+                        ctx.r4.u64 = which == kText ? text : controller, ctx.r5.u64 = wide(key), ctx.r6.u64 = event, ctx.r8.u64 = gamepad;
+                        ctx.f1.f64 = which == kKey ? 1.0 : which == kRules ? seconds : amount, ctx.f2.f64 = seconds;
+                        if (which == kRules && !of_rules)
+                            return 0u;
+                        const uint32_t failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), which == kKey ? 0x82C672D0 : which == kStick ? 0x82C67358 : which == kLetGo ? 0x82A448B8 : which == kText ? 0x82A45770 : 0x82A472A8));
+                        answer = ctx.r3.u32;
+                        return failed;
+                    };
+                    std::string why;
+                    const std::string shown = which == kText ? std::format("round {}, {}", round, Plain(command)) : std::format("round {}, {} event {} amount {}", round, Plain(m_world.Names().Text(key)), event, amount);
+                    const int outcome = Both(kNames[which], shown, input, round, why, native, original, [&](const Check&, const Differ& differ) {
+                        if (which <= kStick && (answer != 0) != result)
+                            differ("the answer", std::to_string(answer), std::to_string(result));
+                        yes += which <= kStick && answer != 0, commands += called_there.size();
+                        const auto all = [&](const std::vector<uint32_t>& list) {
+                            std::string s;
+                            for (const uint32_t c : list)
+                                s += Plain(std::ranges::find(kCommands, c, &std::pair<const char16_t*, uint32_t>::second)->first) + " ";
+                            return s;
+                        };
+                        if (const float idle = std::bit_cast<float>(Read32(0x837AC0B4)); idle != m_engine.input_checked)
+                            differ("how long the player does nothing", std::to_string(idle), std::to_string(m_engine.input_checked));
+                        if (called_there != called_here)
+                            differ("commands", all(called_there), all(called_here));
+                        const std::vector<std::string> a = TextOfKeys(PlayerKeysThere(input)), b = TextOfKeys(Native::KeysOfPlayer(m_engine, input));
+                        std::vector<std::string> only_there, only_here;
+                        std::ranges::set_difference(a, b, std::back_inserter(only_there)), std::ranges::set_difference(b, a, std::back_inserter(only_here));
+                        const auto together = [](const std::vector<std::string>& list) { std::string s; for (const std::string& one : list) s += one + "; "; return s; };
+                        if (a != b)
+                            differ("what is known of the keys", together(only_there), together(only_here));
+                    });
+                    good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                    if (outcome < 0)
+                        reasons[why]++;
+                }
+                std::printf("%s: yes %llu, commands %llu\n", kNames[which], static_cast<unsigned long long>(yes), static_cast<unsigned long long>(commands));
+                Report(kNames[which], good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+            }
+            for (const auto& [address, function] : originals)
+                PPC_LOOKUP_FUNC(GuestMemory::Base(), address) = function;
+            for (const auto& [name, address] : kCommands)
+                m_machine.Register(u"SHGame.SHPlayerController." + std::u16string(name), [](Native::NativeCall&) { throw Native::NotWritten("what a command of the player does"); });
+        }
+        // What a key is called in the set of names that the snapshot has, or in that of a layer with its own names
+        ScriptName AliasThere(const Native::PlayerKeys& there, uint32_t aliases, ScriptName key, const ScriptObject* layer = nullptr)
+        {
+            uint32_t set = Read32(aliases + 132) ? (Read32(aliases + 132) - Read32(aliases + 60)) / 128 : 0;
+            if (const uint32_t at = layer ? m_to_guest.at(layer) : 0; at && !(Read32(at + 60) & 0x20000000)) // bUsesGlobalInputAliasSet, ActiveCommandSet.InputAliases
+                for (uint32_t i = 0; i < Read32(aliases + 64); i++)
+                    if (Read32(Read32(aliases + 60) + 128 * i) == Read32(at + 140))
+                        set = i;
+            const auto found = there.names.at(set).find(key);
+            return found == there.names.at(set).end() ? ScriptName{} : found->second;
         }
 
         void RunKeys(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
@@ -13386,6 +14005,52 @@ namespace
             return all;
         }
         // The films that are open in the memory. They are only opened natively as well when something happens in them.
+        // What the original knows of the player's keys. A map is a list whose entries may be free, with a bit for each: 0 the list, 4 how many, 12 the first
+        // 128 bits, 28 the place of more.
+        std::vector<ScriptObject*> m_listening; // SHGame.SHPlayerInput
+        void EachPair(uint32_t map, uint32_t size, const std::function<void(uint32_t)>& each)
+        {
+            const uint32_t bits = Read32(map + 28) ? Read32(map + 28) : map + 12;
+            for (uint32_t i = 0; i < Read32(map + 4); i++)
+                if (Read32(bits + i / 32 * 4) >> i % 32 & 1)
+                    each(Read32(map) + size * i);
+        }
+        Native::PlayerKeys PlayerKeysThere(ScriptObject& input)
+        {
+            constexpr uint32_t kCross = 0x83741AB8;
+            const auto number = [](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
+            const uint32_t at = m_to_guest.at(&input), aliases = Read32(at + 396);
+            Native::PlayerKeys keys;
+            EachPair(at + 416, 32, [&](uint32_t e) { keys.down[NameFrom(e)] = { number(e + 16), GuestMemory::Base()[e + 20] }; }); // with the key once more
+            EachPair(at + 596, 20, [&](uint32_t e) { keys.sticks[NameFrom(e)] = number(e + 8); });
+            EachPair(at + 496, 52, [&](uint32_t e) { keys.directions[NameFrom(e)] = { { NameFrom(e + 28), NameFrom(e + 36) } }; });
+            if (aliases)
+            {
+                EachPair(aliases + 72, 28, [&](uint32_t e) { keys.commands[NameFrom(e)] = TextAt(e + 8); });
+                for (uint32_t i = 0; i < Read32(aliases + 64); i++)
+                {
+                    const uint32_t set = Read32(aliases + 60) + 128 * i;
+                    auto& names = keys.names.emplace_back();
+                    EachPair(set + 68, 20, [&](uint32_t e) { names[{ NameFrom(e).index, 0 }] = NameFrom(e + 4); });
+                    EachPair(set + 8, 36, [&](uint32_t e) { keys.heard[{ int32_t(i), NameFrom(e) }] = { GuestMemory::Base()[e + 8], number(e + 12) }; });
+                }
+            }
+            keys.cross = int32_t(Read32(kCross)), keys.cross_since = number(kCross + 4), keys.cross_wait = number(kCross + 8);
+            return keys;
+        }
+        std::vector<std::string> TextOfKeys(const Native::PlayerKeys& keys)
+        {
+            const auto name = [&](ScriptName n) { return Plain(m_world.Names().Text(n)); };
+            std::vector<std::string> parts{ std::format("cross {} since {}", keys.cross, keys.cross_since) };
+            for (const auto& [key, d] : keys.down)
+                parts.push_back(std::format("down {} {} {}", name(key), d.since, d.state));
+            for (const auto& [key, amount] : keys.sticks)
+                parts.push_back(std::format("stick {} {}", name(key), amount));
+            for (const auto& [alias, h] : keys.heard)
+                parts.push_back(std::format("heard {} of set {} {} {}", name(alias.second), alias.first, h.event, h.time));
+            std::ranges::sort(parts);
+            return parts;
+        }
         std::shared_ptr<Native::InterfaceFilms> InterfaceFilmsThere()
         {
             const uint32_t engine = Read32(0x837AA8F0); // 829826C0: lwz r11,-22288(r31)
@@ -13420,6 +14085,10 @@ namespace
                 all->layers[i] = list(engine + 84 + 12 * i);
             if (Read32(engine + 72))
                 all->screen = { 1280.0f, 720.0f };
+            for (ScriptObject* const input : m_listening) // Engine.GameViewportClient.ScaleformInteraction, which the script cannot read
+                if (const uint32_t player = Read32(Read32(m_to_guest.at(input) + 52) + 880)) // PlayerController.Player
+                    if (const uint32_t view = Read32(player + 100))
+                        all->interaction = NativeAt(Read32(view + 248));
             constexpr uint32_t kClock = 0x837A0FB8; // 82986F40: lfd f0,4024(r11)
             all->clock = [] { return std::bit_cast<double>(uint64_t(Read32(kClock)) << 32 | Read32(kClock + 4)); };
             return all;
@@ -13461,10 +14130,10 @@ namespace
                 std::set<std::string> a, b;
                 if (const uint32_t set = Read32(m_to_guest.at(player) + offset))
                     for (uint32_t i = 0; i < Read32(set + 4); i++)
-                        a.insert(Plain(GuestName(Read32(Read32(set) + 12 * i))));
+                        a.insert(Plain(Native::Folded(GuestName(Read32(Read32(set) + 12 * i)))));
                 if (const auto it = sets.find(player); it != sets.end())
                     for (const ScriptName one : it->second)
-                        b.insert(Plain(m_world.Names().Text(one)));
+                        b.insert(Plain(Native::Folded(m_world.Names().Text(one))));
                 if (a != b)
                     differ(path(player) + ": " + what, std::to_string(a.size()) + (a.empty() ? "" : " " + *a.begin()), std::to_string(b.size()) + (b.empty() ? "" : " " + *b.begin()));
             };
@@ -13493,6 +14162,7 @@ namespace
             constexpr uint32_t kNearPlane = 0x837374F4; // -31885:29940
             m_engine.near_plane = std::bit_cast<float>(Read32(kNearPlane));
             m_engine.lamp_flicker = m_engine.flame_flicker = {}, m_engine.lamp_turn = {}, m_engine.lamp_was_on = false; // as in the memory files
+            m_engine.console_menu_open = Read32(0x837ABC5C) != 0;
             m_engine.drawn_before_interface = DrawnBeforeInterface();
             m_engine.socket_effects.clear();
             for (const ScriptObject* const holder : SocketHolders())
@@ -13500,6 +14170,9 @@ namespace
                     m_engine.socket_effects.emplace(holder, std::move(effects));
             m_engine.thoughts = ObjectFrom(kManager);
             m_engine.films = InterfaceFilmsThere();
+            m_engine.player_keys.clear();
+            for (ScriptObject* const input : m_listening)
+                m_engine.player_keys[input] = std::make_shared<Native::PlayerKeys>(PlayerKeysThere(*input));
             m_engine.seen = [this](ScriptObject& mesh) {
                 if (!m_to_guest.contains(&mesh))
                     return Native::EngineState::Seen{};
@@ -13595,6 +14268,8 @@ namespace
                     }
                 if (DrawnBeforeInterface() != m_engine.drawn_before_interface)
                     differ_at("what is drawn before the interface");
+                if ((Read32(0x837ABC5C) != 0) != m_engine.console_menu_open)
+                    differ("whether the console shows something", std::to_string(Read32(0x837ABC5C)), std::to_string(m_engine.console_menu_open));
                 if ((Read32(0x837CFC40) != 0) != m_engine.lamp_was_on)
                     differ_at("whether the lamp was on");
                 if (m_gadget_answers[0] != m_gadget_answers[1])
@@ -13767,7 +14442,7 @@ namespace
                             path == u"OurGameAI.AIServiceResources.m_ResourcesContainer" || path.ends_with(u".m_DataStore"))
                         {
                             const bool listed = is_new || Memories().contains(o);
-                            if (listed && !SameIndex(*o, path, m_to_guest.at(o) + Guest(v).offset))
+                            if (listed && !SameIndex(*o, path, m_to_guest.at(o) + Guest(v).offset, is_new))
                                 differ_at(Plain(o->path) + ": what is under the names of " + Plain(path));
                             if (listed)
                                 return;

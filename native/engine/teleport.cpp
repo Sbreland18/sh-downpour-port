@@ -90,11 +90,7 @@ namespace Native
                         CameraTeleported(m, *camera, by, turn);
                 if (ScriptObject* mesh = As(m, Field<ScriptObject*>(m, actor, u"Mesh"), u"SHGame.SHAnimSkelMeshComponent"))
                     MeshTeleported(m, *mesh, by, stops);
-                ScriptObject& request = MakeThought(m, state, u"SHGame.SHAIServiceRequestInput"); // 82BF7060
-                Field<ScriptName>(m, request, u"m_ID") = m.NameFrom(u"Teleported");
-                Field<std::u16string>(m, request, u"m_Detail").clear();
-                Inside(m, request, u"m_ContextDependentVariable").Get<ScriptObject*>(u"Object") = nullptr;
-                GiveOrder(m, actor, request);
+                GiveOrder(m, actor, InputRequest(m, state, u"Teleported"));
             }
             if (Field<uint8_t>(m, actor, u"Physics") == kRigidBody)
                 EachComponent(m, actor, [&](ScriptObject& c) {

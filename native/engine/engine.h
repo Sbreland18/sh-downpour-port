@@ -139,6 +139,7 @@ namespace Native
 
     struct InterfaceFilms;
 
+    struct PlayerKeys;
     struct EngineState
     {
         ScriptObject* engine = nullptr;
@@ -245,7 +246,8 @@ namespace Native
         ScriptObject* blows = nullptr;     // SHGame.MeleeAttackCache: how the weapons are formed that hands strike with
         ScriptObject* noises = nullptr;    // SHGame.SHSoundAnimNotifyManager: the sounds that belong to what somebody does
         float healing = 0.0f;       // seconds since the player last got some health back, 0x837CFC44
-        float input_checked = 0.0f; // seconds since the inputs last asked what kind of build this is, 0x837AC0B4
+        bool console_menu_open = false; // whether the console shows something of its own over the game. 837ABC5C
+        float input_checked = 0.0f; // seconds since the player last did anything, or the inputs asked what kind of build this is. 837AC0B4
         ScriptObject* foot_steps = nullptr; // SHGame.SHPawnFootStepsManager: the traces of feet
         ScriptObject* lines = nullptr;     // the Engine.LineBatchComponent for lines that stay
         ScriptObject* thoughts = nullptr;  // SHGameAI.SHAIManager, which keeps the artificial intelligence's objects
@@ -286,6 +288,7 @@ namespace Native
         // (AliasSets.Aliases). Of SHGame.SHInputAvatars: the picture for each thing to do (ActionAvatars).
         std::unordered_map<const ScriptObject*, std::vector<std::map<ScriptName, std::vector<ScriptName>>>> named_keys;
         std::unordered_map<const ScriptObject*, std::map<ScriptName, std::u16string>> action_pictures;
+        std::unordered_map<const ScriptObject*, std::shared_ptr<PlayerKeys>> player_keys; // player_keys.h, by OurGameInput.OurPlayerInput
         ScriptObject* followed = nullptr;  // the mark whose place says in which area the player is, if it isn't the player. 837AB3D4
         std::optional<float> map_time; // since the player's map was last brought up to date. 837D7720
         bool levels_change = false; // which levels are wanted may be different from now on, World + 668

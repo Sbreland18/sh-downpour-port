@@ -1,5 +1,7 @@
 #include "input_sets.h"
 
+#include "input_rules.h"
+#include "player_keys.h"
 #include "sequences.h"
 
 #include <algorithm>
@@ -268,15 +270,6 @@ namespace Native
             return wanted;
         }
 
-        // Function 316, 82A448B8: the keys that are held are let go. The original also empties PressedKeysEx, its map of them.
-        void LetGo(ScriptMachine& m, ScriptObject& input)
-        {
-            if (Field<bool>(m, input, u"bIsFlushing"))
-                return;
-            if (Field<ScriptArray>(m, input, u"PressedKeys").count)
-                throw NotWritten("letting go of keys that are held");
-        }
-
         // 82A418A0, as a number from 1; 0 if there is none. The variable has a structure Pointer for it.
         int32_t AliasesNamed(ScriptMachine& m, ScriptObject& aliases, ScriptName name)
         {
@@ -320,9 +313,9 @@ namespace Native
         }
     }
 
-    void RenewInput(ScriptMachine& m, ScriptObject& input)
+    void RenewInput(ScriptMachine& m, EngineState& state, ScriptObject& input)
     {
-        // The original also keeps it from running inside itself; nothing that it calls here comes back.
+        // The original also keeps it from running inside itself; letting go of keys comes back, but does nothing here then.
         if (!Field<bool>(m, input, u"bIsDirty") || Field<bool>(m, input, u"bIsFlushing") || !Field<bool>(m, input, u"bUseOurInputSystem"))
             return;
         Clear(m, input, u"Bindings");
@@ -330,7 +323,7 @@ namespace Native
         if (!layers || !aliases)
             throw ScriptError("a player's input without layers");
         if (LetsGo(m, *layers))
-            LetGo(m, input);
+            LetGoOfKeys(m, state, input);
         int32_t& names = Inside(m, *aliases, u"ActiveAliasSet").Get<int32_t>(u"Dummy");
         if (const int32_t sets = Field<ScriptArray>(m, *aliases, u"AliasSets").count; !names && sets > 0)
             names = sets;
@@ -350,7 +343,7 @@ namespace Native
         return true;
     }
 
-    bool SwitchCommandSet(ScriptMachine& m, ScriptObject& controller, ScriptName name, ScriptName set, bool on, bool at_once)
+    bool SwitchCommandSet(ScriptMachine& m, EngineState& state, ScriptObject& controller, ScriptName name, ScriptName set, bool on, bool at_once)
     {
         ScriptObject* const input = InputOfController(m, controller);
         ScriptObject* const layer = LayerOf(m, input, name);
@@ -379,7 +372,7 @@ namespace Native
                 done = TakeSet(m, *layer, Field<ScriptName>(m, *layer, u"DefaultCommandSetName"));
         }
         if (at_once)
-            RenewInput(m, *input);
+            RenewInput(m, state, *input);
         return done;
     }
 
@@ -398,11 +391,7 @@ namespace Native
             HasChanged(m, layer);
         InsertInArray(ElementOf(m, layer, u"Rules"), rules, rules.count, 1);
         reinterpret_cast<ScriptObject**>(rules.data)[rules.count - 1] = &rule;
-        ScriptObject& usual = *m.DefaultObject(m.World().Refer(rule.type->id.package, rule.type->id.object)); // function 320 of a rule, 82A4A498
-        Field<ScriptObject*>(m, rule, u"Owner") = &layer;
-        Field<uint8_t>(m, rule, u"State") = Field<uint8_t>(m, usual, u"State");
-        Field<uint8_t>(m, rule, u"Result") = Field<uint8_t>(m, usual, u"Result");
-        Field<float>(m, rule, u"ElapsedTime") = Field<float>(m, usual, u"ElapsedTime");
+        StartRule(m, rule, &layer);
         Tell(m, layer, u"RuleAddedDelegates", rule);
     }
 
@@ -420,23 +409,23 @@ namespace Native
         Clear(m, layer, u"Rules");
     }
 
-    void ActivateCommandSetStep(ScriptMachine& m, ScriptObject& op)
+    void ActivateCommandSetStep(ScriptMachine& m, EngineState& state, ScriptObject& op)
     {
         const ScriptArray& targets = Field<ScriptArray>(m, op, u"Targets");
         ScriptObject* controller = targets.count > 0 ? As(m, At(targets, 0), u"OurGameInput.OurInputController") : nullptr;
         const ScriptName layer = Field<ScriptName>(m, op, u"LayerName"), set = Field<ScriptName>(m, op, u"CommandSetName");
         const bool on = Field<ScriptArray>(m, op, u"InputLinks").count > 0 && Steps::HasImpulse(m, op, 0);
-        const bool done = controller && !IsNone(set) && (!on || SwitchInputLayer(m, *controller, layer, true, &op)) && SwitchCommandSet(m, *controller, layer, set, on, false);
+        const bool done = controller && !IsNone(set) && (!on || SwitchInputLayer(m, *controller, layer, true, &op)) && SwitchCommandSet(m, state, *controller, layer, set, on, false);
         Steps::FireNamed(m, op, done ? u"Success" : u"Failed"); // 826D4208
     }
 
-    void RegisterInputSets(ScriptMachine& machine)
+    void RegisterInputSets(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"OurGameInput.OurInputController.ActivateInputLayer", [](NativeCall& call) { // 82A3D608
             call.Return(SwitchInputLayer(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<bool>(1), call.Get<ScriptObject*>(2)));
         });
-        machine.Register(u"OurGameInput.OurInputController.ActivateInputCommandSet", [](NativeCall& call) { // 82A3D718
-            call.Return(SwitchCommandSet(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<ScriptName>(1), call.Get<bool>(2), call.Get<bool>(3)));
+        machine.Register(u"OurGameInput.OurInputController.ActivateInputCommandSet", [&state](NativeCall& call) { // 82A3D718
+            call.Return(SwitchCommandSet(call.machine, state, *call.self, call.Get<ScriptName>(0), call.Get<ScriptName>(1), call.Get<bool>(2), call.Get<bool>(3)));
         });
         machine.Register(u"OurGameInput.OurInputController.GetActiveInputCommandSet", [](NativeCall& call) { // 82A3D8F0
             call.Return(ActiveCommandSet(call.machine, *call.self, call.Get<ScriptName>(0)));

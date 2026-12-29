@@ -374,7 +374,7 @@ namespace Native::Steps
         case 0x82C0B540: // CompareString
             return FireIf(m, op, Folded(Field<std::u16string>(m, op, u"m_StrA")) == Folded(Field<std::u16string>(m, op, u"m_StrB")) ? 0 : 1);
         case 0x82C0EAA0: return SetWeather(m, state, op);
-        case 0x82A46A30: return ActivateCommandSetStep(m, op);
+        case 0x82A46A30: return ActivateCommandSetStep(m, state, op);
         case 0x82C0D638: return StartSpeech(m, state, op);
         case 0x82CDA870: return StartOrders(m, state, op);
         default:
