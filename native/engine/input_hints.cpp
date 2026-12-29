@@ -231,6 +231,45 @@ namespace Native
         Clear(m, input, u"PendingHints");
     }
 
+    ScriptName NamedKeys::With(ScriptMachine& m, ScriptName key) const { return suffix.empty() ? key : m.NameFrom(m.World().Names().Text(key) + u"." + suffix); }
+
+    NamedKeys KeysNamed(ScriptMachine& m, EngineState& state, ScriptObject& input, ScriptName name)
+    {
+        NamedKeys found;
+        std::u16string text = m.World().Names().Text(name);
+        ScriptName set{};
+        if (const size_t at = text.find(u':'); at != std::u16string::npos)
+            set = m.NameFrom(text.substr(0, at)), text = text.substr(at + 1);
+        if (const size_t at = text.find(u'.'); at != std::u16string::npos)
+            found.suffix = text.substr(at + 1), text = text.substr(0, at);
+        found.name = m.NameFrom(text);
+        if (const std::vector<ScriptName>* const keys = KeysOf(m, state, input, found.name, set))
+            found.keys = *keys;
+        return found;
+    }
+
+    ScriptName GamepadKeyOf(ScriptMachine& m, const std::vector<ScriptName>& keys)
+    {
+        const auto one = std::ranges::find_if(keys, [&](ScriptName key) { const std::u16string text = m.World().Names().Text(key); return IsOfGamepad(text) && !BeginsWith(text, { u"sixaxis" }); }); // 82A45C28
+        return one != keys.end() ? *one : keys.empty() ? ScriptName{} : keys[0];
+    }
+
+    std::vector<ScriptName> GamepadKeysFor(ScriptMachine& m, EngineState& state, ScriptObject& input, const std::vector<ScriptName>& names)
+    {
+        std::vector<ScriptName> found;
+        for (const ScriptName one : names)
+        {
+            NamedKeys its = KeysNamed(m, state, input, one);
+            if (its.keys.empty())
+                its.keys = { its.name };
+            for (const ScriptName key : its.keys)
+                if (const ScriptName whole = its.With(m, key); std::ranges::find(found, whole) == found.end())
+                    found.push_back(whole);
+        }
+        std::erase_if(found, [&](ScriptName key) { return !IsOfGamepad(m.World().Names().Text(key)); });
+        return found;
+    }
+
     void UpdateHints(ScriptMachine& m, EngineState& state, ScriptObject& input)
     {
         ScriptObject* const game = GameOf(m, state); // 82AE2C48

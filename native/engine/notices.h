@@ -4,13 +4,24 @@
 
 #include "fields.h"
 
+#include <vector>
+
 namespace Native
 {
     ScriptObject* GameOf(ScriptMachine& m, EngineState& state);  // the running game, if it is of this game's kind
     ScriptObject* Notices(ScriptMachine& m, EngineState& state); // 82AE2C48: of the game; null if it has none
+    void PlayInterfaceSound(ScriptMachine& m, EngineState& state, ScriptObject* cue); // 82C75400: it comes from nowhere
     std::u16string AddressOf(ScriptMachine& m, ScriptObject* resource); // 82A35DB0: under what name the interface finds a picture or a film
 
     std::u16string TextOf(ScriptMachine& m, EngineState& state, ScriptName line); // 82ABC1D8, in the player's language. One of the tips comes in another form for each difficulty.
+
+    // Function 308, 82AE30B8; 304, 82AE3068: it goes when it has its next turn, or at once
+    void HideHud(ScriptMachine& m, EngineState& state, ScriptObject& screen, bool at_once);
+    void ShowHud(ScriptMachine& m, EngineState& state, ScriptObject& screen);
+    void PutHudIntoEffect(ScriptMachine& m, EngineState& state, ScriptObject& screen); // 82AE3138: its film is there or not
+    void SetHudLayout(ScriptMachine& m, ScriptObject& screen, uint8_t layout);                          // 316, 82AE3408
+    void GiveHudActions(ScriptMachine& m, ScriptObject& screen, const std::vector<Members>& actions);   // 336, 82AE37A8: SHGame.GuiScreenSH.GuiAction, of which it shows those with a hint
+    void ClearHudActions(ScriptMachine& m, ScriptObject& screen);                                       // 340, 82AE3880
 
     void ShowFoundThing(ScriptMachine& m, ScriptObject& screen, const std::u16string& text, ScriptObject* picture, float seconds); // function 376, 82AE3D38
     void ShowBriefText(ScriptMachine& m, EngineState& state, ScriptObject& screen, ScriptName line, float seconds);              // function 344, 82AE3960

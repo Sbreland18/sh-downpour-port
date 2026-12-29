@@ -200,6 +200,7 @@ namespace Native
         void UseOwnComponents(ScriptObject& object);
         bool IsInDefaults(uint32_t package, ObjectReference object) const;
         static void Free(ScriptObject& object);
+        uint64_t FlagsOf(const ScriptObject& object);
         const ScriptObject* TemplateFor(DefinitionId cls, const ScriptObject* given);
         void Construct(ScriptObject& object, const ObjectType& type, const ScriptObject* from);
         void SetVariable(ObjectVariable& variable, uint32_t package, const VariableDefinition& definition);

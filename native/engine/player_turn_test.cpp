@@ -59,7 +59,7 @@ namespace
                                       } } });
         cls("WorldInfo", actor, "one: Game ControllerList real: TimeSeconds flag: bPlayersOnly bBegunPlay byte: NetMode");
         cls("GameEngine", root, "things: GamePlayers one: GameViewport flag: HACK_UseTickFrequency"), cls("LocalPlayer", root, "one: Actor"), cls("GameViewportClient", root, "one: GuiManager");
-        words.Structure("OpenScreen", "name: Identifier"), cls("GuiManager", root, "list-OpenScreen: Screens");
+        words.Structure("OpenScreen", "name: Identifier one: Screen byte: CurrentState PendingState real: PendingTime flag: bNeedsInit"), cls("GuiManager", root, "list-OpenScreen: Screens");
         cls("Pawn", actor, "things: ScalarParameterInterpArray one: Controller Mesh CylinderComponent whole: Health HealthMax flag: bSimulateGravity bNeedsBaseTickedFirst real: noise1time noise1loudness noise2time noise2loudness SoundDampening BreathTime Vector: noise1spot noise2spot");
         const int32_t controller = cls("Controller", actor, "one: Pawn NextController real: SightCounter SightCounterInterval MoveTimer flag: bIsPlayer");
         With(m, build, words, "PlayerController", controller, "one: PlayerCamera Player PlayerInput ViewTarget CheatManager flag: bCinematicMode things: Interactions byte: bRun Rotator: TargetViewRotation BlendedTargetViewRotation",

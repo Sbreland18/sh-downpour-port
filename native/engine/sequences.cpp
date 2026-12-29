@@ -1233,6 +1233,22 @@ namespace Native
     }
 
     // 826D63B8 (function 380 of a graph)
+    void Steps::ActivateRemoteEvents(ScriptMachine& m, EngineState& state, ScriptName name)
+    {
+        ScriptObject* const graph = state.levels.empty() || state.levels[0].graphs.empty() ? nullptr : state.levels[0].graphs[0];
+        if (!graph)
+            return;
+        ScriptObject* const root = Root(m, *graph);
+        std::vector<ScriptObject*> events;
+        FindInside(m, root ? *root : *graph, [&](ScriptObject& o) { return Is(m, o, u"Engine.SeqEvent_RemoteEvent"); }, true, events);
+        for (ScriptObject* e : events)
+            if (Field<ScriptName>(m, *e, u"EventName") == name && Field<bool>(m, *e, u"bEnabled"))
+            {
+                ExchangeAll(m, state, *e, false);
+                CheckActivate(m, state, *e, nullptr, nullptr, false, nullptr, false);
+            }
+    }
+
     bool Steps::ActivateEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject& actor) { return Steps::CheckActivate(m, state, event, &actor, nullptr, false, nullptr, false); }
 
     // 826D9860, 826D96F0, 82BFEF70

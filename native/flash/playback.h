@@ -253,6 +253,8 @@ namespace Native::Flash
         std::optional<Value> FindVariable(const std::u16string& way); // one may be there and yet be undefined
         bool SetVariable(const std::u16string& way, const Value& v);
         Value Invoke(const std::u16string& way, std::span<const Value> values);
+        bool Answers(const std::u16string& way); // whether Invoke finds something
+        void Offer(const std::u16string& name, const Value& self, const Value& function); // ExternalInterface.addCallback: goes before what the film has with this name
 
         // How large the picture is on the screen; the stage is fitted into it
         void SetView(float width, float height) { m_view_width = width, m_view_height = height, StageResized(); }
@@ -352,6 +354,7 @@ namespace Native::Flash
         Clip* m_root = nullptr;
         std::array<std::vector<Queued>, kOrders> m_queue;
         std::vector<Timer> m_timers;
+        std::map<std::u16string, std::pair<Value, Value>> m_offered; // see Offer: on whom, and what
         std::map<std::u16string, std::shared_ptr<const Movie>> m_loaded;
         std::map<std::pair<const Movie*, uint16_t>, bool> m_begun; // whose scripts that run once have run
         std::map<const Movie*, bool> m_begun_movies;

@@ -1415,12 +1415,24 @@ namespace Native
                 {
                     uint32_t high, low;
                 };
-                const Words flags = As<Words>(owner.data + owner.type->by_name.at({ m_world.Names().Index(u"ObjectFlags"), 0 })->offset);
+                const auto variable = [&]<typename T>(const ScriptObject& o, const char16_t* what, T) { return As<T>(o.data + o.type->by_name.at({ m_world.Names().Index(what), 0 })->offset); };
+                const Words flags = variable(owner, u"ObjectFlags", Words{});
                 const uint64_t taken = (uint64_t(flags.high) << 32 | flags.low) & kTaken;
                 if (taken & kTemplate)
                     throw NotWritten("a new template with others of its own, of " + Plain(m_program.Path(owner.type->id)));
                 ScriptObject*& one = As<ScriptObject*>(value);
-                one = MakeObject(Use(one)->type->id, &owner, {}, one, taken, &parts);
+                const DefinitionId cls = Use(one)->type->id;
+                // In a default object or a template it is called like the one that it is made from. 8237DA70
+                std::u16string name;
+                for (const ScriptObject* o = &owner; o && o->type && name.empty(); o = variable(*o, u"Outer", static_cast<const ScriptObject*>(nullptr)))
+                    if (constexpr uint32_t kDefaultOrTemplate = 0x600; variable(*o, u"ObjectFlags", Words{}).low & kDefaultOrTemplate)
+                    {
+                        ScriptName its = variable(*one, u"Name", ScriptName{});
+                        if (m_world.Find(owner.path + u"." + m_world.Names().Text(its)))
+                            its = m_world.FreeName(cls, &owner, m_world.Names().Text({ its.index, 0 }));
+                        name = m_world.Names().Text(its);
+                    }
+                one = MakeObject(cls, &owner, name, one, taken, &parts);
             }
             break;
         case VariableType::Interface:

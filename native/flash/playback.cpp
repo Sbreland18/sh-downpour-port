@@ -377,6 +377,8 @@ namespace Native::Flash
             marker(cls);
         if (in_use)
             in_use(marker);
+        for (const auto& [name, one] : m_offered)
+            marker(one.first), marker(one.second);
         for (const Timer& one : m_timers)
         {
             marker(one.function), marker(one.self);
@@ -1284,8 +1286,17 @@ namespace Native::Flash
         m_machine.Set(of, way.substr(dot == std::u16string::npos ? 0 : dot + 1), v);
         return true;
     }
+    void Playback::Offer(const std::u16string& name, const Value& self, const Value& function) { m_offered.insert_or_assign(name, std::pair(self, function)); }
+    bool Playback::Answers(const std::u16string& way) { return m_offered.contains(way) || FindVariable(way); }
     Value Playback::Invoke(const std::u16string& way, std::span<const Value> values)
     {
+        if (const auto offered = m_offered.find(way); offered != m_offered.end())
+        {
+            const auto [self, function] = offered->second;
+            const Value out = m_machine.Run(function, self, values);
+            RunQueue();
+            return out;
+        }
         const size_t dot = way.find_last_of(u'.');
         const Value of = dot == std::u16string::npos ? Value(m_root) : GetVariable(way.substr(0, dot));
         const std::u16string name = way.substr(dot == std::u16string::npos ? 0 : dot + 1);

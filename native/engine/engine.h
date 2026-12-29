@@ -263,6 +263,9 @@ namespace Native
         bool healed = false; // whether the player of the next saved game that is loaded has all of their health, 0x837ABE7C
         std::shared_ptr<InterfaceFilms> films; // those of the interface (interface_films.h), once there are any
         std::function<void(ScriptObject& screen, float seconds)> show_notices; // function 292 of the notices, 82AE2D00: their film shows how they are now, seconds later
+        std::function<void(bool goes_on)> sounds_now;  // the sounds get a turn between two frames, as a screen that pauses the game comes or goes; whether the world goes on
+        int32_t selected_thing = 0;    // 0x837AB420: in the player's bag, by its place
+        int32_t quiet_for_screens = 0;                 // how many screens want the console's own music to be silent. 8373F870
         int32_t texts_on_the_way = 0; // how many of these are still being loaded
         // How the renderer showed a mesh with bones last: with which level of detail, and how large. Without it as if from near by and not at all.
         struct Seen
@@ -288,6 +291,7 @@ namespace Native
         // (AliasSets.Aliases). Of SHGame.SHInputAvatars: the picture for each thing to do (ActionAvatars).
         std::unordered_map<const ScriptObject*, std::vector<std::map<ScriptName, std::vector<ScriptName>>>> named_keys;
         std::unordered_map<const ScriptObject*, std::map<ScriptName, std::u16string>> action_pictures;
+        std::unordered_map<const ScriptObject*, std::map<ScriptName, std::u16string>> key_pictures; // the same for each key (InputAvatars.Avatars)
         std::unordered_map<const ScriptObject*, std::shared_ptr<PlayerKeys>> player_keys; // player_keys.h, by OurGameInput.OurPlayerInput
         ScriptObject* followed = nullptr;  // the mark whose place says in which area the player is, if it isn't the player. 837AB3D4
         std::optional<float> map_time; // since the player's map was last brought up to date. 837D7720

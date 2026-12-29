@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace
 {
@@ -42,7 +43,7 @@ int main()
 
     const int32_t element = m.Add("IntProperty", "Numbers_Element", cls);
     m.Data(element).U32(0), m.PutName(m.Data(element), "None"), m.Data(element).U32(0), m.Data(element).U32(1), m.Data(element).U32(0), m.Data(element).U32(0);
-    std::vector<Member> own{ { "ObjectFlags", "StructProperty", 0, flags_type }, { "Count", "IntProperty" }, { "Label", "StrProperty" }, { "Numbers", "ArrayProperty", 0, element } };
+    std::vector<Member> own{ { "ObjectFlags", "StructProperty", 0, flags_type }, { "Count", "IntProperty" }, { "Label", "StrProperty" }, { "Numbers", "ArrayProperty", 0, element }, { "Outer", "ObjectProperty", 0, cls }, { "Name", "NameProperty" } };
 
     const std::vector<Member> two_ints{ { "A", "IntProperty", kParameter }, { "B", "IntProperty", kParameter }, { "ReturnValue", "IntProperty", kParameter | kResult } };
     std::vector<Member> two_texts = two_ints, compare = two_ints;
@@ -263,7 +264,7 @@ int main()
             if (std::holds_alternative<ClassDefinition>(d.what) || std::holds_alternative<FunctionDefinition>(d.what) || std::holds_alternative<StructureDefinition>(d.what))
                 types += program.Layout(id).size > 0 || program.Variables(id).empty();
         const TypeLayout& class_layout = program.Layout(program.Find(u"Core.Object"));
-        Expect(types >= 20 && class_layout.size == 8 + 4 + 12 + 12 && class_layout.variables.size() == 4, "types laid out as in the original's memory");
+        Expect(types >= 20 && class_layout.size == 8 + 4 + 12 + 12 + 4 + 8 && class_layout.variables.size() == 6, "types laid out as in the original's memory");
         const auto fails = [&](const char16_t* f, int32_t argument) {
             try
             {
@@ -331,6 +332,14 @@ int main()
                "the same in a list, where a place may be empty");
         mark(*own_copy) = 20;
         Expect(mark(inner) == 2, "each has its own values");
+        uint32_t& of_other = reinterpret_cast<uint32_t*>(other.data + other.type->by_name.at(name(u"ObjectFlags"))->offset)[1];
+        for (ScriptObject* const o : { &inner, &listed })
+            value(*o, u"Name", static_cast<ScriptName*>(nullptr)) = name(o->path.c_str());
+        const uint32_t before = std::exchange(of_other, of_other | 0x200); // as in a class's default object
+        ScriptObject& named = *machine.MakeObject(holders, &other, u"Named", &first);
+        of_other = before;
+        Expect(one(named, u"Own")->path == named.path + u".Inner" && of_several(named, 0)->path == named.path + u".Listed", "in a default object it is called like the one that it is made from");
+        Expect(of_several(named, 2)->path.starts_with(named.path + u".Inner_") && !own_copy->path.ends_with(u".Inner"), "with a number if that name is taken, and elsewhere like its class");
         const auto refuses = [&](const ScriptObject& from, ScriptObject* outer, uint64_t flags, const char* why) {
             try
             {

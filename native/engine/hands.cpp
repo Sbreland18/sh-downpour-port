@@ -1356,6 +1356,77 @@ namespace Native
         }
     }
 
+    std::vector<BagThing> ThingsInBag(ScriptMachine& m, EngineState&, ScriptObject& bag)
+    {
+        ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
+        const auto item = [&](int32_t i) -> ScriptObject& { return Needed(m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item"))); };
+        if (!Field<bool>(m, bag, u"m_Sorted"))
+        {
+            Field<bool>(m, bag, u"m_Sorted") = true;
+            struct Kind
+            {
+                const char16_t* name;
+                int32_t rank;
+            };
+            for (int32_t i = 0; i < slots.count; i++)
+            {
+                int32_t& rank = Slot(m, bag, i).Get<int32_t>(u"m_SortVal") = 0;
+                for (const Kind& kind : { Kind{ u"SHGame.SHInventory_Ammo", 3 }, Kind{ u"SHGame.SHInventory_Gadget", 2 }, Kind{ u"SHGame.SHInventory_Medikit", 1 }, Kind{ u"SHGame.SHInventory_Puzzle", 4 } })
+                    if (Is(m, item(i), kind.name))
+                        rank = kind.rank;
+            }
+            struct Row
+            {
+                ScriptObject* item;
+                int32_t amount, rank;
+            };
+            std::vector<Row> rows;
+            for (int32_t i = 0; i < slots.count; i++)
+                rows.push_back({ Slot(m, bag, i).Get<ScriptObject*>(u"m_Item"), Slot(m, bag, i).Get<int32_t>(u"m_Amount"), Slot(m, bag, i).Get<int32_t>(u"m_SortVal") });
+            std::ranges::stable_sort(rows, {}, &Row::rank);
+            for (int32_t i = 0; i < slots.count; i++)
+                Slot(m, bag, i).Get<ScriptObject*>(u"m_Item") = rows[i].item, Slot(m, bag, i).Get<int32_t>(u"m_Amount") = rows[i].amount, Slot(m, bag, i).Get<int32_t>(u"m_SortVal") = rows[i].rank;
+        }
+
+        ScriptObject& person = Owner(m, Part(m, bag, u"m_Controller"));
+        constexpr uint8_t kUseItem = 17; // of an SHInteraction
+        ScriptObject* const use = m.Use(UseOf(m, person));
+        const bool asked = use && Field<uint8_t>(m, *use, u"m_ID") == kUseItem;
+        const auto action = [&](ScriptObject& thing) -> const char16_t* { // 82AF5CF0
+            const int32_t hand = Field<int32_t>(m, thing, u"m_AttachPointIndex");
+            if (Is(m, thing, u"SHGame.SHInventory_Puzzle"))
+                return asked ? u"Use" : nullptr;
+            if (Is(m, thing, u"SHGame.SHInventory_Gadget")) // function 296 says of every one that it can be held
+                return asked ? u"Use" : hand != -1 ? u"Unequip" : u"Equip";
+            if (asked)
+                return nullptr;
+            if (Is(m, thing, u"SHGame.SHInventory_Medikit"))
+                return Field<int32_t>(m, person, u"Health") < Field<int32_t>(m, person, u"HealthMax") ? u"Use" : nullptr;
+            if (Is(m, thing, u"SHGame.SHInventory_Ammo"))
+            {
+                const uint8_t kind = Field<uint8_t>(m, Part(m, thing, u"m_AmmoDef"), u"m_GunType");
+                for (int32_t i = 0; i < slots.count; i++) // 82AF57F8
+                    if (ScriptObject* const gun = WeaponIn(m, &item(i)); gun && Shoots(m, *gun) && Inside(m, SpecOf(m, *gun), u"m_30Fire").Get<uint8_t>(u"m_GunType") == kind)
+                        return u"Reload";
+                return nullptr;
+            }
+            return WeaponIn(m, &thing) && hand == -1 ? u"Equip" : nullptr;
+        };
+        std::vector<BagThing> things;
+        for (int32_t i = 0; i < slots.count; i++)
+        {
+            ScriptObject& thing = item(i);
+            ScriptObject* const weapon = WeaponIn(m, &thing);
+            if (weapon && !Shoots(m, *weapon))
+                continue;
+            const char16_t* const does = action(thing);
+            things.push_back({ i, &Part(m, thing, u"m_Definition"), does ? m.NameFrom(does) : ScriptName{},
+                               weapon ? Field<int32_t>(m, *weapon, u"m_Ammo") : Slot(m, bag, i).Get<int32_t>(u"m_Amount"),
+                               weapon ? Inside(m, SpecOf(m, *weapon), u"m_30Fire").Inside(u"m_XAmmo").Get<int32_t>(u"m_ClipAmmo") : -1 });
+        }
+        return things;
+    }
+
     void GoOnWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands)
     {
         const ScriptArray& kinds = Field<ScriptArray>(m, hands, u"m_Actions");

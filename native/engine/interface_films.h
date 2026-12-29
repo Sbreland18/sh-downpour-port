@@ -47,6 +47,7 @@ namespace Native
         std::unordered_map<const ScriptObject*, std::shared_ptr<InterfaceFilm>> by_player;
         std::unordered_map<const ScriptObject*, std::set<ScriptName>> captured, ignored; // keys: that a player gets without the focus, or leaves to others with it
         std::unordered_map<const ScriptObject*, std::shared_ptr<const Flash::Movie>> movies;
+        std::shared_ptr<const Flash::Movie> letters; // the film with the letters for all others (FontLib in GFxUI.int), when its package is not among the loaded ones
 
         // What the keys of the game are for a film: Flash's number of the key, or a button of the mouse, where 3 and 4 are its wheel
         struct FilmKey { int32_t code = 0, button = -1; bool operator==(const FilmKey&) const = default; };
@@ -76,6 +77,9 @@ namespace Native
     void PauseFilm(EngineState& state, ScriptObject& player, bool paused);                    // function 292
     void SetFilmPriority(ScriptMachine& m, EngineState& state, ScriptObject& player, uint8_t priority);  // function 316
     void ShowFilm(ScriptMachine& m, EngineState& state, ScriptObject& player, bool shown);    // 829A6760
+    void AdvanceFilm(ScriptMachine& m, EngineState& state, ScriptObject& player, float seconds); // 82992620
+    // 82ABD000: a part of a stage of this size as one of the screen, from the upper left to the lower right corner; nothing without a screen
+    std::array<std::array<float, 2>, 2> OnScreen(ScriptMachine& m, EngineState& state, const std::array<float, 4>& edges, float width, float height);
     bool FilmShows(const EngineState& state, const ScriptObject& player);                     // 829A6580 and 829A66F0: it is open and can be seen
     ScriptObject* FocusedPlayer(const EngineState& state, int32_t player);                    // 82988F88
 
