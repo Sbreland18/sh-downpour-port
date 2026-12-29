@@ -52,6 +52,8 @@
 #include "rain.h"
 #include "weather.h"
 #include "map_marks.h"
+#include "notices.h"
+#include "saved_games.h"
 #include "reach.h"
 #include "sequences.h"
 #include "shots.h"
@@ -444,6 +446,8 @@ namespace
                 RunMeshes(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "faces") && mine())
                 RunFaces(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "saves") && mine())
+                RunSaves(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "marks") && mine())
                 RunMarks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sequence") && mine())
@@ -2509,6 +2513,11 @@ namespace
                 static constexpr float kEdges[] = { 0.0f, -0.0f, 1.0f, -1.0f, 0.5f, 2.0f, 1e-5f, 1e9f };
                 const uint32_t kind = Pick(8);
                 const float size = kind < 3 ? 1.0f : kind < 5 ? 10.0f : 5000.0f;
+                if (Pick(12) == 0) // one that lies in the middle between two texts
+                {
+                    As<float>(to) = float(int32_t(Pick(200000)) - 100000) / float(1 << Pick(11));
+                    break;
+                }
                 As<float>(to) = kind == 7 ? kEdges[Pick(8)] : std::uniform_real_distribution<float>(-size, size)(m_random);
                 break;
             }
@@ -2644,10 +2653,15 @@ namespace
                                 t = t->parent;
                             As<ScriptObject*>(block.data + v.offset) = m_world.Refer(t->id.package, t->id.object);
                         }
+                        ScriptObject* const data = DataForSaving(name);
                         if ((name == "SHGame.Door.Save" || name == "SHGame.Door.Load") && Pick(8))
+                        {
                             for (ScriptObject* o : m_defaults)
                                 if (o->type->id == m_program.Find(u"SHGame.DoorSaveData"))
                                     As<ScriptObject*>(block.data + v.offset) = o;
+                        }
+                        else if (data && Pick(12))
+                            As<ScriptObject*>(block.data + v.offset) = data;
                         if (name == "Engine.Actor.Spawn")
                             ChooseToMake(i, v, block.data + v.offset);
                         Export(v, block.data + v.offset + size_t(k) * v.element_size, outer + Guest(v).offset + k * Guest(v).element_size);
@@ -2668,6 +2682,9 @@ namespace
             }
 
             std::vector<Put> puts;
+            const bool is_save = name.starts_with("SHGame.") && name.ends_with(".Save"), saving = round % 2 != 0;
+            if (is_save && round % 5)
+                VarySaved(self, puts);
             if (name.starts_with("SHGame.Door.") && !m_world.IsClassDefault(self) && round % 4)
                 VaryDoor(self, puts);
             if (const std::vector<ScriptObject*> places = name.starts_with("SHGame.SHPickupFactory.") && !m_world.IsClassDefault(self) && round % 4 ? PickupPlaces() : std::vector<ScriptObject*>{}; std::find(places.begin(), places.end(), &self) != places.end())
@@ -2697,13 +2714,21 @@ namespace
             }
 
             const auto native = [&] {
+                if (is_save)
+                {
+                    ScriptObject* const game = Native::GameOf(m_machine, m_engine);
+                    m_engine.map_contents = MapContentsFrom(game ? Native::Field<ScriptObject*>(m_machine, *game, u"MapWorker") : nullptr), m_engine.saving = saving;
+                }
                 PutNatively(puts);
                 if (pushed)
                     m_machine.Call(self, push, push_block.data, nullptr, 2);
                 m_machine.Call(self, f, block.data, result ? result->data : nullptr, left_out);
             };
             const auto original = [&] {
-                PutInOriginal(puts);
+                if (is_save)
+                    PutSavedInOriginal(puts), Write32(kSaving, saving);
+                else
+                    PutInOriginal(puts);
                 const uint32_t failed = pushed ? CallOriginal(self, push, push_outer, push_code, result_at) : 0;
                 return failed ? failed : CallOriginal(self, f, outer, code, result_at);
             };
@@ -2726,7 +2751,7 @@ namespace
             // The original does not set the places of a mesh's new nodes (RunCopies).
             m_unset = name == "Engine.SkeletalMeshComponent.SetAnimTreeTemplate" ? u"Engine.SkeletalMeshComponent.AnimTickWeightsArray" : nullptr;
             const int outcome = Both(name, shown, self, round, why, native, original, results);
-            m_unset = nullptr;
+            m_unset = nullptr, m_engine.saving = false;
             return outcome;
         }
 
@@ -4884,6 +4909,7 @@ namespace
         }
 
 #include "particles_parity.inl"
+#include "saves_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
         void RunLights(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)

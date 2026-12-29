@@ -4,6 +4,7 @@
 #include "things_people.h"
 
 #include "player_turn.h"
+#include "saved_games.h"
 #include "solid_bodies.h"
 #include "solid_world.h"
 
@@ -433,9 +434,71 @@ namespace
             Expect(PutDown(machine, p.state, *h.hands, u"pipe") && Near(vector(*falls[1].what, u"Location"), { own.x + 65.567f, own.y + 65.567f, own.z + 37.437f }, 0.05f) && Field<Rotator>(machine, *falls[1].what, u"Rotation").yaw == 8192 && in(*h.bag, u"m_Hidden") == &axe && slots(h) == 0, "or before the person");
         }
 
+        // ---- What a saved game says of what lies there ----
+
+        void Saving()
+        {
+            Holder h = holder();
+            Person& p = world_of(h);
+            surroundings(p), RegisterSavedGames(machine, p.state);
+            ScriptObject &axe = found_thing(u"axe"), &one = *LayOut(machine, p.state, *p.person, axe, { 200, 0, 60 }, { 0, 5000, 0 }, false), &data = make(u"SHGame.SHPickupSaveData");
+            real(*in(axe, u"m_Mesh"), u"CachedMaxDrawDistance") = 900;
+            const auto save = [&](ScriptObject& what, ScriptObject& to, bool game) { p.state.saving = game, machine.Tell(what, u"Save", &to); };
+            save(one, data, true);
+            Expect(Near(vector(data, u"m_Location"), { 200, 0, 60 }, 0.01f) && std::abs(Field<Rotator>(machine, data, u"m_Rotation").yaw - 5000) < 2 && real(data, u"m_MaxDrawDist") == 900 && !yes(data, u"m_PhysActive") && !yes(one, u"m_LevelRemoved"), "where it lies, and from how far it is seen");
+            Expect(Inside(machine, data, u"m_ItemData").Get<ScriptObject*>(u"m_Class") == kind(u"SHGame.SHInventory_Weapon") && Inside(machine, data, u"m_ItemData").Get<int32_t>(u"m_Flags") == 8, "and what it is");
+            save(one, data, false);
+            Expect(yes(one, u"m_LevelRemoved"), "its level goes");
+
+            ScriptObject &place = make(u"SHGame.SHPickupFactory"), &of_place = make(u"SHGame.SHPickupFactorySaveData");
+            const auto state = [&](uint8_t how, uint8_t now, ScriptObject* what) {
+                byte(place, u"m_SpawnType") = how, byte(place, u"m_State") = now, in(place, u"m_Pickup") = what;
+                return save(place, of_place, true), count(of_place, u"m_State");
+            };
+            yes(place, u"m_Enabled") = true;
+            Expect(state(1, 3, nullptr) == 5 && state(0, 3, nullptr) == 3 && state(1, 2, nullptr) == 2 && yes(of_place, u"m_Enabled") && vector(of_place, u"m_PickupLoc") == Vector{}, "a place whose thing is gone is empty");
+            Expect(state(1, 3, &one) == 3 && Near(vector(of_place, u"m_PickupLoc"), { 200, 0, 60 }, 0.01f) && Field<Rotator>(machine, of_place, u"m_PickupRot").yaw == 5000 && in(place, u"m_Pickup") == &one && !yes(one, u"bDeleteMe"), "or has it");
+            save(place, of_place, false);
+            Expect(yes(one, u"bDeleteMe") && !in(place, u"m_Pickup") && byte(place, u"m_State") == 3, "which goes with it");
+            Expect(state(1, 3, &one) == 5 && !in(place, u"m_Pickup"), "for good");
+            state(0, 3, &one), save(place, of_place, false);
+            Expect(in(place, u"m_Pickup") == &one, "what is gone is not taken away again");
+        }
+
         // ---- An actor goes where its body falls ----
 
         auto body_of(Person& p, ScriptObject& mesh, int32_t i) { return BodyOf(machine, p.state, slot_of(*in(mesh, u"PhysicsAssetInstance"), u"Bodies", i)); }
+
+        // By the first body, which is 50 beside the middle of the mesh
+        void SavingBodies(Person& p, ScriptObject& one, ScriptObject& mesh)
+        {
+            SolidWorld& solid = p.state.solid->world;
+            const SolidWorld::Id id = body_of(p, mesh, 0);
+            ScriptObject &data = make(u"SHGame.SHPickupSaveData"), &place = make(u"SHGame.SHPickupFactory"), &of_place = make(u"SHGame.SHPickupFactorySaveData"), &item = *in(one, u"m_Item");
+            RegisterSavedGames(machine, p.state), p.state.saving = true;
+            const uint8_t before = std::exchange(byte(one, u"Physics"), uint8_t(10));
+            ScriptObject* const had = std::exchange(in(item, u"m_Mesh"), &mesh);
+            const auto saved = [&] { return machine.Tell(one, u"Save", &data), vector(data, u"m_Location"); };
+            solid.Put(id, Matrix::FromRotationAndOrigin({ 0, 16384, 0 }, { 500, 600, 700 })), solid.Wake(id, true);
+            Expect(Near(saved(), { 550, 600, 700 }, 0.05f) && std::abs(Field<Rotator>(machine, data, u"m_Rotation").yaw - 16384) < 2 && yes(data, u"m_PhysActive"), "what falls is where its body has it");
+            in(place, u"m_Pickup") = &one, byte(place, u"m_State") = 3, machine.Tell(place, u"Save", &of_place);
+            Expect(Near(vector(of_place, u"m_PickupLoc"), { 550, 600, 700 }, 0.05f) && std::abs(Field<Rotator>(machine, of_place, u"m_PickupRot").yaw - 16384) < 2, "also for the place that it comes from");
+            ScriptArray &setups = list(*in(mesh, u"PhysicsAsset"), u"BodySetup"), &bodies = list(*in(mesh, u"PhysicsAssetInstance"), u"Bodies");
+            for (ScriptArray* const none : { &setups, &bodies })
+            {
+                const int32_t count_ = std::exchange(none->count, 0);
+                Expect(fails([&] { saved(); }, "without a body"), "it has one"), none->count = count_;
+            }
+            ScriptName& bone = named(*slot_of(*in(mesh, u"PhysicsAsset"), u"BodySetup"), u"BoneName");
+            const ScriptName own = std::exchange(bone, name(u"nowhere"));
+            Expect(fails([&] { saved(); }, "a bone that is not there"), "for one of its bones"), bone = own;
+            ScriptObject*& first = slot_of(*in(mesh, u"PhysicsAssetInstance"), u"Bodies");
+            ScriptObject* const real_one = std::exchange(first, &make(u"Engine.RB_BodyInstance"));
+            Expect(fails([&] { saved(); }, "that is not there"), "in the world"), first = real_one;
+            byte(one, u"Physics") = 0;
+            Expect(Near(saved(), vector(one, u"Location"), 0.05f), "what lies still is where it was put");
+            byte(one, u"Physics") = before, in(item, u"m_Mesh") = had, p.state.saving = false;
+        }
 
         void Follows(Person& p, ScriptObject& one, ScriptObject& mesh)
         {
@@ -798,7 +861,7 @@ namespace
             machine.Tell(bones, u"SetAllBodiesFixed", false);
             Expect(all_held && solid().IsFree(id(0)) && solid().IsFree(id(1)), "scripts hold them");
             ResizeArray(ElementOf(machine, one, u"Components"), list(one, u"Components"), 1), in(mesh, u"LightEnvironment") = nullptr; // light is tested elsewhere
-            Follows(p, one, mesh), Pulls(p, one, mesh), Pushes(p, mesh), EachFrame(p, one, mesh);
+            SavingBodies(p, one, mesh), Follows(p, one, mesh), Pulls(p, one, mesh), Pushes(p, mesh), EachFrame(p, one, mesh);
             put(bones, u"Constraints", &make(u"Engine.RB_ConstraintInstance")), machine.Tell(bones, u"SetAllBodiesFixed", true);
             const bool tied = !solid().IsFree(id(0));
             machine.Tell(bones, u"SetAllBodiesFixed", false);
@@ -892,7 +955,7 @@ namespace
 
         void Run()
         {
-            Room(), Around(), Laying(), Falling(), Taking(), Dropping(), PuttingDown(), Natives();
+            Room(), Around(), Laying(), Falling(), Taking(), Dropping(), PuttingDown(), Natives(), Saving();
             try // without the library for solid bodies
             {
                 Solid();

@@ -326,7 +326,8 @@ namespace Native
     // settings_functions.cpp
     void RegisterSettingsFunctions(ScriptMachine& machine); // RegisterObjectFunctions calls it
     // A value as the settings files have it; `inside` a structure or list texts and names are quoted, and nothing stands for an empty one.
-    std::u16string ValueText(ScriptMachine& machine, const ObjectVariable& variable, const std::byte* value, bool inside);
+    // With a `usual` value, only what is different in the members of structures (saved games have it like that).
+    std::u16string ValueText(ScriptMachine& machine, const ObjectVariable& variable, const std::byte* value, bool inside, const std::byte* usual = nullptr);
     void SaveSettings(ScriptMachine& machine, ScriptObject& object);
 
     // The original's conversions to text and back.

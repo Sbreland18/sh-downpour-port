@@ -12,6 +12,24 @@
 namespace Native
 {
     using namespace Steps;
+
+    std::vector<ScriptObject*> SetsForItem(ScriptMachine& m, ScriptObject& cache, const std::u16string& name)
+    {
+        std::vector<ScriptObject*> found;
+        const ScriptArray& known = Field<ScriptArray>(m, cache, u"m_ItemRecords");
+        for (int32_t i = 0; i < known.count; i++)
+        {
+            const Members one = InList(m, cache, u"m_ItemRecords", known, i);
+            if (Folded(one.Get<std::u16string>(u"m_ItemID")) != Folded(name))
+                continue;
+            const ScriptArray& sets = one.Get<ScriptArray>(u"m_AnimSets");
+            for (int32_t k = 0; k < sets.count; k++)
+                if (ScriptObject* const set = At(sets, k); set && std::ranges::find(found, set) == found.end())
+                    found.push_back(set);
+            break;
+        }
+        return found; // (the original writes to its log that the player has none for this one)
+    }
     namespace
     {
         constexpr uint32_t kOtherWeapon = 64, kAdditions = 1024; // what a state may forbid
@@ -27,22 +45,10 @@ namespace Native
             Append(m, mesh, u"AnimSets", set);
         }
 
-        // 82BF5DA8: what the player's own cache holds for a thing with this name
         void AddCached(ScriptMachine& m, ScriptObject& cache, ScriptObject& mesh, const std::u16string& name)
         {
-            const ScriptArray& known = Field<ScriptArray>(m, cache, u"m_ItemRecords");
-            for (int32_t i = 0; i < known.count; i++)
-            {
-                const Members one = InList(m, cache, u"m_ItemRecords", known, i);
-                if (Folded(one.Get<std::u16string>(u"m_ItemID")) != Folded(name))
-                    continue;
-                const ScriptArray& sets = one.Get<ScriptArray>(u"m_AnimSets");
-                for (int32_t k = 0; k < sets.count; k++)
-                    if (ScriptObject* set = At(sets, k))
-                        AddOnce(m, mesh, set);
-                return;
-            }
-            // (the original writes to its log that the player has none for this one)
+            for (ScriptObject* const set : SetsForItem(m, cache, name))
+                AddOnce(m, mesh, set);
         }
 
         // Function 328 of each node that is ticked: what it plays comes from the new sets.

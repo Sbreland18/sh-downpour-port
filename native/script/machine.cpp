@@ -1720,13 +1720,13 @@ namespace Native
         }
         case 0x53: give(format("%i", value(int32_t(0)))); return;
         case 0x54: give(std::u16string(value(false) ? u"True" : u"False")); return;
-        case 0x55: give(format("%.4f", double(value(0.0f)))); return;
+        case 0x55: give(format("%s", DecimalText(double(value(0.0f)), 4).c_str())); return;
         case 0x56: give(NameOf(value(static_cast<ScriptObject*>(nullptr)))); return;
         case 0x57: give(m_world.Names().Text(value(ScriptName{}))); return;
         case 0x58:
         {
             const Vector v = value(Vector{});
-            give(format("%.2f,%.2f,%.2f", double(v.x), double(v.y), double(v.z)));
+            give(format("%s,%s,%s", DecimalText(v.x, 2).c_str(), DecimalText(v.y, 2).c_str(), DecimalText(v.z, 2).c_str()));
             return;
         }
         case 0x59:

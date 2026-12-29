@@ -147,6 +147,11 @@ int main()
                    !read(o, u"Kind", u"Plain'Core.Plain'") && !read(o, u"Kind", u"Core.Default__Plain"),
                "objects that are there, and those that are not");
 
+        // Only what is not as usual
+        const auto unusual = [&](const char16_t* n) { return ValueText(machine, variable(o, n), o.data + variable(o, n).offset, false, defaults.data + variable(defaults, n).offset); };
+        read(o, u"Block", u"(Amount=1,Note=\"other\",Tag=Lamp)"), read(o, u"Blocks", u"((Note=\"x\"),(Amount=4),(Amount=9))");
+        Expect(unusual(u"Block") == u"(Note=\"other\")" && unusual(u"Blocks") == u"(,(Amount=4),)" && unusual(u"List") == u"(3,1,2)", "structures as text, without what is as usual");
+
         // Saving: the child's own section, and the shared variable in the parent's.
         read(o, u"Shared", u"6"), read(o, u"List", u"(8,9)"), read(o, u"Text", u"new");
         call(o, u"SaveConfig");
