@@ -50,6 +50,7 @@ add_library(DownpourNative STATIC
     engine/mesh_checks.cpp
     engine/world_checks.cpp
     engine/placing.cpp
+    flash/movie_reader.cpp flash/playback.cpp flash/playback_classes.cpp flash/script.cpp flash/script_language.cpp flash/text_fields.cpp
     package/package.cpp
     package/settings_files.cpp
     script/definitions.cpp
@@ -63,7 +64,7 @@ add_library(DownpourNative STATIC
     script/value_text.cpp
     "${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.cpp" # host code without guest dependencies
 )
-target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/engine" "${CMAKE_CURRENT_SOURCE_DIR}/package"
+target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/engine" "${CMAKE_CURRENT_SOURCE_DIR}/flash" "${CMAKE_CURRENT_SOURCE_DIR}/package"
                                                  "${CMAKE_CURRENT_SOURCE_DIR}/script")
 # The decoder's header alone, not the folder with the kernel shims.
 configure_file("${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.h" "${CMAKE_CURRENT_BINARY_DIR}/include/lzx_decoder.h" COPYONLY)
@@ -114,6 +115,9 @@ add_test(NAME native_level_start COMMAND NativeLevelStartTest)
 add_executable(NativeSequencesTest engine/sequences_test.cpp)
 target_link_libraries(NativeSequencesTest PRIVATE DownpourNative)
 add_test(NAME native_sequences COMMAND NativeSequencesTest)
+add_executable(NativePlaybackTest flash/playback_test.cpp)
+target_link_libraries(NativePlaybackTest PRIVATE DownpourNative)
+add_test(NAME native_playback COMMAND NativePlaybackTest)
 add_executable(NativeFilmsTest engine/films_test.cpp)
 target_link_libraries(NativeFilmsTest PRIVATE DownpourNative)
 add_test(NAME native_films COMMAND NativeFilmsTest)
