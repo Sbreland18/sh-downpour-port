@@ -31,13 +31,6 @@ namespace Native
         ScriptObject& Needed(ScriptObject* o) { return o ? *o : throw ScriptError("a saved game needs something that is not there"); }
         ScriptObject& Part(ScriptMachine& m, ScriptObject& o, const char16_t* name) { return Needed(m.Use(Field<ScriptObject*>(m, o, name))); }
 
-        std::u16string PackageOf(ScriptMachine& m, const ScriptObject* o) // the name of what is around it and all else
-        {
-            if (!o)
-                return {};
-            const std::u16string path = PathOf(m, o);
-            return path.substr(0, path.find_first_of(u".:"));
-        }
         std::u16string NameText(ScriptMachine& m, ScriptName name) { return m.World().Names().Text(name); }
 
         // One more at the end of a list
@@ -397,29 +390,6 @@ namespace Native
 
         // ---- The files ----
 
-        // 82A03838: the variables of an object, its own first, then its parents', as text. Those with objects are left out, and texts and
-        // structures that are as in the class.
-        void WriteVariables(ScriptMachine& m, ScriptObject& object, SaveWriter& out)
-        {
-            // What is usual itself has nothing to be compared with
-            const std::byte* const usual = m.World().IsClassDefault(object) ? nullptr : Needed(m.DefaultObject(Persons::ClassObject(m, m.Use(&object)->type->id))).data;
-            const size_t start = out.Place();
-            int32_t count = 0;
-            out.Int(0);
-            for (const ObjectType* type = object.type; type && m.Program().Path(type->id) != u"Core.Object"; type = type->parent)
-                for (const ObjectVariable& v : type->variables)
-                {
-                    const std::byte *value = object.data + v.offset, *other = usual ? usual + v.offset : nullptr;
-                    if (v.type == VariableType::Object || v.type == VariableType::Class || v.type == VariableType::Component)
-                        continue;
-                    if ((v.type == VariableType::String || v.type == VariableType::Structure) && other && EqualValues(v, value, other))
-                        continue;
-                    out.Text(NameText(m, v.name)), out.Byte(0);
-                    out.Text(v.type == VariableType::Bool ? *reinterpret_cast<const bool*>(value) ? u"1" : u"0" : ValueText(m, v, value, false, other));
-                    count++;
-                }
-            out.Change(start, count);
-        }
 
         Members Entry(ScriptMachine& m, ScriptObject& saves, int32_t i) { return InList(m, saves, u"RegistredEntries", Field<ScriptArray>(m, saves, u"RegistredEntries"), i); }
         int32_t Entries(ScriptMachine& m, ScriptObject& saves) { return Field<ScriptArray>(m, saves, u"RegistredEntries").count; }
@@ -475,6 +445,38 @@ namespace Native
             out.Int(turn.pitch), out.Int(turn.yaw), out.Int(turn.roll);
             return true;
         }
+    }
+
+    std::u16string PackageOf(ScriptMachine& m, const ScriptObject* o)
+    {
+        if (!o)
+            return {};
+        const std::u16string path = PathOf(m, o);
+        return path.substr(0, path.find_first_of(u".:"));
+    }
+
+    // 82A03838: the variables of an object, its own first, then its parents', as text. Those with objects are left out, and texts and
+    // structures that are as in the class.
+    void WriteVariables(ScriptMachine& m, ScriptObject& object, SaveWriter& out)
+    {
+        // What is usual itself has nothing to be compared with
+        const std::byte* const usual = m.World().IsClassDefault(object) ? nullptr : Needed(m.DefaultObject(Persons::ClassObject(m, m.Use(&object)->type->id))).data;
+        const size_t start = out.Place();
+        int32_t count = 0;
+        out.Int(0);
+        for (const ObjectType* type = object.type; type && m.Program().Path(type->id) != u"Core.Object"; type = type->parent)
+            for (const ObjectVariable& v : type->variables)
+            {
+                const std::byte *value = object.data + v.offset, *other = usual ? usual + v.offset : nullptr;
+                if (v.type == VariableType::Object || v.type == VariableType::Class || v.type == VariableType::Component)
+                    continue;
+                if ((v.type == VariableType::String || v.type == VariableType::Structure) && other && EqualValues(v, value, other))
+                    continue;
+                out.Text(NameText(m, v.name)), out.Byte(0);
+                out.Text(v.type == VariableType::Bool ? *reinterpret_cast<const bool*>(value) ? u"1" : u"0" : ValueText(m, v, value, false, other));
+                count++;
+            }
+        out.Change(start, count);
     }
 
     void SaveWriter::Int(int32_t value)

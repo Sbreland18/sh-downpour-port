@@ -2,12 +2,14 @@
 
 #include "array_growth.h"
 #include "scalar_math.h"
+#include "sha1.h"
 #include "text.h"
 #include "vector_math.h"
 
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <string>
 
 namespace
 {
@@ -33,6 +35,17 @@ int main()
     Expect(decimal(1.0 / 3 * 1e18, 1, "333333333333333310.0"), "17 digits are known, and the others are zero");
     const char16_t* text = u"aabab";
     Expect(FindText(text, u"ab") == text + 1 && FindText(text, u"") == text && !FindText(text, u"bb"), "text search");
+
+    // The examples of FIPS 180, and lengths around the end of a block
+    const auto sum = [](const std::string& what) {
+        std::string digits;
+        for (const std::byte b : Sha1(std::as_bytes(std::span(what))))
+            for (const int half : { int(b) >> 4, int(b) & 15 })
+                digits += "0123456789abcdef"[half];
+        return digits;
+    };
+    Expect(sum("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709" && sum("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d" && sum("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "84983e441c3bd26ebaae4aa1f95129e5e54670f1", "SHA-1");
+    Expect(sum(std::string(55, 'a')) == "c1c8bbdc22796e28c0e15163d20899b65621d65a" && sum(std::string(56, 'a')) == "c2db330f6083854c99d4b5bfb6e8f29f201be699" && sum(std::string(63, 'a')) == "03f09f5b158a7a8cdad920bddc29b81c18a551f5" && sum(std::string(64, 'a')) == "0098ba824b5c16427bd7a1122a5a442a25ec644d" && sum(std::string(119, 'a')) == "ee971065aaa017e0632a8ca6c77bb3bf8b1dfc56" && sum(std::string(120, 'a')) == "f34c1488385346a55709ba056ddd08280dd4c6d6" && sum(std::string(1000, 'a')) == "291e9a6c66994949b57ba5e650361e98fc36b1ba", "of any length");
 
     double worst = 0;
     for (int i = -4000; i <= 4000; i++)

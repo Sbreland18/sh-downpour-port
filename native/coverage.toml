@@ -622,7 +622,7 @@ functions = [
 [[subsystem]]
 name = "Things that stay found, and the player's settings"
 state = "partial"
-# Not yet: a setting that was a text, and writing them where the console keeps them (OnlineSubsystemLive.WriteProfileSettings, 829DE898).
+# Not yet: settings with long numbers, and texts for those with named values. The console's own way to store them (82D3B140) is not needed: the PC side keeps them.
 files = ["engine/collectibles.cpp", "engine/player_settings.cpp", "engine/notices.cpp"]
 test = "native_diary"
 functions = [
@@ -631,6 +631,7 @@ functions = [
     "82B68228", "82B6A560", # what the settings keep of that, and having them stored
     "828FDE30", "828FDFA0", "828FD1F0", "828FD110", "82344120", "82A5A608", "82A5A670", "82A0E938", "82A12E60", # one setting changes
     "82AE3D38", # a thing that is found, on the screen
+    "829DE898", "829EC090", "82958B60", "828FEC60", "828FD790", # texts, and storing them
 ]
 
 [[subsystem]]
@@ -3809,7 +3810,7 @@ functions = [
 [[subsystem]]
 name = "Saved games: what things say, and the files"
 state = "partial"
-# Not yet: the step that saves, the names and the list of the files, and loading them.
+# Not yet: loading them. Whole saved games are in the next part.
 files = ["engine/saved_games.cpp"]
 test = "native_saved_games"
 functions = [
@@ -3821,4 +3822,18 @@ functions = [
     "82C34A78", "82C36740", "82C3A400", "82C3A410", "82C3D1D0", "82C3FB40", "82C4B528", "82C55AD8",
     "82C595B0", "82C5A648", "82C5AA70", "82C5E800", "82C5EC08", "82C5ED70", "82C5F000", "82C5F348",
     "82C61160", "82C62A70", "82C66568", "82C729D8",
+]
+
+[[subsystem]]
+name = "Saving a whole game"
+state = "partial"
+# Not yet: the player's own saved games from the menu (their list is written), dialogs about missing room, and loading.
+files = ["engine/saving.cpp", "core/sha1.cpp"]
+test = "native_saving"
+functions = [
+    "8230CBA8", "8230CD50", "8275E410", "82A01F50", "82A64CB0", "82AE3F20", "82AE3F88", "82B64BA8",
+    "82B64D10", "82B651C8", "82B65428", "82B656F8", "82B65938", "82B68788", "82B96E78", "82C0CED0",
+    "82C53568", "82C55E00", "82C55FD0", "82C567B8", "82C57770", "82C5A0A0", "82C5BC50", "82C5C6F8",
+    "82C5CED8", "82C5D6F8", "82C5D840", "82C5D8F0", "82C5DCE0", "82C5DE30", "82C65070", "82C653D8",
+    "82C65490", "82C65E18", "82C65EF0",
 ]

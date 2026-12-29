@@ -4,7 +4,7 @@ add_library(DownpourNative STATIC
     core/array_growth.cpp
     core/light_waves.cpp
     core/scalar_math.cpp
-    core/text.cpp
+    core/sha1.cpp core/text.cpp
     core/vector_math.cpp
     engine/actor_collision.cpp
     engine/actor_physics.cpp
@@ -40,7 +40,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/conditions.cpp engine/saved_games.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/conditions.cpp engine/saved_games.cpp engine/saving.cpp
     engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/root_motion.cpp engine/mesh_places.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -184,6 +184,9 @@ add_test(NAME native_minds COMMAND NativeMindsTest)
 add_executable(NativeSavedGamesTest engine/saved_games_test.cpp)
 target_link_libraries(NativeSavedGamesTest PRIVATE DownpourNative)
 add_test(NAME native_saved_games COMMAND NativeSavedGamesTest)
+add_executable(NativeSavingTest engine/saving_test.cpp)
+target_link_libraries(NativeSavingTest PRIVATE DownpourNative)
+add_test(NAME native_saving COMMAND NativeSavingTest)
 add_executable(NativeMeshChecksTest engine/mesh_checks_test.cpp)
 target_link_libraries(NativeMeshChecksTest PRIVATE DownpourNative)
 add_test(NAME native_mesh_checks COMMAND NativeMeshChecksTest)

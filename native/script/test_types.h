@@ -34,6 +34,8 @@ namespace TestPackage
             b.U32(0), m.PutName(b, "None"), b.U32(0), b.U32(1), b.U32(uint32_t(flags >> 32)), b.U32(uint32_t(flags));
             if (detail || std::strcmp(kind, "ByteProperty") == 0)
                 b.U32(uint32_t(detail));
+            if (std::strcmp(kind, "DelegateProperty") == 0) // its function, and where that was declared
+                b.U32(0), b.U32(0);
             return { name, "ArrayProperty", 0, object };
         }
         Member Bytes_(const char* name) { return List(name, "ByteProperty"); }
