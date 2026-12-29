@@ -97,6 +97,16 @@ namespace Native
             }
         }
 
+        // 82AED3D8
+        std::optional<Members> InfoOf(ScriptMachine& m, ScriptObject& clouds, ScriptName name)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, clouds, u"Clouds");
+            for (int32_t i = 0; i < all.count && name != ScriptName{}; i++)
+                if (const Members info = InList(m, clouds, u"Clouds", all, i); info.Get<ScriptName>(u"Name") == name)
+                    return info;
+            return std::nullopt;
+        }
+
         // The game itself, if it is this one's kind. Objects ask it to call them when it ends.
         ScriptObject* Game(ScriptMachine& m, const EngineState& state)
         {
@@ -134,6 +144,79 @@ namespace Native
             return;
         CopyValue(kind, now.Data(), wanted.Data());
         actual.Get<Vector>(u"Position") = middle, first = false;
+    }
+
+    void AddCloud(ScriptMachine& m, EngineState& state, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to)
+    {
+        if (name == ScriptName{})
+            return;
+        ScriptArray& all = Field<ScriptArray>(m, clouds, u"Clouds");
+        for (int32_t i = 0; i < all.count; i++)
+            if (InList(m, clouds, u"Clouds", all, i).Get<ScriptName>(u"Name") == name)
+            {
+                TakeOut(m, state, clouds, CloudNamed(m, clouds, name)); // 82AED608
+                RemoveFromArray(ElementOf(m, clouds, u"Clouds"), all, i, 1);
+                break;
+            }
+        const DefinitionId cls = m.Program().Find(u"SHGame.PreUICloudComponent");
+        const std::u16string text = m.World().Names().Text(name);
+        ScriptObject* cloud = m.World().Find(clouds.path + u"." + text);
+        if (cloud) // in the place of an earlier one
+            m.MakeAgain(*m.Use(cloud), *m.DefaultObject(m.World().Refer(cls.package, cls.object)));
+        else
+            cloud = m.MakeObject(cls, &clouds, text, nullptr);
+        if (std::find(state.drawn_before_interface.begin(), state.drawn_before_interface.end(), cloud) == state.drawn_before_interface.end())
+            state.drawn_before_interface.push_back(cloud); // 82C6C5C0
+        Append(m, clouds, u"CloudComponents", cloud);
+        // Function 340, 82C3FD20
+        const auto data = [&](const char16_t* which) { return Members(m, *VariableOf(m, *cloud->type, which).structure, cloud->data + VariableOf(m, *cloud->type, which).offset); };
+        const Members actual = data(u"ActualData");
+        actual.Get<Vector>(u"Position") = actual.Get<Vector>(u"Scale") = data(u"DesiredState").Get<Vector>(u"Position") = Field<Vector>(m, *cloud, u"LastMoveVector") = {};
+        actual.Get<float>(u"Intensity") = 0.0f, actual.Get<float>(u"Interp") = 1.0f, Field<float>(m, *cloud, u"LastUpdateTime") = 0.0f;
+        Field<float>(m, *cloud, u"StartTime") = Field<float>(m, *WorldInfo(state), u"RealTimeSeconds");
+        ScriptObject* const paint = m.MakeObject(m.Program().Find(u"Engine.MaterialInstanceConstant"), cloud, {}, nullptr);
+        Field<ScriptObject*>(m, *paint, u"Parent") = Field<ScriptObject*>(m, *cloud, u"CloudMatInst"), Field<ScriptObject*>(m, *cloud, u"UniqueCloudMat") = paint;
+
+        InsertInArray(ElementOf(m, clouds, u"Clouds"), all, all.count, 1);
+        const Members info = InList(m, clouds, u"Clouds", all, all.count - 1);
+        info.Get<ScriptName>(u"Name") = name, info.Get<CloudPlace>(u"TopLeft") = from, info.Get<CloudPlace>(u"BottomRight") = to, info.Get<uint8_t>(u"State") = 0, info.Get<bool>(u"bVisible") = true;
+        Show(m, state, clouds, info, 0.0f);
+    }
+
+    bool ChangeCloud(ScriptMachine& m, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to, float strength, float time)
+    {
+        const auto info = InfoOf(m, clouds, name);
+        if (!info || info->Get<uint8_t>(u"State") == kLeaves)
+            return false;
+        info->Get<CloudPlace>(u"TopLeft") = from, info->Get<CloudPlace>(u"BottomRight") = to;
+        info->Get<float>(u"Intensity") = strength < 0.0f ? Field<float>(m, clouds, u"DefaultIntensity") : strength;
+        info->Get<float>(u"TransitionTime") = time < 0.0f ? Field<float>(m, clouds, u"DefaultTransitionTime") : time;
+        info->Get<float>(u"UpdateTime") = 0.0f, info->Get<uint8_t>(u"State") = kAsked;
+        return true;
+    }
+
+    void ReleaseCloud(ScriptMachine& m, const EngineState& state, ScriptObject& clouds, ScriptName name)
+    {
+        const auto info = InfoOf(m, clouds, name);
+        if (!info)
+            return;
+        float& time = info->Get<float>(u"TransitionTime") = 0.0f;
+        Show(m, state, clouds, *info, 0.0f);
+        const float usual = Field<float>(m, clouds, u"DefaultTransitionTime");
+        info->Get<uint8_t>(u"State") = kLeaves, info->Get<float>(u"UpdateTime") = usual - time >= 0.0f ? usual : time;
+    }
+
+    void ShowCloud(ScriptMachine& m, ScriptObject& clouds, ScriptName name, bool shown)
+    {
+        const auto info = InfoOf(m, clouds, name);
+        if (!info)
+            return;
+        uint8_t& turn = info->Get<uint8_t>(u"State");
+        if (turn == kLeaves || info->Get<bool>(u"bVisible") == shown)
+            return;
+        if (turn == kShown)
+            info->Get<float>(u"TransitionTime") = 0.3f, info->Get<float>(u"UpdateTime") = 0.0f;
+        turn = kAsked, info->Get<bool>(u"bVisible") = shown;
     }
 
     bool AskToBeCleaned(ScriptMachine& m, const EngineState& state, ScriptObject& who)

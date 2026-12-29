@@ -4022,8 +4022,9 @@ state = "verified"
 files = ["engine/screen_clouds.cpp"]
 test = "native_screen_clouds"
 functions = [
-    "826E7DC8", "82A077F0", "82AE04E0", "82AED440", "82AED530", "82AED608", "82AED6E8", "82AED7A8", "82AED900", "82C402E8",
-    "82C40308", "82C40468", "82C40488", "82C40788", "82C6C638",
+    "826E7DC8", "82A077F0", "82AE04E0", "82AED220", "82AED298", "82AED358", "82AED3D8", "82AED440", "82AED530", "82AED608",
+    "82AED6E8", "82AED7A8", "82AED900", "82AF7510", "82C3FD20", "82C402E8", "82C40308", "82C40468", "82C40488", "82C40788",
+    "82C6C5C0", "82C6C638",
 ]
 
 [[subsystem]]
@@ -4064,4 +4065,21 @@ test = "native_player_turn"
 functions = [
     "82B88E80", "82BF9750", "82BF9770", "82BF9830", "82C258E8", "82C25B58", "82C25C80", "82C25D18", "82C25D20", "82C25D28",
     "82C25D30", "82C25D60",
+]
+
+[[subsystem]]
+name = "Opening and closing the films of the interface"
+state = "verified"
+# Partly, and not counted: what a film asks of scripts (82982378), making its player (8298F208), parts that say they are there (8298F448), what follows a frame (829926A0).
+# Not yet: keys for films (82A37ED0 onwards), variables of a film (82975AB0 onwards), pictures from elsewhere, the game's bound data (8297DF40), sounds of
+# parts, commands (82982048), and what the screen after the player's death does (82AECCA8).
+files = ["engine/interface_films.cpp"]
+test = "native_interface_films"
+functions = [
+    "82974E30", "82974EC0", "82974F70", "829750E8", "82975228", "829752C8", "82975368", "82975718", "829757B0", "82975848",
+    "829758D0", "82975920", "829759A8", "829773B8", "82977490", "829774D0", "82977560", "8297E6B0", "82980A88", "82980BD8",
+    "82980C98", "82985700", "82985A80", "82985C68", "82986C78", "82986DA8", "829881E8", "829884F0", "82988670", "8298C7B0",
+    "8298CC80", "8298F8D8", "8298FB28", "82990320", "82990340", "829903A0", "82990408", "82990548", "82990A98", "82992620",
+    "829A62F0", "829A6508", "829A67F8", "82A34360", "82A343A8", "82A34430", "82A38170", "82A38180", "82A38190", "82A381C8",
+    "82ABD000", "82ABD3D8", "82ABD570", "82ABD5F8", "82ABD7E8", "82B82A70", "82B82C10", "82B82C20",
 ]

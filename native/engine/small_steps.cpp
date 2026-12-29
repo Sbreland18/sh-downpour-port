@@ -6,6 +6,7 @@
 #include "conditions.h"
 #include "diary.h"
 #include "input_sets.h"
+#include "interface_films.h"
 #include "chapters.h"
 #include "front_end.h"
 #include "loading_screens.h"
@@ -305,7 +306,7 @@ namespace Native
         case 0x82C12628: ThrowThings(m, state, op); return true;
         case 0x82C72AC8: AskForNewcomer(m, state, op); return true;
         case 0x82C0FC50: SwapModel(m, state, op); return true;
-        default: return ActivateSaveStep(m, state, op, function) || ActivateLoadingScreenStep(m, state, op, function) || ActivateChapterStep(m, state, op, function) || ActivateMenuStep(m, state, op, function) || ActivateChangeStep(m, state, op, function) || ActivateDissolveStep(m, state, op, function);
+        default: return ActivateSaveStep(m, state, op, function) || ActivateLoadingScreenStep(m, state, op, function) || ActivateChapterStep(m, state, op, function) || ActivateMenuStep(m, state, op, function) || ActivateChangeStep(m, state, op, function) || ActivateDissolveStep(m, state, op, function) || ActivateFilmStep(m, state, op, function);
         }
     }
 

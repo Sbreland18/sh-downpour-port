@@ -218,7 +218,8 @@ namespace Native::Flash
     class Playback final : public Stage
     {
     public:
-        Playback(std::shared_ptr<const Movie> movie, Host host);
+        Playback(std::shared_ptr<const Movie> movie, Host host, bool begins = true);
+        void Begin(); // the first frame; if not before, when time first goes on
         ~Playback() override;
 
         // Goes on by some seconds: timers, frames, and what they bring about
@@ -240,8 +241,12 @@ namespace Native::Flash
         void SetView(float width, float height) { m_view_width = width, m_view_height = height, StageResized(); }
         enum class Fit : uint8_t { None, ShowAll, ExactFit, NoBorder };
         void SetFit(Fit fit, int32_t align = -1) { m_fit = fit, m_align = align < 0 ? m_align : uint8_t(align), StageResized(); }
+        void SetAlign(uint8_t align) { SetFit(m_fit, align); }
+        Box Seen() const;       // the same in twips
         Placing ToView() const; // from twips of the stage to pixels
         Box Visible() const;    // the part of the stage that is seen, in pixels of it
+        std::optional<Box> safe; // the part that every television shows (Stage.safeRect); without it, what is seen
+        std::function<void(Marker&)> in_use; // what somebody outside still has of the scripts' things
 
         // ---- What runs in it ----
         void Play(Object* clip, bool play) override;
@@ -345,6 +350,7 @@ namespace Native::Flash
         Fit m_fit = Fit::ShowAll;
         uint8_t m_align = 0;
         size_t m_objects_kept = 0;
+        bool m_runs = false;
         uint32_t m_running = 0;
         friend struct Clip;
     };

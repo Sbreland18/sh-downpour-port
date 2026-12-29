@@ -11,6 +11,7 @@
 #include "map_marks.h"
 #include "mind_ends.h"
 #include "crosshair.h"
+#include "interface_films.h"
 #include "screen_clouds.h"
 #include "minds.h"
 #include "newcomers.h"
@@ -765,6 +766,7 @@ namespace Native
         RegisterMindEnds(machine, state);
         RegisterScreenClouds(machine, state);
         RegisterCrosshair(machine, state);
+        RegisterInterfaceFilms(machine, state);
         RegisterSavedGames(machine, state);
         RegisterLoading(machine, state);
         RegisterWounds(machine, state);

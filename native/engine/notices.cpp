@@ -1,5 +1,6 @@
 #include "notices.h"
 
+#include "interface_films.h"
 #include "player_settings.h"
 #include "reach.h"
 #include "sequences.h"
@@ -22,7 +23,7 @@ namespace Native
         bool Shows(ScriptMachine& m, EngineState& state, ScriptObject& screen)
         {
             ScriptObject* const film = Field<ScriptObject*>(m, screen, u"Movie");
-            return film && state.film_shows && state.film_shows(*m.Use(film));
+            return film && FilmShows(state, *film);
         }
 
         // What stands for a line that there is not: 82C53788

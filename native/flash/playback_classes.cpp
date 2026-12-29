@@ -480,7 +480,7 @@ namespace Native::Flash
             shown(u"height", [](Playback& p, Machine&) -> Value { const Box& b = p.Main()->bounds; return (b.bottom - b.top) / kTwips; });
             shown(u"originalRect", [box](Playback& p, Machine& machine) -> Value { const Box& b = p.Main()->bounds; return box(p, machine, { b.left / kTwips, b.top / kTwips, b.right / kTwips, b.bottom / kTwips }); });
             shown(u"visibleRect", [box](Playback& p, Machine& machine) -> Value { return box(p, machine, p.Visible()); });
-            shown(u"safeRect", [box](Playback& p, Machine& machine) -> Value { return box(p, machine, p.Visible()); });
+            shown(u"safeRect", [box](Playback& p, Machine& machine) -> Value { return box(p, machine, p.safe.value_or(p.Visible())); });
             stage->Put(u"scaleMode", u"showAll"), stage->Put(u"align", u"");
             const auto fits = [&](const char16_t* name, auto set) {
                 Property& one = *stage->Own(name);
