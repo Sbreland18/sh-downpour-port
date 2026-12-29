@@ -345,6 +345,15 @@ namespace Native
     void PassToService(ScriptMachine& m, ScriptObject& mind, ScriptObject& request) { PassOn(m, mind, request); }
     ScriptObject& MemoryRequest(ScriptMachine& m, EngineState& state, ScriptName name, ScriptObject* what) { return Remembered(m, state, name, what); }
 
+    ScriptObject& InputRequest(ScriptMachine& m, EngineState& state, const char16_t* what)
+    {
+        ScriptObject& request = MakeThought(m, state, u"SHGame.SHAIServiceRequestInput");
+        Field<ScriptName>(m, request, u"m_ID") = m.NameFrom(what);
+        Field<std::u16string>(m, request, u"m_Detail").clear();
+        Field<ScriptObject*>(m, request, u"m_ContextDependentVariable") = nullptr;
+        return request;
+    }
+
     ScriptObject* TakesOrders(ScriptMachine& m, ScriptObject* pawn) { return Controller(m, pawn); }
     void PassOrder(ScriptMachine& m, ScriptObject& controller, ScriptObject& request) { Pass(m, controller, request); }
     void RememberForAll(ScriptMachine& m, EngineState& state, const char16_t* name, float value)

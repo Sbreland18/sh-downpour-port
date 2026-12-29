@@ -87,7 +87,7 @@ namespace
         t.Class("SHPlayerCamera", m.Import("Engine", "Camera"), { One("PCOwner", anything), Of("PawnMatrix", matrix), t.List("CameraBlendList", "StructProperty", t.Structure("CameraBlend", { One("CameraMode", anything) })) });
         t.Class("CameraMode", anything, { Of("Rotation", turns) });
         t.Class("SHAnimSkelMeshComponent", m.Import("Engine", "SkeletalMeshComponent"), { Flag("bIsTeleport"), Real("TargetMeshZLocation"), Real("MeshZLocation"), Of("PreviousPawnLocation", place) });
-        t.Class("SHAIServiceRequestInput", anything, { Named("m_ID"), { "m_Detail", "StrProperty" }, Of("m_ContextDependentVariable", t.Structure("Anything", { One("Object", anything) })), Byte("m_Status") });
+        t.Class("SHAIServiceRequestInput", anything, { Named("m_ID"), { "m_Detail", "StrProperty" }, One("m_ContextDependentVariable", anything), Byte("m_Status") });
         t.Class("AnimStateTrajectory", anything, {}), t.Class("AnimStateActionPoint", anything, {});
         t.Class("SeqAct_SHTeleport", m.Import("Engine", "SequenceOp"), { Flag("bUpdateRotation"), Flag("bRelativeTransformation"), Flag("bZeroVelocity"), Flag("bStopActionPointAnimation"), Flag("bSnapToTerrain"), Flag("bForceGC"), Of("Translation", place), Of("Rotation", turns) });
         return m.Finish();

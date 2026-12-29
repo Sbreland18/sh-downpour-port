@@ -17,6 +17,7 @@ namespace TestPackage
 
     // The variables of a class in short: a word for the kind, then the names
     constexpr uint64_t kOwnPart = 0x80000; // of a variable: each object has its own copy of what it refers to
+    constexpr uint64_t kSticks = 0x4;     // of a variable that scripts read the sticks from
     struct Words
     {
         Types& t;
@@ -42,6 +43,9 @@ namespace TestPackage
                 else if (kind == "byte") all.push_back(Byte(name));
                 else if (kind == "name") all.push_back(Named(name));
                 else if (kind == "one") all.push_back(One(name, t.anything));
+                else if (kind == "stick") all.push_back({ name, "FloatProperty", kSticks });
+                else if (kind == "button") all.push_back({ name, "ByteProperty", kSticks });
+                else if (kind == "maybe") all.push_back({ name, "FloatProperty", 0x10 }); // of a parameter: it may be left out
                 else if (kind == "part") all.push_back({ name, "ComponentProperty", kOwnPart, t.anything });
                 else if (kind == "parts") all.push_back(t.List(name, "ComponentProperty", t.anything, kOwnPart));
                 else if (kind == "things") all.push_back(t.Things(name));
@@ -76,9 +80,9 @@ namespace TestPackage
         bool native = true;
         std::function<void(Code&, const std::vector<Member>&)> code = nullptr;
         bool changes = true; // its code may give the caller its parameters back
+        bool typed = false;  // the player's keys and lines of text may call it
     };
     constexpr uint64_t kChanged = 0x100; // of a parameter: the caller gets it back
-    constexpr uint64_t kSticks = 0x4;    // of a variable that scripts read the sticks from
     inline int32_t With(Maker& m, Builder& build, Words& words, const char* name, int32_t parent, const std::string& members, std::vector<Task> tasks)
     {
         const int32_t cls = m.Add("Class", name, 0);
@@ -87,11 +91,11 @@ namespace TestPackage
         {
             std::vector<Member> given = words(task.parameters);
             for (Member& v : given)
-                v.flags |= task.native || (task.code && task.changes) ? kParameter | kChanged : kParameter;
+                v.flags |= !task.typed && (task.native || (task.code && task.changes)) ? kParameter | kChanged : kParameter;
             for (Member& v : words(task.result))
                 v.flags |= kParameter | kResult, given.push_back(v);
             const auto nothing = [](Code& c, const std::vector<Member>&) { c.Do(Op::Return).Do(Op::Nothing); };
-            all.push_back({ task.name, build.Add(cls, task.name, 0, task.native ? kDefined | kNative : kDefined, given, task.native ? task.code : task.code ? task.code : nothing).object });
+            all.push_back({ task.name, build.Add(cls, task.name, 0, (task.native ? kDefined | kNative : kDefined) | (task.typed ? 0x200u : 0u), given, task.native ? task.code : task.code ? task.code : nothing).object });
         }
         std::vector<Member> variables = words(members);
         m.PutName(m.Data(build.AddClass(name, parent, variables, all, 0, "None", cls).defaults), "None");

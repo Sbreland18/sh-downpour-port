@@ -12,7 +12,10 @@ add_library(DownpourNative STATIC
     engine/actor_moves.cpp
     engine/actor_tick.cpp
     engine/films.cpp
+    engine/input_rules.cpp
     engine/input_sets.cpp
+    engine/player_commands.cpp
+    engine/player_keys.cpp
     engine/sounds.cpp
     engine/sound_functions.cpp engine/sound_modes.cpp
     engine/aims.cpp
@@ -42,7 +45,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/player_change.cpp engine/player_pictures.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_keys.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/player_change.cpp engine/player_pictures.cpp
     engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/root_motion.cpp engine/mesh_places.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -206,6 +209,15 @@ add_test(NAME native_screen_clouds COMMAND NativeScreenCloudsTest)
 add_executable(NativeInterfaceFilmsTest engine/interface_films_test.cpp)
 target_link_libraries(NativeInterfaceFilmsTest PRIVATE DownpourNative)
 add_test(NAME native_interface_films COMMAND NativeInterfaceFilmsTest)
+add_executable(NativeFilmKeysTest engine/film_keys_test.cpp)
+target_link_libraries(NativeFilmKeysTest PRIVATE DownpourNative)
+add_test(NAME native_film_keys COMMAND NativeFilmKeysTest)
+add_executable(NativePlayerCommandsTest engine/player_commands_test.cpp)
+target_link_libraries(NativePlayerCommandsTest PRIVATE DownpourNative)
+add_test(NAME native_player_commands COMMAND NativePlayerCommandsTest)
+add_executable(NativePlayerKeysTest engine/player_keys_test.cpp)
+target_link_libraries(NativePlayerKeysTest PRIVATE DownpourNative)
+add_test(NAME native_player_keys COMMAND NativePlayerKeysTest)
 
 add_executable(NativeSavedGamesTest engine/saved_games_test.cpp)
 target_link_libraries(NativeSavedGamesTest PRIVATE DownpourNative)
@@ -358,6 +370,6 @@ if(NOT DOWNPOUR_HOST_ONLY AND TARGET DownpourRecompLib)
         add_test(NAME native_layouts COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/check_layouts.py" $<TARGET_FILE:NativePackageList>
             "${DOWNPOUR_SOURCE_ROOT}/downpour/game" "${CMAKE_CURRENT_BINARY_DIR}/layouts.mem" $<TARGET_FILE:DownpourHeadless>
             "${DOWNPOUR_SOURCE_ROOT}/downpour/default_unpacked.xex" $<$<TARGET_EXISTS:NativeScriptTest>:$<TARGET_FILE:NativeScriptTest>>)
-        set_tests_properties(native_layouts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 PROCESSORS 8) # 344 s measured while the PC was busy
+        set_tests_properties(native_layouts PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1500 PROCESSORS 8) # 344 to 578 s measured while the PC was busy
     endif()
 endif()

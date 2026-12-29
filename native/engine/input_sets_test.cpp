@@ -83,7 +83,7 @@ int main()
     add(m, build, "InputLayers", root, { list("Layers") });
     add(m, build, "InputAliases", root, { list("AliasSets", list_of("InputAliasSet", { named("Name") })), { "ActiveAliasSet", "StructProperty", 0, structure("Pointer", { whole("Dummy") }) } });
     add(m, build, "OurPlayerInput", root, { list("Bindings", keys), list("PressedKeys", names), flag("bUseOurInputSystem"), flag("bIsFlushing"), flag("bIsDirty"), one("Layers"), one("Aliases") });
-    add(m, build, "OurInputController", root, { one("PlayerInput"), list("GameLayerCommandSetStack", names) },
+    add(m, build, "OurInputController", root, { one("PlayerInput"), one("Player"), list("GameLayerCommandSetStack", names) },
         { { "ActivateInputLayer", { named("LayerName"), flag("State"), one("Disabler"), result(flag("ReturnValue")) } },
             { "ActivateInputCommandSet", { named("LayerName"), named("SetName"), flag("State"), flag("bForceFlushInput"), result(flag("ReturnValue")) } },
             { "GetActiveInputCommandSet", { named("LayerName"), result(named("ReturnValue")) } } });
@@ -209,12 +209,12 @@ int main()
         key(game, film, u"Run", u"skip"), key(game, film, u"Run", u"menu", true);
         yes(game, u"bUsesGlobalInputAliasSet") = true, Field<ScriptName>(machine, game, u"DefaultCommandSetName") = name(u"Default");
         set_of(system, u"Only", nullptr, u"Plain");
-        const auto sw = [&](const char16_t* l, const char16_t* s, bool on, bool at_once = true) { return SwitchCommandSet(machine, player, name(l), name(s), on, at_once); };
+        const auto sw = [&](const char16_t* l, const char16_t* s, bool on, bool at_once = true) { return SwitchCommandSet(machine, state, player, name(l), name(s), on, at_once); };
 
         Expect(sw(u"Game", u"Default", true) && now(game) == name(u"Default") && keys_of(game) == u"Jump-jump Run-run " && keys_named() == 1, "a set of commands, without the keys for making the game");
         Expect(reinterpret_cast<ScriptObject**>(list_in(layers, u"Layers").data)[0] == &system && now(system) == ScriptName{}, "the layers in their order; those that stay the same are left alone");
         Expect(sw(u"Game", u"Cinematic", true, false) && now(game) == name(u"Default") && yes(input, u"bIsDirty"), "another one, not at once");
-        RenewInput(machine, input);
+        RenewInput(machine, state, input);
         Expect(now(game) == name(u"Cinematic") && keys_of(game) == u"Jump-jump Run-skip Run+menu " && keys_named() == 2 && !yes(input, u"bIsDirty"), "it changes and adds to the one that it builds on");
         Expect(!sw(u"Game", u"Nothing", true) && !sw(u"Nowhere", u"Default", true) && now(game) == name(u"Cinematic"), "sets and layers that are not there");
         Expect(sw(u"Game", u"Cinematic", false) && now(game) == name(u"Default") && list_in(player, u"GameLayerCommandSetStack").count == 1, "back to the one before");
@@ -227,15 +227,15 @@ int main()
         const auto layer_shall = [&](const char16_t* l, bool on, ScriptObject* who = nullptr) { return SwitchInputLayer(machine, player, name(l), on, who); };
         layer_shall(u"Rules", false), layer_shall(u"Rules", false), layer_shall(u"Rules", false, &other);
         const bool still_on = yes(rules, u"bEnabled") && list_in(rules, u"Disablers").count == 2;
-        RenewInput(machine, input);
+        RenewInput(machine, state, input);
         Expect(still_on && !yes(rules, u"bEnabled") && !list_in(rules, u"ActiveAliases").count && !list_in(rules, u"AggregatedAcceptableEvents").count, "a layer that two want off");
-        layer_shall(u"Rules", true), RenewInput(machine, input);
+        layer_shall(u"Rules", true), RenewInput(machine, state, input);
         const bool still_off = !yes(rules, u"bEnabled");
         put(rules, u"ActiveAliases", name(u"Jump"));
-        layer_shall(u"Rules", true, &other), RenewInput(machine, input);
+        layer_shall(u"Rules", true, &other), RenewInput(machine, state, input);
         Expect(still_off && yes(rules, u"bEnabled") && list_in(rules, u"ActiveAliases").count == 1 && !layer_shall(u"Nowhere", true), "is on when neither does any more");
         whole_of(system, u"PendingOrder") = 9, Field<uint8_t>(machine, system, u"PendingOpacity") = 1, yes(input, u"bIsDirty") = true;
-        RenewInput(machine, input);
+        RenewInput(machine, state, input);
         Expect(whole_of(system, u"Order") == 9 && Field<uint8_t>(machine, system, u"Opacity") == 1 && now(system) == name(u"Only"), "a layer without a usual set takes its first");
         // As scripts ask for them
         const auto by_script = [&](const char16_t* what, std::vector<ScriptName> of_names, std::vector<bool> flags) {
@@ -252,28 +252,28 @@ int main()
         by_script(u"ActivateInputCommandSet", { name(u"Game"), name(u"Cinematic") }, { true, true });
         const bool cinematic = by_script(u"GetActiveInputCommandSet", { name(u"Game") }, {}) == name(u"Cinematic");
         by_script(u"ActivateInputCommandSet", { name(u"Game"), name(u"Cinematic") }, { false, true });
-        by_script(u"ActivateInputLayer", { name(u"Rules") }, { false }), RenewInput(machine, input);
+        by_script(u"ActivateInputLayer", { name(u"Rules") }, { false }), RenewInput(machine, state, input);
         const bool layer_off = !yes(rules, u"bEnabled");
-        by_script(u"ActivateInputLayer", { name(u"Rules") }, { true }), RenewInput(machine, input);
+        by_script(u"ActivateInputLayer", { name(u"Rules") }, { true }), RenewInput(machine, state, input);
         Expect(cinematic && now(game) == name(u"Default") && layer_off && yes(rules, u"bEnabled"), "a script switches them too");
 
         // Keys that are held
         put(input, u"PressedKeys", name(u"Jump"));
         yes(input, u"bIsDirty") = true;
-        RenewInput(machine, input);
+        RenewInput(machine, state, input);
         yes(game, u"bNeedsFlushInput") = true;
-        Expect(!yes(input, u"bIsDirty") && refused([&] { sw(u"Game", u"Cinematic", true); }), "letting go of keys is not written, and says so");
-        Expect((list_in(input, u"PressedKeys").count = 0, sw(u"Game", u"Cinematic", true)) && now(game) == name(u"Cinematic"), "nothing to let go of");
+        const bool still_held = list_in(input, u"PressedKeys").count == 1;
+        Expect(!yes(input, u"bIsDirty") && still_held && sw(u"Game", u"Cinematic", true) && now(game) == name(u"Cinematic") && !list_in(input, u"PressedKeys").count, "they are let go when the layer needs it");
         yes(rules, u"bIsDirty") = yes(input, u"bIsDirty") = true;
         put(rules, u"Rules", &other);
-        Expect(refused([&] { RenewInput(machine, input); }), "rules are not written, and say so");
+        Expect(refused([&] { RenewInput(machine, state, input); }), "what is no rule");
         list_in(rules, u"Rules").count = 0, yes(rules, u"bIsDirty") = false;
         InList(machine, game, u"CommandSets", list_in(game, u"CommandSets"), usual).Get<ScriptName>(u"Base") = name(u"Cinematic"), yes(game, u"bIsDirty") = yes(input, u"bIsDirty") = true;
-        Expect(refused([&] { RenewInput(machine, input); }), "two sets that build on each other");
+        Expect(refused([&] { RenewInput(machine, state, input); }), "two sets that build on each other");
         InList(machine, game, u"CommandSets", list_in(game, u"CommandSets"), usual).Get<ScriptName>(u"Base") = ScriptName{};
-        yes(input, u"bUseOurInputSystem") = false, RenewInput(machine, input);
+        yes(input, u"bUseOurInputSystem") = false, RenewInput(machine, state, input);
         Expect(yes(game, u"bIsDirty"), "a player without the game's kind of input");
-        yes(input, u"bUseOurInputSystem") = true, RenewInput(machine, input);
+        yes(input, u"bUseOurInputSystem") = true, RenewInput(machine, state, input);
 
         // The step of a level's graph
         ScriptObject& op = make(u"OurGameInput.Step");
@@ -283,13 +283,13 @@ int main()
         put(op, u"Targets", &player), Field<ScriptName>(machine, op, u"LayerName") = name(u"Rules"), Field<ScriptName>(machine, op, u"CommandSetName") = name(u"Quiet");
         set_of(rules, u"Quiet", nullptr, u"Plain"), set_of(rules, u"Loud", nullptr, u"Plain"), Field<ScriptName>(machine, rules, u"DefaultCommandSetName") = name(u"Loud");
         layer_shall(u"Rules", false, &op), list_in(player, u"GameLayerCommandSetStack").count = 0;
-        ActivateCommandSetStep(machine, op), RenewInput(machine, input);
+        ActivateCommandSetStep(machine, state, op), RenewInput(machine, state, input);
         const bool switched = now(rules) == name(u"Quiet") && yes(rules, u"bEnabled");
         InList(machine, op, u"InputLinks", list_in(op, u"InputLinks"), 0).Get<bool>(u"bHasImpulse") = false;
-        ActivateCommandSetStep(machine, op), RenewInput(machine, input);
+        ActivateCommandSetStep(machine, state, op), RenewInput(machine, state, input);
         Expect(switched && fired(0) && !fired(1) && now(rules) == name(u"Loud"), "a level script switches a layer's set, and back");
         list_in(op, u"Targets").count = 0;
-        ActivateCommandSetStep(machine, op);
+        ActivateCommandSetStep(machine, state, op);
         Expect(!fired(0) && fired(1), "but not without a player");
 
         // The lamp

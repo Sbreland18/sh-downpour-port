@@ -17,6 +17,9 @@ namespace Native
     // A request that carries out `command`, which it keeps in use. 82B12998
     ScriptObject& RequestFor(ScriptMachine& m, EngineState& state, ScriptObject& command, uint8_t priority, CommandStatus status = CommandStatus::New);
 
+    // What the player's keys, or others in their place, ask a mind for, by its name. 82BF7060
+    ScriptObject& InputRequest(ScriptMachine& m, EngineState& state, const char16_t* what);
+
     // Gives a request to a person: their controller passes it on, or it has failed at once. 82C19700
     void GiveOrder(ScriptMachine& m, ScriptObject& pawn, ScriptObject& request);
 

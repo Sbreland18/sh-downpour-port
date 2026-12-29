@@ -17,6 +17,7 @@
 #include "newcomers.h"
 #include "weather.h"
 #include "doors.h"
+#include "player_commands.h"
 #include "player_camera.h"
 #include "ragdolls.h"
 #include "root_motion.h"
@@ -749,7 +750,8 @@ namespace Native
         RegisterFaces(machine, state);
         RegisterSolidBodies(machine, state);
         RegisterRagdolls(machine, state);
-        RegisterInputSets(machine);
+        RegisterInputSets(machine, state);
+        RegisterPlayerCommands(machine, state);
         RegisterSounds(machine, state);
         RegisterSoundModes(machine, state);
         RegisterMaterials(machine);
