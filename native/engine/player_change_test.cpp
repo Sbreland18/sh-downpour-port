@@ -473,7 +473,7 @@ namespace
             reinterpret_cast<std::u16string*>(Field<ScriptArray>(machine, *game, u"CurrentPawnClasses").data)[0] = u"SHGame.Officer";
             Expect(starts() == kBefore && in(op, u"m_PawnClassToChangeTo") == &officer, "but back to who they were");
             yes(mind, u"bOnlyChangingPawn") = false, UpdateChangeStep(machine, state, op, kGoesOn), ends();
-            Field<ScriptArray>(machine, *game, u"CurrentPawnClasses").count = 0;
+            ResizeArray(ElementOf(machine, *game, u"CurrentPawnClasses"), Field<ScriptArray>(machine, *game, u"CurrentPawnClasses"), 0); // with its texts
             Expect(starts() == 0 && ends() == kFailed, "if they were anybody");
         }
 
