@@ -5,6 +5,7 @@
 #include "player_settings.h"
 #include "graded_sounds.h"
 #include "lightning.h"
+#include "notices.h"
 #include "passing.h"
 #include "screen_pictures.h"
 #include "sequences.h"
@@ -195,6 +196,43 @@ namespace Native
         Inside(m, wind, u"DesiredState").Get<float>(u"WindStrength") = Field<float>(m, effects, u"DefaultWindStrength"); // function 364
         TurnWind(m, state, wind);
         Field<bool>(m, wind, u"bEffectEnabled") = false;
+    }
+
+    bool ActivateDissolveStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
+    {
+        if (function != 0x82C71EA0)
+            return false;
+        const bool goes = Steps::HasImpulse(m, op, 0);
+        if (!goes && !Steps::HasImpulse(m, op, 1))
+            return true;
+        // 82C71DE0
+        ScriptObject* const game = GameOf(m, state);
+        ScriptObject* const effects = game ? m.Use(Field<ScriptObject*>(m, *game, u"SHSpecialEffects")) : nullptr;
+        if (!effects)
+            return true;
+        const float from = Field<float>(m, op, goes ? u"DissolveOut_StartValue" : u"DissolveIn_StartValue"), to = Field<float>(m, op, goes ? u"DissolveOut_EndValue" : u"DissolveIn_EndValue");
+        const float seconds = Field<float>(m, op, goes ? u"DissolveOut_Time" : u"DissolveIn_Time");
+        // Function 440, 82C4B718: from where they are now, if that lies in between, in as much of the time as is left then
+        Field<float>(m, *effects, u"Dissolve_StartValue") = from, Field<float>(m, *effects, u"Dissolve_EndValue") = to;
+        float& now = ForMaterials(m, *effects, 0)[3];
+        const float was = now;
+        float left = 0.0f, whole = 0.0f;
+        if (from < to)
+        {
+            const float above = was - from >= 0.0f ? was : from;
+            now = above - to >= 0.0f ? to : above;
+            left = to - was, whole = to - from;
+        }
+        else
+        {
+            const float below = was - from >= 0.0f ? from : was;
+            now = below - to >= 0.0f ? below : to;
+            left = was - to, whole = from - to;
+        }
+        Field<float>(m, *effects, u"Dissolve_Time") = (left >= 0.0f ? left : 0.0f) / whole * seconds;
+        const Vector& origin = Field<Vector>(m, op, u"MaterialBlendOrigin");
+        ForMaterials(m, *effects, 1) = { origin.x, origin.y, origin.z, Field<float>(m, op, u"MaterialBlendRadius") };
+        return true;
     }
 
     void RegisterEffects(ScriptMachine& machine, EngineState& state)

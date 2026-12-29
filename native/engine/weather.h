@@ -11,5 +11,6 @@ namespace Native
     // What the wind of a level's weather is like (an OurEngine.SFxObject.SceneWindInfo) from now on, and the usual wind again. 82C4B238, 82C4B348
     void StartWind(ScriptMachine& m, EngineState& state, ScriptObject& effects, const Members& wind);
     void StopWind(ScriptMachine& m, EngineState& state, ScriptObject& effects);
+    bool ActivateDissolveStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function); // SHGame.SeqAct_DissolveMaterials, 82C71EA0
     void RegisterEffects(ScriptMachine& machine, EngineState& state);
 }

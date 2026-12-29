@@ -165,11 +165,11 @@ namespace Native
             return (flags & 8) && ((flags & 1) || !(flags & 16));
         }
         // Where the saves know of it; their number if they do not
-        int32_t PlaceInSaves(ScriptMachine& m, ScriptObject& saves, const ScriptObject& pickup, const ScriptObject* kind)
+        int32_t PlaceInSaves(ScriptMachine& m, ScriptObject& saves, const ScriptObject* what, const ScriptObject* kind)
         {
             const ScriptArray& all = Field<ScriptArray>(m, saves, u"RegistredEntries");
             for (int32_t i = 0; i < all.count; i++)
-                if (const Members one = InList(m, saves, u"RegistredEntries", all, i); one.Get<ScriptObject*>(u"Registrator") == &pickup && one.Get<ScriptObject*>(u"Container") == kind)
+                if (const Members one = InList(m, saves, u"RegistredEntries", all, i); one.Get<ScriptObject*>(u"Registrator") == what && one.Get<ScriptObject*>(u"Container") == kind)
                     return i;
             return all.count;
         }
@@ -358,14 +358,26 @@ namespace Native
     {
         if (!state.playing || !state.saves)
             return;
-        ScriptObject* const kind = Persons::ClassObject(m, m.Program().Find(data));
-        ScriptArray& all = Field<ScriptArray>(m, *state.saves, u"RegistredEntries");
-        if (const int32_t i = PlaceInSaves(m, *state.saves, what, kind); i == all.count)
+        RegisterInSaves(m, *state.saves, &what, Persons::ClassObject(m, m.Program().Find(data)));
+    }
+
+    void RegisterInSaves(ScriptMachine& m, ScriptObject& saves, ScriptObject* what, ScriptObject* kind)
+    {
+        ScriptArray& all = Field<ScriptArray>(m, saves, u"RegistredEntries");
+        if (const int32_t i = PlaceInSaves(m, saves, what, kind); i == all.count)
         {
-            InsertInArray(ElementOf(m, *state.saves, u"RegistredEntries"), all, i, 1);
-            const Members entry = InList(m, *state.saves, u"RegistredEntries", all, i);
-            entry.Get<ScriptObject*>(u"Registrator") = &what, entry.Get<ScriptObject*>(u"Container") = kind;
+            InsertInArray(ElementOf(m, saves, u"RegistredEntries"), all, i, 1);
+            const Members entry = InList(m, saves, u"RegistredEntries", all, i);
+            entry.Get<ScriptObject*>(u"Registrator") = what, entry.Get<ScriptObject*>(u"Container") = kind;
         }
+    }
+
+    // The original also looks in a list of what is saved just then
+    void RemoveFromSaves(ScriptMachine& m, ScriptObject& saves, ScriptObject* what, ScriptObject* kind)
+    {
+        ScriptArray& all = Field<ScriptArray>(m, saves, u"RegistredEntries");
+        if (const int32_t i = PlaceInSaves(m, saves, what, kind); i < all.count)
+            RemoveFromArray(ElementOf(m, saves, u"RegistredEntries"), all, i, 1);
     }
 
     void ForgetPickup(ScriptMachine& m, EngineState& state, ScriptObject& pickup)
@@ -379,12 +391,8 @@ namespace Native
         if (state.touched)
             NeverGlow(m, state, *state.touched, pickup);
         ScriptObject& item = Part(m, pickup, u"m_Item");
-        if (state.saves && IsSaved(m, item)) // 82C5E708. The original also looks in a list of what is saved just then
-        {
-            ScriptArray& all = Field<ScriptArray>(m, *state.saves, u"RegistredEntries");
-            if (const int32_t i = PlaceInSaves(m, *state.saves, pickup, Persons::ClassObject(m, m.Program().Find(u"SHGame.SHPickupSaveData"))); i < all.count)
-                RemoveFromArray(ElementOf(m, *state.saves, u"RegistredEntries"), all, i, 1);
-        }
+        if (state.saves && IsSaved(m, item))
+            RemoveFromSaves(m, *state.saves, &pickup, Persons::ClassObject(m, m.Program().Find(u"SHGame.SHPickupSaveData")));
         if (state.animations)
             LetGoOfAnimations(m, state, IdOf(m, item));
     }

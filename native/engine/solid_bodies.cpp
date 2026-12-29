@@ -828,8 +828,10 @@ namespace Native
             MakePushBody(m, state, actor, Field<bool>(m, actor, u"bPushesRigidBodies"));
         if (mesh && Field<uint8_t>(m, actor, u"Physics") != kRigidBody)
             EachBody(m, *mesh, [&](ScriptObject& one, ScriptObject& setup) {
-                if (Field<bool>(m, setup, u"bAlwaysFullAnimWeight") && BodyOf(m, state, &one))
-                    throw NotWritten("bones that always follow their bodies");
+                if (!Field<bool>(m, setup, u"bAlwaysFullAnimWeight"))
+                    return;
+                if (const SolidWorld::Id id = BodyOf(m, state, &one); id && !BodiesIn(state).world.IsStill(id)) // 8277B5C8
+                    BodiesIn(state).world.SetFree(id, true);
             });
     }
 

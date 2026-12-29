@@ -7,6 +7,7 @@
 #include "input_hints.h"
 #include "level_steps.h"
 #include "player_camera.h"
+#include "player_pictures.h"
 #include "reach.h"
 #include "scalar_math.h"
 #include "sequences.h"
@@ -515,6 +516,19 @@ namespace Native
             f(u"materialWaterHeight2") = older;
         }
 
+        // Function 288, 82C30E10
+        void ShowWater(ScriptMachine& m, ScriptObject& water, float height, float strength, float older_height, float older_strength)
+        {
+            if (ScriptObject* body = BodyOf(m, water, u"SHGame.SHPlayerPawn"))
+                EachMaterial(m, *body, true, [&](ScriptObject& material) {
+                    SetMaterialNumber(m, material, m.NameFrom(u"WaterHeight"), height);
+                    SetMaterialNumber(m, material, m.NameFrom(u"WaterBlendStrength"), strength);
+                    SetMaterialNumber(m, material, m.NameFrom(u"WaterHeight2"), older_height);
+                    SetMaterialNumber(m, material, m.NameFrom(u"WaterBlendStrength2"), older_strength);
+                    SetMaterialColour(m, material, m.NameFrom(u"codeWaterColor"), Field<std::array<float, 4>>(m, water, u"WaterColor"));
+                });
+        }
+
         // 82C30C40: how high somebody is wet, and how much
         void WetBody(ScriptMachine& m, ScriptObject& water, float depth, float seconds)
         {
@@ -547,15 +561,7 @@ namespace Native
                 if (older > 0.0f)
                     DryOldWater(m, water);
             }
-            // Function 288, 82C30E10
-            if (ScriptObject* body = BodyOf(m, water, u"SHGame.SHPlayerPawn"))
-                EachMaterial(m, *body, true, [&](ScriptObject& material) {
-                    SetMaterialNumber(m, material, m.NameFrom(u"WaterHeight"), f(u"materialWaterHeight"));
-                    SetMaterialNumber(m, material, m.NameFrom(u"WaterBlendStrength"), f(u"materialWaterBlendStrength"));
-                    SetMaterialNumber(m, material, m.NameFrom(u"WaterHeight2"), f(u"materialWaterHeight2"));
-                    SetMaterialNumber(m, material, m.NameFrom(u"WaterBlendStrength2"), f(u"materialWaterBlendStrength2"));
-                    SetMaterialColour(m, material, m.NameFrom(u"codeWaterColor"), Field<std::array<float, 4>>(m, water, u"WaterColor"));
-                });
+            ShowWater(m, water, f(u"materialWaterHeight"), f(u"materialWaterBlendStrength"), f(u"materialWaterHeight2"), f(u"materialWaterBlendStrength2"));
         }
 
         // 82C47860, function 284: showers and rain make somebody wet
@@ -603,6 +609,20 @@ namespace Native
             });
         }
 
+        void ShowFading(ScriptMachine& m, ScriptObject& dither, ScriptObject* body) // 82C2CA98
+        {
+            const ScriptName name = m.NameFrom(u"codeDitherStrength");
+            const float strength = Field<float>(m, dither, u"DitherStrength");
+            if (body)
+                EachMaterial(m, *body, false, [&](ScriptObject& material) { SetMaterialNumber(m, material, name, strength); });
+            const ScriptArray& more = Field<ScriptArray>(m, dither, u"Materials");
+            for (int32_t i = 0; i < more.count; i++)
+                if (ScriptObject* material = m.Use(At(more, i)))
+                    SetMaterialNumber(m, *material, name, strength);
+                else
+                    throw ScriptError("a body that fades without a material");
+        }
+
         // 82C2C638, function 288: a body that is close to the camera is seen through; whether it did something
         bool FadeNearCamera(ScriptMachine& m, EngineState& state, ScriptObject& dither, float seconds_given)
         {
@@ -613,17 +633,7 @@ namespace Native
             const float seconds = Field<float>(m, *game, u"RealDeltaTime"); // 82B67328
             ScriptObject* const body = BodyOf(m, dither, u"SHGame.SHPlayerPawn");
             float& strength = Field<float>(m, dither, u"DitherStrength");
-            const auto show = [&] { // 82C2CA98
-                const ScriptName name = m.NameFrom(u"codeDitherStrength");
-                if (body)
-                    EachMaterial(m, *body, false, [&](ScriptObject& material) { SetMaterialNumber(m, material, name, strength); });
-                const ScriptArray& more = Field<ScriptArray>(m, dither, u"Materials");
-                for (int32_t i = 0; i < more.count; i++)
-                    if (ScriptObject* material = m.Use(At(more, i)))
-                        SetMaterialNumber(m, *material, name, strength);
-                    else
-                        throw ScriptError("a body that fades without a material");
-            };
+            const auto show = [&] { ShowFading(m, dither, body); };
             ScriptObject* const controller = body ? m.Use(Field<ScriptObject*>(m, *body, u"Controller")) : nullptr;
             const bool film = controller && Is(m, *controller, u"SHGame.SHPlayerController") && Field<bool>(m, *controller, u"bCinematicMode");
             ScriptObject* camera = nullptr;
@@ -783,98 +793,14 @@ namespace Native
         }
 
         // 82C253D0, function 1548, without an action: what the player sees at the edges with little health
-        void ShowHealth(ScriptMachine& m, ScriptObject& body)
+        void ShowHealth(ScriptMachine& m, EngineState& state, ScriptObject& body)
         {
             const float health = float(Field<int32_t>(m, body, u"Health"));
             ScriptObject* const pictures = m.Use(Field<ScriptObject*>(m, body, u"PostProcesses"));
             if (!pictures)
                 throw ScriptError("a body without its pictures");
-            const ScriptArray& all = Field<ScriptArray>(m, *pictures, u"PlayerPostProcesses");
-            constexpr int32_t kBleeding = 3, kDeath = 7;
-            if (all.count <= kDeath)
-                throw ScriptError("a body without all its pictures");
-            InList(m, *pictures, u"PlayerPostProcesses", all, kBleeding).Get<float>(u"Value") = 1.0f - health / float(Field<int32_t>(m, body, u"HealthMax")); // 82C31848
-            ScriptObject& death = *m.Use(InList(m, *pictures, u"PlayerPostProcesses", all, kDeath).Get<ScriptObject*>(u"PlayerPostProcess"));               // 82C31910
-            constexpr uint8_t kStays = 2;
-            if (!(health > 0.0f) || (Field<bool>(m, death, u"Active") && Field<uint8_t>(m, death, u"Usage") != kStays))
-                throw NotWritten("the picture of the player's death");
-        }
-
-        // 82C314B0, function 288: what the player sees of wounds, a lamp in the eyes and so on. Each has a strength, and time to end by itself.
-        void TickPictures(ScriptMachine& m, EngineState& state, ScriptObject& pictures)
-        {
-            const ScriptArray& all = Field<ScriptArray>(m, pictures, u"PlayerPostProcesses");
-            for (int32_t i = 0; i < all.count; i++)
-            {
-                const Members entry = InList(m, pictures, u"PlayerPostProcesses", all, i);
-                ScriptObject* const one = m.Use(entry.Get<ScriptObject*>(u"PlayerPostProcess"));
-                if (!one)
-                    throw ScriptError("a picture effect that is missing");
-                if (!Field<bool>(m, *one, u"Active"))
-                    continue;
-                // 82A0EB20, 82A0EB90: how much of its time is over. Before the world's first moment nothing is.
-                constexpr double kNothing = 0x1.5798ee2308c3ap-27; // 1e-8
-                const float now = Now(m, state), lasts = float(Field<float>(m, *one, u"Duration") + kNothing), passed = now - Field<float>(m, *one, u"StartTime");
-                const float part = (passed - lasts >= 0.0f ? lasts : passed) / lasts;
-                const float over = now == 0.0f ? 0.0f : part, left = now == 0.0f ? 0.0f : float((1.0 - part) + part * 0.0f);
-                constexpr uint8_t kEndsByItself = 1;
-                if (Field<uint8_t>(m, *one, u"Usage") == kEndsByItself && over == 1.0f) // 82C51088
-                    throw NotWritten("a picture effect that ends");
-                const float value = entry.Get<float>(u"Value");
-                const auto f = [&](const char16_t* name) { return Field<float>(m, *one, name); };
-                const auto show = [&](const char16_t* material, const char16_t* name, float number) {
-                    ScriptObject* const of = m.Use(Field<ScriptObject*>(m, *one, material));
-                    if (!of)
-                        throw ScriptError("a picture effect without its material");
-                    SetMaterialNumber(m, *of, m.NameFrom(name), number);
-                };
-                // Function 304 of each
-                if (Is(m, *one, u"SHGame.PlayerPostProcessHit")) // 82C51468
-                {
-                    const float strength = f(u"HitEffectStrength"), pale = MulSub(left, 2.0f, 1.0f);
-                    show(u"MaterialInstance1", u"BloodTexStrength", f(u"BloodTexStrengthFactor") * strength * left);
-                    show(u"MaterialInstance1", u"SceneSaturationStrength", (pale >= 0.0f ? pale : 0.0f) * strength);
-                    show(u"MaterialInstance1", u"codeFlashbackBlendStrength", strength * left);
-                }
-                else if (Is(m, *one, u"SHGame.PlayerPostProcessScreamer")) // 82C51750
-                {
-                    show(u"MaterialInstance1", u"BloodTexStrength", f(u"ScreamerBloodTexStrengthFactor") * left);
-                    show(u"MaterialInstance1", u"SceneSaturationStrength", float(left * 0.75));
-                    show(u"MaterialInstance1", u"codeFlashbackBlendStrength", left);
-                }
-                else if (Is(m, *one, u"SHGame.PlayerPostProcessBleedOut")) // 82C50FF0
-                {
-                    const float much = value - 0.666f;
-                    show(u"MaterialInstance1", u"codeBleedOutStrength", value < 0.666 ? 0.0f : (much >= 0.0f ? much : 0.0f) * 3.0f * f(u"BleedOutEffectIntensity"));
-                }
-                else if (Is(m, *one, u"SHGame.PlayerPostProcessBalancing")) // 82C50E18
-                    show(u"MaterialInstance1", u"codePulseIntensity", f(u"PulseIncreaseCoeff") * value);
-                else if (Is(m, *one, u"SHGame.PlayerPostProcessJPTentacleHit")) // 82C51640
-                {
-                    const float late = over - 0.2f, fast = over * 20.0f, slow = (late >= 0.0f ? late : 0.0f) * 1.25f;
-                    show(u"Material", u"BlendBlurParameter", (fast - 1.0f >= 0.0f ? 1.0f : fast) - (slow - 1.0f >= 0.0f ? 1.0f : slow));
-                }
-                else if (Is(m, *one, u"SHGame.PlayerPostProcessFlashlight")) // 82C511A0
-                {
-                    ScriptObject* const player = PlayerCameraOf(m, state) ? m.Use(Field<ScriptObject*>(m, *PlayerCameraOf(m, state), u"PCOwner")) : nullptr;
-                    ScriptObject* const body = player ? As(m, m.Use(Field<ScriptObject*>(m, *player, u"Pawn")), u"SHGame.SHPlayerPawn") : nullptr;
-                    bool in_hand = false;
-                    ScriptObject* const lamp = body ? LampOf(m, *body, in_hand) : nullptr;
-                    float bright = 0.0f;
-                    if (lamp && Field<bool>(m, *lamp, u"m_Enabled") && Field<bool>(m, *lamp, u"GlowOn"))
-                    {
-                        const Matrix at = FrontOfLamp(m, state, *lamp);
-                        const Vector shines = Persons::Ahead(at.ToRotator()), eyes = ViewpointOf(m, *player).at;
-                        Vector way{ eyes.x - at.m[3][0], eyes.y - at.m[3][1], eyes.z - at.m[3][2] };
-                        way.Normalize();
-                        if (const double into = MulAdd(way.x, shines.x, MulAdd(shines.z, way.z, shines.y * way.y)); into > 0.9)
-                            bright = float((into - 0.9) * f(u"FlashlightPostProcessStrength") * 10.0);
-                    }
-                    show(u"MaterialInstance1", u"codeFlashlightIntensity", bright);
-                }
-                else if (!Is(m, *one, u"SHGame.PlayerPostProcessAddUber") && !Is(m, *one, u"SHGame.PlayerPostProcessDeath")) // 82A0BD40
-                    throw NotWritten("another picture effect");
-            }
+            SetPictureStrength(m, *pictures, PlayerPicture::Bleeding, 1.0f - health / float(Field<int32_t>(m, body, u"HealthMax"))); // 82C31848
+            ShowDeath(m, state, *pictures, health);
         }
 
         // 8267DF78, function 1036: a body remembers its last two noises, and those who can hear learn of them
@@ -998,7 +924,7 @@ namespace Native
             state.healing = 0.0f;
             health = std::min(health + heals.Get<int32_t>(u"m_HpPerSecond"), Field<int32_t>(m, body, u"HealthMax"));
             TellHeart(m, *heart, 0, health);
-            ShowHealth(m, body);
+            ShowHealth(m, state, body);
         }
 
         // 82BF78C8: which way the player goes, by the stick and the view
@@ -1099,7 +1025,7 @@ namespace Native
         machine.Register(u"SHGame.SHInventoryController.PreProcessActions", [&state](NativeCall& call) { TickHands(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B8C010
         machine.Register(u"SHGame.SHInventoryController.PostProcessActions", [&state](NativeCall& call) { FinishHands(call.machine, state, *call.self, call.Get<float>(0)); });                        // 82B58490
         machine.Register(u"SHGame.SHInteractionManager.Update", [&state](NativeCall& call) { UpdateReach(call.machine, state, *call.self); }); // 82B12EC8
-        machine.Register(u"SHGame.SHPlayerPostProcess.Tick", [&state](NativeCall& call) { TickPictures(call.machine, state, *call.self); }); // 82B8C010
+        RegisterPlayerPictures(machine, state);
         machine.Register(u"SHGame.SHPlayerPawn.UpdateChaseMaterialInstances", [&state](NativeCall& call) { FadeAway(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B89328
         machine.Register(u"Engine.Actor.MakeNoise", [&state](NativeCall& call) { // 825AEA80
             ScriptMachine& m = call.machine;
@@ -1117,6 +1043,29 @@ namespace Native
             Field<std::array<float, 4>>(call.machine, *call.self, u"WaterColor") = call.Get<std::array<float, 4>>(2);
             WetBody(call.machine, *call.self, call.Get<float>(0, 0.0f), call.Get<float>(1, 0.0f));
             call.Return(true);
+        });
+        machine.Register(u"SHGame.SHPawnWaterEffect.SetMaterialParameters", [](NativeCall& call) { // 82B88A20
+            ShowWater(call.machine, *call.self, call.Get<float>(0, 0.0f), call.Get<float>(1, 0.0f), call.Get<float>(2, 0.0f), call.Get<float>(3, 0.0f));
+        });
+        machine.Register(u"SHGame.SHPawnWaterEffect.GetCompositeWetCoeficient", [](NativeCall& call) { // 82B889D8, 82C30B88
+            const float now = Field<float>(call.machine, *call.self, u"WaterBlendStrength"), older = Field<float>(call.machine, *call.self, u"WaterBlendStrength2");
+            call.Return(now - older >= 0.0f ? now : older);
+        });
+        machine.Register(u"SHGame.SHPawnDitherEffect.Init", [](NativeCall& call) { // 82C2C870
+            ScriptMachine& m = call.machine;
+            if (ScriptObject* const body = BodyOf(m, *call.self, u"SHGame.SHPlayerPawn"))
+            {
+                ShowFading(m, *call.self, body);
+                ResizeArray(ElementOf(m, *call.self, u"Materials"), Field<ScriptArray>(m, *call.self, u"Materials"), 0);
+            }
+        });
+        machine.Register(u"SHGame.SHPawnDitherEffect.SetEnabled", [](NativeCall& call) { // 82B88DB8, 82C2C5C8
+            ScriptMachine& m = call.machine;
+            Field<bool>(m, *call.self, u"bIsEnabled") = call.Get<bool>(0, false);
+            const float given = call.Get<float>(1, 0.0f), some = given >= 0.0f ? given : 0.0f;
+            Field<float>(m, *call.self, u"DitherStrength") = some - 1.0f >= 0.0f ? 1.0f : some;
+            if (ScriptObject* const body = BodyOf(m, *call.self, u"SHGame.SHPlayerPawn"))
+                ShowFading(m, *call.self, body);
         });
         machine.Register(u"SHGame.SHPawnDitherEffect.UpdateDistanceBasedDithering", [&state](NativeCall& call) { call.Return(FadeNearCamera(call.machine, state, *call.self, call.Get<float>(0, 0.0f))); }); // 82B88D30
         machine.Register(u"SHGame.SHPawnShowerEffect.UpdateMaterialsOnAssociatedActors", [&state](NativeCall& call) { ShowerBody(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); });            // 82B8C398

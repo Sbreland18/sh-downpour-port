@@ -9,6 +9,7 @@
 #include "components.h"
 #include "diary.h"
 #include "films.h"
+#include "hands.h"
 #include "level_steps.h"
 #include "notices.h"
 #include "pickups.h"
@@ -331,9 +332,8 @@ namespace Native
     {
         if (Is(m, like, u"Engine.Controller"))
             return Is(m, like, u"SHGame.SHAIController");
-        // Others that function 488 makes something for: 82C24790, 82C24EE8; and 82C27438, for a miner that things fall from
-        return Is(m, like, u"SHGame.SHPawn") && !Is(m, like, u"SHGame.SHPawnCharlesBase") && !Is(m, like, u"SHGame.SHPlayerPawn") &&
-               !(Is(m, like, u"SHGame.SHPawnMinerBase") && Field<ScriptObject*>(m, like, u"m_DebrisTemplate"));
+        // Another that function 488 makes something for: 82C27438, for a miner that things fall from
+        return Is(m, like, u"SHGame.SHPawn") && !(Is(m, like, u"SHGame.SHPawnMinerBase") && Field<ScriptObject*>(m, like, u"m_DebrisTemplate"));
     }
 
     void CountNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& actor)
@@ -378,6 +378,17 @@ namespace Native
             Field<Vector>(m, actor, one) = { axes.m[0][0], axes.m[0][1], axes.m[0][2] };
         GiveMaterials(m, state, actor);
         Field<bool>(m, actor, u"DefaultShadowCastSettings") = Field<bool>(m, Needed(m, actor, u"Mesh"), u"CastShadow");
+        if (!Is(m, actor, u"SHGame.SHPlayerPawn"))
+            return;
+        // 82C24B40: whole, and nothing hunts them
+        Field<bool>(m, actor, u"bKilledByShadeMass") = Field<bool>(m, actor, u"ChaseState") = false;
+        Field<float>(m, actor, u"ChaseDistanceRatio") = 0.0f;
+        const ScriptArray& materials = Field<ScriptArray>(m, Needed(m, actor, u"Mesh"), u"Materials");
+        for (int32_t i = 0; i < materials.count; i++)
+            if (ScriptObject* const one = At(materials, i); one && Is(m, *m.Use(one), u"Engine.MaterialInstanceConstant"))
+                SetMaterialNumber(m, *one, m.NameFrom(u"codeDissolveRatio"), -0.01f), SetMaterialNumber(m, *one, m.NameFrom(u"MaskClamp"), 0.0f);
+        if (Is(m, actor, u"SHGame.SHPawnCharlesBase")) // 82C24790
+            Field<ScriptObject*>(m, actor, u"HeartBeatEffect") = m.MakeObject(m.Program().Find(u"SHGame.HeartBeat"), &actor, {}, nullptr);
     }
 
     void LeaveWorld(ScriptMachine& m, EngineState& state, ScriptObject& actor)
@@ -463,7 +474,7 @@ namespace Native
                 m.Tell(*mind, u"ResetCameraMode");
             ScriptObject* const game = GameOf(m, state);
             if (ScriptObject* const diary = game ? m.Use(Field<ScriptObject*>(m, *game, u"BookCase")) : nullptr)
-                PrepareBooks(m, *diary);
+                PrepareBooks(m, state, *diary);
         }
         ScriptObject& mesh = Needed(m, person, u"Mesh");
         ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
@@ -602,6 +613,7 @@ namespace Native
             Field<bool>(m, pockets, u"m_InformController") = true;
         });
         machine.Register(u"SHGame.SHInteractionManager.Init", [](NativeCall& call) { BeginReach(call.machine, *call.self, call.Get<ScriptObject*>(0)); });
+        machine.Register(u"SHGame.SHInventoryController.ControllerDone", [&state](NativeCall& call) { LeaveHands(call.machine, state, *call.self); });
         machine.Register(u"SHGame.SHInventoryController.ControllerInit", [](NativeCall& call) { // 82AF0E70
             ScriptMachine& m = call.machine;
             ScriptObject* const person = m.Use(call.Get<ScriptObject*>(0));

@@ -427,6 +427,17 @@ PPC_FUNC(sub_82A082B0)
         return __imp__sub_82A082B0(ctx, base);
     ctx.r3.u64 = g_films.plays;
 }
+namespace
+{
+    std::vector<uint32_t>* g_notices = nullptr; // what the film of the notices was to show, as its kind of layout, instead of being shown
+}
+extern "C" void __imp__sub_82AE2D00(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_82AE2D00) // function 292 of the notices
+{
+    if (!g_notices)
+        return __imp__sub_82AE2D00(ctx, base);
+    g_notices->push_back(PPC_LOAD_U32(ctx.r3.u32 + 72));
+}
 PPC_FUNC(sub_82A096C0)
 {
     if (!g_no_films)
@@ -10458,6 +10469,41 @@ namespace
             }
         }
 
+        // The player is somebody else from now on
+        template <typename S, typename L> void VaryChange(ScriptObject& op, const S& set, const L& live)
+        {
+            const auto class_of = [&](ScriptObject* o) -> ScriptObject* {
+                ScriptObject* const cls = o ? m_world.Refer(o->type->id.package, o->type->id.object) : nullptr;
+                return cls && m_to_guest.contains(cls) ? cls : nullptr;
+            };
+            ScriptObject* const player = m_machine.Use(live(u"SHGame.SHPlayerController"));
+            ScriptObject* const played = player ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *player, u"Pawn")) : nullptr;
+            ScriptObject* const own = class_of(played);
+            ScriptObject* const other = class_of(live(u"SHGame.SHPawn"));
+            As<ScriptObject*>(set(op, u"m_AffectedPawn")) = Pick(4) == 0 ? player : Pick(8) ? played : Pick(2) ? live(u"SHGame.SHPawn") : nullptr;
+            As<ScriptObject*>(set(op, u"m_NewPawnClass")) = Pick(3) ? own : Pick(4) ? other : nullptr;
+            As<bool>(set(op, u"m_TransferInventory")) = Pick(3) != 0, As<bool>(set(op, u"m_AllowRestorePreviousPawn")) = Pick(3) != 0, As<bool>(set(op, u"m_AllowHealthTransfer")) = Pick(2) != 0;
+            *reinterpret_cast<uint8_t*>(set(op, u"m_State")) = uint8_t(Pick(2) ? 2 : Pick(3));
+            As<ScriptObject*>(set(op, u"m_LastController")) = Pick(5) ? player : nullptr;
+            As<ScriptObject*>(set(op, u"m_Lastpawn")) = Pick(3) ? played : nullptr;
+            if (player && m_to_guest.contains(player))
+            {
+                As<bool>(set(*player, u"bOnlyChangingPawn")) = Pick(3) == 0;
+                if (Pick(2)) // nobody has to go
+                    As<ScriptObject*>(set(*player, u"Pawn")) = nullptr;
+            }
+            if (played && m_to_guest.contains(played))
+                As<int32_t>(set(*played, u"Health")) = int32_t(Pick(100));
+            if (ScriptObject* const game = Native::GameOf(m_machine, m_engine); game && m_to_guest.contains(game))
+            {
+                ScriptArray& before = As<ScriptArray>(set(*game, u"CurrentPawnClasses"));
+                Native::ResizeArray(Native::ElementOf(m_machine, *game, u"CurrentPawnClasses"), before, int32_t(Pick(4) ? 3 : Pick(3)));
+                for (int32_t i = 0; i < before.count; i++)
+                    reinterpret_cast<std::u16string*>(before.data)[i] = i == 2 ? (Pick(2) ? u"SHGame" : u"") : Pick(4) == 0 ? u"Nothing.There" : own && Pick(2) ? own->path : other ? other->path : u"";
+                As<std::u16string>(set(*game, u"m_DefaultPawnClassPackage")) = Pick(2) ? u"SomePackage" : u"";
+            }
+        }
+
         // Chapters, the ending and the main menu
         template <typename S, typename L> void VaryChapter(ScriptObject& op, const std::string& step, const std::vector<ScriptObject*>& donors, const S& set, const L& live)
         {
@@ -10778,6 +10824,8 @@ namespace
             }
             m_engine.game_was_loaded = step == "SeqAct_StartedFromSave" && Pick(3), m_engine.chapter_was_chosen = (step == "SeqAct_StartedFromSave" || step == "SeqAct_ChapterEntryLocation") && Pick(3) == 0;
             VaryChapter(op, step, donors, set, live);
+            if (step == "SeqAct_ChangePawn")
+                VaryChange(op, set, live);
             if (ScriptObject* const traces = step.starts_with("SeqAct_FootSteps") ? live(u"SHGame.SHPawnFootStepsManager") : nullptr)
             {
                 std::byte* const records = set(*traces, u"m_FootStepRecords");
@@ -11706,6 +11754,9 @@ namespace
                     std::u16string their_setting;
                     const auto chapter_before = std::tuple(m_engine.chapter.entry, m_engine.chapter.arrives, m_engine.chapter.is_saved, uint32_t(m_engine.saved.present.size()));
                     g_films = films, g_no_films = of_films;
+                    std::vector<uint32_t> shown_by_them, shown_by_us;
+                    g_notices = cls.ends_with("SeqAct_ChangePawn") ? &shown_by_them : nullptr;
+                    m_engine.show_notices = [&](ScriptObject& screen, float) { shown_by_us.push_back(uint32_t(Native::Inside(m_machine, screen, u"LayoutType").Get<int32_t>(u"PendingType"))); };
                     m_engine.loading_films.show = [&own](const std::u16string& film) { return own.Show(film); };
                     m_engine.loading_films.play = [&own](const std::u16string& film, bool again, int32_t skipped, bool may_skip) { return own.Show(film, again, uint32_t(skipped), may_skip); };
                     m_engine.loading_films.halt = [&own] { own.halted++; };
@@ -11834,6 +11885,8 @@ namespace
                     m_unset_four = u"SHGame.PlayerAnimCache.m_AnimSetRecords"; // in no order
                     const int outcome = Both(cls, "round " + std::to_string(n), *op, round, why, native, original, [&](const Check&, const Differ& differ) {
                         CompareAnimSets(differ);
+                        if (shown_by_them != shown_by_us)
+                            differ("how often the notices are shown", std::to_string(shown_by_them.size()), std::to_string(shown_by_us.size()));
                         if (g_films != own)
                             differ("films over the whole screen", std::to_string(g_films.shown.size()) + " " + std::to_string(g_films.ended.size()), std::to_string(own.shown.size()) + " " + std::to_string(own.ended.size()));
                         if (of_saves)
@@ -11859,7 +11912,7 @@ namespace
                         told("when the last chapter was left", Read32(0x837ABD40), uint32_t(std::bit_cast<uint64_t>(way.since) >> 32)), told("and exactly", Read32(0x837ABD44), uint32_t(std::bit_cast<uint64_t>(way.since)));
                         told("the levels that are there", Read32(0x837CE530 + 4), uint32_t(m_engine.saved.present.size()));
                     });
-                    m_unset_four = nullptr, g_no_films = false, m_engine.loading_films = {}, g_ticks.reset(), m_engine.chapter = {}, m_engine.heard.clear();
+                    g_notices = nullptr, m_engine.show_notices = nullptr, m_unset_four = nullptr, g_no_films = false, m_engine.loading_films = {}, g_ticks.reset(), m_engine.chapter = {}, m_engine.heard.clear();
                     if (of_chapter || of_saves)
                         m_engine.saved = {}, m_engine.saving = false;
                     good += outcome == 1, bad += outcome == 0, left += outcome < 0;

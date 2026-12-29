@@ -102,8 +102,6 @@ namespace
             Expect(show(&chain(u"Two", { &own, &usual })) == 0 && over_view() == 3, "two that say something are too many");
             ScriptObject& painted = make(u"Engine.MaterialEffect");
             Expect(show(&chain(u"Bare", { &painted })) == 3, "one may have a material");
-            in(painted, u"Material") = &other;
-            Expect(fails([&] { show(&chain(u"Painted", { &painted })); }, "material of its own"), "but what that does is not written yet");
             Expect(PictureNamed(machine, pictures, u"sEcOnD") == &second && !PictureNamed(machine, pictures, u"Secon") && !PictureNamed(machine, pictures, u"Painted"), "they are known by their names");
 
             yes(pictures, u"bPostProcessChanged") = false;
@@ -111,8 +109,6 @@ namespace
             Expect(EndPicture(machine, state, pictures, &second) && over_view() == 3 && looks(100) && byte(pictures, u"PprType") == 2 && wanted.Get<float>(u"BlendTime") == 3 && yes(pictures, u"bPostProcessChanged") && real(pictures, u"UberPostProcessSettingsBlendStarTime") == 0,
                    "and when one goes, those that stay say how it looks");
             Expect(EndPicture(machine, state, pictures, &first) && byte(pictures, u"PprType") == 0 && looks(100), "or nobody does");
-            put(pictures, u"MaterialInstances", &other);
-            Expect(fails([&] { EndPicture(machine, state, pictures, &third); }, "materials of their own"), "with materials that is not written yet");
             yes(pictures, u"bEngineShuttingDown") = true;
             Expect(!EndPicture(machine, state, pictures, &third) && show(&second) == -1, "at the very end nothing changes");
             yes(pictures, u"bEngineShuttingDown") = false, list(pictures, u"MaterialInstances").count = 0, list(pictures, u"DesiredState").count = 0;

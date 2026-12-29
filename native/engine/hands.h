@@ -41,6 +41,7 @@ namespace Native
     void TellOfWeapon(ScriptMachine& m, const EngineState& state, ScriptObject& person, uint8_t cause, bool other_grasp, ScriptObject* weapon, int32_t hand, ScriptObject* model = nullptr);
     // 82AF36C8: a weapon broke. The hand holds what is left of it, or nothing. `model`: what it holds instead until the person has another grip
     void ChangeWeapon(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand, uint8_t cause, ScriptObject* weapon, ScriptObject* model);
+    void LeaveHands(ScriptMachine& m, EngineState& state, ScriptObject& hands); // 82AF0EA0, function 300: whoever has them goes
     void MeasureWeapon(ScriptMachine& m, EngineState& state, ScriptObject& model, ScriptObject* weapon); // 82B0A208: how what strikes is formed
 
     ScriptObject* MovesOfSocket(ScriptMachine& m, ScriptObject& mesh, ScriptName name); // 82BAF7A8, 82BAF540: how a point of a mesh moves (SHSocketRTimeData), or null if nobody follows it

@@ -71,6 +71,55 @@ namespace Native
 
         ScriptName NameOf(ScriptMachine& m, ScriptObject& chain) { return Field<ScriptName>(m, *m.Use(&chain), u"Name"); }
         Members Shown(ScriptMachine& m, ScriptObject& pictures, int32_t i) { return InList(m, pictures, u"DesiredState", Field<ScriptArray>(m, pictures, u"DesiredState"), i); }
+
+        // ---- Materials that come and go with a picture ----
+
+        constexpr uint8_t kComes = 1, kGoes = 2; // BlendState
+
+        // 82A0EB20: goes on from as far as it has come, the other way
+        void TurnBack(ScriptMachine& m, EngineState& state, const Members& one)
+        {
+            constexpr double kNothing = 0x1.5798ee2308c3ap-27; // 1e-8
+            const float now = Field<float>(m, *WorldInfo(state), u"RealTimeSeconds"), whole = one.Get<float>(u"BlendDuration"), lasts = float(whole + kNothing);
+            float& start = one.Get<float>(u"BlendStartTime");
+            const float passed = now - start, part = (passed - lasts >= 0.0f ? lasts : passed) / lasts;
+            const float done = now == 0.0f ? 0.0f : float((1.0 - part) * 0.0 + whole * part);
+            start = now - (whole - done);
+        }
+
+        // 82A10A18: the material of an effect becomes visible in the time that the picture has for it.
+        void FadeIn(ScriptMachine& m, EngineState& state, ScriptObject& pictures, ScriptObject& effect, int32_t place)
+        {
+            ScriptObject* const material = Is(m, effect, u"Engine.MaterialEffect") ? m.Use(Field<ScriptObject*>(m, effect, u"Material")) : nullptr;
+            if (!material)
+                return;
+            ScriptArray& all = Field<ScriptArray>(m, pictures, u"MaterialInstances");
+            const auto entry = [&](int32_t i) { return InList(m, pictures, u"MaterialInstances", all, i); };
+            int32_t at = 0; // 82A10D18: by the name of the material
+            while (at < all.count && NameOf(m, Needed(Field<ScriptObject*>(m, Needed(entry(at).Get<ScriptObject*>(u"Effect")), u"Material"))) != NameOf(m, *material))
+                at++;
+            if (at == all.count)
+            {
+                InsertInArray(ElementOf(m, pictures, u"MaterialInstances"), all, at, 1);
+                const Members made = entry(at);
+                made.Get<ScriptObject*>(u"Effect") = &effect, made.Get<ScriptObject*>(u"Instance") = As(m, material, u"Engine.MaterialInstance");
+                made.Get<float>(u"BlendStartTime") = Field<float>(m, *WorldInfo(state), u"RealTimeSeconds");
+                made.Get<float>(u"BlendDuration") = Shown(m, pictures, place).Get<float>(u"BlendTime");
+                made.Get<uint8_t>(u"BlendState") = kComes;
+            }
+            const Members one = entry(at);
+            ScriptArray& used = one.Get<ScriptArray>(u"ChainIndexes");
+            if (uint8_t& how = one.Get<uint8_t>(u"BlendState"); how == kGoes)
+            {
+                how = kComes;
+                ResizeArray(one.ElementOf(u"ChainIndexes"), used, 0);
+                TurnBack(m, state, one);
+            }
+            one.Get<ScriptName>(u"ParameterName") = Field<ScriptName>(m, effect, u"BlendParameterName");
+            ResizeArray(one.ElementOf(u"ChainIndexes"), used, used.count + 1);
+            reinterpret_cast<int32_t*>(used.data)[used.count - 1] = place;
+        }
+
         int32_t PlaceOf(ScriptMachine& m, ScriptObject& pictures, ScriptObject& chain) // 82A0F660: by its name
         {
             for (int32_t i = 0; i < Field<ScriptArray>(m, pictures, u"DesiredState").count; i++)
@@ -148,9 +197,6 @@ namespace Native
         const int32_t settings = CountSettings(m, *chain);
         if (settings > 1)
             return 0;
-        for (int32_t i = 0; i < Effects(m, *chain).count; i++)
-            if (ScriptObject* const one = At(Effects(m, *chain), i); one && Is(m, *one, u"Engine.MaterialEffect") && Field<ScriptObject*>(m, *one, u"Material"))
-                throw NotWritten("a picture with a material of its own"); // 82A10A18
         ScriptArray& all = Field<ScriptArray>(m, pictures, u"DesiredState");
         const int32_t place = all.count;
         InsertInArray(ElementOf(m, pictures, u"DesiredState"), all, place, 1);
@@ -163,6 +209,9 @@ namespace Native
         Field<bool>(m, pictures, u"bPostProcessChanged") = true;
         if (settings)
             TakeSettings(m, state, pictures, *SettingsIn(m, *chain), seconds);
+        for (int32_t i = 0; i < Effects(m, *chain).count; i++)
+            if (ScriptObject* const one = At(Effects(m, *chain), i))
+                FadeIn(m, state, pictures, *one, place);
         return place;
     }
 
@@ -182,8 +231,6 @@ namespace Native
         const int32_t place = PlaceOf(m, pictures, *chain);
         if (place == -1)
             return false;
-        if (Field<ScriptArray>(m, pictures, u"MaterialInstances").count)
-            throw NotWritten("the end of pictures with materials of their own");
         ScriptArray& all = Field<ScriptArray>(m, pictures, u"DesiredState");
         RemoveFromArray(ElementOf(m, pictures, u"DesiredState"), all, place, 1);
         Field<uint8_t>(m, pictures, u"PprType") = 0;
@@ -192,6 +239,21 @@ namespace Native
             const Members one = Shown(m, pictures, i);
             if (ScriptObject* const settings = SettingsIn(m, Needed(one.Get<ScriptObject*>(u"ProcessChain"))))
                 TakeSettings(m, state, pictures, *settings, one.Get<float>(u"BlendTime"));
+        }
+        const ScriptArray& materials = Field<ScriptArray>(m, pictures, u"MaterialInstances");
+        for (int32_t i = 0; i < materials.count; i++)
+        {
+            const Members one = InList(m, pictures, u"MaterialInstances", materials, i);
+            ScriptArray& used = one.Get<ScriptArray>(u"ChainIndexes"); // by which pictures
+            for (int32_t k = 0; k < used.count; k++)
+                if (int32_t& by = reinterpret_cast<int32_t*>(used.data)[k]; by > place)
+                    by--;
+                else if (by == place && used.count == 1)
+                {
+                    ResizeArray(one.ElementOf(u"ChainIndexes"), used, 0);
+                    one.Get<uint8_t>(u"BlendState") = kGoes;
+                    TurnBack(m, state, one);
+                }
         }
         Field<bool>(m, pictures, u"bPostProcessChanged") = true;
         return true;

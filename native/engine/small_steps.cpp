@@ -10,12 +10,14 @@
 #include "front_end.h"
 #include "loading_screens.h"
 #include "newcomers.h"
+#include "player_change.h"
 #include "reach.h"
 #include "saving.h"
 #include "sequences.h"
 #include "static_cameras.h"
 #include "text.h"
 #include "weapon_animations.h"
+#include "weather.h"
 
 #include <algorithm>
 #include <array>
@@ -303,7 +305,7 @@ namespace Native
         case 0x82C12628: ThrowThings(m, state, op); return true;
         case 0x82C72AC8: AskForNewcomer(m, state, op); return true;
         case 0x82C0FC50: SwapModel(m, state, op); return true;
-        default: return ActivateSaveStep(m, state, op, function) || ActivateLoadingScreenStep(m, state, op, function) || ActivateChapterStep(m, state, op, function) || ActivateMenuStep(m, state, op, function);
+        default: return ActivateSaveStep(m, state, op, function) || ActivateLoadingScreenStep(m, state, op, function) || ActivateChapterStep(m, state, op, function) || ActivateMenuStep(m, state, op, function) || ActivateChangeStep(m, state, op, function) || ActivateDissolveStep(m, state, op, function);
         }
     }
 
@@ -318,6 +320,8 @@ namespace Native
         case 0x82A0AF88: return UpdateFilmStep(m, state, op);
         default:
             if (const std::optional<bool> over = UpdateChapterStep(m, state, op, function, seconds))
+                return over;
+            if (const std::optional<bool> over = UpdateChangeStep(m, state, op, function))
                 return over;
             return UpdateSaveStep(m, state, op, function, seconds);
         }

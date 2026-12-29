@@ -650,6 +650,17 @@ namespace Native
         Append(m, person, u"m_NewActions", &news);
     }
 
+    void LeaveHands(ScriptMachine& m, EngineState& state, ScriptObject& hands)
+    {
+        const ScriptArray& points = Field<ScriptArray>(m, hands, u"m_AttachPoints");
+        for (int32_t i = 0; i < points.count; i++)
+            Arms(m, state, InList(m, hands, u"m_AttachPoints", points, i), nullptr);
+        ScriptObject& bag = Part(m, hands, u"m_InvManager");
+        Field<ScriptObject*>(m, bag, u"m_Controller") = nullptr;
+        Field<bool>(m, bag, u"m_InformController") = false;
+        Field<ScriptObject*>(m, hands, u"m_Pawn") = nullptr;
+    }
+
     void MeasureWeapon(ScriptMachine& m, EngineState& state, ScriptObject& model, ScriptObject* weapon)
     {
         if (ScriptObject*& record = Field<ScriptObject*>(m, model, u"m_WpnCacheRec"))

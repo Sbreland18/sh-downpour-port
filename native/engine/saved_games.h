@@ -13,6 +13,10 @@
 
 namespace Native
 {
+    // What a person carries, into a SHInventoryManagerSaveData and a SHInventoryControllerSaveData
+    void SaveBag(ScriptMachine& m, ScriptObject& bag, ScriptObject& data);     // 82AF62B0
+    void SaveHands(ScriptMachine& m, ScriptObject& hands, ScriptObject& data); // 82AF4F08
+
     // The bytes of a file as the console has them: the highest byte of a number comes first, also here, so that both can read each other's.
     class SaveWriter
     {

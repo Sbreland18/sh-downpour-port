@@ -89,6 +89,8 @@ namespace Native
                     return Kind::Light;
             if (IsExactly(m, c, u"SHGame.SocketDataInstanceComponent") || IsExactly(m, c, u"SHGame.WetLensCameraComponent"))
                 return Kind::Plain;
+            if (IsExactly(m, c, u"Engine.RB_Handle")) // 8279A200, 8279A258, 8279A998
+                return !Field<ScriptObject*>(m, c, u"GrabbedComponent") && !Field<bool>(m, c, u"bInterpolating") ? Kind::Plain : throw NotWritten("what holds a solid body");
             if (IsExactly(m, c, u"SHGame.SHGradedAudioComponent"))
                 return Kind::Grades;
             if (IsExactly(m, c, u"Engine.SceneCaptureDepthComponent"))

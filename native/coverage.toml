@@ -2287,8 +2287,8 @@ functions = [
     "82A14740", # one more needs them
     "82A14758", # one less
     "82A14770", # how strong the splash is
+    "82A10A18", "82A10D18", # materials that come and go with a picture
 ]
-# Partly: a chain with materials of its own (82A10A18).
 
 [[subsystem]]
 name = "States of characters: death"
@@ -3924,3 +3924,41 @@ functions = [
     "82AEE548", "82B9E680", "82B9E770", "82B9E7F0", "82B9E888", "82B9EA18", "82B9FDA0", "82C0CDA8",
     "82C0EB80", "82C32260", "82C32C80",
 ]
+
+[[subsystem]]
+name = "The player becomes somebody else"
+state = "partial"
+# Not yet: how the camera sees a new person in the frame in which it appears, how the mind of whoever goes ends, and books with a light of their own.
+files = ["engine/player_change.cpp", "engine/diary.cpp", "engine/newcomers.cpp", "engine/hands.cpp"]
+test = "native_player_change"
+functions = [
+    "82C00CC0", "82C00C30", "82C00D80", "82C01278", "82C00E08", "82C00F58", "82C01148", "82AE83D0", # the step
+    "82ABA918", "82AB9868", "82AB93C8", "82ABB560", "82ABB4F8", "82AB9DB8", # books in the hands
+    "82AF0EA0", "82C24B40", "82C24790", # hands that are left, and a new player
+]
+
+[[subsystem]]
+name = "What the player sees when hurt or dying"
+state = "verified"
+files = ["engine/player_pictures.cpp", "engine/player_turn.cpp"]
+test = "native_player_change"
+functions = [
+    "82C31858", "82C318B8", "82C318D8", "82C318E8", "82C318F8", "82C31040", "82C310F8", "82C314B0", "82C31240", "82C31428", "82C315B0", "82C30FF0", "82B824F0", "82B8C010",
+    "82C50F10", "82C510A8", "82C511A0", "82C50E98", "82C51088", "82C515D8", "82C518A0", "82C516E8", "82C50F90", "82C50EE0", # each picture
+    "82B88A20", "82B889D8", "82C30B88", "82C2C870", "82B88DB8", # water on the body, and a body that fades
+]
+
+[[subsystem]]
+name = "What a camera looks at"
+state = "partial"
+# Not yet: players at other machines (82527AF0).
+files = ["engine/player_camera.cpp"]
+test = "native_player_change"
+functions = ["8251A8B8", "8251AB58", "8251AAA8", "82595CB0", "82595C00"]
+
+[[subsystem]]
+name = "Dissolving materials, and what registers to be saved"
+state = "verified"
+files = ["engine/weather.cpp", "engine/saved_games.cpp", "engine/pickups.cpp"]
+test = "native_player_change"
+functions = ["82C71EA0", "82C71DE0", "82C4B718", "82C5E630", "82C5EA20", "82C5EBD8", "82C5EBF0", "82C5EC20"]

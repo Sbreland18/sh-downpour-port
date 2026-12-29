@@ -9,6 +9,7 @@
 #include "poses.h"
 #include "reach.h"
 #include "screen_pictures.h"
+#include "pickups.h"
 #include "sequences.h"
 #include "solid_bodies.h"
 #include "thinking.h"
@@ -58,19 +59,17 @@ namespace Native
                 all.push_back(name);
         }
 
-        // Function 308 of the registrator, 82C5EC08 and 82C5E800: a thing cannot be loaded without another
-        void Depends(ScriptMachine& m, EngineState& state, ScriptObject& thing, ScriptObject* on)
+        // Function 292 of the registrator, 82C5E800: a thing has to do with another, in one of its lists
+        void AddDependency(ScriptMachine& m, ScriptObject& saves, const char16_t* kAll, ScriptObject* thing, ScriptObject* on)
         {
-            constexpr const char16_t* kAll = u"RegistredDependenciesData";
-            ScriptObject& saves = Needed(state.saves);
             ScriptArray& all = Field<ScriptArray>(m, saves, kAll);
             int32_t i = 0;
-            while (i < all.count && InList(m, saves, kAll, all, i).Get<ScriptObject*>(u"Obj") != &thing)
+            while (i < all.count && InList(m, saves, kAll, all, i).Get<ScriptObject*>(u"Obj") != thing)
                 i++;
             if (i == all.count)
             {
                 ResizeArray(ElementOf(m, saves, kAll), all, i + 1);
-                InList(m, saves, kAll, all, i).Get<ScriptObject*>(u"Obj") = &thing;
+                InList(m, saves, kAll, all, i).Get<ScriptObject*>(u"Obj") = thing;
             }
             const Members entry = InList(m, saves, kAll, all, i);
             ScriptArray& others = entry.Get<ScriptArray>(u"Targets");
@@ -79,6 +78,38 @@ namespace Native
                     return;
             ResizeArray(entry.ElementOf(u"Targets"), others, others.count + 1);
             reinterpret_cast<ScriptObject**>(others.data)[others.count - 1] = on;
+        }
+        // Function 308, 82C5EC08: a thing cannot be loaded without another
+        void Depends(ScriptMachine& m, EngineState& state, ScriptObject& thing, ScriptObject* on)
+        {
+            AddDependency(m, Needed(state.saves), u"RegistredDependenciesData", &thing, on);
+        }
+
+        // Function 296, 82C5EA20: it no longer has. What has to do with nothing leaves the list, or rather, as in the original, whatever has
+        // the same number in the one about the order.
+        void RemoveDependency(ScriptMachine& m, ScriptObject& saves, const char16_t* list, ScriptObject* thing, ScriptObject* on)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, saves, list);
+            int32_t i = 0;
+            while (i < all.count && InList(m, saves, list, all, i).Get<ScriptObject*>(u"Obj") != thing)
+                i++;
+            if (i == all.count)
+                return;
+            const Members entry = InList(m, saves, list, all, i);
+            ScriptArray& others = entry.Get<ScriptArray>(u"Targets");
+            for (int32_t k = 0; k < others.count; k++)
+                if (At(others, k) == on)
+                {
+                    RemoveFromArray(entry.ElementOf(u"Targets"), others, k, 1);
+                    break;
+                }
+            if (others.count != 0)
+                return;
+            constexpr const char16_t* kOrder = u"RegistredDependencies";
+            ScriptArray& order = Field<ScriptArray>(m, saves, kOrder);
+            if (i >= order.count)
+                throw ScriptError("what needs nothing any more is not in the list of the order");
+            RemoveFromArray(ElementOf(m, saves, kOrder), order, i, 1);
         }
 
         ScriptObject* StateDataOf(ScriptMachine& m, ScriptObject& person, uint32_t which) // what belongs to a state that somebody is in
@@ -234,26 +265,30 @@ namespace Native
                 RemoveActor(m, state, lies), Field<ScriptObject*>(m, place, u"m_Pickup") = nullptr;
         }
 
-        void SaveBag(ScriptMachine& m, ScriptObject& bag, ScriptObject& data) // 82AF62B0
-        {
-            constexpr const char16_t* kSlots = u"m_Slots";
-            const ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
-            ScriptArray& to = Field<ScriptArray>(m, data, kSlots);
-            for (int32_t i = 0; i < slots.count; i++)
-            {
-                const Members slot = InList(m, bag, kSlots, slots, i);
-                ResizeArray(ElementOf(m, data, kSlots), to, to.count + 1);
-                const Members one = InList(m, data, kSlots, to, to.count - 1);
-                if (i > 0) // the original describes all with the same record, in which the paths of the one before stay
-                    for (const char16_t* name : { u"m_ResCommon", u"m_ResSpecific" })
-                        one.Get<std::u16string>(name) = InList(m, data, kSlots, to, to.count - 2).Get<std::u16string>(name);
-                DescribeItem(m, one, slot.Get<ScriptObject*>(u"m_Item"));
-                one.Get<int32_t>(u"m_Amount") = slot.Get<int32_t>(u"m_Amount");
-            }
-            ScriptObject* const hidden = m.Use(Field<ScriptObject*>(m, bag, u"m_Hidden"));
-            Field<int32_t>(m, data, u"m_Hidden") = hidden ? PlaceInBag(m, bag, *hidden) : -1;
-        }
+    }
 
+    void SaveBag(ScriptMachine& m, ScriptObject& bag, ScriptObject& data)
+    {
+        constexpr const char16_t* kSlots = u"m_Slots";
+        const ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
+        ScriptArray& to = Field<ScriptArray>(m, data, kSlots);
+        for (int32_t i = 0; i < slots.count; i++)
+        {
+            const Members slot = InList(m, bag, kSlots, slots, i);
+            ResizeArray(ElementOf(m, data, kSlots), to, to.count + 1);
+            const Members one = InList(m, data, kSlots, to, to.count - 1);
+            if (i > 0) // the original describes all with the same record, in which the paths of the one before stay
+                for (const char16_t* name : { u"m_ResCommon", u"m_ResSpecific" })
+                    one.Get<std::u16string>(name) = InList(m, data, kSlots, to, to.count - 2).Get<std::u16string>(name);
+            DescribeItem(m, one, slot.Get<ScriptObject*>(u"m_Item"));
+            one.Get<int32_t>(u"m_Amount") = slot.Get<int32_t>(u"m_Amount");
+        }
+        ScriptObject* const hidden = m.Use(Field<ScriptObject*>(m, bag, u"m_Hidden"));
+        Field<int32_t>(m, data, u"m_Hidden") = hidden ? PlaceInBag(m, bag, *hidden) : -1;
+    }
+
+    namespace
+    {
         void PrepareBag(ScriptMachine& m, EngineState& state, ScriptObject& bag) // 82AF6168
         {
             ScriptObject& person = Part(m, Part(m, bag, u"m_Controller"), u"m_Pawn");
@@ -274,17 +309,21 @@ namespace Native
                     Depends(m, state, bag, sets[i]);
         }
 
-        void SaveHands(ScriptMachine& m, ScriptObject& hands, ScriptObject& data) // 82AF4F08
-        {
-            Clear(m, data, u"m_ItemID");
-            const ScriptArray& all = Field<ScriptArray>(m, hands, u"m_AttachPoints");
-            for (int32_t i = 0; i < all.count; i++)
-            {
-                ScriptObject* const item = m.Use(InList(m, hands, u"m_AttachPoints", all, i).Get<ScriptObject*>(u"m_Item"));
-                AddText(m, data, u"m_ItemID", item ? IdOfThing(m, *item) : std::u16string());
-            }
-        }
+    }
 
+    void SaveHands(ScriptMachine& m, ScriptObject& hands, ScriptObject& data)
+    {
+        Clear(m, data, u"m_ItemID");
+        const ScriptArray& all = Field<ScriptArray>(m, hands, u"m_AttachPoints");
+        for (int32_t i = 0; i < all.count; i++)
+        {
+            ScriptObject* const item = m.Use(InList(m, hands, u"m_AttachPoints", all, i).Get<ScriptObject*>(u"m_Item"));
+            AddText(m, data, u"m_ItemID", item ? IdOfThing(m, *item) : std::u16string());
+        }
+    }
+
+    namespace
+    {
         // ---- The diary ----
 
         const ScriptArray& Records(ScriptMachine& m, ScriptObject& part) { return Field<ScriptArray>(m, part, u"Records"); }
@@ -809,6 +848,22 @@ namespace Native
         });
         trust(u"SHMapWorker", u"SHGame.SHMapSaveData", SaveMaps);
         machine.Register(u"SHGame.SHGameInfo.Save", [&state](NativeCall& call) { SaveGame(call.machine, state, *call.self, call.machine.Use(call.Get<ScriptObject*>(0))); });
+        const auto of_registrator = [&](const char16_t* name, void (*what)(ScriptMachine&, EngineState&, ScriptObject&, ScriptObject*, ScriptObject*)) {
+            machine.Register(std::u16string(u"SHGame.SHGameSaveRegistrator.") + name, [&state, what](NativeCall& call) { what(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get<ScriptObject*>(1)); });
+        };
+        machine.Register(u"SHGame.SHGameSaveRegistrator.GetInstance", [&state](NativeCall& call) { call.Return(state.saves); }); // 82C5E630
+        of_registrator(u"Register", [](ScriptMachine& m, EngineState& s, ScriptObject& saves, ScriptObject* who, ScriptObject* data) { // 82C5E660
+            if (s.playing)
+                RegisterInSaves(m, saves, who, data);
+        });
+        of_registrator(u"Unregister", [](ScriptMachine& m, EngineState& s, ScriptObject& saves, ScriptObject* who, ScriptObject* data) { // 82C5E708
+            if (s.playing)
+                RemoveFromSaves(m, saves, who, data);
+        });
+        of_registrator(u"RegisterDependencySaveOrder", [](ScriptMachine& m, EngineState&, ScriptObject& saves, ScriptObject* who, ScriptObject* on) { AddDependency(m, saves, u"RegistredDependencies", who, on); }); // 82C5EBD8
+        of_registrator(u"UnregisterDependencySaveOrder", [](ScriptMachine& m, EngineState&, ScriptObject& saves, ScriptObject* who, ScriptObject* on) { RemoveDependency(m, saves, u"RegistredDependencies", who, on); }); // 82C5EBF0
+        of_registrator(u"RegisterDependencyData", [](ScriptMachine& m, EngineState&, ScriptObject& saves, ScriptObject* who, ScriptObject* on) { AddDependency(m, saves, u"RegistredDependenciesData", who, on); }); // 82C5EC08
+        of_registrator(u"UnregisterDependencyData", [](ScriptMachine& m, EngineState&, ScriptObject& saves, ScriptObject* who, ScriptObject* on) { RemoveDependency(m, saves, u"RegistredDependenciesData", who, on); }); // 82C5EC20
         machine.Register(u"SHGame.SHInventoryManager.BeforeSave", [&state](NativeCall& call) { PrepareBag(call.machine, state, *call.self); });
         machine.Register(u"SHGame.SHPickup.BeforeSave", [&state](NativeCall& call) { // 82C34770
             NeedsItem(call.machine, state, *call.self, Field<ScriptObject*>(call.machine, *call.self, u"m_Item"));

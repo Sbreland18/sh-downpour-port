@@ -7,6 +7,7 @@
 #include "films.h"
 #include "input_sets.h"
 #include "level_steps.h"
+#include "player_change.h"
 #include "player_settings.h"
 #include "small_steps.h"
 #include "speech.h"
@@ -437,7 +438,7 @@ namespace Native::Steps
         case 0x82CDAB20: return EndOrders(m, op);
         case 0x826DE448: Field<bool>(m, op, u"bIsSpawning") = false; return; // ActorFactory
         default:
-            if (!DeactivateValueStep(m, op, function) && !DeactivateLevelStep(m, op, function) && !DeactivateSceneStep(m, op, function))
+            if (!DeactivateValueStep(m, op, function) && !DeactivateLevelStep(m, op, function) && !DeactivateSceneStep(m, op, function) && !DeactivateChangeStep(m, op, function))
                 Missing(m, op);
         }
     }

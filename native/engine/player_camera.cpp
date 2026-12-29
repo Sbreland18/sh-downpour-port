@@ -1241,6 +1241,107 @@ namespace Native
         return look;
     }
 
+    namespace
+    {
+        ScriptObject& PlayerOf(ScriptMachine& m, ScriptObject& camera)
+        {
+            ScriptObject* const player = m.Use(Field<ScriptObject*>(m, camera, u"PCOwner"));
+            return player ? *player : throw ScriptError("a camera of nobody");
+        }
+
+        void TellAboutView(ScriptMachine& m, EngineState& state, ScriptObject& player) // 82527AF0
+        {
+            constexpr uint8_t kClient = 3; // of WorldInfo.ENetMode
+            if (!As(m, m.Use(Field<ScriptObject*>(m, player, u"Player")), u"Engine.LocalPlayer") && Field<uint8_t>(m, *WorldInfo(state), u"NetMode") != kClient)
+                throw NotWritten("what a player at another machine sees");
+        }
+
+        // 8251AAA8: what a camera looks at; `now` is its ViewTarget or its PendingViewTarget
+        void LookAt(ScriptMachine& m, EngineState& state, ScriptObject& camera, const Members& now, ScriptObject* what)
+        {
+            ScriptObject*& target = now.Get<ScriptObject*>(u"Target");
+            ScriptObject* const before = m.Use(target);
+            if (!what || what == before)
+                return;
+            target = what;
+            now.Get<float>(u"AspectRatio") = Field<float>(m, camera, u"DefaultAspectRatio");
+            now.Inside(u"POV").Get<float>(u"FOV") = Field<float>(m, camera, u"DefaultFOV");
+            ScriptObject& player = PlayerOf(m, camera);
+            m.Tell(*what, u"BecomeViewTarget", &player);
+            if (before)
+                m.Tell(*before, u"EndViewTarget", &player);
+            TellAboutView(m, state, player);
+        }
+
+        // 8251AB58, function 892: whether what it looks at is still there; if not, the player's person or the player
+        void CheckView(ScriptMachine& m, EngineState& state, ScriptObject& camera, const Members& now)
+        {
+            ScriptObject &player = PlayerOf(m, camera), *&target = now.Get<ScriptObject*>(u"Target"), *&of = now.Get<ScriptObject*>(u"PRI");
+            const auto gone = [&](ScriptObject& one) { return Field<bool>(m, one, u"bDeleteMe"); };
+            const auto person = [&](ScriptObject* one) { return As(m, m.Use(one), u"Engine.Pawn"); };
+            if (!m.Use(target))
+                target = &player;
+            if (target == &player || (person(target) && target == Field<ScriptObject*>(m, player, u"Pawn")))
+                of = nullptr;
+            else if (Is(m, *target, u"Engine.Controller") || Is(m, *target, u"Engine.Pawn"))
+                of = Field<ScriptObject*>(m, *target, u"PlayerReplicationInfo");
+            else
+                of = As(m, target, u"Engine.PlayerReplicationInfo");
+            if (m.Use(of) && !gone(*of))
+                if (gone(*target) || !person(target) || Field<ScriptObject*>(m, *target, u"PlayerReplicationInfo") != of)
+                {
+                    target = nullptr;
+                    ScriptObject* const owner = As(m, m.Use(Field<ScriptObject*>(m, *of, u"Owner")), u"Engine.Controller");
+                    if (ScriptObject* const body = owner ? m.Use(Field<ScriptObject*>(m, *owner, u"Pawn")) : nullptr; body && !gone(*body))
+                        LookAt(m, state, camera, now, body);
+                    else
+                        of = nullptr;
+                }
+            if (!m.Use(target) || gone(*target))
+            {
+                ScriptObject* const body = m.Use(Field<ScriptObject*>(m, player, u"Pawn"));
+                LookAt(m, state, camera, now, body && !gone(*body) && !Field<bool>(m, *body, u"bPendingDelete") ? body : &player);
+            }
+            Field<ScriptObject*>(m, player, u"ViewTarget") = target;
+            Field<ScriptObject*>(m, player, u"RealViewTarget") = of;
+        }
+    }
+
+    void SetView(ScriptMachine& m, EngineState& state, ScriptObject& camera, ScriptObject* what, const Passage& how, bool locks)
+    {
+        const Members present = Inside(m, camera, u"ViewTarget"), later = Inside(m, camera, u"PendingViewTarget");
+        if (!what)
+            what = &PlayerOf(m, camera);
+        CheckView(m, state, camera, present);
+        ScriptObject *&now = present.Get<ScriptObject*>(u"Target"), *&next = later.Get<ScriptObject*>(u"Target");
+        if (next)
+            CheckView(m, state, camera, later);
+        if (next && what == next)
+            return;
+        if (what == now)
+        {
+            if (next)
+                TellAboutView(m, state, PlayerOf(m, camera));
+            next = nullptr;
+            return;
+        }
+        if (!(how.seconds > 0.0f))
+        {
+            LookAt(m, state, camera, present, what);
+            CheckView(m, state, camera, present);
+            next = nullptr;
+            return;
+        }
+        if (!next)
+            next = now;
+        CopyValues(present.Inside(u"POV").Type(), present.Inside(u"POV").Data(), Inside(m, camera, u"LastFrameCameraCache").Inside(u"POV").Data());
+        Field<float>(m, camera, u"BlendTimeToGo") = how.seconds;
+        const Members passes = Inside(m, camera, u"BlendParams");
+        passes.Get<float>(u"BlendTime") = how.seconds, passes.Get<uint8_t>(u"BlendFunction") = how.kind, passes.Get<float>(u"BlendExp") = how.exponent, passes.Get<bool>(u"bLockOutgoing") = locks;
+        LookAt(m, state, camera, later, what);
+        CheckView(m, state, camera, later);
+    }
+
     void LookThrough(ScriptMachine& m, ScriptObject& camera, ScriptObject* actor, const Passage& how)
     {
         actor = As(m, actor, u"Engine.CameraActor");
@@ -1357,6 +1458,20 @@ namespace Native
                 Stop(call.machine, state, *film, call.Get(1, false));
         });
 
+        machine.Register(u"Engine.Camera.CheckViewTarget", [&state](NativeCall& call) { // 82595C00
+            CheckView(call.machine, state, *call.self, Members(call.machine, *call.function.parameters[0]->structure, call.Place(0)));
+        });
+        machine.Register(u"Engine.Camera.SetViewTarget", [&state](NativeCall& call) { // 82595CB0
+            ScriptMachine& m = call.machine;
+            Passage how;
+            bool locks = false;
+            if (call.Given(1))
+            {
+                const Members given(m, *call.function.parameters[1]->structure, call.Place(1));
+                how = { given.Get<float>(u"BlendTime"), given.Get<uint8_t>(u"BlendFunction"), given.Get<float>(u"BlendExp") }, locks = given.Get<bool>(u"bLockOutgoing");
+            }
+            SetView(m, state, *call.self, m.Use(call.Get<ScriptObject*>(0)), how, locks);
+        });
         machine.Register(u"SHGame.SHPlayerCamera.SetActiveCameraMode", [&state](NativeCall& call) { // 82B3D3A8
             call.Return(SetMode(call.machine, state, *call.self, call.Get<ScriptObject*>(0, nullptr), call.Get(1, 0.0f)));
         });

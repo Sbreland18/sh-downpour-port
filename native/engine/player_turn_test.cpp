@@ -680,7 +680,7 @@ int main()
             Expect(whole(body, u"Health") == 62 && Near(at(pictures, u"PlayerPostProcesses", 3).Get<float>(u"Value"), 0.69f) && whole(heart, u"PawnHealth") == 62 && state.healing == 0, "and the heart hears of it");
             frame(1);
             Expect(whole(body, u"Health") == 62, "up to a point"), whole(body, u"Health") = 50, yes(death, u"Active") = true;
-            Expect(fails([&] { frame(1); }, "death"), "a picture of death is refused"), byte(death, u"Usage") = 2, frame(1);
+            byte(death, u"Usage") = 2, frame(1);
             whole(body, u"Health") = 58, whole(body, u"HealthMax") = 59, frame(1);
             Expect(whole(body, u"Health") == 59, "never more than all"), whole(body, u"HealthMax") = 200, whole(body, u"Health") = 0, frame(1), whole(body, u"Health") = 100;
 
@@ -755,8 +755,7 @@ int main()
             const bool pale = seen(hit, u"SceneSaturationStrength") == 0;
             real(info, u"TimeSeconds") = 0, show();
             Expect(pale && seen(hit, u"BloodTexStrength") == 0, "before the first moment nothing is seen");
-            real(info, u"TimeSeconds") = 14, byte(hit, u"Usage") = 1;
-            Expect(fails(show, "that ends"), "an end is refused"), real(info, u"TimeSeconds") = 13, show(), real(info, u"TimeSeconds") = 11;
+            real(info, u"TimeSeconds") = 13, byte(hit, u"Usage") = 1, show(), real(info, u"TimeSeconds") = 11;
             in(hit, u"MaterialInstance1") = nullptr;
             Expect(fails(show, "without its material"), "it has a material");
             ScriptObject& scream = picture(u"SHGame.PlayerPostProcessScreamer", 0);

@@ -258,6 +258,7 @@ namespace Native
         std::function<void(ScriptObject& picture, ScriptObject* spot, const std::vector<Spot>& spots)> paint_wounds;
         bool healed = false; // whether the player of the next saved game that is loaded has all of their health, 0x837ABE7C
         std::function<bool(ScriptObject& film)> film_shows; // whether a film of the interface (GFxUI.GFxMoviePlayer) is open and can be seen; without it none can
+        std::function<void(ScriptObject& screen, float seconds)> show_notices; // function 292 of the notices, 82AE2D00: their film shows how they are now, seconds later
         int32_t texts_on_the_way = 0; // how many of these are still being loaded
         // How the renderer showed a mesh with bones last: with which level of detail, and how large. Without it as if from near by and not at all.
         struct Seen

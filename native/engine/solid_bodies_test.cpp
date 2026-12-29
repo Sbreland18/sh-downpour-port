@@ -489,7 +489,8 @@ int main()
         at(person, u"Location") = {}, Field<Rotator>(machine, person, u"Rotation") = {};
         EndBodies(machine, state, person);
         yes(hand, u"bAlwaysFullAnimWeight") = true;
-        Expect(refused([&] { MakeBodies(machine, state, person); }) && yes(mesh, u"bEnableFullAnimWeightBodies"), "bones that follow their bodies are noticed");
+        MakeBodies(machine, state, person);
+        Expect(yes(mesh, u"bEnableFullAnimWeightBodies") && (solid().IsFree(part(0)) || solid().IsFree(part(1))), "bones that follow their bodies are noticed");
         EndBodies(machine, state, person), yes(hand, u"bAlwaysFullAnimWeight") = yes(mesh, u"bEnableFullAnimWeightBodies") = false;
         BlendBones(machine, state, mesh);
         const Members corner = more(Inside(machine, hand, u"AggGeom"), u"ConvexElems");
