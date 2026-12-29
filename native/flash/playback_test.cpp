@@ -56,8 +56,6 @@ namespace
         Bytes out{ 6 }; // the upper half first
         return Four(out, uint32_t(bits >> 32)), Four(out, uint32_t(bits)), Long(0x96, out);
     }
-    Bytes K(bool v) { return Long(0x96, { 5, uint8_t(v) }); }
-    Bytes Undefined() { return Long(0x96, { 3 }); }
     Bytes Register(uint8_t i) { return Long(0x96, { 4, i }); }
     Bytes V(const char* name) { return K(name) + Op(0x1C); }
     Bytes SetV(const char* name, const Bytes& v) { return K(name) + v + Op(0x1D); }
