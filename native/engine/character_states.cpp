@@ -1341,14 +1341,19 @@ namespace Native
             });
         }
 
-        void StopAiming(ScriptMachine& m, ScriptObject& mesh, float seconds) // 82BB2930
-        {
-            ScriptObject* branch = nullptr;
-            if (ScriptObject* stage = AimingStage(m, mesh, branch))
-                FadeStage(m, *stage, seconds);
-            EachAiming(m, mesh, false, false, seconds * 0.5f);
-            Field<bool>(m, mesh, u"bIsAiming") = false;
-        }
+    }
+
+    void StopAiming(ScriptMachine& m, ScriptObject& mesh, float seconds)
+    {
+        ScriptObject* branch = nullptr;
+        if (ScriptObject* stage = AimingStage(m, mesh, branch))
+            FadeStage(m, *stage, seconds);
+        EachAiming(m, mesh, false, false, seconds * 0.5f);
+        Field<bool>(m, mesh, u"bIsAiming") = false;
+    }
+
+    namespace
+    {
 
         enum Aimed : uint8_t
         {

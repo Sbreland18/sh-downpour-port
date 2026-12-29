@@ -6,9 +6,8 @@
 
 namespace Native
 {
-    // A wish or condition, or the behaviour of a wish, belongs to a mind from now on, and waits to begin. Functions 308 and 344
-    void JoinMind(ScriptMachine& m, ScriptObject& thought, ScriptObject* mind);
-    void LeaveMind(ScriptMachine& m, ScriptObject& thought); // function 312
+    // A wish or condition belongs to no mind any more. Function 312
+    void LeaveMind(ScriptMachine& m, ScriptObject& thought);
 
     // Functions 320, 328 and 324 of a wish or condition; false for other things
     bool BeginJudging(ScriptMachine& m, EngineState& state, ScriptObject& thought);

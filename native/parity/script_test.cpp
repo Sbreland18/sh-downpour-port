@@ -118,6 +118,8 @@ namespace
     uint32_t g_arena = kArena;
     uint32_t g_warnings = 0, g_warned_from = 0;
     Native::RandomNumbers g_guest_random;
+    int32_t g_guest_numbers = 0, g_own_numbers = 0; // how many things got one of their own, which both sides count here instead of asking the clock
+    std::array<int32_t, 4> OwnNumber(int32_t i) { return { 0x5EED, i, ~i, 1 }; }
     std::atomic<uint64_t> g_runs = 0;
     std::atomic<uint64_t> g_map_pairs = 0, g_map_shown = 0, g_map_missed = 0;
     std::string g_running;
@@ -218,6 +220,13 @@ PPC_FUNC(sub_82FE61C8) { (void)base; ctx.r3.u64 = Allocate(ctx.r3.u32); } // mal
 PPC_FUNC(sub_82FE6168) { (void)ctx, (void)base; }
 PPC_FUNC(sub_82356AC0) { (void)base, g_warnings++, g_warned_from = uint32_t(ctx.lr); }
 PPC_FUNC(sub_82356B70) { (void)base, g_warnings++, g_warned_from = uint32_t(ctx.lr); }
+PPC_FUNC(sub_829C6860)
+{
+    (void)base;
+    const auto number = OwnNumber(++g_guest_numbers);
+    for (uint32_t i = 0; i < 4; i++)
+        Write32(ctx.r3.u32 + 4 * i, uint32_t(number[i]));
+}
 PPC_FUNC(sub_82FE5058) { (void)base; ctx.r3.s64 = g_guest_random.Next(); }
 
 namespace
@@ -640,6 +649,7 @@ namespace
             // The running game numbered the parts that it made for its objects in its own order.
             m_world.FreeNames(m_world.is_there);
             m_engine.engine = ObjectFrom(kEngine);
+            m_engine.new_number = [] { return OwnNumber(++g_own_numbers); };
             // 8250BB88: lwz r10,1116(r11) / its function 312, 82AC8D38: lwz r3,220(r3)
             if (const uint32_t client = Read32(Read32(kEngine) + 1116))
                 m_engine.audible = Read32(client + 220) != 0;
@@ -1243,6 +1253,15 @@ namespace
             LoadFaces();
         }
 
+        // How often each statistic counted somebody: a map of names and numbers
+        std::map<ScriptName, int32_t> CountsFrom(uint32_t map)
+        {
+            std::map<ScriptName, int32_t> counts;
+            for (uint32_t i = 0, at = Read32(map); i < Read32(map + 4); i++, at += 20)
+                counts[NameFrom(at)] = int32_t(Read32(at + 8));
+            return counts;
+        }
+
         void Replant()
         {
             if (!SameActors(m_engine.levels, m_levels))
@@ -1252,7 +1271,16 @@ namespace
             if (m_engine.mixer != m_mixer)
                 m_engine.mixer = m_mixer;
             m_engine.surroundings = m_surroundings, m_engine.still_lights = m_still_lights, m_engine.moving_lights = m_moving_lights, m_engine.light_seed = m_light_seed;
-            m_engine.marks_on.clear(), m_engine.marks_made = int32_t(Read32(kMarksMade));
+            if (!m_counted)
+            {
+                m_counted.emplace();
+                for (const auto& [at, object] : m_by_address)
+                    if (object->type && m_to_guest.contains(object) && m_to_guest.at(object) == at && !m_world.IsClassDefault(*object) && m_program.IsA(object->type->id, m_program.Find(u"SHGame.SHPawn")))
+                        if (auto counts = CountsFrom(at + Guest(*object->type->by_name.at({ m_world.Names().Index(u"m_Statistics"), 0 })).offset); !counts.empty())
+                            m_counted->emplace(object, std::move(counts));
+            }
+            m_engine.counted = *m_counted;
+            m_engine.memories.clear(), m_engine.marks_on.clear(), m_engine.marks_made = int32_t(Read32(kMarksMade)), m_engine.controllers_made = m_engine.world ? int32_t(Read32(Read32(kWorld) + 344)) : 0; // 82541404: lwz r9,344(r3)
             if (m_engine.tree.Changes() != m_tree_as_planted)
                 PlantTree();
             if (!m_loose_emitters)
@@ -2006,6 +2034,33 @@ namespace
                 s.stack.push_back({ StateAt(Read32(data)), StateAt(Read32(data + 4)), Statement(Read32(data + 4), Read32(data + 8)) });
             return s;
         }
+        // Whether the same things are under the same names in a map of the original (elements of 20 bytes: name, object, next, chain) as in the lists that a part of a mind has natively.
+        bool SameIndex(ScriptObject& o, const std::u16string& path, uint32_t map)
+        {
+            std::map<std::u16string, ScriptObject*> original, native;
+            const auto text = [&](ScriptName n) { return Folded(m_world.Names().Text(n.index)) + u"_" + std::u16string(size_t(n.number), u'#'); };
+            for (uint32_t i = 0, at = Read32(map); i < Read32(map + 4); i++, at += 20)
+                original[text(NameFrom(at))] = ObjectFrom(at + 8);
+            const auto lists = [&](const char16_t* names, const char16_t* things) {
+                const ScriptArray &keys = Native::Field<ScriptArray>(m_machine, o, names), &all = Native::Field<ScriptArray>(m_machine, o, things);
+                for (int32_t i = 0; i < keys.count && i < all.count; i++)
+                    native[text(reinterpret_cast<const ScriptName*>(keys.data)[i])] = reinterpret_cast<ScriptObject* const*>(all.data)[i];
+            };
+            if (path.ends_with(u"m_ServiceContainer"))
+                lists(u"m_ServiceNameBackup", u"m_ServiceBackup");
+            else if (path.ends_with(u"m_CommandActionMapping"))
+                lists(u"m_CommandBackUp", path.find(u"Complex") != std::u16string::npos ? u"m_StateBackUp" : u"m_ActionBackUp");
+            else if (path.ends_with(u"m_DataStore"))
+                for (const auto& [name, thing] : m_engine.memories[&o])
+                    native[text(name)] = thing;
+            else
+                for (const char16_t* name : { u"Aiming", u"DirHands", u"DirHead", u"DirBody", u"Position", u"AnimHands", u"AnimHead", u"AnimBody", u"Speech", u"Move", u"Velocity", u"PosHead", u"PosHands", u"PosBody", u"AnimInjury" })
+                    if (original.empty())
+                        return true; // it did not begin
+                    else if (const auto it = o.type->by_name.find({ m_world.Names().Index(u"m_" + std::u16string(name)), 0 }); it != o.type->by_name.end())
+                        native[text({ m_world.Names().Index(name), 0 })] = As<ScriptObject*>(o.data + it->second->offset);
+            return original == native;
+        }
         std::string Show(const Native::StateFrame& f)
         {
             const auto name = [&](const Native::ScriptState* s) { return s ? Plain(m_program.Path(s->id)) : std::string("none"); };
@@ -2545,6 +2600,7 @@ namespace
         std::vector<Planted> m_tree; // as the original has it
         uint64_t m_tree_as_planted = 0;
         std::map<std::string, uint32_t> m_met;
+        std::optional<std::unordered_map<const ScriptObject*, std::map<ScriptName, int32_t>>> m_counted; // as in the memory, once it was needed
         uint64_t m_made_actors = 0, m_made_parts = 0;
 
         // ---- One call on both sides. 1: the same, 0: different, -1: cannot be compared, for the reason `why`. ----
@@ -9716,6 +9772,47 @@ namespace
                         reinterpret_cast<uint32_t*>(set(*who, u"m_PawnState", true))[1] ^= uint32_t(Pick(2)) << 11;
                     }
             }
+            else if (step == "SeqAct_AIPawnFactory")
+            {
+                static constexpr const char16_t* kLooks[] = { u"MonsterArchetype_ShadowDoll.DollA.Default", u"MonsterArchetype_ShadowDoll.DollB.Default", u"MonsterArchetype_ShadowDoll.DollC.Default" };
+                As<ScriptObject*>(set(op, u"m_PawnArchetype")) = Pick(6) ? m_world.Find(kLooks[Pick(3)]) : nullptr;
+                As<std::u16string>(set(op, u"m_PawnArchetypeName")) = Pick(6) ? kLooks[Pick(3)] : u"";
+                As<ScriptObject*>(set(op, u"m_SpawnPoint")) = Pick(10) ? (Pick(3) ? there(u"Engine.NavigationPoint") : there(u"Engine.Actor")) : nullptr;
+                As<bool>(set(op, u"m_TurnAIOn")) = Pick(2) != 0, As<bool>(set(op, u"m_SaveAutomatially")) = Pick(3) == 0, As<bool>(set(op, u"m_CountIntoStatistics")) = Pick(2) != 0;
+                As<bool>(set(op, u"m_Preloaded")) = Pick(2) != 0, As<bool>(set(op, u"m_Spawned")) = Pick(3) == 0;
+                As<uint8_t>(set(op, u"m_EnemySetting")) = uint8_t(Pick(4)), As<uint8_t>(set(op, u"m_PawnType")) = uint8_t(Pick(33));
+                if (ScriptObject* const loader = there(u"SHGame.LoadingSubsystem"))
+                    As<int32_t>(set(*loader, u"m_FrameSpawnedPawnsLimit")) = Pick(8) ? 3 : 0;
+                // An event of the level that waits for people: anybody, the new one, or another
+                ScriptObject* const event = m_world.Find(u"SHGame.Default__SeqEvent_PawnLoaded"); // the only one there
+                ScriptObject* const graph = m_engine.levels.empty() || m_engine.levels[0].graphs.empty() ? nullptr : m_engine.levels[0].graphs[0];
+                if (event && graph && Pick(4))
+                {
+                    if (const ScriptArray& all = list(*graph, u"SequenceObjects"); all.count)
+                        reinterpret_cast<ScriptObject**>(all.data)[Pick(uint32_t(all.count))] = event;
+                    As<ScriptObject*>(set(*event, u"ParentSequence")) = graph;
+                    As<bool>(set(*event, u"bEnabled")) = Pick(6) != 0, As<bool>(set(*event, u"bPlayerOnly")) = Pick(6) == 0;
+                    As<int32_t>(set(*event, u"MaxTriggerCount")) = int32_t(Pick(3)), As<int32_t>(set(*event, u"TriggerCount")) = int32_t(Pick(2));
+                    ScriptObject* waits = Pick(3) ? there(u"Engine.SeqVar_Object") : nullptr;
+                    ScriptArray& own = list(op, u"VariableLinks");
+                    for (int32_t i = 0; i < own.count; i++)
+                        if (const Native::Members link = Native::InList(m_machine, op, u"VariableLinks", own, i); link.Get<std::u16string>(u"LinkDesc") == u"Spawned" && waits && Pick(2))
+                        {
+                            ScriptArray& variables = link.Get<ScriptArray>(u"LinkedVariables"); // the same that gets the new one
+                            Native::ResizeArray(link.ElementOf(u"LinkedVariables"), variables, 1);
+                            reinterpret_cast<ScriptObject**>(variables.data)[0] = waits;
+                        }
+                    ScriptArray& links = list(*event, u"VariableLinks");
+                    for (int32_t i = 0; i < links.count; i++)
+                        if (const Native::Members link = Native::InList(m_machine, *event, u"VariableLinks", links, i); link.Get<std::u16string>(u"LinkDesc") == u"Pawn")
+                        {
+                            ScriptArray& variables = link.Get<ScriptArray>(u"LinkedVariables");
+                            Native::ResizeArray(link.ElementOf(u"LinkedVariables"), variables, waits != nullptr);
+                            if (waits)
+                                reinterpret_cast<ScriptObject**>(variables.data)[0] = waits;
+                        }
+                }
+            }
             else if (step == "SeqAct_SetMapVisibility")
             {
                 As<uint8_t>(set(op, u"Display")) = uint8_t(Pick(4));
@@ -11764,7 +11861,7 @@ namespace
             // The native side first: only when it knows everything may the original run.
             m_machine.ClearWarnings();
             m_machine.limit = 100000;
-            m_machine.random.seed = round + 1;
+            m_machine.random.seed = round + 1, g_own_numbers = 0;
             m_machine.ran.fill(0);
             CountNamesAgain(); // what the comparison made before the first run
             constexpr uint32_t kNearPlane = 0x837374F4; // -31885:29940
@@ -11807,7 +11904,7 @@ namespace
             }
             const std::vector<ScriptObject*> changed = ChangedNatively();
 
-            g_guest_random.seed = round + 1;
+            g_guest_random.seed = round + 1, g_guest_numbers = 0;
             g_warnings = 0;
             g_led.clear();
             // The game's own thread, which has done nothing yet, so that a run does not depend on those before it.
@@ -11918,7 +12015,8 @@ namespace
                                                       u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents",
                                                       u"Engine.RB_BodySetup.CollisionGeom", u"Engine.RB_BodySetup.CollisionGeomScale3D", m_unset, m_unset_too, m_unset_three, m_unset_four, m_unset_five,
                                                       u"Engine.EmitterPool.FreeSMComponents", u"Engine.EmitterPool.FreeMatInstConsts", u"Engine.ParticleSystemComponent.EmitterInstances", u"Engine.ParticleSystemComponent.SMComponents", u"Engine.ParticleSystemComponent.SMMaterialInterfaces", u"Engine.ParticleSystemComponent.CachedViewRelevanceFlags", // emitters are compared below; what only the picture needs
-                                                      u"Engine.LightComponent.SceneInfo", u"Engine.LightComponent.LightGuid", u"Engine.LightComponent.LightmapGuid" }) // numbers from chance
+                                                      u"Engine.LightComponent.SceneInfo", u"Engine.LightComponent.LightGuid", u"Engine.LightComponent.LightmapGuid", // numbers from chance
+                                                      u"OurGameAnim.AnimSkelMeshComponent.SupportedActions", u"OurGameAnim.AnimSkelMeshComponent.IgnoredActions" }) // natively found when they are needed
                             if (name && path == name)
                                 return;
                         // Which triangles a mark covers is the renderer's matter. The original only counts those on which it finds one.
@@ -12010,6 +12108,36 @@ namespace
                         if (path == u"Engine.MeshComponent.Materials")
                             if (ScriptObject* const outer = Native::Field<ScriptObject*>(m_machine, *o, u"Outer"); outer && outer->type && m_program.IsA(outer->type->id, m_program.Find(u"Engine.EmitterPool")))
                                 return;
+                        if (path == u"SHGame.SHPawn.m_Statistics")
+                        {
+                            const auto own = m_engine.counted.find(o);
+                            if (CountsFrom(m_to_guest.at(o) + Guest(v).offset) != (own != m_engine.counted.end() ? own->second : std::map<ScriptName, int32_t>{}))
+                                differ_at(Plain(o->path) + ": how often it was counted");
+                            return;
+                        }
+                        // What a mind's parts keep under names, which natively are lists.
+                        if (path == u"OurGameAI.AIServiceLayerSimple.m_ServiceContainer" || path == u"OurGameAI.AIActionLayerComplexMapping.m_CommandActionMapping" || path == u"OurGameAI.AIActionLayerSimpleMapping.m_CommandActionMapping" ||
+                            path == u"OurGameAI.AIServiceResources.m_ResourcesContainer" || path.ends_with(u".m_DataStore"))
+                        {
+                            if (is_new && !SameIndex(*o, path, m_to_guest.at(o) + Guest(v).offset))
+                                differ_at(Plain(o->path) + ": what is under the names of " + Plain(path));
+                            if (is_new)
+                                return;
+                        }
+                        // The original leaves a matrix of a new model of wounds as it finds it, until the first blow.
+                        if (is_new && path == u"SHGame.SHPawnDamageModel.m_Data")
+                        {
+                            const uint32_t list = m_to_guest.at(o) + Guest(v).offset, size = Guest(*v.element).element_size;
+                            const ScriptArray& own = As<ScriptArray>(o->data + v.offset);
+                            if (Read32(list + 4) != uint32_t(own.count))
+                                return differ("wounds", std::to_string(Read32(list + 4)), std::to_string(own.count));
+                            for (uint32_t i = 0; i < uint32_t(own.count); i++)
+                                Each(*v.element->structure, [&](const ObjectVariable& part, uint32_t) {
+                                    if (const std::u16string& called = m_world.Names().Text(part.name.index); called != u"m_BoneMatrix")
+                                        check(part, Plain(o->path) + ":wound " + std::to_string(i) + "." + Plain(called), Read32(list) + i * size + Guest(part).offset, own.data + size_t(i) * v.element->element_size + part.offset);
+                                });
+                            return;
+                        }
                         // Where the original keeps a new object among the others, and pointers of the engine.
                         if (is_new && (m_world.Names().Text(v.name.index) == u"ObjectInternalInteger" || (v.structure && Plain(m_program.Path(v.structure->id)) == "Core.Object.Pointer")))
                             return;

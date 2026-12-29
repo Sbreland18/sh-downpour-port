@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 
@@ -77,6 +78,19 @@ namespace Native
         {
             ScriptObject* game = GameOf(m, state);
             return game ? Field<ScriptObject*>(m, *game, u"MapWorker") : nullptr;
+        }
+
+        // 829C6860: a number that nothing else has, from the time of day and from a clock that counts faster
+        Number NewNumber()
+        {
+            using namespace std::chrono;
+            const auto now = floor<milliseconds>(system_clock::now());
+            const auto today = floor<days>(now);
+            const year_month_day date(today);
+            const hh_mm_ss time(now - today);
+            const auto pair = [](auto low, auto high) { return int32_t(uint32_t(low) | uint32_t(high) << 16); };
+            return { pair(unsigned(date.day()), time.hours().count()), pair(unsigned(date.month()), time.seconds().count()), pair(time.subseconds().count(), time.minutes().count()),
+                     int32_t(date.year()) ^ int32_t(uint32_t(steady_clock::now().time_since_epoch().count())) };
         }
 
         // Whether it belongs to somebody, once the game is played
@@ -395,9 +409,9 @@ namespace Native
     {
         if (!IsUsed(m, state, mark))
             return;
-        const Number number = Field<Number>(m, mark, u"ComponentID");
+        Number& number = Field<Number>(m, mark, u"ComponentID");
         if (number == kNone && !(state.playing && Field<bool>(m, mark, u"bNeedsSave")))
-            throw NotWritten("a mark that gets a number of its own");
+            number = state.new_number ? state.new_number() : NewNumber();
         ScriptObject* maps = Maps(m, state);
         if (!maps)
             return;

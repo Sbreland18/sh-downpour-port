@@ -769,8 +769,9 @@ namespace Native
         {
             BeginBones(m, state, c, led);
         }
-        if (Field<bool>(m, c, u"bEnableClothSimulation"))
-            throw NotWritten("cloth");
+        if (ScriptObject* const shape = Field<bool>(m, c, u"bEnableClothSimulation") ? m.Use(Field<ScriptObject*>(m, c, u"SkeletalMesh")) : nullptr)
+            if (Field<ScriptArray>(m, *shape, u"ClothToGraphicsVertMap").count > 0) // 827961F0, 8273AF78
+                throw NotWritten("cloth");
         const ScriptArray& parts = Field<ScriptArray>(m, c, u"Attachments");
         for (int32_t i = 0; i < parts.count; i++)
             if (ScriptObject* part = InList(m, c, u"Attachments", parts, i).Get<ScriptObject*>(u"Component"); part && Field<bool>(m, *part, u"bAttached"))

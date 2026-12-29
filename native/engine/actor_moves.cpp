@@ -2,6 +2,8 @@
 
 #include "components.h"
 #include "graded_sounds.h"
+#include "map_marks.h"
+#include "newcomers.h"
 #include "pickups.h"
 #include "scalar_math.h"
 #include "solid_bodies.h"
@@ -563,11 +565,14 @@ namespace Native
         constexpr uint8_t kAuthority = 3;
         if (Field<uint8_t>(m, actor, u"Role") != kAuthority && !Field<bool>(m, actor, u"bNetTemporary"))
             return false;
-        Refuse(m, actor, { u"Engine.PlayerController", u"SHGame.EntityBase", u"Engine.Pawn", u"Engine.NavigationPoint", u"Engine.Controller", u"SHGame.SHPickupFactory", u"IpDrv.WebConnection", u"IpDrv.WebServer",
+        Refuse(m, actor, { u"Engine.PlayerController", u"SHGame.EntityBase", u"Engine.NavigationPoint", u"SHGame.SHPickupFactory", u"IpDrv.WebConnection", u"IpDrv.WebServer",
                            u"IpDrv.TcpLink", u"Engine.SplineActor", u"GameFramework.GameCrowdAgent", u"SHGame.SHPickupStack", u"Engine.ProcBuilding", u"SHGame.SHTrigger", u"SHGame.SHTriggerVolume",
                            u"Engine.RB_ConstraintActor", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.PhysXDestructiblePart", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.Terrain", u"Engine.ReverbVolume", u"Engine.PortalVolume",
                            u"Engine.PostProcessVolume", u"Engine.EnvironmentVolume" },
                "removing a special actor"); // functions 416, 600, 732, 780, 800
+        const bool somebody = Is(m, actor, u"Engine.Pawn") || Is(m, actor, u"Engine.Controller");
+        if (somebody && !MayAppear(m, actor))
+            throw NotWritten("somebody who goes");
         Field<bool>(m, actor, u"bPendingDelete") = true;
         ForList(m, actor, u"GeneratedEvents", [&](ScriptObject& e) {
             if (Is(m, e, u"Engine.SeqEvent_Destroyed"))
@@ -587,6 +592,8 @@ namespace Native
         m.Event(actor, u"Destroyed");
         if (Is(m, actor, u"SHGame.SHPickup")) // function 416
             ForgetPickup(m, state, actor);
+        if (somebody)
+            LeaveWorld(m, state, actor);
 
         const Vector up{ 0.0f, 0.0f, 1.0f };
         if (Field<ScriptObject*>(m, actor, u"Base"))
@@ -634,12 +641,7 @@ namespace Native
         return true;
     }
 
-    namespace
-    {
-    }
-
-    // 825F7170. `anywhere`: even where others are in the way.
-    static void BeginComponent(ScriptMachine& m, ScriptObject& c) // function 304
+    static void BeginComponent(ScriptMachine& m, EngineState& state, ScriptObject& c) // function 304
     {
         if (Is(m, c, u"Engine.DynamicLightEnvironmentComponent")) // 823E2B88
         {
@@ -648,17 +650,20 @@ namespace Native
         }
         else if (Is(m, c, u"Engine.SkeletalMeshComponent")) // 827074A0
         {
-            if (Field<ScriptObject*>(m, c, u"AnimTreeTemplate") && !Field<ScriptObject*>(m, c, u"Animations"))
-                throw NotWritten("a mesh that gets its tree of animations when the actor begins to play");
+            BeginBoneMesh(m, state, c);
             const ScriptArray& parts = Field<ScriptArray>(m, c, u"Attachments");
             for (int32_t i = 0; i < parts.count; i++)
                 if (ScriptObject* const one = m.Use(InList(m, c, u"Attachments", parts, i).Get<ScriptObject*>(u"Component")); one && Field<bool>(m, *one, u"bAttached"))
-                    BeginComponent(m, *one);
+                    BeginComponent(m, state, *one);
+            BeginStages(m, state, c);
         }
-        else if ((Is(m, c, u"Engine.DecalComponent") && Field<bool>(m, c, u"bStaticDecal")) || Is(m, c, u"SHGame.SHMapComponent")) // 823AD8A8
+        else if (Is(m, c, u"SHGame.SHMapComponent")) // 82ACDB08
+            EnterMap(m, state, c);
+        else if (Is(m, c, u"Engine.DecalComponent") && Field<bool>(m, c, u"bStaticDecal")) // 823AD8A8
             throw NotWritten("a component that begins to play");
     }
 
+    // 825F7170. `anywhere`: even where others are in the way.
     ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& wanted, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator)
     {
         constexpr uint32_t kAbstract = 0x1, kDeprecated = 0x2000000;
@@ -675,8 +680,8 @@ namespace Native
         if (like && Field<ScriptObject*>(m, *like, u"Class") != cls)
             return nullptr;
         ScriptObject& first = like ? *like : plain;
-        Refuse(m, first, { u"Engine.AmbientSound", u"Engine.CameraActor", u"Engine.Controller", u"Engine.DirectionalLight", u"Engine.Emitter", u"Engine.InteractiveFoliageActor", u"Engine.Landscape",
-                           u"Engine.LevelStreamingVolume", u"Engine.NavigationPoint", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.Pawn", u"Engine.PhysXDestructiblePart", u"Engine.PointLight",
+        Refuse(m, first, { u"Engine.AmbientSound", u"Engine.CameraActor", u"Engine.DirectionalLight", u"Engine.Emitter", u"Engine.InteractiveFoliageActor", u"Engine.Landscape",
+                           u"Engine.LevelStreamingVolume", u"Engine.NavigationPoint", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.PhysXDestructiblePart", u"Engine.PointLight",
                            u"Engine.Pylon", u"Engine.RB_ConstraintActor", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.SceneCaptureCubeMapActor", u"Engine.SceneCaptureReflectActor", u"Engine.SpotLight",
                            u"Engine.StaticMeshActorBase", u"Engine.Terrain", u"GameFramework.GameCrowdAgent", u"OurEngine.OurEngineGameInfo", u"SHGame.ActionPoint2", u"SHGame.EntityBase", u"SHGame.HiddenSoundObject",
                            u"SHGame.ObjectCaster", u"SHGame.PlaneVolumeFogActor", u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHCameraActor", u"SHGame.SHDamageVolume", u"SHGame.SHDecalManager",
@@ -684,6 +689,9 @@ namespace Native
                            u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker", u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSkeletalMeshActor", u"SHGame.SHSunActor", u"SHGame.SHTrigger",
                            u"SHGame.SHTriggerVolume", u"SHGame.SHUVLightActor", u"SHGame.SHVolumetricActor" },
                "making a special actor"); // functions 388, 484, 488, 592
+        const bool newcomer = Is(m, first, u"Engine.Controller") || Is(m, first, u"Engine.Pawn");
+        if (newcomer && !MayAppear(m, first))
+            throw NotWritten("somebody who appears");
         Vector at = wanted;
         if (!anywhere && (Field<bool>(m, first, u"bCollideWorld") || (Field<bool>(m, first, u"bCollideWhenPlacing") && !(world && Field<uint8_t>(m, *world, u"NetMode") == 3))) &&
             !FindSpot(m, state, ActorExtent(m, first), at, Field<bool>(m, first, u"bCollideComplex")))
@@ -727,6 +735,8 @@ namespace Native
         m.StartStates(actor); // 8236C428, which also notes in the object's flags that there is a state
         Inside(m, actor, u"ObjectFlags").Get<uint32_t>(u"A") |= 1u << 25;
         NameCollisionType(m, actor);
+        if (newcomer)
+            CountNewcomer(m, state, actor);
         if (begun) // 825FC958
         {
             m.Event(actor, u"PreBeginPlay");
@@ -736,11 +746,13 @@ namespace Native
                 if (uint8_t& mode = Field<uint8_t>(m, actor, u"RemoteRole"); Field<uint8_t>(m, actor, u"Physics") == 10 && mode != 2)
                     throw NotWritten("a new actor that the solid bodies move");
             }
+            if (newcomer)
+                PrepareNewcomer(m, state, actor);
             if (gone())
                 return nullptr;
             ForList(m, actor, u"Components", [&](ScriptObject& c) {
                 if (Field<bool>(m, c, u"bAttached"))
-                    BeginComponent(m, c);
+                    BeginComponent(m, state, c);
             });
         }
         if (Field<bool>(m, actor, u"bCollideActors"))
@@ -769,6 +781,8 @@ namespace Native
             }
             if (Is(m, actor, u"SHGame.SHDynamicSoundBase")) // function 488, 82C69580
                 BeginDynamicSound(m, state, actor);
+            if (newcomer)
+                WelcomeNewcomer(m, state, actor);
             if (gone())
                 return nullptr;
         }

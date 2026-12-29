@@ -505,7 +505,16 @@ int main()
             in(lost, u"Owner") = nullptr, model.is_template = true, Field<Number>(machine, nameless, u"ComponentID") = {};
             EnterMap(machine, state, lost), EnterMap(machine, state, model);
             Expect(entries.count == count, "nobody's marks and patterns for others are not noted");
-            Expect(refused([&] { EnterMap(machine, state, nameless); }), "a mark that needs a number is not written");
+            const Number own_number{ 1, 2, 3, 4 };
+            state.new_number = [&] { return own_number; };
+            EnterMap(machine, state, nameless);
+            Expect(entries.count == count + 1 && Field<Number>(machine, nameless, u"ComponentID") == own_number, "a mark that needs a number gets one");
+            LeaveMap(machine, state, nameless), Field<Number>(machine, nameless, u"ComponentID") = {}, state.new_number = nullptr;
+            EnterMap(machine, state, nameless);
+            const Number first_number = Field<Number>(machine, nameless, u"ComponentID");
+            LeaveMap(machine, state, nameless), Field<Number>(machine, nameless, u"ComponentID") = {}, EnterMap(machine, state, nameless);
+            Expect(first_number != Number{} && Field<Number>(machine, nameless, u"ComponentID") != Number{} && Field<Number>(machine, nameless, u"ComponentID") != first_number, "always another one");
+            LeaveMap(machine, state, nameless), Field<Number>(machine, nameless, u"ComponentID") = {};
             yes(nameless, u"bNeedsSave") = true;
             const size_t remarks = machine.Warnings().size();
             const int32_t so_far = entries.count;

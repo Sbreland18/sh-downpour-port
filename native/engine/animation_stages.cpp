@@ -132,22 +132,26 @@ namespace Native
             return mesh && As(m, Field<ScriptObject*>(m, *mesh, u"Owner"), person) ? mesh : nullptr;
         }
 
-        // Function 304 of a state
-        void Join(ScriptMachine& m, ScriptObject& state, ScriptObject& stage)
-        {
-            Field<ScriptObject*>(m, state, u"m_AnimStageNode") = &stage; // 82A9C250
-            if (Is(m, state, u"OurGameAnim.AnimStateTransition")) // 82A9D468
-                Field<ScriptObject*>(m, state, u"m_PrevState") = nullptr;
-            if (!Is(m, state, u"OurGameAnim.AnimStateVolatile")) // 82A9DE90: as many of all as there are ways out
-                return;
-            const auto fit = [&](const char16_t* list) { Resize(m, state, list, Count(m, state, u"m_OutputStates")); };
-            fit(u"m_SupportedRequest");
-            for (int32_t i = Count(m, state, u"m_OutputStates"); i-- > 0;)
-                if (!At(Field<ScriptArray>(m, state, u"m_OutputStates"), i))
-                    for (const char16_t* list : { u"m_SupportedRequest", u"m_OutputStates" })
-                        RemoveFromArray(ElementOf(m, state, list), Field<ScriptArray>(m, state, list), i, 1);
-            fit(u"m_OutputDrawY"), fit(u"m_OutputKnotX"), fit(u"m_OutputKnotY");
-        }
+    }
+
+    void JoinState(ScriptMachine& m, ScriptObject& state, ScriptObject& stage)
+    {
+        Field<ScriptObject*>(m, state, u"m_AnimStageNode") = &stage; // 82A9C250
+        if (Is(m, state, u"OurGameAnim.AnimStateTransition")) // 82A9D468
+            Field<ScriptObject*>(m, state, u"m_PrevState") = nullptr;
+        if (!Is(m, state, u"OurGameAnim.AnimStateVolatile")) // 82A9DE90: as many of all as there are ways out
+            return;
+        const auto fit = [&](const char16_t* list) { Resize(m, state, list, Count(m, state, u"m_OutputStates")); };
+        fit(u"m_SupportedRequest");
+        for (int32_t i = Count(m, state, u"m_OutputStates"); i-- > 0;)
+            if (!At(Field<ScriptArray>(m, state, u"m_OutputStates"), i))
+                for (const char16_t* list : { u"m_SupportedRequest", u"m_OutputStates" })
+                    RemoveFromArray(ElementOf(m, state, list), Field<ScriptArray>(m, state, list), i, 1);
+        fit(u"m_OutputDrawY"), fit(u"m_OutputKnotX"), fit(u"m_OutputKnotY");
+    }
+
+    namespace
+    {
 
         // ---- What states do when they begin (function 328) ----
 
@@ -644,7 +648,7 @@ namespace Native
         if (ScriptObject* graph = Field<ScriptObject*>(m, stage, u"m_AnimGraph"))
         {
             for (ScriptObject* one : StatesOf(m, *graph))
-                Join(m, *one, stage);
+                JoinState(m, *one, stage);
             ScriptObject* const first = Field<ScriptObject*>(m, *graph, u"m_InitialState");
             if (As(m, first, u"OurGameAnim.AnimStateVolatile"))
             {

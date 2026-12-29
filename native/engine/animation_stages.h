@@ -53,6 +53,7 @@ namespace Native
     ScriptObject* StyleOf(ScriptMachine& m, ScriptObject& mesh);
     // Every control of single bones in a mesh's tree, with the bone that it moves.
     void EachControl(ScriptMachine& m, ScriptObject& mesh, const std::function<void(ScriptObject& control, ScriptName bone)>& what);
+    void JoinState(ScriptMachine& m, ScriptObject& state, ScriptObject& stage); // function 304 of a state: it is one of this stage's from now on
     // Function 328 of a state: it begins.
     void EnterState(ScriptMachine& m, EngineState& engine, ScriptObject& state);
 }

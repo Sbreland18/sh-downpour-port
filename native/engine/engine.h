@@ -8,6 +8,7 @@
 #include "machine.h"
 #include "vector_math.h"
 
+#include <array>
 #include <functional>
 #include <map>
 #include <memory>
@@ -239,6 +240,9 @@ namespace Native
         std::vector<WaterPush> water_pushes;
         std::shared_ptr<Particles> particles{}; // of every Engine.ParticleSystemComponent; made when the first one starts
         std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>> marks_on; // of a component: the marks that lie on it (PrimitiveComponent.DecalList)
+        std::function<std::array<int32_t, 4>()> new_number{}; // for what is known by one, also in saved games; from the time if there is none here
+        std::unordered_map<const ScriptObject*, std::vector<std::pair<ScriptName, ScriptObject*>>> memories; // of an SHGameAI.SHAIServiceMemoryBase: what it keeps under which name (m_DataStore)
+        int32_t controllers_made = 0;  // counts those who control somebody, in this world. World + 344
         int32_t marks_made = 10000; // counts the marks, so that a newer one lies on top. 0x8374560C
         std::unordered_map<const ScriptObject*, std::map<ScriptName, int32_t>> counted; // of an SHGame.SHPawn: how often each statistic counted it (m_Statistics)
         // Of all lamps and flames together: how they flicker (0x837CFC18 to 0x837D2050), and how the player's lamp follows a quick turn (0x837CFC0C to 0x837CFC14)

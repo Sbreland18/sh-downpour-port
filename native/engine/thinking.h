@@ -32,6 +32,8 @@ namespace Native
     // One layer after the other. Function 328 of OurGameAI.AIBrain, 82A79068
     void TickBrain(ScriptMachine& m, EngineState& state, ScriptObject& brain);
 
+    // Function 304 of an agent: what the manager knows of its object now
+    void TickAgent(ScriptMachine& m, EngineState& state, ScriptObject& agent, ScriptObject& manager);
     // 82CDA580: the turn of the manager
     void Think(ScriptMachine& m, EngineState& state, ScriptObject& manager);
 }

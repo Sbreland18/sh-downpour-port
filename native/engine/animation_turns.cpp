@@ -658,6 +658,31 @@ namespace Native
             return fastest;
         }
 
+        // 82BF0040: how fast each child of a node moves its person
+        const ScriptArray& SpeedsOf(ScriptMachine& m, EngineState& state, ScriptObject& node)
+        {
+            const Children children(m, node);
+            const ScriptArray& speeds = Field<ScriptArray>(m, node, u"Velocities");
+            if (const int32_t count = children.Count(); speeds.count != count)
+            {
+                Resize(m, node, u"Velocities", 0), Resize(m, node, u"Velocities", count);
+                for (int32_t i = 0; i < count; i++)
+                    Data<float>(speeds)[i] = SpeedBelow(m, state, children.Node(i));
+            }
+            return speeds;
+        }
+
+        // A node and all below it, also what stages carry. Function 496
+        void EachBelow(ScriptMachine& m, ScriptObject* node, std::vector<ScriptObject*>& all)
+        {
+            if (!node || std::ranges::find(all, node) != all.end())
+                return;
+            all.push_back(node);
+            if (Is(m, *node, u"Engine.AnimNodeBlendBase"))
+                for (int32_t i = 0; i < Children(m, *node).Count(); i++)
+                    EachBelow(m, Children(m, *node).Node(i), all);
+        }
+
         void TickByGait(ScriptMachine& m, EngineState& state, ScriptObject& node, float seconds) // 82BEFD70: standing, walking, running
         {
             const Children children(m, node);
@@ -670,13 +695,7 @@ namespace Native
                     wanted = speed;
                 else
                 {
-                    const ScriptArray& speeds = Field<ScriptArray>(m, node, u"Velocities");
-                    if (speeds.count != count) // 82BF0040
-                    {
-                        Resize(m, node, u"Velocities", 0), Resize(m, node, u"Velocities", count);
-                        for (int32_t i = 0; i < count; i++)
-                            Data<float>(speeds)[i] = SpeedBelow(m, state, children.Node(i));
-                    }
+                    const ScriptArray& speeds = SpeedsOf(m, state, node);
                     int32_t i = 0;
                     while (i < speeds.count && !(speed < Data<float>(speeds)[i]))
                         i++;
@@ -1254,5 +1273,45 @@ namespace Native
                     part = to, rest = 0.0f;
             }
         }
+    }
+
+    std::vector<float> SpeedsOfGaits(ScriptMachine& m, EngineState& state, ScriptObject& mesh)
+    {
+        ScriptObject* const tree = Field<ScriptObject*>(m, mesh, u"Animations");
+        if (!tree || !Is(m, *m.Use(tree), u"OurGameAnim.CustomAnimTree") || Children(m, *tree).Count() == 0)
+            return {};
+        ScriptObject* const stage = Children(m, *tree).Node(0);
+        ScriptObject* const legs = stage && Is(m, *stage, u"OurGameAnim.AnimStageNode") ? BranchNamed(m, *stage, m.NameFrom(u"Move")) : nullptr;
+        if (!legs)
+            return {};
+        std::vector<ScriptObject*> nodes;
+        EachBelow(m, legs, nodes);
+        std::vector<float> fastest(3);
+        bool gaits = false;
+        for (ScriptObject* node : nodes)
+            if (Is(m, *node, u"SHGame.AnimNodeBlendByLocomotion"))
+            {
+                const ScriptArray& speeds = SpeedsOf(m, state, *node);
+                for (int32_t i = 0; i < std::min(speeds.count, 3); i++)
+                    if (const float speed = Data<float>(speeds)[i]; speed > fastest[i])
+                        fastest[i] = speed;
+                gaits = true;
+            }
+        if (gaits)
+            return fastest;
+        float any = 0.0f; // the same for walking and running
+        bool found = false;
+        for (ScriptObject* node : nodes)
+            if (Is(m, *node, u"OurGameAnim.AnimNodeCustomSequence"))
+            {
+                BeginNode(m, state, mesh, *node);
+                if (const float speed = Field<float>(m, *node, u"Speed"); speed > any)
+                    any = speed;
+                found = true;
+            }
+        if (ScriptObject* const person = found ? nullptr : Field<ScriptObject*>(m, mesh, u"Owner"); person && Is(m, *person, u"Engine.Pawn"))
+            any = Field<float>(m, *person, u"GroundSpeed");
+        fastest[1] = fastest[2] = any;
+        return fastest;
     }
 }

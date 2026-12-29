@@ -141,14 +141,21 @@ namespace Native
             }
             if (names.size() < 3)
                 return names.size() == 1 ? names[0] : names[0] + u"." + names[1];
-            if (!object->stored)
-                throw NotWritten("the path of an object that no package has");
             std::vector<bool> is_package(names.size(), false);
             is_package[0] = true;
-            const Package& package = machine.Program().PackageAt(object->stored.package);
-            ObjectReference at = object->stored.object;
-            for (size_t i = names.size(); i-- > 1 && at > 0; at = package.Exports()[size_t(at) - 1].outer)
-                is_package[i] = package.ClassName(package.Exports()[size_t(at) - 1]) == u"Package";
+            size_t depth = names.size(); // without the names of what no package has, which itself is none
+            for (; object && !object->stored && object->type; object = *reinterpret_cast<ScriptObject* const*>(object->data + object->type->by_name.at({ machine.World().Names().Index(u"Outer"), 0 })->offset), depth--) {}
+            if (depth < 1 || !object)
+                throw ScriptError("an object whose path is not where it is");
+            if (object->stored)
+            {
+                const Package& package = machine.Program().PackageAt(object->stored.package);
+                ObjectReference at = object->stored.object;
+                for (size_t i = depth; i-- > 1 && at > 0; at = package.Exports()[size_t(at) - 1].outer)
+                    is_package[i] = package.ClassName(package.Exports()[size_t(at) - 1]) == u"Package";
+            }
+            else if (depth > 1)
+                throw NotWritten("the path of an object that nothing is known of"); // the first of a path is a package, also one that was made
             std::u16string path = names[0];
             for (size_t i = 1; i < names.size(); i++)
                 path += (i >= 2 && !is_package[i - 1] && is_package[i - 2] ? u":" : u".") + names[i];

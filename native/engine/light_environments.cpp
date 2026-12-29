@@ -680,22 +680,22 @@ namespace Native
             Field<int32_t>(m, light, u"LightListIndex") = still ? at + 1 : -at - 1;
         }
         // 823F9878: a number of its own
-        void NameLight(ScriptMachine& m, ScriptObject& light, const char16_t* what)
+        void NameLight(ScriptMachine& m, const EngineState& state, ScriptObject& light, const char16_t* what)
         {
             auto& id = Field<std::array<uint32_t, 4>>(m, light, what);
             if (id != std::array<uint32_t, 4>{})
                 return;
             static std::random_device any;
-            for (uint32_t& part : id)
-                part = uint32_t(any());
+            const auto given = state.new_number ? state.new_number() : std::array{ int32_t(any()), int32_t(any()), int32_t(any()), int32_t(any()) };
+            std::ranges::transform(given, id.begin(), [](int32_t part) { return uint32_t(part); });
         }
     }
 
     void EnterLight(ScriptMachine& m, EngineState& state, ScriptObject& light)
     {
         TurnLight(m, light);
-        NameLight(m, light, u"LightGuid");
-        NameLight(m, light, u"LightmapGuid");
+        NameLight(m, state, light, u"LightGuid");
+        NameLight(m, state, light, u"LightmapGuid");
         if (Field<bool>(m, light, u"bEnabled") && !Field<ScriptObject*>(m, light, u"LightEnvironment"))
             PutInList(m, state, light);
     }

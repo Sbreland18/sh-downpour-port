@@ -1,6 +1,7 @@
 #include "conditions.h"
 
 #include "ai_orders.h"
+#include "minds.h"
 #include "sequences.h"
 #include "thinking.h"
 
@@ -365,36 +366,6 @@ namespace Native
         float& Strength(ScriptMachine& m, ScriptObject& wish) { return Field<float>(m, wish, u"m_ActualDesirability"); } // function 348
         uint8_t& Status(ScriptMachine& m, ScriptObject& o) { return Field<uint8_t>(m, o, u"m_Status"); }
         void EndAll(ScriptMachine& m, EngineState& state, ScriptObject& of) { EachCondition(m, of, [&](ScriptObject& one) { Finish(m, state, one); }); }
-    }
-
-    void JoinMind(ScriptMachine& m, ScriptObject& thought, ScriptObject* mind)
-    {
-        const Wish wish = WishOf(m, thought);
-        const bool many = wish == Wish::kNone && KindOf(m, thought).IsMany();
-        Field<ScriptObject*>(m, thought, u"m_BrainWrapper") = mind; // 82C94168
-        Status(m, thought) = kBegins;
-        if (wish == Wish::kSimple) // 82A79578
-        {
-            ScriptObject& behaviour = Needed(m, thought, u"m_AssociatedBehaviour");
-            if (!IsJust(m, behaviour, u"OurGameAI.AIBehaviourEmpty"))
-                throw NotWritten("a wish with a behaviour of another kind");
-            Field<ScriptObject*>(m, behaviour, u"m_BrainWrapper") = mind;
-            Status(m, behaviour) = kBegins;
-            ReplaceSettings(m, behaviour);
-        }
-        else if (wish == Wish::kConditional) // 82A79BB0
-        {
-            ScriptObject& inner = Needed(m, thought, u"m_InnerDesire");
-            JoinMind(m, inner, mind);
-            ReplaceSettings(m, inner);
-            EachCondition(m, thought, [&](ScriptObject& one) { JoinMind(m, one, mind); });
-        }
-        else // 82A7B7F8, 82CEECB0
-        {
-            ReplaceSettings(m, thought);
-            if (many)
-                EachCondition(m, thought, [&](ScriptObject& one) { JoinMind(m, one, mind); });
-        }
     }
 
     void LeaveMind(ScriptMachine& m, ScriptObject& thought)

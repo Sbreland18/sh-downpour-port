@@ -43,7 +43,7 @@ namespace Native::Persons
     Vector FlatUnit(const Vector& v); // its direction on the ground
     void MakeRoom(ScriptMachine& m, EngineState& engine, ScriptObject& person, const Vector& safe); // 82BACFC8, character_doors.cpp
     float SwapRadius(ScriptMachine& m, EngineState& engine, ScriptObject& person, float radius); // 82BEA2D8, character_points.cpp: how wide they were before
-    void PlaceMesh(ScriptMachine& m, EngineState& engine, ScriptObject& mesh);                      // 82BAE6C8, character_stays.cpp
+    void PlaceMesh(ScriptMachine& m, EngineState& engine, ScriptObject& mesh, bool always = false); // 82BAE6C8, character_stays.cpp. `always`: whatever it is told
     Vector Ahead(const Rotator& r);                                             // 8234FF38
     void TurnTo(ScriptMachine& m, EngineState& state, ScriptObject& person, const Rotator& to); // 826BF0B8
     // A part of a turn to a direction, half of one in 0.3 seconds; true if it is over. `ahead_first`: in which order the original adds up.
