@@ -8,6 +8,7 @@
 #include "input_sets.h"
 #include "newcomers.h"
 #include "reach.h"
+#include "saving.h"
 #include "sequences.h"
 #include "static_cameras.h"
 #include "text.h"
@@ -299,11 +300,11 @@ namespace Native
         case 0x82C12628: ThrowThings(m, state, op); return true;
         case 0x82C72AC8: AskForNewcomer(m, state, op); return true;
         case 0x82C0FC50: SwapModel(m, state, op); return true;
-        default: return false;
+        default: return ActivateSaveStep(m, state, op, function);
         }
     }
 
-    std::optional<bool> UpdateSmallStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
+    std::optional<bool> UpdateSmallStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds)
     {
         switch (function)
         {
@@ -311,7 +312,7 @@ namespace Native
         case 0x82CDF4C0: CommandAll(m, state, op); return true;
         case 0x82C724C8: return BringNewcomer(m, state, op);
         case 0x82C02208: return WatchMind(m, state, op);
-        default: return std::nullopt;
+        default: return UpdateSaveStep(m, state, op, function, seconds);
         }
     }
 }

@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,7 @@ namespace Native
         void Int(int32_t value);
         void Float(float value);
         void Text(const std::u16string& text); // 82357E28
+        void Raw(std::span<const std::byte> bytes) { m_bytes.insert(m_bytes.end(), bytes.begin(), bytes.end()); }
         size_t Place() const { return m_bytes.size(); }
         void Change(size_t at, int32_t value); // a number that was not known before
         const std::vector<std::byte>& Bytes() const { return m_bytes; }
@@ -40,6 +42,9 @@ namespace Native
     bool WriteLevels(ScriptMachine& m, EngineState& state, SaveWriter& out);
     bool WriteGame(ScriptMachine& m, EngineState& state, SaveWriter& out);
 
+    // 82A03838: the values of an object by name, as far up as Core.Object
+    void WriteVariables(ScriptMachine& m, ScriptObject& object, SaveWriter& out);
+    std::u16string PackageOf(ScriptMachine& m, const ScriptObject* o); // the name of what is around it and all else
     std::u16string PackageOfThing(ScriptMachine& m, EngineState& state, ScriptObject& thing, ScriptObject& container); // function 316 of the kind of container
 
     void RegisterSavedGames(ScriptMachine& machine, EngineState& state);

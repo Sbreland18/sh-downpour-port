@@ -9,7 +9,9 @@ namespace Native
     enum class Setting : int32_t
     {
         TimesStored = 27,
+        Progress = 52,     // the furthest that they came in the story, in percent
         Collectibles = 53, // which of them the player has, a bit for each
+        LastSaved = 54,    // the name of the file
         Weapons = 56,      // and which weapons that have to be won
     };
 
@@ -19,9 +21,14 @@ namespace Native
     // Functions 340 and 344 of the settings, 828FDE30 and 828FDFA0: whether there is such a setting
     bool ChangeSetting(ScriptMachine& m, ScriptObject& settings, int32_t which, int32_t value);
     bool ChangeSetting(ScriptMachine& m, ScriptObject& settings, int32_t which, float value);
+    // Function 320, 828FD790: a text, or what it says if the setting is a number
+    bool ChangeSetting(ScriptMachine& m, EngineState& state, ScriptObject& settings, int32_t which, const std::u16string& text);
 
     // Function 1060 of the game, 82B68228: notes what the player has won, and has the settings stored
     void StoreSettings(ScriptMachine& m, EngineState& state);
+
+    // OnlineSubsystemLive.OnlineSubsystemLive.WriteProfileSettings, 829EC090: who keeps them for the player (EngineState::store_settings) does so at once
+    void RegisterPlayerSettings(ScriptMachine& machine, EngineState& state);
 
     // OurGameFramework.SeqAct_SetProfileSettingsValue and SeqAct_GetProfileSettingsValue
     bool ActivateSettingStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);

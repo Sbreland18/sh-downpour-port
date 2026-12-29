@@ -15,6 +15,7 @@
 #include "ragdolls.h"
 #include "root_motion.h"
 #include "solid_bodies.h"
+#include "player_settings.h"
 #include "player_turn.h"
 #include "sounds.h"
 #include "statistics.h"
@@ -700,6 +701,7 @@ namespace Native
         RegisterPickups(machine, state);
         RegisterPickupPlaces(machine, state);
         RegisterStatistics(machine);
+        RegisterPlayerSettings(machine, state);
         RegisterPlayerTurns(machine, state);
         RegisterDoors(machine, state);
         RegisterMap(machine, state);

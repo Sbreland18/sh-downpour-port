@@ -593,7 +593,7 @@ int main()
             const auto run = [&] {
                 for (int32_t i = 0; i < 2; i++)
                     Steps::Output(machine, op, i).Get<bool>(u"bHasImpulse") = false;
-                const auto over = UpdateSmallStep(machine, state, op, 0x82C02208);
+                const auto over = UpdateSmallStep(machine, state, op, 0x82C02208, 0.1f);
                 return Steps::Output(machine, op, 0).Get<bool>(u"bHasImpulse") + 2 * Steps::Output(machine, op, 1).Get<bool>(u"bHasImpulse") + 4 * (over && *over) + 8 * !over;
             };
             ScriptObject& stunned = of_kind("IsStunned");
@@ -641,7 +641,7 @@ int main()
             in(monster, u"Controller") = nullptr, yes(knows, u"m_Stunned") = true;
             const auto run = [&] {
                 list(control, u"m_NewRequests").count = 0;
-                const auto over = UpdateSmallStep(machine, state, op, 0x82CDF4C0);
+                const auto over = UpdateSmallStep(machine, state, op, 0x82CDF4C0, 0.1f);
                 return over && *over ? list(control, u"m_NewRequests").count : -1;
             };
             in(op, u"m_StateToCheck") = &stunned;

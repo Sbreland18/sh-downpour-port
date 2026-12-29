@@ -54,6 +54,8 @@
 #include "map_marks.h"
 #include "notices.h"
 #include "saved_games.h"
+#include "saving.h"
+#include "sha1.h"
 #include "reach.h"
 #include "sequences.h"
 #include "shots.h"
@@ -229,6 +231,56 @@ PPC_FUNC(sub_829C6860)
     for (uint32_t i = 0; i < 4; i++)
         Write32(ctx.r3.u32 + 4 * i, uint32_t(number[i]));
 }
+// The clock, who plays, whether there is room for a saved game, and files: what the original writes goes nowhere else (saves_parity.inl)
+namespace
+{
+    struct Written
+    {
+        uint32_t name, callback; // a text, and whom the original tells that it is written
+        std::vector<uint8_t> bytes;
+    };
+    std::array<uint32_t, 8> g_clock = { 2012, 3, 5, 30, 1, 2, 3, 4 };
+    std::vector<Written> g_written;
+    bool g_room = false; // without it nothing is saved
+}
+PPC_FUNC(sub_829C66C8)
+{
+    (void)base;
+    const uint32_t places[] = { ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32, ctx.r9.u32, ctx.r10.u32 };
+    for (uint32_t i = 0; i < 8; i++)
+        Write32(places[i], g_clock[i]);
+}
+// Nobody is signed in on the console, so that settings are not stored there (829EC090): the kernel's own answer is another
+PPC_EXTERN_FUNC(__imp__XamUserGetSigninInfo);
+namespace
+{
+    void NobodyIsThere(PPCContext& ctx, uint8_t*) { ctx.r3.u64 = 0x80070525; }
+    void SignOut()
+    {
+        uint8_t* const from = reinterpret_cast<uint8_t*>(&__imp__XamUserGetSigninInfo);
+        void (*const to)(PPCContext&, uint8_t*) = NobodyIsThere;
+        DWORD before;
+        if (!VirtualProtect(from, 12, PAGE_EXECUTE_READWRITE, &before))
+            return;
+        from[0] = 0x48, from[1] = 0xB8, std::memcpy(from + 2, &to, 8), from[10] = 0xFF, from[11] = 0xE0; // mov rax, to; jmp rax
+        VirtualProtect(from, 12, before, &before);
+    }
+}
+PPC_FUNC(sub_82C5DCE0) { (void)base; ctx.r3.u64 = g_room; }
+PPC_FUNC(sub_82C65070) // a text in place of 8230E650's
+{
+    constexpr std::string_view kOwner = "00095EED00000001";
+    const uint32_t text = Allocate(2 * uint32_t(kOwner.size()) + 2);
+    for (uint32_t i = 0; i < kOwner.size(); i++)
+        base[text + 2 * i + 1] = uint8_t(kOwner[i]);
+    Write32(ctx.r3.u32, text), Write32(ctx.r3.u32 + 4, uint32_t(kOwner.size()) + 1), Write32(ctx.r3.u32 + 8, uint32_t(kOwner.size()) + 1);
+}
+PPC_FUNC(sub_82A60380) // the end of a file that is written: its list of bytes is at 144
+{
+    const uint32_t file = ctx.r3.u32, list = Read32(file + 144);
+    const uint8_t* const from = base + Read32(list);
+    g_written.push_back({ file + 128, Read32(file + 148), { from, from + Read32(list + 4) } });
+}
 PPC_FUNC(sub_82FE5058) { (void)base; ctx.r3.s64 = g_guest_random.Next(); }
 
 namespace
@@ -369,6 +421,7 @@ namespace
                 return 1;
             std::vector<uint32_t> regions;
             Protect();
+            SignOut();
             std::map<std::string, uint32_t> missing, left_out;
             uint32_t functions = 0, compared = 0, untested = 0, wrong = 0;
             uint64_t runs = 0, abandoned = 0;
@@ -448,6 +501,8 @@ namespace
                 RunFaces(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "saves") && mine())
                 RunSaves(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "saved") && mine())
+                RunSavedGames(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "marks") && mine())
                 RunMarks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sequence") && mine())

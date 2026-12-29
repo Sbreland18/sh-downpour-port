@@ -339,7 +339,7 @@ int main()
                     && tells(u"OurGameOnlineSubsystem.SeqAct_OurAchievementUnlock", 0x82A51978) && !tells(u"OurGameInput.SeqAct_ActivateInputLayer", 0x82A46B38) && !tells(u"SHGame.SeqAct_GetPawnType", 0x82C019A8),
                 "some kinds tell what the script names, two do not");
         }
-        Expect(!ActivateSmallStep(machine, state, table, 0x82C01E28) && !UpdateSmallStep(machine, state, table, 0x82C12628), "other steps");
+        Expect(!ActivateSmallStep(machine, state, table, 0x82C01E28) && !UpdateSmallStep(machine, state, table, 0x82C12628, 0.1f), "other steps");
     }
     catch (const std::exception& problem)
     {

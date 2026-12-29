@@ -71,11 +71,7 @@ namespace
         words.Structure("InputCommandSet", "name: Name InputAliases"), words.Structure("RuleData", "name: Alias text: InputAvatarSubtype name: ActionTextID ActionAvatar HintAlign: HintAlign flag: bShowHint");
         words.Structure("InteractionInfo", "name: Input Action ActionIcon text: CustomIcon flag: bShowHint bNotActive HintAlign: HintAlign");
         const int32_t layer = cls("InputLayer", anything, "flag: bIsDirty InputCommandSet: ActiveCommandSet name: DefaultCommandSetName");
-        const auto delegates = [&](const char* name) { // which has two more numbers: its function and where that was declared
-            Member list = t.List(name, "DelegateProperty");
-            m.Data(list.detail).U32(0), m.Data(list.detail).U32(0);
-            return list;
-        };
+        const auto delegates = [&](const char* name) { return t.List(name, "DelegateProperty"); };
         std::vector<Member> of_rules = words("things: Rules names: ActiveAliases");
         of_rules.push_back(delegates("RuleAddedDelegates")), of_rules.push_back(delegates("RulesRemovedDelegates"));
         t.Class("InputLayer_Rules", layer, of_rules);

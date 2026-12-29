@@ -422,7 +422,7 @@ namespace Native::Steps
                 return *done;
             if (const std::optional<bool> done = UpdateSceneStep(m, state, op, function, seconds))
                 return *done;
-            if (const std::optional<bool> done = UpdateSmallStep(m, state, op, function))
+            if (const std::optional<bool> done = UpdateSmallStep(m, state, op, function, seconds))
                 return *done;
             Missing(m, op);
         }

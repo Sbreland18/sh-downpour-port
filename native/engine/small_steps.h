@@ -8,5 +8,5 @@
 namespace Native
 {
     bool ActivateSmallStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
-    std::optional<bool> UpdateSmallStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function); // whether it is done
+    std::optional<bool> UpdateSmallStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds); // whether it is done
 }

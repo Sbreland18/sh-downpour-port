@@ -132,21 +132,24 @@ namespace Native
             return WideText(text);
         }
 
+        std::u16string WordsOf(const Members& one) // 82B95D38
+        {
+            switch (one.Get<uint8_t>(u"Type"))
+            {
+            case kInt: return WideText(std::to_string(one.Get<int32_t>(u"Int")));
+            case kFloat: return Written(one.Get<float>(u"Float"));
+            case kText: return one.Get<std::u16string>(u"String");
+            default: return {};
+            }
+        }
+
         // 82B967F0
         std::u16string WordsOf(ScriptMachine& m, ScriptObject& all, ScriptName name)
         {
             if (ForSeveral(m, name))
                 return Written(SumOf(m, all, name));
             const auto one = Entry(m, all, name);
-            if (!one)
-                return {};
-            switch (one->Get<uint8_t>(u"Type")) // 82B95D38
-            {
-            case kInt: return WideText(std::to_string(one->Get<int32_t>(u"Int")));
-            case kFloat: return Written(one->Get<float>(u"Float"));
-            case kText: return one->Get<std::u16string>(u"String");
-            default: return {};
-            }
+            return one ? WordsOf(*one) : std::u16string{};
         }
 
         // 82B962F0, 82B96278, 82B96388
@@ -337,6 +340,30 @@ namespace Native
         case kFloat: return one->Get<float>(u"Float");
         case kText: return ParseFloat(one->Get<std::u16string>(u"String"));
         default: return 0.0f;
+        }
+    }
+
+    int32_t WholeStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name) { return WholeNumberOf(m, all, name); }
+    void AddToWholeStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name, int32_t more) { AddWhole(m, all, name, more, true); }
+
+    void KeepStatistics(ScriptMachine& m, ScriptObject& all, ScriptObject& details)
+    {
+        const ScriptArray &keys = Field<ScriptArray>(m, all, u"Keys"), &values = Field<ScriptArray>(m, all, u"Values");
+        if (values.count < keys.count)
+            throw ScriptError("a statistic without its value");
+        const auto list = [&](const char16_t* name) -> std::byte* {
+            ScriptArray& all_of_it = Field<ScriptArray>(m, details, name);
+            ResizeArray(ElementOf(m, details, name), all_of_it, 0);
+            ResizeArray(ElementOf(m, details, name), all_of_it, keys.count);
+            return all_of_it.data;
+        };
+        std::byte *const names = list(u"gamestats_keys"), *const types = list(u"gamestats_types"), *const words = list(u"gamestats_values");
+        for (int32_t i = 0; i < keys.count; i++)
+        {
+            const Members one = InList(m, all, u"Values", values, i);
+            reinterpret_cast<std::u16string*>(names)[i] = TextOf(m, reinterpret_cast<const ScriptName*>(keys.data)[i]);
+            reinterpret_cast<int32_t*>(types)[i] = one.Get<uint8_t>(u"Type");
+            reinterpret_cast<std::u16string*>(words)[i] = WordsOf(one);
         }
     }
 

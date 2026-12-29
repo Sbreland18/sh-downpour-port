@@ -173,6 +173,32 @@ namespace Native
         ScriptObject* pickups = nullptr;   // SHGame.SHPickupsManager: what lies around and appears later
         ScriptObject* saves = nullptr;     // SHGame.SHGameSaveRegistrator: what a saved game will have in it
         bool saving = false;               // the whole game is being saved, not a level that is about to go. 837AC0A0
+        std::map<std::pair<const ScriptObject*, int32_t>, std::u16string> setting_texts; // of the player's settings (player_settings.h) by number: those that are texts
+        std::function<void(ScriptObject& settings)> store_settings; // for the next time that the game is played; without it nobody keeps them
+        // What saving a whole game needs besides (saving.h)
+        struct SavedGames
+        {
+            struct Time
+            {
+                int32_t year = 0, month = 0, weekday = 0, day = 0, hour = 0, minute = 0, second = 0, millisecond = 0;
+            };
+            struct Part
+            {
+                int32_t kind = 0;
+                std::u16string name;
+                std::vector<std::byte> bytes;
+            };
+            std::vector<Part> parts;            // of the saved game that goes on: also those of levels that are not there now, as they were last
+            int32_t branch = 1;                 // which of the player's ways through the game this is, 837CE514
+            std::u16string branch_base;         // and the saved game with which it began
+            uint32_t named = 0;                 // how many names were made, 83790144
+            int32_t made = 0;                   // how many games were saved, 83790178
+            std::function<Time()> now{};        // on the player's clock
+            std::function<std::u16string()> owner{};                                               // who plays, as the console writes their number
+            std::function<bool()> ready{};                                                         // whether there is somebody to save for, and room; without it there is
+            std::function<void(const std::u16string& name, const std::vector<std::byte>&)> store{}; // keeps a file; without it nothing can be saved
+            std::function<bool()> stored{};                                                        // whether that is done; without it at once
+        } saved{};
         std::function<void()> give_achievements; // before the game is saved: the player gets those that they have earned meanwhile
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
         ScriptObject* impacts = nullptr;   // SHGame.SHPhysEffectsManager: the sounds and sparks of things that fall and slide
