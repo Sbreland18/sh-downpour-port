@@ -7,6 +7,13 @@ namespace Native
 {
     void MoveCloud(ScriptMachine& m, const EngineState& state, ScriptObject& cloud, float strength, const std::array<float, 2>& from, const std::array<float, 2>& to, bool at_once); // 82C40308, 82C402E8
 
+    // The clouds of one manager, by their names; places are parts of the screen. A number below 0 stands for the usual one.
+    using CloudPlace = std::array<float, 2>;
+    void AddCloud(ScriptMachine& m, EngineState& state, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to);                                    // 82AF7510
+    bool ChangeCloud(ScriptMachine& m, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to, float strength, float time); // 82AED298: whether it is there and does not leave
+    void ReleaseCloud(ScriptMachine& m, const EngineState& state, ScriptObject& clouds, ScriptName name);                                                // 82AED220
+    void ShowCloud(ScriptMachine& m, ScriptObject& clouds, ScriptName name, bool shown);                                                                 // 82AED358
+
     // Whether there is a game that calls the event Clean of `who` when it ends. 82A077F0
     bool AskToBeCleaned(ScriptMachine& m, const EngineState& state, ScriptObject& who);
 

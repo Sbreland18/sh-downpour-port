@@ -70,6 +70,7 @@
 #include "mind_ends.h"
 #include "machine.h"
 #include "playback.h"
+#include "interface_films.h"
 #include "text.h"
 
 #include <ppc_recomp_shared.h>
@@ -183,6 +184,7 @@ PPC_FUNC(sub_82982378)
         all += g_films_value(ctx.r6.u32 + 16 * i) + ", ";
     g_films_calls.push_back(all);
 }
+PPC_FUNC(sub_82468370) {} // waits until all is drawn; nobody draws here
 PPC_FUNC(sub_8298F8D8) { if (!g_films_fake) __imp__sub_8298F8D8(ctx, base); }
 PPC_FUNC(sub_8298F448) { if (!g_films_fake) __imp__sub_8298F448(ctx, base); }
 PPC_FUNC(sub_82374580)
@@ -697,6 +699,8 @@ namespace
                 RunLoads(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "levels") && mine())
                 RunLevels(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "tick-films") && mine())
+                RunFilmsTick(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "marks") && mine())
                 RunMarks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sequence") && mine())
@@ -2568,6 +2572,11 @@ namespace
             if (Acts())
                 std::erase_if(g_new_objects, [&](uint32_t o) { return Plain(GuestPath(Read32(o + 52))) == "SHGame.SHInteractionExecDesc"; });
             std::erase_if(g_new_objects, [&](uint32_t o) { return m_by_address.contains(o) || Plain(GuestPath(Read32(o + 52))) == "Core.Package"; });
+            // The library that shows films keeps the pictures that it makes for one in a list of its own (GFxEngine.GCReferences).
+            if (const ScriptObject* const library = m_world.Find(u"Transient.GFxEngine_0"); library && m_to_guest.contains(library))
+                for (uint32_t list = m_to_guest.at(library) + 60, i = 0; i < Read32(list + 4); i++)
+                    if (const uint32_t picture = Read32(Read32(list) + 12 * i); picture && Plain(GuestPath(Read32(picture + 52))) == "Engine.Texture2D")
+                        std::erase(g_new_objects, picture);
             std::vector<ScriptObject*> made;
             for (const ScriptObject& o : m_world.Made())
                 made.push_back(const_cast<ScriptObject*>(&o));
@@ -3752,6 +3761,44 @@ namespace
                 std::printf("%s: met %llu\n", kNames[which], static_cast<unsigned long long>(met));
                 Report(kNames[which], good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
             }
+        }
+
+        // 82985C68: all films of the interface go on
+        void RunFilmsTick(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            uint32_t good = 0, bad = 0, left = 0;
+            std::map<std::string, uint32_t> reasons;
+            const auto there = InterfaceFilmsThere();
+            ScriptObject* const player = there && !there->on_textures.empty() ? there->on_textures[0]->owner : nullptr;
+            for (uint32_t round = 0; player && round < m_rounds; round++)
+            {
+                m_shown = bad ? m_show : 0, g_running = "tick of films", g_arena = kArena;
+                m_random.seed(round);
+                const bool plays = Pick(4) != 0, made = Pick(2) != 0;
+                const uint8_t clock = uint8_t(Pick(2));
+                const double before = double(Pick(3000)) * 0.01;
+                const auto native = [&] {
+                    Native::InterfaceFilm& film = *m_engine.films->on_textures[0];
+                    film.plays = plays, film.clock = clock, film.time += before;
+                    Native::Field<bool>(m_machine, *m_machine.Use(player), u"bWidgetsInitializedThisFrame") = made;
+                    Native::TickFilms(m_machine, m_engine);
+                };
+                const auto original = [&] {
+                    const uint32_t engine = Read32(0x837AA8F0), film = Read32(Read32(engine + 156)), at = Read32(film + 92) + 200;
+                    const uint64_t time = std::bit_cast<uint64_t>(std::bit_cast<double>(uint64_t(Read32(film + 56)) << 32 | Read32(film + 60)) + before);
+                    Write32(film + 72, plays), Write32(film + 88, clock), Write32(film + 56, uint32_t(time >> 32)), Write32(film + 60, uint32_t(time));
+                    Write32(at, (Read32(at) & ~0x08000000u) | (made ? 0x08000000u : 0));
+                    PPCContext& ctx = NewContext();
+                    ctx.r3.u64 = engine;
+                    return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82985C68));
+                };
+                std::string why;
+                const int outcome = Both("tick of films", "round " + std::to_string(round), *player, round, why, native, original, nullptr);
+                good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                if (outcome < 0)
+                    reasons[why]++;
+            }
+            Report("tick of films", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
         void RunKeys(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
@@ -10093,6 +10140,34 @@ namespace
                 return who && Pick(4) == 0 ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(who), u"Controller") : who;
             };
             const auto list = [&](ScriptObject& o, const char16_t* name) -> ScriptArray& { return As<ScriptArray>(set(o, name, true)); };
+            const auto linked = [&](const char16_t* link) -> ScriptObject** { // the variable of an object that is linked there
+                const ScriptArray& links = Native::Field<ScriptArray>(m_machine, op, u"VariableLinks");
+                for (int32_t i = 0; i < links.count; i++)
+                    if (const Native::Members one = Native::InList(m_machine, op, u"VariableLinks", links, i); one.Get<std::u16string>(u"LinkDesc") == link)
+                        if (const ScriptArray& all = one.Get<ScriptArray>(u"LinkedVariables"); all.count)
+                            if (ScriptObject* const v = Native::Steps::At(all, 0); v && m_program.IsA(v->type->id, m_program.Find(u"Engine.SeqVar_Object")))
+                                return &As<ScriptObject*>(set(*v, u"ObjValue"));
+                return nullptr;
+            };
+            if (step == "GFxAction_OpenMovie")
+            {
+                static constexpr const char16_t* kPlayers[] = { u"SHGame.SHMovie", u"SHGame.SHMovie", u"GFxUI.GFxMovie", u"GFxUI.GFxMoviePlayer", u"OurGameGFx.OurGFxMovie", u"SHGame.SHMessageBox", u"SHGame.BookMovie" };
+                if (Pick(8))
+                    As<ScriptObject*>(set(op, u"Movie")) = there(u"GFxUI.SwfMovie"), As<ScriptObject*>(set(op, u"MoviePlayerClass")) = m_world.Find(kPlayers[Pick(uint32_t(std::size(kPlayers)))]);
+                if (Pick(12))
+                    *reinterpret_cast<uint8_t*>(set(op, u"RenderTextureMode")) = uint8_t(Pick(3));
+                As<ScriptObject*>(set(op, u"RenderTexture")) = Pick(3) ? nullptr : there(u"Engine.TextureRenderTarget2D");
+                if (ScriptArray &ignored = list(op, u"FocusIgnoreKeys"), &captured = list(op, u"CaptureKeys"); ignored.count > captured.count && Pick(12))
+                    Native::ResizeArray(Native::ElementOf(m_machine, op, u"FocusIgnoreKeys"), ignored, captured.count);
+                if (ScriptObject** const owner = linked(u"Player Owner"); owner && Pick(3))
+                    *owner = Native::Field<ScriptObject*>(m_machine, *Native::Steps::At(Native::Field<ScriptArray>(m_machine, *m_engine.engine, u"GamePlayers"), 0), u"Actor");
+            }
+            if (step == "GFxAction_CloseMovie")
+            {
+                if (ScriptObject** const film = linked(u"Movie Player"); film && Pick(8))
+                    if (const auto films = InterfaceFilmsThere(); films && !films->loaded.empty())
+                        *film = films->loaded[Pick(uint32_t(films->loaded.size()))]->owner;
+            }
             if (step == "SeqAct_SetRadioTracklist")
             {
                 As<int32_t>(set(op, u"m_TracklistIndex")) = int32_t(Pick(5)) - 1;
@@ -13310,6 +13385,93 @@ namespace
             }
             return all;
         }
+        // The films that are open in the memory. They are only opened natively as well when something happens in them.
+        std::shared_ptr<Native::InterfaceFilms> InterfaceFilmsThere()
+        {
+            const uint32_t engine = Read32(0x837AA8F0); // 829826C0: lwz r11,-22288(r31)
+            if (!engine)
+                return nullptr;
+            auto all = std::make_shared<Native::InterfaceFilms>();
+            std::map<uint32_t, std::shared_ptr<Native::InterfaceFilm>> known;
+            const auto film = [&](uint32_t at) -> std::shared_ptr<Native::InterfaceFilm> {
+                if (!at)
+                    return nullptr;
+                auto& one = known[at];
+                if (one)
+                    return one;
+                one = std::make_shared<Native::InterfaceFilm>();
+                const uint32_t owner = Read32(at + 92);
+                one->owner = NativeAt(owner), one->info = owner ? NativeAt(Read32(owner + 196)) : nullptr, one->texture = NativeAt(Read32(at + 96));
+                one->time = std::bit_cast<double>(uint64_t(Read32(at + 56)) << 32 | Read32(at + 60));
+                one->active = Read32(at + 64) != 0, one->shown = Read32(at + 68) != 0, one->plays = Read32(at + 72) != 0, one->takes_focus = Read32(at + 80) != 0, one->takes_keys = Read32(at + 84) != 0;
+                one->clock = uint8_t(Read32(at + 88));
+                if (one->owner)
+                    all->by_player[one->owner] = one;
+                return one;
+            };
+            const auto list = [&](uint32_t at) {
+                std::vector<std::shared_ptr<Native::InterfaceFilm>> films;
+                for (uint32_t i = 0; i < Read32(at + 4); i++)
+                    films.push_back(film(Read32(Read32(at) + 4 * i)));
+                return films;
+            };
+            all->open = list(engine + 20), all->loaded = list(engine + 32), all->focused = list(engine + 44), all->closed = list(engine + 144), all->on_textures = list(engine + 156);
+            for (uint32_t i = 0; i < 5; i++)
+                all->layers[i] = list(engine + 84 + 12 * i);
+            if (Read32(engine + 72))
+                all->screen = { 1280.0f, 720.0f };
+            constexpr uint32_t kClock = 0x837A0FB8; // 82986F40: lfd f0,4024(r11)
+            all->clock = [] { return std::bit_cast<double>(uint64_t(Read32(kClock)) << 32 | Read32(kClock + 4)); };
+            return all;
+        }
+        void CompareFilms(const std::function<void(const std::string&, const std::string&, const std::string&)>& differ)
+        {
+            const auto path = [](const ScriptObject* o) { return o ? Plain(o->path) : std::string("none"); };
+            const auto shown = [&](const std::shared_ptr<Native::InterfaceFilm>& one) {
+                return !one ? std::string("none") : std::format("{} (on {}){}{}{}{}{} clock {} at {}", path(one->owner), path(one->texture), one->active ? " active" : "", one->shown ? " shown" : "",
+                                                                one->plays ? " plays" : "", one->takes_focus ? " focus" : "", one->takes_keys ? " keys" : "", one->clock, one->time);
+            };
+            const auto there = InterfaceFilmsThere();
+            if (!there || !m_engine.films)
+            {
+                if (bool(there) != bool(m_engine.films))
+                    differ("films of the interface", there ? "some" : "none", m_engine.films ? "some" : "none");
+                return;
+            }
+            const auto lists = [](const Native::InterfaceFilms& all) {
+                std::vector<std::pair<std::string, const Native::InterfaceFilms::Films*>> found{ { "loaded", &all.loaded }, { "open", &all.open }, { "on textures", &all.on_textures }, { "closed", &all.closed }, { "with the keys", &all.focused } };
+                for (size_t i = 0; i < all.layers.size(); i++)
+                    found.push_back({ "in layer " + std::to_string(i), &all.layers[i] });
+                return found;
+            };
+            const auto original = lists(*there), native = lists(*m_engine.films);
+            for (size_t i = 0; i < original.size(); i++)
+            {
+                std::string a, b;
+                for (const auto& one : *original[i].second)
+                    a += shown(one) + ", ";
+                for (const auto& one : *native[i].second)
+                    b += shown(one) + ", ";
+                if (a != b)
+                    differ("films " + original[i].first, a, b);
+            }
+            // The keys of each player that is there: sets of numbers of names, 60 bytes, whose list has 12 for each. 825C8A50
+            const ScriptObject* player = nullptr;
+            const auto keys = [&](uint32_t offset, const std::unordered_map<const ScriptObject*, std::set<ScriptName>>& sets, const char* what) {
+                std::set<std::string> a, b;
+                if (const uint32_t set = Read32(m_to_guest.at(player) + offset))
+                    for (uint32_t i = 0; i < Read32(set + 4); i++)
+                        a.insert(Plain(GuestName(Read32(Read32(set) + 12 * i))));
+                if (const auto it = sets.find(player); it != sets.end())
+                    for (const ScriptName one : it->second)
+                        b.insert(Plain(m_world.Names().Text(one)));
+                if (a != b)
+                    differ(path(player) + ": " + what, std::to_string(a.size()) + (a.empty() ? "" : " " + *a.begin()), std::to_string(b.size()) + (b.empty() ? "" : " " + *b.begin()));
+            };
+            for (const Native::DefinitionId type = m_program.Find(u"GFxUI.GFxMoviePlayer"); const auto& [at, object] : m_by_address)
+                if (object->type && m_to_guest.contains(object) && m_to_guest.at(object) == at && m_program.IsA(object->type->id, type))
+                    player = object, keys(64, m_engine.films->captured, "keys that it gets"), keys(68, m_engine.films->ignored, "keys that it leaves");
+        }
         std::vector<ScriptObject*> DrawnBeforeInterface()
         {
             std::vector<ScriptObject*> all;
@@ -13321,6 +13483,7 @@ namespace
 
         int Both(const std::string& name, const std::string& shown, ScriptObject& self, uint32_t round, std::string& why, const std::function<void()>& run_native, const std::function<uint32_t()>& run_original, const std::function<void(const Check&, const Differ&)>& results)
         {
+            g_runs++;
             // The native side first: only when it knows everything may the original run.
             m_machine.ClearWarnings();
             m_machine.limit = 100000;
@@ -13336,18 +13499,7 @@ namespace
                 if (auto effects = SocketEffectsOf(m_to_guest.at(holder)); !effects.empty())
                     m_engine.socket_effects.emplace(holder, std::move(effects));
             m_engine.thoughts = ObjectFrom(kManager);
-            m_engine.film_shows = [this](ScriptObject& film) {
-                if (!m_to_guest.contains(&film))
-                    return false;
-                for (PPCFunc* const asks : { __imp__sub_829A6580, __imp__sub_829A66F0 }) // of the library that shows it
-                {
-                    PPCContext& ctx = NewContext();
-                    ctx.r3.u64 = m_to_guest.at(&film);
-                    if (RunOriginal(ctx, asks) || !ctx.r3.u32)
-                        return false;
-                }
-                return true;
-            };
+            m_engine.films = InterfaceFilmsThere();
             m_engine.seen = [this](ScriptObject& mesh) {
                 if (!m_to_guest.contains(&mesh))
                     return Native::EngineState::Seen{};
@@ -13564,6 +13716,11 @@ namespace
                                 differ_at(Plain(o->path) + ": surroundings on the original side only");
                             return;
                         }
+                        if (path == u"Core.Object.HashNext" || path == u"Core.Object.HashOuterNext") // its lists of objects by names, in whose places others may be
+                            return;
+                        // What the original keeps of a film beside its player, compared below, and what its library does not let go.
+                        if (path == u"GFxUI.GFxMoviePlayer.pMovie" || path == u"GFxUI.GFxMoviePlayer.pCaptureKeys" || path == u"GFxUI.GFxMoviePlayer.pFocusIgnoreKeys" || path == u"GFxUI.GFxEngine.GCReferences" || path == u"GFxUI.GFxObject.Value")
+                            return;
                         if (path == u"Engine.RB_BodyInstance.BodyData") // compared above
                             return;
                         if (path == u"Engine.PhysicsAssetInstance.CollisionDisableTable") // `apart` of the engine's state has this
@@ -13665,6 +13822,7 @@ namespace
                     if (SparesFrom(uint32_t(at)) != *list)
                         differ("spare instances", std::to_string(SparesFrom(uint32_t(at)).size()), std::to_string(list->size()));
                 CompareLights(differ_at);
+                CompareFilms(differ);
                 if (!m_loose_emitters)
                     CompareEffects(differ);
                 for (const auto& [c, face] : m_faces_worn)
@@ -13840,7 +13998,7 @@ int main(int argc, char** argv)
             std::this_thread::sleep_for(std::chrono::seconds(20));
             if (g_runs == last)
             {
-                std::printf("no end: %s\n", g_running.c_str());
+                std::printf("no end: %s (%s side)\n", g_running.c_str(), g_watching ? "the original" : "the native");
                 std::fflush(stdout);
                 TerminateProcess(GetCurrentProcess(), 1);
             }

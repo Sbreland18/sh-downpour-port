@@ -1,10 +1,12 @@
 #include "playback.h"
 
 #include "machine.h"
+#include "scalar_math.h"
 
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace Native::Flash
 {
@@ -335,7 +337,7 @@ namespace Native::Flash
 
     // ---- What is on the stage ----
 
-    Playback::Playback(std::shared_ptr<const Movie> movie, Host host) : m_movie(std::move(movie)), m_host(std::move(host))
+    Playback::Playback(std::shared_ptr<const Movie> movie, Host host, bool begins) : m_movie(std::move(movie)), m_host(std::move(host))
     {
         m_machine.stage = this;
         m_machine.now = [this] { return m_time * 1000; };
@@ -346,6 +348,15 @@ namespace Native::Flash
         m_root->parent = clip_prototype, m_root->movie = m_movie, m_root->timeline = &m_movie->timeline, m_root->origin = { m_movie, 0 }, m_root->number = ++m_numbers, m_root->name = u"_level0";
         m_root->Put(u"$version", u"WIN 10,0,2,54");
         m_view_width = (m_movie->bounds.right - m_movie->bounds.left) / kTwips, m_view_height = (m_movie->bounds.bottom - m_movie->bounds.top) / kTwips;
+        m_objects_kept = m_machine.Count();
+        if (begins)
+            Begin();
+    }
+
+    void Playback::Begin()
+    {
+        if (std::exchange(m_runs, true))
+            return;
         BeginMovie(m_movie, *m_root);
         Begin(*m_root, false);
         RunQueue();
@@ -364,6 +375,8 @@ namespace Native::Flash
         marker(m_root), marker(key), marker(mouse), marker(stage_object), marker(selection), marker(clip_prototype), marker(field_prototype), marker(m_over), marker(m_pressed), marker(m_dragged);
         for (const auto& [name, cls] : classes)
             marker(cls);
+        if (in_use)
+            in_use(marker);
         for (const Timer& one : m_timers)
         {
             marker(one.function), marker(one.self);
@@ -790,6 +803,7 @@ namespace Native::Flash
     void Playback::Advance(double seconds)
     {
         constexpr int32_t kMostFrames = 8; // at once, after a long time
+        Begin();
         m_time += seconds, m_frame_time += seconds;
         for (size_t i = 0; i < m_timers.size(); i++)
         {
@@ -1070,36 +1084,51 @@ namespace Native::Flash
 
     // ---- How the stage lies in the picture ----
 
-    Placing Playback::ToView() const
+    // 82EDBBB8: where the picture lies on the stage. With all of the stage or none of the picture left out it is always in the middle.
+    Box Playback::Seen() const
     {
-        const Box& stage = m_movie->bounds;
-        const float width = (stage.right - stage.left) / kTwips, height = (stage.bottom - stage.top) / kTwips;
-        if (!(width > 0) || !(height > 0))
-            return {};
-        float x = m_view_width / width, y = m_view_height / height;
+        const float stage_width = m_movie->bounds.right - m_movie->bounds.left, stage_height = m_movie->bounds.bottom - m_movie->bounds.top;
+        const float view_width = m_view_width * kTwips, view_height = m_view_height * kTwips;
+        const bool wider = view_width / stage_width > view_height / stage_height, narrower = view_width / stage_width < view_height / stage_height;
         switch (m_fit)
         {
-        case Fit::None: x = y = 1; break;
-        case Fit::ShowAll: x = y = std::min(x, y); break;
-        case Fit::NoBorder: x = y = std::max(x, y); break;
-        case Fit::ExactFit: break;
+        case Fit::ExactFit: return { 0, 0, stage_width, stage_height };
+        case Fit::ShowAll:
+        case Fit::NoBorder:
+        {
+            if (m_fit == Fit::ShowAll ? narrower : wider)
+            {
+                const float height = stage_width / view_width * view_height, top = MulSub(stage_height, 0.5f, height * 0.5f);
+                return { 0, top, stage_width, top + height };
+            }
+            const float width = 1.0f / view_height * view_width * stage_height, left = MulSub(stage_width, 0.5f, width * 0.5f);
+            return { left, 0, left + width, stage_height };
         }
-        // Center, then the four sides, then the corners: of GFx's Align_…
+        case Fit::None: break;
+        }
+        // Center, then the four sides, then the corners: of GFx's Align_...
         enum { kCenter, kTop, kBottom, kLeft, kRight, kTopLeft, kTopRight, kBottomLeft, kBottomRight };
-        const bool left = m_align == kLeft || m_align == kTopLeft || m_align == kBottomLeft, right = m_align == kRight || m_align == kTopRight || m_align == kBottomRight;
-        const bool top = m_align == kTop || m_align == kTopLeft || m_align == kTopRight, bottom = m_align == kBottom || m_align == kBottomLeft || m_align == kBottomRight;
-        const float over_x = m_view_width - width * x, over_y = m_view_height - height * y;
-        Placing p{ x / kTwips, 0, 0, y / kTwips, left ? 0 : right ? over_x : over_x / 2, top ? 0 : bottom ? over_y : over_y / 2 };
-        p.tx -= stage.left * p.a, p.ty -= stage.top * p.d;
-        return p;
+        const bool at_left = m_align == kLeft || m_align == kTopLeft || m_align == kBottomLeft, at_right = m_align == kRight || m_align == kTopRight || m_align == kBottomRight;
+        const bool at_top = m_align == kTop || m_align == kTopLeft || m_align == kTopRight, at_bottom = m_align == kBottom || m_align == kBottomLeft || m_align == kBottomRight;
+        constexpr float kPixel = 0.05f;
+        const auto middle = [](float stage, float view) { return std::trunc(MulSub(stage, 0.5f, view * 0.5f) * kPixel) * kTwips; }; // at a whole pixel
+        const float left = at_left ? 0 : at_right ? stage_width - view_width : middle(stage_width, view_width), top = at_top ? 0 : at_bottom ? stage_height - view_height : middle(stage_height, view_height);
+        return { left, top, left + view_width, top + view_height };
+    }
+    Placing Playback::ToView() const
+    {
+        const Box seen = Seen();
+        const float width = seen.right - seen.left, height = seen.bottom - seen.top;
+        if (!(width > 0) || !(height > 0))
+            return {};
+        const float x = m_view_width / width, y = m_view_height / height;
+        return { x, 0, 0, y, x * -seen.left, y * -seen.top };
     }
     Box Playback::Visible() const
     {
-        const auto back = Inverse(ToView());
-        if (!back)
-            return {};
-        const Point from = (*back)({ 0, 0 }), to = (*back)({ m_view_width, m_view_height });
-        return { from.x / kTwips, from.y / kTwips, to.x / kTwips, to.y / kTwips };
+        constexpr float kPixel = 0.05f; // 82EE9C00
+        const Box seen = Seen();
+        return { seen.left * kPixel, seen.top * kPixel, seen.right * kPixel, seen.bottom * kPixel };
     }
     void Playback::StageResized()
     {

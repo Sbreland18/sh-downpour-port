@@ -3,6 +3,7 @@
 
 #include "collectibles.h"
 #include "diary.h"
+#include "interface_films.h"
 #include "notices.h"
 #include "player_settings.h"
 #include "sequences.h"
@@ -198,8 +199,8 @@ int main()
         const Members sound = one_more(screen, u"Sounds");
         sound.Get<ScriptName>(u"Ident") = name(u"TipDisplay"), sound.Get<ScriptObject*>(u"Sound") = &cue;
         real(screen, u"NotifyDelay") = 0.5f;
-        bool shows = true;
-        state.audible = true, state.audio = &device, state.film_shows = [&](ScriptObject& one) { return &one == &film && shows; };
+        state.audible = true, state.audio = &device, FilmsOf(state).by_player[&film] = std::make_shared<InterfaceFilm>();
+        bool& shows = FilmsOf(state).by_player[&film]->shown = true;
         ScriptObject &shelf = make(u"SHGame.BookCase"), &other_book = make(u"SHGame.BookBase"), &diary = make(u"SHGame.DiaryBook"), &tips = make(u"SHGame.Tips"), &notes = make(u"SHGame.Notes"), &mysteries = make(u"SHGame.Mysteries");
         in(game, u"BookCase") = &shelf, named(other_book, u"Identifier") = name(u"Book"), named(diary, u"Identifier") = name(u"Diary");
         Steps::Append(machine, shelf, u"Books", nullptr), Steps::Append(machine, shelf, u"Books", &other_book), Steps::Append(machine, shelf, u"Books", &diary);

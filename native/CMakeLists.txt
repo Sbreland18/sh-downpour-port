@@ -42,7 +42,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/player_change.cpp engine/player_pictures.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/player_change.cpp engine/player_pictures.cpp
     engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/root_motion.cpp engine/mesh_places.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -50,7 +50,7 @@ add_library(DownpourNative STATIC
     engine/mesh_checks.cpp
     engine/world_checks.cpp
     engine/placing.cpp
-    flash/movie_reader.cpp flash/playback.cpp flash/playback_classes.cpp flash/script.cpp flash/script_language.cpp flash/text_fields.cpp
+    flash/drawing.cpp flash/movie_reader.cpp flash/playback.cpp flash/playback_classes.cpp flash/script.cpp flash/script_language.cpp flash/text_fields.cpp flash/triangles.cpp
     package/package.cpp
     package/settings_files.cpp
     script/definitions.cpp
@@ -118,6 +118,12 @@ add_test(NAME native_sequences COMMAND NativeSequencesTest)
 add_executable(NativePlaybackTest flash/playback_test.cpp)
 target_link_libraries(NativePlaybackTest PRIVATE DownpourNative)
 add_test(NAME native_playback COMMAND NativePlaybackTest)
+add_executable(NativeDrawingTest flash/drawing_test.cpp)
+target_link_libraries(NativeDrawingTest PRIVATE DownpourNative)
+add_test(NAME native_drawing COMMAND NativeDrawingTest)
+add_executable(NativeFilmPartsTest flash/film_parts_test.cpp)
+target_link_libraries(NativeFilmPartsTest PRIVATE DownpourNative)
+add_test(NAME native_film_parts COMMAND NativeFilmPartsTest)
 add_executable(NativeFilmsTest engine/films_test.cpp)
 target_link_libraries(NativeFilmsTest PRIVATE DownpourNative)
 add_test(NAME native_films COMMAND NativeFilmsTest)
@@ -197,6 +203,9 @@ add_test(NAME native_mind_ends COMMAND NativeMindEndsTest)
 add_executable(NativeScreenCloudsTest engine/screen_clouds_test.cpp)
 target_link_libraries(NativeScreenCloudsTest PRIVATE DownpourNative)
 add_test(NAME native_screen_clouds COMMAND NativeScreenCloudsTest)
+add_executable(NativeInterfaceFilmsTest engine/interface_films_test.cpp)
+target_link_libraries(NativeInterfaceFilmsTest PRIVATE DownpourNative)
+add_test(NAME native_interface_films COMMAND NativeInterfaceFilmsTest)
 
 add_executable(NativeSavedGamesTest engine/saved_games_test.cpp)
 target_link_libraries(NativeSavedGamesTest PRIVATE DownpourNative)
