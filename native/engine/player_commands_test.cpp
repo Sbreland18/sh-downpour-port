@@ -197,7 +197,7 @@ namespace
         ScriptArray copy;
         t.run(u"GetIncomingEvents", 0, &copy);
         Expect(copy.count == 2 && copy.data != events.data && reinterpret_cast<ScriptName*>(copy.data)[1] == t.m.NameFrom(u"Hit"), "what comes to them, as a list of its own");
-        ResizeArray(ElementOf(t.m, t.player, u"m_IncomingEvents"), copy, 0);
+        DestroyValue(*t.m.FindFunction(t.player, t.m.NameFrom(u"GetIncomingEvents"))->result, reinterpret_cast<std::byte*>(&copy));
 
         const auto yes = [&](const char16_t* name) { return t.ask<uint32_t>(name) != 0; };
         std::u16string& map = Inside(t.m, t.engine, u"LastURL").Get<std::u16string>(u"Map");
