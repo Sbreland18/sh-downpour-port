@@ -475,6 +475,75 @@ namespace Native
         marks.Get<bool>(u"bDirty") = true;
     }
 
+    void SaveMaps(ScriptMachine& m, EngineState& state, ScriptObject& maps, ScriptObject& data)
+    {
+        const auto path = [&](ScriptObject* what) { return what ? PathOf(m, what) : std::u16string(); };
+        const auto name = [&](ScriptName what) { return m.World().Names().Text(what); };
+        const auto list = [&](const char16_t* which) -> ScriptArray& { return Field<ScriptArray>(m, data, which); };
+        using Two = std::array<float, 2>;
+        using Colour = std::array<uint8_t, 4>;
+
+        const ScriptArray& collected = Field<ScriptArray>(m, maps, u"CollectedMaps");
+        const int32_t first = Field<int32_t>(m, maps, u"FisrtTransientMapIndex");
+        if (first < 0)
+            throw ScriptError("maps of the player before the first");
+        ResizeArray(ElementOf(m, data, u"Maps"), list(u"Maps"), 0);
+        ResizeArray(ElementOf(m, data, u"Maps"), list(u"Maps"), std::max(collected.count - first, 0));
+
+        const Members marks = Inside(m, maps, u"Components"), areas = Inside(m, maps, u"Volumes");
+        for (int32_t i = 0; i < marks.Get<ScriptArray>(u"Infos").count; i++)
+        {
+            const Members entry = marks.InList(u"Infos", i);
+            ScriptObject* const mark = MarkNumbered(m, marks, entry.Get<Number>(u"ComponentID"));
+            if (!(mark ? IsSaved(m, *mark) : entry.Get<bool>(u"bNeedsSave")))
+                continue;
+            ScriptArray& all = list(u"Components");
+            ResizeArray(ElementOf(m, data, u"Components"), all, all.count + 1);
+            const Members to = InList(m, data, u"Components", all, all.count - 1);
+            to.Get<Number>(u"ComponentID") = entry.Get<Number>(u"ComponentID"), to.Get<int32_t>(u"DisplayIn") = entry.Get<uint8_t>(u"DisplayIn");
+            to.Get<Vector>(u"Location") = entry.Get<Vector>(u"Location"), to.Get<std::u16string>(u"Resource") = path(entry.Get<ScriptObject*>(u"Resource"));
+            to.Get<Two>(u"Scale") = entry.Get<Two>(u"Scale"), to.Get<uint8_t>(u"ZOrder") = entry.Get<uint8_t>(u"ZOrder");
+            to.Get<float>(u"Rotation") = entry.Get<float>(u"Rotation"), to.Get<Colour>(u"Color") = entry.Get<Colour>(u"Color");
+            to.Get<bool>(u"bExplored") = entry.Get<bool>(u"bExplored"), to.Get<bool>(u"bHidden") = entry.Get<bool>(u"bHidden");
+        }
+
+        for (int32_t i = 0; i < areas.Get<ScriptArray>(u"Infos").count; i++)
+        {
+            const Members entry = areas.InList(u"Infos", i);
+            if (!entry.Get<bool>(u"bIsExplored"))
+                continue;
+            ScriptArray& all = list(u"Volumes");
+            ResizeArray(ElementOf(m, data, u"Volumes"), all, all.count + 1);
+            const Members to = InList(m, data, u"Volumes", all, all.count - 1), box = to.Inside(u"Boundaries"), from = entry.Inside(u"Boundaries");
+            const Number& number = to.Get<Number>(u"VolumeID") = entry.Get<Number>(u"VolumeID");
+            box.Get<Vector>(u"Min") = from.Get<Vector>(u"Min"), box.Get<Vector>(u"Max") = from.Get<Vector>(u"Max"), box.Get<uint8_t>(u"IsValid") = from.Get<uint8_t>(u"IsValid");
+            to.Get<std::u16string>(u"MapResource") = path(entry.Get<ScriptObject*>(u"Map")), to.Get<int32_t>(u"MapType") = entry.Get<uint8_t>(u"MapType");
+            to.Get<std::u16string>(u"MapBoundaries") = name(entry.Get<ScriptName>(u"MapBoundaries")), to.Get<int32_t>(u"ExploreType") = entry.Get<uint8_t>(u"ExploreType");
+            for (const char16_t* one : { u"IconScale", u"DirectionOffset" })
+                to.Get<float>(one) = entry.Get<float>(one);
+            ScriptArray& inside = to.Get<ScriptArray>(u"Components");
+            if (const auto contents = state.map_contents.find(number); contents != state.map_contents.end())
+                for (const auto& [mark, shown] : contents->second)
+                    if (shown == 1)
+                    {
+                        ResizeArray(to.ElementOf(u"Components"), inside, inside.count + 1);
+                        reinterpret_cast<Number*>(inside.data)[inside.count - 1] = mark;
+                    }
+        }
+
+        for (int32_t i = first; i < collected.count; i++)
+        {
+            const Members entry = InList(m, maps, u"CollectedMaps", collected, i), to = InList(m, data, u"Maps", list(u"Maps"), i - first);
+            CopyValue(VariableOf(m, to.Type(), u"Volumes"), reinterpret_cast<std::byte*>(&to.Get<ScriptArray>(u"Volumes")), reinterpret_cast<const std::byte*>(&entry.Get<ScriptArray>(u"Volumes")));
+            to.Get<std::u16string>(u"Resource") = entry.Get<std::u16string>(u"Resource"), to.Get<std::u16string>(u"PathName") = entry.Get<std::u16string>(u"PathName");
+            const ScriptArray& names = entry.Get<ScriptArray>(u"Boundaries");
+            ScriptArray& texts = to.Get<ScriptArray>(u"Boundaries");
+            ResizeArray(to.ElementOf(u"Boundaries"), texts, names.count);
+            for (int32_t k = 0; k < names.count; k++)
+                reinterpret_cast<std::u16string*>(texts.data)[k] = name(reinterpret_cast<const ScriptName*>(names.data)[k]);
+        }
+    }
+
     void RegisterMap(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"SHGame.SHMapWorker.Tick", [&state](NativeCall& call) { // 82ACED60

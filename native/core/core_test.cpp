@@ -26,6 +26,11 @@ int main()
     Expect(ArrayCapacityFor(0, 0, 4) == 0 && ArrayCapacityFor(1, 0, 4) == 17 && ArrayCapacityFor(8, 8, 4) == 27, "a list grows by 3/8 and 16");
     Expect(ArrayCapacityFor(10, 74, 4) == 74 && ArrayCapacityFor(10, 75, 4) == 10 && ArrayCapacityFor(0, 5, 4) == 0, "a list shrinks only with much unused");
     Expect(TextLength(u"") == 0 && TextLength(u"Murphy") == 6, "text length");
+    const auto decimal = [](double value, int digits, const char* text) { return DecimalText(value, digits) == text; };
+    Expect(decimal(0, 6, "0.000000") && decimal(-1.5, 6, "-1.500000") && decimal(123456.789, 2, "123456.79") && decimal(0.004, 2, "0.00") && decimal(1e20, 2, "100000000000000000000.00"), "numbers as text");
+    Expect(decimal(0.125, 2, "0.13") && decimal(0.375, 2, "0.38") && decimal(0.0078125, 6, "0.007813") && decimal(0.00000049, 6, "0.000000"), "halves go up");
+    Expect(decimal(9.996, 2, "10.00") && decimal(0.999, 2, "1.00"), "also through nines");
+    Expect(decimal(1.0 / 3 * 1e18, 1, "333333333333333310.0"), "17 digits are known, and the others are zero");
     const char16_t* text = u"aabab";
     Expect(FindText(text, u"ab") == text + 1 && FindText(text, u"") == text && !FindText(text, u"bb"), "text search");
 

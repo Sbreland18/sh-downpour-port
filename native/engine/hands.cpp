@@ -578,20 +578,22 @@ namespace Native
         return i >= 0 && i < all.count ? m.Use(At(all, i)) : nullptr;
     }
 
+    int32_t PlaceInBag(ScriptMachine& m, ScriptObject& bag, ScriptObject& item)
+    {
+        const ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
+        for (int32_t i = 0; i < slots.count; i++)
+            if (IsSame(m, Needed(m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item"))), item))
+                return i;
+        return -1;
+    }
+
     // 82AF53E0: something else is where a thing was in the bag. -1 if that was not there, or the new one is already
     static int32_t ReplaceInBag(ScriptMachine& m, ScriptObject& bag, ScriptObject& old, ScriptObject& item)
     {
-        const auto place = [&](ScriptObject& one) { // 82AF5668
-            const ScriptArray& slots = Field<ScriptArray>(m, bag, kSlots);
-            for (int32_t i = 0; i < slots.count; i++)
-                if (IsSame(m, Needed(m.Use(Slot(m, bag, i).Get<ScriptObject*>(u"m_Item"))), one))
-                    return i;
-            return -1;
-        };
         if (Is(m, old, u"SHGame.SHInventory_Ammo") != Is(m, item, u"SHGame.SHInventory_Ammo"))
             return -1;
-        const int32_t at = place(old);
-        if (at == -1 || place(item) != -1)
+        const int32_t at = PlaceInBag(m, bag, old);
+        if (at == -1 || PlaceInBag(m, bag, item) != -1)
             return -1;
         Field<bool>(m, bag, u"m_Sorted") = false;
         Field<ScriptObject*>(m, old, u"m_Owner") = nullptr, Field<ScriptObject*>(m, item, u"m_Owner") = Field<ScriptObject*>(m, Part(m, bag, u"m_Controller"), u"m_Pawn");

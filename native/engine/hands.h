@@ -29,6 +29,7 @@ namespace Native
     void DoWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject* action); // function 292, 82AF1490: they do that now, or as soon as the person begins with it
     void GoOnWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands);                     // each frame: what is over ends, what waited begins
 
+    int32_t PlaceInBag(ScriptMachine& m, ScriptObject& bag, ScriptObject& item); // 82AF5668: the slot of a bag with the same thing, or -1
     void LetGo(ScriptMachine& m, EngineState& state, ScriptObject& hands, int32_t hand);                                       // 82AF2678: what is there belongs to nobody any more
     // 82BA3A50 and function 1228 of a person: they will hear that they hold something else.
     void TellOfWeapon(ScriptMachine& m, const EngineState& state, ScriptObject& person, uint8_t cause, bool other_grasp, ScriptObject* weapon, int32_t hand, ScriptObject* model = nullptr);

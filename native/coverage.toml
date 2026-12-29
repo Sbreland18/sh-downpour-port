@@ -3805,3 +3805,20 @@ functions = [
     "82B90870",
     "82B90A50",
 ]
+
+[[subsystem]]
+name = "Saved games: what things say, and the files"
+state = "partial"
+# Not yet: the step that saves, the names and the list of the files, and loading them.
+files = ["engine/saved_games.cpp"]
+test = "native_saved_games"
+functions = [
+    "82357E28", "82A02428", "82A03838", "82A111E8", "82A12CF0", "82AC84E8", "82ACA750", "82ACABE0",
+    "82ACD820", "82AD10E0", "82AD2780", "82AD3EC0", "82AD5E48", "82ADD418", "82AF4F08", "82AF5668",
+    "82AF6168", "82AF62B0", "82AFBA08", "82AFBB50", "82B026B0", "82B18770", "82B1D058", "82B1ED58",
+    "82B1EEE0", "82B2BFD8", "82B2F2E0", "82B2FCD8", "82B31140", "82B66F00", "82B9DAC0", "82B9F5C8",
+    "82BAF808", "82BF9AA8", "82C13B80", "82C1C100", "82C1C2A0", "82C24038", "82C34770", "82C34778",
+    "82C34A78", "82C36740", "82C3A400", "82C3A410", "82C3D1D0", "82C3FB40", "82C4B528", "82C55AD8",
+    "82C595B0", "82C5A648", "82C5AA70", "82C5E800", "82C5EC08", "82C5ED70", "82C5F000", "82C5F348",
+    "82C61160", "82C62A70", "82C66568", "82C729D8",
+]

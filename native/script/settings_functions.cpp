@@ -3,10 +3,13 @@
 
 #include "byte_reader.h"
 #include "machine.h"
+#include "text.h"
 #include "value_text.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <new>
+#include <vector>
 
 namespace Native
 {
@@ -14,14 +17,14 @@ namespace Native
     {
         constexpr uint32_t kHasSettings = 0x4, kSectionPerObject = 0x400;   // of a class
         constexpr uint64_t kSetting = 0x4000, kSettingOfOwner = 0x40000;    // of a variable
-        constexpr uint32_t kStrictConfig = 0x40;                            // of a structure
+        constexpr uint32_t kStrictConfig = 0x40, kAtomic = 0x10;            // of a structure
 
         template <typename T> const T& As(const std::byte* value) { return *std::launder(reinterpret_cast<const T*>(value)); }
 
         const ClassDefinition& ClassAt(ScriptMachine& m, DefinitionId cls) { return std::get<ClassDefinition>(m.Program().Get(cls).what); }
     }
 
-    std::u16string ValueText(ScriptMachine& m, const ObjectVariable& v, const std::byte* value, bool inside)
+    std::u16string ValueText(ScriptMachine& m, const ObjectVariable& v, const std::byte* value, bool inside, const std::byte* usual)
     {
         // 82357C30: line ends and tabs as \n, \r and \t; quotes stay as they are.
         const auto quoted = [&](const std::u16string& text) {
@@ -37,12 +40,7 @@ namespace Native
         {
         case VariableType::Int: return WideText(std::to_string(As<int32_t>(value))); // 8237BAD8
         case VariableType::Bool: return As<bool>(value) ? u"True" : u"False";        // 8237C960
-        case VariableType::Float: // 8237D060: %f
-        {
-            char text[64];
-            std::snprintf(text, sizeof(text), "%f", double(As<float>(value)));
-            return WideText(text);
-        }
+        case VariableType::Float: return WideText(DecimalText(double(As<float>(value)), 6)); // 8237D060: %f
         case VariableType::Byte: // 8237B670; the last name of an enum only counts the others
         {
             const uint8_t number = As<uint8_t>(value);
@@ -72,15 +70,19 @@ namespace Native
         case VariableType::Structure: // 82382128: its own members first, then the parents'
         {
             std::u16string text;
+            const std::byte* const other = v.structure->flags & kAtomic ? nullptr : usual;
             for (const ObjectType* t = v.structure; t; t = t->parent)
                 for (const ObjectVariable& member : t->variables)
                     if (!(v.structure->flags & kStrictConfig) || (member.flags & kSetting))
                         for (uint32_t i = 0; i < member.count; i++)
                         {
+                            const size_t at = member.offset + size_t(i) * member.element_size;
+                            if (other && EqualValues(member, value + at, other + at)) // 8237AC08
+                                continue;
                             const std::u16string name = m.World().Names().Text(member.name);
                             text += text.empty() ? u'(' : u',';
                             text += (member.count == 1 ? name : ValueReader::IndexedName(name, i)) + u'=' +
-                                    ValueText(m, member, value + member.offset + size_t(i) * member.element_size, true);
+                                    ValueText(m, member, value + at, true, other ? other + at : nullptr);
                         }
             return text.empty() ? text : text + u')';
         }
@@ -88,11 +90,21 @@ namespace Native
         {
             std::u16string text;
             const auto& list = As<ScriptArray>(value);
+            const ObjectVariable& element = *v.element;
+            // What a new one would be, for those that the usual list has no equal of
+            std::vector<std::max_align_t> room(usual && element.structure ? element.element_size / sizeof(std::max_align_t) + 1 : 0);
+            const std::byte* fresh = room.empty() ? nullptr : m.World().Defaults(*element.structure);
+            std::byte* const empty = !room.empty() && !fresh ? reinterpret_cast<std::byte*>(room.data()) : nullptr;
+            if (empty)
+                ConstructValue(element, empty), fresh = empty;
             for (int32_t i = 0; i < list.count; i++)
             {
+                const std::byte* const other = usual && i < As<ScriptArray>(usual).count ? As<ScriptArray>(usual).data + size_t(i) * element.element_size : fresh;
                 text += text.empty() ? u'(' : u',';
-                text += ValueText(m, *v.element, list.data + size_t(i) * v.element->element_size, true);
+                text += ValueText(m, element, list.data + size_t(i) * element.element_size, true, other);
             }
+            if (empty)
+                DestroyValue(element, empty);
             return text.empty() ? text : text + u')';
         }
         default: throw NotWritten("the text of a component, interface, delegate or map");

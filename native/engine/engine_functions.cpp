@@ -18,6 +18,7 @@
 #include "player_turn.h"
 #include "sounds.h"
 #include "statistics.h"
+#include "saved_games.h"
 #include "sequences.h"
 #include "components.h"
 #include "marks.h"
@@ -704,6 +705,7 @@ namespace Native
         RegisterMap(machine, state);
         RegisterNewcomers(machine, state);
         RegisterMinds(machine, state);
+        RegisterSavedGames(machine, state);
         RegisterEffects(machine, state);
         RegisterLightning(machine, state);
         RegisterRain(machine, state);
