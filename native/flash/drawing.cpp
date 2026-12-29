@@ -21,6 +21,12 @@ namespace Native::Flash
             paint.color = color;
             return paint;
         }
+        Paint Letters(Color color)
+        {
+            Paint paint = Plain(color);
+            paint.letters = true;
+            return paint;
+        }
         Color Mixed(Color a, Color b, float part)
         {
             const auto mix = [&](uint8_t x, uint8_t y) { return uint8_t(std::lround(float(x) + (float(y) - float(x)) * part)); };
@@ -219,7 +225,7 @@ namespace Native::Flash
             one.triangles = mesh.triangles;
         }
         // What is filled alike, one after the other, is one list
-        if (paint.kind == Fill::Solid && !m_out.empty() && m_out.back().kind == Command::Triangles && m_out.back().paint.kind == Fill::Solid && m_out.back().paint.color == paint.color && m_out.back().tint == one.tint && m_out.back().blend == one.blend)
+        if (paint.kind == Fill::Solid && !m_out.empty() && m_out.back().kind == Command::Triangles && m_out.back().paint.kind == Fill::Solid && m_out.back().paint.color == paint.color && m_out.back().paint.letters == paint.letters && m_out.back().tint == one.tint && m_out.back().blend == one.blend)
         {
             Command& before = m_out.back();
             const uint32_t from = uint32_t(before.corners.size());
@@ -254,7 +260,7 @@ namespace Native::Flash
                 if (letter.glyph < font->glyphs.size())
                 {
                     const Placing at = place * Placing{ size, 0, 0, size, x, run.y };
-                    Add(Glyph(*font, int32_t(letter.glyph), ScaleOf(in.place * at)), Plain(run.color), {}, at, in);
+                    Add(Glyph(*font, int32_t(letter.glyph), ScaleOf(in.place * at)), Letters(run.color), {}, at, in);
                 }
                 x += letter.advance;
             }
@@ -305,7 +311,7 @@ namespace Native::Flash
                 {
                     const float size = letter.size * kTwips / letter.font.font->units;
                     const Placing at{ size, 0, 0, size, x, y };
-                    put(Glyph(*letter.font.font, letter.glyph, ScaleOf(in.place * at)), Plain(letter.color), {}, at);
+                    put(Glyph(*letter.font.font, letter.glyph, ScaleOf(in.place * at)), Letters(letter.color), {}, at);
                 }
             }
         }

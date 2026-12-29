@@ -55,6 +55,7 @@ add_library(DownpourNative STATIC
     engine/placing.cpp
     flash/drawing.cpp flash/movie_reader.cpp flash/playback.cpp flash/playback_classes.cpp flash/script.cpp flash/script_language.cpp flash/text_fields.cpp flash/triangles.cpp
     package/package.cpp
+    package/pictures.cpp
     package/settings_files.cpp
     script/definitions.cpp
     script/machine.cpp
@@ -124,6 +125,9 @@ add_test(NAME native_playback COMMAND NativePlaybackTest)
 add_executable(NativeDrawingTest flash/drawing_test.cpp)
 target_link_libraries(NativeDrawingTest PRIVATE DownpourNative)
 add_test(NAME native_drawing COMMAND NativeDrawingTest)
+add_executable(NativePicturesTest package/pictures_test.cpp)
+target_link_libraries(NativePicturesTest PRIVATE DownpourNative)
+add_test(NAME native_pictures COMMAND NativePicturesTest)
 add_executable(NativeFilmPartsTest flash/film_parts_test.cpp)
 target_link_libraries(NativeFilmPartsTest PRIVATE DownpourNative)
 add_test(NAME native_film_parts COMMAND NativeFilmPartsTest)
@@ -349,6 +353,38 @@ add_test(NAME native_bone_meshes COMMAND NativeBoneMeshesTest)
 add_executable(NativeTreeTest engine/collision_tree_test.cpp)
 target_link_libraries(NativeTreeTest PRIVATE DownpourNative)
 add_test(NAME native_collision_tree COMMAND NativeTreeTest)
+
+# What is seen of it, through the port's own graphics layer (runtime/gpu/rhi.h), which the rest does not know.
+if(TARGET DOWNPOURGpu)
+    set(NATIVE_GPU DOWNPOURGpu) # of a build without the game's code (runtime/CMakeLists.txt)
+elseif(TARGET DownpourGpu)
+    set(NATIVE_GPU DownpourGpu)
+endif()
+if(NATIVE_GPU)
+    add_library(DownpourNativeShow STATIC show/film_renderer.cpp)
+    target_include_directories(DownpourNativeShow PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/show" "${PROJECT_SOURCE_DIR}/runtime/gpu")
+    target_link_libraries(DownpourNativeShow PUBLIC DownpourNative)
+    if(MSVC) # clang-cl
+        target_compile_options(DownpourNativeShow PRIVATE /W4)
+    else()
+        target_compile_options(DownpourNativeShow PRIVATE -Wall -Wextra)
+    endif()
+    # It needs a graphics card, and leaves without one (77). It stands beside the programs of runtime/, where the libraries are that it loads.
+    add_executable(NativeFilmRendererTest show/film_renderer_test.cpp)
+    target_link_libraries(NativeFilmRendererTest PRIVATE DownpourNativeShow ${NATIVE_GPU} SDL3::SDL3-static)
+    set_target_properties(NativeFilmRendererTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/runtime")
+    get_directory_property(NATIVE_DXC_FILES DIRECTORY "${PROJECT_SOURCE_DIR}/runtime" DEFINITION DOWNPOUR_DXC_FILES)
+    if(NATIVE_DXC_FILES)
+        add_custom_command(TARGET NativeFilmRendererTest POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${NATIVE_DXC_FILES} "$<TARGET_FILE_DIR:NativeFilmRendererTest>")
+    endif()
+    if(WIN32)
+        add_test(NAME native_film_renderer_d3d12 COMMAND NativeFilmRendererTest d3d12)
+        set_tests_properties(native_film_renderer_d3d12 PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+    add_test(NAME native_film_renderer_vulkan COMMAND NativeFilmRendererTest vulkan)
+    set_tests_properties(native_film_renderer_vulkan PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 # Lists packages; tools/check_packages.py compares it with tools/upk.py.
 add_executable(NativePackageList package/package_list.cpp)
