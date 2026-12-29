@@ -284,12 +284,11 @@ namespace Native
         {
             ScriptObject* list = nullptr;
             ScriptArray& known = Known(m, manager, list);
-            for (int32_t i = 0; i < known.count; i++) // 82C55FD0
-                if (ScriptObject* const one = m.Use(At(known, i)); one && Folded(Field<std::u16string>(m, *one, u"save_name")) == Folded(name))
-                {
-                    StampDetails(m, state, *one, kind);
-                    return Field<std::u16string>(m, *one, u"save_path_short");
-                }
+            if (ScriptObject* const one = SavedAs(m, manager, name))
+            {
+                StampDetails(m, state, *one, kind);
+                return Field<std::u16string>(m, *one, u"save_path_short");
+            }
             if (kind == SaveKind::Kept || known.count < 5)
                 return NewSaveName(state);
             int32_t oldest = -1;
@@ -363,6 +362,16 @@ namespace Native
         if (is_new)
             entry.Get<int32_t>(u"save_type") = kind, entry.Get<std::u16string>(u"Path") = name;
         entry.Get<std::u16string>(u"ShortPath") = name_short, entry.Get<int32_t>(u"Size") = int32_t(bytes.size());
+    }
+
+    ScriptObject* SavedAs(ScriptMachine& m, ScriptObject& manager, const std::u16string& name)
+    {
+        ScriptObject* list = nullptr;
+        const ScriptArray& known = Known(m, manager, list);
+        for (int32_t i = 0; i < known.count; i++)
+            if (ScriptObject* const one = m.Use(At(known, i)); one && Folded(Field<std::u16string>(m, *one, u"save_name")) == Folded(name))
+                return one;
+        return nullptr;
     }
 
     std::optional<std::u16string> OptionOf(const Members& address, const std::u16string& name)

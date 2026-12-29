@@ -22,6 +22,7 @@ namespace Native
     void LevelComes(ScriptMachine& m, EngineState& state, ScriptObject& level);
     void LevelGoes(ScriptMachine& m, EngineState& state, ScriptObject& level);
     void AllLevelsGo(ScriptMachine& m, EngineState& state);
+    void ForgetSavedLevels(ScriptMachine& m, EngineState& state); // 82C655F8, 82C658F8: a chapter begins that knows nothing of the levels before
 
     // The steps of TickLoading
     void ReadLevels(ScriptMachine& m, EngineState& state, ScriptObject& manager, SaveReader& in); // 82C5B070: which levels there are, and the map around them

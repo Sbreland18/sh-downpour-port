@@ -199,6 +199,7 @@ namespace Native
             std::function<std::u16string()> owner{};                                               // who plays, as the console writes their number
             std::function<bool()> ready{};                                                         // whether there is somebody to save for, and room; without it there is
             std::function<void(const std::u16string& name, const std::vector<std::byte>&)> store{}; // keeps a file; without it nothing can be saved
+            std::function<bool(const std::u16string& name)> is_own{};                               // whether that file was made by who plays; without it they all were
             std::function<bool()> stored{};                                                        // whether that is done; without it at once
 
             // And of one that is being loaded
@@ -222,6 +223,10 @@ namespace Native
         {
             std::function<bool(const std::u16string& film)> show;                   // whether one plays then; a name that nobody knows changes nothing
             std::function<bool(float after, bool to_the_end, bool at_once)> stop;   // whether one still plays
+            // And one that level scripts show
+            std::function<bool(const std::u16string& film, bool again, int32_t skipped, bool may_skip)> play; // whether one plays then
+            std::function<void()> halt, go_on;
+            std::function<bool()> plays;
         } loading_films{};
         std::function<void()> give_achievements; // before the game is saved: the player gets those that they have earned meanwhile
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
@@ -318,6 +323,16 @@ namespace Native
         } lamp_turn;
         bool game_was_loaded = false;   // the level goes on from a saved game. 837ABDF8
         bool chapter_was_chosen = false; // or was chosen from the list of chapters. 837ABD30
+        // The way from one chapter to the next
+        struct
+        {
+            int32_t entry = 0;              // where it is entered. 837ABD38
+            bool arrives = false;           // the next one that is shown is entered there. 837ABD2C
+            bool is_saved = false;          // the game that was saved on the way is being loaded. 837ABD34
+            double since = 0;               // when it was left. 837ABD40
+            std::function<double()> clock{}; // the seconds that the computer counts; without it its own
+        } chapter{};
+        std::vector<ScriptObject*> heard;  // the Engine.AudioComponents whose sounds are played at this moment
         bool lamp_was_on = false; // when a script switched the player's lamp off. 837CFC40
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at
     };

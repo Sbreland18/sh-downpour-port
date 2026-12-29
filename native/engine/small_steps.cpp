@@ -6,6 +6,8 @@
 #include "conditions.h"
 #include "diary.h"
 #include "input_sets.h"
+#include "chapters.h"
+#include "front_end.h"
 #include "loading_screens.h"
 #include "newcomers.h"
 #include "reach.h"
@@ -301,7 +303,7 @@ namespace Native
         case 0x82C12628: ThrowThings(m, state, op); return true;
         case 0x82C72AC8: AskForNewcomer(m, state, op); return true;
         case 0x82C0FC50: SwapModel(m, state, op); return true;
-        default: return ActivateSaveStep(m, state, op, function) || ActivateLoadingScreenStep(m, state, op, function);
+        default: return ActivateSaveStep(m, state, op, function) || ActivateLoadingScreenStep(m, state, op, function) || ActivateChapterStep(m, state, op, function) || ActivateMenuStep(m, state, op, function);
         }
     }
 
@@ -313,7 +315,11 @@ namespace Native
         case 0x82CDF4C0: CommandAll(m, state, op); return true;
         case 0x82C724C8: return BringNewcomer(m, state, op);
         case 0x82C02208: return WatchMind(m, state, op);
-        default: return UpdateSaveStep(m, state, op, function, seconds);
+        case 0x82A0AF88: return UpdateFilmStep(m, state, op);
+        default:
+            if (const std::optional<bool> over = UpdateChapterStep(m, state, op, function, seconds))
+                return over;
+            return UpdateSaveStep(m, state, op, function, seconds);
         }
     }
 }

@@ -343,6 +343,7 @@ namespace Native
         }
     }
 
+    bool HasStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name) { return Contains(m, all, name, kAny); }
     int32_t WholeStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name) { return WholeNumberOf(m, all, name); }
     void AddToWholeStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name, int32_t more) { AddWhole(m, all, name, more, true); }
 

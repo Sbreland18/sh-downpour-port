@@ -446,6 +446,13 @@ namespace Native
         ForgetThingsOf(m, state, package); // 82C612D8
     }
 
+    void ForgetSavedLevels(ScriptMachine& m, EngineState& state)
+    {
+        if (ScriptObject* const manager = SaveManager(m, state))
+            ForgetParts(m, state, *manager, Field<int32_t>(m, Needed(GameOf(m, state)), u"TownTravel") == kTownArrival);
+        state.saved.present.clear();
+    }
+
     void AllLevelsGo(ScriptMachine& m, EngineState& state)
     {
         EngineState::SavedGames& saved = state.saved;

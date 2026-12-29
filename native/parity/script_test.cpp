@@ -57,6 +57,7 @@
 #include "loading_game.h"
 #include "saved_games.h"
 #include "saving.h"
+#include "screen_pictures.h"
 #include "sha1.h"
 #include "reach.h"
 #include "sequences.h"
@@ -108,6 +109,10 @@ extern "C" void __imp__sub_82A08370(PPCContext& ctx, uint8_t* base); // what sho
 extern "C" void __imp__sub_82A08830(PPCContext& ctx, uint8_t* base); // ends it
 extern "C" void __imp__sub_82A082B0(PPCContext& ctx, uint8_t* base); // whether one of a kind plays
 extern "C" void __imp__sub_82A096C0(PPCContext& ctx, uint8_t* base); // whether one plays
+extern "C" void __imp__sub_82A09670(PPCContext& ctx, uint8_t* base); // whether none does
+extern "C" void __imp__sub_82A08CE0(PPCContext& ctx, uint8_t* base); // a film waits
+extern "C" void __imp__sub_82A08F20(PPCContext& ctx, uint8_t* base); // and goes on
+extern "C" void __imp__sub_82FFDAE8(PPCContext& ctx, uint8_t* base); // the clock of the computer
 extern "C" void __imp__sub_82759900(PPCContext& ctx, uint8_t* base); // adds a force to a body
 extern "C" void __imp__sub_82770728(PPCContext& ctx, uint8_t* base); // the same, unless it sleeps
 
@@ -260,6 +265,7 @@ namespace
     std::array<uint32_t, 8> g_clock = { 2012, 3, 5, 30, 1, 2, 3, 4 };
     std::vector<Written> g_written;
     bool g_room = false; // without it nothing is saved
+    bool g_own_files = true;
 }
 PPC_FUNC(sub_829C66C8)
 {
@@ -355,10 +361,12 @@ namespace
     {
         std::vector<std::u16string> known, shown;
         std::vector<std::tuple<float, bool, bool>> ended;
+        std::vector<std::array<uint32_t, 3>> ways; // how each is shown
         bool plays = false, go_on = false; // whether it still plays after it was told to end
-        bool Show(const std::u16string& film)
+        uint32_t halted = 0;
+        bool Show(const std::u16string& film, bool again = true, uint32_t skipped = 0, bool may_skip = false)
         {
-            shown.push_back(film);
+            shown.push_back(film), ways.push_back({ again, skipped, may_skip });
             return plays |= std::find(known.begin(), known.end(), film) != known.end();
         }
         bool End(float after, bool to_the_end, bool at_once)
@@ -371,6 +379,7 @@ namespace
         bool operator==(const LoadingFilms&) const = default;
     } g_films;
     bool g_no_films = false;
+    std::optional<uint64_t> g_ticks; // what the computer counts, instead of the real clock
 }
 PPC_FUNC(sub_82A08370)
 {
@@ -379,7 +388,32 @@ PPC_FUNC(sub_82A08370)
     std::u16string film;
     for (uint32_t at = ctx.r5.u32; GuestMemory::Read16(at); at += 2)
         film += char16_t(GuestMemory::Read16(at));
-    g_films.Show(film);
+    g_films.Show(film, (ctx.r4.u32 & 128) != 0, ctx.r6.u32, ctx.r8.u32 != 0);
+}
+PPC_FUNC(sub_82A08CE0)
+{
+    if (!g_no_films)
+        return __imp__sub_82A08CE0(ctx, base);
+    g_films.halted++;
+}
+PPC_FUNC(sub_82A08F20)
+{
+    if (!g_no_films)
+        return __imp__sub_82A08F20(ctx, base);
+    g_films.halted += 100;
+}
+PPC_FUNC(sub_82A09670)
+{
+    if (!g_no_films)
+        return __imp__sub_82A09670(ctx, base);
+    ctx.r3.u64 = !g_films.plays;
+}
+PPC_FUNC(sub_82FFDAE8)
+{
+    if (!g_ticks)
+        return __imp__sub_82FFDAE8(ctx, base);
+    GuestMemory::Write32(ctx.r3.u32, uint32_t(*g_ticks >> 32)), GuestMemory::Write32(ctx.r3.u32 + 4, uint32_t(*g_ticks));
+    ctx.r3.u64 = 1;
 }
 PPC_FUNC(sub_82A08830)
 {
@@ -10424,6 +10458,137 @@ namespace
             }
         }
 
+        // Chapters, the ending and the main menu
+        template <typename S, typename L> void VaryChapter(ScriptObject& op, const std::string& step, const std::vector<ScriptObject*>& donors, const S& set, const L& live)
+        {
+            const auto of = [&](const Native::ObjectType& type, const char16_t* name) -> const ObjectVariable& { return *type.by_name.at({ m_world.Names().Index(name), 0 }); };
+            const auto within = [&](ScriptObject& o, const char16_t* what, std::byte* at, const char16_t* name) { return at + of(*of(*o.type, what).structure, name).offset; };
+            if (step == "SeqAct_GetURLParam")
+                As<std::u16string>(set(op, u"ParamName")) = Pick(3) == 0 ? u"Chapter" : Pick(2) ? u"team" : Pick(2) ? u"" : u"nothing";
+            if (step == "SeqAct_FrontendTransitionInfo")
+                *reinterpret_cast<uint8_t*>(set(op, u"State")) = uint8_t(Pick(6));
+            if (step == "SeqAct_ForceMaximumStereoscopy")
+            {
+                As<float>(set(op, u"MaximumStereoscopy")) = float(Pick(10)) * 0.1f;
+                ScriptObject* const pictures = Native::PicturesOnScreen(m_machine, m_engine);
+                ScriptObject* const chain = pictures ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *pictures, u"GlobalPostProcessChain")) : nullptr;
+                for (ScriptObject* const o : m_defaults)
+                    if (chain && m_to_guest.contains(chain) && o->type->id == m_program.Find(u"Engine.DepthSimulationPostProcess") && m_to_guest.contains(o))
+                    {
+                        ScriptArray& all = As<ScriptArray>(set(*chain, u"Effects"));
+                        Native::ResizeArray(*of(*chain->type, u"Effects").element, all, int32_t(1 + Pick(3)));
+                        for (int32_t i = 0; i < all.count; i++)
+                            reinterpret_cast<ScriptObject**>(all.data)[i] = Pick(3) ? o : nullptr;
+                    }
+            }
+            if (step == "SeqAct_SHMenuDynamicEffects")
+                for (ScriptObject* const o : m_defaults)
+                    if (o->type->id == m_program.Find(u"SHGame.SHMenuFluidSurfaceActor") && m_world.IsClassDefault(*o) && m_to_guest.contains(o))
+                    {
+                        As<ScriptObject*>(set(op, u"FluidActor")) = Pick(6) ? o : nullptr;
+                        Native::ResizeArray(*of(*o->type, u"WavesState").element, As<ScriptArray>(set(*o, u"WavesState")), int32_t(Pick(4)));
+                    }
+            if (step == "SeqCond_IsRedeemCodeUnlocked" && m_engine.pickups && m_to_guest.contains(m_engine.pickups))
+                As<bool>(set(*m_engine.pickups, u"m_Unlocked")) = Pick(2) != 0;
+            if (step == "SeqAct_DeduceEnding" && GuestIndex(u"jp.decision") == ~0u) // the game makes these only when it asks for them
+                GiveNames({ u"ravine.decision", u"jp.decision", u"enemy.spawned.SHPawnMiner_0", u"enemy.killed.melee.SHPawnMiner_0", u"enemy.killed.firearm.SHPawnScreamer_0", u"enemy.incapacitatednotkilled.melee.SHPawnMiner_0" });
+            if (step == "SeqAct_DeduceEnding")
+                if (ScriptObject* const all = Native::Statistics(m_machine, m_engine); all && m_to_guest.contains(all))
+                {
+                    static constexpr const char16_t* kNames[] = { u"ravine.decision", u"jp.decision", u"vatragames", u"enemy.spawned.SHPawnMiner_0", u"enemy.killed.melee.SHPawnMiner_0", u"enemy.killed.firearm.SHPawnScreamer_0", u"enemy.incapacitatednotkilled.melee.SHPawnMiner_0" };
+                    std::byte *const keys = set(*all, u"Keys"), *const values = set(*all, u"Values");
+                    const uint32_t first = Pick(3), count = Pick(uint32_t(std::size(kNames)) + 1 - first);
+                    Native::ResizeArray(*of(*all->type, u"Keys").element, As<ScriptArray>(keys), int32_t(count)), Native::ResizeArray(*of(*all->type, u"Values").element, As<ScriptArray>(values), int32_t(count));
+                    const ObjectVariable& element = *of(*all->type, u"Values").element;
+                    for (uint32_t i = 0; i < count; i++)
+                    {
+                        reinterpret_cast<ScriptName*>(As<ScriptArray>(keys).data)[i] = m_machine.NameFrom(kNames[first + i]);
+                        std::byte* const at = As<ScriptArray>(values).data + size_t(i) * element.element_size;
+                        *reinterpret_cast<uint8_t*>(at + of(*element.structure, u"Type").offset) = uint8_t(Pick(3));
+                        As<int32_t>(at + of(*element.structure, u"Int").offset) = int32_t(Pick(first + i < 3 ? 2 : 9));
+                        As<float>(at + of(*element.structure, u"Float").offset) = float(Pick(20)) * 0.4f;
+                        As<std::u16string>(at + of(*element.structure, u"String").offset) = Pick(2) ? u"7" : u"";
+                    }
+                }
+            // Which saved games there are
+            ScriptObject* const manager = step == "SeqAct_SHLoadGame" || step == "SeqAct_ChapterTravel" ? Native::SaveManager(m_machine, m_engine) : nullptr;
+            ScriptObject* const known = manager ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *manager, u"Savelist")) : nullptr;
+            ScriptObject* some = nullptr;
+            for (ScriptObject* const o : m_defaults)
+                if (o->type->id == m_program.Find(u"SHGame.SHGameSaveDetails") && m_world.IsClassDefault(*o))
+                    some = o;
+            g_room = Pick(12) != 0, g_own_files = Pick(5) != 0;
+            if (known && some && m_to_guest.contains(known) && m_to_guest.contains(some))
+            {
+                ScriptArray& all = As<ScriptArray>(set(*known, u"List"));
+                Native::ResizeArray(*of(*known->type, u"List").element, all, 1 + int32_t(Pick(2)));
+                for (int32_t i = 0; i < all.count; i++)
+                    reinterpret_cast<ScriptObject**>(all.data)[i] = i || all.count == 1 || step == "SeqAct_SHLoadGame" ? some : nullptr;
+                As<std::u16string>(set(*some, u"save_name")) = Pick(4) ? u"Some" : u"Another", As<std::u16string>(set(*some, u"save_path_short")) = u"20120101010101_07";
+                As<uint8_t>(set(*some, u"save_type")) = uint8_t(Pick(4) ? 0 : Pick(3)), As<int32_t>(set(*some, u"save_seq_no")) = 3;
+                if (Pick(5) == 0)
+                    As<bool>(set(*manager, Pick(2) ? u"SaveInProgress" : u"LoadInProgress")) = true;
+                if (Pick(8) == 0)
+                    As<ScriptObject*>(set(*manager, u"LastSaveDetails")) = some;
+            }
+            if (step == "SeqAct_SHLoadGame")
+                As<std::u16string>(set(op, u"Filename")) = Pick(3) ? u"some" : u"Other";
+            if (!step.starts_with("SeqAct_Chapter"))
+                return;
+            ScriptObject* const info = Native::Steps::WorldInfo(m_engine);
+            ScriptObject* const game = info ? Native::Field<ScriptObject*>(m_machine, *info, u"Game") : nullptr;
+            if (game && m_to_guest.contains(game))
+            {
+                As<int32_t>(within(*game, u"m_ChapterTransitionData", set(*game, u"m_ChapterTransitionData"), u"m_EntryID")) = int32_t(Pick(9));
+                As<int32_t>(set(*game, u"TownTravel")) = int32_t(Pick(3));
+            }
+            if (step == "SeqAct_ChapterEntryLocation")
+                return;
+            const auto parts = [&] {
+                std::vector<ScriptObject*> all;
+                const ScriptArray& list = Native::Field<ScriptArray>(m_machine, *info, u"StreamingLevels");
+                for (int32_t i = 0; i < list.count; i++)
+                    if (ScriptObject* const o = m_machine.Use(reinterpret_cast<ScriptObject**>(list.data)[i]); o && m_to_guest.contains(o))
+                        all.push_back(o);
+                return all;
+            }();
+            std::byte* const data = set(op, u"m_Data");
+            static constexpr const char16_t* kChapters[] = { u"00_pe_radiostation", u"00_PE_rds_otw", u"00_pe_monastery", u"t00_pe_town", u"T00_PE_Town", u"00_pe_diner", u"" };
+            As<std::u16string>(within(op, u"m_Data", data, u"m_Chapter")) = kChapters[Pick(uint32_t(std::size(kChapters)))];
+            As<int32_t>(within(op, u"m_Data", data, u"m_EntryID")) = int32_t(Pick(9)), As<bool>(within(op, u"m_Data", data, u"m_Teleport")) = Pick(2) != 0;
+            ScriptObject* const between = !parts.empty() && Pick(3) ? parts[Pick(uint32_t(parts.size()))] : nullptr;
+            As<std::u16string>(within(op, u"m_Data", data, u"m_Entry")) = between ? m_world.Names().Text(Native::Field<ScriptName>(m_machine, *between, u"PackageName")) : Pick(2) ? u"Nowhere" : u"";
+            As<bool>(set(op, u"m_Invalid")) = Pick(10) == 0;
+            if (between && Pick(4))
+                As<bool>(set(*between, u"bIsVisible")) = Native::Field<ScriptObject*>(m_machine, *between, u"LoadedLevel") != nullptr;
+            if (step != "SeqAct_ChapterTravel")
+                return;
+            As<std::u16string>(set(op, u"SaveName")) = Pick(2) ? u"Some" : u"";
+            for (const char16_t* const delay : { u"InitialUpdateDelay", u"TravelUpdateDelay", u"StreamUpdateDelay", u"SaveUpdateDelay" })
+                As<float>(set(op, delay)) = float(Pick(3)) * 0.03f;
+            As<uint8_t>(set(op, u"ChapterTravelState")) = uint8_t(Pick(6)), As<float>(set(op, u"SaveFinished")) = Pick(2) ? float(Pick(20)) : 0.0f;
+            if (Pick(2)) // on the way already
+            {
+                As<bool>(set(op, u"bActive")) = As<bool>(set(op, u"bLatentExecution")) = true;
+                As<uint8_t>(set(op, u"ChapterTravelState")) = uint8_t(2 + Pick(2));
+            }
+            // The player is somewhere where parts of the world are wanted
+            const std::vector<ScriptObject*> areas = Native::Steps::ActorsOf(m_machine, m_engine, u"Engine.LevelStreamingVolume");
+            ScriptObject* const player = Native::FirstPlayer(m_machine, m_engine);
+            ScriptObject* const person = player ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *player, u"Pawn")) : nullptr;
+            if (!areas.empty() && person && m_to_guest.contains(person) && Pick(4))
+            {
+                ScriptObject& area = *areas[Pick(uint32_t(areas.size()))];
+                if (ScriptObject* const shape = m_machine.Use(Native::Field<ScriptObject*>(m_machine, area, u"BrushComponent")))
+                    As<Native::Vector>(set(*person, u"Location")) = Native::Inside(m_machine, *shape, u"Bounds").Get<Native::Vector>(u"Origin");
+                if (m_to_guest.contains(&area))
+                    As<bool>(set(area, u"bDisabled")) = Pick(4) == 0;
+            }
+            for (ScriptObject* const part : parts)
+                if (Pick(4) == 0)
+                    As<bool>(set(*part, u"bHasUnloadRequestPending")) = Pick(2) != 0;
+        }
+
         template <typename P, typename L, typename T> void VaryGameStep(ScriptObject& op, const std::string& path, const std::vector<ScriptObject*>& donors, const P& put_in, const L& live_of, const T& thing)
         {
             const std::string step = path.substr(path.rfind('.') + 1);
@@ -10611,7 +10776,8 @@ namespace
                     }
                 }
             }
-            m_engine.game_was_loaded = step == "SeqAct_StartedFromSave" && Pick(3), m_engine.chapter_was_chosen = step == "SeqAct_StartedFromSave" && Pick(3) == 0;
+            m_engine.game_was_loaded = step == "SeqAct_StartedFromSave" && Pick(3), m_engine.chapter_was_chosen = (step == "SeqAct_StartedFromSave" || step == "SeqAct_ChapterEntryLocation") && Pick(3) == 0;
+            VaryChapter(op, step, donors, set, live);
             if (ScriptObject* const traces = step.starts_with("SeqAct_FootSteps") ? live(u"SHGame.SHPawnFootStepsManager") : nullptr)
             {
                 std::byte* const records = set(*traces, u"m_FootStepRecords");
@@ -11402,6 +11568,17 @@ namespace
                     LoadingFilms films;
                     ScriptObject* const engine = m_engine.engine;
                     const bool of_loading = op->type->id == kind(u"OurEngine.SeqAct_LoadingScreen") && engine && m_to_guest.contains(engine);
+                    const bool of_travel = cls.ends_with("SeqAct_ChapterTravel"), of_films = of_loading || of_travel || cls.ends_with("SeqAct_PlayFullscreenMovie");
+                    if (of_films && !of_loading)
+                        films.plays = Pick(3) == 0, films.go_on = Pick(2) != 0, films.known = { u"SomeFilm", u"SHSuper", u"shsuper", u"SHEntry" };
+                    if (cls.ends_with("SeqAct_PlayFullscreenMovie"))
+                    {
+                        const auto now = [&](const char16_t* name) { return put(*op, *variable(*op->type, name), false); };
+                        As<std::u16string>(now(u"MovieName")) = Pick(3) ? u"SomeFilm" : Pick(2) ? u"" : u"Other";
+                        *reinterpret_cast<uint8_t*>(now(u"MovieMode")) = uint8_t(Pick(3) ? 0 : Pick(5));
+                        As<int32_t>(now(u"Loops")) = int32_t(Pick(3)), As<int32_t>(now(u"SkipFrames")) = int32_t(Pick(3));
+                        As<float>(now(u"DelayInSeconds")) = float(Pick(4)) * 0.5f;
+                    }
                     if (of_loading)
                     {
                         const ObjectVariable& address = *variable(*engine->type, u"LastURL");
@@ -11477,12 +11654,106 @@ namespace
                         WorkWeatherNatively(weather, *op, *info, *graph);
                     };
                     LoadingFilms own = films;
-                    g_films = films, g_no_films = of_loading;
+                    const bool of_chapter = cls.find("SeqAct_Chapter") != std::string::npos;
+                    std::vector<uint32_t> heard; // sounds that are played now, as guest addresses of their components
+                    if (of_chapter)
+                    {
+                        g_ticks = (uint64_t(1) << 30) + Pick(1u << 30);
+                        const double seconds_now = double(*g_ticks) * std::bit_cast<double>(uint64_t(Read32(0x83798748)) << 32 | Read32(0x8379874C));
+                        m_engine.chapter = { int32_t(Pick(5)), Pick(2) != 0, Pick(2) != 0, 0.0, [seconds_now] { return seconds_now; } };
+                        m_engine.heard.clear();
+                        for (uint32_t i = Pick(4); i > 0; i--)
+                            if (ScriptObject* const sound = live(kind(u"Engine.AudioComponent")); sound && m_to_guest.contains(sound))
+                                m_engine.heard.push_back(sound), heard.push_back(m_to_guest.at(sound));
+                        m_engine.saved.present.assign(Pick(3), ScriptName{});
+                    }
+                    constexpr uint32_t kWorldOfAll = 0x837AA1FC; // -31877:-24068
+                    const auto call_with = [&](uint32_t function, uint32_t a, uint32_t b) {
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = a, ctx.r4.u64 = b;
+                        return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                    };
+                    // Saving and loading, which RunSavedGames and RunLoads follow to the end
+                    const bool of_saves = cls.ends_with("SeqAct_ChapterTravel") || cls.ends_with("SeqAct_SHLoadGame");
+                    std::u16string fetched, stored;
+                    bool own_silence = false;
+                    if (of_saves)
+                    {
+                        Native::EngineState::SavedGames& s = m_engine.saved;
+                        m_engine.setting_texts.clear(), m_engine.clear_up = false;
+                        s.branch = int32_t(Pick(900)), s.branch_base = u"", s.named = Pick(300), s.made = int32_t(Pick(50));
+                        s.now = [] { return Native::EngineState::SavedGames::Time{ int32_t(g_clock[0]), int32_t(g_clock[1]), int32_t(g_clock[2]), int32_t(g_clock[3]), int32_t(g_clock[4]), int32_t(g_clock[5]), int32_t(g_clock[6]), int32_t(g_clock[7]) }; };
+                        s.owner = [] { return std::u16string(u"00095EED00000001"); };
+                        s.ready = [] { return g_room; }, s.stored = [] { return false; };
+                        s.is_own = [](const std::u16string&) { return g_own_files; };
+                        s.silence = [&] { own_silence = true; };
+                        s.fetch = [&](const std::u16string& which) { fetched = which; };
+                        s.store = [&](const std::u16string& as, const std::vector<std::byte>&) { stored = as; };
+                        if (ScriptObject* const manager = Native::SaveManager(m_machine, m_engine))
+                            if (ScriptObject* const list = m_machine.Use(Native::Field<ScriptObject*>(m_machine, *manager, u"Templist")))
+                            {
+                                const ScriptArray& all = Native::Field<ScriptArray>(m_machine, *list, u"List");
+                                for (int32_t i = 0; i < all.count; i++)
+                                {
+                                    const Native::Members entry = Native::InList(m_machine, *list, u"List", all, i);
+                                    s.parts.push_back({ entry.Get<int32_t>(u"save_type"), entry.Get<std::u16string>(u"Path"), std::vector<std::byte>(16) });
+                                }
+                            }
+                        if (ScriptObject* const game = Native::GameOf(m_machine, m_engine))
+                            m_engine.map_contents = MapContentsFrom(Native::Field<ScriptObject*>(m_machine, *game, u"MapWorker"));
+                    }
+                    const uint32_t named_before = m_engine.saved.named, made_before = uint32_t(m_engine.saved.made), branch_before = uint32_t(m_engine.saved.branch);
+                    std::u16string their_setting;
+                    const auto chapter_before = std::tuple(m_engine.chapter.entry, m_engine.chapter.arrives, m_engine.chapter.is_saved, uint32_t(m_engine.saved.present.size()));
+                    g_films = films, g_no_films = of_films;
                     m_engine.loading_films.show = [&own](const std::u16string& film) { return own.Show(film); };
+                    m_engine.loading_films.play = [&own](const std::u16string& film, bool again, int32_t skipped, bool may_skip) { return own.Show(film, again, uint32_t(skipped), may_skip); };
+                    m_engine.loading_films.halt = [&own] { own.halted++; };
+                    m_engine.loading_films.go_on = [&own] { own.halted += 100; };
+                    m_engine.loading_films.plays = [&own] { return own.plays; };
                     m_engine.loading_films.stop = [&own](float after, bool to_the_end, bool at_once) { return own.End(after, to_the_end, at_once); };
+                    std::pair<uint32_t, uint32_t> sources_before{};
                     const auto original = [&] {
                         const uint32_t at = m_to_guest.at(op), g = m_to_guest.at(graph), time = m_to_guest.at(info) + 916, next = Allocate(64);
                         PutInOriginal(puts);
+                        uint32_t last_saved = 0, setting_before = 0;
+                        if (of_saves)
+                        {
+                            g_written.clear(), g_asked = {};
+                            Write32(0x837CE53C + 4, 0), Write32(0x83790144, named_before), Write32(0x83790178, made_before), Write32(0x837CE514, branch_before); // as in RunSavedGames
+                            for (uint32_t i = 0; i < 12; i += 4)
+                                Write32(0x837CE518 + i, 0);
+                            Write32(Read32(kWorldOfAll) + 404, 0), g_no_maps = true;
+                            const uint32_t files = ReaderForOriginal();
+                            PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x8302FE08) = [](PPCContext& ctx, uint8_t*) { ctx.r3.u64 = g_own_files; }; // 68: whether a file was made by who plays
+                            Write32(Read32(files) + 68, 0x8302FE08), Write32(0x83790190, files);
+                            if (ScriptObject* const settings = Native::SettingsOfPlayer(m_machine, m_engine))
+                            {
+                                const uint32_t list = m_to_guest.at(settings) + 64;
+                                for (uint32_t i = 0; i < Read32(list + 4) && !last_saved; i++)
+                                    if (Read32(Read32(list) + 24 * i + 4) == 54)
+                                        last_saved = Read32(list) + 24 * i + 16, setting_before = Read32(last_saved);
+                            }
+                        }
+                        if (of_chapter)
+                        {
+                            const auto& [entry, arrives, is_saved, present] = chapter_before;
+                            if (!Read32(0x83790190)) // the title screen has none yet
+                                Write32(0x83790190, ReaderForOriginal());
+                            Write32(0x837ABD2C, arrives), Write32(0x837ABD34, is_saved), Write32(0x837ABD38, uint32_t(entry)), Write32(0x837ABD40, 0), Write32(0x837ABD44, 0);
+                            Write32(0x837CE530, Allocate(32)), Write32(0x837CE534, present), Write32(0x837CE538, 4);
+                            if (m_engine.audio && m_to_guest.contains(m_engine.audio))
+                            {
+                                const uint32_t sources = Allocate(4 * uint32_t(heard.size()) + 4), device = m_to_guest.at(m_engine.audio);
+                                for (uint32_t i = 0; i < heard.size(); i++)
+                                {
+                                    const uint32_t source = Allocate(32), wave = Allocate(32);
+                                    Write32(sources + 4 * i, source), Write32(source + 8, wave), Write32(source + 12, 1), Write32(wave + 8, heard[i]);
+                                }
+                                sources_before = { Read32(device + 104), Read32(device + 108) };
+                                Write32(device + 104, sources), Write32(device + 108, uint32_t(heard.size()));
+                            }
+                        }
                         if (of_loading && m_engine.audio && m_to_guest.contains(m_engine.audio))
                         {
                             const uint32_t now = m_to_guest.at(m_engine.audio) + 332, bits = Read32(now + 28) ? Read32(now + 28) : now + 12;
@@ -11517,6 +11788,22 @@ namespace
                                 for (uint32_t i = 0; i < Read32(made + 104); i++)
                                     if (const uint32_t one = Read32(made + 100) + 96 * i; Read32(one + 84) == 0xFFFFFFFF) // not drawn yet
                                         Write32(one + 88, 0); // it leaves an actorInstanceIndex as it was on its stack
+                        if (of_saves)
+                        {
+                            const uint32_t messages = g_warnings, done = Allocate(64);
+                            const std::vector<Written> parts = g_written;
+                            for (const Written& part : parts)
+                                failed = failed ? failed : call_with(0x82C75100, part.callback, done);
+                            g_warnings = messages, g_no_maps = false;
+                        }
+                        if (last_saved && Read32(last_saved) != setting_before)
+                        {
+                            for (uint32_t letter = Read32(last_saved); GuestMemory::Read16(letter); letter += 2)
+                                their_setting += char16_t(GuestMemory::Read16(letter));
+                            Write32(last_saved, setting_before);
+                        }
+                        if (sources_before.first)
+                            Write32(m_to_guest.at(m_engine.audio) + 104, sources_before.first), Write32(m_to_guest.at(m_engine.audio) + 108, sources_before.second);
                         // The step for rain leaves the strength of the wind (WindStrength) and of the rain, and how wet people get (RainStrength, bUseWaterEffect, CharactersMaximumWetState,
                         // MaximumCharacterWatering) as they were on its stack; the native one takes 0.
                         if (cls.ends_with("SeqAct_ToggleSceneRain"))
@@ -11549,8 +11836,32 @@ namespace
                         CompareAnimSets(differ);
                         if (g_films != own)
                             differ("films over the whole screen", std::to_string(g_films.shown.size()) + " " + std::to_string(g_films.ended.size()), std::to_string(own.shown.size()) + " " + std::to_string(own.ended.size()));
+                        if (of_saves)
+                        {
+                            if (const std::u16string own_setting = m_engine.setting_texts.empty() ? u"" : m_engine.setting_texts.begin()->second; their_setting != own_setting)
+                                differ("the setting with the name of the file", Plain(their_setting), Plain(own_setting));
+                            if (Read32(0x83790144) != m_engine.saved.named || Read32(0x83790178) != uint32_t(m_engine.saved.made))
+                                differ("how many saved games there were", std::format("{} {}", Read32(0x83790144), Read32(0x83790178)), std::format("{} {}", m_engine.saved.named, m_engine.saved.made));
+                            if ((Read32(Read32(kWorldOfAll) + 404) != 0) != m_engine.clear_up)
+                                differ("whether what is not needed goes", std::to_string(Read32(Read32(kWorldOfAll) + 404)), std::to_string(m_engine.clear_up));
+                            if (g_asked.silent != own_silence)
+                                differ("whether all is silent", std::to_string(g_asked.silent), std::to_string(own_silence));
+                        }
+                        if (!of_chapter)
+                            return;
+                        const auto& way = m_engine.chapter;
+                        const auto told = [&](const char* what, uint32_t theirs, uint32_t ours) {
+                            if (theirs != ours)
+                                differ(what, std::to_string(theirs), std::to_string(ours));
+                        };
+                        told("whether the next chapter is entered", Read32(0x837ABD2C), way.arrives), told("whether a chapter was chosen", Read32(0x837ABD30), m_engine.chapter_was_chosen);
+                        told("whether the way there is saved", Read32(0x837ABD34), way.is_saved), told("the entry", Read32(0x837ABD38), uint32_t(way.entry));
+                        told("when the last chapter was left", Read32(0x837ABD40), uint32_t(std::bit_cast<uint64_t>(way.since) >> 32)), told("and exactly", Read32(0x837ABD44), uint32_t(std::bit_cast<uint64_t>(way.since)));
+                        told("the levels that are there", Read32(0x837CE530 + 4), uint32_t(m_engine.saved.present.size()));
                     });
-                    m_unset_four = nullptr, g_no_films = false, m_engine.loading_films = {};
+                    m_unset_four = nullptr, g_no_films = false, m_engine.loading_films = {}, g_ticks.reset(), m_engine.chapter = {}, m_engine.heard.clear();
+                    if (of_chapter || of_saves)
+                        m_engine.saved = {}, m_engine.saving = false;
                     good += outcome == 1, bad += outcome == 0, left += outcome < 0;
                     if (outcome < 0)
                         reasons[why]++;

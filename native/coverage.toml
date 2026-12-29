@@ -3902,4 +3902,25 @@ state = "partial"
 # Not yet: what plays the films (EngineState.loading_films is left to whoever does that).
 files = ["engine/loading_screens.cpp"]
 test = "native_loading_screens"
-functions = ["82579D78", "82A073C0", "82A074C0", "82A0AD58", "82AE5538", "82AE5610"]
+functions = ["82579D78", "82A073C0", "82A074C0", "82A0AD58", "82AE5538", "82AE5610", "82A0AE10", "82A0AF88"]
+
+[[subsystem]]
+name = "Chapters"
+state = "partial"
+# Not yet: what follows once the next level is there (82C00730, 82BFFCD0, 82B69460), and how far away an area is (8244BDF0).
+files = ["engine/chapters.cpp"]
+test = "native_chapters"
+functions = [
+    "8269FE78", "82A5A220", "82BFF4C8", "82BFF698", "82C00040", "82C00100", "82C001E0", "82C002F0",
+    "82C00358", "82C00450", "82C00520", "82C00680", "82C00768", "82C64AF0", "82C651F0", "82C65C38",
+]
+
+[[subsystem]]
+name = "Endings and the main menu's steps"
+state = "verified"
+files = ["engine/front_end.cpp"]
+test = "native_chapters"
+functions = [
+    "82AEE548", "82B9E680", "82B9E770", "82B9E7F0", "82B9E888", "82B9EA18", "82B9FDA0", "82C0CDA8",
+    "82C0EB80", "82C32260", "82C32C80",
+]

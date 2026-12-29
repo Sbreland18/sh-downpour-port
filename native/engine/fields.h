@@ -15,6 +15,15 @@ namespace Native
         throw NotWritten("an engine function on an object without its variable " + std::string(name, name + std::char_traits<char16_t>::length(name)));
     }
 
+    // The same for a name with a number at its end, such as Level_1, which m.NameFrom takes apart.
+    template <typename T> T& Field(ScriptMachine& m, ScriptObject& object, ScriptName name)
+    {
+        if (m.Use(&object)->type)
+            if (const auto it = object.type->by_name.find(name); it != object.type->by_name.end() && it->second->element_size == sizeof(T))
+                return *reinterpret_cast<T*>(object.data + it->second->offset);
+        throw NotWritten("an engine function on an object without one of its numbered variables");
+    }
+
     inline const ObjectVariable& VariableOf(ScriptMachine& m, const ObjectType& type, const char16_t* name)
     {
         const auto it = type.by_name.find({ m.World().Names().Index(name), 0 });

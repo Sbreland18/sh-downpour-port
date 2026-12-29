@@ -9,14 +9,26 @@ namespace Native
 {
     using namespace Steps;
 
-    void ShowLoadingScreen(ScriptMachine& m, EngineState& state)
+    void EndFilm(ScriptMachine& m, EngineState& state, float after, bool to_the_end, bool at_once)
     {
-        const auto show = [&](const std::u16string& film) { // 82A074C0, 82AE5610: whether one plays; the game itself is quiet then
-            const bool plays = state.loading_films.show && state.loading_films.show(film);
+        const bool plays = state.loading_films.stop && state.loading_films.stop(after, to_the_end, at_once);
+        if (plays && state.audio)
+            SetSoundMode(m, state, m.NameFrom(u"Default")), RestartMixing(m, state);
+    }
+
+    namespace
+    {
+        bool Quieten(ScriptMachine& m, EngineState& state, bool plays) // 82AE5610: the game itself is quiet while a film plays
+        {
             if (plays && state.audio)
                 SetSoundMode(m, state, m.NameFrom(u"Loading_screen"));
             return plays;
-        };
+        }
+    }
+
+    void ShowLoadingScreen(ScriptMachine& m, EngineState& state)
+    {
+        const auto show = [&](const std::u16string& film) { return Quieten(m, state, state.loading_films.show && state.loading_films.show(film)); }; // 82A074C0
         const Members address = Inside(m, *state.engine, u"LastURL");
         const std::u16string& map = address.Get<std::u16string>(u"Map");
         if (const auto chapter = OptionOf(address, u"chapter="); chapter && !chapter->empty() && show(map + u"." + *chapter))
@@ -32,8 +44,52 @@ namespace Native
             show(*films[m.random.Next() % films.size()]);
     }
 
+    namespace
+    {
+        // 82A0AE10
+        void ShowFilm(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            CallTargets(m, state, op);
+            const auto& films = state.loading_films;
+            const std::u16string film = Field<std::u16string>(m, op, u"MovieName");
+            bool plays = false;
+            if (films.plays) // there is a player for films
+            {
+                enum : uint8_t { kPlay, kPause, kGoOn, kStop }; // MovieMode
+                switch (Field<uint8_t>(m, op, u"MovieMode"))
+                {
+                case kPlay: Quieten(m, state, films.play(film, Field<int32_t>(m, op, u"Loops") != 1, Field<int32_t>(m, op, u"SkipFrames"), Field<bool>(m, op, u"bIsSkippable"))); break;
+                case kPause: films.halt(); break;
+                case kGoOn: films.go_on(); break;
+                case kStop:
+                {
+                    const bool to_the_end = Field<bool>(m, op, u"bWaitForMovie");
+                    EndFilm(m, state, Field<float>(m, op, u"DelayInSeconds"), to_the_end, !to_the_end);
+                    break;
+                }
+                default: return;
+                }
+                plays = Field<bool>(m, op, u"bLatentExecution") = films.plays();
+            }
+            FireNamed(m, op, plays ? u"Success" : u"Failed");
+        }
+    }
+
+    bool UpdateFilmStep(ScriptMachine& m, EngineState& state, ScriptObject& op)
+    {
+        if (state.loading_films.plays && state.loading_films.plays())
+            return false;
+        FireNamed(m, op, u"Finished");
+        return true;
+    }
+
     bool ActivateLoadingScreenStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)
     {
+        if (function == 0x82A0AE10)
+        {
+            ShowFilm(m, state, op);
+            return true;
+        }
         if (function != 0x82A0AD58)
             return false;
         if (HasImpulse(m, op, 0))
@@ -43,10 +99,7 @@ namespace Native
         }
         else if (HasImpulse(m, op, 1))
         {
-            // 82AE5538: the game's own sounds come back while the film still plays
-            const bool plays = state.loading_films.stop && state.loading_films.stop(Field<float>(m, op, u"DelayInSeconds"), Field<bool>(m, op, u"bWaitForMovie"), Field<bool>(m, op, u"bForceStop"));
-            if (plays && state.audio)
-                SetSoundMode(m, state, m.NameFrom(u"Default")), RestartMixing(m, state);
+            EndFilm(m, state, Field<float>(m, op, u"DelayInSeconds"), Field<bool>(m, op, u"bWaitForMovie"), Field<bool>(m, op, u"bForceStop"));
         }
         CallTargets(m, state, op);
         return true;

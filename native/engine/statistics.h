@@ -16,6 +16,7 @@ namespace Native
     // 82B96720. A name with a * stands for all that fit; several such names have a | between them.
     float NumberOf(ScriptMachine& m, ScriptObject& all, ScriptName name);
 
+    bool HasStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name);                      // 82B96178, whatever it is
     int32_t WholeStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name);                 // 82B96628
     void AddToWholeStatistic(ScriptMachine& m, ScriptObject& all, ScriptName name, int32_t more); // 82B96408, also where there was none
     void KeepStatistics(ScriptMachine& m, ScriptObject& all, ScriptObject& details);              // 82B96E78: all of them, in what is known of a saved game

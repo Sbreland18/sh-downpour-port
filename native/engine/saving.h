@@ -24,6 +24,8 @@ namespace Native
     std::optional<std::u16string> OptionOf(const Members& address, const std::u16string& name); // 8275E410: of an Engine.Object.URL; the name with its "="
     ScriptObject* SaveManager(ScriptMachine& m, EngineState& state); // 82A64CB0
 
+    ScriptObject* SavedAs(ScriptMachine& m, ScriptObject& manager, const std::u16string& name); // 82C55FD0: what is known of the saved game with this name, or null
+
     // Function 308, 82C57770: false if the game can't be saved now, or was last saved with the same name
     bool SaveTheGame(ScriptMachine& m, EngineState& state, ScriptObject& manager, const std::u16string& name, SaveKind kind);
     // 82C5CED8, 82C567B8: the file is there, and the sign on the screen that says so goes after a while
