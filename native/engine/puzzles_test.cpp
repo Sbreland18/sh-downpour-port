@@ -9,6 +9,7 @@
 #include "interface_films.h"
 #include "interface_screens.h"
 #include "playback.h"
+#include "screen_clouds.h"
 #include "sequences.h"
 #include "test_words.h"
 
@@ -67,9 +68,9 @@ namespace
         const auto cls = [&](const char* name, int32_t parent, const std::string& members, int32_t object = 0) { return t.Class(name, parent, words(members), object); };
         cls("Object", 0, "one: Outer name: Name one: Class ObjectArchetype QWord: ObjectFlags", root);
         const int32_t actor = cls("Actor", root, "Vector: Location flag: bDeleteMe");
-        cls("WorldInfo", actor, "one: Game ControllerList real: TimeSeconds RealTimeSeconds"), cls("GameInfo", actor, ""), cls("Pawn", actor, "whole: Health HealthMax");
-        With(m, build, words, "PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player PlayerInput", { { "Kismet_ClientStopSound", "one: ASound SourceActor real: FadeOutTime", "" } });
-        cls("LocalPlayer", root, "one: Actor ViewportClient Two: Origin Size"), cls("GameEngine", root, "one: GameViewport things: GamePlayers"), cls("GameViewportClient", root, ""), cls("SoundCue", root, "");
+        cls("WorldInfo", actor, "one: Game ControllerList real: TimeSeconds RealTimeSeconds"), cls("GameInfo", actor, ""), cls("Pawn", actor, "one: Controller whole: Health HealthMax");
+        With(m, build, words, "PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player", { { "Kismet_ClientStopSound", "one: ASound SourceActor real: FadeOutTime", "" } });
+        cls("LocalPlayer", root, "one: Actor ViewportClient Two: Origin Size"), cls("GameEngine", root, "one: GameViewport things: GamePlayers"), cls("GameViewportClient", root, ""), cls("SoundCue", root, ""), cls("PlayerInput", root, "");
         cls("TextureRenderTarget2D", cls("Texture", root, ""), "whole: SizeX SizeY"), cls("MaterialInstanceConstant", root, "one: Parent");
         // Level scripts
         words.Structure("SeqOpInputLink", "text: LinkDesc flag: bHasImpulse whole: QueuedActivations flag: bDisabled one: LinkedOp"), words.Structure("SeqOpOutputInputLink", "one: LinkedOp whole: InputLinkIdx");
@@ -106,11 +107,12 @@ namespace
         Builder build{ m };
         Types t{ m, build, m.Import("Engine", "Object") };
         Words words{ t, {} };
+        const auto cls = [&](const char* name, int32_t parent, const std::string& members) { t.Class(name, parent, words(members)); };
         words.Usual(), words.Structure("IntPoint", "whole: X Y"), words.Structure("GuiScreenData", "name: Identifier one: Screen byte: CurrentState PendingState real: PendingTime flag: bNeedsInit");
         const auto says = [](const char* native) { return [native](Code& c, const std::vector<Member>& given) { c.Do(Op::VirtualFunction), c.maker.PutName(c.bytes, native), c.Variable(Op::LocalVariable, given[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); }; };
         t.Class("OurGFxGameViewportClient", m.Import("Engine", "GameViewportClient"), words("one: GuiManager"));
         t.Class("OurGFxGameInfo", m.Import("Engine", "GameInfo"), words("one: AvatarCache LonelyObjectReferencer")), t.Class("ObjectReferencer", t.anything, words("things: References"));
-        With(m, build, words, "OurGFxPlayerController", m.Import("Engine", "PlayerController"), "", { { "GetGuiManager", "", "one: ReturnValue" }, { "OpenGuiScreen", "one: Kind Handler", "one: ReturnValue" } });
+        With(m, build, words, "OurGFxPlayerController", m.Import("Engine", "PlayerController"), "one: PlayerInput InGameMenuScreen", { { "GetGuiManager", "", "one: ReturnValue" }, { "OpenGuiScreen", "one: Kind Handler", "one: ReturnValue" } });
         With(m, build, words, "OurGFxGuiManager", t.anything, "one: LocalPlayer real: TransitionTime list-GuiScreenData: Screens flag: bNeedAdjustScreensStates delegate: __OnNeedCaptureInput__Delegate __OnNeedDisableInput__Delegate",
              { { "Tick", "real: Seconds", "" }, { "IsScreenOpened", "name: Name", "flag: ReturnValue" }, { "OpenScreen", "one: Kind Handler", "one: ReturnValue" }, { "CloseScreen", "one: Kind flag: Now", "" },
                { "SetScreenFocus", "one: Kind flag: Focused", "" }, { "Clean", "", "" }, { "CanUnpauseDelegate", "", "flag: ReturnValue" }, { "SetPause", "flag: Paused", "", false, says("HeardPause"), false }, { "HeardPause", "flag: Paused", "" } });
@@ -120,6 +122,7 @@ namespace
              { { "IsLoaded", "", "flag: ReturnValue" }, { "Activated", "", "flag: ReturnValue" }, { "Deactivated", "", "" }, { "SetFocus", "flag: Focused", "" }, { "UpdateFocus", "", "" }, { "VisibilityChanged", "real: Strength", "" },
                { "FSCommand", "one: Film whole: Level text: Command Values", "flag: ReturnValue" } });
         With(m, build, words, "GuiClient", t.anything, "", { { "CloseScreen", "", "" }, { "ForceCloseScreen", "", "" }, { "TargetWidth", "", "whole: ReturnValue" }, { "TargetHeight", "", "whole: ReturnValue" }, { "Translate", "text: Word", "text: ReturnValue" } });
+        cls("SeqAct_GuiScreen", m.Import("Engine", "SequenceAction"), "one: Screen"), cls("SeqCond_IsGuiScreenOpen", m.Import("Engine", "SequenceOp"), "one: Screen");
         // Hears what a manager or a screen tells
         With(m, build, words, "Listener", t.anything, "", { { "Captures", "flag: Yes one: Who", "" }, { "Disables", "flag: Yes", "" }, { "Closing", "one: Who", "" } });
         return m.Finish();
@@ -142,7 +145,7 @@ namespace
         cls("SHPlayerController", m.Import("OurGameGFx", "OurGFxPlayerController"), "one: OnScreenTextManager PlayerCamera"), cls("SHPawn", m.Import("Engine", "Pawn"), "");
         cls("GuiManagerSH", m.Import("OurGameGFx", "OurGFxGuiManager"), "flag: bSceneryActionInProgress things: Dialogs");
         const int32_t screen = cls("GuiScreenSH", m.Import("OurGameGFx", "GuiScreen"), "byte: HudAppearenceUpdate HudLayoutType flag: bHideHudCompletely list-GuiAction: Actions list-GuiSound: Sounds things: LoopedSounds");
-        cls("GuiScreen_Frontend", screen, "");
+        cls("GuiScreen_Frontend", screen, "flag: bPauseBackgroundMusic delegate: __NotifyClose__Delegate __NotifyFireEvent__Delegate"), cls("GuiScreen_InteractiveDialogue", screen, "whole: Decision");
         words.Structure("PuzzleDataRecord", "text: Name Value");
         const auto hears = [](const char* name, const char* parameters, bool native) { return Task{ name, parameters, "", native }; };
         const auto all = [&](bool native) {
@@ -164,6 +167,8 @@ namespace
         const int32_t puzzle = With(m, build, words, "SeqAct_Puzzle", step,
              "list-Group: Groups one: Puzzle real: PuzzleSuccessDelay Observer: PuzzleObserver Effects: PuzzlePostProcess list-PuzzleDataRecord: PuzzleData list-CameraAnimData: PuzzleEntryCameraAnims PuzzleLeaveCameraAnims PuzzleSuccessCameraAnims "
              "real: SuccessDelay text: Result byte: PuzzleState RequestedFocus flag: bSuccessful PuzzleFilms: AnimData one: Screen text: Settings texts: PendingActions", all(true));
+        With(m, build, words, "SeqAct_Frontend", step, "list-Group: Groups one: Frontend Screen name: CurrentEvent", { hears("NotifyClose", "", true), hears("NotifyFireEvent", "name: Event", true) });
+        cls("SeqAct_InteractiveDialogue", step, "name: SelectionA SelectionB SelectionC SelectionD one: ScreenTemplate Screen real: ElapsedTime"), cls("SeqAct_GuiCloud", step, "name: Identifier");
         cls("SeqAct_RedeemCode", puzzle, ""), cls("SeqAct_EnvironmentalPuzzle", step, "");
         words.Structure("PuzzleStoreEntry", "text: Identifier Data"), cls("PuzzleManager", 0, "list-PuzzleStoreEntry: Store text: ActivePuzzle flag: bCountTime");
         words.Structure("UnlockableRecord", "text: m_ID whole: m_Code flag: m_Unlocked"), cls("SHPickupsManager", 0, "list-UnlockableRecord: m_UnlockableRecords texts: m_UnlockingCodes flag: m_Unlocked");
@@ -444,6 +449,111 @@ int main()
         Expect(*UpdatePuzzleStep(m, state, valve, 0x82AD6170, 0.1f), "until the script says so");
         DeactivatePuzzleStep(m, state, valve, 0x82AD60B8);
         Expect(text(keeper, u"ActivePuzzle").empty() && !yes(keeper, u"bCountTime") && fired(valve, 0), "then it stops");
+
+        // Steps that open screens. Any screen, by whoever is given
+        const auto links = [&](ScriptObject& op, std::initializer_list<const char16_t*> entries, std::initializer_list<const char16_t*> exits) {
+            for (const char16_t* const n : { u"InputLinks", u"OutputLinks" })
+                ResizeArray(ElementOf(m, op, n), Field<ScriptArray>(m, op, n), 0);
+            for (const char16_t* const entry : entries)
+                one_more(op, u"InputLinks").Get<Text>(u"LinkDesc") = entry;
+            for (const char16_t* const exit : exits)
+                one_more(op, u"OutputLinks").Get<Text>(u"LinkDesc") = exit;
+        };
+        const auto press = [&](ScriptObject& op, int32_t input, uint32_t function) {
+            impulse(op, input);
+            const bool does = ActivateScreenStep(m, state, op, function);
+            impulse(op, input, false);
+            return does;
+        };
+        const auto pass = [&] { tick(0.0f), tick(2.0f), tick(0.1f); };
+        ScriptObject &note = kind(u"SHGame.GuiScreen_InteractiveDialogue", u"Question", u"GuiClientSH"), &front = kind(u"SHGame.GuiScreen_Frontend", u"Front", u"GuiClientSH"), &input = make(u"Engine.PlayerInput", u"Input", &controller);
+        ScriptObject &opens = step(u"OurGameGFx.SeqAct_GuiScreen", u"Opens"), &asks = step(u"OurGameGFx.SeqCond_IsGuiScreenOpen", u"Asks");
+        in(person, u"Controller") = &controller;
+        const auto it_is_open = [&] { return fired(asks, 1), press(asks, 0, 0x82A3A4B8), fired(asks, 0); };
+        press(opens, 0, 0x82A3A3F8), in(opens, u"Screen") = &note, press(opens, 0, 0x82A3A3F8), Steps::Append(m, opens, u"Targets", nullptr), press(opens, 0, 0x82A3A3F8);
+        Expect(!it_is_open() && fired(asks, 1), "a step that knows no screen or no player opens nothing");
+        in(asks, u"Screen") = &note;
+        bool by_all = !it_is_open();
+        for (ScriptObject* const who : { &controller, &person, &input, &local, &window })
+        {
+            *reinterpret_cast<ScriptObject**>(Field<ScriptArray>(m, opens, u"Targets").data) = who;
+            press(opens, 0, 0x82A3A3F8), pass();
+            const bool opened = it_is_open();
+            press(opens, 1, 0x82A3A3F8), pass(), pass();
+            const bool still = it_is_open();
+            by_all &= opened && !still;
+        }
+        Expect(by_all, "it opens and closes one for a player, their body, their keys, or their window");
+
+        // The main menu
+        constexpr uint32_t kMenu = 0x82AC52B0, kMenuGoesOn = 0x82AC5568, kMenuEnds = 0x82AC5458;
+        ScriptObject& shows_menu = step(u"SHGame.SeqAct_Frontend", u"Menu");
+        links(shows_menu, { u"Show", u"Hide" }, { u"Visible", u"Hidden", u"Main In", u"Main Out", u"Games In" });
+        const Members outer = one_more(shows_menu, u"Groups");
+        outer.Get<int32_t>(u"m_ILinksNum") = outer.Get<int32_t>(u"m_OLinksNum") = 2;
+        const Members events = one_more(shows_menu, u"Groups");
+        events.Get<Text>(u"m_Name") = u"Events", events.Get<int32_t>(u"m_OLinkFirst") = 2, events.Get<int32_t>(u"m_OLinksNum") = 3;
+        press(shows_menu, 0, kMenu);
+        Expect(!yes(shows_menu, u"bLatentExecution") && !fired(shows_menu, 0), "without a menu nothing is shown");
+        in(shows_menu, u"Frontend") = &note, press(shows_menu, 0, kMenu);
+        Expect(!in(shows_menu, u"Screen") && !yes(shows_menu, u"bLatentExecution") && !fired(shows_menu, 0), "nor with a screen that is none");
+        pass(), pass();
+        in(shows_menu, u"Frontend") = &front, press(shows_menu, 0, kMenu), pass();
+        ScriptObject* const menu = in(shows_menu, u"Screen");
+        Expect(menu && yes(shows_menu, u"bLatentExecution") && fired(shows_menu, 0) && Field<ScriptDelegate>(m, *menu, u"__NotifyClose__Delegate").object == &shows_menu, "the menu opens, and tells the step what happens");
+        const auto goes_to = [&](const char16_t* page) { m.Tell(shows_menu, u"NotifyFireEvent", name(page)); };
+        goes_to(u"Main");
+        Expect(fired(shows_menu, 2) && !fired(shows_menu, 3) && (goes_to(u"main"), !fired(shows_menu, 2)), "it shows a page");
+        goes_to(u"Games");
+        Expect(fired(shows_menu, 3) && fired(shows_menu, 4) && (goes_to(u"None"), !fired(shows_menu, 4)), "and another one");
+        Expect(!*UpdateScreenStep(m, shows_menu, kMenuGoesOn, 0.1f), "it stays");
+        m.Tell(shows_menu, u"NotifyClose");
+        Expect(*UpdateScreenStep(m, shows_menu, kMenuGoesOn, 0.1f), "until it is closed");
+        yes(shows_menu, u"bLatentExecution") = true, impulse(shows_menu, 1);
+        Expect(*UpdateScreenStep(m, shows_menu, kMenuGoesOn, 0.1f) && !yes(shows_menu, u"bLatentExecution"), "or the script hides it");
+        impulse(shows_menu, 1, false), DeactivateScreenStep(m, state, shows_menu, kMenuEnds);
+        Expect(fired(shows_menu, 1) && !in(shows_menu, u"Screen") && !Field<ScriptDelegate>(m, *menu, u"__NotifyClose__Delegate").object, "then it goes");
+        pass(), pass();
+
+        // What to say
+        constexpr uint32_t kChoice = 0x82AE4888, kChoiceGoesOn = 0x82AE4B38, kChoiceEnds = 0x82AE4AB8;
+        ScriptObject& choice = step(u"SHGame.SeqAct_InteractiveDialogue", u"Choice");
+        links(choice, { u"In" }, { u"Opened", u"A", u"B", u"C", u"D", u"Failed" });
+        for (int i = 0; i < 2; i++)
+            one_more(note, u"Actions");
+        ActivateScreenStep(m, state, choice, kChoice);
+        bool fails_always = fired(choice, 5);
+        press(choice, 0, kChoice), fails_always &= fired(choice, 5), DeactivateScreenStep(m, state, choice, kChoiceEnds);
+        Steps::Append(m, choice, u"Targets", &controller), press(choice, 0, kChoice), fails_always &= fired(choice, 5);
+        Expect(fails_always && *UpdateScreenStep(m, choice, kChoiceGoesOn, 0.1f), "a choice without a player or a screen fails");
+        in(choice, u"ScreenTemplate") = &note, press(choice, 0, kChoice);
+        Expect(fired(choice, 5) && !fired(choice, 0), "so does one with nothing to say");
+        DeactivateScreenStep(m, state, choice, kChoiceEnds), pass(), pass();
+        Field<ScriptName>(m, choice, u"SelectionB") = name(u"Sorry"), Field<ScriptName>(m, choice, u"SelectionC") = name(u"TooMany"), press(choice, 0, kChoice);
+        ScriptObject& chosen = *in(choice, u"Screen");
+        Expect(fired(choice, 0) && yes(choice, u"bLatentExecution") && Field<uint8_t>(m, *in(chosen, u"Movie"), u"Priority") == 40 &&
+                   InList(m, chosen, u"Actions", Field<ScriptArray>(m, chosen, u"Actions"), 1).Get<ScriptName>(u"TextID") == name(u"Sorry"), "the player is asked, above all other screens");
+        yes(chosen, u"bIsLoaded") = false;
+        Expect(!*UpdateScreenStep(m, choice, kChoiceGoesOn, 0.1f) && !Field<float>(m, choice, u"ElapsedTime"), "time runs once they can see it");
+        yes(chosen, u"bIsLoaded") = true, Field<int32_t>(m, chosen, u"Decision") = -1;
+        Expect(!*UpdateScreenStep(m, choice, kChoiceGoesOn, 0.25f) && Field<float>(m, choice, u"ElapsedTime") == 0.25f, "they take their time");
+        Field<int32_t>(m, chosen, u"Decision") = 1;
+        Expect(*UpdateScreenStep(m, choice, kChoiceGoesOn, 0.1f) && fired(choice, 2) && !fired(choice, 1), "and choose");
+        DeactivateScreenStep(m, state, choice, kChoiceEnds);
+        Expect(!in(choice, u"Screen") && !yes(choice, u"bLatentExecution"), "then the screen goes");
+        pass(), pass();
+
+        // Clouds
+        ScriptObject& cloud = step(u"SHGame.SeqAct_GuiCloud", u"Cloud");
+        press(cloud, 1, 0x82AEDDD0), Steps::Append(m, cloud, u"Targets", &controller), press(cloud, 0, 0x82AEDDD0);
+        Expect(!Field<ScriptArray>(m, clouds, u"Clouds").count, "a script cannot show a cloud, as in the original");
+        Field<ScriptName>(m, cloud, u"Identifier") = name(u"Haze");
+        const Members haze = one_more(clouds, u"Clouds");
+        haze.Get<ScriptName>(u"Name") = name(u"Haze"), haze.Get<uint8_t>(u"State") = 1;
+        const auto cloud_state = [&] { return InList(m, clouds, u"Clouds", Field<ScriptArray>(m, clouds, u"Clouds"), 0).Get<uint8_t>(u"State"); };
+        const uint8_t before = cloud_state();
+        press(cloud, 1, 0x82AEDDD0);
+        Expect(cloud_state() != before && !ActivateScreenStep(m, state, cloud, 1) && !UpdateScreenStep(m, cloud, 1, 0.0f) && !DeactivateScreenStep(m, state, cloud, 1), "but it can send one away");
         Ask<int>(m, manager, u"Clean");
         (void)alpha, (void)shown, (void)is_open, (void)references, (void)open, (void)kind, (void)heard, (void)listener, (void)clouds, (void)plain_game;
     }

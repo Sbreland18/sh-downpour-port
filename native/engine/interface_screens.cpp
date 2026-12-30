@@ -677,6 +677,7 @@ namespace Native
         cloud(u"SetCloudVisible", [](NativeCall& call, ScriptObject& clouds, ScriptName name) { ShowCloud(call.machine, clouds, name, call.Get<bool>(0)); });
         ours(u"GetPlatform", [](NativeCall& call) { call.Return(std::u16string(u"Xenon")); }); // 82AB6EA0
 
+        RegisterScreenSteps(machine);
         machine.Register(u"OurGameGFx.OurGFxPlayerController.GetGuiManager", [](NativeCall& call) { call.Return(ScreensOf(call.machine, *call.self)); });
         machine.Register(u"OurGameGFx.OurGFxPlayerController.OpenGuiScreen", [&state](NativeCall& call) { // 82A381E8
             ScriptObject* const all = ScreensOf(call.machine, *call.self);

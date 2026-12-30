@@ -4405,3 +4405,13 @@ functions = [
     "82AEDCC0", "82AEDD50", "82AEE668", "82AEE728", "82AEE798", "82AEE810", "82AEE8C0", "82AEEAB0", "82AEEC40", "82AEEEE8",
     "82AF7358", "82C3FE68", "82C408F8", "82C40CC8", "82C41348", "82C41350", "82C41560", "82C6C230", "82C6C2A8",
 ]
+
+[[subsystem]]
+name = "Steps of level scripts that open screens"
+state = "verified"
+files = ["engine/screen_steps.cpp"]
+test = "native_puzzles"
+functions = [
+    "82A3A3F8", "82A3A4B8", "82AC52B0", "82AC5458", "82AC5568", "82AC5A90", "82AC5AA0", "82AE4888", "82AE4AB8", "82AE4B38",
+    "82AEDDD0",
+]

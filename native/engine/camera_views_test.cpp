@@ -4,12 +4,15 @@
 #include "world_checks.h"
 #include "camera_parts.h"
 #include "components.h"
+#include "puzzles.h"
+#include "sequences.h"
 #include "test_words.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -96,6 +99,9 @@ namespace
         cls("InterpGroup", root, "things: InterpTracks"), cls("InterpGroupInst", root, "one: Group GroupActor things: TrackInst");
         const int32_t inst = cls("InterpTrackInst", root, "");
         cls("InterpTrackInstMove", inst, "Matrix: InitialTM Quat: InitialQuat");
+        // Level scripts
+        words.Structure("SeqOpInputLink", "text: LinkDesc flag: bHasImpulse"), words.Structure("SeqOpOutputLink", "text: LinkDesc flag: bHasImpulse bDisabled");
+        cls("SequenceAction", cls("SequenceOp", root, "one: ParentSequence flag: bActive bLatentExecution bAutoActivateOutputLinks list-SeqOpInputLink: InputLinks list-SeqOpOutputLink: OutputLinks"), "things: Targets");
         return m.Finish();
     }
 
@@ -158,14 +164,24 @@ namespace
         cls("SHCameraModifier_CameraShake", from("CameraModifier_CameraShake"), "");
 
         words.Structure("WorldType", "byte: Current"), cls("SHWorldState", t.anything, "WorldType: WorldType"), cls("SHGameInfo", from("Actor"), "one: WorldState");
-        cls("SHPlayerController", from("PlayerController"), ""), cls("SHAnimSkelMeshComponent", from("SkeletalMeshComponent"), "one: LocomotionStyle Vector: ExternalTranslation");
+        cls("SHPlayerController", from("PlayerController"), "flag: bCinematicMode"), cls("SHAnimSkelMeshComponent", from("SkeletalMeshComponent"), "one: LocomotionStyle Vector: ExternalTranslation");
         const int32_t person = cls("SHPawn", from("Pawn"), "flag: bNormalizedMoveVelocity Vector: MoveVelocity InputMove BodyDirection");
-        cls("SHPlayerPawn", person, "");
+        cls("SHPlayerPawn", person, "one: DitherEffect m_InventoryManager m_InventoryController");
         const int32_t action = cls("PawnAction", t.anything, "whole: m_Status"), attack = cls("PawnActionAttack", action, "one: m_Target Vector: m_TargetPosition byte: m_Type real: m_PredictionTime");
         cls("PawnActionAttackStandard", attack, ""), cls("AnimStateMove", t.anything, ""), cls("LocomotionStyleBlock", t.anything, "");
         cls("SHCameraActor", from("CameraActor"), "TPOV: CachedPOV flag: bEnableZoom bTracePlayer bEnableTranslation bMatineeAnimated bRotationControlledByPlayerCamera real: ZoomSpeedRatio MinZoomAngle MaxZoomAngle AngleUpLimit AngleDownLimit "
             "AngleLeftLimit AngleRightLimit TranslationTime Vector: PlayerTracePointOffset InputTranslation AppliedInputTranslation Rotator: LocalRotation InitRotation Vector2D: MinTranslation MaxTranslation one: AudioComponent_TurnRight "
             "AudioComponent_TurnLeft AudioComponent_TurnUp AudioComponent_TurnDown AudioComponent_ZoomIn AudioComponent_ZoomOut");
+        // A puzzle that has the camera, and its screen, which has no film here
+        cls("Fades", t.anything, "flag: bIsEnabled real: DitherStrength things: Materials");
+        cls("PuzzleManager", t.anything, "text: ActivePuzzle flag: bCountTime"), cls("GuiScreen_Puzzle", t.anything, "one: Client flag: bIsFocused bCountIntoStats bAutoReset bIsLoaded texts: ActionLinks"), cls("SeqAct_RedeemCode", t.anything, "");
+        words.Structure("Group", "text: m_Name whole: m_ILinkFirst m_ILinksNum m_OLinkFirst m_OLinksNum"), words.Structure("CameraAnimData", "one: CameraAnim real: Duration BlendInTime BlendOutTime");
+        words.Structure("Observer", "real: BlendInTime BlendOutTime Vector: LocationOffset Rotator: RotationOffset one: OldCameraModeClass CameraMode flag: bDeactivating one: CameraActor"), words.Structure("Effects", "one: PostProcess real: GlobalBlendTime");
+        words.Structure("PuzzleFilms", "text: Group Name list-CameraAnimData: Stack one: Inst");
+        With(m, build, words, "SeqAct_Puzzle", from("SequenceAction"),
+             "list-Group: Groups one: Puzzle Screen Observer: PuzzleObserver Effects: PuzzlePostProcess list-CameraAnimData: PuzzleEntryCameraAnims PuzzleLeaveCameraAnims PuzzleSuccessCameraAnims real: SuccessDelay byte: PuzzleState RequestedFocus "
+             "flag: bSuccessful PuzzleFilms: AnimData text: Settings Result texts: PendingActions",
+             { { "NotifyFocusChanged", "flag: Focused", "" }, { "NotifyClose", "", "" } });
         return m.Finish();
     }
 
@@ -601,6 +617,93 @@ namespace
             Expect(holds && !count(*camera, u"CameraActors") && seen.Get<ScriptObject*>(u"Target") == player && yes(*camera, u"bViewRotationCut") && Near(v.at, { -100, 0, 50 }), "it stays a while, then the player's own view is back");
         }
 
+        // A puzzle that the player looks at from another place, with films that move the camera
+        void Puzzles()
+        {
+            RegisterPuzzles(machine, state);
+            ScriptObject &keeper = make(u"SHGame.PuzzleManager"), &screen = make(u"SHGame.GuiScreen_Puzzle"), &op = make(u"SHGame.SeqAct_Puzzle"), &through = thing(u"Engine.CameraActor", { 500, 0, 0 }), &box = thing(u"Engine.Brush", { 300, 0, 0 });
+            state.subsystems.push_back(&keeper), in(*person, u"DitherEffect") = &make(u"SHGame.Fades"), in(op, u"Puzzle") = in(op, u"Screen") = &screen;
+            uint8_t& now = the<uint8_t>(op, u"PuzzleState");
+            constexpr uint32_t kGoOn = 0x82AD65F0;
+            enum { kShows = 0, kClosed = 2, kPutAside = 5, kNothing = 4 };
+            for (const char16_t* const entry : { u"Show", u"Hide", u"Gain Focus", u"Lose Focus" })
+                add(op, u"InputLinks").Get<std::u16string>(u"LinkDesc") = entry;
+            std::vector<ScriptObject*> films_there;
+            for (int i = 0; i < 3; i++)
+                films_there.push_back(in(film(1, { 10, 0, 0 }, { 10, 0, 0 }), u"CamAnim"));
+            for (const char16_t* const exit : { u"Visible", u"Gone", u"Closed", u"Succeed" })
+                add(op, u"OutputLinks").Get<std::u16string>(u"LinkDesc") = exit;
+            for (ScriptObject* const one : films_there)
+                for (const char16_t* const exit : { u" Start", u" Stop" })
+                    add(op, u"OutputLinks").Get<std::u16string>(u"LinkDesc") = std::u16string(machine.NameOf(one)) + exit;
+            for (const auto& [name, start, count] : { std::tuple{ u"", 0, 4 }, std::tuple{ u"Entry Anims", 4, 4 }, std::tuple{ u"Leave Anims", 8, 2 } })
+            {
+                const Members group = add(op, u"Groups");
+                group.Get<std::u16string>(u"m_Name") = name, group.Get<int32_t>(u"m_OLinkFirst") = start, group.Get<int32_t>(u"m_OLinksNum") = count;
+            }
+            const auto fired = [&](int32_t i) { return std::exchange(InList(machine, op, u"OutputLinks", the<ScriptArray>(op, u"OutputLinks"), i).Get<bool>(u"bHasImpulse"), false); };
+            const auto go_on = [&](int32_t input = -1) {
+                if (input >= 0)
+                    InList(machine, op, u"InputLinks", the<ScriptArray>(op, u"InputLinks"), input).Get<bool>(u"bHasImpulse") = true;
+                const bool done = *UpdatePuzzleStep(machine, state, op, kGoOn, 0.1f);
+                if (input >= 0)
+                    InList(machine, op, u"InputLinks", the<ScriptArray>(op, u"InputLinks"), input).Get<bool>(u"bHasImpulse") = false;
+                return done;
+            };
+            const auto focus = [&](bool has) { yes(screen, u"bIsFocused") = has, machine.Tell(op, u"NotifyFocusChanged", has); };
+            const auto observer = [&](const char16_t* n) -> ScriptObject*& { return Inside(machine, op, u"PuzzleObserver").Get<ScriptObject*>(n); };
+            const auto leaving = [&]() -> bool& { return Inside(machine, op, u"PuzzleObserver").Get<bool>(u"bDeactivating"); };
+            const auto playing = [&]() -> ScriptObject* { return Inside(machine, op, u"AnimData").Get<ScriptObject*>(u"Inst"); };
+            only(*orbit), mode(u"Linked"), the<uint8_t>(op, u"RequestedFocus") = kNothing;
+
+            // From where a camera of the level is
+            focus(true);
+            Expect(!observer(u"CameraActor") && !observer(u"CameraMode"), "a puzzle that is nowhere leaves the camera alone");
+            Steps::Append(machine, op, u"Targets", &make(u"SHGame.Fades")), focus(true);
+            Expect(!observer(u"CameraActor") && !observer(u"CameraMode"), "so does one of a thing without a place");
+            ScriptObject*& target = *reinterpret_cast<ScriptObject**>(the<ScriptArray>(op, u"Targets").data);
+            target = &through, focus(true);
+            Expect(observer(u"CameraActor") == &through && yes(*person, u"bHidden") && count(*camera, u"CameraActors") == 1, "the player looks through its camera, and does not see themself");
+            focus(true);
+            Expect(count(*camera, u"CameraActors") == 1, "once");
+            now = kClosed, focus(false);
+            Expect(leaving() && !yes(*person, u"bHidden"), "they look back when they leave it");
+            InList(machine, *camera, u"CameraActors", the<ScriptArray>(*camera, u"CameraActors"), 0).Get<float>(u"Weight") = 0.5f;
+            Expect(!go_on() && leaving(), "which takes a while");
+            clear(*camera, u"CameraActors"), go_on();
+            Expect(!leaving() && !observer(u"CameraActor") && !yes(*camera, u"bCameraStateFrozen"), "then all is as before");
+
+            // From where a thing is
+            now = kShows, target = &box, yes(*camera, u"bCameraStateFrozen") = true, focus(true);
+            Expect(!observer(u"CameraMode"), "a camera that stands still stays");
+            yes(*camera, u"bCameraStateFrozen") = false, focus(true);
+            Expect(observer(u"CameraMode") && in(*observer(u"CameraMode"), u"Actor") == &box && yes(*camera, u"bCameraStateFrozen") && yes(*person, u"bHidden") && observer(u"OldCameraModeClass") == in(*orbit, u"Class"), "or it is bound to a thing");
+            now = kClosed, focus(false);
+            Expect(leaving() && !yes(*person, u"bHidden") && in(*in(*camera, u"ActiveCameraMode"), u"Class") == in(*orbit, u"Class"), "and goes back to how it was");
+            real(*in(*camera, u"ActiveCameraMode"), u"Weight") = 0.5f;
+            Expect(!go_on() && leaving(), "step by step");
+            real(*in(*camera, u"ActiveCameraMode"), u"Weight") = 1, go_on();
+            Expect(!leaving() && !observer(u"CameraMode") && !yes(*camera, u"bCameraStateFrozen"), "until it is there");
+
+            // With films
+            for (ScriptObject* const one : films_there)
+                in(*Steps::At(the<ScriptArray>(*in(*one, u"CameraInterpGroup"), u"InterpTracks"), 0), u"TrackInstClass") = class_of(u"Engine.InterpTrackInstMove");
+            const auto film_for = [&](const char16_t* list, ScriptObject* what) { const Members one = add(op, list); one.Get<ScriptObject*>(u"CameraAnim") = what, one.Get<float>(u"Duration") = 1; };
+            film_for(u"PuzzleEntryCameraAnims", films_there[0]), film_for(u"PuzzleEntryCameraAnims", nullptr), film_for(u"PuzzleEntryCameraAnims", films_there[1]), film_for(u"PuzzleLeaveCameraAnims", films_there[2]);
+            for (int i = 0; i < 3; i++)
+                Steps::Append(machine, *camera, u"FreeAnims", &film(1, { 10, 0, 0 }, { 10, 0, 0 }));
+            now = kPutAside, target = &through, yes(screen, u"bIsFocused") = true;
+            Expect(!go_on(0) && now == kShows && playing() && in(*playing(), u"CamAnim") == films_there[0] && fired(4) && !yes(*playing(), u"bLooping"), "a film moves the camera there");
+            go_on();
+            Expect(playing() && !fired(5), "it plays");
+            yes(*playing(), u"bFinished") = true, go_on();
+            Expect(fired(5), "and ends");
+            now = kClosed, focus(false);
+            Expect(playing() && in(*playing(), u"CamAnim") == films_there[2] && fired(8), "another one goes back");
+            focus(false);
+            Expect(playing() && fired(9) && fired(8), "from the beginning, if it is asked for again");
+        }
+
         void Shakes()
         {
             ScriptObject &shake = film(2, { 0, 0, 10 }, { 0, 0, 10 }), &pad = make(u"Engine.ForceFeedbackWaveform");
@@ -727,7 +830,7 @@ int main()
             return 1;
         }
     }
-    for (const auto part : { &Test::Player, &Test::Kinds, &Test::Fading, &Test::Walls, &Test::Own, &Test::Walking, &Test::Fights, &Test::Paths, &Test::Level, &Test::Shakes, &Test::Falls, &Test::Refusals })
+    for (const auto part : { &Test::Player, &Test::Kinds, &Test::Fading, &Test::Walls, &Test::Own, &Test::Walking, &Test::Fights, &Test::Paths, &Test::Level, &Test::Shakes, &Test::Puzzles, &Test::Falls, &Test::Refusals })
         try
         {
             Test test(program);

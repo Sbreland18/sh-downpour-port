@@ -6,6 +6,7 @@
 #include "fields.h"
 
 #include <span>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,12 @@ namespace Native
     bool PrepareScreen(ScriptMachine& m, EngineState& state, ScriptObject& screen);                                   // 308, 82A38868 and 82C6F238: gets it its film and its client
     // What a film of the interface asks of the screen that it belongs to. 304, 82A391F8 and 82AD5960; whether somebody did something
     bool ScreenCommand(ScriptMachine& m, EngineState& state, ScriptObject& screen, const ScriptObject* film, const std::u16string& command, const std::u16string& values);
+
+    // ---- Steps of level scripts that open them: screen_steps.cpp, by the original's functions ----
+    bool ActivateScreenStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function); // GuiScreen, IsGuiScreenOpen, GuiCloud, Frontend, InteractiveDialogue
+    std::optional<bool> UpdateScreenStep(ScriptMachine& m, ScriptObject& op, uint32_t function, float seconds);
+    bool DeactivateScreenStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
+    void RegisterScreenSteps(ScriptMachine& machine);
 
     // What the films of the player's own screens ask their clients for (SHGame.GuiClientSH and those made from it)
     void RegisterScreenClients(ScriptMachine& machine, EngineState& state);

@@ -13441,6 +13441,51 @@ namespace
                                 }
                         }
                     }
+                    const bool of_menu = op->type->id == kind(u"SHGame.SeqAct_Frontend"), of_choice = op->type->id == kind(u"SHGame.SeqAct_InteractiveDialogue");
+                    if (of_menu || of_choice || cls.ends_with("GuiScreen") || cls.ends_with("IsGuiScreenOpen") || cls.ends_with("SeqAct_GuiCloud")) // what steps that open screens are about
+                    {
+                        const auto set = [&](ScriptObject& o, const char16_t* name) { return put(o, *variable(*o.type, name), false); };
+                        std::vector<ScriptObject*> patterns, open;
+                        for (const auto& [at, o] : m_by_address)
+                            if (o->type && !m_world.IsClassDefault(*o) && m_to_guest.contains(o) && m_to_guest.at(o) == at && m_program.IsA(o->type->id, kind(u"OurGameGFx.GuiScreen")))
+                                if (const bool there = o->path.find(u"GuiManager") != std::u16string::npos; there || Pick(8) == 0 || (!of_menu && !of_choice) || m_program.IsA(o->type->id, kind(of_menu ? u"SHGame.GuiScreen_Frontend" : u"SHGame.GuiScreen_InteractiveDialogue")))
+                                    (there ? open : patterns).push_back(o);
+                        ScriptObject* const wanted_screen = !open.empty() && Pick(5) == 0 ? open[Pick(uint32_t(open.size()))] : patterns.empty() || Pick(12) == 0 ? nullptr : patterns[Pick(uint32_t(patterns.size()))];
+                        if (of_menu)
+                        {
+                            exits = { u"Visible", u"Hidden", u"Main In", u"Main Out" };
+                            As<ScriptObject*>(set(*op, u"Frontend")) = wanted_screen;
+                            const ObjectVariable& groups = *variable(*op->type, u"Groups");
+                            ScriptArray& all = As<ScriptArray>(put(*op, groups, false));
+                            Native::ResizeArray(*groups.element, all, int32_t(Pick(8) ? 2 : Pick(2)));
+                            for (int32_t i = 0; i < all.count; i++)
+                            {
+                                const Native::Members one(m_machine, *groups.element->structure, all.data + size_t(i) * groups.element->element_size);
+                                one.Get<std::u16string>(u"m_Name") = i ? u"Events" : u"", one.Get<int32_t>(u"m_ILinksNum") = i ? 0 : 2, one.Get<int32_t>(u"m_OLinkFirst") = 2 * i, one.Get<int32_t>(u"m_OLinksNum") = 2;
+                            }
+                        }
+                        else if (of_choice)
+                        {
+                            exits = { u"Opened", u"A", u"B", u"C", u"D", u"Failed" };
+                            As<ScriptObject*>(set(*op, u"ScreenTemplate")) = wanted_screen;
+                            for (const char16_t* const which : { u"SelectionA", u"SelectionB", u"SelectionC", u"SelectionD" })
+                                As<ScriptName>(set(*op, which)) = Pick(3) ? m_machine.NameFrom(Pick(2) ? u"Tips" : u"Diary") : ScriptName{};
+                        }
+                        else if (variable(*op->type, u"Screen"))
+                            As<ScriptObject*>(set(*op, u"Screen")) = wanted_screen;
+                        if (cls.ends_with("SeqAct_GuiCloud"))
+                            As<ScriptName>(set(*op, u"Identifier")) = m_machine.NameFrom(Pick(2) ? u"Tips" : u"Objectives");
+                        if (of_menu || of_choice)
+                            As<ScriptObject*>(set(*op, u"Screen")) = nullptr;
+                        if (const ObjectVariable* const targets = variable(*op->type, u"Targets"))
+                        {
+                            ScriptObject* const player = Native::FirstPlayer(m_machine, m_engine);
+                            ScriptArray& all = As<ScriptArray>(put(*op, *targets, false));
+                            Native::ResizeArray(*targets->element, all, int32_t(Pick(10) != 0));
+                            if (all.count)
+                                *reinterpret_cast<ScriptObject**>(all.data) = !player || Pick(8) == 0 ? thing() : Pick(3) == 0 ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(player), u"Pawn") : player;
+                        }
+                    }
                     const auto member = [&](const ObjectVariable& list, std::byte* at, int32_t i, const char16_t* name) -> std::pair<const ObjectVariable&, std::byte*> {
                         const ObjectVariable& v = *variable(*list.element->structure, name);
                         return { v, As<ScriptArray>(at).data + size_t(i) * list.element->element_size + v.offset };
@@ -13455,6 +13500,8 @@ namespace
                             Native::ResizeArray(*inputs.element, As<ScriptArray>(at), 3);
                             As<std::u16string>(member(inputs, at, 2, u"LinkDesc").second) = Pick(2) ? u"Default__OnScreenHorizontalBlurTextEffect" : u"default__onscreenhorizontalfadetexteffect";
                         }
+                        if (of_menu)
+                            As<std::u16string>(member(inputs, at, 1, u"LinkDesc").second) = u"hide";
                         const uint32_t count = uint32_t(As<ScriptArray>(at).count);
                         for (uint32_t i = 0; i < count; i++)
                             As<bool>(member(inputs, at, int32_t(i), u"bHasImpulse").second) = Pick(4) == 0;
@@ -13645,6 +13692,13 @@ namespace
                     const std::vector<GadgetWork> work = cls.ends_with("SeqAct_AddInventory_Gadget") ? PlanGadgetWork() : std::vector<GadgetWork>{};
                     const bool wet = cls.ends_with("SeqAct_ToggleSceneRain") || cls.ends_with("SeqAct_ToggleWeatherSystem");
                     const std::vector<WeatherWork> weather = wet || cls.ends_with("SeqAct_ToggleSceneLightning") ? PlanWeatherWork(wet) : std::vector<WeatherWork>{};
+                    // What the screen that the step opened does before each of the updates: the menu goes to a page or is closed; the player chooses
+                    struct OfScreen { uint32_t what, value; };
+                    std::array<OfScreen, 4> of_screen{};
+                    if (of_menu || of_choice)
+                        for (OfScreen& one : of_screen)
+                            one = { Pick(of_menu ? 4 : 3), Pick(3) };
+                    constexpr const char16_t* kPages[] = { u"Main", u"Tips", u"None" };
                     const auto native = [&] {
                         m_engine.cameras.clear();
                         m_machine.Use(op), m_machine.Use(graph), m_machine.Use(info);
@@ -13666,6 +13720,10 @@ namespace
                         {
                             if (std::byte* at = op->data + inputs.offset; k == again && int32_t(input) < As<ScriptArray>(at).count)
                                 As<bool>(member(inputs, at, int32_t(input), u"bHasImpulse").second) = true;
+                            if (const auto [what, value] = of_screen[k]; what && of_menu)
+                                what == 1 ? m_machine.Tell(*op, u"NotifyClose") : m_machine.Tell(*op, u"NotifyFireEvent", m_machine.NameFrom(kPages[value]));
+                            else if (ScriptObject* const open = what ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *op, u"Screen")) : nullptr)
+                                Native::Field<bool>(m_machine, *open, u"bIsLoaded") = true, Native::Field<int32_t>(m_machine, *open, u"Decision") = what == 1 ? -1 : int32_t(value);
                             As<float>(info->data + variable(*info->type, u"TimeSeconds")->offset) += seconds;
                             Native::UpdateSequence(m_machine, m_engine, *graph, seconds);
                         }
@@ -13797,6 +13855,15 @@ namespace
                         {
                             if (k == again && input < Read32(at + 148))
                                 Write32(Read32(at + 144) + 40 * input + 12, Read32(Read32(at + 144) + 40 * input + 12) | 0x80000000);
+                            if (const auto [what, value] = of_screen[k]; what && of_menu)
+                            {
+                                PPCContext& ctx = NewContext();
+                                ctx.r3.u64 = at, ctx.r4.u64 = uint64_t(GuestIndex(kPages[value])) << 32;
+                                if ((failed = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(at) + (what == 1 ? 448 : 452))))))
+                                    break;
+                            }
+                            else if (const uint32_t open = what ? Read32(at + 268) : 0)
+                                Write32(open + 76, Read32(open + 76) | 0x04000000), Write32(open + 204, what == 1 ? ~0u : value);
                             float now = std::bit_cast<float>(Read32(time));
                             now += seconds;
                             Write32(time, std::bit_cast<uint32_t>(now));

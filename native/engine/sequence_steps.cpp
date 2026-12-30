@@ -10,6 +10,7 @@
 #include "player_change.h"
 #include "player_settings.h"
 #include "interface_films.h"
+#include "interface_screens.h"
 #include "screen_clouds.h"
 #include "puzzles.h"
 #include "small_steps.h"
@@ -381,7 +382,7 @@ namespace Native::Steps
         case 0x82C0D638: return StartSpeech(m, state, op);
         case 0x82CDA870: return StartOrders(m, state, op);
         default:
-            if (!ActivatePuzzleStep(m, state, op, function) && !ActivateTextStep(m, state, op, function) && !ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateGameStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function) && !ActivateStatisticStep(m, state, op, function) && !ActivateDiaryStep(m, state, op, function) && !ActivateCollectibleStep(m, state, op, function) && !ActivateSettingStep(m, state, op, function) && !ActivateSmallStep(m, state, op, function))
+            if (!ActivatePuzzleStep(m, state, op, function) && !ActivateTextStep(m, state, op, function) && !ActivateScreenStep(m, state, op, function) && !ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateGameStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function) && !ActivateStatisticStep(m, state, op, function) && !ActivateDiaryStep(m, state, op, function) && !ActivateCollectibleStep(m, state, op, function) && !ActivateSettingStep(m, state, op, function) && !ActivateSmallStep(m, state, op, function))
                 Missing(m, op);
         }
     }
@@ -423,6 +424,8 @@ namespace Native::Steps
         default:
             if (const std::optional<bool> done = UpdatePuzzleStep(m, state, op, function, seconds))
                 return *done;
+            if (const std::optional<bool> done = UpdateScreenStep(m, op, function, seconds))
+                return *done;
             if (const std::optional<bool> done = UpdateValueStep(m, state, op, function, seconds))
                 return *done;
             if (const std::optional<bool> done = UpdateLevelStep(m, state, op, function, seconds))
@@ -445,7 +448,7 @@ namespace Native::Steps
         case 0x82AEE728: return DeactivateFilmInLevel(m, state, op);
         case 0x826DE448: Field<bool>(m, op, u"bIsSpawning") = false; return; // ActorFactory
         default:
-            if (!DeactivatePuzzleStep(m, state, op, function) && !DeactivateValueStep(m, op, function) && !DeactivateLevelStep(m, op, function) && !DeactivateSceneStep(m, op, function) && !DeactivateChangeStep(m, op, function))
+            if (!DeactivatePuzzleStep(m, state, op, function) && !DeactivateScreenStep(m, state, op, function) && !DeactivateValueStep(m, op, function) && !DeactivateLevelStep(m, op, function) && !DeactivateSceneStep(m, op, function) && !DeactivateChangeStep(m, op, function))
                 Missing(m, op);
         }
     }

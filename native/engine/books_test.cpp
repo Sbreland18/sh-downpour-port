@@ -11,6 +11,7 @@
 #include "interface_films.h"
 #include "interface_screens.h"
 #include "playback.h"
+#include "puzzles.h"
 #include "scenery.h"
 #include "sequences.h"
 #include "test_words.h"
@@ -74,7 +75,10 @@ namespace
         cls("WorldInfo", actor, "one: Game ControllerList Pauser real: TimeSeconds RealTimeSeconds PauseDelay byte: NetMode flag: bRequestedBlockOnAsyncLoading"), cls("GameInfo", actor, ""), cls("Pawn", actor, "one: Controller LightEnvironment whole: Health HealthMax");
         words.Structure("Sight", "one: Target PRI"), cls("Camera", actor, "one: PCOwner Sight: ViewTarget PendingViewTarget");
         cls("PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player PlayerInput PlayerCamera ViewTarget RealViewTarget");
-        cls("LocalPlayer", root, "one: Actor ViewportClient Two: Origin Size"), cls("GameEngine", root, "one: GameViewport things: GamePlayers flag: bShouldCommitPendingMapChange"), cls("GameViewportClient", root, ""), cls("SoundCue", root, "");
+        cls("LocalPlayer", root, "one: Actor ViewportClient whole: ControllerId Two: Origin Size");
+        words.Structure("SeqOpInputLink", "text: LinkDesc flag: bHasImpulse"), words.Structure("SeqOpOutputLink", "text: LinkDesc flag: bHasImpulse bDisabled");
+        cls("SequenceAction", cls("SequenceOp", root, "one: ParentSequence whole: PlayerIndex flag: bActive bLatentExecution bAutoActivateOutputLinks list-SeqOpInputLink: InputLinks list-SeqOpOutputLink: OutputLinks things: VariableLinks"), "name: HandlerName flag: bCallHandler things: Targets");
+        cls("GameEngine", root, "one: GameViewport things: GamePlayers flag: bShouldCommitPendingMapChange"), cls("GameViewportClient", root, ""), cls("SoundCue", root, "");
         cls("AudioComponent", root, "flag: bIsUISound"), cls("SkeletalMesh", root, "things: Materials");
         cls("SkeletalMeshComponent", root, "one: Owner flag: HiddenGame bAttached bNeedsReattach");
         cls("TextureRenderTarget2D", cls("Texture", root, ""), "whole: SizeX SizeY flag: bCleared");
@@ -211,6 +215,7 @@ namespace
         words.Structure("ObjectivesPageStyle", "BookTextStyle: Header Text whole: IconWidth IconHeight");
         words.Structure("Saved", "one: Registrator Container"), cls("Saves", t.anything, "list-Saved: RegistredEntries"), cls("SavedSheets", t.anything, "");
         words.Structure("Sheet", "one: LeftPage RightPage"), cls("BookContent", content, "list-Sheet: Records");
+        With(m, build, words, "SeqAct_Book", m.Import("Engine", "SequenceAction"), "flag: bUserCanKeep name: Identifier list-Sheet: Data one: BookClass BookContentClass Book byte: BookState", { { "OnBookClosed", "one: Which", "" }, { "OnBookOpenFailed", "one: Which", "" } });
         const int32_t part = cls("DiaryContent", content, "real: ActivatedTime flag: bFullPagePanX");
         words.Structure("TipRecord", "name: BriefTextID FullTextID"), cls("Tips", part, "list-TipRecord: Records wholes: Pages name: LastAddedRecord TipsPageStyle: PageStyle");
         words.Structure("NotePage", "name: RecordID text: Header Text name: BitmapReference IntPoint: BitmapSize"), cls("Notes", part, "names: Records name: LastAddedRecord one: RecordProvider list-NotePage: Pages BookPageStyle: PageStyle");
@@ -254,7 +259,7 @@ int main()
         ObjectWorld world(program);
         ScriptMachine m(program, world);
         EngineState state;
-        RegisterInterfaceFilms(m, state), RegisterFilmValues(m, state), RegisterInterfaceScreens(m, state), RegisterBooks(m, state), RegisterScenery(m, state), RegisterBookClients(m, state);
+        RegisterInterfaceFilms(m, state), RegisterFilmValues(m, state), RegisterInterfaceScreens(m, state), RegisterBooks(m, state), RegisterPuzzles(m, state), RegisterScenery(m, state), RegisterBookClients(m, state);
         ScriptObject& transient = *world.Create(program.Find(u"Engine.Object"), u"Transient");
         const auto make = [&](const char16_t* kind, const char16_t* name, ScriptObject* outer = nullptr) -> ScriptObject& { return *m.MakeObject(program.Find(kind), outer ? outer : &transient, name, nullptr); };
         const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(m, o, n); };
@@ -613,6 +618,53 @@ int main()
         Ask<int>(m, other, u"SetComponentVisible", uint8_t(1), true);
         ScriptObject& leaf = *(&in(other, u"Components"))[1];
         Expect(yes(leaf, u"bAttached") && !yes(leaf, u"HiddenGame") && fails([&] { Ask<int>(m, other, u"AttachComponent", uint8_t(3)); }, "no scenery has"), "each mesh alone");
+
+        // ---- Steps of level scripts that open one ----
+        {
+            Ask<int>(m, shelf, u"CloseBook", name(u"Atlas")), settle();
+            const ScriptDelegate heard_closed = Field<ScriptDelegate>(m, shelf, u"__NotifyClosed__Delegate"), heard_failed = Field<ScriptDelegate>(m, shelf, u"__NotifyOpenFailed__Delegate");
+            const DefinitionId of_books = program.Find(u"SHGame.Book"), of_sheets = program.Find(u"SHGame.BookContent");
+            ScriptObject &usual_book = *m.DefaultObject(world.Refer(of_books.package, of_books.object)), &step = make(u"SHGame.SeqAct_Book", u"Step");
+            in(usual_book, u"GuiSceneryClass") = in(atlas, u"GuiSceneryClass"), Inside(m, usual_book, u"ActiveContent").Get<int32_t>(u"Index") = -1;
+            in(step, u"BookClass") = world.Refer(of_books.package, of_books.object), in(step, u"BookContentClass") = world.Refer(of_sheets.package, of_sheets.object);
+            for (const char16_t* const entry : { u"Open", u"Close" })
+                one_more(step, u"InputLinks").Get<Text>(u"LinkDesc") = entry;
+            for (const char16_t* const exit : { u"Read", u"Kept", u"Failed" })
+                one_more(step, u"OutputLinks").Get<Text>(u"LinkDesc") = exit;
+            one_more(step, u"Data").Get<ScriptObject*>(u"LeftPage") = &picture;
+            constexpr uint32_t kRead = 0x82AEB270, kReads = 0x82AEB460, kHasRead = 0x82AEB308;
+            const auto press = [&](int32_t input, bool on) { InList(m, step, u"InputLinks", Field<ScriptArray>(m, step, u"InputLinks"), input).Get<bool>(u"bHasImpulse") = on; };
+            const auto fired = [&](int32_t output) { return std::exchange(InList(m, step, u"OutputLinks", Field<ScriptArray>(m, step, u"OutputLinks"), output).Get<bool>(u"bHasImpulse"), false); };
+            const auto begins = [&](int32_t input) { press(input, true), ActivatePuzzleStep(m, state, step, kRead), press(input, false); };
+            const auto ends = [&] { DeactivatePuzzleStep(m, state, step, kHasRead), settle(); };
+            const auto is = [&] { return int(Field<uint8_t>(m, step, u"BookState")); };
+            begins(1);
+            Expect(!yes(step, u"bLatentExecution") && *UpdatePuzzleStep(m, state, step, kReads, 0.1f), "a step that is told to close a book does nothing else");
+            for (const bool keeps : { false, true })
+            {
+                yes(step, u"bUserCanKeep") = keeps, named(step, u"Identifier") = keeps ? name(u"Letter") : ScriptName{}, real(info, u"RealTimeSeconds") = 12.5f;
+                begins(0);
+                ScriptObject* const made = in(step, u"Book");
+                const ScriptArray* const parts = made ? &Field<ScriptArray>(m, *made, u"Contents") : nullptr;
+                Expect(made && yes(step, u"bLatentExecution") && is() == 1 && parts->count == 1 && Field<ScriptArray>(m, *Steps::At(*parts, 0), u"Records").count == 1 && Field<int32_t>(m, *Steps::At(*parts, 0), u"TimeStamp") == 12 &&
+                           (named(*made, u"Identifier") == name(u"Letter")) == keeps && (Field<uint8_t>(m, *made, u"Type") == 1) == keeps, "it makes a book of its pages, which the player may keep");
+                Expect(!*UpdatePuzzleStep(m, state, step, kReads, 0.1f) && Field<ScriptDelegate>(m, shelf, u"__NotifyClosed__Delegate").object == &step, "the player reads it");
+                if (keeps)
+                    Expect(InsertBook(m, shelf, made, false), "and keeps it"), m.Tell(step, u"OnBookClosed", made);
+                else
+                    m.Tell(step, u"OnBookOpenFailed", made);
+                Expect(*UpdatePuzzleStep(m, state, step, kReads, 0.1f) && is() == (keeps ? 0 : 2), "until it is closed, or cannot be opened");
+                ends();
+                Expect(fired(keeps ? 1 : 2) && !fired(0) && !in(step, u"Book") && !Field<ScriptDelegate>(m, shelf, u"__NotifyClosed__Delegate").object, "then the script hears how it was");
+            }
+            begins(0);
+            Expect(in(step, u"Book") == FindBook(m, shelf, name(u"Letter")), "one that the player has is opened again"), Ask<int>(m, shelf, u"RemoveBook", name(u"Letter")), m.Tell(step, u"OnBookClosed", none), ends();
+            Expect(fired(0) && !fired(1), "and may have been put away since");
+            in(step, u"BookClass") = nullptr;
+            Expect(fails([&] { begins(0); }, "a book of no kind"), "it needs to know what kind of book");
+            ends();
+            Field<ScriptDelegate>(m, shelf, u"__NotifyClosed__Delegate") = heard_closed, Field<ScriptDelegate>(m, shelf, u"__NotifyOpenFailed__Delegate") = heard_failed;
+        }
 
         // ---- The player is somebody else, and the end ----
         PutBooksAway(m, state, shelf);
