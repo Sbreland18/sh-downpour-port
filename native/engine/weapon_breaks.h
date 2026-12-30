@@ -25,6 +25,8 @@ namespace Native
     // 82B00890: true if it breaks.
     bool WearWeapon(ScriptMachine& m, EngineState& state, ScriptObject& weapon, const Wear& wear, Broken& left);
 
+    void BreakThrown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, float amount, const Vector& way); // 82C34430: a pickup that was thrown has met something
+
     // Things for the bag and the level. Null if what is known about one is not enough.
     ScriptObject* MakeThing(ScriptMachine& m, EngineState& state, DefinitionId cls, ScriptObject* creater, ScriptObject* definition); // 82AFFAC0, with its shape
     ScriptObject* MakeWeapon(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* spec, const ScriptObject* cls = nullptr); // 82AFB810. `cls`: an SHInventory_Weapon if null

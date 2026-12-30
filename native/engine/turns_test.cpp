@@ -307,9 +307,7 @@ int main()
         list(pickups, u"m_SpawnRecords").count = 0, real(pickups, u"m_TimeToSpawnAttempt") = -1;
         state.tree.Remove(round);
 
-        put(noises, u"m_Records", { nullptr });
-        Expect(refused([&] { turn(game, 0.5f); }), "sounds of what falls are not there yet");
-        list(noises, u"m_Records").count = 0, yes(game, u"bConfigChanged") = true;
+        yes(game, u"bConfigChanged") = true;
         turn(game, 0.5f);
         const bool once = yes(game, u"Heard") && !yes(game, u"bConfigChanged");
         yes(game, u"Heard") = false, turn(game, 0.5f);

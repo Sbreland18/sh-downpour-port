@@ -414,4 +414,27 @@ namespace Native
         PlayFor(m, state, *owner, effects.Get<ScriptObject*>(u"m_WearOutSound"), Field<Vector>(m, *owner, u"Location"), false, false);
         return false;
     }
+
+    void BreakThrown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, float amount, const Vector& way)
+    {
+        ScriptObject* const item = m.Use(Field<ScriptObject*>(m, pickup, u"m_Item"));
+        Broken left;
+        if (!item || !Is(m, *item, u"SHGame.SHInventory_Weapon") || !WearWeapon(m, state, *item, { amount, way, {} }, left))
+            return;
+        if (state.saves && IsKeptInSaves(m, *item))
+            RemoveFromSaves(m, *state.saves, &pickup, ClassObject(m, m.Program().Find(u"SHGame.SHPickupSaveData")));
+        ScriptObject* const creater = m.Use(Field<ScriptObject*>(m, pickup, u"m_Creater"));
+        if (left.weapon)
+        {
+            if (ScriptObject* const rest = LayOut(m, state, creater, *left.weapon, left.at, left.turned, true))
+            {
+                const Vector spin = Field<Vector>(m, pickup, u"AngularVelocity");
+                LetFall(m, state, *rest, Bounces(Field<Vector>(m, pickup, u"Velocity"), way, 0.3f), { spin.x * 0.3f, spin.y * 0.3f, spin.z * 0.3f }, 2.0f);
+                Pushed(m, state, rest, {});
+            }
+        }
+        else
+            CountForPlayer(m, state, creater, u"items.smashed.weapon");
+        RemoveActor(m, state, pickup);
+    }
 }

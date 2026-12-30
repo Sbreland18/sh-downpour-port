@@ -950,6 +950,37 @@ namespace Native
         }
     }
 
+    bool ActorLine(ScriptMachine& m, const EngineState& state, ScriptObject& actor, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit)
+    {
+        const ScriptArray& components = Field<ScriptArray>(m, actor, u"Components");
+        if (Is(m, actor, u"Engine.Terrain")) // 829190D0: all of them, and all of its ground; the last that it meets counts
+        {
+            bool met = false;
+            const auto look = [&](ScriptObject* c) {
+                if (c && ComponentLine(m, state, *c, start, end, extent, flags, hit))
+                    met = true;
+            };
+            for (int32_t i = 0; i < components.count; i++)
+                if (ScriptObject* const c = m.Use(reinterpret_cast<ScriptObject**>(components.data)[i]); c && Is(m, *c, u"Engine.PrimitiveComponent"))
+                    look(c);
+            const ScriptArray& ground = Field<ScriptArray>(m, actor, u"TerrainComponents");
+            for (int32_t i = 0; i < ground.count; i++)
+                look(m.Use(reinterpret_cast<ScriptObject**>(ground.data)[i]));
+            return met;
+        }
+        for (int32_t i = 0; i < components.count; i++)
+            if (ScriptObject* const c = reinterpret_cast<ScriptObject**>(components.data)[i]; c && Is(m, *m.Use(c), u"Engine.PrimitiveComponent") && Field<bool>(m, *c, u"CollideActors"))
+                if (ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, *c, u"Owner")); (!owner || Field<bool>(m, *owner, u"bCollideActors")) && ComponentLine(m, state, *c, start, end, extent, flags, hit))
+                    return true;
+        return false;
+    }
+
+    ScriptObject* MaterialOfMesh(ScriptMachine& m, const EngineState& state, ScriptObject& component, int32_t part)
+    {
+        const MeshShape* const shape = MeshOf(m, state, component);
+        return shape ? m.Use(MaterialOf(m, *shape, component, part)) : nullptr;
+    }
+
     bool ComponentLine(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit)
     {
         switch (ShapeOf(m, component))

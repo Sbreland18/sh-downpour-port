@@ -28,6 +28,7 @@
 #include "player_settings.h"
 #include "player_turn.h"
 #include "sounds.h"
+#include "menu_water.h"
 #include "water.h"
 #include "statistics.h"
 #include "saved_games.h"
@@ -765,6 +766,7 @@ namespace Native
         RegisterVolumes(machine, state);
         RegisterPhysics(machine, state);
         RegisterWater(machine, state);
+        RegisterMenuWater(machine);
         RegisterMoves(machine, state);
         RegisterWaiting(machine);
         RegisterSequences(machine, state);

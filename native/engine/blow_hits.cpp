@@ -92,55 +92,6 @@ namespace Native
             }
         }
 
-        // 82C19378: whether a line from somebody meets a person. `wards`: they block, and look that way.
-        bool Meets(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& by, const Vector& start, const Vector& end, float extent, bool& wards, LineHit& hit)
-        {
-            if (ScriptObject* const mind = Is(m, by, u"SHGame.SHPawn") ? m.Use(Field<ScriptObject*>(m, by, u"Controller")) : nullptr; mind && Is(m, *mind, u"SHGame.SHAIController") && !IsEnemyOf(m, state, person, by))
-                return false;
-            constexpr uint32_t kBlocks = 2, kWithoutParts = 11; // of m_PawnState
-            wards = false, hit.time = 1.0f;
-            if (HasPawnState(m, person, kBlocks))
-            {
-                const Vector to = Persons::FlatUnit(Less(Field<Vector>(m, by, u"Location"), Field<Vector>(m, person, u"Location"))), ahead = Persons::Ahead(Field<Rotator>(m, person, u"Rotation"));
-                const float along = MulAdd(ahead.x, to.x, MulAdd(ahead.z, to.z, ahead.y * to.y));
-                constexpr float kToDegrees = 57.29578f;
-                wards = float(std::acos(double(along >= -1.0f ? along < 1.0f ? along : 1.0f : -1.0f))) * kToDegrees < 90.0f;
-            }
-            if (ScriptObject* const parts = m.Use(Field<ScriptObject*>(m, person, u"m_DmgModel")); parts && !HasPawnState(m, person, kWithoutParts))
-                return PartsOnLine(m, *parts, start, end, { extent, extent, extent }, hit);
-            return ComponentLine(m, state, Part(m, person, u"Mesh"), start, end, { extent, extent, extent }, kOnComponent, hit);
-        }
-
-        // 82B068B0: what is seen and heard where a blow meets something that is nobody
-        void Impact(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t weapon, const LineHit& hit, const Vector& place, float least)
-        {
-            // 82BF5328, 82BF53B0: what the title knows about the surface
-            ScriptObject* matter = hit.phys_material;
-            if (ScriptObject* const own = MatterOfSurface(m, m.Use(hit.material)))
-                matter = own;
-            ScriptObject& world = Needed(m.Use(WorldInfo(state)));
-            ScriptObject* const known = KnownHere(m, state, matter);
-            if (!known)
-                return;
-
-            std::optional<Members> found;
-            const ScriptArray& special = Field<ScriptArray>(m, *known, u"m_MeleeSpec");
-            for (int32_t i = 0; i < special.count && !found; i++)
-                if (const Members one = InList(m, *known, u"m_MeleeSpec", special, i); one.Get<uint8_t>(u"m_ID") == weapon)
-                    found.emplace(one);
-            if (!found)
-                found.emplace(Inside(m, *known, u"m_Melee"));
-            PlayFor(m, state, world, found->Get<ScriptObject*>(u"m_Sound"), place, false, false);
-            if (ScriptObject* const pool = m.Use(Field<ScriptObject*>(m, world, u"MyEmitterPool")); pool && Is(m, *pool, u"SHGame.SHEmitterPool")) // 82B0C3B8
-                SpawnEffect(m, state, *pool, m.Use(found->Get<ScriptObject*>(u"m_Particle")), place, ToRotator(hit.normal));
-            const Vector to = Persons::FlatUnit(Less(Field<Vector>(m, person, u"Location"), place));
-            if (MulAdd(hit.normal.z, to.z, MulAdd(hit.normal.y, to.y, hit.normal.x * to.x)) < least)
-                return;
-            LineHit at = hit;
-            at.location = place;
-            LeaveMark(m, state, MarkKind::Blow, found->Get<int32_t>(u"m_Decal"), found->Get<float>(u"m_DecalSizeMin"), found->Get<float>(u"m_DecalSizeMax"), at);
-        }
-
         // 82B09978: a weapon meets a target, or the building if there is none
         void Strike(ScriptMachine& m, EngineState& state, ScriptObject& blow, const std::optional<Members>& target, bool wards, const LineHit& met, const Stroke& stroke)
         {
@@ -189,7 +140,7 @@ namespace Native
                         Vector middle = Field<Vector>(m, *whom, u"Location");
                         middle.z = hit.location.z;
                         bool ignored = false;
-                        again = Meets(m, state, *whom, person, hit.location, middle, 0.0f, ignored, closer);
+                        again = LineMeetsPerson(m, state, *whom, person, hit.location, middle, 0.0f, ignored, closer);
                     }
                     if (again)
                         hit.location = closer.location, hit.normal = closer.normal;
@@ -202,7 +153,7 @@ namespace Native
                 float least = hit.time > 0.0f ? -0.2f : 1.0f; // how much a surface has to face the person to be marked
                 if (hit.component && Is(m, *hit.component, u"Engine.SkeletalMeshComponent"))
                     least = 2.0f;
-                Impact(m, state, person, harm.material, hit, hit.location, least);
+                ShowBlow(m, state, person, harm.material, hit, hit.location, least);
             }
 
             Vector& sum = Field<Vector>(m, blow, u"m_HitNormalsAccum");
@@ -261,7 +212,7 @@ namespace Native
                             hit = back;
                     }
                 }
-                else if (!Meets(m, state, actor, person, stroke.a, stroke.b, stroke.extent, wards, hit))
+                else if (!LineMeetsPerson(m, state, actor, person, stroke.a, stroke.b, stroke.extent, wards, hit))
                     continue;
                 if (!Sees(m, state, person, eyes, actor, hit.location, kSeen))
                     continue;
@@ -376,6 +327,53 @@ namespace Native
                 set(0, amount), set(1, by), set(2, place), set(3, push), set(4, type);
             });
         return hears != nullptr;
+    }
+
+    bool LineMeetsPerson(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& by, const Vector& start, const Vector& end, float extent, bool& wards, LineHit& hit)
+    {
+        if (ScriptObject* const mind = Is(m, by, u"SHGame.SHPawn") ? m.Use(Field<ScriptObject*>(m, by, u"Controller")) : nullptr; mind && Is(m, *mind, u"SHGame.SHAIController") && !IsEnemyOf(m, state, person, by))
+            return false;
+        constexpr uint32_t kBlocks = 2, kWithoutParts = 11; // of m_PawnState
+        wards = false, hit.time = 1.0f;
+        if (HasPawnState(m, person, kBlocks))
+        {
+            const Vector to = Persons::FlatUnit(Less(Field<Vector>(m, by, u"Location"), Field<Vector>(m, person, u"Location"))), ahead = Persons::Ahead(Field<Rotator>(m, person, u"Rotation"));
+            const float along = MulAdd(ahead.x, to.x, MulAdd(ahead.z, to.z, ahead.y * to.y));
+            constexpr float kToDegrees = 57.29578f;
+            wards = float(std::acos(double(along >= -1.0f ? along < 1.0f ? along : 1.0f : -1.0f))) * kToDegrees < 90.0f;
+        }
+        if (ScriptObject* const parts = m.Use(Field<ScriptObject*>(m, person, u"m_DmgModel")); parts && !HasPawnState(m, person, kWithoutParts))
+            return PartsOnLine(m, *parts, start, end, { extent, extent, extent }, hit);
+        return ComponentLine(m, state, Part(m, person, u"Mesh"), start, end, { extent, extent, extent }, kOnComponent, hit);
+    }
+
+    void ShowBlow(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t weapon, const LineHit& hit, const Vector& place, float least)
+    {
+        // 82BF5328, 82BF53B0: what the title knows about the surface
+        ScriptObject* matter = hit.phys_material;
+        if (ScriptObject* const own = MatterOfSurface(m, m.Use(hit.material)))
+            matter = own;
+        ScriptObject& world = Needed(m.Use(WorldInfo(state)));
+        ScriptObject* const known = KnownHere(m, state, matter);
+        if (!known)
+            return;
+
+        std::optional<Members> found;
+        const ScriptArray& special = Field<ScriptArray>(m, *known, u"m_MeleeSpec");
+        for (int32_t i = 0; i < special.count && !found; i++)
+            if (const Members one = InList(m, *known, u"m_MeleeSpec", special, i); one.Get<uint8_t>(u"m_ID") == weapon)
+                found.emplace(one);
+        if (!found)
+            found.emplace(Inside(m, *known, u"m_Melee"));
+        PlayFor(m, state, world, found->Get<ScriptObject*>(u"m_Sound"), place, false, false);
+        if (ScriptObject* const pool = m.Use(Field<ScriptObject*>(m, world, u"MyEmitterPool")); pool && Is(m, *pool, u"SHGame.SHEmitterPool")) // 82B0C3B8
+            SpawnEffect(m, state, *pool, m.Use(found->Get<ScriptObject*>(u"m_Particle")), place, ToRotator(hit.normal));
+        const Vector to = Persons::FlatUnit(Less(Field<Vector>(m, person, u"Location"), place));
+        if (MulAdd(hit.normal.z, to.z, MulAdd(hit.normal.y, to.y, hit.normal.x * to.x)) < least)
+            return;
+        LineHit at = hit;
+        at.location = place;
+        LeaveMark(m, state, MarkKind::Blow, found->Get<int32_t>(u"m_Decal"), found->Get<float>(u"m_DecalSizeMin"), found->Get<float>(u"m_DecalSizeMax"), at);
     }
 
     void HurtSomething(ScriptMachine& m, EngineState& state, ScriptObject& whom, const Harm& harm, const LineHit& hit)

@@ -9,6 +9,8 @@ namespace Native
 {
     ScriptObject* RainOf(ScriptMachine& m, ScriptObject& effects); // function 296 of the effects of a picture
 
+    float ToAndFro(float at); // 82C28298: goes from 0 to 1 and back in two seconds
+
     // Functions of the effects of a picture (SHGame.SHSpecialEffectsManager): 388 at 82C4B3A8 and 392 at 82C4B4B0. `bolts` are pictures of them, `lights` those that flash.
     void StartLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects, const ScriptArray& bolts, ScriptObject* thunder, float delay, const std::vector<ScriptObject*>& lights);
     void StopLightning(ScriptMachine& m, EngineState& state, ScriptObject& effects);

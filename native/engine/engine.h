@@ -263,6 +263,7 @@ namespace Native
         std::function<void()> give_achievements; // before the game is saved: the player gets those that they have earned meanwhile
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
         ScriptObject* impacts = nullptr;   // SHGame.SHPhysEffectsManager: the sounds and sparks of things that fall and slide
+        bool second_impact_sound = false;  // of an Engine.KActor: whether the first of its two is next. -31884:22048
         ScriptObject* animations = nullptr; // SHGame.PlayerAnimCache: which of the player's movements for things are loaded
         std::function<ScriptObject*(const std::u16string& name)> animations_in_memory; // an Engine.AnimSet with this name, if it is loaded
         std::unordered_map<const ScriptObject*, ScriptObject*> brought; // of a state of a person: the action whose animation sets it plays (AnimSetArrayPtr)

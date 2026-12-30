@@ -278,6 +278,11 @@ namespace Native
             SetFade(m, sound, kIn, 0.0f, -1.0f, 1.0f);
     }
 
+    void SetSoundNumber(ScriptMachine& m, ScriptObject& sound, ScriptName name, float value)
+    {
+        SetParameter(m, sound, name, [&](const Members& one) { one.Get<float>(u"FloatParam") = value; });
+    }
+
     void RegisterSounds(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.AudioComponent.Play", [&state](NativeCall& call) { StartSound(call.machine, state, *call.self); }); // 8250D3D0
@@ -293,7 +298,7 @@ namespace Native
                 SetFade(call.machine, *call.self, { u"AdjustVolumeStartTime", u"AdjustVolumeStopTime", u"AdjustVolumeTargetVolume" }, now, now + seconds, call.Get<float>(1));
         });
         machine.Register(u"Engine.AudioComponent.SetFloatParameter", [](NativeCall& call) { // 8250D428
-            SetParameter(call.machine, *call.self, call.Get<ScriptName>(0), [&](const Members& one) { one.Get<float>(u"FloatParam") = call.Get<float>(1); });
+            SetSoundNumber(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<float>(1));
         });
         machine.Register(u"Engine.AudioComponent.SetWaveParameter", [](NativeCall& call) { // 8250D4D8
             SetParameter(call.machine, *call.self, call.Get<ScriptName>(0), [&](const Members& one) { one.Get<ScriptObject*>(u"WaveParam") = call.Get<ScriptObject*>(1); });

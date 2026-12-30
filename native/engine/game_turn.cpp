@@ -5,6 +5,7 @@
 #include "animation_notes.h"
 #include "components.h"
 #include "level_steps.h"
+#include "meetings.h"
 #include "pickup_places.h"
 #include "sequences.h"
 #include "thinking.h"
@@ -343,8 +344,8 @@ namespace Native
             Think(m, state, *m.Use(thoughts));
         if (!ticked)
             return;
-        if (state.impacts && Field<ScriptArray>(m, *state.impacts, u"m_Records").count) // 82B94DD8
-            throw NotWritten("the sounds of what falls");
+        if (state.impacts)
+            TickFalls(m, state, *state.impacts, seconds);
         if (state.noises)
             TickNoteSounds(m, state, *state.noises);
         if (state.pickups)

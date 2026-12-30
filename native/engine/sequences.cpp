@@ -1282,6 +1282,18 @@ namespace Native
         CheckActivate(m, state, event, actor, who, false, &outputs, false);
     }
 
+    bool Steps::MayHappen(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who) { return CheckActivate(m, state, event, actor, who, false, nullptr, false); }
+    void Steps::GiveNumber(ScriptMachine& m, ScriptObject& op, const std::u16string& name, float value)
+    {
+        for (float* one : Floats(m, op, &name))
+            *one = value;
+    }
+    void Steps::GivePlace(ScriptMachine& m, ScriptObject& op, const std::u16string& name, const Vector& value)
+    {
+        for (Vector* one : Vectors(m, op, &name))
+            *one = value;
+    }
+
     void Steps::HappensAnyway(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who) { ActivateEvent(m, state, event, actor, who, nullptr, false, false); }
 
     std::vector<ScriptObject*> Steps::AllInside(ScriptMachine& m, ScriptObject* graph, const char16_t* kind)

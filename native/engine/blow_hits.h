@@ -17,6 +17,11 @@ namespace Native
     };
     void HurtSomething(ScriptMachine& m, EngineState& state, ScriptObject& whom, const Harm& harm, const LineHit& hit); // 82B07068
 
+    // 82C19378: whether a line from somebody meets a person. `wards`: they block, and look that way.
+    bool LineMeetsPerson(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& by, const Vector& start, const Vector& end, float extent, bool& wards, LineHit& hit);
+    // 82B068B0: what is seen and heard where a blow meets something that is nobody. A mark stays if the person stands no further to its side than `least` says
+    void ShowBlow(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t weapon, const LineHit& hit, const Vector& place, float least);
+
     // 826A34C0: tells an actor that something hurts it. Whether it can hear that
     bool TellHarm(ScriptMachine& m, ScriptObject& whom, int32_t amount, ScriptObject* by, const Vector& place, const Vector& push, ScriptObject* type);
 

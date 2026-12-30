@@ -192,13 +192,6 @@ namespace Native
             return { first, before < 0 ? first : before };
         }
 
-        // 82C28298: goes from 0 to 1 and back in two seconds
-        float ToAndFro(float at)
-        {
-            const auto part = float(std::fmod(double(at), 2.0));
-            return (part >= 1.0f ? 1.0f : part) - (float(part >= 1.0f ? part : 1.0) - 1.0f);
-        }
-
         // 82C42680: a bolt is seen for that long, unless it is seen already
         bool EnableBolt(ScriptMachine& m, EngineState& state, ScriptObject& bolt, float seconds)
         {
@@ -316,6 +309,12 @@ namespace Native
                     PlayFor(m, state, *game, thunder, Field<Vector>(m, *game, u"Location"), false, false);
             MakeBolt(m, state, lightning);
         }
+    }
+
+    float ToAndFro(float at)
+    {
+        const auto part = float(std::fmod(double(at), 2.0));
+        return (part >= 1.0f ? 1.0f : part) - (float(part >= 1.0f ? part : 1.0) - 1.0f);
     }
 
     ScriptObject* RainOf(ScriptMachine& m, ScriptObject& effects) { return Field<ScriptObject*>(m, effects, u"SceneRainEffect"); } // 82AB7980

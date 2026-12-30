@@ -8,6 +8,7 @@
 #include "world_checks.h"
 #include "player_turn.h"
 #include "screen_pictures.h"
+#include "meetings.h"
 #include "slides.h"
 #include "sounds.h"
 
@@ -410,7 +411,7 @@ namespace
                 solid(p).SetVelocity(hips(p), { 150, 0, 0 }, {});
                 ScriptObject& ears = told_of_harm(p);
                 const std::array<SolidTouch, 3> many{ SolidTouch{ { 1, 0, 0 }, { -0.5f, 0, 0 }, 0, {}, { &skin, &rock } }, { { 2, 0, 0 }, { -1, 0, 0 }, 0, {}, { &skin, &rock } }, { { 3, 0, 0 }, { -0.5f, 0, 0 }, 0, {}, { &skin, &rock } } };
-                SlideMeets(machine, p.state, state, { &man, p.mesh, 0 }, { &wall, nullptr, 0 }, many);
+                HearMeeting(machine, p.state, man, { &man, p.mesh, 0 }, { &wall, nullptr, 0 }, many);
                 in(man, u"Controller") = p.mind = s.mind;
                 const Members news = harm_in(ears, 0);
                 Expect(list(ears, u"m_OtherRequests").count == 1 && news.Get<int32_t>(u"m_Damage") == 20 && news.Get<Vector>(u"m_Location") == Vector{ 2, 0, 0 } && Near(news.Get<Vector>(u"m_Momentum"), { 150, 0, 0 }) && news.Get<ScriptObject*>(u"m_Instigator") == &man &&

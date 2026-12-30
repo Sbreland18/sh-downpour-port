@@ -3723,7 +3723,7 @@ functions = [
 
 [[subsystem]]
 # Open: events of particles, and what whoever draws makes of an effect (828DB480 only notes that it is drawn). 82B06C50, 82B082D0, 82B2FC38, 82C2DC28,
-# 82C31D90, 82C33D30, 82C41EC8 and 82C498D8, which also make effects, come with their own pieces.
+# 82C33D30, 82C41EC8 and 82C498D8, which also make effects, come with their own pieces.
 name = "Effects made of particles, and the pool that hands them out"
 state = "verified"
 files = ["engine/particle_systems.cpp"]
@@ -4435,7 +4435,7 @@ functions = [
 [[subsystem]]
 name = "A whole frame of the world"
 state = "verified"
-# Not counted: a world that another machine leads, or in which only the players move, and the reports of solid contacts (827A7E38). Nor the components of a place with colours (826A04B8), which no snapshot has.
+# Not counted: a world that another machine leads, or in which only the players move. Nor the components of a place with colours (826A04B8), which no snapshot has.
 files = ["engine/world_frame.cpp", "engine/special_ticks.cpp"]
 test = "native_world_frame"
 functions = [
@@ -4598,4 +4598,48 @@ functions = [
     "828EF5D0", # within the surface
     "828F8988", # as far as they are fine
     "8256C588", "8256C6C8", "8256C750", # called by scripts
+]
+
+[[subsystem]]
+name = "Things that run into each other"
+state = "verified"
+# Not counted: what PhysX itself reports (8276F7C0). Jolt does that here, so there is nothing to compare; native_meetings checks it with bodies that fall and push.
+# Cars (8275A660) and what breaks into pieces (825BE4D0, 82442568, 82442848, 82C3F790) stop, and so does a part of the building that comes loose (8279B238), which no mesh of the game allows.
+files = ["engine/meetings.cpp", "engine/weapon_breaks.cpp", "engine/world_checks.cpp"]
+test = "native_meetings"
+functions = [
+    "827A7E38", # who hears of it
+    "82774CA8", # AActor::OnRigidBodyCollision
+    "82774390", # AKActor's version
+    "82B320F0", # that of something that is pushed
+    "82C1B548", # that of a person
+    "82C33EB8", "82C33F48", # that of a thing that lies or flies
+    "82C3DE70", # that of a piece
+    "82C34430", # a thrown weapon wears off
+    "82C167E8", # a person pushes what is in the way
+    "8276F6F0", # which body that is
+    "82B94778", # USHPhysEffectsManager: what is heard and seen of a fall
+    "82B94F68", "82B951B8", "82B952F8", # it begins
+    "82B94468", "82B94148", "82B94308", # what two surfaces make
+    "82B94DD8", "82B94528", # each frame, and how long it lasts
+    "82B954E8", "82B95460", # it ends
+    "82745858", # the material of a part of a mesh
+    "824AB6D0", "829190D0", # a line and all of an actor
+]
+
+[[subsystem]]
+name = "The menu's water and shafts of light"
+state = "verified"
+# Two natives of the water's scripts (82C32260, 82C32C80) are counted with the functions of scripts, and 82C28298 with the lightning.
+files = ["engine/menu_water.cpp"]
+test = "native_menu_water"
+functions = [
+    "82C31F88", # ASHMenuFluidSurfaceActor::Tick
+    "82C31D90", "82C31B60", # rain, and where it falls
+    "82C31FF8", # waves that cross
+    "82C31D50", # from the beginning
+    "82C50908", "82C50998", "82C509D0", # ASHVolumetricActor: its turn, and when it is new
+    "82C50878", "82C50688", # how it is painted
+    "82C4B598", "82C4B650", # the player and the camera that an effect knows
+    "82C49FE0", "82C4BB58", # the effects of a picture
 ]

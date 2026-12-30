@@ -66,7 +66,7 @@ namespace Native
                 return Kind::Brush;
             if (Is(m, c, u"SHGame.SHMapComponent"))
                 return Kind::Mark;
-            for (const char16_t* one : { u"Engine.StaticMeshComponent", u"Engine.BillboardMeshComponent", u"SHGame.SHFxLightningBoltComponent" })
+            for (const char16_t* one : { u"Engine.StaticMeshComponent", u"OurGameFramework.BillboardMeshComponent", u"SHGame.SHFxLightningBoltComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Mesh;
             for (const char16_t* one : { u"Engine.LineBatchComponent", u"SHGame.SHFxSceneRainSurfaceComponent" })

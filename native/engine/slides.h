@@ -34,7 +34,7 @@ namespace Native
 
     // ---- What they run into ----
 
-    // Function 420 of the state, 82BE5D28: a part of the person has met something. Nobody reports that yet (solid_world.h).
+    // Function 420 of the state, 82BE5D28: a part of the person has met something (meetings.h).
     struct SolidSide
     {
         ScriptObject *actor = nullptr, *component = nullptr;

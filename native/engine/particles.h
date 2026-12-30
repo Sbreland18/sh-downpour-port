@@ -158,6 +158,7 @@ namespace Native
     void DeactivateEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);                            // 828AC190: no new particles
     void StopEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool empty);                      // 828AB9F8: nothing of it is there until it begins again. `empty`: it has no emitters any more
     void SetEffectTemplate(ScriptMachine& m, EngineState& state, ScriptObject& effect, ScriptObject* system);     // 828ABC20
+    void SetEffectNumber(ScriptMachine& m, ScriptObject& effect, ScriptName name, float value);                   // 828AD578
     void ResetEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);                                 // 828AC2E8: as when it was made
     void KillParticles(ScriptMachine& m, EngineState& state, ScriptObject& effect);                               // 828AE5D0
     void RewindEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);                                // function 644

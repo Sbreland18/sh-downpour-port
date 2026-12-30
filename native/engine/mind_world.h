@@ -36,6 +36,9 @@ namespace MindTest
         { "Controller", "IsMoveInputIgnored", "flag: Result" },
         { "Controller", "GetPlayerViewPoint", "Vector!: Place Rotator!: Turn", false },
         { "RichPresenceManager", "UpdateRichPresence", "whole: Number", false },
+        { "SHMenuFluidSurfaceActor", "Init", "", false },
+        { "SHMenuFluidSurfaceActor", "SetRaindropDelay", "real: Delay", false },
+        { "SHMenuFluidSurfaceActor", "ActivateWaveSimulation", "", false },
     };
 
     // One package of mind_world.inl after the other

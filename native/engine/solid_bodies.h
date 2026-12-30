@@ -26,6 +26,8 @@ namespace Native
     // The body that an Engine.RB_BodyInstance stands for; 0 if it has none.
     SolidWorld::Id BodyOf(ScriptMachine& m, EngineState& state, ScriptObject* instance);
 
+    ScriptObject* FirstBody(ScriptMachine& m, ScriptObject& component); // function 476, 8278E350, 82790B78: the instance of its root, if there is a body for it
+
     ScriptObject* MatterOf(ScriptMachine& m, const EngineState& state, ScriptObject& instance); // 8277C378: its Engine.PhysicalMaterial
 
     void MakeBodies(ScriptMachine& m, EngineState& state, ScriptObject& actor);            // function 592 of an actor: 82771CB8, 82773A78, 82C16608

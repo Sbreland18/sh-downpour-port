@@ -95,6 +95,10 @@ namespace Native::Steps
     void RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output, const std::function<bool(ScriptObject&)>& fits = {});
 
     void RaiseEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who, int32_t output); // one of them, if it may happen
+    bool MayHappen(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who);  // function 436: all of its exits, and whether it did
+    // Gives a value to the variables that a step has under a name (826E83F0; 826E8508 and 826E8638)
+    void GiveNumber(ScriptMachine& m, ScriptObject& op, const std::u16string& name, float value);
+    void GivePlace(ScriptMachine& m, ScriptObject& op, const std::u16string& name, const Vector& value);
     void HappensAnyway(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who); // function 448, 826D8C00: all of its exits, even if it is switched off
 
     // The objects of a kind in a graph, then those in the graphs inside it.

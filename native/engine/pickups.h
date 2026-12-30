@@ -37,6 +37,7 @@ namespace Native
     void KeepInSaves(ScriptMachine& m, EngineState& state, ScriptObject& what, const char16_t* data); // 82C5E660: saves have it from now on, once, as an object of the class `data`
     void RegisterInSaves(ScriptMachine& m, ScriptObject& saves, ScriptObject* what, ScriptObject* data_class);
     void RemoveFromSaves(ScriptMachine& m, ScriptObject& saves, ScriptObject* what, ScriptObject* data_class); // 82C5E708
+    bool IsKeptInSaves(ScriptMachine& m, ScriptObject& item); // whether they have a thing at all
     void ForgetPickup(ScriptMachine& m, EngineState& state, ScriptObject& pickup); // 82C33778: it goes, and nobody knows of it any more
 
     void EnableBodies(ScriptMachine& m, EngineState& state, ScriptObject& item, bool fast, bool free); // 82AFFBB0: a thing's own solid bodies

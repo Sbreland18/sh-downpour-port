@@ -34,6 +34,7 @@
 #include "mesh_places.h"
 #include "root_motion.h"
 #include "particles.h"
+#include "meetings.h"
 #include "water.h"
 #include "camera_parts.h"
 #include "player_camera.h"
@@ -266,6 +267,14 @@ namespace
         for (uint32_t i = 0; i < 3; i++)
             kept[i] = std::bit_cast<float>(Read32(force + 4 * i));
     }
+}
+// NxActor::addForceAtPos, 272 bytes into its table: a force for the whole next step, in newtons and metres. Those of one call are kept and not given
+namespace { std::vector<std::tuple<uint32_t, Native::Vector, Native::Vector>> g_shoves; }
+PPC_FUNC(sub_83107B50)
+{
+    (void)base;
+    const auto read = [](uint32_t at) { return Native::Vector{ std::bit_cast<float>(Read32(at)), std::bit_cast<float>(Read32(at + 4)), std::bit_cast<float>(Read32(at + 8)) }; };
+    g_shoves.emplace_back(ctx.r3.u32, read(ctx.r4.u32), read(ctx.r5.u32));
 }
 PPC_FUNC(sub_82770728)
 {
@@ -625,6 +634,7 @@ namespace
     // What the original writes: pages are read-only until the first write, which keeps their old content.
     constexpr uint32_t kPage = 0x1000;
     std::unordered_map<uint32_t, std::vector<uint8_t>> g_changed;
+    std::vector<uint32_t> g_changed_in_turn; // the same memory can be seen at several addresses, so the oldest content has to be put back last
     bool g_watching = false;
 
     LONG CALLBACK OnFault(EXCEPTION_POINTERS* e)
@@ -641,19 +651,21 @@ namespace
         if (!old.empty())
             return EXCEPTION_CONTINUE_SEARCH;
         old.assign(host, host + kPage);
+        g_changed_in_turn.push_back(page);
         DWORD before;
         return VirtualProtect(host, kPage, PAGE_READWRITE, &before) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
     }
 
     void PutBack()
     {
-        for (const auto& [page, old] : g_changed)
+        for (size_t i = g_changed_in_turn.size(); i--;)
         {
+            const uint32_t page = g_changed_in_turn[i];
             DWORD before;
-            std::memcpy(GuestMemory::Base() + page, old.data(), kPage);
+            std::memcpy(GuestMemory::Base() + page, g_changed.at(page).data(), kPage);
             VirtualProtect(GuestMemory::Base() + page, kPage, PAGE_READONLY, &before);
         }
-        g_changed.clear();
+        g_changed.clear(), g_changed_in_turn.clear();
     }
 
     void Unmapped(PPCContext& ctx, uint8_t*)
@@ -865,6 +877,10 @@ namespace
                 RunAreas(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "water")
                 RunWaters(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "meetings") && mine())
+                RunMeetings(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "menu-water") && mine())
+                RunMenuWater(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "world-frames")
                 RunWorldFrames(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "seldom-turns") && mine())
@@ -2357,7 +2373,7 @@ namespace
                 DWORD before;
                 VirtualProtect(GuestMemory::Base() + page, kPage, PAGE_READONLY, &before);
             }
-            g_changed.clear();
+            g_changed.clear(), g_changed_in_turn.clear();
             m_guest_name_index.clear();
             m_names_arena = std::exchange(g_arena, before_that);
         }
@@ -6749,6 +6765,8 @@ namespace
 #include "clouds_parity.inl"
 #include "sign_in_parity.inl"
 #include "frame_parity.inl"
+#include "meetings_parity.inl"
+#include "menu_water_parity.inl"
 #include "mind_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
@@ -15584,8 +15602,20 @@ namespace
         void Protect()
         {
             DWORD before;
+            const auto protect = [&](uint64_t address, uint32_t size) { VirtualProtect(GuestMemory::Base() + (address & ~uint64_t(kPage - 1)), size + (address & (kPage - 1)), PAGE_READONLY, &before); };
             for (const auto& [address, size] : m_blocks)
-                VirtualProtect(GuestMemory::Base() + (address & ~(kPage - 1)), size + (address & (kPage - 1)), PAGE_READONLY, &before);
+            {
+                protect(address, size);
+                // Physical memory can be written through three views, the last of which begins a page further on (guest_memory.cpp)
+                if (address < 0xA0000000)
+                    continue;
+                const uint64_t at = (address & 0x1FFFFFFF) + (address >= 0xE0000000 ? kPage : 0);
+                protect(0xA0000000 + at, size), protect(0xC0000000 + at, size);
+                if (at)
+                    protect(0xE0000000 + at - kPage, size);
+                else if (size > kPage)
+                    protect(0xE0000000, size - kPage);
+            }
         }
 
     public:

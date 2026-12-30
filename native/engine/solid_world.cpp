@@ -6,6 +6,7 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -220,6 +221,33 @@ namespace Native
 
     struct SolidWorld::Inside
     {
+        // Notes who touches whom. Everything runs in one thread (JobSystemSingleThreaded).
+        struct Listener final : JPH::ContactListener
+        {
+            std::vector<SolidContact> found;
+            float step = 0.0f; // seconds
+
+            void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& where, JPH::ContactSettings&) override { Note(a, b, where); }
+            void OnContactPersisted(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& where, JPH::ContactSettings&) override { Note(a, b, where); }
+            void Note(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& where)
+            {
+                SolidContact one{ uint32_t(a.GetUserData()), uint32_t(b.GetUserData()), {}, Out(where.mWorldSpaceNormal * -kMetres), where.mPenetrationDepth * kUnits };
+                bool meets = false;
+                for (JPH::uint i = 0; i < where.mRelativeContactPointsOn1.size(); i++)
+                {
+                    const JPH::RVec3 place = 0.5f * (where.GetWorldSpaceContactPointOn1(i) + where.GetWorldSpaceContactPointOn2(i));
+                    // Jolt also tells of those that are only near each other: they count if they meet before the step is over
+                    meets = meets || where.mPenetrationDepth + (a.GetPointVelocity(place) - b.GetPointVelocity(place)).Dot(where.mWorldSpaceNormal) * step > 0.0f;
+                    one.places.push_back(Out(place));
+                }
+                if (!meets)
+                    return;
+                if (one.first > one.second)
+                    std::swap(one.first, one.second), one.normal = { -one.normal.x, -one.normal.y, -one.normal.z };
+                found.push_back(std::move(one));
+            }
+        };
+
         struct Body
         {
             JPH::BodyID id;
@@ -237,6 +265,7 @@ namespace Native
         Kinds kinds;
         JPH::Ref<Families> families = new Families;
         JPH::PhysicsSystem system;
+        Listener listener;
         std::unordered_map<Id, Body> bodies;
         struct Joint
         {
@@ -263,6 +292,7 @@ namespace Native
         Inside::Prepare();
         m_inside = std::make_unique<Inside>();
         m_inside->system.Init(kMostBodies, 0, kMostPairs, kMostContacts, m_inside->kinds, m_inside->kinds, m_inside->kinds);
+        m_inside->system.SetContactListener(&m_inside->listener);
     }
     SolidWorld::~SolidWorld()
     {
@@ -345,6 +375,7 @@ namespace Native
         settings.mIsSensor = body.ghost;
         settings.mMotionQuality = body.fast ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
         settings.mCollisionGroup = JPH::CollisionGroup(m_inside->families, body.family, body.member);
+        settings.mUserData = m_inside->last + 1;
         if (free)
             settings.mLinearVelocity = In(body.velocity), settings.mAngularVelocity = { body.spin.x, body.spin.y, body.spin.z };
         if (!still)
@@ -507,6 +538,31 @@ namespace Native
         else
             m_inside->Bodies().AddImpulse(body, In(impulse));
     }
+    void SolidWorld::PushOn(Id id, const Vector& newtons, const Vector& place)
+    {
+        if (IsFree(id))
+            m_inside->Bodies().AddForce(m_inside->Find(id).id, JPH::Vec3(newtons.x, newtons.y, newtons.z), In(place));
+    }
+    std::pair<Vector, Vector> SolidWorld::ForcesOn(Id id) const
+    {
+        const JPH::Body* const body = IsFree(id) ? m_inside->system.GetBodyLockInterfaceNoLock().TryGetBody(m_inside->Find(id).id) : nullptr;
+        if (!body)
+            return {};
+        const JPH::Vec3 force = body->GetAccumulatedForce(), turn = body->GetAccumulatedTorque();
+        return { { force.GetX(), force.GetY(), force.GetZ() }, { turn.GetX(), turn.GetY(), turn.GetZ() } };
+    }
+    Vector SolidWorld::SpeedAt(Id id, const Vector& place) const
+    {
+        const Vector v = VelocityOf(id), spin = SpinOf(id), centre = CentreOf(id), to{ place.x - centre.x, place.y - centre.y, place.z - centre.z };
+        return { v.x + spin.y * to.z - spin.z * to.y, v.y + spin.z * to.x - spin.x * to.z, v.z + spin.x * to.y - spin.y * to.x };
+    }
+    std::vector<SolidContact> SolidWorld::TakeContacts()
+    {
+        std::vector<SolidContact> found = std::exchange(m_inside->listener.found, {});
+        std::ranges::stable_sort(found, {}, [](const SolidContact& one) { return std::pair(one.first, one.second); });
+        return found;
+    }
+
     SolidWorld::Id SolidWorld::Join(Id first, Id second, const SolidJoint& joint)
     {
         using Settings = JPH::SixDOFConstraintSettings;
@@ -671,6 +727,7 @@ namespace Native
                 m_inside->Bodies().GetLinearAndAngularVelocity(body.id, body.led, body.turned);
             }
         }
+        m_inside->listener.found.clear(), m_inside->listener.step = steps.seconds;
         m_inside->system.Update(whole, steps.count, &m_inside->memory, &m_inside->jobs);
         for (auto& [id, body] : m_inside->bodies)
             if (body.goal) // it is there, and stops

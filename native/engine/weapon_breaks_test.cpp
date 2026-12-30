@@ -4,6 +4,7 @@
 #include "things_people.h"
 
 #include "bone_meshes.h"
+#include "meetings.h"
 #include "solid_bodies.h"
 #include "solid_world.h"
 #include "statistics.h"
@@ -270,6 +271,76 @@ namespace
             Inside(machine, spec_of(*f.axe), u"m_30Melee").Get<bool>(u"m_Stuck") = false;
             count(*Inside(machine, spec_of(*f.axe), u"m_10Basic").Get<ScriptObject*>(u"m_Definition"), u"m_Durability") = 0;
             Expect(!stuck && !wears(f) && real(*f.axe, u"m_Durability") == 5, "nor if it gets stuck or lasts for ever");
+        }
+
+        auto at_first(ScriptObject& o) -> ScriptObject* { return slot_of(o, u"Components"); }
+
+        // What has been thrown meets something
+        void Thrown()
+        {
+            Fighter f = fighter();
+            Person& p = f.p();
+            Persons::ClassObject(machine, program.Find(u"SHGame.SHPickupSaveData"));
+            ScriptObject &man = *p.person, &axe = *f.axe, &mesh = *in(axe, u"m_Mesh"), &harm = *kind(u"SHGame.SHDamageType"), &definition = *Inside(machine, spec_of(axe), u"m_10Basic").Get<ScriptObject*>(u"m_Definition");
+            const auto kept = born();
+            ScriptObject& other = thing(p, u"SHGame.SHPlayerPawn", { 200, 0, 42 }, 20, 40);
+            yes(other, u"CanBeInjured") = true;
+            Inside(machine, definition, u"m_XThrow").Get<int32_t>(u"m_HitDamage") = 20, Inside(machine, definition, u"m_XThrow").Get<int32_t>(u"m_WearOut") = 5;
+            Inside(machine, spec_of(axe), u"m_30Throw").Get<float>(u"m_DamageCoef") = 1.5f, Inside(machine, spec_of(axe), u"m_30Throw").Get<ScriptObject*>(u"m_DamageType") = &harm;
+            const auto flies = [&]() -> ScriptObject& {
+                ScriptObject& pickup = make(u"SHGame.SHPickup");
+                byte(pickup, u"m_State") = 2, in(pickup, u"m_Creater") = &man, in(pickup, u"m_Item") = &axe, in(pickup, u"CollisionComponent") = &mesh, vector(pickup, u"Velocity") = { 300, 0, 0 };
+                Inside(machine, mesh, u"RBCollideWithChannels").Get<bool>(u"Pawn") = true, p.state.levels[0].actors.push_back(&pickup);
+                return pickup;
+            };
+            const auto meets = [&](ScriptObject& pickup, const SolidSide& what, const Vector& place, const Vector& normal = { -1, 0, 0 }) {
+                HearMeeting(machine, p.state, pickup, { &pickup, &mesh, 0 }, what, std::array{ SolidTouch{ place, normal, 0, { Vector{ 300, 0, 0 }, Vector{} }, {} } });
+            };
+            real(axe, u"m_Durability") = 30, vector(man, u"Location").x = 500; // on the other side, so that no marks are left
+            {
+                ScriptObject &one = flies(), &wall = thing(p, u"SHGame.Vase", { 200, 0, 42 }, 5, 30);
+                meets(one, { &wall, in(wall, u"CollisionComponent"), 0 }, { 195, 0, 42 });
+                Expect(byte(one, u"m_State") == 3 && !Inside(machine, mesh, u"RBCollideWithChannels").Get<bool>(u"Pawn"), "what was thrown only falls after it has met something");
+                Expect(real(axe, u"m_Durability") == 25 && !yes(one, u"bDeleteMe"), "it wears off");
+                Expect(list(one, u"Timers").count == 1 && timer(one, 0).Get<ScriptName>(u"FuncName") == name(u"DisableCCD") && timer(one, 0).Get<float>(u"Rate") == 2 && !timer(one, 0).Get<bool>(u"bLoop"), "and is no longer looked after so closely");
+                Expect(count(wall, u"Damage") == 30 && in(wall, u"Kind") == &harm && in(wall, u"Causer") == &man && vector(wall, u"Speed") == Vector{ 300, 0, 0 } && Near(vector(wall, u"Place"), { 195, 0, 42 }, 4.5f), "it hurts what it meets");
+                blocks(wall, false), yes(wall, u"bCollideActors") = false;
+                count(wall, u"Damage") = 0;
+                meets(flies(), { &wall, nullptr, 0 }, { 195, 0, 42 }, { 1, 0, 0 });
+                Expect(count(wall, u"Damage") == 30 && real(axe, u"m_Durability") == 20, "whichever way the normal points");
+            }
+            {
+                in(*p.info, u"MyEmitterPool") = nullptr;
+                ScriptObject &far = thing(p, u"SHGame.Vase", { 200, 400, 42 }, 5, 30), &one = flies();
+                meets(one, { &far, in(far, u"CollisionComponent"), 0 }, { 100, 0, 42 });
+                Expect(count(far, u"Damage") == 30 && vector(far, u"Place") == Vector{ 100, 0, 42 }, "also if it is not found there");
+                Expect(fails([&] { meets(flies(), {}, { 100, 0, 42 }); }, "that it needs"), "something must be there");
+                ScriptObject& part_of_level = make(u"Engine.PrimitiveComponent");
+                in(part_of_level, u"PhysMaterialOverride") = &make(u"Engine.PhysicalMaterial"), meets(flies(), { nullptr, &part_of_level, 0 }, { 195, 0, 42 });
+                Expect(real(axe, u"m_Durability") == 10, "the level itself is enough");
+                in(far, u"CollisionComponent") = nullptr, count(far, u"Damage") = 0, meets(flies(), { &far, at_first(far), 0 }, { 195, 400, 42 });
+                Expect(count(far, u"Damage") == 30, "or it is made of several");
+            }
+            {
+                // A person, and the end of the weapon
+                Person them;
+                them.person = &other;
+                ScriptObject& ears = told_of_harm(them);
+                real(axe, u"m_Durability") = 5, falls.clear();
+                ScriptObject& one = flies();
+                meets(one, { &other, in(other, u"CollisionComponent"), 0 }, { 180, 0, 42 });
+                const bool heard = list(ears, u"m_OtherRequests").count == 1;
+                Expect(heard && harm_in(ears, 0).Get<int32_t>(u"m_Damage") == 30 && harm_in(ears, 0).Get<uint8_t>(u"m_OriginalAttackType") == 2 && harm_in(ears, 0).Get<ScriptObject*>(u"m_Instigator") == &man, "people are hurt");
+                Expect(yes(one, u"bDeleteMe") && falls.empty(), "and a weapon that breaks is gone");
+
+                const auto skin = &shape_with({});
+                leaves(f, complete(u"handle", *skin));
+                real(axe, u"m_Durability") = 5, falls.clear();
+                ScriptObject& next = flies();
+                vector(next, u"AngularVelocity") = { 1, 2, 3 };
+                meets(next, { &other, in(other, u"CollisionComponent"), 0 }, { 180, 0, 42 });
+                Expect(yes(next, u"bDeleteMe") && falls.size() == 1 && Near(falls[0].spin, { 0.3f, 0.6f, 0.9f }, 1e-4f) && Near(falls[0].velocity, { 90, 0, 0 }, 0.01f), "what is left of it falls on, slower");
+            }
         }
 
         void Items()
@@ -551,7 +622,7 @@ namespace
 
         void Run()
         {
-            FirstThings(), Making(), Parts(), Items(), PlaceHears(), Counting(), InHand(), Begins();
+            FirstThings(), Making(), Parts(), Thrown(), Items(), PlaceHears(), Counting(), InHand(), Begins();
             try // without the library for solid bodies
             {
                 Solid();

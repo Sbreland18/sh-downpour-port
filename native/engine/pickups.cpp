@@ -159,11 +159,6 @@ namespace Native
 
         // ---- The pickup ----
 
-        bool IsSaved(ScriptMachine& m, ScriptObject& item)
-        {
-            const int32_t flags = Field<int32_t>(m, item, u"m_Flags");
-            return (flags & 8) && ((flags & 1) || !(flags & 16));
-        }
         // Where the saves know of it; their number if they do not
         int32_t PlaceInSaves(ScriptMachine& m, ScriptObject& saves, const ScriptObject* what, const ScriptObject* kind)
         {
@@ -323,6 +318,12 @@ namespace Native
         return false;
     }
 
+    bool IsKeptInSaves(ScriptMachine& m, ScriptObject& item)
+    {
+        const int32_t flags = Field<int32_t>(m, item, u"m_Flags");
+        return (flags & 8) && ((flags & 1) || !(flags & 16));
+    }
+
     ScriptObject* LayOut(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject& item, const Vector& at, const Rotator& turned, bool anywhere, float far_away)
     {
         ScriptObject* const made = MakeActor(m, state, Persons::ClassObject(m, m.Program().Find(kPickup)), nullptr, {}, at, turned, nullptr, anywhere, nullptr);
@@ -354,7 +355,7 @@ namespace Native
                 AppendNew(m, *state.entities, list, &pickup), Field<float>(m, *state.entities, u"m_TimeToUpdate") = 0.0f;
         if (state.touched)
             MayGlow(m, state, *state.touched, pickup, std::array{ &mesh });
-        if (IsSaved(m, item))
+        if (IsKeptInSaves(m, item))
             KeepInSaves(m, state, pickup, u"SHGame.SHPickupSaveData");
         if (state.animations)
             HoldAnimations(m, state, IdOf(m, item), 0);
@@ -398,7 +399,7 @@ namespace Native
         if (state.touched)
             NeverGlow(m, state, *state.touched, pickup);
         ScriptObject& item = Part(m, pickup, u"m_Item");
-        if (state.saves && IsSaved(m, item))
+        if (state.saves && IsKeptInSaves(m, item))
             RemoveFromSaves(m, *state.saves, &pickup, Persons::ClassObject(m, m.Program().Find(u"SHGame.SHPickupSaveData")));
         if (state.animations)
             LetGoOfAnimations(m, state, IdOf(m, item));

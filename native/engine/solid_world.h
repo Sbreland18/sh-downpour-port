@@ -98,6 +98,15 @@ namespace Native
         float most = 0;                         // force in newtons, or as much around the axis
     };
 
+    // Two bodies that touched in the last step, once for each side of them that did
+    struct SolidContact
+    {
+        uint32_t first = 0, second = 0;
+        std::vector<Vector> places;
+        Vector normal;   // from the second to the first
+        float depth = 0; // how far they were in each other; less than nothing if they were only about to meet
+    };
+
     class SolidWorld
     {
     public:
@@ -138,6 +147,9 @@ namespace Native
         void SetVelocity(Id id, const Vector& velocity, const Vector& spin);
         // A sudden push, in mass times speed; at a place in the world or on the centre of mass.
         void Push(Id id, const Vector& impulse, const std::optional<Vector>& place = {});
+        void PushOn(Id id, const Vector& newtons, const Vector& place); // all through the next step
+        std::pair<Vector, Vector> ForcesOn(Id id) const; // in newtons, and how they turn it around its centre of mass, in newton metres
+        Vector SpeedAt(Id id, const Vector& place) const;               // how fast the part of it moves that is there
 
         // Two bodies that are held together, also if the game leads one or both; 0 is the world itself. A joint ends with either body.
         Id Join(Id first, Id second, const SolidJoint& joint);
@@ -157,6 +169,7 @@ namespace Native
         void SetGravity(const Vector& gravity);
         // Time passes, in steps of at most `longest` seconds and at most `most` of them.
         void Step(float seconds, float longest, int32_t most);
+        std::vector<SolidContact> TakeContacts(); // what has touched since they were last taken, in the last step; in order
 
     private:
         struct Inside;

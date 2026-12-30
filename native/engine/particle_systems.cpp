@@ -1015,6 +1015,8 @@ namespace Native
         }
     }
 
+    void SetEffectNumber(ScriptMachine& m, ScriptObject& c, ScriptName name, float value) { Tell(m, c, name, EffectParameter::Kind::Number, u"Scalar", value); }
+
     void SetEffectActive(ScriptMachine& m, EngineState& state, ScriptObject& c, bool yes)
     {
         const bool runs = Flag(m, c, u"bIsActive") && !Flag(m, c, u"bWasDeactivated") && !Flag(m, c, u"bWasCompleted");
@@ -1064,7 +1066,7 @@ namespace Native
         effect(u"GetEditorLODLevel", [](EngineState&, NativeCall& call) { call.Return(Field<int32_t>(call.machine, *call.self, u"EditorLODLevel")); });             // 82561770
 
         using Kind = EffectParameter::Kind;
-        effect(u"SetFloatParameter", [](EngineState&, NativeCall& call) { Tell(call.machine, *call.self, call.Get<ScriptName>(0), Kind::Number, u"Scalar", call.Get<float>(1)); });             // 82561788
+        effect(u"SetFloatParameter", [](EngineState&, NativeCall& call) { SetEffectNumber(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<float>(1)); });             // 82561788
         effect(u"SetVectorParameter", [](EngineState&, NativeCall& call) { Tell(call.machine, *call.self, call.Get<ScriptName>(0), Kind::Vector, u"Vector", call.Get<Vector>(1)); });           // 82561838
         effect(u"SetColorParameter", [](EngineState&, NativeCall& call) { Tell(call.machine, *call.self, call.Get<ScriptName>(0), Kind::Colour, u"Color", call.Get<std::array<uint8_t, 4>>(1)); }); // 825618E0
         effect(u"SetActorParameter", [](EngineState&, NativeCall& call) { Tell(call.machine, *call.self, call.Get<ScriptName>(0), Kind::Actor, u"Actor", call.Get<ScriptObject*>(1)); });       // 82561980

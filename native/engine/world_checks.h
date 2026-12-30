@@ -73,6 +73,8 @@ namespace Native
 
     // One component alone. False if the line passes it.
     bool ComponentLine(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit);
+    bool ActorLine(ScriptMachine& m, const EngineState& state, ScriptObject& actor, const Vector& start, const Vector& end, const Vector& extent, uint32_t flags, LineHit& hit); // 824AB6D0: the first of its components that it meets
+    ScriptObject* MaterialOfMesh(ScriptMachine& m, const EngineState& state, ScriptObject& component, int32_t part); // function 632 of an Engine.StaticMeshComponent: 82745858
     // Whether a box touches a component. `hit` gets the place where it would not, the direction to there and what it touches.
     bool ComponentOverlaps(ScriptMachine& m, const EngineState& state, ScriptObject& component, const Vector& centre, const Vector& extent, uint32_t flags, LineHit* hit = nullptr);
 

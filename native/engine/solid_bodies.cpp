@@ -706,6 +706,18 @@ namespace Native
         throw NotWritten("a solid body from before");
     }
 
+    ScriptObject* FirstBody(ScriptMachine& m, ScriptObject& c)
+    {
+        const auto there = [&](ScriptObject* one) { return one && Handle(m, *one) ? one : nullptr; };
+        if (!Is(m, c, u"Engine.SkeletalMeshComponent"))
+            return there(m.Use(Field<ScriptObject*>(m, c, u"BodyInstance")));
+        if (Field<int32_t>(m, c, u"bUseSingleBodyPhysics"))
+            return there(m.Use(Field<ScriptObject*>(m, c, u"BodyInstance")));
+        ScriptObject* const all = m.Use(Field<ScriptObject*>(m, c, u"PhysicsAssetInstance"));
+        const int32_t root = all ? Field<int32_t>(m, *all, u"RootBodyIndex") : -1;
+        return root >= 0 && root < Field<ScriptArray>(m, *all, u"Bodies").count ? there(m.Use(ObjectAt(Field<ScriptArray>(m, *all, u"Bodies"), root))) : nullptr;
+    }
+
     // Function 636
     static void BeginBones(ScriptMachine& m, EngineState& state, ScriptObject& c, bool led)
     {

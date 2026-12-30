@@ -3,6 +3,7 @@
 #include "components.h"
 #include "graded_sounds.h"
 #include "map_marks.h"
+#include "menu_water.h"
 #include "newcomers.h"
 #include "pickups.h"
 #include "scalar_math.h"
@@ -737,6 +738,8 @@ namespace Native
         m.StartStates(actor); // 8236C428, which also notes in the object's flags that there is a state
         Inside(m, actor, u"ObjectFlags").Get<uint32_t>(u"A") |= 1u << 25;
         NameCollisionType(m, actor);
+        if (Is(m, actor, u"SHGame.SHVolumetricActor")) // function 388, 82C50998
+            PaintShaft(m, state, actor);
         if (newcomer)
             CountNewcomer(m, state, actor);
         if (begun) // 825FC958
@@ -781,6 +784,8 @@ namespace Native
                 if (!Field<ScriptObject*>(m, actor, u"Base") && Field<bool>(m, actor, u"bCollideWorld") && Field<bool>(m, actor, u"bShouldBaseAtStartup") && (physics == 0 || physics == 5))
                     FindBase(m, state, actor);
             }
+            if (!gone() && Is(m, actor, u"SHGame.SHVolumetricActor")) // function 488, 82C509D0
+                PaintShaft(m, state, actor);
             if (Is(m, actor, u"SHGame.SHDynamicSoundBase")) // function 488, 82C69580
                 BeginDynamicSound(m, state, actor);
             if (newcomer)

@@ -13,6 +13,8 @@ add_library(DownpourNative STATIC
     engine/actor_tick.cpp
     engine/special_ticks.cpp
     engine/water.cpp
+    engine/meetings.cpp
+    engine/menu_water.cpp
     engine/films.cpp
     engine/input_rules.cpp
     engine/input_sets.cpp
@@ -336,6 +338,10 @@ add_test(NAME native_faces COMMAND NativeFacesTest)
 add_executable(NativeFaceMeshesTest engine/face_meshes_test.cpp)
 target_link_libraries(NativeFaceMeshesTest PRIVATE DownpourNative)
 add_test(NAME native_face_meshes COMMAND NativeFaceMeshesTest)
+add_executable(NativeMenuWaterTest engine/menu_water_test.cpp)
+target_link_libraries(NativeMenuWaterTest PRIVATE DownpourNative)
+add_test(NAME native_menu_water COMMAND NativeMenuWaterTest)
+set_tests_properties(native_menu_water PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(NativeSlidesTest engine/slides_test.cpp)
 target_link_libraries(NativeSlidesTest PRIVATE DownpourNative)
 add_test(NAME native_slides COMMAND NativeSlidesTest)
@@ -359,6 +365,10 @@ add_test(NAME native_game_steps COMMAND NativeGameStepsTest)
 add_executable(NativePickupsTest engine/pickups_test.cpp)
 target_link_libraries(NativePickupsTest PRIVATE DownpourNative)
 add_test(NAME native_pickups COMMAND NativePickupsTest)
+add_executable(NativeMeetingsTest engine/meetings_test.cpp)
+target_link_libraries(NativeMeetingsTest PRIVATE DownpourNative)
+add_test(NAME native_meetings COMMAND NativeMeetingsTest)
+set_tests_properties(native_meetings PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(NativePickupPlacesTest engine/pickup_places_test.cpp)
 target_link_libraries(NativePickupPlacesTest PRIVATE DownpourNative)
 add_test(NAME native_pickup_places COMMAND NativePickupPlacesTest)

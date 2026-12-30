@@ -4,6 +4,7 @@
 #include "input_rules.h"
 #include "level_areas.h"
 #include "light_environments.h"
+#include "meetings.h"
 #include "particles.h"
 #include "reach.h"
 #include "sequences.h"
@@ -172,6 +173,12 @@ namespace Native
             TickGroup(m, state, TickTurn::Before, seconds);
             StepBodies(m, state, seconds);
             TickGroup(m, state, TickTurn::During, seconds);
+            {
+                std::vector<Meeting> meetings;
+                std::vector<Shove> shoves;
+                FindMeetings(m, state, meetings, shoves);
+                TellOfMeetings(m, state, meetings, shoves);
+            }
             TickGroup(m, state, TickTurn::AfterBodies, seconds);
         }
         else

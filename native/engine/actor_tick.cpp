@@ -3,6 +3,7 @@
 #include "components.h"
 #include "gadgets.h"
 #include "marks.h"
+#include "menu_water.h"
 #include "particles.h"
 #include "doors.h"
 #include "films.h"
@@ -489,7 +490,7 @@ namespace Native
         Refuse(m, actor,
                { u"Engine.RB_Thruster", u"GameFramework.GameCrowdAgent", u"IpDrv.InternetLink", u"SHGame.SHPointLightSpawnable",
                  u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSunActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume",
-                 u"SHGame.SHMenuFluidSurfaceActor", u"SHGame.SHVolumetricActor", u"SHGame.SHFlamableActorBase", u"SHGame.SHFlamableActor" },
+                 u"SHGame.SHFlamableActorBase", u"SHGame.SHFlamableActor" },
                "the tick of a class");
         if (Is(m, actor, u"Engine.Controller"))
         {
@@ -507,6 +508,14 @@ namespace Native
         if (Is(m, actor, u"SHGame.SHSceneRainActor"))
         {
             TickRain(m, state, actor, seconds);
+            return true;
+        }
+        if (Is(m, actor, u"SHGame.SHMenuFluidSurfaceActor"))
+            return TickMenuWater(m, state, actor, seconds);
+        if (Is(m, actor, u"SHGame.SHVolumetricActor")) // 82C50908
+        {
+            TickAsActor(m, state, actor, seconds);
+            PaintShaft(m, state, actor);
             return true;
         }
         if (Is(m, actor, u"SHGame.PlayerSkeletalMeshActor"))
