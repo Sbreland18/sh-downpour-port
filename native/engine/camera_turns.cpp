@@ -17,6 +17,30 @@ namespace Native
 {
     using namespace Steps;
 
+    bool LookAlong(Matrix& to, const Vector& way, const Vector& origin)
+    {
+        constexpr double kHardly = 0x1.5798ee2308c3ap-27; // 1e-8
+        const float square = MulAdd(way.z, way.z, MulAdd(way.x, way.x, way.y * way.y));
+        if (!(square > kHardly))
+            return false;
+        const float by = 1.0f / std::sqrt(square);
+        const float x = way.x * by, y = by * way.y, z = by * way.z;
+        float side = -y, up = x;
+        if (const float flat = MulAdd(side, side, x * x); flat > kHardly)
+        {
+            const float level = 1.0f / std::sqrt(flat);
+            side = side * level;
+            up = x * level;
+        }
+        else
+            side = 1.0f, up = 0.0f;
+        to.m[0] = { x, y, z, 0.0f };
+        to.m[1] = { side, up, 0.0f, 0.0f };
+        to.m[2] = { MulSub(y, 0.0f, z * up), MulSub(z, side, x * 0.0f), MulSub(up, x, side * y), 0.0f };
+        to.m[3] = { origin.x, origin.y, origin.z, 1.0f };
+        return true;
+    }
+
     Vector AlongArc(const Vector& from, const Vector& to, float part)
     {
         const float likeness = MulAdd(to.z, from.z, MulAdd(from.x, to.x, from.y * to.y));

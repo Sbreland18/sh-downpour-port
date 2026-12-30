@@ -24,6 +24,7 @@
             for (uint32_t round = 0; round < m_rounds; round++)
             {
                 m_shown = bad >= 3 ? m_show : 0, g_running = "areas", g_arena = kArena;
+                m_engine.memories = Memories();
                 m_random.seed(round);
                 std::vector<Put> puts;
                 const auto set = [&](ScriptObject& o, const char16_t* name) {
@@ -104,6 +105,34 @@
             Report("areas", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
+        // What hangs on a mesh whose bones are where its bodies are, is lit there or measures them: as far apart as they are.
+        void LedToo(ScriptObject& mesh, float apart, bool lies)
+        {
+            for (ScriptObject* const place : m_live[m_program.Find(u"SHGame.SHSocketRTimeData")])
+                if (lies)
+                    m_led[place] = apart;
+            ScriptObject* const body = Native::Field<ScriptObject*>(m_machine, mesh, u"Owner");
+            const auto is = [&](ScriptObject& o, const char16_t* cls) { return m_program.IsA(o.type->id, m_program.Find(cls)); };
+            for (const auto& [address, o] : m_by_address)
+            {
+                if (!body || !o->type || !(is(*o, u"Engine.PrimitiveComponent") || is(*o, u"Engine.LightComponent") || is(*o, u"Engine.LightEnvironmentComponent") || is(*o, u"Engine.SkelControlBase") || is(*o, u"SHGame.SHPawnDamageModel") || is(*o, u"SHGame.AnimStateSlide")))
+                    continue;
+                ScriptObject* whose = o;
+                while (whose && whose->type && !is(*whose, u"Engine.Actor"))
+                {
+                    ScriptObject* const owner = is(*whose, u"Engine.ActorComponent") ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(whose), u"Owner") : nullptr;
+                    whose = owner ? owner : Native::Field<ScriptObject*>(m_machine, *m_machine.Use(whose), u"Outer");
+                }
+                if (!whose || !whose->type)
+                    continue;
+                bool there = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(whose), u"Instigator") == body;
+                for (ScriptObject* on = whose; on && !there; on = Native::Field<ScriptObject*>(m_machine, *m_machine.Use(on), u"Base"))
+                    there = on == body;
+                if (there)
+                    m_led.try_emplace(o, apart);
+            }
+        }
+
         // Whole frames, with a few of the actors: the clocks, the level scripts, the five groups, the players' keys and cameras, and what is put in order.
         void RunWorldFrames(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
@@ -125,6 +154,7 @@
             for (uint32_t round = g_from; round < g_from + m_rounds; round++)
             {
                 m_shown = bad >= 3 ? m_show : 0, g_running = "world-frames", g_arena = kArena;
+                m_engine.memories = Memories();
                 m_random.seed(round);
                 std::vector<Put> puts;
                 const auto set = [&](ScriptObject& o, const char16_t* name) {
@@ -164,13 +194,19 @@
                 const float unclean = Pick(4) ? float(Pick(30)) : 1000.0f;
                 const uint32_t frames = with_players ? 1 : 1 + Pick(3), seen = std::min(Read32(kLights + 20), uint32_t(Pick(50)));
                 waited += waits;
-                for (ScriptObject* const mesh : m_live[m_program.Find(u"Engine.SkeletalMeshComponent")]) // PhysX and Jolt are a rounding apart far from the middle of the world, as for `frame:`
-                    if (mesh && Native::Field<ScriptObject*>(m_machine, *m_machine.Use(mesh), u"PhysicsAssetInstance") && Native::Field<float>(m_machine, *mesh, u"PhysicsWeight") > 0.0f)
-                    {
-                        m_led[mesh] = 5e-3f, m_led_time = 0.25f * std::clamp(seconds * dilation, 0.0005f, 0.4f);
-                        for (ScriptObject* const place : m_live[m_program.Find(u"SHGame.SHSocketRTimeData")])
-                            m_led[place] = 5e-3f;
-                    }
+                // PhysX and Jolt are a rounding apart far from the middle of the world, as for `frame:`. That shows in meshes that lie or fall as their bodies do, in those of
+                // which a few bones are always where their bodies are, and in what hangs on them or is lit there; the bodies themselves may be 0.02 apart
+                for (ScriptObject* const mesh : m_live[m_program.Find(u"Engine.SkeletalMeshComponent")])
+                {
+                    if (!mesh || !Native::Field<ScriptObject*>(m_machine, *m_machine.Use(mesh), u"PhysicsAssetInstance"))
+                        continue;
+                    const bool lies = Native::Field<float>(m_machine, *mesh, u"PhysicsWeight") > 0.0f;
+                    if (!lies && !Native::Field<bool>(m_machine, *mesh, u"bEnableFullAnimWeightBodies"))
+                        continue;
+                    const float apart = lies ? 5e-3f : 1e-2f;
+                    m_led.try_emplace(mesh, apart), m_led_time = 0.25f * std::clamp(seconds * dilation, 0.0005f, 0.4f);
+                    LedToo(*mesh, apart, lies);
+                }
                 std::vector<int> cleaned;
                 const auto native = [&] {
                     PutNatively(puts);

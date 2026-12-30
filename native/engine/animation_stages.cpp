@@ -507,6 +507,15 @@ namespace Native
         return nullptr;
     }
 
+    std::optional<BoneAtom> StoredBone(ScriptMachine& m, ScriptObject& stage, ScriptName bone)
+    {
+        const ScriptArray& kept = Field<ScriptArray>(m, stage, u"BonesToStore");
+        for (int32_t i = 0; i < kept.count; i++)
+            if (const Members one = InList(m, stage, u"BonesToStore", kept, i); one.Get<ScriptName>(u"BoneName") == bone)
+                return one.Get<BoneAtom>(u"BoneAtom");
+        return std::nullopt;
+    }
+
     ScriptObject* AnyBranchNamed(ScriptMachine& m, ScriptObject& mesh, ScriptName name)
     {
         for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))

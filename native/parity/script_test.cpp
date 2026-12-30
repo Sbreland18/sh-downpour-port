@@ -779,6 +779,8 @@ namespace
                 RunTicks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "pose") && mine())
                 RunPoses(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "controls") && mine())
+                RunControls(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "start") && mine())
                 RunStarts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "copy") && mine())
@@ -1204,12 +1206,12 @@ namespace
             return s;
         }
         // What is different, if anything
-        static std::string SurroundingsDifference(const Native::Surroundings& a, const Native::Surroundings& b)
+        static std::string SurroundingsDifference(const Native::Surroundings& a, const Native::Surroundings& b, float by = 0.0f) // `by`: how far apart what hangs on a solid body may be
         {
             std::string what;
             const auto say = [&](const char* name, const std::string& original, const std::string& native) { what += std::format("{} {}: original {}, native {}", what.empty() ? "" : ";", name, original, native); };
             const auto real = [&](const std::string& name, float x, float y) {
-                if (std::bit_cast<uint32_t>(x) != std::bit_cast<uint32_t>(y) && !BothNothing(x, y) && !(std::isnan(x) && std::isnan(y)))
+                if (std::bit_cast<uint32_t>(x) != std::bit_cast<uint32_t>(y) && !BothNothing(x, y) && !(std::isnan(x) && std::isnan(y)) && !(by > 0.0f && std::fabs(x - y) <= by + 2.5e-7f * std::fabs(x)))
                     say(name.c_str(), std::format("{:a}", x), std::format("{:a}", y));
             };
             const auto vector = [&](const std::string& name, const Native::Vector& x, const Native::Vector& y) { real(name + " x", x.x, y.x), real(name + " y", x.y, y.y), real(name + " z", x.z, y.z); };
@@ -1294,7 +1296,7 @@ namespace
                 const uint32_t state = Read32(m_to_guest.at(environment) + 112);
                 if (!state)
                     differ_at(Plain(environment->path) + ": surroundings on the native side only");
-                else if (const std::string what = SurroundingsDifference(SurroundingsFrom(state), native); !what.empty())
+                else if (const std::string what = SurroundingsDifference(SurroundingsFrom(state), native, m_led.contains(environment) ? m_led.at(environment) : 0.0f); !what.empty())
                     differ_at(Plain(environment->path) + ":" + what);
             }
         }
@@ -3615,6 +3617,201 @@ namespace
             Report("poses", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
             RunKeys(functions, compared, untested, wrong, runs, abandoned, missing);
             RunNodes(functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // Bones that something moves besides the animations: every mesh in use whose tree has controls, in any pose, with the controls set in any way.
+        void RunControls(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            struct Case
+            {
+                ScriptObject* mesh;
+                std::vector<ScriptObject*> controls;
+                const Native::Skeleton* skeleton;
+            };
+            std::vector<Case> cases;
+            const auto is = [&](const ScriptObject& o, const char16_t* cls) { return m_program.IsA(o.type->id, m_program.Find(cls)); };
+            for (const auto& [address, o] : m_by_address)
+            {
+                if (!o->type || !is(*o, u"Engine.SkeletalMeshComponent") || m_world.IsClassDefault(*o) || !m_to_guest.contains(o) || m_to_guest.at(o) != address)
+                    continue;
+                const uint32_t mesh = Read32(address + 496);
+                const auto skeleton = mesh && m_to_native.contains(mesh) ? m_engine.skeletons.find(m_to_native.at(mesh)) : m_engine.skeletons.end();
+                if (skeleton == m_engine.skeletons.end() || skeleton->second.bones.empty())
+                    continue;
+                Case one{ o, {}, &skeleton->second };
+                Native::EachControl(m_machine, *m_machine.Use(o), [&](ScriptObject& control, Native::ScriptName) { one.controls.push_back(m_machine.Use(&control)); });
+                if (!one.controls.empty())
+                    cases.push_back(std::move(one));
+            }
+            uint32_t good = 0, bad = 0, left = 0;
+            std::map<std::string, uint32_t> reasons;
+            for (uint32_t i = 0; i < m_rounds && !cases.empty(); i++)
+            {
+                const uint32_t round = g_from + i;
+                m_shown = 0, g_running = "controls", g_arena = kArena;
+                m_engine.memories = Memories();
+                m_random.seed(round);
+                const Case& one = cases[Pick(uint32_t(cases.size()))];
+                ScriptObject& mesh = *one.mesh;
+                const Native::Skeleton& skeleton = *one.skeleton;
+                std::vector<Put> puts;
+                const auto put = [&](ScriptObject& to, const char16_t* name) -> std::byte* {
+                    const ObjectVariable& v = *to.type->by_name.at({ m_world.Names().Index(name), 0 });
+                    puts.push_back({ &to, &v, std::make_unique<Block>(v) });
+                    Native::CopyValue(v, puts.back().value->data, to.data + v.offset);
+                    return puts.back().value->data;
+                };
+                const auto part = [&] { return 0.1f * float(Pick(11)); };
+                const auto any = [&](float most) { return (float(Pick(20001)) / 10000.0f - 1.0f) * most; };
+                const auto way = [&](float most) { return Native::Vector{ any(most), any(most), any(most) }; };
+                const auto weight = [&] { return Pick(3) ? 1.0f : Pick(4) ? any(0.5f) + 0.5f : 0.0f; };
+                const auto bone = [&] { return Pick(6) ? skeleton.bones[Pick(uint32_t(skeleton.bones.size()))] : ScriptName{}; };
+                const auto turn = [&](float most) {
+                    const Native::Rotator r{ int32_t(any(most)), int32_t(any(most)), int32_t(any(most)) };
+                    return Native::ToQuaternion(Native::Matrix::FromRotationAndOrigin(r, {}));
+                };
+                // A stage of the mesh that has kept places of bones
+                const std::vector<ScriptName> kept{ bone(), bone(), bone() };
+                ScriptName stage;
+                if (is(mesh, u"OurGameAnim.AnimSkelMeshComponent"))
+                    if (ScriptObject* const first = Native::FirstStage(m_machine, mesh); first && m_to_guest.contains(first) && Pick(6))
+                    {
+                        stage = Native::Field<ScriptName>(m_machine, *first, u"NodeName");
+                        const ObjectVariable& element = Native::ElementOf(m_machine, *first, u"BonesToStore");
+                        ScriptArray& list = As<ScriptArray>(put(*first, u"BonesToStore"));
+                        Native::ResizeArray(element, list, int32_t(kept.size()));
+                        for (size_t k = 0; k < kept.size(); k++)
+                        {
+                            const Native::Members to(m_machine, *element.structure, list.data + k * element.element_size);
+                            to.Get<ScriptName>(u"BoneName") = kept[k], to.Get<Native::BoneAtom>(u"BoneAtom") = { turn(32768), way(80), 1.0f };
+                        }
+                    }
+                // Near where the animations have it
+                {
+                    ScriptArray& list = As<ScriptArray>(put(mesh, u"LocalAtoms"));
+                    Native::ResizeArray(Native::ElementOf(m_machine, mesh, u"LocalAtoms"), list, int32_t(skeleton.bones.size()));
+                    const float most = Pick(3) ? 4000.0f : 32768.0f;
+                    const bool in_line = Pick(8) == 0; // all that lie along one line
+                    for (size_t k = 0; k < skeleton.bones.size(); k++)
+                    {
+                        Native::BoneAtom atom = skeleton.rest[k];
+                        atom.turn = Native::OfLengthOne(Native::Turned(atom.turn, turn(most))), atom.scale = 1.0f;
+                        if (in_line && k)
+                            atom = { { 0, 0, 0, 1 }, { float(Pick(20)), 0, 0 }, 1.0f };
+                        reinterpret_cast<Native::BoneAtom*>(list.data)[k] = atom;
+                    }
+                }
+                if (Pick(4) == 0)
+                {
+                    ScriptArray& seen = As<ScriptArray>(put(mesh, u"BoneVisibility"));
+                    for (int32_t k = 0; k < seen.count; k++)
+                        reinterpret_cast<uint8_t*>(seen.data)[k] = Pick(12) != 0;
+                }
+                As<bool>(put(mesh, u"bIgnoreControllers")) = false;
+                if (is(mesh, u"SHGame.SHAnimSkelMeshComponent"))
+                    As<bool>(put(mesh, u"bDisableLookAtLimits")) = Pick(3) == 0;
+                ScriptObject* const owner = m_machine.Use(Native::Field<ScriptObject*>(m_machine, mesh, u"Owner"));
+                if (owner && m_to_guest.contains(owner) && is(*owner, u"SHGame.SHPawn"))
+                    As<Native::Vector>(put(*owner, u"AimDirection")) = Pick(6) ? way(1) : Native::Vector{};
+                const Native::Matrix world = Native::Field<Native::Matrix>(m_machine, mesh, u"LocalToWorld");
+                const Native::Vector around{ world.m[3][0], world.m[3][1], world.m[3][2] };
+                for (ScriptObject* const control : one.controls)
+                {
+                    if (!m_to_guest.contains(control))
+                        continue;
+                    ScriptObject& c = *control;
+                    const auto number = [&](const char16_t* name, float v) { As<float>(put(c, name)) = v; };
+                    const auto yes = [&](const char16_t* name, bool v) { As<bool>(put(c, name)) = v; };
+                    const auto byte = [&](const char16_t* name, uint32_t v) { As<uint8_t>(put(c, name)) = uint8_t(v); };
+                    const auto named = [&](const char16_t* name, ScriptName v) { As<ScriptName>(put(c, name)) = v; };
+                    const auto place = [&](const char16_t* name, Native::Vector v) { As<Native::Vector>(put(c, name)) = v; };
+                    number(u"ControlStrength", weight()), byte(u"BlendType", Pick(8)), number(u"AnimMetadataWeight", part());
+                    yes(u"bControlledByAnimMetada", Pick(4) == 0), yes(u"bPostPhysicsController", Pick(8) == 0), number(u"BoneScale", Pick(4) ? 1.0f : 0.5f + part());
+                    if (is(c, u"Engine.SkelControlLookAt"))
+                    {
+                        const uint32_t from = Pick(3) ? 0 : Pick(7);
+                        place(u"TargetLocation", from ? way(200) : around + way(300)), byte(u"TargetLocationSpace", from), named(u"TargetSpaceBoneName", bone());
+                        byte(u"LookAtAxis", Pick(4)), byte(u"UpAxis", Pick(4)), byte(u"AllowRotationSpace", Pick(7)), named(u"AllowRotationOtherBoneName", bone());
+                        for (const char16_t* flag : { u"bInvertLookAtAxis", u"bDefineUpAxis", u"bInvertUpAxis", u"bEnableLimit", u"bLimitBasedOnRefPose" })
+                            yes(flag, Pick(2));
+                        const bool all = Pick(2);
+                        for (const char16_t* flag : { u"bAllowRotationX", u"bAllowRotationY", u"bAllowRotationZ" })
+                            yes(flag, all || Pick(2));
+                        number(u"LookAtAlpha", weight());
+                    }
+                    if (is(c, u"SHGame.SHSkelControlLookAt"))
+                    {
+                        number(u"ControlWeight", weight());
+                        const float up = 90.0f * part(), side = 120.0f * part();
+                        number(u"MaxUpDownAngle", up), number(u"MaxLeftRightAngle", side), number(u"MaxOuterUpDownAngle", up + 60.0f * part()), number(u"MaxOuterLeftRightAngle", side + 60.0f * part());
+                        number(u"AngleInterpolationSpeed", 0.1f * part()), number(u"DeltaTime", 0.05f * part()), number(u"ActualYaw", any(120)), number(u"ActualPitch", any(90));
+                        yes(u"bOuterYawInvaded", Pick(2)), yes(u"bOuterPitchInvaded", Pick(2));
+                        number(u"InvadedAngleInterpolationTime", part()), number(u"InvadedAngleTargetWeight", float(Pick(2))), number(u"InvadedAngleWeight", part()), number(u"InvadedAngleWeightTime2Go", Pick(2) ? part() : 0.0f);
+                    }
+                    else if (is(c, u"SHGame.SHSkelControlCCDChain"))
+                    {
+                        byte(u"Mode", Pick(3)), As<int32_t>(put(c, u"NumberOfIterations")) = int32_t(Pick(5));
+                        As<Native::Rotator>(put(c, u"BoneRelativeRotation")) = { int32_t(any(32768)), int32_t(any(32768)), 0 }, place(u"BoneRelativeTranslation", Pick(4) ? way(20) : Native::Vector{});
+                        number(u"BoneWeight", weight()), yes(u"bEnableLimits", Pick(2)), yes(u"bUseStageStoredBone", Pick(2)), yes(u"bUseAimDirection", Pick(3) == 0), yes(u"bInitialized", Pick(2));
+                        place(u"TargetLocation", around + way(200)), number(u"MaxHorizontalAngle", 180.0f * part()), number(u"MaxVerticalAngle", 90.0f * part());
+                        number(u"InterpolationTime", Pick(2) ? 0.1f * part() : 0.0f), number(u"DeltaTime", 0.05f * part()), named(u"StoredBoneStageName", Pick(6) ? stage : bone()), named(u"StoredBoneName", Pick(6) ? kept[Pick(3)] : bone());
+                        const auto before = [&] {
+                            Native::Vector v = Pick(3) ? way(1) : Native::Vector{};
+                            v.Normalize();
+                            return v;
+                        };
+                        place(u"PrevToDir", before());
+                        const ObjectVariable& element = Native::ElementOf(m_machine, c, u"Bones");
+                        ScriptArray& list = As<ScriptArray>(put(c, u"Bones"));
+                        if (!list.count) // as in all of the game's own
+                        {
+                            Native::ResizeArray(element, list, int32_t(Pick(4)));
+                            for (int32_t k = 0; k < list.count; k++)
+                            {
+                                const Native::Members link(m_machine, *element.structure, list.data + size_t(k) * element.element_size);
+                                link.Get<ScriptName>(u"BoneName") = bone(), link.Get<int32_t>(u"BoneIdx") = Pick(6) ? int32_t(Pick(uint32_t(skeleton.bones.size()))) : -1;
+                            }
+                        }
+                        for (int32_t k = 0; k < list.count; k++)
+                        {
+                            const Native::Members link(m_machine, *element.structure, list.data + size_t(k) * element.element_size);
+                            link.Get<Native::Vector>(u"PrevToDir") = before(), link.Get<float>(u"BoneWeight") = weight();
+                            if (Pick(8) == 0)
+                                link.Get<ScriptName>(u"BoneName") = bone();
+                        }
+                    }
+                    else if (is(c, u"OurGameAnim.SkelControlTwoBoneIK"))
+                    {
+                        yes(u"bUseTargetRotation", Pick(2)), yes(u"bUseStageStoredBone", Pick(2)), yes(u"bCheckCollision", Pick(3) == 0);
+                        const Native::Vector off = Pick(2) ? way(10) : Native::Vector{};
+                        place(u"BoneOffset", off), place(u"TargetOffset", Pick(3) ? way(Pick(2) ? 15.0f : 100.0f) : off);
+                        named(u"StoredBoneStageName", Pick(6) ? stage : bone()), number(u"CollisionRadius", 20.0f * part()), number(u"CollisionInterpTime", 0.1f * part()), number(u"CollisionTime", part());
+                        if (const uint32_t which = Pick(8); which < 3)
+                            named(which == 0 ? u"GrandParentBoneName" : u"ParentBoneName", bone());
+                        if (Pick(2))
+                            named(u"TargetBoneName", Pick(3) ? kept[Pick(3)] : bone());
+                    }
+                }
+                const uint32_t at = m_to_guest.at(&mesh);
+                const auto native = [&] {
+                    PutNatively(puts);
+                    Native::ComposePose(m_machine, m_engine, mesh);
+                };
+                const auto original = [&]() -> uint32_t {
+                    PutInOriginal(puts);
+                    PPCContext& ctx = NewContext();
+                    ctx.r3.u64 = at, ctx.r4.u64 = 0, ctx.r5.u64 = 0;
+                    return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x8270BE00));
+                };
+                std::string why;
+                const int outcome = Both("controls", "round " + std::to_string(round), mesh, round, why, native, original, nullptr);
+                good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                if (outcome < 0)
+                    reasons[why]++;
+                if (bad > uint32_t(m_show))
+                    break;
+            }
+            Report("controls", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
         // Lines, moving boxes and boxes at rest against every mesh, or all ground, that something can run into.
@@ -10434,6 +10631,10 @@ namespace
                             Native::TickPushed(m_machine, m_engine, *deed.pushed, seconds);
                         if (deed.attack && !deed.with_bones)
                             Native::Persons::MoveByAttack(m_machine, m_engine, *deed.attack, seconds);
+                        // Somebody who begins to slide is led by their bodies from now on. Those of both sides are at the same place, but turned up to 6e-7 apart, as PhysX and Jolt round;
+                        // and 41,000 from the middle of the world, where a place has steps of 0.004, a bone's own place, which is the difference of two, can be two of them apart.
+                        if (Native::Field<ScriptObject*>(m_machine, mesh, u"PhysicsAssetInstance") && Native::Field<float>(m_machine, mesh, u"PhysicsWeight") > 0.0f)
+                            m_led.try_emplace(&mesh, 1e-2f), m_led_time = 0.25f * seconds, LedToo(mesh, 1e-2f, true);
                         return;
                     }
                     if (way == kTree)
@@ -15017,7 +15218,10 @@ namespace
                     const bool is_new = !m_before.contains(o);
                     if (m_program.IsA(o->type->id, m_program.Find(u"Engine.PrimitiveComponent")) && (Read32(m_to_guest.at(o) + 304) != 0) != m_engine.tree.Has(*o))
                         differ_at(Plain(o->path) + " in the collision tree: " + (m_engine.tree.Has(*o) ? "native only" : "original only"));
-                    const auto led = m_led.find(o);
+                    auto led = m_led.find(o);
+                    if (is_new && led == m_led.end()) // what was only now hung on something that is led
+                        if (ScriptObject* const outer = Native::Field<ScriptObject*>(m_machine, *o, u"Outer"); outer && m_program.IsA(o->type->id, m_program.Find(u"Engine.PrimitiveComponent")))
+                            led = m_led.find(outer);
                     const std::pair exactly(m_from_bodies, m_of_bodies);
                     Each(*o->type, [&](const ObjectVariable& v, uint32_t k) {
                         const std::u16string& path = PathOf(v.id);

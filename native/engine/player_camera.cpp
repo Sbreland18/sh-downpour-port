@@ -1,4 +1,6 @@
 #include "camera_parts.h"
+
+#include "aims.h"
 #include "components.h"
 #include "loading_game.h"
 #include "poses.h"
@@ -79,30 +81,6 @@ namespace Native
                 if (Counts(m, mode, At(classes, i)))
                     return scale;
             return classes.count > 0 ? 1.0f : scale; // no modes named: all of them
-        }
-
-        // 82B91E78: axes with X along `way`; false, and nothing changed, if it is nowhere
-        bool LookAlong(Matrix& to, const Vector& way, const Vector& origin)
-        {
-            const float square = MulAdd(way.z, way.z, MulAdd(way.x, way.x, way.y * way.y));
-            if (!(square > kNothing))
-                return false;
-            const float by = 1.0f / std::sqrt(square);
-            const float x = way.x * by, y = by * way.y, z = by * way.z;
-            float side = -y, up = x;
-            if (const float flat = MulAdd(side, side, x * x); flat > kNothing)
-            {
-                const float level = 1.0f / std::sqrt(flat);
-                side = side * level;
-                up = x * level;
-            }
-            else
-                side = 1.0f, up = 0.0f;
-            to.m[0] = { x, y, z, 0.0f };
-            to.m[1] = { side, up, 0.0f, 0.0f };
-            to.m[2] = { MulSub(y, 0.0f, z * up), MulSub(z, side, x * 0.0f), MulSub(up, x, side * y), 0.0f };
-            to.m[3] = { origin.x, origin.y, origin.z, 1.0f };
-            return true;
         }
 
         // Function 368: from where to where a mode looks, as the player's place sees it. 82B49C70, 82B4CD80

@@ -68,7 +68,7 @@ namespace
         t.Class("InstancedStaticMeshComponent", still, {}), t.Class("TerrainComponent", primitive, {}), t.Class("PhysXDestructibleComponent", primitive, {});
         t.Class("CylinderComponent", primitive, { Real("CollisionRadius"), Real("CollisionHeight") }), t.Class("BrushComponent", primitive, { One("Brush", root), Of("BrushAggGeom", geometry), Flag("bFluidDrain") });
         const int32_t hangs = t.Structure("Attachment", { One("Component", root) });
-        t.Class("SkeletalMeshComponent", primitive, with({ t.List("SpaceBases", "StructProperty", atom), t.List("LocalAtoms", "StructProperty", atom), t.List("RequiredBones", "ByteProperty"), Whole("FramesPhysicsAsleep"), t.List("ParentBoneMap", "IntProperty"), t.List("Attachments", "StructProperty", hangs), Whole("bUseSingleBodyPhysics") },
+        t.Class("SkeletalMeshComponent", primitive, with({ t.List("SpaceBases", "StructProperty", atom), t.List("LocalAtoms", "StructProperty", atom), t.List("RequiredBones", "ByteProperty"), Whole("FramesPhysicsAsleep"), t.List("ParentBoneMap", "IntProperty"), t.List("Attachments", "StructProperty", hangs), Whole("bUseSingleBodyPhysics"), Of("LocalToWorldBoneAtom", atom) },
                                                          { "bSkelCompFixed", "bHasPhysicsAssetInstance", "bEnableClothSimulation", "bEnableFullAnimWeightBodies", "bNotUpdatingKinematicDueToDistance", "bSkipAllUpdateWhenPhysicsAsleep" }, { "PhysicsWeight", "LastRenderTime" },
                                                          { "Animations", "SkeletalMesh", "PhysicsAsset", "PhysicsAssetInstance", "ParentAnimComponent" }));
         t.Class("StaticMesh", root, {}), t.Class("SkeletalMesh", root, {}), t.Class("Model", root, {}), t.Class("World", root, {}), t.Class("GameEngine", root, { One("DefaultPhysMaterial", root) });
@@ -155,6 +155,8 @@ int main()
             ScriptObject& o = make(kind);
             real(o, u"Scale") = 1, at(o, u"Scale3D") = { 1, 1, 1 }, in(o, u"Owner") = &owner, yes(o, u"bAttached") = yes(o, u"BlockRigidBody") = true;
             Field<Matrix>(machine, o, u"LocalToWorld") = place(where);
+            if (program.IsA(o.type->id, program.Find(u"Engine.SkeletalMeshComponent")))
+                Field<BoneAtom>(machine, o, u"LocalToWorldBoneAtom") = { { 0, 0, 0, 1 }, where, 1 };
             Inside(machine, o, u"RBCollideWithChannels").Get<bool>(u"Default") = true;
             put(owner, u"Components", { &o });
             return o;

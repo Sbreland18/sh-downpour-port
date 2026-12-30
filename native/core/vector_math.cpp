@@ -152,7 +152,7 @@ namespace Native
     }
 
     // UObject::execQuatFromRotator, 82339210
-    Quaternion ToQuaternion(const Matrix& a)
+    Quaternion ToQuaternion(const Matrix& a, bool other_order)
     {
         const auto& m = a.m;
         bool nothing = true;
@@ -160,7 +160,7 @@ namespace Native
             nothing = nothing && std::fabs(m[size_t(i) / 3][size_t(i) % 3]) < 0x1.a36e2ep-14f;
         if (nothing)
             return { 0, 0, 0, 1 };
-        const float trace = (m[2][2] + m[1][1]) + m[0][0];
+        const float trace = other_order ? (m[0][0] + m[2][2]) + m[1][1] : (m[2][2] + m[1][1]) + m[0][0];
         std::array<float, 4> q{};
         if (trace > 0.0f)
         {

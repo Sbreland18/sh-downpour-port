@@ -1098,7 +1098,7 @@ namespace Native
                 return;
             const Matrix at = BodiesIn(state).world.PlaceOf(id);
             const bool wholly = some_wholly && (Field<bool>(m, setup, u"bAlwaysFullAnimWeight") || Field<bool>(m, one, u"bInstanceAlwaysFullAnimWeight"));
-            known[size_t(bone - skeleton.bones.begin())] = PlacedBone{ ToQuaternion(at), { at.m[3][0], at.m[3][1], at.m[3][2] }, wholly ? 1.0f : weight };
+            known[size_t(bone - skeleton.bones.begin())] = PlacedBone{ ToQuaternion(at, true), { at.m[3][0], at.m[3][1], at.m[3][2] }, wholly ? 1.0f : weight };
         });
         ComposeWithPlaces(m, state, mesh, scale.x, [&](uint8_t bone) { return known.at(bone); });
     }

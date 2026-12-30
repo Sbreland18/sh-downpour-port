@@ -4,6 +4,7 @@
 #include "animation_trees.h"
 
 #include <functional>
+#include <optional>
 
 namespace Native
 {
@@ -20,6 +21,7 @@ namespace Native
     void PlayOnBranch(ScriptMachine& m, EngineState& state, ScriptObject& branch, int32_t child, float seconds, bool plays = true, bool anew = true, bool exact = false);
     // 82A97F80: the stage of a mesh with a name, or null.
     ScriptObject* StageNamed(ScriptMachine& m, ScriptObject& mesh, ScriptName name);
+    std::optional<BoneAtom> StoredBone(ScriptMachine& m, ScriptObject& stage, ScriptName bone); // 82A9B908: where a stage has kept a bone, if it has
     // 82A980E8: the branch with a name of the first stage of a mesh that has one, or null.
     ScriptObject* AnyBranchNamed(ScriptMachine& m, ScriptObject& mesh, ScriptName name);
     // 82A9E5A8: the last child of a branch with a name, or -1.

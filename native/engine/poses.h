@@ -16,6 +16,7 @@ namespace Native
     Vector Turned(const Quaternion& by, const Vector& v); // 82343550
     Quaternion OfLengthOne(const Quaternion& q); // from an estimate that is made better once
     Quaternion PartOfTurn(const Quaternion& from, const Quaternion& to, float part); // the shorter way from one to the other, at an even speed. 82351088
+    Quaternion TurnBetween(const Vector& from, const Vector& to); // the turn from one direction to another. 82350B20
     // A bone as the one that carries it sees it, from where that one is. Part of 8270BE00
     BoneAtom Carried(const BoneAtom& by, const BoneAtom& bone);
 
@@ -26,7 +27,7 @@ namespace Native
     // LocalAtoms of the needed bones as the mesh was built. 824E9640
     void RestPose(ScriptMachine& m, const EngineState& state, ScriptObject& component);
     // SpaceBases from LocalAtoms, from the root outwards. 8270BE00
-    void ComposePose(ScriptMachine& m, const EngineState& state, ScriptObject& component);
+    void ComposePose(ScriptMachine& m, EngineState& state, ScriptObject& component);
     // Where something else than an animation has a bone: in the world, and how much that counts (0 to 1).
     struct PlacedBone
     {
@@ -35,7 +36,7 @@ namespace Native
         float weight = 0;
     };
     // LocalAtoms and SpaceBases of the needed bones, with those that `placed` knows partly or wholly where it says. `scale` is that of the whole mesh. 827771E0
-    void ComposeWithPlaces(ScriptMachine& m, const EngineState& state, ScriptObject& component, float scale, const std::function<std::optional<PlacedBone>(uint8_t bone)>& placed);
+    void ComposeWithPlaces(ScriptMachine& m, EngineState& state, ScriptObject& component, float scale, const std::function<std::optional<PlacedBone>(uint8_t bone)>& placed);
     // A bone as its mesh sees it, from LocalAtoms alone. 82AB2098
     Matrix BoneInAnimation(ScriptMachine& m, const EngineState& state, ScriptObject& component, int32_t bone);
 }

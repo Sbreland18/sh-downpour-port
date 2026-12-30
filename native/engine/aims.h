@@ -10,6 +10,8 @@ namespace Native
 
     Vector AlongArc(const Vector& from, const Vector& to, float part); // 82B91D10: between two directions
 
+    bool LookAlong(Matrix& to, const Vector& way, const Vector& origin); // 82B91E78: axes with X along `way`; false, and nothing changed, if it is nowhere
+
     // Two angles: to the side and up.
     struct Aim
     {

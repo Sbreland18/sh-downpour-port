@@ -1,5 +1,6 @@
 #include "particles.h"
 
+#include "poses.h"
 #include "scalar_math.h"
 
 #include <algorithm>
@@ -27,33 +28,6 @@ namespace Native
         }
         ScriptObject& RequiredOf(ScriptMachine& m, ScriptObject& detail) { return Needed(Field<ScriptObject*>(m, detail, u"RequiredModule")); }
 
-        // The turn from one direction to another. 82350B20
-        Quaternion TurnBetween(const Vector& a, const Vector& b)
-        {
-            const Vector axis{ MulSub(b.z, a.y, b.y * a.z), MulSub(b.x, a.z, a.x * b.z), MulSub(a.x, b.y, b.x * a.y) };
-            const float length = std::sqrt(MulAdd(axis.y, axis.y, MulAdd(axis.x, axis.x, axis.z * axis.z)));
-            if (double(length) < 1.0e-4)
-            {
-                if (double(MulAdd(a.y, b.y, MulAdd(a.x, b.x, a.z * b.z))) > -1.0e-4)
-                    return { 0.0f, 0.0f, 0.0f, 1.0f };
-                // The opposite way: about any axis across it. 8234F070
-                const float a2 = MulAdd(a.z, a.z, MulAdd(a.x, a.x, a.y * a.y)), b2 = MulAdd(b.z, b.z, MulAdd(b.x, b.x, b.y * b.y));
-                Vector v = a2 > b2 ? a : b;
-                v.Normalize(1.0e-8f);
-                const bool from_x = std::fabs(v.z) > std::fabs(v.x) && std::fabs(v.z) > std::fabs(v.y);
-                const Vector other{ from_x ? 1.0f : 0.0f, 0.0f, from_x ? 0.0f : 1.0f };
-                const float along = MulAdd(other.x, v.x, MulAdd(v.y, other.y, v.z * other.z));
-                Vector across = other - v * along;
-                const float squared = MulAdd(across.x, across.x, MulAdd(across.z, across.z, across.y * across.y));
-                if (squared != 1.0f)
-                    across = squared < 1.0e-8f ? Vector{} : across * float(1.0 / std::sqrt(double(squared)));
-                return { across.x, across.y, across.z, 0.0f };
-            }
-            const float angle = float(Asin(double(length < -1.0f ? -1.0f : length < 1.0f ? length : 1.0f)));
-            const float turn = MulAdd(a.y, b.y, MulAdd(a.x, b.x, a.z * b.z)) < 0.0f ? float(3.14159265358979323846 - double(angle)) : angle;
-            const float half = turn * 0.5f, sine = float(Sin(double(half))), cosine = float(Cos(double(half))), by = 1.0f / length;
-            return { by * axis.x * sine, by * axis.y * sine, by * axis.z * sine, cosine };
-        }
         // How a mesh is turned that flies with its nose first, in degrees. 82350A58
         Vector NoseFirst(const Vector& velocity)
         {
