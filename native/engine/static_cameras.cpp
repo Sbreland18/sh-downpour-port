@@ -69,7 +69,6 @@ namespace Native
                 throw NotWritten("a camera of the level with its own effects on the picture");
         }
 
-        // 82C2C5C8, 82C2CA98: how much of the player's person is left out of the picture, a few points of it or all
         void Fade(ScriptMachine& m, ScriptObject& effect, bool goes_on, float strength)
         {
             Field<bool>(m, effect, u"bIsEnabled") = goes_on;
@@ -136,21 +135,13 @@ namespace Native
             if (!before)
                 throw ScriptError("a camera without a way to look");
             settings.Get<ScriptObject*>(u"OldCameraModeClass") = Field<ScriptObject*>(m, *before, u"Class");
-            const DefinitionId linked_class = m.Program().Find(u"SHGame.CameraModeLinked");
-            ScriptObject* const linked = As(m, SetMode(m, state, camera, m.World().Refer(linked_class.package, linked_class.object), seconds), u"SHGame.CameraModeLinked");
+            ScriptObject* const linked = LinkCamera(m, state, camera, seconds);
             settings.Get<ScriptObject*>(u"CameraMode") = linked;
             Freeze(m, camera, true);
             if (!linked)
                 throw ScriptError("a camera that cannot be linked to something");
-            // 82B4CF48
             ScriptObject* observer = Field<ScriptObject*>(m, op, u"Observer");
-            ScriptObject& to = *(observer ? m.Use(observer) : &camera);
-            Field<ScriptObject*>(m, *linked, u"Actor") = &to;
-            Field<Vector>(m, *linked, u"ActorLocation") = Field<Vector>(m, to, u"Location");
-            Field<Rotator>(m, *linked, u"ActorRotation") = Field<Rotator>(m, to, u"Rotation");
-            Field<bool>(m, *linked, u"bUpdateLocation") = Field<bool>(m, *linked, u"bUpdateRotation") = true;
-            Field<Vector>(m, *linked, u"RelativeTranslation") = settings.Get<Vector>(u"LocationOffset");
-            Field<Rotator>(m, *linked, u"RelativeRotation") = settings.Get<Rotator>(u"RotationOffset");
+            LinkTo(m, *linked, *(observer ? m.Use(observer) : &camera), settings.Get<Vector>(u"LocationOffset"), settings.Get<Rotator>(u"RotationOffset"));
         }
 
         // 82C0A2E8: and as before again
@@ -282,6 +273,24 @@ namespace Native
             default: return;
             }
         }
+    }
+
+    void FadeIntoPoints(ScriptMachine& m, ScriptObject& effect, bool goes_on, float strength) { Fade(m, effect, goes_on, strength); }
+
+    ScriptObject* LinkCamera(ScriptMachine& m, EngineState& state, ScriptObject& camera, float seconds)
+    {
+        const DefinitionId linked = m.Program().Find(u"SHGame.CameraModeLinked");
+        return As(m, SetMode(m, state, camera, m.World().Refer(linked.package, linked.object), seconds), u"SHGame.CameraModeLinked");
+    }
+
+    void LinkTo(ScriptMachine& m, ScriptObject& linked, ScriptObject& actor, const Vector& from_it, const Rotator& turned)
+    {
+        Field<ScriptObject*>(m, linked, u"Actor") = &actor;
+        Field<Vector>(m, linked, u"ActorLocation") = Field<Vector>(m, actor, u"Location");
+        Field<Rotator>(m, linked, u"ActorRotation") = Field<Rotator>(m, actor, u"Rotation");
+        Field<bool>(m, linked, u"bUpdateLocation") = Field<bool>(m, linked, u"bUpdateRotation") = true;
+        Field<Vector>(m, linked, u"RelativeTranslation") = from_it;
+        Field<Rotator>(m, linked, u"RelativeRotation") = turned;
     }
 
     void FireNamedOf(ScriptMachine& m, ScriptObject& op, const std::u16string& group, const std::u16string& output)

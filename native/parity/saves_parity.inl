@@ -263,7 +263,11 @@
             {
                 const auto& steps = m_live[m_program.Find(u"SHGame.SeqAct_AIPawnFactory")];
                 ScriptObject* const step = steps.empty() ? nullptr : m_machine.Use(steps[Pick(uint32_t(steps.size()))]);
-                ScriptObject* const one_of = step && Pick(2) ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *step, u"m_PawnArchetype")) : any(u"SHGame.SHPawn");
+                const bool from_step = step && Pick(2);
+                ScriptObject* one_of = from_step ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *step, u"m_PawnArchetype")) : any(u"SHGame.SHPawn");
+                // What is saved is what somebody was made from, never somebody who is there: the original would share their effects with the new one.
+                if (one_of && name == u"PawnArchetype" && !from_step)
+                    one_of = m_machine.Use(Native::Field<ScriptObject*>(m_machine, *one_of, u"ObjectArchetype"));
                 As<std::u16string>(to) = !Pick(8) ? u"" : !Pick(8) ? u"there.is.none" : one_of ? name == u"PawnArchetype" ? path(one_of) : m_program.Path(one_of->type->id) : u"";
             }
             else if (name == u"Location" || name == u"m_Location")
@@ -1515,6 +1519,7 @@
             constexpr uint32_t kBranch = 0x837CE514, kBranchBase = 0x837CE518;                  // -31875:-6892, -6888
             constexpr uint32_t kFiles = 0x83790190;                                             // -31879:400
             const char* const kName = "a whole saved game";
+            m_engine.memories = Memories(); // `Replant` does so only after a run
             ScriptObject* const manager = Native::SaveManager(m_machine, m_engine);
             if (!manager || !m_engine.saves || !m_engine.engine)
                 return;

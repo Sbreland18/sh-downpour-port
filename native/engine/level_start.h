@@ -6,7 +6,7 @@
 namespace Native
 {
     // Function 24 of every class, called for each object once all of a package is read. It may be called only once.
-    void AfterLoading(ScriptMachine& machine, ScriptObject& object);
+    void AfterLoading(ScriptMachine& machine, ScriptObject& object, EngineState* state = nullptr); // `state`: for what remembers how it was left
 
     // 826D5088 for a level's event graph (a Sequence) and those inside it, in the order of 826D5458: finds the variables that others
     // name, drops links without variables, and tells the events' owners about them.

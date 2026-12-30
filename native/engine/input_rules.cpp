@@ -137,7 +137,8 @@ namespace Native
     }
 
     // Calls the function that a variable names, of the object there or of the owner. Whether there is one.
-    bool CallNamed(ScriptMachine& m, ScriptObject& owner, const ScriptDelegate& wanted, const std::function<void(const ScriptFunction&, std::byte*)>& fill)
+    bool CallNamed(ScriptMachine& m, ScriptObject& owner, const ScriptDelegate& wanted, const std::function<void(const ScriptFunction&, std::byte*)>& fill,
+                   const std::function<void(const ScriptFunction&, const std::byte*)>& read)
     {
         ScriptObject* const who = wanted.object ? m.Use(wanted.object) : &owner;
         if (wanted.function == ScriptName{} || who->pending_kill)
@@ -145,15 +146,25 @@ namespace Native
         const ScriptFunction* const f = m.FindFunction(*who, wanted.function);
         if (!f)
             throw ScriptError("nobody hears what an object tells");
-        std::vector<std::byte> values(f->type->size), result(f->result ? f->result->element_size : 0);
+        std::vector<std::byte> result(f->result ? f->result->element_size : 0);
         if (f->result && (f->result->type == VariableType::String || f->result->type == VariableType::Array || f->result->type == VariableType::Structure))
             throw NotWritten("telling a function whose answer needs memory");
         if (!f->IsNative())
-            m.Event(*who, *f, [&](std::byte* to) { fill(*f, to); }, {}, f->result ? result.data() : nullptr);
+            m.Event(*who, *f, [&](std::byte* to) { fill(*f, to); }, read ? std::function<void(const std::byte*)>([&](const std::byte* from) { read(*f, from); }) : nullptr, f->result ? result.data() : nullptr);
         else
         {
+            std::vector<std::byte> values(f->type->size);
+            ConstructValues(*f->type, values.data());
+            struct End
+            {
+                const ObjectType& type;
+                std::byte* values;
+                ~End() { DestroyValues(type, values); }
+            } end{ *f->type, values.data() };
             fill(*f, values.data());
             m.Call(*who, *f, values.data(), f->result ? result.data() : nullptr);
+            if (read)
+                read(*f, values.data());
         }
         return true;
     }

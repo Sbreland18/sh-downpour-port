@@ -13,6 +13,7 @@ namespace Native
 
     ScriptObject* ScreenOf(ScriptMachine& m, ScriptObject& client, const char16_t* kind = u"OurGameGFx.GuiScreen"); // 82A3AC78, 82ADA6D0, 82AF7268, 82AF7100, 82ADC668
     void TellFilm(ScriptMachine& m, EngineState& state, ScriptObject& player, const std::u16string& function, const Answers& values); // calls one of its film's
+    void PlayOfScreen(ScriptMachine& m, EngineState& state, ScriptObject& screen, ScriptName name); // 82AB72C8, 82C6F408: a sound of a SHGame.GuiScreenSH
     void Respond(ScriptMachine& m, EngineState& state, ScriptObject& client, int32_t question, Answers answers);    // 82A38528
     std::u16string ActionText(ScriptMachine& m, EngineState& state, const Members& action);                         // 82ABCBF8: a SHGame.GuiScreenSH.GuiAction for a film
 

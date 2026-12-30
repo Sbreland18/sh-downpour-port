@@ -4309,7 +4309,7 @@ functions = [
 [[subsystem]]
 name = "The interface's screens, their manager, and what their films ask for"
 state = "verified"
-# Partly, and not counted: a screen of puzzles (82AD5548, 82AD5860, 82AD5960) and of books (82AEADB8),
+# Partly, and not counted: a screen of books (82AEADB8),
 # pictures of keys that are not in memory (82A36278, 82A365B0), a material that a film changes (82AB75F8).
 files = ["engine/interface_screens.cpp", "engine/interface_clients.cpp"]
 test = "native_interface_screens"
@@ -4374,4 +4374,22 @@ functions = [
     "82B54448", "82B544F8", "82B54588", "82B54620", "82B546B0", "82B54748", "82B547D8", "82B54870", "82B54900", "82B54990",
     "82B54A60", "82B54A80", "82B54AA0", "82B54AC0", "82B54AE0", "82B54BB0", "82B54C50", "82B54C70", "82B54CB8", "82B54CD8",
     "82B54CF8", "82B54D88", "82B58ED8", "82B58F68", "82B5ADE8", "82B8BDF8", "82C581F8", "82C64DC8", "82C64ED0",
+]
+
+[[subsystem]]
+name = "Puzzles, codes that unlock things, and steps that open books"
+state = "verified"
+# Partly, and not counted: what a puzzle's film is told of an unusual variable (a player, a list of objects, a place), which the game's levels do not have.
+files = ["engine/puzzles.cpp"]
+test = "native_puzzles"
+functions = [
+    "825CEB80", "826CFC00", "826CFEB0", "826CFF90", "826D0248", "826D0460", "826D0C40", "826E9030", "826E90A8", "826E9120",
+    "826E9198", "82AD4E08", "82AD4F60", "82AD5000", "82AD5180", "82AD5200", "82AD52A0", "82AD5358", "82AD5448", "82AD54E8",
+    "82AD5548", "82AD55C0", "82AD5760", "82AD5860", "82AD5960", "82AD5CC8", "82AD6008", "82AD60B8", "82AD6170", "82AD6250",
+    "82AD63E0", "82AD64B0", "82AD65B0", "82AD65F0", "82AD6888", "82AD69E0", "82AD6A58", "82AD73E8", "82AD76B0", "82AD76C0",
+    "82AD7770", "82AD7800", "82AD78D0", "82AD79D0", "82AD7DD0", "82AD7F18", "82AD7F28", "82AD7F70", "82AD8040", "82AD81F0",
+    "82AD8200", "82AD8398", "82AD83F8", "82AD84C8", "82AD8548", "82AD87B0", "82AD8968", "82AD8AB0", "82AD8B98", "82AD8D98",
+    "82AD8E88", "82AD8F90", "82AD9090", "82ADC0C8", "82ADE530", "82AE8B00", "82AEB208", "82AEB270", "82AEB308", "82AEB460",
+    "82AEB4A8", "82AEB638", "82AEB748", "82AEB760", "82AEE110", "82AEE1D0", "82AEE218", "82AEE268", "82AEE2A8", "82AEE3B0",
+    "82AEE478", "82AEE488", "82B492B0", "82BFA458", "82BFA568", "82C3AD90",
 ]

@@ -77,6 +77,7 @@
 #include "screen_clouds.h"
 #include "interface_screens.h"
 #include "main_menu.h"
+#include "puzzles.h"
 #include "scenery.h"
 #include "text.h"
 
@@ -414,11 +415,12 @@ namespace
         std::vector<std::tuple<float, bool, bool>> ended;
         std::vector<std::array<uint32_t, 3>> ways; // how each is shown
         bool plays = false, go_on = false; // whether it still plays after it was told to end
+        bool knows_all = false;
         uint32_t halted = 0;
         bool Show(const std::u16string& film, bool again = true, uint32_t skipped = 0, bool may_skip = false)
         {
             shown.push_back(film), ways.push_back({ again, skipped, may_skip });
-            return plays |= std::find(known.begin(), known.end(), film) != known.end();
+            return plays |= knows_all || std::find(known.begin(), known.end(), film) != known.end();
         }
         bool End(float after, bool to_the_end, bool at_once)
         {
@@ -729,6 +731,8 @@ namespace
                 RunScreens(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "menu") && mine())
                 RunMenu(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "puzzles") && mine())
+                RunPuzzles(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "clouds") && mine())
                 RunClouds(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "books") && mine())
@@ -6295,6 +6299,7 @@ namespace
 #include "screens_parity.inl"
 #include "books_parity.inl"
 #include "menu_parity.inl"
+#include "puzzles_parity.inl"
 #include "clouds_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
@@ -10870,10 +10875,26 @@ namespace
                                         failed = RunOriginal(moving, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(actor) + 496)));
                                     }
                             }
+                            for (const uint32_t made : g_new_objects)
+                                if (GuestPath(Read32(made + 52)).ends_with(u".InstancedComponent"))
+                                    for (uint32_t i = 0; i < Read32(made + 104); i++)
+                                        if (const uint32_t one = Read32(made + 100) + 96 * i; Read32(one + 84) == 0xFFFFFFFF) // not drawn yet
+                                            Write32(one + 88, 0); // it leaves an actorInstanceIndex as it was on its stack
                             return failed;
                         };
                         std::string why;
-                        const int outcome = Both(cls, "input " + std::to_string(input), *op, round++, why, native, original, nullptr);
+                        LoadingFilms own;
+                        own.knows_all = true, g_films = own, g_no_films = true;
+                        m_engine.loading_films.show = [&own](const std::u16string& name) { return own.Show(name); };
+                        m_engine.loading_films.play = [&own](const std::u16string& name, bool again, int32_t skipped, bool may_skip) { return own.Show(name, again, uint32_t(skipped), may_skip); };
+                        m_engine.loading_films.halt = [&own] { own.halted++; };
+                        m_engine.loading_films.go_on = [&own] { own.halted += 100; };
+                        m_engine.loading_films.plays = [&own] { return own.plays; };
+                        m_engine.loading_films.stop = [&own](float after, bool to_the_end, bool at_once) { return own.End(after, to_the_end, at_once); };
+                        int outcome = Both(cls, "input " + std::to_string(input), *op, round++, why, native, original, nullptr);
+                        g_no_films = false, m_engine.loading_films = {};
+                        if (outcome == 1 && g_films != own)
+                            outcome = 0, std::printf("%s: other films over the whole screen\n", cls.c_str());
                         c.good += outcome == 1, c.bad += outcome == 0, c.left += outcome < 0;
                         if (outcome < 0)
                             c.why[why]++;

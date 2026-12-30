@@ -295,6 +295,8 @@ namespace Native
             double last = 0;                     // when it was asked for the last time, 0x837CFBE8
             int32_t next = 0;                    // which content is next, 0x837CFBE0
         } books{};
+        bool forgets_pressed_keys = false; // 0x837AAEDC: a puzzle got the player's keys, for which none are held yet
+        bool lamp_before_puzzle = false;   // 0x837CFBD8: whether the player's lamp was on before a puzzle hid them
         int32_t quiet_for_screens = 0;                 // how many screens want the console's own music to be silent. 8373F870
         int32_t texts_on_the_way = 0; // how many of these are still being loaded
         // How the renderer showed a mesh with bones last: with which level of detail, and how large. Without it as if from near by and not at all.

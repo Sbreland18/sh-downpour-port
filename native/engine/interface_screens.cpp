@@ -10,6 +10,7 @@
 #include "playback.h"
 #include "player_keys.h"
 #include "screen_clouds.h"
+#include "puzzles.h"
 #include "sequences.h"
 #include "text.h"
 
@@ -118,11 +119,11 @@ namespace Native
 
         void UpdateFocus(ScriptMachine& m, EngineState& state, ScriptObject& screen) // 296, 82A39078
         {
+            ScriptObject* const film = Is(m, screen, u"SHGame.GuiScreen_Puzzle") ? MovieOf(m, screen) : nullptr;
+            const bool had = film && HasKeys(m, state, *film);
             if (Is(m, screen, u"SHGame.GuiScreen_Frontend"))
                 if (ScriptObject* const client = MenuOf(m, screen)) // 82AC5260
                     OpenMenuPages(m, state, *client);
-            if (Is(m, screen, u"SHGame.GuiScreen_Puzzle"))
-                throw NotWritten("a puzzle that gets the keys");
             const bool wants = Field<bool>(m, screen, u"bCaptureInput");
             if (wants)
                 ReadFilmKeys(m, state, Field<std::u16string>(m, screen, u"KeyMappingName"));
@@ -130,6 +131,11 @@ namespace Native
                 if (const auto film = FilmsOf(state).Of(movie))
                     film->takes_focus = film->takes_keys = wants;
             FocusFilms(m, state);
+            if (Is(m, screen, u"SHGame.GuiScreen_Puzzle"))
+            {
+                ScriptObject* const movie = MovieOf(m, screen);
+                PuzzleFocusChanged(m, state, screen, had, movie && HasKeys(m, state, *movie));
+            }
         }
 
         void TickScreen(ScriptMachine& m, EngineState& state, ScriptObject& screen, float seconds) // 316, 82A38CB0
@@ -370,7 +376,7 @@ namespace Native
                 return client ? book.emplace(BookActions(m, state, *client, screen)).All(m) : std::vector<Members>();
             }
             if (Is(m, screen, u"SHGame.GuiScreen_Puzzle"))
-                throw NotWritten("what one can do with a puzzle");
+                return PuzzleActions(m, screen);
             const ScriptArray& all = Field<ScriptArray>(m, screen, u"Actions");
             std::vector<Members> found;
             for (int32_t i = 0; i < all.count; i++)
@@ -577,13 +583,12 @@ namespace Native
 
     bool ScreenCommand(ScriptMachine& m, EngineState& state, ScriptObject& screen, const ScriptObject* film, const std::u16string& command, const std::u16string& values)
     {
-        if (Is(m, screen, u"SHGame.GuiScreen_Puzzle"))
-            throw NotWritten("what the film of a puzzle asks for");
+        if (Is(m, screen, u"SHGame.GuiScreen_Puzzle") && PuzzleCommand(m, state, screen, command, values))
+            return true;
         if (MovieOf(m, screen) != film)
             return false;
         if (Field<ScriptObject*>(m, screen, u"ExternalCommandHandler"))
             throw NotWritten("somebody else who hears what the film of a screen asks for");
-        (void)values;
         if (!Field<bool>(m, screen, u"bUserCanCloseScreen") || Folded(command) != u"cancel")
             return false;
         ScriptObject* const manager = As(m, OuterOf(m, screen), u"OurGameGFx.OurGFxGuiManager");

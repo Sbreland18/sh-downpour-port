@@ -9,12 +9,12 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | AI and navigation | 2,924 | 1,971 | 1,083 | 310 |
 | Animation | 1,648 | 1,611 | 1,038 | 653 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 501 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 503 |
 | Actors and gameplay framework | 1,699 | 1,002 | 780 | 212 |
 | Rendering | 1,669 | 1,258 | 679 | 150 |
-| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 231 |
+| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 296 |
 | Engine source files | 219 | 1,146 | 426 | 20 |
-| Interface (Scaleform) | 891 | 654 | 386 | 313 |
+| Interface (Scaleform) | 891 | 654 | 386 | 327 |
 | World and levels | 524 | 664 | 340 | 47 |
 | Particles | 774 | 540 | 306 | 125 |
 | Input and control | 772 | 419 | 229 | 280 |
@@ -26,8 +26,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Saves | 260 | 193 | 109 | 12 |
 | Editor remains | 243 | 88 | 55 | 3 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 504 |
-| **All** | **18,443** | **47,650** | **16,576** | **3,815** |
+| Unplaced | 0 | 30,487 | 8,080 | 509 |
+| **All** | **18,443** | **47,650** | **16,576** | **3,901** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -245,6 +245,7 @@ knows as an event does nothing when the object's state does not want it.
 | Screens of the interface (`native/engine/interface_screens`, `interface_clients`) | Menus, the bag, dialogues and what else lies over the game: their manager opens, fades, covers and closes them, gives the keys to the uppermost, stops the game under them and says what is shown while playing; what their films ask the game for: what one can do there and by which keys, sounds, clouds, words, the things in the bag and what is done with them | Rounds of several steps (opening, closing, time, focus, questions to the player) on the real screens (`--only screens`): 60 each in the crashed bus and the monastery: 59 of 60 the same, the last left out; 20 more after the last repairs, all the same. Of 20 in the title screen 8 are the same and 12 left out, because the main menu's own client is not written yet; none is different. The functions that films and scripts call (`--only SHGame.GuiClient`, `OurGameGFx.OurGFxPlayerController`): about 5,500 runs in each, none different, with a bag, actions and sounds made up for it. `native_interface_screens` on small packages and a film made in the test. Not written: what is special to puzzles, books and the main menu, somebody else who hears a screen's commands, and pictures of keys that are not in memory |
 | Books and the diary (`native/engine/books`, `book_contents`, `scenery`, `book_clients`) | A shelf of books, one of which is open; what is in them (tips, tasks, notes, mysteries, pictures), spread over pages and painted by films onto the pages of a model; opening, turning, tabs, looking closer, closing; the scene before the camera with its own light; and what can be done on a page and by which keys | Random orders to the diary with up to 14 tips, tasks and notes (`--only books`): 1,500 on each of three snapshots, none different; 51 left out in the monastery, 92 in the crashed bus and 555 in the title screen: the main menu, the diary opened at its maps, and notices with pictures of keys, which are not written. After the last repair 500 each in the bus and the monastery, none different. `native_books` on packages made in the test. It found what the comparison had missed: the film of a page that is opened again still counted as removed. The comparison found how far lines of text in films stand apart, how high an empty line is and what counts as the last one, now also in `native_playback` |
 | The main menu and the pause menu (`native/engine/main_menu`, `main_menu_lists`, `main_menu_games`, `dialogs`) | The menu's pages, each a film, that follow each other and go back; settings; lists of saved games, of what was counted and found, of maps, pictures and languages; a new game, going on, loading, another way from an earlier game, saving in a hurry, back to the menu; and the windows that ask the player before | Random visits to the menu with up to 6 varied saved games (`--only menu`), 600 on each of three snapshots, comparing films, screens, settings, windows and what is asked of the rest of the game (another map, a file, silence, the loading screen): 574, 574 and 571 the same, none different, 26, 26 and 29 left out: a television that shows depth, and another language, which are not written. Saving in a hurry is only compared while the game is already saving, when it does nothing; the saving itself is compared elsewhere (`--only saved`). `native_main_menu` on packages made in the test. The original's menu cannot delete a saved game: it says that this is not implemented, and so does this one |
+| Puzzles (`native/engine/puzzles`) | Puzzles with a film: opening and closing them, one making room for another, gaining and losing the keys, the camera that looks at the thing and its films, the player's body and lamp out of the way, what the film asks for (values, difficulty, hints, sounds, events), solving it at once or after a while, and what is kept of it in saved games; codes that unlock things; puzzles in the world, of which the time is counted; and steps that open a book | Whole puzzles in random order, from opening to solving (`--only puzzles`), 500 on each of three snapshots before the lamp was added: 487, 487 and 280 the same, none different, 13, 13 and 220 left out, in the title screen because the path of its level is not known; with a lamp 300 more in two of them, none different. Each step alone, 100 in each snapshot, none different. The comparison found two mistakes: which open screen keeps a puzzle from getting the keys, and an empty entry after the last code. `native_puzzles` on a film made in the test |
 | What the player's commands do (`native/engine/player_commands`) | The commands that the settings give to keys: running, zooming and looking back are switches; hitting, blocking, throwing, the light, changing what is in hand and healing are asked of the character's mind; and what scripts ask the player: how much of the game is a film now, where they search, how wide the camera sees, whether this is the menu; the makers' flying camera is switched, but does not fly yet | With the scripts of the same class (`--only SHPlayerController`): 121 functions in three snapshots, none different; 6 or 7 of the older ones wait for parts that are not written. `native_player_commands` without the game's files |
 
 The first comparison failed in `upk.py`: its decoder expected a padding byte that the console's encoder leaves out after an uncompressed

@@ -11,5 +11,10 @@ namespace Native
     // An output of one of a step's groups of links, by their names. 82BFA710, 82BFA610
     void FireNamedOf(ScriptMachine& m, ScriptObject& op, const std::u16string& group, const std::u16string& output);
 
+    // Of a SHGame.DitherEffect. 82C2C5C8, 82C2CA98: how much of the player's person is left out of the picture, a few points of it or all
+    void FadeIntoPoints(ScriptMachine& m, ScriptObject& effect, bool goes_on, float strength);
+    ScriptObject* LinkCamera(ScriptMachine& m, EngineState& state, ScriptObject& camera, float seconds); // the player's looks from where an actor is; its SHGame.CameraModeLinked
+    void LinkTo(ScriptMachine& m, ScriptObject& linked, ScriptObject& actor, const Vector& from_it, const Rotator& turned); // 82B4CF48: which one
+
     void EndCamera(ScriptMachine& m, EngineState& state, ScriptObject& op);                    // function 464 (82C096E0)
 }

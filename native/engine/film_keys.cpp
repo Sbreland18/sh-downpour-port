@@ -229,6 +229,8 @@ namespace Native
     {
         // Which film the list of held keys is for, and the keys
         const Members pressed = Inside(m, interaction, u"PressedKeys");
+        if (std::exchange(state.forgets_pressed_keys, false))
+            pressed.Get<std::u16string>(u"MoviePathName").clear();
         const Film film = Focused(m, state, controller);
         if (ScriptObject* const player = film ? film->owner : nullptr; player && Is(m, *player, u"OurGameGFx.OurGFxMovie") && Field<bool>(m, *player, u"bFilterKeys"))
         {

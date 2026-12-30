@@ -14,6 +14,7 @@
 #include "notices.h"
 #include "playback.h"
 #include "screen_clouds.h"
+#include "puzzles.h"
 #include "sequences.h"
 #include "sounds.h"
 #include "text.h"
@@ -250,6 +251,8 @@ namespace Native
         PlaybackOf(m, state, film).Invoke(function, values);
     }
 
+    void PlayOfScreen(ScriptMachine& m, EngineState& state, ScriptObject& screen, ScriptName name) { Play(m, state, screen, name); }
+
     void Respond(ScriptMachine& m, EngineState& state, ScriptObject& client, int32_t question, Answers answers)
     {
         ScriptObject* const screen = ScreenOf(m, client);
@@ -293,6 +296,7 @@ namespace Native
         RegisterMenuLists(machine, state);
         RegisterMenuGames(machine, state);
         RegisterDialogs(machine, state);
+        RegisterPuzzles(machine, state);
         constexpr const char16_t* kScreen = u"SHGame.GuiScreenSH";
         const auto ours = [&](const char16_t* name, auto native) { machine.Register(std::u16string(u"SHGame.GuiClientSH.") + name, native); };
         const auto actions = [&state](NativeCall& call, ScriptObject& screen, auto wanted) {

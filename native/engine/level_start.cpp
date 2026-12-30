@@ -2,6 +2,7 @@
 
 #include "byte_reader.h"
 #include "fields.h"
+#include "puzzles.h"
 
 #include <bit>
 #include <vector>
@@ -262,10 +263,14 @@ namespace Native
         }
     }
 
-    void AfterLoading(ScriptMachine& m, ScriptObject& o)
+    void AfterLoading(ScriptMachine& m, ScriptObject& o, EngineState* state)
     {
         if (Is(m, o, u"Engine.SequenceObject"))
+        {
             SequenceObjectLoaded(m, o);
+            if (state && Is(m, o, u"SHGame.SeqAct_Puzzle"))
+                PuzzleLoaded(m, *state, o);
+        }
         else if (Is(m, o, u"Engine.PrimitiveComponent"))
             PrimitiveLoaded(m, o);
         else if (Is(m, o, u"Engine.Actor"))
