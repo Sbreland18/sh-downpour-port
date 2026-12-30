@@ -1,4 +1,5 @@
 #include "animations.h"
+#include "books.h"
 #include "animation_nodes.h"
 #include "animation_notes.h"
 #include "animation_trees.h"
@@ -189,10 +190,17 @@ namespace Native
             }
             if (HearNote(m, state, notify, node))
                 return;
+            if (is(u"SHGame.AnimNotify_DiaryPages")) // 82AE67F8
+            {
+                ScriptObject* const shelf = mesh ? ShelfOf(m, state) : nullptr;
+                if (ScriptObject* const book = shelf ? Field<ScriptObject*>(m, *shelf, u"CurrentBook") : nullptr)
+                    HearPages(m, state, *m.Use(book), Field<uint8_t>(m, notify, u"PageAction"));
+                return;
+            }
             for (const char16_t* cls : { u"Engine.AnimNotify_CameraEffect", u"Engine.AnimNotify_Footstep", u"Engine.AnimNotify_Rumble", u"Engine.AnimNotify_Script",
                      u"Engine.AnimNotify_Scripted", u"Engine.AnimNotify_Trails", u"SHGame.SHAnimNotify_ScreamStart", u"SHGame.SHAnimNotify_ScreamStop",
                      u"SHGame.SHSpeechAnimNotify", u"SHGame.SHAIMemTagAnimNotify", u"SHGame.SHAnimNotify_SocketDataInstance", u"SHGame.SHPawnDamageAnimNotify", u"SHGame.SHPawnMovementAnimNotify",
-                     u"SHGame.AnimNotifyActionPointLink", u"SHGame.AnimNotifyControlAnimEnd", u"SHGame.AnimNotifyToggleVertexWeights", u"SHGame.AnimNotify_DiaryPages" })
+                     u"SHGame.AnimNotifyActionPointLink", u"SHGame.AnimNotifyControlAnimEnd", u"SHGame.AnimNotifyToggleVertexWeights" })
                 if (is(cls))
                     throw NotWritten("an animation's " + KindName(m, notify));
         }
@@ -554,6 +562,11 @@ namespace Native
         machine.Register(u"OurGameAnim.AnimSkelMeshComponent.Terminate", [](NativeCall& call) { AskToEnd(call.machine, *call.self, call.Get<ScriptObject*>(0), call.Get<bool>(1, true), call.Get<bool>(2)); }); // function 664
         machine.Register(u"OurGameAnim.AnimSkelMeshComponent.Restart", [&state](NativeCall& call) { RestartStates(call.machine, state, *call.self); });                                                   // function 668
         machine.Register(u"Engine.AnimNodeSequence.SetAnim", [&state](NativeCall& call) { SetSequence(call.machine, state, *call.self, call.Get<ScriptName>(0)); });           // 82550DD0
+        for (const char16_t* kind : { u"Engine.AnimNode", u"Engine.AnimNodeBlendBase", u"Engine.AnimNodeSequence" })
+        {
+            machine.Register(std::u16string(kind) + u".PlayAnim", [&state](NativeCall& call) { PlayAnimation(call.machine, state, *call.self, call.Get<bool>(0, false), call.Get<float>(1, 1.0f), call.Get<float>(2, 0.0f)); }); // 82550550
+            machine.Register(std::u16string(kind) + u".StopAnim", [](NativeCall& call) { StopAnimation(call.machine, *call.self); });
+        }
         machine.Register(u"OurGameAnim.AnimNodeCustomSequence.SetAnim", [&state](NativeCall& call) { SetSequence(call.machine, state, *call.self, call.Get<ScriptName>(0)); });
         machine.Register(u"Engine.AnimNodeSequence.SetPosition", [&state](NativeCall& call) { SetSequencePosition(call.machine, state, *call.self, call.Get<float>(0), call.Get<bool>(1)); }); // 82550E68
         for (const char16_t* path : { u"Engine.SkeletalMeshActor.MAT_BeginAnimControl", u"Engine.Pawn.MAT_BeginAnimControl" }) // 8254EB18

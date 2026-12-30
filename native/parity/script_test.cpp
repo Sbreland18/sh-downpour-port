@@ -73,7 +73,10 @@
 #include "playback.h"
 #include "input_rules.h"
 #include "interface_films.h"
+#include "books.h"
+#include "screen_clouds.h"
 #include "interface_screens.h"
+#include "scenery.h"
 #include "text.h"
 
 #include <ppc_recomp_shared.h>
@@ -164,6 +167,12 @@ namespace
     }
 }
 
+// Waits for the renderer, which is not there: the counter at r3 says how much it has still to do.
+PPC_FUNC(sub_82467FC8)
+{
+    PPC_STORE_U32(ctx.r3.u32, 0);
+}
+
 // The original's allocator, its warnings and its random numbers, for one thread and without anything to give back.
 namespace { std::vector<uint32_t> g_new_objects; } // that the original makes, in order
 extern "C" void __imp__sub_82869BC8(PPCContext&, uint8_t*);
@@ -196,7 +205,7 @@ PPC_FUNC(sub_82374580)
     const size_t place = g_new_objects.size(); // before those that it makes for itself
     g_new_objects.push_back(0);
     __imp__sub_82374580(ctx, base);
-    if (ctx.r3.u32)
+    if (ctx.r3.u32 && std::find(g_new_objects.begin(), g_new_objects.end(), ctx.r3.u32) == g_new_objects.end()) // not one of them that is made again in its place
         g_new_objects[place] = ctx.r3.u32;
     else
         g_new_objects.erase(g_new_objects.begin() + std::ptrdiff_t(place));
@@ -707,6 +716,10 @@ namespace
                 RunFilmsTick(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "screens") && mine())
                 RunScreens(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "clouds") && mine())
+                RunClouds(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "books") && mine())
+                RunBooks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "press-films") && mine())
                 RunFilmKeys(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "values-of-films") && mine())
@@ -6250,6 +6263,8 @@ namespace
 #include "saves_parity.inl"
 #include "films_parity.inl"
 #include "screens_parity.inl"
+#include "books_parity.inl"
+#include "clouds_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
         void RunLights(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
@@ -14864,8 +14879,8 @@ namespace
                                 });
                             return;
                         }
-                        // Where the original keeps a new object among the others, and pointers of the engine.
-                        if (is_new && (m_world.Names().Text(v.name.index) == u"ObjectInternalInteger" || (v.structure && Plain(m_program.Path(v.structure->id)) == "Core.Object.Pointer")))
+                        // Where the original keeps a new object among the others, and pointers of the engine. One that is made in the place of an earlier one knows no place here.
+                        if ((is_new || Native::Field<int32_t>(m_machine, *o, u"ObjectInternalInteger") == 0) && (m_world.Names().Text(v.name.index) == u"ObjectInternalInteger" || (v.structure && Plain(m_program.Path(v.structure->id)) == "Core.Object.Pointer")))
                             return;
                         check(v, Plain(o->path) + ":" + Plain(m_world.Names().Text(v.name)), m_to_guest.at(o) + Guest(v).offset + k * Guest(v).element_size,
                               o->data + v.offset + size_t(k) * v.element_size);
@@ -15055,13 +15070,30 @@ int main(int argc, char** argv)
         return EXCEPTION_EXECUTE_HANDLER;
     });
     // A call that never returns ends the test.
-    std::thread([] {
+    HANDLE tested = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &tested, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    std::thread([tested] {
         for (uint64_t last = ~0ull;;)
         {
             std::this_thread::sleep_for(std::chrono::seconds(20));
             if (g_runs == last)
             {
                 std::printf("no end: %s (%s side)\n", g_running.c_str(), g_watching ? "the original" : "the native");
+                SuspendThread(tested);
+                CONTEXT at{};
+                at.ContextFlags = CONTEXT_FULL;
+                GetThreadContext(tested, &at);
+                const auto module = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
+                for (int i = 0; i < 40 && at.Rip; i++)
+                {
+                    std::printf(" +%llX", static_cast<unsigned long long>(at.Rip - module));
+                    DWORD64 image = 0, frame = 0;
+                    void* data = nullptr;
+                    if (PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(at.Rip, &image, nullptr))
+                        RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, at.Rip, f, &at, &data, &frame, nullptr);
+                    else
+                        at.Rip = *reinterpret_cast<const DWORD64*>(at.Rsp), at.Rsp += 8;
+                }
                 std::fflush(stdout);
                 TerminateProcess(GetCurrentProcess(), 1);
             }

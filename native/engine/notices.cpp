@@ -177,6 +177,12 @@ namespace Native
         return kind + path;
     }
 
+    std::u16string LineOf(ScriptMachine& m, EngineState& state, ScriptName line)
+    {
+        const auto one = LineNamed(m, state, line);
+        return one ? one->Get<std::u16string>(u"Text") : Unknown(m, state, line);
+    }
+
     std::u16string TextOf(ScriptMachine& m, EngineState& state, ScriptName line)
     {
         static constexpr const char16_t* kLevels[] = { u"easy", u"normal", u"hard" };
@@ -186,10 +192,7 @@ namespace Native
                 if (const auto one = LineNamed(m, state, m.NameFrom(m.World().Names().Text(line) + u"." + kLevels[level])))
                     text = one->Get<std::u16string>(u"Text");
         if (text.empty())
-        {
-            const auto one = LineNamed(m, state, line);
-            text = one ? one->Get<std::u16string>(u"Text") : Unknown(m, state, line);
-        }
+            text = LineOf(m, state, line);
         if (text.find(u"%input:") != std::u16string::npos) // 82ABBA90
             throw NotWritten("a notice with pictures of the keys to press");
         return text;

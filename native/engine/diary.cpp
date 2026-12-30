@@ -1,6 +1,6 @@
 #include "diary.h"
 
-#include "components.h"
+#include "books.h"
 #include "level_steps.h"
 #include "notices.h"
 #include "scalar_math.h"
@@ -21,19 +21,6 @@ namespace Native
         {
             ScriptObject* const game = GameOf(m, state);
             return game ? m.Use(Field<ScriptObject*>(m, *game, name)) : nullptr;
-        }
-
-        // 82AE8748 (function 304): the open book, if it has the name, or the first that does
-        ScriptObject* BookNamed(ScriptMachine& m, ScriptObject& shelf, ScriptName name)
-        {
-            const auto fits = [&](ScriptObject* book) { return book && Field<ScriptName>(m, *m.Use(book), u"Identifier") == name; };
-            if (ScriptObject* const open = Field<ScriptObject*>(m, shelf, u"CurrentBook"); fits(open))
-                return open;
-            const ScriptArray& all = Field<ScriptArray>(m, shelf, u"Books");
-            for (int32_t i = 0; i < all.count; i++)
-                if (fits(At(all, i)))
-                    return At(all, i);
-            return nullptr;
         }
 
         // 82AC5E20
@@ -100,20 +87,8 @@ namespace Native
             ScriptObject* const shelf = PartOfGame(m, state, u"BookCase");
             if (!shelf)
                 return;
-            const ScriptName diary = m.NameFrom(u"Diary");
-            ScriptArray& forbidden = Field<ScriptArray>(m, *shelf, u"ForbiddenBooks");
-            const ObjectVariable& element = ElementOf(m, *shelf, u"ForbiddenBooks");
-            if (Links(m, op, u"InputLinks").count > 0 && HasImpulse(m, op, 0))
-            {
-                for (int32_t i = forbidden.count - 1; i >= 0; i--)
-                    if (NamesIn(forbidden)[i] == diary)
-                        RemoveFromArray(element, forbidden, i, 1);
-            }
-            else if (!Has(forbidden, diary))
-            {
-                InsertInArray(element, forbidden, forbidden.count, 1);
-                reinterpret_cast<ScriptName*>(forbidden.data)[forbidden.count - 1] = diary;
-            }
+            const bool allowed = Links(m, op, u"InputLinks").count > 0 && HasImpulse(m, op, 0);
+            ForbidBook(m, *shelf, m.NameFrom(u"Diary"), !allowed);
         }
 
         // 82AE07B8
@@ -136,7 +111,7 @@ namespace Native
     ScriptObject* DiaryPart(ScriptMachine& m, EngineState& state, const char16_t* name, const char16_t* kind)
     {
         ScriptObject* const shelf = PartOfGame(m, state, u"BookCase");
-        ScriptObject* const book = shelf ? As(m, BookNamed(m, *shelf, m.NameFrom(u"Diary")), u"SHGame.DiaryBook") : nullptr; // 82AC5C38
+        ScriptObject* const book = shelf ? As(m, FindBook(m, *shelf, m.NameFrom(u"Diary")), u"SHGame.DiaryBook") : nullptr; // 82AC5C38
         if (!book)
             return nullptr;
         const ScriptName wanted = m.NameFrom(name);
@@ -215,94 +190,6 @@ namespace Native
         }
         Field<ScriptName>(m, mysteries, u"LastAddedRecord") = name;
         Finish(m, state, mysteries, open);
-    }
-
-    namespace
-    {
-        ScriptObject* OuterOf(ScriptMachine& m, const ScriptObject* o)
-        {
-            const size_t end = o->path.find_last_of(u".:");
-            return end == std::u16string::npos ? nullptr : m.World().Find(o->path.substr(0, end));
-        }
-
-        // 82AB9868: whose hands hold a book, or would if it were open
-        ScriptObject* HolderOf(ScriptMachine& m, EngineState& state, ScriptObject& looks)
-        {
-            const auto held_by = [&](ScriptObject* player) { return As(m, player ? Field<ScriptObject*>(m, *player, u"Pawn") : nullptr, u"SHGame.SHPlayerPawn"); };
-            if (ScriptObject* const screen = m.Use(Field<ScriptObject*>(m, looks, u"Screen")))
-            {
-                ScriptObject* const manager = As(m, OuterOf(m, screen), u"OurGameGFx.OurGFxGuiManager");
-                ScriptObject* const user = manager ? m.Use(Field<ScriptObject*>(m, *manager, u"LocalPlayer")) : nullptr;
-                return held_by(user ? As(m, Field<ScriptObject*>(m, *user, u"Actor"), u"Engine.PlayerController") : nullptr);
-            }
-            for (ScriptObject* in = OuterOf(m, &looks); in; in = OuterOf(m, in)) // 82AB93C8
-                if (ScriptObject* const person = As(m, in, u"SHGame.SHPlayerPawn"))
-                    return person;
-            return held_by(FirstPlayer(m, state));
-        }
-
-        constexpr int32_t kLooks = 3; // meshes of a book: Components
-        template <typename Use> void EachMesh(ScriptMachine& m, ScriptObject& looks, const Use& use)
-        {
-            for (int32_t i = 0; i < kLooks; i++)
-                if (ScriptObject* const mesh = m.Use((&Field<ScriptObject*>(m, looks, u"Components"))[i]))
-                    use(*mesh);
-        }
-
-        template <typename Use> void EachLooks(ScriptMachine& m, ScriptObject& shelf, const Use& use)
-        {
-            const ScriptArray& books = Field<ScriptArray>(m, shelf, u"Books");
-            for (int32_t i = 0; i < books.count; i++)
-                if (ScriptObject* const book = m.Use(At(books, i)))
-                    if (ScriptObject* const looks = m.Use(Field<ScriptObject*>(m, *book, u"Scenery")))
-                        use(*looks, Field<bool>(m, *looks, u"bInitialized"), Field<ScriptObject*>(m, *looks, u"Components") != nullptr);
-        }
-        void NeedsNoLight(ScriptMachine& m, ScriptObject& looks)
-        {
-            if (Field<bool>(m, looks, u"bUseDynamicLightEnvironment"))
-                throw NotWritten("a book with a light environment of its own"); // no book of the title has one
-        }
-    }
-
-    void PutBooksAway(ScriptMachine& m, EngineState& state, ScriptObject& shelf)
-    {
-        EachLooks(m, shelf, [&](ScriptObject& looks, bool ready, bool has_mesh) {
-            ScriptObject* const holder = ready && has_mesh ? HolderOf(m, state, looks) : nullptr;
-            if (!holder)
-                return;
-            NeedsNoLight(m, looks);
-            EachMesh(m, looks, [&](ScriptObject& mesh) { // function 320, 82ABB560
-                if (!IsLeaving(m, mesh))
-                    Hide(m, state, mesh, true);
-                if (!IsLeaving(m, *holder))
-                    DetachFrom(m, state, *holder, mesh);
-            });
-            Field<bool>(m, looks, u"bInitialized") = false;
-        });
-    }
-
-    void PrepareBooks(ScriptMachine& m, EngineState& state, ScriptObject& shelf)
-    {
-        EachLooks(m, shelf, [&](ScriptObject& looks, bool ready, bool has_mesh) {
-            ScriptObject* const holder = ready && has_mesh ? nullptr : HolderOf(m, state, looks);
-            if (!holder)
-                return;
-            if (!has_mesh)
-                return m.Warn("a book without meshes");
-            NeedsNoLight(m, looks);
-            EachMesh(m, looks, [&](ScriptObject& mesh) { // function 316, 82ABB4F8
-                AttachToActor(m, state, *holder, &mesh);
-                Hide(m, state, mesh, true);
-            });
-            EachMesh(m, looks, [&](ScriptObject& mesh) { // 82AB9DB8: no light of the level shines on them
-                const Members channels = Inside(m, mesh, u"LightingChannels");
-                for (const ObjectVariable& v : channels.Type().variables)
-                    if (v.name != m.NameFrom(u"bInitialized"))
-                        *reinterpret_cast<bool*>(channels.Data() + v.offset) = false;
-                MarkComponent(m, state, mesh, Change::Everything);
-            });
-            Field<bool>(m, looks, u"bInitialized") = true;
-        });
     }
 
     bool ActivateDiaryStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)

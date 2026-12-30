@@ -297,7 +297,7 @@ namespace Native::Flash
             else if (tag.name == u"textformat")
             {
                 paragraph.left = number(u"leftmargin", paragraph.left), paragraph.right = number(u"rightmargin", paragraph.right), paragraph.indent = number(u"indent", paragraph.indent);
-                paragraph.block_indent = number(u"blockindent", paragraph.block_indent), paragraph.leading = number(u"leading", paragraph.leading);
+                paragraph.block_indent = number(u"blockindent", paragraph.block_indent), paragraph.leading = number(u"leading", paragraph.leading), paragraph.spaced |= tag.with.contains(u"leading");
                 if (paragraphs.back().runs.empty())
                     paragraphs.back().look = paragraph;
             }
@@ -416,6 +416,7 @@ namespace Native::Flash
             const float width = std::max((box.right - box.left) / kTwips - 2 * kGutter, 0.0f);
             float y = kGutter;
             size_t first = 0; // of the text
+            const TextLook* before = &usual; // a line without letters is as high as one with those before it
             for (const Paragraph& one : paragraphs)
             {
                 const ParagraphLook& p = one.look;
@@ -445,7 +446,9 @@ namespace Native::Flash
                         all.push_back(piece);
                     }
                 }
-                const FontUse plain = one.runs.empty() ? play.FindFont(origin.movie, usual.font, usual.bold, usual.italic) : FontUse{};
+                if (!one.runs.empty())
+                    before = &one.runs.back().look;
+                const FontUse plain = one.runs.empty() ? play.FindFont(origin.movie, before->font, before->bold, before->italic) : FontUse{};
                 const float left = p.left + p.block_indent + (p.bullet ? 36.0f : 0.0f);
                 size_t i = 0;
                 bool begins = true;
@@ -490,10 +493,10 @@ namespace Native::Flash
                             wide += all[k].advance;
                     }
                     if (i == end)
-                        measure(all.empty() ? plain : all.back().font, (all.empty() ? usual.size : all.back().look->size) * shrink);
+                        measure(all.empty() ? plain : all.back().font, (all.empty() ? before->size : all.back().look->size) * shrink);
                     for (float* const one : { &line.ascent, &line.descent, &line.leading })
                         *one = Twips(*one);
-                    line.width = wide, line.height = line.ascent + line.descent + line.leading + p.leading;
+                    line.width = wide, line.height = line.ascent + line.descent + (p.spaced ? p.leading : line.leading);
                     const float over = wraps || !auto_size ? std::max(room - wide, 0.0f) : 0;
                     size_t gaps = 0;
                     for (size_t k = i; k < shown; k++)
@@ -516,8 +519,15 @@ namespace Native::Flash
                 } while (i < all.size());
                 first += all.size() + 1;
             }
-            // Without what is between the last line and one that would follow, and nothing without letters
-            text_height = letters.empty() ? 0 : lines.back().y + lines.back().ascent + lines.back().descent - kGutter, text_width = Twips(text_width);
+            // Without what is between the last line and one that would follow, without a last one that has no letters, and nothing without letters at all
+            if (closed)
+            {
+                TextLine after = lines.back();
+                after.first = first, after.count = 0, after.y = y, after.width = 0, after.letters_from = after.letters_to = letters.size();
+                lines.push_back(after);
+            }
+            const TextLine& last = lines.size() > 1 && !lines.back().count ? lines[lines.size() - 2] : lines.back();
+            text_height = letters.empty() ? 0 : last.y + last.ascent + last.descent - kGutter, text_width = Twips(text_width);
         };
         lay(1);
         const bool as_wide = auto_size && !wraps; // as its text; and that is asked before the letters get smaller to fit the height
@@ -599,7 +609,7 @@ namespace Native::Flash
         Lay();
         const float room = (box.bottom - box.top) / kTwips - 2 * kGutter;
         float high = 0;
-        size_t first = lines.size();
+        size_t first = lines.size() - (lines.size() > 1 && !lines.back().count); // a last one without letters doesn't have to be seen
         while (first > 0 && high + lines[first - 1].height <= room + 0.01f)
             high += lines[--first].height;
         return int32_t(std::min(first, lines.empty() ? 0 : lines.size() - 1)) + 1;
@@ -846,7 +856,7 @@ namespace Native::Flash
                     given(u"align", [&](const Value& v) { p.align = uint8_t(std::max(OneOf(kAligns, machine.ToText(v)), 0)); });
                     const std::pair<const char16_t*, float ParagraphLook::*> kReals[] = { { u"leftMargin", &ParagraphLook::left }, { u"rightMargin", &ParagraphLook::right }, { u"indent", &ParagraphLook::indent }, { u"leading", &ParagraphLook::leading }, { u"blockIndent", &ParagraphLook::block_indent } };
                     for (const auto& [name, to] : kReals)
-                        given(name, [&, to = to](const Value& v) { p.*to = float(machine.ToNumber(v)); });
+                        given(name, [&, to = to](const Value& v) { p.*to = float(machine.ToNumber(v)), p.spaced |= to == &ParagraphLook::leading; });
                     given(u"bullet", [&](const Value& v) { p.bullet = machine.ToBool(v); });
                 }) };
         };

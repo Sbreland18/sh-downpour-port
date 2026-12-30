@@ -465,7 +465,7 @@ namespace Native::Flash
             if (has_most)
                 field.most = r.U16();
             if (has_layout)
-                field.align = r.U8(), field.left = float(r.U16()), field.right = float(r.U16()), field.indent = float(r.S16()), field.leading = float(r.S16());
+                field.align = r.U8(), field.left = float(r.U16()), field.right = float(r.U16()), field.indent = float(r.S16()), field.leading = float(r.S16()), field.spaced = true;
             field.variable = r.Text();
             if (has_text)
                 field.text = r.Text();

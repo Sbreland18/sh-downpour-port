@@ -1,4 +1,6 @@
 #include "animations.h"
+#include "books.h"
+#include "scenery.h"
 #include "gadgets.h"
 #include "input_sets.h"
 #include "level_steps.h"
@@ -772,6 +774,8 @@ namespace Native
         RegisterInterfaceFilms(machine, state);
         RegisterInterfaceScreens(machine, state);
         RegisterScreenClients(machine, state);
+        RegisterBooks(machine, state);
+        RegisterScenery(machine, state);
         RegisterSavedGames(machine, state);
         RegisterLoading(machine, state);
         RegisterWounds(machine, state);

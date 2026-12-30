@@ -437,7 +437,7 @@ namespace Native::Flash
             field->usual.font = FontName(origin.movie, text->font), field->usual.size = text->height / kTwips, field->usual.color = text->color;
             if (const Font* const font = Resolve(origin.movie, text->font).movie ? std::get_if<Font>(Resolve(origin.movie, text->font).Get()) : nullptr)
                 field->usual.bold = font->bold, field->usual.italic = font->italic;
-            field->usual_paragraph = { .align = uint8_t(text->align == 1 ? 1 : text->align), .left = text->left / kTwips, .right = text->right / kTwips, .indent = text->indent / kTwips, .block_indent = 0, .leading = text->leading / kTwips, .bullet = false };
+            field->usual_paragraph = { .align = uint8_t(text->align == 1 ? 1 : text->align), .left = text->left / kTwips, .right = text->right / kTwips, .indent = text->indent / kTwips, .block_indent = 0, .leading = text->leading / kTwips, .bullet = false, .spaced = text->spaced };
             item = field;
         }
         else

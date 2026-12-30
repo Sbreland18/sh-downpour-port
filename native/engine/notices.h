@@ -13,6 +13,7 @@ namespace Native
     void PlayInterfaceSound(ScriptMachine& m, EngineState& state, ScriptObject* cue); // 82C75400: it comes from nowhere
     std::u16string AddressOf(ScriptMachine& m, ScriptObject* resource); // 82A35DB0: under what name the interface finds a picture or a film
 
+    std::u16string LineOf(ScriptMachine& m, EngineState& state, ScriptName line); // 82C53788: as it is in the files of the player's language
     std::u16string TextOf(ScriptMachine& m, EngineState& state, ScriptName line); // 82ABC1D8, in the player's language. One of the tips comes in another form for each difficulty.
 
     // Function 308, 82AE30B8; 304, 82AE3068: it goes when it has its next turn, or at once

@@ -142,6 +142,7 @@ namespace Native::Flash
         int32_t most = 0; // letters; 0 is no limit
         uint8_t align = 0; // left, right, center, justify
         float left = 0, right = 0, indent = 0, leading = 0;
+        bool spaced = false; // it says how far its lines are apart; else its letters do
     };
 
     // ---- Pictures ----
