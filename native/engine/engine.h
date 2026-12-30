@@ -409,6 +409,14 @@ namespace Native
             float delay = 0.0f; // until it starts again
             ScriptObject *sparks = nullptr, *sound = nullptr;
             bool keeps_sounding = false;
+            // Of a lamp (SHGame.SocketData_Light), whose `delay` is the time until it goes on or off
+            struct Lamp
+            {
+                ScriptObject *light = nullptr, *around = nullptr;
+                bool on = false;
+                float rate = 0.0f, level = 0.0f; // how fast it gets brighter, and how bright it is
+            };
+            std::optional<Lamp> lamp{};
         };
         std::unordered_map<const ScriptObject*, std::vector<SocketEffect>> socket_effects;
         std::vector<ScriptObject*> drawn_before_interface; // the Core.Components that draw themselves on the screen under the interface's films. 837A931C + 8

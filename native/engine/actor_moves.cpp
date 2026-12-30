@@ -688,7 +688,7 @@ namespace Native
                            u"Engine.Pylon", u"Engine.RB_ConstraintActor", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.SceneCaptureCubeMapActor", u"Engine.SceneCaptureReflectActor", u"Engine.SpotLight",
                            u"Engine.StaticMeshActorBase", u"Engine.Terrain", u"GameFramework.GameCrowdAgent", u"OurEngine.OurEngineGameInfo", u"SHGame.ActionPoint2", u"SHGame.EntityBase", u"SHGame.HiddenSoundObject",
                            u"SHGame.ObjectCaster", u"SHGame.PlaneVolumeFogActor", u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHCameraActor", u"SHGame.SHDamageVolume", u"SHGame.SHDecalManager",
-                           u"SHGame.SHGameInfo", u"SHGame.SHMaterialModifyingVolume", u"SHGame.SHPickupFactory", u"SHGame.SHPickupStack", u"SHGame.SHPoliceCarBase",
+                           u"SHGame.SHGameInfo", u"SHGame.SHMaterialModifyingVolume", u"SHGame.SHPickupFactory", u"SHGame.SHPickupStack",
                            u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker", u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSkeletalMeshActor", u"SHGame.SHSunActor", u"SHGame.SHTrigger",
                            u"SHGame.SHTriggerVolume", u"SHGame.SHUVLightActor", u"SHGame.SHVolumetricActor" },
                "making a special actor"); // functions 388, 484, 488, 592

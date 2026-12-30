@@ -828,6 +828,12 @@ namespace Native
             Field<uint8_t>(m, *mesh, u"RBChannel") = 2; // a pawn
             RenewBodyKind(m, state, *mesh);
         }
+        else if (Is(m, actor, u"SHGame.SHPoliceCarBase")) // 82C3E940
+        {
+            ScriptObject* const car = m.Use(Field<ScriptObject*>(m, actor, u"SkeletalMeshComponent"));
+            Field<uint8_t>(m, car ? *car : throw ScriptError("a police car without a mesh"), u"RBChannel") = 0;
+            RenewBodyKind(m, state, *car);
+        }
         if (state.bodies && !Field<bool>(m, actor, u"bDeleteMe"))
         {
             const bool only_main = Field<uint8_t>(m, actor, u"Physics") == kRigidBody;

@@ -688,6 +688,13 @@ namespace Native
             PutInList(m, state, light);
     }
 
+    void RenewCopiedLight(ScriptMachine& m, const EngineState& state, ScriptObject& light)
+    {
+        for (const char16_t* const number : { u"LightGuid", u"LightmapGuid" })
+            Field<std::array<uint32_t, 4>>(m, light, number) = {}, NameLight(m, state, light, number);
+        Field<bool>(m, light, u"bHasLightEverBeenBuiltIntoLightMap") = false;
+    }
+
     void MoveLight(ScriptMachine& m, EngineState& state, ScriptObject& light)
     {
         TurnLight(m, light);

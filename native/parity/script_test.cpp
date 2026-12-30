@@ -35,6 +35,7 @@
 #include "root_motion.h"
 #include "particles.h"
 #include "meetings.h"
+#include "police_cars.h"
 #include "water.h"
 #include "camera_parts.h"
 #include "player_camera.h"
@@ -881,6 +882,8 @@ namespace
                 RunMeetings(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "menu-water") && mine())
                 RunMenuWater(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "police") && mine())
+                RunPoliceCars(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "world-frames")
                 RunWorldFrames(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "seldom-turns") && mine())
@@ -6767,6 +6770,7 @@ namespace
 #include "frame_parity.inl"
 #include "meetings_parity.inl"
 #include "menu_water_parity.inl"
+#include "police_parity.inl"
 #include "mind_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
@@ -13015,6 +13019,21 @@ namespace
                 }
             if (holders.empty() || sparks.empty() || cues.empty())
                 return;
+            const auto living = [&](const char16_t* cls) {
+                std::vector<ScriptObject*> all;
+                for (ScriptObject* const o : m_live[m_program.Find(cls)])
+                    if (o && m_to_guest.contains(o))
+                        all.push_back(o);
+                return all;
+            };
+            const std::vector<ScriptObject*> points = living(u"SHGame.SHSkeletalMeshDataSocket");
+            std::vector<ScriptObject*> spots = living(u"Engine.PointLightComponent"); // the only lamps on the disc are such lights with something in them
+            for (ScriptObject* const one : living(u"Engine.PointLightComponent"))
+                if (Native::Field<ScriptObject*>(m_machine, *m_machine.Use(one), u"Function"))
+                    spots.insert(spots.end(), 4, one);
+            const auto pick_of = [&](const std::vector<ScriptObject*>& all) { return all.empty() ? nullptr : all[Pick(uint32_t(all.size()))]; };
+            if (m_list)
+                std::printf("sockets: %zu points, %zu lamps\n", points.size(), spots.size());
             const std::string title = "sockets";
             uint32_t good = 0, bad = 0, left = 0;
             std::map<std::string, uint32_t> reasons;
@@ -13065,10 +13084,39 @@ namespace
                     d = { &d == deeds.data() && Pick(6) ? 0 : std::min(kind, 3u), which, std::array{ 0.016f, 0.033f, 0.1f, 0.35f }[Pick(4)] };
                     shown += std::array{ " start", " stop", " silence", " tick" }[d.kind];
                 }
+                // A lamp at one of them, made of what the level has. Nobody has one here, so the values that its class begins with are used
+                ScriptObject* const point = Pick(2) ? pick_of(points) : nullptr;
+                if (point)
+                {
+                    ScriptObject& lamp = *m_machine.Use(m_machine.DefaultObject(Native::Persons::ClassObject(m_machine, m_program.Find(u"SHGame.SocketData_Light"))));
+                    ScriptArray& all = As<ScriptArray>(put(*point, u"SocketData"));
+                    Native::ResizeArray(Native::ElementOf(m_machine, *point, u"SocketData"), all, 1);
+                    reinterpret_cast<ScriptObject**>(all.data)[0] = &lamp;
+                    if (Pick(4))
+                        As<ScriptName>(put(*point, u"SocketName")) = effects[Pick(uint32_t(effects.size()))].socket;
+                    As<bool>(put(lamp, u"AutoStartInstance")) = Pick(3);
+                    if (Pick(2))
+                        As<ScriptName>(put(lamp, u"DataName")) = Native::Field<ScriptName>(m_machine, *m_machine.Use(effects[Pick(uint32_t(effects.size()))].what), u"DataName");
+                    As<ScriptObject*>(put(lamp, u"SpotLightComponent")) = Pick(5) ? pick_of(spots) : nullptr, As<ScriptObject*>(put(lamp, u"SpotLightAmbient")) = Pick(2) ? pick_of(spots) : nullptr;
+                    for (const char16_t* const other : { u"SmConeComponent", u"LightMeshComponent", u"FlareComponent" })
+                        As<ScriptObject*>(put(lamp, other)) = nullptr;
+                    const ObjectVariable& v = Native::VariableOf(m_machine, *lamp.type, u"LData");
+                    const Native::Members data(m_machine, *v.structure, put(lamp, u"LData"));
+                    data.Get<ScriptName>(u"ConeBoneName") = Pick(2) ? ScriptName{} : Native::Field<ScriptName>(m_machine, *m_machine.Use(pick_of(points)), u"BoneName");
+                    for (const char16_t* const time : { u"OnTime", u"OffTime", u"FadeTime" })
+                    {
+                        const Native::Members drawn = data.Inside(time);
+                        drawn.Get<float>(u"m_Value") = 0.02f + float(Pick(100)) * 0.004f, drawn.Get<float>(u"m_PM") = Pick(2) ? float(Pick(100)) * 0.0002f : 0.0f;
+                        drawn.Get<bool>(u"m_TossOnce") = Pick(2), drawn.Get<bool>(u"m_Tossed") = Pick(2), drawn.Get<float>(u"m_TossedValue") = 0.02f + float(Pick(100)) * 0.004f;
+                    }
+                    shown += " with a lamp";
+                }
                 std::string why;
                 const auto native = [&] {
                     PutNatively(puts);
                     m_machine.Use(&self);
+                    if (point)
+                        Native::AttachSocketEffects(m_machine, m_engine, self, *m_machine.Use(point));
                     for (const Deed& d : deeds)
                         if (d.kind == 0)
                             Native::StartSocketEffects(m_machine, m_engine, self, d.which);
@@ -13079,6 +13127,13 @@ namespace
                 };
                 const auto original = [&]() -> uint32_t {
                     PutInOriginal(puts);
+                    if (point)
+                    {
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = at, ctx.r4.u64 = m_to_guest.at(point);
+                        if (const uint32_t end = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82BAB930)))
+                            return end;
+                    }
                     for (const Deed& d : deeds)
                     {
                         PPCContext& ctx = NewContext();
@@ -15040,6 +15095,13 @@ namespace
             for (uint32_t i = 0; i < Read32(holder + 92); i++)
             {
                 const uint32_t e = Read32(Read32(holder + 88) + 4 * i);
+                const auto number = [&](uint32_t offset) { return std::bit_cast<float>(Read32(e + offset)); };
+                if (Read32(e) == 0x8222242C) // a lamp
+                {
+                    Native::EngineState::SocketEffect& one = all.emplace_back(NativeAt(Read32(e + 4)), NativeAt(Read32(e + 8)), NameFrom(e + 12), (Read32(e + 20) & 0x80000000) != 0, number(32));
+                    one.lamp = { NativeAt(Read32(e + 52)), NativeAt(Read32(e + 56)), (Read32(e + 28) & 0x80000000) != 0, number(36), number(40) };
+                    continue;
+                }
                 all.push_back({ NativeAt(Read32(e + 4)), NativeAt(Read32(e + 8)), NameFrom(e + 12), (Read32(e + 20) & 0x80000000) != 0, std::bit_cast<float>(Read32(e + 24)), NativeAt(Read32(e + 28)), NativeAt(Read32(e + 32)), (Read32(e + 36) & 0x80000000) != 0 });
             }
             return all;
@@ -15327,7 +15389,8 @@ namespace
                             std::string text;
                             const auto path = [&](const ScriptObject* o) { return o ? Plain(o->path) : std::string("none"); };
                             for (const auto& e : all)
-                                text += std::format("[{} {} {}.{} {} {:a} {} {} {}]", path(e.what), path(e.mesh), e.socket.index, e.socket.number, e.ticks, e.delay, path(e.sparks), path(e.sound), e.keeps_sounding);
+                                text += std::format("[{} {} {}.{} {} {:a} {} {} {}]", path(e.what), path(e.mesh), e.socket.index, e.socket.number, e.ticks, e.delay, path(e.sparks), path(e.sound), e.keeps_sounding) +
+                                        (e.lamp ? std::format("(a lamp of {} {}, {} {:a} {:a})", path(e.lamp->light), path(e.lamp->around), e.lamp->on, e.lamp->rate, e.lamp->level) : "");
                             return text;
                         };
                         if (const std::string theirs = shown_as(SocketEffectsOf(m_to_guest.at(holder))), ours = it == m_engine.socket_effects.end() ? "" : shown_as(it->second); theirs != ours)

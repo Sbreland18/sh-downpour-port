@@ -541,8 +541,48 @@ namespace
             Expect(fails([&] { StartSocketEffects(machine, p.state, holder_, {}); }, "hammer"), "a wave of a hammer is not written"), in(holder_, u"Owner") = nullptr;
             StartSocketEffects(machine, p.state, make(u"SHGame.SocketDataInstanceComponent"), {}), RemoveSocketEffects(machine, p.state, holder_);
             Expect(!p.state.socket_effects.contains(&holder_), "in the end there are none");
-            put(point, u"SocketData", &make(u"SHGame.SocketData_Light")), in(holder_, u"Owner") = &man;
-            Expect(fails([&] { machine.Tell(man, u"AttachSocketDataInstances"); }, "a light"), "nor is a light");
+        }
+
+        // A lamp at a point of a mesh, which goes on and off by itself
+        void Lamps()
+        {
+            Person& p = world();
+            ScriptObject &man = make(u"SHGame.SHPawnShadeMassBase"), &mesh = *(in(man, u"Mesh") = &make(u"SHGame.SHAnimSkelMeshComponent")), &skin = *(in(mesh, u"SkeletalMesh") = &make(u"Engine.SkeletalMesh")), &holder_ = make(u"SHGame.SocketDataInstanceComponent");
+            in(mesh, u"Owner") = in(holder_, u"Owner") = &man, in(holder_, u"SkeletalMesh") = &mesh, in(man, u"SocketDataInstances") = &holder_;
+            p.state.skeletons[&skin].bones = { name(u"root") };
+            ScriptObject &point = socket(skin, u"back", u"root", u"SHGame.SHSkeletalMeshDataSocket"), &lamp = make(u"SHGame.SocketData_Light"), &shines = make(u"Engine.PointLightComponent"), &pattern = make(u"Engine.LightFunction"), &paint = make(u"Engine.MaterialInterface");
+            in(shines, u"Function") = &pattern, in(pattern, u"Outer") = &shines, in(pattern, u"SourceMaterial") = &paint, real(shines, u"Brightness") = 30, yes(shines, u"bEnabled") = true, yes(shines, u"bHasLightEverBeenBuiltIntoLightMap") = true;
+            in(lamp, u"SpotLightComponent") = &shines, named(lamp, u"DataName") = name(u"Hum"), yes(lamp, u"AutoStartInstance") = true;
+            const Members data = Inside(machine, lamp, u"LData");
+            for (const auto& [time, lasts] : { std::pair{ u"OnTime", 1.0f }, { u"OffTime", 2.0f }, { u"FadeTime", 0.5f } })
+                data.Inside(time).Get<float>(u"m_Value") = lasts;
+            put(point, u"SocketData", &lamp);
+            machine.Tell(man, u"AttachSocketDataInstances");
+            EngineState::SocketEffect& one = p.state.socket_effects[&holder_].at(0);
+            ScriptObject* const light = one.lamp ? one.lamp->light : nullptr;
+            if (!light)
+                throw std::runtime_error("a lamp without its light");
+            ScriptObject* const inside = in(*light, u"Function");
+            Expect(light != &shines && in(*light, u"Outer") == p.state.transient && in(*light, u"Owner") == &man && real(*light, u"Brightness") == 30 && !yes(*light, u"bHasLightEverBeenBuiltIntoLightMap") && list(mesh, u"Attachments").count == 1, "a lamp has a light of its own");
+            Expect(inside && inside != &pattern && in(*inside, u"Outer") == light && in(*inside, u"SourceMaterial") == &paint && in(shines, u"Function") == &pattern, "with what is inside it, but not what is outside");
+            const auto tick = [&](float seconds) { TickSocketEffects(machine, p.state, holder_, seconds); };
+            Expect(one.ticks && one.delay == 1 && one.lamp->level == 1 && one.lamp->on, "it shines at once");
+            tick(0.75f);
+            const bool shines_still = real(*light, u"Brightness") == 30 && one.lamp->on;
+            tick(0.25f);
+            Expect(shines_still && !one.lamp->on && one.delay == 2 && one.lamp->level == 0.5f && real(*light, u"Brightness") == 15 && yes(*light, u"bEnabled"), "then gets darker");
+            tick(0.5f);
+            Expect(one.lamp->level == 0 && !yes(*light, u"bEnabled"), "until it is off");
+            tick(1.5f);
+            Expect(one.lamp->on && one.delay == 1 && yes(*light, u"bEnabled") && one.lamp->level == 1, "and goes on again");
+            StopSocketEffects(machine, p.state, holder_, {}, true);
+            const bool stays = yes(*light, u"bEnabled") && !one.ticks;
+            StartSocketEffects(machine, p.state, holder_, name(u"Hum")), StopSocketEffects(machine, p.state, holder_, {}, false);
+            Expect(stays && !yes(*light, u"bEnabled") && !one.lamp->on, "it is switched off, but not when only sounds are");
+            one.mesh = nullptr, StartSocketEffects(machine, p.state, holder_, {});
+            Expect(!one.ticks, "a lamp on nothing stays dark");
+            in(lamp, u"FlareComponent") = &shines;
+            Expect(fails([&] { machine.Tell(man, u"AttachSocketDataInstances"); }, "more than its light"), "one with a flare is not written");
         }
 
         // Nobody controls them any more
@@ -571,7 +611,7 @@ namespace
             Expect(list(*around.glows, u"m_Instigators").count == 1, "once");
         }
 
-        void Run() { Points(), Leaves(), Counting(), Looks(), Wounds(), Trees(), Gaits(), Controlled(), Things_(), Kinds(), Step(); }
+        void Run() { Points(), Lamps(), Leaves(), Counting(), Looks(), Wounds(), Trees(), Gaits(), Controlled(), Things_(), Kinds(), Step(); }
     };
 }
 

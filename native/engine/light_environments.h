@@ -7,6 +7,7 @@ namespace Native
 {
     // Lights in the world (functions 292 and 300 of a light: 823FB518, 823FBBD0).
     void EnterLight(ScriptMachine& m, EngineState& state, ScriptObject& light);
+    void RenewCopiedLight(ScriptMachine& m, const EngineState& state, ScriptObject& light); // 823FB1A8: after it was copied from another
     void LeaveLight(ScriptMachine& m, EngineState& state, ScriptObject& light);
     void PlaceLight(ScriptMachine& m, ScriptObject& light, const Matrix& parent); // function 288
     void TurnLight(ScriptMachine& m, ScriptObject& light);                        // function 392: a light with a place of its own, before it enters or moves

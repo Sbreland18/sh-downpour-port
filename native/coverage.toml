@@ -64,6 +64,8 @@ functions = [
     "8233CD90", # UObject::execNew
     "823742B0", # MakeUniqueObjectName
     "82375448", # UObject::StaticConstructObject
+    "823756A8", "82375778", # StaticDuplicateObject
+    "82315970", "82315638", # what is inside is copied too
     "8231EE58", # UStruct::InstanceSubobjectTemplates
     "8237EE60", # UComponentProperty::InstanceSubobjects
     "82381318", # UArrayProperty::InstanceSubobjects
@@ -4040,11 +4042,15 @@ functions = [
 [[subsystem]]
 name = "Sparks and sounds at the points of a mesh"
 state = "partial"
-# Not yet: lights (82BA5B90), the wave of a hammer (82C25E90) and things that fly (82C29D00).
+# Not yet: the wave of a hammer (82C25E90) and things that fly (82C29D00). A lamp has its light only; one with a cone, a flare or a mesh stops, and the disc has none
+# (it has one lamp, that of the Shades). Nor is 82BA5850, which turns those parts.
 files = ["engine/socket_effects.cpp"]
 test = "native_newcomers"
 functions = [
     "82BAB230", "82BAB570", "82BAB750", "82BAB800", "82BAB930", "82BABA58", "82BABB40", "82BABC78", "82BABDB8", "82C28480",
+    "82BA5B90", "82BA5260", # a lamp, and what it is made with
+    "82BA55F8", "82BA5740", "82BA57F8", "82BA5938", # it goes on and off
+    "823FB1A8", "823F97E8", # a light that was copied
 ]
 
 [[subsystem]]
@@ -4604,7 +4610,7 @@ functions = [
 name = "Things that run into each other"
 state = "verified"
 # Not counted: what PhysX itself reports (8276F7C0). Jolt does that here, so there is nothing to compare; native_meetings checks it with bodies that fall and push.
-# Cars (8275A660) and what breaks into pieces (825BE4D0, 82442568, 82442848, 82C3F790) stop, and so does a part of the building that comes loose (8279B238), which no mesh of the game allows.
+# Cars (8275A660) and what breaks into pieces (825BE4D0, 82442568, 82442848) stop, and so does a part of the building that comes loose (8279B238), which no mesh of the game allows.
 files = ["engine/meetings.cpp", "engine/weapon_breaks.cpp", "engine/world_checks.cpp"]
 test = "native_meetings"
 functions = [
@@ -4642,4 +4648,18 @@ functions = [
     "82C50878", "82C50688", # how it is painted
     "82C4B598", "82C4B650", # the player and the camera that an effect knows
     "82C49FE0", "82C4BB58", # the effects of a picture
+]
+
+[[subsystem]]
+name = "Police cars that search with a lamp"
+state = "verified"
+files = ["engine/police_cars.cpp"]
+test = "native_police_cars"
+functions = [
+    "82C3E990", # ASHPoliceCarBase: its turn
+    "82C3F790", # it runs into somebody
+    "82C3F5C8", "82C3F4F0", # its noises, its lamp and its paint
+    "82C3F6F0", "82C3F778", "825D3590", # a film takes it and lets it go
+    "82C3E940", # its solid body
+    "82C4D268", "82C4D978", # the level hears that it saw the player
 ]

@@ -11,6 +11,7 @@
 #include "game_turn.h"
 #include "pawn_moves.h"
 #include "player_turn.h"
+#include "police_cars.h"
 #include "rain.h"
 #include "pushed_things.h"
 #include "sequences.h"
@@ -289,8 +290,10 @@ namespace Native
             return TickMarks(m, state, actor, seconds);
         Refuse(m, actor,
                { u"Engine.DynamicAnchor", u"Engine.PortalTeleporter", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.InteractiveFoliageActor", u"GameFramework.GameCrowdAgent",
-                 u"GameFramework.GameCrowdForcePoint", u"SHGame.SHPoliceCarBase", u"SHGame.SkeletalMeshSocketDataActor" },
+                 u"GameFramework.GameCrowdForcePoint", u"SHGame.SkeletalMeshSocketDataActor" },
                "the special tick of a class");
+        if (Is(m, actor, u"SHGame.SHPoliceCarBase"))
+            return TickPoliceCar(m, state, actor, seconds);
         if (Is(m, actor, u"SHGame.SHSimplePhysObject")) // 82C3DDB0
         {
             if (float& life = Field<float>(m, actor, u"m_LifeTime"); life > 0.0f && !Field<bool>(m, actor, u"bPendingDelete") && !((life -= seconds) > 0.0f))

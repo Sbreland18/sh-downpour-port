@@ -2,10 +2,13 @@
 
 #include "bone_meshes.h"
 #include "components.h"
+#include "gadgets.h"
+#include "light_environments.h"
 #include "particles.h"
 #include "scalar_math.h"
 #include "sequences.h"
 #include "sounds.h"
+#include "thinking.h"
 
 namespace Native
 {
@@ -19,10 +22,82 @@ namespace Native
 
         void Play(ScriptMachine& m, EngineState& state, ScriptObject& sound, const Members& data) { FadeSoundIn(m, state, sound, data.Get<float>(u"FadeInTime"), 1.0f); }
 
+        // 82BA55F8
+        void SwitchLamp(ScriptMachine& m, EngineState& state, const Effect::Lamp& lamp, bool on)
+        {
+            for (ScriptObject* const light : { lamp.light, lamp.around })
+                if (m.Use(light))
+                    TurnOnLight(m, state, *light, on);
+        }
+
+        float Lasts(ScriptMachine& m, const Effect& e, const char16_t* what) { return Draw(m, Inside(m, *e.what, u"LData").Inside(what)); }
+
+        // 82BA5260: with copies of its own of what shines
+        void MakeLamp(ScriptMachine& m, EngineState& state, Effect& e)
+        {
+            for (const char16_t* const name : { u"SmConeComponent", u"FlareComponent", u"LightMeshComponent" }) // the only lamp on the disc, that of the Shades, has none of them
+                if (Field<ScriptObject*>(m, *e.what, name))
+                    throw NotWritten("a lamp at a point of a mesh with more than its light");
+            ScriptObject& mesh = The(m, e.mesh);
+            const auto copy = [&](const char16_t* name) {
+                ScriptObject* const one = m.Use(Field<ScriptObject*>(m, *e.what, name));
+                ScriptObject* const light = one ? &m.DuplicateObject(*one, state.transient) : nullptr;
+                if (light)
+                    RenewCopiedLight(m, state, *light);
+                return light;
+            };
+            e.lamp = { copy(u"SpotLightComponent"), copy(u"SpotLightAmbient") };
+            for (ScriptObject* const light : { e.lamp->light, e.lamp->around })
+                if (light)
+                    Field<ScriptObject*>(m, *light, u"Owner") = Field<ScriptObject*>(m, mesh, u"Owner"), HangOnSocket(m, state, mesh, *light, e.socket);
+        }
+
+        // Function 0 of a lamp, 82BA5740
+        void StartLamp(ScriptMachine& m, EngineState& state, Effect& e)
+        {
+            if (!e.mesh)
+                return;
+            SwitchLamp(m, state, *e.lamp, true);
+            e.lamp->on = true, e.lamp->level = 1.0f;
+            e.delay = Lasts(m, e, u"OnTime");
+            e.ticks = e.delay > 0.0f;
+        }
+
+        // Function 8 of a lamp, 82BA5938
+        void TickLamp(ScriptMachine& m, EngineState& state, Effect& e, float seconds)
+        {
+            Effect::Lamp& lamp = *e.lamp;
+            e.delay -= seconds;
+            bool on = lamp.on;
+            while (!(e.delay > 0.0f))
+                on = !on, e.delay = Lasts(m, e, on ? u"OnTime" : u"OffTime");
+            const float before = lamp.level;
+            if (on != lamp.on)
+            {
+                lamp.on = on;
+                const float lasts = Lasts(m, e, u"FadeTime");
+                lamp.rate = on ? 1.0f / (lasts / (1.0f - before)) : -1.0f / (lasts / before);
+            }
+            const float now = MulAdd(lamp.rate, seconds, before);
+            lamp.level = now < 0.0f ? 0.0f : now < 1.0f ? now : 1.0f;
+            if (before == 0.0f && lamp.level > 0.0f)
+                SwitchLamp(m, state, lamp, true);
+            else if (before > 0.0f && lamp.level == 0.0f)
+                SwitchLamp(m, state, lamp, false);
+            for (const auto& [light, name] : { std::pair{ lamp.light, u"SpotLightComponent" }, { lamp.around, u"SpotLightAmbient" } })
+                if (m.Use(light))
+                {
+                    Field<float>(m, *light, u"Brightness") = Field<float>(m, The(m, Field<ScriptObject*>(m, *e.what, name)), u"Brightness") * lamp.level;
+                    Field<bool>(m, *light, u"bNeedsReattach") = true;
+                }
+        }
+
         // Function 0, 82BAB230
         void Start(ScriptMachine& m, EngineState& state, Effect& e)
         {
             ScriptObject& what = The(m, e.what);
+            if (e.lamp)
+                return StartLamp(m, state, e);
             const auto in_mesh_space = [&] {
                 for (const char16_t* flag : { u"AbsoluteRotation", u"AbsoluteTranslation" })
                     Field<bool>(m, *e.sparks, flag) = false;
@@ -81,6 +156,13 @@ namespace Native
         void Stop(ScriptMachine& m, EngineState& state, Effect& e, bool only_sound)
         {
             e.ticks = false;
+            if (e.lamp) // 82BA57F8
+            {
+                if (!only_sound)
+                    SwitchLamp(m, state, *e.lamp, false);
+                e.lamp->on = false;
+                return;
+            }
             ScriptObject& what = The(m, e.what);
             if (!only_sound && e.sparks && Field<bool>(m, *m.Use(e.sparks), u"bIsActive") && !Field<bool>(m, *e.sparks, u"bWasDeactivated") && !Field<bool>(m, *e.sparks, u"bWasCompleted"))
                 DeactivateEffect(m, state, *e.sparks);
@@ -93,6 +175,8 @@ namespace Native
         // Function 8, 82BAB750
         void Tick(ScriptMachine& m, EngineState& state, Effect& e, float seconds)
         {
+            if (e.lamp)
+                return TickLamp(m, state, e, seconds);
             if (e.delay > 0.0f)
             {
                 e.delay -= seconds;
@@ -141,14 +225,15 @@ namespace Native
             ScriptObject* const what = m.Use(At(kinds, i));
             if (!what)
                 continue;
-            if (Is(m, *what, u"SHGame.SocketData_Light")) // 82BA5B90
-                throw NotWritten("a light at a point of a mesh");
-            if (!Is(m, *what, u"SHGame.SocketData_ParticleSoundEffect"))
+            const bool lamp = Is(m, *what, u"SHGame.SocketData_Light"); // 82BA5B90
+            if (!lamp && !Is(m, *what, u"SHGame.SocketData_ParticleSoundEffect"))
                 continue; // 82882AD0
             std::vector<Effect>& all = state.socket_effects[&holder];
             all.push_back({ what, Field<ScriptObject*>(m, holder, u"SkeletalMesh"), Field<ScriptName>(m, socket, u"SocketName") }); // 82BAB800
+            if (lamp)
+                MakeLamp(m, state, all.back());
             if (Field<bool>(m, *what, u"AutoStartInstance"))
-                Start(m, state, all.back());
+                Start(m, state, all.back()), TellPerson(m, holder, all.back(), true);
         }
     }
 

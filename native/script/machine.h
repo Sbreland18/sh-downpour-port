@@ -201,6 +201,8 @@ namespace Native
         ScriptObject* MakeObject(DefinitionId cls, ScriptObject* outer, const std::u16string& name, const ScriptObject* object_template, uint64_t flags = 0, Parts* parts = nullptr, bool whole = false);
         // A copy of an object, which is no template of it. Its parts stay those of the first one. `whole`: also what is only meant for the time being.
         ScriptObject& CopyObject(const ScriptObject& from, ScriptObject* outer, bool whole);
+        // 823756A8: a copy of an object with copies of all that is inside it, which are called as before. What is outside stays the same.
+        ScriptObject& DuplicateObject(ScriptObject& from, ScriptObject* outer);
         // An object is as if it had just been made after another one, and keeps its name and owner. 8236FC10
         void MakeAgain(ScriptObject& object, const ScriptObject& from);
         std::function<void(ScriptObject&)> construct; // what the engine's own constructors do to such a new object, once it has its values. May be empty

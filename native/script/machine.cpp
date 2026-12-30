@@ -1397,6 +1397,82 @@ namespace Native
         return object;
     }
 
+    ScriptObject& ScriptMachine::DuplicateObject(ScriptObject& from, ScriptObject* outer)
+    {
+        constexpr uint64_t kNotTaken = 0x8000004200; // 82375778: of the flags
+        constexpr uint64_t kNotSaved = kNative | kResetWithTemplate | kNotCopied;
+        const auto variable = [&]<typename T>(const ScriptObject& o, const char16_t* what, T) { return As<T>(o.data + o.type->by_name.at({ m_world.Names().Index(what), 0 })->offset); };
+        std::unordered_map<const ScriptObject*, ScriptObject*> copies;
+        std::vector<ScriptObject*> waiting; // to get the values of what they are copies of
+        struct Words
+        {
+            uint32_t high, low;
+        };
+        const auto mark = [&](ScriptObject& o, uint32_t flags) { As<Words>(o.data + o.type->by_name.at({ m_world.Names().Index(u"ObjectFlags"), 0 })->offset).low |= flags; };
+        constexpr uint32_t kPostLoaded = 0x8, kSerialized = 0x10; // functions 24 and 40 note that they were there
+        const auto make = [&](ScriptObject& one, ScriptObject* where, ScriptName name) {
+            const DefinitionId cls = one.type->id;
+            const Words flags = variable(one, u"ObjectFlags", Words{});
+            const ScriptObject* const like = one.object_template ? one.object_template : DefaultObject(m_world.Refer(cls.package, cls.object));
+            ScriptObject& made = *Use(m_world.New(cls, where, name, (uint64_t(flags.high) << 32 | flags.low) & ~kNotTaken, like));
+            ResetPassing(made, *like);
+            copies[&one] = &made, waiting.push_back(&one);
+            return &made;
+        };
+        const std::function<ScriptObject*(ScriptObject*)> copy_of = [&](ScriptObject* one) -> ScriptObject* { // null: it stays as it is
+            if (!one || !Use(one)->type)
+                return nullptr;
+            if (const auto it = copies.find(one); it != copies.end())
+                return it->second;
+            ScriptObject* const where = copy_of(variable(*one, u"Outer", static_cast<ScriptObject*>(nullptr)));
+            return where ? make(*one, where, variable(*one, u"Name", ScriptName{})) : nullptr;
+        };
+        const std::function<void(const ObjectVariable&, std::byte*)> follow = [&](const ObjectVariable& v, std::byte* value) {
+            switch (v.type)
+            {
+            case VariableType::Object:
+            case VariableType::Component:
+            case VariableType::Interface:
+                if (ScriptObject* const copy = copy_of(As<ScriptObject*>(value)))
+                    As<ScriptObject*>(value) = copy;
+                break;
+            case VariableType::Array:
+                for (int32_t i = 0; i < As<ScriptArray>(value).count; i++)
+                    follow(*v.element, As<ScriptArray>(value).data + size_t(i) * v.element->element_size);
+                break;
+            case VariableType::Structure:
+                for (const ObjectType* t = v.structure; t; t = t->parent)
+                    for (const ObjectVariable& part : t->variables)
+                        for (uint32_t i = 0; i < part.count; i++)
+                            follow(part, value + part.offset + size_t(i) * part.element_size);
+                break;
+            default: break;
+            }
+        };
+        ScriptObject& whole = *make(from, outer, NameFrom(u"None"));
+        std::vector<ScriptObject*> made;
+        while (!waiting.empty())
+        {
+            ScriptObject& one = *waiting.back();
+            waiting.pop_back();
+            ScriptObject& copy = *copies.at(&one);
+            made.push_back(&copy);
+            mark(one, kSerialized), mark(copy, kSerialized | kPostLoaded);
+            for (const ObjectType* t = copy.type; t->parent; t = t->parent)
+                for (const ObjectVariable& v : t->variables)
+                    if (!(v.flags & kNotSaved))
+                    {
+                        CopyWhole(v, copy.data + v.offset, one.data + v.offset);
+                        for (uint32_t i = 0; i < v.count; i++)
+                            follow(v, copy.data + v.offset + size_t(i) * v.element_size);
+                    }
+        }
+        if (construct)
+            for (ScriptObject* const one : made)
+                construct(*one);
+        return whole;
+    }
+
     // 8231EE58: a class's own variables before its parents'
     void ScriptMachine::MakeParts(const ObjectType& type, std::byte* data, const std::byte* defaults, ScriptObject& owner, Parts& parts, bool copies)
     {

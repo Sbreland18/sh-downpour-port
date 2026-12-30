@@ -5,6 +5,7 @@
 
 namespace Native
 {
+    void TurnOnLight(ScriptMachine& m, EngineState& state, ScriptObject& light, bool on); // an Engine.LightComponent
     bool IsGadget(ScriptMachine& m, ScriptObject& item); // also the lamp on a weapon, which nothing in the game uses
 
     void ReadyGadget(ScriptMachine& m, EngineState& state, ScriptObject& item);               // function 316: what it needs before it can be used

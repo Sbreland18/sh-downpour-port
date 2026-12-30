@@ -22,6 +22,12 @@ namespace Native
 {
     using namespace Steps;
     using Persons::Ahead;
+    void TurnOnLight(ScriptMachine& m, EngineState& state, ScriptObject& light, bool on)
+    {
+        if (bool& now = Field<bool>(m, light, u"bEnabled"); now != on)
+            now = on, MarkComponent(m, state, light, Change::Everything);
+    }
+
     namespace
     {
         constexpr const char16_t *kLamp = u"SHGame.SHInventory_GadgetFlashUV", *kLighter = u"SHGame.SHInventory_GadgetLighter", *kRecorder = u"SHGame.SHInventory_GadgetRecorder",
@@ -68,11 +74,6 @@ namespace Native
             throw ScriptError("a lamp without a player who sees it");
         }
 
-        void TurnOn(ScriptMachine& m, EngineState& state, ScriptObject& light, bool on)
-        {
-            if (bool& now = Field<bool>(m, light, u"bEnabled"); now != on)
-                now = on, MarkComponent(m, state, light, Change::Everything);
-        }
         void SetFlare(ScriptMachine& m, EngineState& state, ScriptObject& flare, ScriptObject* what)
         {
             ScriptObject*& now = Field<ScriptObject*>(m, flare, u"Template");
@@ -101,7 +102,7 @@ namespace Native
         void PartsOff(ScriptMachine& m, EngineState& state, ScriptObject& lamp, uint32_t which) // 82B024D8
         {
             if (which & kSpot)
-                TurnOn(m, state, Part(m, lamp, kLight), false);
+                TurnOnLight(m, state, Part(m, lamp, kLight), false);
             if (which & kFlare)
                 SetFlare(m, state, Part(m, lamp, u"FlareComponent"), nullptr);
             if (which & kShownCone)
@@ -111,7 +112,7 @@ namespace Native
         }
         void PartsOn(ScriptMachine& m, EngineState& state, ScriptObject& lamp) // 82B02598, for all of them
         {
-            TurnOn(m, state, Part(m, lamp, kLight), true);
+            TurnOnLight(m, state, Part(m, lamp, kLight), true);
             SetFlare(m, state, Part(m, lamp, u"FlareComponent"), Field<ScriptObject*>(m, lamp, u"Flare"));
             if (Field<uint8_t>(m, lamp, u"LightState") == kPlain)
                 Hide(m, state, Part(m, lamp, kCone), false);
@@ -382,7 +383,7 @@ namespace Native
             if (burns == on)
                 return;
             burns = on, Field<bool>(m, lighter, u"bExtinguishOnEnd") = false;
-            TurnOn(m, state, Part(m, lighter, u"OmniLightComponent"), on);
+            TurnOnLight(m, state, Part(m, lighter, u"OmniLightComponent"), on);
             ScriptObject& flame = Part(m, lighter, u"ParticleComponent");
             if (on)
                 Field<float>(m, lighter, u"RunTime") = 0.0f, ActivateEffect(m, state, flame, false);
@@ -467,7 +468,7 @@ namespace Native
                     if (HasLampOnWeapon(m, *player))
                         throw NotWritten("a lamp on a weapon beside a lighter");
                     if (bool& dark = Field<bool>(m, lighter, u"bOptimized"); dark)
-                        dark = false, TurnOn(m, state, Part(m, lighter, u"OmniLightComponent"), true);
+                        dark = false, TurnOnLight(m, state, Part(m, lighter, u"OmniLightComponent"), true);
                 }
             if (Field<int32_t>(m, lighter, u"m_AttachPointIndex") != -1)
                 CountTime(m, state, lighter, u"gadgets.used.lighter", seconds);
@@ -629,7 +630,7 @@ namespace Native
         uint8_t& shines = Field<uint8_t>(m, lamp, u"LightState");
         shines = on ? Field<uint8_t>(m, lamp, u"PrevLightStateON") : uint8_t(kDark);
         Field<bool>(m, lamp, kOn) = Field<bool>(m, lamp, u"GlowOn") = on;
-        TurnOn(m, state, Part(m, lamp, kLight), on);
+        TurnOnLight(m, state, Part(m, lamp, kLight), on);
         SetFlare(m, state, Part(m, lamp, u"FlareComponent"), on ? Field<ScriptObject*>(m, lamp, u"Flare") : nullptr);
         Hide(m, state, Part(m, lamp, kCone), !on || shines == kUltraviolet);
         Hide(m, state, Part(m, lamp, u"LightMeshComponent"), !on);

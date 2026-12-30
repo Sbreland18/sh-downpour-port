@@ -30,6 +30,7 @@ namespace MindTest
     {
         const char *of, *name, *gives;
         bool answers = true; // or they change what the caller gave
+        bool native = true;  // or they are scripts that do nothing
     };
     inline constexpr ScriptTask kTasks[] = {
         { "Controller", "IsLookInputIgnored", "flag: Result" },
@@ -39,6 +40,11 @@ namespace MindTest
         { "SHMenuFluidSurfaceActor", "Init", "", false },
         { "SHMenuFluidSurfaceActor", "SetRaindropDelay", "real: Delay", false },
         { "SHMenuFluidSurfaceActor", "ActivateWaveSimulation", "", false },
+        { "SequenceOp", "Activated", "", false, false },
+        { "SequenceOp", "Deactivated", "", false, false },
+        { "SHPoliceCarBase", "AttachSocketDataInstances", "", false },
+        { "SHPoliceCarBase", "InternalInterpolationStarted", "one: Film Group", false },
+        { "SHPoliceCarBase", "InternalInterpolationFinished", "one: Film", false },
     };
 
     // One package of mind_world.inl after the other
@@ -132,6 +138,7 @@ namespace MindTest
             std::vector<TestPackage::Member> members = Members(in);
             const int32_t object = m_name == "Engine" && name == "Object" ? m_types.anything : m_maker.Add("Class", name, 0);
             std::vector<std::pair<const char*, int32_t>> functions;
+            const auto nothing = [](TestPackage::Code& c, const std::vector<TestPackage::Member>&) { c.Do(Op::Return).Do(Op::Nothing); };
             for (const ScriptTask& task : kTasks)
                 if (name == task.of)
                 {
@@ -139,7 +146,7 @@ namespace MindTest
                     std::vector<TestPackage::Member> values = Members(given);
                     for (TestPackage::Member& v : values)
                         v.flags = TestPackage::kParameter | (task.answers ? TestPackage::kResult : TestPackage::kChanged);
-                    functions.push_back({ task.name, m_build.Add(object, task.name, 0, TestPackage::kDefined | TestPackage::kNative, values, nullptr).object });
+                    functions.push_back({ task.name, m_build.Add(object, task.name, 0, task.native ? TestPackage::kDefined | TestPackage::kNative : TestPackage::kDefined, values, task.native ? nullptr : nothing).object });
                 }
             const auto made = m_build.AddClass(Kept(name), parent.empty() ? 0 : Find(parent), members, functions, 0, "None", object, interfaces);
             m_maker.PutName(m_maker.Data(made.defaults), "None");
