@@ -11,6 +11,7 @@
 #include "pushed_things.h"
 #include "sequences.h"
 #include "sounds.h"
+#include "water.h"
 
 #include "scalar_math.h"
 #include "solid_bodies.h"
@@ -53,6 +54,7 @@ namespace Native
             Grades,   // sounds for each strength of something
             View,     // a camera of its own, which only takes how far everything is
             Copies,   // many of one mesh, each with its place
+            Water,    // whose surface has waves
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
         bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark || kind == Kind::Grades || kind == Kind::View; }
@@ -72,6 +74,8 @@ namespace Native
                     return Kind::Picture;
             if (IsExactly(m, c, u"Engine.FoliageComponent"))
                 return Kind::Copies;
+            if (IsExactly(m, c, u"Engine.FluidSurfaceComponent"))
+                return Kind::Water;
             if (IsExactly(m, c, u"Engine.ParticleSystemComponent"))
                 return Kind::Effect;
             if (IsExactly(m, c, u"Engine.LensFlareComponent"))
@@ -488,6 +492,8 @@ namespace Native
                 now = MeasureEffect(m, state, c);
             else if (kind == Kind::Copies)
                 now = AroundCopies(m, state, c);
+            else if (kind == Kind::Water)
+                now = MeasureWater(m, c);
             else if (kind == Kind::Decal)
                 now = std::bit_cast<MeshBounds>(MeasureMark(m, c));
             else if (kind == Kind::Flare) // 828E65D0
@@ -718,6 +724,8 @@ namespace Native
                 DrawEffect(m, state, c);
                 AfterEffectEntered(m, state, c, with_light);
             }
+            if (kind == Kind::Water && !state.waters.contains(&c)) // 828EFD60
+                MakeWater(m, state, c, false);
         }
 
         // Function 300: 8244A910, 824ABB88

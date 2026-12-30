@@ -12,6 +12,7 @@ add_library(DownpourNative STATIC
     engine/actor_moves.cpp
     engine/actor_tick.cpp
     engine/special_ticks.cpp
+    engine/water.cpp
     engine/films.cpp
     engine/input_rules.cpp
     engine/input_sets.cpp
@@ -294,6 +295,9 @@ add_test(NAME native_poses COMMAND NativePosesTest)
 add_executable(NativeBoneControlsTest engine/bone_controls_test.cpp)
 target_link_libraries(NativeBoneControlsTest PRIVATE DownpourNative)
 add_test(NAME native_bone_controls COMMAND NativeBoneControlsTest)
+add_executable(NativeWaterTest engine/water_test.cpp)
+target_link_libraries(NativeWaterTest PRIVATE DownpourNative)
+add_test(NAME native_water COMMAND NativeWaterTest)
 add_executable(NativeAnimationTreesTest engine/animation_trees_test.cpp)
 target_link_libraries(NativeAnimationTreesTest PRIVATE DownpourNative)
 add_test(NAME native_animation_trees COMMAND NativeAnimationTreesTest)

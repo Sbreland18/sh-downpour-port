@@ -105,6 +105,131 @@
             Report("areas", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
         }
 
+        // Surfaces of water of any size and place: what strikes them, how the waves go on, and when they stop and begin again.
+        void RunWaters(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            std::vector<ScriptObject*> all;
+            for (const auto& [c, w] : WatersThere())
+                if (!c->is_template && !c->pending_kill && Native::Field<ScriptObject*>(m_machine, *const_cast<ScriptObject*>(c), u"Owner"))
+                    all.push_back(const_cast<ScriptObject*>(c));
+            std::ranges::sort(all, {}, [&](const ScriptObject* o) { return m_to_guest.at(o); });
+            const ScriptArray& players = Native::Field<ScriptArray>(m_machine, *m_engine.engine, u"GamePlayers");
+            ScriptObject* const player = players.count ? m_machine.Use(Native::Steps::At(players, 0)) : nullptr;
+            if (all.empty() || !player)
+                return;
+            enum class Does { Tick, Strike, Make, Waves, Ripples, Look };
+            struct Step { Does what; Native::Vector place; float a, b; bool once; };
+            uint32_t good = 0, bad = 0, left = 0;
+            uint64_t moved = 0;
+            std::map<std::string, uint32_t> reasons;
+            for (uint32_t round = g_from; round < g_from + m_rounds; round++)
+            {
+                m_shown = bad >= 3 ? m_show : 0, g_running = "water", g_arena = kArena;
+                m_random.seed(round);
+                ScriptObject& c = *all[Pick(uint32_t(all.size()))];
+                ScriptObject& owner = *Native::Field<ScriptObject*>(m_machine, c, u"Owner");
+                std::vector<Put> puts;
+                const auto set = [&](ScriptObject& o, const char16_t* name) {
+                    const ObjectVariable& v = Native::VariableOf(m_machine, *o.type, name);
+                    puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                    return puts.back().value->data;
+                };
+                const auto real = [&](const char16_t* name, float value) { As<float>(set(c, name)) = value; };
+                const auto some = [&](float low, float high) { return low + (high - low) * float(Pick(10001)) * 1e-4f; };
+                Native::Matrix at = Native::Matrix::FromRotationAndOrigin({ Pick(3) ? 0 : int32_t(Pick(65536)), int32_t(Pick(65536)), Pick(3) ? 0 : int32_t(Pick(65536)) }, { some(-5000, 5000), some(-5000, 5000), some(-500, 500) });
+                const float scale = Pick(2) ? 1.0f : some(0.2f, 3.0f);
+                for (size_t k = 0; k < 9; k++)
+                    at.m[k / 3][k % 3] *= scale;
+                As<Native::Matrix>(set(c, u"LocalToWorld")) = at;
+                As<float>(set(owner, u"DrawScale")) = scale;
+                As<Native::Vector>(set(owner, u"Location")) = { at.m[3][0], at.m[3][1], at.m[3][2] };
+                const float width = some(20, 3000), height = some(20, 3000);
+                real(u"FluidWidth", width), real(u"FluidHeight", height), real(u"GridSpacing", some(0.5f, 40)), real(u"GridSpacingLowRes", Pick(6) ? some(50, 800) : some(0, 8));
+                real(u"FluidUpdateRate", Pick(8) ? some(10, 60) : some(0, 3)), real(u"FluidDamping", Pick(8) ? some(0, 5) : some(-5, 60)), real(u"FluidTravelSpeed", some(0, 1));
+                real(u"DeactivationDistance", some(1, 3000)), real(u"DeactivationTimer", some(0, 1)), real(u"DetailSize", some(50, 500));
+                As<int32_t>(set(c, u"SimulationQuadsX")) = 1 + int32_t(Pick(90)), As<int32_t>(set(c, u"SimulationQuadsY")) = 1 + int32_t(Pick(90));
+                const auto yes = [&](const char16_t* name, bool value) { As<bool>(set(c, name)) = value; };
+                yes(u"EnableSimulation", Pick(10) != 0), yes(u"EnableDetail", Pick(10) == 0), yes(u"bPause", Pick(12) == 0), yes(u"bShowFluidSimulation", Pick(8) != 0);
+                yes(u"bTestRipple", Pick(3) == 0), yes(u"bTestRippleCenterOnDetail", Pick(2) != 0);
+                real(u"TestRippleFrequency", Pick(3) ? some(0.01f, 0.3f) : 0.0f), real(u"TestRippleSpeed", some(0, 9)), real(u"TestRippleRadius", some(5, 60));
+                if (Pick(4) == 0)
+                    As<ScriptObject*>(set(c, Pick(2) ? u"TargetSimulation" : u"TargetDetail")) = &owner;
+                if (Pick(12) == 0)
+                    As<int32_t>(set(*m_engine.engine, u"MaxFluidNumVerts")) = 100 + int32_t(Pick(3000));
+                const auto near_it = [&](float times) {
+                    const float x = some(-0.5f, 0.5f) * width * times, y = some(-0.5f, 0.5f) * height * times, z = some(-60, 60);
+                    const auto along = [&](size_t k) { return x * at.m[0][k] + y * at.m[1][k] + z * at.m[2][k] + at.m[3][k]; };
+                    return Native::Vector{ along(0), along(1), along(2) };
+                };
+                As<Native::Vector>(set(*player, u"LastViewLocation")) = near_it(Pick(4) ? 1.0f : 6.0f);
+                std::vector<Step> steps;
+                if (Pick(20))
+                    steps.push_back({ Does::Make, {}, 0, 0, Pick(6) != 0 });
+                for (uint32_t i = 2 + Pick(14); i--;)
+                {
+                    const uint32_t which = Pick(12);
+                    if (which < 5)
+                        steps.push_back({ Does::Strike, near_it(Pick(6) ? 0.9f : 1.6f), some(-30, 30), some(2, 120), Pick(2) != 0 });
+                    else if (which < 11)
+                        steps.push_back({ Does::Tick, {}, Pick(12) ? some(0.001f, 0.1f) : some(0, 0.5f), 0, false });
+                    else
+                        steps.push_back({ std::array{ Does::Waves, Does::Ripples, Does::Look, Does::Make }[Pick(4)], near_it(1.5f), 0, 0, Pick(2) != 0 });
+                }
+                const auto native = [&] {
+                    PutNatively(puts);
+                    Native::Field<Native::MeshBounds>(m_machine, c, u"Bounds") = Native::MeasureWater(m_machine, c);
+                    for (const Step& s : steps)
+                        switch (s.what)
+                        {
+                        case Does::Tick: Native::TickWater(m_machine, m_engine, c, s.a); break;
+                        case Does::Strike: Native::StrikeWater(m_machine, m_engine, c, s.place, s.a, s.b, s.once); break;
+                        case Does::Make: Native::MakeWater(m_machine, m_engine, c, s.once); break;
+                        case Does::Waves: Native::PlaceWaves(m_machine, m_engine, c, s.place); break;
+                        case Does::Ripples: Native::PlaceRipples(m_machine, m_engine, c, s.place); break;
+                        case Does::Look: Native::Field<Native::Vector>(m_machine, *player, u"LastViewLocation") = s.place; break;
+                        }
+                    for (const float h : m_engine.waters.at(&c)->heights[0])
+                        moved += h != 0.0f;
+                };
+                const auto original = [&]() -> uint32_t {
+                    PutInOriginal(puts);
+                    Write32(0x837A963C, 0); // what the renderer is to do is done at once
+                    const WavesOnly waves;
+                    const uint32_t self = m_to_guest.at(&c), eye = m_to_guest.at(player) + Guest(Native::VariableOf(m_machine, *player->type, u"LastViewLocation")).offset;
+                    const auto run = [&](uint32_t function, const Step& s) {
+                        const auto bits = [](float v) { return uint64_t(std::bit_cast<uint32_t>(v)); };
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = self, ctx.r4.u64 = bits(s.place.x) << 32 | bits(s.place.y), ctx.r5.u64 = bits(s.place.z) << 32;
+                        ctx.f1.f64 = double(s.a), ctx.f2.f64 = double(s.b), ctx.r8.u64 = s.once;
+                        if (function == 0x828F0E60)
+                            ctx.r4.u64 = s.once;
+                        return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), function));
+                    };
+                    if (const uint32_t code = run(0x828F07C0, {}))
+                        return code;
+                    for (const Step& s : steps)
+                    {
+                        if (s.what == Does::Look)
+                        {
+                            Write32(eye, std::bit_cast<uint32_t>(s.place.x)), Write32(eye + 4, std::bit_cast<uint32_t>(s.place.y)), Write32(eye + 8, std::bit_cast<uint32_t>(s.place.z));
+                            continue;
+                        }
+                        if (const uint32_t code = run(s.what == Does::Tick ? 0x828F1380 : s.what == Does::Strike ? 0x828F17D0 : s.what == Does::Make ? 0x828F0E60 : s.what == Does::Waves ? 0x828F1E38 : 0x828F1C10, s))
+                            return code;
+                    }
+                    return 0;
+                };
+                std::string why;
+                const int outcome = Both("water", "round " + std::to_string(round) + ", " + std::to_string(steps.size()) + " steps", c, round, why, native, original, [&](const Check&, const Differ& differ) { CompareWaters(differ); });
+                good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                if (outcome < 0)
+                    reasons[why]++;
+            }
+            if (m_list)
+                std::printf("water: %zu surfaces, %llu points that moved\n", all.size(), static_cast<unsigned long long>(moved));
+            Report("water", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
         // What hangs on a mesh whose bones are where its bodies are, is lit there or measures them: as far apart as they are.
         void LedToo(ScriptObject& mesh, float apart, bool lies)
         {
@@ -247,6 +372,7 @@
                     Write32(kLoads + 4, loads), Write32(kPurges, 0);
                     g_cleaned.clear(), g_frame_only = true;
                     const struct Ended { ~Ended() { g_frame_only = false; } } ended;
+                    const WavesOnly waves;
                     for (uint32_t i = 0; i < frames; i++)
                     {
                         PPCContext& ctx = NewContext();
@@ -265,6 +391,9 @@
                     same("whose turn it is", Read32(world + 328), m_engine.ticked), same("the areas' time", Read32(world + 668), uint32_t(m_engine.areas_wait));
                     same("since it was cleaned", Read32(world + 400), std::bit_cast<uint32_t>(m_engine.unclean)), same("whether to clean", Read32(world + 404), m_engine.clear_up);
                     same("light environments", Read32(kLights + 12), uint32_t(m_engine.light_environments.size())), same("those that looked", Read32(kLights + 20), uint32_t(m_engine.light_environments_seen));
+                    CompareWaters(differ);
+                    if (const float now = std::bit_cast<float>(Read32(0x837D7720)); m_engine.map_time && now != *m_engine.map_time)
+                        differ("since the map was up to date", std::to_string(now), std::to_string(*m_engine.map_time));
                     same("how often it was cleaned", uint32_t(g_cleaned.size()), uint32_t(cleaned.size()));
                     for (size_t i = 0; i < std::min(g_cleaned.size(), cleaned.size()); i++)
                         same("whether all of it", g_cleaned[i] != 0, uint32_t(cleaned[i]));
@@ -422,7 +551,6 @@
 
                     const auto native = [&] {
                         PutNatively(puts);
-                        m_engine.water_pushes.clear();
                         if (renews)
                             Native::UpdateActorComponents(m_machine, m_engine, self);
                         else if (whole)
@@ -430,7 +558,6 @@
                         else
                             Native::TickSpecial(m_machine, m_engine, self, seconds);
                     };
-                    g_pushes.clear();
                     const auto original = [&]() -> uint32_t {
                         PutInOriginal(puts);
                         for (const Put& p : puts) // the original makes these shorter, so they must be its own
@@ -449,23 +576,14 @@
                         PPCContext& ctx = NewContext();
                         const uint32_t at = m_to_guest.at(&self);
                         ctx.r3.u64 = at, ctx.f1.f64 = double(seconds), ctx.r4.u64 = 0, ctx.r5.u64 = renews ? 0 : 2;
-                        g_note_pushes = true;
-                        const struct Ended { ~Ended() { g_note_pushes = false; } } ended;
+                        const WavesOnly waves;
                         return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(at) + (renews ? 792 : whole ? 380 : 456))));
                     };
                     std::string why;
                     const int outcome = Both(title.c_str(), "round " + std::to_string(round), self, round, why, native, original, [&](const Check&, const Differ& differ) {
-                        if (g_pushes.size() != m_engine.water_pushes.size())
-                            differ("how many make waves", std::to_string(g_pushes.size()), std::to_string(m_engine.water_pushes.size()));
-                        for (size_t i = 0; i < std::min(g_pushes.size(), m_engine.water_pushes.size()); i++)
-                        {
-                            const auto& ours = m_engine.water_pushes[i];
-                            const Pushed& theirs = g_pushes[i];
-                            if (theirs.water != m_to_guest.at(const_cast<ScriptObject*>(ours.water)) || theirs.place != ours.place || theirs.strength != ours.strength || theirs.radius != ours.radius || theirs.once != ours.once)
-                                differ("a wave", std::to_string(theirs.strength) + " " + std::to_string(theirs.radius), std::to_string(ours.strength) + " " + std::to_string(ours.radius));
-                        }
+                        CompareWaters(differ);
                     });
-                    m_engine.water_pushes.clear(), m_engine.effects_to_show.clear();
+                    m_engine.effects_to_show.clear();
                     good += outcome == 1, bad += outcome == 0, left += outcome < 0;
                     if (outcome < 0)
                         reasons[why]++;

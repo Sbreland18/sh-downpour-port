@@ -197,9 +197,6 @@ namespace Native
     {
         machine.Register(u"Engine.Actor.SetPhysics", [&state](NativeCall& call) { SetPhysics(call.machine, state, *call.self, call.Get<uint8_t>(0)); }); // 82689910
         machine.Register(u"Engine.Actor.SetNetUpdateTime", [](NativeCall& call) { Field<float>(call.machine, *call.self, u"NetUpdateTime") = call.Get<float>(0); }); // 825AF038
-        machine.Register(u"Engine.FluidSurfaceComponent.ApplyForce", [&state](NativeCall& call) { // 828F17D0 keeps it for the waves, which are not written yet
-            state.water_pushes.push_back({ call.self, call.Get<Vector>(0), call.Get<float>(1), call.Get<float>(2), call.Get<bool>(3) });
-        });
         machine.Register(u"Engine.Actor.SetBase", [&state](NativeCall& call) { // 826BEAB8
             SetBase(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get(1, Vector{ 0.0f, 0.0f, 1.0f }), call.Get<ScriptObject*>(2), call.Get<ScriptName>(3), true);
         });

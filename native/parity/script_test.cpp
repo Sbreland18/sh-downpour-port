@@ -34,6 +34,7 @@
 #include "mesh_places.h"
 #include "root_motion.h"
 #include "particles.h"
+#include "water.h"
 #include "camera_parts.h"
 #include "player_camera.h"
 #include "player_turn.h"
@@ -183,6 +184,25 @@ namespace
     }
 }
 
+// Room for a pose on the stack of the animations. A blend in which nothing has any weight leaves it as it is, so that the original goes on with what
+// was there before, whatever that is: here it is empty at first, as it is natively
+extern "C" void __imp__sub_82AB1878(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_82AB1878)
+{
+    const uint32_t list = ctx.r3.u32, bones = ctx.r4.u32;
+    __imp__sub_82AB1878(ctx, base);
+    if (bones)
+        std::memset(base + PPC_LOAD_U32(list), 0, size_t(bones) * 32);
+}
+extern "C" void __imp__sub_824FE590(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_824FE590) // the same for a list that grows from r4 to r5 bones
+{
+    const uint32_t list = ctx.r3.u32, bones = ctx.r5.u32, before = PPC_LOAD_U32(list) ? std::min(ctx.r4.u32, bones) : 0;
+    __imp__sub_824FE590(ctx, base);
+    if (bones > before)
+        std::memset(base + PPC_LOAD_U32(list) + size_t(before) * 32, 0, size_t(bones - before) * 32);
+}
+
 // Waits for the renderer, which is not there: the counter at r3 says how much it has still to do.
 PPC_FUNC(sub_82467FC8)
 {
@@ -297,7 +317,13 @@ PPC_FUNC(sub_829FD288) { (void)ctx, (void)base; }
 PPC_FUNC(sub_82FE61C8) { (void)base; ctx.r3.u64 = Allocate(ctx.r3.u32); } // malloc and free of the C library
 PPC_FUNC(sub_82FE6168) { (void)ctx, (void)base; }
 PPC_FUNC(sub_82356AC0) { (void)base, g_warnings++, g_warned_from = uint32_t(ctx.lr); }
-PPC_FUNC(sub_82356B70) { (void)base, g_warnings++, g_warned_from = uint32_t(ctx.lr); }
+// (828EB7A8 only tells how much memory the waves of water take)
+PPC_FUNC(sub_82356B70)
+{
+    (void)base;
+    if (const uint32_t from = uint32_t(ctx.lr); from < 0x828EB7A8 || from > 0x828EC200)
+        g_warnings++, g_warned_from = from;
+}
 // Loading a package, and the rest of one. No files are read here: all that the game has loaded is there already, as in the native game.
 PPC_FUNC(sub_823738C0)
 {
@@ -425,23 +451,49 @@ ONLY_OUTSIDE_FRAMES(sub_823788C8, g_cleaned.push_back(ctx.r4.u32))
 // What strikes the surface of water
 namespace
 {
-    struct Pushed
+    bool g_waves_only = false; // what a thread of the original does with water is done at once, without drawing it
+    int g_in_water = 0;
+    void InWater(PPCFunc* original, PPCContext& ctx, uint8_t* base)
     {
-        uint32_t water;
-        Native::Vector place;
-        float strength, radius;
-        bool once;
-    };
-    bool g_note_pushes = false;
-    std::vector<Pushed> g_pushes;
+        const uint32_t renderer = PPC_LOAD_U32(0x837A963C);
+        if (g_waves_only)
+            PPC_STORE_U32(0x837A963C, 0), g_in_water++; // no thread for the renderer
+        original(ctx, base);
+        if (g_waves_only)
+            PPC_STORE_U32(0x837A963C, renderer), g_in_water--;
+    }
 }
+extern "C" void __imp__sub_828F1380(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_828F1380) { InWater(__imp__sub_828F1380, ctx, base); } // its turn
 extern "C" void __imp__sub_828F17D0(PPCContext& ctx, uint8_t* base);
-PPC_FUNC(sub_828F17D0)
+PPC_FUNC(sub_828F17D0) { InWater(__imp__sub_828F17D0, ctx, base); } // is struck
+extern "C" void __imp__sub_828F0E60(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_828F0E60) { InWater(__imp__sub_828F0E60, ctx, base); } // is made
+extern "C" void __imp__sub_82385770(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_82385770) // gives work to the threads that wait for some
 {
-    if (!g_note_pushes)
-        return __imp__sub_828F17D0(ctx, base);
-    const auto real = [](uint64_t bits) { return std::bit_cast<float>(uint32_t(bits)); };
-    g_pushes.push_back({ ctx.r3.u32, { real(ctx.r4.u64 >> 32), real(ctx.r4.u64), real(ctx.r5.u64 >> 32) }, float(ctx.f1.f64), float(ctx.f2.f64), ctx.r8.u32 != 0 });
+    if (!g_in_water)
+        return __imp__sub_82385770(ctx, base);
+    const uint32_t work = ctx.r4.u32;
+    for (const uint32_t function : { 4u, 12u }) // does it; has done it
+    {
+        ctx.r3.u64 = work;
+        PPCFunc* const does = PPC_LOOKUP_FUNC(base, PPC_LOAD_U32(PPC_LOAD_U32(work) + function));
+        does(ctx, base);
+    }
+}
+extern "C" void __imp__sub_828EE3C0(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_828EE3C0) // the graphics card's memory for them, which nothing here would ever give back: after some hundred rounds the console has no more
+{
+    if (!g_in_water)
+        __imp__sub_828EE3C0(ctx, base);
+}
+extern "C" void __imp__sub_828ED8C0(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_828ED8C0) // the corners of the waves' triangles, for the graphics card
+{
+    if (!g_in_water)
+        return __imp__sub_828ED8C0(ctx, base);
+    ctx.r3.u64 = 1;
 }
 PPC_FUNC(sub_827640A8)
 {
@@ -811,6 +863,8 @@ namespace
                 RunSignIn(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "areas") && mine())
                 RunAreas(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "water")
+                RunWaters(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "world-frames")
                 RunWorldFrames(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "seldom-turns") && mine())
@@ -2759,6 +2813,101 @@ namespace
             g_new_objects.clear();
             m_world.ForgetMade();
         }
+        // ---- Water ----
+        // The waves of every surface of water that the original has.
+        std::unordered_map<const ScriptObject*, std::shared_ptr<Native::Water>> WatersThere()
+        {
+            std::unordered_map<const ScriptObject*, std::shared_ptr<Native::Water>> all;
+            for (ScriptObject* const o : m_live[m_program.Find(u"Engine.FluidSurfaceComponent")])
+            {
+                const uint32_t at = o && m_to_guest.contains(o) ? Read32(m_to_guest.at(o) + 700) : 0;
+                if (!at)
+                    continue;
+                const auto whole = [&](uint32_t offset) { return int32_t(Read32(at + offset)); };
+                const auto real = [&](uint32_t offset) { return std::bit_cast<float>(Read32(at + offset)); };
+                auto water = std::make_shared<Native::Water>();
+                Native::Water& w = *water;
+                w.now = whole(204), w.points = { whole(208), whole(212) }, w.row = whole(364), w.step = { real(224), real(228) }, w.reach = { real(232), real(236) };
+                w.all_points = { whole(316), whole(320) }, w.size = { real(324), real(328) }, w.rate = real(240), w.left_over = real(244);
+                w.waves = whole(284) != 0, w.ripples = whole(288) != 0, w.begun = whole(352) != 0, w.seen = whole(360) != 0;
+                w.wanted = { whole(292), whole(296) }, w.begins = { Native::Water::Place{ whole(300), whole(304) }, { whole(308), whole(312) } };
+                w.unrest = real(356), w.sums = { real(376), real(372) }, w.struck = whole(380) != 0, w.turn = whole(3644), w.seconds = real(516);
+                w.ripples_near = { real(3424 + 32), real(3424 + 36) }, w.ripple_points = whole(3424 + 24), w.ripples_size = real(3424 + 28);
+                const uint32_t shown = 3424 + 44 + 12 * Read32(at + 3424 + 20);
+                w.ripples_at = { real(shown), real(shown + 4) };
+                for (uint32_t k = 0; k < 2; k++)
+                {
+                    const uint32_t from = Read32(at + 192 + 4 * k), list = at + 484 + 12 * k;
+                    for (uint32_t i = 0; i < uint32_t(w.row * (w.points[1] + 1)); i++)
+                        w.heights[k].push_back(std::bit_cast<float>(Read32(from + 4 * i)));
+                    for (uint32_t i = 0; i < Read32(list + 4); i++)
+                    {
+                        const auto part = [&](uint32_t offset) { return std::bit_cast<float>(Read32(Read32(list) + 24 * i + offset)); };
+                        w.pushes[k].push_back({ { part(0), part(4), part(8) }, part(12), part(16), Read32(Read32(list) + 24 * i + 20) != 0 });
+                    }
+                }
+                all.emplace(o, std::move(water));
+            }
+            return all;
+        }
+        // While the original's part of a comparison runs that has water in it
+        struct WavesOnly
+        {
+            WavesOnly() { Write32(0x83730E4C, 1), g_in_water = 0, g_waves_only = true; } // at once, and in "another thread"
+            ~WavesOnly() { g_waves_only = false, g_in_water = 0; }
+        };
+        void CompareWaters(const Differ& differ)
+        {
+            const auto theirs = WatersThere();
+            for (const auto& [c, w] : theirs)
+            {
+                const auto it = m_engine.waters.find(c);
+                if (it == m_engine.waters.end())
+                {
+                    differ(Plain(c->path), "with waves", "without");
+                    continue;
+                }
+                const Native::Water &a = *w, &b = *it->second;
+                const auto same = [&](const char* what, const auto& x, const auto& y) {
+                    if (std::memcmp(&x, &y, sizeof(x)) != 0)
+                        differ(Plain(c->path) + ": " + what, WaterNumbers(x), WaterNumbers(y));
+                };
+                same("newer grid", a.now, b.now), same("points", a.points, b.points), same("row", a.row, b.row), same("step", a.step, b.step), same("reach", a.reach, b.reach), same("all points", a.all_points, b.all_points);
+                same("size", a.size, b.size), same("rate", a.rate, b.rate), same("left over", a.left_over, b.left_over), same("waves", a.waves, b.waves), same("ripples", a.ripples, b.ripples), same("begun", a.begun, b.begun);
+                same("seen", a.seen, b.seen), same("wanted", a.wanted, b.wanted), same("begins", a.begins[0], b.begins[0]), same("begins, the other", a.begins[1], b.begins[1]), same("unrest", a.unrest, b.unrest);
+                same("sums", a.sums, b.sums), same("struck", a.struck, b.struck), same("turn", a.turn, b.turn), same("ripples near", a.ripples_near, b.ripples_near), same("ripples at", a.ripples_at, b.ripples_at);
+                same("ripples' size", a.ripples_size, b.ripples_size), same("ripples' points", a.ripple_points, b.ripple_points);
+                for (size_t k = 0; k < 2; k++)
+                {
+                    if (a.heights[k].size() != b.heights[k].size())
+                        differ(Plain(c->path) + ": heights", std::to_string(a.heights[k].size()), std::to_string(b.heights[k].size()));
+                    else
+                        for (size_t i = 0; i < a.heights[k].size(); i++)
+                            if (std::bit_cast<uint32_t>(a.heights[k][i]) != std::bit_cast<uint32_t>(b.heights[k][i]))
+                            {
+                                differ(std::format("{}: height {} of grid {}", Plain(c->path), i, k), std::format("{:a}", a.heights[k][i]), std::format("{:a}", b.heights[k][i]));
+                                break;
+                            }
+                    if (a.pushes[k].size() != b.pushes[k].size())
+                        differ(Plain(c->path) + ": what strikes it", std::to_string(a.pushes[k].size()), std::to_string(b.pushes[k].size()));
+                    else
+                        for (size_t i = 0; i < a.pushes[k].size(); i++)
+                            if (const auto &p = a.pushes[k][i], &q = b.pushes[k][i]; !(p.place == q.place) || p.strength != q.strength || p.radius != q.radius || p.once != q.once)
+                                differ(Plain(c->path) + ": a push", std::format("{:a} {:a} {:a} {}", p.place.x, p.strength, p.radius, p.once), std::format("{:a} {:a} {:a} {}", q.place.x, q.strength, q.radius, q.once));
+                }
+            }
+            for (const auto& [c, w] : m_engine.waters)
+                if (!theirs.contains(c) && m_to_guest.contains(c))
+                    differ(Plain(c->path), "without waves", "with");
+        }
+        template <typename T> static std::string WaterNumbers(const T& value)
+        {
+            if constexpr (requires { value.size(); })
+                return std::format("{} {}", value[0], value[1]);
+            else
+                return std::format("{}", value);
+        }
+
         void RestoreSettings()
         {
             if (m_settings.Changes() != m_stored_settings.Changes())
@@ -15068,6 +15217,8 @@ namespace
                     m_engine.socket_effects.emplace(holder, std::move(effects));
             m_engine.thoughts = ObjectFrom(kManager);
             m_engine.films = InterfaceFilmsThere();
+            m_engine.waters = WatersThere();
+            m_engine.map_time = Read32(0x837D7724) & 1 ? std::optional(std::bit_cast<float>(Read32(0x837D7720))) : std::nullopt;
             m_engine.player_keys.clear();
             for (ScriptObject* const input : m_listening)
                 m_engine.player_keys[input] = std::make_shared<Native::PlayerKeys>(PlayerKeysThere(*input));
@@ -15232,7 +15383,7 @@ namespace
                         }
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down; the playing sounds are compared below.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.MaterialInterface.ParentRefFence", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
-                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"SHGame.SocketDataInstanceComponent.Instances", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents",
+                                                      u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.FluidSurfaceComponent.FluidSimulation", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"SHGame.SocketDataInstanceComponent.Instances", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents",
                                                       u"Engine.RB_BodySetup.CollisionGeom", u"Engine.RB_BodySetup.CollisionGeomScale3D", m_unset, m_unset_too, m_unset_three, m_unset_four, m_unset_five,
                                                       u"Engine.EmitterPool.FreeSMComponents", u"Engine.EmitterPool.FreeMatInstConsts", u"Engine.ParticleSystemComponent.EmitterInstances", u"Engine.ParticleSystemComponent.SMComponents", u"Engine.ParticleSystemComponent.SMMaterialInterfaces", u"Engine.ParticleSystemComponent.CachedViewRelevanceFlags", // emitters are compared below; what only the picture needs
                                                       u"Engine.LightComponent.SceneInfo", u"Engine.LightComponent.LightGuid", u"Engine.LightComponent.LightmapGuid", // numbers from chance

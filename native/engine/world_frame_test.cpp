@@ -10,6 +10,7 @@
 #include "special_ticks.h"
 #include "test_words.h"
 #include "volumes.h"
+#include "water.h"
 
 #include <cmath>
 #include <cstdio>
@@ -97,7 +98,7 @@ namespace
         const int32_t shape = cls("PrimitiveComponent", component, "Matrix: LocalToWorld BoxSphereBounds: Bounds Vector: Translation Scale3D Rotator: Rotation real: Scale BoundsScale LastRenderTime LocalToWorldDeterminant CachedMaxDrawDistance MaxDrawDistance LightingChannelContainer: LightingChannels things: DecalList DecalsToReattach "
             "flag: CollideActors BlockActors BlockRigidBody AbsoluteTranslation AbsoluteRotation AbsoluteScale bAcceptsLights bUsePrecomputedShadows bDontForceEnableDynamicChannel bHasExplicitShadowParent CastShadow bCastDynamicShadow bWasSNFiltered one: LightEnvironment FogVolumeComponent PreviousLightEnvironment ShadowParent BodyInstance");
         cls("LineBatchComponent", shape, "things: BatchedLines"), cls("BrushComponent", shape, "one: Brush"), cls("Model", root, "");
-        cls("CylinderComponent", shape, "real: CollisionHeight CollisionRadius"), cls("FluidSurfaceComponent", shape, "real: ForceContinuous");
+        cls("CylinderComponent", shape, "real: CollisionHeight CollisionRadius"), cls("FluidSurfaceComponent", shape, "real: ForceContinuous GridSpacing flag: EnableSimulation");
         cls("DynamicLightEnvironmentComponent", component, "flag: bEnabled bAllowStreamingUpdates");
         cls("FluidSurfaceActor", actor, "one: FluidComponent"), cls("NavigationPoint", actor, "one: CylinderComponent OctreeObject: NavOctreeObject");
         cls("AudioComponent", component, "one: SoundCue CueFirstNode LastOwner CurrentNotifyBufferFinishedHook things: WaveInstances SoundNodeData InstanceParameters "
@@ -403,14 +404,19 @@ int main()
         for (ScriptObject* o : { static_cast<ScriptObject*>(nullptr), &one, &pawn })
             put(pond, u"Touching", o);
         yes(pawn, u"bAllowFluidSurfaceInteraction") = true;
+        yes(surface, u"EnableSimulation") = true, in(surface, u"Owner") = &pond, real(pond, u"DrawScale") = 1, Field<Vector>(machine, pond, u"DrawScale3D") = { 1, 1, 1 };
+        Field<Matrix>(machine, surface, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, Field<Vector>(machine, pawn, u"Location"));
+        Water& waves = *(state.waters[&surface] = std::make_shared<Water>());
+        waves.waves = waves.seen = true, waves.size = waves.reach = { 200, 200 };
+        const auto struck = [&] { return waves.pushes[1]; };
         PushWater(machine, state, pond);
-        const bool still = state.water_pushes.empty();
+        const bool still = struck().empty();
         Field<Vector>(machine, pawn, u"Velocity") = { 0, 3, 0 };
         PushWater(machine, state, pond);
         in(pawn, u"CollisionComponent") = &body, Inside(machine, body, u"Bounds").Get<float>(u"SphereRadius") = 10;
-        const bool bodiless = state.water_pushes.empty();
+        const bool bodiless = struck().empty();
         TickActor(machine, state, pond, 0.1f);
-        Expect(still && bodiless && state.water_pushes.size() == 1 && state.water_pushes[0].water == &surface && state.water_pushes[0].strength == 7 && std::fabs(state.water_pushes[0].radius - 3) < 0.001f && !state.water_pushes[0].once, "whoever moves in water makes waves");
+        Expect(still && bodiless && struck().size() == 1 && struck()[0].strength == 3.5f && std::fabs(struck()[0].radius - 3) < 0.001f && !struck()[0].once, "whoever moves in water makes waves");
         in(pond, u"FluidComponent") = nullptr;
         Expect(wrong([&] { PushWater(machine, state, pond); }), "water without its surface");
 

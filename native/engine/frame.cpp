@@ -9,6 +9,7 @@
 #include "particles.h"
 #include "rain.h"
 #include "sounds.h"
+#include "water.h"
 
 #include <algorithm>
 #include <functional>
@@ -109,9 +110,10 @@ namespace Native
             TickMesh(m, state, c, seconds);
         else if (Is(m, c, u"Engine.ParticleSystemComponent"))
             TickEffect(m, state, c, seconds);
+        else if (Is(m, c, u"Engine.FluidSurfaceComponent"))
+            TickWater(m, state, c, seconds);
         else
-            for (const auto& [cls, what] : { std::pair(u"Engine.FluidSurfaceComponent", "water"),
-                                             std::pair(u"Engine.FluidInfluenceComponent", "what stirs water"), std::pair(u"Engine.ApexStaticDestructibleComponent", "what can be destroyed") })
+            for (const auto& [cls, what] : { std::pair(u"Engine.FluidInfluenceComponent", "what stirs water"), std::pair(u"Engine.ApexStaticDestructibleComponent", "what can be destroyed") })
                 if (Is(m, c, cls))
                     throw NotWritten(std::string("the turn of ") + what);
     }

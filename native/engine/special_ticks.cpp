@@ -8,6 +8,7 @@
 #include "sequences.h"
 #include "sounds.h"
 #include "teleport.h"
+#include "water.h"
 
 #include <cmath>
 
@@ -130,7 +131,7 @@ namespace Native
             ScriptObject* const water = m.Use(Field<ScriptObject*>(m, surface, u"FluidComponent"));
             if (!water)
                 throw ScriptError("water without its surface");
-            state.water_pushes.push_back({ water, Field<Vector>(m, *actor, u"Location"), Field<float>(m, *water, u"ForceContinuous"), Inside(m, *body, u"Bounds").Get<float>(u"SphereRadius") * 0.3f, false });
+            StrikeWater(m, state, *water, Vector(Field<Vector>(m, *actor, u"Location")), Field<float>(m, *water, u"ForceContinuous"), Inside(m, *body, u"Bounds").Get<float>(u"SphereRadius") * 0.3f, false);
         }
     }
 

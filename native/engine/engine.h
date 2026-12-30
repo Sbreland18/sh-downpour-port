@@ -150,6 +150,7 @@ namespace Native
     struct Faces;
 
     struct Particles; // particles.h
+    struct Water;     // water.h
 
     struct InterfaceFilms;
 
@@ -365,15 +366,7 @@ namespace Native
         std::unordered_map<const ScriptObject*, Surroundings> surroundings; // of a light environment
         std::vector<std::u16string> own_light; // the packages, in small letters, whose stored light leaves out other packages' lights
         uint32_t light_seed = 0; // the engine's quick random numbers (NextFraction): when light environments look again, and all of particles. 837A0FC8
-        // What has struck the surface of water since its waves were last moved on: an Engine.FluidSurfaceComponent, and for how long it pushes
-        struct WaterPush
-        {
-            const ScriptObject* water;
-            Vector place;
-            float strength, radius;
-            bool once;
-        };
-        std::vector<WaterPush> water_pushes;
+        std::unordered_map<const ScriptObject*, std::shared_ptr<Water>> waters; // of an Engine.FluidSurfaceComponent: its waves (water.h)
         std::vector<ScriptObject*> effects_to_show{}; // particle systems that have changed in this frame, for the renderer. -31884:-9976
         std::shared_ptr<Particles> particles{}; // of every Engine.ParticleSystemComponent; made when the first one starts
         std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>> marks_on; // of a component: the marks that lie on it (PrimitiveComponent.DecalList)
