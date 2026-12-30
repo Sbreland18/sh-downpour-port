@@ -22,7 +22,7 @@ namespace Native
             return nullptr;
         }
 
-        bool IsSeen(ScriptMachine& m, ScriptObject& cloud) { return Field<bool>(m, cloud, u"bVisible"); } // function 360, 82C40788
+        bool IsStill(ScriptMachine& m, ScriptObject& cloud) { return Field<bool>(m, cloud, u"bInterpolationFinished"); } // function 360, 82C40788
 
         // 82AED530
         void Show(ScriptMachine& m, const EngineState& state, ScriptObject& clouds, const Members& info, float strength)
@@ -64,36 +64,6 @@ namespace Native
                 Show(m, state, clouds, info, 0.0f);
                 TakeOut(m, state, clouds, CloudNamed(m, clouds, info.Get<ScriptName>(u"Name"))); // 82AED608
                 RemoveFromArray(ElementOf(m, clouds, u"Clouds"), all, i, 1);
-            }
-        }
-
-        // 82AED7A8
-        void Tick(ScriptMachine& m, EngineState& state, ScriptObject& clouds, float seconds)
-        {
-            ScriptArray& all = Field<ScriptArray>(m, clouds, u"Clouds");
-            for (int32_t i = all.count; i-- > 0;)
-            {
-                const Members info = InList(m, clouds, u"Clouds", all, i);
-                float& left = info.Get<float>(u"UpdateTime");
-                uint8_t& turn = info.Get<uint8_t>(u"State");
-                left -= seconds;
-                if (left > 0.0f)
-                    continue;
-                if (turn == kAsked)
-                {
-                    Show(m, state, clouds, info, info.Get<float>(u"Intensity"));
-                    turn = kShown;
-                }
-                else if (turn == kLeaves)
-                {
-                    ScriptObject* const cloud = CloudNamed(m, clouds, info.Get<ScriptName>(u"Name"));
-                    if (!cloud)
-                        throw ScriptError("a cloud that leaves the screen and is not there");
-                    if (!IsSeen(m, *cloud))
-                        continue;
-                    TakeOut(m, state, clouds, cloud);
-                    RemoveFromArray(ElementOf(m, clouds, u"Clouds"), all, i, 1);
-                }
             }
         }
 
@@ -160,11 +130,7 @@ namespace Native
             }
         const DefinitionId cls = m.Program().Find(u"SHGame.PreUICloudComponent");
         const std::u16string text = m.World().Names().Text(name);
-        ScriptObject* cloud = m.World().Find(clouds.path + u"." + text);
-        if (cloud) // in the place of an earlier one
-            m.MakeAgain(*m.Use(cloud), *m.DefaultObject(m.World().Refer(cls.package, cls.object)));
-        else
-            cloud = m.MakeObject(cls, &clouds, text, nullptr);
+        ScriptObject* const cloud = m.MakeObject(cls, &clouds, text, nullptr); // in the place of an earlier one
         if (std::find(state.drawn_before_interface.begin(), state.drawn_before_interface.end(), cloud) == state.drawn_before_interface.end())
             state.drawn_before_interface.push_back(cloud); // 82C6C5C0
         Append(m, clouds, u"CloudComponents", cloud);
@@ -219,6 +185,57 @@ namespace Native
         turn = kAsked, info->Get<bool>(u"bVisible") = shown;
     }
 
+    void TickClouds(ScriptMachine& m, EngineState& state, ScriptObject& clouds, float seconds)
+    {
+        ScriptArray& all = Field<ScriptArray>(m, clouds, u"Clouds");
+        for (int32_t i = all.count; i-- > 0;)
+        {
+            const Members info = InList(m, clouds, u"Clouds", all, i);
+            float& left = info.Get<float>(u"UpdateTime");
+            uint8_t& turn = info.Get<uint8_t>(u"State");
+            left -= seconds;
+            if (left > 0.0f)
+                continue;
+            if (turn == kAsked)
+            {
+                Show(m, state, clouds, info, info.Get<float>(u"Intensity"));
+                turn = kShown;
+            }
+            else if (turn == kLeaves)
+            {
+                ScriptObject* const cloud = CloudNamed(m, clouds, info.Get<ScriptName>(u"Name"));
+                if (!cloud)
+                    throw ScriptError("a cloud that leaves the screen and is not there");
+                if (!IsStill(m, *cloud)) // it fades
+                    continue;
+                TakeOut(m, state, clouds, cloud);
+                RemoveFromArray(ElementOf(m, clouds, u"Clouds"), all, i, 1);
+            }
+        }
+    }
+
+    void ShowClouds(ScriptMachine& m, EngineState& state, ScriptObject& clouds, bool shown)
+    {
+        ScriptArray& all = Field<ScriptArray>(m, clouds, u"Clouds");
+        for (int32_t i = all.count; i-- > 0;)
+        {
+            const Members one = InList(m, clouds, u"Clouds", all, i);
+            ScriptObject* const cloud = CloudNamed(m, clouds, one.Get<ScriptName>(u"Name"));
+            if (std::fabs(one.Get<float>(u"Intensity")) >= 1e-8f && one.Get<uint8_t>(u"State") != kLeaves)
+            {
+                if (cloud)
+                    Field<bool>(m, *cloud, u"bVisible") = shown; // function 376, 82C3FF00
+                continue;
+            }
+            if (!cloud)
+                throw ScriptError("a cloud over the screen that is not there");
+            if (!IsStill(m, *cloud))
+                continue;
+            TakeOut(m, state, clouds, cloud);
+            RemoveFromArray(ElementOf(m, clouds, u"Clouds"), all, i, 1);
+        }
+    }
+
     bool AskToBeCleaned(ScriptMachine& m, const EngineState& state, ScriptObject& who)
     {
         ScriptObject* const game = Game(m, state);
@@ -246,7 +263,7 @@ namespace Native
                 RemoveFromArray(ElementOf(call.machine, *game, u"CleanRequesters"), requests, place, 1);
         });
         const auto tick = [&state](NativeCall& call) {
-            Tick(call.machine, state, *call.self, call.Get<float>(0));
+            TickClouds(call.machine, state, *call.self, call.Get<float>(0));
             if (Is(call.machine, *call.self, u"SHGame.OnScreenTextManager") && Field<ScriptArray>(call.machine, *call.self, u"ActiveTexts").count) // 82AEDAF0
                 throw NotWritten("texts over the screen that change");
         };

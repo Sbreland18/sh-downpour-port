@@ -139,6 +139,17 @@ namespace Native
 
     struct InterfaceFilms;
 
+    // What an animation of the book in the player's hands means for its pages. It happens in steps, as the animation says. See books.h.
+    struct PageAction
+    {
+        enum class Kind : uint8_t { Show, Hide, PreviousContent, NextContent, PreviousPage, NextPage };
+        Kind kind = Kind::Show;
+        ScriptObject* content = nullptr; // SHGame.BookContentBase
+        ScriptName record{};
+        int32_t begun = 0; // 1 since its first step
+        int32_t id = 0;    // by which the animations know it
+    };
+
     struct PlayerKeys;
     struct EngineState
     {
@@ -265,6 +276,18 @@ namespace Native
         std::function<void(ScriptObject& screen, float seconds)> show_notices; // function 292 of the notices, 82AE2D00: their film shows how they are now, seconds later
         std::function<void(bool goes_on)> sounds_now;  // the sounds get a turn between two frames, as a screen that pauses the game comes or goes; whether the world goes on
         int32_t selected_thing = 0;    // 0x837AB420: in the player's bag, by its place
+        struct // books.h, scenery.h
+        {
+            std::vector<PageAction> actions;     // that go on or wait, 0x837CC9AC
+            int32_t last_action = 0;
+            std::vector<std::pair<ScriptObject*, ScriptName>> related; // to the diary's active record: parts of it with a record each, 0x837CC8AC
+            std::vector<ScriptName> hidden;      // the player's own meshes that are not seen behind an open book
+            std::array<float, 2> pan{};          // where the player looks on it, in parts of the way. 0x837AB34C
+            std::map<ScriptName, bool> sounds;   // that go on while the game waits, and what bIsUISound of theirs was. 82ABB730
+            float since = 0;                     // a book that nobody looks at gets ready one content after the other: seconds since the last, 0x837CFBF0
+            double last = 0;                     // when it was asked for the last time, 0x837CFBE8
+            int32_t next = 0;                    // which content is next, 0x837CFBE0
+        } books{};
         int32_t quiet_for_screens = 0;                 // how many screens want the console's own music to be silent. 8373F870
         int32_t texts_on_the_way = 0; // how many of these are still being loaded
         // How the renderer showed a mesh with bones last: with which level of detail, and how large. Without it as if from near by and not at all.

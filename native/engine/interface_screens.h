@@ -24,6 +24,8 @@ namespace Native
     bool ScreensLetTheGameGoOn(ScriptMachine& m, ScriptObject& manager);                                                             // 308, 82A3A2B8
     void ArrangeScreens(ScriptMachine& m, EngineState& state, ScriptObject& manager, ScreenState to);                                // 316, 82A39BF8 and 82AB8F40
 
+    void SceneryActs(ScriptMachine& m, ScriptObject& manager, bool acts);                                                            // 320, 82AB8D00: of SHGame.GuiManagerSH
+
     // ---- One screen ----
     bool ScreenShows(ScriptMachine& m, EngineState& state, ScriptObject& screen, float strength);                     // 300, 82A39108 and 82C6F590; whether it has a film that can
     bool PrepareScreen(ScriptMachine& m, EngineState& state, ScriptObject& screen);                                   // 308, 82A38868 and 82C6F238: gets it its film and its client

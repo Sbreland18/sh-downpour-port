@@ -1300,6 +1300,18 @@ namespace Native
         }
     }
 
+    ScriptObject* ViewOf(ScriptMachine& m, EngineState& state, ScriptObject& camera)
+    {
+        for (const char16_t* const which : { u"PendingViewTarget", u"ViewTarget" })
+            if (const Members view = Inside(m, camera, which); view.Get<ScriptObject*>(u"Target") || which == std::u16string_view(u"ViewTarget"))
+            {
+                CheckView(m, state, camera, view);
+                if (ScriptObject* const what = view.Get<ScriptObject*>(u"Target"))
+                    return what;
+            }
+        return nullptr;
+    }
+
     void SetView(ScriptMachine& m, EngineState& state, ScriptObject& camera, ScriptObject* what, const Passage& how, bool locks)
     {
         const Members present = Inside(m, camera, u"ViewTarget"), later = Inside(m, camera, u"PendingViewTarget");

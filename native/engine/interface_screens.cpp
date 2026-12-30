@@ -1,5 +1,6 @@
 #include "interface_screens.h"
 
+#include "interface_clients.h"
 #include "input_hints.h"
 #include "input_rules.h"
 #include "interface_films.h"
@@ -353,12 +354,18 @@ namespace Native
         }
 
         // 320: what the player can do on a screen. 82C6F378, 82AE4578, 82AEADB8, 82AD5860
-        std::vector<Members> ActionsOf(ScriptMachine& m, ScriptObject& screen)
+        std::vector<Members> ActionsOf(ScriptMachine& m, EngineState& state, ScriptObject& screen, std::optional<GuiActions>& book)
         {
             if (Is(m, screen, u"SHGame.GuiScreen_Frontend") || Is(m, screen, u"SHGame.GuiScreen_InteractiveDialogue") || Is(m, screen, u"SHGame.GuiScreen_Inventory"))
                 return {};
-            if (Is(m, screen, u"SHGame.GuiScreen_Puzzle") || Is(m, screen, u"SHGame.GuiScreen_Book") || Is(m, screen, u"SHGame.GuiScreen_Diary"))
-                throw NotWritten("what one can do with a puzzle or a book");
+            if (Is(m, screen, u"SHGame.GuiScreen_Book"))
+            {
+                ScriptObject* const its = m.Use(Field<ScriptObject*>(m, screen, u"Book"));
+                ScriptObject* const client = its && Field<bool>(m, *its, u"bVisible") ? As(m, Field<ScriptObject*>(m, screen, u"Client"), u"SHGame.GuiClient_Book") : nullptr;
+                return client ? book.emplace(BookActions(m, state, *client, screen)).All(m) : std::vector<Members>();
+            }
+            if (Is(m, screen, u"SHGame.GuiScreen_Puzzle"))
+                throw NotWritten("what one can do with a puzzle");
             const ScriptArray& all = Field<ScriptArray>(m, screen, u"Actions");
             std::vector<Members> found;
             for (int32_t i = 0; i < all.count; i++)
@@ -387,10 +394,13 @@ namespace Native
                 return HideHud(m, state, *hud, Field<bool>(m, *by, u"bPauseGame"));
             SetHudLayout(m, *hud, by ? Field<uint8_t>(m, *by, u"HudLayoutType") : uint8_t(kUsualLayout));
             ClearHudActions(m, *hud);
-            GiveHudActions(m, *hud, by ? ActionsOf(m, *by) : std::vector<Members>());
+            std::optional<GuiActions> book;
+            GiveHudActions(m, *hud, by ? ActionsOf(m, state, *by, book) : std::vector<Members>());
             ShowHud(m, state, *hud);
         }
     }
+
+    void SceneryActs(ScriptMachine& m, ScriptObject& manager, bool acts) { Field<bool>(m, manager, u"bSceneryActionInProgress") = acts, NeedsArranging(m, manager); }
 
     // Function 1208 of a player, 82A381E0: of the window that they play in
     ScriptObject* ScreensOf(ScriptMachine& m, ScriptObject& controller)

@@ -3927,7 +3927,6 @@ functions = [
 [[subsystem]]
 name = "The player becomes somebody else"
 state = "partial"
-# Not yet: books with a light of their own.
 files = ["engine/player_change.cpp", "engine/diary.cpp", "engine/newcomers.cpp", "engine/hands.cpp"]
 test = "native_player_change"
 functions = [
@@ -4328,4 +4327,28 @@ functions = [
     "82AF5CF0", "82AF7090", "82AF7100", "82AF7268", "82B59330", "82B5BA18", "82B5BAB0", "82B5BB80", "82B5BC10", "82B5BD10",
     "82B5BDE8", "82B841D8", "82B84270", "82B84398", "82B84528", "82B845C8", "82B84640", "82B846E8", "82B84820", "82B848B8",
     "82B84950", "82B849E8", "82C6EF20", "82C6F028", "82C6F238", "82C6F378", "82C6F408", "82C6F490", "82C6F590",
+]
+
+[[subsystem]]
+name = "Books and the diary: contents, pages, shelf, scene and keys"
+state = "verified"
+# Partly, and not counted: loading a mystery's film (82AD33B0) and the texts of notes (82AC7898), the maps (82ACC698), the list of related records (82AC6BE0),
+# and a lamp on a weapon beside an open book (82ABA0F0).
+files = ["engine/books.cpp", "engine/book_contents.cpp", "engine/scenery.cpp", "engine/book_clients.cpp", "engine/film_texts.h"]
+test = "native_books"
+functions = [
+    "82356D18", "82357758", "82A38468", "82A801D0", "82AB6460", "82AB6720", "82AB67C0", "82AB6870", "82AB69A0", "82AB7948",
+    "82AB7988", "82AB9460", "82AB9538", "82AB98F8", "82AB99C8", "82AB9A88", "82AB9C00", "82AB9EC8", "82ABA010", 
+    "82ABA190", "82ABA560", "82ABA7E0", "82ABAA18", "82ABABD8", "82ABAD08", "82ABADB0", "82ABAE40", "82ABAEE8", "82ABAFF0",
+    "82ABB3D0", "82ABB610", "82ABB660", "82ABB730", "82ABB928", "82AC5CA8", "82AC5D18", "82AC65D8", "82AC69D0", "82AC6AD0",
+    "82AC6C58", "82AC6D08", "82AC75C0", "82AC7928", "82AC7A88", "82AC7BD8", "82AC7F48", "82AC8248", "82AC9240",
+    "82AC92A0", "82AC9458", "82AC9590", "82AC9920", "82AC9CA8", "82AC9D88", "82ACB100", "82ACB9B8", "82ACC410", "82ACC450",
+    "82ACC548", "82ACC628", "82ACD0F0", "82ACD1A0", "82ACD248", "82AD1DD8", "82AD1FC0", "82AD2228", "82AD23A0",
+    "82AD2468", "82AD2E40", "82AD31D8", "82AD32B0", "82AD38E0", "82ADA8B0", "82ADC668", "82AE6860", "82AE6978",
+    "82AE6A80", "82AE6B98", "82AE6CA0", "82AE6D38", "82AE6E00", "82AE6F28", "82AE7050", "82AE7168", "82AE7280", "82AE7348",
+    "82AE7450", "82AE76A0", "82AE7718", "82AE7798", "82AE7880", "82AE7960", "82AE7CD8", "82AE7DE0", "82AE7E98", "82AE8098",
+    "82AE81D0", "82AE82C8", "82AE8430", "82AE84F8", "82AE8648", "82AE87E0", "82AE88A8", "82AE8940", "82AE8B48", "82AE8C08",
+    "82AE8D58", "82AE8EF0", "82AE8F60", "82AE8FE8", "82AE9610", "82AE9780", "82AE99D0", "82AE9B70", "82AE9C48", "82AE9D98",
+    "82AE9E40", "82AEA178", "82AEA2D8", "82AEA6C8", "82AEA7F0", "82AEAAA8", "82AEAB60", "82AEABE0", "82AEAE38", "82AEAEA8",
+    "82AEAF58", "82AEB068", "82AED998", "82AF67E8",
 ]

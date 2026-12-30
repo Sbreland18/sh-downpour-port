@@ -1,9 +1,11 @@
-#include "interface_screens.h"
+#include "interface_clients.h"
 
+#include "film_texts.h"
 #include "hands.h"
 #include "input_hints.h"
 #include "input_rules.h"
 #include "interface_films.h"
+#include "interface_screens.h"
 #include "level_steps.h"
 #include "notices.h"
 #include "playback.h"
@@ -25,11 +27,7 @@ namespace Native
 
     namespace
     {
-        using Answers = std::vector<Flash::Value>;
-
         ScriptObject* OuterOf(ScriptMachine& m, ScriptObject& o) { return Field<ScriptObject*>(m, o, u"Outer"); }
-        // The screen that a client belongs to. 82A3AC78, 82ADA6D0, 82AF7268, 82AF7100
-        ScriptObject* ScreenOf(ScriptMachine& m, ScriptObject& client, const char16_t* kind = u"OurGameGFx.GuiScreen") { return As(m, OuterOf(m, client), kind); }
         ScriptObject& NeededScreen(ScriptMachine& m, ScriptObject& client, const char16_t* kind)
         {
             ScriptObject* const screen = ScreenOf(m, client, kind);
@@ -39,31 +37,6 @@ namespace Native
         {
             ScriptObject* const player = FirstPlayer(m, state);
             return player ? As(m, Field<ScriptObject*>(m, *player, u"PlayerInput"), u"SHGame.SHPlayerInput") : nullptr;
-        }
-
-        // 82A38528: a film asked something, with a number by which it knows the answer again
-        void Respond(ScriptMachine& m, EngineState& state, ScriptObject& client, int32_t question, Answers answers)
-        {
-            ScriptObject* const screen = ScreenOf(m, client);
-            ScriptObject* const movie = screen ? Field<ScriptObject*>(m, *screen, u"Movie") : nullptr;
-            const auto film = movie ? FilmsOf(state).Of(movie) : nullptr;
-            if (!film)
-                return;
-            answers.insert(answers.begin(), Flash::Value(double(question)));
-            PlaybackOf(m, state, film).Invoke(u"respond", answers);
-        }
-
-        // 82ADE288, 82ADD9E0: what a film takes apart again
-        void Say(std::u16string& to, const char16_t* name, const std::u16string& value) { to += std::u16string(name) + u"=" + value + u"|"; }
-        void Say(std::u16string& to, const char16_t* name, bool value) { Say(to, name, std::u16string(value ? u"true" : u"false")); }
-        std::u16string Number(int32_t v) { return Flash::Machine::NumberText(v); }
-
-        std::u16string InSmallLetters(std::u16string text) // 82343400
-        {
-            for (char16_t& c : text)
-                if (c >= u'A' && c <= u'Z')
-                    c = char16_t(c + 32);
-            return text;
         }
 
         std::vector<ScriptName> Names(const ScriptArray& list)
@@ -149,29 +122,6 @@ namespace Native
                 names.insert(names.end(), more.begin(), more.end());
             }
             return out + u"]";
-        }
-
-        // 82ABCBF8: a SHGame.GuiScreenSH.GuiAction for a film
-        std::u16string ActionText(ScriptMachine& m, EngineState& state, const Members& action)
-        {
-            const std::u16string name = m.World().Names().Text(action.Get<ScriptName>(u"Ident"));
-            const ScriptName line = action.Get<ScriptName>(u"TextID");
-            const bool shows = action.Get<bool>(u"ShowHint");
-            std::u16string out;
-            Say(out, u"id", name);
-            Say(out, u"text", line == ScriptName{} ? name + u"_Text" : TextOf(m, state, line));
-            Say(out, u"visible", shows);
-            const std::vector<ScriptName> keys = Names(action.Get<ScriptArray>(u"Keys"));
-            if (keys.empty())
-                return out;
-            if (shows) // 82ABC7B8
-            {
-                const ScriptName key = InputOf(m, state) ? GamepadKeyOf(m, keys) : ScriptName{}; // 82ABC2C0
-                Say(out, u"image", AddressOf(m, PictureFor(m, state, key == ScriptName{} ? keys[0] : key)));
-            }
-            Say(out, u"keys", FilmKeysFor(m, state, keys));
-            Say(out, u"keyState", InSmallLetters(action.Get<std::u16string>(u"KeyState")));
-            return out;
         }
 
         // Of a screen's list the entry with this name
@@ -283,12 +233,45 @@ namespace Native
         }
     }
 
+    ScriptObject* ScreenOf(ScriptMachine& m, ScriptObject& client, const char16_t* kind) { return As(m, OuterOf(m, client), kind); }
+
+    // A film asked something, with a number by which it knows the answer again.
+    void Respond(ScriptMachine& m, EngineState& state, ScriptObject& client, int32_t question, Answers answers)
+    {
+        ScriptObject* const screen = ScreenOf(m, client);
+        ScriptObject* const movie = screen ? Field<ScriptObject*>(m, *screen, u"Movie") : nullptr;
+        const auto film = movie ? FilmsOf(state).Of(movie) : nullptr;
+        if (!film)
+            return;
+        answers.insert(answers.begin(), Flash::Value(double(question)));
+        PlaybackOf(m, state, film).Invoke(u"respond", answers);
+    }
+
+    std::u16string ActionText(ScriptMachine& m, EngineState& state, const Members& action)
+    {
+        const std::u16string name = m.World().Names().Text(action.Get<ScriptName>(u"Ident"));
+        const ScriptName line = action.Get<ScriptName>(u"TextID");
+        const bool shows = action.Get<bool>(u"ShowHint");
+        std::u16string out;
+        Say(out, u"id", name);
+        Say(out, u"text", line == ScriptName{} ? name + u"_Text" : TextOf(m, state, line));
+        Say(out, u"visible", shows);
+        const std::vector<ScriptName> keys = Names(action.Get<ScriptArray>(u"Keys"));
+        if (keys.empty())
+            return out;
+        if (shows) // 82ABC7B8
+        {
+            const ScriptName key = InputOf(m, state) ? GamepadKeyOf(m, keys) : ScriptName{}; // 82ABC2C0
+            Say(out, u"image", AddressOf(m, PictureFor(m, state, key == ScriptName{} ? keys[0] : key)));
+        }
+        Say(out, u"keys", FilmKeysFor(m, state, keys));
+        Say(out, u"keyState", InSmallLetters(action.Get<std::u16string>(u"KeyState")));
+        return out;
+    }
+
     void RegisterScreenClients(ScriptMachine& machine, EngineState& state)
     {
-        machine.Register(u"SHGame.GuiClient_Book.Loaded", [](NativeCall& call) { // 82AE9E08
-            if (ScriptObject* const screen = ScreenOf(call.machine, *call.self, u"SHGame.GuiScreen_Book"))
-                Field<bool>(call.machine, *screen, u"bLoaded") = true;
-        });
+        RegisterBookClients(machine, state);
         constexpr const char16_t* kScreen = u"SHGame.GuiScreenSH";
         const auto ours = [&](const char16_t* name, auto native) { machine.Register(std::u16string(u"SHGame.GuiClientSH.") + name, native); };
         const auto actions = [&state](NativeCall& call, ScriptObject& screen, auto wanted) {

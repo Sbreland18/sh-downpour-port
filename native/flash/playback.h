@@ -113,7 +113,7 @@ namespace Native::Flash
     {
         uint8_t align = 0; // left, right, center, justify
         float left = 0, right = 0, indent = 0, block_indent = 0, leading = 0;
-        bool bullet = false;
+        bool bullet = false, spaced = false; // spaced: its leading is given, and that of its letters doesn't count
         bool operator==(const ParagraphLook&) const = default;
     };
     struct TextRun // letters that look the same

@@ -153,6 +153,30 @@ int main()
             Expect(p.Target(&p.Root(), u"field") && dynamic_cast<Field*>(p.Target(&p.Root(), u"field"))->text_width > 0, "a text that has a translation");
         }
 
+        // ---- How lines stand below each other ----
+        {
+            // A line of letters of size 20 is 20 high, with 2 more below it that the letters ask for
+            Playback p(ReadMovie(File(
+                Runs(Do(CallM(V("this"), "createTextField", { K("field"), K(1), K(0), K(0), K(204), K(54) })) + Do(CallM(V("field"), "setNewTextFormat", { New("TextFormat", { K("$words"), K(20) }) })) + SetM(V("field"), "html", K(1)) + SetM(V("field"), "multiline", K(1))) +
+                kShow)), host);
+            const auto shows = [&](const char16_t* text) { p.SetVariable(u"_root.field.htmlText", text); };
+            const auto high = [&] { return Number(p, u"_root.field.textHeight"); };
+            const auto lines = [&] { return Number(p, u"_root.field.numLines"); };
+            const auto most = [&] { return Number(p, u"_root.field.maxscroll"); };
+            shows(u"a<br>b");
+            Expect(lines() == 2 && high() == 42, "the letters say how far lines are apart");
+            shows(u"<textformat leading='5'>a<br>b</textformat>");
+            Expect(lines() == 2 && high() == 45, "or the paragraph does, in place of them");
+            shows(u"<textformat leading='0'>a<br>b</textformat>");
+            Expect(lines() == 2 && high() == 40, "also when it wants nothing between them");
+            shows(u"<p>a</p><p>b</p>");
+            Expect(lines() == 3 && high() == 42 && most() == 1, "a paragraph that ends begins a line, which has no height and need not be seen");
+            shows(u"<p>a</p><p>b</p><p>a</p>");
+            Expect(lines() == 4 && high() == 64 && most() == 2, "one line more than there is room for");
+            shows(u"<font size='10'>a</font><br><br>b");
+            Expect(lines() == 3 && Near(high(), 11 + 11 + 20), "an empty line is as high as the letters before it");
+        }
+
         // ---- Keys, the mouse, time ----
         {
             told.clear();

@@ -4,7 +4,7 @@
 
 #include "player_change.h"
 
-#include "diary.h"
+#include "books.h"
 #include "level_steps.h"
 #include "player_camera.h"
 #include "player_pictures.h"
@@ -401,8 +401,6 @@ namespace
             Expect(!yes(*looks, u"bInitialized") && count(body, u"Components") == 0 && yes(*mesh, u"HiddenGame"), "and put away");
             in(mind, u"Pawn") = nullptr, PrepareBooks(machine, state, shelf);
             Expect(!yes(*looks, u"bInitialized"), "nobody holds it");
-            in(mind, u"Pawn") = &body, yes(*looks, u"bUseDynamicLightEnvironment") = true;
-            Expect(fails<NotWritten>([&] { PrepareBooks(machine, state, shelf); }), "one with a light of its own is not written");
         }
 
         // ---- Dissolving ----

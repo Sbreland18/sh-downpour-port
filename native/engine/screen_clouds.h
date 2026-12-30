@@ -14,6 +14,11 @@ namespace Native
     void ReleaseCloud(ScriptMachine& m, const EngineState& state, ScriptObject& clouds, ScriptName name);                                                // 82AED220
     void ShowCloud(ScriptMachine& m, ScriptObject& clouds, ScriptName name, bool shown);                                                                 // 82AED358
 
+    void TickClouds(ScriptMachine& m, EngineState& state, ScriptObject& clouds, float seconds); // 82AED7A8
+
+    // Whether they are seen while something else is on the screen. Those that are about to go are gone at once. 82AED998
+    void ShowClouds(ScriptMachine& m, EngineState& state, ScriptObject& clouds, bool shown);
+
     // Whether there is a game that calls the event Clean of `who` when it ends. 82A077F0
     bool AskToBeCleaned(ScriptMachine& m, const EngineState& state, ScriptObject& who);
 

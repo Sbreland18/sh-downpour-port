@@ -52,7 +52,7 @@ namespace
         const int32_t clouds = With(m, build, words, "CloudManager", t.anything, "list-CloudInfo: Clouds things: CloudComponents real: DefaultTransitionTime",
                                     { { "Initialize", "", "" }, { "Clean", "", "" }, { "ForceCleanAndUnregister", "", "" }, { "Tick", "real: Seconds", "" } });
         words.Structure("ActiveText", "one: Effect"), With(m, build, words, "OnScreenTextManager", clouds, "list-ActiveText: ActiveTexts", { { "Tick", "real: Seconds", "" } });
-        const int32_t cloud = t.Class("CloudComponent", t.anything, words("flag: bVisible bFirstInit real: PlaneSizeCoefficient TransitionTime StartTime CloudData: DesiredState CurrentState ActualData Vector: MoveVector LastMoveVector ActScale LastScale"));
+        const int32_t cloud = t.Class("CloudComponent", t.anything, words("flag: bInterpolationFinished bVisible bFirstInit real: PlaneSizeCoefficient TransitionTime StartTime CloudData: DesiredState CurrentState ActualData Vector: MoveVector LastMoveVector ActScale LastScale"));
         t.Class("PreUICloudComponent", cloud, {}), t.Class("ViewportCloudComponent", cloud, {}), t.Class("SHGameInfo", m.Import("Engine", "Actor"), words("delegates: CleanRequesters"));
         return m.Finish();
     }
@@ -147,8 +147,8 @@ int main()
             run(clouds, u"Tick", 0.5f);
             Expect(about(0).Get<uint8_t>(u"State") == 1 && strength(fog) == 0, "a cloud waits for its time");
             Expect(about(1).Get<uint8_t>(u"State") == 2 && strength(smoke) == 0 && real(smoke, u"TransitionTime") == 0.5f && real(smoke, u"PlaneSizeCoefficient") == 1.5f, "one that is not to be seen goes away in the usual time");
-            Expect(count(clouds, u"Clouds") == 3, "one that leaves was seen first");
-            Field<bool>(machine, blood, u"bVisible") = true, run(clouds, u"Tick", 0.5f);
+            Expect(count(clouds, u"Clouds") == 3, "one that leaves fades first");
+            Field<bool>(machine, blood, u"bInterpolationFinished") = true, run(clouds, u"Tick", 0.5f);
             Expect(about(0).Get<uint8_t>(u"State") == 2 && strength(fog) == 0.75f && real(fog, u"TransitionTime") == 2 && same(part(fog, u"DesiredState").Get<Vector>(u"Position"), { 4, 2, 0 }), "then it comes");
             Expect(count(clouds, u"Clouds") == 2 && count(clouds, u"CloudComponents") == 2 && state.drawn_before_interface == std::vector<ScriptObject*>{ &fog, &info }, "one that has left is drawn no more");
             const int32_t lost = adds(u"Clouds");
@@ -156,6 +156,27 @@ int main()
             Expect(about(lost).Get<uint8_t>(u"State") == 2, "a cloud without a picture is asked for all the same");
             about(lost).Get<uint8_t>(u"State") = 3;
             Expect(throws([&] { run(clouds, u"Tick", 1); }, "not there"), "but cannot leave");
+        }
+
+        // All of them out of sight, and back
+        {
+            Field<ScriptArray>(machine, clouds, u"Clouds").count = Field<ScriptArray>(machine, clouds, u"CloudComponents").count = 0, state.drawn_before_interface.clear();
+            const int32_t at = count(clouds, u"Clouds");
+            ScriptObject &mist = puts(u"SHGame.PreUICloudComponent", u"Mist", 2, 0), &dust = puts(u"SHGame.PreUICloudComponent", u"Dust", 3, 0), &rain = puts(u"SHGame.PreUICloudComponent", u"Rain", 2, 0);
+            about(at + 2).Get<float>(u"Intensity") = 0;
+            state.drawn_before_interface = { &mist, &dust, &rain };
+            const auto seen = [&](ScriptObject& o) -> bool& { return Field<bool>(machine, o, u"bVisible"); };
+            seen(mist) = seen(dust) = seen(rain) = true;
+            ShowClouds(machine, state, clouds, false);
+            Expect(!seen(mist) && seen(dust) && seen(rain) && count(clouds, u"Clouds") == 3, "one that stays is hidden, and those that fade go on");
+            ShowClouds(machine, state, clouds, true);
+            Expect(seen(mist), "it is shown again");
+            Field<bool>(machine, dust, u"bInterpolationFinished") = Field<bool>(machine, rain, u"bInterpolationFinished") = true;
+            ShowClouds(machine, state, clouds, false);
+            Expect(count(clouds, u"Clouds") == 1 && count(clouds, u"CloudComponents") == 1 && state.drawn_before_interface == std::vector<ScriptObject*>{ &mist }, "those that have faded are gone");
+            about(adds(u"Clouds")).Get<ScriptName>(u"Name") = machine.NameFrom(u"Lost");
+            Expect(throws([&] { ShowClouds(machine, state, clouds, true); }, "not there"), "one that never was cannot go");
+            Field<ScriptArray>(machine, clouds, u"Clouds").count = 1, state.drawn_before_interface = { &mist, &info };
         }
 
         // The game cleans them when it ends

@@ -25,6 +25,7 @@ namespace Native
     };
     // 8251A8B8: looks at something else, or at the player if that is nothing; it may take a while to get there.
     void SetView(ScriptMachine& m, EngineState& state, ScriptObject& camera, ScriptObject* what, const Passage& how, bool locks);
+    ScriptObject* ViewOf(ScriptMachine& m, EngineState& state, ScriptObject& camera);                                    // 8251AE20: what it looks at, or soon will
     void LookThrough(ScriptMachine& m, ScriptObject& camera, ScriptObject* actor, const Passage& how);                   // function 988
     void LookAway(ScriptMachine& m, EngineState& state, ScriptObject& camera, ScriptObject* actor, const Passage& how); // function 992
 
