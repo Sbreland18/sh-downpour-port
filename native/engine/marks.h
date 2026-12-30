@@ -21,6 +21,7 @@ namespace Native
     // What components.cpp asks for a mark as a component.
     void SetMarkParent(ScriptMachine& m, ScriptObject& mark, const Matrix& parent);          // function 288: 823AC1F0, 82BA0410
     void BeforeMarkEnters(ScriptMachine& m, ScriptObject& mark);                             // 823ABB30: its sides
+    void BeginMark(ScriptMachine& m, EngineState& state, ScriptObject& mark); // function 304, 823AD8A8: one that is part of a level finds what it lies on when play begins
     void AfterMarkEntered(ScriptMachine& m, EngineState& state, ScriptObject& mark);         // 823AC120
     void AfterMarkMoved(ScriptMachine& m, EngineState& state, ScriptObject& mark);           // 823AC5B0
     void TakeOffSurfaces(ScriptMachine& m, EngineState& state, ScriptObject& mark);          // 823AD5D8

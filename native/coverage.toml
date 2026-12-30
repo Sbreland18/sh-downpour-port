@@ -539,7 +539,7 @@ functions = [
     "826D8B38", # USequenceEvent::RegisterEvent
     "82A51A70", # USeqAct_OurAchievementUnlock, function 360
 ]
-# Partly: adding a streamed level (82762E58): its event graph; the beginning of a graph (826D5458) without its events; a film at its start (825D3308).
+# Partly: the beginning of a graph (826D5458) without its events; a film at its start (825D3308).
 # Partly: removing (825F78F0, 82761F68) and making (825F7170) an actor stop at volumes (825FDF98) and at classes
 # with functions of their own for it. The line through the world (825FB318) and the search for the ground (8268A130) stop at skeletons and levels
 # with walls; 827AA320 at materials.
@@ -4662,4 +4662,55 @@ functions = [
     "82C3F6F0", "82C3F778", "825D3590", # a film takes it and lets it go
     "82C3E940", # its solid body
     "82C4D268", "82C4D978", # the level hears that it saw the player
+]
+
+[[subsystem]]
+name = "Loading parts of a level"
+state = "verified"
+# Adding a level (82762E58) stops at walls made of brushes (827A5020) and at levels that were moved. ServerUpdateLevelVisibility (8259A0D0) does
+# nothing without somebody on another computer.
+files = ["engine/level_streaming.cpp"]
+test = "native_streaming"
+functions = [
+    "827640A8", # UWorld::UpdateLevelStreaming
+    "82762E58", "827638C8", # AddToWorld, RemoveFromWorld
+    "82762DE0", # whether it takes too long
+    "8276AFD8", "8276B420", "8276B480", "8276B688", # ULevelStreaming: which parts are wanted
+    "825FFF48", "825FFC08", # the components of its actors, some at a time
+    "827A5238", # its solid bodies
+    "826019E8", "82601BA8", # its actors begin
+    "825FF1B8", # the order of its actors
+    "82766530", "827665F8", # its marks for those who walk
+    "82672ED0", "827626E0", "826A7A38", "826A85F0", "82541268", # ways from level to level
+    "826E6EC0", "826E1C40", "825D3450", "82C09460", "82C728B0", "82A52A78", # steps of level scripts whose level goes
+    "82B16288", "82C3B2A8", "82B95610", "82B950E0", "82C6AAB0", # who forgets what was in it
+]
+
+[[subsystem]]
+name = "Things when play begins"
+state = "verified"
+# Not here: the film of a mystery (82C3A740, 82C3A7A0), places to hide.
+files = ["engine/begin_play.cpp"]
+test = "native_streaming"
+functions = [
+    "825FC130", "82673308", # AActor::SetVolumes, and a mark's
+    "825FC830", # things that never move
+    "82B2C188", "82B2C150", # AEntityBase
+    "82B1C408", "82B1D448", "82B1D518", "82B1D718", "82B1DEA0", "82B25010", "82B25908", "82B25D70", "82B26400", # places for actions
+    "82B17E98", # things to smash
+    "82B27B80", "82B280F0", # doors
+    "82B39088", "82D000E8", "82D00378", "82CB1AC8", "82ACBBA8", # what a radio finds, areas for the mind, goals
+    "82C34CD8", "82C3B450", "82C3C240", # places and heaps of things to take
+    "82C3CAA8", "82C3F8F8", "82C32A88", "82C32AD8", "82B43820", "82C32708", "82C73588", "828A5FB8", "82C56698", # areas, marks, cameras, figures, smoke
+]
+
+[[subsystem]]
+name = "What a level's coming and going asks of components"
+state = "verified"
+files = ["engine/components.cpp", "engine/actor_moves.cpp", "engine/solid_bodies.cpp", "engine/engine_functions.cpp"]
+test = "native_streaming"
+functions = [
+    "82483E20", "82913460", "829131D0", # pictures that face the player, the ground
+    "824A9450", "8244BA60", "8244BC68", "825AB088", # whose shadow and light something has
+    "8255CC30", "827982F8", "82798170", "8290F5B8", # four natives of scripts
 ]

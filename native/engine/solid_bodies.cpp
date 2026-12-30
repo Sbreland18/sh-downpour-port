@@ -1224,6 +1224,20 @@ namespace Native
                 if (ScriptObject* const one = ObjectAt(bodies, i))
                     Hold(m, state, *one, led);
         });
+        machine.Register(u"Engine.PhysicsAssetInstance.SetFullAnimWeightBonesFixed", [&state](NativeCall& call) { // 8255CC30: those that only the animation moves
+            ScriptMachine& m = call.machine;
+            const bool led = call.Get<bool>(0);
+            ScriptObject* const mesh = m.Use(call.Get<ScriptObject*>(1));
+            ScriptObject *const asset = mesh ? m.Use(Field<ScriptObject*>(m, *mesh, u"PhysicsAsset")) : nullptr, *const all = mesh ? m.Use(Field<ScriptObject*>(m, *mesh, u"PhysicsAssetInstance")) : nullptr;
+            if (!asset || !all)
+                return;
+            const ScriptArray &setups = Field<ScriptArray>(m, *asset, u"BodySetup"), &bodies = Field<ScriptArray>(m, *all, u"Bodies");
+            for (int32_t i = 0; i < setups.count; i++)
+                if (ScriptObject* const setup = m.Use(ObjectAt(setups, i)); !setup)
+                    throw ScriptError("a mesh with bodies of which one is not described");
+                else if (Field<bool>(m, *setup, u"bAlwaysFullAnimWeight"))
+                    Hold(m, state, i < bodies.count && ObjectAt(bodies, i) ? *ObjectAt(bodies, i) : throw ScriptError("a mesh without a body that it should have"), led);
+        });
         machine.Register(u"Engine.SkeletalMeshComponent.UpdateRBBonesFromSpaceBases", [&state](NativeCall& call) { LeadBones(call.machine, state, *call.self, call.Get<bool>(0), call.Get<bool>(1)); }); // 82778950
     }
 }

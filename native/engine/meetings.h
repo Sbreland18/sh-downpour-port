@@ -37,5 +37,6 @@ namespace Native
         float blow = 0.05f, slide = 1.0f;
     };
     void ShowFall(ScriptMachine& m, EngineState& state, ScriptObject& effects, ScriptObject& actor, const SolidSide& mine, const SolidSide& other, std::span<const SolidTouch> touches, const Rests& rests = {}); // 82B94778
+    void StopFallsIn(ScriptMachine& m, EngineState& state, ScriptObject& effects, const ScriptObject& level);           // 82B95610: those of a level that goes
     void TickFalls(ScriptMachine& m, EngineState& state, ScriptObject& effects, float seconds); // 82B94DD8
 }

@@ -5,6 +5,7 @@
 #include "aims.h"
 #include "behaviour_parts.h"
 #include "mind_services.h"
+#include "poses.h"
 #include "scalar_math.h"
 #include "static_cameras.h"
 #include "vector_math.h"
@@ -46,15 +47,6 @@ namespace Native
 
         // ---- Moving ----
 
-        // 82355AD8: turned about an axis of length 1
-        Vector TurnedAbout(const Vector& v, int32_t angle, const Vector& axis)
-        {
-            const float sine = SinOfAngle(angle), cosine = CosOfAngle(angle), rest = 1.0f - cosine;
-            const float xy = rest * (axis.x * axis.y), yz = rest * (axis.z * axis.y), zx = rest * (axis.z * axis.x), xs = axis.x * sine, ys = axis.y * sine, zs = axis.z * sine;
-            return { MulAdd(zx + ys, v.z, MulAdd(MulAdd(axis.x * axis.x, rest, cosine), v.x, (xy - zs) * v.y)),
-                     MulAdd(yz - xs, v.z, MulAdd(MulAdd(axis.y * axis.y, rest, cosine), v.y, (xy + zs) * v.x)),
-                     MulAdd(zx - ys, v.x, MulAdd(MulAdd(axis.z * axis.z, rest, cosine), v.z, (yz + xs) * v.y)) };
-        }
         // Where the camera looks, but so many degrees higher or lower
         Vector CameraAhead(const Behaviour& b, ScriptObject& input, const char16_t* degrees)
         {

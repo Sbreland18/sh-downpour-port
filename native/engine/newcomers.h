@@ -29,5 +29,8 @@ namespace Native
     void LoadPerson(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& data);           // SHPawn.Load, 82C13E00
     void SayThatThere(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t output); // 82C1F520: to everybody who waits for people to be there
 
+    void SetAnchor(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject* mark); // 8267DB80: the point of the level's paths where somebody is, or null
+    void ForgetRequest(ScriptMachine& m, EngineState& state, int32_t number);                       // 82B9EF70: nobody wants to hear any more that something is loaded
+
     void RegisterNewcomers(ScriptMachine& machine, EngineState& state);
 }

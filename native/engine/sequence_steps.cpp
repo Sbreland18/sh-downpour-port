@@ -455,4 +455,6 @@ namespace Native::Steps
                 Missing(m, op);
         }
     }
+
+    void StopSoundStep(ScriptMachine& m, EngineState& state, ScriptObject& op) { StopSound(m, state, op); }
 }

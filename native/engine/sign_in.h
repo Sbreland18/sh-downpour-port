@@ -29,6 +29,7 @@ namespace Native
 
     // The step of a level script that shows a film until somebody is there, and the one that asks whether somebody is
     bool ActivateSignInStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
+    void SignInGoes(ScriptMachine& m, EngineState& state, ScriptObject& op); // 82A52A88: it does not listen any more
     void DeactivateSignInStep(ScriptMachine& m, ScriptObject& op); // 82A529F0
     void RegisterSignIn(ScriptMachine& machine, EngineState& state);
 }

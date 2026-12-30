@@ -627,26 +627,41 @@ namespace Native
         return true;
     }
 
+    void SetAnchor(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject* next)
+    {
+        const auto now = [&] {
+            ScriptObject* const info = WorldInfo(state);
+            return info ? Field<float>(m, *info, u"TimeSeconds") : throw ScriptError("the time of no world");
+        };
+        ScriptObject*& at = Field<ScriptObject*>(m, person, u"Anchor");
+        if (at && Field<ScriptObject*>(m, *m.Use(at), u"AnchoredPawn") == &person)
+            Field<ScriptObject*>(m, *at, u"AnchoredPawn") = nullptr, Field<float>(m, *at, u"LastAnchoredPawnTime") = now();
+        at = next;
+        if (!next)
+            return;
+        Field<ScriptObject*>(m, person, u"LastAnchor") = next, Field<float>(m, person, u"LastValidAnchorTime") = now();
+        if (!IsPlayers(m, person)) // function 732 of the controller
+            Field<ScriptObject*>(m, *next, u"AnchoredPawn") = &person;
+    }
+
+    void ForgetRequest(ScriptMachine& m, EngineState& state, int32_t number)
+    {
+        ScriptObject* const loader = LoaderOf(m, state);
+        if (!loader)
+            return;
+        const ScriptArray& all = Field<ScriptArray>(m, *loader, u"m_CallbackHolders");
+        for (int32_t i = 0; i < all.count; i++)
+            if (const Members one = InList(m, *loader, u"m_CallbackHolders", all, i); one.Get<int32_t>(u"m_ID") == number)
+            {
+                one.Get<ScriptDelegate>(u"m_Delegate").object = nullptr;
+                break;
+            }
+    }
+
     void RegisterNewcomers(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.Controller.SetFocalPoint", [](NativeCall& call) { LookAt(call.machine, *call.self, call.Get<Vector>(0), call.Get<bool>(1)); });
-        machine.Register(u"Engine.Pawn.SetAnchor", [&state](NativeCall& call) { // function 944, 8267DB80: the point of the level's paths where somebody is
-            ScriptMachine& m = call.machine;
-            ScriptObject &person = *call.self, *const next = m.Use(call.Get<ScriptObject*>(0));
-            const auto now = [&] {
-                ScriptObject* const info = WorldInfo(state);
-                return info ? Field<float>(m, *info, u"TimeSeconds") : throw ScriptError("the time of no world");
-            };
-            ScriptObject*& at = Field<ScriptObject*>(m, person, u"Anchor");
-            if (at && Field<ScriptObject*>(m, *m.Use(at), u"AnchoredPawn") == &person)
-                Field<ScriptObject*>(m, *at, u"AnchoredPawn") = nullptr, Field<float>(m, *at, u"LastAnchoredPawnTime") = now();
-            at = next;
-            if (!next)
-                return;
-            Field<ScriptObject*>(m, person, u"LastAnchor") = next, Field<float>(m, person, u"LastValidAnchorTime") = now();
-            if (!IsPlayers(m, person)) // function 732 of the controller
-                Field<ScriptObject*>(m, *next, u"AnchoredPawn") = &person;
-        });
+        machine.Register(u"Engine.Pawn.SetAnchor", [&state](NativeCall& call) { SetAnchor(call.machine, state, *call.self, call.machine.Use(call.Get<ScriptObject*>(0))); }); // function 944
         machine.Register(u"SHGame.SHPawn.AttachSocketDataInstances", [&state](NativeCall& call) { // 82C13928
             ScriptMachine& m = call.machine;
             const ScriptArray& sockets = Field<ScriptArray>(m, Needed(m, Needed(m, *call.self, u"Mesh"), u"SkeletalMesh"), u"Sockets");

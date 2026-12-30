@@ -473,6 +473,7 @@ namespace Native
 
     void ScriptMachine::CallEvent(ScriptObject& object, std::u16string_view name, const ScriptNode* parameter, bool* answer)
     {
+        Use(&object);
         const ScriptName event{ m_world.Names().Index(std::u16string(name)), 0 };
         const ScriptFunction* f = FindFunction(object, event);
         if (!f)

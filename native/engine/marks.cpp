@@ -29,6 +29,15 @@ namespace Native
         Vector Times(const Vector& v, float by) { return { v.x * by, v.y * by, v.z * by }; }
         Vector Unit(const Vector& v) { return UnitVector(v, MulAdd(v.z, v.z, MulAdd(v.x, v.x, v.y * v.y))); }
 
+        constexpr uint8_t kDetail = 2; // how much detail the system shows
+
+        // 823AC820: a level's file can hold the very triangles of its marks, from when it was made
+        void KnowsNoSurfaces(ScriptMachine& m, ScriptObject& mark)
+        {
+            if (Field<ScriptArray>(m, mark, u"StaticReceivers").count > 0)
+                throw NotWritten("a mark that brings its triangles");
+        }
+
         // Whether the renderer can put a mark on this component (function 340)
         bool CanBear(ScriptMachine& m, ScriptObject& c)
         {
@@ -41,8 +50,8 @@ namespace Native
         // 823AD290
         void PutOn(ScriptMachine& m, EngineState& state, ScriptObject& mark, ScriptObject& c)
         {
-            const bool moves = Flag(m, mark, u"bMovableDecal");
-            if (!(Flag(m, c, u"bAcceptsStaticDecals") && moves) && !(Flag(m, c, u"bAcceptsDynamicDecals") && (state.playing || moves)))
+            const bool moves = Flag(m, mark, u"bMovableDecal"), stays = Flag(m, mark, u"bStaticDecal");
+            if (!(Flag(m, c, u"bAcceptsStaticDecals") && (stays || moves)) && !(Flag(m, c, u"bAcceptsDynamicDecals") && ((state.playing && !stays) || moves)))
                 return;
             if (!CanBear(m, c) || !CanEnter(m, state, c) || !Flag(m, c, u"bAttached"))
                 return;
@@ -75,8 +84,10 @@ namespace Native
             if (!material || (state.engine && material == Field<ScriptObject*>(m, *state.engine, u"DefaultMaterial")))
                 return;
             if (m.Use(material)->type->id == m.Program().Find(u"Engine.MaterialInterface"))
-            throw ScriptError("a mark of a material that only says what materials have in common");
-        Field<int32_t>(m, mark, u"SortOrder") = ++state.marks_made;
+                throw ScriptError("a mark of a material that only says what materials have in common");
+            const bool stays = Flag(m, mark, u"bStaticDecal");
+            if (!stays)
+                Field<int32_t>(m, mark, u"SortOrder") = ++state.marks_made;
             const bool on_things = Flag(m, mark, u"bProjectOnStaticMeshes") || Flag(m, mark, u"bProjectOnSkeletalMeshes") || Flag(m, mark, u"bProjectOnTerrain");
             if (ScriptObject* const hit = m.Use(Field<ScriptObject*>(m, mark, u"HitComponent")); hit && on_things)
             {
@@ -91,8 +102,13 @@ namespace Native
             if (!on_things)
                 return;
             const auto bounds = Field<std::array<float, 7>>(m, mark, u"Bounds");
+            const auto level_of = [&](ScriptObject& c) {
+                ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, c, u"Owner"));
+                return owner ? Field<ScriptObject*>(m, *owner, u"Outer") : nullptr;
+            };
+            const ScriptObject* const within = stays ? level_of(mark) : nullptr; // one that is part of a level lies only on what is part of it too
             for (ScriptObject* const c : ComponentsAround(m, state, { bounds[0], bounds[1], bounds[2] }, bounds[6]))
-                if (Flag(m, *c, u"bAttached") && Field<uint32_t>(m, *c, u"Scene") == Field<uint32_t>(m, mark, u"Scene"))
+                if (Flag(m, *c, u"bAttached") && Field<uint32_t>(m, *c, u"Scene") == Field<uint32_t>(m, mark, u"Scene") && (!within || !Field<ScriptObject*>(m, *c, u"Owner") || level_of(*c) == within))
                     PutOn(m, state, mark, *c);
         }
 
@@ -155,10 +171,16 @@ namespace Native
 
     void BeforeMarkEnters(ScriptMachine& m, ScriptObject& mark)
     {
-        Flag(m, mark, u"bFlipBackfaceDirection") = false; // only one that is part of a level can be turned inside out
+        ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, mark, u"Owner"));
+        bool& inside_out = Flag(m, mark, u"bFlipBackfaceDirection") = false;
+        if (owner && Flag(m, mark, u"bStaticDecal"))
+        {
+            const Vector& scale = Field<Vector>(m, *owner, u"DrawScale3D");
+            inside_out = scale.z * scale.y * scale.x < 0.0f;
+        }
         const Matrix turned = Matrix::FromRotationAndOrigin(Field<Rotator>(m, mark, u"Orientation"), {});
         const auto axis = [&](size_t i) { return Vector{ turned.m[i][0], turned.m[i][1], turned.m[i][2] }; };
-        const Vector normal = Times(Unit(axis(0)), -1.0f);
+        const Vector normal = Times(Unit(axis(0)), inside_out ? 1.0f : -1.0f);
 
         // Its own turn around that axis
         const float angle = float(double(Field<float>(m, mark, u"DecalRotation")) * (std::numbers::pi / 180.0));
@@ -265,10 +287,24 @@ namespace Native
 
     void AfterMarkEntered(ScriptMachine& m, EngineState& state, ScriptObject& mark)
     {
-        constexpr uint8_t kDetail = 2;
         if (Field<uint8_t>(m, mark, u"DetailMode") > kDetail || !state.playing)
             return;
         TakeOffSurfaces(m, state, mark);
+        if (Flag(m, mark, u"bStaticDecal"))
+        {
+            if (!Flag(m, mark, u"bHasBeenAttached")) // it waits until its level begins to play
+                return;
+            KnowsNoSurfaces(m, mark);
+        }
+        PutOnSurfaces(m, state, mark);
+        Flag(m, mark, u"bHasBeenAttached") = true;
+    }
+
+    void BeginMark(ScriptMachine& m, EngineState& state, ScriptObject& mark)
+    {
+        if (!Flag(m, mark, u"bStaticDecal") || !state.playing || Field<uint8_t>(m, mark, u"DetailMode") > kDetail)
+            return;
+        KnowsNoSurfaces(m, mark);
         PutOnSurfaces(m, state, mark);
         Flag(m, mark, u"bHasBeenAttached") = true;
     }

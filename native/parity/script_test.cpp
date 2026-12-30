@@ -35,6 +35,7 @@
 #include "root_motion.h"
 #include "particles.h"
 #include "meetings.h"
+#include "level_streaming.h"
 #include "police_cars.h"
 #include "water.h"
 #include "camera_parts.h"
@@ -355,6 +356,7 @@ namespace
     {
         uint32_t name, callback; // a text, and whom the original tells that it is written
         std::vector<uint8_t> bytes;
+        std::u16string path{};
     };
     std::array<uint32_t, 8> g_clock = { 2012, 3, 5, 30, 1, 2, 3, 4 };
     std::vector<Written> g_written;
@@ -393,11 +395,18 @@ PPC_FUNC(sub_82C65070) // a text in place of 8230E650's
         base[text + 2 * i + 1] = uint8_t(kOwner[i]);
     Write32(ctx.r3.u32, text), Write32(ctx.r3.u32 + 4, uint32_t(kOwner.size()) + 1), Write32(ctx.r3.u32 + 8, uint32_t(kOwner.size()) + 1);
 }
+static std::u16string TextInGuest(uint32_t at)
+{
+    std::u16string text;
+    for (uint32_t i = 0; i + 1 < Read32(at + 4); i++)
+        text += char16_t(GuestMemory::Read16(Read32(at) + 2 * i));
+    return text;
+}
 PPC_FUNC(sub_82A60380) // the end of a file that is written: its list of bytes is at 144
 {
     const uint32_t file = ctx.r3.u32, list = Read32(file + 144);
     const uint8_t* const from = base + Read32(list);
-    g_written.push_back({ file + 128, Read32(file + 148), { from, from + Read32(list + 4) } });
+    g_written.push_back({ file + 128, Read32(file + 148), { from, from + Read32(list + 4) }, TextInGuest(file + 128) });
 }
 // Loading a map, and what is on its way in and out before: nothing is loaded, only noted (RunLevels)
 namespace
@@ -554,6 +563,7 @@ namespace
     } g_films;
     bool g_no_films = false;
     std::optional<uint64_t> g_ticks; // what the computer counts, instead of the real clock
+    uint64_t g_tick_step = 0;        // and by how much it goes on each time that somebody asks
 }
 PPC_FUNC(sub_82A08370)
 {
@@ -586,6 +596,9 @@ PPC_FUNC(sub_82FFDAE8)
 {
     if (!g_ticks)
         return __imp__sub_82FFDAE8(ctx, base);
+    // Only for the loading of levels (82762DE0 to 827640A8 and beyond, 827A5238): solid bodies and others ask as well, to tell how long they took
+    if (const uint32_t from = uint32_t(ctx.lr); (from >= 0x82762DE0 && from < 0x82764C00) || (from >= 0x827A5238 && from < 0x827A5348))
+        *g_ticks += g_tick_step;
     GuestMemory::Write32(ctx.r3.u32, uint32_t(*g_ticks >> 32)), GuestMemory::Write32(ctx.r3.u32 + 4, uint32_t(*g_ticks));
     ctx.r3.u64 = 1;
 }
@@ -884,6 +897,8 @@ namespace
                 RunMenuWater(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "police") && mine())
                 RunPoliceCars(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "streaming") && mine())
+                RunStreaming(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "world-frames")
                 RunWorldFrames(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "seldom-turns") && mine())
@@ -1175,24 +1190,48 @@ namespace
             return !m_defaults.empty();
         }
 
+        // What lies on each component: at 180 a list of a decal (0) and what the renderer has of it (4)
+        const std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>>& MarksThere()
+        {
+            if (!m_marks_there)
+            {
+                m_marks_there.emplace();
+                for (const auto& [at, object] : m_by_address)
+                    if (object->type && m_to_guest.contains(object) && m_to_guest.at(object) == at && !m_world.IsClassDefault(*object) && m_program.IsA(object->type->id, m_program.Find(u"Engine.PrimitiveComponent")))
+                        for (uint32_t i = 0; i < Read32(at + 184); i++)
+                            if (const uint32_t one = Read32(Read32(at + 180) + 4 * i); one && Read32(one))
+                                if (auto& all = (*m_marks_there)[object]; std::ranges::find(all, ObjectFrom(one)) == all.end())
+                                    all.push_back(ObjectFrom(one));
+            }
+            return *m_marks_there;
+        }
         std::vector<Native::Level> LevelsFrom()
         {
             std::vector<Native::Level> levels;
             for (uint32_t world = Read32(kWorld), i = 0; world && i < Read32(world + 72); i++)
-            {
-                const uint32_t level = Read32(Read32(world + 68) + 4 * i);
-                Native::Level& l = levels.emplace_back();
-                l.object = ObjectFrom(Read32(world + 68) + 4 * i);
-                for (const auto& [list, at] : { std::pair(&l.actors, 60), std::pair(&l.graphs, 160), std::pair(&l.with_tick, 584), std::pair(&l.without_tick, 596) }) // 82761F68
-                    for (uint32_t k = 0; k < Read32(level + at + 4); k++)
-                        list->push_back(ObjectFrom(Read32(level + at) + 4 * k));
-                l.first_dynamic = Read32(level + 296);
-                l.leaving = Read32(level + 676) != 0 && Read32(0x837A0FF8) == 0;
-                l.stored_light = StoredLightFrom(Read32(level + 620));
-                if (const uint32_t model = Read32(level + 144)) // 8261B528: its nodes
-                    l.has_walls = Read32(model + 68) != 0;
-            }
+                levels.push_back(LevelFrom(Read32(world + 68) + 4 * i));
             return levels;
+        }
+        Native::Level LevelFrom(uint32_t pointer) // to a ULevel
+        {
+            const uint32_t level = Read32(pointer);
+            Native::Level l;
+            l.object = ObjectFrom(pointer);
+            for (const auto& [list, at] : { std::pair(&l.actors, 60), std::pair(&l.graphs, 160), std::pair(&l.with_tick, 584), std::pair(&l.without_tick, 596), std::pair(&l.across, 608) }) // 82761F68
+                for (uint32_t k = 0; k < Read32(level + at + 4); k++)
+                    list->push_back(ObjectFrom(Read32(level + at) + 4 * k));
+            l.first_dynamic = Read32(level + 296);
+            l.leaving = Read32(level + 676) != 0 && Read32(0x837A0FF8) == 0;
+            l.stored_light = StoredLightFrom(Read32(level + 620));
+            if (const uint32_t model = Read32(level + 144)) // 8261B528: its nodes
+                l.has_walls = Read32(model + 68) != 0;
+            uint32_t at = level + 560;
+            for (ScriptObject** const mark : { &l.marks.first_point, &l.marks.last_point, &l.marks.first_cover, &l.marks.last_cover, &l.marks.first_pylon, &l.marks.last_pylon })
+                *mark = ObjectFrom(at), at += 4;
+            Native::Level::Arrival& a = l.arrival;
+            a = { Read32(level + 680) != 0, Read32(level + 684) != 0, Read32(level + 716) != 0, Read32(level + 720) != 0, Read32(level + 692) != 0, Read32(level + 696) != 0, Read32(level + 700) != 0, Read32(level + 704) != 0,
+                Read32(level + 708) != 0, Read32(level + 712), Read32(level + 736) };
+            return l;
         }
 
         // ---- Light ----
@@ -1708,6 +1747,8 @@ namespace
                     Native::Ground& g = m_engine.grounds[native];
                     g.width = int32_t(Read32(guest + 620)), g.height = int32_t(Read32(guest + 624)), g.detail = int32_t(Read32(guest + 576));
                     g.places = bytes(guest + 480);
+                    for (uint32_t i = 0; i < Read32(guest + 524); i++)
+                        g.alphas.push_back(bytes(Read32(guest + 520) + 12 * i));
                     for (uint32_t i = 0; i < Read32(guest + 556); i++)
                     {
                         const uint32_t layer = Read32(guest + 552) + 56 * i;
@@ -1762,7 +1803,7 @@ namespace
                             m_counted->emplace(object, std::move(counts));
             }
             m_engine.counted = *m_counted;
-            m_engine.memories = Memories(), m_engine.marks_on.clear(), m_engine.marks_made = int32_t(Read32(kMarksMade)), m_engine.controllers_made = m_engine.world ? int32_t(Read32(Read32(kWorld) + 344)) : 0; // 82541404: lwz r9,344(r3)
+            m_engine.memories = Memories(), m_engine.marks_on = MarksThere(), m_engine.marks_made = int32_t(Read32(kMarksMade)), m_engine.controllers_made = m_engine.world ? int32_t(Read32(Read32(kWorld) + 344)) : 0; // 82541404: lwz r9,344(r3)
             if (m_engine.tree.Changes() != m_tree_as_planted)
                 PlantTree();
             if (!m_loose_emitters)
@@ -6771,6 +6812,7 @@ namespace
 #include "meetings_parity.inl"
 #include "menu_water_parity.inl"
 #include "police_parity.inl"
+#include "streaming_parity.inl"
 #include "mind_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
@@ -15468,6 +15510,7 @@ namespace
                                                       u"Engine.RB_BodySetup.CollisionGeom", u"Engine.RB_BodySetup.CollisionGeomScale3D", m_unset, m_unset_too, m_unset_three, m_unset_four, m_unset_five,
                                                       u"Engine.EmitterPool.FreeSMComponents", u"Engine.EmitterPool.FreeMatInstConsts", u"Engine.ParticleSystemComponent.EmitterInstances", u"Engine.ParticleSystemComponent.SMComponents", u"Engine.ParticleSystemComponent.SMMaterialInterfaces", u"Engine.ParticleSystemComponent.CachedViewRelevanceFlags", // emitters are compared below; what only the picture needs
                                                       u"Engine.LightComponent.SceneInfo", u"Engine.LightComponent.LightGuid", u"Engine.LightComponent.LightmapGuid", // numbers from chance
+                                                      u"Engine.TerrainComponent.TerrainObject", u"Engine.AudioDevice.FreeSources", u"Engine.AudioComponent.SoundNodeResetWaveMap", // the renderer's, and what the console's mixer notes down
                                                       u"OurGameAnim.AnimSkelMeshComponent.SupportedActions", u"OurGameAnim.AnimSkelMeshComponent.IgnoredActions" }) // natively found when they are needed
                             if (name && path == name)
                                 return;
@@ -15495,11 +15538,18 @@ namespace
                         // The renderer's copy of a mesh, and how its face is, which only the original has: whether there is one.
                         if (m_world.Names().Text(v.name.index) == u"AnimSetArrayPtr" || path == u"SHGame.PawnActionTrajectoryEnter.m_CamSettings") // where the original keeps a list; EngineState::brought here
                             return;
-                        if (path == u"Engine.SkeletalMeshComponent.MeshObject" || path == u"Engine.SkeletalMeshComponent.FaceFXActorInstance")
+                        if (path == u"Engine.SkeletalMeshComponent.MeshObject" || path == u"Engine.SkeletalMeshComponent.FaceFXActorInstance" || path == u"Engine.ReachSpec.NavOctreeObject")
                         {
                             const bool original = Read32(m_to_guest.at(o) + Guest(v).offset) != 0, native = *reinterpret_cast<const uint32_t*>(o->data + v.offset) != 0;
                             if (original != native)
                                 differ_at(Plain(o->path) + "'s " + Plain(m_world.Names().Text(v.name.index)) + (native ? " is there" : " is not there") + " on the native side only");
+                            return;
+                        }
+                        if (path == u"Engine.NavigationPoint.NavOctreeObject") // the box that it has in it is not needed natively
+                        {
+                            const bool original = Read32(m_to_guest.at(o) + Guest(v).offset + 40) != 0, native = Native::Inside(m_machine, *o, u"NavOctreeObject").Inside(u"OctreeNode").Get<int32_t>(u"Dummy") != 0;
+                            if (original != native)
+                                differ_at(Plain(o->path) + ": it is among the marks by place on one side only");
                             return;
                         }
                         // Of a bone that the mesh does not ask for the original stores what its memory held before.
@@ -15723,6 +15773,7 @@ namespace
         std::unordered_map<uint32_t, uint32_t> m_name_to_native;
         std::unordered_map<uint32_t, ScriptObject*> m_to_native;
         std::optional<std::vector<const ScriptObject*>> m_socket_holders;
+        std::optional<std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>>> m_marks_there;
         std::unordered_map<const ScriptObject*, uint32_t> m_to_guest;
         std::map<uint32_t, ScriptObject*> m_by_address;
         std::map<Native::DefinitionId, GuestVariable> m_variables;

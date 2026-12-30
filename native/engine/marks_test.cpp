@@ -172,7 +172,26 @@ namespace
             yes(*s.plate, u"HiddenGame") = true;
             Expect(found([](ScriptObject&) {}) == none, "nor a part that is not"), yes(*s.plate, u"HiddenGame") = false;
             Expect(found([&](ScriptObject& m) { in(m, u"HitComponent") = in(*p.person, u"CylinderComponent"), yes(*in(*p.person, u"CylinderComponent"), u"bAcceptsDynamicDecals") = true; }) == none, "and nothing without a surface");
-            Expect(fails([&] { found([&](ScriptObject& m) { put(m, u"ReceiverImages", s.plate); }); }, "knows beforehand") && fails([&] { found([&](ScriptObject& m) { yes(m, u"bStaticDecal") = true; }); }, "part of a level"), "the level's own marks are not written");
+            Expect(fails([&] { found([&](ScriptObject& m) { put(m, u"ReceiverImages", s.plate); }); }, "knows beforehand"), "one that brings what it lies on is not written");
+
+            // The level's own marks
+            ScriptObject& own = lone(s);
+            yes(own, u"bStaticDecal") = true, enters(s, own);
+            const int32_t order = count(own, u"SortOrder");
+            const auto begins = [&] { BeginMark(machine, p.state, own); const auto on = lies_on(own); TakeOffSurfaces(machine, p.state, own); return on; };
+            Expect(lies_on(own).empty() && !yes(own, u"bHasBeenAttached"), "a mark of the level waits until play begins");
+            yes(*s.plate, u"bAcceptsStaticDecals") = false;
+            Expect(begins().empty(), "and lies only on what takes such marks");
+            yes(*s.plate, u"bAcceptsStaticDecals") = true;
+            ScriptObject &here = make(u"Engine.Object"), &there = make(u"Engine.Object");
+            in(*s.keeper, u"Outer") = &here, in(*s.wall, u"Outer") = &there;
+            Expect(begins().empty(), "in its own part of the level");
+            in(*s.wall, u"Outer") = &here;
+            Expect(begins() == std::vector{ s.plate } && yes(own, u"bHasBeenAttached") && count(own, u"SortOrder") == order, "then it is there");
+            vector(*s.keeper, u"DrawScale3D").x = -1, BeforeMarkEnters(machine, own);
+            Expect(yes(own, u"bFlipBackfaceDirection"), "in a mirror it is inside out"), vector(*s.keeper, u"DrawScale3D").x = 1;
+            put(own, u"StaticReceivers", s.plate);
+            Expect(fails([&] { BeginMark(machine, p.state, own); }, "brings its triangles"), "one with triangles of its own is not written");
         }
 
         void Going()

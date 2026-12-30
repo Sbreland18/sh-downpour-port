@@ -16,6 +16,8 @@ add_library(DownpourNative STATIC
     engine/meetings.cpp
     engine/menu_water.cpp
     engine/police_cars.cpp
+    engine/begin_play.cpp
+    engine/level_streaming.cpp
     engine/films.cpp
     engine/input_rules.cpp
     engine/input_sets.cpp
@@ -347,6 +349,10 @@ add_executable(NativePoliceCarsTest engine/police_cars_test.cpp)
 target_link_libraries(NativePoliceCarsTest PRIVATE DownpourNative)
 add_test(NAME native_police_cars COMMAND NativePoliceCarsTest)
 set_tests_properties(native_police_cars PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(NativeStreamingTest engine/streaming_test.cpp)
+target_link_libraries(NativeStreamingTest PRIVATE DownpourNative)
+add_test(NAME native_streaming COMMAND NativeStreamingTest)
+set_tests_properties(native_streaming PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(NativeSlidesTest engine/slides_test.cpp)
 target_link_libraries(NativeSlidesTest PRIVATE DownpourNative)
 add_test(NAME native_slides COMMAND NativeSlidesTest)

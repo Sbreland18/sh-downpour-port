@@ -55,6 +55,8 @@ namespace Native
             View,     // a camera of its own, which only takes how far everything is
             Copies,   // many of one mesh, each with its place
             Water,    // whose surface has waves
+            Sprite,   // a flat picture that always turns to who looks
+            Ground,   // a part of a terrain
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
         bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark || kind == Kind::Grades || kind == Kind::View; }
@@ -81,11 +83,11 @@ namespace Native
             if (IsExactly(m, c, u"Engine.LensFlareComponent"))
                 return Kind::Flare;
             if (Is(m, c, u"Engine.DecalComponent"))
-            {
-                if (Field<bool>(m, c, u"bStaticDecal") || Field<ScriptArray>(m, c, u"StaticReceivers").count > 0)
-                    throw NotWritten("a mark that is part of a level");
                 return Kind::Decal;
-            }
+            if (IsExactly(m, c, u"Engine.SpriteComponent"))
+                return Kind::Sprite;
+            if (IsExactly(m, c, u"Engine.TerrainComponent"))
+                return Kind::Ground;
             if (IsExactly(m, c, u"Engine.DynamicLightEnvironmentComponent") || IsExactly(m, c, u"Engine.ParticleLightEnvironmentComponent"))
                 return Kind::Lights;
             for (const char16_t* one : { u"Engine.PointLightComponent", u"Engine.SpotLightComponent", u"Engine.DirectionalLightComponent", u"Engine.SkyLightComponent", u"Engine.SphericalHarmonicLightComponent" })
@@ -472,6 +474,38 @@ namespace Native
             return now;
         }
 
+        MeshBounds AroundGround(ScriptMachine& m, ScriptObject& c) // 82912A08
+        {
+            const int32_t columns = Field<int32_t>(m, c, u"SectionSizeX"), rows = Field<int32_t>(m, c, u"SectionSizeY");
+            const ScriptArray& patches = Field<ScriptArray>(m, c, u"PatchBounds");
+            if (patches.count != rows * columns) // 829131D0
+                throw NotWritten("a part of the ground that was never measured");
+            ScriptObject* const ground = m.Use(Field<ScriptObject*>(m, c, u"Outer"));
+            const int32_t step = Field<int32_t>(m, ground ? *ground : throw ScriptError("a part of the ground without the ground"), u"MaxTesselationLevel");
+            Extremes all;
+            for (int32_t y = 0; y < rows; y++)
+                for (int32_t x = 0; x < columns; x++)
+                {
+                    const Members patch = InList(m, c, u"PatchBounds", patches, y * columns + x);
+                    const float more = patch.Get<float>(u"MaxDisplacement");
+                    Extremes one;
+                    one.any = true;
+                    one.low = { float(x * step) - more, float(y * step) - more, patch.Get<float>(u"MinHeight") };
+                    one.high = { float(x * step + step) + more, float(y * step + step) + more, patch.Get<float>(u"MaxHeight") };
+                    all.Add(one);
+                }
+            all = all.In(Field<Matrix>(m, c, u"LocalToWorld"));
+            MeshBounds now;
+            for (float Vector::*axis : { &Vector::x, &Vector::y, &Vector::z }) // 823D4B88
+            {
+                const float low = all.low.*axis - 1.0f, half = ((all.high.*axis + 1.0f) - low) * 0.5f;
+                now.box.extent.*axis = half, now.box.centre.*axis = low + half;
+            }
+            const Vector& e = now.box.extent;
+            now.radius = std::sqrt(MulAdd(e.z, e.z, MulAdd(e.x, e.x, e.y * e.y)));
+            return now;
+        }
+
         // Function 360: how large it is.
         void Measure(ScriptMachine& m, const EngineState& state, ScriptObject& c, Kind kind)
         {
@@ -494,8 +528,17 @@ namespace Native
                 now = AroundCopies(m, state, c);
             else if (kind == Kind::Water)
                 now = MeasureWater(m, c);
+            else if (kind == Kind::Ground)
+                now = AroundGround(m, c);
             else if (kind == Kind::Decal)
                 now = std::bit_cast<MeshBounds>(MeasureMark(m, c));
+            else if (kind == Kind::Sprite) // 82483E20
+            {
+                ScriptObject *const owner = m.Use(OwnerOf(m, c)), *const picture = m.Use(Field<ScriptObject*>(m, c, u"Sprite"));
+                const float larger = picture ? float(std::max(Field<int32_t>(m, *picture, u"SizeX"), Field<int32_t>(m, *picture, u"SizeY"))) : 1.0f, size = larger * (owner ? Field<float>(m, *owner, u"DrawScale") : 1.0f);
+                const Matrix& world = Field<Matrix>(m, c, u"LocalToWorld");
+                now = { { { world.m[3][0], world.m[3][1], world.m[3][2] }, { size, size, size } }, std::sqrt(size * size * 3.0f) };
+            }
             else if (kind == Kind::Flare) // 828E65D0
             {
                 if (ScriptObject* const of = m.Use(Field<ScriptObject*>(m, c, u"Template")); of && Field<bool>(m, *of, u"bUseFixedRelativeBoundingBox"))
@@ -531,7 +574,7 @@ namespace Native
             ScriptObject* owner = OwnerOf(m, c);
             if (!Field<bool>(m, c, u"CollideActors") || (owner && !Field<bool>(m, *owner, u"bCollideActors")))
                 return;
-            const bool moves = (state.playing && !(owner && Field<bool>(m, *owner, u"bStatic"))) || (owner && Field<bool>(m, *owner, u"bForceOctreeSNFilter"));
+            const bool moves = (state.playing && !state.level_enters && !(owner && Field<bool>(m, *owner, u"bStatic"))) || (owner && Field<bool>(m, *owner, u"bForceOctreeSNFilter"));
             std::vector<ScriptObject*> gathered;
             if (state.tree.Add(c, Field<MeshBounds>(m, c, u"Bounds").box, moves, &gathered))
             {
@@ -746,8 +789,6 @@ namespace Native
             if (!OnlyKnown(kind))
             {
                 SurfaceLeaves(m, state, c, returns);
-                if (Field<ScriptArray>(m, c, u"DecalList").count > 0)
-                    throw NotWritten("decals on a component");
                 if (Field<ScriptObject*>(m, c, u"FogVolumeComponent"))
                     throw NotWritten("a component with fog of its own");
                 if (owner && Field<bool>(m, *owner, u"bShadowParented") && !Field<bool>(m, c, u"bHasExplicitShadowParent"))
@@ -843,6 +884,8 @@ namespace Native
                 PlaceLight(m, c, parent);
             else if (kind == Kind::Decal)
                 SetMarkParent(m, c, parent);
+            else if (kind == Kind::Ground) // 82913460: each part has its own place
+                Field<Matrix>(m, c, u"CachedParentToWorld") = Matrix::FromRotationAndOrigin({}, { float(Field<int32_t>(m, c, u"SectionBaseX")), float(Field<int32_t>(m, c, u"SectionBaseY")), 0.0f }) * parent;
             else if (kind == Kind::Sound) // 8250BEE8
                 Field<Vector>(m, c, u"ComponentLocation") = { parent.m[3][0], parent.m[3][1], parent.m[3][2] };
             else if (!OnlyKnown(kind) && !(kind == Kind::Bones && FollowsParent(m, c))) // 82709DB0
@@ -951,6 +994,58 @@ namespace Native
         if (attached)
             MarkComponent(m, state, mesh, Change::Everything);
     }
+    // 823FC1C0
+    void SwitchSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& lights, bool on)
+    {
+        if (bool& now = Field<bool>(m, lights, u"bEnabled"); now == on)
+            return;
+        else
+            now = on;
+        const ScriptArray& all = Field<ScriptArray>(m, lights, u"AffectedComponents");
+        for (int32_t i = 0; i < all.count; i++)
+            if (ScriptObject* const one = m.Use(reinterpret_cast<ScriptObject**>(all.data)[i]); one && Field<bool>(m, *one, u"bAttached"))
+                MarkComponent(m, state, *one, Change::Everything);
+        if (Field<bool>(m, lights, u"bAttached"))
+            MarkComponent(m, state, lights, Change::Everything);
+    }
+
+    // 824A9450: what stands on something has its shadow and the light around it. Not people, but what they drive (functions 744 and 748).
+    void ShareShadow(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    {
+        const auto listed = [&](ScriptObject& of, const char16_t* list, int32_t i) -> ScriptObject* {
+            const ScriptArray& all = Field<ScriptArray>(m, of, list);
+            return i < all.count ? m.Use(reinterpret_cast<ScriptObject**>(all.data)[i]) : nullptr;
+        };
+        for (int32_t i = 0; i < Field<ScriptArray>(m, actor, u"Attached").count; i++)
+        {
+            ScriptObject* const other = listed(actor, u"Attached", i);
+            if (!other || (Is(m, *other, u"Engine.Pawn") && !Is(m, *other, u"Engine.Vehicle")))
+                continue;
+            for (int32_t k = 0; k < Field<ScriptArray>(m, *other, u"Components").count; k++)
+            {
+                ScriptObject* const c = listed(*other, u"Components", k);
+                if (!c || !Is(m, *c, u"Engine.PrimitiveComponent"))
+                    continue;
+                ScriptObject *const mesh = m.Use(Field<ScriptObject*>(m, actor, u"StaticMeshComponent")), *const lights = m.Use(Field<ScriptObject*>(m, actor, u"LightEnvironment"));
+                if (ScriptObject*& parent = Field<ScriptObject*>(m, *c, u"ShadowParent"); parent != mesh) // 8244BA60
+                {
+                    parent = mesh, Field<bool>(m, *c, u"bHasExplicitShadowParent") = mesh != nullptr;
+                    if (Field<bool>(m, *c, u"bAttached"))
+                        MarkComponent(m, state, *c, Change::Everything);
+                }
+                if (ScriptObject* const own = m.Use(Field<ScriptObject*>(m, *c, u"LightEnvironment")); own && own != lights)
+                    SwitchSurroundings(m, state, *own, false);
+                SetLightEnvironment(m, state, *c, lights);
+                if (mesh) // 8244BC68
+                {
+                    const Members from = Inside(m, *mesh, u"LightingChannels"), to = Inside(m, *c, u"LightingChannels");
+                    std::copy_n(from.Data(), from.Type().size, to.Data());
+                    MarkComponent(m, state, *c, Change::Everything);
+                }
+            }
+        }
+    }
+
     void Hide(ScriptMachine& m, EngineState& state, ScriptObject& c, bool hidden)
     {
         if (bool& now = Field<bool>(m, c, u"HiddenGame"); now != hidden)
@@ -1118,10 +1213,10 @@ namespace Native
         OwnerOf(m, c) = nullptr;
     }
 
-    void DetachFrom(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& c)
+    void DetachFrom(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& c, bool returns)
     {
         if (Remove(m, actor, u"Components", c) > 0)
-            DetachComponent(m, state, c);
+            DetachComponent(m, state, c, returns);
     }
 
     // 824ABFF0
@@ -1198,6 +1293,17 @@ namespace Native
             (before ? Field<ScriptObject*>(m, *before, u"NextLowerPriorityVolume") : Field<ScriptObject*>(m, *Steps::WorldInfo(state), first)) = &volume;
             Field<ScriptObject*>(m, volume, u"NextLowerPriorityVolume") = now;
         }
+    }
+
+    void LeaveQueue(ScriptMachine& m, EngineState& state, ScriptObject& volume, const char16_t* first)
+    {
+        for (ScriptObject** at = &Field<ScriptObject*>(m, *Steps::WorldInfo(state), first); *at; at = &Field<ScriptObject*>(m, *m.Use(*at), u"NextLowerPriorityVolume"))
+            if (*at == &volume)
+            {
+                *at = Field<ScriptObject*>(m, volume, u"NextLowerPriorityVolume");
+                break;
+            }
+        Field<ScriptObject*>(m, volume, u"NextLowerPriorityVolume") = nullptr;
     }
 
     // 824AB420, 82746F38, 8251D210
@@ -1307,8 +1413,7 @@ namespace Native
             ScriptObject* c = call.Get<ScriptObject*>(0);
             if (!c)
                 return;
-            if (Remove(call.machine, *call.self, u"Components", *c) > 0)
-                DetachComponent(call.machine, state, *c, true);
+            DetachFrom(call.machine, state, *call.self, *c, true);
             AttachToActor(call.machine, state, *call.self, c);
         });
         machine.Register(u"Engine.ActorComponent.DetachFromAny", [&state](NativeCall& call) { DetachFromAny(call.machine, state, *call.self); }); // 82595088
@@ -1363,6 +1468,23 @@ namespace Native
                 *reinterpret_cast<bool*>(channels.Data() + channels.Type().variables[size_t(i)].offset) = call.Get<bool>(1);
             RenewBodyKind(call.machine, state, *call.self);
         });
+        machine.Register(u"Engine.SkeletalMeshComponent.SetClothFrozen", [](NativeCall& call) { // 827982F8, 82798170
+            ScriptMachine& m = call.machine;
+            ScriptObject& c = *call.self;
+            if (Inside(m, c, u"ClothSim").Get<int32_t>(u"Dummy") != 0)
+                throw NotWritten("cloth that stands still or moves again");
+            bool& frozen = Field<bool>(m, c, u"bClothFrozen");
+            if (const bool freezes = call.Get<bool>(0); freezes && !frozen)
+            {
+                const Matrix& world = Field<Matrix>(m, c, u"LocalToWorld");
+                Field<Vector>(m, c, u"FrozenLocalToWorldPos") = { world.m[3][0], world.m[3][1], world.m[3][2] };
+                Field<Rotator>(m, c, u"FrozenLocalToWorldRot") = world.ToRotator();
+                frozen = true;
+            }
+            else
+                frozen = freezes;
+        });
+        machine.Register(u"Engine.InterpActor.SetShadowParentOnAllAttachedComponents", [&state](NativeCall& call) { ShareShadow(call.machine, state, *call.self); }); // 825AB088
         machine.Register(u"Engine.PrimitiveComponent.SetLightEnvironment", [&state](NativeCall& call) { SetLightEnvironment(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); }); // 8244BAA0
         machine.Register(u"Engine.PrimitiveComponent.SetActorCollision", [&state](NativeCall& call) { // 8244B470
             ScriptMachine& m = call.machine;

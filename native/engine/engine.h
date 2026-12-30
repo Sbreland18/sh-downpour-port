@@ -30,6 +30,18 @@ namespace Native
         bool leaving = false;              // about to be unloaded: nobody sees its actors any more
         bool has_walls = false;            // made of brushes, not of meshes
         std::shared_ptr<const StoredLight> stored_light{};
+        std::vector<ScriptObject*> across{}; // those with ways to other levels (CrossLevelActors)
+        // The first and the last of its marks for those who walk by themselves, its covers and its nets of ways: each knows the next. Level + 560
+        struct Marks
+        {
+            ScriptObject *first_point = nullptr, *last_point = nullptr, *first_cover = nullptr, *last_cover = nullptr, *first_pylon = nullptr, *last_pylon = nullptr;
+        } marks{};
+        // What it has behind it while it enters the world (level_streaming.h). Level + 680
+        struct Arrival
+        {
+            bool placed = false, parts = false, walls = false, bodies = false, started = false, begun = false, connected = false, graphs = false, sorted = false;
+            size_t next_part = 0, next_body = 0; // the actors who are next
+        } arrival{};
     };
 
     // A box and a ball around the same thing.
@@ -86,6 +98,7 @@ namespace Native
         int32_t detail = 1;            // how many squares have their holes together
         std::vector<uint8_t> places{}; // for each: 1 a hole, 2 the square is cut the other way
         std::vector<Layer> layers{};
+        std::vector<std::vector<uint8_t>> alphas{}; // how much of each of the actor's Layers is at each place
     };
     // A box in the world around a part of it, with up to four smaller ones, or with squares
     struct GroundNode
@@ -166,11 +179,24 @@ namespace Native
     };
 
     struct PlayerKeys;
+    struct EngineState;
+    Level* FindLevel(EngineState& state, const ScriptObject* object); // also one that is hidden; null if there is none. level_streaming.cpp
+
     struct EngineState
     {
         ScriptObject* engine = nullptr;
         std::optional<float> gamma; // of the screen, once the player has changed it. Client + 68
         std::vector<Level> levels; // the first is the persistent one
+        std::vector<Level> hidden_levels; // those that are loaded, but not in the world
+        struct
+        {
+            ScriptObject* level = nullptr; // the one that enters the world, which takes several frames. World + 92
+            bool told = false;             // whoever wants to know that has been told. -31877:-24064
+        } arriving{};
+        std::function<double()> clock;                        // seconds, for what may take only a part of a frame; without it, it takes no time
+        std::function<void(const std::u16string& package)> load_level; // asks for one that is not loaded, which is put into hidden_levels when it is
+        std::vector<ScriptObject*> levels_to_unload;          // the Engine.LevelStreaming whose levels nobody needs any more. -31876:23900
+        int32_t level_requests = 0;                           // 1: levels may be asked for at any time; 0: not while something is on its way in; -1: not at all. World + 660
         std::vector<ScriptObject*> subsystems; // in the order in which the engine looks through them
         ScriptObject* current = nullptr; // the level that new actors go to, unless their owner is in another
         bool ticked = false;       // which half of a tick it is, as actors note it (bTicked)
@@ -190,6 +216,7 @@ namespace Native
         std::vector<ScriptObject*> made_meanwhile; // new actors, which get their first turn after the others of the group
         uint8_t tick_group = 0;    // the group that has its turn
         bool playing = false;      // the world's actors have begun to play
+        bool level_enters = false; // a level is on its way into the world just now. 837A0FF8
         uint32_t scene = 0;        // the renderer's number for this world
         bool audible = false;      // there is something that plays sounds
         std::vector<ScriptObject*> sounds; // the components that it plays
@@ -353,6 +380,7 @@ namespace Native
         ScriptObject* followed = nullptr;  // the mark whose place says in which area the player is, if it isn't the player. 837AB3D4
         std::optional<float> map_time; // since the player's map was last brought up to date. 837D7720
         int32_t areas_wait = 0;     // for how many frames the areas of a level say nothing about which parts of the world are wanted (level_areas.h); -1 for ever. World + 668
+        std::vector<ScriptObject*> streaming_areas; // the Engine.LevelStreamingVolume whose play has begun. -31875:-6876
         std::unordered_set<const ScriptObject*> levels_to_show; // that somebody waits to see, Level + 676
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
         float unclean = 0.0f;     // seconds since that was done the last time. World + 400

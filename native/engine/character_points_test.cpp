@@ -495,11 +495,12 @@ namespace
                 Thing other = thing_with_bones(w);
                 in(*other.mesh, u"Animations") = nullptr, in(*other.actor, u"AnimTree") = &pattern, put(*w.action, u"OtherMeshes", other.mesh);
                 Expect(fails([&] { begins(w); }, "gets its tree back"), "not one from before yet");
-                put(*film.action, u"OtherMeshes", thing_with_bones(film, u"SHGame.PlayerSkeletalMeshActor").mesh);
-                Expect(fails([&] { begins(film); }, "that moves with a person"), "nor do figures of a film move along");
-                User goes = at_once();
-                begins(goes), put(*goes.state, u"OtherMeshes", thing_with_bones(goes, u"SHGame.PlayerSkeletalMeshActor").mesh);
-                Expect(fails([&] { takes(goes, *progress(0)); }, "that is let go"), "or go again");
+                Thing figure = thing_with_bones(film, u"SHGame.PlayerSkeletalMeshActor");
+                ScriptObject* const own = in(*figure.mesh, u"Animations");
+                put(*film.action, u"OtherMeshes", figure.mesh), begins(film);
+                Expect(Steps::At(list(*film.state, u"OtherMeshes"), 0) == figure.mesh && yes(*figure.mesh, u"bStopAnimate") && in(*figure.mesh, u"Animations") == own, "figures of a film move along, but with their own tree");
+                takes(film, *progress(0));
+                Expect(list(*film.state, u"OtherMeshes").count == 0 && !yes(*figure.mesh, u"bStopAnimate"), "and are let go again");
                 Thing lost = thing_with_bones(bare);
                 in(*lost.actor, u"SkeletalMeshComponent") = nullptr, put(*bare.action, u"OtherMeshes", lost.mesh);
                 Expect(fails([&] { begins(bare); }, "without a mesh"), "and there has to be one");

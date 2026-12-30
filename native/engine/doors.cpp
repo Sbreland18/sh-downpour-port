@@ -3,10 +3,12 @@
 #include "doors.h"
 
 #include "animation_trees.h"
+#include "animation_turns.h"
 #include "animations.h"
 #include "bone_meshes.h"
 #include "components.h"
 #include "level_steps.h"
+#include "pickups.h"
 #include "poses.h"
 #include "scalar_math.h"
 #include "sequences.h"
@@ -113,14 +115,14 @@ namespace Native
         float LengthOf(ScriptMachine& m, ScriptObject& node) { return Field<float>(m, *Field<ScriptObject*>(m, node, u"AnimSeq"), u"SequenceLength"); }
 
         // Puts it at the end of a movement at once
-        void PutAtEnd(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& list, int32_t which)
+        void PutAtEnd(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject& list, int32_t which, bool notifies = true)
         {
             ScriptObject* node = AnimationOf(m, state, mesh, list, which);
             if (!node || !Field<ScriptObject*>(m, *node, u"AnimSeq"))
                 return;
             const float end = LengthOf(m, *node);
             ChooseChild(m, state, list, which, 0.0f);
-            SetSequencePosition(m, state, *node, end, true);
+            SetSequencePosition(m, state, *node, end, notifies);
             StopAnimation(m, *node);
         }
 
@@ -141,10 +143,17 @@ namespace Native
         }
         int32_t Side(ScriptMachine& m, ScriptObject& door) { return Field<bool>(m, door, u"OpenToMin") ? 0 : 1; }
 
-        // 82B29978: a level's script opens it. Doing so at once is a choice that nothing makes.
-        void Open(ScriptMachine& m, EngineState& state, ScriptObject& door, bool to_min)
+        // 82B29978: a level's script opens it. `at_once`: it is open from the beginning.
+        void Open(ScriptMachine& m, EngineState& state, ScriptObject& door, bool to_min, bool at_once = false)
         {
             Field<bool>(m, door, u"OpenToMin") = to_min;
+            if (at_once)
+            {
+                if (ScriptObject* const list = ListOf(m, state, door))
+                    PutAtEnd(m, state, *MeshOf(m, door), *list, kOpens + Side(m, door), false);
+                Field<bool>(m, door, u"UsedByPlayer") = true;
+                return;
+            }
             Move(m, state, door, kOpens + Side(m, door));
             WingOf(m, door) = to_min ? kOpenToMin : kOpenToMax;
             Field<bool>(m, door, u"UsedByPlayer") = true;
@@ -366,6 +375,43 @@ namespace Native
                 Follow(m, state, door, notifies);
         }
 
+        // 82B280F0: when in its movements each sound comes. It also looks for a note PeekNotify, but in the list itself, which is no animation, so that it never finds one.
+        void FindMoments(ScriptMachine& m, EngineState& state, ScriptObject& door)
+        {
+            static constexpr struct
+            {
+                const char16_t *full, *brief, *moment;
+            } kSounds[] = { { u"PlayDoorCheck", u"Check", u"TimeNotifyPlayDoorCheck" }, { u"PlayDoorClose", u"Close", u"TimeNotifyPlayDoorClose" }, { u"PlayDoorLatch", u"Latch", u"TimeNotifyPlayDoorLatch" },
+                { u"PlayDoorLock", u"Lock", u"TimeNotifyPlayDoorLock" }, { u"PlayDoorOpen", u"Open", u"TimeNotifyPlayDoorOpen" }, { u"PlayDoorPeek", u"Peek", u"TimeNotifyPlayDoorPeek" },
+                { u"PlayDoorRelease", u"Release", u"TimeNotifyPlayDoorRelease" }, { u"PlayDoorSlam", u"Slam", u"TimeNotifyPlayDoorSlam" }, { u"PlayDoorUnlock", u"Unlock", u"TimeNotifyPlayDoorUnlock" } };
+            ScriptObject* const list = ListOf(m, state, door);
+            if (!list)
+                return;
+            const ScriptArray& children = Field<ScriptArray>(m, *list, u"Children");
+            for (int32_t i = 0; i < children.count; i++)
+            {
+                ScriptObject* const node = As(m, m.Use(InList(m, *list, u"Children", children, i).Get<ScriptObject*>(u"Anim")), u"Engine.AnimNodeSequence");
+                ScriptObject* const animation = node ? m.Use(Field<ScriptObject*>(m, *node, u"AnimSeq")) : nullptr;
+                if (!animation)
+                    continue;
+                const ScriptArray& notes = Field<ScriptArray>(m, *animation, u"Notifies");
+                for (int32_t k = 0; k < notes.count; k++)
+                {
+                    const Members note = InList(m, *animation, u"Notifies", notes, k);
+                    ScriptObject* const what = As(m, m.Use(note.Get<ScriptObject*>(u"Notify")), u"SHGame.SHInteractionAnimNotify");
+                    const std::u16string name = Folded(m.World().Names().Text(what ? Field<ScriptName>(m, *what, u"Id") : note.Get<ScriptName>(u"Comment")));
+                    m.Warn("a moment of a door's animation");
+                    for (const auto& sound : kSounds)
+                        if (name == Folded(sound.full) || name == Folded(sound.brief))
+                        {
+                            Field<float>(m, door, sound.moment) = note.Get<float>(u"Time");
+                            m.Warn("when a door is heard");
+                            break;
+                        }
+                }
+            }
+        }
+
         void StartPeeking(ScriptMachine& m, EngineState& state, ScriptObject& door) // 82B27960
         {
             if (!Field<bool>(m, door, u"AllowPeek"))
@@ -567,6 +613,93 @@ namespace Native
     }
 
     bool IsDoorOpen(ScriptMachine& m, ScriptObject& door) { return IsOpen(m, door); }
+
+    void InitDoor(ScriptMachine& m, EngineState& state, ScriptObject& door)
+    {
+        constexpr int32_t kQuarter = 16383; // nearly a quarter of a turn
+        constexpr Vector kUp{ 0.0f, 0.0f, 1.0f };
+        KeepInSaves(m, state, door, u"SHGame.DoorSaveData");
+        const auto part = [&](ScriptObject& of, const char16_t* name) -> ScriptObject*& { return Field<ScriptObject*>(m, of, name); };
+        const auto needed = [&](ScriptObject* one) -> ScriptObject& { return one ? *m.Use(one) : throw ScriptError("a door without a part that it needs to begin"); };
+        for (const char16_t* sound : { u"AudioComponent", u"AudioComponentLatch", u"AudioComponentRelease", u"AudioComponentClose" })
+            part(door, sound) = nullptr;
+        ScriptObject& squeak = needed(part(door, u"SoundEffectDoorPeek"));
+        part(squeak, u"HighSpeedSoundCue") = part(door, u"SoundPeek"), part(squeak, u"LowSpeedSoundCue") = part(door, u"SoundPeekLoop"), part(squeak, u"Owner") = &door;
+        for (const char16_t* none : { u"StopTimer", u"CurrentSpeed", u"DesiredSpeed" })
+            Field<float>(m, squeak, none) = 0.0f;
+        Field<uint8_t>(m, squeak, u"CurrentState") = Field<uint8_t>(m, squeak, u"DesiredState") = kSilent;
+        ScriptObject& mesh = needed(MeshOf(m, door));
+        BeginNode(m, state, mesh, needed(part(mesh, u"Animations")));
+        FindMoments(m, state, door);
+
+        // Where its leaf goes: a step to the side of where it stands, as it sees it itself
+        const Matrix to_world = ActorToWorld(m, door), from_world = WorldToActor(m, door);
+        const auto &w = from_world.m, &t = to_world.m;
+        const Vector at = Field<Vector>(m, door, u"Location");
+        const float x = MulAdd(at.x, w[0][0], MulAdd(w[2][0], at.z, w[1][0] * at.y)) + w[3][0], y = MulAdd(w[1][1], at.y, MulAdd(w[0][1], at.x, w[2][1] * at.z)) + w[3][1] - 1.0f,
+                    z = MulAdd(w[1][2], at.y, MulAdd(w[0][2], at.x, w[2][2] * at.z)) + w[3][2];
+        const Vector centre{ MulAdd(t[1][0], y, MulAdd(t[0][0], x, t[2][0] * z)) + t[3][0] - at.x, MulAdd(t[0][1], x, MulAdd(t[2][1], z, t[1][1] * y)) + t[3][1] - at.y,
+                             MulAdd(t[0][2], x, MulAdd(t[2][2], z, t[1][2] * y)) + t[3][2] - at.z };
+        Field<Vector>(m, door, u"DirCenter") = centre;
+        Field<Vector>(m, door, u"DirOpenMin") = Field<Vector>(m, door, u"DirNormal") = TurnedAbout(centre, -kQuarter, kUp);
+        Field<Vector>(m, door, u"DirOpenMax") = TurnedAbout(centre, kQuarter, kUp);
+
+        const ScriptName bone = Field<ScriptName>(m, door, u"BoneName");
+        const ScriptObject* const shape = part(mesh, u"SkeletalMesh");
+        Field<int32_t>(m, door, u"DoorBoneIndex") = bone != ScriptName{} && shape ? BoneNamed(state, shape, bone) : -1;
+        ScriptArray& fixed = Field<ScriptArray>(m, door, u"BonesToFix");
+        ResizeArray(ElementOf(m, door, u"BonesToFix"), fixed, 0), ResizeArray(ElementOf(m, door, u"BonesToFix"), fixed, 1);
+        *reinterpret_cast<ScriptName*>(fixed.data) = bone;
+        SetCollisionType(m, state, door, 2);
+
+        switch (const uint8_t wing = Field<uint8_t>(m, door, u"DefaultWingState"); wing)
+        {
+        case kOpenToMin:
+        case kOpenToMax:
+        {
+            const bool to_min = wing == kOpenToMin;
+            WingOf(m, door) = kClosed;
+            if (LockOf(m, door) == kLocked)
+                m.Warn("a door that is open and locked");
+            else
+            {
+                Tell(m, state, door, u"SHGame.SeqEvent_Door_Open");
+                WingOf(m, door) = wing;
+                if (Field<bool>(m, door, u"Autoclose"))
+                    Field<float>(m, door, u"AutocloseTimer") = Field<float>(m, door, u"AutocloseTimeout");
+            }
+            Open(m, state, door, to_min, true);
+            break;
+        }
+        case kClosed:
+            WingOf(m, door) = kClosed;
+            Go(m, state, door, 0.0f, false, false);
+            Follow(m, state, door, true);
+            break;
+        case kAjar:
+            WingOf(m, door) = kClosed;
+            Peek(m, state, door);
+            break;
+        }
+        switch (const uint8_t lock = Field<uint8_t>(m, door, u"DefaultLockState"); lock)
+        {
+        case kLocked:
+            LockOf(m, door) = kUnlocked;
+            Turn(m, state, door, kLocked, false);
+            break;
+        case kUnlocked:
+        case 2:
+            LockOf(m, door) = lock;
+            break;
+        }
+
+        TickTree(m, state, mesh, 0.0f);
+        PoseMesh(m, state, mesh, 0.0f);
+        EnterInteractions(m, state, door);
+        Field<bool>(m, door, u"IsPeeking") = false;
+        SetPhysics(m, state, door, 0);
+        WakeBodies(m, state, mesh, false); // function 452
+    }
 
     void SwitchDoors(ScriptMachine& m, EngineState& state, ScriptObject& op)
     {

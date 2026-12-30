@@ -112,8 +112,7 @@ namespace Native::Persons
                         if (ScriptObject* title = TitleMesh(m, one))
                             Field<bool>(m, *title, u"bTickedFromOtherMeshComp") = false;
                     }
-                    if (ScriptObject* thing = Field<ScriptObject*>(m, *one, u"Owner"); thing && Is(m, *thing, u"SHGame.PlayerSkeletalMeshActor")) // function 912, 82C747F8; the others do nothing
-                        throw NotWritten("a figure of a film that is let go");
+                    // An SHGame.SHSkeletalMeshActor would hear of it here (function 912), but does nothing then
                 }
             ResizeArray(ElementOf(m, state, u"OtherMeshes"), Field<ScriptArray>(m, state, u"OtherMeshes"), 0);
         }
@@ -121,8 +120,6 @@ namespace Native::Persons
         // Function 908 of a thing with bones, 82C329C8: it needs a tree for what comes now.
         void PrepareThing(ScriptMachine& m, EngineState& engine, ScriptObject& thing)
         {
-            if (Is(m, thing, u"SHGame.PlayerSkeletalMeshActor")) // 82C73760
-                throw NotWritten("a figure of a film that moves with a person");
             ScriptObject* const mesh = Field<ScriptObject*>(m, thing, u"SkeletalMeshComponent");
             if (!mesh)
                 throw ScriptError("a thing with bones, but without a mesh");

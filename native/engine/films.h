@@ -9,6 +9,9 @@ namespace Native::Steps
     void StartFilm(ScriptMachine& m, EngineState& state, ScriptObject& film);              // function 384: 825D4920
     bool RunFilm(ScriptMachine& m, EngineState& state, ScriptObject& film, float seconds); // function 380: 825D4CD0; true once it is over
     void EndFilm(ScriptMachine& m, EngineState& state, ScriptObject& film);                // function 388: 825D4E50
+    void ResumeFilm(ScriptMachine& m, EngineState& state, ScriptObject& film);             // function 360, 825D3308: as its level begins, if it plays already
+    void ShowElsewhere(ScriptMachine& m, EngineState& state, ScriptObject& film);          // makes the actor that tells other machines of it, and tells it
+    void ForgetFilm(ScriptMachine& m, EngineState& state, ScriptObject& film);             // 825D5FE0: its groups let go of whom they are about
 
     // A group alone, for something else that plays it, such as a camera.
     void PlayGroup(ScriptMachine& m, EngineState& state, ScriptObject& group, ScriptObject& definition, ScriptObject* actor); // function 300: 825D7830

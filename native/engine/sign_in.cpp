@@ -286,6 +286,8 @@ namespace Native
         }
     }
 
+    void SignInGoes(ScriptMachine& m, EngineState& state, ScriptObject& op) { Clean(m, state, op); }
+
     bool AddListener(ScriptMachine& m, ScriptObject& signs, const char16_t* list, ScriptObject& who, const char16_t* function) // 82A3C8B0
     {
         ScriptArray& all = Field<ScriptArray>(m, signs, list);

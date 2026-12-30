@@ -25,16 +25,6 @@ namespace Native
         ScriptObject*& At(const ScriptArray& list, int32_t i) { return reinterpret_cast<ScriptObject**>(list.data)[i]; }
 
         // An entry goes, and the last one takes its place (82C4CF40 and its like).
-        void TakeOut(const ObjectVariable& element, ScriptArray& list, int32_t i)
-        {
-            if (const int32_t last = list.count - 1; i != last)
-            {
-                const size_t size = size_t(element.element_size);
-                std::swap_ranges(list.data + size_t(i) * size, list.data + size_t(i + 1) * size, list.data + size_t(last) * size);
-            }
-            ResizeArray(element, list, list.count - 1);
-        }
-
         // 82B53358: the lists of what a person may use, hear or find lose what is gone
         void TidyLists(ScriptMachine& m, ScriptObject& lists)
         {
@@ -44,7 +34,7 @@ namespace Native
                 ScriptArray& list = Field<ScriptArray>(m, lists, name);
                 for (int32_t i = list.count; i-- > 0;)
                     if (!At(list, i) || IsLeaving(m, *At(list, i)))
-                        TakeOut(ElementOf(m, lists, name), list, i);
+                        RemoveSwapping(ElementOf(m, lists, name), list, i);
             }
         }
 
@@ -72,7 +62,7 @@ namespace Native
                     else if (now - one.Get<float>(u"m_Time") < 15.0f)
                         continue;
                 }
-                TakeOut(ElementOf(m, pickups, u"m_SpawnRecords"), list, i);
+                RemoveSwapping(ElementOf(m, pickups, u"m_SpawnRecords"), list, i);
             }
         }
 
@@ -249,7 +239,7 @@ namespace Native
                     }
                 }
             }
-            TakeOut(ElementOf(m, touched, u"m_Meshes"), meshes, which);
+            RemoveSwapping(ElementOf(m, touched, u"m_Meshes"), meshes, which);
             if (const int32_t last = meshes.count; which != last)
             {
                 const ScriptArray& all = Field<ScriptArray>(m, touched, u"m_Actors");
@@ -512,7 +502,7 @@ namespace Native
             if (bool& told = one.Get<bool>(u"m_Valid"); told)
                 one.Get<float>(u"m_Duration") += seconds, told = false;
             else
-                TakeOut(ElementOf(m, *condition, u"m_Records"), records, i);
+                RemoveSwapping(ElementOf(m, *condition, u"m_Records"), records, i);
         }
     }
 }

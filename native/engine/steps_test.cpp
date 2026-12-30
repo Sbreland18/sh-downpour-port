@@ -788,9 +788,9 @@ int main()
             EnableEntity(machine, state, spot);
             const bool enabled = yes(spot, u"m_IsEnabled");
             yes(spot, u"m_Reg4Effects") = true;
-            const Refusal ends = refused([&] { DisableEntity(machine, state, spot); });
+            const Refusal ends = refused([&] { DisableEntity(machine, state, spot); }); // nobody keeps what glows
             yes(spot, u"m_IsEnabled") = false, put(shown, u"Components", { &make(u"Engine.MeshComponent") });
-            Expect(enabled && ends == Refusal::NotWritten && refused([&] { EnableEntity(machine, state, spot); }) == Refusal::NotWritten, "effects of a place are not written");
+            Expect(enabled && ends == Refusal::Script && refused([&] { EnableEntity(machine, state, spot); }) == Refusal::Script, "a place that glows needs somebody who makes it glow");
         }
         // Sounds that a saved game starts again
         {

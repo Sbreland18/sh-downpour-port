@@ -113,5 +113,6 @@ namespace Native::Steps
     void ActivateRemoteEvents(ScriptMachine& m, EngineState& state, ScriptName name);                   // 82AB6A08: those of the lasting level with this name
     void ActivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
     bool UpdateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function, float seconds);
+    void StopSoundStep(ScriptMachine& m, EngineState& state, ScriptObject& op); // 826E1938: of an Engine.SeqAct_PlaySound
     void DeactivateStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
 }

@@ -4,6 +4,8 @@
 #include "engine.h"
 #include "vector_math.h"
 
+#include <algorithm>
+
 namespace Native
 {
     // An object's variable by name.
@@ -83,6 +85,25 @@ namespace Native
         return Members(m, *it->second->structure, object.data + it->second->offset);
     }
 
+    // Takes one out of a list; the last one takes its place.
+    inline void RemoveSwapping(const ObjectVariable& element, ScriptArray& list, int32_t i)
+    {
+        if (const int32_t last = list.count - 1; i != last)
+        {
+            const size_t size = size_t(element.element_size);
+            std::swap_ranges(list.data + size_t(i) * size, list.data + size_t(i + 1) * size, list.data + size_t(last) * size);
+        }
+        ResizeArray(element, list, list.count - 1);
+    }
+    // All structures that fit, from the last on
+    template <typename Fits> void RemoveSwapping(ScriptMachine& m, ScriptObject& o, const char16_t* name, const Fits& fits)
+    {
+        ScriptArray& list = Field<ScriptArray>(m, o, name);
+        for (int32_t i = list.count; i-- > 0;)
+            if (fits(InList(m, o, name, list, i)))
+                RemoveSwapping(ElementOf(m, o, name), list, i);
+    }
+
     // Steps of the engine that the files of this folder have in common.
     void SetBase(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject* base, const Vector& floor, ScriptObject* bones, ScriptName bone, bool notify);
     void TurnRelative(ScriptMachine& m, ScriptObject& actor, ScriptObject& base);            // 824A68E0: how it is turned as its base sees it
@@ -104,7 +125,8 @@ namespace Native
     void SetCollision(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool collide, bool block, bool ignore);
     void SetCollisionType(ScriptMachine& m, EngineState& state, ScriptObject& actor, uint8_t type); // 824A5958
     bool RemoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor);
-    void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor); // finds the volume that an actor is in now
+    // Finds the volume that an actor is in now, among those that it touches or `everywhere`. If it is `quiet`, nobody hears of it.
+    void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool quiet = false, bool everywhere = false);
     bool PlaceActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to); // puts it somewhere else, not along the way there. 825F88E8
     bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, uint32_t flags = 0); // MoveFlags
     ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator);

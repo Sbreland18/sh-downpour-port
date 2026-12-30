@@ -6,28 +6,28 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 638 |
-| Animation | 1,648 | 1,611 | 1,038 | 683 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 645 |
+| Animation | 1,648 | 1,611 | 1,038 | 689 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 602 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 235 |
-| Rendering | 1,669 | 1,258 | 679 | 167 |
-| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 319 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 623 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 241 |
+| Rendering | 1,669 | 1,258 | 679 | 170 |
+| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 325 |
 | Engine source files | 219 | 1,146 | 426 | 22 |
 | Interface (Scaleform) | 891 | 654 | 386 | 333 |
-| World and levels | 524 | 664 | 340 | 56 |
-| Particles | 774 | 540 | 306 | 133 |
+| World and levels | 524 | 664 | 340 | 69 |
+| Particles | 774 | 540 | 306 | 134 |
 | Input and control | 772 | 419 | 229 | 311 |
 | Online and network | 572 | 411 | 220 | 5 |
 | Objects and scripts | 532 | 286 | 185 | 186 |
-| Sound | 385 | 275 | 136 | 74 |
-| Physics | 260 | 159 | 126 | 30 |
-| Camera | 327 | 153 | 125 | 169 |
+| Sound | 385 | 275 | 136 | 75 |
+| Physics | 260 | 159 | 126 | 31 |
+| Camera | 327 | 153 | 125 | 170 |
 | Saves | 260 | 193 | 109 | 12 |
-| Editor remains | 243 | 88 | 55 | 4 |
+| Editor remains | 243 | 88 | 55 | 5 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 543 |
-| **All** | **18,443** | **47,650** | **16,576** | **4,522** |
+| Unplaced | 0 | 30,487 | 8,080 | 553 |
+| **All** | **18,443** | **47,650** | **16,576** | **4,599** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -255,6 +255,7 @@ knows as an event does nothing when the object's state does not want it.
 | Things that run into each other (`native/engine/meetings`) | After each step of the solid bodies, whoever asked for it hears what they touched: events of the level scripts, things that fall and can be heard, seen and heard to slide, small pieces with a sound for every pair of materials, thrown weapons that hurt, wear off and break, and people who push what is in their way | `NativeScriptTest --only meetings` on two snapshots: reports made at random, as PhysX would make them, for seven kinds of actors, one to four in a row with time between them. 9,862 of 10,500 rounds are the same and none is different; the rest were left out, mostly for sounds that start again, things that break into pieces, and reports that the original itself could not have borne. How hard a person pushes is compared as the force on each body. What is pushed may differ by one part in 100,000, since the two libraries keep speeds in metres and round differently. `native_meetings` lets boxes fall and be pushed, without game data; `native_weapon_breaks` throws a weapon | That two bodies touch is reported by Jolt here, not by PhysX, so when and where they do is not the same to the last digit. That a normal points from the second body to the first is assumed: PhysX says nothing about it that could be found. Cars, things that break into pieces, and parts of the building that come loose are refused; no mesh of the game allows the last |
 | The menu's water and shafts of light (`native/engine/menu_water`) | Rain falls on the water behind the main menu, in one place or around the camera, and each drop presses for half a second; waves that a script asks for cross it. A shaft of light has one material for the game and one for films | `NativeScriptTest --only menu-water` on two snapshots, with values at random. Water: 9,492 of 9,600 rounds are the same and none is different; the rest were left out, for beams and trails of the splashes' particles. Light: all 9,600 are the same. `native_menu_water` does both without game data | The splashes that need beams or trails wait for those |
 | Police cars that search with a lamp (`native/engine/police_cars`) | A film drives the car. It looks along its lamp for the player; when it sees them the level's scripts hear of it, and when it hits them it runs them over. Its noises and its lamp come from the points of its mesh, and its paint can fade | `NativeScriptTest --only police` on two snapshots: turns, meetings, preparations and films, all 30,000 rounds the same. The snapshots have no police car, so the comparison makes one. `native_police_cars` does the same without game data | None known |
+| Loading parts of a level (`native/engine/level_streaming`), and things when play begins (`begin_play`) | Which parts of the world are wanted now; one that is there enters the world in small steps, over several frames if it takes long, and is seen when all of it is ready: its meshes, solid bodies, actors, event graphs, marks on walls and the ways that lead from level to level. Every actor begins: doors, places for actions, things to smash, areas, heaps of things to take, cameras. When a part goes, everybody forgets what was in it: who walks through it, lists of what glows or makes noise, the saved game's registry, and steps of level scripts that were still at work | `NativeScriptTest --only streaming` on two snapshots: levels leave, come back, come back slowly with a clock that runs, and are given back, 96 times each: all 384 rounds the same, in everything that either version touched. `native_streaming` does it without game data, with every kind of thing that begins. Its last run also found that a film's figure that moves along with a person was refused, though the original simply takes it along | Walls made of brushes in a level that comes later, levels that are moved, crowds, the film on a page of a mystery, and a camera that shows something elsewhere are refused, not guessed. Reading a level's file from the disc is still the game's old code; this begins when the file is there. The original keeps marks and ways in a tree by place, too; here a way only knows that it is in it, since nothing written so far searches there |
 | What the player's commands do (`native/engine/player_commands`) | The commands that the settings give to keys: running, zooming and looking back are switches; hitting, blocking, throwing, the light, changing what is in hand and healing are asked of the character's mind; and what scripts ask the player: how much of the game is a film now, where they search, how wide the camera sees, whether this is the menu; the makers' flying camera is switched, but does not fly yet | With the scripts of the same class (`--only SHPlayerController`): 121 functions in three snapshots, none different; 6 or 7 of the older ones wait for parts that are not written. `native_player_commands` without the game's files |
 | The player's mind (`native/engine/mind_services`, `mind_body`, `aiming`, `crosshair`, `mind_deeds`, `mind_deeds_others`, `mind_actions`, `behaviours`, `contests`, `player_buttons`, `scripted_input`, `mind_troubles`, `path_following`, `conditions`) | A whole turn of it: what is around, whom it sees and hears, what it remembers, which inputs wait and which keys count now, news for and from other minds; its wishes with their conditions, and the behaviours that begin, go on and end by them: moving, aiming, turning, looking, reacting to buttons by tables, struggles in which one has to press keys fast or in time, searching with the stick, being hurt, looking through a door, following commands of scripts; how these give commands, how commands become actions that hold on to a part of the body, and what the body does for each: walking along a found path or to a place, blows and dodging, shooting, throwing, speaking, using things, places and hiding places, picking up, giving away, bringing others into the level; where it aims, by how near and how straight enemies are; and the mark in the middle of the screen | `NativeScriptTest --only "mind-services:the turn of the mind"`: of 1,500 whole turns on two levels 1,032 are the same, none is different, 468 were left out (states that cannot occur, or parts that are not written). Its parts alone: behaviours 2,319 of 2,400 the same, conditions 4,923 of 5,000, the brain 1,756 of 1,800, what is done with an offer 2,768 of 3,000, a look around 1,000 of 1,000 on each level, none different. Nine tests without the game's data, `native_mind_services` to `native_mind_paths`, share a small mind made here; they found two mistakes that the random comparisons had missed (whoever uses a hiding place, and the settings for each difficulty). Not written: parts that the player's settings do not use, named in `native/coverage.toml` |
 

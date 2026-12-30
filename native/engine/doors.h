@@ -5,6 +5,7 @@
 
 namespace Native
 {
+    void InitDoor(ScriptMachine& m, EngineState& state, ScriptObject& door); // 82B27B80, when play begins for it: how it is to begin with, and where it opens to
     void SwitchDoors(ScriptMachine& m, EngineState& state, ScriptObject& op); // 82BFDFA0: the step SeqAct_Door
 
     // 82B28BD0: one that nobody is at closes after a while, and one that somebody looks through squeaks

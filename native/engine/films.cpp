@@ -1633,7 +1633,12 @@ namespace Native::Steps
             PerformPhysics(m, state, *actor, 1.0f);
             m.Tell(*actor, u"InterpolationStarted", &film, group);
         }
-        if (here_only || Field<uint8_t>(m, *info, u"NetMode") == 3)
+        ShowElsewhere(m, state, film);
+    }
+
+    void ShowElsewhere(ScriptMachine& m, EngineState& state, ScriptObject& film)
+    {
+        if (Flag(m, film, u"bClientSideOnly") || Field<uint8_t>(m, *WorldInfo(state), u"NetMode") == 3)
             return;
         ScriptObject*& copy = Field<ScriptObject*>(m, film, u"ReplicatedActor");
         if (ScriptObject* cls = Field<ScriptObject*>(m, film, u"ReplicatedActorClass"); cls && (!copy || Flag(m, *copy, u"bDeleteMe")))
@@ -1644,6 +1649,18 @@ namespace Native::Steps
             Field<ScriptObject*>(m, *copy, u"InterpAction") = &film;
         }
         UpdateCopy(m, film);
+    }
+
+    void ResumeFilm(ScriptMachine& m, EngineState& state, ScriptObject& film)
+    {
+        if (!Flag(m, film, u"bIsPlaying"))
+            return;
+        Prepare(m, state, film);
+        const ScriptArray& actors = Field<ScriptArray>(m, film, u"LatentActors");
+        for (int32_t i = 0; i < actors.count; i++)
+            if (ScriptObject* const actor = m.Use(Steps::At(actors, i)))
+                AppendNew(m, *actor, u"LatentActions", &film);
+        ShowElsewhere(m, state, film);
     }
 
     bool RunFilm(ScriptMachine& m, EngineState& state, ScriptObject& film, float seconds)
@@ -1677,6 +1694,8 @@ namespace Native::Steps
         Step(m, state, film, seconds);
         return false;
     }
+
+    void ForgetFilm(ScriptMachine& m, EngineState& state, ScriptObject& film) { Forget(m, state, film); }
 
     void EndFilm(ScriptMachine& m, EngineState& state, ScriptObject& film)
     {

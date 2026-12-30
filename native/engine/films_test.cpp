@@ -787,8 +787,11 @@ int main()
         StartSound(machine, state, *quiet), size(*quiet, u"FadeOutStopTime") = 3.0f, StartSound(machine, state, *quiet);
         Expect(state.sounds.size() == 1 && plays(ding) == 1 && size(*quiet, u"FadeOutStopTime") == -1.0f, "a sound that starts again counts once");
         put(*quiet, u"WaveInstances", &node);
-        Expect(refused([&] { StartSound(machine, state, *quiet); }) && refused([&] { HaltSound(machine, state, *quiet); }), "what is heard already is not written, and says so");
-        Field<ScriptArray>(machine, *quiet, u"WaveInstances").count = 0;
+        Expect(refused([&] { StartSound(machine, state, *quiet); }), "what is heard already is not written, and says so");
+        HaltSound(machine, state, *quiet);
+        Expect(Field<ScriptArray>(machine, *quiet, u"WaveInstances").count == 0 && state.sounds.empty() && plays(ding) == 0, "but it can end");
+        quiet = MakeSound(machine, state, &ding, &bell, true, true);
+        StartSound(machine, state, *quiet);
         Field<ScriptDelegate>(machine, *quiet, u"__OnAudioFinished__Delegate").function = name(u"Ended");
         bool nobody = false;
         try

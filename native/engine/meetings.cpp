@@ -561,6 +561,24 @@ namespace Native
                 DetachFrom(m, state, *actor, component);
         }
 
+        // What a thing was heard and seen with can be used again
+        void LetGo(ScriptMachine& m, EngineState& state, ScriptObject& effects, ScriptObject* actor, const Members& one)
+        {
+            if (ScriptObject* const effect = one.Get<ScriptObject*>(u"m_GfxEffect")) // 82B954E8
+            {
+                TakeFrom(m, state, actor, *effect);
+                SetEffectTemplate(m, state, *effect, nullptr);
+                Append(m, effects, u"m_GfxPool", effect);
+            }
+            if (ScriptObject* const sound = one.Get<ScriptObject*>(u"m_SfxEffect")) // 82B95460
+            {
+                TakeFrom(m, state, actor, *sound);
+                HaltSound(m, state, *sound);
+                Field<ScriptObject*>(m, *sound, u"SoundCue") = nullptr;
+                Append(m, effects, u"m_SfxPool", sound);
+            }
+        }
+
         // 82B94528: whether something of it can still be heard or seen; after ten seconds it must end
         bool GoesOn(ScriptMachine& m, EngineState& state, const Members& one, float seconds)
         {
@@ -657,23 +675,23 @@ namespace Native
                 const Members one = record.InList(u"m_Effects", k);
                 if (GoesOn(m, state, one, seconds))
                     continue;
-                if (ScriptObject* const effect = one.Get<ScriptObject*>(u"m_GfxEffect")) // 82B954E8
-                {
-                    TakeFrom(m, state, actor, *effect);
-                    SetEffectTemplate(m, state, *effect, nullptr);
-                    Append(m, effects, u"m_GfxPool", effect);
-                }
-                if (ScriptObject* const sound = one.Get<ScriptObject*>(u"m_SfxEffect")) // 82B95460
-                {
-                    TakeFrom(m, state, actor, *sound);
-                    HaltSound(m, state, *sound);
-                    Field<ScriptObject*>(m, *sound, u"SoundCue") = nullptr;
-                    Append(m, effects, u"m_SfxPool", sound);
-                }
+                LetGo(m, state, effects, actor, one);
                 RemoveFromArray(record.ElementOf(u"m_Effects"), all, k, 1);
             }
             if (all.count == 0)
-                RemoveFromArray(ElementOf(m, effects, u"m_Records"), records, i, 1);
+                RemoveSwapping(ElementOf(m, effects, u"m_Records"), records, i); // 82BA5BE0
         }
+    }
+
+    void StopFallsIn(ScriptMachine& m, EngineState& state, ScriptObject& effects, const ScriptObject& level)
+    {
+        RemoveSwapping(m, effects, u"m_Records", [&](const Members& record) { // 82B950E0
+            ScriptObject* const actor = m.Use(record.Get<ScriptObject*>(u"m_Actor"));
+            if (!actor || Field<ScriptObject*>(m, *actor, u"Outer") != &level)
+                return false;
+            for (int32_t k = record.Get<ScriptArray>(u"m_Effects").count; k-- > 0;)
+                LetGo(m, state, effects, actor, record.InList(u"m_Effects", k));
+            return true;
+        });
     }
 }

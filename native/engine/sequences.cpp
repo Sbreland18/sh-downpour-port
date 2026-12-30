@@ -2,6 +2,7 @@
 // they read and write (the original's USequence, USequenceOp, USequenceEvent and USequenceVariable).
 
 #include "sequences.h"
+#include "level_steps.h"
 #include "static_cameras.h"
 #include "world_checks.h"
 #include "text.h"
@@ -1487,11 +1488,7 @@ namespace Native
         });
         for (const auto& [path, on] : { std::pair{ u"SHGame.SHTriggerVolume.EnableTrigger", true }, std::pair{ u"SHGame.SHTriggerVolume.DisableTrigger", false } }) // 82C3D098, 82C3D130
             machine.Register(path, [&state, on](NativeCall& call) {
-                ScriptMachine& m = call.machine;
-                Field<bool>(m, *call.self, u"m_Enabled") = on;
-                SetCollision(m, state, *call.self, on, Field<bool>(m, *call.self, u"bBlockActors"), false);
-                if (Field<bool>(m, *call.self, u"m_OfferUse"))
-                    throw NotWritten("the list of things that the player can use");
+                SwitchTrigger(call.machine, state, *call.self, on);
             });
         machine.Register(u"Engine.Sequence.SetEnabled", [](NativeCall& call) { Field<bool>(call.machine, *call.self, u"bEnabled") = call.Get<bool>(0); }); // 8252E420
         machine.Register(u"Engine.SequenceEvent.CheckActivate", [&state](NativeCall& call) { // 826D91E0

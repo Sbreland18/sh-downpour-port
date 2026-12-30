@@ -51,5 +51,7 @@ namespace Native
     // person may use, hear or find.
     void EnableEntity(ScriptMachine& m, EngineState& state, ScriptObject& entity);  // 82B82350
     void DisableEntity(ScriptMachine& m, EngineState& state, ScriptObject& entity); // 82B2C5A0
+    void EnterInteractions(ScriptMachine& m, EngineState& state, ScriptObject& entity); // into the list of what a person may use
+    void SwitchTrigger(ScriptMachine& m, EngineState& state, ScriptObject& area, bool on); // 82C3D098, 82C3D130: an SHGame.SHTriggerVolume
     void RegisterEntities(ScriptMachine& machine, EngineState& state);
 }

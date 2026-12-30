@@ -1,13 +1,16 @@
 // Actors that are made, put somewhere else, turn, or go.
 
+#include "begin_play.h"
 #include "components.h"
 #include "graded_sounds.h"
 #include "map_marks.h"
+#include "marks.h"
 #include "menu_water.h"
 #include "newcomers.h"
 #include "pickups.h"
 #include "scalar_math.h"
 #include "solid_bodies.h"
+#include "volumes.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -29,8 +32,8 @@ namespace Native
             return (Field<bool>(m, actor, u"bStatic") || !Field<bool>(m, actor, u"bMovable")) && world && Field<bool>(m, *world, u"bBegunPlay");
         }
 
-        // 825FDF98: the volume whose gravity and fluid count for an actor
-        ScriptObject* VolumeOf(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at)
+        // 825FDF98: the volume whose gravity and fluid count for an actor. `touching`: only those that it is known to touch
+        ScriptObject* VolumeOf(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at, bool touching)
         {
             ScriptObject* world = World(state);
             ScriptObject* everywhere = world ? Field<ScriptObject*>(m, *world, u"PhysicsVolume") : nullptr;
@@ -45,20 +48,21 @@ namespace Native
             }
             if (!collides && !Field<bool>(m, actor, u"bCollideWorld") && state.playing)
                 return everywhere;
-            if (collides)
+            ScriptObject* found = everywhere;
+            const auto matters_more = [&](ScriptObject& volume) { return Field<int32_t>(m, volume, u"Priority") > Field<int32_t>(m, *found, u"Priority"); };
+            if (touching)
             {
-                const ScriptArray& touching = Field<ScriptArray>(m, actor, u"Touching");
-                for (int32_t i = 0; i < touching.count; i++)
-                    if (ScriptObject* o = reinterpret_cast<ScriptObject**>(touching.data)[i]; o && Is(m, *o, u"Engine.PhysicsVolume"))
-                        throw NotWritten("an actor in a volume");
-                return everywhere;
+                const ScriptArray& all = Field<ScriptArray>(m, actor, u"Touching");
+                for (int32_t i = 0; i < all.count; i++)
+                    if (ScriptObject* const o = m.Use(reinterpret_cast<ScriptObject**>(all.data)[i]); o && Is(m, *o, u"Engine.PhysicsVolume") && matters_more(*o))
+                        if (Field<bool>(m, *o, u"bPhysicsOnContact") || IsInVolume(m, state, *o, at))
+                            found = o;
+                return found;
             }
-            state.tree.Within(at, at, [&](ScriptObject& c) -> bool {
-                if (ScriptObject* o = Field<ScriptObject*>(m, c, u"Owner"); o && Is(m, *o, u"Engine.PhysicsVolume"))
-                    throw NotWritten("an actor in a volume");
-                return false;
-            });
-            return everywhere;
+            for (const LineHit& hit : WorldPlaces(m, state, at, {}, kTracePhysicsVolumes))
+                if (hit.actor && matters_more(*hit.actor))
+                    found = hit.actor;
+            return found;
         }
     }
 
@@ -73,7 +77,7 @@ namespace Native
     }
 
     // Function 472: 825FBDB0, 825FBEC0
-    void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool quiet, bool everywhere)
     {
         if (Is(m, actor, u"Engine.WorldInfo") || Is(m, actor, u"Engine.ProcBuilding"))
             return;
@@ -86,10 +90,16 @@ namespace Native
             current = &actor;
             return;
         }
-        ScriptObject* now = VolumeOf(m, state, actor, at);
+        const bool touching = Field<bool>(m, actor, u"bCollideActors") && !quiet && !everywhere;
+        ScriptObject* now = VolumeOf(m, state, actor, at, touching);
         if (Is(m, actor, u"Engine.Pawn")) // 825FBED8: where its feet are and where its head is
         {
-            ScriptObject* head = VolumeOf(m, state, actor, { at.x, at.y, at.z + Field<float>(m, actor, u"BaseEyeHeight") });
+            ScriptObject* head = VolumeOf(m, state, actor, { at.x, at.y, at.z + Field<float>(m, actor, u"BaseEyeHeight") }, touching);
+            if (quiet)
+            {
+                current = now, Field<ScriptObject*>(m, actor, u"HeadVolume") = head;
+                return;
+            }
             ScriptObject*& controller = Field<ScriptObject*>(m, actor, u"Controller");
             if (ScriptObject* before = current; now != before)
             {
@@ -114,6 +124,11 @@ namespace Native
         }
         if (now == current)
             return;
+        if (quiet)
+        {
+            current = now;
+            return;
+        }
         if (current)
         {
             m.Event(*current, u"ActorLeavingVolume", &actor);
@@ -638,11 +653,28 @@ namespace Native
                     throw NotWritten("a sound whose actor goes");
                 MarkGone(m, c);
             });
-        ForList(m, actor, u"Components", [&](ScriptObject& c) { DetachComponent(m, state, c); }); // 824AB030
+        RemoveComponents(m, state, actor);
         return true;
     }
 
-    static void BeginComponent(ScriptMachine& m, EngineState& state, ScriptObject& c) // function 304
+    void RemoveComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+    {
+        ForList(m, actor, u"Components", [&](ScriptObject& c) { DetachComponent(m, state, c); }); // 824AB030
+        if (Is(m, actor, u"Engine.PortalVolume") || Is(m, actor, u"Engine.EnvironmentVolume")) // 82447D60, 82632FE8
+            throw NotWritten("a special area that leaves the world");
+        if (Is(m, actor, u"Engine.ReverbVolume")) // 82468C60
+            LeaveQueue(m, state, actor, u"HighestPriorityReverbVolume");
+        else if (Is(m, actor, u"Engine.PostProcessVolume")) // 826A0420
+            LeaveQueue(m, state, actor, u"HighestPriorityPostProcessVolume");
+        else if (Is(m, actor, u"Engine.Terrain")) // 8290E308
+        {
+            if (Field<ScriptArray>(m, actor, u"DecoLayers").count > 0)
+                throw NotWritten("what stands on terrain");
+            ForList(m, actor, u"TerrainComponents", [&](ScriptObject& c) { DetachComponent(m, state, c); });
+        }
+    }
+
+    void BeginComponent(ScriptMachine& m, EngineState& state, ScriptObject& c)
     {
         if (Is(m, c, u"Engine.DynamicLightEnvironmentComponent")) // 823E2B88
         {
@@ -660,8 +692,8 @@ namespace Native
         }
         else if (Is(m, c, u"SHGame.SHMapComponent")) // 82ACDB08
             EnterMap(m, state, c);
-        else if (Is(m, c, u"Engine.DecalComponent") && Field<bool>(m, c, u"bStaticDecal")) // 823AD8A8
-            throw NotWritten("a component that begins to play");
+        else if (Is(m, c, u"Engine.DecalComponent"))
+            BeginMark(m, state, c);
     }
 
     // 825F7170. `anywhere`: even where others are in the way.
@@ -744,13 +776,7 @@ namespace Native
             CountNewcomer(m, state, actor);
         if (begun) // 825FC958
         {
-            m.Event(actor, u"PreBeginPlay");
-            if (!gone())
-            {
-                AfterMove(m, state, actor);
-                if (uint8_t& mode = Field<uint8_t>(m, actor, u"RemoteRole"); Field<uint8_t>(m, actor, u"Physics") == 10 && mode != 2)
-                    throw NotWritten("a new actor that the solid bodies move");
-            }
+            BeforeAnyPlay(m, state, actor);
             if (newcomer)
                 PrepareNewcomer(m, state, actor);
             if (gone())
@@ -776,14 +802,7 @@ namespace Native
         }
         if (begun) // 825FC840
         {
-            m.Event(actor, u"PostBeginPlay");
-            if (!gone())
-            {
-                m.Event(actor, u"SetInitialState");
-                const uint8_t physics = Field<uint8_t>(m, actor, u"Physics");
-                if (!Field<ScriptObject*>(m, actor, u"Base") && Field<bool>(m, actor, u"bCollideWorld") && Field<bool>(m, actor, u"bShouldBaseAtStartup") && (physics == 0 || physics == 5))
-                    FindBase(m, state, actor);
-            }
+            BeginAnyPlay(m, state, actor);
             if (!gone() && Is(m, actor, u"SHGame.SHVolumetricActor")) // function 488, 82C509D0
                 PaintShaft(m, state, actor);
             if (Is(m, actor, u"SHGame.SHDynamicSoundBase")) // function 488, 82C69580

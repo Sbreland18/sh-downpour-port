@@ -1,5 +1,7 @@
 #include "components.h"
+#include "game_turn.h"
 #include "level_steps.h"
+#include "pickups.h"
 #include "pushed_things.h"
 #include "sequences.h"
 #include "text.h"
@@ -36,19 +38,20 @@ namespace Native
                 Field<float>(m, *state.entities, u"m_TimeToUpdate") = 0.0f;
         }
 
-        // 82B1EDD0: whether a place for actions shows effects around some mesh
-        bool HasEffects(ScriptMachine& m, ScriptObject& place)
+        // 82B1EDD0: the meshes around which a place for actions shows effects
+        std::vector<ScriptObject*> MeshesFor(ScriptMachine& m, ScriptObject& place)
         {
+            std::vector<ScriptObject*> meshes;
             const ScriptArray& actors = Field<ScriptArray>(m, place, u"m_Act4Effects");
-            for (int32_t i = 0; i < actors.count; i++)
+            for (int32_t i = actors.count; i-- > 0;)
                 if (ScriptObject* actor = Steps::At(actors, i))
                 {
                     const ScriptArray& parts = Field<ScriptArray>(m, *actor, u"Components");
-                    for (int32_t k = 0; k < parts.count; k++)
-                        if (Steps::As(m, Steps::At(parts, k), u"Engine.MeshComponent"))
-                            return true;
+                    for (int32_t k = parts.count; k-- > 0;)
+                        if (ScriptObject* const mesh = Steps::As(m, Steps::At(parts, k), u"Engine.MeshComponent"))
+                            meshes.push_back(mesh);
                 }
-            return false;
+            return meshes;
         }
 
         // Function 932: whether it is on now
@@ -58,8 +61,13 @@ namespace Native
             {
                 if (!Field<bool>(m, e, u"m_Valid"))
                     return false;
-                if (HasEffects(m, e))
-                    throw NotWritten("the effects of a place for actions");
+                if (const std::vector<ScriptObject*> meshes = MeshesFor(m, e); !meshes.empty())
+                {
+                    if (!state.touched)
+                        throw ScriptError("something that glows without what makes it glow");
+                    MayGlow(m, state, *state.touched, e, meshes);
+                    Field<bool>(m, e, u"m_Reg4Effects") = true;
+                }
             }
             else if (Is(m, e, u"SHGame.EdgeActor_Fall")) // 82B2D760
             {
@@ -98,8 +106,11 @@ namespace Native
         {
             if (Is(m, e, u"SHGame.ActionPoint2")) // 82B1C820
             {
-                if (Field<bool>(m, e, u"m_Reg4Effects"))
-                    throw NotWritten("the effects of a place for actions");
+                if (bool& glows = Field<bool>(m, e, u"m_Reg4Effects"); glows)
+                {
+                    NeverGlow(m, state, state.touched ? *state.touched : throw ScriptError("something that glows without what makes it glow"), e);
+                    glows = false;
+                }
                 Dismiss(m, state, u"m_Interactions", e);
             }
             else if (Is(m, e, u"SHGame.EdgeActor_Fall")) // 82B2D7E8
@@ -152,6 +163,14 @@ namespace Native
         }
     }
 
+    void EnterInteractions(ScriptMachine& m, EngineState& state, ScriptObject& entity) { Enlist(m, state, u"m_Interactions", entity); }
+    void SwitchTrigger(ScriptMachine& m, EngineState& state, ScriptObject& area, bool on)
+    {
+        Field<bool>(m, area, u"m_Enabled") = on;
+        SetCollision(m, state, area, on, Field<bool>(m, area, u"bBlockActors"), false);
+        if (Field<bool>(m, area, u"m_OfferUse"))
+            on ? Enlist(m, state, u"m_Interactions", area) : Dismiss(m, state, u"m_Interactions", area);
+    }
     void LeaveInteractions(ScriptMachine& m, EngineState& state, ScriptObject& entity) { Dismiss(m, state, u"m_Interactions", entity); }
     void EnableEntity(ScriptMachine& m, EngineState& state, ScriptObject& entity)
     {

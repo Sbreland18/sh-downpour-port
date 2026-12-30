@@ -2,6 +2,8 @@
 
 #include "byte_reader.h"
 #include "fields.h"
+#include "films.h"
+#include "pickups.h"
 #include "puzzles.h"
 
 #include <bit>
@@ -185,18 +187,25 @@ namespace Native
         }
 
         // Function 360
-        void Prepare(ScriptMachine& m, ScriptObject& o)
+        void Prepare(ScriptMachine& m, EngineState* state, ScriptObject& o)
         {
             if (Is(m, o, u"Engine.SeqAct_Interp")) // 825D3308
             {
-                if (Field<bool>(m, o, u"bIsPlaying"))
-                    throw NotWritten("a film that already runs when its level begins");
+                if (state)
+                    Steps::ResumeFilm(m, *state, o);
+                else if (Field<bool>(m, o, u"bIsPlaying"))
+                    throw NotWritten("a film that already runs when its level begins, without a world");
+            }
+            else if (Is(m, o, u"SHGame.SeqAct_AIPawnFactory")) // 82C72470
+            {
+                if (state)
+                    KeepInSaves(m, *state, o, u"SHGame.AIPawnFactorySaveData");
             }
             else if (Is(m, o, u"OurGameOnlineSubsystem.SeqAct_OurAchievementUnlock")) // 82A51A70
                 Field<uint32_t>(m, o, u"ObjColor") = Field<uint32_t>(m, o, Field<ScriptObject*>(m, o, u"Achievement") ? u"ValidColor" : u"InvalidColor");
         }
 
-        void StartOne(ScriptMachine& m, ScriptObject& graph)
+        void StartOne(ScriptMachine& m, EngineState* state, ScriptObject& graph)
         {
             Clear(m, graph, u"NestedSequences");
             ScriptArray& inside = Field<ScriptArray>(m, graph, u"SequenceObjects");
@@ -209,7 +218,7 @@ namespace Native
                     RemoveFromArray(ElementOf(m, graph, u"SequenceObjects"), inside, i--, 1);
                     continue;
                 }
-                Prepare(m, *o);
+                Prepare(m, state, *o);
                 if (Is(m, *o, u"Engine.SequenceEvent"))
                     RegisterWithOwner(m, *o);
                 else if (Is(m, *o, u"Engine.SeqVar_External") || Is(m, *o, u"Engine.SeqVar_Named"))
@@ -252,14 +261,14 @@ namespace Native
             }
         }
 
-        void Start(ScriptMachine& m, ScriptObject& graph, int depth)
+        void Start(ScriptMachine& m, EngineState* state, ScriptObject& graph, int depth)
         {
             if (depth > 100)
                 throw ScriptError("event graphs inside each other without an end");
-            StartOne(m, graph);
+            StartOne(m, state, graph);
             const ScriptArray& nested = Field<ScriptArray>(m, graph, u"NestedSequences");
             for (int32_t i = 0; i < nested.count; i++)
-                Start(m, *At(nested, i), depth + 1);
+                Start(m, state, *At(nested, i), depth + 1);
         }
     }
 
@@ -300,5 +309,5 @@ namespace Native
         return false;
     }
 
-    void StartSequence(ScriptMachine& m, ScriptObject& sequence) { Start(m, sequence, 0); }
+    void StartSequence(ScriptMachine& m, ScriptObject& sequence, EngineState* state) { Start(m, state, sequence, 0); }
 }

@@ -355,6 +355,7 @@ namespace Native
                 if (const uint8_t mode = world ? Field<uint8_t>(m, *world, u"NetMode") : 0; mode != 0 && mode != 3)
                     throw NotWritten("a variable for the other players");
             });
+            machine.Register(u"Engine.PlayerController.ServerUpdateLevelVisibility", [](NativeCall&) {}); // 8259A0D0, 825418F0: VERIFIED_NOOP: only for somebody on another computer
             machine.Register(u"Engine.PlayerController.IsLocalPlayerController", [](NativeCall& call) { // 8295A178, 82541408
                 ScriptObject* player = Field<ScriptObject*>(call.machine, *call.self, u"Player");
                 call.Return(player && call.machine.Program().IsA(call.machine.Use(player)->type->id, call.machine.Program().Find(u"Engine.LocalPlayer")));
@@ -381,6 +382,35 @@ namespace Native
             machine.Register(u"Engine.PrimitiveComponent.SetRotation", [&state](NativeCall& call) { SetPart<Rotator>(call, state, u"Rotation", Change::Place); }); // 8244C368
             machine.Register(u"Engine.PrimitiveComponent.SetScale", [&state](NativeCall& call) { SetPart<float>(call, state, u"Scale", Change::Place); }); // 8244C420
             machine.Register(u"Engine.LightComponent.SetEnabled", [&state](NativeCall& call) { SetPart<bool>(call, state, u"bEnabled", Change::Everything); }); // 823FB648
+            machine.Register(u"Engine.Terrain.CalcLayerBounds", [&state](NativeCall& call) { // 8290F5B8: the part of the ground that each layer covers
+                ScriptMachine& m = call.machine;
+                ScriptObject& ground = *call.self;
+                const ScriptArray& layers = Field<ScriptArray>(m, ground, u"Layers");
+                const int32_t width = Field<int32_t>(m, ground, u"NumVerticesX"), height = Field<int32_t>(m, ground, u"NumVerticesY");
+                for (int32_t i = 0; i < layers.count; i++)
+                {
+                    const Members layer = InList(m, ground, u"Layers", layers, i);
+                    int32_t &left = layer.Get<int32_t>(u"MinX"), &top = layer.Get<int32_t>(u"MinY"), &right = layer.Get<int32_t>(u"MaxX"), &bottom = layer.Get<int32_t>(u"MaxY");
+                    const int32_t alpha = layer.Get<int32_t>(u"AlphaMapIndex");
+                    if (i == 0)
+                        left = top = 0, right = width - 1, bottom = height - 1;
+                    else if (alpha != -1)
+                    {
+                        const auto it = state.grounds.find(&ground);
+                        if (it == state.grounds.end() || size_t(alpha) >= it->second.alphas.size())
+                            throw NotWritten("where the layers of the ground are");
+                        const std::vector<uint8_t>& weights = it->second.alphas[size_t(alpha)];
+                        left = width - 1, top = height - 1, right = bottom = 0;
+                        bool any = false;
+                        for (int32_t x = 0; x < width; x++)
+                            for (int32_t y = 0; y < height; y++)
+                                if (weights.at(size_t(y) * size_t(width) + size_t(x)) != 0)
+                                    left = std::min(left, x), top = std::min(top, y), right = std::max(right, x), bottom = std::max(bottom, y), any = true;
+                        if (!any)
+                            left = top = right = bottom = 0;
+                    }
+                }
+            });
             machine.Register(u"Engine.ActorComponent.SetTickGroup", [](NativeCall& call) { Field<uint8_t>(call.machine, *call.self, u"TickGroup") = call.Get<uint8_t>(0); }); // 82594F68
             for (const auto& [path, side] : { std::pair{ u"Engine.CoverLink.GetSlotIdxToLeft", -1 }, std::pair{ u"Engine.CoverLink.GetSlotIdxToRight", 1 } }) // 825A74C8, 825A75C0
                 machine.Register(path, [side](NativeCall& call) {
