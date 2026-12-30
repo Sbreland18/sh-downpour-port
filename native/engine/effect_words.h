@@ -10,7 +10,7 @@ namespace TestPackage
         "TimeSinceLastForceUpdateTransform MaxTimeBeforeForceUpdateTransform CustomTimeDilation whole: LODLevel EditorLODLevel byte: LODMethod ReplayState things: SMComponents SMMaterialInterfaces wholes: SpawnEvents DeathEvents CollisionEvents KismetEvents delegate: __OnSystemFinished__Delegate";
     inline constexpr const char* kSystemVariables = // Engine.ParticleSystem
         "things: Emitters reals: LODDistances list-Setting: LODSettings real: WarmupTime UpdateTime_Delta Delay DelayLow SecondsBeforeInactive byte: LODMethod SystemUpdateMode Box: FixedRelativeBoundingBox "
-        "flag: bSkipSpawnCountCheck bUseDelayRange bUseFixedRelativeBoundingBox bOrientZAxisTowardCamera bHasPhysics";
+        "flag: bSkipSpawnCountCheck bUseDelayRange bUseFixedRelativeBoundingBox real: LODDistanceCheckTime flag: bOrientZAxisTowardCamera bHasPhysics";
     inline constexpr const char* kPoolVariables = // Engine.EmitterPool
         "one: PSCTemplate things: PoolComponents ActiveComponents FreeSMComponents FreeMatInstConsts list-Follower: RelativePSCs whole: MaxActiveEffects IdealStaticMeshComponents IdealMaterialInstanceConstants real: SMC_MIC_ReductionTime SMC_MIC_CurrentReductionTime";
     inline constexpr const char* kTitlePoolVariables = "byte: m_SpawnStrategy real: m_TimeToShrink"; // SHGame.SHEmitterPool

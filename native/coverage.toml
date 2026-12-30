@@ -4432,3 +4432,26 @@ functions = [
     "829DC7D0", "829E7AE0", # the platform's window
     "82A4F8C0", "82A4F970", "82A4FA20", "82A4FAD0", "82A4FB80", "82A4FC30", "82A4FCE0", "82A4FD90", "82A4FE40", "82A4FED0", "82A504A8", "82B55360", # called by scripts
 ]
+
+[[subsystem]]
+name = "A whole frame of the world"
+state = "verified"
+# Not counted: a world that another machine leads, or in which only the players move, and the reports of solid contacts (827A7E38). Nor the components of a place with colours (826A04B8), which no snapshot has.
+files = ["engine/world_frame.cpp", "engine/special_ticks.cpp"]
+test = "native_world_frame"
+functions = [
+    "8260B890", "8260CCA8", "823E2D90", "828697C0", "828698D0", "82869660", "828AA2F8", "828AA400", # the frame, and what the renderer gets at its end
+    "82C2E888", "828EFC88", "82A60A58", "82A609B8", "82A60A00", "82C737F0", "82C73020", "82C3C760", "82C326D0", "82A63040", # turns of a few kinds of actors
+    "8260DBA8", "826731C0", "8267C5B0", "82468CF8", "8250D7A8", "8290EEC8", # their components
+    "82C68370", "82A568A0", # called by scripts
+]
+
+[[subsystem]]
+name = "Volumes, and the areas that decide which parts of the world are there"
+state = "verified"
+files = ["engine/level_areas.cpp", "engine/volumes.cpp"]
+test = "native_world_frame"
+functions = [
+    "8260AED0", "8260AFF0", "82616B90", "82619EC0", "823D2530", "82693290",
+    "826C67C8", "826C6848", # called by scripts
+]

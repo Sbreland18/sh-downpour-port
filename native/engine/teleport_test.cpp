@@ -3,6 +3,7 @@
 
 #include "level_steps.h"
 #include "sequences.h"
+#include "special_ticks.h"
 #include "test_types.h"
 
 #include <cmath>
@@ -50,11 +51,11 @@ namespace
             events.push_back({ name, build.Add(object, name, 0, kDefined, given, [&](Code& c, const std::vector<Member>& v) { if (std::string_view(name).find("Volume") != std::string_view::npos) tells(c, v); c.Do(Op::Return).Do(Op::Nothing); }).object });
         }
         m.PutName(m.Data(build.AddClass("Actor", root, own, events, 0, "None", object).defaults), "None");
-        t.Class("WorldInfo", object, { Byte("NetMode"), Real("TimeSeconds"), Flag("bBegunPlay") }), t.Class("Volume", object, {});
-        t.Class("Pawn", object, { One("Controller", root), One("Mesh", root), One("CylinderComponent", root), One("HeadVolume", root), One("PhysicsPushBody", root), Real("BaseEyeHeight") });
+        t.Class("WorldInfo", object, { Byte("NetMode"), Real("TimeSeconds"), Flag("bBegunPlay"), One("ControllerList", root) }), t.Class("Volume", object, {});
+        t.Class("Pawn", object, { One("Controller", root), One("Mesh", root), One("CylinderComponent", root), One("HeadVolume", root), One("PhysicsPushBody", root), One("LightEnvironment", root), Real("BaseEyeHeight") });
         t.Class("RB_BodyInstance", root, { Of("BodyData", t.Structure("Pointer", { Whole("Dummy") })) });
         const int32_t controller = m.Add("Class", "Controller", 0);
-        std::vector<Member> of_controller{ One("Pawn", root) };
+        std::vector<Member> of_controller{ One("Pawn", root), One("NextController", root) };
         std::vector<std::pair<const char*, int32_t>> of_controllers;
         for (const char* name : { "NotifyPhysicsVolumeChange", "NotifyHeadVolumeChange" })
         {
@@ -68,9 +69,11 @@ namespace
         t.Class("PlayerController", controller, { One("PlayerCamera", root) }), t.Class("Camera", object, {});
         const int32_t component = t.Class("ActorComponent", root, { One("Owner", root) });
         t.Class("CylinderComponent", component, { Real("CollisionRadius"), Real("CollisionHeight") });
-        t.Class("SkeletalMeshComponent", component, { One("PhysicsAssetInstance", root), One("Animations", root) });
+        t.Class("SkeletalMeshComponent", component, { One("PhysicsAssetInstance", root), One("Animations", root), Of("LocalToWorld", t.Structure("Matrix", { { "A", "FloatProperty", 0, 0, 0, 16 } })) });
+        t.Class("DynamicLightEnvironmentComponent", component, { Flag("bEnabled") });
 
         const int32_t link = t.Structure("SeqVarLink", { t.Things("LinkedVariables"), { "LinkDesc", "StrProperty" } }), input = t.Structure("SeqOpInputLink", { Flag("bHasImpulse") });
+        t.Class("GameEngine", root, { Real("TimeBetweenPurgingPendingKillObjects") });
         t.Class("SequenceOp", root, { t.List("InputLinks", "StructProperty", input), t.List("VariableLinks", "StructProperty", link) });
         t.Class("SeqVar_Object", t.Class("SequenceVariable", root, {}), { One("ObjValue", root) });
         return m.Finish();
@@ -84,6 +87,7 @@ namespace
         Types t{ m, build, anything };
         const int32_t place = t.Structure("Vector", { Real("X"), Real("Y"), Real("Z") }), turns = t.Structure("Rotator", { Whole("Pitch"), Whole("Yaw"), Whole("Roll") }), matrix = t.Structure("Matrix", { { "A", "FloatProperty", 0, 0, 0, 16 } });
         t.Class("SHPawn", m.Import("Engine", "Pawn"), {});
+        t.Class("PlayerSkeletalMeshActor", m.Import("Engine", "Actor"), { One("SkeletalMeshComponent", anything), Flag("bActive"), Flag("bCopyLocationToPlayer"), Flag("bCopyRotationToPlayer"), Flag("bUseDynamicLightEnvironmentSwitch"), Flag("bUserEvironmentSettings") });
         t.Class("SHPlayerCamera", m.Import("Engine", "Camera"), { One("PCOwner", anything), Of("PawnMatrix", matrix), t.List("CameraBlendList", "StructProperty", t.Structure("CameraBlend", { One("CameraMode", anything) })) });
         t.Class("CameraMode", anything, { Of("Rotation", turns) });
         t.Class("SHAnimSkelMeshComponent", m.Import("Engine", "SkeletalMeshComponent"), { Flag("bIsTeleport"), Real("TargetMeshZLocation"), Real("MeshZLocation"), Of("PreviousPawnLocation", place) });
@@ -206,6 +210,7 @@ int main()
             Expect(kept && turned(box).yaw == 16384 && Near(vector(box, u"Velocity"), { 0, 10, 1 }) && Near(vector(box, u"Acceleration"), { -5, 0, 0 }), "to a mark, and turned like it, with its motion");
             yes(there, u"bRelativeTransformation") = true, vector(there, u"Translation") = { 10, 0, 0 }, yes(there, u"bZeroVelocity") = yes(there, u"bForceGC") = true;
             const bool before = state.clear_up;
+            state.engine = &make(u"Engine.GameEngine");
             go(there);
             Expect(!before && state.clear_up && Near(at(box), { 100, 210, 300 }) && Near(vector(box, u"Velocity"), {}) && Near(vector(box, u"Acceleration"), {}), "beside a mark, and it stops");
         }
@@ -244,6 +249,41 @@ int main()
             in(inner, u"m_TransitionState") = nullptr;
             Expect(other && refused([&] { go(op); }), "in the middle of an action is not written, and says so");
             in(mesh, u"Animations") = nullptr;
+        }
+
+        // Somebody who acts for the player in a film
+        {
+            ScriptObject &star = actor(u"SHGame.PlayerSkeletalMeshActor", {}), &body = make(u"SHGame.SHAnimSkelMeshComponent"), &round = make(u"Engine.CylinderComponent"), &light = make(u"Engine.DynamicLightEnvironmentComponent"), &other = actor(u"Engine.Controller", {});
+            const auto wrong = [&](const auto& what) {
+                try
+                {
+                    what();
+                }
+                catch (const ScriptError&)
+                {
+                    return true;
+                }
+                return false;
+            };
+            const auto lead = [&] { LeadPlayer(machine, state, star, 0.1f); };
+            const Vector was = at(person);
+            Field<Matrix>(machine, body, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { 300, 400, 500 }), real(round, u"CollisionHeight") = 80, turned(star) = { 0, 8000, 0 };
+            yes(star, u"bCopyLocationToPlayer") = yes(star, u"bCopyRotationToPlayer") = true, lead();
+            yes(star, u"bActive") = true, yes(star, u"bCopyLocationToPlayer") = yes(star, u"bCopyRotationToPlayer") = false, lead();
+            Expect(Near(at(person), was), "the player stays while nobody acts for them");
+            yes(star, u"bCopyRotationToPlayer") = true;
+            Expect(refused(lead), "one who acts for a player who is not there");
+            in(info, u"ControllerList") = &other, in(other, u"NextController") = &player, in(player, u"Pawn") = nullptr, lead();
+            in(player, u"Pawn") = &person, lead();
+            Expect(Near(at(person), was) && turned(person).yaw == 8000, "or turns with them");
+            yes(star, u"bCopyLocationToPlayer") = true;
+            Expect(wrong(lead), "without a body there is no place");
+            in(star, u"SkeletalMeshComponent") = &body, in(person, u"CylinderComponent") = &round, lead();
+            Expect(Near(at(person), { 300, 400, 582.15f }), "and goes where they go");
+            yes(star, u"bUseDynamicLightEnvironmentSwitch") = true;
+            Expect(wrong(lead), "a body without its light");
+            in(person, u"LightEnvironment") = &light, lead(), yes(star, u"bUserEvironmentSettings") = true, in(person, u"LightEnvironment") = nullptr, lead();
+            in(person, u"CylinderComponent") = nullptr, in(info, u"ControllerList") = nullptr;
         }
 
         // Onto the ground

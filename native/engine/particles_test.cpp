@@ -5,6 +5,8 @@
 #include "components.h"
 #include "effect_words.h"
 #include "particles.h"
+#include "sounds.h"
+#include "special_ticks.h"
 #include "scalar_math.h"
 #include "test_words.h"
 
@@ -83,12 +85,17 @@ namespace
         { const int32_t brush = cls("Brush", actor, ""); cls("Volume", brush, ""), cls("BrushShape", brush, ""); }
         cls("WorldInfo", actor, "real: TimeSeconds one: ControllerList MyEmitterPool byte: NetMode flag: bBegunPlay"), cls("Player", root, ""), cls("LocalPlayer", root, "one: Actor"), cls("GameEngine", root, "things: GamePlayers whole: MaxParticleResize MaxParticleVertexMemory MaxParticleSubUVCount MaxParticleSpriteCount");
         cls("PlayerController", cls("Controller", actor, "one: NextController Pawn"), "one: Player PlayerCamera"), cls("Camera", actor, "Cache: LastFrameCameraCache");
-        With(m, build, words, "Emitter", actor, "one: ParticleSystemComponent LightEnvironment flag: bDestroyOnSystemFinish bPostUpdateTickGroup bCurrentlyActive", { Task{ "SetTemplate", "one: NewTemplate flag: bDestroyOnFinish", "" } });
+        const int32_t emitter = With(m, build, words, "Emitter", actor, "one: ParticleSystemComponent LightEnvironment flag: bDestroyOnSystemFinish bPostUpdateTickGroup bCurrentlyActive", { Task{ "SetTemplate", "one: NewTemplate flag: bDestroyOnFinish", "" }, Task{ "ForceNetRelevant", "", "", false } });
+        words.Structure("Pair", "whole: A B");
+        cls("EmitterSound", emitter, "one: Sound flag: bEmitterSoundON bRestartParticle bSoundPlaying real: LoopInterval CurrentTime byte: LoopType");
         const int32_t component = cls("ActorComponent", root, "one: Owner whole: Scene flag: bAttached bNeedsReattach bNeedsUpdateTransform byte: TickGroup");
         const int32_t shape = cls("PrimitiveComponent", component, "one: FogVolumeComponent LightEnvironment PreviousLightEnvironment ShadowParent BodyInstance Matrix: LocalToWorld CachedParentToWorld BoxSphereBounds: Bounds Vector: Translation Scale3D Rotator: Rotation "
                                                                   "LightingChannelContainer: LightingChannels real: Scale BoundsScale LocalToWorldDeterminant CachedMaxDrawDistance MaxDrawDistance LastRenderTime things: DecalList DecalsToReattach byte: DetailMode "
                                                                   "flag: HiddenGame CollideActors BlockActors BlockRigidBody AbsoluteTranslation AbsoluteRotation AbsoluteScale bAcceptsLights bUsePrecomputedShadows bDontForceEnableDynamicChannel bHasExplicitShadowParent CastShadow "
                                                                   "bCastDynamicShadow bWasSNFiltered bIgnoreOwnerHidden bCastHiddenShadow Pointer: SceneInfo");
+        cls("AudioComponent", component, "one: SoundCue CueFirstNode LastOwner CurrentNotifyBufferFinishedHook things: WaveInstances SoundNodeData InstanceParameters delegate: __OnAudioFinished__Delegate Pair: LastUpdateTime "
+                                         "real: PlaybackTime FadeInStartTime FadeInStopTime FadeInTargetVolume FadeOutStartTime FadeOutStopTime FadeOutTargetVolume AdjustVolumeStartTime AdjustVolumeStopTime AdjustVolumeTargetVolume CurrAdjustVolumeTargetVolume "
+                                         "SourceInteriorVolume SourceInteriorLPF CurrentInteriorVolume CurrentInteriorLPF LastOcclusionCheckTime OcclusionCheckInterval flag: bWasPlaying bFinished bWasOccluded bIsUISound bAutoDestroy");
         const int32_t light = cls("LightEnvironmentComponent", component, "flag: bEnabled things: AffectedComponents");
         cls("ParticleLightEnvironmentComponent", cls("DynamicLightEnvironmentComponent", light, ""), "whole: ReferenceCount flag: bAllowDLESharing");
         words.Structure("Attachment", "one: Component name: BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
@@ -1771,6 +1778,79 @@ namespace
             const bool given = s.in(c, u"Template") == &system && !s.yes(emitter, u"bDestroyOnSystemFinish") && s.yes(c, u"bAttached") && s.byte(c, u"TickGroup") == 0;
             s.yes(emitter, u"bPostUpdateTickGroup") = true, s.call(emitter, u"SetTemplate", &system, false);
             Expect(none && given && s.byte(c, u"TickGroup") == 3, "an actor that is only there for its effect");
+        }
+        {
+            // At the end of a frame the renderer gets what has changed, and how far away that is counts again
+            ScriptObject &system = s.system({ &s.usual(8, 9) }), &c = s.component(), &unseen = s.component(), &empty = s.component();
+            s.real(system, u"LODDistanceCheckTime") = 0.25f, s.in(c, u"Template") = &system;
+            AttachToActor(s.machine, s.state, cart, &c), ActivateEffect(s.machine, s.state, c, false);
+            int32_t& shown = Inside(s.machine, c, u"SceneInfo").Get<int32_t>(u"Dummy");
+            shown = 1;
+            const auto after = [&](float since) {
+                s.real(c, u"AccumLODDistanceCheckTime") = since, s.yes(c, u"bLODUpdatePending") = false, s.yes(c, u"bRecacheViewRelevance") = true;
+                s.state.effects_to_show = { &c, &unseen, &c };
+                ShowEffects(s.machine, s.state);
+                return s.yes(c, u"bLODUpdatePending");
+            };
+            const bool soon = after(0.2f), kept = s.real(c, u"AccumLODDistanceCheckTime") == 0.2f, late = after(0.3f);
+            Expect(!soon && kept && late && s.real(c, u"AccumLODDistanceCheckTime") == 0 && !s.yes(c, u"bRecacheViewRelevance") && s.state.effects_to_show.empty(), "after a while how far away an effect is counts again");
+            s.yes(c, u"bIsActive") = false;
+            Expect(!after(0.3f) && !s.yes(c, u"bRecacheViewRelevance"), "but not of one that has stopped");
+            shown = 0, s.yes(c, u"bIsActive") = true;
+            Expect(!after(0.3f) && s.yes(c, u"bRecacheViewRelevance"), "nor of one that nobody sees");
+            Inside(s.machine, empty, u"SceneInfo").Get<int32_t>(u"Dummy") = 1, s.yes(empty, u"bIsActive") = true, s.state.effects_to_show = { &empty };
+            bool wrong = false;
+            try
+            {
+                ShowEffects(s.machine, s.state);
+            }
+            catch (const ScriptError&)
+            {
+                wrong = true;
+            }
+            Expect(wrong, "an effect without its template");
+            s.state.effects_to_show.clear();
+        }
+        {
+            // Particles with a sound
+            ScriptObject &system = s.system({ &s.usual(8, 9) }), &emitter = s.actor(u"EmitterSound"), &c = s.component(), &sound = *s.world.Create(s.program.Find(u"Engine.AudioComponent"), u"Things.itssound");
+            s.in(c, u"Template") = &system, s.in(emitter, u"ParticleSystemComponent") = &c, AttachToActor(s.machine, s.state, emitter, &c);
+            const auto turn = [&](float seconds) { TickNoisyEffect(s.machine, s.state, emitter, seconds); };
+            const auto heard = [&] { return s.yes(sound, u"bWasPlaying"); };
+            s.yes(emitter, u"bRestartParticle") = true;
+            turn(0.1f);
+            const bool without = s.yes(emitter, u"bRestartParticle");
+            s.in(emitter, u"Sound") = &sound, turn(0.1f);
+            Expect(without && s.yes(emitter, u"bRestartParticle") && !heard(), "nothing is done without a sound, or with one that is off");
+            s.byte(emitter, u"LoopType") = 2; // with the particles
+            s.yes(emitter, u"bEmitterSoundON") = true, s.real(*s.info, u"TimeSeconds") = 50, turn(0.1f);
+            Expect(heard() && s.yes(emitter, u"bSoundPlaying") && !s.yes(emitter, u"bRestartParticle") && s.yes(emitter, u"bCurrentlyActive") && s.yes(c, u"bIsActive") && s.real(c, u"LastRenderTime") == 50, "both begin together");
+            s.real(emitter, u"LoopInterval") = 1, s.real(emitter, u"CurrentTime") = 0.25f, s.real(sound, u"PlaybackTime") = 5;
+            turn(0.2f);
+            const bool goes_on = s.real(sound, u"PlaybackTime") == 5;
+            turn(0.2f);
+            Expect(goes_on && s.real(sound, u"PlaybackTime") == 0 && s.real(emitter, u"CurrentTime") == 1 && heard(), "and again each time");
+            s.byte(emitter, u"LoopType") = 1, HaltSound(s.machine, s.state, sound), turn(0.1f);
+            const bool quiet = !heard();
+            s.yes(emitter, u"bRestartParticle") = true, turn(0.1f);
+            Expect(quiet && heard(), "or only when the particles begin again");
+            s.byte(emitter, u"LoopType") = 0, HaltSound(s.machine, s.state, sound), turn(0.1f);
+            Expect(heard(), "or always");
+            s.byte(emitter, u"LoopType") = 2, s.real(emitter, u"LoopInterval") = 0, DeactivateEffect(s.machine, s.state, c), KillParticles(s.machine, s.state, c);
+            turn(0.1f);
+            Expect(EffectHasEnded(s.machine, s.state, c) && !heard() && !s.yes(emitter, u"bSoundPlaying"), "it ends with them");
+            s.in(emitter, u"ParticleSystemComponent") = nullptr;
+            int missing = 0;
+            for (const uint8_t way : { uint8_t(2), uint8_t(1) })
+                try
+                {
+                    s.byte(emitter, u"LoopType") = way, s.yes(emitter, u"bRestartParticle") = true, turn(0.1f);
+                }
+                catch (const ScriptError&)
+                {
+                    missing++;
+                }
+            Expect(missing == 2, "particles that are not there");
         }
     }
 

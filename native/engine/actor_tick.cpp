@@ -14,6 +14,7 @@
 #include "pushed_things.h"
 #include "sequences.h"
 #include "solid_bodies.h"
+#include "special_ticks.h"
 
 #include <algorithm>
 
@@ -243,6 +244,17 @@ namespace Native
                 PerformPhysics(m, state, actor, seconds);
         }
 
+        // Whether one of the actor's events is of a class and may still happen.
+        bool Expects(ScriptMachine& m, ScriptObject& actor, const char16_t* cls)
+        {
+            const ScriptArray& events = Field<ScriptArray>(m, actor, u"GeneratedEvents");
+            for (int32_t i = 0; i < events.count; i++)
+                if (ScriptObject* e = At(events, i); e && Is(m, *e, cls) && Field<bool>(m, *e, u"bEnabled"))
+                    if (const int32_t most = Field<int32_t>(m, *e, u"MaxTriggerCount"); most == 0 || Field<int32_t>(m, *e, u"TriggerCount") < most)
+                        return true;
+            return false;
+        }
+
         // 82A60C80, 82606970, 82688AF0: what a character's body does besides
         void TickBreath(ScriptMachine& m, ScriptObject& body, float seconds)
         {
@@ -275,10 +287,8 @@ namespace Native
         if (Is(m, actor, u"Engine.DecalManager"))
             return TickMarks(m, state, actor, seconds);
         Refuse(m, actor,
-               { u"Engine.DynamicAnchor", u"Engine.PortalTeleporter", u"Engine.FracturedStaticMeshActor", u"Engine.KActor", u"Engine.NxForceField",
-                 u"Engine.NxGenericForceFieldBrush", u"Engine.RB_CylindricalForceActor", u"Engine.RB_RadialForceActor", u"Engine.InteractiveFoliageActor", u"Engine.FluidSurfaceActor", u"GameFramework.GameCrowdAgent",
-                 u"GameFramework.GameCrowdForcePoint", u"OurGameFramework.OurGameReplicationInfo", u"SHGame.SHPoliceCarBase",
-                 u"SHGame.SkeletalMeshSocketDataActor", u"SHGame.SHPawnFootStepsManager", u"SHGame.SHTrigger" },
+               { u"Engine.DynamicAnchor", u"Engine.PortalTeleporter", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.InteractiveFoliageActor", u"GameFramework.GameCrowdAgent",
+                 u"GameFramework.GameCrowdForcePoint", u"SHGame.SHPoliceCarBase", u"SHGame.SkeletalMeshSocketDataActor" },
                "the special tick of a class");
         if (Is(m, actor, u"SHGame.SHSimplePhysObject")) // 82C3DDB0
         {
@@ -292,6 +302,8 @@ namespace Native
                 m.Event(actor, u"DisablePhysics");
             return;
         }
+        if (Is(m, actor, u"Engine.FluidSurfaceActor"))
+            return PushWater(m, state, actor);
         const bool pickup = Is(m, actor, u"SHGame.SHPickup"); // 82C33708
         if (pickup)
             if (bool& removed = Field<bool>(m, actor, u"m_LevelRemoved"))
@@ -333,6 +345,30 @@ namespace Native
         }
         else if (Is(m, actor, u"Engine.SkeletalMeshActor") && Field<ScriptArray>(m, actor, u"ControlTargets").count > 0) // 8271BAA0
             throw NotWritten("a skeleton that turns towards something");
+        else if (Is(m, actor, u"SHGame.SHPawnFootStepsManager"))
+            TickFootSteps(m, state, actor, seconds);
+        else if (Is(m, actor, u"SHGame.SHTrigger")) // 82C3C760
+        {
+            if (Expects(m, actor, u"SHGame.SeqEvent_LineOfSight"))
+                throw NotWritten("whether a player sees a place");
+        }
+        else if (Is(m, actor, u"OurGameFramework.OurGameReplicationInfo")) // 82A63040, 82A635D0
+        {
+            if (Field<ScriptArray>(m, actor, u"m_NewActions").count > 0)
+                throw NotWritten("actions for other machines");
+        }
+        else if (Is(m, actor, u"Engine.FracturedStaticMeshActor")) // 825BD738
+        {
+            if (Field<bool>(m, actor, u"bBreakChunksOnActorTouch"))
+                throw NotWritten("something that breaks when it is touched");
+        }
+        else if (Is(m, actor, u"Engine.KActor")) // 82773EC8
+        {
+            if (Field<bool>(m, actor, u"bEnableStayUprightSpring"))
+                throw NotWritten("a solid body that stands up again");
+        }
+        else if ((Is(m, actor, u"Engine.RB_RadialForceActor") || Is(m, actor, u"Engine.RB_CylindricalForceActor")) && Field<bool>(m, actor, u"bForceActive")) // 82775EE8, 82776920
+            throw NotWritten("a force around a place");
     }
 
     // 82606E68
@@ -446,26 +482,14 @@ namespace Native
                 }
             }
         }
-
-        // Whether one of the actor's events is of a class and may still happen.
-        bool Expects(ScriptMachine& m, ScriptObject& actor, const char16_t* cls)
-        {
-            const ScriptArray& events = Field<ScriptArray>(m, actor, u"GeneratedEvents");
-            for (int32_t i = 0; i < events.count; i++)
-                if (ScriptObject* e = At(events, i); e && Is(m, *e, cls) && Field<bool>(m, *e, u"bEnabled"))
-                    if (const int32_t most = Field<int32_t>(m, *e, u"MaxTriggerCount"); most == 0 || Field<int32_t>(m, *e, u"TriggerCount") < most)
-                        return true;
-            return false;
-        }
     }
 
     bool TickActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
     {
         Refuse(m, actor,
-               { u"Engine.RB_Thruster", u"GameFramework.GameCrowdAgent", u"GameFramework.GameCrowdPopulationManager", u"IpDrv.InternetLink", u"OurGameFramework.EmitterSound",
-                 u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHPointLightSpawnable",
-                 u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSunActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume", u"SHGame.SHMaterialModifyingVolume",
-                 u"SHGame.SHRainOcclusionActor", u"SHGame.SHShowerVolume", u"SHGame.SHMenuFluidSurfaceActor", u"SHGame.SHVolumetricActor", u"SHGame.SHFlamableActorBase", u"SHGame.SHFlamableActor" },
+               { u"Engine.RB_Thruster", u"GameFramework.GameCrowdAgent", u"IpDrv.InternetLink", u"SHGame.SHPointLightSpawnable",
+                 u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSunActor", u"SHGame.Tree", u"SHGame.SHMaterialPositionVolume",
+                 u"SHGame.SHMenuFluidSurfaceActor", u"SHGame.SHVolumetricActor", u"SHGame.SHFlamableActorBase", u"SHGame.SHFlamableActor" },
                "the tick of a class");
         if (Is(m, actor, u"Engine.Controller"))
         {
@@ -485,6 +509,8 @@ namespace Native
             TickRain(m, state, actor, seconds);
             return true;
         }
+        if (Is(m, actor, u"SHGame.PlayerSkeletalMeshActor"))
+            LeadPlayer(m, state, actor, seconds);
         const bool game = Is(m, actor, u"SHGame.SHGameInfo");
         if (game)
             BeginGameTurn(m, state, actor, seconds);
@@ -513,12 +539,14 @@ namespace Native
             if (Expects(m, actor, u"SHGame.SeqEvent_LineOfSight")) // 82C119D8
                 throw NotWritten("whether a player sees a place");
         }
-        else if (Is(m, actor, u"Engine.Emitter") && Field<ScriptObject*>(m, actor, u"ParticleSystemComponent")) // 828A6008
+        else if (Is(m, actor, u"Engine.Emitter")) // 828A6008
         {
             const ScriptArray& events = Field<ScriptArray>(m, actor, u"GeneratedEvents");
-            for (int32_t i = 0; i < events.count; i++)
+            for (int32_t i = 0; Field<ScriptObject*>(m, actor, u"ParticleSystemComponent") && i < events.count; i++)
                 if (ScriptObject* e = At(events, i); e && Is(m, *e, u"Engine.SeqEvent_ParticleEvent"))
                     throw NotWritten("a level script that waits for particles");
+            if (Is(m, actor, u"OurGameFramework.EmitterSound"))
+                TickNoisyEffect(m, state, actor, seconds);
         }
         return true;
     }

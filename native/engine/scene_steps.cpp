@@ -405,7 +405,7 @@ namespace Native
         case 0x82C09278: return KeepCamera(m, state, op, seconds);
         case 0x82C71F48: return WaitForTexts(m, state, op);
         case 0x82C10D60: return PassWeatherLevels(m, state, op);
-        case 0x826E6E70: return !state.clear_up; // ForceGarbageCollection
+        case 0x826E6E70: return !(state.unclean > Field<float>(m, *state.engine, u"TimeBetweenPurgingPendingKillObjects")); // ForceGarbageCollection
         default: return std::nullopt;
         }
     }

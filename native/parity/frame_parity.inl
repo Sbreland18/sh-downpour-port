@@ -1,0 +1,439 @@
+        // Part of the class in script_test.cpp: a whole frame of the world, and the areas that say which parts of it are there.
+
+        // The player goes from one place to another, most of them in such areas or at their sides.
+        void RunAreas(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            ScriptObject *const player = Native::FirstPlayer(m_machine, m_engine), *const info = Native::Steps::WorldInfo(m_engine);
+            ScriptObject* const pawn = player ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *player, u"Pawn")) : nullptr;
+            std::vector<ScriptObject*> parts, areas;
+            const ScriptArray& all = Native::Field<ScriptArray>(m_machine, *info, u"StreamingLevels");
+            for (int32_t i = 0; i < all.count; i++)
+                if (ScriptObject* const part = m_machine.Use(Native::Steps::At(all, i)); part && m_to_guest.contains(part))
+                    parts.push_back(part);
+            for (ScriptObject* const area : Native::Steps::ActorsOf(m_machine, m_engine, u"Engine.LevelStreamingVolume"))
+                if (m_to_guest.contains(area) && Native::Field<ScriptObject*>(m_machine, *area, u"BrushComponent"))
+                    areas.push_back(area);
+            if (!pawn || parts.empty() || areas.empty())
+                return;
+            const uint32_t world = Read32(0x837AA1FC), info_at = m_to_guest.at(info), pawn_at = m_to_guest.at(pawn);
+            const uint32_t time_at = info_at + Guest(Native::VariableOf(m_machine, *info->type, u"TimeSeconds")).offset, place_at = pawn_at + Guest(Native::VariableOf(m_machine, *pawn->type, u"Location")).offset;
+            struct Step { Native::Vector place; float later; };
+            uint32_t good = 0, bad = 0, left = 0;
+            uint64_t inside = 0;
+            std::map<std::string, uint32_t> reasons;
+            for (uint32_t round = 0; round < m_rounds; round++)
+            {
+                m_shown = bad >= 3 ? m_show : 0, g_running = "areas", g_arena = kArena;
+                m_random.seed(round);
+                std::vector<Put> puts;
+                const auto set = [&](ScriptObject& o, const char16_t* name) {
+                    const ObjectVariable& v = Native::VariableOf(m_machine, *o.type, name);
+                    puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                    return puts.back().value->data;
+                };
+                As<bool>(set(*player, u"bIsUsingStreamingVolumes")) = Pick(12) != 0;
+                for (ScriptObject* const area : areas)
+                {
+                    if (Pick(3) == 0)
+                        As<bool>(set(*area, u"bDisabled")) = Pick(3) == 0;
+                    if (Pick(20) == 0)
+                        As<bool>(set(*area, u"bEditorPreVisOnly")) = true;
+                    if (Pick(2))
+                        As<uint8_t>(set(*area, u"StreamingUsage")) = uint8_t(Pick(5));
+                }
+                const float start = float(Pick(400)) * 0.01f;
+                for (ScriptObject* const part : parts)
+                {
+                    for (const char16_t* const flag : { u"bShouldBeLoaded", u"bShouldBeVisible", u"bShouldBlockOnLoad" })
+                        if (Pick(3) == 0)
+                            As<bool>(set(*part, flag)) = Pick(2) != 0;
+                    As<float>(set(*part, u"LastVolumeUnloadRequestTime")) = Pick(3) ? float(Pick(40)) * 0.1f : 0.0f;
+                    As<float>(set(*part, u"MinTimeBetweenVolumeUnloadRequests")) = float(Pick(4));
+                }
+                const int32_t waits = Pick(6) ? 0 : int32_t(Pick(4)) - 1;
+                std::vector<Step> steps;
+                for (uint32_t i = 1 + Pick(4); i--;)
+                {
+                    const auto bounds = Native::Inside(m_machine, *Native::Field<ScriptObject*>(m_machine, *areas[Pick(uint32_t(areas.size()))], u"BrushComponent"), u"Bounds");
+                    Native::Vector place = bounds.Get<Native::Vector>(u"Origin"), extent = bounds.Get<Native::Vector>(u"BoxExtent");
+                    const float reach = Pick(8) ? 1.0f : 6.0f;
+                    place.x += extent.x * reach * (float(Pick(201)) * 0.01f - 1.0f), place.y += extent.y * reach * (float(Pick(201)) * 0.01f - 1.0f), place.z += extent.z * (float(Pick(201)) * 0.01f - 1.0f);
+                    steps.push_back({ place, float(Pick(200)) * 0.01f });
+                }
+                const auto native = [&] {
+                    PutNatively(puts);
+                    m_engine.areas_wait = waits;
+                    float& time = Native::Field<float>(m_machine, *info, u"TimeSeconds");
+                    time = start;
+                    for (const Step& s : steps)
+                    {
+                        Native::Field<Native::Vector>(m_machine, *pawn, u"Location") = s.place, time += s.later;
+                        for (ScriptObject* const area : areas)
+                            inside += Native::IsInArea(m_machine, m_engine, *area, s.place);
+                        Native::AreasDecide(m_machine, m_engine);
+                    }
+                };
+                const auto original = [&]() -> uint32_t {
+                    PutInOriginal(puts);
+                    Write32(world + 668, uint32_t(waits));
+                    float time = start;
+                    for (const Step& s : steps)
+                    {
+                        time += s.later;
+                        Write32(time_at, std::bit_cast<uint32_t>(time));
+                        Write32(place_at, std::bit_cast<uint32_t>(s.place.x)), Write32(place_at + 4, std::bit_cast<uint32_t>(s.place.y)), Write32(place_at + 8, std::bit_cast<uint32_t>(s.place.z));
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = world;
+                        if (const uint32_t code = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x8260AFF0)))
+                            return code;
+                    }
+                    return 0;
+                };
+                std::string why;
+                const int outcome = Both("areas", "round " + std::to_string(round) + ", " + std::to_string(steps.size()) + " places", *info, round, why, native, original, [&](const Check&, const Differ& differ) {
+                    if (m_engine.areas_wait != int32_t(Read32(world + 668)))
+                        differ("how long the areas wait", std::to_string(Read32(world + 668)), std::to_string(m_engine.areas_wait));
+                });
+                m_engine.areas_wait = 0;
+                good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                if (outcome < 0)
+                    reasons[why]++;
+            }
+            if (m_list)
+                std::printf("areas: %zu parts of the world, %zu areas, %llu times in one\n", parts.size(), areas.size(), static_cast<unsigned long long>(inside));
+            Report("areas", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // Whole frames, with a few of the actors: the clocks, the level scripts, the five groups, the players' keys and cameras, and what is put in order.
+        void RunWorldFrames(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            constexpr uint32_t kLights = 0x837D4944, kOthers = 0x837C55F8, kLoads = 0x837BEB68, kPurges = 0x837A9134; // -31876:22008, -31876:-5272, -31877:-28364
+            ScriptObject* const info = Native::Steps::WorldInfo(m_engine);
+            ScriptObject* const player = Native::FirstPlayer(m_machine, m_engine);
+            std::vector<ScriptObject*> all;
+            for (const Native::Level& level : m_levels)
+                for (ScriptObject* const actor : level.with_tick)
+                    if (actor && actor->type && m_to_guest.contains(actor))
+                        all.push_back(actor);
+            if (!player || all.empty())
+                return;
+            ScriptObject* const who = Native::Field<ScriptObject*>(m_machine, *player, u"PlayerReplicationInfo");
+            const uint32_t world = Read32(0x837AA1FC);
+            const bool ticked = Read32(world + 328) != 0;
+            uint32_t good = 0, bad = 0, left = 0, waited = 0;
+            std::map<std::string, uint32_t> reasons;
+            for (uint32_t round = g_from; round < g_from + m_rounds; round++)
+            {
+                m_shown = bad >= 3 ? m_show : 0, g_running = "world-frames", g_arena = kArena;
+                m_random.seed(round);
+                std::vector<Put> puts;
+                const auto set = [&](ScriptObject& o, const char16_t* name) {
+                    const ObjectVariable& v = Native::VariableOf(m_machine, *o.type, name);
+                    puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                    return puts.back().value->data;
+                };
+                std::vector<ScriptObject*> some = all;
+                std::shuffle(some.begin(), some.end(), m_random);
+                if (Pick(6))
+                    some.resize(std::min<size_t>(some.size(), 1 + Pick(8)));
+                if (Pick(2) && std::ranges::find(some, player) == some.end())
+                    some.push_back(player);
+                if (Pick(3))
+                    As<ScriptObject*>(set(*player, u"m_BrainWrapper")) = nullptr; // the rest of a frame, without the thoughts of a character
+                for (ScriptObject* const actor : some)
+                {
+                    if (Pick(4) == 0)
+                        As<uint8_t>(set(*actor, u"TickGroup")) = uint8_t(Pick(5));
+                    if (Pick(8) == 0)
+                        As<bool>(set(*actor, u"bAlwaysTick")) = true;
+                }
+                const float now = Native::Field<float>(m_machine, *info, u"TimeSeconds"), real = Native::Field<float>(m_machine, *info, u"RealTimeSeconds");
+                const bool waits = Pick(4) == 0 && who;
+                if (waits)
+                    As<ScriptObject*>(set(*info, u"Pauser")) = who, As<float>(set(*info, u"PauseDelay")) = now - 1.0f;
+                if (Pick(3) == 0)
+                    As<float>(set(*info, u"RealTimeToUnPause")) = real + float(Pick(3)) - 1.0f;
+                float dilation = Native::Field<float>(m_machine, *info, u"TimeDilation");
+                if (Pick(3) == 0)
+                    As<float>(set(*info, u"TimeDilation")) = dilation = 0.25f * float(Pick(9));
+                const bool with_players = Pick(10) == 0;
+                if (with_players)
+                    As<bool>(set(*info, u"bPlayersOnlyPending")) = true;
+                const float seconds = Pick(10) ? 0.001f * float(1 + Pick(60)) : float(Pick(3)) * 0.3f;
+                const bool with_graphs = Pick(2) != 0, asked = Pick(8) == 0, loads = Pick(8) == 0;
+                const float unclean = Pick(4) ? float(Pick(30)) : 1000.0f;
+                const uint32_t frames = with_players ? 1 : 1 + Pick(3), seen = std::min(Read32(kLights + 20), uint32_t(Pick(50)));
+                waited += waits;
+                for (ScriptObject* const mesh : m_live[m_program.Find(u"Engine.SkeletalMeshComponent")]) // PhysX and Jolt are a rounding apart far from the middle of the world, as for `frame:`
+                    if (mesh && Native::Field<ScriptObject*>(m_machine, *m_machine.Use(mesh), u"PhysicsAssetInstance") && Native::Field<float>(m_machine, *mesh, u"PhysicsWeight") > 0.0f)
+                    {
+                        m_led[mesh] = 5e-3f, m_led_time = 0.25f * std::clamp(seconds * dilation, 0.0005f, 0.4f);
+                        for (ScriptObject* const place : m_live[m_program.Find(u"SHGame.SHSocketRTimeData")])
+                            m_led[place] = 5e-3f;
+                    }
+                std::vector<int> cleaned;
+                const auto native = [&] {
+                    PutNatively(puts);
+                    for (Native::Level& level : m_engine.levels)
+                        level.with_tick.clear();
+                    m_engine.levels[0].with_tick = some;
+                    if (!with_graphs)
+                        m_engine.levels[0].graphs.clear();
+                    m_engine.ticked = ticked, m_engine.tick_group = 4, m_engine.areas_wait = int32_t(Read32(world + 668));
+                    m_engine.light_environments.clear(), m_engine.light_environments_seen = int32_t(seen);
+                    for (uint32_t i = 0; i < Read32(kLights + 12); i++)
+                        m_engine.light_environments.push_back(ObjectFrom(Read32(kLights + 8) + 4 * i));
+                    m_engine.unclean = unclean, m_engine.clear_up = asked;
+                    m_engine.loads = [&] { return loads; };
+                    m_engine.clean = [&](bool whole) { cleaned.push_back(whole); };
+                    m_engine.move_bodies = [](float) {};
+                    for (uint32_t i = 0; i < frames; i++)
+                        Native::TickWorld(m_machine, m_engine, seconds);
+                };
+                const auto original = [&]() -> uint32_t {
+                    PutInOriginal(puts);
+                    for (uint32_t k = 0; k < Read32(world + 72); k++)
+                        Write32(Read32(Read32(world + 68) + 4 * k) + 588, 0);
+                    const uint32_t level = Read32(Read32(world + 68)), list = Allocate(uint32_t(4 * some.size()) + 256);
+                    Write32(level + 584, list), Write32(level + 588, uint32_t(some.size())), Write32(level + 592, uint32_t(some.size()) + 64);
+                    for (size_t k = 0; k < some.size(); k++)
+                        Write32(list + uint32_t(4 * k), m_to_guest.at(some[k]));
+                    if (!with_graphs)
+                        Write32(Read32(world + 88) + 164, 0);
+                    const uint32_t others = Allocate(256); // without the platform's services
+                    uint32_t count = 0;
+                    for (uint32_t i = 0; i < Read32(kOthers + 4); i++)
+                        if (const uint32_t one = Read32(Read32(kOthers) + 4 * i), turn = Read32(Read32(one) + 4); turn != 0x829E65D8 && turn != 0x829E2CD8)
+                            Write32(others + 4 * count++, one);
+                    Write32(kOthers, others), Write32(kOthers + 4, count);
+                    Write32(kLights + 20, seen);
+                    Write32(world + 400, std::bit_cast<uint32_t>(unclean)), Write32(world + 404, asked), Write32(world + 408, 0);
+                    Write32(kLoads + 4, loads), Write32(kPurges, 0);
+                    g_cleaned.clear(), g_frame_only = true;
+                    const struct Ended { ~Ended() { g_frame_only = false; } } ended;
+                    for (uint32_t i = 0; i < frames; i++)
+                    {
+                        PPCContext& ctx = NewContext();
+                        ctx.r3.u64 = world, ctx.r4.u64 = 2, ctx.f1.f64 = double(seconds);
+                        if (const uint32_t code = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x8260B890)))
+                            return code;
+                    }
+                    return 0;
+                };
+                std::string why;
+                const int outcome = Both("world-frames", "round " + std::to_string(round) + ", " + std::to_string(some.size()) + " actors", *info, round, why, native, original, [&](const Check&, const Differ& differ) {
+                    const auto same = [&](const char* what, uint32_t theirs, uint32_t ours) {
+                        if (theirs != ours)
+                            differ(what, std::to_string(theirs), std::to_string(ours));
+                    };
+                    same("whose turn it is", Read32(world + 328), m_engine.ticked), same("the areas' time", Read32(world + 668), uint32_t(m_engine.areas_wait));
+                    same("since it was cleaned", Read32(world + 400), std::bit_cast<uint32_t>(m_engine.unclean)), same("whether to clean", Read32(world + 404), m_engine.clear_up);
+                    same("light environments", Read32(kLights + 12), uint32_t(m_engine.light_environments.size())), same("those that looked", Read32(kLights + 20), uint32_t(m_engine.light_environments_seen));
+                    same("how often it was cleaned", uint32_t(g_cleaned.size()), uint32_t(cleaned.size()));
+                    for (size_t i = 0; i < std::min(g_cleaned.size(), cleaned.size()); i++)
+                        same("whether all of it", g_cleaned[i] != 0, uint32_t(cleaned[i]));
+                });
+                m_led.clear(), m_engine.effects_to_show.clear();
+                m_engine.areas_wait = 0, m_engine.ticked = ticked, m_engine.unclean = 0, m_engine.clear_up = false, m_engine.loads = {}, m_engine.clean = {}, m_engine.move_bodies = {};
+                m_engine.light_environments.clear(), m_engine.light_environments_seen = 0;
+                m_engine.ticking = m_engine.ticked_late = false, m_engine.tick_group = 0, m_engine.made_meanwhile.clear();
+                m_engine.levels = m_levels;
+                for (auto& later : m_engine.later)
+                    later = {};
+                good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                if (outcome < 0)
+                    reasons[why]++;
+            }
+            if (m_list)
+                std::printf("world-frames: %zu actors, %u waited\n", all.size(), waited);
+            Report("world-frames", good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        // The turns of a few kinds of actors that are seldom in a frame (functions 456 and 380), and how the components of some are renewed (function 792).
+        void RunSeldomTurns(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            ScriptObject* const info = Native::Steps::WorldInfo(m_engine);
+            const auto all_of = [&](const char16_t* cls) {
+                std::vector<ScriptObject*> all;
+                for (ScriptObject* const o : m_live[m_program.Find(cls)])
+                    if (o && o->type && m_to_guest.contains(o) && !o->is_template && !o->pending_kill)
+                        all.push_back(o);
+                return all;
+            };
+            const std::vector<ScriptObject*> decals = all_of(u"Engine.DecalComponent"), sounds = all_of(u"Engine.AudioComponent"), meshes = all_of(u"Engine.SkeletalMeshComponent"), everybody = all_of(u"Engine.Actor"), pawns = all_of(u"Engine.Pawn");
+            const auto any = [&](const std::vector<ScriptObject*>& all) { return all.empty() ? nullptr : all[Pick(uint32_t(all.size()))]; };
+            for (const auto& [cls, renews] : { std::pair{ u"SHGame.SHPawnFootStepsManager", false }, { u"Engine.FluidSurfaceActor", false }, { u"OurGameFramework.EmitterSound", false }, { u"SHGame.PlayerSkeletalMeshActor", false },
+                                               { u"Engine.AmbientSound", true }, { u"Engine.ReverbVolume", true }, { u"Engine.PostProcessVolume", true }, { u"Engine.NavigationPoint", true }, { u"Engine.StaticLightCollectionActor", true }, { u"Engine.Terrain", true } })
+            {
+                const std::vector<ScriptObject*> selves = all_of(cls);
+                if (selves.empty())
+                    continue;
+                const std::string which = Plain(cls);
+                const bool whole = which.ends_with("EmitterSound") || which.ends_with("PlayerSkeletalMeshActor"); // the whole turn is one of their own (function 380)
+                const std::string title = (renews ? "components of " : whole ? "turn of " : "special turn of ") + which;
+                uint32_t good = 0, bad = 0, left = 0;
+                std::map<std::string, uint32_t> reasons;
+                for (uint32_t round = g_from; round < g_from + m_rounds; round++)
+                {
+                    m_shown = bad >= 3 ? m_show : 0, g_running = title, g_arena = kArena;
+                    m_random.seed(round);
+                    ScriptObject& self = *any(selves);
+                    std::vector<Put> puts;
+                    const auto set = [&](ScriptObject& o, const char16_t* name) {
+                        const ObjectVariable& v = Native::VariableOf(m_machine, *o.type, name);
+                        puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                        return puts.back().value->data;
+                    };
+                    const auto flag = [&](ScriptObject& o, const char16_t* name, uint32_t one_in) { As<bool>(set(o, name)) = Pick(one_in) == 0; };
+                    const auto number = [&](ScriptObject& o, const char16_t* name, float to) { As<float>(set(o, name)) = to; };
+                    const auto length = [&](const char16_t* name, int32_t count) -> std::pair<const ObjectVariable&, ScriptArray&> {
+                        const ObjectVariable& v = Native::VariableOf(m_machine, *self.type, name);
+                        ScriptArray& a = As<ScriptArray>(set(self, name));
+                        if (count)
+                            Native::InsertInArray(*v.element, a, 0, count);
+                        return { *v.element, a };
+                    };
+                    const float now = 10.0f + float(Pick(1000)) * 0.01f, seconds = float(1 + Pick(60)) * 0.01f;
+                    number(*info, u"TimeSeconds", now);
+                    if (which.ends_with("FootStepsManager"))
+                    {
+                        const auto [of_wet, wet] = length(u"m_WetPawns", int32_t(Pick(4)));
+                        for (int32_t i = 0; i < wet.count; i++)
+                            reinterpret_cast<ScriptObject**>(wet.data)[i] = Pick(3) ? any(pawns) : nullptr;
+                        const auto [of_steps, steps] = length(u"m_FootStepRecords", int32_t(Pick(5)));
+                        for (int32_t i = 0; i < steps.count; i++)
+                        {
+                            const Native::Members one(m_machine, *of_steps.structure, steps.data + size_t(i) * of_steps.element_size);
+                            one.Get<int32_t>(u"m_Steps") = int32_t(Pick(13)), one.Get<ScriptObject*>(u"m_Mesh") = Pick(4) ? any(meshes) : nullptr;
+                        }
+                        const auto [of_splashes, splashes] = length(u"m_Splashes", decals.empty() ? 0 : int32_t(Pick(4)));
+                        for (int32_t i = 0; i < splashes.count; i++)
+                        {
+                            const Native::Members one(m_machine, *of_splashes.structure, splashes.data + size_t(i) * of_splashes.element_size);
+                            const uint32_t from = Pick(uint32_t(decals.size()));
+                            ScriptObject& mark = *decals[(from + size_t(i)) % decals.size()];
+                            const bool puddle = Pick(3) == 0;
+                            one.Get<int32_t>(u"m_Flags") = int32_t(Pick(2) * 2 + puddle), one.Get<ScriptObject*>(u"m_Decal") = puddle && Pick(4) == 0 ? nullptr : &mark, one.Get<float>(u"m_RemainingTime") = float(Pick(40)) * 0.02f;
+                            number(mark, u"LastRenderTime", now - float(Pick(50)) * 0.1f);
+                        }
+                        const auto [of_sounds, playing] = length(u"m_Sounds", sounds.empty() ? 0 : int32_t(Pick(4)));
+                        const uint32_t first = sounds.empty() ? 0 : Pick(uint32_t(sounds.size()));
+                        std::vector<ScriptObject*> own;
+                        for (int32_t i = 0; i < playing.count; i++)
+                        {
+                            ScriptObject* const sound = sounds[(first + size_t(i)) % sounds.size()];
+                            reinterpret_cast<ScriptObject**>(playing.data)[i] = sound;
+                            flag(*sound, u"bFinished", 2);
+                            if (Pick(4))
+                                own.push_back(sound), As<ScriptObject*>(set(*sound, u"Owner")) = &self, As<bool>(set(*sound, u"bAttached")) = false;
+                        }
+                        const auto [of_parts, parts] = length(u"Components", int32_t(own.size()));
+                        std::copy(own.begin(), own.end(), reinterpret_cast<ScriptObject**>(parts.data));
+                    }
+                    else if (which.ends_with("FluidSurfaceActor"))
+                    {
+                        const auto [of_touching, touching] = length(u"Touching", int32_t(Pick(6)));
+                        for (int32_t i = 0; i < touching.count; i++)
+                            if (ScriptObject* const o = reinterpret_cast<ScriptObject**>(touching.data)[i] = Pick(8) ? any(everybody) : nullptr)
+                            {
+                                As<bool>(set(*o, u"bAllowFluidSurfaceInteraction")) = Pick(5) != 0;
+                                if (Pick(6))
+                                    As<Native::Vector>(set(*o, u"Velocity")) = { float(Pick(300)) - 150.0f, float(Pick(300)) - 150.0f, float(Pick(3)) };
+                            }
+                    }
+                    else if (which.ends_with("EmitterSound"))
+                    {
+                        flag(self, u"bEmitterSoundON", 1 + Pick(2)), flag(self, u"bRestartParticle", 3), flag(self, u"bSoundPlaying", 2);
+                        number(self, u"LoopInterval", Pick(2) ? float(Pick(20)) * 0.1f : 0.0f), number(self, u"CurrentTime", float(Pick(30)) * 0.02f), As<uint8_t>(set(self, u"LoopType")) = uint8_t(Pick(4));
+                        if (ScriptObject* const sound = Native::Field<ScriptObject*>(m_machine, self, u"Sound"))
+                            flag(*sound, u"bFinished", 2), flag(*sound, u"bWasPlaying", 2);
+                    }
+                    else if (which.ends_with("PlayerSkeletalMeshActor"))
+                    {
+                        As<bool>(set(self, u"bActive")) = Pick(6) != 0;
+                        for (const char16_t* const name : { u"bCopyLocationToPlayer", u"bCopyRotationToPlayer", u"bUseDynamicLightEnvironmentSwitch", u"bUserEvironmentSettings" })
+                            flag(self, name, 2);
+                        As<Native::Rotator>(set(self, u"Rotation")) = { 0, int32_t(Pick(65536)), 0 };
+                    }
+                    else if (which.ends_with("AmbientSound"))
+                    {
+                        flag(self, u"bAutoPlay", 2);
+                        if (ScriptObject* const sound = Native::Field<ScriptObject*>(m_machine, self, u"AudioComponent"))
+                            flag(*sound, u"bWasPlaying", 2);
+                    }
+                    else if (which.ends_with("Volume")) // in any order, or not at all
+                    {
+                        std::vector<ScriptObject*> order = selves;
+                        std::shuffle(order.begin(), order.end(), m_random);
+                        const size_t known = Pick(uint32_t(order.size() + 1));
+                        std::vector<float> all;
+                        for (size_t i = 0; i < order.size(); i++)
+                            all.push_back(float(Pick(5)));
+                        std::sort(all.begin(), all.begin() + ptrdiff_t(known), std::greater{});
+                        for (size_t i = 0; i < order.size(); i++)
+                            number(*order[i], u"Priority", all[i]), As<ScriptObject*>(set(*order[i], u"NextLowerPriorityVolume")) = i + 1 < known ? order[i + 1] : nullptr;
+                        As<ScriptObject*>(set(*info, which == "Engine.ReverbVolume" ? u"HighestPriorityReverbVolume" : u"HighestPriorityPostProcessVolume")) = known ? order[0] : nullptr;
+                    }
+                    if (renews)
+                        for (const char16_t* const name : { u"Components", u"TerrainComponents" })
+                            if (self.type->by_name.contains({ m_world.Names().Index(name), 0 }))
+                            {
+                                const ScriptArray& parts = Native::Field<ScriptArray>(m_machine, self, name);
+                                for (int32_t i = 0; i < parts.count; i++)
+                                    if (ScriptObject* const part = reinterpret_cast<ScriptObject**>(parts.data)[i]; part && Native::Field<bool>(m_machine, *part, u"bAttached") && Pick(3) == 0)
+                                        As<bool>(set(*part, u"bNeedsUpdateTransform")) = true;
+                            }
+
+                    const auto native = [&] {
+                        PutNatively(puts);
+                        m_engine.water_pushes.clear();
+                        if (renews)
+                            Native::UpdateActorComponents(m_machine, m_engine, self);
+                        else if (whole)
+                            Native::TickActor(m_machine, m_engine, self, seconds);
+                        else
+                            Native::TickSpecial(m_machine, m_engine, self, seconds);
+                    };
+                    g_pushes.clear();
+                    const auto original = [&]() -> uint32_t {
+                        PutInOriginal(puts);
+                        for (const Put& p : puts) // the original makes these shorter, so they must be its own
+                            if (p.object == &self && p.variable->type == VariableType::Array)
+                            {
+                                const uint32_t at = m_to_guest.at(&self) + Guest(*p.variable).offset, from = Read32(at), count = Read32(at + 4), size = Guest(*p.variable->element).element_size;
+                                if (!count)
+                                    continue;
+                                Write32(at, 0), Write32(at + 8, count);
+                                PPCContext& ctx = NewContext();
+                                ctx.r3.u64 = at, ctx.r4.u64 = count, ctx.r5.u64 = size;
+                                if (const uint32_t code = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x8230EDA0)))
+                                    return code;
+                                std::memcpy(GuestMemory::Base() + Read32(at), GuestMemory::Base() + from, size_t(count) * size);
+                            }
+                        PPCContext& ctx = NewContext();
+                        const uint32_t at = m_to_guest.at(&self);
+                        ctx.r3.u64 = at, ctx.f1.f64 = double(seconds), ctx.r4.u64 = 0, ctx.r5.u64 = renews ? 0 : 2;
+                        g_note_pushes = true;
+                        const struct Ended { ~Ended() { g_note_pushes = false; } } ended;
+                        return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(at) + (renews ? 792 : whole ? 380 : 456))));
+                    };
+                    std::string why;
+                    const int outcome = Both(title.c_str(), "round " + std::to_string(round), self, round, why, native, original, [&](const Check&, const Differ& differ) {
+                        if (g_pushes.size() != m_engine.water_pushes.size())
+                            differ("how many make waves", std::to_string(g_pushes.size()), std::to_string(m_engine.water_pushes.size()));
+                        for (size_t i = 0; i < std::min(g_pushes.size(), m_engine.water_pushes.size()); i++)
+                        {
+                            const auto& ours = m_engine.water_pushes[i];
+                            const Pushed& theirs = g_pushes[i];
+                            if (theirs.water != m_to_guest.at(const_cast<ScriptObject*>(ours.water)) || theirs.place != ours.place || theirs.strength != ours.strength || theirs.radius != ours.radius || theirs.once != ours.once)
+                                differ("a wave", std::to_string(theirs.strength) + " " + std::to_string(theirs.radius), std::to_string(ours.strength) + " " + std::to_string(ours.radius));
+                        }
+                    });
+                    m_engine.water_pushes.clear(), m_engine.effects_to_show.clear();
+                    good += outcome == 1, bad += outcome == 0, left += outcome < 0;
+                    if (outcome < 0)
+                        reasons[why]++;
+                }
+                Report(title.c_str(), good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+            }
+        }

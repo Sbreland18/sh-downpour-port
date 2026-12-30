@@ -241,6 +241,6 @@ namespace Native
             }
         }
         if (flag(u"bForceGC"))
-            state.clear_up = true;
+            ClearUp(m, state);
     }
 }

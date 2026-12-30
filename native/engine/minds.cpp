@@ -733,6 +733,10 @@ namespace Native
             Field<ScriptObject*>(m, *call.self, u"m_Pawn") = call.Get<ScriptObject*>(2);
             Field<float>(m, *call.self, u"m_DeltaTime") = 0.0f;
         });
+        machine.Register(u"SHGame.SHAIGameSpecificBridge.SetDeltaTime", [](NativeCall& call) { // 82C68370
+            const float seconds = call.Get<float>(0);
+            Field<float>(call.machine, *call.self, u"m_DeltaTime") = seconds < 0.001f ? 0.001f : seconds < 0.2f ? seconds : 0.2f;
+        });
         machine.Register(u"SHGame.SHAIGameSpecificBridge.Deinitialize", [](NativeCall& call) { // 82C68350
             ScriptMachine& m = call.machine;
             Field<bool>(m, *call.self, u"m_Initialized") = false;
@@ -749,6 +753,12 @@ namespace Native
             JoinMind(m, services, &mind);
             JoinMind(m, brain, &mind);
             Field<uint8_t>(m, mind, u"m_Status") = kBegins;
+        });
+        machine.Register(u"OurGameAI.AIBrainWrapper.Process", [&state](NativeCall& call) { // 824594F8, function 328
+            if (Is(call.machine, *call.self, u"SHGameAI.SHAIManager"))
+                Think(call.machine, state, *call.self);
+            else
+                TickMind(call.machine, state, *call.self);
         });
         machine.Register(u"OurGameAI.AIBrainWrapper.Activate", [&state](NativeCall& call) { // 82A75C48
             ScriptMachine& m = call.machine;

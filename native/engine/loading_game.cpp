@@ -190,7 +190,7 @@ namespace Native
         EngineState::SavedGames& saved = state.saved;
         if (Field<bool>(m, manager, u"LoadInProgress") || !saved.fetch || Field<bool>(m, manager, u"SaveInProgress"))
             return false;
-        state.clear_up = true;
+        ClearUp(m, state);
         ScriptObject& details = Needed(DetailsOf(m, manager, name)); // without them the original reads their name at address 120
         Field<int32_t>(m, Needed(GameOf(m, state)), u"TownTravel") = 0;
         ForgetThings(m, Needed(m.Use(state.saves)));
@@ -275,7 +275,7 @@ namespace Native
         saved.levels.reset(), saved.game.reset();
         saved.returned.clear(), saved.areas.clear();
         ForgetThings(m, Needed(m.Use(state.saves)));
-        state.clear_up = true;
+        ClearUp(m, state);
         Field<bool>(m, manager, u"LoadInProgress") = false;
     }
 
@@ -305,7 +305,7 @@ namespace Native
             return;
 
         // The map that all levels belong to begins anew, as if the chapter had been chosen from which the first of them is
-        state.levels_change = true;
+        state.areas_wait = 1;
         Field<bool>(m, *WorldInfo(state), u"bRequestedBlockOnAsyncLoading") = false;
         ScriptObject& saves = Needed(m.Use(state.saves));
         ForgetGone(m, saves), ForgetThings(m, saves);
@@ -315,7 +315,7 @@ namespace Native
         saved.changes_map = true;
         saved.go_to(u"SHSuper?chapter=" + NameText(m, InList(m, manager, u"StreamingLevels", wanted, 0).Get<ScriptName>(u"LevelName")));
         saved.changes_map = false;
-        state.clear_up = true;
+        ClearUp(m, state);
         for (ScriptObject* const area : ActorsOf(m, state, u"Engine.LevelStreamingVolume"))
             Field<bool>(m, *area, u"bDisabled") = true;
         saved.asks_for_levels_in = 1;
@@ -366,7 +366,7 @@ namespace Native
                     continue;
                 if (!loaded)
                 {
-                    loaded = true, state.levels_change = true;
+                    loaded = true, state.areas_wait = 1;
                     return false;
                 }
                 if (!entry.Get<bool>(u"bShouldBeVisible"))
@@ -376,7 +376,7 @@ namespace Native
                     ready = ready && visible;
                     continue;
                 }
-                shows = true, state.levels_change = true, ready = false;
+                shows = true, state.areas_wait = 1, ready = false;
                 if (const ScriptObject* const level = Field<ScriptObject*>(m, one, u"LoadedLevel"))
                     state.levels_to_show.insert(level);
             }
@@ -443,7 +443,7 @@ namespace Native
         if (things && !IsInMainMenu(m, state))
             KeepThings(m, state, *manager, package);
         if (things || values)
-            state.clear_up = true;
+            ClearUp(m, state);
         ForgetThingsOf(m, state, package); // 82C612D8
     }
 

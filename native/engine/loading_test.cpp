@@ -53,7 +53,7 @@ namespace
         cls("Pawn", actor, "one: Controller"), cls("LevelStreamingVolume", actor, "flag: bDisabled");
         cls("PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player ProfileSettings");
         cls("LevelStreaming", root, "name: PackageName one: LoadedLevel flag: bShouldBeVisible bShouldBeLoaded bIsVisible bHasBeenAddedToWorld bHasUnloadRequestPending");
-        cls("GameEngine", root, "things: GamePlayers URL: LastURL names: LevelsToLoadForPendingMapChange things: LoadedLevelsForPendingMapChange text: PendingMapChangeFailureDescription flag: bShouldCommitPendingMapChange");
+        cls("GameEngine", root, "real: TimeBetweenPurgingPendingKillObjects things: GamePlayers URL: LastURL names: LevelsToLoadForPendingMapChange things: LoadedLevelsForPendingMapChange text: PendingMapChangeFailureDescription flag: bShouldCommitPendingMapChange");
         cls("LocalPlayer", root, "one: Actor whole: ControllerId");
         words.Structure("SeqOpOutputLink", "flag: bHasImpulse bDisabled"), words.Structure("SeqVarLink", "things: LinkedVariables");
         const int32_t op = cls("SequenceOp", root, "list-SeqOpOutputLink: OutputLinks list-SeqVarLink: VariableLinks"), variable = cls("SequenceVariable", root, "");
@@ -461,11 +461,11 @@ namespace
             clear(*manager, u"StreamingLevels"), take(whole_game);
             bool then = false;
             state.saved.go_to = [&](const std::u16string& where) { maps.push_back(where), then = state.saved.changes_map; };
-            yes(*info, u"bRequestedBlockOnAsyncLoading") = true, state.levels_change = false, state.game_was_loaded = false, yes(old, u"bShouldBeLoaded") = true, yes(old, u"bShouldBeVisible") = true;
+            yes(*info, u"bRequestedBlockOnAsyncLoading") = true, state.areas_wait = 0, state.game_was_loaded = false, yes(old, u"bShouldBeLoaded") = true, yes(old, u"bShouldBeVisible") = true;
             yes(*engine, u"bShouldCommitPendingMapChange") = true, text(*engine, u"PendingMapChangeFailureDescription") = u"x", put(of(*engine), u"LevelsToLoadForPendingMapChange", name(u"x")), put(of(*info), u"PreparingLevelNames", name(u"x")), yes(main, u"bShouldBeLoaded") = true;
             state.saved.asks_for_levels_in = 0, switched.clear(), heard = 0;
             TickLoading(machine, state);
-            Expect(maps == std::vector<std::u16string>{ u"SHSuper?chapter=Town" } && then && !state.saved.changes_map && state.levels_change && state.game_was_loaded && !yes(*info, u"bRequestedBlockOnAsyncLoading"), "the map comes back as if the first level had been chosen");
+            Expect(maps == std::vector<std::u16string>{ u"SHSuper?chapter=Town" } && then && !state.saved.changes_map && state.areas_wait == 1 && state.game_was_loaded && !yes(*info, u"bRequestedBlockOnAsyncLoading"), "the map comes back as if the first level had been chosen");
             Expect(!yes(old, u"bShouldBeLoaded") && !yes(old, u"bShouldBeVisible") && yes(main, u"bShouldBeLoaded") && yes(town, u"bShouldBeLoaded") && yes(town, u"bShouldBeVisible") && yes(lake, u"bShouldBeLoaded") && !yes(lake, u"bShouldBeVisible"), "with the levels of that time and no others");
             Expect(!yes(*engine, u"bShouldCommitPendingMapChange") && text(*engine, u"PendingMapChangeFailureDescription").empty() && list(*engine, u"LevelsToLoadForPendingMapChange").count == 0 && list(*info, u"PreparingLevelNames").count == 0, "whatever else was prepared");
             Expect(yes(area, u"bDisabled") && yes(second, u"bDisabled") && state.saved.areas.size() == 2 && state.saved.game && !state.saved.levels, "meanwhile no area asks for levels");
@@ -486,14 +486,14 @@ namespace
 
             // Whether the levels are there
             const auto want = [&](const char16_t* called, bool visible) { const Members one = more(of(*manager), u"StreamingLevels"); one.Get<ScriptName>(u"LevelName") = name(called), one.Get<bool>(u"bShouldBeLoaded") = true, one.Get<bool>(u"bShouldBeVisible") = visible; };
-            const auto there = [&] { return state.levels_change = false, LevelsAreThere(machine, state, *manager); };
+            const auto there = [&] { return state.areas_wait = 0, LevelsAreThere(machine, state, *manager); };
             want(u"Lake", true), in(lake, u"LoadedLevel") = &tree;
-            Expect(!there() && yes(lake, u"bShouldBeVisible") && state.levels_change && state.levels_to_show.contains(&tree), "a level that somebody has hidden is asked for again");
-            Expect(!there() && !state.levels_change, "and waited for");
+            Expect(!there() && yes(lake, u"bShouldBeVisible") && state.areas_wait == 1 && state.levels_to_show.contains(&tree), "a level that somebody has hidden is asked for again");
+            Expect(!there() && !state.areas_wait, "and waited for");
             yes(lake, u"bIsVisible") = true;
             Expect(there(), "until it can be seen");
             yes(lake, u"bShouldBeLoaded") = false;
-            Expect(!there() && yes(lake, u"bShouldBeLoaded") && state.levels_change && there(), "the same if it is not even wanted");
+            Expect(!there() && yes(lake, u"bShouldBeLoaded") && state.areas_wait == 1 && there(), "the same if it is not even wanted");
             // Giving up
             state.saved.levels.emplace(), state.saved.game.emplace(), state.saved.areas = { u"x" }, state.saved.returned = { { name(u"Town"), 1 } }, state.clear_up = false, yes(*manager, u"LoadInProgress") = true;
             StopLoading(machine, state, *manager);

@@ -75,6 +75,9 @@
 #include "interface_films.h"
 #include "books.h"
 #include "screen_clouds.h"
+#include "level_areas.h"
+#include "world_frame.h"
+#include "volumes.h"
 #include "sign_in.h"
 #include "small_steps.h"
 #include "interface_screens.h"
@@ -385,6 +388,51 @@ PPC_FUNC(sub_82B647A0)
     for (uint32_t i = 0; i < Read32(address + 44); i++)
         g_asked.map.push_back(TextAt(Read32(address + 40) + 12 * i));
     ctx.r3.u64 = 1;
+}
+// A whole frame of the world without what the port does in its own way: solid bodies, and removing what nobody needs
+namespace
+{
+    bool g_frame_only = false;
+    std::vector<uint32_t> g_cleaned;
+}
+#define ONLY_OUTSIDE_FRAMES(NAME, INSTEAD) \
+    extern "C" void __imp__##NAME(PPCContext& ctx, uint8_t* base); \
+    PPC_FUNC(NAME) \
+    { \
+        if (g_frame_only) \
+        { \
+            INSTEAD; \
+        } \
+        else \
+            __imp__##NAME(ctx, base); \
+    }
+ONLY_OUTSIDE_FRAMES(sub_827A5970, )
+ONLY_OUTSIDE_FRAMES(sub_827A7C30, )
+ONLY_OUTSIDE_FRAMES(sub_827A7E38, )
+ONLY_OUTSIDE_FRAMES(sub_827A7DD0, )
+ONLY_OUTSIDE_FRAMES(sub_827A6ED0, )
+ONLY_OUTSIDE_FRAMES(sub_82378350, )
+ONLY_OUTSIDE_FRAMES(sub_823788C8, g_cleaned.push_back(ctx.r4.u32))
+// What strikes the surface of water
+namespace
+{
+    struct Pushed
+    {
+        uint32_t water;
+        Native::Vector place;
+        float strength, radius;
+        bool once;
+    };
+    bool g_note_pushes = false;
+    std::vector<Pushed> g_pushes;
+}
+extern "C" void __imp__sub_828F17D0(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_828F17D0)
+{
+    if (!g_note_pushes)
+        return __imp__sub_828F17D0(ctx, base);
+    const auto real = [](uint64_t bits) { return std::bit_cast<float>(uint32_t(bits)); };
+    g_pushes.push_back({ ctx.r3.u32, { real(ctx.r4.u64 >> 32), real(ctx.r4.u64), real(ctx.r5.u64 >> 32) }, float(ctx.f1.f64), float(ctx.f2.f64), ctx.r8.u32 != 0 });
 }
 PPC_FUNC(sub_827640A8)
 {
@@ -750,6 +798,12 @@ namespace
                 RunClouds(functions, compared, untested, wrong, runs, abandoned, missing), RunTexts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "sign-in") && mine())
                 RunSignIn(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "areas") && mine())
+                RunAreas(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "world-frames")
+                RunWorldFrames(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "seldom-turns") && mine())
+                RunSeldomTurns(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "highlights") && mine())
                 RunHighlights(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "books") && mine())
@@ -1000,7 +1054,7 @@ namespace
             m_engine.animations = ObjectFrom(0x837ABC54);                                         // 82C36534: lwz r11,-17324(r9)
             m_engine.impacts = ObjectFrom(0x837AB7E0), m_engine.noises = ObjectFrom(0x837AC114), m_engine.blows = ObjectFrom(0x837AB52C), m_engine.surfaces = ObjectFrom(0x837ABC4C);  // 82B67440: lwz r3,-18464(r11), 82B67458: lwz r3,-16108(r11)
             if (const uint32_t world = Read32(kWorld))
-                m_engine.lines = ObjectFrom(world + 352); // 82B95904: lwz r3,352(r11)
+                m_engine.lines = ObjectFrom(world + 352), m_engine.brief_lines = ObjectFrom(world + 348); // 82B95904: lwz r3,352(r11)
             m_engine.transient = ObjectFrom(0x837A9130); // 82D02B58: lwz r4,-28368(r6)
             if (const uint32_t client = Read32(Read32(kEngine) + 1116))
                 m_engine.audio = ObjectFrom(client + 220);
@@ -1346,6 +1400,18 @@ namespace
                                 corners.push_back({ number(first + 12 * k), number(first + 12 * k + 4), number(first + 12 * k + 8) });
                         }
                     }
+            for (const auto& [guest, native] : m_to_native)
+                if (GuestPath(Read32(guest + 52)) == u"Engine.Model" && Read32(guest + 68)) // its nodes at 64, 64 bytes each
+                {
+                    Native::BrushTree& tree = m_engine.walls[native];
+                    tree.outside_is_free = Read32(guest + 988) != 0;
+                    for (uint32_t i = 0; i < Read32(guest + 68); i++)
+                    {
+                        const uint32_t node = Read32(guest + 64) + 64 * i;
+                        tree.nodes.push_back({ { number(node), number(node + 4), number(node + 8) }, number(node + 12), int32_t(Read32(node + 40)), int32_t(Read32(node + 36)),
+                                               GuestMemory::Base()[node + 54] != 0 && (GuestMemory::Base()[node + 55] & 0x21) == 0 });
+                    }
+                }
             FillGrounds();
             m_engine.scene = Read32(Read32(kWorld) + 64);
             PlantTree();
@@ -6321,6 +6387,7 @@ namespace
 #include "puzzles_parity.inl"
 #include "clouds_parity.inl"
 #include "sign_in_parity.inl"
+#include "frame_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
         void RunLights(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
@@ -10776,6 +10843,10 @@ namespace
                         if (!graph.type)
                             continue;
                         const std::string cls = (film ? "film as " : alone ? "step " : "steps from ") + Plain(m_program.Path(op->type->id));
+                        m_engine.heard.clear();
+                        m_engine.unclean = std::bit_cast<float>(Read32(Read32(kWorld) + 400));
+                        if (cls.find("SeqAct_Chapter") != std::string::npos) // some of what is heard goes on on the way to another chapter
+                            HearAsOriginal();
                         Count& c = classes[cls];
                         g_runs++;
                         m_shown = c.bad ? m_show : 0;
@@ -13710,6 +13781,7 @@ namespace
                             one = { Pick(of_menu ? 4 : 3), Pick(3) };
                     constexpr const char16_t* kPages[] = { u"Main", u"Tips", u"None" };
                     const auto native = [&] {
+                        m_engine.unclean = std::bit_cast<float>(Read32(Read32(kWorld) + 400));
                         m_engine.cameras.clear();
                         m_machine.Use(op), m_machine.Use(graph), m_machine.Use(info);
                         PutNatively(puts);
@@ -13947,6 +14019,8 @@ namespace
                                 differ("how many saved games there were", std::format("{} {}", Read32(0x83790144), Read32(0x83790178)), std::format("{} {}", m_engine.saved.named, m_engine.saved.made));
                             if ((Read32(Read32(kWorldOfAll) + 404) != 0) != m_engine.clear_up)
                                 differ("whether what is not needed goes", std::to_string(Read32(Read32(kWorldOfAll) + 404)), std::to_string(m_engine.clear_up));
+                            if (Read32(Read32(kWorldOfAll) + 400) != std::bit_cast<uint32_t>(m_engine.unclean))
+                                differ("how long it was not done", std::to_string(std::bit_cast<float>(Read32(Read32(kWorldOfAll) + 400))), std::to_string(m_engine.unclean));
                             if (g_asked.silent != own_silence)
                                 differ("whether all is silent", std::to_string(g_asked.silent), std::to_string(own_silence));
                         }

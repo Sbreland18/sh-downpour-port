@@ -40,6 +40,7 @@
 #include "text.h"
 #include "vector_math.h"
 #include "wounds.h"
+#include "volumes.h"
 
 #include <cmath>
 
@@ -171,7 +172,10 @@ namespace Native
             };
             chain(u"Engine.WorldInfo.AllControllers", u"ControllerList", u"NextController"); // 826BE210
             chain(u"Engine.WorldInfo.AllNavigationPoints", u"NavigationPointList", u"nextNavigationPoint"); // 826BD7B8
-            machine.Register(u"Engine.WorldInfo.ForceGarbageCollection", [&state](NativeCall&) { state.clear_up = true; }); // 825A8768
+            machine.Register(u"Engine.WorldInfo.ForceGarbageCollection", [&state](NativeCall& call) { // 825A8768
+                const bool all = call.Get<bool>(0);
+                ClearUp(call.machine, state, all);
+            });
             machine.Register(u"Engine.WorldInfo.AllPawns", [](NativeCall& call) { // 826BE4E8
                 const ScriptObject* cls = call.Get<ScriptObject*>(0);
                 const Vector center = call.Get<Vector>(2);
@@ -736,6 +740,14 @@ namespace Native
         t.Get<float>(u"TimerTimeDilation") = 1.0f;
     }
 
+    void ClearUp(ScriptMachine& machine, EngineState& state, bool all)
+    {
+        if (!state.engine)
+            throw ScriptError("clearing up without an engine");
+        state.unclean = Field<float>(machine, *state.engine, u"TimeBetweenPurgingPendingKillObjects") + 1.0f; // so it is due in the next frame
+        state.clear_up |= all;
+    }
+
     void RegisterEngineFunctions(ScriptMachine& machine, EngineState& state)
     {
         RegisterLoops(machine, state);
@@ -746,6 +758,7 @@ namespace Native
         RegisterCollision(machine, state);
         RegisterAttaching(machine, state);
         RegisterWorldChecks(machine, state);
+        RegisterVolumes(machine, state);
         RegisterPhysics(machine, state);
         RegisterMoves(machine, state);
         RegisterWaiting(machine);

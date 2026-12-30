@@ -308,8 +308,10 @@ int main()
             ScriptObject& bound = counted(u"OurGameAI.AICommandSimple");
             GiveCommand(machine, empty, &bound);
             const bool had = users(bound) == 1 && given() == &bound;
-            machine.Tell(mind, u"Terminate");
-            bool gone = life(mind) == 4;
+            life(mind) = 1, machine.Tell(mind, u"Terminate");
+            const bool early = life(mind) == 4 && life(does) == 2;
+            life(mind) = 2, machine.Tell(mind, u"Terminate");
+            bool gone = early && life(mind) == 4;
             for (ScriptObject* one : whole)
                 gone = gone && life(*one) == 4;
             Expect(gone && life(does) == 4 && life(did) == 4, "all parts of a mind end");
@@ -318,7 +320,11 @@ int main()
             Expect(life(old) == 2 && life(answered) == 1 && life(stick) == 2 && list(memory, u"m_DataStoreBackUp").count == 0, "what it asked for is refused, and all is forgotten");
             machine.Tell(mind, u"Deinitialize");
             Expect(!in(mind, u"m_Brain") && !in(mind, u"m_Services") && life(mind) == 0 && !in(brain, u"m_BrainWrapper") && !in(tactics, u"m_BrainWrapper") && !in(services, u"m_BrainWrapper") && in(memory, u"m_BrainWrapper") == &mind, "then it has no parts any more");
-            Expect(throws([&] { machine.Tell(mind, u"Terminate"); }, false) && throws([&] { machine.Tell(mind, u"Deinitialize"); }, false), "which can happen once");
+            machine.Tell(mind, u"Terminate"), machine.Tell(mind, u"Deinitialize");
+            const bool still = life(mind) == 0;
+            life(mind) = 2;
+            Expect(still && throws([&] { machine.Tell(mind, u"Terminate"); }, false) && throws([&] { machine.Tell(mind, u"Deinitialize"); }, false), "which can happen once");
+            life(mind) = 0;
             in(mind, u"m_Brain") = &brain, in(mind, u"m_Services") = &services, begin();
         }
         {

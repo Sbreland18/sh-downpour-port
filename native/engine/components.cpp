@@ -124,19 +124,6 @@ namespace Native
             return removed;
         }
 
-        // 823D4798
-        float Determinant(const Matrix& a)
-        {
-            const auto& m = a.m;
-            const auto pair = [&](size_t r, size_t s, size_t c, size_t d) { return MulSub(m[r][c], m[s][d], m[r][d] * m[s][c]); };
-            const float x = pair(0, 3, 2, 3), y = pair(2, 3, 2, 3), z = pair(1, 3, 2, 3), u = pair(0, 2, 2, 3), v = pair(1, 2, 2, 3), w = pair(0, 1, 2, 3);
-            const float a10 = MulAdd(u, m[3][1], MulSub(m[0][1], y, x * m[2][1]));
-            const float a20 = MulAdd(w, m[3][1], MulSub(m[0][1], z, x * m[1][1]));
-            const float a00 = MulAdd(m[3][1], v, MulSub(m[1][1], y, m[2][1] * z));
-            const float a30 = MulAdd(w, m[2][1], MulSub(m[0][1], v, u * m[1][1]));
-            return -MulSub(a30, m[3][0], MulAdd(a20, m[2][0], MulSub(a00, m[0][0], a10 * m[1][0])));
-        }
-
         // 82464488: size, then turn, then place
         Matrix Transform(const Vector& scale, const Rotator& rotation, const Vector& place)
         {
@@ -1028,6 +1015,18 @@ namespace Native
         Place(m, c, Kind::Bones);
     }
 
+    float Determinant(const Matrix& a)
+    {
+        const auto& m = a.m;
+        const auto pair = [&](size_t r, size_t s, size_t c, size_t d) { return MulSub(m[r][c], m[s][d], m[r][d] * m[s][c]); };
+        const float x = pair(0, 3, 2, 3), y = pair(2, 3, 2, 3), z = pair(1, 3, 2, 3), u = pair(0, 2, 2, 3), v = pair(1, 2, 2, 3), w = pair(0, 1, 2, 3);
+        const float a10 = MulAdd(u, m[3][1], MulSub(m[0][1], y, x * m[2][1]));
+        const float a20 = MulAdd(w, m[3][1], MulSub(m[0][1], z, x * m[1][1]));
+        const float a00 = MulAdd(m[3][1], v, MulSub(m[1][1], y, m[2][1] * z));
+        const float a30 = MulAdd(w, m[2][1], MulSub(m[0][1], v, u * m[1][1]));
+        return -MulSub(a30, m[3][0], MulAdd(a20, m[2][0], MulSub(a00, m[0][0], a10 * m[1][0])));
+    }
+
     Matrix ActorToWorld(ScriptMachine& m, ScriptObject& actor)
     {
         const Rotator& turn = Field<Rotator>(m, actor, u"Rotation");
@@ -1136,13 +1135,72 @@ namespace Native
                 return;
     }
 
+    namespace
+    {
+        // 8260DBA8: lights that share an actor have their own places
+        void RenewLights(ScriptMachine& m, EngineState& state, ScriptObject& actor)
+        {
+            const ScriptArray& list = Field<ScriptArray>(m, actor, u"Components");
+            for (int32_t i = 0; i < list.count; i++)
+            {
+                ScriptObject* const c = reinterpret_cast<ScriptObject**>(list.data)[i];
+                if (!c)
+                    continue;
+                if (Is(m, *c, u"Engine.PointLightComponent"))
+                {
+                    Renew(m, state, *c, &actor, Matrix(Field<Matrix>(m, *c, u"CachedParentToWorld")));
+                    continue;
+                }
+                Matrix turned = Field<Matrix>(m, *c, u"LightToWorld"); // a light shines along its z
+                std::swap(turned.m[0], turned.m[2]);
+                Renew(m, state, *c, &actor, turned);
+            }
+        }
+
+        // 826731C0: whether a place on the map has to be found somewhere else afterwards
+        bool MovesOnMap(ScriptMachine& m, ScriptObject& actor, bool only_colliding)
+        {
+            ScriptObject* const c = Is(m, actor, u"Engine.NavigationPoint") ? m.Use(Field<ScriptObject*>(m, actor, u"CylinderComponent")) : nullptr;
+            return c && (Field<bool>(m, *c, u"bNeedsReattach") || Field<bool>(m, *c, u"bNeedsUpdateTransform")) && (!only_colliding || c == Field<ScriptObject*>(m, actor, u"CollisionComponent"));
+        }
+
+        void PlaceOnMap(ScriptMachine& m, ScriptObject& actor) // 8267C5B0
+        {
+            const ScriptObject& c = *Field<ScriptObject*>(m, actor, u"CylinderComponent");
+            const float wide = Field<float>(m, const_cast<ScriptObject&>(c), u"CollisionRadius"), high = Field<float>(m, const_cast<ScriptObject&>(c), u"CollisionHeight");
+            const Vector at = Field<Vector>(m, actor, u"Location");
+            const Members known = Inside(m, actor, u"NavOctreeObject"), box = known.Inside(u"BoundingBox");
+            const Vector low{ at.x - wide, at.y - wide, at.z - high }, top{ at.x + wide, at.y + wide, at.z + high };
+            box.Get<Vector>(u"Min") = low, box.Get<Vector>(u"Max") = top, box.Get<uint8_t>(u"IsValid") = 1;
+            known.Get<Vector>(u"BoxCenter") = { (top.x + low.x) * 0.5f, (top.y + low.y) * 0.5f, (top.z + low.z) * 0.5f };
+        }
+
+        // Into the world's list of such volumes, in which the most important ones are first
+        void Queue(ScriptMachine& m, EngineState& state, ScriptObject& volume, const char16_t* first)
+        {
+            ScriptObject* before = nullptr;
+            ScriptObject* now = Field<ScriptObject*>(m, *Steps::WorldInfo(state), first);
+            for (; now; before = now, now = Field<ScriptObject*>(m, *now, u"NextLowerPriorityVolume"))
+            {
+                if (now == &volume)
+                    return;
+                if (Field<float>(m, volume, u"Priority") > Field<float>(m, *now, u"Priority"))
+                    break;
+            }
+            (before ? Field<ScriptObject*>(m, *before, u"NextLowerPriorityVolume") : Field<ScriptObject*>(m, *Steps::WorldInfo(state), first)) = &volume;
+            Field<ScriptObject*>(m, volume, u"NextLowerPriorityVolume") = now;
+        }
+    }
+
     // 824AB420, 82746F38, 8251D210
     void UpdateActorComponents(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool only_colliding)
     {
-        for (const char16_t* own : { u"Engine.NavigationPoint", u"Engine.ReverbVolume", u"Engine.PortalVolume", u"Engine.PostProcessVolume", u"Engine.StaticLightCollectionActor", u"Engine.EnvironmentVolume",
-                                     u"Engine.AmbientSound", u"Engine.Landscape", u"Engine.Terrain", u"Engine.SplineLoftActor", u"Engine.Pylon" })
+        for (const char16_t* own : { u"Engine.PortalVolume", u"Engine.EnvironmentVolume", u"Engine.Landscape", u"Engine.SplineLoftActor", u"Engine.Pylon" })
             if (Is(m, actor, own)) // their function 792 does more
                 throw NotWritten("renewing the components of a special actor");
+        if (Is(m, actor, u"Engine.StaticLightCollectionActor"))
+            return RenewLights(m, state, actor);
+        const bool moves_on_map = MovesOnMap(m, actor, only_colliding);
         const Matrix place = ActorToWorld(m, actor);
         const bool collection = Is(m, actor, u"Engine.StaticMeshCollectionActor"); // whose meshes have their own places
         const ScriptArray& list = Field<ScriptArray>(m, actor, u"Components");
@@ -1164,6 +1222,26 @@ namespace Native
                 Field<float>(m, *lines, u"FrustumEndDist") = 1000.0f;
                 Field<float>(m, *lines, u"FrustumAspectRatio") = Field<float>(m, actor, u"AspectRatio");
             }
+        if (moves_on_map)
+            PlaceOnMap(m, actor);
+        if (Is(m, actor, u"Engine.ReverbVolume")) // 82468CF8
+            Queue(m, state, actor, u"HighestPriorityReverbVolume");
+        else if (Is(m, actor, u"Engine.PostProcessVolume")) // 826A04B8
+            Queue(m, state, actor, u"HighestPriorityPostProcessVolume");
+        else if (Is(m, actor, u"Engine.AmbientSound")) // 8250D7A8
+        {
+            if (ScriptObject* const sound = Field<bool>(m, actor, u"bAutoPlay") ? m.Use(Field<ScriptObject*>(m, actor, u"AudioComponent")) : nullptr; sound && !Field<bool>(m, *sound, u"bWasPlaying"))
+                StartSound(m, state, *sound), Field<bool>(m, actor, u"bIsPlaying") = true;
+        }
+        else if (Is(m, actor, u"Engine.Terrain")) // 8290EEC8
+        {
+            const ScriptArray& parts = Field<ScriptArray>(m, actor, u"TerrainComponents");
+            for (int32_t i = 0; i < parts.count; i++)
+                if (ScriptObject* c = reinterpret_cast<ScriptObject**>(parts.data)[i])
+                    Renew(m, state, *c, &actor, place);
+            if (Field<ScriptArray>(m, actor, u"DecoLayers").count > 0) // 8290E5B0
+                throw NotWritten("what stands on terrain");
+        }
     }
 
     void MarkComponent(ScriptMachine& m, EngineState& state, ScriptObject& c, Change change)

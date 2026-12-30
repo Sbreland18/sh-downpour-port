@@ -18,6 +18,7 @@ namespace Native
     void EnterSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment);
     void MoveSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment);
     void LeaveSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment);
+    void RelightNew(ScriptMachine& m, EngineState& state); // 823E2D90: a few of those that came work everything out once more
     void TickSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment, float seconds);
 
     void SwitchLight(ScriptMachine& m, EngineState& state, ScriptObject& environment, bool on); // 823FC1C0

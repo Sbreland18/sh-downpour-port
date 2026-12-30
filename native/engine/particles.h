@@ -152,6 +152,7 @@ namespace Native
     bool IsDone(ScriptMachine& m, EngineState& state, Emitter& e);                                // function 124
 
     // Whole effects, each an Engine.ParticleSystemComponent (particle_systems.cpp)
+    bool EffectHasEnded(ScriptMachine& m, EngineState& state, ScriptObject& effect);                              // 828AC558
     void ActivateEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool just_attached);          // 828ABDE8
     void SetEffectActive(ScriptMachine& m, EngineState& state, ScriptObject& effect, bool yes);                   // 828AC288
     void DeactivateEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect);                            // 828AC190: no new particles
@@ -163,6 +164,8 @@ namespace Native
     int32_t DetailFrom(ScriptMachine& m, const EngineState& state, ScriptObject& effect, const Vector& place);    // function 688
     void SetEffectDetail(ScriptMachine& m, EngineState& state, ScriptObject& effect, int32_t level);              // 828AD408
     void TickEffect(ScriptMachine& m, EngineState& state, ScriptObject& effect, float seconds);                   // 828AAA08
+
+    void ShowEffects(ScriptMachine& m, EngineState& state); // 82869660: at the end of a frame the renderer gets what has changed
 
     // What is special about an effect that enters the world, moves in it, leaves it or is measured (components.cpp)
     bool BeforeEffectEnters(ScriptMachine& m, EngineState& state, ScriptObject& effect); // whether its light must enter too

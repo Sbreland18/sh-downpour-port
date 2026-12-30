@@ -1221,7 +1221,8 @@
                     PutNatively(puts);
                     Native::EngineState::SavedGames& s = m_engine.saved = {};
                     m_engine.setting_texts.clear();
-                    m_engine.clear_up = m_engine.levels_change = false, m_engine.levels_to_show.clear();
+                    m_engine.clear_up = false, m_engine.areas_wait = 0, m_engine.levels_to_show.clear();
+                    m_engine.unclean = std::bit_cast<float>(Read32(world + 400));
                     s.parts = stale, s.present = present, s.sign_is_there = sign, s.changes_map = changes_map, s.next_map = next_map, s.named = named;
                     s.returned = returned, s.areas = areas, s.asks_for_levels_in = asks, s.goes_on_in = goes_on, s.gives_up_in = gives_up;
                     s.now = [] { return Native::EngineState::SavedGames::Time{ int32_t(g_clock[0]), int32_t(g_clock[1]), int32_t(g_clock[2]), int32_t(g_clock[3]), int32_t(g_clock[4]), int32_t(g_clock[5]), int32_t(g_clock[6]), int32_t(g_clock[7]) }; };
@@ -1379,7 +1380,8 @@
                     const Native::EngineState::SavedGames& s = m_engine.saved;
                     number("the answer", their_answer, own_answer);
                     number("whether what is not needed goes", Read32(world + 404) != 0, m_engine.clear_up);
-                    number("whether other levels are wanted", Read32(world + 668) != 0, m_engine.levels_change);
+                    number("how long it was not done", Read32(world + 400), std::bit_cast<uint32_t>(m_engine.unclean));
+                    number("whether other levels are wanted", Read32(world + 668), m_engine.areas_wait);
                     number("whether the game was loaded", Read32(0x837ABDF8) != 0, m_engine.game_was_loaded);
                     number("whether achievements are due", Read32(kAchievements) != 0, s.check_achievements);
                     number("whether the sign is there", Read32(kSign) != 0, s.sign_is_there);
@@ -1445,7 +1447,7 @@
                                 differ("a part", std::to_string(theirs[i].bytes.size()) + " bytes", std::to_string(own[i].size()) + " bytes");
                     }
                 });
-                m_engine.saved = {}, m_engine.game_was_loaded = was_loaded, m_engine.clear_up = m_engine.levels_change = false, m_engine.levels_to_show.clear();
+                m_engine.saved = {}, m_engine.game_was_loaded = was_loaded, m_engine.clear_up = false, m_engine.areas_wait = 0, m_engine.levels_to_show.clear();
                 good[way] += outcome == 1, bad[way] += outcome == 0, left[way] += outcome < 0;
                 if (outcome < 0)
                     reasons[way][why]++;

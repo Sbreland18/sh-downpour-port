@@ -36,7 +36,7 @@ namespace
         const auto cls = [&](const char* name, int32_t parent, const std::string& members, int32_t object = 0) { return t.Class(name, parent, words(members), object); };
         cls("Object", 0, "one: Outer Class ObjectArchetype name: Name", root);
         const int32_t actor = cls("Actor", root, "Vector: Location one: CollisionComponent");
-        cls("WorldInfo", actor, "one: Game ControllerList things: StreamingLevels"), cls("LevelStreamingVolume", actor, "one: BrushComponent things: StreamingLevels flag: bEditorPreVisOnly bDisabled bTestDistanceToVolume");
+        cls("WorldInfo", actor, "one: Game ControllerList things: StreamingLevels"), cls("LevelStreamingVolume", actor, "one: BrushComponent Brush things: StreamingLevels flag: bEditorPreVisOnly bDisabled bTestDistanceToVolume");
         cls("Pawn", actor, "one: Controller"), cls("PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player");
         cls("LevelStreamingAlwaysLoaded", cls("LevelStreaming", root, "name: PackageName one: LoadedLevel flag: bIsVisible bHasUnloadRequestPending"), "flag: bIsProceduralBuildingLODLevel");
         cls("CylinderComponent", root, "one: Owner Matrix: LocalToWorld real: CollisionHeight CollisionRadius"), cls("AudioComponent", root, "flag: bIsUISound");

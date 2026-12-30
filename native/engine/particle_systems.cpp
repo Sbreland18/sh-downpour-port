@@ -275,6 +275,8 @@ namespace Native
     }
 
     void StopEffect(ScriptMachine& m, EngineState& state, ScriptObject& c, bool empty) { Restart(m, state, c, empty); }
+    bool EffectHasEnded(ScriptMachine& m, EngineState& state, ScriptObject& c) { return HasEnded(m, state, c); }
+
     void ActivateEffect(ScriptMachine& m, EngineState& state, ScriptObject& c, bool just_attached)
     {
         if (IsPattern(m, c))
@@ -344,6 +346,7 @@ namespace Native
             }
             Field<float>(m, c, u"AccumTickTime") = 0.0f;
         }
+        state.effects_to_show.push_back(&c);
         Field<float>(m, c, u"LastRenderTime") = Now(m, state);
     }
 
@@ -558,6 +561,8 @@ namespace Native
         Field<Vector>(m, c, u"PartSysVelocity") = (place - old) * rate;
         old = place;
         RenewLook(m, c);
+        if (!Flag(m, c, u"bSkipUpdateDynamicDataDuringTick"))
+            state.effects_to_show.push_back(&c);
     }
 
     // The part of an effect in functions 292, 296, 300 and 360 of a component
@@ -625,11 +630,32 @@ namespace Native
     }
     void DrawEffect(ScriptMachine& m, EngineState& state, ScriptObject& c) // 828DB480
     {
+        state.effects_to_show.push_back(&c);
         if (Drawn(m, c) || !Flag(m, c, u"bIsActive") || !TemplateOf(m, c) || !IsDrawn(m, state, c))
             return;
         Drawn(m, c) = 1;
         if (!EmittersOf(state, c).empty())
             RenewLook(m, c);
+    }
+    void ShowEffects(ScriptMachine& m, EngineState& state)
+    {
+        std::vector<ScriptObject*> all;
+        std::swap(all, state.effects_to_show);
+        std::ranges::sort(all);
+        all.erase(std::unique(all.begin(), all.end()), all.end()); // each of them once
+        for (ScriptObject* const c : all)
+        {
+            if (!m.Use(c)->type || !Drawn(m, *c))
+                continue;
+            Flag(m, *c, u"bRecacheViewRelevance") = false; // 828AA400
+            if (!Flag(m, *c, u"bIsActive"))
+                continue;
+            ScriptObject* const system = TemplateOf(m, *c); // 828AA2F8
+            if (!system)
+                throw ScriptError("an effect that is shown without its template");
+            if (float& since = Field<float>(m, *c, u"AccumLODDistanceCheckTime"); EmittersOf(state, *c).size() > 0 && since > Field<float>(m, *system, u"LODDistanceCheckTime"))
+                Flag(m, *c, u"bLODUpdatePending") = true, since = 0.0f; // how far away it is counts again
+        }
     }
     void BeforeEffectLeaves(ScriptMachine& m, EngineState& state, ScriptObject& c) // 828A95C8
     {

@@ -131,6 +131,20 @@ namespace Native
         bool each_with_triangles = false; // some of its bones have triangles of their own to run into
     };
 
+    // The planes of an Engine.Model, which part its inside from its outside. Each has what lies in front of it and behind it.
+    struct BrushTree
+    {
+        struct Node
+        {
+            Vector normal;
+            float distance = 0;
+            int32_t front = -1, back = -1; // others; -1 none
+            bool is_wall = false;          // it has a surface that keeps things out
+        };
+        std::vector<Node> nodes;     // the first parts all
+        bool outside_is_free = true; // Model.RootOutside
+    };
+
     // What the original keeps in GEngine and GWorld.
     struct SolidBodies;
     struct Faces;
@@ -181,6 +195,7 @@ namespace Native
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;
         std::unordered_map<const ScriptObject*, std::vector<Vector>> brushes; // of an Engine.Model with polygons: all their corners
+        std::unordered_map<const ScriptObject*, BrushTree> walls;             // the same: its planes
         std::unordered_map<const ScriptObject*, Ground> grounds;              // of an Engine.Terrain
         std::unordered_map<const ScriptObject*, GroundPart> ground_parts;     // of an Engine.TerrainComponent
         std::unordered_map<const ScriptObject*, Skeleton> skeletons;
@@ -270,6 +285,7 @@ namespace Native
         float input_checked = 0.0f; // seconds since the player last did anything, or the inputs asked what kind of build this is. 837AC0B4
         ScriptObject* foot_steps = nullptr; // SHGame.SHPawnFootStepsManager: the traces of feet
         ScriptObject* lines = nullptr;     // the Engine.LineBatchComponent for lines that stay
+        ScriptObject* brief_lines = nullptr; // and the one for those of a single frame
         ScriptObject* thoughts = nullptr;  // SHGameAI.SHAIManager, which keeps the artificial intelligence's objects
         ScriptObject* world = nullptr;     // the Engine.World itself
         ScriptObject* transient = nullptr; // the package of what is only there for the time being
@@ -332,9 +348,17 @@ namespace Native
         std::unordered_map<const ScriptObject*, std::shared_ptr<PlayerKeys>> player_keys; // player_keys.h, by OurGameInput.OurPlayerInput
         ScriptObject* followed = nullptr;  // the mark whose place says in which area the player is, if it isn't the player. 837AB3D4
         std::optional<float> map_time; // since the player's map was last brought up to date. 837D7720
-        bool levels_change = false; // which levels are wanted may be different from now on, World + 668
+        int32_t areas_wait = 0;     // for how many frames the areas of a level say nothing about which parts of the world are wanted (level_areas.h); -1 for ever. World + 668
         std::unordered_set<const ScriptObject*> levels_to_show; // that somebody waits to see, Level + 676
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
+        float unclean = 0.0f;     // seconds since that was done the last time. World + 400
+        std::function<void(bool whole)> clean;          // does it: all at once, or only what has gone already
+        std::function<void(float seconds)> move_bodies; // something else that moves the solid bodies, instead of the world of their own
+        std::function<bool()> loads;                    // whether something is on its way in, during which nothing is removed
+        std::function<void(float seconds)> tick_services; // the platform's services have a turn in every frame, also while the world waits
+        std::function<void(float seconds)> load_now;      // what is on its way in is waited for, but not longer than that
+        std::vector<ScriptObject*> light_environments;    // those that are there, in the order in which they came. 837D4944
+        int32_t light_environments_seen = 0;              // how many of them had a look whether the level has more light by now
         LightList still_lights, moving_lights; // what does not belong to one light environment; the first never change
         std::unordered_map<const ScriptObject*, Surroundings> surroundings; // of a light environment
         std::vector<std::u16string> own_light; // the packages, in small letters, whose stored light leaves out other packages' lights
@@ -348,6 +372,7 @@ namespace Native
             bool once;
         };
         std::vector<WaterPush> water_pushes;
+        std::vector<ScriptObject*> effects_to_show{}; // particle systems that have changed in this frame, for the renderer. -31884:-9976
         std::shared_ptr<Particles> particles{}; // of every Engine.ParticleSystemComponent; made when the first one starts
         std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>> marks_on; // of a component: the marks that lie on it (PrimitiveComponent.DecalList)
         std::function<std::array<int32_t, 4>()> new_number{}; // for what is known by one, also in saved games; from the time if there is none here
@@ -405,6 +430,9 @@ namespace Native
 
     // Runs the steps of a level's event graph that are due, and of those inside it.
     void UpdateSequence(ScriptMachine& machine, EngineState& state, ScriptObject& graph, float seconds);
+
+    // What nobody needs any more is to go soon: only what has ended already, or everything that nothing refers to. Part of 825A8768
+    void ClearUp(ScriptMachine& machine, EngineState& state, bool all = true);
 
     // `state` must outlive the machine.
     void RegisterEngineFunctions(ScriptMachine& machine, EngineState& state);

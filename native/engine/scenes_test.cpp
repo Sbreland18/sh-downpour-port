@@ -48,7 +48,7 @@ namespace
                               c.Variable(Op::FinalFunction, switched).Variable(Op::LocalVariable, v[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing);
                           }).object });
         m.PutName(m.Data(build.AddClass("Actor", root, own, events, 0, "None", actor).defaults), "None");
-        t.Class("GameEngine", root, { t.Things("GamePlayers") });
+        t.Class("GameEngine", root, { t.Things("GamePlayers"), Real("TimeBetweenPurgingPendingKillObjects") });
         t.Class("WorldInfo", actor, { Flag("bBegunPlay"), One("Game", root), One("ControllerList", root), One("PawnList", root) });
         t.Class("Volume", actor, {}), t.Class("Camera", actor, {}), t.Class("SceneCapture2DActor", actor, { One("SceneCapture", root) }), t.Class("CameraActor", actor, { Real("FOVAngle") });
         t.Class("Pawn", actor, { One("Controller", root), One("NextPawn", root), One("Mesh", root), Whole("Health") });
@@ -420,10 +420,13 @@ int main()
             int cleaned = 0;
             machine.Register(u"Engine.PlayerController.Clean", [&](NativeCall&) { cleaned++; });
             Expect(ActivateSceneStep(machine, state, op, 0x826E6DD0) && cleaned == 1, "every player is told to clean up");
-            state.clear_up = true;
+            state.engine = &make(u"Engine.GameEngine");
+            real(*state.engine, u"TimeBetweenPurgingPendingKillObjects") = 60;
+            state.unclean = 61;
             const bool busy = !UpdateSceneStep(machine, state, op, 0x826E6E70, 0).value();
-            state.clear_up = false;
+            state.unclean = 60;
             Expect(busy && UpdateSceneStep(machine, state, op, 0x826E6E70, 0).value() && !UpdateSceneStep(machine, state, op, 1, 0) && !ActivateSceneStep(machine, state, op, 1), "until it is done; others are not of these");
+            state.engine = nullptr;
         }
 
         // Marks on the map

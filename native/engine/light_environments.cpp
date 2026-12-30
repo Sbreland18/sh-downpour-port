@@ -871,6 +871,7 @@ namespace Native
 
     void EnterSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment)
     {
+        state.light_environments.push_back(&environment); // 823E27B8
         if (!Field<bool>(m, environment, u"bEnabled"))
             return;
         Surroundings& s = Of(m, state, environment);
@@ -887,8 +888,31 @@ namespace Native
 
     void LeaveSurroundings(ScriptMachine& m, EngineState& state, ScriptObject& environment)
     {
+        std::erase(state.light_environments, &environment); // 823E29E8
         if (const auto it = state.surroundings.find(&environment); it != state.surroundings.end())
             DropLights(m, state, it->second);
+    }
+
+    void RelightNew(ScriptMachine& m, EngineState& state)
+    {
+        std::vector<ScriptObject*>& all = state.light_environments;
+        constexpr int32_t kInOneFrame = 6;
+        int32_t done = 0;
+        for (int32_t i = int32_t(all.size()) - state.light_environments_seen - 1; i >= 0 && done < kInOneFrame; i--) // as if new ones came first
+        {
+            ScriptObject* const c = m.Use(all[size_t(i)]);
+            ScriptObject* const owner = c ? m.Use(Field<ScriptObject*>(m, *c, u"Owner")) : nullptr;
+            const auto s = c ? state.surroundings.find(c) : state.surroundings.end();
+            if (!owner || s == state.surroundings.end())
+            {
+                all[size_t(i)] = all.back(), all.pop_back();
+                continue;
+            }
+            const Vector v = Field<Vector>(m, *owner, u"Velocity");
+            if (std::sqrt(MulAdd(v.z, v.z, MulAdd(v.x, v.x, v.y * v.y))) < 0.0001 && Field<bool>(m, *c, u"bAllowStreamingUpdates"))
+                s->second.first = true;
+            state.light_environments_seen++, done++;
+        }
     }
 
     // 823DEC30

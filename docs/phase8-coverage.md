@@ -7,27 +7,27 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
 | AI and navigation | 2,924 | 1,971 | 1,083 | 310 |
-| Animation | 1,648 | 1,611 | 1,038 | 653 |
+| Animation | 1,648 | 1,611 | 1,038 | 655 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 542 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 212 |
-| Rendering | 1,669 | 1,258 | 679 | 165 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 547 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 220 |
+| Rendering | 1,669 | 1,258 | 679 | 167 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 319 |
-| Engine source files | 219 | 1,146 | 426 | 20 |
+| Engine source files | 219 | 1,146 | 426 | 21 |
 | Interface (Scaleform) | 891 | 654 | 386 | 328 |
-| World and levels | 524 | 664 | 340 | 47 |
-| Particles | 774 | 540 | 306 | 125 |
+| World and levels | 524 | 664 | 340 | 50 |
+| Particles | 774 | 540 | 306 | 133 |
 | Input and control | 772 | 419 | 229 | 283 |
 | Online and network | 572 | 411 | 220 | 5 |
 | Objects and scripts | 532 | 286 | 185 | 186 |
-| Sound | 385 | 275 | 136 | 69 |
+| Sound | 385 | 275 | 136 | 71 |
 | Physics | 260 | 159 | 126 | 29 |
 | Camera | 327 | 153 | 125 | 166 |
 | Saves | 260 | 193 | 109 | 12 |
 | Editor remains | 243 | 88 | 55 | 3 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 516 |
-| **All** | **18,443** | **47,650** | **16,576** | **3,990** |
+| Unplaced | 0 | 30,487 | 8,080 | 519 |
+| **All** | **18,443** | **47,650** | **16,576** | **4,024** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -249,6 +249,7 @@ knows as an event does nothing when the object's state does not want it.
 | Films in the level (`native/engine/film_steps`, `screen_texts`) | Films on things such as televisions: a small one seen from far away and a large one from nearby, both playing while the picture changes from one to the other; and texts over the screen, such as the name of a place, that a film paints into a picture: how they come, blur or move and go, the clouds that carry them, and the step of a level script that shows and ends them. What the renderer is to do for a text that blurs is asked for, but not connected yet | Televisions (`--only loose:OpenGFxMovieWithLod`), 300 runs on each of three snapshots: 687 the same, none different, the rest left out because nothing was there to show them on. The step for texts (`--only loose:SeqAct_OnScreenText`), 300 on each: 900 the same. The texts themselves with random times, names and orders (in `--only clouds`), 200 on each: 492 the same, none different, the rest left out because the original itself would crash. No snapshot has such a step or text of its own, so the values that classes begin with were used. `native_level_films` on a film made in the test |
 | Steps that open screens (`native/engine/screen_steps`) | Steps of level scripts that open or close the main menu, any screen by its name, or a window that asks the player something in a conversation, wait for the answer and go on by it; whether a screen is open; and clouds over the screen, whose first input does nothing in the original, because it looks for the window with the step in the player's place | Each step alone in a graph of its own (`--only loose:Frontend` and others): 200 runs of five steps on each of three snapshots, 3,000 the same, none different, none left out; every line is reached but the one for a step that names no screen, which its own test covers. `native_puzzles` |
 | Who plays (`native/engine/sign_in`), and things that glow (`native/engine/small_steps`, `pickups`) | Signing in at the first menu: the step whose film asks for a key, the keys, asking the platform who that is, asking and telling those who listen, and the way back to the menu, with a window that says why, when that player leaves; the step that makes things in a bag glow; going to a chapter by its name | Signing in: 1,000 random runs of several events each on three snapshots (`--only sign-in`), 988 the same on each, none different, 12 left out because they use the keys before there are any. Things that glow: 500 runs of up to five steps on each (`--only highlights`), all the same; two of the snapshots have a bag with things in it. The small steps alone: 100 runs each on three snapshots, all the same. `native_main_menu` and `native_pickup_places` without game data | The original also lets the player choose a storage device for saved games and looks for it again when somebody comes; the port has one folder that is always there. The platform's own window is a hook that the runtime has to fill |
+| A whole frame of the world (`native/engine/world_frame`, `special_ticks`), volumes and the areas that decide what is there (`level_areas`, `volumes`) | The world's clocks, its level scripts, everybody's turns in their groups with the solid bodies between them, who still has a turn while the world waits, the players' cameras, the areas around the players that ask for parts of the world, what the renderer gets of particles, console commands put off, and cleaning up; the turns of traces of feet, water that somebody walks through, particles with a sound and the player's double in films; the components of places with an echo or colours, sounding places, paths, terrain and shared lights | Whole frames (`--only world-frames`): one or a few frames in a row with 1 to 9 random actors or all of them, a random time, and random switches of the world, on three snapshots. In the last runs 290 of 400, 308 of 400 and 300 of 300 were the same and none different; the others were left out. Two of three rounds are without the mind of the player's person, so that the rest of the frame can be compared. The random frames hardly reach the seldom ones among these turns, so each has a comparison of its own (`--only seldom-turns`: footsteps, water, particles with a sound, the player's double, and the components of sounding places, places with an echo, paths, terrain and shared lights), 400 runs per kind and snapshot: 5,994 the same, none different, 406 left out. It found three mistakes that the frames had not shown. Places that come from a solid body may be 0.005 apart, because PhysX and Jolt round differently far from the middle of the world, and speeds of sockets by as much as follows from that. Areas (`--only areas`): 500 runs on each of two snapshots, all the same; the third has none. `native_world_frame`, `native_teleport`, `native_particles` and `native_minds` without game data | Left out because it is not written: the services and behaviours of a person's mind, bones that something moves besides animations, the turn of water. Contact reports of solid bodies, a world in which only the players move and one that another machine leads are not written either, and the second and third say so. How far it is to an area (`bTestDistanceToVolume`) is not written. The components of a place with colours of its own (826A04B8) are written but not counted: none of the snapshots has such a place |
 | What the player's commands do (`native/engine/player_commands`) | The commands that the settings give to keys: running, zooming and looking back are switches; hitting, blocking, throwing, the light, changing what is in hand and healing are asked of the character's mind; and what scripts ask the player: how much of the game is a film now, where they search, how wide the camera sees, whether this is the menu; the makers' flying camera is switched, but does not fly yet | With the scripts of the same class (`--only SHPlayerController`): 121 functions in three snapshots, none different; 6 or 7 of the older ones wait for parts that are not written. `native_player_commands` without the game's files |
 
 The first comparison failed in `upk.py`: its decoder expected a padding byte that the console's encoder leaves out after an uncompressed
@@ -265,7 +266,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-3,990 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+4,024 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project. PhysX is replaced by Jolt
 Physics 5.7.0 (MIT), which Spencer approved. Scaleform is replaced by a player of the port's own (`native/flash`), written from Adobe's published
 file format; it is not counted in the number above, because it does not follow the original function by function. It reads and runs the films and makes

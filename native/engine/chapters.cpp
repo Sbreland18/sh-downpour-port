@@ -1,6 +1,7 @@
 #include "chapters.h"
 
 #include "engine.h"
+#include "level_areas.h"
 #include "level_steps.h"
 #include "loading_game.h"
 #include "loading_screens.h"
@@ -266,22 +267,13 @@ namespace Native
         std::vector<ScriptName> wanted;
         if (ScriptObject* const player = m.Use(FirstPlayer(m, state))) // 82C001E0: around the place from where they see it
         {
-            const ScriptFunction* const f = m.FindFunction(*player, m.NameFrom(u"GetViewPointForStreamingVolume"));
-            if (!f || f->parameters.empty())
-                throw ScriptError("a player who does not know which parts of the world they need");
-            Vector place;
-            m.Event(*player, *f, {}, [&](const std::byte* values) { place = *reinterpret_cast<const Vector*>(values + f->parameters[0]->offset); });
+            const Vector place = PlaceForAreas(m, *player);
             for (ScriptObject* const area : ActorsOf(m, state, u"Engine.LevelStreamingVolume"))
             {
                 if (Field<bool>(m, *area, u"bEditorPreVisOnly") || Field<bool>(m, *area, u"bDisabled"))
                     continue;
-                ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, *area, u"CollisionComponent")); // 82C00100, 82693290
-                if (!shape || !ComponentOverlaps(m, state, *shape, place, {}, 0))
-                {
-                    if (Field<bool>(m, *area, u"bTestDistanceToVolume") && Field<ScriptObject*>(m, *area, u"BrushComponent"))
-                        throw NotWritten("how far it is to an area in which parts of the world are shown");
+                if (!IsInArea(m, state, *area, place)) // 82C00100
                     continue;
-                }
                 const ScriptArray& parts = Field<ScriptArray>(m, *area, u"StreamingLevels");
                 for (int32_t i = 0; i < parts.count; i++)
                     if (ScriptObject* const part = m.Use(At(parts, i)); part && std::ranges::find(wanted, Field<ScriptName>(m, *part, u"PackageName")) == wanted.end())

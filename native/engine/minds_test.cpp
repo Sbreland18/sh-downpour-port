@@ -69,7 +69,7 @@ namespace
             words.Structure("PropertyOverride", "name: m_PropertyOverridename m_MyPropertyName");
             const int32_t base = cls("AIBase", 0, "whole: m_ReferencersNumber flag: m_ReferenceCountingEnabled list-PropertyOverride: m_PropertyOverride");
             const int32_t living = cls("AIBaseLivingObject", cls("AIBaseServiceOwner", base, "one: m_BrainWrapper"), "byte: m_Status");
-            With(words.t.m, words.t.build, words, "AIBrainWrapper", base, "one: m_Brain m_Services m_Bridge byte: m_Status", { { "Initialize", "one: inBridge", "", true }, { "Activate", "", "", true } });
+            With(words.t.m, words.t.build, words, "AIBrainWrapper", base, "one: m_Brain m_Services m_Bridge byte: m_Status", { { "Initialize", "one: inBridge", "", true }, { "Activate", "", "", true }, { "Process", "", "", true } });
             cls("AIGameSpecificBridge", 0, "one: m_PropertyOverride");
             cls("AIBrain", living, "one: m_ServiceLayer m_StrategicLayer m_TacticalLayer m_ActionLayer");
             cls("AITacticalLayerSimple", cls("AITacticalLayer", living, ""), "one: m_MainBehaviour"), cls("AITacticalLayerOther", cls("AITacticalLayerOdd", living, ""), "");
@@ -111,7 +111,7 @@ namespace
         return Classes([](Maker& m, Builder& build, Words& words, const AddClass& cls) {
             With(m, build, words, "SHPawn", m.Import("Engine", "Pawn"), "one: m_BrainTemplate things: m_NewActions", { { "CreateBrainWrapperNative", "", "one: ReturnValue", true } });
             With(m, build, words, "SHAIGameSpecificBridge", m.Import("OurGameAI", "AIGameSpecificBridge"), "one: m_Controller m_Input m_Pawn real: m_DeltaTime flag: m_Initialized",
-                 { { "Initialize", "one: inController inInput inPawn", "", true }, { "Deinitialize", "", "", true } });
+                 { { "Initialize", "one: inController inInput inPawn", "", true }, { "Deinitialize", "", "", true }, { "SetDeltaTime", "real: inDeltaTime", "", true } });
             cls("SHPlayerPawn", m.Import("SHGame", "SHPawn"), ""), cls("Crosshair", 0, "name: CrossInfoName flag: bDirty"), cls("SHPlayerController", m.Import("Engine", "Controller"), "one: m_Crosshair"), cls("SHAnimSkelMeshComponent", 0, "one: Animations Owner"), cls("LocomotionStyle", 0, ""), cls("LocomotionStyleWalk", m.Import("SHGame", "LocomotionStyle"), "");
             cls("PawnActionDodge", 0, "flag: bDodgeRequest"), cls("Settings", 0, "real: m_Far whole: m_Count flag: m_Bold one: m_Thing Vector: m_Way things: m_Many names: m_Names four: m_Four");
         });
@@ -543,6 +543,23 @@ int main()
         ScriptObject &controller = make(u"Engine.Controller"), &body = make(u"Engine.CylinderComponent");
         in(person, u"CollisionComponent") = &body, real(body, u"CollisionRadius") = 30, real(body, u"CollisionHeight") = 80, real(person, u"GroundSpeed") = 200;
         real(bridge, u"m_DeltaTime") = 1;
+        {
+            const auto lasts = [&](float seconds) { return machine.Tell(bridge, u"SetDeltaTime", seconds), real(bridge, u"m_DeltaTime"); };
+            Expect(lasts(0.0f) == 0.001f && lasts(0.1f) == 0.1f && lasts(3.0f) == 0.2f, "a mind's moment is neither too short nor too long");
+            uint8_t& status = Field<uint8_t>(machine, mind, u"m_Status");
+            int thinks = 0;
+            for (const uint8_t before : { 0, 3 }) // whether it has begun is for others to ask
+                try
+                {
+                    status = before, machine.Tell(mind, u"Process");
+                }
+                catch (const ScriptError&) // it has neither services nor a brain
+                {
+                    thinks += status == before;
+                }
+            Expect(thinks == 2, "a mind has its turn whenever it is told to");
+            status = 0;
+        }
         machine.Tell(bridge, u"Initialize", &controller, &info, &person);
         Expect(yes(bridge, u"m_Initialized") && real(bridge, u"m_DeltaTime") == 0 && in(bridge, u"m_Controller") == &controller && in(bridge, u"m_Input") == &info && in(bridge, u"m_Pawn") == &person, "the bridge knows whose mind it is");
         const auto join = [&](ScriptObject& part) -> ScriptObject& { return JoinMind(machine, part, &mind), part; };

@@ -9,6 +9,7 @@ namespace Native
 {
     // From an actor's space to the world's (823A61C0).
     Matrix ActorToWorld(ScriptMachine& m, ScriptObject& actor);
+    float Determinant(const Matrix& a); // 823D4798
     Matrix TurnBack(const Rotator& turn); // 823A63B0: what undoes a turn
     Matrix WorldToActor(ScriptMachine& m, ScriptObject& actor); // function 412: 823A66A0
 
