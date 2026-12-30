@@ -19,9 +19,9 @@ namespace Native
     class GuiActions
     {
     public:
-        explicit GuiActions(const ObjectVariable& element) : m_element(element) {}
-        ~GuiActions() { ResizeArray(m_element, m_all, 0); }
-        GuiActions(GuiActions&& from) noexcept : m_element(from.m_element), m_all(std::exchange(from.m_all, {})) {}
+        explicit GuiActions(const ObjectVariable& list) : m_list(list), m_element(*list.element) {} // the variable of such a list
+        ~GuiActions() { DestroyValue(m_list, reinterpret_cast<std::byte*>(&m_all)); }
+        GuiActions(GuiActions&& from) noexcept : m_list(from.m_list), m_element(from.m_element), m_all(std::exchange(from.m_all, {})) {}
         GuiActions& operator=(GuiActions&&) = delete;
         Members Add(ScriptMachine& m, const Members& like)
         {
@@ -39,7 +39,7 @@ namespace Native
         }
 
     private:
-        const ObjectVariable& m_element;
+        const ObjectVariable &m_list, &m_element;
         ScriptArray m_all{};
     };
 

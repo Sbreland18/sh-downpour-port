@@ -280,7 +280,7 @@ namespace Native
 
     GuiActions BookActions(ScriptMachine& m, EngineState& state, ScriptObject& client, ScriptObject& screen)
     {
-        GuiActions out(ElementOf(m, screen, u"Actions"));
+        GuiActions out(VariableOf(m, *screen.type, u"Actions"));
         ScriptObject* const book = m.Use(Field<ScriptObject*>(m, screen, u"Book"));
         if (!book)
             return out;
@@ -288,7 +288,7 @@ namespace Native
         const ScriptArray& all = Field<ScriptArray>(m, screen, u"Actions");
         for (int32_t i = 0; i < all.count; i++)
         {
-            GuiActions copy(ElementOf(m, screen, u"Actions")); // its text may be another
+            GuiActions copy(VariableOf(m, *screen.type, u"Actions")); // its text may be another
             const Members one = copy.Add(m, InList(m, screen, u"Actions", all, i));
             if (active && Field<ScriptName>(m, *active, u"Identifier") == one.Get<ScriptName>(u"Ident"))
                 continue;
