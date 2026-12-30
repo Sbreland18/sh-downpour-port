@@ -146,7 +146,7 @@ namespace MindTest
                     std::vector<TestPackage::Member> values = Members(given);
                     for (TestPackage::Member& v : values)
                         v.flags = TestPackage::kParameter | (task.answers ? TestPackage::kResult : TestPackage::kChanged);
-                    functions.push_back({ task.name, m_build.Add(object, task.name, 0, task.native ? TestPackage::kDefined | TestPackage::kNative : TestPackage::kDefined, values, task.native ? nullptr : nothing).object });
+                    functions.push_back({ task.name, m_build.Add(object, task.name, 0, task.native ? TestPackage::kDefined | TestPackage::kNative : TestPackage::kDefined, values, task.native ? nullptr : +nothing).object });
                 }
             const auto made = m_build.AddClass(Kept(name), parent.empty() ? 0 : Find(parent), members, functions, 0, "None", object, interfaces);
             m_maker.PutName(m_maker.Data(made.defaults), "None");
