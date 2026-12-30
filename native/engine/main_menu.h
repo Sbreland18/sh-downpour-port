@@ -14,5 +14,7 @@ namespace Native
 
     void StopMenuKeys(ScriptMachine& m, EngineState& state, ScriptObject& client);                 // 82ABF268: nobody gets keys until the next page is there
 
+    void ForgetChapterInAddress(ScriptMachine& m, EngineState& state); // 8275E138: the address of the map no longer says which chapter
+
     void RegisterMainMenu(ScriptMachine& machine, EngineState& state);
 }

@@ -13,6 +13,7 @@
 #include "interface_screens.h"
 #include "screen_clouds.h"
 #include "puzzles.h"
+#include "sign_in.h"
 #include "small_steps.h"
 #include "speech.h"
 #include "statistics.h"
@@ -382,7 +383,7 @@ namespace Native::Steps
         case 0x82C0D638: return StartSpeech(m, state, op);
         case 0x82CDA870: return StartOrders(m, state, op);
         default:
-            if (!ActivatePuzzleStep(m, state, op, function) && !ActivateTextStep(m, state, op, function) && !ActivateScreenStep(m, state, op, function) && !ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateGameStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function) && !ActivateStatisticStep(m, state, op, function) && !ActivateDiaryStep(m, state, op, function) && !ActivateCollectibleStep(m, state, op, function) && !ActivateSettingStep(m, state, op, function) && !ActivateSmallStep(m, state, op, function))
+            if (!ActivatePuzzleStep(m, state, op, function) && !ActivateTextStep(m, state, op, function) && !ActivateScreenStep(m, state, op, function) && !ActivateSignInStep(m, state, op, function) && !ActivateValueStep(m, state, op, function) && !ActivateLevelStep(m, state, op, function) && !ActivateGameStep(m, state, op, function) && !ActivateSceneStep(m, state, op, function) && !ActivateStatisticStep(m, state, op, function) && !ActivateDiaryStep(m, state, op, function) && !ActivateCollectibleStep(m, state, op, function) && !ActivateSettingStep(m, state, op, function) && !ActivateSmallStep(m, state, op, function))
                 Missing(m, op);
         }
     }
@@ -420,6 +421,7 @@ namespace Native::Steps
         case 0x826E41B0: return AreThere(m, state, op);
         case 0x82C0D8F0: return GoOnSpeaking(m, state, op, seconds);
         case 0x82CDA9F0: return FollowOrders(m, op);
+        case 0x82A505B0: return !Field<bool>(m, op, u"bLatentExecution"); // SignIn
         case 0x82AEE798: return UpdateFilmInLevel(m, state, op, seconds);
         default:
             if (const std::optional<bool> done = UpdatePuzzleStep(m, state, op, function, seconds))
@@ -445,6 +447,7 @@ namespace Native::Steps
         case 0x826E1BE8: return FireIf(m, op, Field<bool>(m, op, u"bStopped") ? 2 : 1); // PlaySound
         case 0x825D4E50: return EndFilm(m, state, op);
         case 0x82CDAB20: return EndOrders(m, op);
+        case 0x82A529F0: return DeactivateSignInStep(m, op);
         case 0x82AEE728: return DeactivateFilmInLevel(m, state, op);
         case 0x826DE448: Field<bool>(m, op, u"bIsSpawning") = false; return; // ActorFactory
         default:

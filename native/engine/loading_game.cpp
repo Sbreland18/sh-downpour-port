@@ -54,11 +54,6 @@ namespace Native
             ForgetParts(m, state, manager, travel == kTownArrival);
         }
 
-        void ForgetThings(ScriptMachine& m, ScriptObject& saves) // function 320 of the registrator, 82C5ECD8
-        {
-            ResizeArray(ElementOf(m, saves, u"RegistredEntries"), Field<ScriptArray>(m, saves, u"RegistredEntries"), 0);
-        }
-
         ScriptObject* DetailsOf(ScriptMachine& m, ScriptObject& manager, const std::u16string& name) // 82C55F28
         {
             ScriptObject& list = Needed(m.Use(Field<ScriptObject*>(m, manager, u"Savelist")));
@@ -187,6 +182,8 @@ namespace Native
             Field<bool>(m, manager, u"LoadInProgress") = false;
         }
     }
+
+    void ForgetThings(ScriptMachine& m, ScriptObject& saves) { ResizeArray(ElementOf(m, saves, u"RegistredEntries"), Field<ScriptArray>(m, saves, u"RegistredEntries"), 0); }
 
     bool LoadTheGame(ScriptMachine& m, EngineState& state, ScriptObject& manager, const std::u16string& name)
     {

@@ -227,6 +227,7 @@ namespace Native
             int32_t asks_for_levels_in = 0, goes_on_in = 0;             // frames until the next steps. 8379016C, 83790168
             int32_t gives_up_in = 0;                                    // the same if the file is broken. 83790180
             bool broken = false;                                        // it was, and that is long enough ago for the player to be told. 837ACBBC
+            bool given_up = false;                                      // nobody is signed in any more: back to the menu instead. 837AC04C
             bool changes_map = false;                                   // while the map is loaded nothing is kept of the old one. 83790188
             bool sign_is_there = false;                                 // the sign that says so was shown before the old levels go. 83790150
             bool check_achievements = false;                            // what was counted is as in a saved game. 837AB7D8
@@ -264,6 +265,7 @@ namespace Native
         std::function<bool(const std::u16string& name)> has_package; // whether the game has a package with this name; without it, it does
         enum class SignedIn : uint8_t { Nobody = 0, Here = 1, Online = 2 };
         std::array<SignedIn, 4> signed_in{ SignedIn::Here }; // whom the platform knows at each controller
+        std::function<bool(bool online)> show_sign_in; // the platform asks who plays; whether it does. Without it nobody is asked
         bool console_menu_open = false; // whether the console shows something of its own over the game. 837ABC5C
         float input_checked = 0.0f; // seconds since the player last did anything, or the inputs asked what kind of build this is. 837AC0B4
         ScriptObject* foot_steps = nullptr; // SHGame.SHPawnFootStepsManager: the traces of feet

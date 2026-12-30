@@ -95,6 +95,7 @@ namespace Native::Steps
     void RaiseEvents(ScriptMachine& m, EngineState& state, ScriptObject& actor, const char16_t* kind, ScriptObject* who, int32_t output, const std::function<bool(ScriptObject&)>& fits = {});
 
     void RaiseEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who, int32_t output); // one of them, if it may happen
+    void HappensAnyway(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who); // function 448, 826D8C00: all of its exits, even if it is switched off
 
     // The objects of a kind in a graph, then those in the graphs inside it.
     std::vector<ScriptObject*> AllInside(ScriptMachine& m, ScriptObject* graph, const char16_t* kind);

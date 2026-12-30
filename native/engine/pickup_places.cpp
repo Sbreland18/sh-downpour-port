@@ -207,7 +207,7 @@ namespace Native
             AttachToActor(m, state, place, model);
             FindAims(m, place, shape);
             if (state.touched)
-                MayGlow(m, state, *state.touched, place, *model);
+                MayGlow(m, state, *state.touched, place, std::span<ScriptObject* const>(&model, 1));
         }
 
         // ---- When ----

@@ -197,7 +197,7 @@ int main()
         ScriptObject& op = make(u"SHGame.SeqAct_OpenGFxMovieWithLod", u"Channel");
         const auto player = [&](int32_t which) -> ScriptObject*& { return *(&in(op, u"Players") + which); };
         const auto plays = [&](int32_t which) { return FilmShows(state, *player(which)) && films.Of(player(which))->plays; };
-        const auto tick = [&](float seconds) { return UpdateFilmInLevel(m, state, op, seconds); };
+        const auto tick = [&](float seconds) { return Steps::UpdateStep(m, state, op, 0x82AEE798, seconds); };
         const auto sight = [&] { return byte(op, u"State"); };
         const auto walk = [&](float x) { Field<Place>(m, person, u"Location") = { x, 3, 4 }; };
         for (int32_t i = 0; i < 2; i++)
@@ -211,7 +211,7 @@ int main()
         Field<bool>(m, op, u"bAutoActivateOutputLinks") = true;
         in(op, u"MoviePlayerClass") = world.Load(u"SHGame.SHMovie");
         in(controller, u"Pawn") = &person, walk(200);
-        ActivateFilmInLevel(m, state, op);
+        Steps::ActivateStep(m, state, op, 0x82AEE668);
         Expect(player(0) && player(1) && player(0) != player(1) && sight() == 0 && !plays(0) && !plays(1), "both films are there and wait");
         Expect(in(*player(0), u"RenderTexture") == &small_picture && in(*player(1), u"RenderTexture") == &large_picture && m.NameOf(player(1)) == u"Channel_LargePicture", "each on its own picture");
         Expect(!tick(0.5f) && plays(0) && !plays(1) && value(paint, u"Far") == 1.0f, "from far away the small one plays");
@@ -235,7 +235,7 @@ int main()
         {
             const ScriptObject* const small = player(0);
             pressed(op, 1);
-            Expect(tick(1), "it ends when it is told to"), DeactivateFilmInLevel(m, state, op);
+            Expect(tick(1), "it ends when it is told to"), Steps::DeactivateStep(m, state, op, 0x82AEE728);
             Expect(!player(0) && !player(1) && !films.Of(small) && fired(op, 0) && fired(op, 1), "both films are closed");
             DeactivateFilmInLevel(m, state, op);
             Expect(fired(op, 0), "without films it ends all the same");

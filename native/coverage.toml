@@ -637,10 +637,12 @@ functions = [
 [[subsystem]]
 name = "Small steps of level scripts"
 state = "partial"
-# Not yet: GetURLParam (82A5A220), HighlightInventory (82BFCE30), ForceMaximumStereoscopy (82C0CDA8)
+# Not yet: GetURLParam (82A5A220), ForceMaximumStereoscopy (82C0CDA8)
 files = ["engine/small_steps.cpp"]
 test = "native_small_steps"
 functions = [
+    "82BFCE30", "82BFCF10", # things in a bag that glow
+    "82A5B598", "82A64D68", # going to a chapter by its name
     "82C12878", "82C01490", "82B0DD40", "82ACBEB0", "82ACA9E0", "82AC9190", "82ACA980", # tracks of the radio, who it hears, marks on the map, objectives
     "82A51978", "82A510C8", "82A52E70", # achievements
     "82A46B38", "82C019A8", "82C01898", "82C01E28", "82C12628", # layers of input, kinds of people, linked health, things that are thrown
@@ -4414,4 +4416,19 @@ test = "native_puzzles"
 functions = [
     "82A3A3F8", "82A3A4B8", "82AC52B0", "82AC5458", "82AC5568", "82AC5A90", "82AC5AA0", "82AE4888", "82AE4AB8", "82AE4B38",
     "82AEDDD0",
+]
+
+[[subsystem]]
+name = "Who plays: signing in at the first menu, and leaving"
+state = "verified"
+# Not counted: the save manager's answers (82C583E8 to 82C585A0), which look for the console's storage devices; the port keeps saves in one folder that is always there.
+files = ["engine/sign_in.cpp"]
+test = "native_main_menu"
+functions = [
+    "82A02DD8", "82A4E478", "82A50328", "82A505B0", "82A51078", "82A51AB8", "82A51B98", "82A51C10", "82A51D68", "82A51E48",
+    "82A51ED8", "82A51FF8", "82A52080", "82A521A8", "82A522A0", "82A52328", "82A52460", "82A52570", "82A52668", "82A528D8",
+    "82A529F0", "82A52A88", "82A52B80", "82A52BE8", "82A52D70", "82A52F28", "82A53018", "82A531F0", "82AB8E20", "82B9FEC8",
+    "82B9FF38", "82BA0028", "82BA0118", "82BA0280", "82BA0400",
+    "829DC7D0", "829E7AE0", # the platform's window
+    "82A4F8C0", "82A4F970", "82A4FA20", "82A4FAD0", "82A4FB80", "82A4FC30", "82A4FCE0", "82A4FD90", "82A4FE40", "82A4FED0", "82A504A8", "82B55360", # called by scripts
 ]

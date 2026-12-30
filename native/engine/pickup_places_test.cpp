@@ -6,6 +6,7 @@
 #include "level_steps.h"
 #include "pickup_places.h"
 #include "sequences.h"
+#include "small_steps.h"
 
 namespace
 {
@@ -349,7 +350,54 @@ namespace
             Expect(!lays(0, 0), "but only once");
         }
 
-        void Run() { Conditions(), Later(), Lying(), Kinds(), Again(), Model(), Switching(), Steps(); }
+        // Things in a bag that glow
+        void Highlights()
+        {
+            Level l = level();
+            Holder& h = l.h;
+            ScriptObject &man = *l.p().person, &op = make(u"SHGame.Step_Highlight"), &player = make(u"SHGame.SHPlayerController");
+            in(man, u"m_InventoryManager") = h.bag, in(player, u"Pawn") = &man, more(op, u"OutputLinks"), more(op, u"InputLinks"), more(op, u"InputLinks");
+            const auto item = [&](const char16_t* id, int32_t hand, bool hangs, const char16_t* socket) -> ScriptObject& {
+                ScriptObject &one = thing_called(id), &skin = shape_with({}), &mesh = make(u"Engine.SkeletalMeshComponent");
+                in(mesh, u"Outer") = &one, in(mesh, u"SkeletalMesh") = &skin, in(one, u"m_Mesh") = &mesh, count(one, u"m_AttachPointIndex") = hand, yes(one, u"m_InHolster") = hangs;
+                data(one).Get<ScriptName>(u"m_LinkSocket") = name(socket);
+                return stow(h, one), one;
+            };
+            ScriptObject &axe = item(u"axe", 2, false, u"back"), &lamp = item(u"lamp", -1, true, u"belt"), &key = item(u"key", -1, false, u"belt");
+            const auto step = [&](bool on) {
+                at(op, u"OutputLinks", 0).Get<bool>(u"bHasImpulse") = false, at(op, u"InputLinks", 0).Get<bool>(u"bHasImpulse") = on, at(op, u"InputLinks", 1).Get<bool>(u"bHasImpulse") = !on;
+                return ActivateSmallStep(machine, l.p().state, op, 0x82BFCE30) && at(op, u"OutputLinks", 0).Get<bool>(u"bHasImpulse");
+            };
+            const auto glowing = [&] {
+                std::vector<ScriptObject*> meshes;
+                for (int32_t i = 0; i < list(*l.around.glows, u"m_Meshes").count; i++)
+                    if (at(*l.around.glows, u"m_Meshes", i).Get<int32_t>(u"m_RefCounter") > 0)
+                        meshes.push_back(at(*l.around.glows, u"m_Meshes", i).Get<ScriptObject*>(u"m_Mesh"));
+                return meshes;
+            };
+            const auto known = [&] { return list(*l.around.glows, u"m_Actors").count; };
+            const auto wants = [&](const char16_t* n, const auto& what) {
+                ScriptArray& all = list(op, n);
+                InsertInArray(ElementOf(machine, op, n), all, all.count, 1), reinterpret_cast<std::remove_cvref_t<decltype(what)>*>(all.data)[all.count - 1] = what;
+            };
+            wants(u"m_Equipped", int32_t(2));
+            Expect(step(true) && known() == 0, "things of nobody do not glow");
+            in(op, u"m_Pawn") = &man;
+            Expect(step(true) && known() == 0, "nor where nobody plays");
+            in(*l.p().info, u"ControllerList") = &player;
+            Expect(step(true) && known() == 1 && glowing() == std::vector{ in(axe, u"m_Mesh") }, "what is in a hand does");
+            Expect(step(false) && known() == 0 && glowing().empty(), "until a script ends it");
+            in(op, u"m_Pawn") = &player, wants(u"m_Holstered", name(u"belt")), wants(u"m_ItemID", std::u16string(u"KEY"));
+            Expect(step(true) && glowing() == std::vector{ in(axe, u"m_Mesh"), in(lamp, u"m_Mesh") } && in(key, u"m_Mesh"), "or what hangs at a belt, but nothing that is not seen");
+            step(false), ResizeArray(ElementOf(machine, op, u"m_Equipped"), list(op, u"m_Equipped"), 0), ResizeArray(ElementOf(machine, op, u"m_Holstered"), list(op, u"m_Holstered"), 0);
+            Expect(step(true) && known() == 0, "nothing was meant");
+            count(key, u"m_AttachPointIndex") = 1;
+            Expect(step(true) && glowing() == std::vector{ in(key, u"m_Mesh") }, "or what is called so");
+            byte(op, u"m_EffectType") = 3;
+            Expect(step(true) && known() == 1, "a glow that there is not");
+        }
+
+        void Run() { Conditions(), Later(), Lying(), Kinds(), Again(), Model(), Switching(), Steps(), Highlights(); }
     };
 }
 

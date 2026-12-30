@@ -138,7 +138,7 @@ namespace Native
 
     // Calls the function that a variable names, of the object there or of the owner. Whether there is one.
     bool CallNamed(ScriptMachine& m, ScriptObject& owner, const ScriptDelegate& wanted, const std::function<void(const ScriptFunction&, std::byte*)>& fill,
-                   const std::function<void(const ScriptFunction&, const std::byte*)>& read)
+                   const std::function<void(const ScriptFunction&, const std::byte*)>& read, std::vector<std::byte>* answer)
     {
         ScriptObject* const who = wanted.object ? m.Use(wanted.object) : &owner;
         if (wanted.function == ScriptName{} || who->pending_kill)
@@ -166,6 +166,8 @@ namespace Native
             if (read)
                 read(*f, values.data());
         }
+        if (answer)
+            *answer = std::move(result);
         return true;
     }
 

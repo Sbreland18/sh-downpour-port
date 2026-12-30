@@ -212,19 +212,17 @@ namespace Native
         }
     }
 
-    void MayGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, ScriptObject& what, ScriptObject& mesh)
+    namespace
     {
-        const ScriptArray &all = Field<ScriptArray>(m, touched, u"m_Actors"), &meshes = Field<ScriptArray>(m, touched, u"m_Meshes");
-        for (int32_t i = 0; i < all.count; i++)
-            if (InList(m, touched, u"m_Actors", all, i).Get<ScriptObject*>(u"m_Actor") == &what)
-                return;
-        int32_t which = 0;
-        while (which < meshes.count && InList(m, touched, u"m_Meshes", meshes, which).Get<ScriptObject*>(u"m_Mesh") != &mesh)
-            which++;
-        if (which < meshes.count)
-            InList(m, touched, u"m_Meshes", meshes, which).Get<int32_t>(u"m_RefCounter")++;
-        else
+        // 82B15820: the place of a mesh in the list of those that glow, with materials of its own; -1 if it has none for that
+        int32_t PlaceOfMesh(ScriptMachine& m, EngineState& state, ScriptObject& touched, ScriptObject& mesh)
         {
+            const ScriptArray& meshes = Field<ScriptArray>(m, touched, u"m_Meshes");
+            int32_t which = 0;
+            while (which < meshes.count && InList(m, touched, u"m_Meshes", meshes, which).Get<ScriptObject*>(u"m_Mesh") != &mesh)
+                which++;
+            if (which < meshes.count)
+                return InList(m, touched, u"m_Meshes", meshes, which).Get<int32_t>(u"m_RefCounter")++, which;
             std::vector<ScriptObject*> materials;
             uint32_t made = 0; // which are its own from now on
             for (int32_t i = MaterialCount(m, mesh); i-- > 0;)
@@ -241,30 +239,39 @@ namespace Native
                     materials.push_back(own), made |= 1u << (i & 31);
                 }
             if (materials.empty())
-                which = -1;
-            else
-            {
-                InsertInArray(ElementOf(m, touched, u"m_Meshes"), Field<ScriptArray>(m, touched, u"m_Meshes"), which, 1);
-                const Members one = InList(m, touched, u"m_Meshes", meshes, which);
-                one.Get<ScriptObject*>(u"m_Mesh") = &mesh, one.Get<int32_t>(u"m_Mask") = int32_t(made), one.Get<int32_t>(u"m_RefCounter") = 1;
-                ScriptArray& own = one.Get<ScriptArray>(u"m_Materials");
-                InsertInArray(one.ElementOf(u"m_Materials"), own, 0, int32_t(materials.size()));
-                std::copy(materials.begin(), materials.end(), reinterpret_cast<ScriptObject**>(own.data));
-            }
+                return -1;
+            InsertInArray(ElementOf(m, touched, u"m_Meshes"), Field<ScriptArray>(m, touched, u"m_Meshes"), which, 1);
+            const Members one = InList(m, touched, u"m_Meshes", meshes, which);
+            one.Get<ScriptObject*>(u"m_Mesh") = &mesh, one.Get<int32_t>(u"m_Mask") = int32_t(made), one.Get<int32_t>(u"m_RefCounter") = 1;
+            ScriptArray& own = one.Get<ScriptArray>(u"m_Materials");
+            InsertInArray(one.ElementOf(u"m_Materials"), own, 0, int32_t(materials.size()));
+            std::copy(materials.begin(), materials.end(), reinterpret_cast<ScriptObject**>(own.data));
+            return which;
         }
+    }
+
+    void MayGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, ScriptObject& what, std::span<ScriptObject* const> meshes)
+    {
+        const ScriptArray& all = Field<ScriptArray>(m, touched, u"m_Actors");
+        for (int32_t i = 0; i < all.count; i++)
+            if (InList(m, touched, u"m_Actors", all, i).Get<ScriptObject*>(u"m_Actor") == &what)
+                return;
+        std::vector<int32_t> places;
+        for (size_t i = meshes.size(); i-- > 0;)
+            if (const int32_t place = meshes[i] ? PlaceOfMesh(m, state, touched, *m.Use(meshes[i])) : -1; place != -1)
+                places.push_back(place);
         const int32_t at = all.count;
         InsertInArray(ElementOf(m, touched, u"m_Actors"), Field<ScriptArray>(m, touched, u"m_Actors"), at, 1);
         const Members one = InList(m, touched, u"m_Actors", all, at);
         one.Get<ScriptObject*>(u"m_Actor") = &what, one.Get<ScriptObject*>(u"m_Effect") = nullptr;
         one.Get<std::u16string>(u"m_Name") = what.path.substr(what.path.rfind(u'.') + 1);
-        if (which != -1)
+        if (!places.empty())
         {
             ScriptArray& used = one.Get<ScriptArray>(u"m_Components");
-            InsertInArray(one.ElementOf(u"m_Components"), used, 0, 1);
-            *reinterpret_cast<int32_t*>(used.data) = which;
+            InsertInArray(one.ElementOf(u"m_Components"), used, 0, int32_t(places.size()));
+            std::copy(places.begin(), places.end(), reinterpret_cast<int32_t*>(used.data));
         }
     }
-
     ScriptObject& SmallLight(ScriptMachine& m, ScriptObject& actor, ScriptObject* outer, float glow)
     {
         ScriptObject& light = *m.MakeObject(m.Program().Find(u"Engine.DynamicLightEnvironmentComponent"), outer, {}, nullptr);
@@ -346,7 +353,7 @@ namespace Native
             for (const char16_t* list : { u"m_Pickups", u"m_Interactions" }) // 82B2CC40
                 AppendNew(m, *state.entities, list, &pickup), Field<float>(m, *state.entities, u"m_TimeToUpdate") = 0.0f;
         if (state.touched)
-            MayGlow(m, state, *state.touched, pickup, mesh);
+            MayGlow(m, state, *state.touched, pickup, std::array{ &mesh });
         if (IsSaved(m, item))
             KeepInSaves(m, state, pickup, u"SHGame.SHPickupSaveData");
         if (state.animations)

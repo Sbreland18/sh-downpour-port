@@ -66,12 +66,7 @@ namespace Native
 
         void LoadMap(ScriptMachine& m, EngineState& state, ScriptObject& client, const std::u16string& address) // 82AB7100
         {
-            const Members last = Inside(m, *state.engine, u"LastURL"); // 8275E138: it no longer says which chapter
-            ScriptArray& options = last.Get<ScriptArray>(u"Op");
-            const std::u16string gone = u"chapter";
-            for (int32_t i = options.count; i-- > 0;)
-                if (const std::u16string one = Folded(reinterpret_cast<const std::u16string*>(options.data)[i]); one.starts_with(gone) && (one.size() == gone.size() || one[gone.size()] == u'='))
-                    RemoveFromArray(last.ElementOf(u"Op"), options, i, 1);
+            ForgetChapterInAddress(m, state);
             state.game_was_loaded = false;
             ScriptObject* const screen = ScreenOf(m, client);
             ScriptObject* const manager = screen ? As(m, Field<ScriptObject*>(m, *screen, u"Outer"), u"OurGameGFx.OurGFxGuiManager") : nullptr;
@@ -195,6 +190,16 @@ namespace Native
         }
 
         ScriptObject* KeysOfFilms(ScriptMachine& m, EngineState& state) { return As(m, FilmsOf(state).interaction, u"OurGameInput.OurInputGFxInteraction"); }
+    }
+
+    void ForgetChapterInAddress(ScriptMachine& m, EngineState& state)
+    {
+        const Members last = Inside(m, *state.engine, u"LastURL");
+        ScriptArray& options = last.Get<ScriptArray>(u"Op");
+        const std::u16string gone = u"chapter";
+        for (int32_t i = options.count; i-- > 0;)
+            if (const std::u16string one = Folded(reinterpret_cast<const std::u16string*>(options.data)[i]); one.starts_with(gone) && (one.size() == gone.size() || one[gone.size()] == u'='))
+                RemoveFromArray(last.ElementOf(u"Op"), options, i, 1);
     }
 
     void RegisterMenuGames(ScriptMachine& machine, EngineState& state)

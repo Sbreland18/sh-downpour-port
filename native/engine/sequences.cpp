@@ -1282,6 +1282,8 @@ namespace Native
         CheckActivate(m, state, event, actor, who, false, &outputs, false);
     }
 
+    void Steps::HappensAnyway(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who) { ActivateEvent(m, state, event, actor, who, nullptr, false, false); }
+
     std::vector<ScriptObject*> Steps::AllInside(ScriptMachine& m, ScriptObject* graph, const char16_t* kind)
     {
         std::vector<ScriptObject*> found;

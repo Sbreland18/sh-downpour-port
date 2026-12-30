@@ -4,6 +4,8 @@
 
 #include "fields.h"
 
+#include <span>
+
 namespace Native
 {
     // 82AF0B18: where a thing that `person` lets go of can lie without being in something else: where it is, or beside them. False if it is not where
@@ -24,7 +26,7 @@ namespace Native
     };
     void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, Lying how); // 82C33458
 
-    void MayGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, ScriptObject& what, ScriptObject& mesh); // 82B153B0, 82B15430, 82B15820: from now on it can glow
+    void MayGlow(ScriptMachine& m, EngineState& state, ScriptObject& touched, ScriptObject& what, std::span<ScriptObject* const> meshes); // 82B153B0, 82B15430, 82B15820: from now on it can glow
     // A small light around an actor's things, with an Engine.DynamicLightEnvironmentComponent
     ScriptObject& SmallLight(ScriptMachine& m, ScriptObject& actor, ScriptObject* outer, float glow);
     void FindAims(ScriptMachine& m, ScriptObject& what, ScriptObject* shape); // 82B362C8, 82B361E8: where a hand aims for

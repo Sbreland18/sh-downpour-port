@@ -9,8 +9,11 @@
 #include "interface_films.h"
 #include "chapters.h"
 #include "front_end.h"
+#include "game_turn.h"
+#include "level_steps.h"
 #include "loading_screens.h"
 #include "newcomers.h"
+#include "pickups.h"
 #include "player_change.h"
 #include "reach.h"
 #include "saving.h"
@@ -23,7 +26,9 @@
 #include <algorithm>
 #include <array>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace Native
 {
@@ -36,6 +41,12 @@ namespace Native
         {
             ScriptObject* const controller = As(m, who, u"Engine.Controller");
             return As(m, controller ? Field<ScriptObject*>(m, *controller, u"Pawn") : who, u"SHGame.SHPawn");
+        }
+        ScriptObject& Needed(ScriptObject* one)
+        {
+            if (!one)
+                throw ScriptError("a thing in a bag without what it is");
+            return *one;
         }
         ScriptObject* FirstTarget(ScriptMachine& m, ScriptObject& op)
         {
@@ -60,6 +71,68 @@ namespace Native
                         now = std::clamp(wanted, 0, 1); // there are two lists
             });
             FireIf(m, op, 0);
+        }
+
+        // 82BFCE30, 82BFCF10: some things that somebody carries glow, or no longer. Which: those in the hands with these numbers, those hung to these
+        // places of the body, or those that are called so
+        void LetThingsGlow(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            CallTargets(m, state, op);
+            ScriptObject* const person = PersonOrPlayed(m, Field<ScriptObject*>(m, op, u"m_Pawn"));
+            ScriptObject* const bag = person ? m.Use(Field<ScriptObject*>(m, *person, u"m_InventoryManager")) : nullptr;
+            ScriptObject* const first = bag && state.touched ? FirstPlayer(m, state) : nullptr;
+            ScriptObject* const player = first ? As(m, Field<ScriptObject*>(m, *first, u"Pawn"), u"SHGame.SHPawn") : nullptr;
+            if (player)
+            {
+                const auto has = [&]<typename T>(const char16_t* list, const T& one) {
+                    const ScriptArray& all = Field<ScriptArray>(m, op, list);
+                    const T* const data = reinterpret_cast<const T*>(all.data);
+                    return std::any_of(data, data + all.count, [&](const T& other) {
+                        if constexpr (std::is_same_v<T, std::u16string>)
+                            return Folded(other) == Folded(one);
+                        else
+                            return other == one;
+                    });
+                };
+                std::vector<ScriptObject*> meshes;
+                const ScriptArray& slots = Field<ScriptArray>(m, *bag, u"m_Slots");
+                for (int32_t i = slots.count; i-- > 0;)
+                {
+                    ScriptObject* const item = m.Use(InList(m, *bag, u"m_Slots", slots, i).Get<ScriptObject*>(u"m_Item"));
+                    const auto data = [&] { return Inside(m, Needed(m.Use(Field<ScriptObject*>(m, Needed(item), u"m_Definition"))), u"m_Data"); };
+                    const int32_t hand = Field<int32_t>(m, Needed(item), u"m_AttachPointIndex");
+                    const bool in_hand = hand != -1, hangs = !in_hand && Field<bool>(m, *item, u"m_InHolster");
+                    if (!in_hand && !hangs)
+                        continue; // nobody sees it
+                    if (in_hand ? has(u"m_Equipped", hand) : has(u"m_Holstered", data().Get<ScriptName>(u"m_LinkSocket")))
+                        meshes.push_back(Field<ScriptObject*>(m, *item, u"m_Mesh"));
+                    else if (has(u"m_ItemID", data().Get<std::u16string>(u"m_ID")))
+                        meshes.push_back(Field<ScriptObject*>(m, *item, u"m_Mesh"));
+                }
+                if (!meshes.empty())
+                {
+                    if (HasImpulse(m, op, 0))
+                    {
+                        MayGlow(m, state, *state.touched, *person, meshes);
+                        if (const uint8_t how = Field<uint8_t>(m, op, u"m_EffectType"); how <= uint8_t(Glow::WornOut))
+                            StartGlow(m, *state.touched, *person, player, Glow(how));
+                    }
+                    else
+                        EndGlow(m, *state.touched, person, true), NeverGlow(m, state, *state.touched, *person);
+                }
+            }
+            FireIf(m, op, 0);
+        }
+
+        // 82A5B598: the game goes to that chapter in its next turn
+        void LoadChapterCalled(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            ScriptObject* const game = As(m, state.engine, u"OurGameFramework.OurGameEngine");
+            if (!game)
+                return;
+            const Members next = Inside(m, *game, u"PendingChapter");
+            next.Get<bool>(u"bIsDirty") = next.Get<bool>(u"bShowLoadingScreen") = true;
+            next.Get<std::u16string>(u"ChapterName") = Field<std::u16string>(m, op, u"MapName");
         }
 
         // 82C01490: whether the player's radio hears them
@@ -301,6 +374,8 @@ namespace Native
                 WinAchievement(m, state, *achievement);
             CallTargets(m, state, op);
             return true;
+        case 0x82BFCE30: LetThingsGlow(m, state, op); return true;
+        case 0x82A5B598: LoadChapterCalled(m, state, op); return true;
         case 0x82A46B38: SwitchLayerOfInput(m, op); return true;
         case 0x82C019A8: AskForKind(m, state, op); return true;
         case 0x82C12628: ThrowThings(m, state, op); return true;

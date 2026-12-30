@@ -75,6 +75,8 @@
 #include "interface_films.h"
 #include "books.h"
 #include "screen_clouds.h"
+#include "sign_in.h"
+#include "small_steps.h"
 #include "interface_screens.h"
 #include "main_menu.h"
 #include "puzzles.h"
@@ -653,6 +655,7 @@ namespace
             uint64_t runs = 0, abandoned = 0;
             uint32_t next = 0;
             const auto mine = [&] { return next++ % g_shares == g_share; };
+            m_engine.show_sign_in = [](bool) { return true; }; // as the console here answers
             for (const auto& [id, d] : m_program.All())
             {
                 if (!std::holds_alternative<Native::FunctionDefinition>(d.what))
@@ -660,7 +663,7 @@ namespace
                 const std::string name = Plain(m_program.Path(id));
                 if (!m_only.empty() && (m_only == "tick" || name.find(m_only) == std::string::npos))
                     continue;
-                if (IsAboutGamesOfMenu(name))
+                if (IsAboutSavedGames(name))
                     continue;
                 const Native::ScriptFunction& f = m_machine.Function(id);
                 // && and || need an instruction in front of their second operand; the scripts' own calls of them are compared.
@@ -745,6 +748,10 @@ namespace
                 RunPuzzles(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "clouds") && mine())
                 RunClouds(functions, compared, untested, wrong, runs, abandoned, missing), RunTexts(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "sign-in") && mine())
+                RunSignIn(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "highlights") && mine())
+                RunHighlights(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "books") && mine())
                 RunBooks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "press-films") && mine())
@@ -2972,8 +2979,10 @@ namespace
         uint64_t m_made_actors = 0, m_made_parts = 0;
 
         // What the menu does about games shows loading screens, reads files and leaves the level: RunMenu compares it, with stand-ins for all of these.
-        static bool IsAboutGamesOfMenu(std::string_view name)
+        static bool IsAboutSavedGames(std::string_view name)
         {
+            if (name == "SHGame.SHGameSaveMgr.CanSignIn") // the original first looks for a place to keep saves on; here there always is one
+                return true;
             constexpr std::string_view kMenu = "SHGame.GuiClient_Frontend.";
             constexpr std::string_view kDeeds[] = { "GotoMainMenu", "GotoMainMenuCallback", "CreateNewGame", "CreateNewGameCallback", "LoadGame", "LoadGameCallback", "DeleteSave", "DeleteSaveCallback", "CanContinueGame", "ContinueGame", "RestoreGame",
                 "CollectSaves", "QuickLoad", "QuickSave", "SetLanguage" };
@@ -6311,6 +6320,7 @@ namespace
 #include "menu_parity.inl"
 #include "puzzles_parity.inl"
 #include "clouds_parity.inl"
+#include "sign_in_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
         void RunLights(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)

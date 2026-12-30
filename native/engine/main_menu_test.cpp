@@ -11,6 +11,8 @@
 #include "player_settings.h"
 #include "script.h"
 #include "sequences.h"
+#include "sign_in.h"
+#include "small_steps.h"
 #include "test_words.h"
 
 #include <array>
@@ -67,11 +69,19 @@ namespace
         const auto cls = [&](const char* name, int32_t parent, const std::string& members, int32_t object = 0) { return t.Class(name, parent, words(members), object); };
         cls("Object", 0, "one: Outer name: Name one: Class ObjectArchetype QWord: ObjectFlags", root);
         const int32_t actor = cls("Actor", root, "Vector: Location flag: bDeleteMe");
-        cls("WorldInfo", actor, "one: Game ControllerList Pauser things: StreamingLevels real: TimeSeconds RealTimeSeconds PauseDelay byte: NetMode flag: bRequestedBlockOnAsyncLoading"), cls("GameInfo", actor, ""), cls("LevelStreamingPersistent", cls("LevelStreaming", root, "name: PackageName"), "");
+        cls("WorldInfo", actor, "one: Game ControllerList Pauser things: StreamingLevels real: TimeSeconds RealTimeSeconds PauseDelay byte: NetMode flag: bRequestedBlockOnAsyncLoading"), cls("GameInfo", actor, "");
+        const int32_t part = cls("LevelStreaming", root, "name: PackageName one: LoadedLevel flag: bHasUnloadRequestPending bHasLoadRequestPending");
+        cls("LevelStreamingPersistent", part, ""), cls("LevelStreamingAlwaysLoaded", part, "flag: bIsProceduralBuildingLODLevel");
         
-        cls("PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player PlayerInput ProfileSettings flag: bCinematicMode");
+        cls("PlayerController", cls("Controller", actor, "one: Pawn NextController"), "one: Player PlayerInput ProfileSettings flag: bCinematicMode bIsExternalUIOpen");
         cls("PlayerInput", root, "flag: bIsFlushing names: PressedKeys delegate: __OnReceivedNativeInputKey__Delegate");
-        cls("LocalPlayer", root, "one: Actor ViewportClient whole: ControllerId Two: Origin Size"), cls("GameEngine", root, "one: GameViewport things: GamePlayers URL: LastURL flag: bShouldCommitPendingMapChange"), cls("GameViewportClient", root, ""), cls("SoundCue", root, "");
+        cls("LocalPlayer", root, "one: Actor ViewportClient whole: ControllerId Two: Origin Size"), cls("GameEngine", root, "one: GameViewport things: GamePlayers names: LevelsToLoadForPendingMapChange URL: LastURL flag: bShouldCommitPendingMapChange"), cls("GameViewportClient", root, ""), cls("SoundCue", root, "");
+        // Level scripts, and what hears keys
+        words.Structure("SeqOpInputLink", "flag: bHasImpulse bDisabled"), words.Structure("SeqOpOutputInputLink", "one: LinkedOp whole: InputLinkIdx"), words.Structure("SeqOpOutputLink", "list-SeqOpOutputInputLink: Links flag: bHasImpulse bDisabled"), words.Structure("SeqVarLink", "things: LinkedVariables text: LinkDesc");
+        const int32_t op = cls("SequenceOp", root, "one: ParentSequence whole: PlayerIndex ActivateCount flag: bActive bLatentExecution bAutoActivateOutputLinks bOutputObjCommentToScreen list-SeqOpInputLink: InputLinks list-SeqOpOutputLink: OutputLinks list-SeqVarLink: VariableLinks");
+        cls("Sequence", op, "things: SequenceObjects ActiveSequenceOps NestedSequences flag: bEnabled"), cls("SequenceAction", op, "name: HandlerName flag: bCallHandler things: Targets");
+        With(m, build, words, "SequenceEvent", op, "one: Originator Instigator whole: TriggerCount MaxTriggerCount flag: bEnabled bPlayerOnly bClientSideOnly real: ActivationTime ReTriggerDelay", { { "Activated", "", "", false } });
+        With(m, build, words, "Interaction", root, "", { { "Init", "", "" } });
         cls("TextureRenderTarget2D", cls("Texture", root, ""), "whole: SizeX SizeY");
         return m.Finish();
     }
@@ -81,6 +91,8 @@ namespace
         Maker m;
         Builder build{ m };
         Types t{ m, build, m.Import("Engine", "Object") };
+        Words words{ t, {} };
+        words.Structure("Pending", "text: ChapterName flag: bIsDirty bShowLoadingScreen"), t.Class("OurGameEngine", m.Import("Engine", "GameEngine"), words("Pending: PendingChapter"));
         t.Class("OurPlayerController", m.Import("Engine", "PlayerController"), {});
         return m.Finish();
     }
@@ -99,7 +111,16 @@ namespace
         Builder build{ m };
         Types t{ m, build, m.Import("Engine", "Object") };
         Words words{ t, {} };
-        With(m, build, words, "OurSignInManager", t.anything, "", { { "IsPlayerSignedIn", "whole: LocalUserNum", "flag: ReturnValue" } });
+        const auto listens = [](const char* name) { return Task{ name, "one: Listener name: Callback", "" }; };
+        With(m, build, words, "OurSignInManager", t.anything, "one: SignInInteraction byte: SignInState delegates: SignedInDelegates CanSignInDelegates SignedOutDelegates CanSignOutDelegates",
+             { { "IsPlayerSignedIn", "whole: LocalUserNum", "flag: ReturnValue" }, { "RegisterCallbacks", "one: Player", "" }, { "UnregisterCallbacks", "one: Player", "" }, { "SetControllerId", "one: Player whole: Controller", "" }, { "ShowLoginUI", "", "flag: ReturnValue" },
+               { "OnLoginChange", "byte: User", "" }, { "OnSignInKeyPressed", "whole: Controller name: Key", "" }, listens("RegisterSignedInDelegate"), listens("UnregisterSignedInDelegate"), listens("RegisterCanSignInDelegate"), listens("UnregisterCanSignInDelegate"),
+               listens("RegisterSignedOutDelegate"), listens("UnregisterSignedOutDelegate"), listens("RegisterCanSignOutDelegate"), listens("UnregisterCanSignOutDelegate") });
+        t.Class("OurSignInInteraction", m.Import("Engine", "Interaction"), words("names: SignInKeys flag: bIgnoreInput delegate: __OnSignInKeyPressed__Delegate"));
+        With(m, build, words, "SeqAct_SignIn", m.Import("Engine", "SequenceAction"), "one: MovieInfo MoviePlayerClass RenderTexture MoviePlayer byte: RenderTextureMode ScaleMode State",
+             { { "SignedIn", "byte: User How", "" }, { "SignedOut", "byte: User How", "" }, { "SignInResult", "byte: User flag: Came", "" }, { "Clean", "", "" } });
+        With(m, build, words, "SeqCond_IsSignedIn", m.Import("Engine", "SequenceOp"), "", { { "IsPlayerSignedIn", "whole: LocalUserNum", "flag: ReturnValue" } });
+        t.Class("SeqAct_LoadChapter", m.Import("Engine", "SequenceAction"), words("text: MapName")), t.Class("SeqEvent_SignedOut", m.Import("Engine", "SequenceEvent"), {});
         return m.Finish();
     }
 
@@ -113,7 +134,7 @@ namespace
         t.Class("SwfMovie", t.Class("GFxMovieInfo", t.anything, {}), words("bytes: RawData things: UserReferences")), t.Class("GFxObject", t.anything, {});
         const int32_t player = With(m, build, words, "GFxMoviePlayer", t.anything,
                                     "one: MovieInfo ExternalInterface RenderTexture DataStoreSubscriber FSCmdHandler byte: Priority RenderTextureMode TimingMode whole: LocalPlayerOwnerIndex things: ExternalTextures DataStoreBindings SoundThemes WidgetBindings "
-                                    "ObjectValues names: CaptureKeys FocusIgnoreKeys flag: bAllowInput bAllowFocus bCaptureInput bMovieIsOpen bOnlyOwnerFocusable bBlurLesserMovies bHideLesserMovies bWidgetsInitializedThisFrame bEnableGammaCorrection bDisplayWithHudOff "
+                                    "ObjectValues names: CaptureKeys FocusIgnoreKeys flag: bAllowInput bAllowFocus bCaptureInput bMovieIsOpen bOnlyOwnerFocusable bBlurLesserMovies bHideLesserMovies bIgnoreMouseInput bWidgetsInitializedThisFrame bEnableGammaCorrection bDisplayWithHudOff "
                                     "bClearBeforeRendering delegate: __OnPostAdvance__Delegate",
                                     { { "Start", "flag: StartPaused", "flag: ReturnValue" }, { "Close", "flag: Unload", "" }, { "Advance", "real: Time", "" }, { "GetVariableNumber", "text: Path", "real: ReturnValue" }, { "GetVariableString", "text: Path", "text: ReturnValue" }, { "OnClose", "", "", false }, { "OnCleanup", "", "", false }, { "ConditionalClearPause", "", "", false },
                                       { "PostWidgetInit", "", "", false }, { "OnFocusLost", "whole: Which", "", false }, { "OnFocusGained", "whole: Which", "", false }, { "ApplyPriorityEffect", "flag: Blur Hide", "", false } });
@@ -130,7 +151,7 @@ namespace
         words.Usual(), words.Structure("IntPoint", "whole: X Y"), words.Structure("GuiScreenData", "name: Identifier one: Screen byte: CurrentState PendingState real: PendingTime flag: bNeedsInit");
         const auto says = [](const char* native) { return [native](Code& c, const std::vector<Member>& given) { c.Do(Op::VirtualFunction), c.maker.PutName(c.bytes, native), c.Variable(Op::LocalVariable, given[0].object).Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); }; };
         With(m, build, words, "OurGFxMovie", m.Import("GFxUI", "GFxMovie"), "flag: bFilterKeys bClearPressedKeys names: KeysToFilter", {});
-        t.Class("OurGFxGameViewportClient", m.Import("Engine", "GameViewportClient"), words("one: GuiManager"));
+        With(m, build, words, "OurGFxGameViewportClient", m.Import("Engine", "GameViewportClient"), "one: GuiManager things: GlobalInteractions", { { "InsertInteraction", "one: New whole: Place", "whole: ReturnValue" } });
         t.Class("OurGFxGameInfo", m.Import("Engine", "GameInfo"), words("one: AvatarCache LonelyObjectReferencer")), t.Class("ObjectReferencer", t.anything, words("things: References"));
         With(m, build, words, "OurGFxPlayerController", m.Import("OurGameFramework", "OurPlayerController"), "", { { "GetGuiManager", "", "one: ReturnValue" }, { "OpenGuiScreen", "one: Kind Handler", "one: ReturnValue" } });
         With(m, build, words, "OurGFxGuiManager", t.anything, "one: LocalPlayer real: TransitionTime list-GuiScreenData: Screens flag: bNeedAdjustScreensStates delegate: __OnNeedCaptureInput__Delegate __OnNeedDisableInput__Delegate",
@@ -156,7 +177,7 @@ namespace
         words.Usual(), words.Structure("Two", "real: X Y");
         const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent ? parent : t.anything, words(members)); };
         // What a player has
-        words.Structure("GameStat", "byte: Type whole: Int real: Float text: String"), cls("GameStats", 0, "names: Keys list-GameStat: Values flag: bSuspended");
+        words.Structure("GameStat", "byte: Type whole: Int real: Float text: String"), cls("Kept", 0, "things: RegistredEntries"), cls("GameStats", 0, "names: Keys list-GameStat: Values flag: bSuspended");
         With(m, build, words, "SHGameInfo", m.Import("OurGameGFx", "OurGFxGameInfo"), "one: HUD GameStats things: CleanRequesters byte: SHAdventureDifficulty SHGameDifficulty flag: bConfigChanged delegates: ConfigChangedDelegates", { { "CallConfigChangedDelegates", "", "" } });
         words.Structure("SettingsData", "byte: Type whole: Value1 Value2"), words.Structure("SettingsProperty", "whole: PropertyId SettingsData: Data"), words.Structure("OnlineProfileSetting", "byte: Owner SettingsProperty: ProfileSetting");
         words.Structure("SettingsPropertyPropertyMetaData", "whole: Id name: Name byte: MappingType"), cls("Profile", 0, "list-SettingsPropertyPropertyMetaData: ProfileMappings list-OnlineProfileSetting: ProfileSettings delegate: __NotifySettingValueUpdated__Delegate");
@@ -166,7 +187,10 @@ namespace
         cls("SHPlayerInput", m.Import("Engine", "PlayerInput"), "flag: bIgnoreInput");
         words.Structure("TimeStamp", "whole: Year Month Day Hour Minute Second");
         cls("SHGameSaveDetails", 0, "byte: save_type TimeStamp: save_timestamp text: save_guid save_map save_name save_path save_path_short real: save_elapsed whole: branch_id text: branch_base whole: difficulty_game difficulty_puzzle texts: gamestats_keys wholes: gamestats_types texts: gamestats_values");
-        cls("Savelist", 0, "things: List"), cls("SHGameSaveMgr", 0, "one: Savelist LastSaveDetails flag: LoadInProgress SaveInProgress");
+        cls("Savelist", 0, "things: List"), With(m, build, words, "SHGameSaveMgr", t.anything, "one: Savelist LastSaveDetails flag: LoadInProgress SaveInProgress ShouldCancelLoading",
+                                         { { "CanSignIn", "byte: User", "byte: ReturnValue" }, { "CanSignOut", "byte: User", "flag: ReturnValue" }, { "OnUserSignedIn", "byte: User How", "" }, { "OnUserSignedOut", "byte: User How", "" } });
+        With(m, build, words, "SHSignInManager", m.Import("OurGameOnlineSubsystem", "OurSignInManager"), "one: ModalDialog name: MsgBoxTitleID MsgBoxTextID whole: TicksToOpenMessageBox", { { "OnModalDialogResult", "whole: Which", "" } });
+        cls("SeqEvent_SignInStarted", m.Import("Engine", "SequenceEvent"), "");
         words.Structure("Collectible", "text: TextID flag: bUnlocked"), cls("Collectibles", 0, "list-Collectible: Items"), cls("Gallery", 0, "names: Items"), cls("LocalizationManager", 0, "texts: mLanguageList text: mSelectedLanguage");
         // The menu
         words.Structure("GuiAction", "name: Ident text: Desc name: TextID names: Keys text: KeyState flag: ShowHint bIsDebug"), words.Structure("GuiSound", "name: Ident text: Desc one: Sound real: FadeOutTime");
@@ -219,7 +243,7 @@ int main()
         ObjectWorld world(program);
         ScriptMachine m(program, world);
         EngineState state;
-        RegisterInterfaceFilms(m, state), RegisterFilmValues(m, state), RegisterInterfaceScreens(m, state), RegisterScreenClients(m, state);
+        RegisterInterfaceFilms(m, state), RegisterFilmValues(m, state), RegisterInterfaceScreens(m, state), RegisterScreenClients(m, state), RegisterSignIn(m, state);
         ScriptObject& transient = *world.Create(program.Find(u"Engine.Object"), u"Transient");
         const auto make = [&](const char16_t* kind, const char16_t* name, ScriptObject* outer = nullptr) -> ScriptObject& { return *m.MakeObject(program.Find(kind), outer ? outer : &transient, name, nullptr); };
         const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(m, o, n); };
@@ -543,6 +567,134 @@ int main()
         place.Get<uint8_t>(u"PendingState") = uint8_t(ScreenState::Open);
         Ask<int>(m, client, u"HideScreen");
         Expect(place.Get<uint8_t>(u"PendingState") != uint8_t(ScreenState::Open), "going back from the last page closes it");
+
+        // ---- Who plays ----
+        {
+            ScriptObject &signs = make(u"SHGame.SHSignInManager", u"Signs"), &graph = make(u"Engine.Sequence", u"Script"), &op = make(u"OurGameOnlineSubsystem.SeqAct_SignIn", u"SignIn", &graph), &asks = make(u"OurGameOnlineSubsystem.SeqCond_IsSignedIn", u"IsSignedIn", &graph),
+                         &started = make(u"SHGame.SeqEvent_SignInStarted", u"Started", &graph), &left = make(u"OurGameOnlineSubsystem.SeqEvent_SignedOut", u"Left", &graph), &kept = make(u"SHGame.Kept", u"Kept");
+            state.subsystems = { &signs, &saver }, state.levels[0].graphs = { &graph }, state.saves = &kept, put(kept, u"RegistredEntries", &kept), map = u"SHMenu", signed_in = false;
+            for (ScriptObject* const one : { &op, &asks, &started, &left })
+                in(*one, u"ParentSequence") = &graph, put(graph, u"SequenceObjects", one), add(*one, u"OutputLinks"), add(*one, u"OutputLinks");
+            yes(started, u"bEnabled") = yes(left, u"bEnabled") = false; // these happen all the same
+            in(op, u"MovieInfo") = &file, in(op, u"MoviePlayerClass") = world.Refer(program.Find(u"GFxUI.GFxMovie").package, program.Find(u"GFxUI.GFxMovie").object);
+            m.Register(u"OurGameGFx.OurGFxGameViewportClient.InsertInteraction", [&](NativeCall& c) {
+                ScriptArray& all = Field<ScriptArray>(m, window, u"GlobalInteractions");
+                const int32_t at = std::min(c.Get<int32_t>(1), all.count);
+                InsertInArray(ElementOf(m, window, u"GlobalInteractions"), all, at, 1), reinterpret_cast<ScriptObject**>(all.data)[at] = c.Get<ScriptObject*>(0);
+                m.Tell(*c.Get<ScriptObject*>(0), u"Init"), c.Return(at);
+            });
+            m.Register(u"OurGameOnlineSubsystem.OurSignInManager.RegisterCallbacks", [&](NativeCall& c) { done.push_back(c.Get<ScriptObject*>(0) == &local ? "hears" : "hears nobody"); });
+            m.Register(u"OurGameOnlineSubsystem.OurSignInManager.UnregisterCallbacks", [&](NativeCall&) { done.push_back("deaf"); });
+            m.Register(u"OurGameOnlineSubsystem.OurSignInManager.SetControllerId", [&](NativeCall& c) { Field<int32_t>(m, *c.Get<ScriptObject*>(0), u"ControllerId") = c.Get<int32_t>(1); });
+            m.Register(u"OurGameOnlineSubsystem.OurSignInManager.ShowLoginUI", [&](NativeCall& c) { done.push_back("window"), c.Return(true); });
+            m.Register(u"OurGameOnlineSubsystem.SeqCond_IsSignedIn.IsPlayerSignedIn", [&](NativeCall& c) { c.Return(signed_in); });
+            const auto hears = [&](const char* what) { return [&, what](NativeCall& c) { done.push_back(std::string(what) + char('0' + c.Get<uint8_t>(1))); }; };
+            m.Register(u"OurGameOnlineSubsystem.SeqAct_SignIn.SignedIn", hears("in ")), m.Register(u"OurGameOnlineSubsystem.SeqAct_SignIn.SignedOut", hears("out "));
+            const auto phase = [&] { return SignInManagerState(Field<uint8_t>(m, signs, u"SignInState")); };
+            const auto fired = [&](ScriptObject& one, int32_t i) { return std::exchange(InList(m, one, u"OutputLinks", Field<ScriptArray>(m, one, u"OutputLinks"), i).Get<bool>(u"bHasImpulse"), false); };
+            const auto happened = [&](ScriptObject& event) { yes(event, u"bActive") = false; return std::exchange(Field<int32_t>(m, event, u"TriggerCount"), 0); };
+            const auto nothing = make(u"Engine.Interaction", u"Other").type;
+            Expect(nothing != nullptr, "another who hears keys"), put(window, u"GlobalInteractions", world.Find(u"Transient.Other"));
+            const auto key = [&](const char16_t* which, bool pressed = true) { return KeyForSignIn(m, state, *in(signs, u"SignInInteraction"), 0, name(which), pressed); };
+            done.clear();
+
+            BeginSignIns(m, state, signs);
+            Expect(was("hears"), "the platform tells it who comes and goes");
+            for (const char16_t* const what : { u"SignIn", u"SignOut" })
+                for (int i = 0; i < 2; i++) // the second time changes nothing
+                    Ask<int>(m, signs, (Text(u"RegisterCan") + what + u"Delegate").c_str(), &saver, name((Text(u"Can") + what).c_str()));
+            Ask<int>(m, signs, u"RegisterSignedInDelegate", &saver, name(u"OnUserSignedIn")), Ask<int>(m, signs, u"RegisterSignedOutDelegate", &saver, name(u"OnUserSignedOut"));
+            Expect(count(signs, u"CanSignInDelegates") == 1 && count(signs, u"CanSignOutDelegates") == 1, "each hears it once");
+
+            ActivateSignInStep(m, state, asks, 0x82A52D70);
+            Expect(!fired(asks, 0) && fired(asks, 1), "nobody is there");
+            Steps::ActivateStep(m, state, op, 0x82A528D8);
+            ScriptObject* const film = in(op, u"MoviePlayer");
+            Expect(film && yes(*film, u"bMovieIsOpen") && !Steps::UpdateStep(m, state, op, 0x82A505B0, 0.1f) && phase() == SignInManagerState::SigningIn && was("in 2") && count(game, u"CleanRequesters") == 1, "a film asks for a key");
+            ScriptObject* const hearer = in(signs, u"SignInInteraction");
+            Expect(hearer && count(window, u"GlobalInteractions") == 2 && Steps::At(Field<ScriptArray>(m, window, u"GlobalInteractions"), 1) == hearer, "and there is somebody who hears it");
+            put(*hearer, u"SignInKeys", name(u"XboxTypeS_A"));
+            Expect(SignInWantsInput(m, *hearer) && !key(u"XboxTypeS_B") && !key(u"XboxTypeS_A", false) && done.empty(), "not every key");
+            Expect(key(u"XboxTypeS_A") && was("window") && phase() == SignInManagerState::WaitingForLogIn && happened(started) == 1, "somebody comes, whom the platform does not know yet");
+            Ask<int>(m, signs, u"OnLoginChange", uint8_t(1));
+            Expect(phase() == SignInManagerState::WaitingForLogIn && done.empty(), "another player is none of its business");
+            signed_in = true, Ask<int>(m, signs, u"OnLoginChange", uint8_t(0));
+            Expect(phase() == SignInManagerState::CheckingSignIn && was("in 0"), "now it does");
+            yes(controller, u"bIsExternalUIOpen") = true, TickSignIns(m, state, signs);
+            Expect(phase() == SignInManagerState::CheckingSignIn && yes(*hearer, u"bIgnoreInput"), "while the platform's window is open nothing goes on");
+            yes(controller, u"bIsExternalUIOpen") = false, TickSignIns(m, state, signs);
+            Expect(phase() == SignInManagerState::SignedIn && was("in 1") && !SignInWantsInput(m, *hearer) && !yes(*hearer, u"bIgnoreInput"), "then somebody plays");
+            Ask<int>(m, op, u"SignInResult", uint8_t(0), true);
+            Expect(!in(op, u"MoviePlayer") && Steps::UpdateStep(m, state, op, 0x82A505B0, 0.1f) && !yes(*film, u"bMovieIsOpen"), "the film goes");
+            Steps::DeactivateStep(m, state, op, 0x82A529F0);
+            Expect(fired(op, 0) && !fired(op, 1) && !count(game, u"CleanRequesters") && count(signs, u"SignedInDelegates") == 1, "and the script goes on");
+            ActivateSignInStep(m, state, asks, 0x82A52D70);
+            Expect(fired(asks, 0) && !fired(asks, 1), "somebody is there");
+
+            // A script asks for a chapter; this engine knows none
+            ScriptObject& chapter = make(u"OurGameOnlineSubsystem.SeqAct_LoadChapter", u"Chapter", &graph);
+            text(chapter, u"MapName") = u"Diner", Steps::ActivateStep(m, state, chapter, 0x82A5B598);
+            Expect(done.empty(), "only the game's own engine goes to a chapter");
+            ScriptObject& ours = make(u"OurGameFramework.OurGameEngine", u"Engine1");
+            state.engine = &ours, Steps::ActivateStep(m, state, chapter, 0x82A5B598), state.engine = &engine;
+            const Members next = Inside(m, ours, u"PendingChapter");
+            Expect(next.Get<Text>(u"ChapterName") == u"Diner" && next.Get<bool>(u"bIsDirty") && next.Get<bool>(u"bShowLoadingScreen"), "which does in its next turn");
+
+            // They leave while playing
+            map = u"SHSuper", yes(saver, u"SaveInProgress") = false, yes(saver, u"LoadInProgress") = false;
+            AddListener(m, signs, u"SignedOutDelegates", op, u"SignedOut");
+            signed_in = false, LogInChanged(m, state, signs, 0);
+            Expect(phase() == SignInManagerState::SigningOut && was("out 0") && Field<int32_t>(m, signs, u"TicksToOpenMessageBox") == 3, "somebody leaves");
+            yes(saver, u"ShouldCancelLoading") = true, TickSignIns(m, state, signs);
+            Expect(phase() == SignInManagerState::SigningOut, "not before the saves are ready");
+            yes(saver, u"ShouldCancelLoading") = false, TickSignIns(m, state, signs);
+            Expect(phase() == SignInManagerState::SignedOut && was("out 1") && was("go to SHMenu") && happened(left) == 1, "then the game goes back to its menu");
+
+            // Which says why
+            map = u"SHMenu", WaitForSignIn(m, state, signs);
+            Expect(in(signs, u"SignInInteraction") == hearer && count(window, u"GlobalInteractions") == 2, "the same one hears the keys");
+            ScriptObject& part = make(u"Engine.LevelStreaming", u"Part");
+            put(info, u"StreamingLevels", &part), Field<ScriptName>(m, part, u"PackageName") = name(u"Part"), yes(part, u"bHasLoadRequestPending") = true;
+            for (int i = 0; i < 4; i++)
+                TickSignIns(m, state, signs);
+            Expect(!in(signs, u"ModalDialog") && Field<int32_t>(m, signs, u"TicksToOpenMessageBox") == 3, "but not while a part of the level is still to come");
+            yes(part, u"bHasLoadRequestPending") = false, in(part, u"LoadedLevel") = &part;
+            TickSignIns(m, state, signs);
+            Expect(Field<int32_t>(m, signs, u"TicksToOpenMessageBox") == 3, "or not shown yet");
+            in(part, u"LoadedLevel") = nullptr, state.loading_films.plays = [] { return true; }, TickSignIns(m, state, signs), state.loading_films.plays = nullptr;
+            TickSignIns(m, state, signs), TickSignIns(m, state, signs);
+            Expect(!in(signs, u"ModalDialog"), "nor at once"), TickSignIns(m, state, signs);
+            ScriptObject* const window_of_it = in(signs, u"ModalDialog");
+            Expect(window_of_it && about(*window_of_it) == u"menu.profile_sign_in" && yes(*hearer, u"bIgnoreInput") && Field<ScriptName>(m, signs, u"MsgBoxTextID") == ScriptName{}, "a window tells the player to sign in");
+            Ask<int>(m, *window_of_it, u"SetResult", Text(u"action_0")), TickSignIns(m, state, signs);
+            Expect(!in(signs, u"ModalDialog") && !yes(*hearer, u"bIgnoreInput"), "until it is read");
+
+            // Known already; and somebody who does not get in
+            signed_in = true, done.clear(), key(u"XboxTypeS_A");
+            Expect(phase() == SignInManagerState::CheckingSignIn && done.empty(), "somebody whom the platform knows");
+            signed_in = false, WaitForSignIn(m, state, signs), Field<uint8_t>(m, signs, u"SignInState") = uint8_t(SignInManagerState::WaitingForLogIn), done.clear(), LogInChanged(m, state, signs, 0);
+            Expect(phase() == SignInManagerState::SignedOut && was("out 1") && !was("go to SHMenu") && !SignInWantsInput(m, *hearer), "or one who thinks better of it");
+
+            // While a game loads, that is given up
+            ScriptObject& last = make(u"SHGame.SHGameSaveDetails", u"Last");
+            in(saver, u"LastSaveDetails") = &last, yes(saver, u"LoadInProgress") = true, map = u"SHSuper";
+            Field<uint8_t>(m, signs, u"SignInState") = uint8_t(SignInManagerState::SignedIn), LogInChanged(m, state, signs, 0);
+            Expect(yes(saver, u"ShouldCancelLoading") && !in(saver, u"LastSaveDetails") && !count(kept, u"RegistredEntries"), "a game that loads stops"), done.clear(), TickSignIns(m, state, signs);
+            Expect(phase() == SignInManagerState::SignedOut && state.saved.given_up && !was("go to SHMenu"), "and the loading goes back by itself");
+            yes(saver, u"LoadInProgress") = yes(saver, u"ShouldCancelLoading") = false;
+
+            // A window without keys, and the end
+            done.clear(), ForgetSignInKeys(m, state, signs);
+            Expect(!in(signs, u"SignInInteraction") && count(window, u"GlobalInteractions") == 1, "nobody hears keys");
+            EndSignIns(m, state, signs);
+            Expect(was("deaf") && !count(signs, u"SignedInDelegates") && !count(signs, u"CanSignInDelegates") && !count(signs, u"SignedOutDelegates") && !count(signs, u"CanSignOutDelegates"), "nor who comes");
+            Ask<int>(m, signs, u"RegisterSignedInDelegate", &saver, name(u"OnUserSignedIn")), Ask<int>(m, signs, u"UnregisterSignedInDelegate", &saver, name(u"OnUserSignedIn"));
+            Expect(!count(signs, u"SignedInDelegates"), "or somebody stops listening");
+            in(op, u"MovieInfo") = nullptr, ActivateSignInStep(m, state, op, 0x82A528D8);
+            Expect(!yes(op, u"bLatentExecution") && Field<uint8_t>(m, op, u"State") == 1, "a step without a film fails at once");
+            Field<ScriptArray>(m, engine, u"GamePlayers").count = 0, signed_in = true, ActivateSignInStep(m, state, asks, 0x82A52D70);
+            Expect(!fired(asks, 0) && fired(asks, 1), "where nobody plays nobody is there"), Field<ScriptArray>(m, engine, u"GamePlayers").count = 1;
+        }
         world.UseSettings(nullptr);
     }
     catch (const std::exception& e)
