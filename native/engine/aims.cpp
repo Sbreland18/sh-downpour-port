@@ -1,5 +1,6 @@
 #include "aims.h"
 
+#include "animation_stages.h"
 #include "components.h"
 #include "fields.h"
 #include "poses.h"
@@ -87,6 +88,75 @@ namespace Native
             TellWeapon(m, node, person);
         }
 
+    }
+
+    namespace
+    {
+        // Function 532 of a branch, 82A9F480: the SHGame.AnimNodeLook that counts most in it now
+        ScriptObject* LookIn(ScriptMachine& m, const EngineState& state, ScriptObject& branch)
+        {
+            const auto child = [&](ScriptObject& node, int32_t i) -> ScriptObject* {
+                const ScriptArray& all = Field<ScriptArray>(m, node, u"Children");
+                return i >= 0 && i < all.count ? m.Use(InList(m, node, u"Children", all, i).Get<ScriptObject*>(u"Anim")) : nullptr;
+            };
+            ScriptObject* node = child(branch, 0);
+            while (node && !Is(m, node, u"SHGame.AnimNodeLook"))
+            {
+                if (!Is(m, node, u"Engine.AnimNodeBlendBase"))
+                    return nullptr;
+                int32_t now = -1;
+                if (Is(m, node, u"Engine.AnimNodeAdditiveBlending"))
+                    now = 0;
+                else if (Is(m, node, u"Engine.AnimNodeBlendList"))
+                    now = Field<int32_t>(m, *node, u"ActiveChildIndex");
+                else // the heaviest, also for function 464 of an AnimNodeBlendBy, 82A8B2A8
+                {
+                    const ScriptArray& all = Field<ScriptArray>(m, *node, u"Children");
+                    if (state.playing && Is(m, node, u"SHGame.AnimNodeBlendByLocomotionStyle")) // 82BF0828: the one for the way of walking, if there is one
+                        if (ScriptObject* const mesh = Field<ScriptObject*>(m, *node, u"SkelComponent"); Is(m, mesh, u"SHGame.SHAnimSkelMeshComponent"))
+                            if (ScriptObject* const style = StyleOf(m, *mesh); Is(m, style, u"SHGame.LocomotionStyle"))
+                                for (int32_t i = 0; now == -1 && i < all.count; i++)
+                                    if (InList(m, *node, u"Children", all, i).Get<ScriptName>(u"Name") == Field<ScriptName>(m, *style, u"StyleName"))
+                                        now = i;
+                    const auto weight = [&](int32_t i) { return InList(m, *node, u"Children", all, i).Get<float>(u"Weight"); };
+                    if (now == -1)
+                        for (int32_t i = 0; i < all.count; i++)
+                            if (now == -1 || weight(now) < weight(i))
+                                now = i;
+                }
+                node = child(*node, now);
+            }
+            return node;
+        }
+
+        // Function 444 of an AnimNodeLook, 82BF3898: where it turns what it moves
+        Vector Shown(ScriptMachine& m, const EngineState& state, ScriptObject& node)
+        {
+            const auto value = [&](const char16_t* name) { return double(Field<float>(m, node, name)); };
+            const auto angle = [&](const char16_t* most, const char16_t* part) { return double(float(value(most) * kRadians * value(part) * value(u"NodeTotalWeight"))); };
+            const double yaw = angle(u"LeftRightLookAngle", u"U"), pitch = angle(u"UpDownLookAngle", u"V");
+            const auto flat = float(std::cos(pitch));
+            const Vector v{ float(std::cos(yaw)) * flat, float(std::sin(yaw)) * flat, float(std::sin(pitch)) }; // 82BC39B8
+            ScriptObject& mesh = *m.Use(Field<ScriptObject*>(m, node, u"SkelComponent"));
+            const ScriptName name = Field<ScriptName>(m, node, u"ReferenceBoneName");
+            ScriptObject* const bones = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
+            const int32_t bone = (name.index || name.number) && bones ? BoneNamed(state, bones, name) : -1;
+            const auto a = (bone == -1 ? Field<Matrix>(m, mesh, u"LocalToWorld") : BoneInWorld(m, mesh, bone)).m;
+            const auto one = [&](size_t i) { return MulAdd(a[3][i], 0.0f, MulAdd(a[1][i], v.y, MulAdd(a[0][i], v.x, a[2][i] * v.z))); };
+            return { one(0), one(1), one(2) };
+        }
+    }
+
+    Vector HandsAhead(ScriptMachine& m, const EngineState& state, ScriptObject& mesh)
+    {
+        const ScriptName aim = m.NameFrom(u"Aim");
+        ScriptObject* const first = FirstStage(m, mesh); // whose own branches do not count
+        for (ScriptObject* stage = first ? StageBelow(m, *first) : nullptr; stage; stage = StageBelow(m, *stage))
+            if (ScriptObject* const branch = BranchNamed(m, *stage, aim))
+                if (ScriptObject* const looks = LookIn(m, state, *branch))
+                    return Shown(m, state, *looks);
+        const Matrix& place = Field<Matrix>(m, mesh, u"LocalToWorld");
+        return { place.m[0][0], place.m[0][1], place.m[0][2] };
     }
 
     Rotator ToRotator(const Vector& v)

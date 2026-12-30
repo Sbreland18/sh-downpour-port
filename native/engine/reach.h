@@ -8,6 +8,8 @@ namespace Native
 {
     bool HasState(ScriptMachine& m, ScriptObject& body, uint32_t which); // one of the states of a person. Function 1296, 82C1A710
 
+    Vector EyesOf(ScriptMachine& m, ScriptObject& body); // where a person sees from. Function 1476, 82C203A0; miners have their own, 82C27AA8
+
     // 825CC808: where the player's picture is seen from
     struct Viewpoint
     {

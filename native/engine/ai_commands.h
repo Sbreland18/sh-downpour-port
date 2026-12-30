@@ -4,6 +4,8 @@
 
 #include "fields.h"
 
+#include <list>
+
 namespace Native
 {
     enum class CommandStatus : uint8_t { New = 0, GoesOn = 1, Waits = 2, Done = 3, Failed = 4 };
@@ -42,10 +44,17 @@ namespace Native
     CommandStatus LookAfter(ScriptMachine& m, const CommandPlace& place);                                 // 82A6A450: how far it is now; one that is over is let go
     bool GoesOn(ScriptMachine& m, ScriptObject& command);                                                 // function 304
     void GiveUp(ScriptMachine& m, const CommandPlace& place);                                             // 82A6A3F8
+    void Succeed(ScriptMachine& m, const CommandPlace& place);                                            // 82A6A3A0
     void EndCommand(ScriptMachine& m, ScriptObject& command, bool well);                                  // functions 296 and 300
 
     // Another part of a command with several. `master`: the whole depends on it. Function 324, 82A77ED8
-    void AddCommand(ScriptMachine& m, ScriptObject& several, ScriptObject& part, bool master);
+    void AddCommand(ScriptMachine& m, ScriptObject& several, ScriptObject& part, bool master, CommandStatus status = CommandStatus::New);
+
+    // Those parts of a command with several that are to begin now: all of them, or only the next one. Function 332, 82A78738 and 82A78B20
+    void HandOut(ScriptMachine& m, ScriptObject& several, std::list<HeldCommand>& to);
+
+    // One more at the end of a list of places. 82A81EB0
+    void AddPlace(ScriptMachine& m, ScriptObject& o, const char16_t* list, ScriptObject* command, CommandStatus status);
 
     // To all commands in a list of places: they fail, or it only forgets them
     void EmptyPlaces(ScriptMachine& m, ScriptObject& o, const char16_t* list); // 82A81F38, 82A82498, 82A822B8

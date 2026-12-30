@@ -58,19 +58,22 @@ namespace Native
             return body ? *body : throw ScriptError("a player without a body");
         }
 
-        // Function 1244, 82BF7BB8: how much of the game is a film at the moment
-        uint8_t FilmMode(ScriptMachine& m, ScriptObject& controller)
-        {
-            enum : uint8_t { kNone, kNoMoving, kNoLooking, kCamera, kCameraWithBars, kFilm };
-            if (Field<bool>(m, controller, u"bCinematicMode"))
-                return kFilm;
-            if (ScriptObject* const camera = As(m, Field<ScriptObject*>(m, controller, u"ViewTarget"), u"Engine.CameraActor"))
-                return Field<bool>(m, *camera, u"bConstrainAspectRatio") ? kCameraWithBars : kCamera;
-            if (m.AskWith(controller, u"IsLookInputIgnored"))
-                return kNoLooking;
-            return m.AskWith(controller, u"IsMoveInputIgnored") ? kNoMoving : kNone; // 82C06330
-        }
+    }
 
+    uint8_t FilmMode(ScriptMachine& m, ScriptObject& controller)
+    {
+        enum : uint8_t { kNone, kNoMoving, kNoLooking, kCamera, kCameraWithBars, kFilm };
+        if (Field<bool>(m, controller, u"bCinematicMode"))
+            return kFilm;
+        if (ScriptObject* const camera = As(m, Field<ScriptObject*>(m, controller, u"ViewTarget"), u"Engine.CameraActor"))
+            return Field<bool>(m, *camera, u"bConstrainAspectRatio") ? kCameraWithBars : kCamera;
+        if (m.AskWith(controller, u"IsLookInputIgnored"))
+            return kNoLooking;
+        return m.AskWith(controller, u"IsMoveInputIgnored") ? kNoMoving : kNone; // 82C06330
+    }
+
+    namespace
+    {
         // Function 1412, 82BF89F8: a camera that flies by itself, for the makers of the game; it begins where the usual one is
         void SwitchFlyingCamera(ScriptMachine& m, ScriptObject& controller)
         {

@@ -17,5 +17,8 @@ namespace Native
 
     void EndMind(ScriptMachine& m, EngineState& state, ScriptObject& mind); // function 332 of a whole one: 82A75D38, 82A7C000, 82CDA650
 
+    // What SHGameAI.SHAIBehaviourSetMemoryData and SHAIBehaviourTimeStamp do to a memory when they begin, go on or end (`when`: m_Operation...). 82CD6270, 82CD7850
+    void ChangeMemory(ScriptMachine& m, EngineState& state, ScriptObject& behaviour, const char16_t* when);
+
     void RegisterMindEnds(ScriptMachine& machine, EngineState& state);
 }

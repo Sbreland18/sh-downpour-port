@@ -3,6 +3,8 @@
 
 #include "fields.h"
 
+#include <functional>
+
 namespace Native
 {
     // Functions 1228, 1232, 1236 and 1240 of the player's controller.
@@ -12,10 +14,17 @@ namespace Native
     // 82A46358: the keys as the layers want them, if one has changed.
     void RenewInput(ScriptMachine& m, EngineState& state, ScriptObject& input);
 
+    void SwitchLayer(ScriptMachine& m, ScriptObject& layer, bool on, ScriptObject* who); // function 284 of a layer, 82A42CC8
+    bool HasCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name);
+    // Function 304, 82A42E98: a layer gets one more set, unless it has one of that name, and takes it at once if `take` or if it has none so far. `fill`: what is in it
+    void AddCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name, bool take, const std::function<void(const Members& set)>& fill);
+    void RemoveCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name); // function 308, 82A42F78
+
     // The keys for what the game offers at the moment (OurGameInput.InputLayer_Rules).
     ScriptObject* LayerOfInput(ScriptMachine& m, ScriptObject* input, ScriptName name);
     void AddRule(ScriptMachine& m, ScriptObject& layer, ScriptObject& rule); // function 368, 82A47968
     void RemoveRules(ScriptMachine& m, ScriptObject& layer);                 // function 384, 82A476F8
+    void RestartRules(ScriptMachine& m, ScriptObject& layer);                // function 380, 82A47608
 
     // SeqAct_ActivateInputCommandSet, 82A46A30
     void ActivateCommandSetStep(ScriptMachine& m, EngineState& state, ScriptObject& op);

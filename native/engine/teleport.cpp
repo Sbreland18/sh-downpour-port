@@ -141,27 +141,27 @@ namespace Native
             }
         }
 
-        // 82C0F928
-        void Teleport(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place, const Rotator& turned, bool halt, bool stops, ScriptObject* volume)
+    }
+
+    void Teleport(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& place, const Rotator& turned, bool halt, bool stops, ScriptObject* volume)
+    {
+        const Vector at = Field<Vector>(m, actor, u"Location"), by{ place.x - at.x, place.y - at.y, place.z - at.z };
+        const Rotator turn = NearTurn(turned, Field<Rotator>(m, actor, u"Rotation"));
+        if (volume)
+            BringAlong(m, state, *volume, by, turn);
+        PutAt(m, state, actor, place);
+        TurnAtOnce(m, state, actor, turned);
+        if (turn.pitch || turn.yaw || turn.roll)
         {
-            const Vector at = Field<Vector>(m, actor, u"Location"), by{ place.x - at.x, place.y - at.y, place.z - at.z };
-            const Rotator turn = NearTurn(turned, Field<Rotator>(m, actor, u"Rotation"));
-            if (volume)
-                BringAlong(m, state, *volume, by, turn);
-            PutAt(m, state, actor, place);
-            TurnAtOnce(m, state, actor, turned);
-            if (turn.pitch || turn.yaw || turn.roll)
+            const Matrix a = Matrix::FromRotationAndOrigin(turn, {});
+            for (const char16_t* name : { u"Velocity", u"AngularVelocity", u"Acceleration" }) // as directions
             {
-                const Matrix a = Matrix::FromRotationAndOrigin(turn, {});
-                for (const char16_t* name : { u"Velocity", u"AngularVelocity", u"Acceleration" }) // as directions
-                {
-                    Vector& v = Field<Vector>(m, actor, name);
-                    const auto one = [&](size_t i) { return MulAdd(a.m[0][i], v.x, MulAdd(a.m[2][i], v.z, a.m[1][i] * v.y)) + a.m[3][i] * 0.0f; };
-                    v = { one(0), one(1), one(2) };
-                }
+                Vector& v = Field<Vector>(m, actor, name);
+                const auto one = [&](size_t i) { return MulAdd(a.m[0][i], v.x, MulAdd(a.m[2][i], v.z, a.m[1][i] * v.y)) + a.m[3][i] * 0.0f; };
+                v = { one(0), one(1), one(2) };
             }
-            Tell(m, state, actor, by, turn, halt, stops);
         }
+        Tell(m, state, actor, by, turn, halt, stops);
     }
 
     Vector OnGround(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& place, float down)

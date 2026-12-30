@@ -1,7 +1,7 @@
 #include "gadgets.h"
 
 #include "ai_orders.h"
-#include "animation_stages.h"
+#include "aims.h"
 #include "bone_meshes.h"
 #include "components.h"
 #include "level_steps.h"
@@ -139,15 +139,6 @@ namespace Native
             const auto apart = float(std::acos(double(along >= -1.0f ? along < 1.0f ? along : 1.0f : -1.0f)));
             return MulAdd(LessMul(apart < 0.0f ? 0.0f : apart < kRight ? apart : kRight, 0.6366197466850281f, 1.0f), 0.9f, 0.1f);
         }
-        Vector AheadOf(ScriptMachine& m, ScriptObject& mesh) // 82BB2BB8, function 760 of a person's mesh
-        {
-            if (ScriptObject* stage = FirstStage(m, mesh))
-                while ((stage = StageBelow(m, *stage)))
-                    if (BranchNamed(m, *stage, m.NameFrom(u"Aim")))
-                        throw NotWritten("where somebody aims a recorder");
-            const Matrix& place = Field<Matrix>(m, mesh, u"LocalToWorld");
-            return { place.m[0][0], place.m[0][1], place.m[0][2] };
-        }
 
         // 82B056D8, 82B057C0
         void Play(ScriptMachine& m, EngineState& state, ScriptObject& item, ScriptObject& sound, bool there, float pitch, float volume)
@@ -240,7 +231,7 @@ namespace Native
             ScriptObject& person = Needed(PartOf(m, item, u"m_Owner"));
             float& ahead = Field<float>(m, item, u"m_VolumeDirCoef");
             if (!Field<bool>(m, item, u"m_AimFlipping"))
-                ahead = Towards(at, AheadOf(m, Needed(PartOf(m, person, u"Mesh"))), Field<Vector>(m, *source, u"Location"));
+                ahead = Towards(at, HandsAhead(m, state, Needed(PartOf(m, person, u"Mesh"))), Field<Vector>(m, *source, u"Location"));
             heard = SampleAt(m, *source, best);
             heard.secret_volume *= ahead;
             const float rest = 1.0f - heard.secret_volume;

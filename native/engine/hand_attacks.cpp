@@ -19,7 +19,72 @@ namespace Native
     namespace
     {
         constexpr float kGravity = -750.0f; // -31877:-13396
+    }
 
+    Vector SpeedOfBoneIn(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, ScriptObject& node, const char16_t* bone, float time, Vector* first)
+    {
+        ScriptObject& sequence = *m.Use(Field<ScriptObject*>(m, node, u"AnimSeq"));
+        const auto place = [&](float at) {
+            const Matrix there = Persons::BoneAt(m, state, mesh, node, m.NameFrom(bone), at);
+            return Vector{ there.m[3][0], there.m[3][1], there.m[3][2] };
+        };
+        Vector last = place(time), speed;
+        if (first)
+            *first = last;
+        for (int i = 0; i < 4; i++)
+        {
+            const float before = time - 0.01f, length = Field<float>(m, sequence, u"SequenceLength");
+            time = before < 0.0f ? 0.0f : before >= length ? length : before;
+            const Vector now = place(time);
+            const auto part = [&](float a, float b) { return (a - b) * 100.0f * 0.25f; };
+            speed = { speed.x + part(last.x, now.x), speed.y + part(last.y, now.y), speed.z + part(last.z, now.z) };
+            last = now;
+        }
+        const auto& to = Field<Matrix>(m, mesh, u"LocalToWorld").m;
+        const auto in_world = [&](size_t k) { return MulAdd(to[3][k], 0.0f, MulAdd(to[0][k], speed.x, MulAdd(to[2][k], speed.z, to[1][k] * speed.y))); };
+        return { in_world(0), in_world(1), in_world(2) };
+    }
+
+    std::optional<Meeting> Meet(const Vector& from, float speed, float wait, const Vector& at, const Vector& way)
+    {
+        const Vector off{ at.x - from.x + way.x * wait, at.y - from.y + way.y * wait, at.z - from.z + way.z * wait };
+        const float reach = MulAdd(off.x, off.x, MulAdd(off.z, off.z, off.y * off.y)) * (speed * speed) * 4.0f;
+        if (reach < 0.0f)
+            return {};
+        const float root = std::sqrt(reach);
+        const float below = (MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y)) - speed * speed) * 2.0f;
+        if (below == 0.0f)
+            return {};
+        const float along = MulAdd(way.x, off.x, MulAdd(way.z, off.z, way.y * off.y)), by = 1.0f / below;
+        const float one = LessMul(along, 2.0f, root) * by, other = MulSub(along, -2.0f, root) * by;
+        const bool more = one - other >= 0.0f;
+        float time = more ? other : one;
+        if (time < 0.0f)
+            time = more ? one : other;
+        if (time < 0.0f)
+            return {};
+        const float later = time + wait;
+        return Meeting{ time, { at.x + way.x * later, at.y + way.y * later, at.z + way.z * later } };
+    }
+
+    std::optional<Vector> Arc(const Vector& from, const Vector& to, float time)
+    {
+        const float back_x = from.x - to.x, back_y = from.y - to.y;
+        const float flat = std::sqrt(MulAdd(back_y, back_y, back_x * back_x));
+        if (!(flat > 0.0f) || !(time > 0.0f))
+            return {};
+        const float angle = float(Atan2(MulAdd(-kGravity * time * time, 0.5f, to.z - from.z) / flat, 1.0)); // 82FE5878 is the arc tangent of one number
+        if (!(angle < 1.0f))
+            return {};
+        const float speed = flat / (float(Cos(angle)) * time);
+        const float up = float(Sin(angle)), ahead = float(Cos(angle));
+        const auto turned = Matrix::FromRotationAndOrigin(ToRotator(Persons::FlatUnit({ to.x - from.x, to.y - from.y, to.z - from.z })), {});
+        const auto part = [&](size_t k) { return MulAdd(turned.m[2][k], up, MulAdd(turned.m[3][k] + turned.m[1][k], 0.0f, turned.m[0][k] * ahead)) * speed; };
+        return Vector{ part(0), part(1), part(2) };
+    }
+
+    namespace
+    {
         ScriptObject& Part(ScriptMachine& m, ScriptObject& o, const char16_t* name)
         {
             ScriptObject* const one = m.Use(Field<ScriptObject*>(m, o, name));
@@ -30,7 +95,7 @@ namespace Native
 
         // ---- How a throw reaches its target ----
 
-        // 82BB37D0: how fast a bone moves in the animation that its mesh plays now, over the last four hundredths of a second
+        // 82BB37D0: how fast a bone moves in the animation that its mesh plays now
         Vector SpeedOfBone(ScriptMachine& m, const EngineState& state, ScriptObject& mesh, const char16_t* bone, float time)
         {
             ScriptObject* const tree = As(m, m.Use(Field<ScriptObject*>(m, mesh, u"Animations")), u"OurGameAnim.CustomAnimTree");
@@ -51,69 +116,7 @@ namespace Native
             ScriptObject* const sequence = node ? Field<ScriptObject*>(m, *node, u"AnimSeq") : nullptr;
             if (!sequence)
                 return {};
-            const auto place = [&](float at) {
-                const Matrix there = Persons::BoneAt(m, state, mesh, *node, m.NameFrom(bone), at);
-                return Vector{ there.m[3][0], there.m[3][1], there.m[3][2] };
-            };
-            Vector last = place(time), speed;
-            for (int i = 0; i < 4; i++)
-            {
-                const float before = time - 0.01f, length = Field<float>(m, *sequence, u"SequenceLength");
-                time = before < 0.0f ? 0.0f : before >= length ? length : before;
-                const Vector now = place(time);
-                const auto part = [&](float a, float b) { return (a - b) * 100.0f * 0.25f; };
-                speed = { speed.x + part(last.x, now.x), speed.y + part(last.y, now.y), speed.z + part(last.z, now.z) };
-                last = now;
-            }
-            const auto& to = Field<Matrix>(m, mesh, u"LocalToWorld").m;
-            const auto in_world = [&](size_t k) { return MulAdd(to[3][k], 0.0f, MulAdd(to[0][k], speed.x, MulAdd(to[2][k], speed.z, to[1][k] * speed.y))); };
-            return { in_world(0), in_world(1), in_world(2) };
-        }
-
-        // 82B064D0: when and where something that flies at `speed` meets what goes from `at` with `way` in each second. This is exact only for what
-        // comes straight nearer or goes straight away: the original leaves a part out of the root.
-        struct Meeting
-        {
-            float time;
-            Vector place;
-        };
-        std::optional<Meeting> Meet(const Vector& from, float speed, const Vector& at, const Vector& way)
-        {
-            const Vector off{ at.x - from.x + way.x * 0.0f, at.y - from.y + way.y * 0.0f, at.z - from.z + way.z * 0.0f };
-            const float reach = MulAdd(off.x, off.x, MulAdd(off.z, off.z, off.y * off.y)) * (speed * speed) * 4.0f;
-            if (reach < 0.0f)
-                return {};
-            const float root = std::sqrt(reach);
-            const float below = (MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y)) - speed * speed) * 2.0f;
-            if (below == 0.0f)
-                return {};
-            const float along = MulAdd(way.x, off.x, MulAdd(way.z, off.z, way.y * off.y)), by = 1.0f / below;
-            const float one = LessMul(along, 2.0f, root) * by, other = MulSub(along, -2.0f, root) * by;
-            const bool more = one - other >= 0.0f;
-            float time = more ? other : one;
-            if (time < 0.0f)
-                time = more ? one : other;
-            if (time < 0.0f)
-                return {};
-            const float later = time + 0.0f;
-            return Meeting{ time, { at.x + way.x * later, at.y + way.y * later, at.z + way.z * later } };
-        }
-
-        // 82B06620: how something has to start to come down at `to` after some time. Nothing if that is too steep.
-        std::optional<Vector> Arc(const Vector& from, const Vector& to, float time)
-        {
-            const float back_x = from.x - to.x, back_y = from.y - to.y;
-            const float flat = std::sqrt(MulAdd(back_y, back_y, back_x * back_x));
-            if (!(flat > 0.0f) || !(time > 0.0f))
-                return {};
-            const float angle = float(Atan2(MulAdd(-kGravity * time * time, 0.5f, to.z - from.z) / flat, 1.0)); // 82FE5878 is the arc tangent of one number
-            if (!(angle < 1.0f))
-                return {};
-            const float speed = flat / (float(Cos(angle)) * time);
-            const float up = float(Sin(angle)), ahead = float(Cos(angle));
-            const auto turned = Matrix::FromRotationAndOrigin(ToRotator(Persons::FlatUnit({ to.x - from.x, to.y - from.y, to.z - from.z })), {});
-            const auto part = [&](size_t k) { return MulAdd(turned.m[2][k], up, MulAdd(turned.m[3][k] + turned.m[1][k], 0.0f, turned.m[0][k] * ahead)) * speed; };
-            return Vector{ part(0), part(1), part(2) };
+            return SpeedOfBoneIn(m, state, mesh, *node, bone, time);
         }
 
         // 82AF00A0: how a thing has to start to hit what an attack is meant for: as fast as the hand moves, but in an arc
@@ -130,7 +133,7 @@ namespace Native
                     if (Matrix weak; SocketOnMesh(m, state, Part(m, *person, u"Mesh"), u"FireAttackWeakSpot", weak))
                         at = { weak.m[3][0], weak.m[3][1], weak.m[3][2] };
             }
-            const std::optional<Meeting> meeting = Meet(from, speed, at, way);
+            const std::optional<Meeting> meeting = Meet(from, speed, 0.0f, at, way);
             if (!meeting)
                 return usual;
             constexpr float kFarthest = 1200.0f;

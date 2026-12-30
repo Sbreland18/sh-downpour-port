@@ -158,7 +158,7 @@ namespace
         cls("ActionPoint2Component_Examine", part, "whole: m_ExecutionsNum First: m_FirstExecution Next: m_NextExecutions"), cls("ActionPoint2Component_BriefInfo", part, "whole: m_NextMax m_ExecNum");
         const int32_t old = cls("OfferInteraction", anything, "one: m_ActionPoint");
         cls("OfferOther", old, ""), cls("OfferSimpleActionPointUse", old, ""), cls("OfferExamine", old, "whole: m_ExecutionsNum First: m_FirstExecution Next: m_NextExecutions");
-        cls("ActionPoint2Component_CustomAction", part, ""), cls("ActionPoint2Component_HideSpot", part, ""), cls("PushableObject", entity, ""), cls("SHTriggerVolume", actor, "flag: m_OfferUse"), cls("EdgeActor", entity, "");
+        words.Structure("OwnUser", "byte: m_PawnType name: m_AnimAction"), words.Structure("Pointer", "whole: Dummy"), cls("SHInteractionData_CustomAction", anything, "Pointer: m_Data"), cls("ActionPoint2Component_CustomAction", part, "one: m_CurrentUser list-OwnUser: m_AllowedUsers"), cls("ActionPoint2Component_HideSpot", part, ""), cls("PushableObject", entity, ""), cls("SHTriggerVolume", actor, "flag: m_OfferUse"), cls("EdgeActor", entity, "");
         return m.Finish();
     }
 
@@ -562,11 +562,10 @@ int main()
             // What is not known yet
             ScriptObject &own = make(u"SHGame.ActionPoint2Component_CustomAction"), &text = make(u"SHGame.ActionPoint2Component_BriefInfo");
             put(place, u"m_CompList", &own), put(place, u"m_CompList", &text), in(own, u"m_Owner") = in(text, u"m_Owner") = &place, whole(place, u"m_ActiveCompIndex") = 3, byte(text, u"m_Xecution") = 2;
-            const bool own_kind = fails([&] { frame(); }, "its own kind");
             whole(place, u"m_ActiveCompIndex") = 4, allow(u"m_Allowed", { 15 });
             const bool short_text = fails([&] { frame(); }, "short text");
             whole(text, u"m_ExecNum") = 1, chosen.Get<ScriptObject*>(u"m_Actor") = nullptr;
-            Expect(own_kind && short_text && frame() == nullptr, "actions of their own kind and short texts are refused");
+            Expect(short_text && frame() == nullptr, "short texts are refused");
             whole(place, u"m_ActiveCompIndex") = 9;
             Expect(fails([&] { frame(); }, "has none"), "a place without its part is an error"), yes(place, u"m_IsEnabled") = false;
             yes(thing(u"SHGame.SHTriggerVolume", {}), u"m_OfferUse") = true;

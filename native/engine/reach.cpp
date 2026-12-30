@@ -10,6 +10,7 @@
 #include "scalar_math.h"
 #include "sequences.h"
 #include "text.h"
+#include "thinking.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -68,21 +69,23 @@ namespace Native
         }
 
         // 82B126A8: what the artificial intelligence calls one way to use something
-        ScriptObject& AgentFor(ScriptMachine& m, EngineState& state, ScriptObject* what, uint8_t id)
+        ScriptObject& AgentFor(ScriptMachine& m, EngineState& state, ScriptObject* what, uint8_t id, ScriptObject* user)
         {
             constexpr uint8_t kCustomAction = 21;
-            if (id == kCustomAction)
-                throw NotWritten("an action of its own kind at a place");
-            ScriptObject& made = MakeThought(m, state, u"SHGameAI.AIAgentInteract");
+            const bool own = id == kCustomAction;
+            ScriptObject& made = MakeThought(m, state, own ? u"SHGameAI.AIAgentInteractCustomAction" : u"SHGameAI.AIAgentInteract");
             Field<ScriptObject*>(m, made, u"m_WrappedObject") = what; // 82CBAAB8
             Field<uint8_t>(m, made, u"m_InteractionId") = id;
+            if (own)
+                if (Field<ScriptObject*>(m, made, u"m_User") = user; IsThere(m, made)) // 82CBACA0. The other kind has nothing to look up.
+                    TickAgent(m, state, made, *m.Use(state.thoughts));
             return made;
         }
 
         // In 82B134A8, from 82B135F0: gives the player's body the order to use something
         void UseAtOnce(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& who, ScriptObject& way, ScriptObject& what)
         {
-            AgentOf(m, state, &who); // only an action of its own kind needs to know the user, but the ones asked for most come first
+            ScriptObject* const user = AgentOf(m, state, &who); // only an action of its own kind needs to know the user, but the ones asked for most come first
             ScriptObject* const target = m.Use(Field<ScriptObject*>(m, way, u"m_Target"));
             const uint8_t id = Field<uint8_t>(m, way, u"m_ID");
             ScriptObject* request = nullptr;
@@ -91,7 +94,7 @@ namespace Native
                 ScriptObject* const known = As(m, AgentOf(m, state, target), u"SHGameAI.AIAgentActor");
                 if (!known)
                     throw ScriptError("a thing that the artificial intelligence does not know");
-                ScriptObject& agent = AgentFor(m, state, As(m, Field<ScriptObject*>(m, *known, u"m_WrappedObject"), u"Engine.Actor"), id);
+                ScriptObject& agent = AgentFor(m, state, As(m, Field<ScriptObject*>(m, *known, u"m_WrappedObject"), u"Engine.Actor"), id, user);
                 ScriptObject& command = MakeThought(m, state, u"SHGameAI.SHAICommandInteractSpecial"); // 82B1E670
                 Field<ScriptObject*>(m, command, u"m_Interaction") = &agent;
                 request = &RequestFor(m, state, command, 1);
@@ -99,7 +102,7 @@ namespace Native
             else // 82B12810
             {
                 request = &MakeThought(m, state, u"SHGame.SHAIServiceRequestInputInteract");
-                Field<ScriptObject*>(m, *request, u"m_InteractionAgent") = &AgentFor(m, state, target, id);
+                Field<ScriptObject*>(m, *request, u"m_InteractionAgent") = &AgentFor(m, state, target, id, user);
                 const ScriptArray& all = Field<ScriptArray>(m, reach, u"m_AutoExecution");
                 for (int32_t i = 0; i < all.count; i++)
                     if (const Members one = InList(m, reach, u"m_AutoExecution", all, i); one.Get<ScriptObject*>(u"m_Actor") == &what && one.Get<uint8_t>(u"m_ActionID") == id)
@@ -396,6 +399,15 @@ namespace Native
         Viewpoint now;
         m.Event(controller, *f, {}, [&](const std::byte* values) { now = { *reinterpret_cast<const Vector*>(values + place), *reinterpret_cast<const Rotator*>(values + turn) }; });
         return now;
+    }
+
+    Vector EyesOf(ScriptMachine& m, ScriptObject& body)
+    {
+        constexpr uint32_t kHangs = 22;
+        Vector at = Field<Vector>(m, body, u"Location");
+        if (!Is(m, body, u"SHGame.SHPawnMinerBase") || !HasState(m, body, kHangs))
+            at.z += Field<float>(m, body, u"EyeHeight");
+        return at;
     }
 
     bool HasState(ScriptMachine& m, ScriptObject& body, uint32_t which)

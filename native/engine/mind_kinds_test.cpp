@@ -1,0 +1,396 @@
+// Which people, things and inputs the parts of a mind mean (conditions.h), with made-up ones and no game data. The comparison with the original is
+// native/parity/mind_parity.inl.
+
+#include "conditions.h"
+#include "mind_world.h"
+#include "minds.h"
+
+#include <cmath>
+
+namespace
+{
+    using namespace MindTest;
+
+    struct Test : MindWorld
+    {
+        ScriptObject& Kind(const char16_t* name) { return Make(u"SHGameAI.AIActorType" + std::u16string(name)); }
+        bool Is(ScriptObject& kind, ScriptObject* who) { return IsOfKind(machine, state, kind, who); }
+        ScriptObject& Weapon(uint8_t gun)
+        {
+            ScriptObject &weapon = Make(u"SHGame.SHInventory_Weapon"), &spec = Make(u"SHGame.SHInventoryDef_WeaponSpec");
+            In(weapon, u"m_WeaponSpec") = &spec, In(weapon, u"m_Definition") = &Make(u"SHGame.SHInventoryDef"), In(weapon, u"m_Owner") = murphy;
+            Inside(machine, spec, u"m_10Basic").Get<ScriptObject*>(u"m_Definition") = &Make(u"SHGame.SHInventoryDef_Weapon"), Inside(machine, spec, u"m_30Fire").Get<uint8_t>(u"m_GunType") = gun;
+            return weapon;
+        }
+        std::u16string& NameOf(ScriptObject& thing) { return Inside(machine, *In(thing, u"m_Definition"), u"m_Data").Get<std::u16string>(u"m_ID"); }
+        void May(ScriptObject& weapon, const char16_t* what, bool can) { Inside(machine, *Inside(machine, *In(weapon, u"m_WeaponSpec"), u"m_10Basic").Get<ScriptObject*>(u"m_Definition"), what).Get<bool>(u"m_Allowed") = can; }
+        void Carry(ScriptObject& item, int32_t amount = 1)
+        {
+            const Members slot = More(*bag, u"m_Slots");
+            slot.Get<ScriptObject*>(u"m_Item") = &item, slot.Get<int32_t>(u"m_Amount") = amount;
+        }
+
+        void Kinds()
+        {
+            ScriptObject &direct = Kind(u"Direct"), &any = Kind(u"DirectObject"), &both = Kind(u"Indirect"), &none = Kind(u"None"), &all = Kind(u"Whatever");
+            Put(direct, u"m_ActorType", { Class(u"SHGame.SHPawn"), Class(u"SHGame.SHPlayerPawn") }), Put(any, u"m_ObjectType", { Class(u"SHGame.SHInventory") });
+            ScriptObject &enemy = Person(u"SHGame.SHPawn"), &gun = Weapon(1);
+            const bool every = Is(direct, murphy) && !Is(direct, &enemy) && !Is(direct, nullptr);
+            Byte(direct, u"m_Operation") = 1;
+            const bool one = Is(direct, &enemy) && !Is(direct, info);
+            Byte(direct, u"m_Operation") = 2;
+            Expect(every && one && !Is(direct, murphy) && Is(any, &gun) && !Is(any, murphy), "people and things of a class");
+            Byte(direct, u"m_Operation") = 1, Put(both, u"m_SubTest", { &direct, &any });
+            const bool not_both = !Is(both, murphy);
+            Byte(both, u"m_Operation") = 1;
+            Expect(not_both && Is(both, murphy) && Is(both, &gun) && !Is(both, info), "several kinds");
+            Expect(Is(all, nullptr) && Is(none, nullptr) && !Is(none, info), "whoever it is, and nobody");
+            Yes(none, u"m_Negated") = true;
+            Expect(Is(none, info) && !Is(none, nullptr), "anybody");
+            Expect(Refused([&] { Is(Make(u"SHGameAI.AIActorTypeBase"), murphy); }, "another kind"), "a kind that nobody knows");
+
+            ScriptObject &broken = Kind(u"SmashableActor"), &vase = Make(u"SHGame.SmashableActor"), &named = Kind(u"ItemID");
+            Byte(broken, u"m_SmashableState") = 2;
+            const bool whole = !Is(broken, &vase);
+            Byte(vase, u"State") = 2, NameOf(gun) = u"Pistol", Text(named) = u"pistol";
+            const bool right = Is(named, &gun) && !Is(named, murphy);
+            Text(named) = u"Rifle";
+            Expect(whole && Is(broken, &vase) && !Is(broken, &gun) && right && !Is(named, &gun), "what is broken, and what has a name");
+
+            // Weapons
+            ScriptObject& weapon = Kind(u"Weapon");
+            const auto fits = [&](uint8_t way, uint8_t loaded = 0) { return Byte(weapon, u"m_WeaponType") = way, Byte(weapon, u"m_FireAmmo") = loaded, Is(weapon, &gun); };
+            const bool nothing = !fits(0) && !fits(1) && !fits(2) && !fits(3) && !Is(weapon, murphy);
+            May(gun, u"m_XFire", true), May(gun, u"m_XMelee", true);
+            const bool empty = fits(0) && !fits(1) && fits(2) && !fits(2, 1) && !fits(2, 2) && !fits(2, 3);
+            for (const auto& [type, amount] : { std::pair{ uint8_t(2), 5 }, std::pair{ uint8_t(1), 0 } })
+            {
+                ScriptObject& ammo = Make(u"SHGame.SHInventory_Ammo");
+                Byte(*(In(ammo, u"m_AmmoDef") = &Make(u"SHGame.SHInventoryDef_Ammo")), u"m_GunType") = type, Carry(ammo, amount);
+            }
+            Carry(gun);
+            const bool wrong = !fits(2, 2);
+            Whole(gun, u"m_Ammo") = 1, InList(machine, *bag, u"m_Slots", List(*bag, u"m_Slots"), 1).Get<int32_t>(u"m_Amount") = 3;
+            Expect(nothing && empty && wrong && fits(2, 1) && fits(2, 2), "what a weapon can do, and whether it is loaded");
+            In(gun, u"m_Owner") = info;
+            Expect(!fits(2, 2), "one that nobody has");
+        }
+        std::u16string& Text(ScriptObject& kind) { return Of<std::u16string>(kind, u"m_ItemID"); }
+
+        void Places()
+        {
+            ScriptObject &enemy = Person(u"SHGame.SHPawn", { 100, 0, 0 }), &volume = Make(u"SHGame.SHWaterVolume"), &inside = Kind(u"InVolume"), &water = Kind(u"Direct");
+            Put(water, u"m_ActorType", { Class(u"SHGame.SHWaterVolume") }), In(inside, u"m_SupportedVolumes") = &water;
+            const bool dry = !Is(inside, &enemy) && !Is(inside, &Weapon(0));
+            Put(enemy, u"Touching", { info, &volume });
+            Expect(dry && Is(inside, &enemy), "somebody in the water");
+
+            const auto of_mind = [&](ScriptObject& kind) -> ScriptObject& { return In(kind, u"m_BrainWrapper") = mind, kind; };
+            ScriptObject &sphere = Make(u"SHGameAI.SHAISphereOfInfluence"), &near_me = of_mind(Kind(u"InMySphere")), &seen = Agent(&sphere, u"SHGameAI.AIAgentZone"), &round = Make(u"SHGameAI.SHAIAreaCoveringSphere"), &tall = Make(u"SHGameAI.SHAIAreaCoveringCylinder");
+            const bool nowhere = !Is(near_me, &enemy);
+            Put(*me, u"m_PotencialSpheresOfInfluence", { &Agent(nullptr, u"SHGameAI.AIAgentZone"), &Agent(info, u"SHGameAI.AIAgentZone"), &seen });
+            Real(round, u"m_Radius") = 120, Real(tall, u"m_Radius") = 120, Real(tall, u"m_Height") = 10, In(sphere, u"m_AreaCovering") = &round;
+            const bool off = !Is(near_me, &enemy);
+            Yes(sphere, u"m_IsEnabled") = true;
+            const bool in_ball = Is(near_me, &enemy);
+            Way(enemy, u"Location") = { 100, 0, 70 };
+            const bool above = !Is(near_me, &enemy);
+            In(sphere, u"m_AreaCovering") = &tall;
+            const bool above_cylinder = !Is(near_me, &enemy);
+            Way(enemy, u"Location") = { 100, 60, 0 };
+            const bool beside = Is(near_me, &enemy);
+            Way(enemy, u"Location") = { 110, 60, 0 };
+            Expect(nowhere && off && in_ball && above && above_cylinder && beside && !Is(near_me, &enemy), "somebody in a sphere of influence");
+            Way(enemy, u"Location") = { 100, 0, 0 };
+            In(near_me, u"m_SphereOfInfluence") = Class(u"SHGameAI.SHAISphereOfInfluenceSpeedLimiter");
+            const bool other = !Is(near_me, &enemy);
+            In(near_me, u"m_SphereOfInfluence") = nullptr, In(sphere, u"m_AreaCovering") = &Make(u"SHGameAI.SHAIAreaCoveringVolume");
+            const bool no_volume = !Is(near_me, &enemy);
+            In(sphere, u"m_AreaCovering") = &Make(u"SHGameAI.SHAIAreaCovering");
+            Expect(other && no_volume && !Is(near_me, &enemy), "not in one of another kind or without a shape");
+
+            ScriptObject& above_me = of_mind(Kind(u"ZAngleTo"));
+            Way(enemy, u"Location") = { 100, 0, 100 }, Real(above_me, u"m_DesiredAngle") = 44;
+            const auto angle = [&](uint8_t how) { return Byte(above_me, u"m_Operation") = how, Is(above_me, &enemy); };
+            const bool steep = !angle(0) && !angle(1) && !angle(2) && angle(3) && angle(4) && !angle(5);
+            Way(enemy, u"Location") = {}, Real(above_me, u"m_DesiredAngle") = 0;
+            const bool here = angle(2) && angle(1) && !angle(0);
+            Way(enemy, u"Location") = { 0, 0, 1 }, Real(above_me, u"m_DesiredAngle") = 90;
+            Expect(steep && here && angle(2), "how high somebody is");
+
+            // Where things are
+            ScriptObject &made_up = Make(u"SHGameAI.AIAgentPseudoActor"), &use = Agent(&enemy, u"SHGameAI.AIAgentInteract");
+            Way(made_up, u"m_PseudoPosition") = { 5, 6, 7 };
+            const auto at = [&](ScriptObject& o) { return PlaceOf(machine, o); };
+            Expect(at(made_up) == Vector{ 5, 6, 7 } && at(use) == Vector{ 0, 0, 41 } && Refused([&] { at(Make(u"SHGameAI.AIAgentInventory")); }, "of another kind"), "where what a mind knows is");
+        }
+
+        void Things()
+        {
+            ScriptObject &first = Weapon(0), &back = Weapon(1), &hidden = Weapon(2), &kind = Kind(u"ItemID");
+            const auto held = [&](uint8_t where, ScriptObject* what = nullptr) { return ThingsHeld(machine, state, *me, where, what); };
+            using All = std::vector<ScriptObject*>;
+            Expect(held(3).empty(), "an empty bag");
+            Whole(back, u"m_AttachPointIndex") = 1, Whole(hidden, u"m_AttachPointIndex") = 2, Yes(back, u"m_InHolster") = true, In(*bag, u"m_Hidden") = &hidden, NameOf(back) = Text(kind) = u"Rifle";
+            Carry(first), Carry(back), Carry(hidden);
+            Expect(held(0) == All{ &first } && held(1) == All{ &back } && held(2) == All{ &hidden } && held(3) == All{ &hidden, &back, &first } && held(4).empty() && held(3, &kind) == All{ &back }, "what is in the hand, on the back or hidden");
+            In(*murphy, u"m_InventoryManager") = nullptr;
+            Expect(held(3).empty(), "no bag");
+            In(*murphy, u"m_InventoryManager") = bag;
+
+            // The player's inputs
+            std::vector<ScriptObject*> inputs;
+            const auto add = [&](const char16_t* name, ScriptObject* what = nullptr, bool uses = false) -> ScriptObject& {
+                ScriptObject& one = Make(uses ? u"SHGame.SHAIServiceRequestInputInteract" : u"SHGame.SHAIServiceRequestInput");
+                Of<ScriptName>(one, u"m_ID") = Name(name), In(one, uses ? u"m_InteractionAgent" : u"m_ContextDependentVariable") = what;
+                return *inputs.emplace_back(&one);
+            };
+            const auto id = [&](const char16_t* what, const char16_t* name) -> ScriptObject& {
+                ScriptObject& one = Make(u"SHGameAI.SHAIPlayerInput" + std::u16string(what));
+                Of<ScriptName>(one, u"m_InputID") = Name(name);
+                return one;
+            };
+            ScriptObject& holder = Make(u"SHGameAI.UtilArrayOfAgents");
+            const auto meant = [&](ScriptObject& one) { return Put(holder, u"m_Array", inputs), InputMeant(machine, state, one, List(holder, u"m_Array"), *actions); };
+            add(u"Use"), add(u"Attack"), add(u"Use"), add(u"Release"), add(u"Equip", &back), add(u"Equip", &first), add(u"Equip");
+            ScriptObject &released = id(u"IDAttackReleased", u"Release"), &equip = id(u"Equip", u"Equip");
+            Of<ScriptName>(released, u"m_AttackID") = Name(u"Attack"), In(equip, u"m_ItemType") = &kind;
+            const bool waits = meant(released) == -1;
+            Of<ScriptName>(released, u"m_AttackID") = Name(u"Other");
+            Expect(meant(id(u"ID", u"Use")) == 2 && meant(id(u"ID", u"None of these")) == -1 && waits && meant(released) == 3 && meant(equip) == 4, "the last input of a name, letting go of an attack, and taking something in hand");
+            ScriptObject &pistol = Make(u"SHGame.SHPickup"), &door = Agent(info, u"SHGameAI.AIAgentInteract"), &lies = Agent(&pistol, u"SHGameAI.AIAgentInteract");
+            Byte(door, u"m_InteractionId") = 10, Byte(lies, u"m_InteractionId") = 7;
+            add(u"Act", &lies, true), add(u"Act", &door, true), add(u"Act", nullptr, true);
+            const auto with = [&](ScriptObject& one, std::initializer_list<uint8_t> ways) -> ScriptObject& {
+                ResizeArray(ElementOf(machine, one, u"m_InteractionIds"), List(one, u"m_InteractionIds"), int32_t(ways.size())), std::copy(ways.begin(), ways.end(), reinterpret_cast<uint8_t*>(List(one, u"m_InteractionIds").data));
+                return one;
+            };
+            ScriptObject &acts = id(u"Interaction", u"Act"), &others = id(u"InteractionAnyBut", u"Act");
+            const bool those = meant(with(acts, { 7, 8 })) == 7 && meant(with(acts, { 9 })) == -1 && meant(with(others, { 10 })) == 7 && meant(with(others, { 10, 7 })) == -1;
+            Yes(acts, u"m_InteractionsExcludeRequired") = true;
+            Expect(those && meant(with(acts, { 7 })) == 8, "ways to use what is there");
+            ScriptObject &takes = id(u"InteractionPickUp", u"Act"), &same = Kind(u"ItemID");
+            In(takes, u"m_ItemTypeCheck") = &Kind(u"Whatever"), In(takes, u"m_IDChecker") = &same, In(pistol, u"m_Item") = &first;
+            const bool any = meant(takes) == 7;
+            Yes(takes, u"m_ItemIDInInventoryCheckRequired") = true, NameOf(first) = u"Pistol";
+            const bool has = meant(takes) == 7;
+            Put(*bag, u"m_Slots");
+            const bool has_not = meant(takes) == -1;
+            In(takes, u"m_ItemTypeCheck") = &kind;
+            Expect(any && has && has_not && meant(takes) == -1, "taking what one has already");
+            Expect(Refused([&] { meant(Make(u"SHGameAI.SHAIPlayerInputAndActionSimple")); }, "another kind"), "an input of an unknown kind");
+        }
+        // Conditions, and wishes that depend on them
+        ScriptObject& Judge(const char16_t* kind) { return Part(kind); }
+        bool Holds(ScriptObject& condition) { return HoldsAsWanted(machine, state, condition); }
+        void Begin(ScriptObject& thought) { BeginJudging(machine, state, thought); }
+        void GoOn(ScriptObject& thought) { GoOnJudging(machine, state, thought); }
+
+        void Conditions()
+        {
+            Real(*now, u"m_Time") = 20;
+            ScriptObject &spared = Judge(u"SHGameAI.SHAIStateStunImunity"), &until = Make(u"SHGameAI.SHAIMemStunImunityInfo");
+            const bool not_yet = !Holds(spared);
+            KeepInMind(machine, state, *memory, Name(u"AI_StunImunity"), &until), Real(until, u"m_EndImunity") = 21;
+            const bool is_spared = Holds(spared);
+            Real(until, u"m_EndImunity") = 20;
+            Expect(not_yet && is_spared && !Holds(spared), "who cannot be stunned for a while");
+
+            // What the mind keeps, or all minds together
+            ScriptObject &kept = Judge(u"SHGameAI.SHAIStateMemDataPresent"), &typed = Judge(u"SHGameAI.SHAIStateMemTypedDataPresent"), &number = Make(u"SHGameAI.SHAIHolderFloat");
+            Of<ScriptName>(kept, u"m_MemoryTag") = Of<ScriptName>(typed, u"m_MemoryTag") = Name(u"Thing"), In(typed, u"m_DataType") = Class(u"SHGame.SHPawn");
+            const bool no_memory = !Holds(kept);
+            Begin(kept), Begin(typed);
+            const bool nothing = !Holds(kept) && !Holds(typed);
+            KeepInMind(machine, state, *memory, Name(u"Thing"), &number);
+            const bool there = Holds(kept) && !Holds(typed);
+            In(typed, u"m_DataType") = nullptr;
+            Expect(no_memory && nothing && there && Holds(typed), "whether something is kept in mind");
+            AddTo(*for_all, u"Memory", Make(u"SHGameAI.SHAIServiceMemoryBase"));
+            Byte(kept, u"m_MemoryType") = 1, Begin(kept);
+            const bool shared = In(kept, u"m_Memory") && In(kept, u"m_Memory") != memory;
+            Byte(kept, u"m_MemoryType") = 2, Begin(kept);
+            Expect(shared && !In(kept, u"m_Memory"), "whose memory it is");
+            ScriptObject& compare = Judge(u"SHGameAI.SHAIStateMemTypedDataCompare_Float");
+            Byte(compare, u"m_CmpOp") = 4, Real(compare, u"m_CmpVal") = 2, Real(number, u"m_Value") = 5, Begin(compare);
+            const bool unnamed = !Holds(compare);
+            Of<ScriptName>(compare, u"m_MemRec") = Name(u"Thing"), Yes(compare, u"m_DirectCompare") = true;
+            const bool direct = Holds(compare);
+            Yes(compare, u"m_DirectCompare") = false, Begin(compare);
+            const bool same = !Holds(compare);
+            Real(number, u"m_Value") = 8;
+            Expect(unnamed && direct && same && Holds(compare) && !Holds(compare), "a number, or how much it changes");
+            ScriptObject& late = Judge(u"SHGameAI.SHAIStateTimeStampExpired");
+            Begin(late);
+            const bool no_time = Holds(late);
+            Of<ScriptName>(late, u"m_TimeStampName") = Name(u"Thing");
+            const bool over = Holds(late);
+            Real(number, u"m_Value") = 11;
+            Expect(no_time && over && !Holds(late), "a time that is over");
+
+            // An enemy in the middle of the picture
+            ScriptObject &sees = Judge(u"SHGameAI.SHAIStateEnemyVisibleByPlayer"), &enemy = Person(u"SHGame.SHPawn", { 300, 0, 0 }), &his = Agent(&enemy), &wrong = Kind(u"None");
+            Real(sees, u"m_Distance") = 200, Real(*input, u"m_CameraFOV") = 40, Way(*input, u"m_CameraRotation") = { 1, 0, 0 }, Put(*memory, u"m_MyEnemies", { nullptr, &his });
+            const bool far_away = !Holds(sees);
+            Real(sees, u"m_Distance") = 400, Real(enemy, u"LastRenderTime") = 22;
+            const bool long_ago = !Holds(sees);
+            Real(enemy, u"LastRenderTime") = 20, In(sees, u"m_EnemyType") = &wrong;
+            const bool of_another_kind = !Holds(sees);
+            In(sees, u"m_EnemyType") = nullptr;
+            const bool drawn = Holds(sees);
+            Byte(sees, u"m_VisibilityType") = 1;
+            const bool ahead = Holds(sees);
+            Way(*input, u"m_CameraRotation") = { 0, 1, 0 };
+            const bool aside = !Holds(sees);
+            Way(*input, u"m_CameraPosition") = { 300, 0, 0 };
+            Expect(far_away && long_ago && of_another_kind && drawn && ahead && aside && !Holds(sees), "whether the player sees an enemy");
+
+            // What the camera does
+            ScriptObject &camera = Judge(u"SHGameAI.SHAIStateCamera"), &mode = *Class(u"SHGame.CameraMode"), &zoomed = *Class(u"SHGame.CameraModeLinked"), &normal = *Class(u"SHGame.CameraModeReverse");
+            In(*input, u"m_CameraMode") = &mode;
+            const bool none = !Holds(camera);
+            In(Default(u"SHGame.CameraMode"), u"NormalMode") = &normal, In(camera, u"m_CameraMode") = &mode;
+            const bool this_one = Holds(camera);
+            In(camera, u"m_CameraMode") = &normal;
+            const bool stands_for = Holds(camera);
+            In(camera, u"m_CameraMode") = &zoomed;
+            Expect(none && this_one && stands_for && !Holds(camera), "how the camera moves");
+
+            // Attacks
+            ScriptObject &attacks = Judge(u"SHGameAI.SHAIStateIsAtacking"), &blow = Make(u"SHGame.PawnActionAttackStandard");
+            const bool peace = !Holds(attacks);
+            In(*body, u"m_AttackInProgress") = &Agent(&blow, u"SHGameAI.AIAgentActor");
+            const auto attack = [&](uint8_t type, const char16_t* wanted) {
+                for (const char16_t* one : { u"m_Fire", u"m_Melee", u"m_Throw", u"m_Special" })
+                    Yes(attacks, one) = std::u16string(one) == wanted;
+                return Byte(blow, u"m_Type") = type, Holds(attacks);
+            };
+            Yes(attacks, u"m_PowerChargeGreaterThenOrEqual") = true, Real(attacks, u"m_PowerChargeValue") = 0.5f;
+            const bool weak = !attack(1, u"m_Melee");
+            Real(blow, u"m_PowerAttackCharge") = 0.5f;
+            const bool strong = attack(1, u"m_Melee") && attack(0, u"m_Fire") && attack(2, u"m_Throw") && !attack(1, u"m_Fire") && !attack(1, u"m_Special");
+            In(*body, u"m_AttackInProgress") = &Agent(&Make(u"SHGame.PawnActionAttackSpecial"), u"SHGameAI.AIAgentActor");
+            Expect(peace && weak && strong && attack(0, u"m_Special") && !attack(0, u"m_Fire"), "what attack goes on");
+
+            // Harm that is about to be done
+            ScriptObject &hurts = Judge(u"SHGameAI.SHAIStateDamageRequest"), &request = Make(u"SHGameAI.SHAIServiceRequestDamage"), &harm = Make(u"SHGame.PawnActionDamage");
+            Put(*input, u"m_OtherRequests", { &number });
+            const bool unhurt = !Holds(hurts);
+            Put(*input, u"m_OtherRequests", { &number, &request }), In(request, u"m_DamageInfo") = &harm;
+            const bool any = Holds(hurts);
+            Yes(hurts, u"m_CheckDamageTypeRequired") = true, In(hurts, u"m_DamageType") = Class(u"SHGame.SHPawn");
+            const bool no_type = !Holds(hurts);
+            Inside(machine, harm, u"m_PawnDamageInfo").Get<ScriptObject*>(u"m_DamageType") = Class(u"SHGame.SHPlayerPawn");
+            const bool its_type = Holds(hurts);
+            Yes(hurts, u"m_CheckAttackTypeRequired") = true, Byte(hurts, u"m_AttackType") = 3;
+            const bool other_attack = !Holds(hurts);
+            Inside(machine, harm, u"m_PawnDamageInfo").Get<uint8_t>(u"m_OriginalAttackType") = 3;
+            Expect(unhurt && any && no_type && its_type && other_attack && Holds(hurts), "harm of a kind");
+
+            // What one has and does
+            ScriptObject &has = Judge(u"SHGameAI.SHAIStateInventory"), &gun = Weapon(0);
+            Byte(has, u"m_ItemPlacement") = 3;
+            const bool empty = !Holds(has);
+            Carry(gun);
+            const bool some = Holds(has);
+            In(*now, u"m_Me") = nullptr;
+            const bool nobody = !Holds(has);
+            In(*now, u"m_Me") = me;
+            ScriptObject &presses = Judge(u"SHGameAI.SHAIStateInputRequest"), &key = Make(u"SHGame.SHAIServiceRequestInput"), &id = Make(u"SHGameAI.SHAIPlayerInputID");
+            Of<ScriptName>(key, u"m_ID") = Of<ScriptName>(id, u"m_InputID") = Name(u"Use"), Put(*input, u"m_InputRequestsBuffered", { &key });
+            const bool no_id = !Holds(presses);
+            In(presses, u"m_InputID") = &id;
+            Expect(empty && some && nobody && no_id && Holds(presses), "what one carries, and which button is pressed");
+            ScriptObject& does = Judge(u"SHGameAI.SHAIStatePlayerCommandInProgress");
+            const bool idle = !Holds(does);
+            More(*input, u"m_ActualPlayerCommands").Get<ScriptName>(u"m_SemanticTag") = Name(u"Open");
+            const bool busy = Holds(does);
+            Yes(does, u"m_SemanticTagCheckRequired") = true;
+            const bool other = !Holds(does);
+            Of<ScriptName>(does, u"m_SemanticTag") = Name(u"Open");
+            Expect(idle && busy && other && Holds(does), "a command that goes on");
+            ScriptObject &in_sphere = Judge(u"SHGameAI.SHAIStateIsInSphereOfInfluence"), &sphere = Make(u"SHGameAI.SHAISphereOfInfluence");
+            const bool outside = !Holds(in_sphere);
+            Put(*me, u"m_SpheresOfInfluence", { &Agent(nullptr, u"SHGameAI.AIAgentZone"), &Agent(&sphere, u"SHGameAI.AIAgentZone") });
+            const bool inside = Holds(in_sphere);
+            In(in_sphere, u"m_SphereOfInfluence") = Class(u"SHGameAI.SHAISphereOfInfluenceSpeedLimiter");
+            ScriptObject &on_point = Judge(u"SHGameAI.SHAIStateIsOnActionPoint"), &point = Make(u"SHGame.ActionPoint2");
+            const bool elsewhere = !Holds(on_point);
+            In(*now, u"m_ActionPoint") = &Agent(&point, u"SHGameAI.AIAgentActor");
+            const bool there_now = Holds(on_point);
+            In(on_point, u"m_Entity") = Class(u"SHGame.ActionPoint2_Trajectory");
+            const bool not_that = !Holds(on_point);
+            In(on_point, u"m_Entity") = Class(u"SHGame.ActionPoint2");
+            Expect(outside && inside && !Holds(in_sphere) && elsewhere && there_now && not_that && Holds(on_point), "spheres of influence and places");
+            ScriptObject& lit = Judge(u"SHGameAI.SHAIStateInFlashlightCone");
+            const bool dark = !Holds(lit);
+            In(*now, u"m_Me") = nullptr;
+            Expect(dark && !Holds(lit), "nobody has a lamp");
+            Expect(Refused([&] { Holds(*info); }, "that is none") && Refused([&] { Holds(Judge(u"SHGameAI.SHAIStateBasedOn")); }, "SHAIStateBasedOn"), "what is no condition, or one that is not written");
+        }
+
+        void Wishes()
+        {
+            // A condition that has to last
+            ScriptObject &lasts = Judge(u"OurGameAICommon.AIStateIsInStateForTimePeriod"), &calm = Judge(u"SHGameAI.SHAIStateCinematicMode");
+            Put(lasts, u"m_MyStates", { &calm }), Real(*now, u"m_Time") = 20, Inside(machine, lasts, u"m_DesiredPeriod").Get<float>(u"m_Value") = 5;
+            Begin(lasts);
+            const bool before = !Yes(lasts, u"m_StateValidInLastTick") && !Holds(lasts);
+            Yes(*now, u"m_CinematicMode") = true, GoOn(lasts);
+            const bool since = Real(lasts, u"m_ValidSince") == 20 && Real(lasts, u"m_LastDesiredPeriod") == 5 && !Holds(lasts);
+            Real(*now, u"m_Time") = 26, GoOn(lasts);
+            const bool long_enough = Holds(lasts) && Real(lasts, u"m_ValidSince") == 20;
+            Begin(lasts);
+            Expect(before && since && long_enough && std::abs(Real(lasts, u"m_ValidSince") - 25.9f) < 1e-4f, "a condition that lasts for a while");
+
+            // The strongest of several wishes, each with what is done for it
+            std::vector<ScriptObject*> wishes, deeds;
+            for (const float strength : { 1.0f, 3.0f })
+            {
+                ScriptObject &wish = *wishes.emplace_back(&Judge(u"OurGameAI.AIDesireSimple")), &deed = *deeds.emplace_back(&Judge(u"OurGameAI.AIBehaviourEmpty"));
+                Real(wish, u"m_BaseDesirability") = strength, In(wish, u"m_AssociatedBehaviour") = &deed, Byte(deed, u"m_Status") = 1;
+            }
+            ScriptObject &only_if = Judge(u"OurGameAI.AIDesireEnvelopeIsInState"), &many = Judge(u"OurGameAI.AIDesireComposite");
+            In(only_if, u"m_InnerDesire") = wishes[1], Real(only_if, u"m_BaseDesirability") = 3, Put(only_if, u"m_MyStates", { &calm });
+            Put(many, u"m_SubDesires", { wishes[0], &only_if }), Real(many, u"m_BaseDesirability") = 7;
+            const auto status = [&](size_t i) { return Byte(*deeds[i], u"m_Status"); };
+            const uint8_t new_one = status(0);
+            Begin(many), GoOn(many);
+            const bool strongest = In(many, u"m_ActualDesire") == &only_if && Real(many, u"m_ActualDesirability") == 7 && IsWanted(machine, many) && !IsDone(machine, many);
+            DoWanted(machine, state, many);
+            const bool does = status(1) == 2 && status(0) == new_one && IsDone(machine, many) && IsDone(machine, only_if);
+            ScriptObject& active = Judge(u"OurGameAICommon.AIStateIsBehaviourActive");
+            In(active, u"m_ParentDesire") = &many;
+            Expect(strongest && does && Holds(active), "the strongest wish has its turn");
+            Yes(*now, u"m_CinematicMode") = false, GoOn(many);
+            const bool turns = In(many, u"m_ActualDesire") == wishes[0] && In(many, u"m_LastDesire") == &only_if && IsDone(machine, many);
+            DoWanted(machine, state, many);
+            Expect(turns && status(0) == 2 && status(1) != 2, "another one ends it");
+            Yes(*now, u"m_CinematicMode") = true, GoOn(many), GiveUpWish(machine, state, many);
+            Expect(status(0) != 2 && !IsDone(machine, many), "all of them end");
+            Real(*wishes[0], u"m_BaseDesirability") = 0, Yes(*now, u"m_CinematicMode") = false, GoOn(many);
+            Expect(!In(many, u"m_ActualDesire") && !IsWanted(machine, many), "nothing is wanted");
+        }
+        void Put(ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(machine, o, list), List(o, list), 0); }
+        using MindWorld::Put;
+    };
+}
+
+int main()
+{
+    int failures = 0;
+    for (void (Test::*const part)() : { &Test::Kinds, &Test::Places, &Test::Things, &Test::Conditions, &Test::Wishes })
+        try
+        {
+            Test t; // each begins anew
+            (t.*part)();
+            failures += t.failures;
+        }
+        catch (const std::exception& e)
+        {
+            std::printf("FAIL: %s\n", e.what());
+            failures++;
+        }
+    std::printf("%d failures\n", failures);
+    return failures ? 1 : 0;
+}

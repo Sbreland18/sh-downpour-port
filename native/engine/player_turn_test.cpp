@@ -559,7 +559,8 @@ int main()
         {
             ScriptObject& mark = make(u"SHGame.Crosshair");
             run(mark, u"Tick", 1.0f), yes(mark, u"bDirty") = true;
-            Expect(fails([&] { run(mark, u"Tick", 1.0f); }, "aiming"), "the mark for aiming");
+            run(mark, u"Tick", 1.0f);
+            Expect(yes(mark, u"bDirty") && !yes(mark, u"bVisible"), "the mark for aiming waits until something can draw it");
             const auto changes = [&](const char16_t* function, const auto& value) { // whether it is drawn again, and then not for the same
                 yes(mark, u"bDirty") = false, run(mark, function, value);
                 const bool first = yes(mark, u"bDirty");

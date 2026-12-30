@@ -586,6 +586,9 @@ namespace Native
                     if (Steps::At(all, i) == call.Get<ScriptObject*>(0))
                         RemoveFromArray(ElementOf(call.machine, *call.self, u"IntersectedEdgeVolumes"), all, i, 1);
             });
+            machine.Register(u"SHGame.SHPawn.IsInFlashlightCone", [&state](NativeCall& call) { // 82B8B8A8
+                call.Return(IsInLampLight(call.machine, state, *call.self, call.Get<float>(0), call.Get<uint8_t>(1)));
+            });
             machine.Register(u"SHGame.SHPawn.PawnStateIs", [](NativeCall& call) { // 82B8A048, 82C1A710: one bit for each state
                 struct Bits
                 {

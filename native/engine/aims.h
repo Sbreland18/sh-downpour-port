@@ -19,6 +19,9 @@ namespace Native
     Aim LookedAt(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Quaternion* turned); // for AnimNodeLook, in radians (function 448)
     Aim AimedAt(ScriptMachine& m, const EngineState& state, ScriptObject& node, const Quaternion* turned);  // for AnimNodeLookMulti, in degrees
 
+    // Where the hands of somebody aim, by what their mesh does now: a stage's branch "Aim", or else straight ahead. 82BB2BB8, function 760 of a person's mesh
+    Vector HandsAhead(ScriptMachine& m, const EngineState& state, ScriptObject& mesh);
+
     // Lets a SHGame.AnimNodeLook or SHGame.AnimNodeLookMulti follow its person for `seconds` (function 440).
     // `turned` is how the stage that the node is on turns the actor at this moment, or null.
     void FollowLook(ScriptMachine& m, const EngineState& state, ScriptObject& node, float seconds, const Quaternion* turned);

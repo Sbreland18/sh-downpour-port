@@ -4455,3 +4455,108 @@ functions = [
     "8260AED0", "8260AFF0", "82616B90", "82619EC0", "823D2530", "82693290",
     "826C67C8", "826C6848", # called by scripts
 ]
+
+[[subsystem]]
+name = "How a mind learns: its services for what is around, memory, input and news from others"
+state = "verified"
+# Not yet: finding a way for the one search of the settings that no level has, and showing any of this for its makers.
+files = ["engine/mind_services.cpp", "engine/input_sets.cpp"]
+test = "native_mind_services"
+functions = [
+    "8236FCB0", "82580F80", "8262AF60", "82679148", "82A426E0", "82A42E98", "82A42F78", "82A47608", "82A47A68", "82A47AC8",
+    "82A81EB0", "82B8B8A8", "82B925E8", "82BF7160", "82BF7C98", "82C33CC0", "82C50128", "82C6D958", "82CB1FF0", "82CB70C0",
+    "82CBB180", "82CBB220", "82CBB9B8", "82CBBA20", "82CE0378", "82CE0490", "82CE0530", "82CE0630", "82CE06F0", "82CE09D8",
+    "82CE0C00", "82CE1158", "82CE1328", "82CE1408", "82CE1638", "82CE1C50", "82CE1DF0", "82CE6D48", "82CF4CE8", "82CF4DC0",
+    "82CF5288", "82CF56B8", "82CF57B0", "82CF5B10", "82CF5BA8", "82CFA380", "82CFA560", "82CFA7A0", "82D04B10", "82D04D88",
+    "82D05FD8", "82D074B8", "82D07548", "82D101A0", "82D110D8", "82D112D8",
+]
+
+[[subsystem]]
+name = "What a mind wants of the body, and where a player aims"
+state = "verified"
+files = ["engine/mind_body.cpp", "engine/aiming.cpp", "engine/crosshair.cpp", "engine/aims.cpp"]
+test = "native_mind_body"
+functions = [
+    "8234F230", "82A6A3A0", "82A7B490", "82A7B6C8", "82A7B758", "82A8B2A8", "82ABCED8", "82ADA658", "82AE1F58", "82AE4BA8",
+    "82AE4D20", "82AE4E20", "82AE5150", "82AE5320", "82AF7948", "82B93E10", "82BB1B88", "82BC39B8", "82BF0828", "82BF3898",
+    "82C18AE0", "82C77170", "82C79980", "82CB20D8", "82CB6628", "82CB68C0", "82CB75E8", "82CBBDF8", "82CBC3F0", "82CE2310",
+    "82CE26F8", "82CE28A0", "82CE5640", "82CE6140", "82CE6560", "82CE66C8", "82CE6720", "82CE68B8", "82CE6C88", "82CE7CB8",
+    "82CEA940", "82CEACA8", "82CEAD78", "82CEB178", "82CEB420", "82CEB468", "82CEB568", "82CEB5E0", "82CEB660", "82CEB868",
+    "82CEBA60", "82CEBDF0", "82CEBF48", "82CED348", "82CED458", "82D01B58", "82D03F88",
+]
+
+[[subsystem]]
+name = "What a body does for each command, and with what others offer"
+state = "verified"
+# Not yet: a random walk within a sphere (SHAIRandomSphereWalk).
+files = ["engine/mind_deeds.cpp", "engine/mind_deeds_others.cpp", "engine/offers.cpp", "engine/pickup_places.cpp"]
+test = "native_mind_deeds"
+functions = [
+    "82343E20", "82548220", "82B021D0", "82B11B38", "82B1A200", "82B1F0B0", "82B1FD10", "82B25248", "82B255D8", "82B9D9A8",
+    "82BA2538", "82BA25C8", "82BA26D8", "82BA2A68", "82BA2B68", "82BA2C38", "82BA2EE0", "82BA3400", "82BA38A0", "82BB3B28",
+    "82C15EB8", "82C20388", "82C203A0", "82C27AA8", "82C3B7E8", "82C3C2F0", "82CB21E0", "82CB6D78", "82CBACA0", "82CC0BA8",
+    "82CDE560", "82CDF8C0", "82CE2950", "82CE51E8", "82CE6988", "82CEA870", "82D06D80",
+]
+
+[[subsystem]]
+name = "How commands become actions"
+state = "verified"
+# Not yet: the action for tests (82A750B8), layers with other tables, and a table of commands in a plan (82A7E2A0).
+files = ["engine/mind_actions.cpp", "engine/ai_commands.cpp"]
+test = "native_mind_actions"
+functions = [
+    "82477850", "82A6A2D0", "82A6C4C0", "82A6FCA8", "82A707B8", "82A771A8", "82A772C8", "82A773C0", "82A77518", "82A776E8",
+    "82A776F8", "82A77738", "82A77BE8", "82A77CB0", "82A78738", "82A78B20", "82A7A068", "82A7A138", "82A7A3A0", "82A7A590",
+    "82A7A940", "82A7AD68", "82A7B200", "82A7B518", "82A7B5C0", "82A7B680", "82A7B6E0", "82A827F0", "82A82C28", "82A82CF0",
+    "82AB4E08", "82C8E908", "82C9E4D0", "82CB1F20", "82CB9788", "82CB97E0", "82CB9838", "82CB98C0", "82CB98D0", "82CB9978",
+    "82CB99F8", "82CB9A40", "82CB9AF0", "82CB9CC8", "82CB9DB8", "82CB9FC0", "82CBA0F0", "82CBA170", "82CBA1B8", "82CBA240",
+    "82CBA338", "82CBA478", "82CBA500", "82CBA568", "82CBA670", "82CBA680", "82CBA740", "82CBA7A0", "82CBA7F0", "82CBA878",
+    "82CBA928", "82CBA950", "82CDFA88", "82CFA010", "82CFA0B0", "82D03C60", "82D03D08",
+]
+
+[[subsystem]]
+name = "Behaviours: moving, aiming, buttons, struggles, being hurt, and the mind's whole turn"
+state = "verified"
+# Not yet: other reactions than moving and leaving a trajectory, and simple actions, which the player's settings do not use.
+files = ["engine/behaviours.cpp", "engine/contests.cpp", "engine/player_buttons.cpp", "engine/scripted_input.cpp", "engine/mind_troubles.cpp", "engine/thinking.cpp"]
+test = "native_mind_behaviours"
+functions = [
+    "82355AD8", "82A759E8", "82A79EF8", "82A7BD58", "82A7BD70", "82AB25F8", "82C09800", "82C18830", "82C75930", "82C770A8",
+    "82CA3DB0", "82CB0018", "82CB00C8", "82CB0138", "82CB01A8", "82CB0218", "82CB02E8", "82CB0398", "82CB0560", "82CB0610",
+    "82CB0740", "82CB0810", "82CB0958", "82CB0C28", "82CB0F88", "82CB1060", "82CB1468", "82CB14C8", "82CB1848", "82CB18A8",
+    "82CB1940", "82CB7068", "82CB71D8", "82CB7970", "82CBAA28", "82CBAF88", "82CBB3A0", "82CBB610", "82CBB738", "82CBB7E8",
+    "82CBC540", "82CBC8C0", "82CBCB40", "82CBCBC8", "82CBCD68", "82CBCE98", "82CBD788", "82CBD928", "82CBDA38", "82CBDC68",
+    "82CBE578", "82CBE838", "82CBE8A0", "82CBF6E8", "82CBFCF8", "82CC1278", "82CC2810", "82CC2988", "82CC2BB0", "82CC30B0",
+    "82CC3330", "82CC36B8", "82CC3A28", "82CC3E68", "82CC3EA0", "82CC42D8", "82CC74A0", "82CC7520", "82CC7730", "82CC77E8",
+    "82CC7BE0", "82CC83D0", "82CC8600", "82CC87B0", "82CC88E0", "82CC8950", "82CC8A28", "82CC8A80", "82CC8CA0", "82CC8EB0",
+    "82CC90D8", "82CC93D8", "82CC9498", "82CC9558", "82CC96F0", "82CC99C8", "82CC9D58", "82CC9DA0", "82CCA3C0", "82CCA4D0",
+    "82CCA518", "82CCB198", "82CCB1D8", "82CCB2F8", "82CCB500", "82CCB558", "82CCEBF0", "82CCF308", "82CD16F8", "82CD40E0",
+    "82CD5348", "82CD53F0", "82CD5558", "82CD5660", "82CD5C28", "82CD5E68", "82CD6068", "82CD60F0", "82CD6308", "82CD6340",
+    "82CD78D8", "82CD7910", "82CD89B8", "82CD8A28", "82D02F48", "82D03990", "82D04378", "82D048E8", "82D04E68", "82D05168",
+    "82D114C8",
+]
+
+[[subsystem]]
+name = "More conditions, kinds of things and wishes"
+state = "verified"
+# Not yet: a condition that only some levels of difficulty have (SHAIStateBasedOn), and three envelopes of wishes.
+files = ["engine/conditions.cpp"]
+test = "native_mind_kinds"
+functions = [
+    "82A79328", "82A79340", "82A79408", "82A79478", "82A794E8", "82A79718", "82A79950", "82A82B58", "82AB5360", "82AB5378",
+    "82AB5408", "82AB54B8", "82CAF6A8", "82CB7D88", "82CB7FB8", "82CB82F8", "82CB87D8", "82CB8BA0", "82CB8D40", "82CB8F18",
+    "82CB91F0", "82CB9320", "82CB95F0", "82CBB138", "82CBB4A0", "82CBBB38", "82CBBEB0", "82CBC128", "82CBC230", "82CBC518",
+    "82CCA6F0", "82CCA858", "82CCA900", "82CCAA38", "82CCAC40", "82CCAEE8", "82CEE620", "82CEEF30", "82CF06C8", "82CF0F20",
+    "82CF1068", "82CF1168", "82CF1308", "82CF1890", "82CF1C80", "82CF1FE8", "82CF2358", "82CF26E8", "82CF2758", "82CF29F0",
+    "82CF3608", "82CF4370", "82CF4410", "82CF5C78", "82D002A0", "82D01BA8", "82D03BC0",
+]
+
+[[subsystem]]
+name = "How a character walks along the path that its mind has found"
+state = "verified"
+# Not yet: other ways to steer (82CFF3E0, 82CFED08, 82CFF070), and whether later points can be reached straight away (825435B0).
+files = ["engine/path_following.cpp"]
+test = "native_mind_paths"
+functions = [
+    "82CDFD60", "82CDFE78", "82CFDB20", "82CFE178", "82CFF878", "82CFFA18",
+]

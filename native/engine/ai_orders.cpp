@@ -25,7 +25,9 @@ namespace Native
         // 8236FC10: a used one is as if it had just been made
         void Renew(ScriptMachine& m, ScriptObject& thought, const ScriptObject* pattern)
         {
-            m.MakeAgain(thought, pattern ? *pattern : *m.DefaultObject(m.World().Refer(thought.type->id.package, thought.type->id.object)));
+            ScriptObject* const plain = m.DefaultObject(m.World().Refer(thought.type->id.package, thought.type->id.object));
+            m.MakeAgain(thought, pattern ? *pattern : *plain);
+            thought.object_template = Field<ScriptObject*>(m, thought, u"ObjectArchetype") = plain; // 8236FCB0, whatever it was made after
             Field<bool>(m, thought, u"m_ReferenceCountingEnabled") = true;
         }
 

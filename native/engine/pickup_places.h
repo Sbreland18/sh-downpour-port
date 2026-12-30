@@ -13,6 +13,12 @@ namespace Native
     void EnablePlace(ScriptMachine& m, EngineState& state, ScriptObject& place);  // 82C35710: what it has appears, or the time until then goes on
     void DisablePlace(ScriptMachine& m, EngineState& state, ScriptObject& place); // 82C35818: what lies there goes, and nothing appears
 
+    // 82C35248, 82C3B7E8: a new thing of a place or of an SHGame.SHPickupStack, for whoever takes it at once
+    ScriptObject* ThingFrom(ScriptMachine& m, EngineState& state, ScriptObject& place);
+
+    // 82CC0BA8: the thing that one could pick up there: that of an SHGame.SHPickup, or a new one of a place or stack. Null for anything else
+    ScriptObject* ThingToPickUp(ScriptMachine& m, EngineState& state, ScriptObject& there);
+
     void LoadPlace(ScriptMachine& m, EngineState& state, ScriptObject& place, ScriptObject& data); // 82C36900: as it was in a saved game
 
     void RegisterPickupPlaces(ScriptMachine& machine, EngineState& state);

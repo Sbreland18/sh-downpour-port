@@ -22,6 +22,8 @@ namespace Native
     {
         enum Way : uint8_t // SHInteraction.E_InteractionId
         {
+            kBeginOwn = 21,
+            kEndOwn = 22,
             kUsePlace = 1,
             kHide,
             kLeaveHiding,
@@ -54,12 +56,7 @@ namespace Native
         }
 
         ScriptObject* Person(ScriptMachine& m, ScriptObject* who) { return As(m, who, u"SHGame.SHPawn"); }
-        Vector Eyes(ScriptMachine& m, ScriptObject& who) // function 1476, 82C203A0
-        {
-            Vector at = Field<Vector>(m, who, u"Location");
-            at.z += Field<float>(m, who, u"EyeHeight");
-            return at;
-        }
+        Vector Eyes(ScriptMachine& m, ScriptObject& who) { return EyesOf(m, who); }
         Vector Ahead(const Rotator& turn) // 8234FF38
         {
             const Matrix axes = Matrix::FromRotationAndOrigin(turn, {});
@@ -635,7 +632,7 @@ namespace Native
             }
             else if (is(u"SHGame.ActionPoint2Component_Trajectory")) // 82B25E58
             {
-                if (RecordFor(m, *m.Use(Field<ScriptObject*>(m, part, u"m_Owner")), u"m_UserData", u"m_PawnType", who))
+                if (WalkerOf(m, *m.Use(Field<ScriptObject*>(m, part, u"m_Owner")), who))
                     offer(kWalkAlong, execution, &PlacesFor(m, state, starts), nullptr);
             }
             else if (is(u"SHGame.ActionPoint2Component_HideSpot")) // 82B25A28
@@ -653,7 +650,27 @@ namespace Native
                     offer(kReadHint, execution, nullptr, nullptr);
             }
             else if (is(u"SHGame.ActionPoint2Component_CustomAction")) // 82B252F0
-                throw NotWritten("an action of its own kind at a place");
+            {
+                const ScriptArray& users = Field<ScriptArray>(m, part, u"m_AllowedUsers"); // 82B255D8
+                int32_t which = 0;
+                while (which < users.count && InList(m, part, u"m_AllowedUsers", users, which).Get<uint8_t>(u"m_PawnType") != Field<uint8_t>(m, who, u"m_PawnType"))
+                    which++;
+                if (which == users.count || InList(m, part, u"m_AllowedUsers", users, which).Get<ScriptName>(u"m_AnimAction") == ScriptName{})
+                    return;
+                ScriptObject& places = PlacesFor(m, state, starts);
+                ScriptObject& data = Made(m, state, u"SHGame.SHInteractionData_CustomAction");
+                const ScriptArray& parts = Field<ScriptArray>(m, *m.Use(Field<ScriptObject*>(m, part, u"m_Owner")), u"m_CompList");
+                int32_t place = 0;
+                while (place < parts.count && At(parts, place) != &part)
+                    place++;
+                Inside(m, data, u"m_Data").Get<int32_t>(u"Dummy") = NumberOfUser(place, which);
+                // Function 300, 82B25248: nobody who lives is there, or it is they
+                ScriptObject* const user = m.Use(Field<ScriptObject*>(m, part, u"m_CurrentUser"));
+                if (!user || Field<int32_t>(m, *user, u"Health") <= 0) // function 1472, 82C20388
+                    offer(kBeginOwn, execution, &places, &data);
+                else if (user == &who)
+                    offer(kEndOwn, execution, &places, &data);
+            }
         }
 
         ScriptObject* PartOf(ScriptMachine& m, ScriptObject& what) // the one of a place's ways to use it that counts now
@@ -913,6 +930,31 @@ namespace Native
             OffersOf_Door(m, state, what, who, found);
         else if (Is(m, what, u"SHGame.EntityBaseInteractions"))
             SeeOnMap(m, state, what, who);
+    }
+
+    ScriptObject& MakeOffer(ScriptMachine& m, EngineState& state, uint8_t what, ScriptObject& who, ScriptObject& target, uint8_t execution, uint8_t type, ScriptObject* places, ScriptObject* data)
+    {
+        return Offer(m, state, what, who, target, execution, type, places, data);
+    }
+
+    std::optional<Members> WalkerOf(ScriptMachine& m, ScriptObject& way, ScriptObject& who)
+    {
+        const ScriptArray& all = Field<ScriptArray>(m, way, u"m_UserData");
+        if (all.count == 0)
+            return std::nullopt;
+        const Members first = InList(m, way, u"m_UserData", all, 0);
+        return first.Get<uint8_t>(u"m_PawnType") == Field<uint8_t>(m, who, u"m_PawnType") ? std::optional(first) : std::nullopt;
+    }
+
+    int32_t NumberOfUser(int32_t part, int32_t user) { return (part << 16) + user + 1; }
+    Members UserOfPlace(ScriptMachine& m, ScriptObject& place, int32_t number)
+    {
+        const ScriptArray& parts = Field<ScriptArray>(m, place, u"m_CompList");
+        const int32_t which = number >> 16, user = (number & 0xFFFF) - 1;
+        ScriptObject* const part = which >= 0 && which < parts.count ? As(m, At(parts, which), u"SHGame.ActionPoint2Component_CustomAction") : nullptr;
+        if (!part || user < 0 || user >= Field<ScriptArray>(m, *part, u"m_AllowedUsers").count)
+            throw ScriptError("an action of its own kind that the place does not have");
+        return InList(m, *part, u"m_AllowedUsers", Field<ScriptArray>(m, *part, u"m_AllowedUsers"), user);
     }
 
     void BeginChoice(ScriptMachine& m, ScriptObject& what)

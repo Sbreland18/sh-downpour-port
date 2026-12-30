@@ -1,9 +1,16 @@
 #include "crosshair.h"
 
 #include "engine.h"
+#include "interface_clients.h"
+#include "interface_films.h"
+#include "playback.h"
+#include "notices.h"
+#include "scalar_math.h"
 #include "screen_clouds.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace Native
 {
@@ -19,20 +26,106 @@ namespace Native
             Field<bool>(m, mark, u"bDirty") = true;
         }
 
-        // Function 292, 82AE4C60
-        bool Show(ScriptMachine& m, const EngineState& state, ScriptObject& mark)
+        // 82AE1F58: tells the film of the interface how the mark is now
+        void TellMark(ScriptMachine& m, EngineState& state, ScriptObject& mark, ScriptObject& player)
         {
-            bool& shown = Field<bool>(m, mark, u"bVisible");
-            if (!shown && AskToBeCleaned(m, state, mark))
-                shown = Field<bool>(m, mark, u"bDirty") = true;
-            return shown;
+            const std::shared_ptr<InterfaceFilm> film = state.films ? state.films->Of(&player) : nullptr;
+            if (!film || !film->active)
+                return;
+            const auto whole = [](float v) { return WholeNumber(float(std::floor(double(v + 0.5f)))); };
+            // The part of the film that the screen shows: all of its width, and as much of its height as belongs to that. 82990548, 82ABCED8
+            const Flash::Box seen = PlaybackOf(m, state, film).Visible();
+            Flash::Box box{};
+            if (const auto& screen = state.films->screen)
+            {
+                const float height = (*screen)[1] * ((seen.right - seen.left) / (*screen)[0]);
+                box = { seen.left, MulAdd((seen.bottom - seen.top) - height, 0.5f, seen.top), seen.right, 0.0f };
+                box.bottom = box.top + height;
+            }
+            const auto at = Field<std::array<float, 2>>(m, mark, u"CrossLocation"), larger = Field<std::array<float, 2>>(m, mark, u"CrossScaleMult");
+            const Members info = Inside(m, mark, u"CrossInfo"), colour = info.Inside(u"Color");
+            const auto size = info.Get<std::array<int32_t, 2>>(u"Scale");
+            const auto by = Field<std::array<float, 4>>(m, mark, u"CrossColorMult"); // red, green, blue, and how much is seen
+            // 8230EEA8: the original takes the bytes for shares of the full light, so that most colours become the brightest
+            const auto byte = [](float v) { return std::clamp(WholeNumber(v * 255.0f), 0, 255); };
+            const auto light = [&](size_t i, const char16_t* part) { return by[i] * float(colour.Get<uint8_t>(part)); };
+            const auto dark = [&](size_t i, const char16_t* part) { return byte(float(Exp(double(float(Log(light(i, part)))) * double(0x1.d1745cp-2f)))); };
+            const int32_t rgb = dark(0, u"R") << 16 | dark(1, u"G") << 8 | dark(2, u"B");
+            TellFilm(m, state, player, u"UpdateCrosshair",
+                     { Flash::Value(double(whole(MulAdd(box.right - box.left, at[0], box.left)))), Flash::Value(double(whole(MulAdd(box.bottom - box.top, at[1], box.top)))),
+                       Flash::Value(double(whole(larger[0] * float(size[0])))), Flash::Value(double(whole(larger[1] * float(size[1])))), Flash::Value(double(byte(light(3, u"A")))), Flash::Value(double(rgb)),
+                       Flash::Value(AddressOf(m, info.Get<ScriptObject*>(u"Resource"))), Flash::Value(std::u16string(Field<bool>(m, mark, u"bVisible") ? u"true" : u"false")) });
+        }
+
+        bool Draw(ScriptMachine& m, EngineState& state, ScriptObject& mark) // 82AE5150: whether there is something that can draw it
+        {
+            ScriptObject* const screen = Notices(m, state);
+            if (!screen)
+                return false;
+            ScriptObject* const player = m.Use(Field<ScriptObject*>(m, *m.Use(screen), u"Movie"));
+            if (player && (FilmShows(state, *player) || Field<bool>(m, mark, u"bVisible")))
+                TellMark(m, state, mark, *player);
+            return true;
+        }
+
+        bool FindPicture(ScriptMachine& m, EngineState& state, ScriptObject& mark) // 82AE5320: what the wanted one looks like
+        {
+            const ScriptName wanted = Field<ScriptName>(m, mark, u"CrossInfoName");
+            const Members info = Inside(m, mark, u"CrossInfo");
+            if (info.Get<ScriptName>(u"Identifier") == wanted)
+                return true;
+            if (ScriptObject* const screen = m.Use(Notices(m, state)))
+            {
+                const ScriptArray& all = Field<ScriptArray>(m, *screen, u"Crosshairs");
+                for (int32_t i = 0; i < all.count; i++)
+                    if (const Members one = InList(m, *screen, u"Crosshairs", all, i); one.Get<ScriptName>(u"Identifier") == wanted)
+                    {
+                        info.Get<ScriptName>(u"Identifier") = wanted, info.Get<ScriptObject*>(u"Resource") = one.Get<ScriptObject*>(u"Resource");
+                        info.Get<std::array<int32_t, 2>>(u"Scale") = one.Get<std::array<int32_t, 2>>(u"Scale"), info.Get<uint32_t>(u"Color") = one.Get<uint32_t>(u"Color");
+                        return true;
+                    }
+            }
+            return false; // the original says so in its log
         }
     }
 
-    void TickCrosshair(ScriptMachine& m, ScriptObject& mark)
+    bool ShowCrosshair(ScriptMachine& m, const EngineState& state, ScriptObject& mark)
     {
-        if (Field<bool>(m, mark, u"bDirty"))
-            throw NotWritten("the mark for aiming");
+        bool& shown = Field<bool>(m, mark, u"bVisible");
+        if (!shown && AskToBeCleaned(m, state, mark))
+            shown = Field<bool>(m, mark, u"bDirty") = true;
+        return shown;
+    }
+
+    void HideCrosshair(ScriptMachine& m, EngineState& state, ScriptObject& mark)
+    {
+        if (!Field<bool>(m, mark, u"bVisible"))
+            return;
+        ForgetToClean(m, state, mark);
+        Field<bool>(m, mark, u"bVisible") = Field<bool>(m, mark, u"bDirty") = false;
+        Draw(m, state, mark);
+    }
+
+    void PutCrosshairAt(ScriptMachine& m, EngineState& state, ScriptObject& mark, const Vector& place)
+    {
+        if (!state.where_on_screen)
+            throw NotWritten("where a place in the level is on the screen");
+        if (const std::optional<std::array<float, 2>> at = state.where_on_screen(place))
+            Set(m, mark, u"CrossLocation", *at); // behind the player the original takes what was in its memory before: here it stays where it is
+    }
+
+    void SizeCrosshair(ScriptMachine& m, ScriptObject& mark, float size) { Set(m, mark, u"CrossScaleMult", std::array<float, 2>{ size, size }); }
+    void ColourCrosshair(ScriptMachine& m, ScriptObject& mark, const std::array<float, 4>& colour) { Set(m, mark, u"CrossColorMult", colour); }
+
+    void TickCrosshair(ScriptMachine& m, EngineState& state, ScriptObject& mark)
+    {
+        bool& changed = Field<bool>(m, mark, u"bDirty");
+        if (!changed)
+            return;
+        if (!Field<bool>(m, mark, u"bVisible"))
+            ShowCrosshair(m, state, mark);
+        else if (FindPicture(m, state, mark))
+            changed = !Draw(m, state, mark);
     }
 
     void ChooseCrosshair(ScriptMachine& m, ScriptObject& mark, ScriptName which)
@@ -42,9 +135,11 @@ namespace Native
 
     void RegisterCrosshair(ScriptMachine& machine, EngineState& state)
     {
-        machine.Register(u"SHGame.Crosshair.Tick", [](NativeCall& call) { TickCrosshair(call.machine, *call.self); }); // 82B8C398
+        machine.Register(u"SHGame.Crosshair.Tick", [&state](NativeCall& call) { TickCrosshair(call.machine, state, *call.self); }); // 82B8C398
         machine.Register(u"SHGame.Crosshair.IsVisible", [](NativeCall& call) { call.Return(Field<bool>(call.machine, *call.self, u"bVisible")); }); // 82AE4C50
-        machine.Register(u"SHGame.Crosshair.Show", [&state](NativeCall& call) { call.Return(Show(call.machine, state, *call.self)); });
+        machine.Register(u"SHGame.Crosshair.Show", [&state](NativeCall& call) { call.Return(ShowCrosshair(call.machine, state, *call.self)); });
+        machine.Register(u"SHGame.Crosshair.Hide", [&state](NativeCall& call) { HideCrosshair(call.machine, state, *call.self); });
+        machine.Register(u"SHGame.Crosshair.SetWorldPos", [&state](NativeCall& call) { PutCrosshairAt(call.machine, state, *call.self, call.Get<Vector>(0)); });
         machine.Register(u"SHGame.Crosshair.SetCrosshair", [](NativeCall& call) { ChooseCrosshair(call.machine, *call.self, call.Get<ScriptName>(0)); });
         machine.Register(u"SHGame.Crosshair.SetScreenPos", [](NativeCall& call) { Set(call.machine, *call.self, u"CrossLocation", call.Get<std::array<float, 2>>(0)); });   // 82AE4DE0
         machine.Register(u"SHGame.Crosshair.SetColor", [](NativeCall& call) { Set(call.machine, *call.self, u"CrossColorMult", call.Get<std::array<float, 4>>(0)); });    // 82AE4F98

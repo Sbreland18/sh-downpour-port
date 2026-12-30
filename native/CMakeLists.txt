@@ -46,7 +46,7 @@ add_library(DownpourNative STATIC
     engine/teleport.cpp
     engine/material_values.cpp
     engine/value_steps.cpp
-    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/world_frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_steps.cpp engine/screen_texts.cpp engine/screen_steps.cpp engine/sign_in.cpp engine/level_areas.cpp engine/volumes.cpp engine/interface_screens.cpp engine/interface_clients.cpp engine/book_clients.cpp engine/book_contents.cpp engine/books.cpp engine/puzzles.cpp engine/scenery.cpp engine/film_keys.cpp engine/film_values.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/main_menu.cpp engine/main_menu_lists.cpp engine/main_menu_games.cpp engine/dialogs.cpp engine/player_change.cpp engine/player_pictures.cpp
+    engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/world_frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_steps.cpp engine/screen_texts.cpp engine/screen_steps.cpp engine/sign_in.cpp engine/level_areas.cpp engine/volumes.cpp engine/interface_screens.cpp engine/interface_clients.cpp engine/book_clients.cpp engine/book_contents.cpp engine/books.cpp engine/puzzles.cpp engine/scenery.cpp engine/film_keys.cpp engine/film_values.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_services.cpp engine/path_following.cpp engine/mind_body.cpp engine/aiming.cpp engine/mind_actions.cpp engine/mind_deeds.cpp engine/mind_deeds_others.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/behaviours.cpp engine/contests.cpp engine/player_buttons.cpp engine/scripted_input.cpp engine/mind_troubles.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/main_menu.cpp engine/main_menu_lists.cpp engine/main_menu_games.cpp engine/dialogs.cpp engine/player_change.cpp engine/player_pictures.cpp
     engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/root_motion.cpp engine/mesh_places.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/engine_functions.cpp
@@ -160,6 +160,13 @@ add_executable(NativeTurnsTest engine/turns_test.cpp)
 target_link_libraries(NativeTurnsTest PRIVATE DownpourNative)
 add_test(NAME native_turns COMMAND NativeTurnsTest)
 
+foreach(NAME MindServices MindBody MindAim MindDeeds MindKinds MindActions MindBehaviours MindContests MindPaths)
+    string(REGEX REPLACE "([a-z])([A-Z])" "\\1_\\2" FILE ${NAME})
+    string(TOLOWER ${FILE} FILE)
+    add_executable(Native${NAME}Test engine/${FILE}_test.cpp)
+    target_link_libraries(Native${NAME}Test PRIVATE DownpourNative)
+    add_test(NAME native_${FILE} COMMAND Native${NAME}Test)
+endforeach()
 add_executable(NativeThinkingTest engine/thinking_test.cpp)
 target_link_libraries(NativeThinkingTest PRIVATE DownpourNative)
 add_test(NAME native_thinking COMMAND NativeThinkingTest)

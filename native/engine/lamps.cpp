@@ -497,6 +497,58 @@ namespace Native
         return Matrix::FromRotationAndOrigin(at.ToRotator(), { at.m[3][0], at.m[3][1], at.m[3][2] }); // by way of whole angles
     }
 
+    bool IsInLampLight(ScriptMachine& m, EngineState& state, ScriptObject& person, float least, uint8_t light)
+    {
+        ScriptObject* const player = FirstPlayer(m, state);
+        ScriptObject* const carrier = player ? As(m, Field<ScriptObject*>(m, *player, u"Pawn"), u"SHGame.SHPlayerPawn") : nullptr;
+        bool in_hand = false;
+        ScriptObject* const lamp = carrier ? LampOf(m, *carrier, in_hand) : nullptr;
+        if (!lamp || Field<uint8_t>(m, *lamp, u"LightState") != light)
+            return false;
+        Matrix socket; // function 420, 82B026B8
+        if (!SocketOnMesh(m, state, Part(m, *lamp, u"m_Mesh"), u"ConeAndLight", socket))
+            throw ScriptError("a lamp without a place where its light begins");
+        const Vector from{ socket.m[3][0], socket.m[3][1], socket.m[3][2] };
+        Vector ahead; // function 428, 82B03388
+        {
+            const Matrix front = FrontOfLamp(m, state, *lamp);
+            const Vector cone = Ahead(Field<Rotator>(m, Part(m, *lamp, kCone), u"Rotation"));
+            const auto along = [&](size_t i) { return MulAdd(front.m[3][i], 0.0f, MulAdd(cone.x, front.m[0][i], MulAdd(cone.z, front.m[2][i], cone.y * front.m[1][i]))); };
+            ahead = { along(0), along(1), along(2) };
+        }
+        ahead.Normalize();
+        const float shrinks = Field<float>(m, *lamp, u"VisualConeReductionCoefficient"); // function 432, 82B021D0
+        float angle = 0, radius = 0;
+        if (light == kPlain)
+            angle = Field<float>(m, *lamp, u"InnerConeAngle") * shrinks, radius = Field<float>(m, *lamp, u"Radius") * shrinks;
+        else if (light == kUltraviolet)
+            angle = Field<float>(m, Part(m, *lamp, u"UVLight"), u"ConeAngle") * 0.5f * shrinks, radius = Field<float>(m, *lamp, u"UV_Radius") * shrinks;
+        else
+            throw ScriptError("the light of a lamp that is off"); // the original has no radius for it
+
+        const Vector at = Field<Vector>(m, person, u"Location");
+        Vector to{ at.x - from.x, at.y - from.y, at.z - from.z };
+        if (std::sqrt(MulAdd(to.y, to.y, MulAdd(to.x, to.x, to.z * to.z))) > radius)
+            return false;
+        const Vector size = ActorExtent(m, person);
+        to.Normalize();
+        // Five places of the person: the middle, both sides as the lamp sees them, above and below
+        const float up = size.z * 0.9f;
+        const Vector side{ (to.y - to.z * 0.0f) * size.x, (to.z * 0.0f - to.x) * size.x, MulSub(to.x, 0.0f, to.y * 0.0f) * size.x };
+        const auto seen = [&](const Vector& place) {
+            Vector way{ place.x - from.x, place.y - from.y, place.z - from.z };
+            way.Normalize();
+            return MulAdd(way.x, ahead.x, MulAdd(way.y, ahead.y, way.z * ahead.z));
+        };
+        float best = seen({ side.x + at.x, side.y + at.y, side.z + at.z });
+        for (const Vector& place : { Vector{ at.x - side.x, at.y - side.y, at.z - side.z }, { at.x, at.y, at.z + up }, { at.x, at.y, at.z - up }, at })
+            if (const float now = seen(place); !(best - now >= 0.0f))
+                best = now;
+        const float edge = std::fabs(float(std::cos(double(float(double(angle * 0.0055555556900799274f) * 3.141592653589793)))));
+        const float into = best - edge, part = (into >= 0.0f ? into : 0.0f) / (1.0f - edge);
+        return (part - 1.0f >= 0.0f ? 1.0f : part) > least;
+    }
+
     ScriptObject* FirstCarried(ScriptMachine& m, ScriptObject& person, const char16_t* cls, bool& in_hand, const char16_t* held_as)
     {
         if (ScriptObject* const hands = m.Use(Field<ScriptObject*>(m, person, u"m_InventoryController")))

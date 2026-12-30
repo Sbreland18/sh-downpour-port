@@ -1350,6 +1350,8 @@ namespace Native
         for (const bool copies : { true, false }) // 8237D8A0 while the values are copied, 8231EE58 after that
             MakeParts(type, object->data, from->data, *object, parts, copies);
         parts.depth--;
+        if (construct)
+            construct(*object);
         return object;
     }
 
@@ -1375,6 +1377,8 @@ namespace Native
         parts.objects[&from] = &object;
         for (const bool copies : { true, false })
             MakeParts(*object.type, object.data, from.data, object, parts, copies);
+        if (construct)
+            construct(object);
     }
 
     ScriptObject& ScriptMachine::CopyObject(const ScriptObject& from, ScriptObject* outer, bool whole)

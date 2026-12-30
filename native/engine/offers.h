@@ -4,6 +4,7 @@
 
 #include "fields.h"
 
+#include <optional>
 #include <vector>
 
 namespace Native
@@ -12,6 +13,18 @@ namespace Native
 
     // 20: adds the ways in which somebody can use something now
     void OffersOf(ScriptMachine& m, EngineState& state, ScriptObject& what, ScriptObject& who, std::vector<ScriptObject*>& found);
+
+    // 82B11378: one of these ways, by its number. `places`: an SHGame.SHInteractionExecDesc, where to begin; `data`: more about it
+    ScriptObject& MakeOffer(ScriptMachine& m, EngineState& state, uint8_t what, ScriptObject& who, ScriptObject& target, uint8_t execution = 2, uint8_t type = 0, ScriptObject* places = nullptr, ScriptObject* data = nullptr);
+
+    // What somebody does with an action of its own kind at an SHGame.ActionPoint2. The original keeps a pointer into the list of such a part
+    // (82B255D8); here the variable m_Data of an SHGame.SHInteractionData_CustomAction holds which part of the place and which of its users.
+    Members UserOfPlace(ScriptMachine& m, ScriptObject& place, int32_t number);
+    int32_t NumberOfUser(int32_t part, int32_t user);
+
+    // How somebody walks along an SHGame.ActionPoint2_Trajectory, if they can. The original's loop goes through the list of m_UserData without
+    // ever leaving its first element (82BA3450, 82BA39B8, 82B25E8C), so only that one counts.
+    std::optional<Members> WalkerOf(ScriptMachine& m, ScriptObject& way, ScriptObject& who);
 
     void BeginChoice(ScriptMachine& m, ScriptObject& what); // 36: the player would use it now
     void EndChoice(ScriptMachine& m, ScriptObject& what);   // 40

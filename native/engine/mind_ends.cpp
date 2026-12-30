@@ -333,9 +333,8 @@ namespace Native
 
         enum MemoryStep : uint8_t { kSet = 0, kForget = 1 };
 
-        void SetMemory(const Ending& e) // 82CD6270
+        void SetMemory(const Ending& e, uint8_t how) // 82CD6270
         {
-            const uint8_t how = Field<uint8_t>(e.m, e.self, u"m_OperationTerminate");
             ScriptObject* const memory = e.In(u"m_Memory");
             if (!memory || how > kForget)
                 return;
@@ -357,9 +356,8 @@ namespace Native
             Field<float>(e.m, *number, u"m_Value") = value;
             e.Keep(memory, name, number);
         }
-        void StampTime(const Ending& e) // 82CD7850
+        void StampTime(const Ending& e, uint8_t how) // 82CD7850
         {
-            const uint8_t how = Field<uint8_t>(e.m, e.self, u"m_OperationTerminate");
             ScriptObject* const memory = e.In(u"m_Memory");
             if (!memory)
                 return;
@@ -584,10 +582,10 @@ namespace Native
                 put({ u"SHAIBehaviourEntitiesAroundMe" }, [](const Ending& e) { e.Needed(u"m_EntitiesRequest"), e.TakeBack(u"m_EntitiesRequest", true); }); // 82CD56D8
                 put({ u"SHAIBehaviourExecuteCommand" }, EndExecuting);
                 put({ u"SHAIBehaviourScriptDriven" }, [](const Ending& e) { FailAll(e, u"m_ScriptCommands"); }); // 82CD6218
-                put({ u"SHAIBehaviourSetMemoryData" }, SetMemory);                                               // 82CD6388
+                put({ u"SHAIBehaviourSetMemoryData" }, [](const Ending& e) { SetMemory(e, Field<uint8_t>(e.m, e.self, u"m_OperationTerminate")); });                                               // 82CD6388
                 put({ u"SHAIBehaviourSetMemoryFloatData" }, Calculate);
                 put({ u"SHAIBehaviourSetState" }, EndSettingState);
-                put({ u"SHAIBehaviourTimeStamp" }, StampTime);                                                                                         // 82CD7958
+                put({ u"SHAIBehaviourTimeStamp" }, [](const Ending& e) { StampTime(e, Field<uint8_t>(e.m, e.self, u"m_OperationTerminate")); });                                                                                         // 82CD7958
                 put({ u"SHAIBehaviourSelectLeavePoint" }, [](const Ending& e) { e.Refuse(u"m_PathRequests"), e.Empty(u"m_PathRequests"); });           // 82CD7E88
                 put({ u"SHAIBehaviourApplyForGroup" }, [](const Ending& e) { e.TakeBack(u"m_Request", true); });                                       // 82CD8330
                 put({ u"SHAIBehaviourApplyForGroupPosition" }, EndPositionRequest);
@@ -636,6 +634,13 @@ namespace Native
             if (IsJust(m, part, cls)) // 82AB5300
                 for (int32_t i = 0; i < Field<ScriptArray>(m, part, u"m_MyStates").count; i++)
                     LeavePart(m, needed(At(Field<ScriptArray>(m, part, u"m_MyStates"), i)));
+    }
+
+    void ChangeMemory(ScriptMachine& m, EngineState& state, ScriptObject& behaviour, const char16_t* when)
+    {
+        const Ending e{ m, state, behaviour };
+        const uint8_t how = Field<uint8_t>(m, behaviour, when);
+        Is(m, behaviour, u"SHGameAI.SHAIBehaviourTimeStamp") ? StampTime(e, how) : SetMemory(e, how);
     }
 
     void GiveCommand(ScriptMachine& m, ScriptObject& part, ScriptObject* command, CommandStatus status)

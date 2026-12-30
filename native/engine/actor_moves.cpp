@@ -667,6 +667,8 @@ namespace Native
     ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& wanted, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator)
     {
         constexpr uint32_t kAbstract = 0x1, kDeprecated = 0x2000000;
+        if (!cls)
+            return nullptr; // 825F71E0
         ScriptObject* world = World(state);
         const bool begun = world && Field<bool>(m, *world, u"bBegunPlay");
         const auto* definition = cls->stored ? std::get_if<ClassDefinition>(&m.Program().Get(cls->stored).what) : nullptr;

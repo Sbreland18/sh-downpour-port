@@ -54,6 +54,9 @@ namespace Native
     std::vector<ScriptObject*> ComponentsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius); // 8267B190: whose box is that near
     // 8267AC00: the actors with a component whose box is that near, the last found first
     std::vector<ScriptObject*> ActorsAround(ScriptMachine& m, EngineState& state, const Vector& centre, float radius);
+    // The same when it is not asked for boxes, 82679148: the actors with a component whose middle is that near. An Engine.StaticMeshCollectionActor is in the
+    // original's list once for each of its meshes (82747140), which makes no difference to who looks through it.
+    std::vector<ScriptObject*> ActorsNear(ScriptMachine& m, EngineState& state, const Vector& centre, float radius);
     // 825FB018: something at a place. A `hit` without an actor if it is free.
     LineHit WorldPlace(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags);
     std::vector<LineHit> WorldPlaces(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags); // all of them

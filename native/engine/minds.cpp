@@ -1,4 +1,5 @@
 #include "minds.h"
+#include "ai_commands.h"
 
 #include "ai_orders.h"
 #include "animation_turns.h"
@@ -725,6 +726,18 @@ namespace Native
 
     void RegisterMinds(ScriptMachine& machine, EngineState& state)
     {
+        // Such as 82A6C4C0, 82A6FCA8 and 82A707B8: a new thought holds no command, whatever its pattern holds.
+        machine.construct = [&m = machine, thought = machine.Program().Find(u"OurGameAI.AIBase"), place = machine.Program().Find(u"OurGameAI.AIUtilities.TAICommand")](ScriptObject& made) {
+            if (!place || !thought || !m.Program().IsA(made.type->id, thought))
+                return;
+            for (const ObjectType* type = made.type; type; type = type->parent)
+                for (const ObjectVariable& v : type->variables)
+                    if (v.type == VariableType::Structure && v.structure->id == place)
+                    {
+                        const CommandPlace held(Members(m, *v.structure, made.data + v.offset));
+                        held.command = nullptr, held.status = CommandStatus::New, held.counts = false;
+                    }
+        };
         machine.Register(u"SHGame.SHAIGameSpecificBridge.Initialize", [](NativeCall& call) { // 82C682A8; it also listens for the end of a level and of the game
             ScriptMachine& m = call.machine;
             Field<bool>(m, *call.self, u"m_Initialized") = true;

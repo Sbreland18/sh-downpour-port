@@ -69,6 +69,14 @@
 #include "statistics.h"
 #include "thinking.h"
 #include "mind_ends.h"
+#include "input_sets.h"
+#include "mind_body.h"
+#include "conditions.h"
+#include "mind_actions.h"
+#include "mind_deeds.h"
+#include "mind_services.h"
+#include "offers.h"
+#include "minds.h"
 #include "machine.h"
 #include "playback.h"
 #include "input_rules.h"
@@ -101,6 +109,7 @@
 #include <fstream>
 #include <iterator>
 #include <functional>
+#include <deque>
 #include <map>
 #include <memory>
 #include <random>
@@ -828,6 +837,8 @@ namespace
                 RunSockets(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("mindparts")) && mine())
                 RunEnds(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only.starts_with("mind-services")) && mine())
+                RunMindServices(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("lights")) && mine())
                 RunLights(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only.starts_with("turns")) && mine())
@@ -2478,6 +2489,10 @@ namespace
                         return true; // it did not begin
                     else if (const auto it = o.type->by_name.find({ m_world.Names().Index(u"m_" + std::u16string(name)), 0 }); it != o.type->by_name.end())
                         native[text({ m_world.Names().Index(name), 0 })] = As<ScriptObject*>(o.data + it->second->offset);
+            for (const auto* one : { &original, &native })
+                for (const auto& [name, thing] : *one)
+                    if (const auto& other = one == &original ? native : original; m_shown && (!other.contains(name) || other.at(name) != thing))
+                        printf("    %s: %s has %s\n", Plain(name).c_str(), one == &original ? "the original" : "native", thing ? Plain(thing->path).c_str() : "nothing");
             return original == native;
         }
         std::string Show(const Native::StateFrame& f)
@@ -6388,6 +6403,7 @@ namespace
 #include "clouds_parity.inl"
 #include "sign_in_parity.inl"
 #include "frame_parity.inl"
+#include "mind_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
         void RunLights(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
@@ -14833,7 +14849,7 @@ namespace
 
         int Both(const std::string& name, const std::string& shown, ScriptObject& self, uint32_t round, std::string& why, const std::function<void()>& run_native, const std::function<uint32_t()>& run_original, const std::function<void(const Check&, const Differ&)>& results)
         {
-            g_runs++;
+            g_runs++, g_running = name + ", " + shown;
             // The native side first: only when it knows everything may the original run.
             m_machine.ClearWarnings();
             m_machine.limit = 100000;

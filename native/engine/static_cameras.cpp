@@ -368,6 +368,16 @@ namespace Native
         return false;
     }
 
+    void LeaveCameras(ScriptMachine& m, EngineState& state, bool with_controls_only)
+    {
+        for (const EngineState::WaitingCamera& one : state.cameras)
+        {
+            ScriptObject* const op = one.shows ? m.Use(const_cast<ScriptObject*>(one.step)) : nullptr;
+            if (op && StateOf(m, *op) >= kShows && (!with_controls_only || (Field<bool>(m, *op, u"bCaptureInput") && Field<bool>(m, *op, u"bUserCanDeactivate"))))
+                NextOf(m, *op) = kLeaves;
+        }
+    }
+
     void EndCamera(ScriptMachine& m, EngineState& state, ScriptObject& op)
     {
         std::erase_if(state.cameras, [&](const EngineState::WaitingCamera& one) { return one.step == &op; });

@@ -297,14 +297,6 @@ namespace Native
             return nullptr;
         }
 
-        // 82C076B8, 82B128C8: whom the new one fights, and whether they think at all
-        ScriptObject& EnemyRequest(ScriptMachine& m, EngineState& state, ScriptObject* enemy)
-        {
-            ScriptObject& request = MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlSetEnemy");
-            Field<ScriptObject*>(m, request, u"m_Enemy") = enemy, Field<ScriptObject*>(m, request, u"m_AffectedPawn") = nullptr;
-            return request;
-        }
-
         bool Wants(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject& like) // the middle of 82C724C8: somebody comes
         {
             constexpr uint8_t kNoTeam = 255, kKnowsPlayer = 1, kSeesPlayer = 2;
@@ -315,12 +307,7 @@ namespace Native
             ScriptObject* const person = As(m, made, u"SHGame.SHPawn");
             if (!person)
                 return false;
-            if (ScriptObject* const loader = LoaderOf(m, state)) // 82CB7A98
-            {
-                ScriptArray& names = Field<ScriptArray>(m, *loader, u"m_ThisFrameSpawnedPawns");
-                InsertInArray(ElementOf(m, *loader, u"m_ThisFrameSpawnedPawns"), names, names.count, 1);
-                reinterpret_cast<std::u16string*>(names.data)[names.count - 1] = PathOf(m, person);
-            }
+            CountInFrame(m, state, *person);
             Field<bool>(m, *person, u"m_CountIntoStatistics") = Field<bool>(m, op, u"m_CountIntoStatistics");
             Field<std::u16string>(m, *person, u"m_PrerequisityForLoad") = ModelOfKind(m, Field<uint8_t>(m, op, u"m_PawnType"));
 
@@ -376,6 +363,23 @@ namespace Native
             Output(m, op, 0).Get<bool>(u"bHasImpulse") = true;
             return true;
         }
+    }
+
+    ScriptObject& EnemyRequest(ScriptMachine& m, EngineState& state, ScriptObject* enemy)
+    {
+        ScriptObject& request = MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlSetEnemy");
+        Field<ScriptObject*>(m, request, u"m_Enemy") = enemy, Field<ScriptObject*>(m, request, u"m_AffectedPawn") = nullptr;
+        return request;
+    }
+
+    void CountInFrame(ScriptMachine& m, EngineState& state, ScriptObject& person)
+    {
+        ScriptObject* const loader = LoaderOf(m, state);
+        if (!loader)
+            return;
+        ScriptArray& names = Field<ScriptArray>(m, *loader, u"m_ThisFrameSpawnedPawns");
+        InsertInArray(ElementOf(m, *loader, u"m_ThisFrameSpawnedPawns"), names, names.count, 1);
+        reinterpret_cast<std::u16string*>(names.data)[names.count - 1] = PathOf(m, &person);
     }
 
     void SayThatThere(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t output)

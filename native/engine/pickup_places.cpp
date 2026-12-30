@@ -90,6 +90,21 @@ namespace Native
             throw ScriptError("a place for things of no kind");
         }
 
+        // Function 908 of an SHGame.SHPickupStack, which is there for whoever wants to take one: 82C3C2F0
+        ScriptObject* TakeFromStack(ScriptMachine& m, EngineState& state, ScriptObject& stack)
+        {
+            if (!Is(m, stack, u"SHGame.SHPickupStack_Weapon"))
+                throw ScriptError("a stack of nothing");
+            const ScriptArray& all = Field<ScriptArray>(m, stack, u"m_SpawnItem");
+            int32_t& next = Field<int32_t>(m, stack, u"m_NextIndex");
+            if (next < 0 || next >= all.count)
+                throw ScriptError("a stack of things without the next one");
+            const Members kind = InList(m, stack, u"m_SpawnItem", all, next);
+            ScriptObject* const thing = MakeWeapon(m, state, &stack, m.Use(kind.Get<ScriptObject*>(u"m_Def")), m.Use(kind.Get<ScriptObject*>(u"m_Spec")));
+            next = m.random.Next() % all.count;
+            return thing;
+        }
+
         // Of what has come from a place that makes things again: how many of `record` still lie around, without those that are gone
         int32_t StillLying(ScriptMachine& m, const Members& record)
         {
@@ -109,14 +124,16 @@ namespace Native
         // 82C35248: a thing for the level. A place that makes them again lets no more than so many lie around: the oldest one that nobody took goes.
         ScriptObject* MakeForLevel(ScriptMachine& m, EngineState& state, ScriptObject& place)
         {
-            constexpr int32_t kFromLevel = 1, kAgain = 16; // of m_Flags
-            ScriptObject* const thing = MakeItsThing(m, state, place);
+            constexpr int32_t kFromLevel = 1, kFromStack = 2, kAgain = 16; // of m_Flags
+            const bool stack = Is(m, place, u"SHGame.SHPickupStack"); // 82C3B7E8
+            ScriptObject* const thing = stack ? &Needed(TakeFromStack(m, state, place)) : MakeItsThing(m, state, place);
             if (!thing)
                 return nullptr;
-            Field<ScriptObject*>(m, *thing, u"m_Owner") = &place;
+            if (!stack)
+                Field<ScriptObject*>(m, *thing, u"m_Owner") = &place;
             int32_t& flags = Field<int32_t>(m, *thing, u"m_Flags");
-            flags |= kFromLevel;
-            if (Field<float>(m, place, u"m_SpawnTime") == 0.0f)
+            flags |= stack ? kFromStack : kFromLevel;
+            if (!stack && Field<float>(m, place, u"m_SpawnTime") == 0.0f)
                 return thing;
             flags |= kAgain;
 
@@ -132,7 +149,7 @@ namespace Native
                 else if (items(i).count == lying)
                     oldest = i;
             }
-            if (all.count >= Field<int32_t>(m, place, u"m_SpawnedLimit") && oldest >= 0)
+            if (all.count >= (stack ? int32_t(Field<uint8_t>(m, place, u"m_XSize")) : Field<int32_t>(m, place, u"m_SpawnedLimit")) && oldest >= 0)
             {
                 for (int32_t i = items(oldest).count; i-- > 0;)
                     if (ScriptObject* const pickup = m.Use(Field<ScriptObject*>(m, *At(items(oldest), i), u"m_Owner")))
@@ -343,6 +360,23 @@ namespace Native
         PutAt(m, state, *pickup, Field<Vector>(m, data, u"m_PickupLoc")), TurnAtOnce(m, state, *pickup, Field<Rotator>(m, data, u"m_PickupRot"));
         WakeBodies(m, state, Needed(m.Use(Field<ScriptObject*>(m, *pickup, u"CollisionComponent"))), false); // function 452
     }
+
+    ScriptObject* ThingToPickUp(ScriptMachine& m, EngineState& state, ScriptObject& there)
+    {
+        if (Is(m, there, u"SHGame.SHPickup"))
+            return m.Use(Field<ScriptObject*>(m, there, u"m_Item"));
+        if (Is(m, there, u"SHGame.SHPickupFactory"))
+            return MakeItsThing(m, state, there);
+        if (!Is(m, there, u"SHGame.SHPickupStack"))
+            return nullptr;
+        ScriptObject* const thing = TakeFromStack(m, state, there);
+        if (!thing)
+            throw ScriptError("a stack that gives nothing");
+        Field<int32_t>(m, *m.Use(thing), u"m_Flags") |= 2;
+        return thing;
+    }
+
+    ScriptObject* ThingFrom(ScriptMachine& m, EngineState& state, ScriptObject& place) { return MakeForLevel(m, state, place); }
 
     void RegisterPickupPlaces(ScriptMachine& machine, EngineState& state)
     {

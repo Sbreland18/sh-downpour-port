@@ -51,13 +51,14 @@ namespace
         Builder build{ m };
         const int32_t anything = m.Import("Engine", "Object");
         Types t{ m, build, anything };
+        const int32_t held = t.Structure("Held", { One("m_AICommand", anything), Byte("m_Status"), Flag("m_ReferenceCountingEnabled") });
         const int32_t alive = t.Class("AIBaseLivingObject", anything, { t.Things("m_PropertyOverride"), Byte("m_Status") });
         const int32_t behaviour = t.Class("AIBehaviour", alive, {});
         t.Class("AIBehaviourEmpty", behaviour, {}), t.Class("OddBehaviour", behaviour, {});
         t.Class("AIBehaviourBehaviourHolder", behaviour, { t.Things("m_SubBehaviours"), Byte("m_Operation"), t.Things("m_SubBehavioursForTicking") });
         t.Class("AIBrain", alive, { One("m_StrategicLayer", anything), One("m_TacticalLayer", anything), One("m_ActionLayer", anything) }), t.Class("OddBrain", alive, {});
-        t.Class("AITacticalLayerSimple", alive, { One("m_MainBehaviour", anything), t.Things("m_TAICommandContainer") }), t.Class("OddLayer", alive, {});
-        t.Class("AIActionLayerSimpleMapping", alive, { t.Things("m_InputCommands"), t.Things("m_ActionsBeingProcessed") });
+        t.Class("AITacticalLayerSimple", alive, { One("m_MainBehaviour", anything), t.List("m_TAICommandContainer", "StructProperty", held) }), t.Class("OddLayer", alive, {});
+        t.Class("AIActionLayerSimpleMapping", t.Class("AIActionLayerSimple", alive, {}), { t.List("m_InputCommands", "StructProperty", held), t.Things("m_ActionsBeingProcessed") });
         t.Class("AIServiceLayerSimple", anything, { t.List("m_ServiceNameBackup", "NameProperty"), t.Things("m_ServiceBackup") }), t.Class("OddServices", anything, {});
         return m.Finish();
     }
@@ -212,13 +213,9 @@ int main()
         in(manager, u"m_Brain") = &brain, in(manager, u"m_Services") = &services;
         in(brain, u"m_StrategicLayer") = &strategy, in(brain, u"m_TacticalLayer") = &tactics, in(brain, u"m_ActionLayer") = &actions;
         in(strategy, u"m_MainBehaviour") = &nothing, in(tactics, u"m_MainBehaviour") = &holder;
-        put(actions, u"m_InputCommands", { &nothing });
-        Expect(refused(think), "commands become actions, which is not there yet");
-        put(actions, u"m_InputCommands", {}), put(tactics, u"m_TAICommandContainer", { &nothing });
-        Expect(refused(think), "nor are commands");
-        put(tactics, u"m_TAICommandContainer", {}), put(brain, u"m_PropertyOverride", { &nothing });
-        Expect(refused(think), "nor settings that somebody gives to their behaviour");
-        put(brain, u"m_PropertyOverride", {});
+        ResizeArray(ElementOf(machine, actions, u"m_InputCommands"), list(actions, u"m_InputCommands"), 1);
+        Expect(refused(think), "how this kind of layer makes actions of commands is not there yet");
+        ResizeArray(ElementOf(machine, actions, u"m_InputCommands"), list(actions, u"m_InputCommands"), 0);
         for (const auto& [where, name, kind] : { std::tuple{ &manager, u"m_Brain", u"OurGameAI.OddBrain" }, std::tuple{ &brain, u"m_StrategicLayer", u"OurGameAI.OddLayer" }, std::tuple{ &brain, u"m_ActionLayer", u"OurGameAI.OddLayer" }, std::tuple{ &strategy, u"m_MainBehaviour", u"OurGameAI.OddBehaviour" },
                                                  std::tuple{ &manager, u"m_Services", u"OurGameAI.OddServices" } })
         {
@@ -290,7 +287,7 @@ int main()
         byte(him, u"m_AgentPawnType") = byte(third, u"m_AgentPawnType") = 2;
         ScriptObject &attack = agent(u"AIAgentAttacker", &monster), &again = agent(u"AIAgentAttacker", &monster);
         in(attack, u"m_AttackAction") = &thing;
-        Expect(!equal(attack, again) && wrong([&] { AreSame(machine, attack, &him); }) && !there(again) && refused([&] { there(attack); }), "attacks are the same with the same action");
+        Expect(!equal(attack, again) && wrong([&] { AreSame(machine, attack, &him); }) && !there(again) && !there(attack), "attacks are the same with the same action");
         in(again, u"m_AttackAction") = &thing;
         Expect(equal(attack, again), "of the same person");
         ScriptObject &use = agent(u"AIAgentInteract", &thing), &uses = agent(u"AIAgentInteract", &thing), &does = agent(u"AIAgentInteractCustomAction", &thing), &did = agent(u"AIAgentInteractCustomAction", &thing);
@@ -306,7 +303,7 @@ int main()
         ScriptObject &point = make(u"SHGame.InterestingPoint"), &look = agent(u"AIAgentInterestingPoint", &point);
         Expect(!there(look), "a point that is not on interests nobody");
         yes(point, u"m_IsEnabled") = true;
-        Expect(there(look) && refused([&] { there(agent(u"AIAgent", &thing)); }), "now it does");
+        Expect(there(look) && there(agent(u"AIAgent", &thing)) && !there(agent(u"AIAgent", nullptr)), "now it does");
 
         // Everybody's turn
         put(manager, u"m_ObjectAgents", { &me, &agent(u"AIAgentZone", nullptr), &him, &it });

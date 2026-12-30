@@ -533,7 +533,6 @@ namespace
             Expect(Near(number(*small, u"Light Intensity"), 0.1f), "for a moment");
 
             SwitchGadget(machine, p.state, one, true);
-            Expect(fails([&] { tick(h, one, 0.01f); }, "aims a recorder"), "aiming it is not written yet");
             named(*p.aims, u"NodeName") = {}, Field<Matrix>(machine, *p.mesh, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, {});
 
             // It is on: three quarters near, half way between two samples, and it lies ahead

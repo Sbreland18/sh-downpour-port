@@ -203,6 +203,7 @@ namespace Native
         ScriptObject& CopyObject(const ScriptObject& from, ScriptObject* outer, bool whole);
         // An object is as if it had just been made after another one, and keeps its name and owner. 8236FC10
         void MakeAgain(ScriptObject& object, const ScriptObject& from);
+        std::function<void(ScriptObject&)> construct; // what the engine's own constructors do to such a new object, once it has its values. May be empty
         ScriptName NameFrom(const std::u16string& text);
         void ClearWarnings() { m_warnings.clear(); }
 

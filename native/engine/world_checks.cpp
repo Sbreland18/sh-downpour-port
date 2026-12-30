@@ -1141,6 +1141,23 @@ namespace Native
         return found;
     }
 
+    std::vector<ScriptObject*> ActorsNear(ScriptMachine& m, EngineState& state, const Vector& centre, float radius)
+    {
+        std::vector<ScriptObject*> found;
+        state.tree.Within({ centre.x - radius, centre.y - radius, centre.z - radius }, { centre.x + radius, centre.y + radius, centre.z + radius }, [&](ScriptObject& c) {
+            ScriptObject* const owner = Field<ScriptObject*>(m, c, u"Owner");
+            if (!owner || std::ranges::count(found, owner))
+                return false;
+            const Vector at = BoundsOf(m, c).centre;
+            const float x = at.x - centre.x, y = at.y - centre.y, z = at.z - centre.z;
+            if (MulAdd(z, z, MulAdd(y, y, x * x)) < radius * radius)
+                found.push_back(owner);
+            return false;
+        });
+        std::ranges::reverse(found); // the original puts each in front
+        return found;
+    }
+
     LineHit WorldPlace(ScriptMachine& m, EngineState& state, const Vector& centre, const Vector& extent, uint32_t flags)
     {
         const std::vector<LineHit> hits = WorldPlaces(m, state, centre, extent, flags);

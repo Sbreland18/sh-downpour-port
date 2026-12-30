@@ -5,6 +5,7 @@
 #include "sequences.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace Native
 {
@@ -93,41 +94,6 @@ namespace Native
             InsertInArray(ElementOf(m, controller, u"GameLayerCommandSetStack"), pile, pile.count, 1);
             reinterpret_cast<ScriptName*>(pile.data)[pile.count - 1] = name;
             return true;
-        }
-
-        // Function 284, 82A42CC8. Who switches a layer off is remembered by the name of their class.
-        void SwitchLayer(ScriptMachine& m, ScriptObject& layer, bool on, ScriptObject* who)
-        {
-            const ObjectVariable& element = ElementOf(m, layer, u"Disablers");
-            ScriptArray& off = Field<ScriptArray>(m, layer, u"Disablers");
-            const auto name = [&](int32_t i) { return reinterpret_cast<ScriptName*>(off.data)[i]; };
-            const auto remove = [&](ScriptName gone) { // 82580F80
-                for (int32_t i = off.count; i-- > 0;)
-                    if (name(i) == gone)
-                        RemoveFromArray(element, off, i, 1);
-            };
-            remove({});
-            ScriptName by;
-            if (who)
-            {
-                const std::u16string path = m.Program().Path(m.Use(who)->type->id);
-                by = m.NameFrom(path.substr(path.rfind(u'.') + 1));
-            }
-            if (on)
-                remove(by);
-            else
-            {
-                int32_t i = 0;
-                while (i < off.count && name(i) != by)
-                    i++;
-                if (i == off.count)
-                {
-                    InsertInArray(element, off, i, 1);
-                    reinterpret_cast<ScriptName*>(off.data)[i] = by;
-                }
-            }
-            if (Field<bool>(m, layer, u"bEnabled") != IsOn(m, layer))
-                HasChanged(m, layer);
         }
 
         // Function 344, 82A427D8: the set that was asked for, or the layer's usual one, or its first
@@ -313,6 +279,74 @@ namespace Native
         }
     }
 
+    // Who switches a layer off is remembered by the name of their class.
+    void SwitchLayer(ScriptMachine& m, ScriptObject& layer, bool on, ScriptObject* who)
+    {
+        const ObjectVariable& element = ElementOf(m, layer, u"Disablers");
+        ScriptArray& off = Field<ScriptArray>(m, layer, u"Disablers");
+        const auto name = [&](int32_t i) { return reinterpret_cast<ScriptName*>(off.data)[i]; };
+        const auto remove = [&](ScriptName gone) { // 82580F80
+            for (int32_t i = off.count; i-- > 0;)
+                if (name(i) == gone)
+                    RemoveFromArray(element, off, i, 1);
+        };
+        remove({});
+        ScriptName by;
+        if (who)
+        {
+            const std::u16string path = m.Program().Path(m.Use(who)->type->id);
+            by = m.NameFrom(path.substr(path.rfind(u'.') + 1));
+        }
+        if (on)
+            remove(by);
+        else
+        {
+            int32_t i = 0;
+            while (i < off.count && name(i) != by)
+                i++;
+            if (i == off.count)
+            {
+                InsertInArray(element, off, i, 1);
+                reinterpret_cast<ScriptName*>(off.data)[i] = by;
+            }
+        }
+        if (Field<bool>(m, layer, u"bEnabled") != IsOn(m, layer))
+            HasChanged(m, layer);
+    }
+
+    bool HasCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name) { return SetNamed(m, layer, name) >= 0; }
+
+    void AddCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name, bool take, const std::function<void(const Members& set)>& fill)
+    {
+        if (IsNone(name) || HasCommandSet(m, layer, name))
+            return;
+        ScriptArray& sets = Field<ScriptArray>(m, layer, u"CommandSets");
+        InsertInArray(ElementOf(m, layer, u"CommandSets"), sets, sets.count, 1);
+        const Members set = SetAt(m, layer, sets.count - 1);
+        set.Get<ScriptName>(u"Name") = name;
+        fill(set);
+        if (take || IsNone(Inside(m, layer, u"ActiveCommandSet").Get<ScriptName>(u"Name")))
+            TakeSet(m, layer, name);
+    }
+
+    void RemoveCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name)
+    {
+        if (IsNone(name))
+            return;
+        if (const Members active = Inside(m, layer, u"ActiveCommandSet"); active.Get<ScriptName>(u"Name") == name)
+        {
+            DestroyValues(active.Type(), active.Data());
+            ConstructValues(active.Type(), active.Data());
+            HasChanged(m, layer);
+        }
+        if (ScriptName& asked = Field<ScriptName>(m, layer, u"PendingActiveCommandSet"); asked == name)
+            asked = {}, HasChanged(m, layer);
+        ScriptArray& sets = Field<ScriptArray>(m, layer, u"CommandSets");
+        for (int32_t i = sets.count; i-- > 0;)
+            if (SetAt(m, layer, i).Get<ScriptName>(u"Name") == name)
+                RemoveFromArray(ElementOf(m, layer, u"CommandSets"), sets, i, 1);
+    }
+
     void RenewInput(ScriptMachine& m, EngineState& state, ScriptObject& input)
     {
         // The original also keeps it from running inside itself; letting go of keys comes back, but does nothing here then.
@@ -407,6 +441,24 @@ namespace Native
                 Field<ScriptObject*>(m, *rule, u"Owner") = nullptr;
             }
         Clear(m, layer, u"Rules");
+    }
+
+    void RestartRules(ScriptMachine& m, ScriptObject& layer)
+    {
+        if (!Field<bool>(m, layer, u"bEnabled"))
+            return;
+        const auto copy = [&]<typename T>(const char16_t* list, T) {
+            const ScriptArray& all = Field<ScriptArray>(m, layer, list);
+            return std::vector<T>(reinterpret_cast<T*>(all.data), reinterpret_cast<T*>(all.data) + all.count);
+        };
+        const std::vector<ScriptName> names = copy(u"ActiveAliases", ScriptName{});
+        const std::vector<ScriptObject*> rules = copy(u"Rules", static_cast<ScriptObject*>(nullptr));
+        RemoveRules(m, layer);
+        ScriptArray& active = Field<ScriptArray>(m, layer, u"ActiveAliases"); // function 376, 82A47AC8
+        ResizeArray(ElementOf(m, layer, u"ActiveAliases"), active, int32_t(names.size()));
+        std::copy(names.begin(), names.end(), reinterpret_cast<ScriptName*>(active.data));
+        for (ScriptObject* rule : rules)
+            AddRule(m, layer, rule ? *rule : throw ScriptError("no rule among the rules of a layer"));
     }
 
     void ActivateCommandSetStep(ScriptMachine& m, EngineState& state, ScriptObject& op)

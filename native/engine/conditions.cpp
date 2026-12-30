@@ -2,12 +2,20 @@
 #include "mind_ends.h"
 
 #include "ai_orders.h"
+#include "gadgets.h"
+#include "hands.h"
 #include "minds.h"
+#include "pickup_places.h"
 #include "sequences.h"
 #include "thinking.h"
+#include "volumes.h"
+#include "world_checks.h"
+#include "../core/scalar_math.h"
 
 #include <array>
+#include <cmath>
 #include <iterator>
+#include <ranges>
 #include <string>
 
 namespace Native
@@ -46,49 +54,275 @@ namespace Native
             ScriptObject* PlayerResources() const { return Find(u"Resources", u"SHGameAI.SHAIServiceResourcesPlayer"); }
         };
 
-        // Function 316 of an agent: where it is
-        Vector PlaceOf(ScriptMachine& m, ScriptObject& agent)
-        {
-            if (Is(m, agent, u"SHGameAI.AIAgentInteract") || Is(m, agent, u"SHGameAI.AIAgentInventory") || Is(m, agent, u"SHGameAI.AIAgentPseudoActor"))
-                throw NotWritten("where an agent of another kind is");
-            ScriptObject* const actor = As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"Engine.Actor"); // 82CBAEF8, 82CBBA88
-            return actor ? Field<Vector>(m, *actor, u"Location") : Vector{};
-        }
         ScriptObject* PersonOf(ScriptMachine& m, ScriptObject& agent) { return As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"SHGame.SHPawn"); }
 
-        // Whether somebody is of a kind (SHGameAI.AIActorTypeBase). 82CAEAD0
-        bool IsOfKind(ScriptMachine& m, EngineState& state, ScriptObject& kind, ScriptObject* who)
+        // 82D03BC0
+        bool Compares(float a, uint8_t how, float b)
         {
-            bool is = false;
-            if (IsJust(m, kind, u"SHGameAI.AIActorTypeDirect")) // 82CB8568
-            {
-                enum How : uint8_t { kAll, kAny };
-                const ScriptArray& classes = Field<ScriptArray>(m, kind, u"m_ActorType");
-                int32_t fits = 0;
-                for (int32_t i = 0; who && i < classes.count; i++) // 82D03AE0
-                    fits += IsOf(m, *who, At(classes, i));
-                const uint8_t how = Field<uint8_t>(m, kind, u"m_Operation");
-                is = who && (how == kAny ? fits > 0 : how == kAll && fits == classes.count);
-            }
-            else if (IsJust(m, kind, u"SHGameAI.AIActorTypePawn")) // 82CB9070: what that person's own mind says
-            {
-                ScriptObject* const person = As(m, who, u"SHGame.SHPawn");
-                if (ScriptObject* const orders = person ? TakesOrders(m, person) : nullptr)
-                {
-                    ScriptObject& condition = Needed(m, kind, u"m_State");
-                    JoinMind(m, condition, Field<ScriptObject*>(m, *orders, u"m_BrainWrapper"));
-                    ReplaceSettings(m, condition), BeginThought(m, state, condition);
-                    ReplaceSettings(m, condition), GoOnThinking(m, state, condition);
-                    is = HoldsAsWanted(m, state, condition);
-                    Finish(m, state, condition);
-                    LeavePart(m, condition);
-                }
-            }
-            else
-                throw NotWritten("whether somebody is of another kind");
-            return is != Field<bool>(m, kind, u"m_Negated");
+            enum How : uint8_t { kLess, kNotMore, kSame, kNotLess, kMore };
+            return how == kLess ? a < b : how == kNotMore ? a <= b : how == kSame ? a == b : how == kNotLess ? a >= b : how == kMore && a > b;
         }
 
+        // 82CB9320
+        bool IsWeaponOfKind(ScriptMachine& m, ScriptObject& kind, ScriptObject& weapon)
+        {
+            enum Way : uint8_t { kStrikes, kIsThrown, kShoots };
+            enum Loaded : uint8_t { kWhatever, kHasSome, kHasMore };
+            const uint8_t way = Field<uint8_t>(m, kind, u"m_WeaponType"), loaded = Field<uint8_t>(m, kind, u"m_FireAmmo");
+            if (way > kShoots)
+                return false;
+            ScriptObject& spec = Needed(m, weapon, u"m_WeaponSpec");
+            constexpr const char16_t* kWays[] = { u"m_XMelee", u"m_XThrow", u"m_XFire" };
+            if (!Inside(m, The(m, Inside(m, spec, u"m_10Basic").Get<ScriptObject*>(u"m_Definition")), kWays[way]).Get<bool>(u"m_Allowed"))
+                return false;
+            if (way != kShoots || loaded == kWhatever)
+                return true;
+            if (loaded == kHasSome)
+                return Field<int32_t>(m, weapon, u"m_Ammo") > 0;
+            ScriptObject* const person = loaded == kHasMore ? As(m, Field<ScriptObject*>(m, weapon, u"m_Owner"), u"SHGame.SHPawn") : nullptr;
+            ScriptObject* const bag = person ? m.Use(Field<ScriptObject*>(m, *person, u"m_InventoryManager")) : nullptr;
+            int32_t many = 0;
+            if (bag)
+                for (const ScriptArray& slots = Field<ScriptArray>(m, *bag, u"m_Slots"); const int32_t i : std::views::iota(0, slots.count))
+                {
+                    const Members slot = InList(m, *bag, u"m_Slots", slots, i);
+                    if (ScriptObject* const ammo = As(m, slot.Get<ScriptObject*>(u"m_Item"), u"SHGame.SHInventory_Ammo"))
+                        if (Field<uint8_t>(m, Needed(m, *ammo, u"m_AmmoDef"), u"m_GunType") == Inside(m, spec, u"m_30Fire").Get<uint8_t>(u"m_GunType"))
+                            many += slot.Get<int32_t>(u"m_Amount");
+                }
+            return many > 0;
+        }
+
+        // Function 308 of what a sphere of influence covers
+        bool Covers(ScriptMachine& m, EngineState& state, ScriptObject& area, const Vector& middle, const Vector& place)
+        {
+            const float x = middle.x - place.x, y = middle.y - place.y, z = middle.z - place.z;
+            if (Is(m, area, u"SHGameAI.SHAIAreaCoveringVolume")) // 82CB82F8
+            {
+                ScriptObject* const volume = Field<ScriptObject*>(m, area, u"m_CoveringVolume");
+                return volume && IsInVolume(m, state, *m.Use(volume), place);
+            }
+            if (Is(m, area, u"SHGameAI.SHAIAreaCoveringCylinder")) // 82CB7D88
+            {
+                const float radius = Field<float>(m, area, u"m_Radius");
+                return MulAdd(y, y, x * x) < radius * radius && std::fabs(z) < Field<float>(m, area, u"m_Height");
+            }
+            if (Is(m, area, u"SHGameAI.SHAIAreaCoveringSphere")) // 82CB7FB8
+            {
+                const float radius = Field<float>(m, area, u"m_Radius");
+                return MulAdd(y, y, MulAdd(x, x, z * z)) < radius * radius;
+            }
+            return false; // 82882AD0
+        }
+
+        // 82CBBEB0, 82D002A0: whether a place is in one of the spheres of influence, of a kind, that somebody may be in
+        bool IsInSphereOf(ScriptMachine& m, EngineState& state, ScriptObject& agent, ScriptObject* cls, const Vector& place)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, agent, u"m_PotencialSpheresOfInfluence");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                ScriptObject& one = The(m, At(all, i));
+                if (!IsThere(m, one))
+                    continue;
+                ScriptObject& what = Needed(m, one, u"m_WrappedObject");
+                if (!IsOf(m, what, cls) || !Is(m, what, u"SHGameAI.SHAISphereOfInfluence") || !Field<bool>(m, what, u"m_IsEnabled"))
+                    continue;
+                if (Covers(m, state, Needed(m, what, u"m_AreaCovering"), Field<Vector>(m, what, u"Location"), place))
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    bool IsOfKind(ScriptMachine& m, EngineState& state, ScriptObject& kind, ScriptObject* who)
+    {
+        const auto just = [&](const char16_t* cls) { return IsJust(m, kind, cls); };
+        const auto enough = [&](int32_t fits, int32_t all) {
+            enum How : uint8_t { kAll, kAny };
+            const uint8_t how = Field<uint8_t>(m, kind, u"m_Operation");
+            return how == kAny ? fits > 0 : how == kAll && fits == all;
+        };
+        bool is = false;
+        if (const bool any = just(u"SHGameAI.AIActorTypeDirectObject"); any || just(u"SHGameAI.AIActorTypeDirect")) // 82CB8568
+        {
+            const ScriptArray& classes = Field<ScriptArray>(m, kind, any ? u"m_ObjectType" : u"m_ActorType");
+            int32_t fits = 0;
+            for (int32_t i = 0; who && i < classes.count; i++) // 82D03AE0
+                fits += IsOf(m, *who, At(classes, i));
+            is = who && enough(fits, classes.count);
+        }
+        else if (just(u"SHGameAI.AIActorTypeIndirect")) // 82CB87D8
+        {
+            const ScriptArray& parts = Field<ScriptArray>(m, kind, u"m_SubTest");
+            int32_t fits = 0;
+            for (int32_t i = 0; i < parts.count; i++)
+                fits += IsOfKind(m, state, The(m, At(parts, i)), who);
+            is = enough(fits, parts.count);
+        }
+        else if (just(u"SHGameAI.AIActorTypeWhatever")) // 82A84CA8
+            is = true;
+        else if (just(u"SHGameAI.AIActorTypeNone")) // 82CAF6A8
+            is = !who;
+        else if (just(u"SHGameAI.AIActorTypeSmashableActor")) // 82CB91F0
+        {
+            ScriptObject* const thing = As(m, who, u"SHGame.SmashableActor");
+            is = thing && Field<uint8_t>(m, *thing, u"State") == Field<uint8_t>(m, kind, u"m_SmashableState");
+        }
+        else if (just(u"SHGameAI.AIActorTypeWeapon")) // 82CB9320
+        {
+            if (ScriptObject* const weapon = As(m, who, u"SHGame.SHInventory_Weapon"))
+                is = IsWeaponOfKind(m, kind, *weapon);
+        }
+        else if (just(u"SHGameAI.AIActorTypeItemID")) // 82CB8F18
+        {
+            if (ScriptObject* const item = As(m, who, u"SHGame.SHInventory"))
+                is = CompareText(Inside(m, Needed(m, *item, u"m_Definition"), u"m_Data").Get<std::u16string>(u"m_ID"), Field<std::u16string>(m, kind, u"m_ItemID")) == 0;
+        }
+        else if (just(u"SHGameAI.AIActorTypeInVolume")) // 82CB8D40
+        {
+            if (ScriptObject* const actor = As(m, who, u"Engine.Actor"))
+            {
+                const ScriptArray& touches = Field<ScriptArray>(m, *actor, u"Touching");
+                for (int32_t i = 0; i < touches.count && !is; i++)
+                    is = IsOfKind(m, state, Needed(m, kind, u"m_SupportedVolumes"), At(touches, i));
+            }
+        }
+        else if (just(u"SHGameAI.AIActorTypeInMySphere")) // 82CB8BA0
+        {
+            if (ScriptObject* const actor = As(m, who, u"Engine.Actor"))
+                is = IsInSphereOf(m, state, Needed(m, Services{ m, kind }.State(), u"m_Me"), Field<ScriptObject*>(m, kind, u"m_SphereOfInfluence"), Field<Vector>(m, *actor, u"Location"));
+        }
+        else if (just(u"SHGameAI.AIActorTypeZAngleTo")) // 82CB95F0
+        {
+            if (ScriptObject* const actor = As(m, who, u"Engine.Actor"))
+            {
+                const Vector from = PlaceOf(m, Needed(m, Services{ m, kind }.State(), u"m_Me")), to = Field<Vector>(m, *actor, u"Location");
+                const float x = to.x - from.x, y = to.y - from.y, z = to.z - from.z, square = MulAdd(x, x, MulAdd(z, z, y * y));
+                float up = square == 1.0f ? z : square < 1.0e-8f ? 0.0f : float(1.0 / std::sqrt(double(square))) * z;
+                up = up < -1.0f ? -1.0f : up < 1.0f ? up : 1.0f;
+                is = Compares(float(double(float(Asin(up))) * 57.29577951308232), Field<uint8_t>(m, kind, u"m_Operation"), Field<float>(m, kind, u"m_DesiredAngle"));
+            }
+        }
+        else if (IsJust(m, kind, u"SHGameAI.AIActorTypePawn")) // 82CB9070: what that person's own mind says
+        {
+            ScriptObject* const person = As(m, who, u"SHGame.SHPawn");
+            if (ScriptObject* const orders = person ? TakesOrders(m, person) : nullptr)
+            {
+                ScriptObject& condition = Needed(m, kind, u"m_State");
+                JoinMind(m, condition, Field<ScriptObject*>(m, *orders, u"m_BrainWrapper"));
+                ReplaceSettings(m, condition), BeginThought(m, state, condition);
+                ReplaceSettings(m, condition), GoOnThinking(m, state, condition);
+                is = HoldsAsWanted(m, state, condition);
+                Finish(m, state, condition);
+                LeavePart(m, condition);
+            }
+        }
+        else
+            throw NotWritten("whether somebody is of another kind");
+        return is != Field<bool>(m, kind, u"m_Negated");
+    }
+
+    Vector PlaceOf(ScriptMachine& m, ScriptObject& agent)
+    {
+        if (Is(m, agent, u"SHGameAI.AIAgentInventory"))
+            throw NotWritten("where an agent of another kind is");
+        if (Is(m, agent, u"SHGameAI.AIAgentPseudoActor")) // 82CBC518
+            return Field<Vector>(m, agent, u"m_PseudoPosition");
+        ScriptObject* const actor = As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"Engine.Actor"); // 82CBAEF8, 82CBBA88
+        Vector at = actor ? Field<Vector>(m, *actor, u"Location") : Vector{};
+        if (Is(m, agent, u"SHGameAI.AIAgentInteract")) // 82CBB4A0
+            at.z += 40.0f;
+        return at;
+    }
+
+    std::vector<ScriptObject*> ThingsHeld(ScriptMachine& m, EngineState& state, ScriptObject& agent, uint8_t where, ScriptObject* kind)
+    {
+        enum Where : uint8_t { kFirstPoint, kInHolster, kHidden, kAnywhere };
+        ScriptObject *const person = PersonOf(m, agent), *const bag = person ? m.Use(Field<ScriptObject*>(m, *person, u"m_InventoryManager")) : nullptr;
+        std::vector<ScriptObject*> all;
+        if (!bag || where > kAnywhere)
+            return all;
+        for (int32_t i = Field<ScriptArray>(m, *bag, u"m_Slots").count; i-- > 0;)
+        {
+            ScriptObject* const thing = m.Use(InList(m, *bag, u"m_Slots", Field<ScriptArray>(m, *bag, u"m_Slots"), i).Get<ScriptObject*>(u"m_Item"));
+            if ((where == kFirstPoint && Field<int32_t>(m, The(m, thing), u"m_AttachPointIndex") != 0) || (where == kInHolster && !Field<bool>(m, The(m, thing), u"m_InHolster")) ||
+                (where == kHidden && thing != Field<ScriptObject*>(m, *bag, u"m_Hidden")))
+                continue;
+            if (!kind || IsOfKind(m, state, The(m, kind), thing))
+                all.push_back(thing);
+        }
+        return all;
+    }
+
+    int32_t InputMeant(ScriptMachine& m, EngineState& state, ScriptObject& id, const ScriptArray& inputs, ScriptObject& part)
+    {
+        const auto just = [&](const char16_t* cls) { return IsJust(m, id, cls); };
+        const auto named = [&](ScriptObject& input, const char16_t* name) { return Field<ScriptName>(m, input, u"m_ID") == Field<ScriptName>(m, id, name); };
+        const auto last = [&](const auto& fits) {
+            for (int32_t i = inputs.count; i-- > 0;)
+                if (ScriptObject& input = The(m, At(inputs, i)); fits(input))
+                    return i;
+            return -1;
+        };
+        // The place that an input is about
+        const auto place = [&](ScriptObject& input) -> ScriptObject* {
+            return Is(m, input, u"SHGame.SHAIServiceRequestInputInteract") && named(input, u"m_InputID") ? As(m, Field<ScriptObject*>(m, input, u"m_InteractionAgent"), u"SHGameAI.AIAgentInteract") : nullptr;
+        };
+        if (just(u"SHGameAI.SHAIPlayerInputID")) // 82CCA858
+            return last([&](ScriptObject& input) { return named(input, u"m_InputID"); });
+        if (just(u"SHGameAI.SHAIPlayerInputIDAttackReleased")) // 82CCA900: the first one, unless the attack still waits before it
+        {
+            bool attacked = false;
+            for (int32_t i = 0; i < inputs.count; i++)
+            {
+                ScriptObject& input = The(m, At(inputs, i));
+                if (named(input, u"m_AttackID"))
+                    attacked = true;
+                else if (named(input, u"m_InputID"))
+                    return attacked ? -1 : i;
+            }
+            return -1;
+        }
+        if (just(u"SHGameAI.SHAIPlayerInputEquip")) // 82CCA6F0
+            return last([&](ScriptObject& input) {
+                ScriptObject* const thing = named(input, u"m_InputID") ? Field<ScriptObject*>(m, input, u"m_ContextDependentVariable") : nullptr;
+                return thing && IsOfKind(m, state, Needed(m, id, u"m_ItemType"), thing);
+            });
+        if (just(u"SHGameAI.SHAIPlayerInputInteraction") || just(u"SHGameAI.SHAIPlayerInputInteractionAnyBut")) // 82CCAA38, 82CB71D8; 82CCAC40
+        {
+            const ScriptArray& ways = Field<ScriptArray>(m, id, u"m_InteractionIds");
+            const bool others = just(u"SHGameAI.SHAIPlayerInputInteractionAnyBut") || Field<bool>(m, id, u"m_InteractionsExcludeRequired");
+            return last([&](ScriptObject& input) {
+                ScriptObject* const there = place(input);
+                const auto* const first = reinterpret_cast<const uint8_t*>(ways.data);
+                return there && (std::find(first, first + ways.count, Field<uint8_t>(m, *there, u"m_InteractionId")) != first + ways.count) != others;
+            });
+        }
+        if (just(u"SHGameAI.SHAIPlayerInputInteractionPickUp")) // 82CCAEE8
+        {
+            constexpr uint8_t kPicksUp = 7; // m_InteractionId
+            ScriptObject& kind = Needed(m, id, u"m_ItemTypeCheck");
+            if (!IsComplete(m, kind))
+                return -1;
+            return last([&](ScriptObject& input) {
+                ScriptObject* const there = place(input);
+                if (!there || Field<uint8_t>(m, *there, u"m_InteractionId") != kPicksUp)
+                    return false;
+                ScriptObject* const thing = ThingToPickUp(m, state, The(m, As(m, Field<ScriptObject*>(m, *there, u"m_WrappedObject"), u"Engine.Actor")));
+                if (!IsOfKind(m, state, kind, thing))
+                    return false;
+                if (!Field<bool>(m, id, u"m_ItemIDInInventoryCheckRequired"))
+                    return true;
+                ScriptObject& same = Needed(m, id, u"m_IDChecker");
+                Field<std::u16string>(m, same, u"m_ItemID") = Inside(m, Needed(m, The(m, thing), u"m_Definition"), u"m_Data").Get<std::u16string>(u"m_ID");
+                return !ThingsHeld(m, state, Needed(m, Services{ m, part }.State(), u"m_Me"), 3, &same).empty(); // 82CBC128
+            });
+        }
+        throw NotWritten("another kind of the player's inputs");
+    }
+
+    namespace
+    {
         // 82CEF590, 82CEF4B0
         bool IsEnemyClose(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask)
         {
@@ -172,6 +406,158 @@ namespace Native
             return attack && Field<uint8_t>(m, *attack, u"m_AttackType") == kGrabs && Field<bool>(m, *attack, u"m_CloseCombatInitPhasePossible");
         }
 
+        // ---- What the mind keeps ----
+
+        // 82CF2358: that of the mind, or the one that all minds share
+        void FindMemory(ScriptMachine& m, EngineState& state, ScriptObject& condition)
+        {
+            enum Whose : uint8_t { kOwn, kShared };
+            const uint8_t whose = Field<uint8_t>(m, condition, u"m_MemoryType");
+            ScriptObject*& memory = Field<ScriptObject*>(m, condition, u"m_Memory");
+            memory = nullptr;
+            if (whose == kOwn)
+                memory = Services{ m, condition }.Find(u"Memory", u"SHGameAI.SHAIServiceMemory");
+            else if (ScriptObject* const manager = whose == kShared ? As(m, state.thoughts, u"SHGameAI.SHAIManager") : nullptr)
+                memory = As(m, ServiceOf(m, Needed(m, *manager, u"m_Services"), u"Memory"), u"SHGameAI.SHAIServiceMemoryBase"); // 82C03578
+        }
+        ScriptObject* Kept(ScriptMachine& m, EngineState& state, ScriptObject& condition, const char16_t* name, const char16_t* cls = nullptr) // 82D01BA8, 82D01B58
+        {
+            ScriptObject* const memory = m.Use(Field<ScriptObject*>(m, condition, u"m_Memory"));
+            ScriptObject* const kept = memory ? m.Use(KeptInMind(m, state, *memory, Field<ScriptName>(m, condition, name))) : nullptr;
+            return cls ? As(m, kept, cls) : kept;
+        }
+        float KeptNumber(ScriptMachine& m, EngineState& state, ScriptObject& condition)
+        {
+            ScriptObject* const number = Kept(m, state, condition, u"m_MemRec", u"SHGameAI.SHAIHolderFloat");
+            return number ? Field<float>(m, *number, u"m_Value") : 0.0f;
+        }
+        bool IsAsNumber(ScriptMachine& m, EngineState& state, ScriptObject& condition) // 82CF2758: the number, or how much it has changed
+        {
+            if (Field<ScriptName>(m, condition, u"m_MemRec") == ScriptName{} || !Field<ScriptObject*>(m, condition, u"m_Memory"))
+                return false;
+            const float now = KeptNumber(m, state, condition), wanted = Field<float>(m, condition, u"m_CmpVal");
+            const uint8_t how = Field<uint8_t>(m, condition, u"m_CmpOp");
+            if (Field<bool>(m, condition, u"m_DirectCompare"))
+                return Compares(now, how, wanted);
+            float& last = Field<float>(m, condition, u"m_LastValue");
+            const float change = now - last;
+            last = now;
+            return Compares(change, how, wanted);
+        }
+        bool IsExpired(ScriptMachine& m, EngineState& state, ScriptObject& condition) // 82CF4410, 82CF5C78
+        {
+            ScriptObject* const until = Kept(m, state, condition, u"m_TimeStampName", u"SHGameAI.SHAIHolderFloat");
+            return !until || !(Field<float>(m, The(m, WorldInfo(state)), u"TimeSeconds") < Field<float>(m, *until, u"m_Value"));
+        }
+
+        // ---- What the player does ----
+
+        // 82CF06C8: whether an enemy is near, was drawn not long ago, and is in the middle of the picture with nothing before them
+        bool SeesEnemy(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask)
+        {
+            ScriptObject &body = ask.Resources(), &memory = ask.Memory(), &now = ask.State(), &input = The(m, ask.Input());
+            const Vector here = Field<Vector>(m, Needed(m, body, u"m_Position"), u"m_Act"), eye = Field<Vector>(m, input, u"m_CameraPosition"), ahead = Field<Vector>(m, input, u"m_CameraRotation");
+            const float middle = float(Cos(double(float(double(Field<float>(m, input, u"m_CameraFOV")) * 0x1.1df46a2529d39p-6)))); // it is in degrees
+            const ScriptArray& all = Field<ScriptArray>(m, memory, u"m_MyEnemies");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                ScriptObject* const enemy = m.Use(At(all, i));
+                if (!enemy)
+                    continue;
+                const Vector there = PlaceOf(m, *enemy);
+                const float most = Field<float>(m, condition, u"m_Distance"), x = here.x - there.x, y = here.y - there.y, z = here.z - there.z;
+                if (!(MulAdd(x, x, MulAdd(z, z, y * y)) < most * most))
+                    continue;
+                ScriptObject* const actor = As(m, Field<ScriptObject*>(m, *enemy, u"m_WrappedObject"), u"Engine.Actor"); // function 340, 82CBB138
+                if (!((actor ? Field<float>(m, *actor, u"LastRenderTime") : 0.0f) - Field<float>(m, now, u"m_Time") < 1.0f))
+                    continue;
+                if (ScriptObject* const kind = Field<ScriptObject*>(m, condition, u"m_EnemyType"); kind && !IsOfKind(m, state, The(m, kind), PersonOf(m, *enemy)))
+                    continue;
+                if (Field<uint8_t>(m, condition, u"m_VisibilityType") == 0)
+                    return true;
+                Vector way{ there.x - eye.x, there.y - eye.y, there.z - eye.z };
+                if (const float square = MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y)); square != 1.0f)
+                {
+                    if (square < 0x1.5798eep-27f)
+                        way = {};
+                    else
+                    {
+                        const float by = float(1.0 / std::sqrt(double(square)));
+                        way = { by * way.x, way.y * by, way.z * by };
+                    }
+                }
+                if (!(MulAdd(way.x, ahead.x, MulAdd(ahead.z, way.z, ahead.y * way.y)) > middle))
+                    continue;
+                constexpr uint32_t kWhat = kTraceMovers | kTraceLevel | kTraceVolumes | kTraceOthers | kTraceBlocking | kTraceLevelGeometry | 0x400 | kTraceTerrain;
+                static_assert(kWhat == 9438);
+                ScriptObject* const me = As(m, Field<ScriptObject*>(m, Needed(m, now, u"m_Me"), u"m_WrappedObject"), u"Engine.Actor");
+                ScriptObject* const hit = WorldLine(m, state, me, eye, PlaceOf(m, *enemy), { 1.0f, 1.0f, 1.0f }, kWhat).actor;
+                if (!hit || hit == actor)
+                    return true;
+            }
+            return false;
+        }
+
+        // 82CEE620, 82B4A180: whether the camera does that, or something that stands for it
+        bool HasCamera(ScriptMachine& m, ScriptObject& condition, ScriptObject* input)
+        {
+            if (!input)
+                return false;
+            ScriptObject &now = The(m, Field<ScriptObject*>(m, *input, u"m_CameraMode")), *const wanted = Field<ScriptObject*>(m, condition, u"m_CameraMode");
+            if (!wanted)
+                return false;
+            if (wanted == &now)
+                return true;
+            ScriptObject& mode = The(m, m.DefaultObject(&now));
+            for (const char16_t* other : { u"ZoomedMode", u"NormalMode", u"OtherWorldMode", u"NormalWorldMode" })
+                if (Field<ScriptObject*>(m, mode, other) == wanted)
+                    return true;
+            return false;
+        }
+
+        // 82CF1308
+        bool Attacks(ScriptMachine& m, ScriptObject& condition, ScriptObject& resources)
+        {
+            enum Type : uint8_t { kShoots, kStrikes, kThrows };
+            ScriptObject* const agent = m.Use(Field<ScriptObject*>(m, resources, u"m_AttackInProgress"));
+            ScriptObject* const action = agent ? m.Use(Field<ScriptObject*>(m, *agent, u"m_WrappedObject")) : nullptr;
+            const auto wants = [&](const char16_t* what) { return Field<bool>(m, condition, what); };
+            if (action && Is(m, *action, u"SHGame.PawnActionAttackStandard"))
+            {
+                const uint8_t type = Field<uint8_t>(m, *action, u"m_Type");
+                if ((type == kShoots && wants(u"m_Fire")) || (type == kThrows && wants(u"m_Throw")))
+                    return true;
+                if (type == kStrikes && wants(u"m_Melee"))
+                    return !(Field<float>(m, *action, u"m_PowerAttackCharge") < Field<float>(m, condition, u"m_PowerChargeValue")) == wants(u"m_PowerChargeGreaterThenOrEqual");
+            }
+            return action && Is(m, *action, u"SHGame.PawnActionAttackSpecial") && wants(u"m_Special");
+        }
+
+        // 82CEEF30: whether something wants to hurt the person now
+        bool IsHurt(ScriptMachine& m, ScriptObject& condition, ScriptObject& input)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, input, u"m_OtherRequests");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                ScriptObject* const request = As(m, At(all, i), u"SHGameAI.SHAIServiceRequestDamage");
+                if (!request)
+                    continue;
+                bool fits = true;
+                if (Field<bool>(m, condition, u"m_CheckDamageTypeRequired"))
+                {
+                    ScriptObject *const cls = m.Use(Inside(m, Needed(m, *request, u"m_DamageInfo"), u"m_PawnDamageInfo").Get<ScriptObject*>(u"m_DamageType")), *const wanted = m.Use(Field<ScriptObject*>(m, condition, u"m_DamageType"));
+                    fits = cls && wanted && m.Program().IsA(cls->stored, wanted->stored);
+                }
+                if (fits && Field<bool>(m, condition, u"m_CheckAttackTypeRequired"))
+                    fits = Inside(m, Needed(m, *request, u"m_DamageInfo"), u"m_PawnDamageInfo").Get<uint8_t>(u"m_OriginalAttackType") == Field<uint8_t>(m, condition, u"m_AttackType");
+                if (fits)
+                    return true;
+            }
+            return false;
+        }
+
+        // ---- What somebody has ----
+
         // Conditions that are one yes or no of what the service about a character's state knows
         struct Flag
         {
@@ -210,7 +596,7 @@ namespace Native
             { u"SHGameAI.SHAIStateStrafing", u"m_StrafingDesired", u"m_Strafing" },                  // 82CF42F0
         };
 
-        enum class Kind { kNone, kAll, kAny, kClause, kDamage, kFlag, kRequest, kSimple };
+        enum class Kind { kNone, kAll, kAny, kClause, kLasting, kDamage, kFlag, kRequest, kSimple };
         struct Entry
         {
             Kind kind = Kind::kNone;
@@ -218,7 +604,7 @@ namespace Native
             const Request* request = nullptr;
             bool (*holds)(ScriptMachine&, EngineState&, ScriptObject&, const Services&) = nullptr;
 
-            bool IsMany() const { return kind == Kind::kAll || kind == Kind::kAny || kind == Kind::kClause; }
+            bool IsMany() const { return kind == Kind::kAll || kind == Kind::kAny || kind == Kind::kClause || kind == Kind::kLasting; }
         };
         struct Simple
         {
@@ -227,6 +613,55 @@ namespace Native
         };
         const Simple kSimple[] = {
             { u"OurGameAI.AIStateAlwaysIn", [](ScriptMachine&, EngineState&, ScriptObject&, const Services&) { return true; } }, // 82A84CA8
+            { u"OurGameAICommon.AIStateIsBehaviourActive", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services&) { return IsDone(m, Needed(m, condition, u"m_ParentDesire")); } }, // 82AB5360
+            { u"SHGameAI.SHAIStateStunImunity", [](ScriptMachine& m, EngineState& state, ScriptObject&, const Services& ask) { // 82CF4370
+                 ScriptObject* const spared = As(m, KeptInMind(m, state, ask.Memory(), m.NameFrom(u"AI_StunImunity")), u"SHGameAI.SHAIMemStunImunityInfo");
+                 return spared && Field<float>(m, ask.State(), u"m_Time") < Field<float>(m, *spared, u"m_EndImunity");
+             } },
+            { u"SHGameAI.SHAIStateMemDataPresent", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services&) { return Kept(m, state, condition, u"m_MemoryTag") != nullptr; } }, // 82CF1FE8
+            { u"SHGameAI.SHAIStateMemTypedDataPresent", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services&) { // 82CF29F0
+                 ScriptObject* const kept = Kept(m, state, condition, u"m_MemoryTag");
+                 return kept && IsOf(m, *kept, Field<ScriptObject*>(m, condition, u"m_DataType"));
+             } },
+            { u"SHGameAI.SHAIStateMemTypedDataCompare_Float", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services&) { return IsAsNumber(m, state, condition); } },
+            { u"SHGameAI.SHAIStateTimeStampExpired", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services&) { return IsExpired(m, state, condition); } },
+            { u"SHGameAI.SHAIStateEnemyVisibleByPlayer", SeesEnemy },
+            { u"SHGameAI.SHAIStateCamera", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { return HasCamera(m, condition, ask.Input()); } },
+            { u"SHGameAI.SHAIStateIsAtacking", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { return Attacks(m, condition, ask.Resources()); } },
+            { u"SHGameAI.SHAIStateDamageRequest", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { return IsHurt(m, condition, The(m, ask.Input())); } },
+            { u"SHGameAI.SHAIStateInventory", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) { // 82CF1168
+                 ScriptObject* const me = m.Use(Field<ScriptObject*>(m, ask.State(), u"m_Me"));
+                 return me && !ThingsHeld(m, state, *me, Field<uint8_t>(m, condition, u"m_ItemPlacement"), Field<ScriptObject*>(m, condition, u"m_ItemType")).empty(); // 82CBC128
+             } },
+            { u"SHGameAI.SHAIStateInputRequest", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) { // 82CF1068
+                 ScriptObject* const id = m.Use(Field<ScriptObject*>(m, condition, u"m_InputID"));
+                 return id && InputMeant(m, state, *id, Field<ScriptArray>(m, The(m, ask.Input()), u"m_InputRequestsBuffered"), ask.condition) != -1;
+             } },
+            { u"SHGameAI.SHAIStatePlayerCommandInProgress", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { // 82CF3608
+                 ScriptObject& input = The(m, ask.Input());
+                 const ScriptArray& all = Field<ScriptArray>(m, input, u"m_ActualPlayerCommands");
+                 if (!Field<bool>(m, condition, u"m_SemanticTagCheckRequired"))
+                     return all.count != 0;
+                 for (int32_t i = 0; i < all.count; i++)
+                     if (InList(m, input, u"m_ActualPlayerCommands", all, i).Get<ScriptName>(u"m_SemanticTag") == Field<ScriptName>(m, condition, u"m_SemanticTag"))
+                         return true;
+                 return false;
+             } },
+            { u"SHGameAI.SHAIStateIsInSphereOfInfluence", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { // 82CF1890, 82CBBB38
+                 ScriptObject& me = Needed(m, ask.State(), u"m_Me");
+                 const ScriptArray& all = Field<ScriptArray>(m, me, u"m_SpheresOfInfluence");
+                 for (int32_t i = 0; i < all.count; i++)
+                     if (ScriptObject& sphere = The(m, At(all, i)); IsThere(m, sphere) && IsOf(m, Needed(m, sphere, u"m_WrappedObject"), Field<ScriptObject*>(m, condition, u"m_SphereOfInfluence")))
+                         return true;
+                 return false;
+             } },
+            { u"SHGameAI.SHAIStateIsOnActionPoint", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { // 82CF1C80
+                 ScriptObject* const point = m.Use(Field<ScriptObject*>(m, ask.State(), u"m_ActionPoint"));
+                 if (!point || !IsThere(m, *point))
+                     return false;
+                 ScriptObject* const cls = Field<ScriptObject*>(m, condition, u"m_Entity");
+                 return !cls || IsOf(m, The(m, As(m, Field<ScriptObject*>(m, *point, u"m_WrappedObject"), u"SHGame.EntityBase")), cls);
+             } },
             { u"SHGameAI.SHAIStateHealthPercentage", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { // 82CF0DE8
                  return !(Field<float>(m, ask.State(), u"m_HealthPercentage") > Field<float>(m, condition, u"m_HealthPercentage")) == Field<bool>(m, condition, u"m_LowerOrEqual");
              } },
@@ -271,6 +706,11 @@ namespace Native
                  ScriptObject* const input = ask.Input();
                  return input && Field<bool>(m, *input, u"m_CameraFrozen");
              } },
+            { u"SHGameAI.SHAIStateInFlashlightCone", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) { // 82CF0F20
+                 ScriptObject* const me = Field<ScriptObject*>(m, ask.State(), u"m_Me");
+                 ScriptObject* const person = me ? PersonOf(m, The(m, me)) : nullptr;
+                 return person && IsInLampLight(m, state, *person, Field<float>(m, condition, u"m_Percentage") * 0.01f, Field<uint8_t>(m, condition, u"m_LightType"));
+             } },
             { u"SHGameAI.SHAIStateStaticCamera", [](ScriptMachine& m, EngineState&, ScriptObject&, const Services& ask) { return Field<bool>(m, The(m, ask.Input()), u"m_CameraStatic"); } }, // 82CF4208
         };
 
@@ -286,6 +726,8 @@ namespace Native
                 return { Kind::kAny };
             if (just(u"SHGameAI.SHAIStateClause"))
                 return { Kind::kClause };
+            if (just(u"OurGameAICommon.AIStateIsInStateForTimePeriod"))
+                return { Kind::kLasting };
             if (just(u"SHGameAI.SHAIStateReceivedDamage"))
                 return { Kind::kDamage };
             for (const Flag& one : kFlags)
@@ -301,22 +743,47 @@ namespace Native
             throw NotWritten("the condition " + std::string(name.begin(), name.end()));
         }
 
+        bool AllHold(ScriptMachine& m, EngineState& state, ScriptObject& condition) // 82AB4EC0
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, condition, u"m_MyStates");
+            for (int32_t i = 0; i < all.count; i++)
+                if (!HoldsAsWanted(m, state, The(m, At(all, i))))
+                    return false;
+            return true;
+        }
+
+        // A condition that others have to meet for a while: since when they do. 82AB54B8, 82AB5408
+        void LookSince(ScriptMachine& m, EngineState& state, ScriptObject& condition, bool begins)
+        {
+            bool& since = Field<bool>(m, condition, u"m_StateValidInLastTick");
+            if (!AllHold(m, state, condition))
+                since = false;
+            else if (begins || !since)
+            {
+                since = true;
+                const float now = Field<float>(m, Services{ m, condition }.State(), u"m_Time");
+                Field<float>(m, condition, u"m_LastDesiredPeriod") = Draw(m, Inside(m, condition, u"m_DesiredPeriod"));
+                Field<float>(m, condition, u"m_ValidSince") = begins ? now - Field<float>(m, The(m, WorldInfo(state)), u"DeltaSeconds") : now;
+            }
+        }
+
         bool Holds(ScriptMachine& m, EngineState& state, ScriptObject& condition) // function 336
         {
             const Entry entry = KindOf(m, condition);
             const Services ask{ m, condition };
             switch (entry.kind)
             {
-            case Kind::kAll: // 82AB4EC0
+            case Kind::kAll: return AllHold(m, state, condition);
             case Kind::kAny: // 82AB5AE8
             {
-                const bool until = entry.kind == Kind::kAny;
                 const ScriptArray& all = Field<ScriptArray>(m, condition, u"m_MyStates");
                 for (int32_t i = 0; i < all.count; i++)
-                    if (HoldsAsWanted(m, state, The(m, At(all, i))) == until)
-                        return until;
-                return !until;
+                    if (HoldsAsWanted(m, state, The(m, At(all, i))))
+                        return true;
+                return false;
             }
+            case Kind::kLasting: // 82AB5378
+                return Field<bool>(m, condition, u"m_StateValidInLastTick") && Field<float>(m, condition, u"m_LastDesiredPeriod") + Field<float>(m, condition, u"m_ValidSince") < Field<float>(m, ask.State(), u"m_Time");
             case Kind::kClause: // 82CEE990
             {
                 enum How : uint8_t { kAll, kAny };
@@ -353,13 +820,22 @@ namespace Native
                 use(The(m, At(Field<ScriptArray>(m, of, u"m_MyStates"), i)));
         }
 
-        enum class Wish { kNone, kSimple, kConditional };
+        template <typename Use> void EachWish(ScriptMachine& m, ScriptObject& of, const Use& use)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, of, u"m_SubDesires");
+            for (int32_t i = 0; i < all.count; i++)
+                use(The(m, At(all, i)));
+        }
+
+        enum class Wish { kNone, kSimple, kConditional, kOneOfMany };
         Wish WishOf(ScriptMachine& m, ScriptObject& o)
         {
             if (IsJust(m, o, u"OurGameAI.AIDesireSimple"))
                 return Wish::kSimple;
             if (IsJust(m, o, u"OurGameAI.AIDesireEnvelopeIsInState"))
                 return Wish::kConditional;
+            if (IsJust(m, o, u"OurGameAI.AIDesireComposite"))
+                return Wish::kOneOfMany;
             if (Is(m, o, u"OurGameAI.AIDesire"))
                 throw NotWritten("another kind of wish");
             return Wish::kNone;
@@ -382,6 +858,8 @@ namespace Native
                 Status(m, thought) = Status(m, inner);
                 EachCondition(m, thought, begin);
             }
+            if (wish == Wish::kOneOfMany) // 82A79328
+                EachWish(m, thought, begin);
             return true;
         }
         const Entry entry = KindOf(m, thought);
@@ -390,10 +868,18 @@ namespace Native
         Status(m, thought) = kGoesOn; // 82A776D8
         if (entry.IsMany()) // 82AB51F8
             EachCondition(m, thought, begin);
+        if (entry.kind == Kind::kLasting)
+            LookSince(m, state, thought, true);
         if (entry.kind == Kind::kDamage) // 82CF3E10
         {
             Field<float>(m, thought, u"m_LastHealthState") = Field<float>(m, Services{ m, thought }.State(), u"m_HealthPercentage");
             Field<bool>(m, thought, u"m_ReceivedNow") = false;
+        }
+        if (Is(m, thought, u"SHGameAI.SHAIStateMemoryBase"))
+        {
+            FindMemory(m, state, thought);
+            if (IsJust(m, thought, u"SHGameAI.SHAIStateMemTypedDataCompare_Float") && Field<ScriptObject*>(m, thought, u"m_Memory") && !Field<bool>(m, thought, u"m_DirectCompare")) // 82CF26E8
+                Field<float>(m, thought, u"m_LastValue") = KeptNumber(m, state, thought);
         }
         return true;
     }
@@ -417,11 +903,25 @@ namespace Native
                 if (!HoldsAsWanted(m, state, The(m, At(all, i))))
                     strength = 0.0f;
         }
+        else if (wish == Wish::kOneOfMany) // 82A79340, 82A82B58: the strongest one
+        {
+            ScriptObject* best = nullptr;
+            EachWish(m, thought, [&](ScriptObject& one) {
+                go_on(one);
+                if (const float strength = Strength(m, one); strength > 0.0f && (!best || strength > Strength(m, *best)))
+                    best = &one;
+            });
+            ScriptObject*& now = Field<ScriptObject*>(m, thought, u"m_ActualDesire");
+            Field<ScriptObject*>(m, thought, u"m_LastDesire") = now, now = best;
+            Strength(m, thought) = best ? Field<float>(m, thought, u"m_BaseDesirability") : 0.0f;
+        }
         if (wish != Wish::kNone)
             return true;
         const Entry entry = KindOf(m, thought);
         if (entry.IsMany()) // 82AB4F48
             EachCondition(m, thought, go_on);
+        if (entry.kind == Kind::kLasting)
+            LookSince(m, state, thought, false);
         if (entry.kind == Kind::kDamage) // 82CF3E60
         {
             float& last = Field<float>(m, thought, u"m_LastHealthState");
@@ -439,8 +939,46 @@ namespace Native
     {
         if (WishOf(m, wish) == Wish::kConditional) // 82A798B0
             DoWanted(m, state, Needed(m, wish, u"m_InnerDesire"));
+        else if (WishOf(m, wish) == Wish::kOneOfMany) // 82A79408
+        {
+            ScriptObject *const now = m.Use(Field<ScriptObject*>(m, wish, u"m_ActualDesire")), *const last = m.Use(Field<ScriptObject*>(m, wish, u"m_LastDesire"));
+            if (last && last != now)
+                GiveUpWish(m, state, *last);
+            if (now)
+                DoWanted(m, state, *now);
+        }
         else // 82A79618
             TakeTurn(m, state, Needed(m, wish, u"m_AssociatedBehaviour"));
+    }
+
+    bool IsDone(ScriptMachine& m, ScriptObject& wish)
+    {
+        const Wish kind = WishOf(m, wish);
+        if (kind == Wish::kConditional) // 82AB5360
+            return IsDone(m, Needed(m, wish, u"m_InnerDesire"));
+        if (kind != Wish::kOneOfMany) // 82A79718
+            return Status(m, Needed(m, wish, u"m_AssociatedBehaviour")) == kGoesOn;
+        ScriptObject *const now = m.Use(Field<ScriptObject*>(m, wish, u"m_ActualDesire")), *const last = m.Use(Field<ScriptObject*>(m, wish, u"m_LastDesire")); // 82A794E8
+        return (now && IsDone(m, *now)) || (last && last != now && IsDone(m, *last));
+    }
+
+    void GiveUpWish(ScriptMachine& m, EngineState& state, ScriptObject& wish)
+    {
+        if (WishOf(m, wish) == Wish::kOneOfMany) // 82A79478
+        {
+            ScriptObject *const now = m.Use(Field<ScriptObject*>(m, wish, u"m_ActualDesire")), *const last = m.Use(Field<ScriptObject*>(m, wish, u"m_LastDesire"));
+            if (now)
+                GiveUpWish(m, state, *now);
+            if (last && last != now)
+                GiveUpWish(m, state, *last);
+        }
+        else if (IsDone(m, wish))
+        {
+            if (WishOf(m, wish) == Wish::kConditional) // 82A79950
+                GiveUpWish(m, state, Needed(m, wish, u"m_InnerDesire"));
+            else // 82A796B8
+                Finish(m, state, Needed(m, wish, u"m_AssociatedBehaviour"));
+        }
     }
 
     void CommandAll(ScriptMachine& m, EngineState& state, ScriptObject& op)

@@ -37,6 +37,7 @@ namespace Native
     bool SwitchLampOf(ScriptMachine& m, EngineState& state, ScriptObject& person, uint8_t how); // 82C25728: whether it is in the hand
     bool HasLampOnWeapon(ScriptMachine& m, ScriptObject& person); // function 1516: 82C25818
     Matrix FrontOfLamp(ScriptMachine& m, EngineState& state, ScriptObject& lamp);                          // 82AFDFD0: where its light comes from, and where to
+    bool IsInLampLight(ScriptMachine& m, EngineState& state, ScriptObject& person, float least, uint8_t light); // function 1444 of a person, 82C15EB8: that the player's lamp lights them well enough
     bool SetLightType(ScriptMachine& m, EngineState& state, ScriptObject& lamp, uint8_t type);             // 82B022D0; false if it has no such light
 
     // recorders.cpp: the recorder and the radio, whose parts of the functions above these are

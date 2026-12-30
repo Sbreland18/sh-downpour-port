@@ -128,6 +128,8 @@ namespace Native
     {
         if (!place.counts)
             return; // it even stays known
+        if (!place.command)
+            throw ScriptError("a counted place without a command"); // the original then counts at address 100
         Field<int32_t>(m, *m.Use(place.command), u"m_ReferencersNumber")--;
         place.command = nullptr, place.counts = false;
     }
@@ -158,6 +160,14 @@ namespace Native
         LetGo(m, place), place.status = CommandStatus::Failed;
     }
 
+    void Succeed(ScriptMachine& m, const CommandPlace& place)
+    {
+        if (!place.command)
+            return;
+        EndCommand(m, *m.Use(place.command), true);
+        LetGo(m, place), place.status = CommandStatus::Done;
+    }
+
     void EndCommand(ScriptMachine& m, ScriptObject& command, bool well)
     {
         if (Is(m, command, u"OurGameAI.AICommandNot")) // 82A78688, 82A786E0
@@ -180,7 +190,39 @@ namespace Native
             Field<ScriptObject*>(m, command, u"m_DamageInfo") = nullptr;
     }
 
-    void AddCommand(ScriptMachine& m, ScriptObject& several, ScriptObject& part, bool master) { Append(m, several, u"m_InputCommands", &part, CommandStatus::New, master); }
+    void AddCommand(ScriptMachine& m, ScriptObject& several, ScriptObject& part, bool master, CommandStatus status) { Append(m, several, u"m_InputCommands", &part, status, master); }
+
+    void HandOut(ScriptMachine& m, ScriptObject& several, std::list<HeldCommand>& to)
+    {
+        const bool in_turn = IsJust(m, several, u"OurGameAI.AICommandSerial");
+        if (!in_turn && !IsJust(m, several, u"OurGameAI.AICommandParallel"))
+            return; // 82A0BD40
+        const auto count = [&] { return CountOf(m, several, u"m_InputCommands"); };
+        if (in_turn)
+        {
+            SortOut(m, several);
+            if (CountOf(m, several, u"m_BeingProcessedCommands") != 0)
+                return;
+        }
+        for (int32_t left = in_turn ? std::min(count(), 1) : count(); left > 0; left--)
+        {
+            const CommandPlace first = PlaceAt(m, several, u"m_InputCommands", 0);
+            ScriptArray& all = Field<ScriptArray>(m, several, u"m_InputCommands");
+            const bool master = InList(m, several, u"m_InputCommands", all, 0).Get<bool>(u"m_Master");
+            to.emplace_back(m, first.command, first.status);
+            Append(m, several, u"m_BeingProcessedCommands", first.command, first.status, master);
+            LetGo(m, first);
+            RemoveFromArray(ElementOf(m, several, u"m_InputCommands"), all, 0, 1);
+        }
+    }
+
+    void AddPlace(ScriptMachine& m, ScriptObject& o, const char16_t* list, ScriptObject* command, CommandStatus status)
+    {
+        ScriptArray& all = Field<ScriptArray>(m, o, list);
+        InsertInArray(ElementOf(m, o, list), all, all.count, 1);
+        const CommandPlace place(InList(m, o, list, all, all.count - 1));
+        place.status = status, Take(m, place, command);
+    }
 
     void EmptyPlaces(ScriptMachine& m, ScriptObject& o, const char16_t* list)
     {
