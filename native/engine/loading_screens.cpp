@@ -28,10 +28,14 @@ namespace Native
 
     void ShowLoadingScreen(ScriptMachine& m, EngineState& state)
     {
-        const auto show = [&](const std::u16string& film) { return Quieten(m, state, state.loading_films.show && state.loading_films.show(film)); }; // 82A074C0
         const Members address = Inside(m, *state.engine, u"LastURL");
-        const std::u16string& map = address.Get<std::u16string>(u"Map");
-        if (const auto chapter = OptionOf(address, u"chapter="); chapter && !chapter->empty() && show(map + u"." + *chapter))
+        ShowLoadingScreen(m, state, address.Get<std::u16string>(u"Map"), OptionOf(address, u"chapter=").value_or(std::u16string()));
+    }
+
+    void ShowLoadingScreen(ScriptMachine& m, EngineState& state, const std::u16string& map, const std::u16string& chapter)
+    {
+        const auto show = [&](const std::u16string& film) { return Quieten(m, state, state.loading_films.show && state.loading_films.show(film)); }; // 82A074C0
+        if (!chapter.empty() && show(map + u"." + chapter))
             return;
         if (show(map))
             return;

@@ -497,6 +497,9 @@ namespace Native
                     throw NotWritten("Engine.Interaction.Init of something that begins with more");
             // VERIFIED_NOOP: 82A0BD40 is only "blr"
         });
+        machine.Register(u"OurGameOnlineSubsystem.OurSignInInteraction.NotifyGameSessionEnded", [](NativeCall& call) { // 82A51BF0
+            Field<ScriptDelegate>(call.machine, *call.self, u"__OnSignInKeyPressed__Delegate") = {};
+        });
         const auto signs = [&](const char16_t* name, auto body) {
             for (const char16_t* const cls : { u"OurGameOnlineSubsystem.OurSignInManager.", u"SHGame.SHSignInManager." })
                 machine.Register(std::u16string(cls) + name, body);

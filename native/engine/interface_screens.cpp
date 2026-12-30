@@ -9,6 +9,7 @@
 #include "notices.h"
 #include "playback.h"
 #include "player_keys.h"
+#include "scenery.h"
 #include "screen_clouds.h"
 #include "puzzles.h"
 #include "sequences.h"
@@ -611,6 +612,17 @@ namespace Native
         manager(u"CloseScreen", [&state](NativeCall& call) { CloseScreen(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get(1, false)); });
         manager(u"SetScreenFocus", [](NativeCall& call) { FocusScreen(call.machine, *call.self, call.Get<ScriptObject*>(0), call.Get<bool>(1)); });
         manager(u"Clean", [&state](NativeCall& call) { CloseAllScreens(call.machine, state, *call.self); });
+        machine.Register(u"SHGame.SHInventoryUI.Clean", [&state](NativeCall& call) { // 82AE2CA8, 82AE06B8: the player's bag is closed
+            ScriptMachine& m = call.machine;
+            if (ScriptObject*& open = Field<ScriptObject*>(m, *call.self, u"Screen"))
+            {
+                if (ScriptObject* const screens = ScreensOfPlayer(m, state))
+                    CloseScreen(m, state, *screens, open, true);
+                open = nullptr;
+                if (Say(m, *call.self, u"__NotifyClosed__Delegate")) // 82AE0728
+                    Field<ScriptDelegate>(m, *call.self, u"__NotifyClosed__Delegate") = {};
+            }
+        });
         manager(u"CanUnpauseDelegate", [](NativeCall& call) { call.Return(ScreensLetTheGameGoOn(call.machine, *call.self)); });
 
         screen(u"IsLoaded", [](NativeCall& call) { call.Return(Field<bool>(call.machine, *call.self, u"bIsLoaded")); });

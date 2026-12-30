@@ -35,6 +35,9 @@
 #include "root_motion.h"
 #include "particles.h"
 #include "meetings.h"
+#include "level_files.h"
+#include "map_address.h"
+#include "world_loading.h"
 #include "level_streaming.h"
 #include "police_cars.h"
 #include "water.h"
@@ -327,6 +330,7 @@ PPC_FUNC(sub_829FD210)
 PPC_FUNC(sub_829FD288) { (void)ctx, (void)base; }
 PPC_FUNC(sub_82FE61C8) { (void)base; ctx.r3.u64 = Allocate(ctx.r3.u32); } // malloc and free of the C library
 PPC_FUNC(sub_82FE6168) { (void)ctx, (void)base; }
+static bool g_only_ends = false, g_waits_not = false;
 PPC_FUNC(sub_82356AC0) { (void)base, g_warnings++, g_warned_from = uint32_t(ctx.lr); }
 // (828EB7A8 only tells how much memory the waves of water take)
 PPC_FUNC(sub_82356B70)
@@ -336,12 +340,34 @@ PPC_FUNC(sub_82356B70)
         g_warnings++, g_warned_from = from;
 }
 // Loading a package, and the rest of one. No files are read here: all that the game has loaded is there already, as in the native game.
+// While only the end of a world is looked at (world_loading_parity.inl) there is no next map; nothing is painted, and what nobody needs stays.
+
 PPC_FUNC(sub_823738C0)
 {
+    if (g_only_ends)
+        return void(ctx.r3.u64 = 0);
     ctx.r3.u64 = ctx.r4.u32;
     sub_82372668(ctx, base);
 }
 PPC_FUNC(sub_82326338) { (void)ctx, (void)base; }
+#define UNLESS_IT_ENDS(ADDRESS)                                \
+    extern "C" void __imp__sub_##ADDRESS(PPCContext& ctx, uint8_t* base); \
+    PPC_FUNC(sub_##ADDRESS)                                    \
+    {                                                          \
+        if (!g_only_ends)                                      \
+            __imp__sub_##ADDRESS(ctx, base);                   \
+    }
+UNLESS_IT_ENDS(825BF478) // the screen is painted
+UNLESS_IT_ENDS(829D2238) // and the renderer has done all that it was asked for
+UNLESS_IT_ENDS(8248A950) // pictures that are on their way
+UNLESS_IT_ENDS(827A6BE8) // the solid bodies' world
+#undef UNLESS_IT_ENDS
+extern "C" void __imp__sub_82467E58(PPCContext& ctx, uint8_t* base); // a mark in what the renderer has to do, for which films wait
+PPC_FUNC(sub_82467E58)
+{
+    if (!g_only_ends && !g_waits_not)
+        __imp__sub_82467E58(ctx, base);
+}
 PPC_FUNC(sub_829C6860)
 {
     (void)base;
@@ -466,7 +492,14 @@ ONLY_OUTSIDE_FRAMES(sub_827A7E38, )
 ONLY_OUTSIDE_FRAMES(sub_827A7DD0, )
 ONLY_OUTSIDE_FRAMES(sub_827A6ED0, )
 ONLY_OUTSIDE_FRAMES(sub_82378350, )
-ONLY_OUTSIDE_FRAMES(sub_823788C8, g_cleaned.push_back(ctx.r4.u32))
+extern "C" void __imp__sub_823788C8(PPCContext& ctx, uint8_t* base); // the collection of what nobody needs
+PPC_FUNC(sub_823788C8)
+{
+    if (g_frame_only)
+        g_cleaned.push_back(ctx.r4.u32);
+    else if (!g_only_ends)
+        __imp__sub_823788C8(ctx, base);
+}
 // What strikes the surface of water
 namespace
 {
@@ -897,6 +930,12 @@ namespace
                 RunMenuWater(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "police") && mine())
                 RunPoliceCars(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "level-files") && mine())
+                RunLevelFiles(functions, compared, untested, wrong, runs, abandoned, missing);
+            if (m_only.empty() || m_only == "addresses")
+                RunAddresses(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "world-ends") && mine())
+                RunWorldEnds(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "streaming") && mine())
                 RunStreaming(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "world-frames")
@@ -3285,6 +3324,8 @@ namespace
         int Try(const Native::ScriptFunction& f, ScriptObject& self, const std::string& name, uint32_t round, std::string& why)
         {
             m_random.seed(std::hash<std::string>()(name) * 31 + round);
+            g_waits_not = name.ends_with("GameSessionEnded"); // films are closed, and nothing draws here
+            const struct Ended { ~Ended() { g_waits_not = false; } } ended;
             Block block(*f.type);
             std::optional<Block> result;
             if (f.result)
@@ -6813,6 +6854,8 @@ namespace
 #include "menu_water_parity.inl"
 #include "police_parity.inl"
 #include "streaming_parity.inl"
+#include "level_files_parity.inl"
+#include "world_loading_parity.inl"
 #include "mind_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.

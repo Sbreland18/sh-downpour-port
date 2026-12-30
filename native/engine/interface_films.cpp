@@ -513,6 +513,28 @@ namespace Native
         MarkGone(m, player);
     }
 
+    void EndFilms(ScriptMachine& m, EngineState& state)
+    {
+        InterfaceFilms& all = FilmsOf(state);
+        const auto end = [&](const Films& films, bool also_alone) {
+            for (size_t i = films.size(); i-- > 0;)
+            {
+                if (i >= films.size())
+                    continue; // one that closed took others with it
+                const Film film = films[i];
+                if (!film->owner && also_alone)
+                    Stop(m, state, film, true);
+                else if (film->owner && Field<bool>(m, *film->owner, u"bCloseOnLevelChange"))
+                    CloseMovie(m, state, *film->owner, true);
+            }
+        };
+        end(all.open, true), end(all.loaded, false), end(all.on_textures, true); // 829855B0, 82985680
+        all.closed.clear();
+        constexpr uint8_t kByGame = 0; // GFxTimingMode
+        for (Films& layer : all.layers)
+            std::erase_if(layer, [&](const Film& film) { return !film->owner || Field<bool>(m, *film->owner, u"bCloseOnLevelChange") || Field<uint8_t>(m, *film->owner, u"TimingMode") == kByGame; });
+    }
+
     void LoseFilm(ScriptMachine& m, EngineState& state, const ScriptObject& player)
     {
         if (const Film film = state.films ? state.films->Of(&player) : nullptr)
@@ -793,6 +815,12 @@ namespace Native
         const auto player = [&](const char16_t* name, auto native) { machine.Register(std::u16string(u"GFxUI.GFxMoviePlayer.") + name, native); };
         const auto movie = [&](const char16_t* name, auto native) { machine.Register(std::u16string(u"GFxUI.GFxMovie.") + name, native); };
         const auto of = [&state](NativeCall& call) { return state.films ? state.films->Of(call.self) : nullptr; };
+        machine.Register(u"GFxUI.GFxInteraction.NotifyGameSessionEnded", [&state](NativeCall& call) { // 8298BAE8
+            if (state.films)
+                EndFilms(call.machine, state);
+        });
+        machine.Register(u"SHGame.SHViewportClient.OnGameSessionEnded", [](NativeCall&) {});          // VERIFIED_NOOP: function 356 is 82A0BD40 as well
+        machine.Register(u"Engine.UIInputConfiguration.NotifyGameSessionEnded", [](NativeCall&) {}); // VERIFIED_NOOP: 82A0BD40 is a bare return
         using Start = bool (*)(ScriptMachine&, EngineState&, ScriptObject&, bool);
         for (const auto& [name, start] : { std::pair<const char16_t*, Start>{ u"GFxUI.GFxMoviePlayer.Start", StartPlain }, { u"GFxUI.GFxMovie.Start", StartOnScreen }, { u"OurGameGFx.OurGFxMovie.Start", StartOurs } })
             machine.Register(name, [&state, start](NativeCall& call) { call.Return(start(call.machine, state, *call.self, call.Get(0, false))); });

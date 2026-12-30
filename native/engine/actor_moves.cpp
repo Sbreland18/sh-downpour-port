@@ -581,13 +581,13 @@ namespace Native
         constexpr uint8_t kAuthority = 3;
         if (Field<uint8_t>(m, actor, u"Role") != kAuthority && !Field<bool>(m, actor, u"bNetTemporary"))
             return false;
-        Refuse(m, actor, { u"Engine.PlayerController", u"SHGame.EntityBase", u"Engine.NavigationPoint", u"SHGame.SHPickupFactory", u"IpDrv.WebConnection", u"IpDrv.WebServer",
+        Refuse(m, actor, { u"SHGame.EntityBase", u"Engine.NavigationPoint", u"SHGame.SHPickupFactory", u"IpDrv.WebConnection", u"IpDrv.WebServer",
                            u"IpDrv.TcpLink", u"Engine.SplineActor", u"GameFramework.GameCrowdAgent", u"SHGame.SHPickupStack", u"Engine.ProcBuilding", u"SHGame.SHTrigger", u"SHGame.SHTriggerVolume",
                            u"Engine.RB_ConstraintActor", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.PhysXDestructiblePart", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.Terrain", u"Engine.ReverbVolume", u"Engine.PortalVolume",
                            u"Engine.PostProcessVolume", u"Engine.EnvironmentVolume" },
                "removing a special actor"); // functions 416, 600, 732, 780, 800
         const bool somebody = Is(m, actor, u"Engine.Pawn") || Is(m, actor, u"Engine.Controller");
-        if (somebody && !MayAppear(m, actor))
+        if (somebody && !MayAppear(m, actor) && !Is(m, actor, u"SHGame.SHPlayerController"))
             throw NotWritten("somebody who goes");
         Field<bool>(m, actor, u"bPendingDelete") = true;
         ForList(m, actor, u"GeneratedEvents", [&](ScriptObject& e) {
@@ -595,7 +595,7 @@ namespace Native
                 throw NotWritten("a level script that starts when an actor goes");
         });
         ForList(m, actor, u"Components", [&](ScriptObject& c) {
-            if (Is(m, c, u"Engine.RB_Handle") || Is(m, c, u"Engine.RB_Spring") || Is(m, c, u"Engine.ApexStaticDestructibleComponent"))
+            if ((Is(m, c, u"Engine.RB_Handle") && Field<ScriptObject*>(m, c, u"GrabbedComponent")) || Is(m, c, u"Engine.RB_Spring") || Is(m, c, u"Engine.ApexStaticDestructibleComponent"))
                 throw NotWritten("what holds the solid body of a component");
         });
         EndBodies(m, state, actor);
@@ -608,6 +608,9 @@ namespace Native
         m.Event(actor, u"Destroyed");
         if (Is(m, actor, u"SHGame.SHPickup")) // function 416
             ForgetPickup(m, state, actor);
+        if (Is(m, actor, u"Engine.PlayerController")) // 82547788
+            for (const char16_t* const own : { u"PlayerInput", u"CheatManager", u"NavigationHandle" })
+                Field<ScriptObject*>(m, actor, own) = nullptr;
         if (somebody)
             LeaveWorld(m, state, actor);
 
@@ -649,8 +652,8 @@ namespace Native
         Field<bool>(m, actor, u"bDeleteMe") = true;
         for (const char16_t* list : { u"Components", u"AllComponents" }) // 824AB0B8
             ForList(m, actor, list, [&](ScriptObject& c) {
-                if (Is(m, c, u"Engine.AudioComponent")) // function 336
-                    throw NotWritten("a sound whose actor goes");
+                if (Is(m, c, u"Engine.AudioComponent") && Field<ScriptObject*>(m, c, u"Owner") && !Field<bool>(m, c, u"bStopWhenOwnerDestroyed")) // function 336, 8250BB60
+                    return; // it is heard to its end
                 MarkGone(m, c);
             });
         RemoveComponents(m, state, actor);

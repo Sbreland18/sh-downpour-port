@@ -19,6 +19,7 @@
 #include "minds.h"
 #include "newcomers.h"
 #include "weather.h"
+#include "data_stores.h"
 #include "doors.h"
 #include "player_commands.h"
 #include "player_camera.h"
@@ -44,6 +45,7 @@
 #include "vector_math.h"
 #include "wounds.h"
 #include "volumes.h"
+#include "world_loading.h"
 
 #include <cmath>
 
@@ -457,34 +459,6 @@ namespace Native
             });
         }
 
-        // 827C88A0: a player's own store of values for menus, else the common one.
-        ScriptObject* FindDataStore(ScriptMachine& m, ScriptObject& client, ScriptName tag, const ScriptObject* player)
-        {
-            if (tag == ScriptName{})
-                return nullptr;
-            const auto in = [&](const ScriptArray& stores) {
-                for (int32_t i = 0; i < stores.count; i++)
-                {
-                    ScriptObject* store = reinterpret_cast<ScriptObject**>(stores.data)[i];
-                    if (!store)
-                        throw ScriptError("an empty place among the data stores");
-                    const bool images = m.Program().IsA(m.Use(store)->type->id, m.Program().Find(u"Engine.UIDataStore_Images")); // 827C5030
-                    if ((images ? ScriptName{ m.World().Names().Index(u"Images"), 0 } : Field<ScriptName>(m, *store, u"Tag")) == tag) // 827C4690
-                        return store;
-                }
-                return static_cast<ScriptObject*>(nullptr);
-            };
-            const ScriptArray& players = Field<ScriptArray>(m, client, u"PlayerDataStores");
-            for (int32_t i = 0; player && i < players.count; i++)
-                if (const Members p = InList(m, client, u"PlayerDataStores", players, i); p.Get<ScriptObject*>(u"PlayerOwner") == player)
-                {
-                    if (ScriptObject* store = in(p.Get<ScriptArray>(u"DataStores")))
-                        return store;
-                    break;
-                }
-            return in(Field<ScriptArray>(m, client, u"GlobalDataStores"));
-        }
-
         void RegisterMore(ScriptMachine& machine, EngineState& state)
         {
             for (const char16_t* path : { u"Engine.Actor.GetGravityZ", u"Engine.WorldInfo.GetGravityZ" }) // 825AEFF0
@@ -537,9 +511,6 @@ namespace Native
             });
             for (const auto& [path, name] : { std::pair{ u"OurGameAICommon.AIControllerCommon.GetGameBridge", u"m_GameBridge" }, std::pair{ u"SHGame.SHGameInfo.GetSpecialEffectsManager", u"SHSpecialEffects" } }) // 82AB2E50, 82B8EDE8
                 machine.Register(path, [name](NativeCall& call) { call.Return(Field<ScriptObject*>(call.machine, *call.self, name)); });
-            machine.Register(u"Engine.DataStoreClient.FindDataStore", [](NativeCall& call) { // 82535578
-                call.Return(FindDataStore(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<ScriptObject*>(1)));
-            });
             machine.Register(u"Engine.PlayerController.GetViewTarget", [](NativeCall& call) { // 82598148
                 ScriptMachine& m = call.machine;
                 if (!m.Program().IsA(call.self->type->id, m.Program().Find(u"SHGame.SHPlayerController")))
@@ -826,6 +797,8 @@ namespace Native
         RegisterMinds(machine, state);
         RegisterMindEnds(machine, state);
         RegisterScreenClouds(machine, state);
+        RegisterDataStores(machine);
+        RegisterWorldLoading(machine);
         RegisterCrosshair(machine, state);
         RegisterInterfaceFilms(machine, state);
         RegisterInterfaceScreens(machine, state);

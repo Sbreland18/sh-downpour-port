@@ -699,24 +699,29 @@ namespace Native
         Field<uint8_t>(m, mind, u"m_Status") = kGone;
     }
 
+    void StopMind(ScriptMachine& m, EngineState& state, ScriptObject& mind)
+    {
+        uint8_t& status = Field<uint8_t>(m, mind, u"m_Status");
+        if (status == kGoesOn || status == kEnds)
+            EndMind(m, state, mind);
+        else if (status != 0)
+            status = kGone;
+    }
+
+    void LeaveMind(ScriptMachine& m, ScriptObject& mind)
+    {
+        if (Field<uint8_t>(m, mind, u"m_Status") == 0)
+            return;
+        for (const char16_t* name : { u"m_Brain", u"m_Services" })
+            LeavePart(m, Half(m, mind, name));
+        for (const char16_t* name : { u"m_Brain", u"m_Services", u"m_Bridge" })
+            Field<ScriptObject*>(m, mind, name) = nullptr;
+        Field<uint8_t>(m, mind, u"m_Status") = 0;
+    }
+
     void RegisterMindEnds(ScriptMachine& machine, EngineState& state)
     {
-        machine.Register(u"OurGameAI.AIBrainWrapper.Terminate", [&state](NativeCall& call) { // 82A75F48
-            uint8_t& status = Field<uint8_t>(call.machine, *call.self, u"m_Status");
-            if (status == kGoesOn || status == kEnds)
-                EndMind(call.machine, state, *call.self);
-            else if (status != 0)
-                status = kGone;
-        });
-        machine.Register(u"OurGameAI.AIBrainWrapper.Deinitialize", [](NativeCall& call) { // 82A75F80, 82A75FA0
-            ScriptMachine& m = call.machine;
-            if (Field<uint8_t>(m, *call.self, u"m_Status") == 0)
-                return;
-            for (const char16_t* name : { u"m_Brain", u"m_Services" })
-                LeavePart(m, Half(m, *call.self, name));
-            for (const char16_t* name : { u"m_Brain", u"m_Services", u"m_Bridge" })
-                Field<ScriptObject*>(m, *call.self, name) = nullptr;
-            Field<uint8_t>(m, *call.self, u"m_Status") = 0;
-        });
+        machine.Register(u"OurGameAI.AIBrainWrapper.Terminate", [&state](NativeCall& call) { StopMind(call.machine, state, *call.self); });
+        machine.Register(u"OurGameAI.AIBrainWrapper.Deinitialize", [](NativeCall& call) { LeaveMind(call.machine, *call.self); });
     }
 }

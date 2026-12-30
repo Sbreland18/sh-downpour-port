@@ -694,4 +694,16 @@ namespace Native
             return true;
         });
     }
+
+    void StopAllFalls(ScriptMachine& m, EngineState& state, ScriptObject& effects)
+    {
+        for (ScriptArray& records = Field<ScriptArray>(m, effects, u"m_Records"); records.count > 0; RemoveSwapping(ElementOf(m, effects, u"m_Records"), records, 0))
+        {
+            const Members record = InList(m, effects, u"m_Records", records, 0);
+            for (int32_t k = record.Get<ScriptArray>(u"m_Effects").count; k-- > 0;)
+                LetGo(m, state, effects, m.Use(record.Get<ScriptObject*>(u"m_Actor")), record.InList(u"m_Effects", k));
+        }
+        for (const char16_t* const pool : { u"m_GfxPool", u"m_SfxPool" })
+            ResizeArray(ElementOf(m, effects, pool), Field<ScriptArray>(m, effects, pool), 0);
+    }
 }

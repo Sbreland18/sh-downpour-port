@@ -1,5 +1,6 @@
 #include "crosshair.h"
 
+#include "character_parts.h"
 #include "engine.h"
 #include "interface_clients.h"
 #include "interface_films.h"
@@ -139,6 +140,15 @@ namespace Native
         machine.Register(u"SHGame.Crosshair.IsVisible", [](NativeCall& call) { call.Return(Field<bool>(call.machine, *call.self, u"bVisible")); }); // 82AE4C50
         machine.Register(u"SHGame.Crosshair.Show", [&state](NativeCall& call) { call.Return(ShowCrosshair(call.machine, state, *call.self)); });
         machine.Register(u"SHGame.Crosshair.Hide", [&state](NativeCall& call) { HideCrosshair(call.machine, state, *call.self); });
+        machine.Register(u"SHGame.Crosshair.Clean", [&state](NativeCall& call) { // 82AE5050: as it was in the beginning
+            ScriptMachine& m = call.machine;
+            HideCrosshair(m, state, *call.self);
+            ScriptObject& usual = *m.DefaultObject(Persons::ClassObject(m, m.Program().Find(u"SHGame.Crosshair")));
+            for (const char16_t* const name : { u"CrossLocation", u"CrossInfoName", u"CrossInfo", u"CrossScaleMult", u"CrossColorMult" })
+                if (const ObjectVariable& v = VariableOf(m, *call.self->type, name); true)
+                    CopyValue(v, call.self->data + v.offset, usual.data + v.offset);
+            Field<bool>(m, *call.self, u"bDirty") = false;
+        });
         machine.Register(u"SHGame.Crosshair.SetWorldPos", [&state](NativeCall& call) { PutCrosshairAt(call.machine, state, *call.self, call.Get<Vector>(0)); });
         machine.Register(u"SHGame.Crosshair.SetCrosshair", [](NativeCall& call) { ChooseCrosshair(call.machine, *call.self, call.Get<ScriptName>(0)); });
         machine.Register(u"SHGame.Crosshair.SetScreenPos", [](NativeCall& call) { Set(call.machine, *call.self, u"CrossLocation", call.Get<std::array<float, 2>>(0)); });   // 82AE4DE0

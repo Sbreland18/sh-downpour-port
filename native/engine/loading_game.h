@@ -22,6 +22,7 @@ namespace Native
     void LevelComes(ScriptMachine& m, EngineState& state, ScriptObject& level);
     void LevelGoes(ScriptMachine& m, EngineState& state, ScriptObject& level);
     void AllLevelsGo(ScriptMachine& m, EngineState& state);
+    void MapGoes(ScriptMachine& m, EngineState& state); // 82C58FE8 with event 50: another map is about to be loaded
     void ForgetThings(ScriptMachine& m, ScriptObject& saves); // function 320 of the registrator, 82C5ECD8: what is to be saved, or was read
     void ForgetSavedLevels(ScriptMachine& m, EngineState& state); // 82C655F8, 82C658F8: a chapter begins that knows nothing of the levels before
 

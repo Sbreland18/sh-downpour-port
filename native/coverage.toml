@@ -4714,3 +4714,41 @@ functions = [
     "824A9450", "8244BA60", "8244BC68", "825AB088", # whose shadow and light something has
     "8255CC30", "827982F8", "82798170", "8290F5B8", # four natives of scripts
 ]
+
+[[subsystem]]
+name = "The end of a world"
+state = "verified"
+# The first half of 825C2EB8, which loads a map. Not here: packages that are loaded with a kind of map (825C8290), services that never end.
+files = ["engine/world_loading.cpp", "engine/subsystems.cpp", "engine/actor_moves.cpp", "engine/components.cpp", "engine/meetings.cpp", "engine/sign_in.cpp"]
+test = "native_world_loading"
+functions = [
+    "82C5F1A0", "82C683A0", "82CBAA50", "82CBAA70", # who hears that the map changes
+    "82A07780", "82B66B88", "82A62B30", "82A36248", "82A075E0", "82A078C8", # the game ends
+    "825C63D0", "827A5850", "82762170",
+    "82C5F1C8", "823E3030", "82B16288", "82A75E00", "82C3B2A8", "82B95040", "82B53248", # who hears that every level goes
+    "8293B590", "82A51358", "82A514B0", "82AD5C30", "82AD5C88", "82A51ED8", "82A51FF8", # the engine's services
+    "825A9CF8", "826C6550", "825A8EB8", "82599B08", "82547F20",
+    "823E3AF0", "823E3BE0", # fog leaves the world
+]
+
+[[subsystem]]
+name = "Addresses of maps"
+state = "verified"
+files = ["engine/map_address.cpp"]
+test = "native_map_address"
+functions = ["8275CF48", "8275DC58", "8275DFA8", "8275E410", "8275CD10"]
+
+[[subsystem]]
+name = "What the file of a level says"
+state = "verified"
+files = ["engine/level_files.cpp"]
+test = "native_level_files"
+functions = ["825FEBB8", "826018A0", "82919A38", "82528830", "82528960", "82603018", "82603AA0", "8275CC80", "82448300", "82447E38", "82448728", "82463278"]
+
+[[subsystem]]
+name = "Stores of values for menus"
+state = "verified"
+# Not here: the store of what the game has (827CD3E8).
+files = ["engine/data_stores.cpp"]
+test = "native_world_loading"
+functions = ["827C88A0", "827C89E8", "827C8B78", "827C8D80", "827C4690", "827C5030", "827CA400", "827CA468", "82535578", "825356B0", "82535768", "825357E0", "8253BF18", "827D5B38", "8253BF90"]

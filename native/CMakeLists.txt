@@ -17,7 +17,7 @@ add_library(DownpourNative STATIC
     engine/menu_water.cpp
     engine/police_cars.cpp
     engine/begin_play.cpp
-    engine/level_streaming.cpp
+    engine/level_streaming.cpp engine/level_files.cpp engine/map_address.cpp engine/data_stores.cpp engine/subsystems.cpp engine/world_loading.cpp
     engine/films.cpp
     engine/input_rules.cpp
     engine/input_sets.cpp
@@ -353,6 +353,16 @@ add_executable(NativeStreamingTest engine/streaming_test.cpp)
 target_link_libraries(NativeStreamingTest PRIVATE DownpourNative)
 add_test(NAME native_streaming COMMAND NativeStreamingTest)
 set_tests_properties(native_streaming PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(NativeWorldLoadingTest engine/world_loading_test.cpp)
+target_link_libraries(NativeWorldLoadingTest PRIVATE DownpourNative)
+add_test(NAME native_world_loading COMMAND NativeWorldLoadingTest)
+set_tests_properties(native_world_loading PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(NativeLevelFilesTest engine/level_files_test.cpp)
+target_link_libraries(NativeLevelFilesTest PRIVATE DownpourNative)
+add_test(NAME native_level_files COMMAND NativeLevelFilesTest)
+add_executable(NativeMapAddressTest engine/map_address_test.cpp)
+target_link_libraries(NativeMapAddressTest PRIVATE DownpourNative)
+add_test(NAME native_map_address COMMAND NativeMapAddressTest)
 add_executable(NativeSlidesTest engine/slides_test.cpp)
 target_link_libraries(NativeSlidesTest PRIVATE DownpourNative)
 add_test(NAME native_slides COMMAND NativeSlidesTest)

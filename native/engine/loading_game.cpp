@@ -466,4 +466,15 @@ namespace Native
         else
             saved.sign_is_there = false;
     }
+
+    void MapGoes(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject* const manager = SaveManager(m, state);
+        if (!manager)
+            return;
+        ScriptObject& saves = Needed(m.Use(state.saves));
+        ForgetGone(m, saves), ForgetThings(m, saves);
+        if (!state.saved.sign_is_there && Folded(state.saved.next_map) != u"shmenu")
+            BeginAnew(m, state, *manager);
+    }
 }

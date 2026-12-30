@@ -57,9 +57,10 @@ namespace Native
             Water,    // whose surface has waves
             Sprite,   // a flat picture that always turns to who looks
             Ground,   // a part of a terrain
+            Haze,     // fog that fills a shape
         };
         // Whether the engine does nothing with it itself: it neither measures it nor puts it where others can meet it.
-        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark || kind == Kind::Grades || kind == Kind::View; }
+        bool OnlyKnown(Kind kind) { return kind == Kind::Plain || kind == Kind::Lights || kind == Kind::Light || kind == Kind::Fog || kind == Kind::Sound || kind == Kind::Mark || kind == Kind::Grades || kind == Kind::View || kind == Kind::Haze; }
         Kind KindOf(ScriptMachine& m, ScriptObject& c)
         {
             if (Is(m, c, u"Engine.CylinderComponent"))
@@ -101,6 +102,8 @@ namespace Native
                 return Kind::Grades;
             if (IsExactly(m, c, u"Engine.SceneCaptureDepthComponent"))
                 return Kind::View;
+            if (IsExactly(m, c, u"Engine.FogVolumeConstantDensityComponent"))
+                return Kind::Haze;
             if (IsExactly(m, c, u"Engine.HeightFogComponent"))
                 return Kind::Fog;
             if (IsExactly(m, c, u"Engine.AudioComponent") || IsExactly(m, c, u"SHGame.SHAudioComponent")) // whose own work each frame is another
@@ -673,6 +676,25 @@ namespace Native
         }
 
         // Function 292: 8244A420, 82746120, 824ABB40
+        // 823E3AF0, 823E3BE0, 823E3E18, 823E3F38: the meshes whose shape the fog has know it
+        void FillShapes(ScriptMachine& m, ScriptObject& fog, ScriptObject* with)
+        {
+            ScriptObject* const owner = OwnerOf(m, fog);
+            if (!owner || !Is(m, *owner, u"Engine.FogVolumeDensityInfo"))
+                throw ScriptError("fog in a shape that belongs to something else");
+            if (ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, *owner, u"AutomaticMeshComponent")))
+                Field<ScriptObject*>(m, *mesh, u"FogVolumeComponent") = with;
+            const ScriptArray& others = Field<ScriptArray>(m, fog, u"FogVolumeActors");
+            for (int32_t i = 0; i < others.count; i++)
+                if (ScriptObject* const other = m.Use(reinterpret_cast<ScriptObject**>(others.data)[i]))
+                {
+                    const ScriptArray& parts = Field<ScriptArray>(m, *other, u"Components");
+                    for (int32_t k = 0; k < parts.count; k++)
+                        if (ScriptObject* const part = m.Use(reinterpret_cast<ScriptObject**>(parts.data)[k]); part && Is(m, *part, u"Engine.PrimitiveComponent"))
+                            Field<ScriptObject*>(m, *part, u"FogVolumeComponent") = with;
+                }
+        }
+
         void Enter(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
             ScriptObject* owner = OwnerOf(m, c);
@@ -693,6 +715,8 @@ namespace Native
                     ShowView(m, state, c);
                 if (kind == Kind::Lights)
                     EnterSurroundings(m, state, c);
+                if (kind == Kind::Haze && Field<bool>(m, c, u"bEnabled"))
+                    throw NotWritten("fog that fills a shape"); // 823E3E18 paints the mesh with it
                 return;
             }
             if (kind == Kind::Mesh)
@@ -813,6 +837,8 @@ namespace Native
                 LeaveLight(m, state, c);
             if (kind == Kind::Lights)
                 LeaveSurroundings(m, state, c);
+            if (kind == Kind::Haze)
+                FillShapes(m, c, nullptr);
         }
 
         // 82707AC0
@@ -834,6 +860,8 @@ namespace Native
         // Functions 288 and 296 (824ABC68): it is somewhere else now.
         void Move(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
+            if (kind == Kind::Haze) // 823E3F38
+                FillShapes(m, c, Field<bool>(m, c, u"bEnabled") ? &c : nullptr);
             if (!Field<bool>(m, c, u"bAttached"))
                 return;
             if (kind == Kind::Light)
