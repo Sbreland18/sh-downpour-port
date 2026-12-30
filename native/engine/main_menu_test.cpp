@@ -143,7 +143,7 @@ namespace
                { "FSCommand", "one: Film whole: Level text: Command Values", "flag: ReturnValue" } });
         With(m, build, words, "GuiClient", t.anything, "", { { "CloseScreen", "", "" }, { "ForceCloseScreen", "", "" }, { "TargetWidth", "", "whole: ReturnValue" }, { "TargetHeight", "", "whole: ReturnValue" }, { "Translate", "text: Word", "text: ReturnValue" } });
         // Hears what a manager or a screen tells
-        With(m, build, words, "Listener", t.anything, "", { { "Captures", "flag: Yes one: Who", "" }, { "Disables", "flag: Yes", "" }, { "Closing", "one: Who", "" } });
+        With(m, build, words, "Listener", t.anything, "", { { "Captures", "flag: Yes one: Who", "" }, { "Disables", "flag: Yes", "" }, { "Closing", "one: Who", "" }, { "Event", "name: What", "" } });
         return m.Finish();
     }
 
@@ -157,7 +157,7 @@ namespace
         const auto cls = [&](const char* name, int32_t parent, const std::string& members) { return t.Class(name, parent ? parent : t.anything, words(members)); };
         // What a player has
         words.Structure("GameStat", "byte: Type whole: Int real: Float text: String"), cls("GameStats", 0, "names: Keys list-GameStat: Values flag: bSuspended");
-        cls("SHGameInfo", m.Import("OurGameGFx", "OurGFxGameInfo"), "one: HUD GameStats things: CleanRequesters byte: SHAdventureDifficulty SHGameDifficulty flag: bConfigChanged delegates: ConfigChangedDelegates");
+        With(m, build, words, "SHGameInfo", m.Import("OurGameGFx", "OurGFxGameInfo"), "one: HUD GameStats things: CleanRequesters byte: SHAdventureDifficulty SHGameDifficulty flag: bConfigChanged delegates: ConfigChangedDelegates", { { "CallConfigChangedDelegates", "", "" } });
         words.Structure("SettingsData", "byte: Type whole: Value1 Value2"), words.Structure("SettingsProperty", "whole: PropertyId SettingsData: Data"), words.Structure("OnlineProfileSetting", "byte: Owner SettingsProperty: ProfileSetting");
         words.Structure("SettingsPropertyPropertyMetaData", "whole: Id name: Name byte: MappingType"), cls("Profile", 0, "list-SettingsPropertyPropertyMetaData: ProfileMappings list-OnlineProfileSetting: ProfileSettings delegate: __NotifySettingValueUpdated__Delegate");
         words.Structure("CloudInfo", "name: Name real: UpdateTime byte: State flag: bVisible real: Intensity TransitionTime Two: TopLeft BottomRight");
@@ -182,7 +182,8 @@ namespace
         With(m, build, words, "GuiClient_Frontend", client,
              "list-Page: Screens name: GotoMainMenuTitleID GotoMainMenuTextID LoadGameSaveTitleID LoadGameSaveTextID LoadPreviousGameSaveTitleID LoadPreviousGameSaveTextID DeleteGameSaveTitleID DeleteGameSaveTextID UsingAutoSaveTitleID UsingAutoSaveTextID "
              "flag: bCaptureInput bPendingCaptureInput Pending: PendingHide PendingShow things: Stack Pool",
-             { does("Clean"), file("ShowScreen"), does("HideScreen"), { "GetPreviousScreen", "", "text: ReturnValue" }, takes("SetSubtitlesEnabled"), { "SetInvertAxis", "whole: X Y", "" }, asks("LoadSettings"), asks("GetGameDifficulties"), asks("CollectSaves"),
+             { { "SetDifficulties", "whole: Fights Puzzles", "" }, { "SetDisplaySettings", "real: Gamma", "" }, takes("SetThreeDeeMode"), { "SetEyeSeparation", "real: Width", "" }, asks("GetAdventureDifficulties"), file("FireKismetEvent"),
+               { "IsInCinematicMode", "", "flag: ReturnValue" }, { "CanOpenDebugConsoleEventUI", "", "flag: ReturnValue" }, does("Clean"), file("ShowScreen"), does("HideScreen"), { "GetPreviousScreen", "", "text: ReturnValue" }, takes("SetSubtitlesEnabled"), { "SetInvertAxis", "whole: X Y", "" }, asks("LoadSettings"), asks("GetGameDifficulties"), asks("CollectSaves"),
                asks("CollectGameStats"), asks("CollectMapList"), { "CollectItems", "whole: Question text: Kind", "" }, asks("CanContinueGame"), asks("GetLanguages"), asks("GetDateTimeFormating"), { "GetActionInfo", "text: Name", "text: ReturnValue" },
                { "GotoMainMenu", "flag: Force", "" }, takes("GotoMainMenuCallback"), file("CreateNewGame"), takes("CreateNewGameCallback"), file("LoadGame"), takes("LoadGameCallback"), file("DeleteSave"), takes("DeleteSaveCallback"), does("ContinueGame"), does("QuickSave"),
                does("QuickLoad"), { "AllowAllGamepads", "flag: Yes", "" }, does("AllowAssignGamepad"), takes("DisplayImage"), takes("SetLanguage") });
@@ -242,6 +243,7 @@ int main()
         const auto plain = [](const Text& t) { std::string out; for (const char16_t c : t) out += char(c); return out; };
         const auto was = [&](const char* what) { return std::erase(done, what) > 0; };
         bool signed_in = true;
+        m.Register(u"SHGame.SHGameInfo.CallConfigChangedDelegates", [&](NativeCall&) { done.push_back("settings"); });
         m.Register(u"SHGame.SHPlayerController.ClientStopForceFeedbackWaveform", [&](NativeCall&) { done.push_back("still"); });
         m.Register(u"OurGameOnlineSubsystem.OurSignInManager.IsPlayerSignedIn", [&](NativeCall& c) { c.Return(signed_in && c.Get<int32_t>(0) == 0); });
         state.saved.go_to = [&](const Text& to) { done.push_back("go to " + plain(to)); };
@@ -256,11 +258,11 @@ int main()
         Steps::Append(m, engine, u"GamePlayers", &local), in(engine, u"GameViewport") = in(local, u"ViewportClient") = &window, in(window, u"GuiManager") = &manager, in(manager, u"LocalPlayer") = &local, in(local, u"Actor") = &controller;
         in(info, u"Game") = &game, in(info, u"ControllerList") = &controller, in(controller, u"Player") = &local, in(controller, u"OnScreenTextManager") = &clouds, in(controller, u"PlayerInput") = &input, in(controller, u"ProfileSettings") = &profile;
         in(game, u"GameStats") = &numbers, in(saver, u"Savelist") = &saves;
-        for (const Setting one : { Setting::Subtitles, Setting::InvertX, Setting::InvertY, Setting::Tips, Setting::Pictures })
+        for (const Setting one : { Setting::Subtitles, Setting::InvertX, Setting::InvertY, Setting::Tips, Setting::Pictures, Setting::Difficulty, Setting::PuzzleDifficulty, Setting::ScreenWasSet, Setting::Depth, Setting::Gamma, Setting::EyeSeparation })
         {
             add(profile, u"ProfileMappings").Get<int32_t>(u"Id") = int32_t(one);
             const Members its = add(profile, u"ProfileSettings").Inside(u"ProfileSetting");
-            its.Get<int32_t>(u"PropertyId") = int32_t(one), its.Inside(u"Data").Get<uint8_t>(u"Type") = 1; // a whole number
+            its.Get<int32_t>(u"PropertyId") = int32_t(one), its.Inside(u"Data").Get<uint8_t>(u"Type") = one == Setting::Gamma || one == Setting::EyeSeparation ? 5 : 1; // a real number or a whole one
         }
         const std::vector<uint8_t> bytes = TestFilm::File(TestFilm::PlaceNew(1, 0, "none", 0, 0));
         for (ScriptObject* const one : { &file, &other_file })
@@ -312,11 +314,42 @@ int main()
             TickMenuPages(m, state, client, 0.3f);
         Expect(in(screen, u"Movie") == main_page && Ask<Text>(m, client, u"GetPreviousScreen").empty(), "and back");
 
+        // The level hears of pages that come after some others
+        ScriptObject& listener = make(u"OurGameGFx.Listener", u"Listener");
+        m.Register(u"OurGameGFx.Listener.Event", [&](NativeCall& c) { done.push_back("event " + plain(world.Names().Text(c.Get<ScriptName>(0)))); });
+        Field<ScriptDelegate>(m, screen, u"__NotifyFireEvent__Delegate") = { &listener, name(u"Event") };
+        Ask<int>(m, client, u"FireKismetEvent", Text(u"Bell"));
+        Expect(was("event Bell"), "a film tells the level's script something");
+        {
+            const Members second = InList(m, client, u"Screens", Field<ScriptArray>(m, client, u"Screens"), 1);
+            InsertInArray(second.ElementOf(u"KismetEventConditions"), second.Get<ScriptArray>(u"KismetEventConditions"), 0, 1), *reinterpret_cast<ScriptName*>(second.Get<ScriptArray>(u"KismetEventConditions").data) = name(u"main");
+        }
+        Ask<int>(m, client, u"ShowScreen", Text(u"options"));
+        for (int i = 0; i < 3; i++)
+            TickMenuPages(m, state, client, 0.3f);
+        Expect(was("event options"), "and hears of a page that comes after another");
+        Ask<int>(m, client, u"HideScreen");
+        for (int i = 0; i < 3; i++)
+            TickMenuPages(m, state, client, 0.3f);
+        Expect(in(screen, u"Movie") == main_page && done.empty(), "but not of all of them");
+
         // ---- Settings ----
         Ask<int>(m, client, u"SetSubtitlesEnabled", 5), Ask<int>(m, client, u"SetInvertAxis", 0, 1);
         Expect(PlayerSetting(m, state, int32_t(Setting::Subtitles)) == 1 && PlayerSetting(m, state, int32_t(Setting::InvertY)) == 1 && PlayerSetting(m, state, int32_t(Setting::InvertX)) == 0, "settings are kept for the player");
         state.language = u"INT", Ask<int>(m, client, u"LoadSettings", 3);
         Expect(told.back().starts_with(u"respond 3 language=INT|") && told.back().find(u"invert_look_x=false|invert_look_y=true|subtitles=true|tips=false|") != Text::npos, "and the menu shows them");
+        Ask<int>(m, client, u"SetDifficulties", 2, 1), Ask<int>(m, client, u"SetDisplaySettings", 1.5f), Ask<int>(m, client, u"SetThreeDeeMode", 1), Ask<int>(m, client, u"SetEyeSeparation", 0.25f);
+        Expect(Field<uint8_t>(m, game, u"SHGameDifficulty") == 2 && Field<uint8_t>(m, game, u"SHAdventureDifficulty") == 1 && state.gamma == 1.5f && PlayerSetting(m, state, int32_t(Setting::ScreenWasSet)) == 1, "difficulty and brightness");
+        Ask<int>(m, client, u"LoadSettings", 3);
+        Expect(told.back().find(u"display_initialized=true|gamma=1.500000|adv_difficulty=1|game_difficulty=2|") != Text::npos && told.back().find(u"|threedee=true|eyeseparation=0.250000|") != Text::npos, "are shown as well");
+        Ask<int>(m, client, u"SetThreeDeeMode", 0);
+        Expect(!PlayerSetting(m, state, int32_t(Setting::Depth)), "depth goes off again"), done.clear();
+        yes(controller, u"bCinematicMode") = true;
+        const bool film_runs = Ask<bool>(m, client, u"IsInCinematicMode");
+        yes(controller, u"bCinematicMode") = false;
+        Expect(film_runs && !Ask<bool>(m, client, u"IsInCinematicMode") && !Ask<bool>(m, client, u"CanOpenDebugConsoleEventUI"), "whether the game shows a film");
+        Ask<int>(m, client, u"GetAdventureDifficulties", 4);
+        Expect(heard(u"respond 4 ?INT?menu.new_game.adv_difficulty.easy? ?INT?menu.new_game.adv_difficulty.normal? ?INT?menu.new_game.adv_difficulty.hard?"), "how hard puzzles can be");
         Ask<int>(m, client, u"GetGameDifficulties", 4);
         Expect(heard(u"respond 4 ?INT?menu.new_game.act_difficulty.easy? ?INT?menu.new_game.act_difficulty.normal? ?INT?menu.new_game.act_difficulty.hard?"), "how hard it can be");
 
@@ -410,6 +443,19 @@ int main()
         Expect(plain_one && m.NameOf(plain_one) == u"a_text_2" && count(*plain_one, u"Actions") == 1, "without a title, with the usual buttons");
         ScriptObject* const bare = Ask<ScriptObject*>(m, asker, u"Show", boxes, name(u"a.title"), ScriptName{}, false, nobody);
         Expect(bare && !count(*bare, u"Actions"), "or without any");
+        {
+            const ScriptFunction& f = *m.FindFunction(asker, name(u"ShowCustomActions"));
+            alignas(16) std::byte block[128]{}, result[16]{};
+            *reinterpret_cast<ScriptObject**>(block + f.parameters.at(0)->offset) = boxes, *reinterpret_cast<ScriptName*>(block + f.parameters.at(1)->offset) = name(u"own.title");
+            ScriptArray& buttons = *reinterpret_cast<ScriptArray*>(block + f.parameters.at(3)->offset);
+            InsertInArray(*f.parameters[3]->element, buttons, 0, 2), reinterpret_cast<int32_t*>(buttons.data)[0] = 1, reinterpret_cast<int32_t*>(buttons.data)[1] = 0;
+            m.Call(asker, f, block, result);
+            for (const ObjectVariable* const v : f.parameters)
+                DestroyValue(*v, block + v->offset);
+            ScriptObject* const own = *reinterpret_cast<ScriptObject**>(result);
+            Expect(own && count(*own, u"Actions") == 2 && reinterpret_cast<const int32_t*>(Field<ScriptArray>(m, *own, u"Actions").data)[0] == 1, "or with buttons of its own");
+            Ask<int>(m, *own, u"SetResult", Text(u"action_1"));
+        }
         Ask<int>(m, *bare, u"PostAdvance", 0.1f);
         const bool there = yes(*bare, u"bMovieIsOpen");
         Ask<int>(m, *bare, u"CloseAsync"), Ask<int>(m, *bare, u"PostAdvance", 0.1f);
@@ -434,7 +480,7 @@ int main()
         ScriptObject& viewer_kind = defaults(u"SHGame.GalleryViewer");
         in(viewer_kind, u"MovieInfo") = &file, Steps::Append(m, file, u"UserReferences", &file), Steps::Append(m, file, u"UserReferences", &other_file);
         Ask<int>(m, client, u"DisplayImage", 1);
-        ScriptObject* const viewer = dialog(u"None_5");
+        ScriptObject* const viewer = dialog(u"None_6");
         Expect(viewer != nullptr, "a picture of the gallery");
         Ask<int>(m, *viewer, u"GetData", 3);
         Expect(told.back().starts_with(u"respond 3 image=") && told.back().find(u"options|actions=[]|") != Text::npos, "the film finds it by its name"), CloseMovie(m, state, *viewer, true);
@@ -494,6 +540,9 @@ int main()
 
         CleanMenuPages(m, state, client);
         Expect(!count(client, u"Pool") && !yes(input, u"bIgnoreInput") && !films.Of(main_page), "its pages go with the menu");
+        place.Get<uint8_t>(u"PendingState") = uint8_t(ScreenState::Open);
+        Ask<int>(m, client, u"HideScreen");
+        Expect(place.Get<uint8_t>(u"PendingState") != uint8_t(ScreenState::Open), "going back from the last page closes it");
         world.UseSettings(nullptr);
     }
     catch (const std::exception& e)

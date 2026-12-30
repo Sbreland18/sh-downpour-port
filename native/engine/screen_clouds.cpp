@@ -45,8 +45,8 @@ namespace Native
 
         void TakeOut(ScriptMachine& m, EngineState& state, ScriptObject& clouds, ScriptObject* cloud)
         {
-            if (cloud && (Is(m, *cloud, u"SHGame.PreUICloudComponent") || Is(m, *cloud, u"SHGame.ViewportCloudComponent")))
-                std::erase(state.drawn_before_interface, cloud); // 82C6C638
+            if (cloud)
+                std::erase(Is(m, *cloud, u"SHGame.ViewportCloudComponent") ? state.drawn_in_view : state.drawn_before_interface, cloud); // 82C6C638, 82C6C2A8
             ScriptArray& all = Field<ScriptArray>(m, clouds, u"CloudComponents"); // 826E7DC8
             for (int32_t i = all.count; i-- > 0;)
                 if (At(all, i) == cloud)
@@ -116,10 +116,10 @@ namespace Native
         actual.Get<Vector>(u"Position") = middle, first = false;
     }
 
-    void AddCloud(ScriptMachine& m, EngineState& state, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to)
+    ScriptObject* AddCloud(ScriptMachine& m, EngineState& state, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to, const char16_t* kind)
     {
         if (name == ScriptName{})
-            return;
+            return nullptr;
         ScriptArray& all = Field<ScriptArray>(m, clouds, u"Clouds");
         for (int32_t i = 0; i < all.count; i++)
             if (InList(m, clouds, u"Clouds", all, i).Get<ScriptName>(u"Name") == name)
@@ -128,11 +128,12 @@ namespace Native
                 RemoveFromArray(ElementOf(m, clouds, u"Clouds"), all, i, 1);
                 break;
             }
-        const DefinitionId cls = m.Program().Find(u"SHGame.PreUICloudComponent");
+        const DefinitionId cls = m.Program().Find(kind);
         const std::u16string text = m.World().Names().Text(name);
         ScriptObject* const cloud = m.MakeObject(cls, &clouds, text, nullptr); // in the place of an earlier one
-        if (std::find(state.drawn_before_interface.begin(), state.drawn_before_interface.end(), cloud) == state.drawn_before_interface.end())
-            state.drawn_before_interface.push_back(cloud); // 82C6C5C0
+        std::vector<ScriptObject*>& drawn = Is(m, *cloud, u"SHGame.ViewportCloudComponent") ? state.drawn_in_view : state.drawn_before_interface;
+        if (std::find(drawn.begin(), drawn.end(), cloud) == drawn.end())
+            drawn.push_back(cloud); // 82C6C5C0, 82C6C230
         Append(m, clouds, u"CloudComponents", cloud);
         // Function 340, 82C3FD20
         const auto data = [&](const char16_t* which) { return Members(m, *VariableOf(m, *cloud->type, which).structure, cloud->data + VariableOf(m, *cloud->type, which).offset); };
@@ -147,6 +148,7 @@ namespace Native
         const Members info = InList(m, clouds, u"Clouds", all, all.count - 1);
         info.Get<ScriptName>(u"Name") = name, info.Get<CloudPlace>(u"TopLeft") = from, info.Get<CloudPlace>(u"BottomRight") = to, info.Get<uint8_t>(u"State") = 0, info.Get<bool>(u"bVisible") = true;
         Show(m, state, clouds, info, 0.0f);
+        return cloud;
     }
 
     bool ChangeCloud(ScriptMachine& m, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to, float strength, float time)
@@ -267,12 +269,10 @@ namespace Native
             Clean(call.machine, state, *call.self);
             ForgetToClean(call.machine, state, *call.self);
         });
-        const auto tick = [&state](NativeCall& call) {
-            TickClouds(call.machine, state, *call.self, call.Get<float>(0));
-            if (Is(call.machine, *call.self, u"SHGame.OnScreenTextManager") && Field<ScriptArray>(call.machine, *call.self, u"ActiveTexts").count) // 82AEDAF0
-                throw NotWritten("texts over the screen that change");
-        };
-        for (const char16_t* name : { u"SHGame.CloudManager.Tick", u"SHGame.OnScreenTextManager.Tick" })
-            machine.Register(name, tick);
+        machine.Register(u"SHGame.CloudManager.Tick", [&state](NativeCall& call) {
+            ScriptObject& clouds = *call.self;
+            Is(call.machine, clouds, u"SHGame.OnScreenTextManager") ? TickTexts(call.machine, state, clouds, call.Get<float>(0)) : TickClouds(call.machine, state, clouds, call.Get<float>(0));
+        });
+        RegisterScreenTexts(machine, state);
     }
 }

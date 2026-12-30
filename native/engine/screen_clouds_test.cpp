@@ -51,7 +51,7 @@ namespace
         words.Structure("CloudInfo", "name: Name real: UpdateTime byte: State flag: bVisible real: Intensity TransitionTime Two: TopLeft BottomRight"), words.Structure("CloudData", "Vector: Position Scale real: Intensity Interp TTime");
         const int32_t clouds = With(m, build, words, "CloudManager", t.anything, "list-CloudInfo: Clouds things: CloudComponents real: DefaultTransitionTime",
                                     { { "Initialize", "", "" }, { "Clean", "", "" }, { "ForceCleanAndUnregister", "", "" }, { "Tick", "real: Seconds", "" } });
-        words.Structure("ActiveText", "one: Effect"), With(m, build, words, "OnScreenTextManager", clouds, "list-ActiveText: ActiveTexts", { { "Tick", "real: Seconds", "" } });
+        words.Structure("ActiveText", "one: Effect Cloud name: CommonName flag: DestroyableAfterEffect"), With(m, build, words, "OnScreenTextManager", clouds, "list-ActiveText: ActiveTexts", { { "Tick", "real: Seconds", "" } });
         const int32_t cloud = t.Class("CloudComponent", t.anything, words("flag: bInterpolationFinished bVisible bFirstInit real: PlaneSizeCoefficient TransitionTime StartTime CloudData: DesiredState CurrentState ActualData Vector: MoveVector LastMoveVector ActScale LastScale"));
         t.Class("PreUICloudComponent", cloud, {}), t.Class("ViewportCloudComponent", cloud, {}), t.Class("SHGameInfo", m.Import("Engine", "Actor"), words("delegates: CleanRequesters"));
         return m.Finish();
@@ -143,14 +143,14 @@ int main()
         {
             ScriptObject &fog = puts(u"SHGame.PreUICloudComponent", u"Fog", 1, 1), &smoke = puts(u"SHGame.CloudComponent", u"Smoke", 1, 0), &blood = puts(u"SHGame.ViewportCloudComponent", u"Blood", 3, 0);
             about(1).Get<bool>(u"bVisible") = false, about(1).Get<float>(u"TransitionTime") = 0;
-            state.drawn_before_interface = { &fog, &blood, &info };
+            state.drawn_before_interface = { &fog, &info }, state.drawn_in_view = { &blood };
             run(clouds, u"Tick", 0.5f);
             Expect(about(0).Get<uint8_t>(u"State") == 1 && strength(fog) == 0, "a cloud waits for its time");
             Expect(about(1).Get<uint8_t>(u"State") == 2 && strength(smoke) == 0 && real(smoke, u"TransitionTime") == 0.5f && real(smoke, u"PlaneSizeCoefficient") == 1.5f, "one that is not to be seen goes away in the usual time");
             Expect(count(clouds, u"Clouds") == 3, "one that leaves fades first");
             Field<bool>(machine, blood, u"bInterpolationFinished") = true, run(clouds, u"Tick", 0.5f);
             Expect(about(0).Get<uint8_t>(u"State") == 2 && strength(fog) == 0.75f && real(fog, u"TransitionTime") == 2 && same(part(fog, u"DesiredState").Get<Vector>(u"Position"), { 4, 2, 0 }), "then it comes");
-            Expect(count(clouds, u"Clouds") == 2 && count(clouds, u"CloudComponents") == 2 && state.drawn_before_interface == std::vector<ScriptObject*>{ &fog, &info }, "one that has left is drawn no more");
+            Expect(count(clouds, u"Clouds") == 2 && count(clouds, u"CloudComponents") == 2 && state.drawn_before_interface == std::vector<ScriptObject*>{ &fog, &info } && state.drawn_in_view.empty(), "one that has left is drawn no more");
             const int32_t lost = adds(u"Clouds");
             about(lost).Get<ScriptName>(u"Name") = machine.NameFrom(u"Lost"), about(lost).Get<uint8_t>(u"State") = 1, run(clouds, u"Tick", 1);
             Expect(about(lost).Get<uint8_t>(u"State") == 2, "a cloud without a picture is asked for all the same");
@@ -198,10 +198,10 @@ int main()
         }
 
         ScriptObject& texts = make(u"SHGame.OnScreenTextManager");
-        run(texts, u"Tick", 1);
+        run(texts, u"Tick", 1); // the rest is in level_films_test.cpp
         ScriptArray& active = Field<ScriptArray>(machine, texts, u"ActiveTexts");
         InsertInArray(ElementOf(machine, texts, u"ActiveTexts"), active, 0, 1);
-        Expect(throws([&] { run(texts, u"Tick", 1); }, "texts over the screen"), "texts that change are not written yet");
+        Expect(throws([&] { run(texts, u"Tick", 1); }, "without an effect"), "a text has an effect");
     }
     catch (const std::exception& e)
     {

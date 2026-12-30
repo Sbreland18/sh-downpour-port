@@ -484,6 +484,16 @@ namespace
 {
     std::vector<uint32_t>* g_notices = nullptr; // what the film of the notices was to show, as its kind of layout, instead of being shown
 }
+namespace
+{
+    std::vector<std::string> g_painted; // what the renderer was to do with pictures for texts over the screen
+}
+PPC_FUNC(sub_82C40B28) { g_painted.push_back(std::format("clear {:x}", PPC_LOAD_U32(ctx.r3.u32 + 4))); }
+PPC_FUNC(sub_82C41078)
+{
+    const auto number = [&](uint32_t at) { return std::bit_cast<float>(PPC_LOAD_U32(ctx.r3.u32 + at)); };
+    g_painted.push_back(std::format("blur {:x} to {:x} {:a} {:a} {:a}", PPC_LOAD_U32(ctx.r3.u32 + 4), PPC_LOAD_U32(ctx.r3.u32 + 8), number(12), number(16), number(20)));
+}
 extern "C" void __imp__sub_82AE2D00(PPCContext& ctx, uint8_t* base);
 PPC_FUNC(sub_82AE2D00) // function 292 of the notices
 {
@@ -734,7 +744,7 @@ namespace
             if ((m_only.empty() || m_only == "puzzles") && mine())
                 RunPuzzles(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "clouds") && mine())
-                RunClouds(functions, compared, untested, wrong, runs, abandoned, missing);
+                RunClouds(functions, compared, untested, wrong, runs, abandoned, missing), RunTexts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "books") && mine())
                 RunBooks(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "press-films") && mine())
@@ -11184,6 +11194,15 @@ namespace
                 return who && Pick(4) == 0 ? Native::Field<ScriptObject*>(m_machine, *m_machine.Use(who), u"Controller") : who;
             };
             const auto list = [&](ScriptObject& o, const char16_t* name) -> ScriptArray& { return As<ScriptArray>(set(o, name, true)); };
+            const auto open_film = [&]() -> ScriptObject* { // the player of a film that is loaded
+                std::vector<ScriptObject*> all;
+                if (const auto films = InterfaceFilmsThere())
+                    for (const auto* const some : { &films->loaded, &films->on_textures })
+                        for (const auto& one : *some)
+                            if (one && one->owner)
+                                all.push_back(one->owner);
+                return all.empty() ? nullptr : all[Pick(uint32_t(all.size()))];
+            };
             const auto linked = [&](const char16_t* link) -> ScriptObject** { // the variable of an object that is linked there
                 const ScriptArray& links = Native::Field<ScriptArray>(m_machine, op, u"VariableLinks");
                 for (int32_t i = 0; i < links.count; i++)
@@ -11206,11 +11225,63 @@ namespace
                 if (ScriptObject** const owner = linked(u"Player Owner"); owner && Pick(3))
                     *owner = Native::Field<ScriptObject*>(m_machine, *Native::Steps::At(Native::Field<ScriptArray>(m_machine, *m_engine.engine, u"GamePlayers"), 0), u"Actor");
             }
+            if (step == "SeqAct_OnScreenText")
+            {
+                ScriptObject* const effect = Pick(10) ? m_world.Find(Pick(2) ? u"SHGame.Default__OnScreenHorizontalBlurTextEffect" : u"SHGame.Default__OnScreenHorizontalFadeTextEffect") : nullptr;
+                As<ScriptObject*>(set(op, u"MovieInfo")) = Pick(12) ? there(u"GFxUI.SwfMovie") : nullptr, As<ScriptObject*>(set(op, u"RenderTarget")) = there(u"Engine.TextureRenderTarget2D");
+                As<ScriptObject*>(set(op, u"Effect")) = effect, As<ScriptObject*>(set(op, u"Movie")) = nullptr;
+                float* const place = reinterpret_cast<float*>(set(op, u"ScreenPosition"));
+                for (int32_t i = 0; i < 4; i++)
+                    place[i] = float(Pick(20)) * 0.05f;
+                if (effect)
+                    for (const char16_t* const time : { u"FadeInDuration", u"TextDuration", u"FadeOutDuration" })
+                        As<float>(set(*effect, time)) = float(Pick(6)) * 0.02f;
+                const Native::ObjectVariable& groups = Native::VariableOf(m_machine, *op.type, u"Groups");
+                ScriptArray& all = list(op, u"Groups");
+                Native::ResizeArray(*groups.element, all, int32_t(Pick(3)));
+                for (int32_t i = 0; i < all.count; i++)
+                {
+                    const Native::Members one(m_machine, *groups.element->structure, all.data + size_t(i) * groups.element->element_size);
+                    one.Get<std::u16string>(u"m_Name") = Pick(4) ? u"effects" : u"Others", one.Get<int32_t>(u"m_ILinkFirst") = 2, one.Get<int32_t>(u"m_ILinksNum") = int32_t(Pick(4) != 0);
+                    one.Get<int32_t>(u"m_OLinkFirst") = 0, one.Get<int32_t>(u"m_OLinksNum") = int32_t(Pick(2));
+                }
+                if (effect)
+                    As<ScriptObject*>(set(*effect, u"MaterialInstanceTemplate")) = there(u"Engine.MaterialInstanceConstant");
+                if (Pick(2)) // one that is shown already
+                    As<ScriptObject*>(set(op, u"Movie")) = open_film();
+                if (ScriptObject* const clouds = there(u"SHGame.OnScreenTextManager"); clouds && effect && Pick(2))
+                {
+                    const Native::ObjectVariable& texts = Native::VariableOf(m_machine, *clouds->type, u"ActiveTexts");
+                    ScriptArray& shown = list(*clouds, u"ActiveTexts");
+                    Native::ResizeArray(*texts.element, shown, 1 + int32_t(Pick(3)));
+                    for (int32_t i = 0; i < shown.count; i++)
+                    {
+                        const Native::Members one(m_machine, *texts.element->structure, shown.data + size_t(i) * texts.element->element_size);
+                        one.Get<ScriptObject*>(u"Effect") = Pick(3) ? effect : nullptr, one.Get<Native::ScriptName>(u"CommonName") = m_machine.NameFrom(Pick(2) ? u"Tips" : u"Diary");
+                    }
+                }
+            }
+            if (step == "SeqAct_OpenGFxMovieWithLod")
+            {
+                static constexpr const char16_t* kPlayers[] = { u"GFxUI.GFxMovie", u"SHGame.SHMovie", u"OurGameGFx.OurGFxMovie" };
+                As<ScriptObject*>(set(op, u"MovieInfo")) = Pick(12) ? there(u"GFxUI.SwfMovie") : nullptr, As<ScriptObject*>(set(op, u"MoviePlayerClass")) = m_world.Find(kPlayers[Pick(3)]);
+                for (const char16_t* const texture : { u"RenderTargetLores", u"RenderTargetHires" })
+                    As<ScriptObject*>(set(op, texture)) = Pick(16) ? there(u"Engine.TextureRenderTarget2D") : nullptr;
+                As<ScriptObject*>(set(op, u"MaterialInstance")) = Pick(16) ? there(u"Engine.MaterialInstanceConstant") : nullptr;
+                if (Pick(2))
+                    As<Native::ScriptName>(set(op, u"BlendVariableName")) = m_machine.NameFrom(u"Opacity");
+                *reinterpret_cast<uint8_t*>(set(op, u"State")) = 0, *reinterpret_cast<uint8_t*>(set(op, u"RenderTextureMode")) = uint8_t(Pick(3)), *reinterpret_cast<uint8_t*>(set(op, u"TimingMode")) = uint8_t(Pick(2));
+                As<float>(set(op, u"BlendTime")) = Pick(3) ? float(Pick(20)) * 0.01f : 0.0f, As<float>(set(op, u"BlendDistance")) = Pick(4) ? float(Pick(4000)) : Pick(2) ? 1e9f : -1.0f;
+                As<float>(set(op, u"BlendValue")) = float(Pick(5)) * 0.25f;
+                for (int32_t i = 0; i < 2; i++)
+                    reinterpret_cast<ScriptObject**>(set(op, u"Players"))[i] = nullptr;
+                about([&] { return Pick(12) ? there(Pick(2) ? u"SHGame.SHPawn" : u"Engine.StaticMeshActor") : thing(); });
+            }
             if (step == "GFxAction_CloseMovie")
             {
                 if (ScriptObject** const film = linked(u"Movie Player"); film && Pick(8))
-                    if (const auto films = InterfaceFilmsThere(); films && !films->loaded.empty())
-                        *film = films->loaded[Pick(uint32_t(films->loaded.size()))]->owner;
+                    if (ScriptObject* const one = open_film())
+                        *film = one;
             }
             if (step == "SeqAct_SetRadioTracklist")
             {
@@ -13379,6 +13450,11 @@ namespace
                         std::byte* at = put(*op, inputs, true);
                         if (!exits.empty())
                             Native::ResizeArray(*inputs.element, As<ScriptArray>(at), 2);
+                        if (op->type->id == kind(u"SHGame.SeqAct_OnScreenText")) // to show, to end, and one for each effect
+                        {
+                            Native::ResizeArray(*inputs.element, As<ScriptArray>(at), 3);
+                            As<std::u16string>(member(inputs, at, 2, u"LinkDesc").second) = Pick(2) ? u"Default__OnScreenHorizontalBlurTextEffect" : u"default__onscreenhorizontalfadetexteffect";
+                        }
                         const uint32_t count = uint32_t(As<ScriptArray>(at).count);
                         for (uint32_t i = 0; i < count; i++)
                             As<bool>(member(inputs, at, int32_t(i), u"bHasImpulse").second) = Pick(4) == 0;
@@ -14595,12 +14671,12 @@ namespace
                 if (object->type && m_to_guest.contains(object) && m_to_guest.at(object) == at && m_program.IsA(object->type->id, type))
                     player = object, keys(64, m_engine.films->captured, "keys that it gets"), keys(68, m_engine.films->ignored, "keys that it leaves");
         }
-        std::vector<ScriptObject*> DrawnBeforeInterface()
+        std::vector<ScriptObject*> DrawnBeforeInterface(uint32_t list = 8) // or 32: with the scene
         {
             std::vector<ScriptObject*> all;
             if (const uint32_t drawers = Read32(0x837A931C)) // 823F0B78: lwz r3,-27876(r31)
-                for (uint32_t i = 0; i < Read32(drawers + 12); i++)
-                    all.push_back(NativeAt(Read32(Read32(drawers + 8) + 4 * i) - 416));
+                for (uint32_t i = 0; i < Read32(drawers + list + 4); i++)
+                    all.push_back(NativeAt(Read32(Read32(drawers + list) + 4 * i) - 416));
             return all;
         }
 
@@ -14617,7 +14693,7 @@ namespace
             m_engine.near_plane = std::bit_cast<float>(Read32(kNearPlane));
             m_engine.lamp_flicker = m_engine.flame_flicker = {}, m_engine.lamp_turn = {}, m_engine.lamp_was_on = false; // as in the memory files
             m_engine.console_menu_open = Read32(0x837ABC5C) != 0;
-            m_engine.drawn_before_interface = DrawnBeforeInterface();
+            m_engine.drawn_before_interface = DrawnBeforeInterface(), m_engine.drawn_in_view = DrawnBeforeInterface(32);
             m_engine.socket_effects.clear();
             for (const ScriptObject* const holder : SocketHolders())
                 if (auto effects = SocketEffectsOf(m_to_guest.at(holder)); !effects.empty())
@@ -14720,6 +14796,8 @@ namespace
                         if (const std::string theirs = shown_as(SocketEffectsOf(m_to_guest.at(holder))), ours = it == m_engine.socket_effects.end() ? "" : shown_as(it->second); theirs != ours)
                             differ(Plain(holder->path) + " at its points", theirs, ours);
                     }
+                if (DrawnBeforeInterface(32) != m_engine.drawn_in_view)
+                    differ_at("what is drawn with the scene");
                 if (DrawnBeforeInterface() != m_engine.drawn_before_interface)
                     differ_at("what is drawn before the interface");
                 if ((Read32(0x837ABC5C) != 0) != m_engine.console_menu_open)

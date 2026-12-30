@@ -193,9 +193,7 @@ namespace Native
         if (const uint8_t now = Field<uint8_t>(m, op, u"m_State"); now <= kFailed)
             FireNamed(m, op, now == kFinished ? u"Finish" : u"Failed");
         Forget(m, op), Field<ScriptObject*>(m, op, u"m_PawnClassToChangeTo") = nullptr;
-        if (Field<bool>(m, op, u"bAutoActivateOutputLinks")) // 826D4858
-            for (int32_t i = 0, outputs = Links(m, op, u"OutputLinks").count; i < outputs; i++)
-                Fire(Output(m, op, i));
+        FireAll(m, op);
         return true;
     }
 }

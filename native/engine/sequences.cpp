@@ -44,6 +44,23 @@ namespace Native
         Members Output(ScriptMachine& m, ScriptObject& op, int32_t i) { return Link(m, op, u"OutputLinks", i); }
         int32_t Outputs(ScriptMachine& m, ScriptObject& op) { return Links(m, op, u"OutputLinks").count; }
 
+        bool HasImpulseIn(ScriptMachine& m, ScriptObject& op, const std::u16string& group, const std::u16string& input)
+        {
+            const ScriptArray& groups = Field<ScriptArray>(m, op, u"Groups");
+            for (int32_t i = 0; i < groups.count; i++)
+            {
+                const Members one = InList(m, op, u"Groups", groups, i);
+                if (Folded(one.Get<std::u16string>(u"m_Name")) != Folded(group))
+                    continue;
+                const int32_t first = one.Get<int32_t>(u"m_ILinkFirst"), count = one.Get<int32_t>(u"m_ILinksNum");
+                for (int32_t k = first; k < first + count; k++)
+                    if (Folded(Input(m, op, k).Get<std::u16string>(u"LinkDesc")) == Folded(input))
+                        return HasImpulse(m, op, k);
+                return false;
+            }
+            return false;
+        }
+
         bool FireNamed(ScriptMachine& m, ScriptObject& op, const std::u16string& name)
         {
             for (int32_t i = 0; i < Outputs(m, op); i++)
@@ -926,13 +943,6 @@ namespace Native
             }
             default: return UpdateStep(m, state, op, own, seconds);
             }
-        }
-
-        void FireAll(ScriptMachine& m, ScriptObject& op) // 826D4858, if the step has not chosen itself
-        {
-            if (Field<bool>(m, op, u"bAutoActivateOutputLinks"))
-                for (int32_t i = 0; i < Outputs(m, op); i++)
-                    Fire(Output(m, op, i));
         }
 
         // Function 388

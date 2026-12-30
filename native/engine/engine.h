@@ -278,6 +278,9 @@ namespace Native
         struct Spot { float x, y, width, height; std::array<float, 4> colour; };
         // Paints the wounds of somebody anew: black, and on it these spots, added up. Without it nobody sees them.
         std::function<void(ScriptObject& picture, ScriptObject* spot, const std::vector<Spot>& spots)> paint_wounds;
+        // Makes a picture transparent; and draws one into another, smeared to its sides and darker there. Texts over the screen use them; without them these texts stay as they are.
+        std::function<void(ScriptObject& picture)> clear_picture;                                                                // 82C40B28
+        std::function<void(ScriptObject& from, ScriptObject& to, float blur, float scale, float darkening)> blur_picture;      // 82C41078
         bool healed = false; // whether the player of the next saved game that is loaded has all of their health, 0x837ABE7C
         std::shared_ptr<InterfaceFilms> films; // those of the interface (interface_films.h), once there are any
         std::function<void(ScriptObject& screen, float seconds)> show_notices; // function 292 of the notices, 82AE2D00: their film shows how they are now, seconds later
@@ -386,6 +389,7 @@ namespace Native
         };
         std::unordered_map<const ScriptObject*, std::vector<SocketEffect>> socket_effects;
         std::vector<ScriptObject*> drawn_before_interface; // the Core.Components that draw themselves on the screen under the interface's films. 837A931C + 8
+        std::vector<ScriptObject*> drawn_in_view;          // the others, which are drawn with the scene. 837A931C + 32
         std::vector<ScriptObject*> heard;  // the Engine.AudioComponents whose sounds are played at this moment
         bool lamp_was_on = false; // when a script switched the player's lamp off. 837CFC40
         int32_t search = 0; // counts how often animation trees were searched, so that a node knows whether it was looked at

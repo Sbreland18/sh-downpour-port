@@ -513,6 +513,12 @@ namespace Native
         MarkGone(m, player);
     }
 
+    void LoseFilm(ScriptMachine& m, EngineState& state, const ScriptObject& player)
+    {
+        if (const Film film = state.films ? state.films->Of(&player) : nullptr)
+            std::erase(state.films->loaded, film), Stop(m, state, film, true);
+    }
+
     void FocusFilms(ScriptMachine& m, EngineState& state)
     {
         InterfaceFilms& all = FilmsOf(state);
@@ -777,6 +783,7 @@ namespace Native
         {
         case 0x8298C7B0: OpenByStep(m, state, op); return true;
         case 0x8298CC80: CloseByStep(m, state, op); return true;
+        case 0x82AEE668: return ActivateFilmInLevel(m, state, op);
         default: return false;
         }
     }

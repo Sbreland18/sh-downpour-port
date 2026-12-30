@@ -74,6 +74,7 @@ namespace Native
 
     bool StartMovie(ScriptMachine& m, EngineState& state, ScriptObject& player, bool paused);  // 8298FB28, 829A62F0 and 82A38170, by the player's class; whether it runs
     void CloseMovie(ScriptMachine& m, EngineState& state, ScriptObject& player, bool unload);  // 82990068
+    void LoseFilm(ScriptMachine& m, EngineState& state, const ScriptObject& player);           // 8298F0D0: the player ends without having closed it
     void FocusFilms(ScriptMachine& m, EngineState& state);                                    // 829887D8: finds out anew who gets the keys
     void TickFilms(ScriptMachine& m, EngineState& state);                                     // 82985C68
     void PauseFilm(EngineState& state, ScriptObject& player, bool paused);                    // function 292
@@ -104,5 +105,8 @@ namespace Native
 
     // GFxAction_OpenMovie and _CloseMovie, by the original's functions
     bool ActivateFilmStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
+    bool ActivateFilmInLevel(ScriptMachine& m, EngineState& state, ScriptObject& op); // film_steps.cpp: OpenGFxMovieWithLod
+    bool UpdateFilmInLevel(ScriptMachine& m, EngineState& state, ScriptObject& op, float seconds); // whether it is over
+    void DeactivateFilmInLevel(ScriptMachine& m, EngineState& state, ScriptObject& op);
     void RegisterInterfaceFilms(ScriptMachine& machine, EngineState& state);
 }

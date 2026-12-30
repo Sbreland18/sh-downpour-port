@@ -4393,3 +4393,15 @@ functions = [
     "82AEB4A8", "82AEB638", "82AEB748", "82AEB760", "82AEE110", "82AEE1D0", "82AEE218", "82AEE268", "82AEE2A8", "82AEE3B0",
     "82AEE478", "82AEE488", "82B492B0", "82BFA458", "82BFA568", "82C3AD90",
 ]
+
+[[subsystem]]
+name = "Films in the level, and texts over the screen that a film paints"
+state = "verified"
+# Not counted: clearing and smearing the picture of a text (82C40B28, 82C41078), which the renderer will do; the comparison only checks that both ask for the same.
+files = ["engine/film_steps.cpp", "engine/screen_texts.cpp"]
+test = "native_level_films"
+functions = [
+    "8298F0D0", "82990068", "82AE5888", "82AE5910", "82AE5948", "82AE5CC0", "82AE5E98", "82AE5FB0", "82AEDAF0", "82AEDBB8",
+    "82AEDCC0", "82AEDD50", "82AEE668", "82AEE728", "82AEE798", "82AEE810", "82AEE8C0", "82AEEAB0", "82AEEC40", "82AEEEE8",
+    "82AF7358", "82C3FE68", "82C408F8", "82C40CC8", "82C41348", "82C41350", "82C41560", "82C6C230", "82C6C2A8",
+]

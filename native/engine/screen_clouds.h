@@ -9,7 +9,8 @@ namespace Native
 
     // The clouds of one manager, by their names; places are parts of the screen. A number below 0 stands for the usual one.
     using CloudPlace = std::array<float, 2>;
-    void AddCloud(ScriptMachine& m, EngineState& state, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to);                                    // 82AF7510
+    // 82AF7510: one that is drawn under the interface's films, or of another kind; null without a name
+    ScriptObject* AddCloud(ScriptMachine& m, EngineState& state, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to, const char16_t* kind = u"SHGame.PreUICloudComponent");
     bool ChangeCloud(ScriptMachine& m, ScriptObject& clouds, ScriptName name, const CloudPlace& from, const CloudPlace& to, float strength, float time); // 82AED298: whether it is there and does not leave
     void ReleaseCloud(ScriptMachine& m, const EngineState& state, ScriptObject& clouds, ScriptName name);                                                // 82AED220
     void ShowCloud(ScriptMachine& m, ScriptObject& clouds, ScriptName name, bool shown);                                                                 // 82AED358
@@ -22,6 +23,14 @@ namespace Native
     // Whether there is a game that calls the event Clean of `who` when it ends. 82A077F0
     bool AskToBeCleaned(ScriptMachine& m, const EngineState& state, ScriptObject& who);
     void ForgetToClean(ScriptMachine& m, const EngineState& state, const ScriptObject& who); // and that it no longer does
+
+    // ---- Texts, each with an effect (SHGame.OnScreenTextEffect) that lets it come and go: screen_texts.cpp ----
+    void AddText(ScriptMachine& m, EngineState& state, ScriptObject& clouds, ScriptName name, ScriptObject& effect, bool goes_by_itself); // 82AEDBB8
+    void RemoveText(ScriptMachine& m, const EngineState& state, ScriptObject& clouds, ScriptName name);                                  // 82AEDCC0
+    void RemoveText(ScriptMachine& m, const EngineState& state, ScriptObject& clouds, const ScriptObject& effect);                       // 82AEDD50
+    void TickTexts(ScriptMachine& m, EngineState& state, ScriptObject& clouds, float seconds);                                           // 82AEDAF0
+    bool ActivateTextStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);                                    // OnScreenText
+    void RegisterScreenTexts(ScriptMachine& machine, EngineState& state);
 
     void RegisterScreenClouds(ScriptMachine& machine, EngineState& state);
 }

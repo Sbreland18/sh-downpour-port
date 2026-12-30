@@ -31,6 +31,14 @@ namespace Native::Steps
         if (i >= 0 && i < Outputs(m, op))
             Fire(Output(m, op, i));
     }
+    // 82BFA568, 82BFA458: an impulse at the input of this name in one of the step's groups of links; case does not matter
+    bool HasImpulseIn(ScriptMachine& m, ScriptObject& op, const std::u16string& group, const std::u16string& input);
+    inline void FireAll(ScriptMachine& m, ScriptObject& op) // 826D4858: all outputs, if the step leaves that to the engine
+    {
+        if (Field<bool>(m, op, u"bAutoActivateOutputLinks"))
+            for (int32_t i = 0; i < Outputs(m, op); i++)
+                Fire(Output(m, op, i));
+    }
 
     // The first output of that name; whether there is one that is open. 826D4208
     bool FireNamed(ScriptMachine& m, ScriptObject& op, const std::u16string& name);

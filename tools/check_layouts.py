@@ -8,6 +8,7 @@ MEMORY is a file that the reference build wrote with --save-memory once the fron
 here, by a run of ten seconds without a window, and deleted afterwards. Exit 77 without game data.
 """
 import os, shutil, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_defaults
@@ -94,9 +95,12 @@ def compare(exe, game, memory, script_test=()):
     shares = SHARES if len(script_test) == 2 else 0
     scripts = [subprocess.Popen([*script_test, memory] + paths + content + ['--share', str(k), str(shares)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors='replace') for k in range(shares)]
-    values = check_defaults.compare(exe, paths, memory)
+    # All are listened to at once: one whose pipe is full waits, and would take that for a call that never returns.
+    with ThreadPoolExecutor(len(scripts) or 1) as listeners:
+        all_said = [listeners.submit(script.communicate) for script in scripts]
+        values = check_defaults.compare(exe, paths, memory)
     for k, script in enumerate(scripts):
-        said = script.communicate()[0]
+        said = all_said[k].result()[0]
         print(f'share {k + 1} of {shares}:', *(line for line in said.splitlines() if '[KERNEL]' not in line), sep='\n  ')
         if script.returncode:
             print(f'  failed: {script.returncode}')

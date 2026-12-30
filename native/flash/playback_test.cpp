@@ -129,6 +129,10 @@ int main()
             Expect(p.SetVariable(u"_root.one._rotation", 45) && Near(Number(p, u"_root.one._width"), 0.70710678 * 210) && Near(Number(p, u"_root.one._height"), 0.70710678 * 110), "turned, it is as wide as its lines are and not as its box would be");
             p.SetVariable(u"_root.one._rotation", 0), p.SetVariable(u"_root.one._width", 220), p.SetVariable(u"_root.one._alpha", 50), p.SetVariable(u"_root.one._visible", false);
             Expect(Near(Number(p, u"_root.one._xscale"), 200) && Near(Number(p, u"_root.one._yscale"), 100) && Near(Number(p, u"_root.one._alpha"), 50) && !p.Scripts().ToBool(Of(p, u"_root.one._visible")), "what scripts change");
+            p.SetVariable(u"_root.one._xscale", 50), p.SetVariable(u"_root.one._yscale", 300);
+            Expect(Near(Number(p, u"_root.one._width"), 55) && Near(Number(p, u"_root.one._height"), 300) && Near(Number(p, u"_root.one._yscale"), 300), "how large it is, in percent");
+            p.SetVariable(u"_root.one._xscale", 0), p.SetVariable(u"_root.one._xscale", 100);
+            Expect(Near(Number(p, u"_root.one._xscale"), 100), "from nothing, too");
             p.Scripts().RunMethod(Of(p, u"_root.second"), u"removeMovieClip");
             Expect(Of(p, u"_root.second").IsUndefined(), "a clip that is removed");
         }
