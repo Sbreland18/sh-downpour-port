@@ -22,9 +22,16 @@ namespace Native
     };
 
     std::optional<std::u16string> OptionOf(const Members& address, const std::u16string& name); // 8275E410: of an Engine.Object.URL; the name with its "="
+    void KeepObject(ScriptMachine& m, ScriptObject* o, bool stays);  // 82C5DE30 and others: one that is referred to from outside of the scripts stays, or no longer
     ScriptObject* SaveManager(ScriptMachine& m, EngineState& state); // 82A64CB0
 
     ScriptObject* SavedAs(ScriptMachine& m, ScriptObject& manager, const std::u16string& name); // 82C55FD0: what is known of the saved game with this name, or null
+
+    ScriptObject& NewSaveDetails(ScriptMachine& m, ScriptObject& outer); // of a saved game that nothing is known of yet
+    std::vector<ScriptObject*> OwnSaves(ScriptMachine& m, EngineState& state);                          // 82C64AF0: what is known of those that who plays asked for
+    ScriptObject* OwnSaveNamed(ScriptMachine& m, EngineState& state, const std::u16string& file);       // 82C64BE8, or null
+    ScriptObject* NewestSave(ScriptMachine& m, EngineState& state, int32_t branch);                     // 82C64CD8: of one way through the game, or of all with -1; or null
+    bool IsSavedBefore(ScriptMachine& m, ScriptObject& one, ScriptObject& other);                       // 82C560C8
 
     // Function 308, 82C57770: false if the game can't be saved now, or was last saved with the same name
     bool SaveTheGame(ScriptMachine& m, EngineState& state, ScriptObject& manager, const std::u16string& name, SaveKind kind);

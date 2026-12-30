@@ -553,6 +553,7 @@ namespace Native::Flash
             }
         }
         const float wide = (full_width + 2 * kGutter) * kTwips, high = (text_height + 2 * kGutter) * kTwips;
+        const Box before = box;
         if (auto_size)
         {
             if (!wraps)
@@ -582,6 +583,8 @@ namespace Native::Flash
             else
                 box.top -= change / 2, box.bottom += change / 2;
         }
+        if (box != before)
+            known.reset();
         const float room = (box.bottom - box.top) / kTwips - 2 * kGutter - text_height;
         if (vertical && room > 0)
         {

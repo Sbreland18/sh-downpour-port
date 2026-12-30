@@ -13,7 +13,10 @@ namespace Native::Flash
     namespace
     {
         constexpr int32_t kTimeline = -16384; // where the depths of a file begin
-        constexpr double kDegrees = 180.0 / std::numbers::pi;
+        constexpr double kRadians = 0.017453292519943295, kPixels = 0.05; // of a degree, and of a twip
+        constexpr float kNoSize = 1e-4f;
+        int32_t Whole(double x) { return !(x > -2147483648.0) ? INT32_MIN : x >= 2147483647.0 ? INT32_MAX : int32_t(x); } // fctiwz
+        int32_t Rounded(double x) { return Whole(x > 0 ? x + 0.5 : x - 0.5); }
 
         enum ClipEvent : uint32_t
         {
@@ -56,7 +59,10 @@ namespace Native::Flash
     {
         if (IsEmpty(box))
             return {};
-        const Point corners[] = { p({ box.left, box.top }), p({ box.right, box.top }), p({ box.right, box.bottom }), p({ box.left, box.bottom }) };
+        // 82E7FE70, each rounded where the original rounds
+        const float x0 = MulAdd(p.a, box.left, p.c * box.top) + p.tx, x1 = MulAdd(p.a, box.right, p.c * box.top) + p.tx, x2 = MulAdd(p.c, box.bottom, p.a * box.right) + p.tx, x3 = MulAdd(p.c, box.bottom, p.a * box.left) + p.tx;
+        const float y0 = MulAdd(p.b, box.left, p.d * box.top) + p.ty, y1 = MulAdd(p.b, box.right, p.d * box.top) + p.ty, y2 = MulAdd(p.d, box.bottom, p.b * box.right) + p.ty, y3 = MulAdd(p.d, box.bottom, p.b * box.left) + p.ty;
+        const Point corners[] = { { x0, y0 }, { x1, y1 }, { x2, y2 }, { x3, y3 } };
         Box out{ corners[0].x, corners[0].y, corners[0].x, corners[0].y };
         for (const Point& one : corners)
             out = { std::min(out.left, one.x), std::min(out.top, one.y), std::max(out.right, one.x), std::max(out.bottom, one.y) };
@@ -64,11 +70,12 @@ namespace Native::Flash
     }
     std::optional<Placing> Inverse(const Placing& p)
     {
-        const float det = p.a * p.d - p.b * p.c;
+        const float det = MulAdd(p.a, p.d, -(p.c * p.b)); // 82E7F9F8
         if (det == 0)
             return std::nullopt;
-        Placing out{ p.d / det, -p.b / det, -p.c / det, p.a / det, 0, 0 };
-        out.tx = -(out.a * p.tx + out.c * p.ty), out.ty = -(out.b * p.tx + out.d * p.ty);
+        const float by = 1.0f / det;
+        Placing out{ p.d * by, -(p.b * by), -(p.c * by), p.a * by, 0, 0 };
+        out.tx = -MulAdd(p.tx, out.a, p.ty * out.c), out.ty = -MulAdd(p.ty, out.d, p.tx * out.b);
         return out;
     }
 
@@ -82,17 +89,30 @@ namespace Native::Flash
     }
     void Item::SetPlacing(const Placing& p)
     {
-        placing = p;
-        scale_x = std::hypot(p.a, p.b) * 100, scale_y = std::hypot(p.c, p.d) * 100;
-        const double first = std::atan2(p.b, p.a), second = std::atan2(-p.c, p.d);
-        turn = first * kDegrees, skew = second - first;
+        placing = p, x = WholeNumber(p.tx), y = WholeNumber(p.ty); // 82E9BB68
+        if (!by_script)
+            first = p;
+        const Placing before = std::exchange(first, p);
+        const std::array<double, 2> scales = FirstScales();
+        first = before;
+        scale_x = scales[0] * 100, scale_y = scales[1] * 100, turn = Atan2(p.b, p.a) * 0.3183098861837907 * 180.0;
     }
-    void Item::Rebuild()
+    std::array<double, 2> Item::FirstScales() const
     {
-        const double first = turn / kDegrees, second = first + skew;
-        placing.a = float(scale_x / 100 * std::cos(first)), placing.b = float(scale_x / 100 * std::sin(first));
-        placing.c = float(-scale_y / 100 * std::sin(second)), placing.d = float(scale_y / 100 * std::cos(second));
+        const auto length = [](float a, float b) { return std::sqrt(double(a) * double(a) + double(b) * double(b)); };
+        return { length(first.a, first.b), length(first.c, first.d) };
+    }
+    void Item::Rebuild(double across, double down)
+    {
         by_script = true;
+        placing.a = first.a, placing.b = first.b, placing.c = first.c, placing.d = first.d;
+        const float wide = float(across), high = float(down), by = float(turn * kRadians - Atan2(first.b, first.a));
+        if (!(std::fabs(wide) > kNoSize) || !(std::fabs(high) > kNoSize)) // what is squeezed to nothing has its first size instead
+            return;
+        const float turned = float(Cos(by)), up = float(Sin(by));
+        const Placing now{ MulAdd(first.a, turned, -(first.b * up)) * wide, MulAdd(first.a, up, first.b * turned) * wide, MulAdd(first.c, turned, -(first.d * up)) * high, MulAdd(first.c, up, first.d * turned) * high, placing.tx, placing.ty };
+        if (std::isfinite(now.a) && std::isfinite(now.b) && std::isfinite(now.c) && std::isfinite(now.d))
+            placing = now;
     }
 
     Box Item::BoundsIn(const Placing& to) const { return Transformed(to, Bounds()); }
@@ -242,12 +262,22 @@ namespace Native::Flash
         if (!item)
             return {};
         const Clip* const clip = dynamic_cast<Clip*>(item);
-        const Field* const field = dynamic_cast<Field*>(item);
+        Field* const field = dynamic_cast<Field*>(item);
         const auto size = [&] { return item->BoundsIn(item->placing); };
         switch (index)
         {
-        case kX: return field ? std::floor(item->placing({ field->Bounds().left, field->box.top }).x) / kTwips : item->placing.tx / kTwips;
-        case kY: return field ? std::floor(item->placing({ field->Bounds().left, field->box.top }).y) / kTwips : item->placing.ty / kTwips;
+        case kX:
+        case kY:
+        {
+            if (!field)
+                return (index == kX ? item->x : item->y) * kPixels;
+            const Box b = field->Bounds(); // 82F2F4D0: the corner of its room, but where it was asked to be as long as that is known
+            const Placing& p = item->placing;
+            const auto at = [&](float a, float c, float t) { return Rounded(double(b.left) * a + double(b.top) * c + t); };
+            if (!field->known)
+                field->known = { at(p.a, p.c, p.tx), at(p.b, p.d, p.ty) };
+            return (*field->known)[index == kY] * kPixels;
+        }
         case kScaleX: return item->scale_x;
         case kScaleY: return item->scale_y;
         case kCurrentFrame: return clip ? Value(std::max(clip->frame, 0) + 1) : Value();
@@ -255,8 +285,8 @@ namespace Native::Flash
         case kFramesLoaded: return clip ? Value(int32_t(clip->timeline ? std::max<size_t>(clip->timeline->frames.size(), 1) : 1)) : Value();
         case kAlpha: return item->tint.by[3] * 100;
         case kVisible: return item->visible;
-        case kWidth: { const Box b = size(); return std::floor(b.right - b.left + 0.01f) / kTwips; } // in whole twips, which matters to what scripts round up
-        case kHeight: { const Box b = size(); return std::floor(b.bottom - b.top + 0.01f) / kTwips; }
+        case kWidth: { const Box b = size(); return std::floor(b.right - b.left) * kPixels; } // in whole twips, which matters to what scripts round up
+        case kHeight: { const Box b = size(); return std::floor(b.bottom - b.top) * kPixels; }
         case kRotation: return item->turn;
         case kTarget:
         {
@@ -296,19 +326,51 @@ namespace Native::Flash
         const double number = m_machine.ToNumber(v);
         if (std::isnan(number))
             return;
-        const auto move = [&](float& place, float now) { place += float(number) * kTwips - now, item->by_script = true; };
+        const std::array<double, 2> scales = item->FirstScales();
+        const auto part = [&](double scale, double first) { return scale / (first * 100); };
+        if (field && (index == kScaleX || index == kScaleY || index == kWidth || index == kHeight || index == kRotation))
+            field->known.reset(); // function 352, 82F2D920
         switch (index)
         {
-        case kX: move(item->placing.tx, float(m_machine.ToNumber(GetProperty(item, kX))) * kTwips); break;
-        case kY: move(item->placing.ty, float(m_machine.ToNumber(GetProperty(item, kY))) * kTwips); break;
-        case kScaleX: item->scale_x = number, item->Rebuild(); break;
-        case kScaleY: item->scale_y = number, item->Rebuild(); break;
+        case kX: // 82EA15F0, and of a field 82F2E178
+        case kY:
+        {
+            const bool across = index == kX;
+            double to = std::isinf(number) ? 0 : number;
+            if (field)
+            {
+                const float wanted = float(to * kTwips);
+                const Placing back = Inverse(item->placing).value_or(Placing{ 1, 0, 0, 1, -item->placing.tx, -item->placing.ty });
+                const Box room = field->Bounds();
+                Point p = back({ across ? wanted : 0, wanted });
+                (across ? p.x : p.y) -= across ? room.left : room.top;
+                p = item->placing(p);
+                to = (across ? p.x : p.y) * 0.05f; // rounded, so that it may end up one twip away from what is asked for
+            }
+            const int32_t twips = Whole(std::floor(to * kTwips));
+            (across ? item->x : item->y) = twips, (across ? item->placing.tx : item->placing.ty) = float(twips), item->by_script = true;
+            if (field && field->known)
+                (*field->known)[!across] = Rounded(number * kTwips);
+            break;
+        }
+        case kScaleX:
+        case kScaleY:
+        {
+            if (std::isinf(number))
+                break;
+            const bool across = index == kScaleX;
+            const double first = scales[!across];
+            (across ? item->scale_x : item->scale_y) = number;
+            const double by = first == 0 || number > 1e16 ? 0 : part(number, first);
+            across ? item->Rebuild(by, part(item->scale_y, scales[1])) : item->Rebuild(part(item->scale_x, scales[0]), by);
+            break;
+        }
         case kAlpha: item->tint.by[3] = float(number / 100), item->by_script = true; break;
         case kRotation:
         {
-            double turn = std::fmod(number, 360.0);
-            turn = turn > 180 ? turn - 360 : turn < -180 ? turn + 360 : turn;
-            item->turn = turn, item->Rebuild();
+            const double turn = std::fmod(number, 360.0);
+            item->turn = turn > 180 ? turn - 360 : turn < -180 ? turn + 360 : turn;
+            item->Rebuild(part(item->scale_x, scales[0]), part(item->scale_y, scales[1]));
             break;
         }
         case kWidth:
@@ -317,18 +379,22 @@ namespace Native::Flash
             const bool across = index == kWidth;
             if (field) // more room, not larger letters
             {
-                float &from = across ? field->box.left : field->box.top, &to = across ? field->box.right : field->box.bottom;
-                to = from + std::floor(float(number * kTwips)), field->Changed(); // as the original has it, whatever the field's own scale
+                const float &from = across ? field->box.left : field->box.top;
+                (across ? field->box.right : field->box.bottom) = float(number * kTwips) + from, field->Changed();
                 break;
             }
-            const Box now = item->BoundsIn(item->placing);
+            // As large as it is with its first scales, turned as it is now
+            const float turn = float(item->turn * kRadians - Atan2(item->first.b, item->first.a)), turned = float(Cos(turn)), up = float(Sin(turn));
+            Placing whole = item->first;
+            whole.tx = item->placing.tx, whole.ty = item->placing.ty;
+            const Box now = item->BoundsIn(Placing{ turned, up, -up, turned, 0, 0 } * whole);
             const float before = across ? now.right - now.left : now.bottom - now.top;
-            if (!(before > 0) || number < 0)
-                break;
-            // By as much as it grows as it lies now
-            const double by = number * kTwips / before;
-            const bool lies = std::fabs(std::cos(item->turn / kDegrees)) < 0.70710678;
-            (across != lies ? item->scale_x : item->scale_y) *= by, item->Rebuild();
+            const double first = scales[!across], by = std::fabs(before) > 1e-6f ? float((std::isinf(number) ? 0 : number) * kTwips) / before : 0.0f;
+            double& scale = across ? item->scale_x : item->scale_y;
+            scale = by * first * 100;
+            const double own = first == 0 ? 0 : std::fabs(part(scale, first));
+            across ? item->Rebuild(own, std::fabs(part(item->scale_y, scales[1]))) : item->Rebuild(std::fabs(part(item->scale_x, scales[0])), own);
+            item->scale_x = std::fabs(item->scale_x), item->scale_y = std::fabs(item->scale_y);
             break;
         }
         default: break;
@@ -469,7 +535,7 @@ namespace Native::Flash
         Field* const field = m_machine.Make<Field>(*this);
         field->parent = field_prototype, field->name = name, field->number = ++m_numbers, field->origin.movie = in.movie, field->embedded = false;
         field->box = { 0, 0, box.right - box.left, box.bottom - box.top };
-        field->placing.tx = box.left, field->placing.ty = box.top;
+        field->SetPlacing({ 1, 0, 0, 1, box.left, box.top });
         field->usual.font = u"Times New Roman", field->usual.color = {};
         Put(in, *field, depth);
         return field;
@@ -1083,7 +1149,7 @@ namespace Native::Flash
         p = { p.x + m_drag_from.x, p.y + m_drag_from.y };
         if (m_drag_within)
             p = { std::clamp(p.x, m_drag_within->left, std::max(m_drag_within->left, m_drag_within->right)), std::clamp(p.y, m_drag_within->top, std::max(m_drag_within->top, m_drag_within->bottom)) };
-        m_dragged->placing.tx = p.x, m_dragged->placing.ty = p.y, m_dragged->by_script = true;
+        m_dragged->placing.tx = p.x, m_dragged->placing.ty = p.y, m_dragged->x = WholeNumber(p.x), m_dragged->y = WholeNumber(p.y), m_dragged->by_script = true;
     }
 
     void Playback::MouseChanged(MouseEvent event, float x, float y, int32_t what, uint8_t index)

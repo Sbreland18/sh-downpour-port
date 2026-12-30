@@ -372,14 +372,14 @@ namespace Native
         // 829926A0 (function 288), 82AEBF80
         void AdvancedBy(ScriptMachine& m, EngineState& state, ScriptObject& player, float seconds)
         {
+            if (Is(m, player, u"SHGame.SHDeathScreen")) // 82AECCA8
+                throw NotWritten("the screen after the player's death");
             if (Is(m, player, u"SHGame.SHModalDialog"))
             {
                 if (Field<bool>(m, player, u"bCloseAsync"))
                     CloseMovie(m, state, player, true);
                 return;
             }
-            if (Is(m, player, u"SHGame.SHDeathScreen"))
-                throw NotWritten("the screen after the player's death");
             const ScriptDelegate wanted = Field<ScriptDelegate>(m, player, u"__OnPostAdvance__Delegate");
             ScriptObject* const who = wanted.object ? m.Use(wanted.object) : &player;
             if (wanted.function != ScriptName{} && !who->pending_kill)

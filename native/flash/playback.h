@@ -37,22 +37,25 @@ namespace Native::Flash
         virtual Box Bounds() const { return {}; } // in its own coordinates, in twips
         virtual Box BoundsIn(const Placing& to) const; // in those that `to` leads to; as narrow as can be when that turns it
         Placing ToStage() const;
-        void SetPlacing(const Placing& p); // from the timeline
-        void Rebuild();                    // `placing` from what scripts set
+        virtual void SetPlacing(const Placing& p); // from the timeline
+        // `placing` again from the first one, by the scales and the turn that scripts have set. 82E9ACC0
+        void Rebuild(double across, double down); // of these parts of the first scales
+        std::array<double, 2> FirstScales() const; // 82E7FAE0, 82E7FAF8
 
         Playback& play;
         Clip* within = nullptr;
         Origin origin;
         std::u16string name;
         int32_t depth = 0; // what the timeline puts there is below 0
-        Placing placing;
+        Placing placing, first; // `first`: as it was before scripts moved it
+        int32_t x = 0, y = 0;   // where it is for scripts, in whole twips
         Tint tint;
         uint16_t ratio = 0;
         int32_t clip_depth = 0; // it hides what is up to there except where it is; 0: it does not
         uint8_t blend = 0;
         std::vector<Filter> filters;
         bool visible = true, gone = false, by_timeline = false, by_script = false; // `by_script`: the timeline no longer moves it
-        double scale_x = 100, scale_y = 100, turn = 0, skew = 0;                    // as scripts see them; `skew` is what the second axis is turned by besides
+        double scale_x = 100, scale_y = 100, turn = 0;                               // as scripts see them
         uint32_t placed = 0; // the frame, and the step in it, that put it there
         uint64_t number = 0;                                                         // the order in which they came
         std::optional<Box> grid;
@@ -153,6 +156,7 @@ namespace Native::Flash
         using Item::Item;
         void Mark(Marker& marker) override;
         Box Bounds() const override { const_cast<Field*>(this)->Lay(); return box; }
+        void SetPlacing(const Placing& p) override { Item::SetPlacing(p), known.reset(); }
         bool GetSpecial(Machine&, const std::u16string& name, Value& out) override;
         bool SetSpecial(Machine&, const std::u16string& name, const Value& v) override;
 
@@ -171,6 +175,7 @@ namespace Native::Flash
         void Changed() { is_laid = false; }
 
         Box box;
+        std::optional<std::array<int32_t, 2>> known; // where it is for scripts, from when one asks until it gets another size
         std::vector<Paragraph> paragraphs{ 1 };
         TextLook usual;
         ParagraphLook usual_paragraph;

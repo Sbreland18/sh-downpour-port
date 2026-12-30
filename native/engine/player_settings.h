@@ -15,6 +15,7 @@ namespace Native
         InvertX = 44,
         Gamma = 46,
         Subtitles = 47,
+        ScreenWasSet = 48, // whether the player has been asked how bright it is to be
         Depth = 49, // whether the screen shows it, and how: 0 for not at all
         Tips = 50,
         Progress = 52,     // the furthest that they came in the story, in percent
@@ -23,6 +24,7 @@ namespace Native
         Hints = 55,
         Weapons = 56,      // and which weapons that have to be won
         EyeSeparation = 57,
+        Pictures = 58,     // of the gallery, a bit for each
         Highlights = 59,
     };
 
@@ -44,6 +46,9 @@ namespace Native
 
     // What SHGame.SHGameInfo has for them (game_settings.cpp)
     void RegisterGameSettings(ScriptMachine& machine, EngineState& state);
+    // Functions 976 to 1056 of the game: changes one, with what the game itself keeps of it, and says so to all who want to know
+    void SetGameSetting(ScriptMachine& m, EngineState& state, ScriptObject& game, Setting which, int32_t value);
+    void SetGameSetting(ScriptMachine& m, EngineState& state, ScriptObject& game, Setting which, float value);
     bool HintsWanted(ScriptMachine& m, EngineState& state, ScriptObject& game, bool as_set); // function 1028: none among the hardest puzzles, unless it is asked how it is set
 
     // OurGameFramework.SeqAct_SetProfileSettingsValue and SeqAct_GetProfileSettingsValue

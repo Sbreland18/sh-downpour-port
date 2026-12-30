@@ -646,6 +646,10 @@ namespace Native
                 ScriptObject* view = state.engine ? Field<ScriptObject*>(call.machine, *state.engine, u"GameViewport") : nullptr;
                 call.Return(view ? Field<ScriptObject*>(call.machine, *view, u"UIController") : nullptr);
             });
+            machine.Register(u"OnlineSubsystemLive.OnlineSubsystemLive.GetLoginStatus", [&state](NativeCall& call) { // 829DC8F0, 829E7C48
+                const uint8_t player = call.Get<uint8_t>(0);
+                call.Return(uint8_t(player < state.signed_in.size() ? state.signed_in[player] : EngineState::SignedIn::Nobody));
+            });
             for (const char16_t* path : { u"Engine.WorldInfo.IsDemoBuild", u"Engine.WorldInfo.IsPlayInEditor" }) // 825AFCF8, 825A8748: never in the finished game
                 machine.Register(path, [](NativeCall& call) { call.Return(false); });
             machine.Register(u"Core.Object.ScriptTrace", [](NativeCall&) {}); // VERIFIED_NOOP: 82715140 only passes over its code
@@ -788,7 +792,7 @@ namespace Native
         RegisterMarks(machine, state);
     }
 
-    void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable)
+    static void TellDelegateWith(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, VariableType kind, const auto& what)
     {
         const ScriptDelegate wanted = Field<ScriptDelegate>(m, sender, variable);
         ScriptObject* const who = wanted.object ? m.Use(wanted.object) : &sender;
@@ -798,8 +802,8 @@ namespace Native
         if (!f)
             throw ScriptError("nobody hears what an object tells");
         const auto fill = [&](std::byte* values) {
-            if (!f->parameters.empty())
-                *reinterpret_cast<ScriptObject**>(values + f->parameters[0]->offset) = &sender;
+            if (!f->parameters.empty() && f->parameters[0]->type == kind)
+                *reinterpret_cast<std::remove_cvref_t<decltype(what)>*>(values + f->parameters[0]->offset) = what;
         };
         if (!f->IsNative())
             return m.Event(*who, *f, fill);
@@ -807,4 +811,6 @@ namespace Native
         fill(values.data());
         m.Call(*who, *f, values.data(), nullptr);
     }
+    void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable) { TellDelegateWith(m, sender, variable, VariableType::Object, &sender); }
+    void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, int32_t number) { TellDelegateWith(m, sender, variable, VariableType::Int, number); }
 }

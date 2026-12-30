@@ -411,6 +411,18 @@ namespace Native
         }
     }
 
+    ScriptObject* Subsystem(ScriptMachine& m, const EngineState& state, const char16_t* kind) // 8293BA98
+    {
+        const auto there = std::ranges::find_if(state.subsystems, [&](ScriptObject* one) { return As(m, one, kind) != nullptr; });
+        return there == state.subsystems.end() ? nullptr : *there;
+    }
+
+    bool IsInMainMenu(ScriptMachine& m, const EngineState& state)
+    {
+        ScriptObject* const engine = As(m, state.engine, u"Engine.GameEngine");
+        return engine && Folded(Inside(m, *engine, u"LastURL").Get<std::u16string>(u"Map")) == u"shmenu";
+    }
+
     ScriptObject* FirstPlayer(ScriptMachine& m, EngineState& state) { return ThePlayer(m, state); }
 
     // 8276AB38: other music, with the old one fading out

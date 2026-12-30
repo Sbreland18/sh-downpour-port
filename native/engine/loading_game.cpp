@@ -30,12 +30,6 @@ namespace Native
         ScriptObject& Needed(ScriptObject* o) { return o ? *o : throw ScriptError("loading a game needs something that is not there"); }
         std::u16string NameText(ScriptMachine& m, ScriptName name) { return m.World().Names().Text(name); }
 
-        bool InMenu(ScriptMachine& m, const EngineState& state)
-        {
-            ScriptObject* const engine = As(m, state.engine, u"Engine.GameEngine");
-            return engine && Folded(Inside(m, *engine, u"LastURL").Get<std::u16string>(u"Map")) == u"shmenu";
-        }
-
         // 82C655F8 and 82C658F8: parts of levels that are no longer wanted. On the way to the town its own stay.
         void ForgetParts(ScriptMachine& m, EngineState& state, ScriptObject& manager, bool but_town)
         {
@@ -104,7 +98,7 @@ namespace Native
         // 82C5A8D8: the things of a level, if anything is known of them. Not while the main menu is there.
         void ReadThings(ScriptMachine& m, EngineState& state, ScriptObject& manager, const std::u16string& name, ScriptObject* level, LoadFor which)
         {
-            if (InMenu(m, state) || !level)
+            if (IsInMainMenu(m, state) || !level)
                 return;
             if (const std::vector<std::byte>* const part = PartOf(m, state, manager, LevelPart(false, name)))
             {
@@ -233,7 +227,7 @@ namespace Native
         SaveReader in(file);
         in.GoTo(kSum + kSumSize);
         in.Int(); // the size of what follows, which nobody asks for
-        ScriptObject& details = Needed(m.MakeObject(m.Program().Find(u"SHGame.SHGameSaveDetails"), &manager, {}, nullptr));
+        ScriptObject& details = NewSaveDetails(m, manager);
         if (ReadVariables(m, details, in))
             KeepLastDetails(m, manager, details);
         for (int32_t left = in.Int(); left > 0; left--)
@@ -449,7 +443,7 @@ namespace Native
         if (!manager || saved.changes_map || std::erase(saved.present, m.NameFrom(package)) == 0)
             return;
         const bool values = KeepValues(m, state, *manager, package), things = HasThings(m, state, package);
-        if (things && !InMenu(m, state))
+        if (things && !IsInMainMenu(m, state))
             KeepThings(m, state, *manager, package);
         if (things || values)
             state.clear_up = true;

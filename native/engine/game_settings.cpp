@@ -17,10 +17,11 @@ namespace Native
         int32_t Whole(ScriptMachine& m, EngineState& state, Setting which) { return PlayerSetting(m, state, int32_t(which)); }
 
         // 82A5A608 and 82A5A670, and then whoever wants to know
-        template <typename T> void Change(ScriptMachine& m, EngineState& state, ScriptObject& game, Setting which, T value, bool now = false)
+        template <typename T> void Change(ScriptMachine& m, EngineState& state, ScriptObject& game, Setting which, T value)
         {
             if (ScriptObject* const settings = SettingsOfPlayer(m, state))
                 ChangeSetting(m, *settings, int32_t(which), value);
+            const bool now = which == Setting::Depth || which == Setting::EyeSeparation;
             SayThatSettingsChanged(m, state, game, now);
         }
 
@@ -33,6 +34,19 @@ namespace Native
         }
     }
 
+    void SetGameSetting(ScriptMachine& m, EngineState& state, ScriptObject& game, Setting which, int32_t value)
+    {
+        if (which == Setting::Difficulty || which == Setting::PuzzleDifficulty)
+            Field<uint8_t>(m, game, which == Setting::Difficulty ? u"SHGameDifficulty" : u"SHAdventureDifficulty") = uint8_t(value);
+        Change(m, state, game, which, value);
+    }
+    void SetGameSetting(ScriptMachine& m, EngineState& state, ScriptObject& game, Setting which, float value)
+    {
+        if (which == Setting::Gamma)
+            state.gamma = value;
+        Change(m, state, game, which, value);
+    }
+
     void RegisterGameSettings(ScriptMachine& machine, EngineState& state)
     {
         const auto add = [&](const char16_t* function, auto body) { machine.Register(Path(function), [&state, body](NativeCall& call) { body(call, call.machine, state, *call.self); }); };
@@ -42,22 +56,18 @@ namespace Native
             add((std::u16string(u"Get") + name).c_str(), [which](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject&) { call.Return(Whole(m, s, which) > 0); }); // functions 988, 996, 1012, 1020, 1036
         for (const auto& [name, which] : { std::pair{ u"InvertLookAxisX", Setting::InvertX }, std::pair{ u"InvertLookAxisY", Setting::InvertY }, std::pair{ u"SubtitlesEnabled", Setting::Subtitles },
                  std::pair{ u"TipsEnabled", Setting::Tips }, std::pair{ u"HintsEnabled", Setting::Hints }, std::pair{ u"HighlightingEnabled", Setting::Highlights } })
-            add((std::u16string(u"Set") + name).c_str(), [which](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { Change(m, s, game, which, int32_t(call.Get<bool>(0))); });
+            add((std::u16string(u"Set") + name).c_str(), [which](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { SetGameSetting(m, s, game, which, int32_t(call.Get<bool>(0))); });
 
         // Functions 972 and 976, 980 and 984
         add(u"GetAdventureDifficulty", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { call.Return(AdventureDifficulty(m, s, game)); });
         add(u"SetAdventureDifficulty", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) {
-            const uint8_t chosen = call.Get<uint8_t>(0);
-            Field<uint8_t>(m, game, u"SHAdventureDifficulty") = chosen;
-            Change(m, s, game, Setting::PuzzleDifficulty, int32_t(chosen));
+            SetGameSetting(m, s, game, Setting::PuzzleDifficulty, int32_t(call.Get<uint8_t>(0)));
         });
         add(u"GetGameDifficulty", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) {
             call.Return(GameDifficulty(m, s, game));
         });
         add(u"SetGameDifficulty", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) {
-            const uint8_t chosen = call.Get<uint8_t>(0);
-            Field<uint8_t>(m, game, u"SHGameDifficulty") = chosen;
-            Change(m, s, game, Setting::Difficulty, int32_t(chosen));
+            SetGameSetting(m, s, game, Setting::Difficulty, int32_t(call.Get<uint8_t>(0)));
         });
         add(u"GetHintsEnabled", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { call.Return(HintsWanted(m, s, game, call.Get<bool>(0))); });
         // 82B86970: whether what can be used is shown with its keys or in the other way, without them
@@ -71,16 +81,14 @@ namespace Native
         // Functions 1004 and 1008
         add(u"GetDisplayGamma", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject&) { call.Return(PlayerFraction(m, SettingsOfPlayer(m, s), int32_t(Setting::Gamma))); });
         add(u"SetDisplayGamma", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) {
-            const float value = call.Get<float>(0);
-            s.gamma = value;
-            Change(m, s, game, Setting::Gamma, value);
+            SetGameSetting(m, s, game, Setting::Gamma, call.Get<float>(0));
         });
 
         // Functions 1044 to 1056
         add(u"GetThreeDeeMode", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject&) { call.Return(uint8_t(Whole(m, s, Setting::Depth))); });
-        add(u"SetThreeDeeMode", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { Change(m, s, game, Setting::Depth, int32_t(call.Get<uint8_t>(0)), true); });
+        add(u"SetThreeDeeMode", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { SetGameSetting(m, s, game, Setting::Depth, int32_t(call.Get<uint8_t>(0))); });
         add(u"GetEyeSeparation", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject&) { call.Return(PlayerFraction(m, SettingsOfPlayer(m, s), int32_t(Setting::EyeSeparation))); });
-        add(u"SetEyeSeparation", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { Change(m, s, game, Setting::EyeSeparation, call.Get<float>(0), true); });
+        add(u"SetEyeSeparation", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { SetGameSetting(m, s, game, Setting::EyeSeparation, call.Get<float>(0)); });
 
         add(u"SHSaveConfig", [](NativeCall&, ScriptMachine& m, EngineState& s, ScriptObject&) { StoreSettings(m, s); }); // function 1060
         add(u"NotifyConfigChanged", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { SayThatSettingsChanged(m, s, game, call.Get<bool>(0)); });

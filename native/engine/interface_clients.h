@@ -12,16 +12,19 @@ namespace Native
     using Answers = std::vector<Flash::Value>;
 
     ScriptObject* ScreenOf(ScriptMachine& m, ScriptObject& client, const char16_t* kind = u"OurGameGFx.GuiScreen"); // 82A3AC78, 82ADA6D0, 82AF7268, 82AF7100, 82ADC668
+    void TellFilm(ScriptMachine& m, EngineState& state, ScriptObject& player, const std::u16string& function, const Answers& values); // calls one of its film's
     void Respond(ScriptMachine& m, EngineState& state, ScriptObject& client, int32_t question, Answers answers);    // 82A38528
     std::u16string ActionText(ScriptMachine& m, EngineState& state, const Members& action);                         // 82ABCBF8: a SHGame.GuiScreenSH.GuiAction for a film
+
+    void SayKeys(ScriptMachine& m, EngineState& state, std::u16string& to, const std::vector<ScriptName>& keys, bool shows); // for a film: their picture, and which they are
 
     // Some SHGame.GuiScreenSH.GuiAction that are no screen's
     class GuiActions
     {
     public:
-        explicit GuiActions(const ObjectVariable& element) : m_element(element) {}
-        ~GuiActions() { ResizeArray(m_element, m_all, 0); }
-        GuiActions(GuiActions&& from) noexcept : m_element(from.m_element), m_all(std::exchange(from.m_all, {})) {}
+        explicit GuiActions(const ObjectVariable& list) : m_list(list), m_element(*list.element) {} // the variable of such a list
+        ~GuiActions() { DestroyValue(m_list, reinterpret_cast<std::byte*>(&m_all)); }
+        GuiActions(GuiActions&& from) noexcept : m_list(from.m_list), m_element(from.m_element), m_all(std::exchange(from.m_all, {})) {}
         GuiActions& operator=(GuiActions&&) = delete;
         Members Add(ScriptMachine& m, const Members& like)
         {
@@ -39,7 +42,7 @@ namespace Native
         }
 
     private:
-        const ObjectVariable& m_element;
+        const ObjectVariable &m_list, &m_element;
         ScriptArray m_all{};
     };
 

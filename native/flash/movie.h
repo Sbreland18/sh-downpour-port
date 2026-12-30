@@ -2,6 +2,8 @@
 // What is in a Flash movie, as the game's interface has them (SWF 8 to 10 with ActionScript 2, exported by Scaleform's tool: "GFX"). The file format is
 // Adobe's published "SWF File Format Specification"; the few tags of the exporter (1000 and up) are read as this game's files have them.
 
+#include "scalar_math.h"
+
 #include <array>
 #include <cstdint>
 #include <map>
@@ -31,9 +33,13 @@ namespace Native::Flash
     struct Placing
     {
         float a = 1, b = 0, c = 0, d = 1, tx = 0, ty = 0;
-        Point operator()(Point p) const { return { a * p.x + c * p.y + tx, b * p.x + d * p.y + ty }; }
+        // Rounded where the original rounds: 82E7F9A8 and 82E7FB20
+        Point operator()(Point p) const { return { MulAdd(c, p.y, a * p.x) + tx, MulAdd(b, p.x, d * p.y) + ty }; }
         // First `other`, then this one
-        Placing operator*(const Placing& o) const { return { a * o.a + c * o.b, b * o.a + d * o.b, a * o.c + c * o.d, b * o.c + d * o.d, a * o.tx + c * o.ty + tx, b * o.tx + d * o.ty + ty }; }
+        Placing operator*(const Placing& o) const
+        {
+            return { MulAdd(o.b, c, o.a * a), MulAdd(o.b, d, o.a * b), MulAdd(c, o.d, a * o.c), MulAdd(d, o.d, b * o.c), MulAdd(c, o.ty, a * o.tx) + tx, MulAdd(d, o.ty, b * o.tx) + ty };
+        }
         bool operator==(const Placing&) const = default;
     };
     struct Color

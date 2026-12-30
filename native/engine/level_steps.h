@@ -33,6 +33,8 @@ namespace Native
     };
     bool IsInRange(const LookRange& range, const Vector& what, const Vector& eye, const Vector& ahead, bool flat); // 82B145A0; `flat`: 82B14398
 
+    ScriptObject* Subsystem(ScriptMachine& m, const EngineState& state, const char16_t* kind); // 8293BA98: a part of the engine, or null
+    bool IsInMainMenu(ScriptMachine& m, const EngineState& state); // 82ABD938: the map is that of the main menu
     ScriptObject* FirstPlayer(ScriptMachine& m, EngineState& state);                    // 82ADA550: the controller, if it is of this game's kind
 
     void PlayMusic(ScriptMachine& m, EngineState& state, const Members& track); // 8276AB38: an Engine.MusicTrackDataStructures.MusicTrackStruct, instead of what plays

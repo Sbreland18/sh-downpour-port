@@ -118,6 +118,7 @@ namespace Native
 
     // Calls the function that a variable of `sender` names, of the object there or of `sender` itself, with `sender`; nothing if there is none. 82344120, 82340550
     void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable);
+    void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, int32_t number); // or with a number
 
     bool IsLeaving(ScriptMachine& m, ScriptObject& object); // function 48: whether it is about to go
 

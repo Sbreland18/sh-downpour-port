@@ -76,6 +76,7 @@
 #include "books.h"
 #include "screen_clouds.h"
 #include "interface_screens.h"
+#include "main_menu.h"
 #include "scenery.h"
 #include "text.h"
 
@@ -364,6 +365,14 @@ namespace
         return text;
     }
 }
+static uint32_t g_dialog = 0; // the window that the original opened last
+extern "C" void __imp__sub_82AEBC18(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_82AEBC18)
+{
+    __imp__sub_82AEBC18(ctx, base);
+    if (ctx.r3.u32)
+        g_dialog = ctx.r3.u32;
+}
 PPC_FUNC(sub_82B647A0)
 {
     if (!g_no_maps)
@@ -639,6 +648,8 @@ namespace
                 const std::string name = Plain(m_program.Path(id));
                 if (!m_only.empty() && (m_only == "tick" || name.find(m_only) == std::string::npos))
                     continue;
+                if (IsAboutGamesOfMenu(name))
+                    continue;
                 const Native::ScriptFunction& f = m_machine.Function(id);
                 // && and || need an instruction in front of their second operand; the scripts' own calls of them are compared.
                 if (f.IsNative() && (!f.native || name.ends_with(".AndAnd_BoolBool") || name.ends_with(".OrOr_BoolBool")))
@@ -716,6 +727,8 @@ namespace
                 RunFilmsTick(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "screens") && mine())
                 RunScreens(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "menu") && mine())
+                RunMenu(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "clouds") && mine())
                 RunClouds(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "books") && mine())
@@ -2944,6 +2957,15 @@ namespace
         std::optional<std::unordered_map<const ScriptObject*, std::map<ScriptName, int32_t>>> m_counted; // as in the memory, once it was needed
         uint64_t m_made_actors = 0, m_made_parts = 0;
 
+        // What the menu does about games shows loading screens, reads files and leaves the level: RunMenu compares it, with stand-ins for all of these.
+        static bool IsAboutGamesOfMenu(std::string_view name)
+        {
+            constexpr std::string_view kMenu = "SHGame.GuiClient_Frontend.";
+            constexpr std::string_view kDeeds[] = { "GotoMainMenu", "GotoMainMenuCallback", "CreateNewGame", "CreateNewGameCallback", "LoadGame", "LoadGameCallback", "DeleteSave", "DeleteSaveCallback", "CanContinueGame", "ContinueGame", "RestoreGame",
+                "CollectSaves", "QuickLoad", "QuickSave", "SetLanguage" };
+            return name.starts_with(kMenu) && std::ranges::find(kDeeds, name.substr(kMenu.size())) != std::end(kDeeds);
+        }
+
         // ---- One call on both sides. 1: the same, 0: different, -1: cannot be compared, for the reason `why`. ----
         int Try(const Native::ScriptFunction& f, ScriptObject& self, const std::string& name, uint32_t round, std::string& why)
         {
@@ -2954,6 +2976,12 @@ namespace
                 result.emplace(*f.result);
             uint64_t left_out = 0;
             const bool about_screens = !m_world.IsClassDefault(self) && (name.starts_with("SHGame.GuiClientSH.") || name.starts_with("SHGame.GuiClient_InteractiveDialogue."));
+            // The menu and its windows that ask something: how many there were, and the part of the interface that gets the keys
+            const bool about_windows = name.starts_with("SHGame.SHModalDialog.") || name.starts_with("SHGame.GuiClient_Frontend.");
+            ScriptObject* keys_of_films = nullptr;
+            if (ScriptObject* const player = about_windows ? Native::FirstPlayer(m_machine, m_engine) : nullptr)
+                if (const uint32_t local = Read32(m_to_guest.at(player) + 880), view = local ? Read32(local + 100) : 0; view)
+                    keys_of_films = NativeAt(Read32(view + 248));
             if (m_about_states)
                 ChooseStateNames(self);
             std::string shown;
@@ -3072,6 +3100,8 @@ namespace
                     m_engine.map_contents = MapContentsFrom(game ? Native::Field<ScriptObject*>(m_machine, *game, u"MapWorker") : nullptr), m_engine.saving = is_save && saving;
                 }
                 PutNatively(puts);
+                if (about_windows)
+                    m_engine.dialogs_made = int32_t(Read32(0x83745C44)), Native::FilmsOf(m_engine).interaction = keys_of_films;
                 if (pushed)
                     m_machine.Call(self, push, push_block.data, nullptr, 2);
                 m_machine.Call(self, f, block.data, result ? result->data : nullptr, left_out);
@@ -6264,6 +6294,7 @@ namespace
 #include "films_parity.inl"
 #include "screens_parity.inl"
 #include "books_parity.inl"
+#include "menu_parity.inl"
 #include "clouds_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.

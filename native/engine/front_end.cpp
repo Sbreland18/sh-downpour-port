@@ -1,4 +1,5 @@
 #include "front_end.h"
+#include "level_steps.h"
 
 #include "engine.h"
 #include "scalar_math.h"
@@ -15,12 +16,6 @@ namespace Native
 
     namespace
     {
-        ScriptObject* Subsystem(ScriptMachine& m, EngineState& state, const char16_t* kind) // 8293BA98
-        {
-            const auto there = std::ranges::find_if(state.subsystems, [&](ScriptObject* one) { return As(m, one, kind) != nullptr; });
-            return there == state.subsystems.end() ? nullptr : *there;
-        }
-
         // 82B9EA18
         void ChooseEnding(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {

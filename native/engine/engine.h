@@ -241,6 +241,7 @@ namespace Native
             std::function<bool(const std::u16string& film, bool again, int32_t skipped, bool may_skip)> play; // whether one plays then
             std::function<void()> halt, go_on;
             std::function<bool()> plays;
+            std::function<void(bool)> under_menu; // the main menu lies over it, or does no more. 82A09170
         } loading_films{};
         std::function<void()> give_achievements; // before the game is saved: the player gets those that they have earned meanwhile
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
@@ -257,6 +258,12 @@ namespace Native
         ScriptObject* blows = nullptr;     // SHGame.MeleeAttackCache: how the weapons are formed that hands strike with
         ScriptObject* noises = nullptr;    // SHGame.SHSoundAnimNotifyManager: the sounds that belong to what somebody does
         float healing = 0.0f;       // seconds since the player last got some health back, 0x837CFC44
+        std::u16string menu_choice;     // the saved game that the player is asked about. -31875:-14192
+        int32_t dialogs_made = 0;       // how many windows there were that ask the player something. -31884:23620
+        std::vector<std::u16string> menu_languages; // that the main menu offers, in its order. -31875:-14204
+        std::function<bool(const std::u16string& name)> has_package; // whether the game has a package with this name; without it, it does
+        enum class SignedIn : uint8_t { Nobody = 0, Here = 1, Online = 2 };
+        std::array<SignedIn, 4> signed_in{ SignedIn::Here }; // whom the platform knows at each controller
         bool console_menu_open = false; // whether the console shows something of its own over the game. 837ABC5C
         float input_checked = 0.0f; // seconds since the player last did anything, or the inputs asked what kind of build this is. 837AC0B4
         ScriptObject* foot_steps = nullptr; // SHGame.SHPawnFootStepsManager: the traces of feet

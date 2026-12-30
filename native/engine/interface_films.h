@@ -5,6 +5,7 @@
 #include "fields.h"
 
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <random>
@@ -63,6 +64,7 @@ namespace Native
         std::array<int32_t, 2> mouse{};                                         // where it is on the screen
         std::optional<std::array<float, 2>> screen; // its size; 1280 x 720 until there is one
         std::mt19937 random{ std::random_device()() };
+        std::function<void(const std::u16string& function, std::span<const Flash::Value> values)> overhear; // what the clients of screens tell films, for tests
         std::function<double()> clock;              // seconds on the wall; without it, the computer's
 
         std::shared_ptr<InterfaceFilm> Of(const ScriptObject* player) const;

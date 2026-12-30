@@ -64,7 +64,7 @@ namespace
         Words words{ t, {} };
         words.structures["Vector"] = m.Import("Engine", "Vector"), words.structures["Rotator"] = m.Import("Engine", "Rotator");
         t.Class("SHAIServiceRequestInput", t.anything, words("name: m_ID text: m_Detail one: m_ContextDependentVariable byte: m_Status"));
-        t.Class("SHPawn", m.Import("Engine", "Pawn"), {}), t.Class("SHSignInManager", m.Import("OurGameFramework", "OurSignInManager"), {});
+        t.Class("SHPawn", m.Import("Engine", "Pawn"), {}), t.Class("SHSignInManager", m.Import("OurGameOnlineSubsystem", "OurSignInManager"), {});
         t.Class("SHPlayerCamera", m.Import("Engine", "Camera"), words("flag: bDebugCamera bDebugCameraControl bDebugCameraLock Vector: DebugCameraLocation DebugCameraPawnLocation Rotator: DebugCameraRotation real: DebugCameraFOV"));
         std::vector<Task> tasks;
         for (const char* const name : kCommands)
@@ -238,7 +238,7 @@ int main()
 {
     std::string error;
     ScriptProgram program;
-    for (const auto& [name, bytes] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurGameFramework", Framework() }, std::pair{ u"SHGame", Game() } })
+    for (const auto& [name, bytes] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurGameOnlineSubsystem", Framework() }, std::pair{ u"SHGame", Game() } })
     {
         auto package = Package::Parse(bytes, error);
         if (!package || !program.Add(name, std::move(*package), error))

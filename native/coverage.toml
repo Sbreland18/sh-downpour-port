@@ -4309,7 +4309,7 @@ functions = [
 [[subsystem]]
 name = "The interface's screens, their manager, and what their films ask for"
 state = "verified"
-# Partly, and not counted: a screen of the main menu (its client's 82ABEE70, 82ABEDF0, 82ABEEF0), of puzzles (82AD5548, 82AD5860, 82AD5960) and of books (82AEADB8),
+# Partly, and not counted: a screen of puzzles (82AD5548, 82AD5860, 82AD5960) and of books (82AEADB8),
 # pictures of keys that are not in memory (82A36278, 82A365B0), a material that a film changes (82AB75F8).
 files = ["engine/interface_screens.cpp", "engine/interface_clients.cpp"]
 test = "native_interface_screens"
@@ -4351,4 +4351,27 @@ functions = [
     "82AE8D58", "82AE8EF0", "82AE8F60", "82AE8FE8", "82AE9610", "82AE9780", "82AE99D0", "82AE9B70", "82AE9C48", "82AE9D98",
     "82AE9E40", "82AEA178", "82AEA2D8", "82AEA6C8", "82AEA7F0", "82AEAAA8", "82AEAB60", "82AEABE0", "82AEAE38", "82AEAEA8",
     "82AEAF58", "82AEB068", "82AED998", "82AF67E8",
+]
+
+[[subsystem]]
+name = "The main menu and the pause menu, saved games in them, and windows that ask the player"
+state = "verified"
+# Partly, and not counted: changing the language (82AC1CB0, 82C523D8), and whether the television shows depth (82ABF0D8).
+files = ["engine/main_menu.cpp", "engine/main_menu_lists.cpp", "engine/main_menu_games.cpp", "engine/dialogs.cpp"]
+test = "native_main_menu"
+functions = [
+    "8235AC30", "8252F7F8", "8275E138", "82766CF0", "8293CD08", "82A47EA0", "82A48150", "82AB7100", "82AB89A8", "82AB8D20",
+    "82AB8DB8", "82ABD168", "82ABE900", "82ABECF0", "82ABEDF0", "82ABEE70", "82ABEEF0", "82ABEFE8", "82ABF088", "82ABF268",
+    "82ABF348", "82ABF5F0", "82ABFB18", "82ABFCE0", "82ABFE48", "82ABFF10", "82ABFFF0", "82AC0148", "82AC0300", "82AC0428",
+    "82AC0718", "82AC0880", "82AC0C40", "82AC1348", "82AC1668", "82AC16C0", "82AC1A60", "82AC1AC8", "82AC1B30", "82AC1DB8",
+    "82AC1E30", "82AC1EB8", "82AC1F30", "82AC1F98", "82AC2000", "82AC2068", "82AC20D0", "82AC2148", "82AC21B0", "82AC2288",
+    "82AC2338", "82AC2460", "82AC2698", "82AC2820", "82AC28A8", "82AC2990", "82AC2A38", "82AC2B00", "82AC41E8", "82AC4238",
+    "82AC42B8", "82AC4398", "82AC4458", "82AC44C0", "82AC4540", "82AC4650", "82AC49C8", "82AC4EE0", "82AC4F60", "82AC5008",
+    "82ADAB90", "82ADD670", "82ADDAA0", "82ADDDF0", "82ADEA28", "82AEBB80", "82AEBC18", "82AEBF80", "82AEBFA0", "82AEBFB0",
+    "82AEC040", "82AEC178", "82AEC368", "82AEC508", "82AEC6C8", "82AEC750", "82AEC8C0", "82AEF7A0", "82B53688", "82B536A8",
+    "82B53738", "82B537C8", "82B53870", "82B53B00", "82B53B20", "82B53BB8", "82B53BD8", "82B53C70", "82B53D00", "82B53E20",
+    "82B53ED0", "82B53F68", "82B54018", "82B54108", "82B54198", "82B54228", "82B542B8", "82B54350", "82B54370", "82B543B8",
+    "82B54448", "82B544F8", "82B54588", "82B54620", "82B546B0", "82B54748", "82B547D8", "82B54870", "82B54900", "82B54990",
+    "82B54A60", "82B54A80", "82B54AA0", "82B54AC0", "82B54AE0", "82B54BB0", "82B54C50", "82B54C70", "82B54CB8", "82B54CD8",
+    "82B54CF8", "82B54D88", "82B58ED8", "82B58F68", "82B5ADE8", "82B8BDF8", "82C581F8", "82C64DC8", "82C64ED0",
 ]

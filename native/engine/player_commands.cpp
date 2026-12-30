@@ -2,6 +2,7 @@
 
 #include "ai_orders.h"
 #include "sequences.h"
+#include "level_steps.h"
 #include "text.h"
 
 #include <string>
@@ -90,18 +91,9 @@ namespace Native
 
         bool IsInStartScreen(ScriptMachine& m, const EngineState& state) // 82BF90D0: the player is not signed in yet
         {
-            for (ScriptObject* const one : state.subsystems) // 82A531F0
-                if (one && Is(m, *one, u"OurGameFramework.OurSignInManager"))
-                {
-                    const uint8_t how = Field<uint8_t>(m, *one, u"SignInState");
-                    return how >= 1 && how < 4;
-                }
-            return false;
-        }
-        bool IsInMainMenu(ScriptMachine& m, const EngineState& state) // 82ABD938
-        {
-            ScriptObject* const engine = As(m, state.engine, u"Engine.GameEngine");
-            return engine && Folded(Inside(m, *engine, u"LastURL").Get<std::u16string>(u"Map")) == u"shmenu";
+            ScriptObject* const who = Subsystem(m, state, u"OurGameOnlineSubsystem.OurSignInManager"); // 82A531F0
+            const uint8_t how = who ? Field<uint8_t>(m, *who, u"SignInState") : uint8_t(0);
+            return how >= 1 && how < 4;
         }
     }
 

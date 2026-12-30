@@ -290,7 +290,7 @@ int main()
         Expect(Ask<Text>(m, client, u"GetPlatform") == u"Xenon" && Ask<Text>(m, client, u"Translate", Text(u"a.word")) == u"?INT?a.word?" && !Ask<int32_t, Text>(m, client, u"IsKeywordDefined", Text(u"DEMO")), "small questions");
         {
             SettingsFiles settings;
-            settings.Make(SettingsFiles::FileFor(u"SHGame"), u"SHGame.SeqAct_AreKeywordsDefined").Add(u"Keywords", u"Demo");
+            settings.Make(SettingsFiles::FileFor(u"Game"), u"SHGame.SeqAct_AreKeywordsDefined").Add(u"Keywords", u"Demo");
             world.UseSettings(&settings);
             Expect(Ask<int32_t, Text>(m, client, u"IsKeywordDefined", Text(u"DEMO")) && !Ask<int32_t, Text>(m, client, u"IsKeywordDefined", Text(u"Fair")), "words of the settings");
             world.UseSettings(nullptr);

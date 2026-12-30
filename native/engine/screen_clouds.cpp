@@ -249,18 +249,23 @@ namespace Native
         return true;
     }
 
+    void ForgetToClean(ScriptMachine& m, const EngineState& state, const ScriptObject& who)
+    {
+        ScriptObject* const game = Game(m, state);
+        if (!game)
+            return;
+        ScriptArray& requests = Field<ScriptArray>(m, *game, u"CleanRequesters");
+        if (const int32_t place = PlaceAmong(requests, &who); place < requests.count)
+            RemoveFromArray(ElementOf(m, *game, u"CleanRequesters"), requests, place, 1);
+    }
+
     void RegisterScreenClouds(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"SHGame.CloudManager.Initialize", [&state](NativeCall& call) { AskToBeCleaned(call.machine, state, *call.self); }); // 82AE04E0
         machine.Register(u"SHGame.CloudManager.Clean", [&state](NativeCall& call) { Clean(call.machine, state, *call.self); });
         machine.Register(u"SHGame.CloudManager.ForceCleanAndUnregister", [&state](NativeCall& call) { // 82AED6E8
             Clean(call.machine, state, *call.self);
-            ScriptObject* const game = Game(call.machine, state);
-            if (!game)
-                return;
-            ScriptArray& requests = Field<ScriptArray>(call.machine, *game, u"CleanRequesters");
-            if (const int32_t place = PlaceAmong(requests, call.self); place < requests.count)
-                RemoveFromArray(ElementOf(call.machine, *game, u"CleanRequesters"), requests, place, 1);
+            ForgetToClean(call.machine, state, *call.self);
         });
         const auto tick = [&state](NativeCall& call) {
             TickClouds(call.machine, state, *call.self, call.Get<float>(0));

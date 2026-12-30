@@ -7,6 +7,10 @@
 #include "interface_films.h"
 #include "interface_screens.h"
 #include "level_steps.h"
+#include "main_menu.h"
+#include "main_menu_games.h"
+#include "main_menu_lists.h"
+#include "dialogs.h"
 #include "notices.h"
 #include "playback.h"
 #include "screen_clouds.h"
@@ -236,15 +240,33 @@ namespace Native
     ScriptObject* ScreenOf(ScriptMachine& m, ScriptObject& client, const char16_t* kind) { return As(m, OuterOf(m, client), kind); }
 
     // A film asked something, with a number by which it knows the answer again.
+    void TellFilm(ScriptMachine& m, EngineState& state, ScriptObject& player, const std::u16string& function, const Answers& values)
+    {
+        const auto film = FilmsOf(state).Of(&player);
+        if (!film)
+            return;
+        if (FilmsOf(state).overhear)
+            FilmsOf(state).overhear(function, values);
+        PlaybackOf(m, state, film).Invoke(function, values);
+    }
+
     void Respond(ScriptMachine& m, EngineState& state, ScriptObject& client, int32_t question, Answers answers)
     {
         ScriptObject* const screen = ScreenOf(m, client);
         ScriptObject* const movie = screen ? Field<ScriptObject*>(m, *screen, u"Movie") : nullptr;
-        const auto film = movie ? FilmsOf(state).Of(movie) : nullptr;
-        if (!film)
-            return;
         answers.insert(answers.begin(), Flash::Value(double(question)));
-        PlaybackOf(m, state, film).Invoke(u"respond", answers);
+        if (movie)
+            TellFilm(m, state, *movie, u"respond", answers);
+    }
+
+    void SayKeys(ScriptMachine& m, EngineState& state, std::u16string& to, const std::vector<ScriptName>& keys, bool shows)
+    {
+        if (shows) // 82ABC7B8
+        {
+            const ScriptName key = InputOf(m, state) ? GamepadKeyOf(m, keys) : ScriptName{}; // 82ABC2C0
+            Say(to, u"image", AddressOf(m, PictureFor(m, state, key == ScriptName{} ? keys[0] : key)));
+        }
+        Say(to, u"keys", FilmKeysFor(m, state, keys));
     }
 
     std::u16string ActionText(ScriptMachine& m, EngineState& state, const Members& action)
@@ -259,12 +281,7 @@ namespace Native
         const std::vector<ScriptName> keys = Names(action.Get<ScriptArray>(u"Keys"));
         if (keys.empty())
             return out;
-        if (shows) // 82ABC7B8
-        {
-            const ScriptName key = InputOf(m, state) ? GamepadKeyOf(m, keys) : ScriptName{}; // 82ABC2C0
-            Say(out, u"image", AddressOf(m, PictureFor(m, state, key == ScriptName{} ? keys[0] : key)));
-        }
-        Say(out, u"keys", FilmKeysFor(m, state, keys));
+        SayKeys(m, state, out, keys, shows);
         Say(out, u"keyState", InSmallLetters(action.Get<std::u16string>(u"KeyState")));
         return out;
     }
@@ -272,6 +289,10 @@ namespace Native
     void RegisterScreenClients(ScriptMachine& machine, EngineState& state)
     {
         RegisterBookClients(machine, state);
+        RegisterMainMenu(machine, state);
+        RegisterMenuLists(machine, state);
+        RegisterMenuGames(machine, state);
+        RegisterDialogs(machine, state);
         constexpr const char16_t* kScreen = u"SHGame.GuiScreenSH";
         const auto ours = [&](const char16_t* name, auto native) { machine.Register(std::u16string(u"SHGame.GuiClientSH.") + name, native); };
         const auto actions = [&state](NativeCall& call, ScriptObject& screen, auto wanted) {
@@ -285,7 +306,7 @@ namespace Native
         ours(u"ActivateRemoteEvent", [&state](NativeCall& call) { ActivateRemoteEvents(call.machine, state, call.machine.NameFrom(call.Get<std::u16string>(0))); }); // 82AB6A08
         ours(u"IsKeywordDefined", [](NativeCall& call) { // 82AB6ED8
             const SettingsFiles* const files = call.machine.World().Settings();
-            const SettingsSection* const section = files ? files->Find(SettingsFiles::FileFor(u"SHGame"), u"SHGame.SeqAct_AreKeywordsDefined") : nullptr;
+            const SettingsSection* const section = files ? files->Find(SettingsFiles::FileFor(u"Game"), u"SHGame.SeqAct_AreKeywordsDefined") : nullptr;
             const std::vector<const std::u16string*> words = section ? section->List(u"Keywords") : std::vector<const std::u16string*>();
             const std::u16string wanted = Folded(call.Get<std::u16string>(0));
             call.Return(int32_t(std::ranges::any_of(words, [&](const std::u16string* one) { return Folded(*one) == wanted; })));

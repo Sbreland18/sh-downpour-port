@@ -5,6 +5,7 @@
 #include "input_rules.h"
 #include "interface_films.h"
 #include "level_steps.h"
+#include "main_menu.h"
 #include "notices.h"
 #include "playback.h"
 #include "player_keys.h"
@@ -113,10 +114,13 @@ namespace Native
                 Field<ScriptDelegate>(m, screen, u"__OnScreenClosing__Delegate") = {};
         }
 
+        ScriptObject* MenuOf(ScriptMachine& m, ScriptObject& screen) { return As(m, Field<ScriptObject*>(m, screen, u"Client"), u"SHGame.GuiClient_Frontend"); } // 82ADAB18
+
         void UpdateFocus(ScriptMachine& m, EngineState& state, ScriptObject& screen) // 296, 82A39078
         {
             if (Is(m, screen, u"SHGame.GuiScreen_Frontend"))
-                throw NotWritten("the main menu that gets the keys"); // 82ABEE70 of its client
+                if (ScriptObject* const client = MenuOf(m, screen)) // 82AC5260
+                    OpenMenuPages(m, state, *client);
             if (Is(m, screen, u"SHGame.GuiScreen_Puzzle"))
                 throw NotWritten("a puzzle that gets the keys");
             const bool wants = Field<bool>(m, screen, u"bCaptureInput");
@@ -128,7 +132,7 @@ namespace Native
             FocusFilms(m, state);
         }
 
-        void TickScreen(ScriptMachine& m, EngineState& state, ScriptObject& screen, float) // 316, 82A38CB0
+        void TickScreen(ScriptMachine& m, EngineState& state, ScriptObject& screen, float seconds) // 316, 82A38CB0
         {
             ScriptObject* const movie = MovieOf(m, screen);
             if (bool& loaded = Field<bool>(m, screen, u"bIsLoaded"); !loaded && movie)
@@ -142,7 +146,8 @@ namespace Native
                 }
             }
             if (Is(m, screen, u"SHGame.GuiScreen_Frontend"))
-                throw NotWritten("the main menu that goes on"); // 82ABEDF0 of its client
+                if (ScriptObject* const client = MenuOf(m, screen)) // 82AC5150
+                    TickMenuPages(m, state, *client, seconds);
         }
 
         // 82A07080, 82A07108: somebody's things that nobody else holds on to
@@ -179,12 +184,12 @@ namespace Native
 
         void Clean(ScriptMachine& m, EngineState& state, ScriptObject& screen) // 312, 82A38C10 and 82AC50D8
         {
-            if (ScriptObject* const client = Field<ScriptObject*>(m, screen, u"Client"); client && Is(m, *client, u"SHGame.GuiClient_Frontend"))
-                throw NotWritten("the main menu that goes away"); // 82ABEEF0 of its client
             if (Is(m, screen, u"SHGame.GuiScreen_Frontend"))
                 Say(m, screen, u"__NotifyClose__Delegate");
             Field<ScriptDelegate>(m, screen, u"__OnScreenClosing__Delegate") = {};
-            if (ScriptObject* const client = As(m, Field<ScriptObject*>(m, screen, u"Client"), u"SHGame.GuiClientSH")) // 82AB6920
+            if (ScriptObject* const client = As(m, Field<ScriptObject*>(m, screen, u"Client"), u"SHGame.GuiClientSH"); client && Is(m, *client, u"SHGame.GuiClient_Frontend"))
+                CleanMenuPages(m, state, *client);
+            else if (client) // 82AB6920
                 if (ScriptObject* const clouds = CloudsOf(m, state))
                     ReleaseCloud(m, state, *clouds, Field<ScriptName>(m, *client, u"CloudName"));
             if (ScriptObject*& movie = Field<ScriptObject*>(m, screen, u"Movie"))

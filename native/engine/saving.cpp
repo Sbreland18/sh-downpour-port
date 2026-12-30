@@ -54,19 +54,10 @@ namespace Native
             return text;
         }
 
-        // 82C5DE30 and others: an object that is referred to from outside of the scripts stays, or no longer
-        void Keep(ScriptMachine& m, ScriptObject* o, bool stays)
-        {
-            constexpr uint32_t kRoot = 0x4000;
-            if (!o)
-                return;
-            uint32_t& flags = Inside(m, *m.Use(o), u"ObjectFlags").Get<uint32_t>(u"B");
-            flags = stays ? flags | kRoot : flags & ~kRoot;
-        }
         void Refer(ScriptMachine& m, ScriptObject& manager, const char16_t* what, ScriptObject* to)
         {
             ScriptObject*& now = Field<ScriptObject*>(m, manager, what);
-            Keep(m, now, false), Keep(m, to, true);
+            KeepObject(m, now, false), KeepObject(m, to, true);
             now = to;
         }
 
@@ -299,7 +290,7 @@ namespace Native
             if (oldest < 0)
                 throw ScriptError("none of the saved games may make room"); // the original reads the name at address 144
             const std::u16string place = Field<std::u16string>(m, *At(known, oldest), u"save_path_short");
-            Keep(m, At(known, oldest), false);
+            KeepObject(m, At(known, oldest), false);
             RemoveFromArray(ElementOf(m, *list, u"List"), known, oldest, 1);
             return place;
         }
@@ -316,7 +307,7 @@ namespace Native
                     reinterpret_cast<ScriptObject**>(known.data)[i] = &details;
                     return;
                 }
-            Append(m, *list, u"List", &details), Keep(m, &details, true);
+            Append(m, *list, u"List", &details), KeepObject(m, &details, true);
         }
 
         // 82C5CED8. The sign stays for a second altogether, or for three if it has been there for more than one.
@@ -407,6 +398,15 @@ namespace Native
 
     void KeepLastDetails(ScriptMachine& m, ScriptObject& manager, ScriptObject& details) { Refer(m, manager, u"LastSaveDetails", &details); }
 
+    void KeepObject(ScriptMachine& m, ScriptObject* o, bool stays)
+    {
+        constexpr uint32_t kRoot = 0x4000;
+        if (!o)
+            return;
+        uint32_t& flags = Inside(m, *m.Use(o), u"ObjectFlags").Get<uint32_t>(u"B");
+        flags = stays ? flags | kRoot : flags & ~kRoot;
+    }
+
     ScriptObject* SaveManager(ScriptMachine& m, EngineState& state)
     {
         for (ScriptObject* const one : state.subsystems)
@@ -478,6 +478,63 @@ namespace Native
         return bytes;
     }
 
+    ScriptObject& NewSaveDetails(ScriptMachine& m, ScriptObject& outer)
+    {
+        ScriptObject& details = Needed(m.MakeObject(m.Program().Find(kDetails), &outer, {}, nullptr));
+        for (const auto& [name, variable] : details.type->by_name) // 82C63A78 runs after the defaults have been copied, and empties the texts
+            if (variable->type == VariableType::String)
+                *reinterpret_cast<std::u16string*>(details.data + variable->offset) = {};
+        return details;
+    }
+
+    std::vector<ScriptObject*> OwnSaves(ScriptMachine& m, EngineState& state)
+    {
+        std::vector<ScriptObject*> out;
+        ScriptObject* const manager = SaveManager(m, state);
+        ScriptObject* const list = manager ? m.Use(Field<ScriptObject*>(m, *manager, u"Savelist")) : nullptr;
+        if (!list)
+            return out;
+        const ScriptArray& all = Field<ScriptArray>(m, *list, u"List");
+        for (int32_t i = 0; i < all.count; i++)
+            if (ScriptObject* const one = m.Use(At(all, i)); one && Field<uint8_t>(m, *one, u"save_type") == uint8_t(SaveKind::Asked) && (!state.saved.is_own || state.saved.is_own(Field<std::u16string>(m, *one, u"save_path_short"))))
+                out.push_back(one);
+        return out;
+    }
+
+    ScriptObject* OwnSaveNamed(ScriptMachine& m, EngineState& state, const std::u16string& file)
+    {
+        for (ScriptObject* const one : OwnSaves(m, state))
+            if (Folded(Field<std::u16string>(m, *one, u"save_path_short")) == Folded(file))
+                return one;
+        return nullptr;
+    }
+
+    bool IsSavedBefore(ScriptMachine& m, ScriptObject& one, ScriptObject& other)
+    {
+        const auto when = [&](ScriptObject& details) {
+            const Members time = Inside(m, details, u"save_timestamp");
+            const auto part = [&](const char16_t* name) { return time.Get<int32_t>(name); };
+            const int32_t year = part(u"Year"), month = part(u"Month"), wrap = (month - 14) / 12; // which day it was, counted from long ago
+            const int32_t day = 1461 * (year + 4800 + wrap) / 4 + 367 * (month - 2 - 12 * wrap) / 12 - 3 * ((year + 4900 + wrap) / 100) / 4 + part(u"Day") - 32075;
+            return std::pair(day, (part(u"Hour") * 60 + part(u"Minute")) * 60 + part(u"Second"));
+        };
+        return when(one) < when(other);
+    }
+
+    ScriptObject* NewestSave(ScriptMachine& m, EngineState& state, int32_t branch)
+    {
+        constexpr int32_t kAny = -1;
+        const auto fits = [&](ScriptObject& one) { return branch == kAny || Field<int32_t>(m, one, u"branch_id") == branch; };
+        ScriptObject* const manager = SaveManager(m, state);
+        ScriptObject* newest = manager ? m.Use(Field<ScriptObject*>(m, *manager, u"LastSaveDetails")) : nullptr;
+        if (newest && fits(*newest))
+            return newest;
+        for (ScriptObject* const one : OwnSaves(m, state)) // the last one of another way stays if none is newer, as in the original
+            if (fits(*one) && (!newest || !IsSavedBefore(m, *one, *newest)))
+                newest = one;
+        return newest;
+    }
+
     bool SaveTheGame(ScriptMachine& m, EngineState& state, ScriptObject& manager, const std::u16string& name, SaveKind kind)
     {
         EngineState::SavedGames& saved = state.saved;
@@ -498,7 +555,7 @@ namespace Native
         ShowSaving(m, state, true);
         Field<bool>(m, manager, u"SaveIconIsShown") = true, Field<float>(m, manager, u"SaveIconShowTime") = 0.0f;
 
-        ScriptObject& details = Needed(m.MakeObject(m.Program().Find(kDetails), &manager, {}, nullptr));
+        ScriptObject& details = NewSaveDetails(m, manager);
         Refer(m, manager, u"CurrentSaveDetails", &details);
         Describe(m, state, details, name, path, place, kind);
         if (ScriptObject* const game = GameOf(m, state))

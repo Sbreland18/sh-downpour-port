@@ -248,11 +248,8 @@ namespace Native
             {
                 ScriptObject* found = nullptr;
                 const std::u16string name = Folded(Field<std::u16string>(m, op, u"Filename"));
-                ScriptObject& list = Needed(m.Use(Field<ScriptObject*>(m, *manager, u"Savelist")));
-                const ScriptArray& all = Field<ScriptArray>(m, list, u"List");
-                for (int32_t i = 0; i < all.count && !found; i++) // 82C64AF0
-                    if (ScriptObject* const one = m.Use(At(all, i)); one && Field<uint8_t>(m, *one, u"save_type") == 0 && Folded(Field<std::u16string>(m, *one, u"save_name")) == name &&
-                        (!state.saved.is_own || state.saved.is_own(Field<std::u16string>(m, *one, u"save_path_short"))))
+                for (ScriptObject* const one : OwnSaves(m, state))
+                    if (!found && Folded(Field<std::u16string>(m, *one, u"save_name")) == name)
                         found = one;
                 if (found)
                 {
