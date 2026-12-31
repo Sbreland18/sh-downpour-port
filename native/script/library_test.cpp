@@ -75,9 +75,17 @@ namespace
             (Put(block + f->parameters[i++]->offset, given), ...);
             R result{};
             machine->ClearWarnings();
-            machine->Call(*self, *f, block, reinterpret_cast<std::byte*>(&result));
-            i = 0;
-            (Take(block + f->parameters[i++]->offset, given), ...);
+            const auto take_back = [&] { i = 0, (Take(block + f->parameters[i++]->offset, given), ...); };
+            try
+            {
+                machine->Call(*self, *f, block, reinterpret_cast<std::byte*>(&result));
+            }
+            catch (...)
+            {
+                take_back();
+                throw;
+            }
+            take_back();
             return result;
         }
         bool Yes(const char* name, auto... given) { return Get<bool>(name, given...); }
@@ -279,7 +287,17 @@ namespace
         l.Expect(l.Get<Text>("Chr", 65) == u"A" && l.Get<Text>("Chr", 0).empty() && l.Get<int32_t>("Asc", Text(u"A")) == 65 && l.Get<int32_t>("Asc", Text()) == 0, "one letter");
         const auto change = [&](bool matters) { return l.Get<Text>("Repl", Text(u"one ONE"), Text(u"one"), Text(u"two"), matters); };
         l.Expect(change(true) == u"two ONE" && change(false) == u"two two" && l.Refuses("never ends", "Repl", Text(u"a"), Text(), Text(u"b"), true), "one word for another");
-        ScriptArray pieces;
+        struct Pieces // gone at the end, also when the checks begin anew
+        {
+            Library& l;
+            ScriptArray all;
+            ~Pieces()
+            {
+                if (const ScriptFunction* const f = l.machine->FindFunction(*l.self, l.machine->NameFrom(u"ParseStringIntoArray")))
+                    DestroyValue(*f->parameters[1], reinterpret_cast<std::byte*>(&all));
+            }
+        } held{ l, {} };
+        ScriptArray& pieces = held.all;
         const auto split = [&](bool cull) {
             l.Get<bool>("ParseStringIntoArray", Text(u"a,,b"), Changed{ pieces }, Text(u","), cull);
             Text all;
