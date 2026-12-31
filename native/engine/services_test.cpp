@@ -218,6 +218,7 @@ namespace
         std::vector<ScriptObject*> hears;
         bool takes = true, signed_in = true;
         int read = 0; // how often the platform's list was asked for
+        int stored = 0; // how often the settings were stored
         auto states(ScriptObject& service)
         {
             std::vector<int> all;
@@ -415,7 +416,7 @@ namespace
             BeginGallery(machine, gallery);
             Expect(list(gallery, u"Items").count == 11, "eleven things bring pictures");
             clear(), setting(Setting::Pictures) = 0;
-            int stored = 0;
+            stored = 0;
             machine.Register(u"SHGame.Profile.SaveProfile", [&](NativeCall& c) { stored++, c.Return(true); });
             TickGallery(machine, state, gallery);
             Expect(setting(Setting::Pictures) == 0 && stored == 0, "none yet");
