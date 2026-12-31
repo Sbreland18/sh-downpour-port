@@ -69,7 +69,7 @@
 #include "achievement_list.h"
 #include "pc_settings.h"
 #include "photo_mode.h"
-#include "achievements.h"
+#include "kernel/achievements.h" // native/engine has an achievements.h too
 #include "audio_sink.h"
 #include "command_processor.h"
 #include "host_input.h"
