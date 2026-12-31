@@ -32,6 +32,11 @@ int main(int count, char** arguments)
             }
             return 0;
         }
+        if (!std::filesystem::exists(path, error)) // without the game's files there is nothing to read
+        {
+            std::printf("%s: not there\n", arguments[i]);
+            continue;
+        }
         if (!std::filesystem::is_directory(path, error))
         {
             files.push_back(path);
