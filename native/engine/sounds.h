@@ -9,6 +9,8 @@ namespace Native
     void HaltSound(ScriptMachine& m, EngineState& state, ScriptObject& sound);   // 8250C080
     void RewindSound(ScriptMachine& m, EngineState& state, ScriptObject& sound); // 8250BB88: it is as if it had never been played
 
+    void EndSounds(ScriptMachine& m, EngineState& state);                        // 8250B018: when a world ends. Those that are to outlive it go on.
+
     // Plays louder or softer until it has a volume; one that fades in starts. At once if that takes less than no time.
     void FadeSoundIn(ScriptMachine& m, EngineState& state, ScriptObject& sound, float seconds, float volume);  // 8250D048
     void FadeSoundOut(ScriptMachine& m, EngineState& state, ScriptObject& sound, float seconds, float volume); // 8250D0E8

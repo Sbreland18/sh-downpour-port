@@ -1464,9 +1464,15 @@ namespace Native
         });
         machine.Register(u"Engine.PlayerController.ClientUpdateLevelStreamingStatus", [&state](NativeCall& call) { // 82599F88, 82541790
             ScriptMachine& m = call.machine;
-            if (As(m, state.engine, u"Engine.GameEngine") && Field<bool>(m, *state.engine, u"bShouldCommitPendingMapChange"))
-                throw NotWritten("parts of the world that wait for the next one");
             const ScriptName name = call.Get<ScriptName>(0);
+            if (ScriptObject* const engine = As(m, state.engine, u"Engine.GameEngine"); engine && Field<bool>(m, *engine, u"bShouldCommitPendingMapChange"))
+            {
+                ScriptArray& later = Field<ScriptArray>(m, *engine, u"PendingLevelStreamingStatusUpdates"); // CommitMapChange does it
+                InsertInArray(ElementOf(m, *engine, u"PendingLevelStreamingStatusUpdates"), later, later.count, 1);
+                const Members one = InList(m, *engine, u"PendingLevelStreamingStatusUpdates", later, later.count - 1);
+                one.Get<ScriptName>(u"PackageName") = name, one.Get<bool>(u"bShouldBeLoaded") = call.Get<bool>(1), one.Get<bool>(u"bShouldBeVisible") = call.Get<bool>(2);
+                return;
+            }
             ScriptObject* info = WorldInfo(state);
             if (name == ScriptName{} || !info)
                 return;

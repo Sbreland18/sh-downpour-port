@@ -19,6 +19,8 @@ namespace Native
     // True if that breaks it: `left` is what the hand holds from now on.
     bool GoOnWithBlow(ScriptMachine& m, EngineState& state, ScriptObject& blow, float seconds, Broken& left);
 
+    void ForgetOldBlows(ScriptMachine& m, ScriptObject& cache); // 82B0F318: what is known of animations and weapons that nobody uses any more
+
     // A piece of a weapon's edge on a short piece of its way
     struct Stroke
     {

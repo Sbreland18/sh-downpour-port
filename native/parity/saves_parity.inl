@@ -1228,7 +1228,7 @@
                     s.now = [] { return Native::EngineState::SavedGames::Time{ int32_t(g_clock[0]), int32_t(g_clock[1]), int32_t(g_clock[2]), int32_t(g_clock[3]), int32_t(g_clock[4]), int32_t(g_clock[5]), int32_t(g_clock[6]), int32_t(g_clock[7]) }; };
                     s.go_to = [&](const std::u16string& to) { address = to; };
                     s.fetch = [&](const std::u16string& which) { fetched = which; };
-                    s.silence = [&] { silent = true; };
+                    s.silence = [&](bool) { silent = true; };
                     std::vector<std::byte> bytes(file.size());
                     std::ranges::transform(file, bytes.begin(), [](uint8_t b) { return std::byte(b); });
                     Native::SaveReader in(bytes);

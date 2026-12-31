@@ -102,6 +102,14 @@ namespace Native
         MarkGone(m, sound);
     }
 
+    void EndSounds(ScriptMachine& m, EngineState& state)
+    {
+        const std::vector<ScriptObject*> all = state.sounds;
+        for (size_t i = all.size(); i-- > 0;)
+            if (all[i] && !Field<bool>(m, *m.Use(all[i]), u"bIgnoreForFlushing"))
+                HaltSound(m, state, *all[i]);
+    }
+
     ScriptObject* MakeSound(ScriptMachine& m, EngineState& state, ScriptObject* cue, ScriptObject* actor, bool plays, bool stops_with_actor)
     {
         if (!cue || !state.engine || !Field<bool>(m, *state.engine, u"bUseSound") || (actor && IsLeaving(m, *actor)))

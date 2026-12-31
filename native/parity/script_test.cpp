@@ -26,6 +26,8 @@
 #include "tree_copies.h"
 #include "animations.h"
 #include "blows.h"
+#include "chapters.h"
+#include "player_animations.h"
 #include "bone_meshes.h"
 #include "character_parts.h"
 #include "character_states.h"
@@ -37,6 +39,7 @@
 #include "meetings.h"
 #include "level_files.h"
 #include "map_address.h"
+#include "map_changes.h"
 #include "world_loading.h"
 #include "level_streaming.h"
 #include "police_cars.h"
@@ -57,6 +60,7 @@
 #include "frame.h"
 #include "gadgets.h"
 #include "graded_sounds.h"
+#include "sounds.h"
 #include "level_steps.h"
 #include "light_environments.h"
 #include "lightning.h"
@@ -463,13 +467,18 @@ PPC_FUNC(sub_82D3B0D8) // reads settings
     ctx.r3.u64 = 997;
 }
 static std::vector<std::u16string> g_packages_asked; // since the last run
-PPC_FUNC(sub_82316DD8) // asks for a package that comes later; here nobody brings it
+static std::function<uint32_t(const std::u16string&)> g_package_comes; // what lies at a package's name, when a comparison brings it at once
+PPC_FUNC(sub_82316DD8) // asks for a package that comes later; here nobody else brings it
 {
-    (void)base;
     std::u16string name;
     for (uint32_t at = PPC_LOAD_U32(ctx.r3.u32); GuestMemory::Read16(at); at += 2)
         name += char16_t(GuestMemory::Read16(at));
     g_packages_asked.push_back(name);
+    if (!g_package_comes || !ctx.r4.u32)
+        return;
+    PPCFunc* const then = PPC_LOOKUP_FUNC(base, ctx.r4.u32);
+    ctx.r4.u64 = ctx.r5.u32, ctx.r3.u64 = g_package_comes(name);
+    then(ctx, base);
 }
 PPC_FUNC(sub_829DAA40) // whose number the platform gives: the first player's, although nobody is signed in for settings
 {
@@ -1017,6 +1026,8 @@ namespace
                 RunWorldEnds(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "world-begins") && mine())
                 RunWorldBegins(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "map-changes") && mine())
+                RunMapChanges(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "streaming") && mine())
                 RunStreaming(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "world-frames")
@@ -1282,7 +1293,7 @@ namespace
             m_engine.world = ObjectFrom(kWorld);
             m_engine.animations_in_memory = [this](const std::u16string& name) -> ScriptObject* {
                 for (ScriptObject* one : m_live[m_program.Find(u"Engine.AnimSet")])
-                    if (const std::u16string& path = m_machine.Use(one)->path; Native::CompareText(path.substr(path.rfind(u'.') + 1), name) == 0)
+                    if (const std::u16string& path = m_machine.Use(one)->path; Native::CompareText(name.find(u'.') == std::u16string::npos ? path.substr(path.rfind(u'.') + 1) : path, name) == 0)
                         return one;
                 return nullptr;
             };
@@ -1346,7 +1357,14 @@ namespace
         {
             std::vector<Native::Level> levels;
             for (uint32_t world = Read32(kWorld), i = 0; world && i < Read32(world + 72); i++)
-                levels.push_back(LevelFrom(Read32(world + 68) + 4 * i));
+            {
+                const uint32_t at = Read32(world + 68) + 4 * i;
+                bool again = false; // the level between two chapters, which the original has twice (chapters.cpp)
+                for (uint32_t k = 0; k < i; k++)
+                    again |= Read32(Read32(world + 68) + 4 * k) == Read32(at);
+                if (!again)
+                    levels.push_back(LevelFrom(at));
+            }
             return levels;
         }
         Native::Level LevelFrom(uint32_t pointer) // to a ULevel
@@ -6975,6 +6993,7 @@ namespace
 #include "level_files_parity.inl"
 #include "world_loading_parity.inl"
 #include "world_begins_parity.inl"
+#include "map_changes_parity.inl"
 #include "mind_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
@@ -14490,7 +14509,7 @@ namespace
                         s.owner = [] { return std::u16string(u"00095EED00000001"); };
                         s.ready = [] { return g_room; }, s.stored = [] { return false; };
                         s.is_own = [](const std::u16string&) { return g_own_files; };
-                        s.silence = [&] { own_silence = true; };
+                        s.silence = [&](bool) { own_silence = true; };
                         s.fetch = [&](const std::u16string& which) { fetched = which; };
                         s.store = [&](const std::u16string& as, const std::vector<std::byte>&) { stored = as; };
                         if (ScriptObject* const manager = Native::SaveManager(m_machine, m_engine))

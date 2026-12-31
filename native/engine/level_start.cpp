@@ -295,7 +295,8 @@ namespace Native
     void JoinSequence(ScriptMachine& m, ScriptObject& sequence, ScriptObject& around)
     {
         for (const char16_t* list : { u"SequenceObjects", u"NestedSequences" })
-            Add(m, around, list, &sequence);
+            if (!Has(Field<ScriptArray>(m, around, list), &sequence)) // 82581108
+                Add(m, around, list, &sequence);
         Field<ScriptObject*>(m, sequence, u"ParentSequence") = &around;
     }
 

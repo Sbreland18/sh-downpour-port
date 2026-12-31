@@ -751,4 +751,20 @@ namespace Native
         const auto part_of = [&](size_t k) { return MulAdd(to[3][k], 0.0f, MulAdd(to[0][k], v.x, MulAdd(to[2][k], v.z, to[1][k] * v.y))); };
         return { part_of(0), part_of(1), part_of(2) };
     }
+
+    void ForgetOldBlows(ScriptMachine& m, ScriptObject& cache)
+    {
+        const auto forget = [&](const char16_t* list, auto is_used) {
+            ScriptArray& all = Field<ScriptArray>(m, cache, list);
+            for (int32_t i = all.count; i-- > 0;)
+                if (ScriptObject* const one = m.Use(At(all, i)); !one || !is_used(*one))
+                    RemoveFromArray(ElementOf(m, cache, list), all, i, 1);
+        };
+        const auto weapon = [&](ScriptObject& one) { return Field<ScriptObject*>(m, one, u"m_WpnModel") && Field<int32_t>(m, one, u"m_RefCount") > 0; };
+        forget(u"m_AnmRecords", [&](ScriptObject& one) {
+            ScriptObject* const its = m.Use(Field<ScriptObject*>(m, one, u"m_WpnRecord"));
+            return Field<ScriptObject*>(m, one, u"m_PawnMesh") && Field<int32_t>(m, one, u"m_RefCount") > 0 && its && weapon(*its);
+        });
+        forget(u"m_WpnRecords", weapon);
+    }
 }

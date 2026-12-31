@@ -4,8 +4,14 @@
 #include "fields.h"
 #include "map_address.h"
 
+#include <functional>
+
 namespace Native
 {
+    void CancelMapChange(ScriptMachine& m, EngineState& state); // 825C63D0: other levels that were to take the place of these (map_changes.h)
+    // The levels that are about to enter the world or to leave it get there. 827640A8 as long as 82764A08 finds one. `requests`: World + 412 meanwhile
+    void FinishStreaming(ScriptMachine& m, EngineState& state, int32_t requests = 0, const std::function<void()>& wait = {});
+
     // The first half of 825C2EB8: everybody forgets the world, and the players leave it. Its objects stay until their packages are given back.
     void EndWorld(ScriptMachine& m, EngineState& state, const MapAddress& next);
     // 82B66878: the object that was the game of a map goes for good, after nobody has referred to it any more. Who kept lists for it goes too.

@@ -148,7 +148,7 @@ int main()
     add("Projectile", actor, { one("Instigator") }), add("Pawn", actor, { one("Controller"), one("NextPawn"), one("DrivenVehicle"), whole("Health") }), add("Camera", actor, { real("FadeAmount") });
     add("WorldInfo", actor, { one("ControllerList"), one("PawnList"), real("TimeSeconds"), real("TimeDilation"), byte("NetMode"), flag("bBegunPlay"), flag("bRequestedBlockOnAsyncLoading"), list("StreamingLevels") });
     const int32_t engine = add("Engine", root, { list("GamePlayers"), flag("bOnScreenKismetWarnings"), flag("bUseBackgroundLevelStreaming") });
-    add("GameEngine", engine, { flag("bShouldCommitPendingMapChange") }), add("LocalPlayer", root, { one("Actor"), whole("ControllerId") });
+    add("GameEngine", engine, { flag("bShouldCommitPendingMapChange"), list("PendingLevelStreamingStatusUpdates", list_of("LevelStreamingStatus", { named("PackageName"), flag("bShouldBeLoaded"), flag("bShouldBeVisible") })) }), add("LocalPlayer", root, { one("Actor"), whole("ControllerId") });
     add("LevelStreaming", root, { named("PackageName"), one("LoadedLevel"), flag("bIsVisible"), flag("bHasUnloadRequestPending"), flag("bShouldBeLoaded"), flag("bShouldBeVisible"), flag("bShouldBlockOnLoad") });
     const int32_t node = add("SoundNode", root, { list("ChildNodes") });
     add("SoundNodeWave", node, { real("Duration") }), add("SoundCue", root, { one("FirstNode"), real("Duration") }, { { "GetCueDuration", { result(real("ReturnValue")) }, true } });
@@ -687,7 +687,10 @@ int main()
         call_it(player, u"ClientUpdateLevelStreamingStatus", name(u"Cave"), true, false, true);
         Expect(yes(cave, u"bShouldBeLoaded") && !yes(cave, u"bShouldBeVisible") && yes(cave, u"bShouldBlockOnLoad"), "a player's machine is told of a part of the world");
         yes(engine_object, u"bShouldCommitPendingMapChange") = true;
-        Expect(refused([&] { call_it(player, u"ClientUpdateLevelStreamingStatus", name(u"Cave"), true, false, true); }), "but not while the next world loads");
+        yes(cave, u"bShouldBeLoaded") = false, call_it(player, u"ClientUpdateLevelStreamingStatus", name(u"Cave"), true, false, true);
+        ScriptArray& told_later = Field<ScriptArray>(machine, engine_object, u"PendingLevelStreamingStatusUpdates");
+        const Members of_cave = InList(machine, engine_object, u"PendingLevelStreamingStatusUpdates", told_later, 0);
+        Expect(!yes(cave, u"bShouldBeLoaded") && told_later.count == 1 && of_cave.Get<ScriptName>(u"PackageName") == name(u"Cave") && of_cave.Get<bool>(u"bShouldBeLoaded") && !of_cave.Get<bool>(u"bShouldBeVisible"), "but only once the next one is there, if it is on its way");
         ScriptArray& all_players = Field<ScriptArray>(machine, engine_object, u"GamePlayers");
         put(engine_object, u"GamePlayers", &local), reinterpret_cast<ScriptObject**>(all_players.data)[0] = nullptr;
         ScriptObject* local_player = nullptr;

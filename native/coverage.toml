@@ -3909,7 +3909,7 @@ functions = ["82579D78", "82A073C0", "82A074C0", "82A0AD58", "82AE5538", "82AE56
 [[subsystem]]
 name = "Chapters"
 state = "partial"
-# Not yet: what follows once the next level is there (82C00730, 82BFFCD0, 82B69460), and how far away an area is (8244BDF0).
+# Not yet: how far away an area is (8244BDF0).
 files = ["engine/chapters.cpp"]
 test = "native_chapters"
 functions = [
@@ -4718,7 +4718,7 @@ functions = [
 [[subsystem]]
 name = "The end of a world"
 state = "verified"
-# The first half of 825C2EB8, which loads a map. Not here: packages that are loaded with a kind of map (825C8290), services that never end.
+# The first half of 825C2EB8, which loads a map; map_changes.cpp has the rest. Not here: packages that are loaded with a kind of map (825C8290), services that never end.
 files = ["engine/world_loading.cpp", "engine/subsystems.cpp", "engine/actor_moves.cpp", "engine/components.cpp", "engine/meetings.cpp", "engine/sign_in.cpp"]
 test = "native_world_loading"
 functions = [
@@ -4832,4 +4832,25 @@ functions = [
     "82AC7558", "82AC7898", "82AC86C8", "82AC8850", "82B58330", # notes
     "82536A58", "827C9AA0", "827C9DC0", "827D22C8", "827D2408", "827D6248", "827D65A0", "827D8638", # fields
     "82CF6668", "82CF6710", "82D07650", # characters that appear on their own, for as long as nobody does
+]
+
+[[subsystem]]
+name = "From one map to the next"
+state = "partial"
+# Not here: reading a package while the game runs (`load_package`), rules that an address names, and clearing away what nobody needs any more (823788C8).
+files = ["engine/map_changes.cpp", "engine/world_loading.cpp", "engine/sounds.cpp", "engine/sequences.cpp"]
+test = "native_map_changes"
+functions = [
+    "82B647A0", "82A62310", "825C2B88", "82A624A8", # another world
+    "825C4F50", "825C4E68", "825C5258", "826D5648", "8250B018", # another lasting level in the same one
+    "825A8970", "825A8B28", "825A8C08", "825A8C48", "825A8CB8", "825A8CF8", # natives of scripts
+]
+
+[[subsystem]]
+name = "From one chapter to the next"
+state = "verified"
+files = ["engine/chapters.cpp", "engine/player_animations.cpp", "engine/particle_systems.cpp", "engine/blows.cpp", "engine/mind_ends.cpp"]
+test = "native_map_changes"
+functions = [
+    "82B64B48", "82A62708", "82A625F8", "82A62578", "82BFF340", "82BFFCD0", "82C00730", "82B69460", "82BF55A8", "82BA1280", "82B0F318", "826F0AD0",
 ]

@@ -89,12 +89,14 @@ namespace
             ScriptObject& engine = *p.state.engine;
             longer(engine, u"LevelsToLoadForPendingMapChange"), put(engine, u"LoadedLevelsForPendingMapChange", &actor), text(engine, u"PendingMapChangeFailureDescription") = u"no", yes(engine, u"bShouldCommitPendingMapChange") = true, longer(*p.info, u"PreparingLevelNames");
             std::vector<std::u16string> films;
-            int silent = 0;
+            ScriptObject &music = make(u"Engine.AudioComponent"), &wind = make(u"Engine.AudioComponent");
+            yes(music, u"bIgnoreForFlushing") = true, p.state.sounds = { &wind, &music, nullptr }, p.state.audible = true;
+            for (ScriptObject* one : { &music, &wind })
+                yes(*one, u"bWasPlaying") = true;
             p.state.loading_films.show = [&](const std::u16string& film) { films.push_back(film); return film == u"Mine"; };
-            p.state.saved.silence = [&] { silent++; };
 
             EndWorld(machine, p.state, ReadAddress(nullptr, u"Mine?game=Some.Game?chapter=Two"));
-            Expect(films == std::vector<std::u16string>{ u"Mine.Two", u"Mine" } && silent > 0 && text(engine, u"TransitionDescription") == u"Mine" && text(engine, u"TransitionGameType") == u"Some.Game", "the film for the map is shown, and it is quiet");
+            Expect(films == std::vector<std::u16string>{ u"Mine.Two", u"Mine" } && text(engine, u"TransitionDescription") == u"Mine" && text(engine, u"TransitionGameType") == u"Some.Game", "the film for the map is shown, and it is quiet");
             Expect(p.state.levels.empty() && p.state.hidden_levels.empty() && p.state.spare_bodies.empty() && p.state.spare_joints.empty() && !p.state.lines && !p.state.current && !yes(lines, u"bAttached"), "there are no levels any more");
             Expect(!yes(body, u"bAttached") && place(point) == 0 && place(behind) == 0, "what was in them is nowhere");
             Expect(yes(pawn, u"bDeleteMe") && yes(*player, u"bDeleteMe") && !in(*local, u"Actor"), "the player has left");
@@ -106,7 +108,8 @@ namespace
             Expect(empty && !yes(places, u"m_InCutscene") && !in(agent, u"m_WrappedObject") && p.state.light_environments_seen == 0 && !in(*game, u"SceneInfo"), "nobody remembers anything of it");
             Expect(!yes(bridge, u"m_Initialized") && !in(bridge, u"m_Pawn") && text(engine, u"PendingMapChangeFailureDescription").empty() && !yes(engine, u"bShouldCommitPendingMapChange"), "nor waits for something in it");
             EndWorld(machine, p.state, {});
-            Expect(silent > 0 && films.size() == 2, "without a world nothing ends");
+            Expect(std::ranges::count(p.state.sounds, &music) == 1 && !std::ranges::count(p.state.sounds, &wind) && yes(wind, u"bFinished"), "only the music goes on");
+            Expect(films.size() == 2, "without a world nothing ends");
 
             Person& q = world();
             text(*q.state.engine, u"TransitionDescription") = u"before", longer(*q.state.engine, u"PackagesToFullyLoad");

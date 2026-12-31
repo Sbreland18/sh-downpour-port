@@ -180,6 +180,7 @@ namespace Native
     ScriptObject* SpawnEffect(ScriptMachine& m, EngineState& state, ScriptObject& pool, ScriptObject* system, const Vector& place, const Rotator& rotation);
     ScriptObject* SpawnEffectOn(ScriptMachine& m, EngineState& state, ScriptObject& pool, ScriptObject* system, const Vector& place, const Rotator& rotation, ScriptObject* actor, bool relative);
     ScriptObject* SpawnEffectOnMesh(ScriptMachine& m, EngineState& state, ScriptObject& pool, ScriptObject* system, const Vector& place, const Rotator& rotation, ScriptObject* mesh, ScriptName name, bool socket);
+    void EmptyEffectPool(ScriptMachine& m, EngineState& state, ScriptObject& pool); // 82BA1280: those that rest in it forget what they showed last
     void TickEffectPool(ScriptMachine& m, EngineState& state, ScriptObject& pool, float seconds);
     void SetEmitterTemplate(ScriptMachine& m, EngineState& state, ScriptObject& emitter, ScriptObject* system, bool ends); // of an Engine.Emitter
     void RegisterParticles(ScriptMachine& machine, EngineState& state);

@@ -17,6 +17,68 @@
             return hidden;
         }
 
+        static constexpr uint32_t kPresent = 0x837CE530, kReturned = 0x837CE508, kNamed = 0x83790144; // -31875:-6864, -6904, -31879:324
+        // What the saved game knows of the levels, as it is in the snapshot
+        static inline std::map<std::u16string, std::vector<uint8_t>> m_parts_there; // the files that the console was left with, which nobody here has: with nothing in them
+        Native::EngineState::SavedGames SavedGamesThere()
+        {
+            Native::EngineState::SavedGames known;
+            for (uint32_t i = 0; i < Read32(kPresent + 4); i++)
+                known.present.push_back(NameFrom(Read32(kPresent) + 8 * i));
+            for (uint32_t i = 0; i < Read32(kReturned + 4); i++)
+                known.returned.push_back({ NameFrom(Read32(kReturned) + 12 * i), int32_t(Read32(Read32(kReturned) + 12 * i + 8)) });
+            known.named = Read32(kNamed), known.changes_map = Read32(0x83790188) != 0;
+            known.now = [] { return Native::EngineState::SavedGames::Time{ int32_t(g_clock[0]), int32_t(g_clock[1]), int32_t(g_clock[2]), int32_t(g_clock[3]), int32_t(g_clock[4]), int32_t(g_clock[5]), int32_t(g_clock[6]), int32_t(g_clock[7]) }; };
+            known.owner = [] { return std::u16string(u"00095EED00000001"); };
+            m_parts_there.clear();
+            ScriptObject* const manager = Native::SaveManager(m_machine, m_engine);
+            if (ScriptObject* const list = manager ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *manager, u"Templist")) : nullptr)
+            {
+                const ScriptArray& kept = Native::Field<ScriptArray>(m_machine, *list, u"List");
+                for (int32_t i = 0; i < kept.count; i++)
+                {
+                    const Native::Members entry = Native::InList(m_machine, *list, u"List", kept, i);
+                    std::vector<std::byte> bytes(16);
+                    if (entry.Get<int32_t>(u"save_type") == 1)
+                        bytes[7] = std::byte(8); // no things, and where their list is
+                    std::vector<uint8_t>& file = m_parts_there[entry.Get<std::u16string>(u"ShortPath")];
+                    file.assign(16, 0), file[7] = uint8_t(bytes[7]);
+                    known.parts.push_back({ entry.Get<int32_t>(u"save_type"), entry.Get<std::u16string>(u"Path"), std::move(bytes) });
+                }
+            }
+            return known;
+        }
+        // The original finds these files, and those that it writes meanwhile
+        void FilesForOriginal()
+        {
+            g_written.clear();
+            Write32(0x837CE53C + 4, 0); // -31875:-6852
+            static uint32_t s_opened;
+            s_opened = FileToRead({});
+            const uint32_t files = ReaderForOriginal();
+            PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x8302FF44) = [](PPCContext& ctx, uint8_t*) { // 24: opens a file
+                const std::u16string name = TextAt(ctx.r4.u32);
+                const auto it = std::find_if(g_written.rbegin(), g_written.rend(), [&](const Written& w) { return w.path == name; });
+                s_file = it != g_written.rend() ? it->bytes : m_parts_there[name], s_place = 0;
+                ctx.r3.u64 = s_opened;
+            };
+            Write32(Read32(files) + 24, 0x8302FF44), Write32(0x83790190, files);
+        }
+        // Files are written after the frame that asks for it, and then the original is told
+        uint32_t TellOfFiles(size_t& told)
+        {
+            const uint32_t messages = g_warnings;
+            for (; told < g_written.size(); told++)
+            {
+                PPCContext& done = NewContext();
+                done.r3.u64 = g_written[told].callback, done.r4.u64 = Allocate(64);
+                if (const uint32_t code = RunOriginal(done, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82C75100)))
+                    return code;
+            }
+            g_warnings = messages;
+            return 0;
+        }
+
         void RunStreaming(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
             constexpr uint32_t kToUnload = 0x837C5D5C, kPerTick = 0x83798748; // -31876:23900, -31878:-30904
@@ -32,33 +94,7 @@
             const double per_tick = std::bit_cast<double>(uint64_t(Read32(kPerTick)) << 32 | Read32(kPerTick + 4));
             const uint32_t unclean = Read32(Read32(kWorld) + 400);
             const std::vector<Native::Level> hidden = HiddenLevels(*info);
-            // What the saved game knows of the levels, as it is in the snapshot
-            constexpr uint32_t kPresent = 0x837CE530, kReturned = 0x837CE508, kFiles = 0x83790190, kNamed = 0x83790144, kMap = 0x83790188; // -31875:-6864, -6904, -31879:400, 324, 392
-            Native::EngineState::SavedGames known;
-            for (uint32_t i = 0; i < Read32(kPresent + 4); i++)
-                known.present.push_back(NameFrom(Read32(kPresent) + 8 * i));
-            for (uint32_t i = 0; i < Read32(kReturned + 4); i++)
-                known.returned.push_back({ NameFrom(Read32(kReturned) + 12 * i), int32_t(Read32(Read32(kReturned) + 12 * i + 8)) });
-            known.named = Read32(kNamed), known.changes_map = Read32(kMap) != 0;
-            known.now = [] { return Native::EngineState::SavedGames::Time{ int32_t(g_clock[0]), int32_t(g_clock[1]), int32_t(g_clock[2]), int32_t(g_clock[3]), int32_t(g_clock[4]), int32_t(g_clock[5]), int32_t(g_clock[6]), int32_t(g_clock[7]) }; };
-            known.owner = [] { return std::u16string(u"00095EED00000001"); };
-            static std::map<std::u16string, std::vector<uint8_t>> s_parts; // the files that the console was left with, which nobody here has: with nothing in them
-            s_parts.clear();
-            ScriptObject* const manager = Native::SaveManager(m_machine, m_engine);
-            if (ScriptObject* const list = manager ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *manager, u"Templist")) : nullptr)
-            {
-                const ScriptArray& kept = Native::Field<ScriptArray>(m_machine, *list, u"List");
-                for (int32_t i = 0; i < kept.count; i++)
-                {
-                    const Native::Members entry = Native::InList(m_machine, *list, u"List", kept, i);
-                    std::vector<std::byte> bytes(16);
-                    if (entry.Get<int32_t>(u"save_type") == 1)
-                        bytes[7] = std::byte(8); // no things, and where their list is
-                    std::vector<uint8_t>& file = s_parts[entry.Get<std::u16string>(u"ShortPath")];
-                    file.assign(16, 0), file[7] = uint8_t(bytes[7]);
-                    known.parts.push_back({ entry.Get<int32_t>(u"save_type"), entry.Get<std::u16string>(u"Path"), std::move(bytes) });
-                }
-            }
+            const Native::EngineState::SavedGames known = SavedGamesThere();
             enum What { kHides, kReturns, kSlowly, kUnloads, kWhats };
             constexpr const char* kTitles[] = { "streaming: hides", "streaming: returns", "streaming: returns slowly", "streaming: unloads" };
             for (int what = 0; what < kWhats; what++)
@@ -94,18 +130,7 @@
                     const auto original = [&]() -> uint32_t {
                         g_ticks = from, g_tick_step = step;
                         const struct Ended { ~Ended() { g_ticks.reset(), g_tick_step = 0; } } ended;
-                        g_written.clear();
-                        Write32(0x837CE53C + 4, 0); // -31875:-6852
-                        static uint32_t s_opened;
-                        s_opened = FileToRead({});
-                        const uint32_t files = ReaderForOriginal();
-                        PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x8302FF44) = [](PPCContext& ctx, uint8_t*) { // 24: opens a file
-                            const std::u16string name = TextAt(ctx.r4.u32);
-                            const auto it = std::find_if(g_written.rbegin(), g_written.rend(), [&](const Written& w) { return w.path == name; });
-                            s_file = it != g_written.rend() ? it->bytes : s_parts[name], s_place = 0;
-                            ctx.r3.u64 = s_opened;
-                        };
-                        Write32(Read32(files) + 24, 0x8302FF44), Write32(kFiles, files);
+                        FilesForOriginal();
                         size_t told = 0;
                         for (uint32_t i = 0; i < frames; i++)
                         {
@@ -116,15 +141,8 @@
                             ctx.r3.u64 = Read32(kWorld), ctx.r4.u64 = 0;
                             if (const uint32_t code = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x827640A8)))
                                 return code;
-                            const uint32_t messages = g_warnings;
-                            for (; told < g_written.size(); told++)
-                            {
-                                PPCContext& done = NewContext();
-                                done.r3.u64 = g_written[told].callback, done.r4.u64 = Allocate(64);
-                                if (const uint32_t code = RunOriginal(done, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82C75100)))
-                                    return code;
-                            }
-                            g_warnings = messages;
+                            if (const uint32_t code = TellOfFiles(told))
+                                return code;
                         }
                         return 0;
                     };

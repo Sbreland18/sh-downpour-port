@@ -1103,4 +1103,14 @@ namespace Native
             call.Return(SpawnEffectOnMesh(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get<Vector>(1), call.Get<Rotator>(2), call.Get<ScriptObject*>(3), call.Get<ScriptName>(4), call.Get<bool>(5)));
         });
     }
+
+    void EmptyEffectPool(ScriptMachine& m, EngineState& state, ScriptObject& pool)
+    {
+        ScriptArray& resting = Field<ScriptArray>(m, pool, u"PoolComponents");
+        for (int32_t i = resting.count; i-- > 0;)
+            if (ScriptObject* const one = At(resting, i); !one || IsLeaving(m, *one))
+                RemoveFromArray(ElementOf(m, pool, u"PoolComponents"), resting, i, 1);
+            else
+                SetEffectTemplate(m, state, *one, nullptr);
+    }
 }

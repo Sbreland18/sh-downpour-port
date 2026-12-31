@@ -238,7 +238,7 @@
                     };
                     m_engine.saved.go_to = [&](const std::u16string& to) { deeds.push_back("LocalTravel " + Plain(to)); };
                     m_engine.saved.fetch = [&](const std::u16string& which) { deeds.push_back("fetch " + Plain(which)); };
-                    m_engine.saved.silence = [&] { deeds.push_back("silence"); };
+                    m_engine.saved.silence = [&](bool) { deeds.push_back("silence"); };
                     m_engine.saved.is_own = [](const std::u16string&) { return g_own_files; };
                     m_engine.sounds_now = [&](bool on) { turns.push_back(on); };
                     Native::FilmsOf(m_engine).overhear = [&](const std::u16string& function, std::span<const Native::Flash::Value> values) {

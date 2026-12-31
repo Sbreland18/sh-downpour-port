@@ -57,10 +57,10 @@ namespace Native
             std::u16string cls, package;
         };
         // 82B659A8: the game's settings name somebody for this map, or for the chapter that is played in it
-        Person PersonForMap(ScriptMachine& m, const EngineState& state, ScriptObject& game)
+        Person PersonForMap(ScriptMachine& m, const EngineState& state, ScriptObject& game, const std::u16string* given)
         {
             const std::u16string kChapter = u"chapter=", kEditor = u"UEDPIE";
-            const std::u16string chapter = OptionOf(state.address, kChapter).value_or(std::u16string());
+            const std::u16string chapter = given ? *given : OptionOf(state.address, kChapter).value_or(std::u16string());
             std::u16string map = state.address.map;
             if (const size_t at = Find(map, kEditor); at != std::u16string::npos)
                 map = map.substr(at + kEditor.size());
@@ -75,17 +75,6 @@ namespace Native
                     return { After(*line, u"PawnClass="), After(*line, u"PawnPackage=") };
             }
             return { Field<std::u16string>(m, game, u"m_DefaultPawnClassName"), Field<std::u16string>(m, game, u"m_DefaultPawnClassPackage") };
-        }
-
-        // 82B66188 and 82B66240. The person's package is loaded before; here that has been done with the map.
-        void ChoosePerson(ScriptMachine& m, const EngineState& state, ScriptObject& game)
-        {
-            const Person person = PersonForMap(m, state, game);
-            const DefinitionId cls = m.Program().Find(person.cls);
-            const bool there = cls && m.Program().IsA(cls, m.Program().Find(u"SHGame.SHPawn"));
-            if (!there)
-                m.Warn("the class of the player's person is not there");
-            Field<ScriptObject*>(m, game, u"DefaultPawnClass") = there ? Persons::ClassObject(m, cls) : nullptr;
         }
 
         // ---- The mind that all others have in common ----
@@ -240,6 +229,17 @@ namespace Native
         MakeCommonMind(m, state, game);
         MakeKeepers(m, state);
         Field<float>(m, game, u"LogCurrFrameTime") = Field<float>(m, game, u"LogCurrFramePeriod");
+    }
+
+    // 82B66188 and 82B66240. The person's package is loaded before; here that has been done with the map.
+    void ChoosePerson(ScriptMachine& m, const EngineState& state, ScriptObject& game, const std::u16string* chapter)
+    {
+        const Person person = PersonForMap(m, state, game, chapter);
+        const DefinitionId cls = m.Program().Find(person.cls);
+        const bool there = cls && m.Program().IsA(cls, m.Program().Find(u"SHGame.SHPawn"));
+        if (!there)
+            m.Warn("the class of the player's person is not there");
+        Field<ScriptObject*>(m, game, u"DefaultPawnClass") = there ? Persons::ClassObject(m, cls) : nullptr;
     }
 
     void BeginGame(ScriptMachine& m, EngineState& state, ScriptObject& game)

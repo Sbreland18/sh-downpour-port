@@ -232,4 +232,18 @@ namespace Native
             }
         }
     }
+
+    void RenewAnimations(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject& cache = *state.animations;
+        Field<bool>(m, cache, u"m_Dirty") = Field<bool>(m, cache, u"m_Loading") = false;
+        Field<float>(m, cache, u"m_Time2Cleanup") = -1.0f;
+        for (const char16_t* const list : { kItems, kSets })
+            ResizeArray(ElementOf(m, cache, list), Field<ScriptArray>(m, cache, list), 0);
+        ScriptObject& usual = Usual(m, u"SHGame.WeaponAnimSetsPlayer");
+        const ScriptArray& rows = Field<ScriptArray>(m, usual, u"AnimSetTable");
+        for (int32_t i = 0; i < rows.count; i++)
+            if (const Members row = InList(m, usual, u"AnimSetTable", rows, i); row.Get<ScriptObject*>(u"AnimSet"))
+                Hold(m, state, cache, m.World().Names().Text(row.Get<ScriptName>(u"Weapon")), 2);
+    }
 }

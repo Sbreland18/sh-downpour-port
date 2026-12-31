@@ -197,7 +197,7 @@ namespace Native
         BeginAnew(m, state, manager);
         saved.sign_is_there = true;
         if (saved.silence)
-            saved.silence(); // 8250AD70, function 332 of Engine.AudioDevice: also the sounds of the interface
+            saved.silence(true);
         if (ScriptObject* const player = m.Use(FirstPlayer(m, state)))
             m.Tell(manager, u"PauseGame", player, true);
         Field<bool>(m, manager, u"LoadInProgress") = true;

@@ -446,7 +446,7 @@ namespace
             yes(*manager, u"SaveInProgress") = false;
             Expect(fails([&] { LoadTheGame(machine, state, *manager, u"other"); }), "nor one that nobody knows");
             more(of(*parts), u"List").Get<std::u16string>(u"Path") = u"T_R_OLD", state.saved.parts.push_back({ 1, u"T_R_OLD", {} }), more(of(*state.saves), u"RegistredEntries").Get<ScriptObject*>(u"Registrator") = &tree;
-            whole(*game, u"TownTravel") = 2, state.saved.silence = [this] { silent++; }, state.clear_up = false;
+            whole(*game, u"TownTravel") = 2, state.saved.silence = [this](bool) { silent++; }, state.clear_up = false;
             Expect(start() && fetched == std::vector<std::u16string>{ u"SHORT1" } && silent == 1 && paused == std::vector<int>{ 1 } && state.clear_up && whole(*game, u"TownTravel") == 0, "a saved game is asked for");
             Expect(yes(*manager, u"LoadInProgress") && yes(*manager, u"SaveIconIsShown") && real(*manager, u"SaveIconShowTime") == 1 && text(*manager, u"CurrentSaveName") == u"First" && text(*manager, u"CurrentFilename") == u"001_SHSuper_SHORT1" && text(*manager, u"CurrentFilenameShort") == u"SHORT1" && state.saved.sign_is_there,
                    "and the player sees that");

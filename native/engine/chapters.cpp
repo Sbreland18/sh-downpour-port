@@ -1,17 +1,24 @@
 #include "chapters.h"
 
+#include "blows.h"
 #include "engine.h"
+#include "game_begins.h"
 #include "level_areas.h"
 #include "level_steps.h"
 #include "loading_game.h"
 #include "loading_screens.h"
+#include "map_changes.h"
 #include "map_marks.h"
+#include "mind_ends.h"
+#include "minds.h"
 #include "notices.h"
+#include "particles.h"
 #include "saved_games.h"
 #include "saving.h"
 #include "sequences.h"
 #include "text.h"
 #include "world_checks.h"
+#include "world_loading.h"
 
 #include <algorithm>
 #include <chrono>
@@ -48,14 +55,14 @@ namespace Native
             return nullptr;
         }
 
-        // 82BFF4C8: what is heard of the level in between, or belongs to no level, goes on while the game stands still, as the sounds of menus do
-        void KeepSounding(ScriptMachine& m, EngineState& state, const std::u16string& level)
+        // 82BFF4C8: what is heard of the level in between, or belongs to no level, goes on while the game stands still, as the sounds of menus do, or not any more
+        void KeepSounding(ScriptMachine& m, EngineState& state, const std::u16string& level, bool on)
         {
             if (!state.audio)
                 return;
             for (ScriptObject* const sound : state.heard)
                 if (const std::u16string package = Folded(PackageOf(m, sound)); package == u"transient" || package == u"shsuper" || package == Folded(level))
-                    Field<bool>(m, *sound, u"bIsUISound") = true;
+                    Field<bool>(m, *sound, u"bIsUISound") = on;
         }
 
         // The level in between belongs to no world while the maps change: none looks after it, and its event graphs have no parent
@@ -87,6 +94,28 @@ namespace Native
                 }
                 parent = nullptr;
             }
+        }
+
+        // 82BFF340: the event graph that those of a part belong to: that of the lasting level which names the part, or else of the world's own
+        ScriptObject* GraphAround(ScriptMachine& m, EngineState& state, ScriptObject& part)
+        {
+            const ScriptArray& parts = Field<ScriptArray>(m, *WorldInfo(state), u"StreamingLevels");
+            const ScriptObject* const own = Field<ScriptObject*>(m, part, u"LoadedLevel");
+            for (int32_t i = 0; i < parts.count; i++)
+            {
+                ScriptObject* const one = As(m, At(parts, i), u"Engine.LevelStreamingPersistent");
+                const ScriptObject* const level = one ? Field<ScriptObject*>(m, *one, u"LoadedLevel") : nullptr;
+                const Level* const known = level && level != own ? FindLevel(state, level) : nullptr;
+                ScriptObject* const info = known && !known->graphs.empty() && known->graphs[0] && !known->actors.empty() ? m.Use(known->actors[0]) : nullptr;
+                if (!info)
+                    continue;
+                const ScriptArray& named = Field<ScriptArray>(m, *info, u"StreamingLevels");
+                for (int32_t k = 0; k < named.count; k++)
+                    if (Field<ScriptName>(m, Needed(m.Use(At(named, k))), u"PackageName") == Field<ScriptName>(m, part, u"PackageName"))
+                        return known->graphs[0];
+            }
+            const Level& first = state.levels.at(0);
+            return first.graphs.empty() ? nullptr : first.graphs[0];
         }
 
         // 82C00680: a journey begins, with a film over it if the step wants one
@@ -123,7 +152,7 @@ namespace Native
                 level = part ? m.Use(Field<ScriptObject*>(m, *part, u"LoadedLevel")) : nullptr;
                 if (!level || !Field<bool>(m, *part, u"bIsVisible"))
                     return; // a mistake in the level's script, which the original only writes down
-                KeepSounding(m, state, entry);
+                KeepSounding(m, state, entry, true);
                 SetFree(m, state, *part, *level);
             }
             const Members next = Inside(m, game, u"m_ChapterTransitionData");
@@ -293,6 +322,90 @@ namespace Native
                 std::erase(wanted, name);
         }
         return !wanted.empty();
+    }
+
+    bool LoadChapter(ScriptMachine& m, EngineState& state, const std::u16string& chapter, std::u16string& error)
+    {
+        ScriptObject& engine = Needed(state.engine);
+        ScriptObject& game = Needed(GameOf(m, state));
+        Field<int32_t>(m, game, u"TownTravel") = TownTravelOf(chapter);
+        if (Folded(PresentMap(m, state)) == Folded(chapter))
+            return true;
+        SetReady(m, state, game, false);
+        if (Field<ScriptArray>(m, engine, u"LevelsToLoadForPendingMapChange").count > 0) // 82A625F8
+        {
+            CancelMapChange(m, state);
+            if (state.clean)
+                state.clean(true);
+        }
+        const auto tell = [&](const char16_t* name) {
+            const ScriptFunction& f = *m.FindFunction(game, m.NameFrom(name));
+            m.Event(game, f, [&](std::byte* block) { *reinterpret_cast<std::u16string*>(block + f.parameters.at(0)->offset) = chapter; });
+        };
+        const auto fails = [&](const char16_t* what) {
+            error = std::u16string(u"LoadChapter/") + what + u" failed (" + chapter + u")";
+            return false;
+        };
+        tell(u"PreChapterLoad");
+        if (!PrepareMapChange(m, state, { m.NameFrom(chapter) }))
+            return fails(u"PrepareMapChange");
+        WaitForLoading(state);
+        if (!CommitMapChange(m, state))
+            return fails(u"CommitMapChange");
+        if (!Field<bool>(m, engine, u"bAsyncChapterLoads"))
+            WaitForLoading(state);
+        tell(u"PostChapterLoad"), ArriveInChapter(m, state, chapter);
+        return true;
+    }
+
+    void ArriveInChapter(ScriptMachine& m, EngineState& state, const std::u16string& chapter)
+    {
+        ScriptObject& game = Needed(GameOf(m, state));
+        const Members next = Inside(m, game, u"m_ChapterTransitionData");
+        if (Folded(next.Get<std::u16string>(u"m_Chapter")) != Folded(chapter))
+            return;
+        ScriptObject* const level = m.Use(next.Get<ScriptObject*>(u"m_EntryLevel"));
+        const ScriptName entry = m.NameFrom(next.Get<std::u16string>(u"m_EntryPackage"));
+        if (level)
+        {
+            // The original puts it into the world's list once more, although it never left it: some lists of its things are then gone through twice.
+            // Once is enough: whatever has had its turn in a frame has none again.
+            ScriptObject& part = Needed(PartNamed(m, state, entry));
+            Field<ScriptObject*>(m, part, u"LoadedLevel") = level;
+            for (const char16_t* const flag : { u"bIsVisible", u"bHasBeenAddedToWorld", u"bShouldBeLoaded", u"bShouldBeVisible" })
+                Field<bool>(m, part, flag) = true;
+            KeepSounding(m, state, next.Get<std::u16string>(u"m_EntryPackage"), false);
+            if (ScriptObject* const thoughts = m.Use(state.thoughts)) // the mind that all have in common begins anew: functions 308 and 300, 826F0AD0
+                StopMind(m, state, *thoughts), StartMind(m, state, *thoughts), state.thoughts = thoughts;
+            const Level* const known = FindLevel(state, level);
+            if (!known)
+                throw ScriptError("a level between two chapters that is not in the world");
+            if (!known->graphs.empty())
+                if (ScriptObject& around = Needed(GraphAround(m, state, part)); true)
+                    for (size_t i = known->graphs.size(); i-- > 0;)
+                    {
+                        AppendNew(m, around, u"SequenceObjects", known->graphs[i]), AppendNew(m, around, u"NestedSequences", known->graphs[i]);
+                        Field<ScriptObject*>(m, Needed(m.Use(known->graphs[i])), u"ParentSequence") = &around;
+                    }
+        }
+        next.Get<std::u16string>(u"m_Chapter").clear(), next.Get<ScriptObject*>(u"m_EntryLevel") = nullptr, next.Get<std::u16string>(u"m_EntryPackage").clear();
+        state.game_was_loaded = false;
+        ChoosePerson(m, state, game, &chapter);
+        if (state.blows)
+            ForgetOldBlows(m, *m.Use(state.blows));
+        if (ScriptObject* const pool = As(m, Field<ScriptObject*>(m, *WorldInfo(state), u"MyEmitterPool"), u"SHGame.SHEmitterPool"))
+            EmptyEffectPool(m, state, *pool);
+        if (entry == ScriptName{})
+            return;
+        const std::vector<ScriptObject*> steps = AllInside(m, &Needed(GraphAround(m, state, Needed(PartNamed(m, state, entry)))), u"SHGame.SeqAct_Chapter");
+        for (size_t i = steps.size(); i-- > 0;)
+        {
+            const Members data = Inside(m, *steps[i], u"m_Data");
+            if (Folded(data.Get<std::u16string>(u"m_Chapter")) != Folded(chapter) || !Is(m, *steps[i], u"SHGame.SeqAct_ChapterTravel") || !state.chapter.arrives)
+                continue;
+            state.chapter.entry = data.Get<int32_t>(u"m_EntryID"); // 82C00730
+            state.chapter_was_chosen = true, state.chapter.arrives = false;
+        }
     }
 
     bool ActivateChapterStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)

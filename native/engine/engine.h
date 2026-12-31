@@ -267,7 +267,7 @@ namespace Native
             // And of one that is being loaded
             std::function<void(const std::u16string& name)> fetch{};    // asks for a file, for TakeSavedGame; without it nothing can be loaded
             std::function<void(const std::u16string& address)> go_to{}; // loads a map, once nothing is on its way in or out any more
-            std::function<void()> silence{};                            // stops all sounds
+            std::function<void(bool)> silence{};                        // stops all sounds that are heard, or all but those of the interface (Engine.AudioDevice, 8250AD70)
             std::optional<std::vector<std::byte>> levels, game;         // the parts that are not read yet. -31875:-6976, -6964
             std::vector<std::pair<ScriptName, int32_t>> returned;       // levels that have come back, and in how many frames their things are told. -31875:-6904
             std::vector<ScriptName> present;                            // levels that are there. -31875:-6864
@@ -439,6 +439,7 @@ namespace Native
             bool is_saved = false;          // the game that was saved on the way is being loaded. 837ABD34
             double since = 0;               // when it was left. 837ABD40
             std::function<double()> clock{}; // the seconds that the computer counts; without it its own
+            bool comes = false;             // the map that was read last named one. 837AB7BC
         } chapter{};
         // What the points of a mesh have for whoever it is of (socket_effects.h), by the SHGame.SocketDataInstanceComponent that holds it
         struct SocketEffect

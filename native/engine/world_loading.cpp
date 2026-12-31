@@ -17,6 +17,7 @@
 #include "saved_games.h"
 #include "sequences.h"
 #include "solid_bodies.h"
+#include "sounds.h"
 #include "subsystems.h"
 #include "text.h"
 
@@ -145,29 +146,7 @@ namespace Native
             ForgetAgents(m, state);
         }
 
-        // 825C63D0: other levels that were to take the place of these
-        void CancelChange(ScriptMachine& m, EngineState& state)
-        {
-            ScriptObject& engine = Needed(state.engine);
-            Empty(m, engine, { u"LevelsToLoadForPendingMapChange", u"LoadedLevelsForPendingMapChange" });
-            Field<std::u16string>(m, engine, u"PendingMapChangeFailureDescription").clear();
-            Field<bool>(m, engine, u"bShouldCommitPendingMapChange") = false;
-            Empty(m, Needed(WorldInfo(state)), { u"PreparingLevelNames" });
-        }
-
         // ---- The old world ends ----
-
-        // The levels that are about to enter the world or to leave it get there. 827640A8 as long as 82764A08 finds one
-        void FinishStreaming(ScriptMachine& m, EngineState& state)
-        {
-            const int32_t before = std::exchange(state.level_requests, 0);
-            UpdateStreaming(m, state);
-            do
-                UpdateStreaming(m, state);
-            while (!state.levels_to_show.empty());
-            UpdateStreaming(m, state);
-            state.level_requests = before;
-        }
 
         // 827A5850: also of levels that are loaded, but hidden
         void EndAllBodies(ScriptMachine& m, EngineState& state)
@@ -461,6 +440,29 @@ namespace Native
         });
     }
 
+    void CancelMapChange(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject& engine = Needed(state.engine);
+        Empty(m, engine, { u"LevelsToLoadForPendingMapChange", u"LoadedLevelsForPendingMapChange" });
+        Field<std::u16string>(m, engine, u"PendingMapChangeFailureDescription").clear();
+        Field<bool>(m, engine, u"bShouldCommitPendingMapChange") = false;
+        Empty(m, Needed(WorldInfo(state)), { u"PreparingLevelNames" });
+    }
+
+    void FinishStreaming(ScriptMachine& m, EngineState& state, int32_t requests, const std::function<void()>& wait)
+    {
+        const int32_t before = std::exchange(state.level_requests, requests);
+        UpdateStreaming(m, state);
+        do
+        {
+            if (wait)
+                wait();
+            UpdateStreaming(m, state);
+        } while (!state.levels_to_show.empty());
+        UpdateStreaming(m, state);
+        state.level_requests = before;
+    }
+
     void EndWorld(ScriptMachine& m, EngineState& state, const MapAddress& next)
     {
         ScriptObject& engine = Needed(state.engine);
@@ -472,7 +474,7 @@ namespace Native
         // Pictures that are on their way get there (8248A950); no package is kept for its kind of map (825C8290): the game's settings name none
         if (Field<ScriptArray>(m, engine, u"PackagesToFullyLoad").count > 0)
             throw NotWritten("packages that are loaded with a map");
-        CancelChange(m, state);
+        CancelMapChange(m, state);
         if (!OptionOf(next, u"quiet"))
         {
             Field<std::u16string>(m, engine, u"TransitionDescription") = next.map;
@@ -492,8 +494,7 @@ namespace Native
                 DetachComponent(m, state, *m.Use(lines));
         TellOfEnd(m, state);
         EachPlayer(m, state, [&](ScriptObject& player) { LeavePlayer(m, state, player); });
-        if (state.saved.silence)
-            state.saved.silence();
+        EndSounds(m, state);
         state.levels.clear(), state.hidden_levels.clear(), state.spare_bodies.clear(), state.spare_joints.clear();
         state.lines = state.brief_lines = state.current = nullptr;
     }
