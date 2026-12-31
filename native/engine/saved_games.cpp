@@ -563,6 +563,42 @@ namespace Native
             m_bytes.at(at + i) = std::byte(uint8_t(uint32_t(value) >> (24 - 8 * i)));
     }
 
+    std::u16string PackageUnder(ScriptMachine& m, EngineState& state, ScriptObject& person)
+    {
+        for (const char16_t* const anywhere : { u"SHGame.SHPawnBoss_WheelmanBigBase", u"SHGame.SHPawnShadeMassBase" }) // 82C287F0
+            if (Is(m, person, anywhere))
+                return PackageOf(m, &person);
+        if (As(m, Field<ScriptObject*>(m, person, u"Controller"), u"Engine.PlayerController"))
+            return PackageOf(m, &person);
+        // 82C1C100: what holds them, or the level that they stand on
+        constexpr uint32_t kHeld = 14;
+        if (HasPawnState(m, person, kHeld))
+            if (ScriptObject* const holder = As(m, StateDataOf(m, person, kHeld), u"Engine.Actor"))
+                return PackageOf(m, holder);
+        float down = -500.0f;
+        if (Is(m, person, u"SHGame.SHPawnMinerBase")) // 82C27820: one who comes down from the ceiling, or goes up to it, is asked for what is above
+        {
+            constexpr uint32_t kStorms = 22;
+            const auto does = [&](const char16_t* what) {
+                constexpr int32_t kBusy = 2;
+                const ScriptArray& actions = Field<ScriptArray>(m, person, u"m_ActiveActions");
+                for (int32_t i = 0; i < actions.count; i++)
+                    if (ScriptObject* const one = As(m, m.Use(At(actions, i)), what); one && Field<int32_t>(m, *one, u"m_Status") == kBusy)
+                        return true;
+                return false;
+            };
+            down = (HasPawnState(m, person, kStorms) && !does(u"SHGame.MinerActionJumpDown")) || does(u"SHGame.MinerActionJumpUp") ? 3000.0f : -3000.0f;
+        }
+        const Vector& at = Field<Vector>(m, person, u"Location");
+        Vector extent;
+        BoundingCylinder(m, person, extent.x, extent.z);
+        extent.y = extent.x, extent.z = 1.0f;
+        for (const LineHit& hit : WorldHits(m, state, nullptr, at, { at.x, at.y, at.z + down }, extent, 0x209E))
+            if (!hit.actor || (Field<bool>(m, *m.Use(hit.actor), u"bBlockActors") && !Is(m, *hit.actor, u"SHGame.SHPickup"))) // 82A02428
+                return hit.actor ? PackageOf(m, hit.actor) : PackageOf(m, hit.level >= 0 ? state.levels.at(size_t(hit.level)).object : hit.actor);
+        return {};
+    }
+
     std::u16string PackageOfThing(ScriptMachine& m, EngineState& state, ScriptObject& thing, ScriptObject& container)
     {
         const auto kind = [&](const char16_t* cls) { return m.Program().IsA(container.stored, m.Program().Find(cls)); };
@@ -574,21 +610,7 @@ namespace Native
         {
             if (!Is(m, thing, u"SHGame.SHPawn"))
                 return {};
-            if (As(m, Field<ScriptObject*>(m, thing, u"Controller"), u"Engine.PlayerController"))
-                return PackageOf(m, &thing);
-            // 82C1C100: what holds them, or the level that they stand on
-            constexpr uint32_t kHeld = 14;
-            if (HasPawnState(m, thing, kHeld))
-                if (ScriptObject* const holder = As(m, StateDataOf(m, thing, kHeld), u"Engine.Actor"))
-                    return PackageOf(m, holder);
-            const Vector& at = place();
-            Vector extent;
-            BoundingCylinder(m, thing, extent.x, extent.z);
-            extent.y = extent.x, extent.z = 1.0f;
-            for (const LineHit& hit : WorldHits(m, state, nullptr, at, { at.x, at.y, at.z - 500.0f }, extent, 0x209E))
-                if (!hit.actor || (Field<bool>(m, *m.Use(hit.actor), u"bBlockActors") && !Is(m, *hit.actor, u"SHGame.SHPickup"))) // 82A02428
-                    return hit.actor ? PackageOf(m, hit.actor) : around(hit);
-            return {};
+            return PackageUnder(m, state, thing);
         }
         if (kind(u"SHGame.SHPickupSaveData")) // 82C34A78
         {

@@ -1,6 +1,7 @@
 #include "thinking.h"
 #include "conditions.h"
 #include "ai_orders.h"
+#include "behaviour_parts.h"
 #include "behaviours.h"
 #include "level_steps.h"
 #include "mind_actions.h"
@@ -160,11 +161,11 @@ namespace Native
                         throw NotWritten("another shape of an area: " + KindOf(m, shape));
                 }
                 if (concerns)
-                    AppendNew(m, agent, u"m_PotencialSpheresOfInfluence", &one);
+                    Append(m, agent, u"m_PotencialSpheresOfInfluence", &one);
                 if (covers)
-                    AppendNew(m, agent, u"m_AllSpheresThatCoverMe", &one);
+                    Append(m, agent, u"m_AllSpheresThatCoverMe", &one);
                 if (covers && concerns)
-                    AppendNew(m, agent, u"m_SpheresOfInfluence", &one);
+                    Append(m, agent, u"m_SpheresOfInfluence", &one);
             }
         }
     }
@@ -429,11 +430,91 @@ namespace Native
                 Field<bool>(m, The(m, At(all, i)), u"m_Suspended") = false;
         }
 
-        // 82CF83E8: what all characters remember together
-        void TidyMemory(ScriptMachine& m, ScriptObject& memory)
+        // Somebody becomes another's enemy, or no longer is one. AI_PlayerEnemies holds the agents that are after the player.
+        void ChangeEnemy(ScriptMachine& m, EngineState& state, ScriptObject& memory, ScriptObject& request)
         {
-            if (Field<ScriptArray>(m, memory, u"m_NewRequests").count > 0) // 82CF5BA8, 82CF8688
-                throw NotWritten("something that all characters are to remember");
+            const ScriptName key = m.NameFrom(u"AI_PlayerEnemies");
+            ScriptObject* enemies = KeptInMind(m, state, memory, key); // 82C03610
+            enemies = enemies ? As(m, enemies, u"OurGameAI.UtilArrayOfObjects") : nullptr;
+            if (!enemies)
+                KeepInMind(m, state, memory, key, enemies = &MakeThought(m, state, u"OurGameAI.UtilArrayOfObjects"));
+            ScriptObject* player = KeptInMind(m, state, memory, m.NameFrom(u"AI_Player")); // 82D04E18
+            player = player ? As(m, player, u"SHGameAI.AIAgentPawn") : nullptr;
+            ScriptObject* const whose = Field<ScriptObject*>(m, request, u"m_AffectedPawn");
+            ScriptArray& all = Field<ScriptArray>(m, *enemies, u"m_Array");
+            for (int32_t i = 0; i < all.count; i++)
+                if (ScriptObject* const agent = As(m, At(all, i), u"SHGameAI.AIAgent"); agent && (AreSame(m, *agent, whose) || !IsThere(m, *agent)))
+                    RemoveFromArray(ElementOf(m, *enemies, u"m_Array"), all, i--, 1);
+            if (player && AreSame(m, *player, Field<ScriptObject*>(m, request, u"m_Enemy")))
+                Append(m, *enemies, u"m_Array", whose);
+        }
+
+        // Something is wanted by one alone, or by a few at most. False if too many have it.
+        bool Reserve(ScriptMachine& m, ScriptObject& memory, ScriptObject& request)
+        {
+            const auto of = [&](ScriptObject& o, const char16_t* name) { return Field<ScriptObject*>(m, o, name); };
+            int32_t most = Field<int32_t>(m, request, u"m_AllowedLockNumber");
+            std::vector<ScriptObject*> others;
+            const ScriptArray& all = Field<ScriptArray>(m, memory, u"m_Reservation");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                ScriptObject& one = The(m, At(all, i));
+                if (AreSame(m, Needed(m, one, u"m_Requester"), of(request, u"m_Requester")) || !AreSame(m, Needed(m, one, u"m_DesiredResource"), of(request, u"m_DesiredResource")) ||
+                    Field<ScriptName>(m, one, u"m_Purpose") != Field<ScriptName>(m, request, u"m_Purpose"))
+                    continue;
+                if (std::ranges::find(others, of(one, u"m_Requester")) == others.end()) // 82581108
+                    others.push_back(of(one, u"m_Requester"));
+                // mullw. r10,r11,r30: the smaller of the two numbers, but 0 is none
+                const int32_t its = Field<int32_t>(m, one, u"m_AllowedLockNumber");
+                most = int32_t(uint32_t(its) * uint32_t(most)) != 0 ? std::min(most, its) : std::max(most, its);
+            }
+            if (most != 0 && int32_t(others.size()) >= most)
+                return false;
+            Append(m, memory, u"m_Reservation", &request);
+            return true;
+        }
+
+        // Function 344 of what remembers, 82CF8688: whether it knows what to do with a request
+        bool Answered(ScriptMachine& m, EngineState& state, ScriptObject& memory, ScriptObject& request)
+        {
+            if (!Is(m, memory, u"SHGameAI.SHAIGlobalServiceMemory"))
+                throw NotWritten("what only " + KindOf(m, memory) + " is to remember");
+            uint8_t& status = Status(m, request);
+            if (Is(m, request, u"SHGameAI.SHAIServiceRequestMemoryInsert"))
+            {
+                const ScriptName name = Field<ScriptName>(m, request, u"m_IndexToInsert");
+                if (name == ScriptName{})
+                    return status = kFailed, true;
+                KeepInMind(m, state, memory, name, Field<ScriptObject*>(m, request, u"m_ObjectToInsert")); // 82CA1AD8
+                return status = kDone, true;
+            }
+            if (Is(m, request, u"SHGameAI.AIServiceRequestScriptControlSetEnemy"))
+                return ChangeEnemy(m, state, memory, request), status = kDone, true;
+            if (Is(m, request, u"SHGameAI.SHAIServiceRequestReserve"))
+                return status = Reserve(m, memory, request) ? kWaiting : kFailed, true; // it lasts until whoever asked ends it
+            if (Is(m, request, u"SHGameAI.SHAIServiceRequestAgentStatus"))
+            {
+                ScriptObject* const agent = Field<ScriptObject*>(m, request, u"m_Agent");
+                if (!As(m, Field<ScriptObject*>(m, The(m, agent), u"m_WrappedObject"), u"SHGameAI.SHAISphereOfInfluence")) // 82D03B48
+                    return false;
+                Append(m, memory, u"m_InfluenceAgents", agent);
+                return status = kDone, true;
+            }
+            if (Is(m, request, u"SHGameAI.SHAIServiceRequestSynchronizedCommands"))
+                throw NotWritten("what several characters are to do together");
+            return false;
+        }
+
+        // 82CF83E8: what all characters remember together
+        void TidyMemory(ScriptMachine& m, EngineState& state, ScriptObject& memory)
+        {
+            for (ScriptArray& asked = Field<ScriptArray>(m, memory, u"m_NewRequests"); asked.count > 0;) // 82CF5BA8
+            {
+                ScriptObject& request = The(m, At(asked, 0));
+                if (!Answered(m, state, memory, request))
+                    Status(m, request) = kFailed;
+                RemoveFromArray(ElementOf(m, memory, u"m_NewRequests"), asked, 0, 1);
+            }
             ForgetAnswered(m, memory, u"m_Reservation");
             const ScriptArray& together = Field<ScriptArray>(m, memory, u"m_SynchroRequest");
             for (int32_t i = 0; i < together.count; i++)
@@ -477,7 +558,7 @@ namespace Native
                 return SpawnCharacters(m, service, late);
             const auto is = [&](const char16_t* cls) { return Is(m, service, cls); };
             if (is(u"SHGameAI.SHAIGlobalServiceMemory"))
-                return late ? void() : TidyMemory(m, service);
+                return late ? void() : TidyMemory(m, state, service);
             if (is(u"SHGameAI.SHAIGlobalServiceAttackerSelection"))
                 return late ? void() : SelectAttacker(m, state, service);
             if (is(u"SHGameAI.SHAIGlobalServiceSpaceDivision"))
@@ -538,13 +619,14 @@ namespace Native
         enum Operation : uint8_t { kAll, kAllLeaving, kAllStaying, kWithFirst, kWithFirstLeaving, kInTurn, kFirstEnds };
 
         bool ChoosesWishes(ScriptMachine& m, ScriptObject& o) { return Is(m, o, u"OurGameAI.AIBehaviourDesireHolder"); }
-        bool ChangesMemory(ScriptMachine& m, ScriptObject& o) { return IsJust(m, o, u"SHGameAI.SHAIBehaviourTimeStamp") || IsJust(m, o, u"SHGameAI.SHAIBehaviourSetMemoryData"); }
+        bool ChangesMemory(ScriptMachine& m, ScriptObject& o) { return IsJust(m, o, u"SHGameAI.SHAIBehaviourTimeStamp") || IsJust(m, o, u"SHGameAI.SHAIBehaviourSetMemoryFloatData") || IsJust(m, o, u"SHGameAI.SHAIBehaviourSetMemoryData"); }
 
         ScriptObject* GameOf(ScriptMachine& m, EngineState& state)
         {
             ScriptObject* info = WorldInfo(state);
             return info ? As(m, Field<ScriptObject*>(m, *info, u"Game"), u"SHGame.SHGameInfo") : nullptr;
         }
+        bool HasOwnKeys(ScriptMachine& m, ScriptObject& holder) { return IsJust(m, holder, u"SHGameAI.SHAIBehaviourHolderCustomInputMapping"); }
     }
 
     // Function 320
@@ -608,7 +690,7 @@ namespace Native
                 memory = of(*manager, u"SHGameAI.SHAIServiceMemoryBase");
             ChangeMemory(m, state, thought, u"m_OperationActivate");
         }
-        else if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7B8B8
+        else if (const bool with_keys = HasOwnKeys(m, thought); with_keys || IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder")) // 82A7B8B8
         {
             life = kGoesOn;
             const ScriptArray& all = Field<ScriptArray>(m, thought, u"m_SubBehaviours");
@@ -616,6 +698,8 @@ namespace Native
                       reinterpret_cast<const std::byte*>(&all));
             if (const uint8_t how = Field<uint8_t>(m, thought, u"m_Operation"); (how == kWithFirst || how == kWithFirstLeaving) && all.count == 0)
                 life = kEnds;
+            if (with_keys)
+                Behaviours::BeginHolderWithKeys({ m, state, thought });
         }
         else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourGlobalSetDamageMultipliers")) // 82CD9018
             settings({ u"m_ReceivedDamageMultiplierPlayer", u"m_ReceivedDamageMultiplierAIMelee", u"m_ReceivedDamageMultiplierAIThrown", u"m_ReceivedDamageMultiplierAIGunshot" });
@@ -754,7 +838,7 @@ namespace Native
                 Status(m, thought) = kEnds;
             return;
         }
-        if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder"))
+        if (IsJust(m, thought, u"OurGameAI.AIBehaviourBehaviourHolder") || HasOwnKeys(m, thought))
             TickHolder(m, state, thought);
         else if (IsJust(m, thought, u"SHGameAI.SHAIBehaviourExecuteCommand")) // 82CD5AE0
         {
@@ -882,6 +966,11 @@ namespace Native
     }
 
     bool IsEnemyOf(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& other) { return Remembers(m, state, person, other, u"m_MyEnemies"); }
+    bool MayBecomeEnemyOf(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& other)
+    {
+        ScriptObject* const mind = TakesOrders(m, &person);
+        return mind && m.Use(Field<ScriptObject*>(m, *mind, u"m_BrainWrapper")) && !IsFriendOf(m, state, person, other) && !IsEnemyOf(m, state, person, other);
+    }
     bool IsFriendOf(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& other) { return Remembers(m, state, person, other, u"m_MyFriends"); }
 
     void Finish(ScriptMachine& m, EngineState& state, ScriptObject& thought)

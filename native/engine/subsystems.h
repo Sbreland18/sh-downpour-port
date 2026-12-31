@@ -3,8 +3,14 @@
 
 #include "fields.h"
 
+#include <string>
+#include <vector>
+
 namespace Native
 {
+    // 8293B368: the engine starts, and these are the services that it is to have. The first group is made at once, the others with their first turn.
+    void ListServices(ScriptMachine& m, EngineState& state, const std::vector<std::u16string>& classes);
+
     // 8293B590, the engine's function 288 before event 50 has been told: each service hears that the map changes. One that wants to begin again with every map
     // ends; the services' next turn makes a new one.
     void ServicesBeforeMap(ScriptMachine& m, EngineState& state);

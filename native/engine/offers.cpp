@@ -167,7 +167,7 @@ namespace Native
             ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, what, u"m_Model"));
             std::vector<Vector> places;
             const auto look = [&](const Vector& at) {
-                if (IsInRange(range, at, here, ahead, true) && Sees(m, state, *body, eyes, what, at, kSeen))
+                if (IsInRange(range, at, here, ahead, true) && Sees(m, state, *body, eyes, &what, at, kSeen))
                     places.push_back(at);
             };
             look(PlaceOf(m, mesh));
@@ -199,7 +199,7 @@ namespace Native
             std::vector<Vector> places;
             const ScriptArray& points = Field<ScriptArray>(m, what, u"m_TarPoints");
             for (int32_t i = points.count; i-- > 0;)
-                if (const Vector& at = reinterpret_cast<Vector*>(points.data)[i]; IsInRange(range, at, here, ahead, true) && Sees(m, state, *body, eyes, what, at, kSeen))
+                if (const Vector& at = reinterpret_cast<Vector*>(points.data)[i]; IsInRange(range, at, here, ahead, true) && Sees(m, state, *body, eyes, &what, at, kSeen))
                     places.push_back(at);
             return OfferAt(m, state, kPickUp, who, what, places, found);
         }
@@ -274,7 +274,7 @@ namespace Native
                 const float radius = Field<float>(m, what, u"m_CylRadius");
                 at.x += x * radius, at.y += y * radius, at.z += 0.0f * radius;
             }
-            if (!IsInRange(RangeOf(m, state, 0), at, here, AheadOf(m, *body), true) || !Sees(m, state, *body, here, what, at, kSeen))
+            if (!IsInRange(RangeOf(m, state, 0), at, here, AheadOf(m, *body), true) || !Sees(m, state, *body, here, &what, at, kSeen))
                 return false;
             return OfferAt(m, state, kUse, who, what, { at }, found);
         }
@@ -293,7 +293,7 @@ namespace Native
             }
             Vector low, high;
             ActorBox(m, what, low, high);
-            return Sees(m, state, *who, Eyes(m, *who), what, { (high.x + low.x) * 0.5f, (high.y + low.y) * 0.5f, (high.z + low.z) * 0.5f }, kSeenOfPlaces);
+            return Sees(m, state, *who, Eyes(m, *who), &what, { (high.x + low.x) * 0.5f, (high.y + low.y) * 0.5f, (high.z + low.z) * 0.5f }, kSeenOfPlaces);
         }
         // A flat direction of length 1
         struct Flat
@@ -586,6 +586,23 @@ namespace Native
             return made;
         }
 
+        // How a place is used by somebody, or (82B268D0) is used after something out of the bag has been chosen
+        ScriptObject& DataOfUse(ScriptMachine& m, EngineState& state, ScriptObject& part, const Members& use, bool item)
+        {
+            ScriptObject& data = Made(m, state, u"SHGame.SHInteractionData_ActionPointUse");
+            const Members tweaks = Inside(m, *m.Use(Field<ScriptObject*>(m, part, u"m_Owner")), u"m_Tweaks");
+            Field<ScriptName>(m, data, u"AnimUseName") = use.Get<ScriptName>(u"m_AnimUse"), Field<ScriptName>(m, data, u"AnimIdleName") = use.Get<ScriptName>(u"m_AnimIdle");
+            Field<float>(m, data, u"AnimUseBlendTime") = use.Get<float>(u"m_AnimUseBlendTime"), Field<float>(m, data, u"AnimIdleBlendTime") = use.Get<float>(u"m_AnimIdleBlendTime");
+            Field<bool>(m, data, u"DoNotFinish") = bool(use.Get<bool>(u"m_DoNotFinish"));
+            Field<bool>(m, data, u"TeleportOnEntryPosition") = bool(tweaks.Get<bool>(u"m_Teleport"));
+            Field<bool>(m, data, u"DisableActorCollision") = !use.Get<bool>(u"m_CollideWithActors"), Field<bool>(m, data, u"DisableWorldCollision") = !use.Get<bool>(u"m_CollideWithWorld");
+            Field<float>(m, data, u"ApproachSpeed") = tweaks.Get<float>(u"m_ApproachSpeed");
+            Field<float>(m, data, u"NewPawnCylinderRadius") = use.Get<float>(u"m_CollCylinderRadius"), Field<float>(m, data, u"NewPawnCylinderHeight") = use.Get<float>(u"m_CollCylinderHeight");
+            if (!item)
+                Field<bool>(m, data, u"FixRightHand") = bool(use.Get<bool>(u"m_FixRightHand")), Field<bool>(m, data, u"SnapToTerrain") = bool(tweaks.Get<bool>(u"m_Snap")), Field<float>(m, data, u"StartAnimRate") = use.Get<float>(u"m_StartAnimRate");
+            return data;
+        }
+
         // Function 304 of ActionPoint2Component
         void OffersOf_Component(ScriptMachine& m, EngineState& state, ScriptObject& part, ScriptObject& who, const Starts& starts, std::vector<ScriptObject*>& found)
         {
@@ -602,16 +619,7 @@ namespace Native
                 const std::optional<Members> use = RecordFor(m, part, u"m_AllowedUsers", u"m_PawnType", who); // 82B26298
                 if (!use)
                     return;
-                ScriptObject& data = Made(m, state, u"SHGame.SHInteractionData_ActionPointUse");
-                const Members tweaks = Inside(m, *m.Use(Field<ScriptObject*>(m, part, u"m_Owner")), u"m_Tweaks");
-                Field<ScriptName>(m, data, u"AnimUseName") = use->Get<ScriptName>(u"m_AnimUse"), Field<ScriptName>(m, data, u"AnimIdleName") = use->Get<ScriptName>(u"m_AnimIdle");
-                Field<float>(m, data, u"AnimUseBlendTime") = use->Get<float>(u"m_AnimUseBlendTime"), Field<float>(m, data, u"AnimIdleBlendTime") = use->Get<float>(u"m_AnimIdleBlendTime");
-                Field<bool>(m, data, u"DoNotFinish") = bool(use->Get<bool>(u"m_DoNotFinish")), Field<bool>(m, data, u"FixRightHand") = bool(use->Get<bool>(u"m_FixRightHand"));
-                Field<bool>(m, data, u"SnapToTerrain") = bool(tweaks.Get<bool>(u"m_Snap")), Field<bool>(m, data, u"TeleportOnEntryPosition") = bool(tweaks.Get<bool>(u"m_Teleport"));
-                Field<bool>(m, data, u"DisableActorCollision") = !use->Get<bool>(u"m_CollideWithActors"), Field<bool>(m, data, u"DisableWorldCollision") = !use->Get<bool>(u"m_CollideWithWorld");
-                Field<float>(m, data, u"ApproachSpeed") = tweaks.Get<float>(u"m_ApproachSpeed"), Field<float>(m, data, u"StartAnimRate") = use->Get<float>(u"m_StartAnimRate");
-                Field<float>(m, data, u"NewPawnCylinderRadius") = use->Get<float>(u"m_CollCylinderRadius"), Field<float>(m, data, u"NewPawnCylinderHeight") = use->Get<float>(u"m_CollCylinderHeight");
-                offer(kUsePlace, execution, &PlacesFor(m, state, starts), &data);
+                offer(kUsePlace, execution, &PlacesFor(m, state, starts), &DataOfUse(m, state, part, *use, false));
             }
             else if (is(u"SHGame.ActionPoint2Component_UseItem")) // 82B26510
             {
@@ -704,7 +712,7 @@ namespace Native
                 for (int32_t i = points.count; i-- > 0;)
                 {
                     ScriptObject& point = *m.Use(At(points, i));
-                    if (const Vector& at = Field<Vector>(m, point, u"Location"); IsAhead(m, point, here, ahead, angle) && Sees(m, state, *body, eyes, point, at, kSeen))
+                    if (const Vector& at = Field<Vector>(m, point, u"Location"); IsAhead(m, point, here, ahead, angle) && Sees(m, state, *body, eyes, &point, at, kSeen))
                         places.push_back(at);
                 }
                 if (places.empty())
@@ -731,7 +739,7 @@ namespace Native
             for (int32_t i = points.count; i-- > 0;)
             {
                 ScriptObject& point = *m.Use(At(points, i));
-                if (const Vector& at = Field<Vector>(m, point, u"Location"); Sees(m, state, *body, eyes, point, at, kSeen))
+                if (const Vector& at = Field<Vector>(m, point, u"Location"); Sees(m, state, *body, eyes, &point, at, kSeen))
                     places.push_back(at);
             }
             ScriptObject* const entry = m.Use(Field<ScriptObject*>(m, what, u"m_InteractionEntry"));
@@ -807,7 +815,7 @@ namespace Native
             if (!IsFree(m, door) || lock == kBroken)
                 return;
             const Vector middle = MiddleOfDoor(m, state, door), &here = Field<Vector>(m, who, u"Location");
-            if (!IsInRange(RangeOf(m, state, 3), middle, here, AheadOf(m, who), true) || !Sees(m, state, who, here, door, middle, kSeen))
+            if (!IsInRange(RangeOf(m, state, 3), middle, here, AheadOf(m, who), true) || !Sees(m, state, who, here, &door, middle, kSeen))
                 return;
             Field<uint8_t>(m, door, u"m_CloseDefinition") = SideToCloseDoor(m, door, &who);
             const bool to_min = DoorOpensToMin(m, door, &who);
@@ -996,6 +1004,17 @@ namespace Native
         return Field<bool>(m, place, u"m_IsEnabled") && who && Is(m, *who, u"SHGame.SHPawn") && entry && !StartsOf(m, state, *entry, *who).empty();
     }
 
+    ScriptObject* PlacesToBegin(ScriptMachine& m, EngineState& state, ScriptObject& place, ScriptObject* who)
+    {
+        return CanBegin(m, state, place, who) ? &PlacesFor(m, state, StartsOf(m, state, *m.Use(Field<ScriptObject*>(m, place, u"m_Entry")), *who)) : nullptr;
+    }
+
+    ScriptObject* DataOfItem(ScriptMachine& m, EngineState& state, ScriptObject& part, ScriptObject& who)
+    {
+        const std::optional<Members> use = RecordFor(m, part, u"m_AllowedUsers", u"m_PawnType", who);
+        return use ? &DataOfUse(m, state, part, *use, true) : nullptr;
+    }
+
     ScriptObject* UseOf(ScriptMachine& m, ScriptObject& what)
     {
         const auto is = [&](const char16_t* cls) { return Is(m, what, cls); };
@@ -1011,6 +1030,102 @@ namespace Native
         if (is(u"SHGame.EntityBaseInteractions") || is(u"SHGame.SHPickupFactory") || is(u"SHGame.SHPickupStack"))
             return Field<ScriptObject*>(m, what, u"m_CurrInteraction");
         return nullptr; // 82882AD0
+    }
+
+    namespace
+    {
+        // Function 300 of ActionPoint2Component
+        bool MayOfferPart(ScriptMachine& m, ScriptObject& part, uint8_t way, ScriptObject& who)
+        {
+            const auto is = [&](const char16_t* cls) { return Is(m, part, cls); };
+            const auto known = [&](ScriptObject& owner, const char16_t* list) { return RecordFor(m, owner, list, u"m_PawnType", who).has_value(); };
+            if (is(u"SHGame.ActionPoint2Component_Use")) // 82B260A8
+                return way == kUsePlace && known(part, u"m_AllowedUsers");
+            if (is(u"SHGame.ActionPoint2Component_UseItem")) // 82B264C8
+                return way == kUseItem && known(part, u"m_AllowedUsers");
+            if (is(u"SHGame.ActionPoint2Component_Examine")) // 82B1AD30
+                return way == kExamine;
+            if (is(u"SHGame.ActionPoint2Component_BriefInfo")) // 82B250B0
+                return way == kReadHint;
+            if (is(u"SHGame.ActionPoint2Component_Trajectory")) // 82B25DF8: only the first of the list counts, as in WalkerOf
+            {
+                ScriptObject& place = *m.Use(Field<ScriptObject*>(m, part, u"m_Owner"));
+                const ScriptArray& all = Field<ScriptArray>(m, place, u"m_UserData");
+                return way == kWalkAlong && all.count != 0 && InList(m, place, u"m_UserData", all, 0).Get<uint8_t>(u"m_PawnType") == Field<uint8_t>(m, who, u"m_PawnType");
+            }
+            if (is(u"SHGame.ActionPoint2Component_HideSpot")) // 82B25990
+            {
+                ScriptObject& place = *m.Use(Field<ScriptObject*>(m, part, u"m_Owner"));
+                if (known(place, u"m_DataHide"))
+                    return way == kHide || (way == kLeaveHiding && Field<ScriptObject*>(m, place, u"m_HiddenPawn") == &who);
+                return way == kPullOut && known(place, u"m_DataPull");
+            }
+            if (is(u"SHGame.ActionPoint2Component_CustomAction")) // 82B25248
+            {
+                ScriptObject* const user = m.Use(Field<ScriptObject*>(m, part, u"m_CurrentUser"));
+                if (way == kEndOwn)
+                    return user == &who;
+                const std::optional<Members> own = way == kBeginOwn ? RecordFor(m, part, u"m_AllowedUsers", u"m_PawnType", who) : std::nullopt;
+                return own && own->Get<ScriptName>(u"m_AnimAction") != ScriptName{} && (!user || Field<int32_t>(m, *user, u"Health") <= 0); // function 1472, 82C20388
+            }
+            return false;
+        }
+    }
+
+    bool MayOffer(ScriptMachine& m, ScriptObject& what, uint8_t way, ScriptObject* who)
+    {
+        const auto is = [&](const char16_t* cls) { return Is(m, what, cls); };
+        if (is(u"SHGame.ActionPoint2")) // 82B1C918
+        {
+            ScriptObject* const body = Person(m, who);
+            const ScriptArray& parts = Field<ScriptArray>(m, what, u"m_CompList");
+            for (int32_t i = body ? parts.count : 0; i-- > 0;)
+                if (MayOfferPart(m, *m.Use(At(parts, i)), way, *body))
+                    return true;
+            return false;
+        }
+        if (is(u"SHGame.ActionPoint")) // 82B198D8
+        {
+            ScriptObject* const body = Person(m, who);
+            if (is(u"SHGame.Hidespot") && way == kPullOut)
+                throw NotWritten("whether somebody can be pulled out of an old hiding place"); // 82B1A2E8
+            if (!body || !RecordFor(m, what, u"Entries", u"pawn_type", *body)) // 82B22768
+                return false;
+            const ScriptArray& ways = Field<ScriptArray>(m, what, u"m_OfferInteractions");
+            for (int32_t i = ways.count; i-- > 0;)
+            {
+                ScriptObject& one = *m.Use(At(ways, i));
+                const auto of = [&](const char16_t* cls) { return Is(m, one, cls); };
+                if ((of(u"SHGame.OfferSimpleActionPointUse") && way == kUsePlace) || (of(u"SHGame.OfferExamine") && way == kExamine) || (of(u"SHGame.OfferInventoryOpen") && way == kUseItem) || // 82B1BED0, 82B1AD30, 82B1BAE8
+                    (of(u"SHGame.OfferTrajectory") && way == kWalkAlong) || (of(u"SHGame.OfferInteractionHidespot") && (way == kHide || way == kLeaveHiding || way == kPullOut)))                     // 82B1C0C8, 82B1B0F0
+                    return true;
+            }
+            return false;
+        }
+        if (is(u"SHGame.Door")) // 82B2A588
+        {
+            enum : uint8_t { kClosed = 2 };
+            enum : uint8_t { kLocked, kUnlocked, kBroken };
+            const uint8_t wing = Field<uint8_t>(m, what, u"WingState"), lock = Field<uint8_t>(m, what, u"LockState");
+            if (UseOf(m, what) || lock == kBroken)
+                return false;
+            switch (way)
+            {
+            case kTryDoor: return wing == kClosed;
+            case kOpen: return wing == kClosed && (lock == kUnlocked || !Field<bool>(m, what, u"UsedByPlayer"));
+            case 9: return wing == kClosed && lock == kUnlocked; // to peek through it
+            case kClose: case kLock: return wing != kClosed && lock == kUnlocked;
+            case kUnlock: return wing == kClosed && lock == kLocked;
+            }
+            return false;
+        }
+        if (is(u"SHGame.SHPickupFactory") || is(u"SHGame.SHPickup")) // 82C36338
+            return way == kPickUp;
+        if (is(u"SHGame.SHPickupStack")) // 82C3BD08
+            return way == kPickUp && Field<bool>(m, what, u"m_Valid");
+        if (is(u"SHGame.SHTrigger") || is(u"SHGame.SHTriggerVolume")) // 82C3C798, 82C3CE28
+            return way == kUse && Field<bool>(m, what, u"m_OfferUse");
+        return false; // 82882AD0
     }
 
     bool GlowsNearby(ScriptMachine& m, ScriptObject& what)

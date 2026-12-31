@@ -25,6 +25,13 @@ namespace Native
     bool IsDoorLocked(ScriptMachine& m, ScriptObject& door); // 82B28F70
     void MoveDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, float progress); // 82B27418, at once: how far it is open while somebody looks through
     void LookThroughDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, bool begins); // 82B27960, 82B27A18
+    // What somebody does with a door (interface function 24, 82B2AEE8)
+    void CheckDoor(ScriptMachine& m, EngineState& state, ScriptObject& door);                              // function 976, 82B29038
+    void CloseDoor(ScriptMachine& m, EngineState& state, ScriptObject& door);                              // 82B29740
+    void TurnLock(ScriptMachine& m, EngineState& state, ScriptObject& door, bool locks, bool sounds);      // functions 984 and 988
+    void ShutDoorQuietly(ScriptMachine& m, EngineState& state, ScriptObject& door);                        // its animation goes back to the beginning, and nobody hears of that
+    void SoundOfLock(ScriptMachine& m, EngineState& state, ScriptObject& door, bool locks);
+
     bool IsReadyBehindDoor(ScriptMachine& m, EngineState& state, ScriptObject& door); // 82B29188: whether the parts of the world behind it are there
 
     // Function 920, 82B2BA50: a note of its own animations, or of a person's (interface function 28, 82B2B470), which also moves it

@@ -1,0 +1,209 @@
+#include "game.h"
+
+#include "clearing.h"
+#include "engine.h"
+#include "engine_start.h"
+#include "engine_turn.h"
+#include "interface_films.h"
+#include "level_files.h"
+#include "level_start.h"
+#include "level_streaming.h"
+#include "loading_game.h"
+#include "map_changes.h"
+#include "notices.h"
+#include "object_files.h"
+#include "saving.h"
+#include "subsystems.h"
+#include "text.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <iterator>
+#include <random>
+#include <utility>
+
+namespace Native
+{
+    namespace
+    {
+        std::string Plain(const std::u16string& text)
+        {
+            std::string plain;
+            for (const char16_t c : text)
+                plain += c < 128 ? char(c) : '?';
+            return plain;
+        }
+        std::vector<uint8_t> Contents(const std::filesystem::path& file)
+        {
+            std::ifstream in(file, std::ios::binary);
+            if (!in)
+                throw FormatError("a file that can't be read: " + file.string());
+            return { std::istreambuf_iterator<char>(in), {} };
+        }
+
+        // What the original has in memory before its first map: the packages of scripts, and what all maps need
+        constexpr const char16_t* kFirst[] = { u"Core", u"Engine", u"GameFramework", u"GFxUI", u"IpDrv", u"OnlineSubsystemLive", u"OurEngine", u"OurGameAI", u"OurGameAICommon",
+            u"OurGameAnim", u"OurGameFramework", u"OurGameGFx", u"OurGameInput", u"OurGameOnlineSubsystem", u"OurUtils", u"SHGame", u"SHGameAI", u"Startup_INT" };
+    }
+
+    Game::Game(const std::filesystem::path& content, std::function<void(const std::string&)> said)
+        : m_content(content), m_said(std::move(said)), m_settings(SettingsFiles::Parse(Contents(content / "Coalesced_INT.bin"))), m_world(m_program), m_machine(m_program, m_world)
+    {
+        m_world.UseSettings(&m_settings);
+        m_state.has_package = [this](const std::u16string& name) { return m_content.Has(name); };
+        m_state.load_package_now = [this](const std::u16string& name) { m_wanted.push_back({ name, [](ScriptObject*) {} }), WaitForLoading(m_state); };
+        m_state.load_package = [this](const std::u16string& name, const std::function<void(ScriptObject*)>& then) { m_wanted.push_back({ name, then }); };
+        m_state.load_level = [this](const std::u16string& name) {
+            m_wanted.push_back({ name, [this, name](ScriptObject* there) {
+                LevelHasCome(m_machine, m_state, name, there ? m_world.Find(name + u".TheWorld.PersistentLevel") : nullptr);
+            } });
+        };
+        m_state.loads = [this] { return !m_wanted.empty(); };
+        m_state.load_now = [this](float seconds) {
+            const auto start = std::chrono::steady_clock::now();
+            while (LoadNext() && std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count() < seconds)
+                ;
+        };
+        m_state.clean = [this](bool) { Clear(m_machine, m_state); };
+        m_state.always = [this](const ScriptObject& o) { return (o.stored && o.stored.package < m_always) || m_from_start.contains(&o); };
+        m_state.animations_in_memory = [this](const std::u16string& name) -> ScriptObject* {
+            ScriptObject* const set = m_world.Find(name);
+            return set && set->loaded && set->type ? set : nullptr;
+        };
+        m_state.clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+        m_state.new_number = [numbers = std::mt19937(std::random_device{}())]() mutable {
+            return std::array<int32_t, 4>{ int32_t(numbers()), int32_t(numbers()), int32_t(numbers()), int32_t(numbers()) };
+        };
+        m_state.saved.now = [] {
+            const std::time_t seconds = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+            std::tm here{};
+#ifdef _WIN32
+            localtime_s(&here, &seconds);
+#else
+            localtime_r(&seconds, &here);
+#endif
+            return EngineState::SavedGames::Time{ here.tm_year + 1900, here.tm_mon + 1, here.tm_wday, here.tm_mday, here.tm_hour, here.tm_min, here.tm_sec, 0 };
+        };
+        m_state.saved.owner = [this] { // 82C65070
+            char digits[20];
+            std::snprintf(digits, sizeof(digits), "%016llx", static_cast<unsigned long long>(m_state.profiles[0].number));
+            return std::u16string(digits, digits + 16);
+        };
+        m_state.saved.store = [this](const std::u16string& name, const std::vector<std::byte>& file) { saved_games[Folded(name)] = file; };
+        m_state.saved.fetch = [this](const std::u16string& name) { m_wanted_save = Folded(name); };
+        m_state.turn.keys = [this](float seconds) { m_gamepads.Tell(m_machine, m_state, pads, seconds, m_now); };
+        m_state.turn.draw = [this] { SeeWorld(m_machine, m_state); };
+        m_state.show_notices = [this](ScriptObject& screen, float seconds) { TellNotices(m_machine, m_state, screen, seconds); };
+        m_state.ripple = [](ScriptObject&, const Water&) {}; // VERIFIED_NOOP: there is no picture here, and nothing else shows them
+        m_state.transient = m_world.Refer(DefinitionId{}, u"Transient");
+    }
+
+    void Game::Start()
+    {
+        FilmsOf(m_state).screen = { 1280.0f, 720.0f }; // the size of the original's picture
+        std::vector<uint32_t> first;
+        for (const char16_t* const name : kFirst)
+            first.push_back(Add(name).value_or(~0u));
+        if (const auto missing = std::ranges::find(first, ~0u); missing != first.end())
+            throw FormatError("the game needs the package " + Plain(kFirst[missing - first.begin()]));
+        RegisterObjectFunctions(m_machine);
+        RegisterEngineFunctions(m_machine, m_state);
+        Read(first); // together, as they know each other's classes
+        m_said(std::to_string(first.size()) + " packages with " + std::to_string(m_world.Objects().size()) + " objects");
+        StartEngine(m_machine, m_state);
+        m_state.load_now(std::numeric_limits<float>::infinity());
+        m_always = uint32_t(m_program.PackageCount()); // 829FF008
+        for (const ScriptObject& o : m_world.Made())
+            if (o.data)
+                m_from_start.insert(&o);
+    }
+
+    bool Game::GoToMap(const std::u16string& address, std::u16string& error)
+    {
+        return GoTo(m_machine, m_state, address.empty() ? FirstMap(m_machine) : ReadAddress(nullptr, address), error);
+    }
+
+    void Game::Turn(float seconds)
+    {
+        m_now += seconds;
+        LoadNext();
+        if (const std::optional<std::u16string> name = std::exchange(m_wanted_save, std::nullopt))
+        {
+            const auto file = saved_games.find(*name);
+            ScriptObject* const manager = SaveManager(m_machine, m_state);
+            if (file != saved_games.end() && manager)
+                TakeSavedGame(m_machine, m_state, *manager, file->second);
+        }
+        TickServices(m_machine, m_state, seconds, kServicesFirst);
+        TickEngine(m_machine, m_state, seconds);
+        TickServices(m_machine, m_state, seconds, kServicesAtEnd);
+    }
+
+    bool Game::LoadNext()
+    {
+        if (m_wanted.empty())
+            return false;
+        const Wanted next = std::move(m_wanted.front());
+        m_wanted.pop_front();
+        const bool there = LoadPackage(next.package);
+        if (next.then)
+            next.then(there ? m_world.Refer(DefinitionId{}, next.package) : nullptr);
+        return true;
+    }
+
+    bool Game::LoadPackage(const std::u16string& name)
+    {
+        const std::optional<uint32_t> package = Add(name);
+        if (package)
+            Read({ *package }); // also what was cleared away since
+        return package.has_value();
+    }
+
+    std::optional<uint32_t> Game::Add(const std::u16string& name)
+    {
+        if (const auto known = m_packages.find(Folded(name)); known != m_packages.end())
+            return known->second;
+        const std::filesystem::path* const file = m_content.Find(name);
+        if (!file)
+            return std::nullopt;
+        std::string error;
+        std::optional<Package> package = Package::Load(*file, error);
+        if (!package)
+            throw FormatError(Plain(name) + ": " + error);
+        if (!m_program.Add(file->stem().u16string(), std::move(*package), error))
+            throw FormatError(Plain(name) + ": " + error);
+        const uint32_t index = uint32_t(m_program.PackageCount() - 1);
+        m_packages.emplace(Folded(name), index);
+        // Others may have spoken of its objects before.
+        for (size_t i = 0; i < m_program.PackageAt(index).Exports().size(); i++)
+            m_world.HasCome({ index, ObjectReference(i + 1) });
+        return index;
+    }
+
+    void Game::Read(const std::vector<uint32_t>& packages)
+    {
+        std::vector<ScriptObject*> come; // all that is not there yet, before any of them brings others along
+        for (const uint32_t package : packages)
+            for (size_t i = 0; i < m_program.PackageAt(package).Exports().size(); i++)
+            {
+                const DefinitionId id{ package, ObjectReference(i + 1) };
+                if (m_program.All().contains(id) || !m_world.Comes(id))
+                    continue;
+                ScriptObject* const o = m_world.Refer(id, m_program.Path(id));
+                if (o->loaded)
+                    continue;
+                if (o->stored != id) // another package had it, and it was cleared away since
+                    m_world.HasCome(id);
+                come.push_back(o);
+            }
+        for (ScriptObject* const o : come)
+            m_world.Load(*o);
+        for (ScriptObject* const o : come)
+            ReadObjectFile(m_machine, m_state, *o);
+        std::erase_if(come, [](const ScriptObject* o) { return !o->type; }); // such as meshes and models, whose classes no package has
+        for (ScriptObject* const o : come)
+            AfterLoading(m_machine, *o, &m_state);
+    }
+}

@@ -96,6 +96,7 @@ namespace Native::Steps
 
     void RaiseEvent(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who, int32_t output); // one of them, if it may happen
     bool MayHappen(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who);  // function 436: all of its exits, and whether it did
+    void GraphBegins(ScriptMachine& m, EngineState& state, ScriptObject& graph); // the events of a graph that happen because it begins: the end of 826D5458
     // Gives a value to the variables that a step has under a name (826E83F0; 826E8508 and 826E8638)
     void GiveNumber(ScriptMachine& m, ScriptObject& op, const std::u16string& name, float value);
     void GivePlace(ScriptMachine& m, ScriptObject& op, const std::u16string& name, const Vector& value);

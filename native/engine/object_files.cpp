@@ -1,5 +1,6 @@
 // Reads what the title's own Serialize functions read after an object's variables: Engine.StaticMesh (82743D70), SkeletalMesh (8271A7A0), Model (82617C38) with its
-// Polys (825B3930), Terrain (8290DEB0), TerrainComponent (82911D18), AnimSequence (826FEDE8) and PhysicsAssetInstance (8277C780).
+// Polys (825B3930), Terrain (8290DEB0), TerrainComponent (82911D18), AnimSequence (826FEDE8), PhysicsAssetInstance (8277C780), Material (824094F8), MaterialInstance
+// (824175C8), StaticMeshComponent (82745B30), ModelComponent (8261C210) and FluidSurfaceComponent (828F0750).
 
 #include "object_files.h"
 
@@ -292,6 +293,80 @@ namespace Native
                 state.brushes.insert_or_assign(&model, std::move(corners));
         }
 
+        using Uses = std::vector<ScriptObject*>;
+        void Use(Uses& uses, ScriptObject* one)
+        {
+            if (one)
+                uses.push_back(one);
+        }
+        void UseAll(FileReader& in, Uses& uses) // 82919A38
+        {
+            for (uint32_t left = in.Count(4); left-- > 0;)
+                Use(uses, in.Object());
+        }
+
+        // 82427BA0: what a material became for the graphics card. Its translated programs are elsewhere.
+        void UseMaterial(FileReader& in, Uses& uses)
+        {
+            for (uint32_t left = in.Count(4); left-- > 0;) // what went wrong
+            {
+                const int32_t length = in.I32();
+                in.Skip(length < 0 ? size_t(-int64_t(length)) * 2 : size_t(length));
+            }
+            for (uint32_t left = in.Count(8); left-- > 0;) // 82439100: the steps of its calculation, each with how deep it is
+                Use(uses, in.Object()), in.Skip(4);
+            in.Skip(4 + 16 + 4); // how deep pictures depend on others, its own number, and how many coordinates it needs
+            UseAll(in, uses);
+        }
+
+        // 823D1E58, 8260EFD8
+        void UseLightMap(FileReader& in, Uses& uses)
+        {
+            enum Kind : uint32_t { kNone, kOnCorners, kPictures };
+            const uint32_t kind = in.U32();
+            if (kind != kOnCorners && kind != kPictures)
+                return;
+            in.SkipList(16); // the numbers of the lights that are in it
+            if (kind == kOnCorners) // 8260EC20
+            {
+                in.Skip(4), in.SkipBulk(); // whose it is, which is no use of that
+                in.Skip(3 * 12), in.SkipBulk();
+                return;
+            }
+            for (int32_t i = 0; i < 3; i++) // 8260E230
+                Use(uses, in.Object()), in.Skip(12);
+            in.Skip(16);
+        }
+
+        void UseMeshPart(FileReader& in, Uses& uses) // 8274F7A0, 82756888: of a StaticMeshComponent, by its levels of detail
+        {
+            for (uint32_t left = in.Count(13); left-- > 0;)
+            {
+                UseAll(in, uses), UseAll(in, uses); // shadows as pictures, and on its corners
+                UseLightMap(in, uses);
+                if (in.Take(1)[0] != 0) // colours of its corners. 8273FF38
+                {
+                    in.Skip(4);
+                    if (in.U32() > 0)
+                        in.SkipValues();
+                }
+            }
+        }
+
+        void UseWalls(FileReader& in, Uses& uses) // 8261C210: of a ModelComponent
+        {
+            Use(uses, in.Object());
+            in.Skip(4);
+            for (uint32_t left = in.Count(24); left-- > 0;) // 8261BFF8
+            {
+                UseLightMap(in, uses);
+                Use(uses, in.Object()), Use(uses, in.Object()); // the component, and a material
+                in.SkipList(2);
+                UseAll(in, uses);
+                in.SkipList(16);
+            }
+        }
+
         void ReadGround(ScriptMachine& m, FileReader& in, ScriptObject& actor, Ground& ground)
         {
             ground.width = Field<int32_t>(m, actor, u"NumVerticesX"), ground.height = Field<int32_t>(m, actor, u"NumVerticesY");
@@ -325,6 +400,10 @@ namespace Native
                 for (uint16_t& one : node.parts)
                     one = in.U16();
             }
+            in.SkipList(12); // 82919B70
+            Uses uses;
+            UseLightMap(in, uses); // 8260F1D8
+            state.uses.insert_or_assign(&component, std::move(uses));
         }
 
         void ReadKeys(ScriptMachine& m, FileReader& in, ScriptObject& sequence)
@@ -428,6 +507,9 @@ namespace Native
             Ground ground;
             FileReader in = rest();
             ReadGround(m, in, object, ground);
+            Uses uses;
+            UseAll(in, uses);
+            state.uses.insert_or_assign(&object, std::move(uses));
             state.grounds.insert_or_assign(&object, std::move(ground));
         }
         else if (kind == u"TerrainComponent")
@@ -436,6 +518,19 @@ namespace Native
             FileReader in = rest();
             ReadGroundPart(m, state, in, object, part);
             state.ground_parts.insert_or_assign(&object, std::move(part));
+        }
+        else if (const auto how = [&]() -> void (*)(FileReader&, Uses&) {
+                     const auto is = [&](const char16_t* cls) { return m.Program().IsA(object.type->id, m.Program().Find(cls)); };
+                     if (is(u"Engine.Material") || (is(u"Engine.MaterialInstance") && Field<bool>(m, object, u"bHasStaticPermutationResource")))
+                         return UseMaterial;
+                     return is(u"Engine.StaticMeshComponent") ? UseMeshPart : is(u"Engine.ModelComponent") ? UseWalls : is(u"Engine.FluidSurfaceComponent") ? UseLightMap : nullptr;
+                 }())
+        {
+            Uses uses;
+            FileReader in = rest();
+            how(in, uses);
+            if (!uses.empty())
+                state.uses.insert_or_assign(&object, std::move(uses));
         }
         else if (kind == u"AnimSequence")
         {

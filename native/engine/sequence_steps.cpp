@@ -2,6 +2,7 @@
 // come and go.
 
 #include "ai_orders.h"
+#include "aims.h"
 #include "collectibles.h"
 #include "diary.h"
 #include "films.h"
@@ -18,6 +19,7 @@
 #include "speech.h"
 #include "statistics.h"
 #include "text.h"
+#include "world_checks.h"
 
 namespace Native::Steps
 {
@@ -335,17 +337,132 @@ namespace Native::Steps
                 on = !on;
         }
 
+        // 824E08C8 and 824E21F0: somebody with a mind of their own, as an ActorFactoryAI describes them. The game has no other kind of factory.
+        ScriptObject* MakePerson(ScriptMachine& m, EngineState& state, ScriptObject& factory, const Vector& at, const Rotator& turned, bool checks)
+        {
+            if (m.Use(&factory)->type->id != m.Program().Find(u"Engine.ActorFactoryAI"))
+                throw NotWritten("a level script that makes something other than a person");
+            ScriptObject* const pawn_class = m.Use(Field<ScriptObject*>(m, factory, u"PawnClass"));
+            if (!pawn_class)
+                return nullptr;
+            if (checks) // 824E0A60: nobody may stand there. Without the check the original asks for no pawns, so that it finds none.
+                for (const LineHit& hit : WorldPlaces(m, state, at, { 36.0f, 36.0f, 78.0f }, kTracePawns | kTraceMovers | kTraceLevel | kTraceVolumes | kTraceOthers | kTraceLevelGeometry | kTraceTerrain))
+                    if (hit.actor && Is(m, *hit.actor, u"Engine.Pawn"))
+                        return nullptr;
+
+            Field<ScriptObject*>(m, factory, u"NewActorClass") = pawn_class; // 824E21D0
+            ScriptObject& usual = *m.DefaultObject(pawn_class);
+            const bool begun = WorldInfo(state) && Field<bool>(m, *WorldInfo(state), u"bBegunPlay");
+            if (begun && (Field<bool>(m, usual, u"bStatic") || Field<bool>(m, usual, u"bNoDelete")))
+                return nullptr;
+            ScriptObject* const person = MakeActor(m, state, pawn_class, nullptr, {}, at, turned, nullptr, false, nullptr);
+            m.Tell(factory, u"PostCreateActor", person);
+            if (!person)
+                return nullptr;
+            if (ScriptObject* const mind_class = m.Use(Field<ScriptObject*>(m, factory, u"ControllerClass")))
+                if (ScriptObject* const mind = MakeActor(m, state, mind_class, nullptr, {}, at, turned, nullptr, false, nullptr))
+                {
+                    m.Tell(*mind, u"SetTeam", Field<int32_t>(m, factory, u"TeamIndex"));
+                    m.Tell(*mind, u"Possess", person, false);
+                    const std::u16string name = Field<std::u16string>(m, factory, u"PawnName");
+                    if (ScriptObject* const known = m.Use(Field<ScriptObject*>(m, *mind, u"PlayerReplicationInfo")); known && !name.empty())
+                        m.Tell(*known, u"SetPlayerName", name);
+                }
+            if (Field<bool>(m, factory, u"bGiveDefaultInventory"))
+                if (ScriptObject* const info = m.Use(Field<ScriptObject*>(m, *person, u"WorldInfo")))
+                    if (ScriptObject* const game = m.Use(Field<ScriptObject*>(m, *info, u"Game")))
+                        m.Tell(*game, u"AddDefaultInventory", person);
+            const ScriptArray& things = Field<ScriptArray>(m, factory, u"InventoryList");
+            for (int32_t i = 0; i < things.count; i++)
+                m.Tell(*person, u"CreateInventory", At(things, i), false);
+            return person;
+        }
+
+        // Function 444, 826DE3A0 and 826DE8F8: who asks for them gets to know the new one
+        void TellOfNew(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject* made)
+        {
+            const bool counts = Is(m, op, u"Engine.SeqAct_ActorFactoryEx");
+            std::u16string name = u"Spawned";
+            if (counts)
+                for (const char digit : " " + std::to_string(Field<int32_t>(m, op, u"SpawnedCount")))
+                    name += char16_t(digit);
+            for (ScriptObject** const place : Objects(m, state, op, &name))
+                *place = made;
+            if (!counts)
+                Output(m, op, 0).Get<bool>(u"bHasImpulse") = true; // even if it is closed
+            else
+                Fire(Output(m, op, 0)), FireNamed(m, op, name);
+        }
+
+        // One more at the next place that has room
+        void MakeNext(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            const ScriptArray &points = Field<ScriptArray>(m, op, u"SpawnPoints"), &places = Field<ScriptArray>(m, op, u"SpawnLocations"), &looks = Field<ScriptArray>(m, op, u"SpawnOrientations");
+            const bool at_points = points.count > 0, each_looks = places.count == looks.count;
+            const int32_t count = at_points ? points.count : places.count;
+            int32_t& last = Field<int32_t>(m, op, u"LastSpawnIdx");
+            const auto swap = [&](int32_t a, int32_t b) {
+                if (a == b)
+                    return;
+                if (at_points)
+                    return std::swap(reinterpret_cast<ScriptObject**>(points.data)[a], reinterpret_cast<ScriptObject**>(points.data)[b]);
+                std::swap(reinterpret_cast<Vector*>(places.data)[a], reinterpret_cast<Vector*>(places.data)[b]);
+                if (each_looks)
+                    std::swap(reinterpret_cast<Vector*>(looks.data)[a], reinterpret_cast<Vector*>(looks.data)[b]);
+            };
+            if (const uint8_t order = Field<uint8_t>(m, op, u"PointSelection"); count > 1 && order == 2) // the other way round, each time
+                for (int32_t i = 0; i < count / 2; i++)
+                    swap(i, count - 1 - i);
+            else if (count > 1 && order == 1)
+            {
+                for (int32_t i = 0; i < count; i++)
+                    swap(i + int32_t(m.random.Next()) % (count - i), i);
+                last = -1;
+            }
+            ScriptObject* made = nullptr;
+            for (int32_t tried = 0, i = last; tried < count && !made; tried++)
+            {
+                i = i + 1 < count ? i + 1 : 0;
+                if (i < 0)
+                    throw ScriptError("a place before the first one"); // 826DDE98 reads there
+                Vector at;
+                Rotator turned{};
+                if (at_points)
+                {
+                    ScriptObject* const point = m.Use(At(points, i));
+                    if (!point)
+                        continue;
+                    at = Field<Vector>(m, *point, u"Location"), turned = Field<Rotator>(m, *point, u"Rotation");
+                }
+                else
+                {
+                    at = reinterpret_cast<const Vector*>(places.data)[i];
+                    if (looks.count > 0)
+                        turned = ToRotator(reinterpret_cast<const Vector*>(looks.data)[each_looks ? i : 0]);
+                }
+                made = MakePerson(m, state, *m.Use(Field<ScriptObject*>(m, op, u"Factory")), at, turned, Field<bool>(m, op, u"bCheckSpawnCollision"));
+                if (!made)
+                    continue;
+                Field<bool>(m, *made, u"bKillDuringLevelTransition") = true;
+                m.Event(*made, u"SpawnedByKismet"); // 826E93C8
+                Field<int32_t>(m, op, u"SpawnedCount")++;
+                TellOfNew(m, state, op, made);
+                last = i;
+            }
+        }
+
         // 826DDE98: whether it is done
-        bool RunFactory(ScriptMachine& m, ScriptObject& op, float seconds)
+        bool RunFactory(ScriptMachine& m, EngineState& state, ScriptObject& op, float seconds)
         {
             SwitchFactory(m, op);
             if (!Field<bool>(m, op, u"bEnabled") || !Field<bool>(m, op, u"bIsSpawning") || !Field<ScriptObject*>(m, op, u"Factory")
                 || (Field<ScriptArray>(m, op, u"SpawnPoints").count <= 0 && Field<ScriptArray>(m, op, u"SpawnLocations").count <= 0))
                 return true;
             float& wait = Field<float>(m, op, u"RemainingDelay");
-            if (!(wait > 0.0f))
-                throw NotWritten("a level script that makes an actor");
-            wait -= seconds;
+            if (wait > 0.0f)
+                wait -= seconds;
+            else
+                MakeNext(m, state, op), wait = Field<float>(m, op, u"SpawnDelay");
             return Field<int32_t>(m, op, u"SpawnedCount") >= Field<int32_t>(m, op, u"SpawnCount");
         }
     }
@@ -392,7 +509,7 @@ namespace Native::Steps
     {
         switch (function)
         {
-        case 0x826DDE98: return RunFactory(m, op, seconds);
+        case 0x826DDE98: return RunFactory(m, state, op, seconds);
         case 0x826E6A18: return FadeOn(m, op, seconds);
         case 0x825D4CD0: return RunFilm(m, state, op, seconds);
         case 0x826E1B50: // PlaySound

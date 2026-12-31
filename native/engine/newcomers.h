@@ -19,6 +19,7 @@ namespace Native
     void BeginStages(ScriptMachine& m, EngineState& state, ScriptObject& mesh);
 
     void AskForNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& op); // the step is switched on: 82C72AC8
+    ScriptObject* LoaderOf(ScriptMachine& m, EngineState& state);               // what loads people, if there is such a thing. 82B9ECC8
     bool BringNewcomer(ScriptMachine& m, EngineState& state, ScriptObject& op);  // and goes on: 82C724C8; whether it is done
     std::u16string ModelOfKind(ScriptMachine& m, uint8_t kind);                  // 82B935C0: SHTypes.EPawnType as the path of what it looks like
 
@@ -29,6 +30,9 @@ namespace Native
     void LoadPerson(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& data);           // SHPawn.Load, 82C13E00
     void SayThatThere(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t output); // 82C1F520: to everybody who waits for people to be there
 
+    // Somebody is to go: monsters that live count as escaped, and the mind has one last turn. Of 82C13430 and 82C1AAC0.
+    void DropMind(ScriptMachine& m, EngineState& state, ScriptObject& person);
+    void SayThatLost(ScriptMachine& m, EngineState& state, ScriptObject& person); // 82C1F3B0: to everybody who waits for people whose level went away
     void SetAnchor(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject* mark); // 8267DB80: the point of the level's paths where somebody is, or null
     void ForgetRequest(ScriptMachine& m, EngineState& state, int32_t number);                       // 82B9EF70: nobody wants to hear any more that something is loaded
 

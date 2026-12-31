@@ -68,20 +68,6 @@ namespace Native
             return true;
         }
 
-        // 82B126A8: what the artificial intelligence calls one way to use something
-        ScriptObject& AgentFor(ScriptMachine& m, EngineState& state, ScriptObject* what, uint8_t id, ScriptObject* user)
-        {
-            constexpr uint8_t kCustomAction = 21;
-            const bool own = id == kCustomAction;
-            ScriptObject& made = MakeThought(m, state, own ? u"SHGameAI.AIAgentInteractCustomAction" : u"SHGameAI.AIAgentInteract");
-            Field<ScriptObject*>(m, made, u"m_WrappedObject") = what; // 82CBAAB8
-            Field<uint8_t>(m, made, u"m_InteractionId") = id;
-            if (own)
-                if (Field<ScriptObject*>(m, made, u"m_User") = user; IsThere(m, made)) // 82CBACA0. The other kind has nothing to look up.
-                    TickAgent(m, state, made, *m.Use(state.thoughts));
-            return made;
-        }
-
         // In 82B134A8, from 82B135F0: gives the player's body the order to use something
         void UseAtOnce(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& who, ScriptObject& way, ScriptObject& what)
         {
@@ -486,6 +472,38 @@ namespace Native
         other_way = !shown;
         if (Inside(m, reach, u"m_Selected").Get<ScriptObject*>(u"m_Actor"))
             ShowHints(m, reach, who);
+    }
+
+    void SetReachState(ScriptMachine& m, EngineState& state, ScriptObject& reach, uint8_t to)
+    {
+        enum : uint8_t { kLooks, kWaits, kRests };
+        uint8_t& now = Field<uint8_t>(m, reach, u"m_State");
+        if (to == now)
+            return;
+        int32_t& wait = Field<int32_t>(m, reach, u"m_FramesToEnable");
+        wait = -1;
+        const Members chosen = Inside(m, reach, u"m_Selected");
+        if (chosen.Get<ScriptObject*>(u"m_Actor"))
+        {
+            ScriptObject* const person = m.Use(Field<ScriptObject*>(m, reach, u"m_Pawn"));
+            if (!person)
+                throw ScriptError("something is chosen for nobody");
+            ScriptObject& who = *person;
+            if (to == kLooks)
+            {
+                if (const int32_t delay = Field<int32_t>(m, reach, u"m_EnableDelay"); now == kWaits && delay > 0)
+                    to = now, wait = delay;
+                chosen.Get<bool>(u"m_ForceUpdate") = true;
+            }
+            else if (to == kWaits) // 82B13EE0
+            {
+                if (ScriptObject* const hints = HintsOf(m, who))
+                    RemoveRules(m, *hints);
+            }
+            else if (to == kRests)
+                LetGoOf(m, state, reach, who, false);
+        }
+        now = to;
     }
 
     void UpdateReach(ScriptMachine& m, EngineState& state, ScriptObject& reach)

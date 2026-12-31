@@ -2,13 +2,21 @@
 // instance of each track. Every tick the film's position moves on, and each track brings its actor to where it is then.
 
 #include "films.h"
+#include "aims.h"
 #include "components.h"
 #include "animation_keys.h"
 #include "animations.h"
+#include "bone_meshes.h"
 #include "curves.h"
+#include "face_meshes.h"
+#include "level_steps.h"
+#include "lightning.h"
+#include "notices.h"
+#include "particles.h"
 #include "poses.h"
 #include "scalar_math.h"
 #include "sounds.h"
+#include "speech.h"
 #include "text.h"
 
 #include <algorithm>
@@ -56,18 +64,23 @@ namespace Native::Steps
             return !film || !((condition == 1 && !Flag(m, *film, u"bShouldShowGore")) || (condition == 2 && Flag(m, *film, u"bShouldShowGore")));
         }
 
+        Matrix BaseOf(ScriptMachine& m, const EngineState& state, ScriptObject& actor, ScriptObject& base) // or the bone of it that the actor is on
+        {
+            if (ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, actor, u"BaseSkelComponent")))
+                if (ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, *mesh, u"SkeletalMesh")))
+                    if (const int32_t bone = BoneNamed(state, shape, Field<ScriptName>(m, actor, u"BaseBoneName")); bone >= 0)
+                        return BoneInWorld(m, *mesh, bone);
+            return Matrix::FromRotationAndOrigin(Field<Rotator>(m, base, u"Rotation"), Field<Vector>(m, base, u"Location"));
+        }
+
         // 825D8660: what an actor's place is relative to
-        Matrix BaseMatrix(ScriptMachine& m, ScriptObject* actor)
+        Matrix BaseMatrix(ScriptMachine& m, const EngineState& state, ScriptObject* actor)
         {
             Matrix r;
             for (size_t i = 0; i < 4; i++)
                 r.m[i][i] = 1.0f;
             if (ScriptObject* base = actor ? Field<ScriptObject*>(m, *actor, u"Base") : nullptr)
-            {
-                if (Field<ScriptObject*>(m, *actor, u"BaseSkelComponent"))
-                    throw NotWritten("a film with an actor on a bone");
-                r = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *base, u"Rotation"), Field<Vector>(m, *base, u"Location"));
-            }
+                r = BaseOf(m, state, *actor, *base);
             r.NormalizeAxes();
             return r;
         }
@@ -99,7 +112,7 @@ namespace Native::Steps
         Place KeyPlace(ScriptMachine& m, ScriptObject& track, float time)
         {
             if (Flag(m, track, u"bUseQuatInterpolation"))
-                throw NotWritten("a film that turns something the shortest way");
+                return { AlongMove(m, track, u"PosTrack", time), ToMatrix(TurnAlongCamera(m, track, time)).ToRotator() };
             constexpr float kUnits = 0x1.6c16c2p+7f; // 65,536 / 360
             const Vector angles = AlongMove(m, track, u"EulerTrack", time);
             return { AlongMove(m, track, u"PosTrack", time), { WholeNumber(angles.y * kUnits), WholeNumber(angles.z * kUnits), WholeNumber(angles.x * kUnits) } };
@@ -108,9 +121,9 @@ namespace Native::Steps
         constexpr uint8_t kInWorld = 0, kFromStart = 1; // of EInterpTrackMoveFrame
 
         // Functions 392 and 825DA998: from the track's space to the world's
-        Place InWorld(ScriptMachine& m, ScriptObject& track, ScriptObject& instance, const Place& place)
+        Place InWorld(ScriptMachine& m, const EngineState& state, ScriptObject& track, ScriptObject& instance, const Place& place)
         {
-            Matrix frame = BaseMatrix(m, ActorOf(m, GroupOf(m, instance)));
+            Matrix frame = BaseMatrix(m, state, ActorOf(m, GroupOf(m, instance)));
             const uint8_t kind = Field<uint8_t>(m, track, u"MoveFrame");
             if (kind == kFromStart)
             {
@@ -137,7 +150,7 @@ namespace Native::Steps
         }
 
         // 825DB0B0: remembers how the actor stands to the track's beginning
-        void StartMove(ScriptMachine& m, ScriptObject& track, ScriptObject& instance, bool from_beginning)
+        void StartMove(ScriptMachine& m, const EngineState& state, ScriptObject& track, ScriptObject& instance, bool from_beginning)
         {
             ScriptObject& group = GroupOf(m, instance);
             ScriptObject* film = FilmOf(m, group);
@@ -148,12 +161,71 @@ namespace Native::Steps
                 throw NotWritten("a film that moves the player's view");
             Matrix now = Matrix::FromRotationAndOrigin(Field<Rotator>(m, *actor, u"Rotation"), Field<Vector>(m, *actor, u"Location"));
             if (Field<ScriptObject*>(m, *actor, u"Base"))
-                now = now * BaseMatrix(m, actor).Inverse();
+                now = now * BaseMatrix(m, state, actor).Inverse();
             const Place key = KeyPlace(m, track, from_beginning || !film ? 0.0f : Field<float>(m, *film, u"Position"));
             Matrix& start = Field<Matrix>(m, instance, u"InitialTM");
             start = Matrix::FromRotationAndOrigin(key.turned, key.at).Inverse() * now;
             start.NormalizeAxes();
             Field<Quaternion>(m, instance, u"InitialQuat") = ToQuaternion(start);
+        }
+
+        // 82BB6598, and what 82B425A0 does after 825DB0B0: how the actor stands now
+        void KeepPlace(ScriptMachine& m, ScriptObject& instance)
+        {
+            ScriptObject* const actor = ActorOf(m, GroupOf(m, instance));
+            if (!actor && Is(m, instance, u"SHGame.InterpTrackInstCameraPath"))
+                return;
+            const Vector at = actor ? Field<Vector>(m, *actor, u"Location") : Vector{};
+            const Rotator turned = actor ? Field<Rotator>(m, *actor, u"Rotation") : Rotator{};
+            const Matrix now = Matrix::FromRotationAndOrigin(turned, at);
+            Field<Matrix>(m, instance, u"InitialTM") = now;
+            Field<Quaternion>(m, instance, u"InitialQuat") = ToQuaternion(now);
+            if (Is(m, instance, u"SHGame.InterpTrackInstTeleport"))
+                Field<Vector>(m, instance, u"ActorLocation") = at, Field<Rotator>(m, instance, u"ActorRotation") = turned;
+        }
+
+        // 82BB5910: each of the track's keys that has gone by takes the actor a little further at once, or back
+        Place AfterTeleports(ScriptMachine& m, ScriptObject& track, ScriptObject& instance, const Place& now, float time)
+        {
+            Field<Vector>(m, instance, u"ActorLocation") = now.at;
+            Field<Rotator>(m, instance, u"ActorRotation") = now.turned;
+            const auto places = CurveOf<Vector>(m, track, u"TeleportPosTrack").points, turns = CurveOf<Vector>(m, track, u"TeleportEulerTrack").points;
+            const auto last = [&](float until) { // 82BB56E0
+                int32_t i = 0;
+                while (i < places.count && !(places[i].time > until))
+                    i++;
+                return places.count <= 0 ? -1 : std::max(i - 1, 0);
+            };
+            float& before = Field<float>(m, instance, u"PrevTime");
+            const int32_t from = last(before), to = last(time);
+            before = time;
+            if (from == -1 || from == to)
+                return now;
+            Vector by{};
+            std::array<uint32_t, 3> turn{};
+            const auto add = [&](int32_t i, bool back) { // 82BB57B0
+                if (i >= turns.count)
+                    throw ScriptError("a film that takes something somewhere without turning it");
+                constexpr float kUnits = 0x1.6c16c2p+7f; // 65,536 / 360
+                const Vector& v = turns[i].value;
+                Matrix there = ToMatrix(ToQuaternion(Matrix::FromRotationAndOrigin({ WholeNumber(v.y * kUnits), WholeNumber(v.z * kUnits), WholeNumber(v.x * kUnits) }, {})), places[i].value);
+                if (Field<uint8_t>(m, track, u"MoveFrame") == kFromStart)
+                    there = there * Field<Matrix>(m, instance, u"InitialTM");
+                const auto& at = there.m[3];
+                const Rotator r = there.ToRotator();
+                const std::array<uint32_t, 3> more{ uint32_t(r.pitch), uint32_t(r.yaw), uint32_t(r.roll) };
+                by = back ? Vector{ by.x - at[0], by.y - at[1], by.z - at[2] } : Vector{ by.x + at[0], by.y + at[1], by.z + at[2] };
+                for (size_t k = 0; k < 3; k++)
+                    turn[k] = back ? turn[k] - more[k] : turn[k] + more[k];
+            };
+            for (int32_t i = from + 1; i <= to; i++)
+                add(i, false);
+            for (int32_t i = from; i > to; i--)
+                add(i, true);
+            if (by.x == 0.0f && by.y == 0.0f && by.z == 0.0f && !((turn[0] | turn[1] | turn[2]) & 0xffff))
+                return now;
+            const auto on = [&](int32_t a, size_t k) { return int32_t(uint32_t(a) + turn[k]); };
+            return { { now.at.x + by.x, now.at.y + by.y, now.at.z + by.z }, { on(now.turned.pitch, 0), on(now.turned.yaw, 1), on(now.turned.roll, 2) } };
         }
 
         // Properties by name.
@@ -465,6 +537,145 @@ namespace Native::Steps
             last = time;
         }
 
+        // 825DBEA0: particles, lens flares and lights go on and off
+        void Switch(ScriptMachine& m, EngineState& state, ScriptObject* film, ScriptObject& track, ScriptObject& instance, float time, bool jump)
+        {
+            struct Key
+            {
+                float time;
+                uint8_t action;
+            };
+            enum : uint8_t { kOff, kOn, kToggle, kTrigger }; // ETrackToggleAction
+            ScriptObject* const actor = ActorOf(m, GroupOf(m, instance));
+            if (!actor)
+                return;
+            if (!film)
+                throw ScriptError("a switch of no film");
+            float& last = Field<float>(m, instance, u"LastUpdatePosition");
+            ScriptObject* const emitter = As(m, actor, u"Engine.Emitter");
+            const auto effect = [&]() -> ScriptObject& {
+                ScriptObject* const one = m.Use(Field<ScriptObject*>(m, *emitter, u"ParticleSystemComponent"));
+                if (!one)
+                    throw ScriptError("an emitter without an effect");
+                return *one;
+            };
+            const auto keys = Keys<Key>(m, track, u"ToggleTrack");
+            if (emitter && Flag(m, track, u"bActivateSystemEachUpdate"))
+            {
+                if (time > last && !jump && keys.count > 0)
+                {
+                    if (const Key& key = keys[keys.count - 1]; key.action == kOn)
+                        ActivateEffect(m, state, effect(), false);
+                    else if (key.action != kTrigger)
+                        DeactivateEffect(m, state, effect());
+                    else if (key.time >= last)
+                        SetEffectActive(m, state, effect(), true);
+                }
+                last = time;
+                return;
+            }
+
+            const Passed passed = PassedSince(m, track, *film, last, time, jump);
+            int32_t chosen = -1;
+            for (int32_t i = 0; passed.counts && i < keys.count; i++)
+                if (!passed.Has(keys[i].time))
+                    continue;
+                else if (keys[i].action != kTrigger)
+                    chosen = chosen == -1 || (passed.back ? i < chosen : i > chosen) ? i : chosen;
+                else if (!jump && emitter)
+                    ActivateEffect(m, state, effect(), false);
+            last = time;
+            if (chosen == -1)
+                return;
+            const bool on = (keys[chosen].action == kOn) != passed.back;
+            if (emitter)
+            {
+                SetEffectActive(m, state, effect(), on);
+                Field<bool>(m, *emitter, u"bCurrentlyActive") = on;
+                if (!Flag(m, *film, u"bClientSideOnly"))
+                {
+                    Field<bool>(m, *emitter, u"bNetDirty") = true;
+                    m.Event(*emitter, u"ForceNetRelevant");
+                }
+            }
+            else if (ScriptObject* const flare = Is(m, *actor, u"Engine.LensFlareSource") ? m.Use(Field<ScriptObject*>(m, *actor, u"LensFlareComp")) : nullptr)
+                Field<bool>(m, *flare, u"bIsActive") = on; // 828E6430; what is drawn asks for it
+            else if (Is(m, *actor, u"Engine.Light")) // function 904: whether it may
+            {
+                bool may = false;
+                for (const char16_t* cls : { u"DirectionalLightToggleable", u"DominantDirectionalLight", u"DominantPointLight", u"DominantSpotLight", u"PointLightMovable", u"PointLightToggleable", u"SkyLightToggleable", u"SpotLightMovable", u"SpotLightToggleable" })
+                    may = may || Is(m, *actor, (u"Engine." + std::u16string(cls)).c_str());
+                if (!may)
+                    return;
+                ScriptObject* const light = m.Use(Field<ScriptObject*>(m, *actor, u"LightComponent"));
+                if (!light)
+                    throw ScriptError("a light without its component");
+                if (bool& now = Field<bool>(m, *light, u"bEnabled"); now != on)
+                    now = on, MarkComponent(m, state, *light, Change::Everything);
+            }
+        }
+
+        // 825E6720: an effect shows again what was recorded of it
+        void Replay(ScriptMachine& m, EngineState& state, ScriptObject* film, ScriptObject& track, ScriptObject& instance, float time, bool jump)
+        {
+            struct Key
+            {
+                float time, duration;
+                int32_t clip;
+            };
+            constexpr uint8_t kReplaying = 2;
+            ScriptObject* const actor = ActorOf(m, GroupOf(m, instance));
+            if (!actor)
+                return;
+            float& last = Field<float>(m, instance, u"LastUpdatePosition");
+            ScriptObject* const effect = Is(m, *actor, u"Engine.Emitter") ? m.Use(Field<ScriptObject*>(m, *actor, u"ParticleSystemComponent")) : nullptr;
+            if (effect)
+            {
+                if (Flag(m, track, u"bIsCapturingReplay"))
+                    throw NotWritten("a film that records an effect");
+                if (!film)
+                    throw ScriptError("an effect in no film");
+                uint8_t& how = Field<uint8_t>(m, *effect, u"ReplayState");
+                const auto show = [&](int32_t clip, int32_t frame) {
+                    how = kReplaying;
+                    Field<int32_t>(m, *effect, u"ReplayClipIDNumber") = clip;
+                    Field<int32_t>(m, *effect, u"ReplayFrameIndex") = frame;
+                };
+                const auto keys = Keys<Key>(m, track, u"TrackKeys");
+                if (jump)
+                {
+                    int32_t i = keys.count - 1;
+                    while (i >= 0 && !(keys[i].time < time))
+                        i--;
+                    const float fixed = Field<float>(m, track, u"FixedTimeStep");
+                    const int32_t frame = i < 0 ? 0 : WholeNumber((time - keys[i].time) / (kNearlyNothing - fixed >= 0.0f ? kNearlyNothing : fixed));
+                    bool there = false;
+                    for (ScriptObject* const clip : i < 0 ? std::vector<ScriptObject*>{} : All(m, *effect, u"ReplayClips"))
+                        if (clip && Field<int32_t>(m, *clip, u"ClipIDNumber") == keys[i].clip)
+                        {
+                            there = frame < Field<ScriptArray>(m, *clip, u"Frames").count;
+                            break;
+                        }
+                    show(there ? keys[i].clip : -1, there ? frame : -1);
+                    SetEffectActive(m, state, *effect, there);
+                }
+                else
+                {
+                    for (int32_t i = 0; time > last && i < keys.count; i++)
+                    {
+                        const Key& key = keys[i];
+                        if (key.time < time && key.time >= last)
+                            show(key.clip, 0), SetEffectActive(m, state, *effect, true);
+                        if (const float end = key.time + key.duration; end < time && end >= last)
+                            SetEffectActive(m, state, *effect, false), show(-1, -1);
+                    }
+                    if (how == kReplaying)
+                        Field<int32_t>(m, *effect, u"ReplayFrameIndex") += Flag(m, *film, u"bReversePlayback") ? -1 : 1;
+                }
+            }
+            last = time;
+        }
+
         // Tracks that change what a player sees. Their group's actor is the player's controller.
         ScriptObject* PlayerOf(ScriptMachine& m, ScriptObject* actor) { return As(m, actor, u"Engine.PlayerController"); }
         ScriptObject* CameraOf(ScriptMachine& m, ScriptObject* player)
@@ -710,6 +921,22 @@ namespace Native::Steps
             return backwards && i == notes.count ? notes.Last() : notes[std::max(i, 0)];
         }
 
+        // The film's own volume: 825D36C8, 825D7CC8
+        void Overall(ScriptMachine& m, ScriptObject* film, float time, float& volume, float& pitch)
+        {
+            ScriptObject *data = film ? Field<ScriptObject*>(m, *film, u"InterpData") : nullptr, *director = nullptr;
+            for (ScriptObject* one : data ? All(m, *data, u"InterpGroups") : std::vector<ScriptObject*>{})
+                if (one && Is(m, *one, u"Engine.InterpGroupDirector"))
+                    director = one;
+            for (ScriptObject* one : director ? All(m, *director, u"InterpTracks") : std::vector<ScriptObject*>{})
+                if (one && Is(m, *one, u"Engine.InterpTrackAudioMaster") && !Flag(m, *one, u"bDisableTrack"))
+                {
+                    const Vector all = At(CurveOf<Vector>(m, *one, u"VectorTrack"), time, Vector{ 1.0f, 1.0f, 0.0f });
+                    volume *= all.x, pitch *= all.y;
+                    break;
+                }
+        }
+
         // 825E1380
         void PlaySounds(ScriptMachine& m, EngineState& state, ScriptObject* film, ScriptObject& group, ScriptObject& track, ScriptObject& instance, float time, bool jump)
         {
@@ -749,18 +976,7 @@ namespace Native::Steps
             else if (sound() && Flag(m, *sound(), u"bWasPlaying") && !Flag(m, *sound(), u"bFinished"))
                 HaltSound(m, state, *sound());
 
-            // The film's own volume: 825D36C8, 825D7CC8
-            ScriptObject *data = film ? Field<ScriptObject*>(m, *film, u"InterpData") : nullptr, *director = nullptr;
-            for (ScriptObject* one : data ? All(m, *data, u"InterpGroups") : std::vector<ScriptObject*>{})
-                if (one && Is(m, *one, u"Engine.InterpGroupDirector"))
-                    director = one;
-            for (ScriptObject* one : director ? All(m, *director, u"InterpTracks") : std::vector<ScriptObject*>{})
-                if (one && Is(m, *one, u"Engine.InterpTrackAudioMaster") && !Flag(m, *one, u"bDisableTrack"))
-                {
-                    const Vector all = At(CurveOf<Vector>(m, *one, u"VectorTrack"), time, Vector{ 1.0f, 1.0f, 0.0f });
-                    volume *= all.x, pitch *= all.y;
-                    break;
-                }
+            Overall(m, film, time, volume, pitch);
             if (sound())
             {
                 Field<float>(m, *sound(), u"VolumeMultiplier") = volume;
@@ -770,7 +986,7 @@ namespace Native::Steps
             before = time;
         }
 
-        // 825E1A78
+        // 825E1A78, 82C54010
         void EndSound(ScriptMachine& m, EngineState& state, ScriptObject& track, ScriptObject& instance)
         {
             ScriptObject*& sound = Field<ScriptObject*>(m, instance, u"PlayAudioComp");
@@ -784,6 +1000,94 @@ namespace Native::Steps
                 DetachFromAny(m, state, *sound);
             }
             sound = nullptr;
+        }
+
+        // 82C54F98: a line of the game's texts is heard
+        void SayLine(ScriptMachine& m, EngineState& state, ScriptObject& group, ScriptObject& instance, const Members& line)
+        {
+            const auto sound = [&]() -> ScriptObject*& { return Field<ScriptObject*>(m, instance, u"PlayAudioComp"); };
+            if (sound())
+                HaltSound(m, state, *sound());
+            ScriptObject* like = m.Use(line.Get<ScriptObject*>(u"SoundCue"));
+            if (!like && !state.text_manager)
+                throw ScriptError("a line that people say without anything that keeps the texts");
+            if (!like && !(like = m.Use(Field<ScriptObject*>(m, *m.Use(state.text_manager), u"DefaultSpeechCue"))))
+                return;
+            ScriptObject* const cue = m.MakeObject(m.Program().Find(u"Engine.SoundCue"), state.transient, {}, like);
+            if (!cue)
+                return;
+            if (!sound())
+            {
+                ScriptObject* const actor = ActorOf(m, group);
+                sound() = MakeSound(m, state, cue, actor, false, false);
+                if (sound() && (!actor || Is(m, *Field<ScriptObject*>(m, group, u"Group"), u"Engine.InterpGroupDirector")))
+                    Field<bool>(m, *sound(), u"bAllowSpatialization") = false;
+            }
+            if (!sound())
+                return;
+            if (ScriptObject* const wave = m.Use(line.Get<ScriptObject*>(u"Sound")))
+            {
+                HaltSound(m, state, *sound());
+                Field<ScriptObject*>(m, *sound(), u"SoundCue") = cue;
+                SetSoundWave(m, *sound(), m.NameFrom(u"SpeechSoundCueWave"), wave);
+                Field<float>(m, *cue, u"Duration") = Field<float>(m, *wave, u"Duration");
+            }
+            StartSound(m, state, *sound());
+        }
+
+        // 82C54958: what is said in a film, and shown as text
+        void PlaySpeech(ScriptMachine& m, EngineState& state, ScriptObject* film, ScriptObject& group, ScriptObject& track, ScriptObject& instance, float time, bool jump)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, track, u"Speeches");
+            if (all.count <= 0)
+                return;
+            const auto begun = [&](float until) {
+                int32_t i = -1;
+                while (i < all.count - 1 && !(InList(m, track, u"Speeches", all, i + 1).Get<float>(u"Time") >= until))
+                    i++;
+                return i;
+            };
+            float &before = Field<float>(m, instance, u"LastUpdatePosition"), volume = 1.0f, pitch = 1.0f;
+            if (time > before && !jump)
+            {
+                const int32_t last = begun(before), now = begun(time);
+                if (const auto louder = CurveOf<Vector>(m, track, u"VectorTrack"); Inside(m, track, u"VectorTrack").Get<ScriptArray>(u"Points").count > 0)
+                {
+                    const Vector by = At(louder, time, Vector{ 1.0f, 1.0f, 1.0f });
+                    volume = by.x, pitch = by.y;
+                }
+                if (last != now)
+                {
+                    const Members key = InList(m, track, u"Speeches", all, std::max(now, 0)); // 82C54868
+                    const std::u16string& id = key.Get<std::u16string>(u"SpeechID");
+                    const ScriptName name = id.empty() ? ScriptName{} : m.NameFrom(id);
+                    if (const std::optional<Members> line = LineNamed(m, state, name)) // 82C54F18
+                    {
+                        ScriptObject* const wave = m.Use(line->Get<ScriptObject*>(u"Sound"));
+                        if (wave)
+                            SayLine(m, state, group, instance, *line);
+                        if (const size_t length = line->Get<std::u16string>(u"Text").size(); !Flag(m, track, u"bSuppressSubtitles") && length > 0)
+                        {
+                            float seconds = key.Get<float>(u"SubtitleDuration");
+                            if (!(double(seconds) > 1e-8)) // 82C54DF8
+                                seconds = wave ? float(double(Field<float>(m, *wave, u"Duration")) * 1.25 + 0.5) : MulAdd(float(length), 0x1.99999ap-5f, 0.5f);
+                            if (ScriptObject* const notices = Notices(m, state))
+                                ShowSubtitle(m, state, *notices, name, seconds, 0.0f);
+                        }
+                    }
+                }
+            }
+            Overall(m, film, time, volume, pitch);
+            ScriptObject* const sound = m.Use(Field<ScriptObject*>(m, instance, u"PlayAudioComp"));
+            if (sound)
+            {
+                Field<float>(m, *sound, u"VolumeMultiplier") = volume;
+                Field<float>(m, *sound, u"PitchMultiplier") = pitch;
+                Field<float>(m, *sound, u"SubtitlePriority") = Flag(m, track, u"bSuppressSubtitles") ? 0.0f : 10000.0f;
+            }
+            if (film && Flag(m, track, u"bSyncMatineeToThisTrack") && Flag(m, *film, u"bSyncToAudioTrack"))
+                Field<ScriptObject*>(m, *film, u"SyncAudioComp") = sound;
+            before = time;
         }
 
         // Animations: the sequence that plays from a time on, a part of it, how fast, and how.
@@ -942,11 +1246,172 @@ namespace Native::Steps
                 MixSlots(m, *actor, weights);
         }
 
+        // Functions 516 and 520 of a component: what one of its parts is painted with, and with what it shall be
+        ScriptObject* PaintOfPart(ScriptMachine& m, EngineState& state, ScriptObject& shape, int32_t part)
+        {
+            if (Is(m, shape, u"Engine.StaticMeshComponent"))
+                return PaintOf(m, state, shape, part);
+            if (Is(m, shape, u"Engine.SkeletalMeshComponent"))
+                return MaterialOf(m, shape, part);
+            if (Is(m, shape, u"Engine.DecalComponent")) // 823AADC0
+                return part == 0 ? m.Use(Field<ScriptObject*>(m, shape, u"DecalMaterial")) : nullptr;
+            throw NotWritten("a film that changes the material of something else");
+        }
+        void PaintPart(ScriptMachine& m, EngineState& state, ScriptObject& shape, int32_t part, ScriptObject& material)
+        {
+            if (!Is(m, shape, u"Engine.DecalComponent"))
+                return PaintMesh(m, state, shape, part, &material); // 8244C810
+            if (part == 0) // 823AADD8
+                Field<ScriptObject*>(m, shape, u"DecalMaterial") = &material, MarkComponent(m, state, shape, Change::Everything);
+        }
+
+        // 825E23E0: what uses the track's materials gets copies of them that can change
+        void StartMaterial(ScriptMachine& m, EngineState& state, ScriptObject& track, ScriptObject& instance)
+        {
+            // 825E1FE0, 82602110: these are looked for in the whole level
+            if (ScriptObject* const actor = ActorOf(m, GroupOf(m, instance)); actor && Is(m, *actor, u"Engine.MaterialInstanceActor") && Field<ScriptObject*>(m, *actor, u"MatInst"))
+                throw NotWritten("a film for an actor that stands for a material");
+            if (Field<bool>(m, track, u"bNeedsMaterialRefsUpdate") || Field<ScriptObject*>(m, track, u"Material"))
+                throw NotWritten("a film that looks for what uses a material");
+            const ScriptArray &wanted = Field<ScriptArray>(m, track, u"Materials"), &all = Field<ScriptArray>(m, instance, u"MICInfos");
+            Empty(m, instance, u"MICInfos");
+            ResizeArray(ElementOf(m, instance, u"MICInfos"), Field<ScriptArray>(m, instance, u"MICInfos"), wanted.count);
+            for (int32_t i = 0; i < wanted.count; i++)
+            {
+                const Members of = InList(m, track, u"Materials", wanted, i), to = InList(m, instance, u"MICInfos", all, i);
+                const int32_t users = of.Get<ScriptArray>(u"AffectedMaterialRefs").count;
+                ScriptArray& own = to.Get<ScriptArray>(u"MICs");
+                ResizeArray(to.ElementOf(u"MICs"), own, users);
+                for (int32_t k = 0; k < users; k++)
+                {
+                    const Members user = of.InList(u"AffectedMaterialRefs", k);
+                    ScriptObject* const shape = m.Use(user.Get<ScriptObject*>(u"Primitive"));
+                    const int32_t part = user.Get<int32_t>(u"MaterialIndex");
+                    ScriptObject* const now = shape ? PaintOfPart(m, state, *shape, part) : nullptr;
+                    if (!now)
+                        continue;
+                    ScriptObject* copy = now;
+                    if (now->stored || !Is(m, *now, u"Engine.MaterialInstanceConstant")) // no copy that was made while the game goes on
+                    {
+                        copy = m.MakeObject(m.Program().Find(u"Engine.MaterialInstanceConstant"), &instance, {}, nullptr);
+                        if (!copy)
+                            throw ScriptError("a material that cannot be made");
+                        Field<ScriptObject*>(m, *copy, u"Parent") = now; // 82424E80
+                        PaintPart(m, state, *shape, part, *copy);
+                    }
+                    reinterpret_cast<ScriptObject**>(own.data)[k] = copy;
+                }
+            }
+        }
+
+        void ChangeMaterial(ScriptMachine& m, ScriptObject& track, ScriptObject& instance, float time) // 825E22D0
+        {
+            const bool colours = Is(m, track, u"Engine.InterpTrackVectorMaterialParam"); // 825E2AB8
+            const float value = colours ? 0.0f : At(CurveOf<float>(m, track, u"FloatTrack"), time, 0.0f);
+            const Vector colour = colours ? At(CurveOf<Vector>(m, track, u"VectorTrack"), time, Vector{}) : Vector{};
+            const ScriptName name = Field<ScriptName>(m, track, u"ParamName");
+            const ScriptArray& all = Field<ScriptArray>(m, instance, u"MICInfos");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                const ScriptArray& own = InList(m, instance, u"MICInfos", all, i).Get<ScriptArray>(u"MICs");
+                for (int32_t k = 0; k < own.count; k++)
+                    if (ScriptObject* const material = m.Use(Steps::At(own, k)))
+                    {
+                        if (colours)
+                            SetMaterialColour(m, *material, name, { colour.x, colour.y, colour.z, 1.0f });
+                        else
+                            SetMaterialNumber(m, *material, name, value);
+                    }
+            }
+        }
+
+        float LastTick(ScriptMachine& m, const EngineState& state) // how long the world's last turn was
+        {
+            ScriptObject* const world = WorldInfo(state);
+            if (!world)
+                throw ScriptError("a film without a world");
+            return Field<float>(m, *world, u"DeltaSeconds");
+        }
+
+        // Faces: the animation of a face that begins at a time
+        struct Line
+        {
+            std::u16string group, name;
+            ScriptObject* sound = nullptr;
+            float begins = 0;
+            bool operator==(const Line& o) const { return Folded(group) == Folded(o.group) && Folded(name) == Folded(o.name) && begins == o.begins && sound == o.sound; }
+        };
+        Line LineAt(ScriptMachine& m, ScriptObject& track, float time) // 825E4098
+        {
+            const ScriptArray &all = Field<ScriptArray>(m, track, u"FaceFXSeqs"), &sounds = Field<ScriptArray>(m, track, u"FaceFXSoundCueKeys");
+            const auto begins = [&](int32_t i) { return InList(m, track, u"FaceFXSeqs", all, i).Get<float>(u"StartTime"); };
+            if (all.count == 0 || time < begins(0))
+                return {};
+            int32_t i = 0;
+            while (i + 1 < all.count && !(begins(i + 1) > time))
+                i++;
+            const Members one = InList(m, track, u"FaceFXSeqs", all, i);
+            return { one.Get<std::u16string>(u"FaceFXGroupName"), one.Get<std::u16string>(u"FaceFXSeqName"),
+                     i < sounds.count ? InList(m, track, u"FaceFXSoundCueKeys", sounds, i).Get<ScriptObject*>(u"FaceFXSoundCue") : nullptr, begins(i) };
+        }
+
+        // 825E5700: the actor's face learns the track's animations
+        void StartFace(ScriptMachine& m, EngineState& state, ScriptObject& track, ScriptObject& instance)
+        {
+            ScriptObject& group = GroupOf(m, instance);
+            if (ScriptObject* const actor = ActorOf(m, group))
+            {
+                const ScriptFunction* const f = m.FindFunction(*actor, m.NameFrom(u"GetActorFaceFXAsset"));
+                if (!f || !f->result || f->result->element_size != sizeof(ScriptObject*))
+                    throw ScriptError("an actor that cannot say what its face is");
+                ScriptObject* face = nullptr;
+                m.Event(*actor, *f, {}, {}, reinterpret_cast<std::byte*>(&face));
+                if ((face = m.Use(face)))
+                    for (ScriptObject* const set : All(m, track, u"FaceFXAnimSets"))
+                        if (set)
+                            MountFaceSet(m, state, *face, set);
+            }
+            ScriptObject* const film = FilmOf(m, group);
+            if (!film)
+                throw ScriptError("a face in no film");
+            Field<float>(m, instance, u"LastUpdatePosition") = Field<float>(m, *film, u"Position");
+            Field<bool>(m, instance, u"bFirstUpdate") = true;
+        }
+
+        // 825E43F8
+        void MoveFaceOf(ScriptMachine& m, EngineState& state, ScriptObject* film, ScriptObject& group, ScriptObject& track, ScriptObject& instance, float time, bool jump)
+        {
+            ScriptObject* const actor = ActorOf(m, group);
+            if (!actor)
+                return;
+            float& before = Field<float>(m, instance, u"LastUpdatePosition");
+            if (time > before && !jump)
+            {
+                const Line last = LineAt(m, track, before), now = LineAt(m, track, time);
+                bool& first = Field<bool>(m, instance, u"bFirstUpdate");
+                if ((first && !now.name.empty()) || !(last == now))
+                {
+                    m.AskWith(*actor, u"PlayActorFaceFXAnim", static_cast<ScriptObject*>(nullptr), now.group, now.name, now.sound);
+                    first = false;
+                }
+                if (film && Flag(m, *film, u"bSyncToAudioTrack") && Field<ScriptObject*>(m, *film, u"SyncAudioComp") && !now.name.empty() && Is(m, *actor, u"Engine.Pawn"))
+                    if (ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, *actor, u"Mesh"))) // the film leads the face itself from now on
+                        ShowFaceAt(m, state, *mesh, now.name, now.group, MulAdd(LastTick(m, state), 0.5f, time - now.begins));
+            }
+            before = time;
+        }
+
         // What each class of tracks does, by the original's functions 332 of a track and 292 and 296 of its instance.
-        enum class Kind { Nothing, Move, Event, Visibility, Property, Director, Fade, ColorScale, Slomo, Sound, Animation };
+        enum class Kind { Nothing, Move, Event, Visibility, Property, Director, Fade, ColorScale, Slomo, Sound, Animation, Material, Face, Speech, Teleport, CameraPath, Switch, Replay, Effect, Weight };
         Kind KindOf(ScriptMachine& m, ScriptObject& track)
         {
             const auto is = [&](const char16_t* cls) { return Is(m, track, cls); };
+            constexpr std::pair<const char16_t*, Kind> kOthers[] = { { u"SHGame.InterpTrackTeleport", Kind::Teleport }, { u"SHGame.InterpTrackCameraPath", Kind::CameraPath }, { u"Engine.InterpTrackToggle", Kind::Switch },
+                { u"Engine.InterpTrackParticleReplay", Kind::Replay }, { u"Engine.InterpTrackFloatParticleParam", Kind::Effect }, { u"Engine.InterpTrackMorphWeight", Kind::Weight }, { u"Engine.InterpTrackSkelControlScale", Kind::Weight },
+                { u"Engine.InterpTrackVectorMaterialParam", Kind::Material }, { u"Engine.InterpTrackLinearColorProp", Kind::Property } };
+            for (const auto& [cls, kind] : kOthers)
+                if (is(cls))
+                    return kind;
             if (is(u"Engine.InterpTrackMove"))
                 return Kind::Move;
             if (is(u"Engine.InterpTrackEvent"))
@@ -968,6 +1433,12 @@ namespace Native::Steps
                 return Kind::Sound;
             if (is(u"Engine.InterpTrackAnimControl"))
                 return Kind::Animation;
+            if (is(u"Engine.InterpTrackFloatMaterialParam"))
+                return Kind::Material;
+            if (is(u"Engine.InterpTrackFaceFX"))
+                return Kind::Face;
+            if (is(u"SHGame.InterpTrackSpeech"))
+                return Kind::Speech;
             const std::u16string name = m.Program().Name(track.type->id);
             throw NotWritten("a film's " + std::string(name.begin(), name.end()));
         }
@@ -1016,9 +1487,14 @@ namespace Native::Steps
                 Append(m, group, u"TrackInst", made);
                 switch (kind) // function 292
                 {
-                case Kind::Move: StartMove(m, *track, *made, false); break;
+                case Kind::Move: StartMove(m, state, *track, *made, false); break;
+                case Kind::CameraPath: // 82B425A0
+                    StartMove(m, state, *track, *made, false);
+                    [[fallthrough]];
+                case Kind::Teleport: KeepPlace(m, *made); break;
                 case Kind::Event: // 82C53FF8
                 case Kind::Sound:
+                case Kind::Speech:
                 case Kind::Animation:
                     if (ScriptObject* film = FilmOf(m, group))
                         Field<float>(m, *made, u"LastUpdatePosition") = Field<float>(m, *film, u"Position");
@@ -1027,7 +1503,9 @@ namespace Native::Steps
                     if (ScriptObject* world = WorldToSlow(m, state, *made))
                         Field<float>(m, *made, u"OldTimeDilation") = Field<float>(m, *world, u"TimeDilation");
                     break;
-                case Kind::Property: StartProperty(m, *track, *made, !Is(m, *track, u"Engine.InterpTrackColorProp")); break;
+                case Kind::Property: StartProperty(m, *track, *made, !Is(m, *track, u"Engine.InterpTrackColorProp") && !Is(m, *track, u"Engine.InterpTrackLinearColorProp")); break;
+                case Kind::Material: StartMaterial(m, state, *track, *made); break;
+                case Kind::Face: StartFace(m, state, *track, *made); break;
                 default: break;
                 }
             }
@@ -1045,7 +1523,13 @@ namespace Native::Steps
                     Field<ScriptObject*>(m, instance, u"PropertyOuterObjectInst") = nullptr;
                     break;
                 case Kind::Director: EndDirect(m, instance); break;
+                case Kind::Material: Empty(m, instance, u"MICInfos"); break; // 825E9458
+                case Kind::Face: // 825E57E0
+                    if (ScriptObject* const actor = ActorOf(m, group))
+                        m.Event(*actor, u"StopActorFaceFXAnim");
+                    break;
                 case Kind::Fade: EndFade(m, track, instance); break;
+                case Kind::Speech:
                 case Kind::Sound: EndSound(m, state, track, instance); break;
                 case Kind::Animation: EndAnimate(m, track, ActorOf(m, group)); break;
                 case Kind::ColorScale: ScaleColors(m, Field<ScriptObject*>(m, group, u"GroupActor"), { 1.0f, 1.0f, 1.0f }, false); break;
@@ -1077,7 +1561,7 @@ namespace Native::Steps
                 const Kind kind = KindOf(m, track);
                 if (!Applies(m, track, film))
                 {
-                    if (kind == Kind::Property) // function 288
+                    if (kind == Kind::Property || kind == Kind::Material) // function 288; 825E2878
                         throw NotWritten("a film that gives a property back");
                     return;
                 }
@@ -1089,8 +1573,25 @@ namespace Native::Steps
                 case Kind::Visibility: return ShowOrHide(m, state, *film, track, instance, time, jump);
                 case Kind::Property: return ChangeProperty(m, state, track, instance, time);
                 case Kind::Director: return Direct(m, *film, track, instance, time);
+                case Kind::Material: return ChangeMaterial(m, track, instance, time);
+                case Kind::Switch: return Switch(m, state, film, track, instance, time, jump);
+                case Kind::Replay: return Replay(m, state, film, track, instance, time, jump);
+                case Kind::Effect: // 825E1B18
+                    if (ScriptObject* const emitter = As(m, ActorOf(m, group), u"Engine.Emitter"))
+                        if (ScriptObject* const effect = m.Use(Field<ScriptObject*>(m, *emitter, u"ParticleSystemComponent")))
+                            SetEffectNumber(m, *effect, Field<ScriptName>(m, track, u"ParamName"), At(CurveOf<float>(m, track, u"FloatTrack"), time, 0.0f));
+                    return;
+                case Kind::Weight: // 825E59F8, 825E5C08
+                    if (ScriptObject* const actor = ActorOf(m, group))
+                    {
+                        const bool morph = Is(m, track, u"Engine.InterpTrackMorphWeight");
+                        m.Tell(*actor, morph ? u"SetMorphWeight" : u"SetSkelControlScale", Field<ScriptName>(m, track, morph ? u"MorphNodeName" : u"SkelControlName"), At(CurveOf<float>(m, track, u"FloatTrack"), time, 0.0f));
+                    }
+                    return;
+                case Kind::Face: return MoveFaceOf(m, state, film, group, track, instance, time, jump);
                 case Kind::Fade: return FadeTo(m, state, track, instance, time, jump);
                 case Kind::Sound: return PlaySounds(m, state, film, group, track, instance, time, jump);
+                case Kind::Speech: return PlaySpeech(m, state, film, group, track, instance, time, jump);
                 case Kind::Animation: return Animate(m, group, track, instance, time, jump);
                 case Kind::ColorScale: return ScaleColors(m, ActorOf(m, group), At(CurveOf<Vector>(m, track, u"VectorTrack"), time, Vector{ 1.0f, 1.0f, 1.0f }), true);
                 case Kind::Slomo: // 825DF218
@@ -1131,14 +1632,14 @@ namespace Native::Steps
         }
 
         // 825D65A8
-        void RestartMoves(ScriptMachine& m, ScriptObject& film)
+        void RestartMoves(ScriptMachine& m, const EngineState& state, ScriptObject& film)
         {
             if (!Field<ScriptObject*>(m, film, u"InterpData"))
                 return;
             for (ScriptObject* group : All(m, film, u"GroupInst"))
                 EachTrack(m, *group, [&](ScriptObject& track, ScriptObject& instance) {
                     if (Is(m, instance, u"Engine.InterpTrackInstMove"))
-                        StartMove(m, track, instance, true);
+                        StartMove(m, state, track, instance, true);
                 });
         }
 
@@ -1159,7 +1660,7 @@ namespace Native::Steps
             else if (Flag(m, film, u"bRewindOnPlay") && (!playing || Flag(m, film, u"bRewindIfAlreadyPlaying")))
             {
                 if (Flag(m, film, u"bNoResetOnRewind"))
-                    RestartMoves(m, film);
+                    RestartMoves(m, state, film);
                 SetPosition(m, state, film, 0.0f, false, true);
             }
             Run(m, film, false);
@@ -1453,13 +1954,26 @@ namespace Native::Steps
                 if (!seen)
                     return;
             }
-            if (Flag(m, film, u"bSyncToAudioTrack") && Field<ScriptObject*>(m, film, u"SyncAudioComp"))
-                throw NotWritten("a film that follows its sound");
+            bool ends = false, heard = false;
+            float to = 0;
+            if (ScriptObject* const sound = Flag(m, film, u"bSyncToAudioTrack") ? m.Use(Field<ScriptObject*>(m, film, u"SyncAudioComp")) : nullptr)
+            {
+                ends = Flag(m, film, u"bRequestToSkip");
+                if (const std::optional<float> at = state.audio && state.where_in_sound ? state.where_in_sound(*sound) : std::nullopt)
+                {
+                    heard = true;
+                    to = MulAdd(LastTick(m, state), 0.5f, *at);
+                    float& last = Field<float>(m, film, u"PrevPlaybackTime");
+                    ends = ends || ((!Flag(m, *sound, u"bWasPlaying") || Flag(m, *sound, u"bFinished")) && Field<float>(m, film, u"Position") > 0.0f) || *at < last;
+                    last = *at;
+                }
+            }
             const float rate = Field<float>(m, film, u"PlayRate"), now = Field<float>(m, film, u"Position"), length = Field<float>(m, *data, u"InterpLength");
             const bool loops = Flag(m, film, u"bLooping");
             bool looped = false, over = false;
-            float to;
-            if (!Flag(m, film, u"bReversePlayback"))
+            if (heard)
+                ;
+            else if (!Flag(m, film, u"bReversePlayback"))
             {
                 to = MulAdd(rate, seconds, now);
                 if (to > length)
@@ -1468,7 +1982,7 @@ namespace Native::Steps
                     {
                         SetPosition(m, state, film, length, false, false);
                         if (Flag(m, film, u"bNoResetOnRewind"))
-                            RestartMoves(m, film);
+                            RestartMoves(m, state, film);
                         SetPosition(m, state, film, 0.0f, false, true);
                         if (!(length > 0.0f))
                             throw ScriptError("a film without a length that starts again"); // the original never comes back
@@ -1506,7 +2020,7 @@ namespace Native::Steps
                 }
             }
             SetPosition(m, state, film, to, false, false);
-            if (over)
+            if (over || ends)
                 Field<bool>(m, film, u"bIsPlaying") = Field<bool>(m, film, u"bPaused") = false;
             if (looped)
                 UpdateCopy(m, film);
@@ -1543,18 +2057,18 @@ namespace Native::Steps
             }
             return {};
         }
+    }
 
-        // 826897F8: how fast something turns
-        Vector TurningSpeed(const Rotator& from, const Rotator& to, float seconds)
-        {
-            if (from == to)
-                return {};
-            const auto minus = [](int32_t a, int32_t b) { return int32_t(uint32_t(a) - uint32_t(b)); };
-            float angle = 0;
-            const Vector axis = ToAxis(ToQuaternion(Matrix::FromRotationAndOrigin({ minus(to.pitch, from.pitch), minus(to.yaw, from.yaw), minus(to.roll, from.roll) }, {})), angle);
-            const float often = 1.0f / seconds;
-            return { (axis.x * angle) * often, (axis.y * angle) * often, (axis.z * angle) * often };
-        }
+    // 826897F8: how fast something turns
+    Vector TurningSpeed(const Rotator& from, const Rotator& to, float seconds)
+    {
+        if (from == to)
+            return {};
+        const auto minus = [](int32_t a, int32_t b) { return int32_t(uint32_t(a) - uint32_t(b)); };
+        float angle = 0;
+        const Vector axis = ToAxis(ToQuaternion(Matrix::FromRotationAndOrigin({ minus(to.pitch, from.pitch), minus(to.yaw, from.yaw), minus(to.roll, from.roll) }, {})), angle);
+        const float often = 1.0f / seconds;
+        return { (axis.x * angle) * often, (axis.y * angle) * often, (axis.z * angle) * often };
     }
 
     void VariablesNamed(ScriptMachine& m, ScriptObject& graph, ScriptName name, bool everywhere, std::vector<ScriptObject*>& found)
@@ -1572,14 +2086,52 @@ namespace Native::Steps
 
     bool MoveAlong(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& track, ScriptObject& instance, float time, float seconds)
     {
-        if (CurveOf<Vector>(m, track, u"EulerTrack").points.count == 0) // 825DAC78
-            return false;
-        if (Field<uint8_t>(m, track, u"RotMode") != 0)
-            throw NotWritten("a film that turns something in a way of its own");
-        const Place to = InWorld(m, track, instance, KeyPlace(m, track, time));
         const auto now = [&] { return Place{ Field<Vector>(m, actor, u"Location"), Field<Rotator>(m, actor, u"Rotation") }; };
         const Place before = now();
+        constexpr uint8_t kLooks = 1, kByItself = 2; // of EInterpTrackMoveRotMode
+        const uint8_t turns = Field<uint8_t>(m, track, u"RotMode");
+        Place to = before;
+        if (Is(m, track, u"SHGame.InterpTrackTeleport"))
+            to = AfterTeleports(m, track, instance, before, time);
+        else if (CurveOf<Vector>(m, track, u"EulerTrack").points.count == 0) // 825DAC78
+            return false;
+        else
+        {
+            to = InWorld(m, state, track, instance, KeyPlace(m, track, time));
+            if (turns == kByItself)
+                to.turned = before.turned;
+            else if (const ScriptName group = Field<ScriptName>(m, track, u"LookAtGroupName"); turns == kLooks && group != ScriptName{})
+            {
+                ScriptObject *const film = FilmOf(m, GroupOf(m, instance)), *other = nullptr;
+                if (!film)
+                    throw ScriptError("something that looks at a part of no film");
+                for (ScriptObject* const one : All(m, *film, u"GroupInst")) // 825D66E8
+                    if (Field<ScriptName>(m, *m.Use(Field<ScriptObject*>(m, *m.Use(one), u"Group")), u"GroupName") == group)
+                    {
+                        other = ActorOf(m, *one);
+                        break;
+                    }
+                if (other && Is(m, *other, u"Engine.PlayerController"))
+                    if (ScriptObject* const pawn = m.Use(Field<ScriptObject*>(m, *other, u"Pawn")))
+                        other = pawn;
+                if (other)
+                {
+                    const Vector there = Field<Vector>(m, *other, u"Location");
+                    Vector way{ there.x - before.at.x, there.y - before.at.y, there.z - before.at.z };
+                    if (const float squares = MulAdd(way.y, way.y, MulAdd(way.z, way.z, way.x * way.x)); squares < 0x1.5798eep-27f)
+                        way = {};
+                    else if (squares != 1.0f)
+                    {
+                        const float scale = float(1.0 / std::sqrt(double(squares)));
+                        way = { scale * way.x, scale * way.y, scale * way.z };
+                    }
+                    to.turned = ToRotator(way);
+                }
+            }
+        }
         MoveActor(m, state, actor, { to.at.x - before.at.x, to.at.y - before.at.y, to.at.z - before.at.z }, to.turned);
+        if (turns == kByItself)
+            TurnByItself(m, state, actor, seconds);
         const Place after = now();
         Vector speed, turning;
         if (double(seconds) > 0x1.a36e2eb1c432dp-14)
@@ -1593,9 +2145,7 @@ namespace Native::Steps
         const bool moved = !(before.turned == after.turned) || !(before.at == after.at);
         if (ScriptObject* base = Field<ScriptObject*>(m, actor, u"Base"))
         {
-            if (Field<ScriptObject*>(m, actor, u"BaseSkelComponent"))
-                throw NotWritten("a film with an actor on a bone");
-            const Matrix relative = Matrix::FromRotationAndOrigin(after.turned, after.at) * Matrix::FromRotationAndOrigin(Field<Rotator>(m, *base, u"Rotation"), Field<Vector>(m, *base, u"Location")).Inverse();
+            const Matrix relative = Matrix::FromRotationAndOrigin(after.turned, after.at) * BaseOf(m, state, actor, *base).Inverse();
             Field<Vector>(m, actor, u"RelativeLocation") = { relative.m[3][0], relative.m[3][1], relative.m[3][2] };
             Field<Rotator>(m, actor, u"RelativeRotation") = relative.ToRotator();
         }
@@ -1669,6 +2219,64 @@ namespace Native::Steps
             Field<ScriptObject*>(m, *copy, u"InterpAction") = &film;
         }
         UpdateCopy(m, film);
+    }
+
+    void JumpInFilm(ScriptMachine& m, EngineState& state, ScriptObject& film, float to, bool jump)
+    {
+        constexpr uint8_t kInterpolating = 7; // Physics
+        const bool runs = Flag(m, film, u"bActive");
+        if (!runs)
+            Prepare(m, state, film);
+        SetPosition(m, state, film, to, false, jump);
+        for (ScriptObject** const place : Objects(m, state, film, nullptr))
+        {
+            ScriptObject* const actor = As(m, *place, u"Engine.Actor");
+            if (!actor || Flag(m, *actor, u"bDeleteMe") || Field<uint8_t>(m, *actor, u"Physics") != kInterpolating)
+                continue;
+            AppendNew(m, *actor, u"LatentActions", &film);
+            const ScriptArray& steps = Field<ScriptArray>(m, *actor, u"LatentActions");
+            int32_t which = 0;
+            while (At(steps, which) != &film)
+                which++;
+            ScriptObject* const world = m.Use(Field<ScriptObject*>(m, *actor, u"WorldInfo"));
+            if (!world)
+                throw ScriptError("an actor of no world that a film moves");
+            Interpolate(m, state, *actor, Field<float>(m, *world, u"DeltaSeconds")); // function 568
+            RemoveFromArray(ElementOf(m, *actor, u"LatentActions"), Field<ScriptArray>(m, *actor, u"LatentActions"), which, 1);
+        }
+        if (!runs)
+            Forget(m, state, film);
+        UpdateCopy(m, film);
+    }
+
+    void LeaveOutFilms(ScriptMachine& m, EngineState& state, ScriptObject& controller, float seconds)
+    {
+        constexpr float kLast = 0.1f; // of a film, that is still to be seen
+        if (!Flag(m, controller, u"bCinematicMode"))
+            return;
+        std::vector<ScriptObject*> films;
+        for (const auto* const some : { &m.World().Objects(), &m.World().Made() })
+            for (const ScriptObject& one : *some)
+                if (one.type && !one.is_template && !one.pending_kill && m.Program().IsA(one.type->id, m.Program().Find(u"Engine.SeqAct_Interp")))
+                    films.push_back(const_cast<ScriptObject*>(&one));
+        bool any = false;
+        for (ScriptObject* const film : films)
+        {
+            if (!Flag(m, *film, u"bIsPlaying") || !Flag(m, *film, u"bIsSkippable")) // it also asks whether somebody on another machine sees the film
+                continue;
+            if (Flag(m, *film, u"bSyncToAudioTrack") && Field<ScriptObject*>(m, *film, u"SyncAudioComp"))
+                Field<bool>(m, *film, u"bRequestToSkip") = true;
+            for (int32_t i = 0; i < Field<ScriptArray>(m, *film, u"GroupInst").count; i++)
+            {
+                if (ActorOf(m, *At(Field<ScriptArray>(m, *film, u"GroupInst"), i)) != &controller)
+                    continue;
+                const float end = Field<float>(m, *m.Use(Field<ScriptObject*>(m, *film, u"InterpData")), u"InterpLength") - kLast, now = Field<float>(m, *film, u"Position");
+                if (now < end && now >= seconds)
+                    JumpInFilm(m, state, *film, end, true), any = true; // and tells listeners of event 52, of which there are none
+            }
+        }
+        if (ScriptObject* const game = any && state.playing ? m.Use(Field<ScriptObject*>(m, *WorldInfo(state), u"Game")) : nullptr)
+            m.Tell(*game, u"MatineeCancelled"); // 826A2DD0
     }
 
     void AddPlayerToFilm(ScriptMachine& m, EngineState& state, ScriptObject& film, ScriptObject* player) { AddPlayer(m, state, film, player); }

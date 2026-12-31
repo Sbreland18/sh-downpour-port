@@ -9,7 +9,7 @@
 
 namespace Native
 {
-    void TickResources(ScriptMachine& m, EngineState& state, ScriptObject& service, bool late); // 82CEA940, 82CEACA8: the turn of a player's
+    void TickResources(ScriptMachine& m, EngineState& state, ScriptObject& service, bool late); // 82CE2310, 82CE26F8; 82CEA940, 82CEACA8: the turn of a player's
     // 82CE6440: something that a person is to do, and the request that is over when it is done
     void Undertake(ScriptMachine& m, EngineState& state, ScriptObject& service, ScriptObject& request, ScriptObject& action);
     // Function 352, 82CE7CB8, in mind_deeds.cpp: what somebody does to carry out a command, or null

@@ -60,8 +60,9 @@ namespace
         cls("WorldInfo", actor, "one: Game ControllerList real: TimeSeconds flag: bPlayersOnly bBegunPlay byte: NetMode");
         cls("GameEngine", root, "things: GamePlayers one: GameViewport flag: HACK_UseTickFrequency"), cls("LocalPlayer", root, "one: Actor"), cls("GameViewportClient", root, "one: GuiManager");
         words.Structure("OpenScreen", "name: Identifier one: Screen byte: CurrentState PendingState real: PendingTime flag: bNeedsInit"), cls("GuiManager", root, "list-OpenScreen: Screens");
-        cls("Pawn", actor, "things: ScalarParameterInterpArray one: Controller Mesh CylinderComponent whole: Health HealthMax flag: bSimulateGravity bNeedsBaseTickedFirst real: noise1time noise1loudness noise2time noise2loudness SoundDampening BreathTime Vector: noise1spot noise2spot");
-        const int32_t controller = cls("Controller", actor, "one: Pawn NextController real: SightCounter SightCounterInterval MoveTimer flag: bIsPlayer");
+        cls("Pawn", actor, "things: ScalarParameterInterpArray one: Controller Mesh CylinderComponent whole: Health HealthMax flag: bSimulateGravity bNeedsBaseTickedFirst bLOSHearing bMuffledHearing real: noise1time noise1loudness noise2time noise2loudness SoundDampening HearingThreshold Alertness BaseEyeHeight BreathTime Vector: noise1spot noise2spot");
+        const int32_t controller = cls("Controller", actor, "one: Pawn NextController real: SightCounter SightCounterInterval MoveTimer flag: bIsPlayer bSeeFriendly bLOSflag one: Enemy");
+        With(m, build, words, "Listener", controller, "", { { "HearNoise", "real: Loudness one: NoiseMaker name: NoiseType", "" } });
         With(m, build, words, "PlayerController", controller, "one: PlayerCamera Player PlayerInput ViewTarget CheatManager flag: bCinematicMode things: Interactions byte: bRun Rotator: TargetViewRotation BlendedTargetViewRotation",
              { { "PlayerTick", "real: DeltaTime", "", false }, { "InitInputSystem", "", "", false } });
         cls("Camera", actor, "one: PCOwner");
@@ -115,7 +116,7 @@ namespace
         std::vector<Member> of_pawn = words("PawnStateBits: m_PawnState things: m_ActiveActions m_ActiveComponents one: WaterVolume ShowerEffect WaterEffect m_InventoryController m_InventoryManager HeartBeatEffect PostProcesses DissolveEffect "
                                             "SocketDataInstances LightEnvironment m_FootStepsData m_BatArchetype m_BatMaterial AutoHeal: AutoHealDef Vector: InputMove m_MeleeAttackTargetEnum_Center Rotator: ViewRotation "
                                             "flag: m_DoNotTick m_StaminaUnlimited bUseDitherAndDissolveShaderChunk bKilledByShadeMass ChaseState m_WasWet DefaultShadowCastSettings "
-                                            "real: ScareLevel WaterVolumeSinkRatio m_Stamina m_MaximalStamina m_CombatStamina m_CombatStaminaRegeneration m_MaximalCombatStamina m_StaminaModificationWhileStanding "
+                                            "real: ScareLevel WaterVolumeSinkRatio m_Stamina m_MaximalStamina m_CombatStamina m_CombatStaminaAttackCost m_CombatStaminaRegeneration m_MaximalCombatStamina m_StaminaModificationWhileStanding "
                                             "m_StaminaModificationWhileWalking m_StaminaModificationWhileRunning ChaseDistanceRatio m_MeleeAttackTargetEnum_Offset ZShadowFadingDistance m_BlockedSlowdownTimer m_BlockedSlowdownRecoveryTime");
         of_pawn.push_back({ "m_PawnStateData", "ObjectProperty", 0, anything, 0, 64 });
         const int32_t pawn = m.Add("Class", "SHPawn", 0);
@@ -135,6 +136,7 @@ namespace
         const std::string frame = "real: DeltaTime";
         const int32_t player = With(m, build, words, "SHPlayerPawn", pawn, "", { { "UpdateChaseMaterialInstances", frame, "" } });
         With(m, build, words, "SHPawnCharlesBase", player, "", { { "PawnSpecificTick", frame, "" } });
+        cls("PawnActionAttackStandard", anything, "whole: m_Status byte: m_Type one: m_Target"), cls("SHMonsterDissolveEffect", anything, "real: Duration StartTime flag: CloudSpawned bShouldSpawnCloud things: MatList one: TorchLightActor");
         cls("SHShowerVolume", actor, "real: WaterStrength LinearColor: WaterColor"), cls("SHWaterVolume", actor, "");
         With(m, build, words, "SHPawnShowerEffect", anything, "real: WaterIntensity IntensityFalloff LinearColor: CurrentWaterColor", { { "UpdateMaterialsOnAssociatedActors", frame, "" } });
         With(m, build, words, "SHPawnWaterEffect", anything,
@@ -150,7 +152,8 @@ namespace
                                "real: ShockAccumTime MaxShockAccumTime ShockTreshold BeatInterval ShockInterval CurrentVolume ShockVolume FadeOutTime CurrentInterval NormalTreshold NormalInterval NormalVolume NormalFadeOutTime CurrentShockDuration "
                                "ShockDuration ShockFadeOutTime");
 
-        words.Structure("FootStepRecord", "one: m_Mesh whole: m_Flags"), cls("FootSteps", actor, "list-FootStepRecord: m_FootStepRecords things: m_WetPawns"), cls("Surroundings", anything, "flag: bCastShadows");
+        words.Structure("FootStepsData", "one: m_DecalL m_DecalR m_ParticleL m_ParticleR m_SoundWalkL m_SoundWalkR m_SoundRunL m_SoundRunR m_SoundLand"), cls("SHPawnFootStepsData", anything, "FootStepsData: m_Default m_Wet"),
+            words.Structure("FootStepRecord", "one: m_Mesh whole: m_Flags m_Steps byte: m_MatID m_MatUsage FootStepsData: m_MatData"), cls("FootSteps", actor, "list-FootStepRecord: m_FootStepRecords things: m_WetPawns"), cls("Surroundings", anything, "flag: bCastShadows");
         cls("SHAnimSkelMeshComponent", m.Import("Engine", "SkeletalMeshComponent"), "real: AnimRateScale"), words.Structure("Instance", "one: Thing"), cls("Sockets", anything, "one: Owner SkeletalMesh"), words.Structure("Sound", "one: SoundCue"), cls("Point", anything, "name: DataName Sound: SData");
 
         // Hands and the bag
@@ -375,7 +378,7 @@ int main()
 
         ScriptObject &player = make(u"SHGame.SHPlayerController"), &body = make(u"SHGame.SHPawnCharlesBase"), &mesh = make(u"Engine.SkeletalMeshComponent"), &paint = make(u"Engine.MaterialInstanceConstant"), &plain = make(u"Engine.Material");
         ScriptObject &model = make(u"Engine.SkeletalMesh"), &below = make(u"Engine.MaterialInstanceConstant"), &camera = make(u"SHGame.SHPlayerCamera"), &person = make(u"Engine.LocalPlayer"), &effects = make(u"SHGame.SHSpecialEffects");
-        in(info, u"ControllerList") = &player, in(player, u"Pawn") = &body, in(body, u"Controller") = &player, in(body, u"Mesh") = &mesh, in(mesh, u"SkeletalMesh") = &model, in(player, u"PlayerCamera") = &camera, in(camera, u"PCOwner") = &player;
+        in(info, u"ControllerList") = &player, yes(player, u"bIsPlayer") = true, in(player, u"Pawn") = &body, in(body, u"Controller") = &player, in(body, u"Mesh") = &mesh, in(mesh, u"SkeletalMesh") = &model, in(player, u"PlayerCamera") = &camera, in(camera, u"PCOwner") = &player;
         put(mesh, u"Materials", &paint), put(mesh, u"Materials", &plain), put(mesh, u"Materials", nullptr), put(model, u"Materials", nullptr), put(model, u"Materials", nullptr), put(model, u"Materials", &below);
         put(engine, u"GamePlayers", &person), in(person, u"Actor") = &player;
         whole(body, u"Health") = 50, whole(body, u"HealthMax") = 200;
@@ -447,7 +450,8 @@ int main()
             in(game, u"WorldState") = nullptr;
             Expect(fails([&] { frame(1); }, "two worlds"), "a game has two worlds");
             in(game, u"WorldState") = &worlds, vector(body, u"Velocity") = { 1, 0, 0 }, byte(body, u"Physics") = 2;
-            Expect(fails([&] { frame(1); }, "falls"), "falling is refused");
+            frame(1);
+            Expect(counted(u"player.distance.falling") == 0, "who has no body that could move does not fall");
             byte(body, u"Physics") = 0, vector(body, u"Velocity") = {};
             ScriptObject& cheats = make(u"SHGame.SHCheatManager");
             in(player, u"CheatManager") = &cheats, yes(cheats, u"bShowAudioListener") = true;
@@ -477,7 +481,8 @@ int main()
             Expect(Near(turned(player, u"BlendedTargetViewRotation"), { 9000, 100, 7 }), "at once if it is far"), in(player, u"ViewTarget") = nullptr;
             ScriptObject& other = make(u"Engine.Controller");
             in(player, u"NextController") = &other;
-            Expect(fails([&] { frame(1); }, "sees the player"), "others who may see the player are refused");
+            frame(1);
+            Expect(!yes(other, u"bLOSflag"), "others who do not listen do not look");
             yes(body, u"bHidden") = true, frame(1), yes(body, u"bHidden") = false, in(player, u"NextController") = nullptr;
             in(info, u"Game") = nullptr, frame(1), in(info, u"Game") = &game;
         }
@@ -493,7 +498,9 @@ int main()
             const Members hints = Inside(machine, hud, u"PendingHints");
             Expect(waits && !yes(keys, u"bNeedsUpdateHud") && count(keys, u"CurrentHints") == 0 && hints.Get<float>(u"Time") == 0.15f && hints.Get<bool>(u"bIsDirty") && yes(hud, u"bIsDirty"), "hints go when there is a place for them");
             run(keys, u"Update", 599.0f);
-            Expect(state.input_checked == 599 && fails([&] { run(keys, u"Update", 1.0f); }, "fair"), "every ten minutes something is asked");
+            const float checked = state.input_checked;
+            run(keys, u"Update", 1.0f);
+            Expect(checked == 599 && state.input_checked == 0, "every ten minutes something is asked");
 
             const auto has = [&](uint32_t which) {
                 const Members two = Inside(machine, body, u"m_PawnState");
@@ -511,8 +518,10 @@ int main()
             const bool second = !has(5) && has(17) && has(18) && !data(5) && data(18) == &lighter;
             point.Get<ScriptObject*>(u"m_Item") = &hud, run(body, u"CheckActiveActions");
             Expect(first && second && !has(17) && !has(18), "a weapon, a lighter or something else in the hand");
-            put(body, u"m_ActiveActions", &hud);
-            Expect(fails([&] { run(body, u"CheckActiveActions"); }, "is over"), "actions are refused"), clear(body, u"m_ActiveActions");
+            ScriptObject &goes = make(u"SHGame.PawnActionAttackStandard"), &is_over = make(u"SHGame.PawnActionAttackStandard"), &failed = make(u"SHGame.PawnActionAttackStandard");
+            whole(goes, u"m_Status") = 2, whole(is_over, u"m_Status") = 3, whole(failed, u"m_Status") = 4;
+            put(body, u"m_ActiveActions", &is_over), put(body, u"m_ActiveActions", &goes), put(body, u"m_ActiveActions", &failed), run(body, u"CheckActiveActions");
+            Expect(count(body, u"m_ActiveActions") == 1 && *reinterpret_cast<ScriptObject**>(Field<ScriptArray>(machine, body, u"m_ActiveActions").data) == &goes, "actions that are over go"), clear(body, u"m_ActiveActions");
 
             const auto prepare = [&](float seconds) { run(hands, u"PreProcessActions", seconds); };
             const Members kind = more(hands, u"m_Actions");
@@ -689,11 +698,20 @@ int main()
             yes(body, u"m_StaminaUnlimited") = true, frame(1), good = breath() == 100;
             yes(body, u"m_StaminaUnlimited") = false, in(body, u"Controller") = nullptr, breath() = 1, real(body, u"m_CombatStamina") = 1, frame(1);
             Expect(good && breath() == 100 && real(body, u"m_CombatStamina") == 1, "without end for some"), in(body, u"Controller") = &player, vector(body, u"Velocity") = {};
-            put(body, u"m_ActiveActions", &hands);
-            Expect(fails([&] { frame(1); }, "blows"), "actions are refused"), clear(body, u"m_ActiveActions"), put(body, u"m_ActiveComponents", &hands);
-            Expect(fails([&] { frame(1); }, "sounds and particles"), "and sounds"), clear(body, u"m_ActiveComponents");
+            ScriptObject& blow = make(u"SHGame.PawnActionAttackStandard");
+            real(body, u"m_CombatStaminaAttackCost") = 3, real(body, u"m_CombatStamina") = 8;
+            const auto strikes = [&](int32_t status, uint8_t type) {
+                whole(blow, u"m_Status") = status, byte(blow, u"m_Type") = type;
+                real(body, u"m_CombatStamina") = 5;
+                return frame(1), real(body, u"m_CombatStamina") - 5;
+            };
+            put(body, u"m_ActiveActions", &blow);
+            Expect(strikes(2, 1) == -3 && strikes(2, 0) == 2 && strikes(1, 1) == 2, "a blow costs strength while it goes on"), clear(body, u"m_ActiveActions");
+            put(body, u"m_ActiveComponents", &hands), frame(1);
+            Expect(count(body, u"m_ActiveComponents") == 1, "what neither sounds nor glows stays"), clear(body, u"m_ActiveComponents");
             ScriptObject& someone = make(u"SHGame.SHPawn");
-            Expect(fails([&] { run(someone, u"PawnSpecificTick", 1.0f); }, "another kind"), "and others");
+            real(someone, u"m_CombatStamina") = 1, run(someone, u"PawnSpecificTick", 1.0f);
+            Expect(real(someone, u"m_CombatStamina") == 1, "others have no strength to win back");
             in(body, u"HeartBeatEffect") = nullptr;
             Expect(fails([&] { frame(1); }, "without a heart"), "a body has a heart"), in(body, u"HeartBeatEffect") = &heart, yes(body, u"m_DoNotTick") = true, breath() = 3, frame(1);
             Expect(breath() == 3, "nothing happens to who waits");
@@ -701,7 +719,7 @@ int main()
             // Healing
             const Members heals = Inside(machine, body, u"AutoHealDef");
             heals.Get<int32_t>(u"m_HealthTreshold") = 60, heals.Get<int32_t>(u"m_HpPerSecond") = 4, state.healing = 0;
-            Expect((frame(0.75f), whole(body, u"Health") == 50) && fails([&] { frame(0.5f); }, "without its pictures") && whole(body, u"Health") == 54, "health comes back each second");
+            Expect((frame(0.75f), whole(body, u"Health") == 50) && fails([&] { frame(0.5f); }, "without pictures") && whole(body, u"Health") == 54, "health comes back each second");
             in(body, u"PostProcesses") = &pictures;
             Expect((frame(0.75f), true) && fails([&] { frame(0.5f); }, "all its pictures"), "that shows at the edges");
             ScriptObject& death = make(u"SHGame.PlayerPostProcessDeath");
@@ -847,11 +865,14 @@ int main()
             in(body, u"m_FootStepsData") = &info, real(water, u"WaterBlendStrength") = 1, frame(1);
             const bool known = count(steps, u"m_WetPawns") == 2;
             yes(body, u"m_WasWet") = false, record.Get<ScriptObject*>(u"m_Mesh") = nullptr;
-            Expect(known && fails([&] { frame(1); }, "wet feet"), "traces of their own are refused"), state.foot_steps = nullptr;
+            ScriptObject& traces = *(in(body, u"m_FootStepsData") = &make(u"SHGame.SHPawnFootStepsData"));
+            Inside(machine, traces, u"m_Wet").Get<ScriptObject*>(u"m_DecalR") = &paint, frame(1);
+            const Members begun = at(steps, u"m_FootStepRecords", count(steps, u"m_FootStepRecords") - 1);
+            Expect(known && begun.Get<ScriptObject*>(u"m_Mesh") == &mesh && begun.Get<uint8_t>(u"m_MatID") == 255 && begun.Get<uint8_t>(u"m_MatUsage") == 1 && begun.Get<int32_t>(u"m_Flags") == 1 && begun.Inside(u"m_MatData").Get<ScriptObject*>(u"m_DecalR") == &paint, "or traces of their own"), state.foot_steps = nullptr;
 
             // Shadows of who is above the player
             ScriptObject &above = make(u"SHGame.SHPlayerPawn"), &shape = make(u"Engine.SkeletalMeshComponent"), &lit = make(u"SHGame.Surroundings"), &own = make(u"SHGame.SHPlayerController");
-            in(above, u"Mesh") = &shape, in(above, u"LightEnvironment") = &lit, in(above, u"ShowerEffect") = &shower, in(above, u"WaterEffect") = &water, in(above, u"Controller") = &own, byte(above, u"Role") = 3, real(above, u"ZShadowFadingDistance") = 40;
+            in(above, u"Mesh") = &shape, in(above, u"LightEnvironment") = &lit, in(above, u"ShowerEffect") = &shower, in(above, u"WaterEffect") = &water, in(above, u"Controller") = &own, yes(own, u"bIsPlayer") = true, byte(above, u"Role") = 3, real(above, u"ZShadowFadingDistance") = 40;
             yes(above, u"DefaultShadowCastSettings") = true, Inside(machine, shape, u"Bounds").Get<Vector>(u"Origin").z = 100, Inside(machine, shape, u"Bounds").Get<Vector>(u"BoxExtent").z = 60;
             state.surroundings[&lit].first = false;
             TickBody(machine, state, above, 1);
@@ -887,10 +908,15 @@ int main()
             EngineState::SocketEffect effect;
             effect.what = &make(u"SHGame.Point"), effect.ticks = true, effect.delay = 5, state.socket_effects[&sockets] = { effect }, speed(1);
             Expect(state.socket_effects[&sockets][0].delay == 4, "what is at the points of a mesh goes on"), state.socket_effects.clear(), in(above, u"SocketDataInstances") = nullptr;
-            Expect(refuses(u"DissolveEffect", &info, "dissolves") && refuses(u"Controller", &make(u"Engine.Controller"), "without the player's controls"), "what is not written is refused");
-            ScriptObject& someone = make(u"SHGame.SHPawn");
-            byte(someone, u"Role") = 3;
-            Expect(fails([&] { TickBody(machine, state, someone, 1); }, "not the player"), "and others than the player");
+            ScriptObject& dissolves = *(in(above, u"DissolveEffect") = &make(u"SHGame.SHMonsterDissolveEffect"));
+            real(dissolves, u"Duration") = 8, real(dissolves, u"StartTime") = 10, put(dissolves, u"MatList", &paint);
+            const auto gone = [&](float when) {
+                real(info, u"TimeSeconds") = when, clear(paint, u"ScalarParameterValues"), speed(1);
+                return count(paint, u"ScalarParameterValues") ? at(paint, u"ScalarParameterValues", 0).Get<float>(u"ParameterValue") : 0.0f;
+            };
+            Expect(gone(0) == 0 && gone(10) == 0 && gone(12) == 0.25f && gone(16) == 0.75f && yes(above, u"bUseDitherAndDissolveShaderChunk"), "a dead monster dissolves");
+            clear(dissolves, u"MatList"), put(dissolves, u"MatList", nullptr);
+            Expect(refuses(u"DissolveEffect", &dissolves, "nothing to dissolve"), "if it has something to dissolve");
         }
 
         // Noises
@@ -914,9 +940,14 @@ int main()
             Expect(first() == Two{ 5.17f, 0.4f }, "unless the second was no louder");
             byte(info, u"NetMode") = 3, noise(thing, 1, 9, {}), byte(info, u"NetMode") = 0, yes(info, u"bPlayersOnly") = true, noise(thing, 1, 9, {}), yes(info, u"bPlayersOnly") = false;
             Expect(first().first == 5.17f, "nobody hears when the world stands still");
-            ScriptObject &listener = make(u"Engine.Controller"), &ears = make(u"SHGame.SHPawn");
+            ScriptObject &listener = make(u"Engine.Listener"), &ears = make(u"SHGame.SHPawn");
             in(player, u"NextController") = &listener, noise(thing, 1, 9, {}), in(listener, u"Pawn") = &ears;
-            Expect(fails([&] { noise(thing, 1, 19, {}); }, "hears a noise"), "characters who hear it are refused"), in(player, u"NextController") = nullptr, in(body, u"Instigator") = nullptr;
+            real(ears, u"HearingThreshold") = 100, vector(ears, u"Location") = { 90, 0, 0 };
+            float heard = 0;
+            machine.Register(u"Engine.Listener.HearNoise", [&](NativeCall& c) { heard = c.Get<ScriptObject*>(1) == &thing ? c.Get<float>(0) : -1.0f; });
+            const auto hears = [&](float when) { return heard = 0, noise(thing, 1, when, {}), heard; };
+            const bool well = hears(19) == 1, threshold = (real(ears, u"HearingThreshold") = 80, hears(29) == 0), alert = (real(ears, u"Alertness") = 0.5f, hears(39) == 1);
+            Expect(well && threshold && alert, "characters hear it if they are near enough"), in(player, u"NextController") = nullptr, in(body, u"Instigator") = nullptr;
             Expect(fails([&] { noise(other, 1, 29, {}); }, "of nobody"), "somebody makes it");
         }
 

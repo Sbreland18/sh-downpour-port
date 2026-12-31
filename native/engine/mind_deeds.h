@@ -26,6 +26,8 @@ namespace Native::Deeds
     ScriptObject& ToDo(ScriptMachine& m, EngineState& state, const char16_t* cls, ScriptObject& offer);
     ScriptObject* LeaveTrajectory(ScriptMachine& m, EngineState& state, ScriptObject& person, bool at_end); // 82BA38A0
 
+    ScriptObject& UseOfPlace(ScriptMachine& m, EngineState& state, ScriptObject& offer); // 82B1F0B0
+
     // Function 356, 82CEA870 and 82CE51E8: to make use of an offer. `mind`: that of the service of the body
     ScriptObject* Offered(ScriptMachine& m, EngineState& state, const Minds::Mind& mind, ScriptObject& command, ScriptObject& offer);
 

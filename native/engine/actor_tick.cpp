@@ -1,5 +1,6 @@
 // What time does to an actor: its Tick event, the code of its state and what that waits for, its timers, and its end.
 
+#include "controller_turn.h"
 #include "components.h"
 #include "gadgets.h"
 #include "marks.h"
@@ -195,6 +196,17 @@ namespace Native
         Field<ScriptObject*>(m, *told, u"PendingTouch") = nullptr;
     }
 
+    // Function 532: 8268B338
+    void TurnByItself(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
+    {
+        const Rotator rate = Field<Rotator>(m, actor, u"RotationRate"), before = Field<Rotator>(m, actor, u"Rotation");
+        const auto turned = [&](int32_t from, int32_t by) { return int32_t(uint32_t(from) + uint32_t(WholeNumber(float(by) * seconds))); };
+        const Rotator to{ turned(before.pitch, rate.pitch), turned(before.yaw, rate.yaw), turned(before.roll, rate.roll) };
+        if (to.pitch != (before.pitch & 0xFFFF) || to.yaw != (before.yaw & 0xFFFF) || to.roll != (before.roll & 0xFFFF))
+            MoveActor(m, state, actor, {}, to);
+        Field<Vector>(m, actor, u"AngularVelocity") = Steps::TurningSpeed(before, to, seconds);
+    }
+
     // 8268A568
     void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
     {
@@ -211,13 +223,14 @@ namespace Native
         else if (physics == kRigidBody)
         {
             MoveWithBody(m, state, actor, seconds);
-            if (const Rotator& rate = Field<Rotator>(m, actor, u"RotationRate"); !Gone(m, actor) && ((rate.pitch | rate.yaw | rate.roll) & 0xFFFF))
-                throw NotWritten("an actor that turns by itself"); // function 532, 8268B338
         }
-        else
-            throw NotWritten("moving an actor by physics");
-        if (!Gone(m, actor))
-            TellOfTouch(m, actor);
+        else if (physics != kRotating)
+            throw NotWritten("moving an actor by physics of kind " + std::to_string(physics));
+        if (Gone(m, actor))
+            return;
+        if (const Rotator& rate = Field<Rotator>(m, actor, u"RotationRate"); physics != kInterpolating && ((rate.pitch | rate.yaw | rate.roll) & 0xFFFF))
+            TurnByItself(m, state, actor, seconds);
+        TellOfTouch(m, actor);
     }
 
     namespace
@@ -497,8 +510,16 @@ namespace Native
                "the tick of a class");
         if (Is(m, actor, u"Engine.Controller"))
         {
+            if (!Is(m, actor, u"Engine.PlayerController") && !Is(m, actor, u"GameFramework.GameAIController")) // 826071C0
+            {
+                Field<bool>(m, actor, u"bTicked") = state.ticked;
+                if (Field<uint8_t>(m, actor, u"Role") >= kSimulatedProxy)
+                    TickHere(m, state, actor, seconds);
+                WatchAndTurn(m, state, actor, seconds);
+                return true;
+            }
             if (!Is(m, actor, u"SHGame.SHPlayerController"))
-                throw NotWritten("the tick of a class");
+                throw NotWritten("the turn of a controller of the engine's own kinds");
             TickController(m, state, actor, seconds);
             return true;
         }
@@ -506,6 +527,8 @@ namespace Native
         {
             if (!Is(m, actor, u"SHGame.SHPawn"))
                 throw NotWritten("the tick of a class");
+            if (Is(m, actor, u"SHGame.SHPawnShadowBase"))
+                throw NotWritten("the turn of a shadow"); // 82C28920
             return TickBody(m, state, actor, seconds);
         }
         if (Is(m, actor, u"SHGame.SHSceneRainActor"))

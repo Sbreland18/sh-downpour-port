@@ -224,6 +224,8 @@ namespace Native
 
     void ShowPlayerPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, PlayerPicture which) { Start(m, state, pictures, PictureAt(m, pictures, int32_t(which))); }
 
+    void EndPlayerPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, PlayerPicture which) { End(m, state, PictureAt(m, pictures, int32_t(which))); }
+
     void ShowDeath(ScriptMachine& m, EngineState& state, ScriptObject& pictures, float health)
     {
         ScriptObject& death = PictureAt(m, pictures, int32_t(PlayerPicture::Death));

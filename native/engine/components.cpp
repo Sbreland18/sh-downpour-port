@@ -6,11 +6,13 @@
 
 #include "bone_meshes.h"
 #include "graded_sounds.h"
+#include "level_steps.h"
 #include "particles.h"
 #include "poses.h"
 #include "pushed_things.h"
 #include "sequences.h"
 #include "sounds.h"
+#include "value_lines.h"
 #include "water.h"
 
 #include "scalar_math.h"
@@ -105,7 +107,10 @@ namespace Native
                 return Kind::Grades;
             if (IsExactly(m, c, u"Engine.SceneCaptureDepthComponent"))
                 return Kind::View;
-            if (IsExactly(m, c, u"Engine.FogVolumeConstantDensityComponent"))
+            for (const char16_t* one : { u"Engine.SceneCaptureReflectComponent", u"Engine.SceneCapturePortalComponent" }) // 826B2B08, 826B2CC0 and 826B2C50 tell only the renderer more
+                if (IsExactly(m, c, one))
+                    return Kind::Plain;
+            if (Is(m, c, u"Engine.FogVolumeDensityComponent"))
                 return Kind::Haze;
             if (IsExactly(m, c, u"Engine.HeightFogComponent"))
                 return Kind::Fog;
@@ -390,7 +395,7 @@ namespace Native
                 return true;
             const auto skeleton = state.skeletons.find(mesh);
             if (skeleton == state.skeletons.end())
-                throw NotWritten("the bones of a mesh");
+                throw NotWritten("the bones of the mesh " + PlainText(mesh->path));
             const Vector& each = Field<Vector>(m, c, u"Scale3D");
             const float all = Field<float>(m, c, u"Scale");
             Vector scale{ each.x * all, each.y * all, each.z * all };
@@ -698,11 +703,65 @@ namespace Native
                 }
         }
 
+        // 823E3E18, 823E43F0, 823E4610: the shape is painted with the fog, unless its owner has none of its own
+        void EnterHaze(ScriptMachine& m, EngineState& state, ScriptObject& fog)
+        {
+            if (Field<bool>(m, fog, u"bEnabled"))
+            {
+                ScriptObject* const owner = OwnerOf(m, fog);
+                if (!owner || !Is(m, *owner, u"Engine.FogVolumeDensityInfo"))
+                    throw ScriptError("fog in a shape that belongs to something else");
+                if (ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, *owner, u"AutomaticMeshComponent")))
+                {
+                    ScriptObject* const material = m.Use(Field<ScriptObject*>(m, fog, u"FogMaterial"));
+                    if (material && Is(m, *material, u"Engine.MaterialInstanceTimeVarying"))
+                        throw NotWritten("fog of a material that changes over time"); // 824251D0
+                    if (material && Is(m, *material, u"Engine.MaterialInstanceConstant"))
+                    {
+                        const Members colour = Inside(m, fog, u"SimpleLightColor");
+                        SetMaterialColour(m, *material, m.NameFrom(u"EmissiveColor"), { colour.Get<float>(u"R"), colour.Get<float>(u"G"), colour.Get<float>(u"B"), colour.Get<float>(u"A") });
+                    }
+                    PaintMesh(m, state, *mesh, 0, material ? material : m.Use(Field<ScriptObject*>(m, fog, u"DefaultFogVolumeMaterial")));
+                }
+                FillShapes(m, fog, &fog);
+            }
+            for (const auto& [kind, preview, size] : { std::tuple{ u"Engine.FogVolumeSphericalDensityComponent", u"PreviewSphereRadius", u"SphereRadius" }, { u"Engine.FogVolumeConeDensityComponent", u"PreviewCone", u"ConeRadius" } })
+                if (Is(m, fog, kind) && Field<ScriptObject*>(m, fog, preview))
+                    throw NotWritten("the lines that show an editor how far fog goes");
+        }
+
+        // How the fog of a shape grows denser follows its owner. Function 288: 823E4200, 823E43B8, 823E4530
+        void PlaceHaze(ScriptMachine& m, ScriptObject& fog, const Matrix& at)
+        {
+            const Vector place{ at.m[3][0], at.m[3][1], at.m[3][2] };
+            const auto to = [&](size_t row) { // where one of the owner's axes looks
+                const auto along = [&](size_t i) { return MulAdd(at.m[(row + 1) % 3][i] + at.m[(row + 2) % 3][i] + at.m[3][i], 0.0f, at.m[row][i]); };
+                Vector axis{ along(0), along(1), along(2) };
+                axis.Normalize(kSmall);
+                return axis;
+            };
+            if (Is(m, fog, u"Engine.FogVolumeLinearHalfspaceDensityComponent"))
+            {
+                const Vector up = to(2);
+                const Members plane = Inside(m, fog, u"HalfspacePlane");
+                plane.Get<float>(u"X") = up.x, plane.Get<float>(u"Y") = up.y, plane.Get<float>(u"Z") = up.z, plane.Get<float>(u"W") = -place.z;
+            }
+            else if (Is(m, fog, u"Engine.FogVolumeSphericalDensityComponent"))
+                Field<Vector>(m, fog, u"SphereCenter") = place;
+            else if (Is(m, fog, u"Engine.FogVolumeConeDensityComponent"))
+                Field<Vector>(m, fog, u"ConeVertex") = place, Field<Vector>(m, fog, u"ConeAxis") = to(0);
+        }
+
         void Enter(ScriptMachine& m, EngineState& state, ScriptObject& c, Kind kind)
         {
             ScriptObject* owner = OwnerOf(m, c);
             if (kind == Kind::View)
                 BoundView(m, c);
+            if (owner && Is(m, c, u"Engine.FogVolumeSphericalDensityComponent")) // 823E43F0
+            {
+                const Vector& each = Field<Vector>(m, *owner, u"DrawScale3D");
+                Field<float>(m, c, u"SphereRadius") = (each.z + each.y + each.x) * Field<float>(m, *owner, u"DrawScale") * 200.0f;
+            }
             if (OnlyKnown(kind))
             {
                 Field<bool>(m, c, u"bAttached") = true;
@@ -718,8 +777,8 @@ namespace Native
                     ShowView(m, state, c);
                 if (kind == Kind::Lights)
                     EnterSurroundings(m, state, c);
-                if (kind == Kind::Haze && Field<bool>(m, c, u"bEnabled"))
-                    throw NotWritten("fog that fills a shape"); // 823E3E18 paints the mesh with it
+                if (kind == Kind::Haze)
+                    EnterHaze(m, state, c);
                 return;
             }
             if (kind == Kind::Mesh)
@@ -732,8 +791,6 @@ namespace Native
             if (kind == Kind::Bones)
                 PrepareDetails(m, state, c);
             const bool with_light = kind == Kind::Effect && BeforeEffectEnters(m, state, c); // 828A91E8
-            if (Field<ScriptObject*>(m, c, u"FogVolumeComponent"))
-                throw NotWritten("a component with fog of its own");
             if (kind == Kind::Decal)
                 BeforeMarkEnters(m, c);
             if (kind == Kind::Flare) // 828E6598
@@ -816,8 +873,6 @@ namespace Native
             if (!OnlyKnown(kind))
             {
                 SurfaceLeaves(m, state, c, returns);
-                if (Field<ScriptObject*>(m, c, u"FogVolumeComponent"))
-                    throw NotWritten("a component with fog of its own");
                 if (owner && Field<bool>(m, *owner, u"bShadowParented") && !Field<bool>(m, c, u"bHasExplicitShadowParent"))
                     Field<ScriptObject*>(m, c, u"ShadowParent") = nullptr;
                 state.tree.Remove(c);
@@ -909,7 +964,9 @@ namespace Native
         {
             if (kind == Kind::View)
                 return SetViewParent(m, state, c, parent);
-            if (kind == Kind::Fog) // 823F2B78
+            if (kind == Kind::Haze)
+                PlaceHaze(m, c, parent);
+            else if (kind == Kind::Fog) // 823F2B78
                 Field<float>(m, c, u"Height") = parent.m[3][2];
             else if (kind == Kind::Light)
                 PlaceLight(m, c, parent);

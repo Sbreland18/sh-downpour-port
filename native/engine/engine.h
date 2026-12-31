@@ -189,12 +189,15 @@ namespace Native
         ScriptObject* engine = nullptr;
         std::optional<float> gamma; // of the screen, once the player has changed it. Client + 68
         std::vector<Level> levels; // the first is the persistent one
+        // 828F67C0: the fine ripples of a surface in one frame, which only the picture shows; the water has what pushed them, and for how long
+        std::function<void(ScriptObject& surface, const Water& water)> ripple;
         std::vector<Level> hidden_levels; // those that are loaded, but not in the world
         struct
         {
             ScriptObject* level = nullptr; // the one that enters the world, which takes several frames. World + 92
             bool told = false;             // whoever wants to know that has been told. -31877:-24064
         } arriving{};
+        std::function<std::optional<float>(ScriptObject& sound)> where_in_sound; // how much of an Engine.AudioComponent has been heard; none if nothing of it is. 82665090
         std::function<double()> clock;                        // seconds, for what may take only a part of a frame; without it, it takes no time
         std::function<void(const std::u16string& package)> load_level; // asks for one that is not loaded, which is put into hidden_levels when it is
         std::function<void(const std::u16string& package, const std::function<void(ScriptObject*)>& then)> load_package; // 82316DD8: one that the game can do without for a while; `then` gets it, or null
@@ -232,6 +235,9 @@ namespace Native
         std::unordered_map<const ScriptObject*, Ground> grounds;              // of an Engine.Terrain
         std::unordered_map<const ScriptObject*, GroundPart> ground_parts;     // of an Engine.TerrainComponent
         std::unordered_map<const ScriptObject*, Skeleton> skeletons;
+        // What only the engine's own part of an object's file says that it uses: the pictures of a material, light maps and
+        // shadow maps of what is in a level, the walls that a part of a level's walls shows
+        std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>> uses;
         ScriptObject* entities = nullptr;  // SHGame.ActorLists: what a person may use, hear or find
         ScriptObject* presence = nullptr;  // SHGame.RichPresenceManager, which says where in the game the player is
         ScriptObject* pickups = nullptr;   // SHGame.SHPickupsManager: what lies around and appears later
@@ -295,6 +301,7 @@ namespace Native
             std::function<void(bool)> under_menu; // the main menu lies over it, or does no more. 82A09170
             std::function<void()> break_off;      // whatever plays ends now. Function 56, 82A08AD8
             std::function<void()> game_is_ready;  // it is no longer needed if it only waits for that. Function 120, 82A09C20
+            std::function<bool(ScriptName key, bool pressed)> key; // whether that ends the film. 82A0ACC0
         } loading_films{};
         // The platform's own list of achievements for each player
         struct KnownAchievement
@@ -329,10 +336,12 @@ namespace Native
         ScriptObject* surfaces = nullptr;  // SHGame.SHSemanticMaterial2Manager: what is heard and seen where something hits a surface
         ScriptObject* blows = nullptr;     // SHGame.MeleeAttackCache: how the weapons are formed that hands strike with
         ScriptObject* noises = nullptr;    // SHGame.SHSoundAnimNotifyManager: the sounds that belong to what somebody does
+        ScriptName subtitle;        // the line under the picture that somebody says, 0x837CE2F0
         float healing = 0.0f;       // seconds since the player last got some health back, 0x837CFC44
         std::u16string menu_choice;     // the saved game that the player is asked about. -31875:-14192
         int32_t dialogs_made = 0;       // how many windows there were that ask the player something. -31884:23620
         std::vector<std::u16string> menu_languages; // that the main menu offers, in its order. -31875:-14204
+        std::function<void(const std::u16string& package)> load_package_now; // 82A04650: one that must be there before anything else goes on; without it, it is
         std::function<bool(const std::u16string& name)> has_package; // whether the game has a package with this name; without it, it does
         enum class SignedIn : uint8_t { Nobody = 0, Here = 1, Online = 2 };
         std::array<SignedIn, 4> signed_in{ SignedIn::Here }; // whom the platform knows at each controller
@@ -355,6 +364,7 @@ namespace Native
         SoundMixer mixer;                  // and what it keeps besides
         std::vector<std::pair<std::u16string, ScriptObject*>> texts; // SHGame.LocalizedPackageInfo by name, in the order in which they are looked through
         std::u16string language = u"INT"; // the one they are in
+        ScriptObject* text_manager = nullptr; // SHGame.LocalizationManager, to which they belong. 837AC01C
         struct Spot { float x, y, width, height; std::array<float, 4> colour; };
         // Paints the wounds of somebody anew: black, and on it these spots, added up. Without it nobody sees them.
         std::function<void(ScriptObject& picture, ScriptObject* spot, const std::vector<Spot>& spots)> paint_wounds;
@@ -367,6 +377,7 @@ namespace Native
         // Where a place in the level is on the screen as the player sees it now, from its upper left corner (0) to the lower right one (1); nothing behind them. 82A37DF8
         std::function<std::optional<std::array<float, 2>>(const Vector& place)> where_on_screen;
         std::function<void(bool goes_on)> sounds_now;  // the sounds get a turn between two frames, as a screen that pauses the game comes or goes; whether the world goes on
+        float notices_wait = 0;        // 0x837CFBDC: until short texts come again, once the bag is closed
         int32_t selected_thing = 0;    // 0x837AB420: in the player's bag, by its place
         struct // books.h, scenery.h
         {
@@ -433,6 +444,8 @@ namespace Native
         std::shared_ptr<Particles> particles{}; // of every Engine.ParticleSystemComponent; made when the first one starts
         std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>> marks_on; // of a component: the marks that lie on it (PrimitiveComponent.DecalList)
         std::function<std::array<int32_t, 4>()> new_number{}; // for what is known by one, also in saved games; from the time if there is none here
+        int32_t way_searches = 0, reach_searches = 0; // how often somebody has looked for a way: the points keep which search has seen them last. 83745CC8, 837CFC58
+        std::unordered_map<const ScriptObject*, std::vector<ScriptObject*>> points_wanted; // of a rule of a search for a way: the points at its end that it has not come to (m_FreeNavpoints)
         std::unordered_map<const ScriptObject*, std::vector<std::pair<ScriptName, ScriptObject*>>> memories; // of an SHGameAI.SHAIServiceMemoryBase: what it keeps under which name (m_DataStore)
         int32_t controllers_made = 0;  // counts those who control somebody, in this world. World + 344
         int32_t marks_made = 10000; // counts the marks, so that a newer one lies on top. 0x8374560C
@@ -461,6 +474,7 @@ namespace Native
             double since = 0;               // when it was left. 837ABD40
             std::function<double()> clock{}; // the seconds that the computer counts; without it its own
             bool comes = false;             // the map that was read last named one. 837AB7BC
+            bool level_was_asked_for = false; // since then. Not in the original: see WatchForReadiness
         } chapter{};
         // What the engine does in each frame besides the world (engine_turn.h), and who does the rest of it
         struct
@@ -505,6 +519,7 @@ namespace Native
             std::optional<Lamp> lamp{};
         };
         std::unordered_map<const ScriptObject*, std::vector<SocketEffect>> socket_effects;
+        uint64_t bone_meshes_loaded = 1; // 83737508: by its number a set of animations knows again a mesh with bones that it has met
         std::vector<ScriptObject*> drawn_before_interface; // the Core.Components that draw themselves on the screen under the interface's films. 837A931C + 8
         std::vector<ScriptObject*> drawn_in_view;          // the others, which are drawn with the scene. 837A931C + 32
         std::vector<ScriptObject*> heard;  // the Engine.AudioComponents whose sounds are played at this moment

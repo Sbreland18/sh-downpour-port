@@ -663,6 +663,10 @@ namespace Native
             call.Return(Is(call.machine, *call.self, u"SHGame.GuiClientSH") ? TextOf(call.machine, state, word) : call.machine.World().Names().Text(word));
         });
 
+        machine.Register(u"SHGame.SHMovie.Translate", [&state](NativeCall& call) { // 82ABD860
+            call.Return(TextOf(call.machine, state, call.machine.NameFrom(call.Get<std::u16string>(0))));
+        });
+
         // SHGame.GuiClientSH: the clouds behind its screen, by the client's name for them
         const auto cloud = [&state, ours](const char16_t* name, auto act) {
             ours(name, [&state, act](NativeCall& call) {

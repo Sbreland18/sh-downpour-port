@@ -1,7 +1,9 @@
+#include "actions.h"
 #include "animations.h"
 #include "books.h"
 #include "achievements.h"
 #include "films.h"
+#include "player_figure.h"
 #include "scenery.h"
 #include "gadgets.h"
 #include "input_sets.h"
@@ -33,6 +35,8 @@
 #include "player_settings.h"
 #include "player_turn.h"
 #include "sounds.h"
+#include "sight.h"
+#include "speech.h"
 #include "menu_water.h"
 #include "police_cars.h"
 #include "water.h"
@@ -46,11 +50,15 @@
 #include "bone_meshes.h"
 #include "face_meshes.h"
 #include "text.h"
+#include "things_used.h"
 #include "vector_math.h"
 #include "wounds.h"
 #include "volumes.h"
 #include "fragments.h"
 #include "game_begins.h"
+#include "game_window.h"
+#include "platform.h"
+#include "surfaces.h"
 #include "world_loading.h"
 
 #include <cmath>
@@ -671,6 +679,7 @@ namespace Native
                 using Id = std::array<uint32_t, 2>;
                 call.Return(call.Get<Id>(0) == call.Get<Id>(1));
             });
+            machine.Register(u"Engine.SeqAct_Interp.SetPosition", [&state](NativeCall& call) { Steps::JumpInFilm(call.machine, state, *call.self, call.Get<float>(0, 0.0f), call.Get<bool>(1, false)); }); // 8252FE38
             machine.Register(u"Engine.SeqAct_Interp.AddPlayerToDirectorTracks", [&state](NativeCall& call) { // 8252FF20
                 Steps::AddPlayerToFilm(call.machine, state, *call.self, call.machine.Use(call.Get<ScriptObject*>(0)));
             });
@@ -825,6 +834,11 @@ namespace Native
         RegisterEntities(machine, state);
         RegisterPickups(machine, state);
         RegisterPickupPlaces(machine, state);
+        RegisterActions(machine, state);
+        RegisterUses(machine, state);
+        RegisterSpeech(machine, state);
+        RegisterSight(machine, state);
+        RegisterFigures(machine, state);
         RegisterStatistics(machine);
         RegisterPlayerSettings(machine, state);
         RegisterPlayerTurns(machine, state);
@@ -835,6 +849,7 @@ namespace Native
         RegisterMindEnds(machine, state);
         RegisterScreenClouds(machine, state);
         RegisterDataStores(machine);
+        RegisterWindow(machine, state), RegisterPlatform(machine), RegisterSurfaces(machine);
         RegisterWorldLoading(machine, state), RegisterGameBegins(machine, state), RegisterFragments(machine, state), RegisterMapChanges(machine, state), RegisterEngineTurn(machine, state), RegisterAchievements(machine, state);
         RegisterCrosshair(machine, state);
         RegisterInterfaceFilms(machine, state);
@@ -875,5 +890,6 @@ namespace Native
         m.Call(*who, *f, values.data(), nullptr);
     }
     void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable) { TellDelegateWith(m, sender, variable, VariableType::Object, &sender); }
+    void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, ScriptObject* what) { TellDelegateWith(m, sender, variable, VariableType::Object, what); }
     void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, int32_t number) { TellDelegateWith(m, sender, variable, VariableType::Int, number); }
 }

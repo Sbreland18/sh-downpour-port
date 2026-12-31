@@ -153,6 +153,7 @@ namespace Native
         const bool done = LoadMapAndChapter(m, state, address, error);
         state.saved.next_map.clear();
         under_way = false;
+        state.chapter.level_was_asked_for = false;
         state.chapter.comes = done && !OptionOf(address, u"chapter=").value_or(std::u16string()).empty();
         return done;
     }

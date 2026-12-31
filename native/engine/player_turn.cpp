@@ -1,19 +1,28 @@
-#include "ai_orders.h"
-#include "character_parts.h"
+#include "player_settings.h"
 #include "player_turn.h"
+#include "foot_steps.h"
 
+#include "actions.h"
+#include "ai_orders.h"
+#include "bone_meshes.h"
+#include "character_parts.h"
 #include "player_keys.h"
 #include "blows.h"
 #include "gadgets.h"
 #include "input_hints.h"
 #include "interface_screens.h"
 #include "level_steps.h"
+#include "newcomers.h"
 #include "player_camera.h"
 #include "player_pictures.h"
+#include "ragdolls.h"
 #include "reach.h"
+#include "saved_games.h"
 #include "scalar_math.h"
 #include "sequences.h"
+#include "sight.h"
 #include "socket_effects.h"
+#include "solid_bodies.h"
 #include "shots.h"
 #include "sounds.h"
 #include "statistics.h"
@@ -32,7 +41,7 @@ namespace Native
 
     namespace
     {
-        constexpr uint8_t kNone = 0, kFalling = 2;                           // of Actor.EPhysics
+        constexpr uint8_t kNone = 0; // of Actor.EPhysics
         constexpr uint8_t kSimulatedProxy = 1, kAutonomousProxy = 2, kAuthority = 3; // of Actor.ENetRole
 
 
@@ -49,13 +58,13 @@ namespace Native
         }
 
         // How somebody gets from one place to another, for the statistics
-        const char16_t* WayOfMoving(ScriptMachine& m, ScriptObject& body)
+        const char16_t* WayOfMoving(ScriptMachine& m, EngineState& state, ScriptObject& body)
         {
             constexpr uint32_t kSliding = 26;
             if (HasState(m, body, kSliding))
                 return u"player.distance.sliding";
-            if (Field<uint8_t>(m, body, u"Physics") == kFalling) // 82C15BE8
-                throw NotWritten("whether somebody falls or only steps down");
+            if (Persons::Falls(m, state, body)) // lwz r10,1480(r11) / cmplwi cr6,r3,1 / ld r30,-10032(r11): it does not only tell, it also begins the fall
+                return u"player.distance.falling";
             for (const uint32_t slow : { 0u, 2u, 3u, 15u, 10u })
                 if (HasState(m, body, slow))
                     return u"player.distance.walking";
@@ -82,7 +91,7 @@ namespace Native
             const Vector& way = Field<Vector>(m, body, u"Velocity");
             const float far_along = float(double(std::sqrt(MulAdd(way.z, way.z, MulAdd(way.x, way.x, way.y * way.y))) * seconds) * 0.01); // in metres
             if (far_along > 0.0f)
-                AddToStatistic(m, all, m.NameFrom(WayOfMoving(m, body)), far_along, true);
+                AddToStatistic(m, all, m.NameFrom(WayOfMoving(m, state, body)), far_along, true);
         }
 
         // 827C1790: a frame of what listens to the player's keys; -1 for the time when the frame's work is done
@@ -136,16 +145,6 @@ namespace Native
             now = { Follow(now.pitch, to.pitch, seconds), Follow(now.yaw, to.yaw, seconds), Follow(now.roll, to.roll, seconds) };
         }
 
-        // 82546AB0
-        void ShowSelf(ScriptMachine& m, EngineState& state, ScriptObject& controller)
-        {
-            if (!Field<ScriptObject*>(m, controller, u"Pawn"))
-                return;
-            for (ScriptObject* one = Field<ScriptObject*>(m, *WorldInfo(state), u"ControllerList"); one; one = Field<ScriptObject*>(m, *one, u"NextController"))
-                if (one != &controller)
-                    throw NotWritten("whether another character sees the player");
-        }
-
         bool Gone(ScriptMachine& m, ScriptObject& actor) { return Field<bool>(m, actor, u"bDeleteMe"); }
 
         // 826073C8
@@ -191,7 +190,7 @@ namespace Native
                 sight = Field<float>(m, controller, u"SightCounterInterval") + sight;
             sight -= seconds;
             if (ScriptObject* body = Field<ScriptObject*>(m, controller, u"Pawn"); body && !Field<bool>(m, *body, u"bHidden"))
-                ShowSelf(m, state, controller);
+                ShowPawn(m, state, controller);
         }
 
         // 82C1A388: the water that somebody stands in
@@ -207,9 +206,11 @@ namespace Native
                     throw NotWritten("how deep somebody stands in water"); // 82C1A068
         }
 
-        // 82C25D98
+        // Function 1292: 82C25D98 for those whom the game follows with water, nobody else
         bool IsWet(ScriptMachine& m, ScriptObject& body)
         {
+            if (!Is(m, body, u"SHGame.SHPlayerPawn"))
+                return false;
             ScriptObject *const shower = m.Use(Field<ScriptObject*>(m, body, u"ShowerEffect")), *const water = m.Use(Field<ScriptObject*>(m, body, u"WaterEffect"));
             if (!shower)
                 throw ScriptError("a body without what makes it wet");
@@ -242,8 +243,65 @@ namespace Native
             for (int32_t i = 0; i < records.count; i++)
                 known |= record(i).Get<ScriptObject*>(u"m_Mesh") == mesh;
             if (ScriptObject* traces = m.Use(Field<ScriptObject*>(m, body, u"m_FootStepsData")); traces && !known)
-                throw NotWritten("the traces of wet feet"); // 82C36C68
+                BeginWetSteps(m, manager, body, *traces);
             Append(m, manager, u"m_WetPawns", &body); // 823BC520: it may be there already
+        }
+
+        // SHMonsterDissolveEffect.GetCurrentDissolveRatio, 82C47660: how much of a dead monster is gone already
+        float Dissolved(ScriptMachine& m, EngineState& state, ScriptObject& effect)
+        {
+            const float now = Field<float>(m, *WorldInfo(state), u"TimeSeconds");
+            if (now == 0.0f)
+                return 0.0f;
+            const float whole = float(double(Field<float>(m, effect, u"Duration")) + 1e-8), gone = now - Field<float>(m, effect, u"StartTime");
+            return (gone - whole >= 0.0f ? whole : gone) / whole;
+        }
+
+        // SHMonsterDissolveEffect.SpawnDissolveCloud, 82C47700: a cloud where it lies
+        void MakeCloud(ScriptMachine& m, EngineState& state, ScriptObject& effect)
+        {
+            constexpr uint8_t kSolid = 10;
+            ScriptObject* const body = As(m, m.Use(Field<ScriptObject*>(m, effect, u"Outer")), u"SHGame.SHPawn");
+            if (!body)
+                throw ScriptError("nobody who dissolves");
+            Vector at = Field<Vector>(m, *body, u"Location");
+            Rotator turned = Field<Rotator>(m, *body, u"Rotation");
+            if (Field<uint8_t>(m, *body, u"Physics") == kSolid)
+            {
+                ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, *body, u"Mesh"));
+                if (!mesh)
+                    throw ScriptError("a body without its mesh");
+                if (ScriptObject* const hips = Field<ScriptObject*>(m, *mesh, u"PhysicsAssetInstance") ? BodyOfBone(m, *mesh, m.NameFrom(u"Hips")) : nullptr)
+                {
+                    HoldBones(m, state, *mesh, false);
+                    const Matrix place = state.solid->world.PlaceOf(BodyOf(m, state, hips));
+                    at = { place.m[3][0], place.m[3][1], place.m[3][2] };
+                    turned = place.ToRotator();
+                }
+            }
+            m.Tell(effect, u"SpawnDissolveCloudEmitter", body, at, turned);
+            Field<bool>(m, effect, u"CloudSpawned") = true;
+        }
+
+        void Dissolve(ScriptMachine& m, EngineState& state, ScriptObject& effect) // SHMonsterDissolveEffect.Update, 82C474F8
+        {
+            const float gone = Dissolved(m, state, effect);
+            if (!(gone > 0.0f))
+                return;
+            if (!Field<bool>(m, effect, u"CloudSpawned") && Field<bool>(m, effect, u"bShouldSpawnCloud"))
+                MakeCloud(m, state, effect);
+            const ScriptArray& materials = Field<ScriptArray>(m, effect, u"MatList");
+            for (int32_t i = 0; i < materials.count; i++)
+                if (ScriptObject* const one = m.Use(At(materials, i)))
+                    SetMaterialNumber(m, *one, m.NameFrom(u"codeDissolveRatio"), gone);
+                else
+                    throw ScriptError("nothing to dissolve");
+        }
+
+        void PutOut(ScriptMachine& m, EngineState& state, ScriptObject& effect) // SHMonsterDissolveEffect.Destroy, 82C476E0
+        {
+            if (ScriptObject* const light = m.Use(Field<ScriptObject*>(m, effect, u"TorchLightActor")))
+                RemoveActor(m, state, *light);
         }
 
         // 82C137E0: somebody on a floor above the player's has no shadow there
@@ -330,8 +388,6 @@ namespace Native
                                                                                 Field<uint8_t>(m, *base, u"TickGroup") == Field<uint8_t>(m, body, u"TickGroup"))
             TickActor(m, state, *base, seconds);
         TickAsActor(m, state, body, seconds);
-        if (!Is(m, body, u"SHGame.SHPlayerPawn"))
-            throw NotWritten("a character that is not the player");
         FindWater(m, state, body);
         const bool wet = IsWet(m, body);
         if (bool& before = Field<bool>(m, body, u"m_WasWet"); before != wet)
@@ -344,13 +400,26 @@ namespace Native
         const float by = Field<float>(m, body, u"m_MeleeAttackTargetEnum_Offset");
         const Vector& at = Field<Vector>(m, body, u"Location");
         Field<Vector>(m, body, u"m_MeleeAttackTargetEnum_Center") = { at.x + turned.m[0][0] * by, at.y + turned.m[0][1] * by, at.z + turned.m[0][2] * by };
-        if (Field<ScriptObject*>(m, body, u"DissolveEffect"))
-            throw NotWritten("a body that dissolves");
+        if (ScriptObject* const effect = m.Use(Field<ScriptObject*>(m, body, u"DissolveEffect")))
+        {
+            Field<bool>(m, body, u"bUseDitherAndDissolveShaderChunk") = true;
+            Dissolve(m, state, *effect);
+            if (Dissolved(m, state, *effect) == 1.0f)
+            {
+                PutOut(m, state, *effect);
+                RemoveActor(m, state, body);
+            }
+        }
         if (ScriptObject* const sockets = m.Use(Field<ScriptObject*>(m, body, u"SocketDataInstances")))
             TickSocketEffects(m, state, *sockets, seconds);
-        ScriptObject* const controller = m.Use(Field<ScriptObject*>(m, body, u"Controller")); // 8267D490
-        if (!controller || !Is(m, *controller, u"Engine.PlayerController"))
-            throw NotWritten("a character without the player's controls");
+        ScriptObject* const controller = m.Use(Field<ScriptObject*>(m, body, u"Controller")); // function 364, 8267D490
+        if ((!controller || !Field<bool>(m, *controller, u"bIsPlayer")) && (Field<bool>(m, body, u"m_ReadyToDestroy") || PackageUnder(m, state, body).empty())) // the level under them went away
+        {
+            Field<bool>(m, body, u"m_ReadyToDestroy") = true;
+            SayThatLost(m, state, body);
+            DropMind(m, state, body);
+            RemoveActor(m, state, body);
+        }
         if (ScriptObject* mesh = m.Use(Field<ScriptObject*>(m, body, u"Mesh")); mesh && Is(m, *mesh, u"SHGame.SHAnimSkelMeshComponent"))
         {
             // Somebody who was blocked stands still for a while, and then moves faster and faster until all is as before.
@@ -379,6 +448,9 @@ namespace Native
 
     void SetPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what)
     {
+        constexpr uint32_t kStates = 64;
+        if (which >= kStates)
+            throw NotWritten("a state of a person beyond the 64 that there is room for"); // the original writes over what stands behind them
         const ObjectVariable& bits = *body.type->by_name.at({ m.World().Names().Index(u"m_PawnState"), 0 });
         uint32_t& word = reinterpret_cast<uint32_t*>(body.data + bits.offset)[which < 32];
         word = on ? word | 1u << (which & 31) : word & ~(1u << (which & 31));
@@ -405,10 +477,23 @@ namespace Native
     namespace
     {
         // 82C13A38, function 1332: whether what somebody does is over, and what they have in the hand
-        void CheckActions(ScriptMachine& m, ScriptObject& body)
+        void CheckActions(ScriptMachine& m, EngineState& state, ScriptObject& body)
         {
-            if (Field<ScriptArray>(m, body, u"m_ActiveActions").count > 0)
-                throw NotWritten("whether what somebody does is over");
+            enum : int32_t { kSucceeded = 3, kDidNotSucceed = 4 };
+            ScriptArray& actions = Field<ScriptArray>(m, body, u"m_ActiveActions");
+            for (int32_t i = 0; i < actions.count;)
+            {
+                ScriptObject* const one = m.Use(At(actions, i));
+                if (!one)
+                    throw ScriptError("somebody does nothing at all");
+                if (const int32_t now = Field<int32_t>(m, *one, u"m_Status"); now != kSucceeded && now != kDidNotSucceed)
+                {
+                    i++;
+                    continue;
+                }
+                EndAction(m, state, body, *one);
+                RemoveFromArray(ElementOf(m, body, u"m_ActiveActions"), actions, i, 1);
+            }
             constexpr uint32_t kWeapon = 5, kItem = 17, kGadget = 18; // 82C1A838
             ScriptObject* const hands = m.Use(Field<ScriptObject*>(m, body, u"m_InventoryController"));
             if (!hands)
@@ -669,36 +754,40 @@ namespace Native
             return true;
         }
 
-        // 82C24420: the heart hears of a wound, or of health that comes back
-        void TellHeart(ScriptMachine& m, ScriptObject& heart, int32_t damage, int32_t health)
-        {
-            const auto f = [&](const char16_t* name) -> float& { return Field<float>(m, heart, name); };
-            const auto b = [&](const char16_t* name) -> bool& { return Field<bool>(m, heart, name); };
-            int32_t& lost = Field<int32_t>(m, heart, u"ShockDamage");
-            lost += damage;
-            Field<int32_t>(m, heart, u"PawnHealth") = health;
-            if (b(u"bForceHeartBeat"))
-                return;
-            if (!b(u"ShockCheckStarted"))
-            {
-                b(u"ShockCheckStarted") = true, f(u"ShockAccumTime") = 0.0f;
-                return;
-            }
-            if (!(f(u"ShockAccumTime") < f(u"MaxShockAccumTime")))
-            {
-                lost = damage, b(u"ShockCheckStarted") = false;
-                return;
-            }
-            if (float(lost) < f(u"ShockTreshold"))
-                return;
-            b(u"bShockActive") = true;
-            if (b(u"bDisabled"))
-                return;
-            f(u"BeatInterval") = f(u"ShockInterval"), f(u"CurrentVolume") = f(u"ShockVolume");
-            b(u"bFadeOut") = false, b(u"bPlaySound") = true;
-            f(u"FadeOutTime") = 0.0f, f(u"CurrentInterval") = 0.0f;
-        }
+    }
 
+    // 82C24420: the heart hears of a wound, or of health that comes back
+    void TellHeart(ScriptMachine& m, ScriptObject& heart, int32_t damage, int32_t health)
+    {
+        const auto f = [&](const char16_t* name) -> float& { return Field<float>(m, heart, name); };
+        const auto b = [&](const char16_t* name) -> bool& { return Field<bool>(m, heart, name); };
+        int32_t& lost = Field<int32_t>(m, heart, u"ShockDamage");
+        lost += damage;
+        Field<int32_t>(m, heart, u"PawnHealth") = health;
+        if (b(u"bForceHeartBeat"))
+            return;
+        if (!b(u"ShockCheckStarted"))
+        {
+            b(u"ShockCheckStarted") = true, f(u"ShockAccumTime") = 0.0f;
+            return;
+        }
+        if (!(f(u"ShockAccumTime") < f(u"MaxShockAccumTime")))
+        {
+            lost = damage, b(u"ShockCheckStarted") = false;
+            return;
+        }
+        if (float(lost) < f(u"ShockTreshold"))
+            return;
+        b(u"bShockActive") = true;
+        if (b(u"bDisabled"))
+            return;
+        f(u"BeatInterval") = f(u"ShockInterval"), f(u"CurrentVolume") = f(u"ShockVolume");
+        b(u"bFadeOut") = false, b(u"bPlaySound") = true;
+        f(u"FadeOutTime") = 0.0f, f(u"CurrentInterval") = 0.0f;
+    }
+
+    namespace
+    {
         // 82C244F8: the heart is heard when the health is low, or for a while after a shock
         void TickHeart(ScriptMachine& m, EngineState& state, ScriptObject& heart, float seconds)
         {
@@ -783,24 +872,12 @@ namespace Native
                 f(u"m_Stamina") = f(u"m_MaximalStamina");
             if (!controller)
                 return;
-            if (Field<ScriptArray>(m, body, u"m_ActiveActions").count > 0)
-                throw NotWritten("the strength for blows while somebody does something");
-            f(u"m_CombatStamina") = within(MulAdd(f(u"m_CombatStaminaRegeneration"), seconds, f(u"m_CombatStamina")), f(u"m_MaximalCombatStamina"));
-        }
-
-        // 82C253D0, function 1548, without an action: what the player sees at the edges with little health
-        void ShowHealth(ScriptMachine& m, EngineState& state, ScriptObject& body)
-        {
-            const float health = float(Field<int32_t>(m, body, u"Health"));
-            ScriptObject* const pictures = m.Use(Field<ScriptObject*>(m, body, u"PostProcesses"));
-            if (!pictures)
-                throw ScriptError("a body without its pictures");
-            SetPictureStrength(m, *pictures, PlayerPicture::Bleeding, 1.0f - health / float(Field<int32_t>(m, body, u"HealthMax"))); // 82C31848
-            ShowDeath(m, state, *pictures, health);
+            const float strength = f(u"m_CombatStamina");
+            f(u"m_CombatStamina") = within(BlowsGoingOn(m, body) ? LessMul(f(u"m_CombatStaminaAttackCost"), seconds, strength) : MulAdd(f(u"m_CombatStaminaRegeneration"), seconds, strength), f(u"m_MaximalCombatStamina"));
         }
 
         // 8267DF78, function 1036: a body remembers its last two noises, and those who can hear learn of them
-        void MakeNoise(ScriptMachine& m, EngineState& state, ScriptObject& body, ScriptObject& maker, float loudness)
+        void MakeNoise(ScriptMachine& m, EngineState& state, ScriptObject& body, ScriptObject& maker, float loudness, ScriptName kind)
         {
             ScriptObject* const world = WorldInfo(state);
             if (!Field<ScriptObject*>(m, body, u"Controller") || Field<bool>(m, *world, u"bPlayersOnly"))
@@ -842,7 +919,7 @@ namespace Native
                 store(first);
             for (ScriptObject* one = m.Use(Field<ScriptObject*>(m, *world, u"ControllerList")); one; one = m.Use(Field<ScriptObject*>(m, *one, u"NextController")))
                 if (ScriptObject* own = Field<ScriptObject*>(m, *one, u"Pawn"); own && own != &body && !Is(m, *one, u"Engine.PlayerController")) // function 944
-                    throw NotWritten("a character that hears a noise");
+                    HearNoise(m, state, *one, maker, loudness, kind);
         }
 
         // 82C24C68, function 1544: who is killed by shadows fades away, with what is attached
@@ -887,21 +964,55 @@ namespace Native
             chased = false;
         }
 
+        // 82C26908: while a miner storms ahead, bits fall from what they carry
+        void TickMiner(ScriptMachine& m, ScriptObject& body)
+        {
+            constexpr uint32_t kStorms = 22;
+            ScriptObject* const caster = m.Use(Field<ScriptObject*>(m, body, u"m_DebrisCaster"));
+            if (!caster)
+                return;
+            const Vector& way = Field<Vector>(m, body, u"MoveVelocity");
+            const double speed = std::sqrt(MulAdd(way.z, way.z, MulAdd(way.x, way.x, way.y * way.y)));
+            float& next = Field<float>(m, *caster, u"m_TimeToCast");
+            if (next >= 0.0f)
+            {
+                if (speed < 0.0001 || !HasState(m, body, kStorms))
+                    next = -1.0f;
+            }
+            else if (speed > 0.0001 && HasState(m, body, kStorms) && Field<bool>(m, *caster, u"m_IsEnabled"))
+            {
+                const ObjectVariable &from = *body.type->by_name.at({ m.World().Names().Index(u"m_DebrisFrequency"), 0 }), &to = *caster->type->by_name.at({ m.World().Names().Index(u"m_LoopData"), 0 });
+                CopyValue(to, caster->data + to.offset, body.data + from.offset);
+                Field<bool>(m, *caster, u"m_LoopInProgress") = true;
+                next = *reinterpret_cast<const float*>(caster->data + to.offset); // its first number: the time until the first falls
+            }
+        }
+
         // Function 1392 of a body, 82C184E8, and 82C24820 for the player's
         void TickSpecifics(ScriptMachine& m, EngineState& state, ScriptObject& body, float seconds)
         {
-            if (!Is(m, body, u"SHGame.SHPawnCharlesBase"))
-                throw NotWritten("what another kind of character does in each frame");
+            for (const char16_t* const kind : { u"SHGame.SHPawnScreamerBase", u"SHGame.SHPawnBogeymanBase", u"SHGame.SHPawnBoss_WheelmanBigBase" }) // 82C27EA8, 82C26098, 82C2A3F8
+                if (Is(m, body, kind))
+                    throw NotWritten("what a screamer, the bogeyman or the great wheelman does in each frame");
             if (!Field<bool>(m, body, u"m_DoNotTick"))
             {
                 TickStamina(m, body, seconds);
                 const ScriptArray& parts = Field<ScriptArray>(m, body, u"m_ActiveComponents");
-                for (int32_t i = 0; i < parts.count; i++)
-                    if (At(parts, i))
-                        throw NotWritten("sounds and particles of a character that are over");
+                for (int32_t i = 0; i < parts.count; i++) // what is over comes off the body
+                {
+                    ScriptObject* const part = m.Use(At(parts, i));
+                    const auto b = [&](const char16_t* name) { return Field<bool>(m, *part, name); };
+                    ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, body, u"Mesh"));
+                    if (mesh && part && (Is(m, *part, u"Engine.ParticleSystemComponent") ? b(u"bWasCompleted") : Is(m, *part, u"Engine.AudioComponent") && (!b(u"bWasPlaying") || b(u"bFinished"))))
+                        TakeOffMesh(m, state, *mesh, *part);
+                }
                 if (Field<ScriptObject*>(m, body, u"m_BatArchetype") && Field<ScriptObject*>(m, body, u"m_BatMaterial"))
                     throw NotWritten("bats");
             }
+            if (Is(m, body, u"SHGame.SHPawnMinerBase"))
+                return TickMiner(m, body);
+            if (!Is(m, body, u"SHGame.SHPawnCharlesBase"))
+                return;
             int32_t& health = Field<int32_t>(m, body, u"Health");
             if (health <= 0)
                 return;
@@ -920,7 +1031,7 @@ namespace Native
             state.healing = 0.0f;
             health = std::min(health + heals.Get<int32_t>(u"m_HpPerSecond"), Field<int32_t>(m, body, u"HealthMax"));
             TellHeart(m, *heart, 0, health);
-            ShowHealth(m, state, body);
+            ShowHealthOf(m, state, body);
         }
 
         // 82BF78C8: which way the player goes, by the stick and the view
@@ -1010,12 +1121,20 @@ namespace Native
         machine.Register(u"SHGame.SHPlayerInput.UpdateHud", [&state](NativeCall& call) { UpdateHints(call.machine, state, *call.self); }); // 82B86290
         machine.Register(u"SHGame.SHPlayerInput.Update", [&state](NativeCall& call) { // 82B8DD28: every ten minutes, for all inputs together
             state.input_checked += call.Get<float>(0, 0.0f);
-            if (state.input_checked >= 600.0f) // 82C66EA0: for a build that was shown at a fair
-                throw NotWritten("whether this build is one for a fair");
+            if (state.input_checked >= 600.0f) // 82C66EA0: a build that was shown at a fair goes back to its start then
+            {
+                state.input_checked = 0.0f;
+                if (IsKeyword(call.machine, u"E3_2011"))
+                    throw NotWritten("a game for a fair begins anew");
+            }
         });
-        machine.Register(u"SHGame.SHPawn.CheckActiveActions", [](NativeCall& call) { CheckActions(call.machine, *call.self); }); // 82B8A558
+        machine.Register(u"SHGame.SHPawn.CheckActiveActions", [&state](NativeCall& call) { CheckActions(call.machine, state, *call.self); }); // 82B8A558
         for (const char16_t* name : { u"SHGame.SHPawn.PawnSpecificTick", u"SHGame.SHPawnCharlesBase.PawnSpecificTick", u"SHGame.SHPawnScreamerBase.PawnSpecificTick" })
             machine.Register(name, [&state](NativeCall& call) { TickSpecifics(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B8AE90
+        machine.Register(u"SHGame.SHMonsterDissolveEffect.Update", [&state](NativeCall& call) { Dissolve(call.machine, state, *call.self); });              // 82B904C0
+        machine.Register(u"SHGame.SHMonsterDissolveEffect.SpawnDissolveCloud", [&state](NativeCall& call) { MakeCloud(call.machine, state, *call.self); }); // 82B904E0
+        machine.Register(u"SHGame.SHMonsterDissolveEffect.Destroy", [&state](NativeCall& call) { PutOut(call.machine, state, *call.self); });              // 82B902E0
+        machine.Register(u"SHGame.SHMonsterDissolveEffect.GetCurrentDissolveRatio", [&state](NativeCall& call) { call.Return(Dissolved(call.machine, state, *call.self)); }); // 82B826A0
         machine.Register(u"SHGame.SHPawn.GetDamage", [&state](NativeCall& call) { // 82B8B968
             Persons::HurtPerson(call.machine, state, *call.self, [&](const Members& news) { CopyValues(news.Type(), news.Data(), call.Place(0)); });
         });
@@ -1034,7 +1153,7 @@ namespace Native
             ScriptMachine& m = call.machine;
             constexpr uint8_t kClient = 3; // of WorldInfo.ENetMode
             if (ScriptObject* by = m.Use(Field<ScriptObject*>(m, *call.self, u"Instigator")); by && Field<uint8_t>(m, *WorldInfo(state), u"NetMode") != kClient)
-                MakeNoise(m, state, *by, *call.self, call.Get<float>(0, 0.0f));
+                MakeNoise(m, state, *by, *call.self, call.Get<float>(0, 0.0f), call.Get<ScriptName>(1, {}));
         });
         machine.Register(u"SHGame.SHPawnHitEffectBase.UpdateHitEffect", [](NativeCall& call) { TickWounds(call.machine, *call.self); });                                // 82B904C0
         machine.Register(u"SHGame.SHPawnWaterEffect.UpdateWaterEffect", [](NativeCall& call) { // 82B88920

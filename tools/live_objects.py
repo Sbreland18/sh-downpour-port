@@ -3,6 +3,7 @@
 
   python tools/live_objects.py MEMORY                  how many objects of each class
   python tools/live_objects.py MEMORY --layouts OUT    where each variable of each class and structure sits
+  python tools/live_objects.py MEMORY --values OUT     all objects with their values, as NativeHeadless --values writes them
 
 The layouts are what NativeLayoutTest compares its own with. The offsets used here are the title's own:
   UObject        +4 index, +40 outer, +44 name, +52 class     sub_8233ED00 (execIsA), sub_8231AE78
@@ -196,12 +197,23 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('memory')
     parser.add_argument('--layouts')
+    parser.add_argument('--values')
     a = parser.parse_args()
     objects = Objects(Memory(a.memory))
     if a.layouts:
         lines = list(objects.layouts())
         open(a.layouts, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n')
         print('%d types, %d variables' % (sum(l[0] != ' ' for l in lines), sum(l[0] == ' ' for l in lines)))
+        return
+    if a.values:
+        with open(a.values, 'w', encoding='utf-8', newline='\n') as out:
+            for p in objects.all():
+                try:
+                    lines = ['object %s %s' % (objects.path(p), objects.path(objects.m.word(p + 52)))]
+                    lines += [' %s %s' % (at, value) for at, value, _ in objects.values(objects.m.word(p + 52), p)]
+                except (TypeError, AttributeError):  # one that was half gone when the memory was written
+                    continue
+                out.write('\n'.join(lines) + '\n')
         return
     kinds = collections.Counter(objects.kind(p) for p in objects.all())
     print(sum(kinds.values()), 'objects')

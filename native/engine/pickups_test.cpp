@@ -655,8 +655,13 @@ namespace
             byte(one, u"Physics") = 10, solid.SetVelocity(id, { 100, 0, 0 }, {}), PerformPhysics(machine, p.state, one, 0.1f);
             Field<Rotator>(machine, one, u"RotationRate").yaw = 0x30000;
             const bool round = !fails([&] { PerformPhysics(machine, p.state, one, 0.1f); }, "turns by itself");
-            Field<Rotator>(machine, one, u"RotationRate").yaw = 5;
-            Expect(std::fabs(solid.VelocityOf(id).x - 64) < 0.01f && round && fails([&] { PerformPhysics(machine, p.state, one, 0.1f); }, "turns by itself"), "this is its way to move");
+            Field<Rotator>(machine, one, u"RotationRate").yaw = 1005;
+            const int32_t faced = Field<Rotator>(machine, one, u"Rotation").yaw;
+            Expect(std::fabs(solid.VelocityOf(id).x - 64) < 0.01f && round, "this is its way to move"), PerformPhysics(machine, p.state, one, 0.1f);
+            const int32_t faces = Field<Rotator>(machine, one, u"Rotation").yaw;
+            if (faces - faced != 100)
+                std::printf("      from %d to %d\n", int(faced), int(faces));
+            Expect(faces - faced == 100, "while it turns by itself");
             Field<Rotator>(machine, one, u"RotationRate") = {}, in(one, u"PhysicsVolume") = in(info, u"PhysicsVolume") = &info;
         }
 

@@ -12,6 +12,9 @@ namespace Native::Steps
     void AddPlayerToFilm(ScriptMachine& m, EngineState& state, ScriptObject& film, ScriptObject* player); // SeqAct_Interp.AddPlayerToDirectorTracks
     void ResumeFilm(ScriptMachine& m, EngineState& state, ScriptObject& film);             // function 360, 825D3308: as its level begins, if it plays already
     void ShowElsewhere(ScriptMachine& m, EngineState& state, ScriptObject& film);          // makes the actor that tells other machines of it, and tells it
+    void JumpInFilm(ScriptMachine& m, EngineState& state, ScriptObject& film, float to, bool jump); // SeqAct_Interp.SetPosition, 825D6848: to another moment of it, now
+    // The command CancelMatinee, 8269F940: films with this player that may be left out go to their ends, if they have lasted for so many seconds
+    void LeaveOutFilms(ScriptMachine& m, EngineState& state, ScriptObject& controller, float seconds);
     void ForgetFilm(ScriptMachine& m, EngineState& state, ScriptObject& film);             // 825D5FE0: its groups let go of whom they are about
 
     // A group alone, for something else that plays it, such as a camera.
@@ -38,6 +41,7 @@ namespace Native::Steps
     Vector AlongCamera(ScriptMachine& m, ScriptObject& track, float time);             // 82B432E8
     Quaternion TurnAlongCamera(ScriptMachine& m, ScriptObject& track, float time);     // 82B43628
 
+    Vector TurningSpeed(const Rotator& from, const Rotator& to, float seconds); // 826897F8: how fast something turns
     // 82696928's half for an actor that a film moves: false if none does. `moved` tells whether it is somewhere else now.
     bool MoveByFilm(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds, bool& moved);
 }

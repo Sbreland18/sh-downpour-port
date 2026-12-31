@@ -283,6 +283,11 @@ namespace Native
         SetParameter(m, sound, name, [&](const Members& one) { one.Get<float>(u"FloatParam") = value; });
     }
 
+    void SetSoundWave(ScriptMachine& m, ScriptObject& sound, ScriptName name, ScriptObject* wave)
+    {
+        SetParameter(m, sound, name, [&](const Members& one) { one.Get<ScriptObject*>(u"WaveParam") = wave; });
+    }
+
     void RegisterSounds(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.AudioComponent.Play", [&state](NativeCall& call) { StartSound(call.machine, state, *call.self); }); // 8250D3D0

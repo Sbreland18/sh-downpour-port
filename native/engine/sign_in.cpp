@@ -469,12 +469,6 @@ namespace Native
 
     void RegisterSignIn(ScriptMachine& machine, EngineState& state)
     {
-        machine.Register(u"Engine.Interaction.Init", [](NativeCall& call) { // function 284
-            for (const char16_t* const kind : { u"Engine.UIInteraction", u"GFxUI.GFxInteraction", u"SHGame.PawnActionInteraction" })
-                if (Is(call.machine, *call.self, kind))
-                    throw NotWritten("Engine.Interaction.Init of something that begins with more");
-            // VERIFIED_NOOP: 82A0BD40 is only "blr"
-        });
         machine.Register(u"OurGameOnlineSubsystem.OurSignInInteraction.NotifyGameSessionEnded", [](NativeCall& call) { // 82A51BF0
             Field<ScriptDelegate>(call.machine, *call.self, u"__OnSignInKeyPressed__Delegate") = {};
         });

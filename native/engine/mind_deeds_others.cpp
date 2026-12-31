@@ -291,6 +291,8 @@ namespace Native
             }
         }
 
+        ScriptObject& UseOfPlace(ScriptMachine& m, EngineState& state, ScriptObject& offer) { return *UsePoint(m, state, offer); }
+
         ScriptObject* Offered(ScriptMachine& m, EngineState& state, const Mind& mind, ScriptObject& command, ScriptObject& offer)
         {
             const uint8_t id = Field<uint8_t>(m, offer, u"m_ID");

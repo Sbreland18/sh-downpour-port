@@ -675,6 +675,16 @@ namespace Native
 
         void RunStep(ScriptMachine& m, EngineState& state, ScriptObject& graph, ScriptObject& op, float seconds, std::vector<ScriptObject*>& go_on);
 
+        // 826E26A0: the event with which a graph begins that another one switches on
+        void EnterFromOutside(ScriptMachine& m, EngineState& state, ScriptObject& event)
+        {
+            const int32_t most = Field<int32_t>(m, event, u"MaxTriggerCount");
+            ScriptObject* const info = WorldInfo(state);
+            if (Field<bool>(m, event, u"bEnabled") && info && Field<uint8_t>(m, *info, u"NetMode") != (Field<bool>(m, event, u"bClientSideOnly") ? 1 : 3) &&
+                (most == 0 || Field<int32_t>(m, event, u"TriggerCount") < most))
+                ActivateEvent(m, state, event, nullptr, nullptr, nullptr, false, false);
+        }
+
         // The five results of comparing two numbers
         template <typename T> void FireComparison(ScriptMachine& m, ScriptObject& op, T a, T b)
         {
@@ -709,14 +719,8 @@ namespace Native
                 for (int32_t i = 0; i < inputs; i++)
                     if (HasImpulse(m, op, i))
                         for (ScriptObject* e : events)
-                            if (e == Input(m, op, i).Get<ScriptObject*>(u"LinkedOp")) // 826E26A0
-                            {
-                                const int32_t most = Field<int32_t>(m, *e, u"MaxTriggerCount");
-                                ScriptObject* info = WorldInfo(state);
-                                if (Field<bool>(m, *e, u"bEnabled") && info && Field<uint8_t>(m, *info, u"NetMode") != (Field<bool>(m, *e, u"bClientSideOnly") ? 1 : 3) &&
-                                    (most == 0 || Field<int32_t>(m, *e, u"TriggerCount") < most))
-                                    ActivateEvent(m, state, *e, nullptr, nullptr, nullptr, false, false);
-                            }
+                            if (e == Input(m, op, i).Get<ScriptObject*>(u"LinkedOp"))
+                                EnterFromOutside(m, state, *e);
                 flag(u"bActive") = false;
                 return;
             }
@@ -1053,19 +1057,38 @@ namespace Native
                     return false;
             }
             for (const char16_t* cls : { u"Engine.SeqEvent_AISeeEnemy", u"Engine.SeqEvent_GetInventory", u"Engine.SeqEvent_ParticleEvent", u"Engine.SeqEvent_ProjectileLanded", u"Engine.SeqEvent_SeeDeath",
-                                         u"Engine.SeqEvent_Used", u"GameFramework.SeqEvent_CrowdAgentReachedDestination", u"SHGame.SeqEvent_PawnDead", u"SHGame.SeqEvent_PawnKilledByStreaming",
-                                         u"SHGame.SeqEvent_PawnsDead", u"SHGame.SeqEvent_Shockwave" })
+                                         u"Engine.SeqEvent_Used", u"GameFramework.SeqEvent_CrowdAgentReachedDestination", u"SHGame.SeqEvent_Shockwave" })
                 if (Is(m, event, cls))
                     throw NotWritten("an event of level scripts with conditions of its own");
-            if (Is(m, event, u"SHGame.SeqEvent_PawnLoaded")) // 82C02C28: somebody is there, one of those that it waits for, if it names any
+            // Events about people: 82C02C28 somebody is there, 82C02A28 went with their level, 82C025E8 and 82C07770 died. They wait for some of them,
+            // if they name any. (82C02A28 would give the health to "Hitpoints Left" too, but only looks for it among what stands for an object.)
+            const bool loaded = Is(m, event, u"SHGame.SeqEvent_PawnLoaded"), dead = Is(m, event, u"SHGame.SeqEvent_PawnDead"), many = Is(m, event, u"SHGame.SeqEvent_PawnsDead");
+            if (loaded || dead || many || Is(m, event, u"SHGame.SeqEvent_PawnKilledByStreaming"))
             {
+                constexpr uint8_t kKnockedDown = 1, kAny = 2; // SHGame's EPawnStatus: the health is not all gone, or it does not matter
                 const auto person = [&](ScriptObject* o) { return o && Is(m, *o, u"Engine.Controller") ? As(m, Field<ScriptObject*>(m, *o, u"Pawn"), u"SHGame.SHPawn") : As(m, o, u"SHGame.SHPawn"); };
+                const auto named = [&](const std::u16string& name, const ScriptObject* one) {
+                    const std::vector<ScriptObject**> awaited = Objects(m, state, event, &name);
+                    return awaited.empty() || std::ranges::any_of(awaited, [&](ScriptObject** other) { return person(*other) == one; });
+                };
                 ScriptObject* const who = Field<bool>(m, event, u"bEnabled") && !test ? person(originator) : nullptr;
                 if (!who)
                     return false;
-                const std::u16string name = u"Pawn";
-                const std::vector<ScriptObject**> awaited = Objects(m, state, event, &name);
-                if (!awaited.empty() && std::ranges::none_of(awaited, [&](ScriptObject** one) { return person(*one) == who; }))
+                if (dead || many)
+                {
+                    ScriptObject* const by = person(instigator);
+                    const uint8_t wanted = Field<uint8_t>(m, event, u"m_DesiredPawnStatus");
+                    if ((many && !by) || (wanted != kAny && (wanted == kKnockedDown) != (Field<int32_t>(m, *who, u"Health") > 0)))
+                        return false;
+                    const auto kind = [&](const char16_t* list, ScriptObject& one) {
+                        const ScriptArray& kinds = Field<ScriptArray>(m, event, list);
+                        const uint8_t own = Field<uint8_t>(m, one, u"m_PawnType");
+                        return kinds.count == 0 || std::ranges::count(reinterpret_cast<const uint8_t*>(kinds.data), reinterpret_cast<const uint8_t*>(kinds.data) + kinds.count, own) > 0;
+                    };
+                    if (many ? !kind(u"m_VictimType", *who) || !kind(u"m_KillerType", *by) : !named(u"Victim", who) || !named(u"Killer", by))
+                        return false;
+                }
+                else if (!named(loaded ? u"Pawn" : u"Victim", who))
                     return false;
             }
             ScriptObject* info = WorldInfo(state);
@@ -1281,6 +1304,40 @@ namespace Native
     {
         const std::vector<int32_t> outputs{ output };
         CheckActivate(m, state, event, actor, who, false, &outputs, false);
+    }
+
+    void Steps::GraphBegins(ScriptMachine& m, EngineState& state, ScriptObject& graph)
+    {
+        constexpr std::u16string_view kLevel = u".PersistentLevel";
+        const ScriptObject* const around = Field<ScriptObject*>(m, graph, u"Outer");
+        const bool outermost = !around || around->path.ends_with(kLevel);
+        const ScriptArray& inside = Field<ScriptArray>(m, graph, u"SequenceObjects");
+        for (int32_t i = 0; i < inside.count; i++)
+        {
+            ScriptObject* const one_inside = m.Use(At(inside, i));
+            if (!one_inside)
+                throw ScriptError("an event graph with nothing in one of its places");
+            ScriptObject& event = *one_inside;
+            if (Is(m, event, u"SHGame.SeqEvent_PawnLoaded")) // function 364, 82C02D68: the first of its people that is there already
+            {
+                const std::u16string pawn = u"Pawn";
+                for (ScriptObject** const one : Objects(m, state, event, &pawn))
+                {
+                    ScriptObject* who = m.Use(*one);
+                    if (who && Is(m, *who, u"Engine.Controller"))
+                        who = m.Use(Field<ScriptObject*>(m, *who, u"Pawn"));
+                    if (who && Is(m, *who, u"SHGame.SHPawn"))
+                    {
+                        RaiseEvent(m, state, event, who, who, 1);
+                        break;
+                    }
+                }
+            }
+            if (outermost && Is(m, event, u"Engine.SeqEvent_SequenceActivated"))
+                EnterFromOutside(m, state, event);
+            if (Is(m, event, u"Engine.SeqEvent_LevelLoaded") && Outputs(m, event) > 0 && Output(m, event, 0).Get<ScriptArray>(u"Links").count > 0)
+                RaiseEvent(m, state, event, WorldInfo(state), nullptr, 0);
+        }
     }
 
     bool Steps::MayHappen(ScriptMachine& m, EngineState& state, ScriptObject& event, ScriptObject* actor, ScriptObject* who) { return CheckActivate(m, state, event, actor, who, false, nullptr, false); }

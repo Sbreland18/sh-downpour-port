@@ -19,5 +19,8 @@ namespace Native
     void WatchForReadiness(ScriptMachine& m, EngineState& state, float seconds); // 82B635B8: the game can begin some time after its levels are there
     void TickInteraction(ScriptMachine& m, EngineState& state, ScriptObject& interaction, float seconds); // function 288 of what the game's window has for the interface
     void SetDetail(ScriptMachine& m, EngineState& state, float seconds);         // 82698288: less is shown while the frames take too long
+    // What drawing a frame does to the world besides the picture (82698630, or 8251F4C0 while nothing is drawn): where each player looks from is
+    // noted, and the parts of the level come and go. For turn.draw.
+    void SeeWorld(ScriptMachine& m, EngineState& state);
     void RegisterEngineTurn(ScriptMachine& machine, EngineState& state);         // the ways to another map
 }

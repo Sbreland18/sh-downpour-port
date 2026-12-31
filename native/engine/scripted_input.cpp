@@ -14,7 +14,7 @@ namespace Native::Behaviours
     namespace
     {
         constexpr uint8_t kJustNow = 3; // Result of a rule; 0: nothing yet, others: wrong
-        constexpr const char16_t *kSpecialAnim = u"SHGameAI.SHAICommandSpecialAnim", *kAsked = u"AI_ScriptedInput";
+        constexpr const char16_t* kAsked = u"AI_ScriptedInput";
 
         float Chance(ScriptMachine& m, float low, float high) { return MulAdd(float(m.random.Next()) * (high - low), 0x1.0002p-15f, low); } // 82463C90
         float Within(float value, float least, float most) { return value < least ? least : value < most ? value : most; }
@@ -245,12 +245,7 @@ namespace Native::Behaviours
             Append(m, rules, u"m_Rules", s.Of<ScriptObject*>(u"m_SequenceRule"));
             constexpr const char16_t* kKeys[][2] = { { u"m_AliasUp", u"m_CommandUp" }, { u"m_AliasDown", u"m_CommandDown" }, { u"m_AliasLeft", u"m_CommandLeft" }, { u"m_AliasRight", u"m_CommandRight" } };
             for (const auto& [alias, command] : kKeys)
-            {
-                ScriptArray& all = Field<ScriptArray>(m, rules, u"m_CustomBinding");
-                InsertInArray(ElementOf(m, rules, u"m_CustomBinding"), all, all.count, 1);
-                const Members key = InList(m, rules, u"m_CustomBinding", all, all.count - 1);
-                key.Get<ScriptName>(u"Name") = s.Of<ScriptName>(alias), key.Get<std::u16string>(u"Command") = b.Of<std::u16string>(command);
-            }
+                b.AddKey(rules, s.Of<ScriptName>(alias), b.Of<std::u16string>(command));
             s.AskForHints(rules);
         }
         void Vibrate(const Behaviour& b, const Scripted& s) // 82CC3A28: as strongly as the places before and after in its list say
@@ -391,35 +386,6 @@ namespace Native::Behaviours
             return kGoesOn;
         }
 
-        // Two bodies do something together: a request with a command for each of them, and a command that is this request
-        struct Together
-        {
-            const Behaviour& b;
-            ScriptObject& request = MakeThought(b.m, b.state, u"SHGameAI.SHAIServiceRequestSynchronizedCommands"); // 82D03990
-
-            void Add(ScriptObject* who, ScriptObject& command) const // 82CA3DB0
-            {
-                const Members all = Inside(b.m, request, u"m_Commands");
-                ScriptArray& list = all.Get<ScriptArray>(u"m_Commands");
-                InsertInArray(all.ElementOf(u"m_Commands"), list, list.count, 1);
-                const Members one = all.InList(u"m_Commands", list.count - 1);
-                one.Get<ScriptObject*>(u"m_Target") = who;
-                Hold(b.m, CommandPlace(one.Inside(u"m_Command")), &command);
-            }
-            void Animate(ScriptObject* who, const char16_t* name) const
-            {
-                ScriptObject& command = MakeThought(b.m, b.state, kSpecialAnim);
-                Field<ScriptName>(b.m, command, u"m_AnimID") = b.m.NameFrom(name);
-                Add(who, command);
-            }
-            void Give() const // 82CB1468
-            {
-                ScriptObject& command = MakeThought(b.m, b.state, u"SHGameAI.SHAICommandRequest");
-                Field<ScriptObject*>(b.m, command, u"m_ServiceRequest") = &request, Field<uint8_t>(b.m, command, u"m_TargetType") = 1;
-                b.HoldAndGive(u"m_ActualCommand", command);
-            }
-        };
-
         void ScreamerOn(const Behaviour& b) // 82CBCE98
         {
             ScriptMachine& m = b.m;
@@ -454,7 +420,7 @@ namespace Native::Behaviours
                     Field<int32_t>(m, command, u"m_Phase") = phase;
                     both.Add(who, command);
                 }
-                both.Give();
+                both.Give(u"m_ActualCommand");
             }
             std::vector<ScriptObject*> hurts;
             const ScriptArray& others = Field<ScriptArray>(m, input, u"m_OtherRequests");
@@ -473,7 +439,7 @@ namespace Native::Behaviours
                 const Together both{ b };
                 both.Animate(enemy, enemys), both.Animate(me, mine);
                 b.Of<bool>(u"m_CombatEnded") = true;
-                both.Give();
+                both.Give(u"m_ActualCommand");
                 b.Ask(b.NewRules(Behaviour::kAsBefore));
             };
             if (!(float(sum) / of_state(u"m_HealthMax") * 100.0f < of_state(u"m_HealthPercentage")))

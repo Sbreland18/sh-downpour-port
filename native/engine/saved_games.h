@@ -49,6 +49,8 @@ namespace Native
     // 82A03838: the values of an object by name, as far up as Core.Object
     void WriteVariables(ScriptMachine& m, ScriptObject& object, SaveWriter& out);
     std::u16string PackageOf(ScriptMachine& m, const ScriptObject* o); // the name of what is around it and all else
+    // Function 1312 of a person, 82C1C2A0: that of the level that they stand on, or of what holds them; empty if there is nothing under them
+    std::u16string PackageUnder(ScriptMachine& m, EngineState& state, ScriptObject& person);
     std::u16string PackageOfThing(ScriptMachine& m, EngineState& state, ScriptObject& thing, ScriptObject& container); // function 316 of the kind of container
 
     ScriptObject* LoadingService(ScriptMachine& m, EngineState& state); // 82B9ECC8: who brings people who wait to appear

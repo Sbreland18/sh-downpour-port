@@ -137,7 +137,7 @@ namespace
         cls("LensFlare", root, "FlarePart: SourceElement list-FlarePart: Reflections real: OuterCone InnerCone ConeFudgeFactor Radius flag: bUseFixedRelativeBoundingBox Room: FixedRelativeBoundingBox"),
             cls("LensFlareComponent", shape, "one: Template flag: bAutoActivate bIsActive real: OuterCone InnerCone ConeFudgeFactor Radius list-ShownPart: Materials");
         With(m, build, words, "InterpActor", actor, "one: StaticMeshComponent LightEnvironment", { Task{ "SetShadowParentOnAllAttachedComponents", "", "" } });
-        cls("FogVolumeDensityInfo", actor, "one: AutomaticMeshComponent"), cls("FogVolumeConstantDensityComponent", component, "one: Owner things: FogVolumeActors flag: bEnabled bAttached bNeedsReattach bNeedsUpdateTransform whole: Scene byte: TickGroup");
+        cls("FogVolumeDensityInfo", actor, "one: AutomaticMeshComponent"), cls("FogVolumeConstantDensityComponent", cls("FogVolumeDensityComponent", component, "one: Owner FogMaterial DefaultFogVolumeMaterial LinearColor: SimpleLightColor things: FogVolumeActors flag: bEnabled bAttached bNeedsReattach bNeedsUpdateTransform whole: Scene byte: TickGroup"), "");
         words.Structure("Colour", "real: R G B A"), cls("DynamicLightEnvironmentComponent", cls("LightEnvironmentComponent", root, "things: AffectedComponents one: Owner flag: bEnabled bAttached bNeedsReattach bNeedsUpdateTransform whole: Scene byte: TickGroup"),
             "flag: bDynamic bRequiresNonLatentUpdates bSynthesizeSHLight bCastShadows bCompositeShadowsFromDynamicLights bSynthesizeDirectionalLight bForceAllowLightEnvSphericalHarmonicLights byte: LightShadowMode whole: ShadowFadeResolution "
             "Colour: AmbientGlow MaxModulatedShadowColor AmbientShadowColor "
@@ -413,7 +413,7 @@ namespace
         const int32_t part = cls("ActionPoint2Component", anything, "one: m_Owner whole: m_Index");
         for (const char* one : { "Use", "UseItem", "CustomAction", "HideSpot", "Trajectory", "Examine" })
             cls((std::string("ActionPoint2Component_") + one).c_str(), part, "");
-        words.Structure("Settings", "byte: m_Event whole: m_CompIndex"), cls("SeqEvent_ActionPoint2", m.Import("Engine", "SequenceEvent"), "Settings: m_Settings");
+        words.Structure("Settings", "byte: m_Event whole: m_CompIndex"), cls("SeqEvent_ActionPoint2", m.Import("Engine", "SequenceEvent"), "Settings: m_Settings"), cls("SeqEvent_ActionPoint", m.Import("Engine", "SequenceEvent"), "byte: m_Event"), cls("OfferInteractionHidespot", m.Import("Engine", "Object"), "");
         cls("SHSkeletalMeshActor", m.Import("Engine", "SkeletalMeshActor"), "one: AnimTree AnimSeqNode name: IdleAnimName"), cls("PlayerSkeletalMeshActor", m.Import("Engine", "SkeletalMeshActor"), "one: LightEnvironment flag: bUserEvironmentSettings");
         cls("AnimStateTrajectory", away, "real: BalanceChangeMinTime BalanceChangeMaxTime FallTimeout ExpCoef BalanceDeltaSpeedMinScale BalanceDeltaSpeedMaxScale InputMoveThreshold ForwardSpeed BackwardSpeed Balance BalanceDeltaSpeed BalanceChangeTimer FallDownTimer EnterPointTime2Go PreviousCylinderHeight "
                                          "PreviousCylinderRadius byte: InternalState one: TrajectoryTreeNode Base Vector: BasePointOnTrajectory PointOnTrajectory EnterPointLocationDelta Rotator: EnterPointRotationDelta things: AnimSets flag: bDisableLeftHandIK bDisableItemAdditiveAnim");

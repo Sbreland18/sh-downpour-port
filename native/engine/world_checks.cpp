@@ -922,7 +922,7 @@ namespace Native
                 return MadeOf(m, hit.material);
             if (hit.component && Is(m, *hit.component, u"Engine.MeshComponent"))
             {
-                if (ShapeOf(m, *hit.component) != Shape::Mesh)
+                if (!Is(m, *hit.component, u"Engine.StaticMeshComponent")) // functions 512 and 632 are 82745830 and 82745858 for all kinds of these
                     throw NotWritten("what a special mesh is made of");
                 if (const MeshShape* shape = MeshOf(m, state, *hit.component))
                     for (int32_t i = 0; i < int32_t(shape->parts.size()); i++)
@@ -1044,11 +1044,11 @@ namespace Native
         }
     }
 
-    bool Sees(ScriptMachine& m, EngineState& state, ScriptObject& who, const Vector& from, ScriptObject& what, const Vector& place, uint32_t flags)
+    bool Sees(ScriptMachine& m, EngineState& state, ScriptObject& who, const Vector& from, ScriptObject* what, const Vector& place, uint32_t flags)
     {
         for (const LineHit& hit : WorldHits(m, state, &who, from, place, {}, flags))
         {
-            if (hit.actor == &what)
+            if (hit.actor == what)
                 return true;
             if (hit.actor && Field<bool>(m, *hit.actor, u"bBlockActors"))
                 return false;
@@ -1400,6 +1400,11 @@ namespace Native
 
     void RegisterWorldChecks(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"Engine.FracturedStaticMeshComponent.GetFracturedMeshPhysMaterial", [&state](NativeCall& call) { // 825696C8, 825BB330
+            LineHit hit;
+            hit.component = call.self;
+            call.Return(PhysMaterial(call.machine, state, hit));
+        });
         machine.Register(u"Engine.Actor.Trace", [&state](NativeCall& call) { // 826BF740
             ScriptMachine& m = call.machine;
             ScriptObject& self = *call.self;

@@ -1,7 +1,11 @@
 #include "ai_orders.h"
 #include "ai_commands.h"
+#include "offers.h"
+#include "ordered_commands.h"
 #include "sequences.h"
 #include "thinking.h"
+
+#include <algorithm>
 
 namespace Native
 {
@@ -63,13 +67,13 @@ namespace Native
                 {
                     ScriptObject& service = *At(all, i);
                     if (Is(m, service, u"SHGameAI.SHAIServiceInput")) // 82CE1D80
-                        return AppendNew(m, service, Is(m, request, u"SHGame.SHAIServiceRequestInput") ? u"m_InputRequests" : u"m_OtherRequests", &request);
+                        return Append(m, service, Is(m, request, u"SHGame.SHAIServiceRequestInput") ? u"m_InputRequests" : u"m_OtherRequests", &request);
                     if (Is(m, service, u"SHGameAI.SHAIServiceMemoryBase")) // 82CF5C20
-                        return AppendNew(m, service, u"m_NewRequests", &request);
+                        return Append(m, service, u"m_NewRequests", &request);
                     if (Is(m, service, u"SHGameAI.SHAIServiceState")) // 82D11258
                     {
                         if (!Is(m, request, u"SHGameAI.SHAIServiceRequestScriptedInput") && !Is(m, request, u"SHGameAI.SHAIServiceRequestScriptedInputBlend"))
-                            return AppendNew(m, service, u"m_NewRequests", &request);
+                            return Append(m, service, u"m_NewRequests", &request);
                         ScriptObject*& next = Field<ScriptObject*>(m, service, u"m_ScriptedInputNew");
                         if (next)
                             Field<uint8_t>(m, *next, u"m_Status") = kFailed;
@@ -99,8 +103,8 @@ namespace Native
         {
             if (ScriptObject* const brain = m.Use(Field<ScriptObject*>(m, controller, u"m_BrainWrapper")))
                 return PassOn(m, *brain, request);
-            if (Is(m, request, u"SHGameAI.AIServiceRequestScriptControlCommand") && Inside(m, request, u"m_ScriptCommand").Get<ScriptObject*>(u"m_AICommand"))
-                throw NotWritten("a command that is given up");
+            if (Is(m, request, u"SHGameAI.AIServiceRequestScriptControlCommand"))
+                GiveUp(m, CommandPlace(Inside(m, request, u"m_ScriptCommand")));
             Field<uint8_t>(m, request, u"m_Status") = kFailed;
         }
 
@@ -115,8 +119,9 @@ namespace Native
         }
 
         // 82D0ABD0: the places that a step names; none if it names none
-        ScriptObject* PointsOf(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        ScriptObject* PointsOf(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject* person)
         {
+            constexpr uint8_t kUsePoint = 1, kOwnAction = 21; // of SHInteractionInterface.E_InteractionID
             const ScriptArray& points = Field<ScriptArray>(m, op, u"m_Points");
             if (points.count <= 0)
                 return nullptr;
@@ -124,8 +129,13 @@ namespace Native
             for (int32_t i = 0; i < points.count; i++)
             {
                 ScriptObject* point = As(m, At(points, i), u"Engine.Actor");
-                if (point && m.Program().Implements(m.Use(point)->type->id, m.Program().Find(u"SHGame.SHInteractionInterface")))
-                    throw NotWritten("a place where a character does something");
+                if (const uint8_t way = !point || !CanBeUsed(m, *point) ? 0 : MayOffer(m, *point, kOwnAction, person) ? kOwnAction : MayOffer(m, *point, kUsePoint, person) ? kUsePoint : 0) // a place where a character does something
+                {
+                    ScriptObject* const agent = &AgentFor(m, state, point, way, As(m, AgentOf(m, state, person), u"SHGameAI.AIAgentPawn"));
+                    if (std::find(agents.begin(), agents.end(), agent) == agents.end())
+                        agents.push_back(agent);
+                    continue;
+                }
                 agents.push_back(As(m, AgentOf(m, state, point), u"SHGameAI.AIAgentActor"));
             }
             ScriptObject& list = MakeThought(m, state, u"SHGameAI.UtilArrayOfAgents");
@@ -229,7 +239,7 @@ namespace Native
                 const size_t use = is(u"SHGameAI.ScriptControl_SetPatrolPoints") ? 0 : is(u"SHGameAI.ScriptControl_SetLeavePoints") ? 1 : Field<uint8_t>(m, op, u"m_PointsFunction");
                 if (use >= std::size(kUses))
                     return nullptr;
-                ScriptObject* points = PointsOf(m, state, op);
+                ScriptObject* points = PointsOf(m, state, op, person);
                 return &Remembered(m, state, m.NameFrom(kUses[use]), points);
             }
             if (is(u"SHGameAI.ScriptControl_SetState")) // 82CDDEB8
@@ -253,6 +263,8 @@ namespace Native
                 return Abilities(m, state, op, person, kMiner);
             if (is(u"SHGameAI.ScriptControl_SetGeneralAbilities")) // 82D0AF08
                 return Abilities(m, state, op, person, kGeneral);
+            if (is(u"SHGameAI.ScriptControlCommand"))
+                return OrderedCommand(m, state, op, person);
             Missing(m, op);
         }
     }
@@ -291,6 +303,19 @@ namespace Native
 
     ScriptObject& MakeThought(ScriptMachine& m, EngineState& state, const char16_t* cls) { return Make(m, state, m.Program().Find(cls), nullptr); }
     ScriptObject& MakeThoughtLike(ScriptMachine& m, EngineState& state, ScriptObject& pattern) { return Make(m, state, m.Use(&pattern)->type->id, &pattern); }
+
+    ScriptObject& AgentFor(ScriptMachine& m, EngineState& state, ScriptObject* what, uint8_t id, ScriptObject* user)
+    {
+        constexpr uint8_t kCustomAction = 21;
+        const bool own = id == kCustomAction;
+        ScriptObject& made = MakeThought(m, state, own ? u"SHGameAI.AIAgentInteractCustomAction" : u"SHGameAI.AIAgentInteract");
+        Field<ScriptObject*>(m, made, u"m_WrappedObject") = what; // 82CBAAB8
+        Field<uint8_t>(m, made, u"m_InteractionId") = id;
+        if (own)
+            if (Field<ScriptObject*>(m, made, u"m_User") = user; IsThere(m, made)) // 82CBACA0. The other kind has nothing to look up.
+                TickAgent(m, state, made, *m.Use(state.thoughts));
+        return made;
+    }
 
     ScriptObject* AgentOf(ScriptMachine& m, EngineState& state, ScriptObject* of)
     {

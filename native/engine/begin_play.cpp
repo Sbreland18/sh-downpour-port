@@ -10,6 +10,7 @@
 #include "game_begins.h"
 #include "graded_sounds.h"
 #include "level_steps.h"
+#include "marks.h"
 #include "menu_water.h"
 #include "newcomers.h"
 #include "pickup_places.h"
@@ -341,10 +342,12 @@ namespace Native
 
     void BeforePlay(ScriptMachine& m, EngineState& state, ScriptObject& actor)
     {
-        if (IsAny(m, actor, { u"GameFramework.GameCrowdAgent", u"SHGame.SHDecalManager", u"SHGame.SHPawn" }))
+        if (IsAny(m, actor, { u"GameFramework.GameCrowdAgent", u"SHGame.SHPawn" }))
             throw NotWritten("a special actor of a level before play begins");
         if (Is(m, actor, u"Engine.GameInfo"))
             return BeforeGame(m, state, actor);
+        if (Is(m, actor, u"SHGame.SHDecalManager"))
+            return PrepareMarks(m, actor);
         BeforeAnyPlay(m, state, actor);
         if (Is(m, actor, u"SHGame.SHPostAsyncTicker"))
             BeginMeetings(m, state);

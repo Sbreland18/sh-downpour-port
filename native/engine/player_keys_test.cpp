@@ -320,7 +320,7 @@ namespace
         Expect(t.run(u"Fire").empty() && !t.key(u"A"), "or is not heard"), t.in<bool>(t.input, u"bIgnoreInput") = false, t.key(u"A", KeyEvent::Released), t.now();
         t.bind(t.input, u"Fire", u"Stop");
         Expect(t.throws([&] { t.run(u"KeyBinding A"); }, "bound") && t.throws([&] { t.run(u"Fired"); t.run(u"cmd_Fire"); t.run(u"Fires"); t.bind(t.input, u"Fires", u"x"); t.run(u"Fires"); }, "bound"), "keys of the engine's own kind are not written"), t.empty(t.input, u"Bindings"), t.now();
-        Expect(t.throws([&] { t.run(u"CancelMatinee"); }, "film"), "nor is leaving out a film");
+        Expect(t.run(u"CancelMatinee 2").empty(), "without a film there is nothing to leave out");
     }
 
     void Keys(Test& t)

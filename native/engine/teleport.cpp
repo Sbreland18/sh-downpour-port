@@ -51,32 +51,6 @@ namespace Native
                     what(*c);
         }
 
-        // Function 732 of a character's mesh: 82BAE7C8
-        void MeshTeleported(ScriptMachine& m, ScriptObject& mesh, const Vector& by, bool stops)
-        {
-            Field<bool>(m, mesh, u"bIsTeleport") = true;
-            Field<float>(m, mesh, u"TargetMeshZLocation") = by.z + Field<float>(m, mesh, u"TargetMeshZLocation");
-            Field<float>(m, mesh, u"MeshZLocation") = by.z + Field<float>(m, mesh, u"MeshZLocation");
-            Vector& before = Field<Vector>(m, mesh, u"PreviousPawnLocation");
-            before = before + by;
-            // The stages of its animations, each inside the one before
-            ScriptObject* tree = As(m, Field<ScriptObject*>(m, mesh, u"Animations"), u"OurGameAnim.CustomAnimTree");
-            const auto child = [&](ScriptObject& node, bool last) -> ScriptObject* {
-                const ScriptArray& all = Field<ScriptArray>(m, node, u"Children");
-                return all.count ? As(m, InList(m, node, u"Children", all, last ? all.count - 1 : 0).Get<ScriptObject*>(u"Anim"), u"OurGameAnim.AnimStageNode") : nullptr;
-            };
-            for (ScriptObject* stage = tree ? child(*tree, false) : nullptr; stage; stage = child(*stage, true))
-            {
-                ScriptObject* now = Field<ScriptObject*>(m, *stage, u"m_TransitionState");
-                if (!now)
-                    now = Field<ScriptObject*>(m, *stage, u"m_ActiveState");
-                if (now && Is(m, *now, u"SHGame.AnimStateTrajectory"))
-                    throw NotWritten("teleporting someone in the middle of an action");
-                if (now && Is(m, *now, u"SHGame.AnimStateActionPoint"))
-                    Persons::TeleportActionPoint(m, *now, stops);
-            }
-        }
-
         // 82C0ECE8: what has to know that an actor was somewhere else, and the same for what stands on it
         void Tell(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& by, const Rotator& turn, bool halt, bool stops)
         {
@@ -162,6 +136,31 @@ namespace Native
             }
         }
         Tell(m, state, actor, by, turn, halt, stops);
+    }
+
+    void MeshTeleported(ScriptMachine& m, ScriptObject& mesh, const Vector& by, bool stops)
+    {
+        Field<bool>(m, mesh, u"bIsTeleport") = true;
+        Field<float>(m, mesh, u"TargetMeshZLocation") = by.z + Field<float>(m, mesh, u"TargetMeshZLocation");
+        Field<float>(m, mesh, u"MeshZLocation") = by.z + Field<float>(m, mesh, u"MeshZLocation");
+        Vector& before = Field<Vector>(m, mesh, u"PreviousPawnLocation");
+        before = before + by;
+        // The stages of its animations, each inside the one before
+        ScriptObject* tree = As(m, Field<ScriptObject*>(m, mesh, u"Animations"), u"OurGameAnim.CustomAnimTree");
+        const auto child = [&](ScriptObject& node, bool last) -> ScriptObject* {
+            const ScriptArray& all = Field<ScriptArray>(m, node, u"Children");
+            return all.count ? As(m, InList(m, node, u"Children", all, last ? all.count - 1 : 0).Get<ScriptObject*>(u"Anim"), u"OurGameAnim.AnimStageNode") : nullptr;
+        };
+        for (ScriptObject* stage = tree ? child(*tree, false) : nullptr; stage; stage = child(*stage, true))
+        {
+            ScriptObject* now = Field<ScriptObject*>(m, *stage, u"m_TransitionState");
+            if (!now)
+                now = Field<ScriptObject*>(m, *stage, u"m_ActiveState");
+            if (now && Is(m, *now, u"SHGame.AnimStateTrajectory"))
+                throw NotWritten("teleporting someone in the middle of an action");
+            if (now && Is(m, *now, u"SHGame.AnimStateActionPoint"))
+                Persons::TeleportActionPoint(m, *now, stops);
+        }
     }
 
     Vector OnGround(ScriptMachine& m, EngineState& state, ScriptObject& person, const Vector& place, float down)

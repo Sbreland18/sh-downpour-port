@@ -2,6 +2,7 @@
 
 #include "interface_films.h"
 #include "level_steps.h"
+#include "notices.h"
 #include "sequences.h"
 
 #include <array>
@@ -233,6 +234,11 @@ namespace Native
     void RegisterScreenTexts(ScriptMachine& machine, EngineState& state)
     {
         using C = NativeCall;
+        machine.Register(u"SHGame.SeqAct_OnScreenText.Translate", [&state](C& call) { // 82B5C3D0, function 448: 82AE5A58
+            const int32_t which = call.Get<int32_t>(0);
+            const ScriptArray& all = Field<ScriptArray>(call.machine, *call.self, u"TextIDs");
+            call.Return(which < 1 || which > all.count ? u"!" + WideText(std::to_string(which)) + u"!Invalid Index!" : TextOf(call.machine, state, reinterpret_cast<const ScriptName*>(all.data)[which - 1]));
+        });
         const auto manager = [&](const char16_t* name, auto body) { machine.Register(std::u16string(u"SHGame.OnScreenTextManager.") + name, [&state, body](C& call) { body(call, call.machine, state, *call.self); }); };
         manager(u"CreateOnScreenText", [](C& call, ScriptMachine& m, EngineState& s, ScriptObject& self) { // 82AEDBB8
             AddText(m, s, self, call.Get<ScriptName>(0), Existing(m, call.Get<ScriptObject*>(1), "a text over the screen without an effect"), call.Get<bool>(2));

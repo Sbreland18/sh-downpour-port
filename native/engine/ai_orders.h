@@ -11,6 +11,8 @@ namespace Native
     ScriptObject& MakeThought(ScriptMachine& m, EngineState& state, const char16_t* cls);
     ScriptObject& MakeThoughtLike(ScriptMachine& m, EngineState& state, ScriptObject& pattern); // with the values of another one
 
+    // 82B126A8: what the artificial intelligence calls one way to use something
+    ScriptObject& AgentFor(ScriptMachine& m, EngineState& state, ScriptObject* what, uint8_t id, ScriptObject* user);
     // What the artificial intelligence knows an object by. 82B12628
     ScriptObject* AgentOf(ScriptMachine& m, EngineState& state, ScriptObject* of);
 

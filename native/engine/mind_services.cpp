@@ -17,6 +17,7 @@
 #include "reach.h"
 #include "sequences.h"
 #include "thinking.h"
+#include "ways.h"
 #include "world_checks.h"
 
 #include <algorithm>
@@ -816,22 +817,13 @@ namespace Native
 
         // ---- Ways (SHGameAI.SHAIServiceNavigation) ----
 
-        // 82CFA7A0
-        void FindWay(ScriptMachine& m, ScriptObject& request)
-        {
-            if (!Is(m, request, u"SHGameAI.AIRequestPath"))
-                Status(m, request) = kFailed;
-            else if (!Field<bool>(m, request, u"m_Suspended"))
-                throw NotWritten("a character looks for a way");
-        }
-
         // 82CFA380
-        void FindWays(ScriptMachine& m, ScriptObject& service)
+        void FindWays(ScriptMachine& m, EngineState& state, ScriptObject& service)
         {
             const ScriptArray& all = Field<ScriptArray>(m, service, u"m_Requests");
             for (int32_t i = 0; i < all.count; i++)
                 if (ScriptObject& request = The(m, At(all, i)); Status(m, request) == kWaiting)
-                    FindWay(m, request);
+                    FindWay(m, state, service, request);
             ForgetAnswered(m, service, u"m_Requests");
         }
 
@@ -901,12 +893,12 @@ namespace Native
         if (is(u"SHGameAI.SHAIServiceExternalCommunication"))
             return late ? TellOthers(m, state, service) : void(), true;
         if (is(u"SHGameAI.SHAIServiceNavigation"))
-            return late ? TakeWays(m, state, service) : FindWays(m, service), true;
+            return late ? TakeWays(m, state, service) : FindWays(m, state, service), true;
         if (is(u"SHGameAI.SHAIServiceState"))
             return late ? MoveBody(m, state, service) : LookAtBody(m, state, service), true;
         if (is(u"SHGameAI.SHAIServiceInput"))
             return late ? AnswerInput(m, state, service) : LookAtInput(m, service), true;
-        if (is(u"SHGameAI.SHAIServiceResourcesPlayer"))
+        if (Is(m, service, u"SHGameAI.SHAIServiceResources"))
             return TickResources(m, state, service, late), true;
         if (is(u"SHGameAI.SHAIServicePathFollowingSteering2"))
             return late ? FollowPath(m, state, service) : void(), true;

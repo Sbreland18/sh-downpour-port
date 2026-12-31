@@ -16,6 +16,32 @@
 
 namespace Native::Behaviours
 {
+    float Combined(uint8_t how, float x, float y) // 82D05168
+    {
+        enum Operation : uint8_t { kLess, kMore, kSum, kProduct, kSumOfReal, kProductOfReal }; // m_OperationOnShaderModificators
+        constexpr float kNone = -1.0f;
+        switch (how)
+        {
+        case kLess: return x - y >= 0.0f ? y : x;
+        case kMore: return x - y >= 0.0f ? x : y;
+        case kSum: return x + y;
+        case kProduct: return x * y;
+        case kSumOfReal: return x < 0.0f || y < 0.0f ? kNone : x + y;
+        case kProductOfReal: return x < 0.0f || y < 0.0f ? kNone : x * y;
+        }
+        return x;
+    }
+
+    int32_t DrawnNumber(ScriptMachine& m, const Members& chance) // 82AB25F8
+    {
+        int32_t& value = chance.Get<int32_t>(u"m_TossedValue");
+        if (chance.Get<bool>(u"m_TossOnce") && chance.Get<bool>(u"m_Tossed"))
+            return value;
+        const int32_t least = chance.Get<int32_t>(u"m_MinValue"), count = chance.Get<int32_t>(u"m_MaxValue") - least + 1;
+        chance.Get<bool>(u"m_Tossed") = true;
+        return value = least + (count > 0 ? int32_t(float(m.random.Next()) * float(count) * 0x1p-15f) : 0); // 82343E20
+    }
+
     namespace
     {
         // 82D114C8: how much of a damage arrives. The game has numbers for each difficulty
@@ -71,15 +97,6 @@ namespace Native::Behaviours
                 if (ScriptObject* const one = b.m.Use(At(ignored, i)); one && b.m.Program().IsA(b.m.Use(const_cast<ScriptObject*>(type))->stored, one->stored))
                     return true;
             return false;
-        }
-        int32_t Drawn(ScriptMachine& m, const Members& chance) // 82AB25F8, SRandomIntValue
-        {
-            int32_t& value = chance.Get<int32_t>(u"m_TossedValue");
-            if (chance.Get<bool>(u"m_TossOnce") && chance.Get<bool>(u"m_Tossed"))
-                return value;
-            const int32_t least = chance.Get<int32_t>(u"m_MinValue"), count = chance.Get<int32_t>(u"m_MaxValue") - least + 1;
-            chance.Get<bool>(u"m_Tossed") = true;
-            return value = least + (count > 0 ? int32_t(float(m.random.Next()) * float(count) * 0x1p-15f) : 0); // 82343E20
         }
         bool IsCurve(const Members& curve) // 82C770A8: its points are in order, and of two at one place only one counts
         {
@@ -159,7 +176,7 @@ namespace Native::Behaviours
                 if (const float least = b.Of<float>(u"m_MinimalHealthPercentage"); least > health)
                     health = least;
                 const float before = attacks;
-                const int32_t left = WholeNumber(float(Drawn(m, Inside(m, b.self, u"m_NumberOfFinishAttacksForKill"))) - before);
+                const int32_t left = WholeNumber(float(DrawnNumber(m, Inside(m, b.self, u"m_NumberOfFinishAttacksForKill"))) - before);
                 if (left == 1)
                     KeepInMind(m, b.state, b.mind.Memory(), m.NameFrom(u"AI_OneMoreHitToFinish"), Field<ScriptObject*>(m, now, u"m_Me"));
                 const uint8_t change = ChangeOf(b, now, left, health);
@@ -248,21 +265,6 @@ namespace Native::Behaviours
                 b.BeginAll(list);
             return kGoesOn;
         }
-        float Together(uint8_t how, float x, float y) // 82D05168
-        {
-            enum Operation : uint8_t { kLess, kMore, kSum, kProduct, kSumOfReal, kProductOfReal }; // m_OperationOnShaderModificators
-            constexpr float kNone = -1.0f;
-            switch (how)
-            {
-            case kLess: return x - y >= 0.0f ? y : x;
-            case kMore: return x - y >= 0.0f ? x : y;
-            case kSum: return x + y;
-            case kProduct: return x * y;
-            case kSumOfReal: return x < 0.0f || y < 0.0f ? kNone : x + y;
-            case kProductOfReal: return x < 0.0f || y < 0.0f ? kNone : x * y;
-            }
-            return x;
-        }
         void DrainLife(const Behaviour& b, ScriptObject& now, ScriptObject& shade)
         {
             constexpr uint8_t kDies = 4; // m_DamageModification
@@ -328,7 +330,7 @@ namespace Native::Behaviours
             const float near_by = ConvertedBy(b, u"m_FunctionAppliedOnDistance", distance), healthy = ConvertedBy(b, u"m_FunctionAppliedOnHealthPercentage", Field<float>(m, now, u"m_HealthPercentage"));
             ScriptObject& looks = MakeThought(m, b.state, u"SHGameAI.SHAICommandShaderValue"); // 82CB0478
             Field<ScriptName>(m, looks, u"m_ID") = m.NameFrom(u"ShadeCloseToMe");
-            Field<float>(m, looks, u"m_FloatValue1") = Together(b.Of<uint8_t>(u"m_OperationOnShaderModificators"), near_by, healthy);
+            Field<float>(m, looks, u"m_FloatValue1") = Combined(b.Of<uint8_t>(u"m_OperationOnShaderModificators"), near_by, healthy);
             Field<bool>(m, looks, u"m_BoolValue1") = b.Of<bool>(u"m_Killed");
             b.Give(looks);
             const float speed = ConvertedBy(b, u"m_FunctionAppliedOnDistanceForGameSpeed", distance);

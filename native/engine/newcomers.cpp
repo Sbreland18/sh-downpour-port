@@ -1,5 +1,6 @@
 #include "newcomers.h"
 
+#include "controller_turn.h"
 #include "ai_orders.h"
 #include "animation_stages.h"
 #include "animation_trees.h"
@@ -34,6 +35,14 @@
 namespace Native
 {
     using namespace Steps;
+
+    ScriptObject* LoaderOf(ScriptMachine& m, EngineState& state) // 82B9ECC8
+    {
+        for (ScriptObject* const one : state.subsystems)
+            if (As(m, one, u"SHGame.LoadingSubsystem"))
+                return one;
+        return nullptr;
+    }
 
     namespace
     {
@@ -193,7 +202,6 @@ namespace Native
         // SHPawn.OnUnpossess, 82C1AAC0: and by nobody any more
         void Unpossessed(ScriptMachine& m, EngineState& state, ScriptObject& person)
         {
-            constexpr uint8_t kMonster = 1;
             constexpr int32_t kOver = 4; // of an action
             const auto clear = [&](const char16_t* list) { ResizeArray(ElementOf(m, person, list), Field<ScriptArray>(m, person, list), 0); };
             const ScriptArray& actions = Field<ScriptArray>(m, person, u"m_ActiveActions");
@@ -204,27 +212,8 @@ namespace Native
                     throw ScriptError("somebody who does nothing at all");
             clear(u"m_ActiveActions");
             ScriptObject* const controller = m.Use(Field<ScriptObject*>(m, person, u"Controller"));
-            bool& ready = Field<bool>(m, person, u"m_ReadyToDestroy");
-            if (controller && !Field<bool>(m, *controller, u"bIsPlayer") && !ready) // function 364, 8267D490
-            {
-                ready = true;
-                if (Field<uint8_t>(m, person, u"m_SuperType") == kMonster && Field<int32_t>(m, person, u"Health") > 0 && !HasPawnState(m, person, 12) && !HasPawnState(m, person, 11))
-                    CountPerson(m, state, person, u"enemy.escaped.*", 1, 1);
-                ScriptObject* const thinker = TakesOrders(m, controller);
-                if (ScriptObject* const mind = thinker ? m.Use(Field<ScriptObject*>(m, *thinker, u"m_BrainWrapper")) : nullptr)
-                {
-                    // Its thoughts are told, have one more turn, and end
-                    ScriptObject* const agent = As(m, AgentOf(m, state, &person), u"SHGameAI.AIAgentPawn");
-                    ScriptObject& off = MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlSetAI"); // 82B128C8
-                    Field<ScriptObject*>(m, off, u"m_AffectedPawn") = agent, Field<bool>(m, off, u"m_Value") = false;
-                    PassToService(m, *mind, off);
-                    TickMind(m, state, *mind);
-                    if (uint8_t& life = Field<uint8_t>(m, *mind, u"m_Status"); life == 2 || life == 3) // 82A75F48
-                        EndMind(m, state, *mind);
-                    else if (life != 0)
-                        life = 4;
-                }
-            }
+            if (controller && !Field<bool>(m, *controller, u"bIsPlayer") && !Field<bool>(m, person, u"m_ReadyToDestroy")) // function 364, 8267D490
+                DropMind(m, state, person);
             const auto strike_off = [&](const char16_t* list) {
                 if (!state.entities)
                     return;
@@ -261,42 +250,12 @@ namespace Native
         // Controller.SetFocalPoint, 8259A8F0 and 8249D718: a place, also as the actor sees it that it moves with
         void LookAt(ScriptMachine& m, ScriptObject& controller, const Vector& to, bool with_base)
         {
-            constexpr float kNothing = 0x1.a36e2ep-14f;
             const Members place = Inside(m, controller, u"FocalPosition");
             ScriptObject* const person = Field<ScriptObject*>(m, controller, u"Pawn");
-            ScriptObject*& base = place.Get<ScriptObject*>(u"Base");
-            base = with_base && person ? Field<ScriptObject*>(m, *m.Use(person), u"Base") : nullptr;
-            const auto none = [](float v) { return std::fabs(v) < kNothing; };
-            if (none(to.x) && none(to.y) && none(to.z))
-            {
-                base = nullptr;
-                place.Get<Vector>(u"Position") = {};
-                return;
-            }
-            if (base && Field<bool>(m, *m.Use(base), u"bStatic"))
-                base = nullptr;
-            if (!base)
-            {
-                place.Get<Vector>(u"Position") = to;
-                return;
-            }
-            const Vector at = Field<Vector>(m, *base, u"Location");
-            const Rotator turn = Field<Rotator>(m, *base, u"Rotation");
-            const Matrix axes = Matrix::FromRotationAndOrigin(turn, {});
-            const float x = to.x - at.x - axes.m[3][0], y = to.y - at.y - axes.m[3][1], z = to.z - at.z - axes.m[3][2];
-            const auto along = [&](size_t i) { return MulAdd(axes.m[i][0], x, MulAdd(axes.m[i][2], z, axes.m[i][1] * y)); };
-            place.Get<Vector>(u"Position") = { along(0), along(1), along(2) };
-            place.Get<Vector>(u"CachedBaseLocation") = at, place.Get<Rotator>(u"CachedBaseRotation") = turn;
-            place.Get<Vector>(u"CachedTransPosition") = to;
+            ScriptObject* const base = with_base && person ? Field<ScriptObject*>(m, *m.Use(person), u"Base") : nullptr;
+            SetBasedPlace(m, place, base, to);
         }
 
-        ScriptObject* LoaderOf(ScriptMachine& m, EngineState& state) // 82B9ECC8
-        {
-            for (ScriptObject* const one : state.subsystems)
-                if (As(m, one, u"SHGame.LoadingSubsystem"))
-                    return one;
-            return nullptr;
-        }
 
         bool Wants(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject& like) // the middle of 82C724C8: somebody comes
         {
@@ -383,12 +342,41 @@ namespace Native
         reinterpret_cast<std::u16string*>(names.data)[names.count - 1] = PathOf(m, &person);
     }
 
+    void SayThatLost(ScriptMachine& m, EngineState& state, ScriptObject& person)
+    {
+        const std::vector<ScriptObject*> events = AllInside(m, state.levels.empty() || state.levels[0].graphs.empty() ? nullptr : state.levels[0].graphs[0], u"SHGame.SeqEvent_PawnKilledByStreaming"); // 82C1FE50
+        for (size_t i = events.size(); i-- > 0;)
+            RaiseEvent(m, state, *events[i], &person, nullptr, 0);
+    }
+
     void SayThatThere(ScriptMachine& m, EngineState& state, ScriptObject& person, int32_t output)
     {
         const Level& main = state.levels.at(0);
         const std::vector<ScriptObject*> waiting = AllInside(m, main.graphs.empty() ? nullptr : main.graphs[0], u"SHGame.SeqEvent_PawnLoaded");
         for (size_t i = waiting.size(); i-- > 0;)
             RaiseEvent(m, state, *waiting[i], &person, &person, output);
+    }
+
+    void DropMind(ScriptMachine& m, EngineState& state, ScriptObject& person)
+    {
+        constexpr uint8_t kMonster = 1; // SHTypes.EPawnSuperType
+        Field<bool>(m, person, u"m_ReadyToDestroy") = true;
+        if (Field<uint8_t>(m, person, u"m_SuperType") == kMonster && Field<int32_t>(m, person, u"Health") > 0 && !HasPawnState(m, person, 12) && !HasPawnState(m, person, 11))
+            CountPerson(m, state, person, u"enemy.escaped.*", 1, 1);
+        ScriptObject* const thinker = TakesOrders(m, m.Use(Field<ScriptObject*>(m, person, u"Controller")));
+        if (ScriptObject* const mind = thinker ? m.Use(Field<ScriptObject*>(m, *thinker, u"m_BrainWrapper")) : nullptr)
+        {
+            // Its thoughts are told, have one more turn, and end
+            ScriptObject* const agent = As(m, AgentOf(m, state, &person), u"SHGameAI.AIAgentPawn");
+            ScriptObject& off = MakeThought(m, state, u"SHGameAI.AIServiceRequestScriptControlSetAI"); // 82B128C8
+            Field<ScriptObject*>(m, off, u"m_AffectedPawn") = agent, Field<bool>(m, off, u"m_Value") = false;
+            PassToService(m, *mind, off);
+            TickMind(m, state, *mind);
+            if (uint8_t& life = Field<uint8_t>(m, *mind, u"m_Status"); life == 2 || life == 3) // 82A75F48
+                EndMind(m, state, *mind);
+            else if (life != 0)
+                life = 4;
+        }
     }
 
     bool MayAppear(ScriptMachine& m, ScriptObject& like)

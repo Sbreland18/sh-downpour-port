@@ -214,7 +214,7 @@ namespace Native
                 }
                 else if (!LineMeetsPerson(m, state, actor, person, stroke.a, stroke.b, stroke.extent, wards, hit))
                     continue;
-                if (!Sees(m, state, person, eyes, actor, hit.location, kSeen))
+                if (!Sees(m, state, person, eyes, &actor, hit.location, kSeen))
                     continue;
                 struck(i);
                 one.Get<int32_t>(u"m_Flags") |= kStruck;

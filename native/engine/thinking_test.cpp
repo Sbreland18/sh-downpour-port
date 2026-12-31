@@ -386,7 +386,8 @@ int main()
         commands.InList(u"m_Commands", 0).Inside(u"m_Command").Get<ScriptObject*>(u"m_AICommand") = &thing;
         Expect(refused(think), "commands that go on are not there yet");
         put(memory, u"m_SynchroRequest", {}), put(memory, u"m_NewRequests", { &open });
-        Expect(refused(think), "nor is something new to remember");
+        think();
+        Expect(byte(open, u"m_Status") == 2 && list(memory, u"m_NewRequests").count == 0, "what it does not understand it refuses");
         put(memory, u"m_NewRequests", {});
 
         // Ways

@@ -224,6 +224,23 @@ namespace Native
         return true;
     }
 
+    std::optional<std::u16string> GroupOfFaceSet(ScriptMachine& m, EngineState& state, ScriptObject& set)
+    {
+        const FaceSet* const animations = SetOf(m, state, &set);
+        if (!animations)
+            return {};
+        return std::u16string(animations->group.name.begin(), animations->group.name.end());
+    }
+
+    void ShowFaceAt(ScriptMachine& m, EngineState& state, ScriptObject& c, const std::u16string& animation, const std::u16string& group, float time)
+    {
+        WornFace* const face = FaceOn(state, c);
+        if (!face)
+            return;
+        Field<int32_t>(m, c, u"bDisableFaceFxTick") = 1;
+        face->Show(FaceName(animation), FaceName(group), time);
+    }
+
     void StopFace(ScriptMachine& m, EngineState& state, ScriptObject& c)
     {
         if (WornFace* const face = FaceOn(state, c))

@@ -138,14 +138,6 @@ namespace Native
             return way;
         }
         Matrix Facing(const Vector& way) { return Matrix::FromRotationAndOrigin(ToRotator(way), {}); }
-        // Through a matrix, with its axes in this order
-        Vector Through(const Vector& v, const Matrix& a, int first, int second, int third)
-        {
-            const float by[] = { v.x, v.y, v.z };
-            const auto one = [&](int i) { return MulAdd(a.m[3][i], 0.0f, MulAdd(a.m[third][i], by[third], MulAdd(a.m[second][i], by[second], a.m[first][i] * by[first]))); };
-            return { one(0), one(1), one(2) };
-        }
-
         uint8_t BeginAimingFrom(const Behaviour& b) // 82CC96F0
         {
             Status(b.m, b.self) = kGoesOn;
@@ -337,7 +329,7 @@ namespace Native
         const Kind* KindOf(ScriptMachine& m, ScriptObject& behaviour)
         {
             const std::u16string name(m.Program().Name(m.Use(&behaviour)->type->id));
-            for (const KindsOfThese* all : { &Others(), &Contests(), &Buttons(), &ScriptedInput(), &Troubles() })
+            for (const KindsOfThese* all : { &Others(), &Contests(), &Buttons(), &ScriptedInput(), &Enemies(), &Troubles() })
                 if (const auto found = all->find(name); found != all->end())
                     return &found->second;
             return nullptr;

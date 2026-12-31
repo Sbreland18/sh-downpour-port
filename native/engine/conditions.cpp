@@ -1,10 +1,13 @@
 #include "conditions.h"
+#include "ai_commands.h"
+#include "character_parts.h"
 #include "mind_ends.h"
 
 #include "ai_orders.h"
 #include "gadgets.h"
 #include "hands.h"
 #include "minds.h"
+#include "newcomers.h"
 #include "pickup_places.h"
 #include "sequences.h"
 #include "thinking.h"
@@ -21,6 +24,12 @@
 namespace Native
 {
     using namespace Steps;
+
+    bool Compares(float a, uint8_t how, float b)
+    {
+        enum How : uint8_t { kLess, kNotMore, kSame, kNotLess, kMore };
+        return how == kLess ? a < b : how == kNotMore ? a <= b : how == kSame ? a == b : how == kNotLess ? a >= b : how == kMore && a > b;
+    }
 
     namespace
     {
@@ -55,13 +64,6 @@ namespace Native
         };
 
         ScriptObject* PersonOf(ScriptMachine& m, ScriptObject& agent) { return As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"SHGame.SHPawn"); }
-
-        // 82D03BC0
-        bool Compares(float a, uint8_t how, float b)
-        {
-            enum How : uint8_t { kLess, kNotMore, kSame, kNotLess, kMore };
-            return how == kLess ? a < b : how == kNotMore ? a <= b : how == kSame ? a == b : how == kNotLess ? a >= b : how == kMore && a > b;
-        }
 
         // 82CB9320
         bool IsWeaponOfKind(ScriptMachine& m, ScriptObject& kind, ScriptObject& weapon)
@@ -556,6 +558,335 @@ namespace Native
             return false;
         }
 
+        // ---- What is around somebody, and who their enemy is ----
+
+        ScriptObject* EnemyOf(ScriptMachine& m, const Services& ask) { return m.Use(Field<ScriptObject*>(m, ask.Memory(), u"m_PriorityEnemy")); }
+        Vector MyPlace(ScriptMachine& m, const Services& ask) { return Field<Vector>(m, Needed(m, ask.Resources(), u"m_Position"), u"m_Act"); }
+        ScriptObject* ActorOf(ScriptMachine& m, ScriptObject& agent) { return As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"Engine.Actor"); }
+        ScriptObject* MyActor(ScriptMachine& m, const Services& ask) { return ActorOf(m, Needed(m, ask.State(), u"m_Me")); }
+        float SquareBetween(const Vector& a, const Vector& b)
+        {
+            const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+            return MulAdd(x, x, MulAdd(z, z, y * y));
+        }
+        bool GoesOn(ScriptMachine& m, ScriptObject& resources, const char16_t* which) // the action that was there in the last frame
+        {
+            ScriptObject* const action = Field<ScriptObject*>(m, Needed(m, resources, which), u"m_Act");
+            return action && Field<uint8_t>(m, The(m, action), u"m_Status") == kBegins;
+        }
+
+        ScriptObject* ClassNamed(ScriptMachine& m, const char16_t* name) { return Persons::ClassObject(m, m.Program().Find(name)); }
+
+        // 82CB6BE8 and the like: whether a sphere that covers another one is also one of these
+        bool ShareSphere(ScriptMachine& m, const std::vector<ScriptObject*>& mine, const std::vector<ScriptObject*>& theirs)
+        {
+            for (ScriptObject* const a : mine)
+                for (ScriptObject* const b : theirs)
+                    if (AreSame(m, *a, b))
+                        return true;
+            return false;
+        }
+        const char16_t* MyList(ScriptMachine& m, ScriptObject& condition) { return Field<bool>(m, condition, u"m_IAmThereToo") ? u"m_SpheresOfInfluence" : u"m_PotencialSpheresOfInfluence"; }
+
+        bool IsEnemyInMySphere(ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) // 82CEFC70
+        {
+            ScriptObject* const enemy = EnemyOf(m, ask);
+            ScriptObject* const cls = enemy ? Field<ScriptObject*>(m, condition, u"m_SphereOfInfluence") : nullptr;
+            return enemy && ShareSphere(m, SpheresIn(m, Needed(m, ask.State(), u"m_Me"), MyList(m, condition), cls), SpheresIn(m, *enemy, u"m_AllSpheresThatCoverMe", cls));
+        }
+        bool IsEnemyInMyRepulsor(ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) // 82CEFA18
+        {
+            ScriptObject* const enemy = EnemyOf(m, ask);
+            if (!enemy)
+                return false;
+            ScriptObject* const cls = ClassNamed(m, u"SHGameAI.SHAISphereOfInfluenceRepulsor");
+            const auto mine = SpheresIn(m, Needed(m, ask.State(), u"m_Me"), MyList(m, condition), cls);
+            auto theirs = SpheresIn(m, *enemy, u"m_AllSpheresThatCoverMe", cls);
+            std::erase_if(theirs, [&](ScriptObject* one) { return Field<uint8_t>(m, Needed(m, *one, u"m_WrappedObject"), u"m_BehaviourType") != Field<uint8_t>(m, condition, u"m_BehaviourType"); });
+            return ShareSphere(m, theirs, mine);
+        }
+        bool IsEnemyInZone(ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) // 82CEF848
+        {
+            ScriptObject* const enemy = EnemyOf(m, ask);
+            if (enemy && IsThere(m, *enemy))
+                for (ScriptObject* const one : SpheresIn(m, *enemy, u"m_SpheresOfInfluence", ClassNamed(m, u"SHGameAI.SHAISphereOfInfluenceBossWheelman")))
+                    if (Field<uint8_t>(m, Needed(m, *one, u"m_WrappedObject"), u"m_ZoneType") == Field<uint8_t>(m, condition, u"m_ZoneType"))
+                        return true;
+            return false;
+        }
+        bool AreInTheSame(ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) // 82CEE338, 82CB6BE8
+        {
+            ScriptObject* const enemy = EnemyOf(m, ask);
+            if (!enemy || !IsThere(m, *enemy))
+                return false;
+            ScriptObject* const cls = Field<ScriptObject*>(m, condition, u"m_SphereOfInfluence");
+            return ShareSphere(m, SpheresIn(m, Needed(m, ask.State(), u"m_Me"), u"m_SpheresOfInfluence", cls), SpheresIn(m, *enemy, u"m_AllSpheresThatCoverMe", cls));
+        }
+        bool AreInAssociated(ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) // 82CEE198, 82CB69F0
+        {
+            ScriptObject* const enemy = EnemyOf(m, ask);
+            if (!enemy || !IsThere(m, *enemy))
+                return false;
+            const auto theirs = SpheresIn(m, *enemy, u"m_AllSpheresThatCoverMe", Field<ScriptObject*>(m, condition, u"m_EnemySphereOfInfluence"));
+            const auto sphere = [&](ScriptObject* agent) { return As(m, Field<ScriptObject*>(m, *agent, u"m_WrappedObject"), u"SHGameAI.SHAISphereOfInfluence"); }; // 82D03B48
+            for (ScriptObject* const one : SpheresIn(m, Needed(m, ask.State(), u"m_Me"), u"m_SpheresOfInfluence", Field<ScriptObject*>(m, condition, u"m_MySphereOfInfluence")))
+                if (ScriptObject* const mine = sphere(one))
+                    for (ScriptObject* const other : theirs)
+                        if (ScriptObject* const its = sphere(other))
+                        {
+                            const ScriptArray& all = Field<ScriptArray>(m, *mine, u"m_AssociatedSpheres");
+                            for (int32_t i = 0; i < all.count; i++)
+                                if (At(all, i) == its)
+                                    return true;
+                        }
+            return false;
+        }
+
+        // The agent of a mind in a state that another mind keeps, and nothing between two people
+        bool IsNothingBetween(ScriptMachine& m, EngineState& state, const Services& ask, const Vector& from, ScriptObject& enemy, const Vector& extent, uint32_t flags)
+        {
+            ScriptObject* const hit = WorldLine(m, state, MyActor(m, ask), from, PlaceOf(m, enemy), extent, flags).actor;
+            return !hit || hit == ActorOf(m, enemy);
+        }
+        Vector ExtentOf(ScriptMachine& m, ScriptObject& condition, const Services& ask, const char16_t* own) // that of whoever looks for ways, 82D04D88
+        {
+            return Field<bool>(m, condition, u"m_UseCustomExtentRequired") ? Field<Vector>(m, condition, own) : Field<Vector>(m, The(m, ask.Find(u"Navigation", u"SHGameAI.SHAIServiceNavigation")), u"m_ExtentForPathFinding");
+        }
+
+        bool IsEnemyThere(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) // 82CEFFB8
+        {
+            ScriptObject* const enemy = EnemyOf(m, ask);
+            if (!enemy)
+                return false;
+            ScriptObject& resources = ask.Resources();
+            const Vector here = MyPlace(m, ask), ahead = Field<Vector>(m, Needed(m, resources, u"m_DirBody"), u"m_Act"), there = PlaceOf(m, *enemy);
+            const Vector theirs = WhereLooks(m, *enemy);
+            const float x = here.x - there.x, y = here.y - there.y, z = here.z - there.z, distance = std::sqrt(MulAdd(x, x, MulAdd(z, z, y * y))), by = 1.0f / distance;
+            const Vector way{ (there.x - here.x) * by, (there.y - here.y) * by, (there.z - here.z) * by };
+            const float mine = MulAdd(way.x, ahead.x, MulAdd(ahead.z, way.z, ahead.y * way.y)), other = MulAdd(-way.x, theirs.x, MulAdd(theirs.z, -way.z, theirs.y * -way.y));
+            const auto wants = [&](const char16_t* what) { return Field<bool>(m, condition, what); };
+            const bool hurt = wants(u"m_ProhibitedIfInjury") && GoesOn(m, resources, u"m_AnimInjury"), busy = wants(u"m_ProhibitedIfBodyAnim") && GoesOn(m, resources, u"m_AnimBody");
+            if (hurt || busy || Field<float>(m, condition, u"m_MinDistance") >= distance || Field<float>(m, condition, u"m_MaxDistance") <= distance)
+                return false;
+            if ((mine > Field<float>(m, condition, u"m_CosOfMyDirToEnemy")) != wants(u"m_ShouldBeCosOfMyDirToEnemyGreater") || (other > Field<float>(m, condition, u"m_CosOfEnemyDirToMe")) != wants(u"m_ShouldBeCosOfEnemyDirToMeGreater"))
+                return false;
+            return !wants(u"m_NoCollisionTowardTargetRequired") || IsNothingBetween(m, state, ask, here, *enemy, ExtentOf(m, condition, ask, u"m_CollisionExtent"), 9438u | uint32_t(wants(u"m_CollideWithPawnsRequired")));
+        }
+
+        // 82CF4540: whether somebody attacks, and whether one is to do something about this attack
+        bool IsAttacked(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask)
+        {
+            ScriptObject* const attacker = As(m, KeptInMind(m, state, ask.Memory(), m.NameFrom(u"AI_ActualAttacker")), u"SHGameAI.AIAgentAttacker");
+            if (!attacker || !IsThere(m, *attacker))
+                return false;
+            bool& chosen = Field<bool>(m, condition, u"m_Chosen");
+            if (AreSame(m, *attacker, Field<ScriptObject*>(m, condition, u"m_LastAttacker")))
+                return chosen;
+            if (Field<bool>(m, condition, u"m_InSwingPhase"))
+            {
+                ScriptObject* const blow = As(m, Field<ScriptObject*>(m, *attacker, u"m_AttackAction"), u"SHGame.PawnActionAttackStandard");
+                if (!blow || !Field<bool>(m, *blow, u"m_SwingPhase"))
+                    return false;
+            }
+            if (Field<bool>(m, condition, u"m_CheckEffectiveRangeRequired"))
+            {
+                const Vector body = Field<Vector>(m, Needed(m, ask.Resources(), u"m_PosBody"), u"m_Act"), there = PlaceOf(m, *attacker);
+                const float range = Field<float>(m, *attacker, u"m_EffectiveAttackRange");
+                if (SquareBetween(there, body) >= range * range)
+                    return false;
+            }
+            Field<ScriptObject*>(m, condition, u"m_LastAttacker") = attacker;
+            return chosen = Toss(m, Inside(m, condition, u"m_Chance"));
+        }
+
+        // 82CEF148: where the ground under somebody is
+        void LookDown(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask)
+        {
+            const Vector here = MyPlace(m, ask);
+            constexpr uint32_t kWhat = 8838;
+            const LineHit ground = WorldLine(m, state, MyActor(m, ask), here, { here.x, here.y, -Field<float>(m, condition, u"m_MaxVerticalDistance") + here.z }, {}, kWhat);
+            Field<Vector>(m, condition, u"m_MyLastPos") = here, Field<Vector>(m, condition, u"m_LastCheckResult") = ground.location;
+        }
+        bool IsEnemyBelow(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) // 82CEF2B0
+        {
+            ScriptObject* const enemy = EnemyOf(m, ask);
+            if (!enemy)
+                return false;
+            const Vector here = MyPlace(m, ask), last = Field<Vector>(m, condition, u"m_MyLastPos");
+            constexpr float kSame = 0x1.a36e2ep-14f; // 0.0001
+            if (!(std::fabs(here.x - last.x) < kSame && std::fabs(here.y - last.y) < kSame && std::fabs(here.z - last.z) < kSame))
+                LookDown(m, state, condition, ask);
+            const float most = Field<float>(m, condition, u"m_Distance");
+            return SquareBetween(Field<Vector>(m, condition, u"m_LastCheckResult"), PlaceOf(m, *enemy)) < most * most;
+        }
+
+        bool IsPlacedWell(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) // 82CEED30
+        {
+            ScriptObject* const enemy = EnemyOf(m, ask);
+            if (!enemy)
+                return true;
+            HeldCommand moving(m, As(m, KeptInMind(m, state, ask.Memory(), m.NameFrom(u"AI_MovingToGroupPosition")), u"OurGameAI.AICommand"));
+            if (IsUnderWay(LookAfter(m, moving.Place())))
+                return false;
+            const float most = Field<float>(m, condition, u"m_MaxDistanceFromCorrectPosition");
+            const Vector here = MyPlace(m, ask), wanted = PlaceInGroup(m, state, here, PlaceOf(m, *enemy), Field<Vector>(m, ask.State(), u"m_DirectionFromEnemy"), Field<float>(m, condition, u"m_DistFromEnemy"), most);
+            return !(SquareBetween(wanted, here) > most * most);
+        }
+
+        // 82CF2108: how many things the mind keeps under a name
+        bool KeepsThatMany(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services&)
+        {
+            if (!Field<ScriptObject*>(m, condition, u"m_Memory"))
+                return false;
+            ScriptObject* const kept = Kept(m, state, condition, u"m_MemoryTag");
+            int32_t many = kept != nullptr;
+            if (kept && (Is(m, *kept, u"SHGameAI.UtilArrayOfAgents") || Is(m, *kept, u"SHGameAI.UtilArrayOfVectors") || Is(m, *kept, u"OurGameAI.UtilArrayOfObjects")))
+                many = Field<ScriptArray>(m, *kept, u"m_Array").count;
+            enum How : uint8_t { kLess, kNotMore, kSame, kNotLess, kMore };
+            const int32_t wanted = Field<int32_t>(m, condition, u"m_Number");
+            switch (Field<uint8_t>(m, condition, u"m_Operation"))
+            {
+            case kLess: return many < wanted;
+            case kNotMore: return many <= wanted;
+            case kSame: return many == wanted;
+            case kNotLess: return many >= wanted;
+            case kMore: return many > wanted;
+            default: return false;
+            }
+        }
+
+        // 82CF3F60: whether the enemy is reserved for this one; it is asked for as long as the answer is no
+        bool HasReserved(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask)
+        {
+            Field<bool>(m, condition, u"m_StateChecked") = true;
+            ScriptObject*& request = Field<ScriptObject*>(m, condition, u"m_ReservationRequest");
+            if (request && Field<uint8_t>(m, *m.Use(request), u"m_Status") == 0)
+                return true;
+            ScriptObject *const enemy = EnemyOf(m, ask), &me = Needed(m, ask.State(), u"m_Me"), &made = MakeThought(m, state, u"SHGameAI.SHAIServiceRequestReserve"); // 82CB1A18
+            Field<ScriptObject*>(m, made, u"m_DesiredResource") = enemy, Field<ScriptObject*>(m, made, u"m_Requester") = &me;
+            Field<ScriptName>(m, made, u"m_Purpose") = Field<ScriptName>(m, condition, u"m_Purpose"), Field<int32_t>(m, made, u"m_AllowedLockNumber") = Field<int32_t>(m, condition, u"m_AllowedLockNumber");
+            request = &made;
+            ScriptObject& news = MakeThought(m, state, u"SHGameAI.SHAIServiceRequestExternal"); // 82D033F0
+            Field<ScriptObject*>(m, news, u"m_RequestToPass") = &made, Field<ScriptObject*>(m, news, u"m_Target") = nullptr;
+            PassToService(m, Needed(m, condition, u"m_BrainWrapper"), news); // function 304, 82A75840
+            return false;
+        }
+
+        // 82CF02F0: what a condition asks of the enemy's own mind is judged there, by a wish of this condition's
+        void AskEnemysMind(ScriptMachine& m, EngineState& state, ScriptObject& condition)
+        {
+            const auto mind_of = [&](ScriptObject& agent) -> ScriptObject* { // 82CBC090, for one that is awake
+                ScriptObject* const thing = IsThere(m, agent) ? m.Use(Field<ScriptObject*>(m, agent, u"m_WrappedObject")) : nullptr;
+                ScriptObject* const orders = thing ? TakesOrders(m, thing) : nullptr;
+                ScriptObject* const mind = orders ? m.Use(Field<ScriptObject*>(m, *orders, u"m_BrainWrapper")) : nullptr;
+                return mind && Field<uint8_t>(m, *mind, u"m_Status") == kAwake ? mind : nullptr;
+            };
+            const auto name_of = [&](ScriptObject& agent) { // function 308 of an agent, 82CBAE10
+                ScriptObject* const person = PersonOf(m, agent);
+                return person ? Field<ScriptName>(m, *person, u"Name") : ScriptName{};
+            };
+            ScriptObject *&whom = Field<ScriptObject*>(m, condition, u"m_ActualPawn"), *&wish = Field<ScriptObject*>(m, condition, u"m_ActualDesire");
+            ScriptName& name = Field<ScriptName>(m, condition, u"m_ActualPawnName");
+            ScriptObject* enemy = EnemyOf(m, Services{ m, condition });
+            if (enemy && !IsThere(m, *enemy))
+                enemy = nullptr;
+            if (!enemy || !whom || !AreSame(m, *enemy, whom) || name_of(*enemy) != name || !mind_of(The(m, whom)))
+            {
+                if (whom)
+                {
+                    Finish(m, state, The(m, wish));
+                    wish = whom = nullptr, name = {};
+                }
+                if (ScriptObject* const mind = enemy ? mind_of(*enemy) : nullptr)
+                {
+                    ScriptObject* const made = &MakeThoughtLike(m, state, Needed(m, condition, u"m_DesireToCheck"));
+                    JoinMind(m, *made, mind);
+                    ReplaceSettings(m, *made), ReplaceSettings(m, *made), BeginThought(m, state, *made);
+                    wish = made, whom = enemy, name = name_of(*enemy);
+                }
+            }
+            if (wish)
+                ReplaceSettings(m, *m.Use(wish)), GoOnThinking(m, state, *m.Use(wish));
+        }
+
+        // 82D05200: of some people that move, the one whose way of the next second leads nearest past a place, if that is near enough
+        void FindPassing(ScriptMachine& m, const ScriptArray& people, const Vector& here, float most, ScriptObject*& best, float& how_near)
+        {
+            for (int32_t i = 0; i < people.count; i++)
+            {
+                ScriptObject& one = The(m, At(people, i));
+                const Vector from = PlaceOf(m, one);
+                Vector way = HowMoves(m, one);
+                const Vector to{ way.x + from.x, from.y + way.y, from.z + way.z };
+                if (MulAdd(way.x, way.x, MulAdd(way.y, way.y, way.z * way.z)) < 0x1.47ae14p-7f)
+                    continue;
+                if (const float squares = MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y)); squares > 0x1.5798eep-27f)
+                {
+                    const float by = float(1.0 / std::sqrt(double(squares)));
+                    way = { way.x * by, way.y * by, way.z * by };
+                }
+                const auto along = [&](const Vector& v) { return MulAdd(v.x, way.x, MulAdd(v.z, way.z, v.y * way.y)); };
+                const Vector off{ here.x - from.x, here.y - from.y, here.z - from.z };
+                const float ahead = along(off);
+                if (ahead < 0.0f || along({ here.x - to.x, here.y - to.y, here.z - to.z }) > 0.0f)
+                    continue;
+                const float aside = LessMul(ahead, ahead, MulAdd(off.x, off.x, MulAdd(off.z, off.z, off.y * off.y)));
+                if (!(aside >= most) && (!best || !(aside >= how_near)))
+                    how_near = aside, best = &one;
+            }
+        }
+        bool HasToStepAside(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) // 82CF4230
+        {
+            ScriptObject& memory = ask.Memory();
+            const float most = Field<float>(m, condition, u"m_MaxDistance");
+            ScriptObject* best = nullptr;
+            float how_near = 0.0f;
+            for (const char16_t* list : { u"m_Friends", u"m_Neutrals" })
+                FindPassing(m, Field<ScriptArray>(m, memory, list), MyPlace(m, ask), most * most, best, how_near);
+            KeepInMind(m, state, memory, m.NameFrom(u"AI_StepAsideTarget"), best);
+            return best != nullptr;
+        }
+
+        bool IsIdle(ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) // 82CF3770
+        {
+            ScriptObject& input = The(m, ask.Input());
+            constexpr float now = 0.0f; // it asks the input for the time, in the place of the state (82D03908 with "Input"), which is none that has one; no level uses this
+            const Vector turned = Field<Vector>(m, input, u"m_InputRotation"), moved = Field<Vector>(m, input, u"m_InputMoveGlobal");
+            Vector& last = Field<Vector>(m, condition, u"m_LastRot");
+            const float x = last.x - turned.x, y = last.y - turned.y, z = last.z - turned.z;
+            constexpr double kSame = 0.0001;
+            if (double(MulAdd(x, x, MulAdd(z, z, y * y))) > kSame || double(MulAdd(moved.x, moved.x, MulAdd(moved.y, moved.y, moved.z * moved.z))) > kSame || Field<ScriptArray>(m, input, u"m_InputRequests").count > 0)
+            {
+                Field<Vector>(m, condition, u"m_LastGlobalMove") = moved, last = turned, Field<float>(m, condition, u"m_LastInputTime") = now;
+                return false;
+            }
+            return !(Field<float>(m, condition, u"m_LastInputTime") + Field<float>(m, condition, u"m_MinDelayTime") > now);
+        }
+
+        bool IsWorthRunning(ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) // 82CF2BF0
+        {
+            ScriptObject* const agent = As(m, KeptInMind(m, state, ask.Memory(), Field<ScriptName>(m, condition, u"m_ActorMemTag")), u"SHGameAI.AIAgentActor");
+            ScriptObject* const enemy = EnemyOf(m, ask);
+            if (!agent)
+                return false;
+            if (!enemy || !IsThere(m, *agent) || !IsThere(m, *enemy))
+                return IsThere(m, *agent) && !enemy;
+            const Vector there = PlaceOf(m, *agent), theirs = PlaceOf(m, *enemy), body = Field<Vector>(m, Needed(m, ask.Resources(), u"m_PosBody"), u"m_Act");
+            const float x = theirs.x - there.x, y = theirs.y - there.y, z = theirs.z - there.z;
+            const float far = std::sqrt(MulAdd(x, x, MulAdd(z, z, y * y))) * Field<float>(m, condition, u"m_CoefEnemy");
+            return Compares(MulAdd(std::sqrt(SquareBetween(there, body)), Field<float>(m, condition, u"m_CoefMy"), far), Field<uint8_t>(m, condition, u"m_Operation"), Field<float>(m, condition, u"m_Delta"));
+        }
+
+        void TossAgain(ScriptMachine& m, ScriptObject& condition, bool begins) // 82CF3BF8, 82CF3C70
+        {
+            const float now = Field<float>(m, Services{ m, condition }.State(), u"m_Time");
+            float& next = Field<float>(m, condition, u"m_RollAgainTime");
+            if (!begins && next >= now)
+                return;
+            Field<bool>(m, condition, u"m_LastValue") = Toss(m, Inside(m, condition, u"m_Randomness"));
+            next = Draw(m, Inside(m, condition, u"m_RollAgainIn")) + now;
+        }
+
         // ---- What somebody has ----
 
         // Conditions that are one yes or no of what the service about a character's state knows
@@ -711,6 +1042,103 @@ namespace Native
                  ScriptObject* const person = me ? PersonOf(m, The(m, me)) : nullptr;
                  return person && IsInLampLight(m, state, *person, Field<float>(m, condition, u"m_Percentage") * 0.01f, Field<uint8_t>(m, condition, u"m_LightType"));
              } },
+            { u"SHGameAI.SHAIStateEnemyIsInMySphereOfInfluence", IsEnemyInMySphere },
+            { u"SHGameAI.SHAIStateEnemyIsInMyRepulsor", IsEnemyInMyRepulsor },
+            { u"SHGameAI.SHAIStateEnemyIsInBossWheelmanZone", IsEnemyInZone },
+            { u"SHGameAI.SHAIStateAreInTheSameSphereOfInfluence", AreInTheSame },
+            { u"SHGameAI.SHAIStateAreInAssociatedSpheresOfInfluence", AreInAssociated },
+            { u"SHGameAI.SHAIStateEnemySpecificPosition", IsEnemyThere },
+            { u"SHGameAI.SHAIStateUnderAttack", IsAttacked },
+            { u"SHGameAI.SHAIStateEnemyBelow", IsEnemyBelow },
+            { u"SHGameAI.SHAIStateCorrectGroupPosition", IsPlacedWell },
+            { u"SHGameAI.SHAIStateMemObjectNumber", KeepsThatMany },
+            { u"SHGameAI.SHAIStateReserveEnemy", HasReserved },
+            { u"SHGameAI.SHAIStateEnemyState", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services&) { // 82CF05C0
+                 ScriptObject* const wish = m.Use(Field<ScriptObject*>(m, condition, u"m_ActualDesire"));
+                 return wish && IsWanted(m, *wish);
+             } },
+            { u"SHGameAI.SHAIStateRandom", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services&) { return Field<bool>(m, condition, u"m_LastValue"); } }, // 82CF3CE8
+            { u"SHGameAI.SHAIStateIsPatrollingPossible", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) { // 82CF1DB8
+                 ScriptObject* const points = As(m, KeptInMind(m, state, ask.Memory(), Field<ScriptName>(m, condition, u"m_PatrolPointsMemTag")), u"SHGameAI.UtilArrayOfAgents");
+                 return points && Field<ScriptArray>(m, *points, u"m_Array").count > 0;
+             } },
+            { u"SHGameAI.SHAIStateIsInVolume", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) { // 82CF1980, 82CBB080
+                 ScriptObject* const me = MyActor(m, ask);
+                 const ScriptArray touched = me ? Field<ScriptArray>(m, *me, u"Touching") : ScriptArray{};
+                 for (int32_t i = 0; i < touched.count; i++)
+                     if (IsOfKind(m, state, Needed(m, condition, u"m_SupportedVolumes"), At(touched, i)))
+                         return true;
+                 return false;
+             } },
+            { u"SHGameAI.SHAIStateMemTypedAgentPresent", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) { // 82CF23E0
+                 ScriptObject* const agent = Kept(m, state, condition, u"m_MemoryTag", u"SHGameAI.AIAgent");
+                 if (!agent)
+                     return false;
+                 if (Field<bool>(m, condition, u"m_MeAsAgentTestRequired"))
+                     return AreSame(m, Needed(m, ask.State(), u"m_Me"), agent);
+                 return IsOfKind(m, state, Needed(m, condition, u"m_SupportedObject"), m.Use(Field<ScriptObject*>(m, *agent, u"m_WrappedObject")));
+             } },
+            { u"SHGameAI.SHAIStateBasedOn", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { // 82CEE460
+                 ScriptObject *const base = m.Use(Field<ScriptObject*>(m, ask.State(), u"m_BasedOn")), *const cls = Field<ScriptObject*>(m, condition, u"m_BaseType");
+                 return base && (!cls || IsOf(m, The(m, ActorOf(m, *base)), cls));
+             } },
+            { u"SHGameAI.SHAIStateCanSpawnPawn", [](ScriptMachine& m, EngineState& state, ScriptObject&, const Services&) { // 82CF46E8, 82CB7A40
+                 ScriptObject* const loader = LoaderOf(m, state);
+                 return !loader || Field<ScriptArray>(m, *loader, u"m_ThisFrameSpawnedPawns").count < Field<int32_t>(m, *loader, u"m_FrameSpawnedPawnsLimit");
+             } },
+            { u"SHGameAI.SHAIStateIsOnActionComponent", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { // 82CF1BC8
+                 ScriptObject* const agent = m.Use(Field<ScriptObject*>(m, ask.State(), u"m_ActionPoint"));
+                 ScriptObject* const point = agent ? As(m, Field<ScriptObject*>(m, *agent, u"m_WrappedObject"), u"SHGame.ActionPoint2") : nullptr;
+                 if (!point)
+                     return false;
+                 const int32_t i = Field<int32_t>(m, *point, u"m_ActiveCompIndex");
+                 ScriptObject *const part = i == -1 ? nullptr : At(Field<ScriptArray>(m, *point, u"m_CompList"), i), *const cls = Field<ScriptObject*>(m, condition, u"m_ActionComponent");
+                 return !cls || IsOf(m, The(m, part), cls);
+             } },
+            { u"SHGameAI.SHAIStateEnemyInCloseCombat", [](ScriptMachine& m, EngineState&, ScriptObject&, const Services& ask) { // 82CF46F0
+                 constexpr uint8_t kInCloseCombat = 3;
+                 ScriptObject* const enemy = EnemyOf(m, ask);
+                 if (enemy)
+                     The(m, PersonOf(m, *enemy));
+                 return IsInState(m, enemy, kInCloseCombat);
+             } },
+            { u"SHGameAI.SHAIStateNoCollisionTowardEnemy", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) { // 82CF3010
+                 ScriptObject* const enemy = EnemyOf(m, ask);
+                 return enemy && IsNothingBetween(m, state, ask, MyPlace(m, ask), *enemy, ExtentOf(m, condition, ask, u"m_CustomCollisionExtent"), uint32_t(Field<int32_t>(m, condition, u"m_PreprocessedFlags")));
+             } },
+            { u"SHGameAI.SHAIStatePlayerIdle", IsIdle },
+            { u"SHGameAI.SHAIStateStepAsideFriend", HasToStepAside },
+            { u"SHGameAI.SHAIStateNapierRunToAP", IsWorthRunning },
+            { u"SHGameAI.SHAIStateScriptedInput", [](ScriptMachine& m, EngineState&, ScriptObject&, const Services& ask) { // 82CF4188
+                 ScriptObject* const told = Field<ScriptObject*>(m, ask.State(), u"m_ScriptedInput");
+                 ScriptObject* const plain = As(m, told, u"SHGameAI.SHAIServiceRequestScriptedInput");
+                 ScriptObject* const request = plain ? plain : As(m, told, u"SHGameAI.SHAIServiceRequestScriptedInputBlend");
+                 return request && Field<uint8_t>(m, *request, u"m_Status") == 0;
+             } },
+            { u"SHGameAI.SHAIStateIsInMovingOnTrajectory", [](ScriptMachine& m, EngineState&, ScriptObject&, const Services& ask) { // 82CF4AD0
+                 ScriptObject* const agent = m.Use(Field<ScriptObject*>(m, ask.State(), u"m_ActionPoint"));
+                 ScriptObject* const point = agent ? Field<ScriptObject*>(m, *agent, u"m_WrappedObject") : nullptr;
+                 return As(m, point, u"SHGame.ActionPointMoveOnTrajectory") || As(m, point, u"SHGame.ActionPoint2_Trajectory");
+             } },
+            { u"SHGameAI.SHAIStateEnemyFirstMet", [](ScriptMachine& m, EngineState& state, ScriptObject&, const Services& ask) { // 82CEF780
+                 ScriptObject *const known = As(m, KeptInMind(m, state, ask.Memory(), m.NameFrom(u"AI_KnownEnemies")), u"OurGameAI.UtilArrayOfObjects"), *const enemy = EnemyOf(m, ask);
+                 if (!enemy)
+                     return false;
+                 const ScriptArray all = known ? Field<ScriptArray>(m, *known, u"m_Array") : ScriptArray{};
+                 for (int32_t i = 0; i < all.count; i++)
+                     if (ScriptObject* const one = As(m, At(all, i), u"SHGameAI.AIAgentPawn"); one && AreSame(m, *enemy, one))
+                         return false;
+                 return true;
+             } },
+            { u"SHGameAI.SHAIStateEnemyIsInSphereOfInfluence", [](ScriptMachine& m, EngineState&, ScriptObject& condition, const Services& ask) { // 82CEFE98
+                 ScriptObject* const enemy = EnemyOf(m, ask);
+                 return enemy && IsThere(m, *enemy) && !SpheresIn(m, *enemy, u"m_SpheresOfInfluence", Field<ScriptObject*>(m, condition, u"m_SphereOfInfluence")).empty();
+             } },
+            { u"SHGameAI.SHAIStateActorClose", [](ScriptMachine& m, EngineState& state, ScriptObject& condition, const Services& ask) { // 82CEDF90
+                 ScriptObject* const agent = As(m, KeptInMind(m, state, ask.Memory(), Field<ScriptName>(m, condition, u"m_ActorMemTag")), u"SHGameAI.AIAgentActor");
+                 const float most = Field<float>(m, condition, u"m_Distance");
+                 return agent && SquareBetween(MyPlace(m, ask), PlaceOf(m, *agent)) <= most * most;
+             } },
             { u"SHGameAI.SHAIStateStaticCamera", [](ScriptMachine& m, EngineState&, ScriptObject&, const Services& ask) { return Field<bool>(m, The(m, ask.Input()), u"m_CameraStatic"); } }, // 82CF4208
         };
 
@@ -844,6 +1272,71 @@ namespace Native
         uint8_t& Status(ScriptMachine& m, ScriptObject& o) { return Field<uint8_t>(m, o, u"m_Status"); }
     }
 
+    bool Toss(ScriptMachine& m, const Members& chance) // 82C75798
+    {
+        bool &tossed = chance.Get<bool>(u"m_Tossed"), &value = chance.Get<bool>(u"m_TossedValue");
+        if (!chance.Get<bool>(u"m_TossOnce") || !tossed)
+        {
+            value = MulAdd(1.0f - 0.0f, float(m.random.Next()) * 0x1.0002p-15f, 0.0f) <= chance.Get<float>(u"m_ChanceOfTrue"); // 82463C90
+            tossed = true;
+        }
+        return value;
+    }
+
+    // 82CBBDF8, 82CBBEB0, 82CBBF68: the spheres of influence of a kind in one of an agent's lists
+    std::vector<ScriptObject*> SpheresIn(ScriptMachine& m, ScriptObject& agent, const char16_t* list, ScriptObject* cls)
+    {
+        std::vector<ScriptObject*> found;
+        const ScriptArray& all = Field<ScriptArray>(m, agent, list);
+        for (int32_t i = 0; i < all.count; i++)
+            if (ScriptObject& one = The(m, At(all, i)); IsThere(m, one) && IsOf(m, Needed(m, one, u"m_WrappedObject"), cls))
+                found.push_back(&one);
+        return found;
+    }
+
+    // 82CB7308: the place that somebody of a group is to have around their enemy: outside of them along the way, or where that way ends
+    Vector PlaceInGroup(ScriptMachine& m, EngineState& state, const Vector& here, const Vector& enemy, const Vector& way, float near, float most)
+    {
+        const auto unit = [](const Vector& v, float squares) {
+            if (squares == 1.0f)
+                return v;
+            if (squares < 0x1.5798eep-27f)
+                return Vector{};
+            const float by = float(1.0 / std::sqrt(double(squares)));
+            return Vector{ v.x * by, by * v.y, by * v.z };
+        };
+        const float square_x = way.x * way.x, squares = MulAdd(way.y, way.y, way.z * way.z) + square_x, less = near - most;
+        if (squares > less * less)
+        {
+            const float length = std::sqrt(squares), both = near + most, far = (both - length >= 0.0f ? length : both) + near;
+            const Vector to = unit(way, squares);
+            return { enemy.x + (to.x * far) * 0.5f, enemy.y + (to.y * far) * 0.5f, enemy.z + (to.z * far) * 0.5f };
+        }
+        const Vector from{ here.x - enemy.x, here.y - enemy.y, here.z - enemy.z };
+        const Vector to = unit(from, MulAdd(from.x, from.x, MulAdd(from.z, from.z, from.y * from.y))), by{ to.x * near, to.y * near, to.z * near };
+        const float time = WorldLine(m, state, nullptr, enemy, { enemy.x + by.x, enemy.y + by.y, enemy.z + by.z }, { 30.0f, 30.0f, 30.0f }, 9438).time;
+        return { enemy.x + by.x * time, enemy.y + by.y * time, by.z * time + enemy.z };
+    }
+
+    Vector WhereLooks(ScriptMachine& m, ScriptObject& agent)
+    {
+        if (Is(m, agent, u"SHGameAI.AIAgentPseudoActor")) // 82529B20
+            return { 0.0f, 0.0f, 1.0f };
+        if (!Is(m, agent, u"SHGameAI.AIAgentActor")) // 82A0BD40 gives nothing back
+            throw ScriptError("where something looks that is no actor");
+        ScriptObject* const actor = As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"Engine.Actor");
+        return actor ? Persons::Ahead(Field<Rotator>(m, *actor, u"Rotation")) : Vector{ 1.0f, 0.0f, 0.0f }; // 82CBAF88
+    }
+    Vector HowMoves(ScriptMachine& m, ScriptObject& agent)
+    {
+        if (Is(m, agent, u"SHGameAI.AIAgentPseudoActor")) // 8267E1B0
+            return {};
+        if (!Is(m, agent, u"SHGameAI.AIAgentActor")) // 82CBAA70 gives nothing back
+            throw ScriptError("how something moves that is no actor");
+        ScriptObject* const actor = As(m, Field<ScriptObject*>(m, agent, u"m_WrappedObject"), u"Engine.Actor");
+        return actor ? Field<Vector>(m, *actor, u"Velocity") : Vector{}; // 82CBAFF0
+    }
+
     bool BeginJudging(ScriptMachine& m, EngineState& state, ScriptObject& thought)
     {
         const auto begin = [&](ScriptObject& one) { ReplaceSettings(m, one), BeginThought(m, state, one); };
@@ -875,6 +1368,12 @@ namespace Native
             Field<float>(m, thought, u"m_LastHealthState") = Field<float>(m, Services{ m, thought }.State(), u"m_HealthPercentage");
             Field<bool>(m, thought, u"m_ReceivedNow") = false;
         }
+        if (IsJust(m, thought, u"SHGameAI.SHAIStateRandom"))
+            TossAgain(m, thought, true);
+        if (IsJust(m, thought, u"SHGameAI.SHAIStateEnemyBelow"))
+            LookDown(m, state, thought, Services{ m, thought });
+        if (IsJust(m, thought, u"SHGameAI.SHAIStateReserveEnemy")) // 82CF4028
+            Field<bool>(m, thought, u"m_StateChecked") = false;
         if (Is(m, thought, u"SHGameAI.SHAIStateMemoryBase"))
         {
             FindMemory(m, state, thought);
@@ -928,6 +1427,17 @@ namespace Native
             const float now = Field<float>(m, Services{ m, thought }.State(), u"m_HealthPercentage");
             Field<bool>(m, thought, u"m_ReceivedNow") = last - now > Field<float>(m, thought, u"m_MinimalHealthPercentageLost");
             last = now;
+        }
+        if (IsJust(m, thought, u"SHGameAI.SHAIStateRandom"))
+            TossAgain(m, thought, false);
+        if (IsJust(m, thought, u"SHGameAI.SHAIStateEnemyState"))
+            AskEnemysMind(m, state, thought);
+        if (IsJust(m, thought, u"SHGameAI.SHAIStateReserveEnemy")) // 82CF4040: nobody has asked since the last frame
+        {
+            ScriptObject*& request = Field<ScriptObject*>(m, thought, u"m_ReservationRequest");
+            if (!Field<bool>(m, thought, u"m_StateChecked") && request)
+                Field<uint8_t>(m, *m.Use(request), u"m_Status") = 2, request = nullptr;
+            Field<bool>(m, thought, u"m_StateChecked") = false;
         }
         return entry.kind != Kind::kNone;
     }

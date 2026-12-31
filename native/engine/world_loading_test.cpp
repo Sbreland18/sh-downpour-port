@@ -306,7 +306,11 @@ namespace
             DetachComponent(machine, state, fog);
             Expect(enters && !yes(fog, u"bAttached") && !in(own, u"FogVolumeComponent") && !in(wall, u"FogVolumeComponent"), "until it goes");
             yes(fog, u"bEnabled") = true;
-            Expect(fails([&] { AttachComponent(machine, state, fog, &info, {}); }, "fills a shape"), "to paint them with it is not written");
+            ScriptObject& paint = make(u"Engine.MaterialInstanceConstant");
+            in(fog, u"FogMaterial") = &paint, Inside(machine, fog, u"SimpleLightColor").Get<float>(u"G") = 0.5f;
+            AttachComponent(machine, state, fog, &info, {});
+            const ScriptArray &painted = Field<ScriptArray>(machine, own, u"Materials"), &colours = Field<ScriptArray>(machine, paint, u"VectorParameterValues");
+            Expect(painted.count == 1 && Steps::At(painted, 0) == &paint && colours.count == 1, "the shape is painted with it, in the colour of its light");
             in(fog, u"Owner") = &house;
             Expect(fails([&] { MoveComponent(machine, state, fog); }, "belongs to something else"), "it has a place of its own");
         }

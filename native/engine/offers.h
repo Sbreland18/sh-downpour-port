@@ -14,6 +14,9 @@ namespace Native
     // 20: adds the ways in which somebody can use something now
     void OffersOf(ScriptMachine& m, EngineState& state, ScriptObject& what, ScriptObject& who, std::vector<ScriptObject*>& found);
 
+    // 8: whether somebody could ever use something in one of these ways, wherever they are
+    bool MayOffer(ScriptMachine& m, ScriptObject& what, uint8_t way, ScriptObject* who);
+
     // 82B11378: one of these ways, by its number. `places`: an SHGame.SHInteractionExecDesc, where to begin; `data`: more about it
     ScriptObject& MakeOffer(ScriptMachine& m, EngineState& state, uint8_t what, ScriptObject& who, ScriptObject& target, uint8_t execution = 2, uint8_t type = 0, ScriptObject* places = nullptr, ScriptObject* data = nullptr);
 
@@ -30,6 +33,8 @@ namespace Native
     void EndChoice(ScriptMachine& m, ScriptObject& what);   // 40
     bool GlowsWhenChosen(ScriptMachine& m, ScriptObject& what); // 44
     bool CanBegin(ScriptMachine& m, EngineState& state, ScriptObject& place, ScriptObject* who); // 12, of an SHGame.ActionPoint2: 82B1C9A0, whether there is somewhere for somebody to begin
+    ScriptObject* PlacesToBegin(ScriptMachine& m, EngineState& state, ScriptObject& place, ScriptObject* who); // the same function: where that is (an SHGame.SHInteractionExecDesc), or null
+    ScriptObject* DataOfItem(ScriptMachine& m, EngineState& state, ScriptObject& part, ScriptObject& who);     // 82B268D0: what somebody does at a place after they have used something out of the bag
     ScriptObject* UseOf(ScriptMachine& m, ScriptObject& what); // 16: how it is used now, or null
     bool GlowsNearby(ScriptMachine& m, ScriptObject& what);     // 48
 }

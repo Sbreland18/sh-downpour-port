@@ -1,5 +1,7 @@
 #include "game_begins.h"
 
+#include "map_changes.h"
+
 #include "ai_orders.h"
 #include "begin_play.h"
 #include "character_parts.h"
@@ -231,10 +233,12 @@ namespace Native
         Field<float>(m, game, u"LogCurrFrameTime") = Field<float>(m, game, u"LogCurrFramePeriod");
     }
 
-    // 82B66188 and 82B66240. The person's package is loaded before; here that has been done with the map.
-    void ChoosePerson(ScriptMachine& m, const EngineState& state, ScriptObject& game, const std::u16string* chapter)
+    // 82B66188 and 82B66240
+    void ChoosePerson(ScriptMachine& m, EngineState& state, ScriptObject& game, const std::u16string* chapter)
     {
         const Person person = PersonForMap(m, state, game, chapter);
+        if (state.load_package_now && !person.package.empty()) // by its name or by that with _SF
+            state.load_package_now(state.has_package && !state.has_package(person.package) ? person.package + u"_SF" : person.package);
         const DefinitionId cls = m.Program().Find(person.cls);
         const bool there = cls && m.Program().IsA(cls, m.Program().Find(u"SHGame.SHPawn"));
         if (!there)

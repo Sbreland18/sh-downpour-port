@@ -328,7 +328,7 @@
                     const bool lies = Native::Field<float>(m_machine, *mesh, u"PhysicsWeight") > 0.0f;
                     if (!lies && !Native::Field<bool>(m_machine, *mesh, u"bEnableFullAnimWeightBodies"))
                         continue;
-                    const float apart = lies ? 5e-3f : 1e-2f;
+                    const float apart = lies ? 5e-3f : std::max(1e-2f, HairStep(*mesh)); // four of the smallest steps there; Murphy's jacket in mon is three away
                     m_led.try_emplace(mesh, apart), m_led_time = 0.25f * std::clamp(seconds * dilation, 0.0005f, 0.4f);
                     LedToo(*mesh, apart, lies);
                 }

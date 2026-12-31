@@ -18,6 +18,16 @@ namespace Native
     bool IsOfKind(ScriptMachine& m, EngineState& state, ScriptObject& kind, ScriptObject* who); // whether an actor is of a kind (SHGameAI.AIActorTypeBase). 82CAEAD0
     Vector PlaceOf(ScriptMachine& m, ScriptObject& agent);                                        // where an agent is. Its function 316
 
+    Vector WhereLooks(ScriptMachine& m, ScriptObject& agent);                                     // its function 328
+    Vector HowMoves(ScriptMachine& m, ScriptObject& agent);                                       // its function 332: how fast, and where to
+
+    bool Compares(float a, uint8_t how, float b); // by an operation of the plans (m_Operation). 82D03BC0
+    bool Toss(ScriptMachine& m, const Members& chance); // an SHGameAI.SHAIUtilities.SRandomBoolValue. 82C75798
+    // The spheres of influence of a kind in one of an agent's lists. 82CBBDF8, 82CBBEB0, 82CBBF68
+    std::vector<ScriptObject*> SpheresIn(ScriptMachine& m, ScriptObject& agent, const char16_t* list, ScriptObject* cls);
+    // The place that somebody of a group is to have around their enemy: outside of them along the way, or where that way ends. 82CB7308
+    Vector PlaceInGroup(ScriptMachine& m, EngineState& state, const Vector& here, const Vector& enemy, const Vector& way, float near, float most);
+
     // Function 296 of an SHGameAI.SHAIPlayerInputID: the last of the player's inputs that it means, or -1. `part` belongs to the mind
     int32_t InputMeant(ScriptMachine& m, EngineState& state, ScriptObject& id, const ScriptArray& inputs, ScriptObject& part);
     // What somebody has of a kind (or of all kinds): on the first point of their body, in a holster, hidden, or anywhere; the last one first. 82CBC230

@@ -17,6 +17,7 @@ namespace Native
 
     void SetSoundNumber(ScriptMachine& m, ScriptObject& sound, ScriptName name, float value); // 8250CE58
 
+    void SetSoundWave(ScriptMachine& m, ScriptObject& sound, ScriptName name, ScriptObject* wave); // 8250CF20
     // 8250AE70: a new one at an actor, which plays a cue; none if there is no sound, or the actor is leaving.
     ScriptObject* MakeSound(ScriptMachine& m, EngineState& state, ScriptObject* cue, ScriptObject* actor, bool plays, bool stops_with_actor);
 

@@ -1,4 +1,5 @@
 #include "player_keys.h"
+#include "films.h"
 
 #include "input_rules.h"
 #include "input_sets.h"
@@ -570,8 +571,8 @@ namespace Native
         // 8269EF78 and 8269CA38: a command that the input does not know is for one of those around the player. What the engine's developers had is left out.
         bool PlayersCommand(ScriptMachine& m, EngineState& state, ScriptObject& controller, const std::u16string& command)
         {
-            if (Line(command).Takes(u"CancelMatinee"))
-                throw NotWritten("leaving out the rest of a film by a key");
+            if (Line line(command); line.Takes(u"CancelMatinee"))
+                return Steps::LeaveOutFilms(m, state, controller, ParseFloat(line.Rest())), true;
             ScriptObject* const body = Field<ScriptObject*>(m, controller, u"Pawn");
             std::vector<ScriptObject*> all{ Field<ScriptObject*>(m, controller, u"PlayerInput"), &controller, body };
             if (body)

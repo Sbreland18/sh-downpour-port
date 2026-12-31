@@ -1005,6 +1005,8 @@ namespace Native
                 SetMode(m, state, camera, ClassOf(m, *active), time);
         }
     }
+
+    void ZoomCamera(ScriptMachine& m, EngineState& state, ScriptObject& camera, bool on, float time) { CameraParts::Zoom(m, state, camera, on, time); }
     using namespace CameraParts;
 
     ScriptObject* PlayerCameraOf(ScriptMachine& m, EngineState& state)

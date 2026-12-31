@@ -8,12 +8,14 @@
 #include "game_turn.h"
 #include "graded_sounds.h"
 #include "interface_films.h"
+#include "level_streaming.h"
 #include "map_marks.h"
 #include "newcomers.h"
 #include "notices.h"
 #include "particles.h"
 #include "pickups.h"
 #include "player_animations.h"
+#include "player_figure.h"
 #include "screen_pictures.h"
 #include "sequences.h"
 #include "socket_effects.h"
@@ -173,6 +175,9 @@ namespace Native
                 if (const auto it = m_state.surroundings.find(&one); it != m_state.surroundings.end()) // 823E2628
                     for (const ScriptObject* const light : it->second.lights)
                         Reach(light);
+                if (const auto it = m_state.uses.find(&one); it != m_state.uses.end()) // 824094E0, 82417390, 82745AC0, 8261C070, 828F07A0, 8290DDF0, 82911CF8
+                    for (const ScriptObject* const used : it->second)
+                        Reach(used);
                 if (const auto it = m_state.meshes.find(&one); it != m_state.meshes.end()) // 827435F0
                 {
                     Reach(it->second.bodies);
@@ -389,10 +394,7 @@ namespace Native
                       HaltGrades(m, state, *sounds);
               } },
             { u"SHGame.PlayerSkeletalMeshActor", // 82C735C8
-              [](ScriptMachine& m, EngineState&, ScriptObject& one) {
-                  if (Field<bool>(m, one, u"bActive"))
-                      throw NotWritten("a figure of a film that moves like the player and goes meanwhile"); // 82C73C50
-              } },
+              [](ScriptMachine& m, EngineState& state, ScriptObject& one) { EndFigure(m, state, one, true); } },
             { u"SHGame.SHUVLightActor", ForgetSpecial }, // 82C47DE8 for all three
             { u"SHGame.SHRainOcclusionActor", ForgetSpecial },
             { u"SHGame.SHMaterialModifyingVolume", ForgetSpecial },
@@ -460,9 +462,9 @@ namespace Native
             std::erase_if(s.books.related, [&](const auto& one) { return lost(one.first); });
             std::erase_if(s.setting_texts, [&](const auto& one) { return lost(one.first.first); });
             DropEach(s.levels_to_show, gone);
-            DropKeys(s.apart, gone), DropKeys(s.meshes, gone), DropKeys(s.brushes, gone), DropKeys(s.walls, gone), DropKeys(s.grounds, gone), DropKeys(s.ground_parts, gone), DropKeys(s.skeletons, gone);
+            DropKeys(s.apart, gone), DropKeys(s.meshes, gone), DropKeys(s.brushes, gone), DropKeys(s.walls, gone), DropKeys(s.grounds, gone), DropKeys(s.ground_parts, gone), DropKeys(s.skeletons, gone), DropKeys(s.uses, gone);
             DropKeys(s.brought, gone), DropKeys(s.named_keys, gone), DropKeys(s.action_pictures, gone), DropKeys(s.key_pictures, gone), DropKeys(s.player_keys, gone);
-            DropKeys(s.surroundings, gone), DropKeys(s.waters, gone), DropKeys(s.marks_on, gone), DropKeys(s.memories, gone), DropKeys(s.counted, gone), DropKeys(s.socket_effects, gone);
+            DropKeys(s.surroundings, gone), DropKeys(s.waters, gone), DropKeys(s.marks_on, gone), DropKeys(s.memories, gone), DropKeys(s.points_wanted, gone), DropKeys(s.counted, gone), DropKeys(s.socket_effects, gone);
             for (auto& [component, marks] : s.marks_on)
                 DropEach(marks, gone);
             if (s.faces)
@@ -506,6 +508,7 @@ namespace Native
 
     void Clear(ScriptMachine& m, EngineState& state)
     {
+        GiveBackLevels(m, state);
         const std::vector<ScriptObject*> unneeded = FindUnneeded(m, state);
         SayGoodbye(m, state, unneeded);
         Forget(state, { unneeded.begin(), unneeded.end() });

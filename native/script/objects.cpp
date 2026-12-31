@@ -409,6 +409,25 @@ namespace Native
         return known;
     }
 
+    void ObjectWorld::HasCome(DefinitionId stored)
+    {
+        if (const auto known = m_by_path.find(Folded(m_program.Path(stored))); known != m_by_path.end() && known->second && !known->second->loaded && !known->second->data)
+            known->second->stored = stored;
+    }
+
+    bool ObjectWorld::Comes(DefinitionId stored) const
+    {
+        constexpr uint64_t kForThePlayer = uint64_t(1) << 48; // all that the loader asks for: +324 of a LinkerLoad
+        const std::vector<PackageExport>& all = m_program.PackageAt(stored.package).Exports();
+        size_t steps = 0;
+        for (ObjectReference at = stored.object; at > 0; at = all[size_t(at) - 1].outer)
+            if (size_t(at) > all.size() || steps++ > all.size())
+                throw FormatError("an object outside the tables");
+            else if (!(all[size_t(at) - 1].object_flags & kForThePlayer))
+                return false;
+        return true;
+    }
+
     ScriptObject* ObjectWorld::Refer(uint32_t package, ObjectReference reference)
     {
         if (reference == 0)
@@ -419,7 +438,7 @@ namespace Native
         if (reference > 0)
         {
             const DefinitionId id{ package, reference };
-            return Refer(id, m_program.Path(id));
+            return Comes(id) ? Refer(id, m_program.Path(id)) : nullptr;
         }
         std::u16string path = p.Path(reference);
         const DefinitionId id = m_program.FindObject(path);

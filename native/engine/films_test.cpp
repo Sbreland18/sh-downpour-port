@@ -130,7 +130,7 @@ int main()
     const int32_t real_point = list_of("FloatPoint", { real("InVal"), real("OutVal"), real("ArriveTangent"), real("LeaveTangent"), byte("InterpMode") });
     const int32_t vector_curve = structure("VectorCurve", { list("Points", vector_point), byte("InterpMethod") }), real_curve = structure("FloatCurve", { list("Points", real_point), byte("InterpMethod") });
     const int32_t lookup = structure("LookupCurve", { list("Points", list_of("LookupPoint", { named("GroupName"), real("Time") })) });
-    add("InterpTrackMove", track, { structured("PosTrack", vector_curve), structured("EulerTrack", vector_curve), structured("LookupTrack", lookup), flag("bUseQuatInterpolation"), byte("MoveFrame"), byte("RotMode") });
+    add("InterpTrackMove", track, { structured("PosTrack", vector_curve), structured("EulerTrack", vector_curve), structured("LookupTrack", lookup), flag("bUseQuatInterpolation"), byte("MoveFrame"), byte("RotMode"), named("LookAtGroupName") });
     add("InterpTrackEvent", track, with(when, { list("EventTrack", list_of("EventKey", { real("Time"), named("EventName") })) }));
     add("InterpTrackVisibility", track, with(when, { list("VisibilityTrack", list_of("VisibilityKey", { real("Time"), byte("Action"), byte("ActiveCondition") })) }));
     add("InterpTrackFloatProp", track, { structured("FloatTrack", real_curve), named("PropertyName") });
@@ -186,7 +186,7 @@ int main()
         { "PreBeginPlay", {} }, { "PostBeginPlay", {} }, { "SetInitialState", {} },
         { "SetAnimPosition", { named("Slot"), whole("Channel"), named("Sequence"), real("Position"), flag("bNotifies"), flag("bLoops"), flag("bRoot") }, true } };
     std::vector<Member> own{ one("Owner"), one("Base"), one("BaseSkelComponent"), one("CollisionComponent"), one("PhysicsVolume"), one("PendingTouch"), one("WorldInfo"), one("Instigator"), named("Tag"), named("BaseBoneName"), list("Attached"), list("Components", element("ComponentProperty", "Components_Element", root)), list("AllComponents"),
-        list("Touching"), list("Children"), list("GeneratedEvents"), list("LatentActions"), place("Location"), place("RelativeLocation"), place("Velocity"), place("AngularVelocity"), place("Acceleration"), place("DrawScale3D"), place("PrePivot"), turn("Rotation"), turn("RelativeRotation"),
+        list("Touching"), list("Children"), list("GeneratedEvents"), list("LatentActions"), place("Location"), place("RelativeLocation"), place("Velocity"), place("AngularVelocity"), place("Acceleration"), place("DrawScale3D"), place("PrePivot"), turn("Rotation"), turn("RelativeRotation"), turn("RotationRate"),
         byte("Physics"), byte("RemoteRole"), byte("Role"), byte("CollisionType"), real("DrawScale"), real("CreationTime"), real("LastRenderTime"), real("Glow"), place("Way"), flag("bOpen"), structured("Tint", vector) };
     for (const char* name : { "bStatic", "bHidden", "bDeleteMe", "bNoDelete", "bTicked", "bNetDirty", "bMovable", "bCollideComplex", "bWorldGeometry", "bHardAttach", "bIgnoreBaseRotation", "bCollideActors", "bCollideWorld", "bCollideWhenPlacing", "bBlockActors", "bNoEncroachCheck",
              "bCollideAsEncroacher", "bIgnoreEncroachers", "bShouldBaseAtStartup", "bTearOff", "bPendingDelete", "bForceAllowKismetModification", "bIsMoving", "bTickIsDisabled", "bShadowParented", "bAlwaysEncroachCheck", "bForceNetUpdate" })
@@ -1056,12 +1056,22 @@ int main()
         yes(easy, u"bExtractSpeedFromRootMotion") = true;
         Expect(refused([&] { SetSequence(machine, state, easy, stepping); }), "the root bone's speed is not written, and says so");
 
-        const Film walk = film_of({ { u"Eye", { &eye } } });
+        ScriptObject& star = actor_of(u"Actor", { 0.0f, 0.0f, 0.0f });
+        const Film walk = film_of({ { u"Eye", { &eye } }, { u"Star", { &star } } });
         ScriptObject& path = mover(group_at(walk, 0), 0, { 40.0f, 0.0f, 0.0f }, {});
         start(walk), tick(0.1f), moves(eye, 0.1f);
         Expect(near(at(eye).x, 20.0f * position(walk)), "a movement in the world");
         kind(path, u"RotMode") = 1;
-        Expect(refused([&] { moves(eye, 0.1f); }), "looking at something is not written, and says so");
+        const auto faces = [&] { return Field<Rotator>(machine, eye, u"Rotation"); };
+        moves(eye, 0.1f);
+        Expect(faces().yaw == 0, "without a name it looks at nothing");
+        Field<ScriptName>(machine, path, u"LookAtGroupName") = name(u"Star");
+        at(star) = { at(eye).x, at(eye).y + 100.0f, at(eye).z }, moves(eye, 0.1f);
+        const bool aside = std::abs(faces().yaw - 16384) <= 1 && faces().pitch == 0;
+        at(star) = { at(eye).x, at(eye).y, at(eye).z + 100.0f }, moves(eye, 0.1f);
+        Expect(aside && std::abs(faces().pitch - 16384) <= 1, "it looks at another of the film");
+        at(star) = at(eye), moves(eye, 0.1f);
+        Expect(faces() == Rotator{}, "from its own place it looks ahead");
     }
     catch (const std::exception& e)
     {

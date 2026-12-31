@@ -554,7 +554,7 @@ namespace Native
     {
         InterfaceFilms& all = FilmsOf(state);
         const int32_t players = state.engine ? Field<ScriptArray>(m, *state.engine, u"GamePlayers").count : 0;
-        all.focused.resize(size_t(players)); // 8298BB78, 829881E8
+        all.focused.resize(std::max(all.focused.size(), size_t(players))); // each has room since the engine told of it: 8298BB78, 829881E8
         if (all.focused.empty())
             return;
         const Films before = all.focused;

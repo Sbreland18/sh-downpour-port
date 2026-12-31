@@ -413,6 +413,25 @@ namespace Native
         return false;
     }
 
+    void WornFace::Show(const std::string& name, const std::string& of, float after)
+    {
+        Play(name, of, false);
+        for (FaceRegister& r : registers) // 8302C300
+        {
+            r.from = r.now;
+            r.to = r.then = r.speed = r.next_speed = r.since = 0;
+            r.begun = false;
+            r.how = FaceRegister::kNot, r.next = FaceRegister::kNothingNext;
+        }
+        const float time = plays ? plays->begins + after : after;
+        if (plays)
+            for (FaceCurve& c : plays->curves)
+                if (const int32_t i = actor->NodeNamed(c.name); i >= 0)
+                    actor->nodes[size_t(i)].led = c.At(time);
+        actor->Work(time, registers, changed);
+        Stop();
+    }
+
     int32_t WornFace::Tick(double time, float heard)
     {
         if (state == kRests || !plays)

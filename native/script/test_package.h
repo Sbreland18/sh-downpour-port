@@ -99,7 +99,7 @@ namespace TestPackage
                 if (o.of_class)
                     cls = o.of_class;
                 exports.U32(uint32_t(cls)), exports.U32(0), exports.U32(uint32_t(o.outer)), PutName(exports, o.name), exports.U32(uint32_t(o.made_from));
-                exports.U32(uint32_t(o.flags >> 32)), exports.U32(uint32_t(o.flags));
+                exports.U32(uint32_t(o.flags >> 32) ^ 0x10000), exports.U32(uint32_t(o.flags)); // 0x10000: it is for the player's computer, unless a test asks for the opposite
                 exports.U32(uint32_t(o.data.data.size()));
                 places.push_back(exports.data.size());
                 for (int i = 0; i < 1 + 1 + 1 + 4 + 1; i++)

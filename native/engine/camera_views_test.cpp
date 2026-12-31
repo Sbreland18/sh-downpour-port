@@ -94,7 +94,7 @@ namespace
         words.Structure("InterpCurvePointFloat", "real: InVal OutVal ArriveTangent LeaveTangent byte: InterpMode"), words.Structure("InterpCurveFloat", "list-InterpCurvePointFloat: Points byte: InterpMethod");
         words.Structure("InterpLookupPoint", "name: GroupName real: Time"), words.Structure("InterpLookupTrack", "list-InterpLookupPoint: Points"), words.Structure("EventTrackKey", "real: Time name: EventName");
         const int32_t track = cls("InterpTrack", root, "flag: bDisableTrack bIsRecording bIsAnimControlTrack byte: ActiveCondition one: TrackInstClass");
-        cls("InterpTrackMove", track, "InterpCurveVector: PosTrack EulerTrack InterpLookupTrack: LookupTrack flag: bUseQuatInterpolation byte: MoveFrame RotMode"), cls("InterpTrackEvent", track, "list-EventTrackKey: EventTrack");
+        cls("InterpTrackMove", track, "InterpCurveVector: PosTrack EulerTrack InterpLookupTrack: LookupTrack flag: bUseQuatInterpolation byte: MoveFrame RotMode name: LookAtGroupName"), cls("InterpTrackEvent", track, "list-EventTrackKey: EventTrack");
         cls("InterpTrackFloatProp", track, "name: PropertyName InterpCurveFloat: FloatTrack");
         cls("InterpGroup", root, "things: InterpTracks"), cls("InterpGroupInst", root, "one: Group GroupActor things: TrackInst");
         const int32_t inst = cls("InterpTrackInst", root, "");

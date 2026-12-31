@@ -6,6 +6,7 @@
 #include "dialogs.h"
 #include "engine.h"
 #include "film_words.h"
+#include "game_window.h"
 #include "interface_films.h"
 #include "interface_screens.h"
 #include "player_settings.h"
@@ -243,7 +244,7 @@ int main()
         ObjectWorld world(program);
         ScriptMachine m(program, world);
         EngineState state;
-        RegisterInterfaceFilms(m, state), RegisterFilmValues(m, state), RegisterInterfaceScreens(m, state), RegisterScreenClients(m, state), RegisterSignIn(m, state);
+        RegisterInterfaceFilms(m, state), RegisterFilmValues(m, state), RegisterInterfaceScreens(m, state), RegisterScreenClients(m, state), RegisterSignIn(m, state), RegisterWindow(m, state);
         ScriptObject& transient = *world.Create(program.Find(u"Engine.Object"), u"Transient");
         const auto make = [&](const char16_t* kind, const char16_t* name, ScriptObject* outer = nullptr) -> ScriptObject& { return *m.MakeObject(program.Find(kind), outer ? outer : &transient, name, nullptr); };
         const auto in = [&](ScriptObject& o, const char16_t* n) -> ScriptObject*& { return Field<ScriptObject*>(m, o, n); };

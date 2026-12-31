@@ -612,7 +612,24 @@ namespace
             in(place, u"m_CurrInteraction") = old.use, in(*old.use, u"m_Target") = &place;
             Expect(begins(old) == ActionStatus::Busy, "old places without offers do nothing");
             put(place, u"m_OfferInteractions", nullptr);
-            Expect(fails([&] { begins(at_once_with(old.use)); }, "an old place"), "others are not written yet");
+            Expect(begins(at_once_with(old.use)) == ActionStatus::Busy, "nor with an empty one");
+            put(place, u"m_OfferInteractions", &make(u"SHGame.OfferInteractionHidespot"));
+            bool heard = true;
+            for (const auto& [text, what, exit] : { std::tuple{ u"NotifyHidespotEntering", 11, 0 }, { u"NotifyHidespotEntered", 11, 1 }, { u"NotifyHidespotLeaving", 12, 0 }, { u"NotifyHidespotLeft", 12, 1 }, { u"NotifyBeingTakenOut", 13, 0 }, { u"NotifyTakenOut", 13, 1 }, { u"NotifyNothing", 0, 0 } })
+            {
+                std::map<int, ScriptObject*> events;
+                ResizeArray(ElementOf(machine, place, u"GeneratedEvents"), list(place, u"GeneratedEvents"), 0);
+                for (int i = 11; i < 14; i++)
+                {
+                    ScriptObject& e = *(events[i] = &make(u"SHGame.SeqEvent_ActionPoint"));
+                    in(e, u"ParentSequence") = &graph, yes(e, u"bEnabled") = true, byte(e, u"m_Event") = uint8_t(i), more(e, u"OutputLinks"), more(e, u"OutputLinks"), put(place, u"GeneratedEvents", &e);
+                }
+                Persons::HearsWhenUsed(machine, old.p().state, &place, name(text));
+                for (const auto& [i, e] : events)
+                    for (int32_t k = 0; k < 2; k++)
+                        heard &= at(*e, u"OutputLinks", k).Get<bool>(u"bHasImpulse") == (i == what && k == exit);
+            }
+            Expect(heard, "one to hide in tells the level where somebody is");
             in(*door.use, u"m_Target") = &thing(door.p(), u"SHGame.Door", { 500, 0, 50 }, 5, 5), in(*empty.action, u"m_Desc") = nullptr;
             Expect(begins(door) == ActionStatus::Busy && fails([&] { begins(empty); }, "nobody knows what"), "doors do not mind it");
         }

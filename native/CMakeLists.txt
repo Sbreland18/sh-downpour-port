@@ -53,6 +53,8 @@ add_library(DownpourNative STATIC
     engine/material_values.cpp
     engine/value_steps.cpp
     engine/components.cpp engine/light_environments.cpp engine/frame.cpp engine/world_frame.cpp engine/game_turn.cpp engine/thinking.cpp engine/player_turn.cpp engine/pawn_moves.cpp engine/reach.cpp engine/input_hints.cpp engine/interface_films.cpp engine/film_steps.cpp engine/screen_texts.cpp engine/screen_steps.cpp engine/sign_in.cpp engine/level_areas.cpp engine/volumes.cpp engine/interface_screens.cpp engine/interface_clients.cpp engine/book_clients.cpp engine/book_contents.cpp engine/books.cpp engine/puzzles.cpp engine/scenery.cpp engine/film_keys.cpp engine/film_values.cpp engine/offers.cpp engine/statistics.cpp engine/weapon_animations.cpp engine/weather.cpp engine/lightning.cpp engine/graded_sounds.cpp engine/rain.cpp engine/rain_turn.cpp engine/weather_steps.cpp engine/notices.cpp engine/diary.cpp engine/player_settings.cpp engine/collectibles.cpp engine/achievements.cpp engine/small_steps.cpp engine/newcomers.cpp engine/minds.cpp engine/mind_services.cpp engine/path_following.cpp engine/mind_body.cpp engine/aiming.cpp engine/mind_actions.cpp engine/mind_deeds.cpp engine/mind_deeds_others.cpp engine/mind_ends.cpp engine/screen_clouds.cpp engine/socket_effects.cpp engine/crosshair.cpp engine/ai_commands.cpp engine/conditions.cpp engine/behaviours.cpp engine/contests.cpp engine/player_buttons.cpp engine/scripted_input.cpp engine/mind_troubles.cpp engine/saved_games.cpp engine/saving.cpp engine/loading.cpp engine/loaded_things.cpp engine/loading_game.cpp engine/game_settings.cpp engine/wounds.cpp engine/loading_screens.cpp engine/chapters.cpp engine/front_end.cpp engine/main_menu.cpp engine/main_menu_lists.cpp engine/main_menu_games.cpp engine/dialogs.cpp engine/player_change.cpp engine/player_pictures.cpp
+    engine/engine_start.cpp engine/game_window.cpp engine/window_keys.cpp engine/platform.cpp engine/notices_film.cpp engine/actions.cpp engine/sight.cpp engine/controller_turn.cpp engine/player_figure.cpp
+    engine/enemy_behaviours.cpp engine/ordered_commands.cpp engine/ways.cpp engine/things_used.cpp engine/foot_steps.cpp
     engine/solid_bodies.cpp engine/solid_joints.cpp engine/ragdolls.cpp engine/body_moves.cpp engine/pushed_things.cpp engine/slides.cpp engine/screen_pictures.cpp engine/root_motion.cpp engine/mesh_places.cpp engine/solid_steps.cpp
     engine/poses.cpp
     engine/bone_controls.cpp
@@ -62,6 +64,7 @@ add_library(DownpourNative STATIC
     engine/world_checks.cpp
     engine/placing.cpp
     flash/drawing.cpp flash/movie_reader.cpp flash/playback.cpp flash/playback_classes.cpp flash/script.cpp flash/script_language.cpp flash/text_fields.cpp flash/triangles.cpp
+    game/content.cpp game/game.cpp
     package/package.cpp
     package/pictures.cpp
     package/settings_files.cpp
@@ -76,7 +79,8 @@ add_library(DownpourNative STATIC
     script/value_text.cpp
     "${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.cpp" # host code without guest dependencies
 )
-target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/engine" "${CMAKE_CURRENT_SOURCE_DIR}/flash" "${CMAKE_CURRENT_SOURCE_DIR}/package"
+target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/engine" "${CMAKE_CURRENT_SOURCE_DIR}/flash" "${CMAKE_CURRENT_SOURCE_DIR}/game"
+                                                 "${CMAKE_CURRENT_SOURCE_DIR}/package"
                                                  "${CMAKE_CURRENT_SOURCE_DIR}/script")
 # The decoder's header alone, not the folder with the kernel shims.
 configure_file("${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.h" "${CMAKE_CURRENT_BINARY_DIR}/include/lzx_decoder.h" COPYONLY)
@@ -167,7 +171,7 @@ add_executable(NativeTurnsTest engine/turns_test.cpp)
 target_link_libraries(NativeTurnsTest PRIVATE DownpourNative)
 add_test(NAME native_turns COMMAND NativeTurnsTest)
 
-foreach(NAME MindServices MindBody MindAim MindDeeds MindKinds MindActions MindBehaviours MindContests MindPaths)
+foreach(NAME MindServices MindBody MindAim MindDeeds MindKinds MindActions MindBehaviours MindContests MindKeys MindEnemies MindQuestions MindPaths)
     string(REGEX REPLACE "([a-z])([A-Z])" "\\1_\\2" FILE ${NAME})
     string(TOLOWER ${FILE} FILE)
     add_executable(Native${NAME}Test engine/${FILE}_test.cpp)
@@ -478,6 +482,12 @@ endif()
 # Lists packages; tools/check_packages.py compares it with tools/upk.py.
 add_executable(NativePackageList package/package_list.cpp)
 target_link_libraries(NativePackageList PRIVATE DownpourNative)
+
+# The game itself without the recompiled code, a picture or sound: it reads the title's packages and goes on by turns of 1/30 s.
+add_executable(NativeHeadless game/headless.cpp)
+target_link_libraries(NativeHeadless PRIVATE DownpourNative)
+add_test(NAME native_game COMMAND NativeHeadless "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --turns 2200 --press 900:start --press 1100:a --press 1200:a --press 1300:a --press 1400:a --reach SHSuper)
+set_tests_properties(native_game PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
 # The original functions against the native ones, on the same inputs.
 if(NOT DOWNPOUR_HOST_ONLY AND TARGET DownpourRecompLib)

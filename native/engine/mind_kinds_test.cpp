@@ -326,7 +326,15 @@ namespace
             const bool dark = !Holds(lit);
             In(*now, u"m_Me") = nullptr;
             Expect(dark && !Holds(lit), "nobody has a lamp");
-            Expect(Refused([&] { Holds(*info); }, "that is none") && Refused([&] { Holds(Judge(u"SHGameAI.SHAIStateBasedOn")); }, "SHAIStateBasedOn"), "what is no condition, or one that is not written");
+            Expect(Refused([&] { Holds(*info); }, "that is none"), "what is no condition");
+            ScriptObject& stands = Judge(u"SHGameAI.SHAIStateBasedOn");
+            const bool nowhere = !Holds(stands);
+            In(*now, u"m_BasedOn") = &Agent(&Make(u"SHGame.ActionPoint2"), u"SHGameAI.AIAgentActor");
+            const bool anywhere = Holds(stands);
+            In(stands, u"m_BaseType") = Class(u"SHGame.SHPawn");
+            const bool not_on_somebody = !Holds(stands);
+            In(stands, u"m_BaseType") = Class(u"SHGame.ActionPoint2");
+            Expect(nowhere && anywhere && not_on_somebody && Holds(stands), "on what somebody stands"), In(*now, u"m_BasedOn") = nullptr;
         }
 
         void Wishes()

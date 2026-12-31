@@ -552,6 +552,10 @@ namespace Native
         constexpr uint8_t kReleased = 5;
         if (!command)
             return nullptr;
+        for (const char16_t* const own : { u"SHGameAI.SHAIServiceResourcesAnneMarie", u"SHGameAI.SHAIServiceResourcesBogeyman", u"SHGameAI.SHAIServiceResourcesFlirt", u"SHGameAI.SHAIServiceResourcesMiner",
+                                           u"SHGameAI.SHAIServiceResourcesNapier", u"SHGameAI.SHAIServiceResourcesPrisoner", u"SHGameAI.SHAIServiceResourcesScreamer", u"SHGameAI.SHAIServiceResourcesShadowDoll" })
+            if (IsJust(m, service, own)) // 82CE6D60, 82CE6DF0, 82CE7138, 82CE7378, 82CE7BD0, 82CED578, 82CED800, 82CEDEE8
+                throw NotWritten("what a monster of its own kind does");
         if (!IsJust(m, service, u"SHGameAI.SHAIServiceResourcesPlayer"))
             return DeedForAnybody(m, state, service, *command);
         if (Is(m, *command, u"SHGameAI.SHAICommandAttack") && Field<uint8_t>(m, *command, u"m_Type") == kReleased)

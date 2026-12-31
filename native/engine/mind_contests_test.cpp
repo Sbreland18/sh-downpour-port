@@ -164,8 +164,9 @@ namespace
             ScriptObject* const one = OneGiven();
             Put(*input, u"m_InputRequests", { &Input(u"Use", 6) });
             const bool missing = Refused([&] { GoOn(keys_do); }, "how the player does");
-            Put(keys_do, u"m_AllowedSimpleActions", { info }), Put(*input, u"m_InputRequests", { &Input(u"Jump") });
-            Expect(IsA(one, u"SHGameAI.SHAICommandInteract") && In(*one, u"m_Interaction") == In(pushes, u"m_InteractionAgent") && !In(push, u"m_InputRequest") && missing && Refused([&] { GoOn(keys_do); }, "simple actions"), "one that is allowed is done");
+            ScriptObject& jumps = Make(u"SHGameAI.PlayerSimpleAction");
+            Of<ScriptName>(jumps, u"m_RequestID") = Name(u"Jump"), Put(keys_do, u"m_AllowedSimpleActions", { nullptr, &jumps }), Put(*input, u"m_InputRequests", { &Input(u"Jump") });
+            Expect(IsA(one, u"SHGameAI.SHAICommandInteract") && In(*one, u"m_Interaction") == In(pushes, u"m_InteractionAgent") && !In(push, u"m_InputRequest") && missing && Refused([&] { GoOn(keys_do); }, "how the player does"), "one that is allowed is done");
 
             // On a trajectory
             ScriptObject &on_it = Behaviour(u"PlayerCustomizable"), &leaves = Make(u"SHGameAI.PlayerComplexReactionLeaveTrajectory"), &old = Make(u"SHGame.ActionPointMoveOnTrajectory"), &path = Make(u"SHGame.ActionPoint2_Trajectory");

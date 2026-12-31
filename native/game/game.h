@@ -1,0 +1,64 @@
+#pragma once
+// The whole game: its packages, its scripts, and the engine with its world. Whoever owns it gives it its turns.
+
+#include "content.h"
+#include "fields.h"
+#include "map_address.h"
+#include "settings_files.h"
+#include "window_keys.h"
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <deque>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace Native
+{
+    class Game
+    {
+    public:
+        // `said` hears what goes on
+        Game(const std::filesystem::path& content, std::function<void(const std::string&)> said);
+
+        void Start(); // the packages that it always needs, and the engine
+        bool GoToMap(const std::u16string& address, std::u16string& error); // an empty one: the first
+        void Turn(float seconds);
+        std::map<std::u16string, std::vector<std::byte>> saved_games; // by name; who owns the game keeps them for the next time
+        std::array<Gamepad, Gamepads::kCount> pads{}; // what the players hold during the next turn
+
+        ScriptMachine& Machine() { return m_machine; }
+        EngineState& State() { return m_state; }
+
+    private:
+        struct Wanted
+        {
+            std::u16string package;
+            std::function<void(ScriptObject*)> then;
+        };
+        std::optional<uint32_t> Add(const std::u16string& name); // which one of the program's packages it is
+        bool LoadPackage(const std::u16string& name); // whether it is in memory then
+        bool LoadNext();                              // the next one that something waits for
+        void Read(const std::vector<uint32_t>& packages); // all objects that they have
+
+        GameContent m_content;
+        std::function<void(const std::string&)> m_said;
+        SettingsFiles m_settings;
+        ScriptProgram m_program;
+        ObjectWorld m_world;
+        ScriptMachine m_machine;
+        EngineState m_state;
+        Gamepads m_gamepads;
+        double m_now = 0.0;
+        std::deque<Wanted> m_wanted;
+        std::optional<std::u16string> m_wanted_save; // the saved game that is asked for
+        std::map<std::u16string, uint32_t> m_packages; // those that were read, by their names in small letters
+        uint32_t m_always = 0;                         // that many of them stay
+        std::unordered_set<const ScriptObject*> m_from_start;
+    };
+}

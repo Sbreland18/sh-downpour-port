@@ -471,7 +471,8 @@ namespace
             Put(*ways, u"m_NewRequests", { &a, &odd });
             Late(ways);
             Expect(!Yes(a, u"m_Suspended") && Count(*ways, u"m_Requests") == 2 && Count(*ways, u"m_NewRequests") == 0 && Answer(odd) == kWaits, "without a manager's help a search begins at once");
-            Expect(Refused([&] { TickServiceOfMind(machine, state, *ways, false); }, "looks for a way"), "which is not written yet");
+            Early(ways);
+            Expect(Answer(a) == kFailed && Answer(odd) == kFailed, "but it has to say what for"), Answer(a) = Answer(odd) = kWaits, Put(*ways, u"m_Requests", { &a, &odd });
             AddTo(*for_all, u"Navigation", shared), Yes(a, u"m_Suspended") = true;
             Put(*ways, u"m_NewRequests", { &c, &odd, &b });
             Late(ways);

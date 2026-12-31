@@ -1,11 +1,15 @@
 #include "level_start.h"
 
 #include "byte_reader.h"
+#include "engine_start.h"
 #include "fields.h"
 #include "films.h"
+#include "interface_films.h"
 #include "pickups.h"
 #include "puzzles.h"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <vector>
 
@@ -269,6 +273,8 @@ namespace Native
             const ScriptArray& nested = Field<ScriptArray>(m, graph, u"NestedSequences");
             for (int32_t i = 0; i < nested.count; i++)
                 Start(m, state, *At(nested, i), depth + 1);
+            if (state)
+                Steps::GraphBegins(m, *state, graph);
         }
     }
 
@@ -282,6 +288,18 @@ namespace Native
         }
         else if (Is(m, o, u"Engine.PrimitiveComponent"))
             PrimitiveLoaded(m, o);
+        else if (state && Is(m, o, u"Engine.TextureRenderTarget2D")) // 82499110: never larger than the screen
+        {
+            const std::array<float, 2> screen = FilmsOf(*state).screen.value_or(std::array{ 1280.0f, 720.0f });
+            int32_t &width = Field<int32_t>(m, o, u"SizeX"), &height = Field<int32_t>(m, o, u"SizeY");
+            width = std::min(width, int32_t(screen[0])), height = std::min(height, int32_t(screen[1]));
+        }
+        else if (state && Is(m, o, u"Engine.SkeletalMesh")) // 8271AE18
+        {
+            const uint64_t number = state->bone_meshes_loaded++;
+            const Members id = Inside(m, o, u"SkelMeshRUID");
+            id.Get<int32_t>(u"A") = int32_t(uint32_t(number >> 32)), id.Get<int32_t>(u"B") = int32_t(uint32_t(number));
+        }
         else if (Is(m, o, u"Engine.Actor"))
         {
             if (Is(m, o, u"Engine.StaticMeshCollectionActor"))
@@ -289,6 +307,8 @@ namespace Native
             else if (Is(m, o, u"Engine.StaticLightCollectionActor"))
                 CollectionLoaded(m, o, u"LightComponents", u"CachedParentToWorld");
             ActorLoaded(m, o);
+            if (state && Is(m, o, u"SHGame.LocalizationResourceReferencer"))
+                LoadTextsOf(m, *state, o);
         }
     }
 

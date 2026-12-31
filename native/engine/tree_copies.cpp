@@ -185,9 +185,8 @@ namespace Native
         return to;
     }
 
-    void GiveTree(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject* tree_template)
+    void DropTree(ScriptMachine& m, ScriptObject& mesh)
     {
-        // 82706EF8: nothing is left of the tree before
         for (ScriptObject* node : All(m, mesh, u"AnimTickArray"))
             if (node && Is(m, *node, u"Engine.AnimNodeSequence") && Field<ScriptObject*>(m, *node, u"ActiveCameraAnimInstance"))
                 throw NotWritten("the end of an animation that moves the camera"); // 824E7DE0
@@ -195,7 +194,11 @@ namespace Native
         Field<bool>(m, mesh, u"bAnimTreeInitialised") = false;
         for (const char16_t* list : { u"AnimTickArray", u"AnimAlwaysTickArray", u"SkelControlTickArray", u"ActiveMorphs", u"ActiveCurveMorphs" })
             Resize(m, mesh, list, 0); // and the map MorphTargetIndexMap, which no script can see
+    }
 
+    void GiveTree(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject* tree_template)
+    {
+        DropTree(m, mesh);
         Field<ScriptObject*>(m, mesh, u"AnimTreeTemplate") = tree_template;
         if (tree_template)
         {

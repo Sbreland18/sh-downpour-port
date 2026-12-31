@@ -171,11 +171,19 @@ namespace Native
         return x.size() == y.size() ? 0 : x.size() > n ? int(x[n]) : -int(y[n]);
     }
 
-    ScriptMachine::ScriptMachine(ScriptProgram& program, ObjectWorld& world) : m_program(program), m_world(world)
+    ScriptMachine::ScriptMachine(ScriptProgram& program, ObjectWorld& world) : m_program(program), m_world(world) {}
+
+    DefinitionId ScriptMachine::Numbered(uint32_t number)
     {
-        for (const auto& [id, d] : program.All())
-            if (const auto* f = std::get_if<FunctionDefinition>(&d.what); f && f->native_number != 0)
-                m_numbered.emplace(f->native_number, id);
+        if (m_numbered_from != m_program.PackageCount()) // more packages have come
+        {
+            m_numbered_from = m_program.PackageCount();
+            for (const auto& [id, d] : m_program.All())
+                if (const auto* f = std::get_if<FunctionDefinition>(&d.what); f && f->native_number != 0)
+                    m_numbered.emplace(f->native_number, id);
+        }
+        const auto it = m_numbered.find(number);
+        return it == m_numbered.end() ? DefinitionId{} : it->second;
     }
 
     void ScriptMachine::Register(std::u16string_view path, std::function<void(NativeCall&)> native)
@@ -299,10 +307,10 @@ namespace Native
         }
         case Op::NativeCall:
         {
-            const auto it = m_numbered.find(i.number);
-            if (it == m_numbered.end())
+            const DefinitionId id = Numbered(i.number);
+            if (!id)
                 throw ScriptError("no function has the number " + std::to_string(i.number));
-            n.function = &Function(it->second);
+            n.function = &Function(id);
             break;
         }
         default:
@@ -1074,7 +1082,7 @@ namespace Native
         } leave{ *this };
 
         const bool native = f.IsNative();
-        if (native && !f.native)
+        if (native && !f.native && !(passes_over && passes_over(f)))
             throw NotWritten(Plain(m_program.Path(f.id)));
         if (!native)
             Prepare(f);
@@ -1148,7 +1156,8 @@ namespace Native
         {
             NativeCall call(*this, f, self, inner.places, given, result);
             call.caller = frame.function && frame.function->type ? frame.function : nullptr, call.caller_places = frame.places, call.caller_locals = frame.locals;
-            f.native(call);
+            if (f.native)
+                f.native(call);
             return;
         }
         for (const ObjectVariable& v : f.type->variables)
@@ -1336,14 +1345,12 @@ namespace Native
             Warn("an object in a place that its class does not allow");
             return nullptr;
         }
-        if (c.flags & kConfiguredAlone)
-            throw NotWritten("settings of a new object of " + Plain(m_program.Path(cls)));
-        // Its constructor in the engine makes effect chains.
-        if (const DefinitionId player = m_program.Find(u"Engine.LocalPlayer"); player && m_program.IsA(cls, player))
-            throw NotWritten("a new local player");
         const ScriptObject* from = object_template ? object_template : DefaultObject(m_world.Refer(cls.package, cls.object));
         const ObjectType& type = m_world.Type(cls);
         ScriptObject* object = Use(m_world.New(cls, outer, NameFrom(name), flags, from));
+        if (const SettingsFiles* const files = m_world.Settings(); files && (c.flags & kConfiguredAlone)) // a section with its own name
+            if (files->Find(m_world.SettingsFileOf(cls), object->path.substr(object->path.rfind(u'.') + 1) + u" " + m_program.Name(cls)))
+                throw NotWritten("settings of a new object of " + Plain(m_program.Path(cls)));
         Parts own;
         if (!given)
             own = { from, object, {}, {}, 0 };
@@ -1404,7 +1411,7 @@ namespace Native
         return object;
     }
 
-    ScriptObject& ScriptMachine::DuplicateObject(ScriptObject& from, ScriptObject* outer)
+    ScriptObject& ScriptMachine::DuplicateObject(ScriptObject& from, ScriptObject* outer, uint64_t without)
     {
         constexpr uint64_t kNotTaken = 0x8000004200; // 82375778: of the flags
         constexpr uint64_t kNotSaved = kNative | kResetWithTemplate | kNotCopied;
@@ -1421,7 +1428,7 @@ namespace Native
             const DefinitionId cls = one.type->id;
             const Words flags = variable(one, u"ObjectFlags", Words{});
             const ScriptObject* const like = one.object_template ? one.object_template : DefaultObject(m_world.Refer(cls.package, cls.object));
-            ScriptObject& made = *Use(m_world.New(cls, where, name, (uint64_t(flags.high) << 32 | flags.low) & ~kNotTaken, like));
+            ScriptObject& made = *Use(m_world.New(cls, where, name, (uint64_t(flags.high) << 32 | flags.low) & ~(kNotTaken | without), like));
             ResetPassing(made, *like);
             copies[&one] = &made, waiting.push_back(&one);
             return &made;

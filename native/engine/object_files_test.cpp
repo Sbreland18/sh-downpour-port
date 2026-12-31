@@ -74,6 +74,7 @@ namespace
         const int32_t bones = cls("SkeletalMesh", "BoxSphereBounds: Bounds things: Materials Vector: Origin Rotator: RotOrigin whole: SkeletalDepth flag: bHasVertexColors");
         const int32_t ground = cls("Terrain", "list-TerrainLayer: Layers whole: NumVerticesX NumVerticesY MaxTesselationLevel"), pairs = cls("PhysicsAssetInstance");
         const int32_t part = cls("TerrainComponent", "whole: SectionBaseX SectionBaseY TrueSectionSizeX");
+        const int32_t painted = cls("Material", ""), copied = cls("MaterialInstance", "flag: bHasStaticPermutationResource"), placed = cls("StaticMeshComponent"), walls = cls("ModelComponent"), pool = cls("FluidSurfaceComponent");
         const int32_t setup = cls("TerrainLayerSetup", "list-TerrainFilteredMaterial: Materials");
         const auto make = [&](int32_t of, const char* name, std::initializer_list<std::pair<const char*, int32_t>> values = {}, int32_t outer = 0) -> std::pair<int32_t, Bytes&> {
             const int32_t o = m.AddOf(of, name, outer);
@@ -144,13 +145,36 @@ namespace
             b.U32(1), Junk(b, 12), b.U32(coloured), Junk(b, 9);
         }
 
+        const auto pictures = [&](Bytes& b, int32_t first, int32_t second, int32_t third) { // light that was worked out before
+            b.U32(2), b.U32(1), Junk(b, 16);
+            for (const int32_t one : { first, second, third })
+                b.U32(uint32_t(one)), Junk(b, 12);
+            Junk(b, 16);
+        };
         const int32_t land = make(ground, "Land", { { "NumVerticesX", 2 }, { "NumVerticesY", 2 }, { "MaxTesselationLevel", 4 } }).first;
         {
             Bytes& b = m.Data(land);
-            b.U32(4), Junk(b, 8), Small(b, { 0, 1, 2, 0 }), b.U32(2), Small(b, { 0, 255, 51, 0 }), Small(b, { 0, 0, 255, 102 });
+            b.U32(4), Junk(b, 8), Small(b, { 0, 1, 2, 0 }), b.U32(2), Small(b, { 0, 255, 51, 0 }), Small(b, { 0, 0, 255, 102 }), b.U32(2), b.U32(uint32_t(props)), b.U32(0);
             Bytes& c = make(part, "Piece", { { "SectionBaseX", 1 }, { "SectionBaseY", 2 }, { "TrueSectionSizeX", 1 } }, land).second;
             c.U32(1), Reals(c, { 1, 2, 3 }), c.U32(1), Reals(c, { 0, 0, 0, 5, 6, 7 }), c.U8(1), c.U32(1), Half(c, 1), Half(c, 2), Half(c, 3), Half(c, 4);
+            c.U32(1), Junk(c, 12), pictures(c, stone, 0, props);
         }
+        const auto calculated = [&](Bytes& b) {
+            b.U32(2), b.U32(2), Junk(b, 2), b.U32(uint32_t(-3)), Junk(b, 6); // what went wrong, as text of both kinds
+            b.U32(1), b.U32(uint32_t(props)), Junk(b, 4), Junk(b, 24), b.U32(2), b.U32(uint32_t(stone)), b.U32(0);
+        };
+        calculated(make(painted, "Paint").second), calculated(make(copied, "Special", { { "bHasStaticPermutationResource", 1 } }).second), Junk(make(copied, "Plain").second, 3);
+        pictures(make(pool, "Pool").second, props, props, stone);
+        make(pool, "Dark").second.U32(0);
+        {
+            Bytes& b = make(placed, "Placed").second;
+            b.U32(3);
+            b.U32(1), b.U32(uint32_t(stone)), b.U32(1), b.U32(uint32_t(props)), b.U32(0), b.U8(1), Junk(b, 4), b.U32(2), Values(b, 4, 2);
+            b.U32(0), b.U32(0), b.U32(1), b.U32(1), Junk(b, 16), Junk(b, 4), Bulk(b, false), Junk(b, 36), Bulk(b, true), b.U8(1), Junk(b, 4), b.U32(0);
+            b.U32(0), b.U32(0), pictures(b, 0, 0, stone), b.U8(0);
+        }
+        Bytes& wall = make(walls, "Wall").second;
+        wall.U32(uint32_t(stone)), Junk(wall, 4), wall.U32(1), wall.U32(0), wall.U32(uint32_t(props)), wall.U32(uint32_t(stone)), wall.U32(1), Junk(wall, 2), wall.U32(1), wall.U32(uint32_t(props)), wall.U32(1), Junk(wall, 16);
         Bytes& walk = make(sequence, "Walk").second;
         walk.U32(0), Small(walk, { 1, 2, 3 });
         Bytes& raw = make(sequence, "Raw").second;
@@ -165,12 +189,12 @@ namespace
         std::string error;
         ScriptProgram program;
         auto package = Package::Parse(Files(), error);
-        if (!package || !program.Add(u"Files", std::move(*package), error))
+        if (!package || !program.Add(u"Engine", std::move(*package), error))
             return Expect(false, error.c_str());
         ObjectWorld world(program);
         ScriptMachine m{ program, world };
         EngineState state;
-        const auto find = [&](const char16_t* name) { return m.Use(world.Find(std::u16string(u"Files.") + name)); };
+        const auto find = [&](const char16_t* name) { return m.Use(world.Find(std::u16string(u"Engine.") + name)); };
         const auto read = [&](const char16_t* name) -> ScriptObject* {
             ScriptObject* const o = find(name);
             return ReadObjectFile(m, state, *o), o;
@@ -238,6 +262,11 @@ namespace
         Expect(keys.count == 3 && keys.data[2] == std::byte(3) && Fails([&] { read(u"Raw"); }, "keys"), "the keys of an animation");
         read(u"Stone.Joined");
         Expect(state.apart[stone] == std::vector<std::pair<int32_t, int32_t>>{ { 3, 5 } }, "bodies that pass through each other");
+        using Used = std::vector<ScriptObject*>;
+        Expect(state.uses[land] == Used{ props } && state.uses[find(u"Land.Piece")] == Used{ stone, props }, "what the ground needs besides");
+        Expect(state.uses[read(u"Paint")] == Used{ props, stone } && state.uses[read(u"Special")] == Used{ props, stone } && !state.uses.contains(read(u"Plain")), "the pictures of a material");
+        Expect(state.uses[read(u"Pool")] == Used{ props, props, stone } && !state.uses.contains(read(u"Dark")), "the light on a pool");
+        Expect(state.uses[read(u"Placed")] == Used{ stone, props, stone } && state.uses[read(u"Wall")] == Used{ stone, props, stone, props }, "and on meshes and walls");
         const size_t before = state.meshes.size();
         ReadObjectFile(m, state, *stone), ReadObjectFile(m, state, *setups[0]);
         Expect(state.meshes.size() == before, "nothing is read for others");

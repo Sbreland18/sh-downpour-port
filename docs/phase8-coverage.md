@@ -6,28 +6,28 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 655 |
-| Animation | 1,648 | 1,611 | 1,038 | 693 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 926 |
+| Animation | 1,648 | 1,611 | 1,038 | 694 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 760 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 283 |
-| Rendering | 1,669 | 1,258 | 679 | 197 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 761 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 286 |
+| Rendering | 1,669 | 1,258 | 679 | 198 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 331 |
-| Engine source files | 219 | 1,146 | 426 | 27 |
+| Engine source files | 219 | 1,146 | 426 | 28 |
 | Interface (Scaleform) | 891 | 654 | 386 | 345 |
-| World and levels | 524 | 664 | 340 | 91 |
+| World and levels | 524 | 664 | 340 | 92 |
 | Particles | 774 | 540 | 306 | 135 |
-| Input and control | 772 | 419 | 229 | 358 |
+| Input and control | 772 | 419 | 229 | 362 |
 | Online and network | 572 | 411 | 220 | 23 |
-| Objects and scripts | 532 | 286 | 185 | 187 |
-| Sound | 385 | 275 | 136 | 77 |
+| Objects and scripts | 532 | 286 | 185 | 188 |
+| Sound | 385 | 275 | 136 | 78 |
 | Physics | 260 | 159 | 126 | 32 |
 | Camera | 327 | 153 | 125 | 172 |
 | Saves | 260 | 193 | 109 | 19 |
 | Editor remains | 243 | 88 | 55 | 6 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 620 |
-| **All** | **18,443** | **47,650** | **16,576** | **5,011** |
+| Unplaced | 0 | 30,487 | 8,080 | 625 |
+| **All** | **18,443** | **47,650** | **16,576** | **5,301** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -259,6 +259,10 @@ knows as an event does nothing when the object's state does not want it.
 | Loading a whole level: the old world ends (`native/engine/world_loading`, `subsystems`), what the new level's file says (`level_files`), addresses of maps (`map_address`), stores of values for menus (`data_stores`) | Before another map comes, everybody forgets the one that is played: the saved game's registry, the game itself and those who asked it to be cleaned, minds and what they stood for, lists of what glows, falls or makes noise. The engine's services hear of it, and those that begin again with each map end. Levels that are on their way get there first; then solid bodies, components and the player go. A level's file says besides its variables which actors, event graphs and marks it has, whether it has walls, and how light falls at places in the air. An address names a map, a place in it and what else is wanted, and keeps some of the one before | `NativeScriptTest --only world-ends` on three snapshots (main menu, bus, monastery): 30 runs each with five ways out, all the same. `--only addresses`: 20,000 random addresses read, changed and written the same. `--only level-files`: 26 levels of two snapshots, read again from their files, are the same as the original had them in memory. `native_world_loading`, `native_level_files` and `native_map_address` need no game data | The new world does not begin here yet: the game's own object, the first turn of the map and the player's arrival are next. Packages that are loaded with a kind of map are refused; the game names none. The original also raises the volume of all sounds to the usual at this point, clears caches of animations and lets pictures finish loading; that belongs to parts that are not connected yet |
 | What the player's commands do (`native/engine/player_commands`) | The commands that the settings give to keys: running, zooming and looking back are switches; hitting, blocking, throwing, the light, changing what is in hand and healing are asked of the character's mind; and what scripts ask the player: how much of the game is a film now, where they search, how wide the camera sees, whether this is the menu; the makers' flying camera is switched, but does not fly yet | With the scripts of the same class (`--only SHPlayerController`): 121 functions in three snapshots, none different; 6 or 7 of the older ones wait for parts that are not written. `native_player_commands` without the game's files |
 | The player's mind (`native/engine/mind_services`, `mind_body`, `aiming`, `crosshair`, `mind_deeds`, `mind_deeds_others`, `mind_actions`, `behaviours`, `contests`, `player_buttons`, `scripted_input`, `mind_troubles`, `path_following`, `conditions`) | A whole turn of it: what is around, whom it sees and hears, what it remembers, which inputs wait and which keys count now, news for and from other minds; its wishes with their conditions, and the behaviours that begin, go on and end by them: moving, aiming, turning, looking, reacting to buttons by tables, struggles in which one has to press keys fast or in time, searching with the stick, being hurt, looking through a door, following commands of scripts; how these give commands, how commands become actions that hold on to a part of the body, and what the body does for each: walking along a found path or to a place, blows and dodging, shooting, throwing, speaking, using things, places and hiding places, picking up, giving away, bringing others into the level; where it aims, by how near and how straight enemies are; and the mark in the middle of the screen | `NativeScriptTest --only "mind-services:the turn of the mind"`: of 1,500 whole turns on two levels 1,032 are the same, none is different, 468 were left out (states that cannot occur, or parts that are not written). Its parts alone: behaviours 2,319 of 2,400 the same, conditions 4,923 of 5,000, the brain 1,756 of 1,800, what is done with an offer 2,768 of 3,000, a look around 1,000 of 1,000 on each level, none different. Nine tests without the game's data, `native_mind_services` to `native_mind_paths`, share a small mind made here; they found two mistakes that the random comparisons had missed (whoever uses a hiding place, and the settings for each difficulty). Not written: parts that the player's settings do not use, named in `native/coverage.toml` |
+| What enemies and others decide (`native/engine/conditions`, `enemy_behaviours`, `ordered_commands`, `contests`, `player_buttons`) | The questions that a mind asks about enemies, friends, leaders and places around it, and what it does then: patrol, wait, follow, keep a distance, go around somebody, attack, step aside, flee, search for a weapon, scream; the orders that level scripts give to a character; more kinds of struggles, and places where the player's keys mean something else | `NativeScriptTest --only "mind-services:a behaviour"` with 2,500 random rounds on the bus and on the monastery: 4,763 and 4,762 runs are the same, none is different, 237 and 238 were left out (mostly commands without a body that could do them). `--only loose:ScriptControl` for the orders. `native_mind_keys`, `native_mind_kinds`, `native_mind_contests` and `native_orders` need no game data | Neither level has an enemy in it, so the comparison lets the player's mind have an enemy's thoughts. A few behaviours that the game uses once are refused |
+| How characters find their way (`native/engine/ways`) | The search from mark to mark, in steps that may last several frames: rules for where a way may begin, lead and end, what makes a way cost more, and how far it still is | `NativeScriptTest --only mind-services:SHAIServiceNavigation` on both levels, with other rules, prices and people to keep away from: 1,954 runs are the same, none is different, 446 were left out. How long a search may take in one frame is fixed there, since the original looks at the clock | Ways to a random place or to something to use, and the engine's own search, are not written |
+| The game that starts by itself (`native/game`, `native/engine/engine_start`, `game_window`, `platform`, `window_keys`) | Reads the settings and the packages, makes the engine, its window and its player, and gives everything its turns: logos, main menu, signing in, New Game, the first level. No recompiled code is in it | `NativeHeadless … --reach SHSuper` (`native_game`): the first level begins. With random keys, six players (seeds 11 to 16) each play 9,000 turns of it, and nothing is missing | No picture and no sound yet, and saved games are not kept on the disc. **Differs on purpose:** the original looks only every half second whether a level is on its way; here levels may come and be there between two looks, so that they were asked for is noted. Of 26 other large levels 4 start directly |
+| What people do in the first level (`native/engine/actions`, `things_used`, `foot_steps`, `sight`, `controller_turn`, `player_figure`, the newer parts of `speech`, `faces` and `films`) | Actions from beginning to end, doors, things to pick up and places for actions, footsteps, whom a character sees and hears, the turn of characters without a player, faces and lines in films, films that keep time with their sound, the figure that stands for the player in a film | They run in `native_game`. Only what level scripts and films call is compared with the original | The rest has no comparison yet, so it counts as written, not as verified |
 
 The first comparison failed in `upk.py`: its decoder expected a padding byte that the console's encoder leaves out after an uncompressed
 block of odd size. The C++ decoder already allowed for that.
@@ -274,7 +278,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-5,011 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+5,301 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project. PhysX is replaced by Jolt
 Physics 5.7.0 (MIT), which Spencer approved. Scaleform is replaced by a player of the port's own (`native/flash`), written from Adobe's published
 file format; it is not counted in the number above, because it does not follow the original function by function. It reads and runs the films and makes

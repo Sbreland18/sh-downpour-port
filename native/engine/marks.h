@@ -14,6 +14,7 @@ namespace Native
     };
     // 82B082D0, 82B068B0: one of the title's marks where something was hit; `sizes` are the least and the greatest. Nothing if there is no such mark.
     void LeaveMark(ScriptMachine& m, EngineState& state, MarkKind kind, int32_t which, float least, float greatest, const LineHit& hit);
+    void PrepareMarks(ScriptMachine& m, ScriptObject& manager); // function 484 of SHGame.SHDecalManager, instead of what all others do before play begins
     ScriptObject* MakeMark(ScriptMachine& m, EngineState& state, ScriptObject& manager, const Members& wanted); // 82BA04E8, `wanted`: an SHDecalManager.DecalDesc
     void ResetMark(ScriptMachine& m, EngineState& state, ScriptObject& mark);                                    // 823ADC38: as its template is, and off everything
     void TickMarks(ScriptMachine& m, EngineState& state, ScriptObject& manager, float seconds);                  // 823AF810: old ones go

@@ -162,9 +162,9 @@ namespace Native
         // The same, as the running game makes objects: with an owner, a name (none: one is made up from the class's), and what
         // each object knows about itself. The object can be found by its path.
         ScriptObject* New(DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template = nullptr);
-        // The number that the next made-up name of a class tries; one less than it, as the class keeps it.
+        // The number of the last made-up name of a class, as the class keeps it: the first gets 1, which is written _0.
         ScriptName FreeName(DefinitionId cls, const ScriptObject* outer, const std::u16string& text); // that text with the next number for the class that nothing there has
-        int32_t& LastNumber(DefinitionId cls) { return m_last_number.try_emplace(cls, -1).first->second; }
+        int32_t& LastNumber(DefinitionId cls) { return m_last_number.try_emplace(cls, 0).first->second; }
         // The classes for which names were made up since it was last asked.
         std::vector<DefinitionId> TakeNamed() { return std::exchange(m_named, {}); }
         // The objects of New, in order, and their end. Nothing may refer to them any more then.
@@ -192,7 +192,11 @@ namespace Native
 
         // The object that a reference in a package means; not loaded yet. Null for 0.
         ScriptObject* Refer(uint32_t package, ObjectReference reference);
+        // 8234C640: whether an object of a package comes into the running game: a few are marked as not for the player's
+        // computer, and what is inside such an object does not come either.
+        bool Comes(DefinitionId stored) const;
         ScriptObject* Refer(DefinitionId stored, std::u16string path);
+        void HasCome(DefinitionId stored); // a package has it that was not there when something referred to it before
         ScriptName Name(uint32_t package, PackageName name);
         // What a new value of the structure starts with; null if that is all zero.
         const std::byte* Defaults(const ObjectType& structure);

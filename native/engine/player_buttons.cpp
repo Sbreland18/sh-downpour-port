@@ -2,6 +2,7 @@
 // it; the other has tables, each for a condition, of inputs and the commands that they become.
 
 #include "behaviour_parts.h"
+#include "command_makers.h"
 #include "conditions.h"
 #include "mind_body.h"
 #include "mind_deeds.h"
@@ -45,12 +46,6 @@ namespace Native::Behaviours
         }
 
         ScriptObject& Of(const Behaviour& b, const char16_t* cls) { return MakeThought(b.m, b.state, cls); }
-        ScriptObject& Interact(const Behaviour& b, ScriptObject* agent) // 82CB0560
-        {
-            ScriptObject& command = Of(b, u"SHGameAI.SHAICommandInteract");
-            Field<ScriptObject*>(b.m, command, u"m_Interaction") = agent;
-            return command;
-        }
         ScriptObject* PlaceOfInput(const Behaviour& b, ScriptObject& input)
         {
             return As(b.m, Field<ScriptObject*>(b.m, input, u"m_InteractionAgent"), u"SHGameAI.AIAgentInteract");
@@ -117,6 +112,101 @@ namespace Native::Behaviours
 
         // ---- The kind that lists what is allowed ----
 
+        // A place in the air two metres from the body. 82CB1848
+        ScriptObject& InTheAir(const Behaviour& b, uint8_t usual, uint8_t control)
+        {
+            constexpr float kFar = 200.0f;
+            const Vector way = WayOfBlow(b.m, b.self, usual, control), from = Field<Vector>(b.m, Needed(b.m, b.mind.Resources(), u"m_Position"), u"m_Act");
+            ScriptObject& there = Of(b, u"SHGameAI.AIAgentPseudoActor");
+            Field<ScriptObject*>(b.m, there, u"m_WrappedObject") = nullptr;
+            Field<Vector>(b.m, there, u"m_PseudoPosition") = { way.x * kFar + from.x, from.y + way.y * kFar, from.z + way.z * kFar };
+            return there;
+        }
+        // ---- What is allowed: function 296 of an SHGameAI.PlayerSimpleAction and of a PlayerInteraction. It may be nothing ----
+
+        ScriptObject* DoSimply(const Behaviour& b, ScriptObject& action)
+        {
+            ScriptMachine& m = b.m;
+            const auto just = [&](const char16_t* cls) { return IsJust(m, action, cls); };
+            const auto own = [&] { return CommandPlace(Inside(m, action, u"m_Command")); };
+            const auto is_at_it = [&] { return Field<bool>(m, action, u"m_OneAtTime") && IsUnderWay(LookAfter(m, own())); };
+            const auto is_armed = [&] { return Field<bool>(m, b.State(), u"m_WeaponReady"); };
+            const auto begun = [&](ScriptObject& command) {
+                Hold(m, own(), &command);
+                return &command;
+            };
+            const auto in_front = [&]() -> ScriptObject& {
+                ScriptObject& player = The(m, b.mind.Find(u"Resources", u"SHGameAI.SHAIServiceResourcesPlayer"));
+                return InTheAir(b, Field<uint8_t>(m, player, u"m_DefaultAttackDirection"), Field<uint8_t>(m, player, u"m_AttackControl"));
+            };
+            const auto strike = [&](ScriptObject& there, uint8_t type) -> ScriptObject& { return Attack(b, &there, m.NameFrom(u"ActualWeapon"), type); };
+            constexpr uint8_t kStrikes = 0, kLetsGo = 5; // m_Type of a blow
+            if (just(u"SHGameAI.PlayerActionDirectControlAction")) // 82CC2690
+            {
+                enum Type : uint8_t { kBody = 1, kSpecial = 3 }; // m_ActionType
+                if (is_at_it())
+                    return nullptr;
+                const uint8_t type = Field<uint8_t>(m, action, u"m_ActionType");
+                ScriptObject& command = New(b, type == kBody ? u"SHGameAI.SHAICommandBodyAnim" : type == kSpecial ? u"SHGameAI.SHAICommandSpecialAnim" : u"SHGameAI.SHAICommandHandAnim"); // 82CB1060, 82CB1120, 82CB1230
+                Field<ScriptName>(m, command, u"m_AnimID") = Field<ScriptName>(m, action, u"m_ActionIdentifier");
+                return begun(command);
+            }
+            if (just(u"SHGameAI.PlayerActionDirectControlAttack")) // 82CC24D8
+            {
+                constexpr uint8_t kWhereItStands = 1;
+                if (!is_armed() || is_at_it())
+                    return nullptr;
+                ScriptObject& there = InTheAir(b, kWhereItStands, 0);
+                return begun(Attack(b, &there, Field<ScriptName>(m, action, u"m_AttackIdentifier"), Field<uint8_t>(m, action, u"m_AttackType")));
+            }
+            if (just(u"SHGameAI.PlayerActionAttackReleased")) // 82CC16A8
+                return &strike(in_front(), kLetsGo);
+            if (just(u"SHGameAI.PlayerActionAttack")) // 82CC12C0
+            {
+                const Several all(b, false);
+                if (is_armed())
+                    return &strike(in_front(), kStrikes);
+                // First the usual weapon is taken
+                ScriptObject& take = New(b, u"SHGameAI.SHAICommandEquip"); // 82CB0398
+                Field<std::u16string>(m, take, u"m_ItemName") = u"DefaultMeleeWeaponIdentifier";
+                all.And(take);
+                const Several together(b, true);
+                Field<uint8_t>(m, together.command, u"m_ParallelType") = 1;
+                together.And(strike(in_front(), kStrikes));
+                const Several later(b, false);
+                later.And(Wait(b, 0.1f)).And(strike(in_front(), kLetsGo));
+                together.And(later.command), all.And(together.command);
+                return &all.command;
+            }
+            throw NotWritten("how the player does " + NameOf(m, action));
+        }
+        ScriptObject* DoWithThing(const Behaviour& b, ScriptObject& interaction, ScriptObject& agent)
+        {
+            ScriptMachine& m = b.m;
+            const auto just = [&](const char16_t* cls) { return IsJust(m, interaction, cls); };
+            if (just(u"SHGameAI.PlayerInteractionPushStop")) // 82CC1278
+                return &Interact(b, &agent);
+            if (just(u"SHGameAI.PlayerInteractionActionPointUse")) // 82CC11E0
+                return &Several(b, false).Must(Interact(b, &agent)).command;
+            if (just(u"SHGameAI.PlayerInteractionHidespotLeave")) // 82CC0D70
+            {
+                enum Status : uint8_t { kDone = 2, kGivenUp }; // of a request to all
+                const ScriptName out = m.NameFrom(u"AI_MemTag_TakeMeOutOfHidespot");
+                if (ScriptObject* const asked = As(m, KeptInMind(m, b.state, b.mind.Memory(), out), u"SHGameAI.SHAIGlobalRequest"))
+                {
+                    uint8_t& status = Field<uint8_t>(m, *asked, u"m_Status");
+                    if (status == kDone)
+                        return nullptr;
+                    status = kGivenUp;
+                }
+                ScriptObject& command = Interact(b, &agent);
+                KeepInMind(m, b.state, b.mind.Memory(), out, &command); // 82CA19D8
+                return &command;
+            }
+            throw NotWritten("how the player does " + NameOf(m, interaction));
+        }
+
+        // What is allowed is found by its name or number, the first of each in its list. 82CBD600, 82CBD6D0
         void AnswerInput(const Behaviour& b, ScriptObject& request) // function 336, 82CBD788
         {
             ScriptMachine& m = b.m;
@@ -128,17 +218,28 @@ namespace Native::Behaviours
                 for (int32_t i = 0; i < all.count; i++)
                     if (ScriptObject& one = The(m, At(all, i)); Field<uint8_t>(m, one, u"m_InteractionId") == which)
                     {
-                        if (!IsJust(m, one, u"SHGameAI.PlayerInteractionPushStop")) // 82CC1278
-                            throw NotWritten("how the player does " + NameOf(m, one));
                         ScriptObject*& asked = Field<ScriptObject*>(m, one, u"m_InputRequest");
                         asked = &request;
-                        b.Give(Interact(b, &agent));
+                        if (ScriptObject* const command = DoWithThing(b, one, agent))
+                            b.Give(*command);
                         asked = nullptr;
                         break;
                     }
             }
-            else if (b.Of<ScriptArray>(u"m_AllowedSimpleActions").count > 0)
-                throw NotWritten("simple actions of the player");
+            else
+            {
+                const ScriptArray& all = b.Of<ScriptArray>(u"m_AllowedSimpleActions");
+                for (int32_t i = 0; i < all.count; i++)
+                    if (ScriptObject* const one = m.Use(At(all, i)); one && Field<ScriptName>(m, *one, u"m_RequestID") == Field<ScriptName>(m, request, u"m_ID"))
+                    {
+                        ScriptObject*& asked = Field<ScriptObject*>(m, *one, u"m_InputRequest");
+                        asked = &request;
+                        if (ScriptObject* const command = DoSimply(b, *one))
+                            b.Give(*command);
+                        asked = nullptr;
+                        break;
+                    }
+            }
         }
     }
 
@@ -167,20 +268,29 @@ namespace Native::Behaviours
 
     namespace
     {
+        // ---- The keys are others meanwhile ----
+
+        uint8_t BeginWithKeys(const Behaviour& b) // 82CC6B30
+        {
+            BeginCustomizable(b);
+            ScriptObject& rules = b.NewRules(Behaviour::kThese); // 82CB1940
+            Append(b.m, rules, u"m_Rules", nullptr);
+            for (const char16_t* way : { u"MoveForward", u"MoveBackward", u"MoveLeft", u"MoveRight", u"LookUp", u"LookDown", u"LookLeft", u"LookRight" })
+                b.AddKey(rules, b.m.NameFrom(std::u16string(u"input_") + way), std::u16string(u"cmd_") + way);
+            std::vector<ScriptName> known;
+            const ScriptArray& all = b.Of<ScriptArray>(u"m_AllowedSimpleActions");
+            for (int32_t i = 0; i < all.count; i++)
+                if (ScriptObject* const one = b.m.Use(At(all, i)))
+                    if (const ScriptName name = Field<ScriptName>(b.m, *one, u"m_RequestID"); std::ranges::find(known, name) == known.end())
+                        known.push_back(name), b.AddKey(rules, name, u"ScriptedKey " + std::u16string(b.m.World().Names().Text(name)));
+            b.Ask(rules);
+            return kGoesOn;
+        }
+
         // ---- The kind with tables ----
 
         ScriptObject& Fails(const Behaviour& b) { return Of(b, u"SHGameAI.SHAICommandFail"); } // 82D02F48
 
-        // A place in the air two metres from the body. 82CB1848
-        ScriptObject& InTheAir(const Behaviour& b, uint8_t usual, uint8_t control)
-        {
-            constexpr float kFar = 200.0f;
-            const Vector way = WayOfBlow(b.m, b.self, usual, control), from = Field<Vector>(b.m, Needed(b.m, b.mind.Resources(), u"m_Position"), u"m_Act");
-            ScriptObject& there = Of(b, u"SHGameAI.AIAgentPseudoActor");
-            Field<ScriptObject*>(b.m, there, u"m_WrappedObject") = nullptr;
-            Field<Vector>(b.m, there, u"m_PseudoPosition") = { way.x * kFar + from.x, from.y + way.y * kFar, from.z + way.z * kFar };
-            return there;
-        }
         ScriptObject& Attack(const Behaviour& b, ScriptObject& like, ScriptObject* target) // 82CB0C28
         {
             ScriptObject& command = Of(b, u"SHGameAI.SHAICommandAttack");
@@ -388,10 +498,30 @@ namespace Native::Behaviours
         }
     }
 
+    void BeginHolderWithKeys(const Behaviour& b) // 82CC71D8
+    {
+        ScriptObject& rules = b.NewRules(Behaviour::kThese); // 82CB1940
+        Append(b.m, rules, u"m_Rules", nullptr);
+        ScriptArray& all = Field<ScriptArray>(b.m, rules, u"m_CustomBinding");
+        const auto add = [&](const Members& key) {
+            InsertInArray(ElementOf(b.m, rules, u"m_CustomBinding"), all, all.count, 1);
+            CopyValues(key.Type(), InList(b.m, rules, u"m_CustomBinding", all, all.count - 1).Data(), key.Data());
+        };
+        for (const char16_t* key : { u"m_ACMoveForward", u"m_ACMoveBackward", u"m_ACMoveLeft", u"m_ACMoveRight", u"m_ACCameraUp", u"m_ACCameraDown", u"m_ACCameraLeft", u"m_ACCameraRight" })
+            add(b.Part(key));
+        const ScriptArray& others = b.Of<ScriptArray>(u"m_OtherBinding");
+        for (int32_t i = 0; i < others.count; i++)
+            add(InList(b.m, b.self, u"m_OtherBinding", others, i));
+        for (const char16_t* tilt : { u"m_RequiredPS3TiltLeftRight", u"m_RequiredPS3TiltForwardBackward" })
+            Field<bool>(b.m, rules, tilt) = b.Of<bool>(tilt);
+        b.Ask(rules);
+    }
+
     const KindsOfThese& Buttons()
     {
         static const KindsOfThese kAll = {
             { u"SHAIBehaviourPlayerCustomizable", { BeginCustomizable, GoOnCustomizable } },
+            { u"SHAIBehaviourPlayerCustomizableWithInputMapping", { BeginWithKeys, GoOnCustomizable } },
             { u"SHAIBehaviourPlayerCustomizable2", { BeginTables, FollowTables } },
             { u"SHAIBehaviourPlayerLockOnEnemy", { BeginLockOn, LockOn } },
         };

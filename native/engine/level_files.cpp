@@ -152,6 +152,7 @@ namespace Native
     Level ReadLevel(ScriptMachine& m, ScriptObject& object)
     {
         m.Use(&object);
+        object.pending_kill = false; // it has just come, even if it was here before and went
         EngineData data(m, object);
         ByteReader& in = data.in;
         Level level;

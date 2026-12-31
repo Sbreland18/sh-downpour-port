@@ -135,6 +135,7 @@ namespace Native
     void ClearTimer(ScriptMachine& m, ScriptObject& actor, ScriptName function, ScriptObject* object = nullptr); // 826C0D60
     void SetTimer(ScriptMachine& m, ScriptObject& actor, float seconds, bool again, ScriptName function, ScriptObject* object = nullptr); // 826C0B90: `function` of `object`, or of the actor
     void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // function 496
+    void TurnByItself(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds);   // function 532: 8268B338
 
     void Interpolate(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds);   // 82696928: moved by a film
     void TellOfTouch(ScriptMachine& m, ScriptObject& actor);                                      // 8268A7A4: of a touch that was to wait until it had moved
@@ -144,6 +145,7 @@ namespace Native
     // Calls the function that a variable of `sender` names, of the object there or of `sender` itself, with `sender`; nothing if there is none. 82344120, 82340550
     void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable);
     void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, int32_t number); // or with a number
+    void TellDelegate(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, ScriptObject* what); // or with another object
 
     bool IsLeaving(ScriptMachine& m, ScriptObject& object); // function 48: whether it is about to go
 

@@ -455,7 +455,8 @@ namespace
             // Whom a use tells
             const auto tells = [&](ScriptObject* what, const char16_t* text) { Persons::HearsWhenUsed(machine, p.state, what, name(text)); };
             tells(p.person, u"Click"), tells(nullptr, u"Click"), tells(&target, u"Click");
-            Expect(fails([&] { tells(p.person, u"PlayDoorLock"); }, "near them") && fails([&] { tells(p.person, u"playdoorunlock"); }, "near them"), "people hear of doors, which is not there yet");
+            machine.ClearWarnings(), tells(p.person, u"PlayDoorLock"), tells(p.person, u"playdoorunlock"), tells(p.person, u"PlayDoorOpen");
+            Expect(machine.Warnings().size() == 2, "locks are heard near a door only"), machine.ClearWarnings();
         }
 
         void Doors()
@@ -505,6 +506,17 @@ namespace
             Expect(tells(u"PlayDoorLock") == 15 && heard().empty(), "a door without a node hears nothing");
             named(door, u"NodeName") = name(u"Swing");
             Expect(tells(u"PlayDoorLock") == 15 && heard() == u"Lock", "people make it sound");
+            for (const bool near_by : { true, false })
+            {
+                const Vector at = { near_by ? 60.0f : 600.0f, 0, 40 };
+                Inside(machine, mesh, u"Bounds").Get<Vector>(u"Origin") = at, p.state.tree.Remove(mesh), p.state.tree.Add(mesh, { at, { 5, 5, 40 } }, false);
+                for (const char16_t* const lock : { u"Lock", u"Unlock" })
+                {
+                    Persons::HearsWhenUsed(machine, p.state, p.person, name((std::u16string(u"PlayDoor") + lock).c_str()));
+                    const std::u16string now = heard();
+                    Expect(near_by ? now == lock : now.empty(), "and those who stand beside it");
+                }
+            }
             real(door, u"AutocloseTimeout") = 9;
             bool right = true;
             for (const bool to_min : { true, false })

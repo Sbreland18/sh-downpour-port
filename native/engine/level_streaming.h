@@ -9,9 +9,15 @@ namespace Native
     // 827640A8: each part of the world is loaded, shown, hidden or given back, as it is wanted now
     void UpdateStreaming(ScriptMachine& m, EngineState& state);
 
+    // 82763F70: a level that was asked for has been loaded. All parts of the world that wait for its package get it.
+    void LevelHasCome(ScriptMachine& m, EngineState& state, const std::u16string& package, ScriptObject* level);
+
     // 82762E58: the loaded level of a part enters the world, or goes on with that. Whether it is there says the part's bIsVisible.
     void AddToWorld(ScriptMachine& m, EngineState& state, ScriptObject& part, const Vector& moved = {});
     void TakeFromWorld(ScriptMachine& m, EngineState& state, ScriptObject& part); // 827638C8; not while another one enters
+
+    // 82763CD0, before everything that nobody needs is cleared away: the levels of the parts that are no longer wanted belong to nobody from now on
+    void GiveBackLevels(ScriptMachine& m, EngineState& state);
 
     // Steps of any level that enters, which the first one of a world takes at once (world_loading.h)
     void EnterAll(ScriptMachine& m, EngineState& state, Level& level, bool bodies); // the parts of its actors, 825FFF48, or their solid bodies, 827A5238

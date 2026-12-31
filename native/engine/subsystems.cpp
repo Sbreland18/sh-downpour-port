@@ -116,8 +116,16 @@ namespace Native
                 TickSignIns(m, state, service);
             else if (Is(m, service, u"SHGame.SHGameSaveMgr")) // 82C56748. What the registrator does besides only prepares names that are looked up here when they are needed.
                 TickSaving(m, state, seconds), TickLoading(m, state);
-            else if (Is(m, service, u"SHGame.SHDiscCacheMgr"))
-                throw NotWritten("copying the disc to a hard drive");
+            else if (Is(m, service, u"SHGame.SHDiscCacheMgr")) // 82C6B3C0
+            {
+                float& wait = Field<float>(m, service, u"DelayBeforeCaching");
+                if (wait > 0.0f)
+                    wait -= seconds;
+                else if (!Field<bool>(m, service, u"bIsPlayedFromHardDrive")) // rlwinm r10,r11,0,0,0 / bne: only then 82C6B1E0
+                    throw NotWritten("copying the disc to a hard drive");
+                else
+                    Field<bool>(m, service, u"bTickMe") = false; // rlwinm r10,r11,0,3,1: once is enough
+            }
         }
 
         void Forget(const Members& entry)
@@ -230,6 +238,33 @@ namespace Native
                 last = moved;
             }
         }
+    }
+
+    void ListServices(ScriptMachine& m, EngineState& state, const std::vector<std::u16string>& classes)
+    {
+        ScriptObject& manager = Needed(m.Use(Field<ScriptObject*>(m, *state.engine, u"SubsystemManager")));
+        const DefinitionId kind = m.Program().Find(u"Engine.SubsystemBase");
+        for (const std::u16string& path : classes)
+        {
+            const DefinitionId id = m.Program().Find(path);
+            if (!id || !m.Program().IsA(id, kind)) // 8293B1E0, 8293B454
+            {
+                m.Warn("the settings name a service that there is not");
+                continue;
+            }
+            ScriptObject& cls = Needed(Persons::ClassObject(m, id)); // 8293B188: what its class says about it
+            const Members details = Inside(m, Needed(m.DefaultObject(&cls)), u"Details");
+            const uint8_t which = details.Get<uint8_t>(u"TickGroup");
+            const Members group = GroupOf(m, manager, which);
+            ScriptArray& all = group.Get<ScriptArray>(u"Subsystems"); // 8293B9F0
+            InsertInArray(group.ElementOf(u"Subsystems"), all, all.count, 1);
+            const Members entry = group.InList(u"Subsystems", all.count - 1);
+            for (const auto& [name, v] : details.Type().by_name)
+                CopyValue(*v, entry.Data() + entry.Type().by_name.at(name)->offset, details.Data() + v->offset);
+            entry.Get<ScriptObject*>(u"Class") = &cls;
+            Make(m, manager, entry, kServicesFirst);
+        }
+        List(m, state, manager);
     }
 
     void TickServices(ScriptMachine& m, EngineState& state, float seconds, uint8_t which)

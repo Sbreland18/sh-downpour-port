@@ -42,10 +42,11 @@ namespace Native
             const Mind mind;
             ScriptObject &bridge, &person;
             ScriptObject* const player; // their controller, if it is a player's
+            const bool of_player;       // whether the service is the player's own kind. That of others is SHGameAI.SHAIServiceResources with nothing but some deeds of their own.
 
             Body(ScriptMachine& machine, EngineState& s, ScriptObject& part)
                 : m(machine), state(s), service(part), mind{ m, part }, bridge(mind.Bridge()), person(The(m, As(m, Field<ScriptObject*>(m, bridge, u"m_Pawn"), u"SHGame.SHPawn"))),
-                  player(As(m, Field<ScriptObject*>(m, bridge, u"m_Controller"), u"SHGame.SHPlayerController")) {}
+                  player(As(m, Field<ScriptObject*>(m, bridge, u"m_Controller"), u"SHGame.SHPlayerController")), of_player(Steps::Is(m, part, u"SHGameAI.SHAIServiceResourcesPlayer")) {}
 
             ScriptObject& Part(const char16_t* name) const { return Needed(m, service, name); }
             void Is(const char16_t* part, const Vector& value) const { Field<Vector>(m, Part(part), u"m_Act") = Field<Vector>(m, Part(part), u"m_Req") = value; }
@@ -66,7 +67,7 @@ namespace Native
                 known = nullptr;
         }
 
-        // Functions 380 and 384 of a player's, 82CEB420 (82CE6720) and 82CE68B8: something is over
+        // Functions 380 and 384, 82CE6720 (82CEB420) and 82CE68B8: something is over
         void HasEnded(const Body& body, ScriptObject& both, bool well)
         {
             ScriptMachine& m = body.m;
@@ -97,7 +98,7 @@ namespace Native
             }
         }
 
-        // Functions 368, 372 and 376: 82CE6560, 82CEB568, 82CEB5E0
+        // Functions 368, 372 and 376: 82CE6560, 82CE65E8 (82CEB568), and for a player 82CEB5E0
         void HasBegun(const Body& body, ScriptObject& both, ScriptObject& action)
         {
             ScriptMachine& m = body.m;
@@ -113,13 +114,13 @@ namespace Native
             ScriptMachine& m = body.m;
             if (As(m, &action, u"SHGame.PawnActionAttack") && Field<bool>(m, body.person, u"m_DebugDrawDirs"))
                 throw NotWritten("showing where a blow goes");
-            if (ScriptObject* const blow = Blow(m, &action); blow && Field<uint8_t>(m, *blow, u"m_Type") == kThrow && Field<bool>(m, *blow, u"m_SwingPhase"))
+            if (ScriptObject* const blow = body.of_player ? Blow(m, &action) : nullptr; blow && Field<uint8_t>(m, *blow, u"m_Type") == kThrow && Field<bool>(m, *blow, u"m_SwingPhase"))
                 Field<ScriptObject*>(m, body.service, u"m_LastAttackActionSpeechPlayed") = blow;
         }
         void StillWaits(const Body& body, ScriptObject& both, ScriptObject& action) // a blow that comes too late is none
         {
             ScriptMachine& m = body.m;
-            if (Blow(m, &action) && !(Field<float>(m, body.service, u"m_MaximalAttackResponseTime") + Field<float>(m, both, u"m_ExecutionTime") >= Now(m, body.state)))
+            if (body.of_player && Blow(m, &action) && !(Field<float>(m, body.service, u"m_MaximalAttackResponseTime") + Field<float>(m, both, u"m_ExecutionTime") >= Now(m, body.state)))
                 Doings(m, action) = kDidNotSucceed;
         }
 
@@ -240,9 +241,11 @@ namespace Native
             for (const char16_t* name : { u"m_AnimBody", u"m_AnimHands", u"m_AnimHead", u"m_Speech" })
                 keep(name);
             // 82A7B490 and function 296, 82A7B6C8 and 82A7B758: nobody has them any more, unless something goes on that must not be stopped
-            for (const char16_t* name : { u"m_Aiming", u"m_DirHands", u"m_DirHead", u"m_DirBody", u"m_Position", u"m_Velocity", u"m_PosHead", u"m_PosHands", u"m_PosBody", u"m_CameraZooming", u"m_CameraReverting", u"m_Strafing",
-                                          u"m_Running", u"m_Blocking" })
+            for (const char16_t* name : { u"m_Aiming", u"m_DirHands", u"m_DirHead", u"m_DirBody", u"m_Position", u"m_Velocity", u"m_PosHead", u"m_PosHands", u"m_PosBody" })
                 Field<ScriptObject*>(m, body.Part(name), u"m_KeyOwner") = nullptr;
+            if (body.of_player)
+                for (const char16_t* name : { u"m_CameraZooming", u"m_CameraReverting", u"m_Strafing", u"m_Running", u"m_Blocking" })
+                    Field<ScriptObject*>(m, body.Part(name), u"m_KeyOwner") = nullptr;
             for (const char16_t* name : { u"m_AnimHands", u"m_AnimHead", u"m_AnimBody", u"m_Speech", u"m_Move", u"m_AnimInjury" })
             {
                 ScriptObject* const goes = m.Use(Field<ScriptObject*>(m, body.Part(name), u"m_Act"));
@@ -291,10 +294,13 @@ namespace Native
 
         // ---- After it ----
 
-        void LimitSpeed(const Body& body, Vector& velocity) // function 392, 82CE6C88 and a player's 82CED458
+        void LimitSpeed(const Body& body, Vector& velocity) // function 392, 82CE6C88, a player's 82CED458, and a miner's 82CE7B78
         {
             constexpr double kNone = 0.0001;
+            constexpr uint32_t kStorms = 22;
             ScriptMachine& m = body.m;
+            if (Is(m, body.service, u"SHGameAI.SHAIServiceResourcesMiner") && HasPawnState(m, body.person, kStorms))
+                return;
             const auto length = [&] { return std::sqrt(MulAdd(velocity.z, velocity.z, MulAdd(velocity.x, velocity.x, velocity.y * velocity.y))); };
             if (Field<bool>(m, body.service, u"m_ResetMovementZAxisRequired"))
                 if (const float speed = length(); speed > kNone)
@@ -398,9 +404,12 @@ namespace Native
             for (int32_t i = 0; i < others.count; i++)
                 CarryOut(body, At(others, i));
             hand_over(u"m_Speech");
-            TurnAndMove(body); // function 360, 82CED348
-            AimBody(m, body.state, body.service);
-            TurnBlow(m, body.state, body.service);
+            TurnAndMove(body); // function 360; a player's is 82CED348
+            if (body.of_player)
+            {
+                AimBody(m, body.state, body.service);
+                TurnBlow(m, body.state, body.service);
+            }
             TickDeeds(body);
             Field<int32_t>(m, body.service, u"m_LastActiveActionNumber") = Field<ScriptArray>(m, body.service, u"m_Proxies").count;
         }
@@ -467,6 +476,9 @@ namespace Native
     void TickResources(ScriptMachine& m, EngineState& state, ScriptObject& service, bool late)
     {
         const Body body(m, state, service);
-        late ? MoveThePlayersBody(body) : LookAtPlayersBody(body);
+        if (body.of_player)
+            late ? MoveThePlayersBody(body) : LookAtPlayersBody(body);
+        else
+            late ? MoveTheBody(body) : LookAtBody(body);
     }
 }

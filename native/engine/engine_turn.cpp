@@ -9,6 +9,7 @@
 #include "map_changes.h"
 #include "notices.h"
 #include "player_animations.h"
+#include "reach.h"
 #include "saving.h"
 #include "screen_clouds.h"
 #include "sequences.h"
@@ -390,8 +391,10 @@ namespace Native
                 return;
             turn.looks_in = kPause;
         }
+        // Until the first of its levels is on its way. The original only looks twice a second, which is enough when levels come from a disc.
+        // Here they can be there before it looks again, and the game would never be ready; so it also counts that one was asked for.
         if (state.chapter.comes)
-            state.chapter.comes = !LevelsAreComing(m, state, false), turn.loaded_is_enough = false; // until the first of its levels is
+            state.chapter.comes = !LevelsAreComing(m, state, false) && !state.chapter.level_was_asked_for, turn.loaded_is_enough = false;
         else if (!LevelsAreComing(m, state, turn.loaded_is_enough))
         {
             ScriptObject* const present = game();
@@ -470,6 +473,29 @@ namespace Native
         if (state.animations)
             TickAnimations(m, state, seconds);
         WatchForReadiness(m, state, seconds);
+    }
+
+    void SeeWorld(ScriptMachine& m, EngineState& state)
+    {
+        const ScriptArray& players = Field<ScriptArray>(m, Needed(state.engine), u"GamePlayers");
+        for (int32_t i = 0; i < players.count; i++)
+        {
+            ScriptObject& player = Needed(m.Use(At(players, i)));
+            ScriptObject* const controller = m.Use(Field<ScriptObject*>(m, player, u"Actor"));
+            if (const Members size = Inside(m, player, u"Size"); !controller || !(size.Get<float>(u"X") > 0.0f) || !(size.Get<float>(u"Y") > 0.0f))
+                continue;
+            const Viewpoint seen = ViewpointOf(m, *controller); // 8269E2E0
+            const ScriptFunction* const wide = m.FindFunction(*controller, m.NameFrom(u"GetFOVAngle"));
+            if (!wide || !wide->result)
+                throw ScriptError("a player who does not know how wide they see");
+            float angle = 0.0f;
+            m.Event(*controller, *wide, {}, {}, reinterpret_cast<std::byte*>(&angle));
+            ScriptObject* const camera = m.Use(Field<ScriptObject*>(m, *controller, u"PlayerCamera"));
+            const float usual = Field<float>(m, camera ? *camera : *controller, u"DefaultFOV");
+            Field<float>(m, *controller, u"LODDistanceFactor") = angle / (0.01f - usual >= 0.0f ? 0.01f : usual);
+            Field<Vector>(m, player, u"LastViewLocation") = seen.at;
+        }
+        UpdateStreaming(m, state);
     }
 
     void RegisterEngineTurn(ScriptMachine& machine, EngineState& state)

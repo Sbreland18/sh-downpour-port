@@ -1,7 +1,11 @@
 #include "speech.h"
 #include "ai_orders.h"
+#include "components.h"
+#include "face_meshes.h"
+#include "notices.h"
 #include "sequences.h"
 #include "sound_modes.h"
+#include "sounds.h"
 #include "text.h"
 
 namespace Native
@@ -120,6 +124,175 @@ namespace Native
             length = MulAdd(Field<float>(m, person, u"ReadSpeed"), float(what->Get<std::u16string>(u"Text").size()), 0.5f);
         ScriptObject* sound = what->Get<ScriptObject*>(u"Sound");
         return sound && Field<float>(m, *sound, u"Duration") > length ? Field<float>(m, *sound, u"Duration") : length;
+    }
+
+    namespace
+    {
+        // 82C14898: the person has one cue and one thing that sounds for all that they say
+        bool Say(ScriptMachine& m, EngineState& state, ScriptObject& person, const Members& line, const std::u16string& text)
+        {
+            ScriptObject* const wave = m.Use(line.Get<ScriptObject*>(u"Sound"));
+            if (!wave)
+            {
+                m.Warn("a line without a sound");
+                return false;
+            }
+            ScriptObject* like = m.Use(line.Get<ScriptObject*>(u"SoundCue"));
+            if (!like && state.text_manager)
+                like = m.Use(Field<ScriptObject*>(m, *m.Use(state.text_manager), u"DefaultSpeechCue"));
+            if (!like)
+            {
+                m.Warn("a line that nothing can play");
+                return false;
+            }
+            ScriptObject*& cue = Field<ScriptObject*>(m, person, u"m_SpeechSoundCue");
+            const std::u16string name = m.NameOf(like) + u"_" + m.NameOf(&person);
+            if (!cue || Folded(m.NameOf(m.Use(cue))) != Folded(name))
+                cue = m.MakeObject(m.Program().Find(u"Engine.SoundCue"), &person, name, like);
+            if (!cue)
+                throw ScriptError("no cue for what somebody says");
+            ScriptObject*& sound = Field<ScriptObject*>(m, person, u"m_SpeechAudioComponent");
+            if (!sound)
+            {
+                sound = MakeSound(m, state, cue, &person, false, false);
+                if (!sound || !Field<ScriptObject*>(m, *sound, u"SoundCue"))
+                {
+                    m.Warn("nothing that somebody could speak with");
+                    return false;
+                }
+                AttachToActor(m, state, person, sound);
+            }
+            Field<ScriptObject*>(m, person, u"FacialAudioComp") = sound;
+            if (Field<bool>(m, *sound, u"bWasPlaying") && !Field<bool>(m, *sound, u"bFinished"))
+                HaltSound(m, state, *sound);
+            ScriptObject* const mesh = m.Use(Field<ScriptObject*>(m, person, u"Mesh"));
+            if (WornFace* const face = mesh ? FaceOn(state, *mesh) : nullptr; face && face->state != WornFace::kRests)
+                StopFace(m, state, *mesh);
+            HaltSound(m, state, *sound);
+            Field<ScriptObject*>(m, *sound, u"SoundCue") = cue;
+            Field<ScriptDelegate>(m, *sound, u"__OnAudioFinished__Delegate") = { &person, m.NameFrom(u"OnAudioFinished") };
+            Field<float>(m, *cue, u"Duration") = Field<float>(m, *wave, u"Duration");
+            SetSoundWave(m, *sound, m.NameFrom(u"SpeechSoundCueWave"), wave);
+            for (const char16_t* flag : { u"bAlwaysPlay", u"bStopWhenOwnerDestroyed", u"bUseOwnerLocation", u"bAllowSpatialization" })
+                Field<bool>(m, *sound, flag) = true;
+            ScriptObject* const lips = m.Use(line.Get<ScriptObject*>(u"AnimSetFX"));
+            if (const std::optional<std::u16string> group = mesh && lips ? GroupOfFaceSet(m, state, *lips) : std::nullopt)
+            {
+                Field<ScriptObject*>(m, *cue, u"FaceFXAnimSetRef") = lips;
+                Field<std::u16string>(m, *cue, u"FaceFXGroupName") = *group;
+                Field<std::u16string>(m, *cue, u"FaceFXAnimName") = text;
+                if (PlayFace(m, state, *mesh, lips, text, *group, cue))
+                    return true;
+            }
+            StartSound(m, state, *sound);
+            return true;
+        }
+
+        // Function 1348: 82C143C8
+        bool SayLine(ScriptMachine& m, EngineState& state, ScriptObject& person, const std::u16string& text)
+        {
+            const ScriptName name = text.empty() ? ScriptName{} : m.NameFrom(text);
+            const std::optional<Members> line = LineNamed(m, state, name);
+            if (!line)
+            {
+                if (Folded(text) == kStop)
+                    StopSpeaking(m, state, person);
+                return false;
+            }
+            const float seconds = LengthOfSpeech(m, state, person, text, true);
+            if (!Say(m, state, person, *line, text))
+                return false;
+            if (ScriptObject* const notices = Notices(m, state)) // function 1364, 82C147A8
+            {
+                ShowSubtitle(m, state, *notices, name, seconds, 0.0f);
+                state.subtitle = name;
+            }
+            return true;
+        }
+
+        // Function 1352: 82C14540, one by chance of those that anybody may say or that are for such a person
+        bool SayAnyOf(ScriptMachine& m, EngineState& state, ScriptObject& person, const std::u16string& group)
+        {
+            constexpr uint8_t kAnybody = 1;
+            const uint8_t kind = Field<uint8_t>(m, person, u"m_PawnType");
+            const std::u16string wanted = Folded(group);
+            std::vector<Members> fits;
+            bool known = false;
+            for (const auto& [called, one] : state.texts)
+            {
+                ScriptObject* const table = one ? m.Use(Field<ScriptObject*>(m, *m.Use(one), u"mLocalizationTable")) : nullptr;
+                if (!table || wanted.empty())
+                    continue;
+                const ScriptArray& lines = Field<ScriptArray>(m, *table, u"Chunks");
+                std::vector<ScriptName> before;
+                for (int32_t i = 0; i < lines.count; i++) // 82C53B80
+                {
+                    const ScriptName token = InList(m, *table, u"Chunks", lines, i).Get<ScriptName>(u"Token");
+                    if (std::ranges::find(before, token) != before.end())
+                        continue;
+                    before.push_back(token);
+                    const Members line = *LineIn(m, *m.Use(one), token);
+                    if (Folded(line.Get<std::u16string>(u"Group")) != wanted)
+                        continue;
+                    known = true;
+                    if (const uint8_t whose = line.Get<uint8_t>(u"PawnType"); line.Get<ScriptObject*>(u"Sound") && (whose == kAnybody || whose == kind))
+                        fits.push_back(line);
+                }
+            }
+            if (fits.empty())
+            {
+                m.Warn(known ? "a group without a line for such a person" : "a group of lines that there is not");
+                return false;
+            }
+            return Say(m, state, person, fits[size_t(int32_t(float(m.random.Next()) * float(fits.size()) * 0x1p-15f))], group);
+        }
+    }
+
+    bool Speak(ScriptMachine& m, EngineState& state, ScriptObject& person, const std::u16string& line, bool of_group, ScriptObject* action)
+    {
+        enum : int32_t { kSucceeded = 3, kDidNotSucceed = 4 };
+        const bool speaks = line.empty() || (of_group ? SayAnyOf(m, state, person, line) : SayLine(m, state, person, line));
+        if (action)
+            Field<int32_t>(m, *action, u"m_Status") = speaks ? kSucceeded : kDidNotSucceed;
+        return speaks;
+    }
+
+    void SpeechEnds(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject* sound)
+    {
+        ScriptObject* const said = sound ? m.Use(Field<ScriptObject*>(m, *sound, u"SoundCue")) : nullptr;
+        if (ScriptObject* const mesh = said && Field<ScriptObject*>(m, *said, u"FaceFXAnimSetRef") ? m.Use(Field<ScriptObject*>(m, person, u"Mesh")) : nullptr)
+            StopFace(m, state, *mesh);
+        if (ScriptObject* const cue = m.Use(Field<ScriptObject*>(m, person, u"m_SpeechSoundCue")))
+            Field<ScriptObject*>(m, *cue, u"FaceFXAnimSetRef") = nullptr;
+        TellDelegate(m, person, u"__OnSpeechFinished__Delegate", sound);
+    }
+
+    bool StopSpeaking(ScriptMachine& m, EngineState& state, ScriptObject& person)
+    {
+        ScriptObject* const sound = m.Use(Field<ScriptObject*>(m, person, u"m_SpeechAudioComponent"));
+        if (!sound || !Field<bool>(m, *sound, u"bWasPlaying") || Field<bool>(m, *sound, u"bFinished"))
+            return false;
+        HaltSound(m, state, *sound);
+        if (ScriptObject* const notices = Notices(m, state)) // function 1368, 82C14818
+            HideSubtitle(m, *notices, std::exchange(state.subtitle, ScriptName{}));
+        return true;
+    }
+
+    void RegisterSpeech(ScriptMachine& machine, EngineState& state)
+    {
+        machine.Register(u"SHGame.SHPawn.OnAudioFinished", [&state](NativeCall& call) { SpeechEnds(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); });
+        const auto person = [&](const char16_t* name, auto body) {
+            machine.Register(std::u16string(u"SHGame.SHPawn.") + name, [&state, body](NativeCall& call) { body(call, call.machine, state, *call.self); });
+        };
+        using C = NativeCall;
+        using M = ScriptMachine;
+        using S = EngineState;
+        using O = ScriptObject;
+        person(u"PlaySpeech", [](C& c, M& m, S& s, O& self) { c.Return(Speak(m, s, self, c.Get<std::u16string>(0), c.Get(1, false), c.Get<O*>(2, nullptr))); });   // 82B8A698
+        person(u"PlaySpecificSpeech", [](C& c, M& m, S& s, O& self) { c.Return(SayLine(m, s, self, c.Get<std::u16string>(0))); });                                     // 82B8A808
+        person(u"PlayGenericSpeech", [](C& c, M& m, S& s, O& self) { c.Return(SayAnyOf(m, s, self, c.Get<std::u16string>(0))); });                                    // 82B8A8B0
+        person(u"StopSpeech", [](C& c, M& m, S& s, O& self) { c.Return(StopSpeaking(m, s, self)); });                                                                 // 82B8AA50
+        person(u"GetSpeechLength", [](C& c, M& m, S& s, O& self) { c.Return(LengthOfSpeech(m, s, self, c.Get<std::u16string>(0), c.Get(1, true))); });               // 82B8A958
     }
 
     void StartSpeech(ScriptMachine& m, EngineState& state, ScriptObject& op)

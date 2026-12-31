@@ -496,6 +496,6 @@ namespace Native
         EachPlayer(m, state, [&](ScriptObject& player) { LeavePlayer(m, state, player); });
         EndSounds(m, state);
         state.levels.clear(), state.hidden_levels.clear(), state.spare_bodies.clear(), state.spare_joints.clear();
-        state.lines = state.brief_lines = state.current = nullptr;
+        state.world = state.lines = state.brief_lines = state.current = nullptr;
     }
 }

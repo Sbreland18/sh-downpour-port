@@ -2,6 +2,7 @@
 
 #include "bone_controls.h"
 #include "scalar_math.h"
+#include "value_lines.h"
 
 #include <algorithm>
 #include <cmath>
@@ -121,7 +122,7 @@ namespace Native
     {
         const auto it = state.skeletons.find(mesh);
         if (it == state.skeletons.end())
-            throw NotWritten("the bones of a mesh");
+            throw NotWritten("the bones of a mesh" + (mesh ? ": " + PlainText(mesh->path) : std::string(" that is not there")));
         return it->second;
     }
 

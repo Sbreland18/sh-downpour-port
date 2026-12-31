@@ -6,6 +6,7 @@
 #include "game_turn.h"
 #include "hands.h"
 #include "light_environments.h"
+#include "lightning.h"
 #include "player_animations.h"
 #include "poses.h"
 #include "scalar_math.h"
@@ -220,16 +221,20 @@ namespace Native
                 return InList(m, touched, u"m_Meshes", meshes, which).Get<int32_t>(u"m_RefCounter")++, which;
             std::vector<ScriptObject*> materials;
             uint32_t made = 0; // which are its own from now on
-            for (int32_t i = MaterialCount(m, mesh); i-- > 0;)
+            const auto shape = state.meshes.find(Is(m, mesh, u"Engine.StaticMeshComponent") ? Field<ScriptObject*>(m, mesh, u"StaticMesh") : nullptr);
+            const bool stiff = Is(m, mesh, u"Engine.StaticMeshComponent"), boned = Is(m, mesh, u"Engine.SkeletalMeshComponent");
+            const int32_t parts = boned ? MaterialCount(m, mesh) : stiff && shape != state.meshes.end() ? int32_t(shape->second.parts.size()) : 0; // function 512
+            const auto material = [&](int32_t i) { return stiff ? PaintOf(m, state, mesh, i) : MaterialOf(m, mesh, i); };
+            for (int32_t i = parts; i-- > 0;)
                 if (As(m, m.Use(Field<ScriptObject*>(m, mesh, u"Outer")), u"SHGame.SHInventory")) // those that can change already
                 {
-                    if (ScriptObject* const one = As(m, MaterialOf(m, mesh, i), u"Engine.MaterialInstanceConstant"))
+                    if (ScriptObject* const one = As(m, material(i), u"Engine.MaterialInstanceConstant"))
                         materials.push_back(one);
                 }
                 else
                 {
                     ScriptObject* const own = m.MakeObject(m.Program().Find(u"Engine.MaterialInstanceConstant"), state.transient, {}, nullptr);
-                    Field<ScriptObject*>(m, *own, u"Parent") = MaterialOf(m, mesh, i); // function 436, 82424E80
+                    Field<ScriptObject*>(m, *own, u"Parent") = material(i); // function 436, 82424E80
                     PaintMesh(m, state, mesh, i, own);
                     materials.push_back(own), made |= 1u << (i & 31);
                 }

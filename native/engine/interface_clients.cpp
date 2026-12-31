@@ -238,6 +238,8 @@ namespace Native
         }
     }
 
+    ScriptObject* PictureOfKeys(ScriptMachine& m, EngineState& state, ScriptName what) { return PictureFor(m, state, what); }
+
     ScriptObject* PictureAt(ScriptMachine& m, ScriptObject& known, const std::u16string& path) { return PictureIn(m, known, path); }
 
     ScriptObject* ScreenOf(ScriptMachine& m, ScriptObject& client, const char16_t* kind) { return As(m, OuterOf(m, client), kind); }

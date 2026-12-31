@@ -369,12 +369,12 @@ namespace Native
             else if (how == kForget)
                 e.Keep(*memory, e.Name(u"m_MemoryTag"), nullptr);
         }
-        void Calculate(const Ending& e) // 82CD6900, 82CD6698
+        void Calculate(const Ending& e, const char16_t* when) // 82CD6698
         {
             enum Rounding : uint8_t { kDown = 1, kNearest = 2 };
             enum Operation : uint8_t { kFirst, kAdd, kSubtract, kMultiply, kDivide, kPower, kRoot, kSize };
             ScriptObject* const memory = e.In(u"m_Memory");
-            if (!e.Flag(u"m_OperationOnTerminate") || !memory)
+            if (!e.Flag(when) || !memory)
                 return;
             const auto number = [&](const char16_t* name) { return Field<float>(e.m, e.self, name); };
             const auto rounded = [&](float v) { // 82CD6600
@@ -583,7 +583,7 @@ namespace Native
                 put({ u"SHAIBehaviourExecuteCommand" }, EndExecuting);
                 put({ u"SHAIBehaviourScriptDriven" }, [](const Ending& e) { FailAll(e, u"m_ScriptCommands"); }); // 82CD6218
                 put({ u"SHAIBehaviourSetMemoryData" }, [](const Ending& e) { SetMemory(e, Field<uint8_t>(e.m, e.self, u"m_OperationTerminate")); });                                               // 82CD6388
-                put({ u"SHAIBehaviourSetMemoryFloatData" }, Calculate);
+                put({ u"SHAIBehaviourSetMemoryFloatData" }, [](const Ending& e) { Calculate(e, u"m_OperationOnTerminate"); }); // 82CD6900
                 put({ u"SHAIBehaviourSetState" }, EndSettingState);
                 put({ u"SHAIBehaviourTimeStamp" }, [](const Ending& e) { StampTime(e, Field<uint8_t>(e.m, e.self, u"m_OperationTerminate")); });                                                                                         // 82CD7958
                 put({ u"SHAIBehaviourSelectLeavePoint" }, [](const Ending& e) { e.Refuse(u"m_PathRequests"), e.Empty(u"m_PathRequests"); });           // 82CD7E88
@@ -639,6 +639,8 @@ namespace Native
     void ChangeMemory(ScriptMachine& m, EngineState& state, ScriptObject& behaviour, const char16_t* when)
     {
         const Ending e{ m, state, behaviour };
+        if (Is(m, behaviour, u"SHGameAI.SHAIBehaviourSetMemoryFloatData")) // 82CD6860, 82CD68A8
+            return Calculate(e, when == std::u16string_view(u"m_OperationActivate") ? u"m_OperationOnActivate" : u"m_OperationOnProcess");
         const uint8_t how = Field<uint8_t>(m, behaviour, when);
         Is(m, behaviour, u"SHGameAI.SHAIBehaviourTimeStamp") ? StampTime(e, how) : SetMemory(e, how);
     }

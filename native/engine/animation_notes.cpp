@@ -6,6 +6,7 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "foot_steps.h"
 #include "gadgets.h"
 #include "doors.h"
 #include "hand_attacks.h"
@@ -160,60 +161,61 @@ namespace Native
         const ScriptArray& RecordsOf(ScriptMachine& m, ScriptObject& manager) { return Field<ScriptArray>(m, manager, u"m_Records"); }
         Members RecordAt(ScriptMachine& m, ScriptObject& manager, int32_t i) { return InList(m, manager, u"m_Records", RecordsOf(m, manager), i); }
 
-        // 82C6A7F8: no sound of an actor's wants to be alone.
-        bool MayBeHeardToo(ScriptMachine& m, ScriptObject& manager, const ScriptObject& actor)
-        {
+    }
+
+    bool MayBeHeardToo(ScriptMachine& m, ScriptObject& manager, const ScriptObject& actor)
+    {
+        for (int32_t i = 0; i < RecordsOf(m, manager).count; i++)
+            if (const Members record = RecordAt(m, manager, i); record.Get<ScriptObject*>(u"m_Actor") == &actor)
+                for (int32_t k = 0; k < record.Get<ScriptArray>(u"m_Sounds").count; k++)
+                    if (!record.InList(u"m_Sounds", k).Get<bool>(u"m_AllowOverlaps"))
+                        return false;
+        return true;
+    }
+
+    void KeepSound(ScriptMachine& m, EngineState& engine, ScriptObject& manager, ScriptObject& actor, ScriptObject* action, const SoundEnds& ends, ScriptObject& sound)
+    {
+        const auto each = [&](const auto& what) {
             for (int32_t i = 0; i < RecordsOf(m, manager).count; i++)
-                if (const Members record = RecordAt(m, manager, i); record.Get<ScriptObject*>(u"m_Actor") == &actor)
-                    for (int32_t k = 0; k < record.Get<ScriptArray>(u"m_Sounds").count; k++)
-                        if (!record.InList(u"m_Sounds", k).Get<bool>(u"m_AllowOverlaps"))
-                            return false;
-            return true;
-        }
-
-        // 82C6A598
-        void KeepSound(ScriptMachine& m, EngineState& engine, ScriptObject& manager, ScriptObject& actor, ScriptObject* action, ScriptObject& note, ScriptObject& sound)
-        {
-            const auto each = [&](const auto& what) {
-                for (int32_t i = 0; i < RecordsOf(m, manager).count; i++)
-                    if (const Members record = RecordAt(m, manager, i); record.Get<ScriptObject*>(u"m_Actor") == &actor && what(record))
-                        return true;
+                if (const Members record = RecordAt(m, manager, i); record.Get<ScriptObject*>(u"m_Actor") == &actor && what(record))
+                    return true;
+            return false;
+        };
+        if (ends.stops_previous)
+            each([&](const Members& record) {
+                for (int32_t k = 0; k < record.Get<ScriptArray>(u"m_Sounds").count; k++)
+                {
+                    const Members one = record.InList(u"m_Sounds", k);
+                    ScriptObject* const other = one.Get<ScriptObject*>(u"m_Sound");
+                    const float seconds = one.Get<float>(u"m_FTimeOnStop");
+                    if (seconds < 0.0f || !IsHeard(m, other) || !MayFade(m, *other))
+                        continue;
+                    FadeSoundOut(m, engine, *other, seconds, 0.0f);
+                    one.Get<int32_t>(u"m_Status") = 1;
+                }
                 return false;
-            };
-            if (Field<bool>(m, note, u"m_StopPrevious"))
-                each([&](const Members& record) {
-                    for (int32_t k = 0; k < record.Get<ScriptArray>(u"m_Sounds").count; k++)
-                    {
-                        const Members one = record.InList(u"m_Sounds", k);
-                        ScriptObject* const other = one.Get<ScriptObject*>(u"m_Sound");
-                        const float seconds = one.Get<float>(u"m_FTimeOnStop");
-                        if (seconds < 0.0f || !IsHeard(m, other) || !MayFade(m, *other))
-                            continue;
-                        FadeSoundOut(m, engine, *other, seconds, 0.0f);
-                        one.Get<int32_t>(u"m_Status") = 1;
-                    }
-                    return false;
-                });
-            const auto add = [&](const Members& record) {
-                ScriptArray& sounds = record.Get<ScriptArray>(u"m_Sounds");
-                InsertInArray(record.ElementOf(u"m_Sounds"), sounds, sounds.count, 1);
-                const Members one = record.InList(u"m_Sounds", sounds.count - 1);
-                one.Get<ScriptObject*>(u"m_Sound") = &sound;
-                for (const char16_t* time : { u"m_FTimeOnDestroy", u"m_FTimeOnFailure", u"m_FTimeOnStop" })
-                    one.Get<float>(time) = Field<float>(m, note, time);
-                one.Get<bool>(u"m_AllowOverlaps") = Field<bool>(m, note, u"m_AllowOverlaps");
-                return true;
-            };
-            if (each([&](const Members& record) { return record.Get<ScriptObject*>(u"m_Action") == action && add(record); }))
-                return;
-            ScriptArray& records = Field<ScriptArray>(m, manager, u"m_Records");
-            InsertInArray(ElementOf(m, manager, u"m_Records"), records, records.count, 1);
-            const Members record = RecordAt(m, manager, records.count - 1);
-            record.Get<ScriptObject*>(u"m_Actor") = &actor, record.Get<ScriptObject*>(u"m_Action") = action;
-            record.Get<int32_t>(u"m_Status") = CourseOf(m, &actor, action);
-            add(record);
-        }
+            });
+        const auto add = [&](const Members& record) {
+            ScriptArray& sounds = record.Get<ScriptArray>(u"m_Sounds");
+            InsertInArray(record.ElementOf(u"m_Sounds"), sounds, sounds.count, 1);
+            const Members one = record.InList(u"m_Sounds", sounds.count - 1);
+            one.Get<ScriptObject*>(u"m_Sound") = &sound;
+            one.Get<float>(u"m_FTimeOnDestroy") = ends.on_destroy, one.Get<float>(u"m_FTimeOnFailure") = ends.on_failure, one.Get<float>(u"m_FTimeOnStop") = ends.on_stop;
+            one.Get<bool>(u"m_AllowOverlaps") = ends.allows_overlaps;
+            return true;
+        };
+        if (each([&](const Members& record) { return record.Get<ScriptObject*>(u"m_Action") == action && add(record); }))
+            return;
+        ScriptArray& records = Field<ScriptArray>(m, manager, u"m_Records");
+        InsertInArray(ElementOf(m, manager, u"m_Records"), records, records.count, 1);
+        const Members record = RecordAt(m, manager, records.count - 1);
+        record.Get<ScriptObject*>(u"m_Actor") = &actor, record.Get<ScriptObject*>(u"m_Action") = action;
+        record.Get<int32_t>(u"m_Status") = CourseOf(m, &actor, action);
+        add(record);
+    }
 
+    namespace
+    {
         void StartNoteSound(ScriptMachine& m, EngineState& engine, ScriptObject& note, ScriptObject& node)
         {
             ScriptObject* const cue = Field<ScriptObject*>(m, note, u"m_SoundCue");
@@ -258,9 +260,10 @@ namespace Native
             set(u"bIsUISound", !engine.playing);
             set(u"bStopWhenOwnerDestroyed", Field<float>(m, note, u"m_FTimeOnDestroy") == 0.0f);
             set(u"bShouldRemainActiveIfDropped", Field<bool>(m, note, u"bShouldRemainActiveIfDropped"));
+            const auto of = [&](const char16_t* time) { return Field<float>(m, note, time); };
             StartSound(m, engine, *sound);
             if (engine.playing && engine.noises)
-                KeepSound(m, engine, *engine.noises, *actor, action, note, *sound);
+                KeepSound(m, engine, *engine.noises, *actor, action, { of(u"m_FTimeOnDestroy"), of(u"m_FTimeOnFailure"), of(u"m_FTimeOnStop"), Field<bool>(m, note, u"m_AllowOverlaps"), Field<bool>(m, note, u"m_StopPrevious") }, *sound);
         }
 
         // ---- SHGame.SHInventoryAnimNotify, 82C6F758 ----
@@ -422,6 +425,8 @@ namespace Native
             HearNoteOfEntity(m, engine, note, node);
         else if (is(u"Engine.AnimNotify_Kismet"))
             HearNoteOfScripts(m, engine, note, node);
+        else if (is(u"SHGame.SHPawnMovementAnimNotify"))
+            HearNoteOfFeet(m, engine, note, node);
         else if (is(u"SHGame.SHAnimNotify_Pawn") && !is(u"SHGame.SHAnimNotify_SocketDataInstance"))
             HearNoteOfPerson(m, engine, note, node);
         else

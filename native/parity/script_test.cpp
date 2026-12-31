@@ -967,7 +967,7 @@ namespace
                 m_about_states = name.starts_with("Core.Object.") && (name.ends_with("State") || name.ends_with("able"));
                 functions++;
                 g_running = name;
-                g_console_answers = name == "OnlineSubsystemLive.OnlineSubsystemLive.ReadProfileSettings"; // the native side knows the first player too
+                g_console_answers = name == "OnlineSubsystemLive.OnlineSubsystemLive.ReadProfileSettings" || name.ends_with(".OnSignInKeyPressed"); // the native side knows the first player too
                 m_shown = 0;
                 uint32_t good = 0, bad = 0;
                 std::string why;
@@ -2983,6 +2983,8 @@ namespace
             switch (v.type)
             {
             case VariableType::Float:
+                if (std::bit_cast<uint32_t>(As<float>(a)) == 0xA110CA73) // how the original's memory marks a free block: a number that nobody has set yet
+                    return true;
                 return std::bit_cast<uint32_t>(As<float>(a)) == std::bit_cast<uint32_t>(As<float>(b)) || (m_vectors && BothNothing(As<float>(a), As<float>(b))) || (m_from_bodies && AsBodies(As<float>(a), As<float>(b))) || (std::isnan(As<float>(a)) && std::isnan(As<float>(b)));
             case VariableType::String: return As<std::u16string>(a) == As<std::u16string>(b);
             case VariableType::Structure:
@@ -3669,9 +3671,7 @@ namespace
                     PutInOriginal(puts);
                 const uint32_t failed = pushed ? CallOriginal(self, push, push_outer, push_code, result_at) : 0;
                 const uint32_t ended = failed ? failed : CallOriginal(self, f, outer, code, result_at);
-                if (g_console_answers) // what is under way has no form of its own in scripts
-                    Write32(m_to_guest.at(&self) + 808, 0);
-                if (about_achievements)
+                if (g_console_answers || about_achievements) // what is under way has no form of its own in scripts
                     for (const auto& [guest, object] : m_to_native)
                         if (object->type && m_program.Path(object->type->id) == u"OnlineSubsystemLive.OnlineSubsystemLive")
                             Write32(guest + 808, 0);
@@ -3712,8 +3712,10 @@ namespace
             };
             // The original does not set the places of a mesh's new nodes (RunCopies).
             m_unset = name == "Engine.SkeletalMeshComponent.SetAnimTreeTemplate" ? u"Engine.SkeletalMeshComponent.AnimTickWeightsArray" : nullptr;
+            if (name == "SHGame.SHInventoryController.ProcessAction") // another weapon in a hand: 82B0A208 makes room for the places of its form, and sets none
+                m_unset = u"SHGame.SHMeleeWeaponDamageModel.m_NData", m_unset_too = u"SHGame.SHMeleeWeaponDamageModel.m_SData";
             const int outcome = Both(name, shown, self, round, why, native, original, results);
-            m_unset = nullptr, m_engine.saving = false;
+            m_unset = m_unset_too = nullptr, m_engine.saving = false;
             return outcome;
         }
 
@@ -15569,6 +15571,8 @@ namespace
                 if (a != b)
                     differ("films " + original[i].first, a, b);
             }
+            if (there->interaction && there->interaction != m_engine.films->interaction) // without it the list of what hears keys is not known
+                differ("the layer of films", path(there->interaction), path(m_engine.films->interaction));
             // The keys of each player that is there: sets of numbers of names, 60 bytes, whose list has 12 for each. 825C8A50
             const ScriptObject* player = nullptr;
             const auto keys = [&](uint32_t offset, const std::unordered_map<const ScriptObject*, std::set<ScriptName>>& sets, const char* what) {
@@ -15795,6 +15799,9 @@ namespace
                                                       u"Engine.EmitterPool.FreeSMComponents", u"Engine.EmitterPool.FreeMatInstConsts", u"Engine.ParticleSystemComponent.EmitterInstances", u"Engine.ParticleSystemComponent.SMComponents", u"Engine.ParticleSystemComponent.SMMaterialInterfaces", u"Engine.ParticleSystemComponent.CachedViewRelevanceFlags", // emitters are compared below; what only the picture needs
                                                       u"Engine.LightComponent.SceneInfo", u"Engine.LightComponent.LightGuid", u"Engine.LightComponent.LightmapGuid", // numbers from chance
                                                       u"Engine.TerrainComponent.TerrainObject", u"Engine.AudioDevice.FreeSources", u"Engine.AudioComponent.SoundNodeResetWaveMap", // the renderer's, and what the console's mixer notes down
+                                                      u"Engine.UIInteraction.CanvasScene", u"Engine.LocalPlayer.ActorVisibilityHistory", u"SHGameAI.AIPathFindingRuleDestinationReached.m_FreeNavpoints", u"SHGameAI.AIPathFindingRuleFreeDestinationNPExists.m_FreeNavpoints", // the renderer's
+                                                      u"Engine.UIDataStore_GameResource.ListElementProviders", // see game_window.cpp
+                                                      u"Engine.GameViewportClient.ScaleformInteraction", // compared with the films below
                                                       u"OurGameAnim.AnimSkelMeshComponent.SupportedActions", u"OurGameAnim.AnimSkelMeshComponent.IgnoredActions" }) // natively found when they are needed
                             if (name && path == name)
                                 return;

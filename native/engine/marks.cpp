@@ -469,6 +469,19 @@ namespace Native
         }
     }
 
+    // 82BA0470. It does not go on to 825FC958, so its scripts hear no PreBeginPlay.
+    //   addi r31,r3,524 / li r4,16 / bl 0x826291e8 / addi r30,r30,536 / li r4,16 / bl 0x826291e8, then the first 16 of both are nothing
+    void PrepareMarks(ScriptMachine& m, ScriptObject& manager)
+    {
+        constexpr int32_t kKinds = 16; // of ground
+        for (const char16_t* const name : { u"m_DecalMaterialsFire", u"m_DecalMaterialsMelee" })
+        {
+            ScriptArray& all = Field<ScriptArray>(m, manager, name);
+            InsertInArray(ElementOf(m, manager, name), all, all.count, kKinds);
+            std::fill_n(reinterpret_cast<ScriptObject**>(all.data), kKinds, nullptr);
+        }
+    }
+
     void RegisterMarks(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.DecalComponent.ResetToDefaults", [&state](NativeCall& call) { ResetMark(call.machine, state, *call.self); }); // 82567F08

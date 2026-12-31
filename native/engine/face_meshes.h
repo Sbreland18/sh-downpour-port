@@ -24,6 +24,9 @@ namespace Native
 
     // 8270D398: the sound is the animation's own if none is given. False if there is no such animation; then it stops.
     bool PlayFace(ScriptMachine& m, EngineState& state, ScriptObject& mesh, ScriptObject* set, const std::u16string& animation, const std::u16string& group, ScriptObject* sound);
+    std::optional<std::u16string> GroupOfFaceSet(ScriptMachine& m, EngineState& state, ScriptObject& set); // what the group of animations in a set is called
+    // 825E43F8: the face as it is at a moment of an animation. From then on it moves only so, until it is stopped.
+    void ShowFaceAt(ScriptMachine& m, EngineState& state, ScriptObject& mesh, const std::u16string& animation, const std::u16string& group, float time);
     void StopFace(ScriptMachine& m, EngineState& state, ScriptObject& mesh); // 8270D568
 
     void MountFaceSet(ScriptMachine& m, EngineState& state, ScriptObject& asset, ScriptObject* set);     // 82936F70

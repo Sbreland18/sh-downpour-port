@@ -17,6 +17,7 @@
 #include "package.h"
 #include "script_code.h"
 #include "script_program.h"
+#include "value_lines.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -155,61 +156,9 @@ namespace
 
 namespace
 {
-    // One line for each value that is not zero, empty or none: "name value", with members as a.b and elements as a[1].
-    void PrintValue(const Native::NameTable& names, const std::string& at, const Native::ObjectVariable& v, const std::byte* p);
-
-    void PrintValues(const Native::NameTable& names, const std::string& at, const Native::ObjectType& type, const std::byte* p)
+    void PrintValues(const Native::NameTable& names, const Native::ObjectType& type, const std::byte* p)
     {
-        for (const Native::ObjectType* t = &type; t; t = t->parent)
-            for (const auto& v : t->variables)
-                for (uint32_t i = 0; i < v.count; i++)
-                    PrintValue(names, at + Printable(names.Text(v.name)) + (v.count > 1 ? "[" + std::to_string(i) + "]" : ""), v, p + v.offset + size_t(i) * v.element_size);
-    }
-
-    void PrintValue(const Native::NameTable& names, const std::string& at, const Native::ObjectVariable& v, const std::byte* p)
-    {
-        using Native::VariableType;
-        const auto get = [&]<typename T>(const T*) -> const T& { return *reinterpret_cast<const T*>(p); };
-        std::string value;
-        switch (v.type)
-        {
-        case VariableType::Byte: value = std::to_string(get(static_cast<uint8_t*>(nullptr))); break;
-        case VariableType::Int: value = std::to_string(get(static_cast<int32_t*>(nullptr))); break;
-        case VariableType::Bool: value = get(static_cast<bool*>(nullptr)) ? "1" : "0"; break;
-        case VariableType::Float:
-        {
-            char text[16];
-            std::snprintf(text, sizeof(text), "%08x", get(static_cast<uint32_t*>(nullptr)));
-            value = text;
-            break;
-        }
-        case VariableType::Name: value = Printable(names.Text(get(static_cast<Native::ScriptName*>(nullptr)))); break;
-        case VariableType::String: value = '"' + Printable(get(static_cast<std::u16string*>(nullptr))) + '"'; break;
-        case VariableType::Delegate:
-        {
-            const auto& d = get(static_cast<Native::ScriptDelegate*>(nullptr));
-            value = (d.object ? Printable(d.object->path) : "None") + ":" + Printable(names.Text(d.function));
-            break;
-        }
-        case VariableType::Structure: PrintValues(names, at + ".", *v.structure, p); return;
-        case VariableType::Array:
-        {
-            const auto& a = get(static_cast<Native::ScriptArray*>(nullptr));
-            if (a.count)
-                std::printf(" %s# %d\n", at.c_str(), a.count);
-            for (int32_t i = 0; i < a.count; i++)
-                PrintValue(names, at + "[" + std::to_string(i) + "]", *v.element, a.data + size_t(i) * v.element->element_size);
-            return;
-        }
-        case VariableType::Map: return;
-        default:
-        {
-            const Native::ScriptObject* o = get(static_cast<Native::ScriptObject**>(nullptr));
-            value = o ? Printable(o->path) : "None";
-        }
-        }
-        if (value != "0" && value != "00000000" && value != "None" && value != "\"\"" && value != "None:None")
-            std::printf(" %s %s\n", at.c_str(), value.c_str());
+        Native::TellValues(names, "", type, p, [](const std::string& line) { std::printf(" %s\n", line.c_str()); });
     }
 
     // The default objects of all classes and what is inside them.
@@ -238,7 +187,7 @@ namespace
                     std::printf("object %s\n", Printable(path).c_str());
                     if (o->engine_data)
                         std::printf(" (engine data) %zu\n", o->engine_data);
-                    PrintValues(world.Names(), "", *o->type, o->data);
+                    PrintValues(world.Names(), *o->type, o->data);
                 }
                 catch (const std::exception& e)
                 {
@@ -343,7 +292,7 @@ namespace
             if (values)
             {
                 std::printf("object %s\n", Printable(o->path).c_str());
-                PrintValues(world.Names(), "", *o->type, o->data);
+                PrintValues(world.Names(), *o->type, o->data);
             }
         size_t failed = 0;
         for (const auto& [what, count] : failures)

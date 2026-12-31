@@ -330,7 +330,7 @@
                     g_finer_pictures = true, g_no_films = false, m_engine.loading_films = {}, m_engine.has_package = nullptr, m_engine.load_package = nullptr, m_engine.load_now = nullptr, m_engine.sounds_now = nullptr, m_engine.show_notices = nullptr;
                     m_engine.turn = {}, m_engine.chapter = chapter_before, m_engine.chapter_was_chosen = chosen_before, m_engine.areas_wait = 0;
                     m_engine.hidden_levels.clear(), m_engine.arriving = {}, m_engine.levels_to_show.clear(), m_engine.levels_to_unload.clear(), m_engine.loads = {}, m_engine.clock = {}, m_engine.saved = {}, m_engine.address = {};
-                    m_engine.levels = m_levels;
+                    m_engine.levels = m_levels, m_engine.world = ObjectFrom(kWorld);
                     std::tie(m_engine.lines, m_engine.brief_lines, m_engine.current, m_engine.subsystems, m_engine.solid, m_engine.bodies, m_engine.solid_scene, m_engine.game_was_loaded, m_engine.map_contents) = rest;
                     good += outcome == 1, bad += outcome == 0, left += outcome < 0;
                     if (outcome < 0)

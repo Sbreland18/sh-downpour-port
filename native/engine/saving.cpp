@@ -114,23 +114,6 @@ namespace Native
             saved.branch_base.clear();
         }
 
-        // 82AE3F88: the notice of a kind that says what goes on
-        void ShowActivity(ScriptMachine& m, ScriptObject& screen, ScriptName line, bool shown)
-        {
-            const ScriptArray& all = Field<ScriptArray>(m, screen, u"PendingInfos");
-            if (all.count <= 0)
-                throw ScriptError("the screen has no place for notices");
-            const Members first = InList(m, screen, u"PendingInfos", all, 0);
-            ScriptName& what = first.Get<ScriptName>(u"TextID");
-            if (shown ? what != ScriptName{} && what != Field<ScriptName>(m, screen, u"GameSavingTextID") : what != line)
-                return;
-            what = shown ? line : ScriptName{};
-            if (shown)
-                first.Get<bool>(u"bIsPlainText") = true;
-            first.Get<std::u16string>(u"Image") = shown ? u"show" : u"";
-            first.Get<bool>(u"bIsDirty") = Field<bool>(m, screen, u"bIsDirty") = true;
-        }
-
         // Function 380 of what draws over the game, 82AE3F20: the sign that the game is being saved
         // ---- How far the player is ----
 
@@ -319,6 +302,22 @@ namespace Native
             const float shown = Field<float>(m, manager, u"SaveIconShowTime");
             Field<float>(m, manager, u"SaveIconTimeToHide") = !(shown > 1.0f) ? 1.0f - shown : !(shown > 3.0f) ? 3.0f - shown : 0.0f;
         }
+    }
+
+    void ShowActivity(ScriptMachine& m, ScriptObject& screen, ScriptName line, bool shown)
+    {
+        const ScriptArray& all = Field<ScriptArray>(m, screen, u"PendingInfos");
+        if (all.count <= 0)
+            throw ScriptError("the screen has no place for notices");
+        const Members first = InList(m, screen, u"PendingInfos", all, 0);
+        ScriptName& what = first.Get<ScriptName>(u"TextID");
+        if (shown ? what != ScriptName{} && what != Field<ScriptName>(m, screen, u"GameSavingTextID") : what != line)
+            return;
+        what = shown ? line : ScriptName{};
+        if (shown)
+            first.Get<bool>(u"bIsPlainText") = true;
+        first.Get<std::u16string>(u"Image") = shown ? u"show" : u"";
+        first.Get<bool>(u"bIsDirty") = Field<bool>(m, screen, u"bIsDirty") = true;
     }
 
     void ShowSaving(ScriptMachine& m, EngineState& state, bool shown)

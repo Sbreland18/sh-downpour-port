@@ -1,4 +1,5 @@
 #include "notices.h"
+#include "interface_clients.h"
 
 #include "interface_films.h"
 #include "player_settings.h"
@@ -9,6 +10,8 @@
 #include "text.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <format>
 #include <optional>
 #include <string>
 #include <vector>
@@ -177,6 +180,59 @@ namespace Native
         return kind + path;
     }
 
+    namespace
+    {
+        float KeySetting(ScriptMachine& m, const char16_t* name, float usual) // 82307020
+        {
+            const SettingsFiles* const files = m.World().Settings();
+            const SettingsSection* const section = files ? files->Find(SettingsFiles::FileFor(u"Input"), u"OurGameInput.OurPlayerInput") : nullptr;
+            const std::u16string* const value = section ? section->Find(name) : nullptr;
+            return value ? float(std::strtod(std::string(value->begin(), value->end()).c_str(), nullptr)) : usual;
+        }
+
+        // 82ABB9A8: the picture for something to do ("Set:Name.Suffix"), or for it without its last part. `name` becomes the last one that was tried.
+        ScriptObject* PictureNamed(ScriptMachine& m, EngineState& state, std::u16string& name)
+        {
+            for (;;)
+            {
+                const std::u16string bitmap = name + u".bitmap";
+                if (ScriptObject* const found = PictureOfKeys(m, state, m.NameFrom(bitmap)); found && As(m, found, u"Engine.Texture2D"))
+                    return name = bitmap, found;
+                const size_t dot = name.rfind(u'.');
+                if (dot == std::u16string::npos)
+                    return nullptr;
+                name.resize(dot);
+            }
+        }
+
+        // 82ABBA90: "%input:Name%" in a text becomes the picture of the key for it
+        std::u16string WithPictures(ScriptMachine& m, EngineState& state, const std::u16string& text)
+        {
+            static constexpr std::u16string_view kMark = u"%input:";
+            std::u16string made;
+            for (size_t from = 0;;)
+            {
+                const size_t mark = Folded(text).find(kMark, from);
+                made += text.substr(from, mark == std::u16string::npos ? mark : mark - from);
+                if (mark == std::u16string::npos)
+                    return made.empty() ? text : made;
+                const size_t end = text.find(u'%', mark + 1);
+                if (end == std::u16string::npos)
+                    throw ScriptError("a text with the name of a key that has no end"); // the original never gets out of it
+                std::u16string name = text.substr(mark + kMark.size(), end - mark - kMark.size());
+                if (ScriptObject* const picture = PictureNamed(m, state, name))
+                {
+                    const float size = KeySetting(m, u"InputAvatarSizeMultiplier", 100.0f), offset = KeySetting(m, u"InputAvatarVerticalOffset", 100.0f);
+                    const float width = float(Field<int32_t>(m, *picture, u"SizeX")) / float(Field<int32_t>(m, *picture, u"SizeY")) * size;
+                    made += u"<img src='" + AddressOf(m, picture) + WideText(std::format("' width='{:f}em' height='{:f}em' vspace='{:f}em'></img>", double(width), double(size), double(offset)));
+                }
+                else
+                    made += u"<br/><br/>ERROR: Resource for '" + name + u"' doesn't exist!<br/><br/>";
+                from = end + 1;
+            }
+        }
+    }
+
     std::u16string LineOf(ScriptMachine& m, EngineState& state, ScriptName line)
     {
         const auto one = LineNamed(m, state, line);
@@ -193,9 +249,7 @@ namespace Native
                     text = one->Get<std::u16string>(u"Text");
         if (text.empty())
             text = LineOf(m, state, line);
-        if (text.find(u"%input:") != std::u16string::npos) // 82ABBA90
-            throw NotWritten("a notice with pictures of the keys to press");
-        return text;
+        return WithPictures(m, state, text);
     }
 
     void HideHud(ScriptMachine& m, EngineState& state, ScriptObject& screen, bool at_once)

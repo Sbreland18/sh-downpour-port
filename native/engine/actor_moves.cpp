@@ -747,7 +747,7 @@ namespace Native
                            u"Engine.LevelStreamingVolume", u"Engine.NavigationPoint", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.PhysXDestructiblePart", u"Engine.PointLight",
                            u"Engine.Pylon", u"Engine.RB_ConstraintActor", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.SceneCaptureCubeMapActor", u"Engine.SceneCaptureReflectActor", u"Engine.SpotLight",
                            u"Engine.StaticMeshActorBase", u"Engine.Terrain", u"GameFramework.GameCrowdAgent", u"SHGame.ActionPoint2", u"SHGame.EntityBase", u"SHGame.HiddenSoundObject",
-                           u"SHGame.ObjectCaster", u"SHGame.PlaneVolumeFogActor", u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHCameraActor", u"SHGame.SHDamageVolume", u"SHGame.SHDecalManager",
+                           u"SHGame.ObjectCaster", u"SHGame.PlaneVolumeFogActor", u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHCameraActor", u"SHGame.SHDamageVolume",
                            u"SHGame.SHMaterialModifyingVolume", u"SHGame.SHPickupFactory", u"SHGame.SHPickupStack",
                            u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSkeletalMeshActor", u"SHGame.SHSunActor", u"SHGame.SHTrigger",
                            u"SHGame.SHTriggerVolume", u"SHGame.SHUVLightActor", u"SHGame.SHVolumetricActor" },
@@ -811,7 +811,10 @@ namespace Native
             CountNewcomer(m, state, actor);
         if (begun) // 825FC958
         {
-            BeforeAnyPlay(m, state, actor);
+            if (Is(m, actor, u"SHGame.SHDecalManager"))
+                PrepareMarks(m, actor);
+            else
+                BeforeAnyPlay(m, state, actor);
             if (Is(m, actor, u"SHGame.SHPostAsyncTicker"))
                 BeginMeetings(m, state);
             if (newcomer)

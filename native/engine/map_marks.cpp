@@ -76,7 +76,7 @@ namespace Native
 
         ScriptObject* Maps(ScriptMachine& m, EngineState& state) // 82ACED00
         {
-            ScriptObject* game = GameOf(m, state);
+            ScriptObject* game = WorldInfo(state) ? GameOf(m, state) : nullptr;
             return game ? Field<ScriptObject*>(m, *game, u"MapWorker") : nullptr;
         }
 

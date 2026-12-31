@@ -1,4 +1,5 @@
 #include "pawn_moves.h"
+#include "controller_turn.h"
 #include "solid_bodies.h"
 #include "teleport.h"
 #include "scalar_math.h"
@@ -282,26 +283,6 @@ namespace Native
             Flag(m, pawn, u"bWantsToCrouch") = Flag(m, pawn, u"bTryToUncrouch") = true;
             Field<float>(m, pawn, u"UncrouchTime") = 0.5f;
             return true;
-        }
-
-        // 8249D560: a place that moves with an actor
-        Vector PlaceOf(ScriptMachine& m, const Members& place)
-        {
-            ScriptObject* const base = m.Use(place.Get<ScriptObject*>(u"Base"));
-            const Vector p = place.Get<Vector>(u"Position");
-            if (!base)
-                return p;
-            const Vector at = Field<Vector>(m, *base, u"Location");
-            const Rotator turned = Field<Rotator>(m, *base, u"Rotation");
-            Vector &known = place.Get<Vector>(u"CachedBaseLocation"), &result = place.Get<Vector>(u"CachedTransPosition");
-            Rotator& known_turn = place.Get<Rotator>(u"CachedBaseRotation");
-            if (known.x == at.x && known.y == at.y && known.z == at.z && known_turn == turned)
-                return result;
-            known = at, known_turn = turned;
-            const Matrix t = Matrix::FromRotationAndOrigin(turned, {});
-            result = { at.x + (MulAdd(t.m[0][0], p.x, MulAdd(t.m[2][0], p.z, t.m[1][0] * p.y)) + t.m[3][0]), at.y + (MulAdd(t.m[1][1], p.y, MulAdd(t.m[0][1], p.x, t.m[2][1] * p.z)) + t.m[3][1]),
-                       at.z + (MulAdd(t.m[1][2], p.y, MulAdd(t.m[0][2], p.x, t.m[2][2] * p.z)) + t.m[3][2]) };
-            return result;
         }
 
         // 82690860: what gravity and the pawn itself make of its speed
@@ -617,7 +598,7 @@ namespace Native
         {
             Vector way = Field<Vector>(m, pawn, u"Velocity");
             if (Field<ScriptObject*>(m, *controller, u"Pawn") && Is(m, *controller, u"Engine.AIController")) // function 1016: 82547D28, 82547D48
-                way = PlaceOf(m, Inside(m, *controller, u"DestinationPosition")) - Field<Vector>(m, *m.Use(Field<ScriptObject*>(m, *controller, u"Pawn")), u"Location");
+                way = BasedPlace(m, Inside(m, *controller, u"DestinationPosition")) - Field<Vector>(m, *m.Use(Field<ScriptObject*>(m, *controller, u"Pawn")), u"Location");
             Vector direction = Unit(way, SquareYXZ(way));
             if (physics == kWalking)
                 normal = UnitFlat({ normal.x, normal.y, 0.0f }), direction = UnitFlat({ direction.x, direction.y, 0.0f });

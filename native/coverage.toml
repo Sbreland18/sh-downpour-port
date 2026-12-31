@@ -4930,3 +4930,156 @@ functions = [
     "82B98A40", "82B98B48", "82B98D50", "82B99058", "82B99360", "82B99568", "82B99970", "82B99B78", "82B99C80", "82B99D88", "82B99E90", "82B9A098",
     "82B9A1A0", "82B9A348", "82B9A4A0", "82B9A550", "82B9A6A8", "82B9A758", "82B9A808", "82B9A960", "82B9AA10",
 ]
+
+[[subsystem]]
+name = "The turn of characters that no player controls"
+state = "written"
+# How the engine gives them their turn. Not compared with the original yet.
+files = ["engine/controller_turn.cpp"]
+test = "native_thinking"
+functions = [
+    "8267FA00", "82547870", "826071C0", "8267FA38",
+]
+
+[[subsystem]]
+name = "What people do: their actions, from beginning to end"
+state = "written"
+# How an action begins, goes on and ends, steps that others order, and things that somebody uses. Not compared with the original yet, except where a script calls them.
+files = ["engine/actions.cpp", "engine/things_used.cpp"]
+test = "native_player_turn"
+functions = [
+    "82B06C50", "82BF52A0", "82B0C3B8", "82B06F10", "82C1F710", "82C1F808", "82C2F788", "82C1B5D8", "82AF77E0", "82C17080",
+    "82B455A0", "82C1BA88", "82C181B8", "82C27D70", "82C288A0", "82C2B968", "82C24F68", "82C268A8", "82C24938", "82C16F00",
+    "82C24FF8", "82C27E20", "82C28818", "82C26808", "82C14E28", "82626A68", "82BAA518", "82BA9BF8", "82C253D0", "82C250E0",
+    "82C24B38", "82595328", "82A612A8", "8295BD08", "82A612C8", "8295CA68", "82A61300", "82B82DA0", "82A61310", "82AB4490",
+    "82A61328", "8252AA60", "82A61340", "82A35250", "82A61358", "82A53448", "82A61370", "82A56AB8", "82A61380", "82A53468",
+    "82A61390", "82A56B68", "82B8AD70", "82B8AE00", "82B8A578", "82B893C0", "82B89450", "8256B610", "82C14F20", "82B2AEE8",
+    "82AE3F78", "82B2B270", "82B1BF70", "82B1AE18", "82B1BC18", "82B1C158", "82B1BDD8", "82B265F8", "82B26680", "82B26198",
+    "82B261C8", "82B25738", "82B25848", "82B25F20", "82B25F80", "82B25448", "82B254C0", "82C33C08", "82C366B0", "82C3C028",
+    "82C3CA98", "82C3D088", "82B1CC48", "82B19D18", "83134968", "82C33C38", "82C366C0", "82C3A960", "82B1CC70", "82B19D78",
+    "82C3C030", "82B23F70", "82B23F18", "82B88798", "82B89730", "82B8A0C8", "82B8A188", "82B886E8", "82BA2D88", "82C12920",
+]
+
+[[subsystem]]
+name = "Speech, hearing and sight of characters"
+state = "written"
+# Lines that people say, faces that go with them, who sees and hears whom.
+files = ["engine/faces.cpp", "engine/sight.cpp", "engine/speech.cpp"]
+test = "native_thinking"
+functions = [
+    "825E43F8", "8302C300", "8302CE00", "82545E88", "82546BC8", "824A9C68", "825B1A20", "825468F8", "82C681C0", "8259ADB0",
+    "82543A08", "82545B90", "825462B0", "82546AB0", "82548358", "82C14898", "82C143C8", "82C147A8", "82C14540", "82C53B80",
+    "82C14818", "82B8A698", "82B8A808", "82B8A8B0", "82B8AA50", "82B8A958", "82C14240", "82C14710", "82C13AD8",
+]
+
+[[subsystem]]
+name = "Footsteps"
+state = "written"
+# What the ground gives to a foot: marks, dust, sound, and what others hear.
+files = ["engine/foot_steps.cpp"]
+test = "native_animation_notes"
+functions = [
+    "82C2D580", "82C2E168", "82C2CBE0", "82C2F170", "823BC520", "82C2CEA8", "82C2EC30", "82C36CD8", "82C2CCB0", "82C38660",
+    "82B0DCB0", "82C2DC28", "82C36C68", "82C2DA08", "82C2D670", "82C2F328", "82C29238", "82C2E028",
+]
+
+[[subsystem]]
+name = "What characters ask themselves about, and what they do then"
+state = "verified"
+# The conditions, the behaviours of enemies and of the player, and commands. Compared with the original in two levels (mind-services in native/parity).
+files = ["engine/conditions.cpp", "engine/contests.cpp", "engine/enemy_behaviours.cpp", "engine/mind_body.cpp", "engine/mind_deeds.cpp", "engine/mind_ends.cpp", "engine/minds.cpp", "engine/ordered_commands.cpp", "engine/player_buttons.cpp", "engine/thinking.cpp"]
+test = "native_mind_kinds"
+functions = [
+    "82CC71D8", "82CB1298", "82B12528", "82CB1C78", "82CB1CE0", "82CB0AC0", "82CB0EF8", "82CB0E48", "82A76020", "82CB6BE8",
+    "82CEFC70", "82CEFA18", "82CEF848", "82CEE338", "82CEE198", "82CB69F0", "82D03B48", "82CEFFB8", "82CF4540", "82CEF148",
+    "82CEF2B0", "82CEED30", "82CF2108", "82CF3F60", "82CB1A18", "82CF02F0", "82CBC090", "82CBAE10", "82D05200", "82CF4230",
+    "82CF3770", "82CF2BF0", "82CF3BF8", "82CF3C70", "82CF05C0", "82CF3CE8", "82CF1DB8", "82CF1980", "82CBB080", "82CF23E0",
+    "82CEE460", "82CF46E8", "82CF1BC8", "82CF46F0", "82CF3010", "82CF4188", "82CF4AD0", "82CEF780", "82CEFE98", "82CEDF90",
+    "82C75798", "82CBBF68", "82CB7308", "82529B20", "8267E1B0", "82CBAFF0", "82CF4028", "82CF4040", "82CB84C0", "82CB8520",
+    "82CB8560", "831F0B40", "82CC6B28", "82CC6740", "82CC67C0", "82343DD8", "82CC6550", "82CC63E8", "82CC6540", "82CC6528",
+    "82CC5C98", "82CC51C0", "82CC5D48", "82CC5268", "82CC53F8", "82CC5558", "82CC58B0", "82CC5968", "82CC5160", "82CC57C0",
+    "82CC62D8", "82CC64C8", "82CC4998", "82CC6730", "82CC6AB8", "82CC6030", "82CC6388", "82CC6280", "82D075D0", "82CB16C0",
+    "82CB6E00", "82CD4DB8", "82CD0708", "82CD0720", "82CD0C60", "82CD0E48", "82CD19A8", "82CD0370", "82CDFB58", "82CD7F60",
+    "82CD7B98", "82C758F0", "82CD0468", "82CD0498", "82C79078", "82CD0040", "82CD00A8", "82CD0110", "82CD0138", "82CCFCE8",
+    "82D036E8", "82CD8938", "82CD8588", "82CD1270", "82CD1300", "82CCE490", "82CD48B8", "82CD4A60", "82CCD560", "82CCD750",
+    "82CCDEB0", "82D03048", "82CD4140", "82CD8258", "82D04F50", "82CD8458", "82CCD8C8", "82CA19D8", "82CD42E8", "82CCD948",
+    "82CD1F88", "82D03148", "82CB1E40", "82CD2010", "82CD56F8", "82D021F8", "82CB22C8", "82CD3870", "82CD3B48", "82CD2A28",
+    "82CD2A98", "82CD3D38", "82CB0B78", "82CD35B8", "82CB0D80", "82CD36E0", "82CCE188", "82CCC2C8", "82CCC308", "82CCCE68",
+    "82CCCBB8", "82CB0D00", "82CCD130", "82CCC0B0", "82CCC0C8", "82CB1B88", "82CCE778", "82CCE9F0", "82CCF4C8", "82CCF9A8",
+    "82CCF9C8", "82D03498", "82CD7200", "82CD1798", "82D03640", "82CD0FE8", "82CD1068", "82CB1D70", "82D00660", "82CD7B80",
+    "82CD3A78", "82CCD060", "82CCCD98", "82CCD3B8", "82CE65E8", "82CE7B78", "82CE6D60", "82CE6DF0", "82CE7138", "82CE7378",
+    "82CE7BD0", "82CED578", "82CED800", "82CEDEE8", "82CD6860", "82CD68A8", "82CF2F98", "82CF2DE8", "82CDC598", "82CDB4C0",
+    "82CDB970", "82CDBBB8", "82CDB0D0", "82CB1658", "82CDBF40", "82CDBD30", "82CDC228", "82CDC648", "82CDC9C8", "82CDBAD0",
+    "82CDB8B0", "82CDBCF8", "82CDB428", "82CDADA0", "82CDBB18", "82CDAE38", "82CDAED8", "82CDAF70", "82CB1358", "82CDAFF8",
+    "82CC1BE8", "82CC1C30", "82CDB040", "82CDB088", "82CDB388", "82CC1E70", "82CDB268", "82CDAB98", "82CC2690", "82CB1230",
+    "82CC24D8", "82CC16A8", "82CC12C0", "82CC11E0", "82CC0D70", "82CBD600", "82CBD6D0", "82CC6B30", "82C03610", "82D04E18",
+    "82581108", "82CF8688", "82C18910",
+]
+
+[[subsystem]]
+name = "How characters find their way"
+state = "verified"
+# The search for a path from one mark to another. Not yet: to a random place, to something to use, and the engine's own search.
+files = ["engine/ways.cpp"]
+test = "native_mind_services"
+functions = [
+    "82351D10", "82CF58F0", "82CBC360", "82D0E480", "82D0DFB0", "82D0E3C0", "82D0DEC8", "82D0DAE0", "82D0DD18", "82D0DDE8",
+    "82D0E1C8", "82D0E0E8", "82D0D9B8", "82D0E510", "82D0E0A0", "82D0DCE8", "82D0E420", "82D0DF28", "82D0DBA0", "82D0DD50",
+    "82D0DE20", "82D0E238", "82D0E138", "82D0DA48", "82D0B0A8", "82D0EF88", "82D0EA48", "82D0E758", "82D0E628", "82D0E800",
+    "82D0EC70", "82D0EB00", "82D0EBF8", "82D0ECF8", "82D0EE88", "82D0F050", "82D0B148", "82D0E7C8", "82D0E620", "82D0E568",
+    "82D0E6B0", "82D0E8C8", "82D0D660", "825B1E00", "8267C900", "82D0FB48", "82D0D7B0", "82D0D0B0", "82D0B1E8", "826A5540",
+    "82D0C1A8", "82D0B020", "82C1FB30", "82CFB098", "82CFB248", "82CFB510", "82CFB6D0",
+]
+
+[[subsystem]]
+name = "Films: the remaining kinds of tracks, and the figure that takes the player's place"
+state = "written"
+# Tracks that teleport, switch, weigh and repeat, films that keep time with a sound, jumping in a film and leaving it out.
+files = ["engine/films.cpp", "engine/player_figure.cpp"]
+test = "native_films"
+functions = [
+    "82BB6598", "82B425A0", "82BB5910", "82BB56E0", "82BB57B0", "825DBEA0", "828E6430", "825E6720", "825D7CC8", "825E1A78",
+    "82C54010", "82C54F98", "82C54958", "82C54868", "82C54F18", "82C54DF8", "823AADC0", "823AADD8", "825E23E0", "825E1FE0",
+    "82602110", "825E22D0", "825E2AB8", "825E4098", "825E5700", "825E9458", "825E57E0", "825E2878", "825E1B18", "825E59F8",
+    "825E5C08", "826A2DD0", "825D6848", "82C730B0", "82C73190", "82C73468", "82C738F8", "82C73268", "82C733E0", "82C747F8",
+    "8234FF90", "82C73330", "82C737D8", "82C73650", "82C736F0", "82C73760", "82C73C50",
+]
+
+[[subsystem]]
+name = "The game's start, its window and its keys"
+state = "written"
+# How the engine, its window, the stores of values and the players are made, so that the game starts without the recompiled code.
+files = ["engine/engine_start.cpp", "engine/engine_turn.cpp", "engine/game_window.cpp", "engine/notices.cpp", "engine/notices_film.cpp", "engine/object_files.cpp", "engine/platform.cpp", "engine/subsystems.cpp", "engine/window_keys.cpp", "game/game.cpp"]
+test = "native_game"
+functions = [
+    "82C51E00", "82C52020", "8230CDD0", "82C51ED0", "82578CC8", "82C529A8", "82C51C20", "82C52620", "82BF5150", "82BF54B8",
+    "82576B40", "825BF560", "82B64348", "82B9D750", "82C52A98", "82C53938", "8269E2E0", "82698630", "8251F4C0", "827E50A8",
+    "82A410F0", "827C87F8", "827CBFB0", "827CA5D0", "827CB7A8", "827D6B28", "827C8620", "827CC6C0", "827C7738", "82308DC8",
+    "827C7510", "8269CD28", "8269D4A8", "82A54D18", "82A0F9E8", "8298B948", "825A33B0", "831880D8", "82698548", "82698550",
+    "8298BB78", "82A33EA0", "82A39398", "82535638", "82307020", "82ABB9A8", "82ABBA90", "82AE2D00", "82ABD238", "82AE1C58",
+    "82AE13B8", "82AE1898", "82AE12B8", "82AE27C0", "82AE3290", "82AE33F8", "82AE3588", "82AE1A60", "82AE3E48", "82AE1DD8",
+    "82AE0EE0", "824094F8", "824175C8", "82745B30", "8261C210", "828F0750", "82427BA0", "82439100", "823D1E58", "8260EFD8",
+    "8260EC20", "8260E230", "8274F7A0", "82756888", "8273FF38", "8261BFF8", "82919B70", "8260F1D8", "825C76D8", "829E5EB8",
+    "828FEFE0", "829E6370", "830003B0", "829F2760", "829EF198", "829DF610", "829EDF60", "82C6B3C0", "82C6B1E0", "8293B188",
+    "8293B9F0", "8293B368", "82696AD0", "82323B70", "82A47AD0", "82A480D0", "82A47C88", "82A47D38", "82697670", "82697790",
+    "827C7C70", "827C7B10", "82A0ACC0", "829D7BC0", "82697B60", "82697D38", "82A47FC0", "829D7DB0", "829FF008",
+]
+
+[[subsystem]]
+name = "Smaller parts of the world and its things"
+state = "written"
+# Found while the first level ran on its own.
+files = ["engine/actor_tick.cpp", "engine/character_points.cpp", "engine/clearing.cpp", "engine/components.cpp", "engine/engine_functions.cpp", "engine/fragments.cpp", "engine/interface_screens.cpp", "engine/level_start.cpp", "engine/level_streaming.cpp", "engine/marks.cpp", "engine/newcomers.cpp", "engine/offers.cpp", "engine/player_turn.cpp", "engine/saved_games.cpp", "engine/screen_texts.cpp", "engine/sequence_steps.cpp", "engine/sequences.cpp", "engine/surfaces.cpp", "engine/water.cpp", "engine/world_checks.cpp"]
+test = "native_components"
+functions = [
+    "8268B338", "82C1B128", "82B1B548", "824094E0", "82417390", "82745AC0", "8261C070", "828F07A0", "8290DDF0", "82911CF8",
+    "826B2C50", "823E3E18", "823E43F0", "823E4610", "823E4200", "823E43B8", "823E4530", "828F67C0", "82665090", "82A04650",
+    "8252FE38", "825BD590", "825B87B8", "825AA490", "825BCD80", "825B8BD0", "825699F8", "82ABD860", "82499110", "8271AE18",
+    "82673130", "826D5958", "82763F70", "82763CD0", "82BA0470", "82C1FE50", "82C13430", "82C1F3B0", "82B268D0", "82B260A8",
+    "82B264C8", "82B1AD30", "82B250B0", "82B25DF8", "82B25990", "82B1C918", "82B198D8", "82B22768", "82B1BED0", "82B1BAE8",
+    "82B1C0C8", "82B1B0F0", "82B2A588", "82C36338", "82C3BD08", "82C3C798", "82C3CE28", "82C47660", "82C47700", "82C474F8",
+    "82C476E0", "82C26908", "82C27EA8", "82C26098", "82C2A3F8", "82C66EA0", "82B904C0", "82B904E0", "82B902E0", "82B826A0",
+    "82B12E10", "82C287F0", "82C27820", "82B5C3D0", "82AE5A58", "824E08C8", "824E21F0", "824E0A60", "824E21D0", "826DE3A0",
+    "826DE8F8", "826DDE98", "826E93C8", "82C02A28", "82C025E8", "82C07770", "82C02D68", "826D5458", "8255B570", "8277E3C0",
+    "828EDE20", "825696C8", "825BB330", "82344560", "8234C640",
+]

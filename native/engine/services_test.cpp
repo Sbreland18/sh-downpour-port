@@ -120,7 +120,7 @@ namespace
         p.t.Class("SHHudSubtitles", p.anything, { { "Tracks", "StructProperty", 0, p.words.structures.at("HudSubtitleTrack"), 0, 3 } }), p.cls("SHHudWorker", p.anything, "one: Movie Subtitles HudItems: PendingItems Layout: LayoutType");
         p.cls("BookCase", p.anything, "things: Books one: CurrentBook"), p.cls("DiaryBook", p.cls("BookBase", p.anything, "name: Identifier flag: bVisible"), "");
         p.cls("SHAchievements", p.m.Import("OurGameOnlineSubsystem", "OurAchievements"), ""), p.cls("Gallery", service, "names: Items"), p.cls("PuzzleManager", service, "things: Store text: ActivePuzzle"), p.cls("PuzzleSaveData", p.anything, "");
-        p.words.Structure("Collectible", "flag: bUnlocked"), p.cls("Collectibles", service, "list-Collectible: Items"), p.cls("SHDiscCacheMgr", service, "flag: bIsPlayedFromHardDrive bTickMe"), p.cls("EndSelector", service, "");
+        p.words.Structure("Collectible", "flag: bUnlocked"), p.cls("Collectibles", service, "list-Collectible: Items"), p.cls("SHDiscCacheMgr", service, "flag: bIsPlayedFromHardDrive bTickMe real: DelayBeforeCaching"), p.cls("EndSelector", service, "");
         p.words.Structure("LevelWanted", "name: LevelName flag: bShouldBeLoaded bShouldBeVisible"), With(p.m, p.build, p.words, "SHGameSaveMgr", service, "list-LevelWanted: StreamingLevels flag: LoadInProgress SaveInProgress SaveIconIsShown one: CurrentSaveDetails Templist Savelist real: SaveIconShowTime SaveIconTimeToHide",
             { Task{ "RegisterOnlineSubsystemDelegates", "", "" }, Task{ "UnregisterOnlineSubsystemDelegates", "", "" } });
         p.words.Structure("OfLevel", "text: Path ShortPath"), p.cls("PartsOfGame", p.anything, "list-OfLevel: List");
@@ -492,7 +492,12 @@ namespace
             ScriptObject& discs = *std::ranges::find_if(state.subsystems, [&](ScriptObject* one) { return one->type->id == program.Find(u"SHGame.SHDiscCacheMgr"); })[0];
             Expect(yes(discs, u"bIsPlayedFromHardDrive"), "nothing has to be copied from a disc");
             yes(discs, u"bTickMe") = true;
-            Expect(fails([&] { TickServices(machine, state, 0.1f, kServicesBeforeWorld); }, "copying the disc"), "nor can it be");
+            real(discs, u"DelayBeforeCaching") = 0.05f, TickServices(machine, state, 0.1f, kServicesBeforeWorld);
+            Expect(real(discs, u"DelayBeforeCaching") < 0 && yes(discs, u"bTickMe"), "it waits a while");
+            TickServices(machine, state, 0.1f, kServicesBeforeWorld);
+            Expect(!yes(discs, u"bTickMe"), "and is done at once");
+            yes(discs, u"bTickMe") = true, yes(discs, u"bIsPlayedFromHardDrive") = false;
+            Expect(fails([&] { TickServices(machine, state, 0.1f, kServicesBeforeWorld); }, "copying the disc"), "from a disc it can't be");
             in(*engine, u"SubsystemManager") = nullptr, TickServices(machine, state, 0.1f, kServicesFirst);
             Expect(state.subsystems.size() == 7, "an engine without any");
         }

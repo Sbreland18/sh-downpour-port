@@ -22,6 +22,8 @@ namespace Native
     void EndReach(ScriptMachine& m, EngineState& state, ScriptObject& reach);                         // 82B12C50: and nobody's any more
     void UpdateReach(ScriptMachine& m, EngineState& state, ScriptObject& reach); // 82B12EC8
 
+    void SetReachState(ScriptMachine& m, EngineState& state, ScriptObject& reach, uint8_t to); // function 292, 82B12E10: 0 looks for things, 1 waits, 2 finds nothing
+
     void HintSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& game); // 82B86970, function HandleConfigChanges
 
     // How hard the puzzles and the fights are, from 0 to 2: as the game has it or, if it leaves that open, as the settings have it.

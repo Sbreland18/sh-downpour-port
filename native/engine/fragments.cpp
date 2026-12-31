@@ -70,8 +70,34 @@ namespace Native
         }
     }
 
+    // 825BD590: how much each piece of an actor's mesh bears
+    void ResetPieceHealth(ScriptMachine& m, ScriptObject& actor)
+    {
+        ScriptArray& health = Field<ScriptArray>(m, actor, u"ChunkHealth");
+        ResizeArray(ElementOf(m, actor, u"ChunkHealth"), health, 0);
+        ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, actor, u"FracturedStaticMeshComponent"));
+        if (!shape)
+            throw ScriptError("something that breaks without a component"); // lwz r11,472(r31) / lwz r3,504(r11)
+        if (ScriptObject* const mesh = Field<ScriptObject*>(m, *shape, u"StaticMesh"); mesh && Is(m, *mesh, u"Engine.FracturedStaticMesh"))
+            throw NotWritten("the health of a mesh's pieces");
+        // Without a mesh that breaks, there are no pieces: 825B87B8 gives 0 for it.
+    }
+
     void RegisterFragments(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"Engine.FracturedStaticMeshActor.ResetVisibility", [](NativeCall& call) { // 825AA490, function 900: 825BCD80
+            ScriptMachine& m = call.machine;
+            if (Is(m, *call.self, u"Engine.FracturedStaticMeshPart")) // bl 0x825cb8c0 / cmplwi cr6,r3,0 / bne: a single piece shows what it was made for
+                return;
+            ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, *call.self, u"FracturedStaticMeshComponent"));
+            if (!shape)
+                throw ScriptError("something that breaks without a component");
+            ScriptObject* const mesh = Field<ScriptObject*>(m, *shape, u"StaticMesh");
+            if ((mesh && Is(m, *mesh, u"Engine.FracturedStaticMesh")) || Field<ScriptArray>(m, *shape, u"VisibleFragments").count)
+                throw NotWritten("which pieces of a mesh are seen");
+            // Otherwise it has no pieces before and after: 825B8BD0 compares both lists and returns
+        });
+        machine.Register(u"Engine.FracturedStaticMeshActor.ResetHealth", [](NativeCall& call) { ResetPieceHealth(call.machine, *call.self); }); // 825699F8
         machine.Register(u"Engine.FractureManager.CreateFSMParts", [&state](NativeCall& call) { MakeFragments(call.machine, state, *call.self); });                                // 825AA4B0
         machine.Register(u"Engine.FracturedStaticMeshPart.RecyclePart", [&state](NativeCall& call) { PutFragmentBack(call.machine, state, *call.self, call.Get<bool>(0)); }); // 82569E70
     }

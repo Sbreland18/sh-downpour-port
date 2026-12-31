@@ -652,6 +652,22 @@ namespace Native
         }
         else if (just({ u"OurGameAICommon.AIStateIsBehaviourActive", u"SHGameAI.SHAIStateReserveEnemy" })) // 82CF40B8
             Field<ScriptObject*>(m, part, u"m_ParentDesire") = holder;
+        else if (is(u"SHGameAI.SHAIStateNoCollisionTowardEnemy")) // 82CF2F98, 82CF2DE8: what its lists of flags come to
+        {
+            ReplaceSettings(m, part);
+            const auto flags = [&](const char16_t* list) {
+                constexpr uint32_t kSeveral[]{ 8347, 8339, 8326, 8351, 8383, 8415 };
+                const ScriptArray& all = Field<ScriptArray>(m, part, list);
+                uint32_t both = 0;
+                for (int32_t i = 0; i < all.count; i++)
+                    if (const uint8_t one = reinterpret_cast<const uint8_t*>(all.data)[i]; one < 22)
+                        both |= 1u << one;
+                    else if (one < 22 + std::size(kSeveral))
+                        both |= kSeveral[one - 22];
+                return both;
+            };
+            Field<int32_t>(m, part, u"m_PreprocessedFlags") = int32_t(((flags(u"m_1AddTraceFlags") & ~flags(u"m_2RemoveTraceFlags")) | flags(u"m_3AddTraceFlags")) & ~flags(u"m_4RemoveTraceFlags"));
+        }
         else if (just({ u"OurGameAICommon.AIStateAnd", u"OurGameAICommon.AIStateOr", u"OurGameAICommon.AIStateIsInStateForTimePeriod", u"OurGameAICommon.AIStateLimitedValidity",
                      u"OurGameAICommon.AIStateLimitedValidityInTime", u"SHGameAI.SHAIStateClause" })) // 82CEECB0
             Each(m, part, u"m_MyStates", ask);

@@ -35,6 +35,7 @@ namespace Native
 
     // Function 308, 82C57770: false if the game can't be saved now, or was last saved with the same name
     bool SaveTheGame(ScriptMachine& m, EngineState& state, ScriptObject& manager, const std::u16string& name, SaveKind kind);
+    void ShowActivity(ScriptMachine& m, ScriptObject& screen, ScriptName line, bool shown); // 82AE3F88: the notice that says what goes on (saving, loading) comes or goes
     // 82C5CED8, 82C567B8: the file is there, and the sign on the screen that says so goes after a while
     void TickSaving(ScriptMachine& m, EngineState& state, float seconds);
 

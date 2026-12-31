@@ -58,7 +58,7 @@ namespace Native
 
         ScriptObject* Maps(ScriptMachine& m, EngineState& state) // 82ACED00
         {
-            ScriptObject* const game = GameOf(m, state);
+            ScriptObject* const game = WorldInfo(state) ? GameOf(m, state) : nullptr;
             return game ? m.Use(Field<ScriptObject*>(m, *game, u"MapWorker")) : nullptr;
         }
 

@@ -12,11 +12,13 @@
 #include "character_states.h"
 #include "components.h"
 #include "doors.h"
+#include "mind_body.h"
 #include "player_camera.h"
 #include "poses.h"
 #include "sequences.h"
 #include "teleport.h"
 #include "text.h"
+#include "things_used.h"
 #include "tree_copies.h"
 #include "weapon_animations.h"
 
@@ -276,21 +278,6 @@ namespace Native::Persons
             }
             Field<float>(m, blend, u"BlendTimeToGo") = seconds;
         }
-
-        // ---- What the thing hears ----
-
-        // 82C12C38: those events of a place happen that wait for this about this way to use it.
-        void TellPlace(ScriptMachine& m, EngineState& engine, ScriptObject& part, ScriptObject& use, uint8_t what, int32_t exit = 1)
-        {
-            ScriptObject* const place = Field<ScriptObject*>(m, part, u"m_Owner");
-            if (!place)
-                throw ScriptError("a way to use something that is nowhere");
-            const int32_t which = Field<int32_t>(m, part, u"m_Index");
-            RaiseEvents(m, engine, *place, u"SHGame.SeqEvent_ActionPoint2", Field<ScriptObject*>(m, use, u"m_Instigator"), exit, [&](ScriptObject& event) {
-                const Members asked = Inside(m, event, u"m_Settings");
-                return asked.Get<uint8_t>(u"m_Event") == what && asked.Get<int32_t>(u"m_CompIndex") == which;
-            });
-        }
     }
 
     void HearsWhenUsed(ScriptMachine& m, EngineState& engine, ScriptObject* what, ScriptName note)
@@ -302,8 +289,16 @@ namespace Native::Persons
             return DoorHearsNote(m, engine, *what, note);
         if (Is(m, *what, u"SHGame.SHPawn")) // 82C1B220
         {
-            if (const std::u16string text = Folded(m.World().Names().Text(note)); text == u"playdoorlock" || text == u"playdoorunlock")
-                throw NotWritten("a person who hears that a door near them is locked or unlocked");
+            const std::u16string text = Folded(m.World().Names().Text(note));
+            for (const bool locks : { true, false })
+                if (text == (locks ? u"playdoorlock" : u"playdoorunlock"))
+                {
+                    constexpr float kNear = 100.0f;
+                    for (ScriptObject* const near_by : NearPerson(m, engine, *what, kNear)) // 82C1B128
+                        if (Is(m, *near_by, u"SHGame.Door"))
+                            return SoundOfLock(m, engine, *near_by, locks);
+                    return m.Warn("somebody without a door is heard at its lock");
+                }
             return;
         }
         ScriptObject* use = nullptr;
@@ -313,8 +308,16 @@ namespace Native::Persons
             return;
         if (Is(m, *what, u"SHGame.ActionPoint")) // 82B19DF8
         {
-            if (Field<ScriptArray>(m, *what, u"m_OfferInteractions").count > 0)
-                throw NotWritten("an old place that hears of what is done there");
+            const ScriptArray& offers = Field<ScriptArray>(m, *what, u"m_OfferInteractions");
+            for (int32_t i = offers.count; i-- > 0;)
+                if (ScriptObject* const offer = m.Use(At(offers, i)); offer && Is(m, *offer, u"SHGame.OfferInteractionHidespot")) // 82B1B548
+                    for (const auto& [name, event, exit] : { std::tuple{ u"NotifyHidespotEntering", 11, 0 }, { u"NotifyHidespotEntered", 11, 1 }, { u"NotifyHidespotLeaving", 12, 0 }, { u"NotifyHidespotLeft", 12, 1 },
+                             { u"NotifyBeingTakenOut", 13, 0 }, { u"NotifyTakenOut", 13, 1 } })
+                        if (told(name))
+                        {
+                            TellOldPlace(m, engine, *what, *use, uint8_t(event), exit);
+                            break;
+                        }
             return;
         }
         const ScriptArray& parts = Field<ScriptArray>(m, *what, u"m_CompList"); // 82B1CCD0

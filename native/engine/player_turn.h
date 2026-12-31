@@ -20,5 +20,6 @@ namespace Native
     void SetPawnState(ScriptMachine& m, ScriptObject& body, uint32_t which, bool on, ScriptObject* what); // 82C1A738; for the state of those who lie on the ground:
     void LieDown(ScriptMachine& m, EngineState& state, ScriptObject& body); // which also counts whom the player knocks down
 
+    void TellHeart(ScriptMachine& m, ScriptObject& heart, int32_t damage, int32_t health); // 82C24420: of a wound
     void RegisterPlayerTurns(ScriptMachine& machine, EngineState& state); // what the scripts of a turn ask for
 }

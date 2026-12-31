@@ -784,6 +784,16 @@ namespace Native
 
     bool IsDoorLocked(ScriptMachine& m, ScriptObject& door) { return LockOf(m, door) == kLocked; }
     void MoveDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, float progress) { Go(m, state, door, progress, true, true); }
+    void CheckDoor(ScriptMachine& m, EngineState& state, ScriptObject& door) { Check(m, state, door); }
+    void CloseDoor(ScriptMachine& m, EngineState& state, ScriptObject& door) { Close(m, state, door); }
+    void TurnLock(ScriptMachine& m, EngineState& state, ScriptObject& door, bool locks, bool sounds) { Turn(m, state, door, locks ? kLocked : kUnlocked, sounds); }
+    void ShutDoorQuietly(ScriptMachine& m, EngineState& state, ScriptObject& door)
+    {
+        Go(m, state, door, 0.0f, true, false);
+        if (bool& known = Field<bool>(m, door, u"NotifiesInited"); !known)
+            FindMoments(m, state, door), known = true;
+    }
+    void SoundOfLock(ScriptMachine& m, EngineState& state, ScriptObject& door, bool locks) { Play(m, state, door, Field<ScriptObject*>(m, door, locks ? u"SoundLock" : u"SoundUnlock")); }
     void LookThroughDoor(ScriptMachine& m, EngineState& state, ScriptObject& door, bool begins)
     {
         if (begins)

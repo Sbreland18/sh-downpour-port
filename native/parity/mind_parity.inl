@@ -227,7 +227,10 @@
             static constexpr const char16_t* kBehaviours[] = { u"PlayerMove", u"PlayerFreeMove", u"PlayerAim", u"PlayerAimExtended", u"PlayerLookAtInterestingPoints", u"ExecuteSimpleCommand", u"ExecuteCommandFromMemory", u"ScriptDriven",
                 u"CreateAndTickBehaviourFromMemory", u"EntitiesAroundMe", u"StopStaticCamera", u"PlayerContest", u"PlayerContest", u"PlayerContestTypeRepeatedPressing", u"PlayerContestAnimateVirtualProgress",
                 u"PlayerContestConditionActualIntensity", u"PlayerContestConditionAIState", u"PlayerCustomizable", u"PlayerCustomizable", u"PlayerCustomizable2", u"PlayerCustomizable2", u"PlayerCustomizable2", u"PlayerCustomizable2", u"PlayerCustomizable2", u"PlayerLockOnEnemy",
-                u"PlayerScriptedInputFinish", u"PlayerScriptedInputForce", u"PlayerScriptedInputForce", u"PlayerScriptedInputSearchingInRadius", u"PlayerScriptedInputSequence", u"PlayerCombatScreamer2", u"Damage", u"Damage", u"Door", u"ShadeClose" };
+                u"PlayerScriptedInputFinish", u"PlayerScriptedInputForce", u"PlayerScriptedInputForce", u"PlayerScriptedInputSearchingInRadius", u"PlayerScriptedInputSequence", u"PlayerCombatScreamer2", u"Damage", u"Damage", u"Door", u"ShadeClose",
+                u"PlayerContest", u"PlayerContest", u"PlayerContestTypeTurning", u"PlayerContestAnimateSpeedLooped", u"PlayerContestAnimateBlend2Looped", u"PlayerContestAnimateBlend2NonLooped", u"PlayerContestAnimateSpeed",
+                u"PlayerContestConditionTimeExpired", u"PlayerContestConditionClause", u"PlayerContestConditionButtonPressed", u"PlayerContestConditionContestOrAnimationStarted", u"PlayerContestConditionContestOrAnimationEnded",
+                u"PlayerCustomizable", u"PlayerCustomizableWithInputMapping", u"PlayerCustomizableWithInputMapping", u"HolderCustomInputMapping" };
             const auto is = [&](ScriptObject& o, const char16_t* cls) { return Native::Steps::Is(m_machine, o, cls); };
             const auto in = [&](ScriptObject& o, const char16_t* name) { return m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, name)); };
             const auto usual = [&](const std::u16string& name) -> ScriptObject* {
@@ -246,11 +249,8 @@
             const auto pick = [&](const std::vector<ScriptObject*>& all) -> ScriptObject* { return all.empty() ? nullptr : all[Pick(uint32_t(all.size()))]; };
             const std::u16string kind = kBehaviours[Pick(uint32_t(std::size(kBehaviours)))], cls = u"SHGameAI.SHAIBehaviour" + kind;
             std::vector<ScriptObject*> all_found = live(cls);
-            std::erase_if(all_found, [&](ScriptObject* o) { // contests of these minds only
-                const auto other = [&](const char16_t* name, const char16_t* wanted) { return Native::Steps::Is(m_machine, *o, cls.c_str()) && in(*o, name) && !is(*in(*o, name), wanted); };
-                return o->type->id != m_program.Find(cls) || (kind == u"PlayerContest" && (!in(*o, u"m_Contest") || !in(*o, u"m_Animation"))) ||
-                       (kind.starts_with(u"PlayerContest") && kind != u"PlayerContestAnimateVirtualProgress" && other(u"m_Animation", u"SHGameAI.SHAIBehaviourPlayerContestAnimateVirtualProgress")) ||
-                       (kind.starts_with(u"PlayerContest") && kind != u"PlayerContestTypeRepeatedPressing" && other(u"m_Contest", u"SHGameAI.SHAIBehaviourPlayerContestTypeRepeatedPressing"));
+            std::erase_if(all_found, [&](ScriptObject* o) {
+                return o->type->id != m_program.Find(cls) || (kind == u"PlayerContest" && (!in(*o, u"m_Contest") || !in(*o, u"m_Animation")));
             });
             ScriptObject* const found = pick(all_found);
             ScriptObject& one = found ? *found : *usual(cls);
@@ -287,12 +287,13 @@
                 if (const ScriptName name = Native::Field<ScriptName>(m_machine, one, tag); what && !(name == ScriptName{}))
                     known.emplace_back(s_names.emplace_back(m_world.Names().Text(name)).c_str(), what);
             };
-            const auto given = [&](const char16_t* place) {
-                const Native::Members p(m_machine, *Native::VariableOf(m_machine, *one.type, place).structure, set(one, place));
+            const auto given_in = [&](ScriptObject& o, const char16_t* place) {
+                const Native::Members p(m_machine, *Native::VariableOf(m_machine, *o.type, place).structure, set(o, place));
                 ScriptObject* const c = Pick(4) ? command() : nullptr;
                 p.Get<ScriptObject*>(u"m_AICommand") = c, p.Get<uint8_t>(u"m_Status") = uint8_t(c ? 1 + Pick(2) : Pick(5));
                 p.Get<bool>(u"m_ReferenceCountingEnabled") = c && As<bool>(set(*c, u"m_ReferenceCountingEnabled"));
             };
+            const auto given = [&](const char16_t* place) { given_in(one, place); };
             const auto number = [&](ScriptObject& o, const char16_t* name, float least, float most) { As<float>(set(o, name)) = Pick(4) ? least + (most - least) * float(Pick(1001)) * 0.001f : Pick(2) ? least : most; };
             const auto listed = [&](ScriptObject& o, const char16_t* name) {
                 std::vector<ScriptObject*> all;
@@ -380,9 +381,37 @@
             };
             const auto buttons = [&] { // what all of those behaviours have that react to buttons
                 flags(one, { u"m_InteractionsRequired", u"m_ForcedInteractionsExcludeRequired" }), bytes(one, u"m_ForcedInteractionArray", 6);
-                ScriptObject *const stops = usual(u"SHGameAI.PlayerInteractionPushStop"), *const free = usual(u"SHGameAI.PlayerComplexReactionFreeMove"), *const leaves = usual(u"SHGameAI.PlayerComplexReactionLeaveTrajectory");
-                put(one, u"m_AllowedSimpleActions", {});
-                put(one, u"m_AllowedInteractions", Pick(3) ? std::vector<ScriptObject*>{ stops, stops } : std::vector<ScriptObject*>{});
+                ScriptObject *const free = usual(u"SHGameAI.PlayerComplexReactionFreeMove"), *const leaves = usual(u"SHGameAI.PlayerComplexReactionLeaveTrajectory");
+                std::vector<ScriptObject*> simple, things;
+                std::vector<ScriptName> names;
+                for (const char16_t* c : { u"DirectControlAction", u"DirectControlAction", u"DirectControlAttack", u"DirectControlAttack", u"Attack", u"AttackReleased" })
+                    if (const std::u16string name = u"SHGameAI.PlayerAction" + std::u16string(c); Pick(2))
+                    {
+                        ScriptObject* const o = Pick(2) || live(name).empty() ? usual(name) : pick(live(name));
+                        if (!Native::Minds::IsJust(m_machine, *o, name.c_str()))
+                            continue;
+                        names.push_back(m_machine.NameFrom(std::array{ u"Combat", u"Locked", u"ShadeClose" }[Pick(3)]));
+                        As<ScriptName>(set(*o, u"m_RequestID")) = names.back(), simple.push_back(o);
+                        if (std::u16string_view(c).starts_with(u"Direct"))
+                            given_in(*o, u"m_Command"), flags(*o, { u"m_OneAtTime" });
+                        if (std::u16string_view(c) == u"DirectControlAction")
+                            As<uint8_t>(set(*o, u"m_ActionType")) = uint8_t(Pick(5)), As<ScriptName>(set(*o, u"m_ActionIdentifier")) = m_machine.NameFrom(u"RightHand");
+                        if (std::u16string_view(c) == u"DirectControlAttack")
+                            As<uint8_t>(set(*o, u"m_AttackType")) = uint8_t(Pick(7)), As<ScriptName>(set(*o, u"m_AttackIdentifier")) = m_machine.NameFrom(u"RightHand");
+                    }
+                if (is(resources, u"SHGameAI.SHAIServiceResourcesPlayer"))
+                    for (const char16_t* name : { u"m_AttackControl", u"m_DefaultAttackDirection" })
+                        As<uint8_t>(set(resources, name)) = uint8_t(Pick(6));
+                put(one, u"m_AllowedSimpleActions", simple);
+                As<bool>(set(now, u"m_WeaponReady")) = Pick(3) != 0;
+                for (const char16_t* c : { u"PushStop", u"ActionPointUse", u"HidespotLeave" })
+                    if (Pick(2))
+                        things.push_back(usual(u"SHGameAI.PlayerInteraction" + std::u16string(c)));
+                if (!things.empty())
+                    things.push_back(things[0]);
+                if (ScriptObject* const asks = usual(u"SHGameAI.SHAIGlobalRequest"); Pick(2))
+                    known.emplace_back(u"AI_MemTag_TakeMeOutOfHidespot", asks), As<uint8_t>(set(*asks, u"m_Status")) = uint8_t(Pick(4));
+                put(one, u"m_AllowedInteractions", things);
                 std::vector<ScriptObject*> reactions;
                 if (Pick(2))
                 {
@@ -414,8 +443,9 @@
                             place.Get<ScriptObject*>(u"m_AICommand") = c, place.Get<uint8_t>(u"m_Status") = uint8_t(1 + Pick(2)), place.Get<bool>(u"m_ReferenceCountingEnabled") = As<bool>(set(*c, u"m_ReferenceCountingEnabled"));
                 }
                 put(one, u"m_AllowedComplexReaction", reactions);
-                put(input, u"m_InputRequests", pressed({}));
-                As<uint8_t>(set(*stops, u"m_InteractionId")) = As<uint8_t>(set(*usual(u"SHGameAI.AIAgentInteract"), u"m_InteractionId"));
+                put(input, u"m_InputRequests", pressed(names));
+                for (ScriptObject* thing : things) // often the same number
+                    As<uint8_t>(set(*thing, u"m_InteractionId")) = Pick(2) ? As<uint8_t>(set(*usual(u"SHGameAI.AIAgentInteract"), u"m_InteractionId")) : uint8_t(Pick(27));
             };
             if (kind == u"PlayerMove" || kind == u"PlayerFreeMove")
             {
@@ -516,7 +546,26 @@
                     const uint32_t result = Pick(9);
                     for (uint32_t i = 0; i < 3; i++)
                         As<bool>(set(film, std::array{ u"m_Winner", u"m_Looser", u"m_Canceled" }[i])) = result == i;
-                    As<bool>(set(film, u"m_InInitialPosition")) = Pick(2) != 0, As<bool>(set(film, u"m_SendProgressCommandRequired")) = Pick(5) != 0;
+                    flags(film, { u"m_InInitialPosition", u"m_FailFromMiddlePossible", u"m_CancelFromMiddlePossible" });
+                    const auto just = [&](const char16_t* c) { return Native::Minds::IsJust(m_machine, film, (u"SHGameAI.SHAIBehaviourPlayerContestAnimate" + std::u16string(c)).c_str()); };
+                    if (just(u"VirtualProgress"))
+                        As<bool>(set(film, u"m_SendProgressCommandRequired")) = Pick(5) != 0;
+                    else
+                        for (const char16_t* name : just(u"SpeedLooped") ? std::vector{ u"m_AnimationName" } : just(u"Speed") ? std::vector{ u"m_AnimationName", u"m_IdleAnimationNameProgress0", u"m_IdleAnimationNameProgress1" } : std::vector{ u"m_AnimationName0", u"m_AnimationName1" })
+                            if (Pick(4))
+                                As<ScriptName>(set(film, name)) = m_machine.NameFrom(Pick(2) ? u"Combat" : u"RightHand");
+                    if (just(u"Speed") || just(u"Blend2NonLooped"))
+                        given_in(film, u"m_ControlCommand");
+                    if (just(u"Blend2NonLooped"))
+                    {
+                        const uint32_t which = Pick(4);
+                        As<ScriptName>(set(film, u"m_ContestStartNotification")) = which & 1 ? m_machine.NameFrom(u"Locked") : ScriptName{};
+                        As<ScriptName>(set(film, u"m_ContestEndNotification")) = which & 2 ? m_machine.NameFrom(u"AttackThrow") : ScriptName{};
+                        if (Pick(3))
+                            known.emplace_back(u"Locked", usual(u"SHGameAI.AIAgentPseudoActor"));
+                        if (Pick(3) == 0)
+                            known.emplace_back(u"AttackThrow", usual(u"SHGameAI.AIAgentPseudoActor"));
+                    }
                     As<ScriptObject*>(set(film, u"m_Instigator")) = Pick(3) ? pick(agents) : nullptr;
                     put(film, u"m_OtherActors", Pick(2) && !agents.empty() ? std::vector<ScriptObject*>{ pick(agents), pick(agents) } : std::vector<ScriptObject*>{});
                 };
@@ -525,19 +574,53 @@
                     number(contest, u"m_IntensityMinimal", -1.0f, 0.2f), number(contest, u"m_IntensityMaximal", 0.5f, 1.5f), number(contest, u"m_IntensityInitial", 0.0f, 1.0f);
                     for (const char16_t* name : { u"m_IntensityActual", u"m_IntensityIdeal" })
                         number(contest, name, -0.5f, 1.5f);
-                    if (ScriptObject* const rule = in(contest, u"m_SequenceRule"))
+                    if (is(contest, u"SHGameAI.SHAIBehaviourPlayerContestTypeTurning"))
+                    {
+                        std::vector<ScriptObject*> sticks = live(u"OurGameInput.InputRule_Axis");
+                        std::erase_if(sticks, [&](ScriptObject* o) { return o->type->id != m_program.Find(u"OurGameInput.InputRule_Axis"); });
+                        const auto stick = [&](const char16_t* name, ScriptObject* o) {
+                            if (o)
+                                As<float>(set(*o, u"Value")) = Pick(6) ? part() : float(Pick(3)) - 1.0f;
+                            As<ScriptObject*>(set(contest, name)) = o;
+                        };
+                        stick(u"m_RuleHorizontal", Pick(8) ? usual(u"OurGameInput.InputRule_Axis") : nullptr), stick(u"m_RuleVertical", pick(sticks));
+                        flags(contest, { u"m_FlipSides" }), number(contest, u"m_MinimalDistanceFromCentreToRead", 0.0f, 0.6f);
+                        number(contest, u"m_TurnsPerSecondToGainMaximalSpeed", 0.0f, 3.0f), number(contest, u"m_MaximalIntensityDeltaPerSecond", 0.1f, 6.0f);
+                        Native::Vector last = way();
+                        last.z = 0.0f;
+                        As<Native::Vector>(set(contest, u"m_LastDirection")) = last;
+                    }
+                    else if (ScriptObject* const rule = in(contest, u"m_SequenceRule"))
                         As<uint8_t>(set(*rule, u"Result")) = uint8_t(Pick(2) ? 3 : Pick(5));
                 };
-                const auto decision_of = [&](ScriptObject& decision) {
+                const auto decision_of = [&](const auto& again, ScriptObject& decision, ScriptObject* of_contest, ScriptObject* of_film) -> void {
                     vary(decision);
+                    if (of_contest)
+                        As<ScriptObject*>(set(decision, u"m_Contest")) = of_contest;
+                    if (of_film)
+                        As<ScriptObject*>(set(decision, u"m_Animation")) = of_film;
+                    const auto just = [&](const char16_t* c) { return Native::Minds::IsJust(m_machine, decision, (u"SHGameAI.SHAIBehaviourPlayerContestCondition" + std::u16string(c)).c_str()); };
                     As<bool>(set(decision, u"m_Negated")) = Pick(4) == 0;
                     if (is(decision, u"SHGameAI.SHAIBehaviourPlayerContestConditionActualIntensity"))
                     {
                         functions(decision, u"m_IntensityConversion");
                         As<uint8_t>(set(decision, u"m_Operation")) = uint8_t(Pick(5)), number(decision, u"m_DesiredValue", 0.0f, 3.0f), number(decision, u"m_ActualValue", 0.0f, 3.0f);
                     }
-                    else if (ScriptObject* const state = in(decision, u"m_State"))
-                        As<ScriptObject*>(set(*state, u"m_BrainWrapper")) = &mind;
+                    else if (just(u"TimeExpired"))
+                        As<float>(set(decision, u"m_Started")) = time - float(Pick(5)), As<float>(set(decision, u"m_ExpirationTime")) = float(Pick(5));
+                    else if (just(u"ButtonPressed"))
+                        As<ScriptObject*>(set(decision, u"m_SequenceRule")) = rule(u"OurGameInput.InputRule_SimpleInput"), flags(decision, { u"m_Fulfilled" });
+                    else if (just(u"Clause"))
+                    {
+                        std::vector<ScriptObject*> parts;
+                        for (const char16_t* c : { u"ActualIntensity", u"TimeExpired", u"ButtonPressed", u"ContestOrAnimationStarted", u"ContestOrAnimationEnded" })
+                            if (ScriptObject* const o = usual(u"SHGameAI.SHAIBehaviourPlayerContestCondition" + std::u16string(c)); Pick(3) == 0)
+                                parts.push_back(o), again(again, *o, in(decision, u"m_Contest"), in(decision, u"m_Animation"));
+                        put(decision, u"m_Conditions", parts), As<uint8_t>(set(decision, u"m_Operation")) = uint8_t(Pick(3));
+                    }
+                    else if (just(u"AIState"))
+                        if (ScriptObject* const state = in(decision, u"m_State"))
+                            As<ScriptObject*>(set(*state, u"m_BrainWrapper")) = &mind;
                 };
                 const auto joined = [&](ScriptObject& o) { // one that hangs together with its contest and its film
                     if (!in(o, u"m_Contest"))
@@ -548,33 +631,59 @@
                 {
                     if (!found)
                         throw std::runtime_error("no contest in this mind");
+                    if (Pick(2))
+                        As<ScriptObject*>(of(u"m_Contest")) = usual(u"SHGameAI.SHAIBehaviourPlayerContestTypeTurning");
+                    if (Pick(2))
+                        As<ScriptObject*>(of(u"m_Animation")) = usual(u"SHGameAI.SHAIBehaviourPlayerContestAnimate" + std::u16string(std::array{ u"SpeedLooped", u"Blend2Looped", u"Blend2NonLooped", u"Speed" }[Pick(4)]));
                     ScriptObject &contest = *in(one, u"m_Contest"), &film = *in(one, u"m_Animation");
                     contest_of(contest), film_of(film);
                     As<ScriptObject*>(set(contest, u"m_Animation")) = &film, As<ScriptObject*>(set(film, u"m_Contest")) = &contest;
-                    for (const char16_t* list : { u"m_ContestWinningCondition", u"m_ContestLoosingCondition", u"m_ContestCancelCondition" })
+                    constexpr std::array kLists = { u"m_ContestWinningCondition", u"m_ContestLoosingCondition", u"m_ContestCancelCondition" };
+                    const char16_t* const own_list = kLists[Pick(3)];
+                    for (const char16_t* list : kLists)
+                    {
+                        if (Pick(4) == 0 && list == own_list)
+                            put(one, list, { usual(u"SHGameAI.SHAIBehaviourPlayerContestCondition" + std::u16string(std::array{ u"Clause", u"TimeExpired", u"ButtonPressed", u"ContestOrAnimationStarted", u"ContestOrAnimationEnded" }[Pick(5)])) });
                         for (ScriptObject* decision : listed(one, list))
-                            decision_of(*decision), As<ScriptObject*>(set(*decision, u"m_Contest")) = &contest, As<ScriptObject*>(set(*decision, u"m_Animation")) = &film;
+                            decision_of(decision_of, *decision, &contest, &film);
+                    }
                     As<bool>(of(u"m_ContestTimeStarted")) = Pick(4) != 0, As<bool>(of(u"m_ContestTimeEnded")) = Pick(5) == 0, As<bool>(of(u"m_InteractionsRequired")) = Pick(2) != 0;
                     As<ScriptObject*>(of(u"m_Instigator")) = Pick(3) ? pick(agents) : nullptr;
-                    ScriptObject* const hint = in(contest, u"m_SequenceRule");
+                    ScriptObject* const hint = rule(u"OurGameInput.InputRule_SimpleInput");
                     put(one, u"m_OnlyHintRules", Pick(2) ? std::vector<ScriptObject*>{ hint, nullptr } : std::vector<ScriptObject*>{});
                 }
-                else if (kind == u"PlayerContestTypeRepeatedPressing")
+                else if (kind.starts_with(u"PlayerContestType"))
                 {
                     contest_of(one);
                     if (!in(one, u"m_Animation"))
                         As<ScriptObject*>(of(u"m_Animation")) = usual(u"SHGameAI.SHAIBehaviourPlayerContestAnimateVirtualProgress");
                     film_of(*m_machine.Use(As<ScriptObject*>(of(u"m_Animation"))));
                 }
-                else if (kind == u"PlayerContestAnimateVirtualProgress")
+                else if (kind.starts_with(u"PlayerContestAnimate"))
                     joined(one), film_of(one), given(u"m_ActualCommand");
                 else
-                    joined(one), decision_of(one);
+                {
+                    if (!in(one, u"m_Animation"))
+                        As<ScriptObject*>(of(u"m_Animation")) = usual(u"SHGameAI.SHAIBehaviourPlayerContestAnimateVirtualProgress");
+                    joined(one), decision_of(decision_of, one, nullptr, nullptr);
+                }
             }
             else if (kind == u"StopStaticCamera")
                 As<bool>(of(u"m_WithInputOnly")) = Pick(2) != 0;
-            else if (kind == u"PlayerCustomizable")
+            else if (kind == u"PlayerCustomizable" || kind == u"PlayerCustomizableWithInputMapping")
                 buttons();
+            else if (kind == u"HolderCustomInputMapping")
+            {
+                put(one, u"m_SubBehaviours", {}), put(one, u"m_SubBehavioursForTicking", {});
+                As<uint8_t>(of(u"m_Operation")) = uint8_t(2 + Pick(4)), flags(one, { u"m_RequiredPS3TiltLeftRight", u"m_RequiredPS3TiltForwardBackward" });
+                for (const char16_t* name : { u"m_ACMoveForward", u"m_ACCameraRight" })
+                {
+                    const Native::Members key(m_machine, *Native::VariableOf(m_machine, *one.type, name).structure, of(name));
+                    key.Get<ScriptName>(u"Name") = m_machine.NameFrom(u"Combat"), key.Get<bool>(u"Alt") = Pick(2) != 0;
+                    if (Pick(2))
+                        key.Get<std::u16string>(u"Command") = u"cmd_Something";
+                }
+            }
             else if (kind == u"PlayerCustomizable2")
             {
                 flags(one, { u"m_InteractionSettingRequired", u"m_InteractionsExcludeRequired", u"m_ForcedInteractionsExcludeRequired" });
@@ -1064,6 +1173,211 @@
             }
             return one;
         }
+
+        // A condition or a behaviour of somebody who has enemies, friends, a leader and places around them, and what they look at
+        ScriptObject* VaryOther(bool behaves, const auto& set, const auto& put, ScriptObject& mind, ScriptObject& layer, ScriptObject& body, const std::vector<ScriptObject*>& agents, std::vector<std::pair<const char16_t*, ScriptObject*>>& known, const auto& command)
+        {
+            static constexpr const char16_t* kConditions[] = {
+                u"SHAIStateActorClose", u"SHAIStateAreInAssociatedSpheresOfInfluence", u"SHAIStateAreInTheSameSphereOfInfluence", u"SHAIStateBasedOn", u"SHAIStateCorrectGroupPosition", u"SHAIStateEnemyBelow",
+                u"SHAIStateEnemyClose", u"SHAIStateEnemyFirstMet", u"SHAIStateEnemyInCloseCombat", u"SHAIStateEnemyIsInBossWheelmanZone", u"SHAIStateEnemyIsInMyRepulsor", u"SHAIStateEnemyIsInMySphereOfInfluence",
+                u"SHAIStateEnemyIsInSphereOfInfluence", u"SHAIStateEnemySpecificPosition", u"SHAIStateEnemyState", u"SHAIStateHasEnemy", u"SHAIStateHasLeader", u"SHAIStateHealthPercentage", u"SHAIStateIAmAttacker",
+                u"SHAIStateInFlashlightCone", u"SHAIStateIsBeingInjured", u"SHAIStateIsInCloseCombat", u"SHAIStateIsInVolume", u"SHAIStateIsMoving", u"SHAIStateIsOnActionComponent", u"SHAIStateIsPatrollingPossible",
+                u"SHAIStateIsStunned", u"SHAIStateMemObjectNumber", u"SHAIStateMemTypedAgentPresent", u"SHAIStateNapierRunToAP", u"SHAIStateNoCollisionTowardEnemy", u"SHAIStatePlayingBodyAnimation",
+                u"SHAIStatePlayingHandAnimation", u"SHAIStatePlayerIdle", u"SHAIStatePotentialCloseCombatInitiation", u"SHAIStateRandom", u"SHAIStateReceivedDamage", u"SHAIStateReserveEnemy",
+                u"SHAIStateStepAsideFriend", u"SHAIStateUnderAttack", u"SHAIStateCanSpawnPawn" };
+            static constexpr const char16_t* kBehaviours[] = {
+                u"SHAIBehaviourPatrol", u"SHAIBehaviourPatrolAction", u"SHAIBehaviourUseAP", u"SHAIBehaviourLeaveAP", u"SHAIBehaviourSelectLeavePoint", u"SHAIBehaviourMoveToSpecificNP", u"SHAIBehaviourFollow",
+                u"SHAIBehaviourFollowActor", u"SHAIBehaviourFollowEnemy", u"SHAIBehaviourFollowLeader", u"SHAIBehaviourFollowSphereOfInfluence", u"SHAIBehaviourNapierMoveTo", u"SHAIBehaviourStepAsideFriend",
+                u"SHAIBahaviourIdle", u"SHAIBehaviourGeneralNonCombatWait", u"SHAIBehaviourGeneralNonCombatWaitAndTurn", u"SHAIBehaviourGeneralNonCombatEnemyMet", u"SHAIBehaviourScreamerNonCombatEnemyMet",
+                u"SHAIBehaviourGeneralNonCombatScared", u"SHAIBehaviourScreamerNonCombatScared", u"SHAIBehaviourGeneralNonCombatEnemyClose", u"SHAIBehaviourGeneralNonCombatReposition", u"SHAIBehaviourApplyForGroup",
+                u"SHAIBehaviourApplyForGroupPosition", u"SHAIBehaviourGeneralCircleAroundEnemy", u"SHAIBehaviourExecuteAttackCommand", u"SHAIBehaviourGeneralCombatFar", u"SHAIBehaviourFlirtCombatFar",
+                u"SHAIBehaviourGeneralCombatMedium", u"SHAIBehaviourGeneralCombatClose", u"SHAIBehaviourGeneralDefend", u"SHAIBehaviourGeneralCombatCloseContest", u"SHAIBehaviourGeneralCombatCloseContestStart",
+                u"SHAIBehaviourGeneralCombatCloseContestStop", u"SHAIBehaviourSetMemoryData", u"SHAIBehaviourSetMemoryFloatData", u"SHAIBehaviourTimeStamp", u"SHAIBehaviourExecuteCommand",
+                u"SHAIBehaviourSelectPriorityEnemy",
+                u"SHAIBehaviourScreamer_Idle", u"SHAIBehaviourScreamerCombatClose", u"SHAIBehaviourScreamerCombatMedium", u"SHAIBehaviourScreamerCombatFar",
+                u"SHAIBehaviourScreamerNonCombatEnemyClose", u"SHAIBehaviourScreamerNonCombatReposition", u"SHAIBehaviourScreamerNonCombatWait", u"SHAIBehaviourScreamerDefend",
+                u"SHAIBehaviourScreamerJumpAndBite", u"SHAIBehaviourAvoidEnemy", u"SHAIBehaviourBlind", u"SHAIBehaviourFightMelee",
+                u"SHAIBehaviourFindWeapon", u"SHAIBehaviourFlirtCombatFlee", u"SHAIBehaviourSetState", u"SHAIBehaviourTakeOut",
+                u"SHAIBehaviourRoofMovement", u"SHAIBehaviourSpawnBats",
+            };
+            const auto is = [&](ScriptObject& o, const char16_t* cls) { return Native::Steps::Is(m_machine, o, cls); };
+            const auto in = [&](ScriptObject& o, const char16_t* name) { return m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, name)); };
+            const auto usual = [&](const std::u16string& name) -> ScriptObject* {
+                for (ScriptObject* o : m_defaults)
+                    if (m_world.IsClassDefault(*o) && o->type->id == m_program.Find(name) && m_to_guest.contains(o))
+                        return m_machine.Use(o);
+                throw std::runtime_error("no usual object of " + Plain(name));
+            };
+            const auto live = [&](const std::u16string& cls) {
+                std::vector<ScriptObject*> all;
+                for (ScriptObject* o : m_live[m_program.Find(cls)])
+                    if (m_to_guest.contains(o) && !m_world.IsClassDefault(*o))
+                        all.push_back(m_machine.Use(o));
+                return all;
+            };
+            const auto pick = [&](const std::vector<ScriptObject*>& all) -> ScriptObject* { return all.empty() ? nullptr : all[Pick(uint32_t(all.size()))]; };
+            const std::u16string cls = std::u16string(u"SHGameAI.") + (behaves ? kBehaviours[Pick(uint32_t(std::size(kBehaviours)))] : kConditions[Pick(uint32_t(std::size(kConditions)))]);
+            m_other_kind = Plain(cls.substr(9));
+            std::vector<ScriptObject*> all_found = live(cls);
+            std::erase_if(all_found, [&](ScriptObject* o) { return o->type->id != m_program.Find(cls); });
+            ScriptObject* const found = pick(all_found);
+            ScriptObject& one = found ? *found : *usual(cls);
+            As<ScriptObject*>(set(one, u"m_BrainWrapper")) = &mind;
+
+            ScriptObject &now = *Native::ServiceOf(m_machine, layer, u"State"), &resources = *Native::ServiceOf(m_machine, layer, u"Resources"), &memory = *Native::ServiceOf(m_machine, layer, u"Memory");
+            const auto part = [&] { return float(Pick(2001)) * 0.001f - 1.0f; };
+            const auto way = [&] {
+                Native::Vector v{ part(), part(), Pick(3) ? 0.0f : part() * 0.4f };
+                v.Normalize(1.0e-8f);
+                return v;
+            };
+            const float time = 100.0f + float(Pick(30));
+            As<float>(set(now, u"m_Time")) = time, As<float>(set(now, u"m_DeltaTime")) = float(Pick(8)) * 0.02f;
+            for (const char16_t* flag : { u"m_InCombat", u"m_InStrafeMode", u"m_WeaponReady", u"m_ThrowWeaponReady", u"m_FireWeaponReady", u"m_Stunned", u"m_CanBeStunned", u"m_KnockedDown", u"m_CanJump", u"m_CanBeAnAttacker", u"m_Blocking", u"m_Attacker" })
+                As<bool>(set(now, flag)) = Pick(2) != 0;
+            As<Native::Vector>(set(now, u"m_DirectionFromEnemy")) = way();
+            As<float>(set(now, u"m_HealthMax")) = 100.0f;
+            for (const char16_t* name : { u"m_DirBody", u"m_DirHands", u"m_DirHead" })
+                As<Native::Vector>(set(*in(resources, name), u"m_Act")) = way();
+
+            // Who and what is there: near or far, in front or behind, and some of them are gone
+            const Native::Vector at = Native::Field<Native::Vector>(m_machine, body, u"Location");
+            const float reach = std::array{ 60.0f, 250.0f, 800.0f, 3000.0f }[Pick(4)];
+            const Native::Vector here{ at.x + part() * reach, at.y + part() * reach, at.z + (Pick(3) ? 0.0f : part() * 300.0f) };
+            As<Native::Vector>(set(*in(resources, u"m_Position"), u"m_Act")) = here;
+            if (Pick(2))
+                As<Native::Vector>(set(*in(resources, u"m_PosBody"), u"m_Act")) = { here.x + part() * 30.0f, here.y + part() * 30.0f, here.z };
+            As<Native::Vector>(set(body, u"Velocity")) = Pick(3) ? Native::Vector{ part() * 400.0f, part() * 400.0f, 0.0f } : Native::Vector{};
+            const std::vector<ScriptObject*> things = live(u"SHGame.EntityBase"), points = live(u"SHGame.ActionPoint");
+            ScriptObject *const enemy = usual(u"SHGameAI.AIAgentPawn"), *const attacker = usual(u"SHGameAI.AIAgentAttacker"), *const thing = usual(u"SHGameAI.AIAgentActor");
+            As<ScriptObject*>(set(*enemy, u"m_WrappedObject")) = Pick(8) ? &body : pick(things);
+            As<ScriptObject*>(set(*attacker, u"m_WrappedObject")) = Pick(8) ? &body : nullptr;
+            As<ScriptObject*>(set(*thing, u"m_WrappedObject")) = Pick(8) == 0 ? nullptr : Pick(3) && !points.empty() ? pick(points) : Pick(3) ? pick(things) : &body;
+            As<float>(set(*attacker, u"m_EffectiveAttackRange")) = float(Pick(5)) * 150.0f;
+            ScriptObject *const blow = usual(u"SHGame.PawnActionAttackStandard"), *const special = usual(u"SHGame.PawnActionAttackSpecial");
+            As<bool>(set(*blow, u"m_SwingPhase")) = Pick(3) != 0, As<uint8_t>(set(*blow, u"m_Status")) = uint8_t(Pick(5));
+            As<ScriptObject*>(set(*attacker, u"m_AttackAction")) = Pick(4) ? blow : Pick(2) ? special : nullptr;
+            const std::vector<ScriptObject*> somebody{ enemy, attacker, thing };
+            for (const char16_t* list : { u"m_Neutrals", u"m_Friends", u"m_Enemies", u"m_MyFriends", u"m_MyEnemies" })
+            {
+                std::vector<ScriptObject*> all;
+                for (ScriptObject* o : { enemy, attacker, pick(agents) })
+                    if (o && Pick(3) == 0)
+                        all.push_back(o);
+                put(memory, list, all);
+            }
+            As<ScriptObject*>(set(memory, u"m_PriorityEnemy")) = Pick(8) ? Pick(4) ? enemy : attacker : nullptr;
+            As<ScriptObject*>(set(memory, u"m_Leader")) = Pick(3) ? enemy : nullptr;
+            As<ScriptObject*>(set(now, u"m_CloseCombatEnemy")) = Pick(2) ? enemy : nullptr;
+            const std::vector<ScriptObject*> zones = live(u"SHGameAI.AIAgentZone");
+            for (ScriptObject* who : { enemy, attacker, in(now, u"m_Me") })
+                if (who && is(*who, u"SHGameAI.AIAgentPawn"))
+                    for (const char16_t* list : { u"m_SpheresOfInfluence", u"m_PotencialSpheresOfInfluence", u"m_AllSpheresThatCoverMe" })
+                    {
+                        std::vector<ScriptObject*> all;
+                        for (uint32_t n = Pick(4); n-- > 0;)
+                            if (ScriptObject* const zone = pick(zones))
+                                all.push_back(zone);
+                        put(*who, list, all);
+                    }
+
+            // What the mind remembers under the names that this one asks for
+            static std::deque<std::u16string> s_names;
+            ScriptObject *const several = usual(u"SHGameAI.UtilArrayOfAgents"), *const number = usual(u"SHGameAI.SHAIHolderFloat");
+            {
+                std::vector<ScriptObject*> all;
+                for (uint32_t n = Pick(4); n-- > 0;)
+                    all.push_back(somebody[Pick(3)]);
+                put(*several, u"m_Array", all);
+            }
+            As<float>(set(*number, u"m_Value")) = Pick(3) ? float(Pick(5)) : time + part() * 3.0f;
+            if (Pick(3))
+                known.emplace_back(u"AI_ActualAttacker", Pick(8) ? attacker : enemy);
+            const auto remember = [&](ScriptName name) {
+                if (ScriptObject* const what = Pick(6) == 0 ? nullptr : Pick(2) ? somebody[Pick(3)] : Pick(2) ? several : number; what && !(name == ScriptName{}))
+                    known.emplace_back(s_names.emplace_back(m_world.Names().Text(name)).c_str(), what);
+            };
+
+            // Its own settings
+            for (const Native::ObjectType* type = one.type; type && type->id != m_program.Find(u"OurGameAI.AIState") && type->id != m_program.Find(u"OurGameAI.AIBehaviour"); type = type->parent)
+                for (const ObjectVariable& v : type->variables)
+                {
+                    const std::u16string& name = s_names.emplace_back(m_world.Names().Text(v.name));
+                    if (v.count != 1 || name == u"m_Negated" || name == u"m_Status" || name == u"m_ReferenceCountingEnabled")
+                        continue;
+                    switch (v.type)
+                    {
+                    case VariableType::Bool:
+                        if (Pick(2))
+                            As<bool>(set(one, name.c_str())) = Pick(2) != 0;
+                        break;
+                    case VariableType::Byte:
+                        if (v.names && v.names->names.size() > 1 && Pick(2))
+                            As<uint8_t>(set(one, name.c_str())) = uint8_t(Pick(uint32_t(v.names->names.size()) - 1));
+                        break;
+                    case VariableType::Float:
+                        if (Pick(2))
+                            As<float>(set(one, name.c_str())) = std::array{ 0.0f, 0.3f, 0.5f, 1.0f, 100.0f, 400.0f, 1500.0f, time - 1.0f, time + 1.0f }[Pick(9)];
+                        break;
+                    case VariableType::Int:
+                        if (Pick(3) == 0)
+                            As<int32_t>(set(one, name.c_str())) = int32_t(Pick(4));
+                        break;
+                    case VariableType::Name:
+                        if (Native::Field<ScriptName>(m_machine, one, name.c_str()) == ScriptName{} && Pick(3))
+                            As<ScriptName>(set(one, name.c_str())) = m_machine.NameFrom(u"AI_StunImunity");
+                        remember(Native::Field<ScriptName>(m_machine, one, name.c_str()));
+                        break;
+                    case VariableType::Structure:
+                        if (behaves && Native::VariableOf(m_machine, *one.type, name.c_str()).structure->by_name.contains(m_machine.NameFrom(u"m_AICommand")))
+                        {
+                            const Native::Members p(m_machine, *v.structure, set(one, name.c_str()));
+                            ScriptObject* const c = Pick(3) ? command() : nullptr;
+                            p.Get<ScriptObject*>(u"m_AICommand") = c, p.Get<uint8_t>(u"m_Status") = uint8_t(c ? 1 + Pick(2) : Pick(5));
+                            p.Get<bool>(u"m_ReferenceCountingEnabled") = c && As<bool>(set(*c, u"m_ReferenceCountingEnabled"));
+                        }
+                        else if (v.structure->id == m_program.Find(u"Core.Object.Vector") && Pick(2))
+                            As<Native::Vector>(set(one, name.c_str())) = Pick(3) ? here : at;
+                        break;
+                    case VariableType::Object: // what it asked for
+                        if (behaves && Pick(3) && (name == u"m_PosRequest" || name == u"m_PositionRequest" || name == u"m_RequestPathFinding" || name == u"m_RequestToEnemy"))
+                        {
+                            const bool weapon = cls == u"SHGameAI.SHAIBehaviourFindWeapon" && Pick(2);
+                            ScriptObject& asked = *usual(name == u"m_RequestToEnemy" ? u"SHGameAI.SHAIServiceRequestCloseCombatStart" : weapon ? u"SHGameAI.SHAIReqWeaponPosition" : u"SHGameAI.AIReqSpecificPosition");
+                            As<uint8_t>(set(asked, u"m_Status")) = uint8_t(Pick(3));
+                            if (name != u"m_RequestToEnemy")
+                            {
+                                ScriptObject& path = *usual(u"SHGameAI.AIPath");
+                                As<Native::Vector>(set(path, u"m_Destination")) = Pick(2) ? here : at;
+                                As<ScriptObject*>(set(asked, u"m_Path")) = &path;
+                            }
+                            if (weapon)
+                                As<ScriptObject*>(set(asked, u"m_ChosenTarget")) = pick(things), As<uint8_t>(set(asked, u"m_DesiredInteraction")) = uint8_t(Pick(6));
+                            As<ScriptObject*>(set(one, name.c_str())) = &asked;
+                        }
+                        break;
+                    default: break;
+                    }
+                }
+            if ((cls == u"SHGameAI.SHAIBehaviourScreamerDefend" || cls == u"SHGameAI.SHAIBehaviourGeneralDefend") && Pick(8))
+            {
+                ScriptObject& ways = *usual(u"SHGameAI.UtilArrayOfVectors");
+                ScriptArray& all = As<ScriptArray>(set(ways, u"m_Array"));
+                Native::ResizeArray(*Native::VariableOf(m_machine, *ways.type, u"m_Array").element, all, int32_t(Pick(5)));
+                for (int32_t i = 0; i < all.count; i++)
+                    reinterpret_cast<Native::Vector*>(all.data)[i] = way();
+                known.emplace_back(u"AI_GeneralDodges", &ways);
+            }
+            if (cls == u"SHGameAI.SHAIBehaviourTakeOut" && Pick(4))
+            {
+                ScriptObject& asks = *usual(u"SHGameAI.SHAIGlobalRequest");
+                As<ScriptObject*>(set(asks, u"m_Requester")) = enemy;
+                (&As<ScriptObject*>(set(body, u"m_PawnStateData")))[10] = pick(things);
+                known.emplace_back(u"AI_MemTag_TakeHimOutOfHidespot", &asks);
+            }
+            return &one;
+        }
+        std::string m_other_kind;
 
         // What a mind wants of the player's body, and what goes on there
         void VaryBody(const auto& set, const auto& put, ScriptObject& service, ScriptObject& layer, ScriptObject& bridge, ScriptObject& body, const std::vector<ScriptObject*>& agents, std::vector<std::pair<const char16_t*, ScriptObject*>>& known)
@@ -1558,6 +1872,39 @@
             return &command;
         }
 
+        // The marks in the levels between which characters walk
+        std::vector<ScriptObject*> MarksToGoTo()
+        {
+            std::vector<ScriptObject*> marks;
+            for (const char16_t* cls : { u"Engine.PathNode", u"SHGame.SHNavigationPoint" })
+                for (ScriptObject* o : m_live[m_program.Find(cls)])
+                    if (m_to_guest.contains(o) && !m_world.IsClassDefault(*o))
+                        marks.push_back(o);
+            return marks;
+        }
+
+        // One of a kind, of the engine's defaults or of the levels'
+        ScriptObject* AnyOf(const char16_t* base)
+        {
+            const Native::DefinitionId wanted = m_program.Find(base);
+            std::vector<ScriptObject*> all;
+            for (const auto& [cls, objects] : m_live)
+                if (m_program.IsA(cls, wanted) && (cls != wanted || objects.size() > 1))
+                    for (ScriptObject* o : objects)
+                        if (m_to_guest.contains(o))
+                            all.push_back(o);
+            if (all.empty())
+                return nullptr;
+            const Native::DefinitionId kind = all[Pick(uint32_t(all.size()))]->type->id; // each kind as often as it is there, and half of the time all the same
+            std::vector<Native::DefinitionId> kinds;
+            for (ScriptObject* o : all)
+                if (std::ranges::find(kinds, o->type->id) == kinds.end())
+                    kinds.push_back(o->type->id);
+            const Native::DefinitionId chosen = Pick(2) ? kind : kinds[Pick(uint32_t(kinds.size()))];
+            std::erase_if(all, [&](ScriptObject* o) { return o->type->id != chosen; });
+            return m_machine.Use(all[Pick(uint32_t(all.size()))]);
+        }
+
         void RunMindServices(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
             const auto kind = [&](const char16_t* cls) { return m_program.Find(cls); };
@@ -1569,7 +1916,8 @@
                     mind = o;
             if (!mind)
                 return;
-            GiveNames({ u"LimitMaximalRelativeSpeed", u"Locked", u"AttackThrow", u"Combat", u"RightHand", u"ShadeClose", u"ShadeCloseToMe", u"SomethingElse", u"AI_ActualAttacker" }); // which it makes the first time it asks
+            GiveNames({ u"LimitMaximalRelativeSpeed", u"Locked", u"AttackThrow", u"Combat", u"RightHand", u"ShadeClose", u"ShadeCloseToMe", u"SomethingElse", u"AI_ActualAttacker", u"ActualWeapon",
+                u"input_MoveForward", u"input_MoveBackward", u"input_MoveLeft", u"input_MoveRight", u"input_LookUp", u"input_LookDown", u"input_LookLeft", u"input_LookRight" }); // which it makes the first time it asks
             {
                 std::vector<std::u16string> names; // of the ways out of steps that wait for the player, which commands may have too
                 for (ScriptObject* o : m_live[kind(u"SHGameAI.ScriptControl_ScriptedInputBase")])
@@ -1599,24 +1947,26 @@
             const ScriptArray& services = Native::Field<ScriptArray>(m_machine, layer, u"m_ServiceBackup");
             m_engine.memories = Memories(), m_engine.controllers_made = m_engine.world ? int32_t(Read32(Read32(kWorld) + 344)) : 0; // `Replant` does so only after a run
             const int32_t turns = 2 * services.count, deeds = int32_t(std::size(kDeeds)) + 1;
-            for (int32_t which = 0; which < turns + deeds + 5; which++)
+            for (int32_t which = 0; which < turns + deeds + 7; which++)
             {
                 // What is done for a command, by itself: 82CE7CB8, 82CEA870
                 const std::u16string deed = which < turns ? u"" : which - turns < int32_t(std::size(kDeeds)) ? kDeeds[which - turns] : which < turns + deeds ? u"an offer" : u"";
                 const bool whole_mind = which == turns + deeds + 4; // 82A75CC0: its services, its brain and its services again
-                const bool behaves = which == turns + deeds + 3, judges = behaves || which == turns + deeds + 2, brain = which >= turns + deeds && !judges, whole = whole_mind || which == turns + deeds; // or only its actions
+                const bool others = which > turns + deeds + 4, behaves = which == turns + deeds + 3 || which == turns + deeds + 6, judges = behaves || others || which == turns + deeds + 2, brain = which >= turns + deeds && !judges, whole = whole_mind || which == turns + deeds; // or only its actions
                 ScriptObject& service = whole_mind ? *mind : judges ? *in(*mind, u"m_Brain") : brain ? whole ? *in(*mind, u"m_Brain") : *in(*in(*mind, u"m_Brain"), u"m_ActionLayer") : deed.empty() ? *m_machine.Use(reinterpret_cast<ScriptObject**>(services.data)[which / 2]) : *Native::ServiceOf(m_machine, layer, u"Resources");
                 const bool late = which % 2;
-                const std::string cls = Plain(m_program.Name(service.type->id)), title = behaves ? "a behaviour" : judges ? "a condition" : whole_mind ? "the turn of the mind" : brain ? whole ? "the turn of the brain" : "the turn of the actions" : deed.empty() ? cls + (late ? " after the brain" : " before the brain") : "the deed for " + Plain(deed);
+                const std::string cls = Plain(m_program.Name(service.type->id)), title = behaves ? others ? "a behaviour of others" : "a behaviour" : judges ? others ? "a condition of others" : "a condition" : whole_mind ? "the turn of the mind" : brain ? whole ? "the turn of the brain" : "the turn of the actions" : deed.empty() ? cls + (late ? " after the brain" : " before the brain") : "the deed for " + Plain(deed);
                 if (m_only.starts_with("mind-services:") && title.find(m_only.substr(14)) == std::string::npos)
                     continue;
                 uint32_t good = 0, bad = 0, left = 0;
                 std::map<std::string, uint32_t> reasons;
+                std::map<std::string, std::array<uint32_t, 3>> kinds; // of others: the same, different, left out
                 for (uint32_t round = g_from; round < g_from + m_rounds; round++)
                 {
                     m_shown = bad >= 3 ? m_show : 0, g_running = title, g_arena = kArena;
                     std::memset(GuestMemory::Base() + kArena, 0, 0x200000);
                     m_random.seed(round);
+                    m_engine.way_searches = int32_t(Read32(0x83745CC8)), m_engine.reach_searches = int32_t(Read32(0x837CFC58)); // the original goes on counting
                     std::vector<Put> puts;
                     const auto set = [&](ScriptObject& o, const char16_t* name) {
                         m_machine.Use(&o);
@@ -2010,7 +2360,47 @@
                             for (const auto* all : { &old, &fresh })
                                 for (ScriptObject* o : *all)
                                     if (is(*o, u"SHGameAI.AIRequestPath"))
-                                        As<bool>(set(*o, u"m_Suspended")) = Pick(30) != 0, As<uint8_t>(set(*o, u"m_PathRequestType")) = uint8_t(Pick(3) / 2);
+                                        {
+                                        As<bool>(set(*o, u"m_Suspended")) = Pick(4) == 0, As<uint8_t>(set(*o, u"m_PathRequestType")) = uint8_t(Pick(3) / 2);
+                                        const auto& marks = MarksToGoTo(); // to one of the marks, or beside it
+                                        if (is(*o, u"SHGameAI.AIReqSpecificPosition") && !marks.empty() && Pick(5))
+                                        {
+                                            const Native::Vector at = Native::Field<Native::Vector>(m_machine, *m_machine.Use(marks[Pick(uint32_t(marks.size()))]), u"Location");
+                                            As<Native::Vector>(set(*o, u"m_TargetPosition")) = { at.x + float(Pick(3)) * 40.0f, at.y - float(Pick(3)) * 40.0f, at.z };
+                                        }
+                                    }
+                            // Mostly by other rules than its usual ones, which every search follows that is only to note how far somebody comes
+                            if (ScriptObject* const setting = AnyOf(u"SHGameAI.AIPathFindingAlgorithmAStarSetting"); setting && Pick(6))
+                            {
+                                const auto rules = [&](const char16_t* list, const char16_t* flag, const char16_t* base, uint32_t most) {
+                                    std::vector<ScriptObject*> all;
+                                    for (uint32_t n = Pick(most + 1); n > 0; n--)
+                                        if (ScriptObject* const one = AnyOf(base))
+                                            all.push_back(one);
+                                    put(*setting, list, all), As<bool>(set(*setting, flag)) = Pick(6) != 0;
+                                };
+                                if (Pick(3) == 0)
+                                    rules(u"m_RuleValidNP", u"m_RuleValidNPOverride", u"SHGameAI.AIPathFindingRule", 2);
+                                if (Pick(3) == 0)
+                                    rules(u"m_RuleValidStartNP", u"m_RuleValidStartNPOverride", u"SHGameAI.AIPathFindingRule", 2);
+                                if (Pick(3) == 0)
+                                    rules(u"m_RuleFail", u"m_RuleFailOverride", u"SHGameAI.AIPathFindingRule", 1);
+                                if (Pick(2))
+                                    rules(u"m_RuleSuccess", u"m_RuleSuccessOverride", Pick(2) ? u"SHGameAI.AIPathFindingRuleDestinationReached" : u"SHGameAI.AIPathFindingRule", 2);
+                                if (Pick(2))
+                                    rules(u"m_CostFunction", u"m_CostFunctionOverride", u"SHGameAI.AIPathFindingCostFunction", 2);
+                                if (ScriptObject* const guess = AnyOf(u"SHGameAI.AIPathFindingHeuristics"); guess && Pick(2))
+                                    As<ScriptObject*>(set(*setting, u"m_Heuristics")) = guess, As<bool>(set(*setting, u"m_HeuristicsOverride")) = true;
+                                known.emplace_back(u"PathFindingCustomSetting", setting);
+                            }
+                            if (const auto& marks = MarksToGoTo(); !marks.empty() && Pick(4))
+                                As<Native::Vector>(set(*body, u"Location")) = Native::Field<Native::Vector>(m_machine, *m_machine.Use(marks[Pick(uint32_t(marks.size()))]), u"Location");
+                            if (!agents.empty() && Pick(2) && !whole_mind) // some ways cost more near somebody
+                                for (const char16_t* list : { u"m_Enemies", u"m_Friends", u"m_Neutrals", u"m_AllAgents" })
+                                    put(*memory, list, some(agents, 2, [](ScriptObject&) { return true; }));
+                            if (!agents.empty() && Pick(2) && !whole_mind)
+                                As<ScriptObject*>(set(*memory, u"m_PriorityEnemy")) = agents[Pick(uint32_t(agents.size()))];
+                            As<float>(set(*in(service, u"m_CustomAlgorithm"), u"m_MaximalTickTime")) = Pick(3) ? 1.0e6f : -1.0f; // or else it depends on how fast the PC is
                         }
                         else if (cls == "SHAIServiceCollectLocalInformation")
                         {
@@ -2034,7 +2424,7 @@
                             put(service, u"m_Requests", all);
                         }
                     }
-                    ScriptObject* const condition = behaves ? VaryBehaviour(set, put, *mind, layer, *body, agents, known, command) : judges ? VaryCondition(set, put, *mind, layer, *body, agents, known) : nullptr;
+                    ScriptObject* const condition = others ? VaryOther(behaves, set, put, *mind, layer, *body, agents, known, command) : behaves ? VaryBehaviour(set, put, *mind, layer, *body, agents, known, command) : judges ? VaryCondition(set, put, *mind, layer, *body, agents, known) : nullptr;
                     const uint32_t first = Pick(4); // 0: only asked; 1: goes on; otherwise it begins
                     if (brain)
                         VaryBrain(set, put, *in(*mind, u"m_Brain"), layer, requests, agents, whole);
@@ -2107,18 +2497,21 @@
                         {
                             const uint32_t self = m_to_guest.at(condition);
                             uint32_t answer = 0;
-                            std::array<uint32_t, 15> map_before{};
+                            std::array<uint32_t, 30> maps_before{}; // m_AllowedSimpleActionsMap, and m_AllowedInteractionsMap after it
                             const bool looks_up = behaves && Native::Steps::Is(m_machine, *condition, u"SHGameAI.SHAIBehaviourPlayerCustomizable");
-                            const uint32_t map = looks_up ? self + Guest(Native::VariableOf(m_machine, *condition->type, u"m_AllowedInteractionsMap")).offset : 0;
+                            const uint32_t map = looks_up ? self + Guest(Native::VariableOf(m_machine, *condition->type, u"m_AllowedSimpleActionsMap")).offset : 0;
                             if (looks_up)
                             {
                                 // It looks things up in maps that it made of its lists when it joined its mind, and the lists are others now
-                                for (uint32_t i = 0; i < map_before.size(); i++)
-                                    map_before[i] = Read32(map + 4 * i), Write32(map + 4 * i, 0);
-                                PPCContext& joins = NewContext();
-                                joins.r3.u64 = self;
-                                if (const uint32_t crash = RunOriginal(joins, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(self) + 352))))
-                                    return crash;
+                                for (uint32_t i = 0; i < maps_before.size(); i++)
+                                    maps_before[i] = Read32(map + 4 * i), Write32(map + 4 * i, 0);
+                                for (const uint32_t slot : { 348, 352 })
+                                {
+                                    PPCContext& joins = NewContext();
+                                    joins.r3.u64 = self;
+                                    if (const uint32_t crash = RunOriginal(joins, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(self) + slot))))
+                                        return crash;
+                                }
                             }
                             for (const uint32_t function : { first ? 0x82A759E8 : 0u, first == 1 && !behaves ? Read32(Read32(self) + 328) : first ? Read32(Read32(self) + 320) : 0u, behaves ? first < 3 ? Read32(Read32(self) + 328) : 0u : Read32(Read32(self) + 336) })
                                 if (function)
@@ -2129,8 +2522,8 @@
                                         return crash;
                                     answer = next.r3.u32 & 0xFF;
                                 }
-                            for (uint32_t i = 0; looks_up && i < map_before.size(); i++) // the C++ code has no such map
-                                Write32(map + 4 * i, map_before[i]);
+                            for (uint32_t i = 0; looks_up && i < maps_before.size(); i++) // the C++ code has no such map
+                                Write32(map + 4 * i, maps_before[i]);
                             if (behaves)
                                 return 0;
                             const auto& negated = Guest(Native::VariableOf(m_machine, *condition->type, u"m_Negated"));
@@ -2145,9 +2538,14 @@
                     good += outcome == 1, bad += outcome == 0, left += outcome < 0;
                     if (outcome < 0)
                         reasons[why]++;
-                    if (bad > 5)
+                    if (others)
+                        kinds[m_other_kind][outcome < 0 ? 2 : outcome == 0 ? 1 : 0]++;
+                    if (bad > 5 && !others)
                         break;
                 }
+                if (others && !m_only.empty())
+                    for (const auto& [name, counts] : kinds)
+                        std::printf("KIND %s: %u the same, %u different, %u left out\n", name.c_str(), counts[0], counts[1], counts[2]);
                 Report(title.c_str(), good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
             }
         }

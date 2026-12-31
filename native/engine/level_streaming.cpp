@@ -1,4 +1,5 @@
 #include "level_streaming.h"
+#include "level_files.h"
 
 #include "begin_play.h"
 #include "character_parts.h"
@@ -719,6 +720,7 @@ namespace Native
                     if (!state.load_level)
                         throw NotWritten("a part of the world that is not loaded yet");
                     state.load_level(m.World().Names().Text(package)); // 82316DD8
+                    state.chapter.level_was_asked_for = true;
                     pending = !level;
                 }
             }
@@ -751,6 +753,63 @@ namespace Native
                 unloads = false;
             if (goes && !wanted.loaded && !visible)
                 RemoveFromArray(ElementOf(m, info, u"StreamingLevels"), parts, i--, 1);
+        }
+    }
+
+    void LevelHasCome(ScriptMachine& m, EngineState& state, const std::u16string& package, ScriptObject* level)
+    {
+        if (!level || !WorldInfo(state))
+            return;
+        state.hidden_levels.push_back(ReadLevel(m, *level));
+        const ScriptName name = m.NameFrom(package);
+        const ScriptArray& parts = Field<ScriptArray>(m, Needed(WorldInfo(state)), u"StreamingLevels");
+        for (int32_t i = 0; i < parts.count; i++)
+            if (ScriptObject* const part = m.Use(At(parts, i)); part && Field<ScriptName>(m, *part, u"PackageName") == name)
+            {
+                Field<ScriptObject*>(m, *part, u"LoadedLevel") = level;
+                std::erase(state.levels_to_unload, part), Field<bool>(m, *part, u"bHasUnloadRequestPending") = false;
+            }
+    }
+
+    void GiveBackLevels(ScriptMachine& m, EngineState& state)
+    {
+        const auto goes = [&](ScriptObject& actor) { // function 800: 824AB0B8, and for the marks of ways 82673130
+            const auto all_of = [&](const char16_t* list) {
+                const ScriptArray& all = Field<ScriptArray>(m, actor, list);
+                for (int32_t i = 0; i < all.count; i++)
+                    if (ScriptObject* const one = At(all, i))
+                        one->pending_kill = true;
+            };
+            all_of(u"Components"), all_of(u"AllComponents");
+            if (Is(m, actor, u"Engine.NavigationPoint"))
+                all_of(u"PathList");
+            actor.pending_kill = true;
+        };
+        const std::function<void(ScriptObject&)> graph_goes = [&](ScriptObject& graph) { // 826D5958
+            graph.pending_kill = true;
+            const ScriptArray &steps = Field<ScriptArray>(m, graph, u"SequenceObjects"), &nested = Field<ScriptArray>(m, graph, u"NestedSequences");
+            for (int32_t i = 0; i < steps.count; i++)
+                if (ScriptObject* const step = At(steps, i))
+                    step->pending_kill = true;
+            for (int32_t i = 0; i < nested.count; i++)
+                if (ScriptObject* const inner = At(nested, i))
+                    graph_goes(*inner);
+        };
+        for (ScriptObject* const part : std::exchange(state.levels_to_unload, {}))
+        {
+            ScriptObject& object = Needed(Of(m, *part, u"LoadedLevel"));
+            const auto level = std::ranges::find_if(state.hidden_levels, [&](const Level& l) { return l.object == &object; });
+            if (level == state.hidden_levels.end())
+                throw ScriptError("a level that goes while it is in the world");
+            object.pending_kill = true;
+            for (ScriptObject* const actor : level->actors)
+                if (actor)
+                    goes(*actor);
+            for (ScriptObject* const graph : level->graphs)
+                if (graph)
+                    graph_goes(*graph);
+            state.hidden_levels.erase(level);
+            Field<ScriptObject*>(m, *part, u"LoadedLevel") = nullptr, Field<bool>(m, *part, u"bHasUnloadRequestPending") = false;
         }
     }
 }

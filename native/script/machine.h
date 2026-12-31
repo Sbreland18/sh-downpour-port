@@ -171,6 +171,7 @@ namespace Native
         void RunStateCode(ScriptObject& object, const std::function<bool()>& gone);
         ScriptObject* DefaultObject(ScriptObject* cls); // of a class
         // Calls one of the scripts' events as the engine does; nothing happens if the object's state does not want it.
+        bool IsProbing(const ScriptObject& object, ScriptName event); // whether its state wants to hear of such an event now. 82344560
         void Event(ScriptObject& object, std::u16string_view name) { CallEvent(object, name, nullptr); }
         void Event(ScriptObject& object, std::u16string_view name, ScriptName parameter);
         void Event(ScriptObject& object, std::u16string_view name, ScriptObject* parameter);
@@ -202,11 +203,14 @@ namespace Native
         // A copy of an object, which is no template of it. Its parts stay those of the first one. `whole`: also what is only meant for the time being.
         ScriptObject& CopyObject(const ScriptObject& from, ScriptObject* outer, bool whole);
         // 823756A8: a copy of an object with copies of all that is inside it, which are called as before. What is outside stays the same.
-        ScriptObject& DuplicateObject(ScriptObject& from, ScriptObject* outer);
+        // `without`: flags that the copies do not get.
+        ScriptObject& DuplicateObject(ScriptObject& from, ScriptObject* outer, uint64_t without = 0);
         // An object is as if it had just been made after another one, and keeps its name and owner. 8236FC10
         void MakeAgain(ScriptObject& object, const ScriptObject& from);
         // Classes that only the engine's own code has, by their paths in small letters, and the classes in the packages that they are the only kinds of
         std::map<std::u16string, DefinitionId> only_in_engine;
+        // Asked before a function of the engine's that nobody has written is refused: true passes over it, to see what else is missing. What follows is wrong then.
+        std::function<bool(const ScriptFunction&)> passes_over;
         std::function<void(ScriptObject&)> construct; // what the engine's own constructors do to such a new object, once it has its values. May be empty
         ScriptName NameFrom(const std::u16string& text);
         void ClearWarnings() { m_warnings.clear(); }
@@ -306,7 +310,6 @@ namespace Native
         const std::vector<const ScriptState*>& StatesOf(DefinitionId cls);
         void Enter(ScriptObject& object, const ScriptState& state);
         uint32_t ProbeBit(ScriptName name);
-        bool IsProbing(const ScriptObject& object, ScriptName event);
         void TakeStoredState(ScriptObject& object);
         bool Callable(const ScriptDelegate& d, ScriptObject* self);
         ScriptObject* New(const ScriptNode& node, Frame& frame);
@@ -317,7 +320,9 @@ namespace Native
         std::map<DefinitionId, std::unique_ptr<ScriptState>> m_states; // classes too
         std::map<DefinitionId, std::vector<const ScriptState*>> m_class_states;
         std::unordered_map<uint32_t, uint32_t> m_probes; // bits by name
+        DefinitionId Numbered(uint32_t number); // the engine function that code calls by it
         std::map<uint32_t, DefinitionId> m_numbered;
+        size_t m_numbered_from = 0; // that many packages were looked through for it
         std::map<std::u16string, std::function<void(NativeCall&)>> m_natives;
         std::vector<std::string> m_warnings;
         std::map<const ScriptObject*, ScriptName> m_names_of_definitions; // those that scripts have asked for

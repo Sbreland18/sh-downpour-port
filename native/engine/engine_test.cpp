@@ -63,7 +63,7 @@ int main()
     for (const Member& v : { Member{ "Base", "ObjectProperty", 0, cls }, { "PhysicsVolume", "ObjectProperty", 0, cls }, { "BaseSkelComponent", "ObjectProperty", 0, cls }, { "CollisionComponent", "ObjectProperty", 0, cls },
              { "BaseBoneName", "NameProperty" }, { "Attached", "ArrayProperty", 0, of_actors }, { "Components", "ArrayProperty", 0, of_actors }, { "GeneratedEvents", "ArrayProperty", 0, of_actors },
              { "Location", "StructProperty", 0, vector }, { "RelativeLocation", "StructProperty", 0, vector }, { "Velocity", "StructProperty", 0, vector }, { "Acceleration", "StructProperty", 0, vector },
-             { "DrawScale3D", "StructProperty", 0, vector }, { "PrePivot", "StructProperty", 0, vector }, { "Rotation", "StructProperty", 0, rotator }, { "RelativeRotation", "StructProperty", 0, rotator }, { "Physics", "ByteProperty", 0 } })
+             { "DrawScale3D", "StructProperty", 0, vector }, { "PrePivot", "StructProperty", 0, vector }, { "Rotation", "StructProperty", 0, rotator }, { "RelativeRotation", "StructProperty", 0, rotator }, { "RotationRate", "StructProperty", 0, rotator }, { "AngularVelocity", "StructProperty", 0, vector }, { "Physics", "ByteProperty", 0 } })
         own.push_back(v);
     // What only matters when one is made, moved or removed.
     for (const Member& v : { Member{ "Outer", "ObjectProperty", 0, cls }, { "Class", "ObjectProperty", 0, cls }, { "Name", "NameProperty" }, { "ObjectFlags", "StructProperty", 0, qword }, { "Tag", "NameProperty" },

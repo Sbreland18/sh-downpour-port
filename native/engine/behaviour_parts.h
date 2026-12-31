@@ -54,6 +54,13 @@ namespace Native::Behaviours
             Field<uint8_t>(m, rules, u"m_Operation") = what;
             return rules;
         }
+        void AddKey(ScriptObject& rules, ScriptName key, std::u16string_view does) const
+        {
+            ScriptArray& all = Field<ScriptArray>(m, rules, u"m_CustomBinding");
+            InsertInArray(ElementOf(m, rules, u"m_CustomBinding"), all, all.count, 1);
+            const Members one = InList(m, rules, u"m_CustomBinding", all, all.count - 1);
+            one.Get<ScriptName>(u"Name") = key, one.Get<std::u16string>(u"Command") = does;
+        }
         void Tell(ScriptObject* whom, const char16_t* what, const char16_t* how) const // 82CB1178
         {
             ScriptObject& tell = MakeThought(m, state, u"SHGameAI.SHAICommandInformAboutActionStatus");
@@ -81,6 +88,44 @@ namespace Native::Behaviours
         void BeginAll(const char16_t* list) const { Each(list, [&](ScriptObject& one) { Begin(one); }); } // 82D048E8
     };
 
+    // Two bodies do something together: a request with a command for each of them, and a command that is this request
+    struct Together
+    {
+        const Behaviour& b;
+        ScriptObject& request = MakeThought(b.m, b.state, u"SHGameAI.SHAIServiceRequestSynchronizedCommands"); // 82D03990
+
+        void Add(ScriptObject* who, ScriptObject& command) const // 82CA3DB0
+        {
+            const Members all = Inside(b.m, request, u"m_Commands");
+            ScriptArray& list = all.Get<ScriptArray>(u"m_Commands");
+            InsertInArray(all.ElementOf(u"m_Commands"), list, list.count, 1);
+            const Members one = all.InList(u"m_Commands", list.count - 1);
+            one.Get<ScriptObject*>(u"m_Target") = who;
+            Hold(b.m, CommandPlace(one.Inside(u"m_Command")), &command);
+        }
+        void Animate(ScriptObject* who, const char16_t* name) const
+        {
+            ScriptObject& command = MakeThought(b.m, b.state, u"SHGameAI.SHAICommandSpecialAnim");
+            Field<ScriptName>(b.m, command, u"m_AnimID") = b.m.NameFrom(name);
+            Add(who, command);
+        }
+        void Give(const char16_t* place) const // 82CB1468
+        {
+            ScriptObject& command = MakeThought(b.m, b.state, u"SHGameAI.SHAICommandRequest");
+            Field<ScriptObject*>(b.m, command, u"m_ServiceRequest") = &request, Field<uint8_t>(b.m, command, u"m_TargetType") = 1;
+            b.HoldAndGive(place, command);
+        }
+    };
+
+    // Through a matrix, with its axes in this order
+    inline Vector Through(const Vector& v, const Matrix& a, int first, int second, int third)
+    {
+        const float by[] = { v.x, v.y, v.z };
+        const auto one = [&](int i) { return MulAdd(a.m[3][i], 0.0f, MulAdd(a.m[third][i], by[third], MulAdd(a.m[second][i], by[second], a.m[first][i] * by[first]))); };
+        return { one(0), one(1), one(2) };
+    }
+    int32_t DrawnNumber(ScriptMachine& m, const Members& chance); // an SRandomIntValue. 82AB25F8, mind_troubles.cpp
+
     struct Kind
     {
         uint8_t (*begin)(const Behaviour&); // null: nothing but going on (82A776D8)
@@ -90,14 +135,18 @@ namespace Native::Behaviours
     const KindsOfThese& Contests();
     const KindsOfThese& Buttons();       // player_buttons.cpp
     const KindsOfThese& ScriptedInput(); // scripted_input.cpp
+    const KindsOfThese& Enemies();       // enemy_behaviours.cpp
     const KindsOfThese& Troubles();      // mind_troubles.cpp
 
     // What is left of a damage (OurGame's PawnDamageInfo) after the difficulty: nothing for the invulnerable, but else at least 1. 82CB7970
     int32_t DamageToMind(const Behaviour& b, ScriptObject& now, const Members& how, float damage);
+    float Converted(ScriptMachine& m, ScriptObject& by, float value);         // by one such function (SHGameAI.AIUtilFunctionBase), contests.cpp
+    float Combined(uint8_t how, float x, float y);                            // the operations of a group (m_GroupOperation). 82D05168, mind_troubles.cpp
     float ConvertedBy(const Behaviour& b, const char16_t* list, float value); // by the functions in a list, one after the other. 82CB7068
 
     uint8_t BeginCustomizable(const Behaviour& b); // the player's behaviours that react to buttons: what all of them do. 82CBDA38
     void GoOnCustomizable(const Behaviour& b);     // 82CBCBC8
+    void BeginHolderWithKeys(const Behaviour& b);  // 82CC71D8
 
     // The body goes where the stick wants, turns there, and aims where the camera looks; `giver` gives the command. `reacts`: as the reaction does it
     void MoveFreely(const Behaviour& b, const Behaviour& giver, bool reacts); // 82CC9DA0, 82CBE8A0

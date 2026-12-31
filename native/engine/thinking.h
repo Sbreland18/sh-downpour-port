@@ -14,6 +14,7 @@ namespace Native
 
     // Function 1416 of a person, 82C18A00: whether somebody is among the enemies that this one's mind remembers
     bool IsEnemyOf(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& other);
+    bool MayBecomeEnemyOf(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& other); // neither an enemy nor a friend yet, of somebody with a mind. Function 1412, 82C18910
     bool IsFriendOf(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& other); // or among the friends. Function 1408, 82C18830
 
     // A thing of a brain has its turn: it begins, goes on or ends. Function 332 of OurGameAI.AIBaseLivingObject, 82A75AA8

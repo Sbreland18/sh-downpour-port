@@ -153,6 +153,7 @@ namespace Native
 
         void Wear(std::shared_ptr<FaceActor> face); // 8302D038
         bool Play(const std::string& animation, const std::string& group, bool at_once); // 8302CA88
+        void Show(const std::string& animation, const std::string& group, float after); // 8302CE00: how the face is some time after the animation begins
         void Stop();                                // 8302C0A8
         int32_t Tick(double time, float heard);     // 8302C498: `heard` is where the sound is, or less than 0. kSoundBegins once for every animation.
         bool Ask(const std::string& node, float to, float seconds, float then, float next_seconds, int32_t how, int32_t next); // 8302C1B0; whether there is one

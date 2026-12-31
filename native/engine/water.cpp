@@ -102,14 +102,18 @@ namespace Native
             }
         }
 
-        void MoveOn(ScriptMachine& m, ScriptObject& c, Water& w, float seconds) // 828EDE20
+        void MoveOn(ScriptMachine& m, EngineState& state, ScriptObject& c, Water& w, float seconds) // 828EDE20
         {
             if (!w.begun && Moves(m, c, w))
                 w.seconds = seconds, Work(m, c, w);
             w.begun = false;
             w.seen = Field<bool>(m, c, u"bShowFluidSimulation") && Moves(m, c, w);
             if (w.ripples && !Field<bool>(m, c, u"bPause"))
-                throw NotWritten("fine ripples of water, which the graphics card works out");
+            {
+                if (!state.ripple)
+                    throw NotWritten("fine ripples of water, which the graphics card works out");
+                state.ripple(c, w);
+            }
             w.unrest = w.struck ? 100.0f : std::fabs(w.sums[0] + w.sums[1]);
             w.pushes[size_t(w.turn)].clear();
             w.turn = 1 - w.turn;
@@ -438,7 +442,7 @@ namespace Native
                 left = often;
             }
         }
-        MoveOn(m, c, *WaterOf(state, c), seconds);
+        MoveOn(m, state, c, *WaterOf(state, c), seconds);
     }
 
     void RegisterWater(ScriptMachine& machine, EngineState& state)

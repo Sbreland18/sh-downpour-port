@@ -9,6 +9,7 @@ namespace Native
 
     void SetPictureStrength(ScriptMachine& m, ScriptObject& pictures, PlayerPicture which, float strength);
     void ShowPlayerPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, PlayerPicture which);
+    void EndPlayerPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, PlayerPicture which);
     void ShowDeath(ScriptMachine& m, EngineState& state, ScriptObject& pictures, float health); // 82C31910: as long as there is no health left
 
     void RegisterPlayerPictures(ScriptMachine& machine, EngineState& state);
