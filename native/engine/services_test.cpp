@@ -217,6 +217,7 @@ namespace
         std::vector<int32_t> given, told;
         std::vector<ScriptObject*> hears;
         bool takes = true, signed_in = true;
+        int read = 0; // how often the platform's list was asked for
         auto states(ScriptObject& service)
         {
             std::vector<int> all;
@@ -231,7 +232,7 @@ namespace
             for (const char* const one : { "EndingA", "GunControl", "FightOrFlight" })
                 more(service, u"Achievements").Get<ScriptObject*>(u"Type") = kind(u"SHGame.SHAchievement_" + std::u16string(one, one + std::string(one).size()));
             const auto on = [&](const char16_t* f, std::function<void(NativeCall&)> what) { machine.Register(std::u16string(u"OurGameOnlineSubsystem.OurAchievements.") + f, std::move(what)); };
-            int read = 0;
+            read = 0;
             on(u"RegisterCallbacks", [&](NativeCall& c) { hears.push_back(c.Get<ScriptObject*>(0)); }), on(u"UnregisterCallbacks", [&](NativeCall&) { hears.clear(); });
             on(u"IsPlayerSignedIn", [&](NativeCall& c) { c.Return(signed_in && c.Get<int32_t>(0) == 1); }), on(u"ReadOnlineAchievements", [&](NativeCall& c) { read++, c.Return(true); });
             on(u"UnlockUsingOnlineSubSystem", [&](NativeCall& c) { given.push_back(c.Get<int32_t>(1)), c.Return(takes); });
