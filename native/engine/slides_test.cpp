@@ -115,6 +115,106 @@ namespace
             yes(pictures, u"bEngineShuttingDown") = false, list(pictures, u"MaterialInstances").count = 0, list(pictures, u"DesiredState").count = 0;
         }
 
+        // The one chain that is drawn, and how the view looks, from turn to turn
+        void Turns()
+        {
+            EngineState state;
+            with_view(state);
+            ScriptObject &info = make(u"Engine.WorldInfo"), &game_player = make(u"Engine.PlayerController"), &material = make(u"Engine.MaterialInstanceConstant"), &over_all = make(u"Engine.RenderEffectToTexture");
+            state.levels.resize(1), state.levels[0].actors = { &info }, state.world = &info, state.transient = &make(u"Engine.Object");
+            real(info, u"TimeSeconds") = real(info, u"RealTimeSeconds") = 10;
+            in(pictures, u"LocalPlayer") = &player, in(player, u"Actor") = &game_player, yes(player, u"bOverridePostProcessSettings") = true, put(player, u"PlayerPostProcessChains", &info);
+            byte(pictures, u"PprType") = 0, yes(pictures, u"bPostProcessChanged") = false;
+            const auto turn = [&] { TickScreenPictures(machine, state, pictures); };
+            const auto names = [&] {
+                std::string all;
+                const ScriptArray& effects = list(*in(pictures, u"GlobalPostProcessChain"), u"Effects");
+                for (int32_t i = 0; i < effects.count; i++)
+                {
+                    const std::u16string path = machine.Program().Path(reinterpret_cast<ScriptObject**>(effects.data)[i]->type->id);
+                    for (const char16_t letter : path.substr(path.rfind(u'.') + 1) + u" ")
+                        all += char(letter);
+                }
+                return all;
+            };
+            turn();
+            ScriptObject& drawn = *in(pictures, u"GlobalPostProcessChain");
+            Expect(names().empty() && in(player, u"PlayerPostProcess") != &drawn, "at first a chain with nothing in it");
+
+            const auto painted = [&](const char16_t* cls, uint8_t goes, ScriptObject* one) {
+                const Members entry = more(pictures, u"MaterialInstances");
+                ScriptObject& effect = make(cls);
+                entry.Get<ScriptObject*>(u"Effect") = &effect, entry.Get<ScriptObject*>(u"Instance") = one, entry.Get<ScriptName>(u"ParameterName") = name(u"Shows");
+                entry.Get<float>(u"BlendStartTime") = 8, entry.Get<float>(u"BlendDuration") = 4, entry.Get<uint8_t>(u"BlendState") = goes;
+                return &effect;
+            };
+            ScriptObject& at_end = *painted(u"Engine.MaterialEffect", 0, &material);
+            yes(at_end, u"bForceRenderLast") = true;
+            ScriptObject& deep = *painted(u"Engine.DepthSimulationPostProcess", 0, nullptr);
+            painted(u"Engine.UITexturePostProcess", 0, nullptr), painted(u"Engine.MaterialEffect", 0, nullptr);
+            const auto shows = [&](std::initializer_list<ScriptObject*> effects) {
+                const Members one = more(pictures, u"DesiredState");
+                one.Get<ScriptObject*>(u"ProcessChain") = &chain(u"Some", effects), one.Get<bool>(u"EffectsDuplicationRequested") = true;
+            };
+            yes(over_all, u"bFirstPass") = yes(over_all, u"bShouldApplyUI") = true;
+            shows({ &over_all, &make(u"Engine.MaterialEffect"), &make(u"Engine.UberPostProcessEffect") }), shows({ &make(u"OurEngine.WetLensPostProcessEffect"), &make(u"Engine.FXAA3PostProcess") });
+            real(pictures, u"MaximumStereoscopy") = 0.5f, yes(pictures, u"bPostProcessChanged") = true, byte(pictures, u"PprType") = 2;
+            turn();
+            Expect(names() == "MaterialEffect RenderEffectToTexture MaterialEffect WetLensPostProcessEffect OurUberPostProcessEffect DepthSimulationPostProcess UITexturePostProcess FXAA3PostProcess ", "all that is shown, in the order in which it is drawn");
+            Expect(count(pictures, u"GlobalPostProcessPosition") == 4 && !yes(pictures, u"bPostProcessChanged") && yes(pictures, u"bNeedsEffectDuplication") && !yes(over_all, u"bFirstPass") && !yes(over_all, u"bShouldApplyUI") && real(deep, u"MaxStereoscopy") == 0.5f, "each told what it needs");
+            Expect(in(player, u"PlayerPostProcess") == &drawn && !yes(player, u"bOverridePostProcessSettings") && !list(player, u"PlayerPostProcessChains").count, "and the player sees it");
+            ScriptObject& looks = *reinterpret_cast<ScriptObject**>(list(drawn, u"Effects").data)[4];
+            Expect(yes(looks, u"ShouldApplyWetLensTexture") && at(material, u"ScalarParameterValues", 0).Get<float>(u"ParameterValue") == 0.5f, "with drops, and a picture that is half there");
+
+            // From one look to another
+            const Members last = Inside(machine, pictures, u"LastUberPostProcessSettings"), now = Inside(machine, pictures, u"CurrentUberPostProcessSettings"), wanted = Inside(machine, pictures, u"DesiredUberPostProcessSettings");
+            const Members from = last.Inside(u"UPPSettings"), to = wanted.Inside(u"UPPSettings");
+            for (const char16_t* on : { u"bEnabledBloom", u"bEnabledDOF", u"bEnabledColorCorrections", u"bEnabledHDR", u"HQDOFEnabled" })
+                wanted.Get<bool>(on) = true, last.Get<bool>(on) = now.Get<bool>(on) = false;
+            from.Get<float>(u"Bloom_Scale") = 9, to.Get<float>(u"Bloom_Scale") = 4, from.Get<float>(u"Bloom_Threshold") = 2, to.Get<float>(u"Bloom_Threshold") = 6, to.Get<float>(u"DOF_MaxFarBlurAmount") = 1;
+            from.Get<Vector>(u"Scene_MidTones") = { 7, 7, 7 }, to.Get<Vector>(u"Scene_MidTones") = { 2, 3, 5 }, last.Get<float>(u"BorderDarkeningSize") = 1, wanted.Get<float>(u"BorderDarkeningSize") = 3;
+            from.Get<uint8_t>(u"DOF_FocusType") = 0, to.Get<uint8_t>(u"DOF_FocusType") = 2;
+            const auto tint = [](const Members& of, const char16_t* what, uint8_t r, uint8_t a) { of.Inside(what).Get<uint8_t>(u"R") = r, of.Inside(what).Get<uint8_t>(u"A") = a; };
+            tint(from, u"Bloom_Tint", 200, 200), tint(to, u"Bloom_Tint", 255, 100), tint(from, u"DOF_ModulateBlurColor", 40, 255), tint(to, u"DOF_ModulateBlurColor", 40, 255);
+            wanted.Get<float>(u"BlendTime") = 2, real(pictures, u"UberPostProcessSettingsBlendStarTime") = 9;
+            turn();
+            Expect(real(looks, u"BloomScale") == 2 && real(looks, u"BloomThreshold") == 4 && real(looks, u"MaxFarBlurAmount") == 0.5f && vector(looks, u"SceneMidTones") == Vector{ 1.5f, 2, 3 } && real(looks, u"DarkeningSize") == 2 && byte(looks, u"FocusType") == 1,
+                   "half the way, where what was switched off counts for nothing");
+            Expect(yes(looks, u"bEnableBloom") && yes(looks, u"bEnableDOF") && yes(looks, u"bEnableColorCorrections") && !yes(looks, u"bEnableHDRTonemapper") && !yes(looks, u"bEnableDepthOfFieldHQ"), "and what comes is on from the beginning");
+            const auto part = [&](const char16_t* tint, size_t i) { return int32_t(reinterpret_cast<const uint8_t*>(&count(looks, tint))[i]); }; // alpha, red, green, blue
+            Expect(std::abs(part(u"BloomTint", 1) - 186) <= 1 && std::abs(part(u"BloomTint", 0) - 50) <= 1 && std::abs(part(u"ModulateBlurColor", 1) - 40) <= 1, "colours go by their light");
+            real(info, u"TimeSeconds") = 30, turn();
+            Expect(real(looks, u"BloomScale") == 4 && yes(looks, u"bEnableHDRTonemapper") && yes(looks, u"bEnableDepthOfFieldHQ") && byte(looks, u"FocusType") == 2, "until it is there");
+
+            // A camera with a look of its own
+            ScriptObject &seeing = make(u"OurEngine.SeeingCamera"), &shown = make(u"OurEngine.ShownCamera");
+            in(game_player, u"PlayerCamera") = &seeing, Inside(machine, seeing, u"ViewTarget").Get<ScriptObject*>(u"Target") = &shown;
+            const Members own = Inside(machine, shown, u"CamOverridePostProcess");
+            own.Get<float>(u"Bloom_Scale") = 11, own.Get<float>(u"Bloom_Threshold") = 12, own.Get<Vector>(u"Scene_Shadows") = { 1, 2, 3 }, own.Get<uint8_t>(u"DOF_FocusType") = 1, tint(own, u"Bloom_Tint", 3, 4);
+            for (const char16_t* one : { u"bOverride_Bloom_Scale", u"bOverride_Scene_Shadows", u"bOverride_DOF_FocusType", u"bOverride_Bloom_Tint", u"bOverride_EnableBloom", u"bOverride_EnableDOF", u"bOverride_EnableSceneEffect" })
+                own.Get<bool>(one) = true;
+            turn();
+            Expect(real(looks, u"BloomScale") == 4, "which does not count yet");
+            real(shown, u"CamOverridePostProcessAlpha") = 1, turn();
+            Expect(real(looks, u"BloomScale") == 11 && real(looks, u"BloomThreshold") == 6 && vector(looks, u"SceneShadows") == Vector{ 1, 2, 3 } && byte(looks, u"FocusType") == 1 && part(u"BloomTint", 1) == 3 && !yes(looks, u"bEnableBloom") && !yes(looks, u"bEnableDOF") &&
+                       !yes(looks, u"bEnableColorCorrections") && now.Inside(u"UPPSettings").Get<float>(u"Bloom_Scale") == 4,
+                   "says how it looks, but only as long as it is seen");
+            in(game_player, u"PlayerCamera") = nullptr;
+
+            // A picture that goes, the engine's own kind of look, and pictures that nothing here can draw
+            at(pictures, u"MaterialInstances", 0).Get<uint8_t>(u"BlendState") = 2, turn();
+            Expect(list(pictures, u"MaterialInstances").count == 4 && at(material, u"ScalarParameterValues", 0).Get<float>(u"ParameterValue") == 0.5f, "a picture goes slowly");
+            real(info, u"RealTimeSeconds") = 12, turn();
+            Expect(list(pictures, u"MaterialInstances").count == 3 && yes(pictures, u"bPostProcessChanged"), "and is taken away in the end");
+            list(pictures, u"DesiredState").count = 1, byte(pictures, u"PprType") = 1, turn();
+            Expect(names() == "MaterialEffect RenderEffectToTexture UberPostProcessEffect DepthSimulationPostProcess UITexturePostProcess " && real(*reinterpret_cast<ScriptObject**>(list(drawn, u"Effects").data)[2], u"BloomScale") == 4, "the engine's own look");
+            shows({ &make(u"Engine.RenderPostProcessToTexture") }), yes(pictures, u"bPostProcessChanged") = true;
+            Expect(fails([&] { turn(); }, "draws into a picture"), "what draws into another picture is not there yet");
+            for (const char16_t* one : { u"DesiredState", u"MaterialInstances" })
+                list(pictures, one).count = 0;
+            in(pictures, u"GlobalPostProcessChain") = nullptr, count(pictures, u"GlobalPostProcessPosition") = 0, byte(pictures, u"PprType") = 0, yes(pictures, u"bPostProcessChanged") = false;
+        }
+
         void Drops()
         {
             EngineState state;
@@ -642,7 +742,7 @@ namespace
 
         void Run()
         {
-            Pictures(), Drops(), Slopes(), Beginning(), Ending(), Dying(), Without();
+            Pictures(), Turns(), Drops(), Slopes(), Beginning(), Ending(), Dying(), Without();
             Impacts(), Meetings(), Settings(), Stretching(), Steering(), OnTheWay();
         }
     };

@@ -11,6 +11,7 @@
 #include "saving.h"
 #include "scenery.h"
 #include "screen_clouds.h"
+#include "engine_turn.h"
 #include "sequences.h"
 #include "text.h"
 
@@ -157,28 +158,6 @@ namespace Native
         }
 
         // ---- Windows ----
-        // 82A02DD8 with 0: whether some level is still on its way in, or there but not shown yet
-        bool LevelsAreComing(ScriptMachine& m, EngineState& state)
-        {
-            ScriptObject& info = *WorldInfo(state);
-            const ScriptArray& parts = Field<ScriptArray>(m, info, u"StreamingLevels");
-            for (int32_t i = 0; i < parts.count; i++)
-            {
-                ScriptObject* const part = At(parts, i);
-                if (!part || (Is(m, *part, u"Engine.LevelStreamingAlwaysLoaded") && Field<bool>(m, *part, u"bIsProceduralBuildingLODLevel")) || Field<ScriptName>(m, *part, u"PackageName") == ScriptName{})
-                    continue;
-                const ScriptObject* const level = Field<ScriptObject*>(m, *part, u"LoadedLevel");
-                if (!level || Field<bool>(m, *part, u"bHasUnloadRequestPending"))
-                {
-                    if (Field<bool>(m, *part, u"bHasLoadRequestPending")) // the original asks how far its loader is with that file
-                        return true;
-                }
-                else if (state.levels_to_show.contains(level) || !std::ranges::any_of(state.levels, [&](const Level& l) { return l.object == level && !l.leaving; }))
-                    return true;
-            }
-            return Field<ScriptArray>(m, *state.engine, u"LevelsToLoadForPendingMapChange").count > 0;
-        }
-
         void CloseDialogs(ScriptMachine& m, EngineState& state) // function 332 of the screens' manager, 82AB8E20
         {
             ScriptObject* const screens = ScreensOfPlayer(m, state);
@@ -202,7 +181,7 @@ namespace Native
             const SignInManagerState now = StateOf(m, signs);
             if (text == ScriptName{} || Field<ScriptObject*>(m, signs, u"ModalDialog") || !IsInMainMenu(m, state) || now < SignInManagerState::SigningIn || now > SignInManagerState::CheckingSignIn)
                 return;
-            if ((state.loading_films.plays && state.loading_films.plays()) || LevelsAreComing(m, state))
+            if ((state.loading_films.plays && state.loading_films.plays()) || LevelsAreComing(m, state, false))
                 return;
             ScriptObject* const local = Local(m, state);
             ScriptObject* const player = local ? m.Use(Field<ScriptObject*>(m, *local, u"Actor")) : nullptr;

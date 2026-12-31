@@ -80,24 +80,6 @@ namespace Native
                 SpreadOverPages(m, state, content, true), dirty = false;
         }
 
-        // A delegate hears of a book, and then nothing more. 82344120
-        void TellOnce(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, ScriptObject& book)
-        {
-            ScriptDelegate& wanted = Field<ScriptDelegate>(m, sender, variable);
-            const ScriptDelegate now = wanted;
-            ScriptObject* const who = now.object ? m.Use(now.object) : &sender;
-            if (now.function == ScriptName{} || who->pending_kill)
-                return;
-            const ScriptFunction* const f = m.FindFunction(*who, now.function);
-            if (!f)
-                throw ScriptError("nobody hears what a book tells");
-            alignas(16) std::byte block[64]{};
-            if (f->type->size > sizeof(block) || f->parameters.size() != 1 || f->parameters[0]->type != VariableType::Object)
-                throw ScriptError("somebody who hears of a book with other parameters");
-            *reinterpret_cast<ScriptObject**>(block + f->parameters[0]->offset) = &book;
-            m.Call(*who, *f, block, nullptr);
-            wanted = {};
-        }
         void TellClosed(ScriptMachine& m, ScriptObject& book) // 82AE82C8
         {
             if (!book.pending_kill)
@@ -562,6 +544,24 @@ namespace Native
             if (ScriptObject* const book = At(all, i); book && Called(m, *m.Use(book)) == name)
                 return true;
         return false;
+    }
+
+    void TellOnce(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, ScriptObject& book)
+    {
+        ScriptDelegate& wanted = Field<ScriptDelegate>(m, sender, variable);
+        const ScriptDelegate now = wanted;
+        ScriptObject* const who = now.object ? m.Use(now.object) : &sender;
+        if (now.function == ScriptName{} || who->pending_kill)
+            return;
+        const ScriptFunction* const f = m.FindFunction(*who, now.function);
+        if (!f)
+            throw ScriptError("nobody hears what a book tells");
+        alignas(16) std::byte block[64]{};
+        if (f->type->size > sizeof(block) || f->parameters.size() != 1 || f->parameters[0]->type != VariableType::Object)
+            throw ScriptError("somebody who hears of a book with other parameters");
+        *reinterpret_cast<ScriptObject**>(block + f->parameters[0]->offset) = &book;
+        m.Call(*who, *f, block, nullptr);
+        wanted = {};
     }
 
     void CleanShelf(ScriptMachine& m, EngineState& state, ScriptObject& shelf) // 82AE8430

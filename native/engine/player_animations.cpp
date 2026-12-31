@@ -1,8 +1,11 @@
 #include "player_animations.h"
 
 #include "character_parts.h"
+#include "sequences.h"
 
 #include <algorithm>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace Native
@@ -174,6 +177,22 @@ namespace Native
                 left = period;
         }
 
+        void GiveToItems(ScriptMachine& m, ScriptObject& cache, ScriptName set, ScriptObject* animations) // 82BF6B70: to the things that wait for it
+        {
+            const ScriptArray& items = Field<ScriptArray>(m, cache, kItems);
+            for (int32_t k = 0; k < items.count; k++)
+            {
+                const Members item = InList(m, cache, kItems, items, k);
+                const ScriptArray& names = item.Get<ScriptArray>(u"m_AnimSetNames");
+                for (int32_t n = 0; n < names.count && item.Get<int32_t>(u"m_ToLoad") > 0; n++)
+                    if (NameIn(names, n) == set)
+                    {
+                        reinterpret_cast<ScriptObject**>(item.Get<ScriptArray>(u"m_AnimSets").data)[n] = animations, item.Get<int32_t>(u"m_ToLoad")--;
+                        break;
+                    }
+            }
+        }
+
         // What some things are called while they are switched off, which has animations of its own; "" if there is no such name
         std::u16string OtherName(ScriptMachine& m, const std::u16string& item)
         {
@@ -211,7 +230,7 @@ namespace Native
     void FindAnimations(ScriptMachine& m, EngineState& state)
     {
         ScriptObject& cache = *state.animations;
-        const ScriptArray &sets = Field<ScriptArray>(m, cache, kSets), &items = Field<ScriptArray>(m, cache, kItems);
+        const ScriptArray& sets = Field<ScriptArray>(m, cache, kSets);
         for (int32_t i = 0; i < sets.count && state.animations_in_memory; i++)
         {
             const Members set = InList(m, cache, kSets, sets, i);
@@ -219,18 +238,75 @@ namespace Native
             ScriptObject*& animations = set.Get<ScriptObject*>(u"m_AnimSet");
             if (animations || set.Get<bool>(u"m_NotFound") || !(animations = state.animations_in_memory(m.World().Names().Text(name))))
                 continue;
-            for (int32_t k = 0; k < items.count; k++) // 82BF6B70: who waits for it
-            {
-                const Members item = InList(m, cache, kItems, items, k);
-                const ScriptArray& names = item.Get<ScriptArray>(u"m_AnimSetNames");
-                for (int32_t n = 0; n < names.count && item.Get<int32_t>(u"m_ToLoad") > 0; n++)
-                    if (NameIn(names, n) == name)
-                    {
-                        reinterpret_cast<ScriptObject**>(item.Get<ScriptArray>(u"m_AnimSets").data)[n] = animations, item.Get<int32_t>(u"m_ToLoad")--;
-                        break;
-                    }
-            }
+            GiveToItems(m, cache, name, animations);
         }
+    }
+
+    void TickAnimations(ScriptMachine& m, EngineState& state, float seconds)
+    {
+        ScriptObject& cache = *state.animations;
+        ScriptArray &sets = Field<ScriptArray>(m, cache, kSets), &items = Field<ScriptArray>(m, cache, kItems);
+        if (float& left = Field<float>(m, cache, u"m_Time2Cleanup"); left > 0.0f && !((left -= seconds) > 0.0f)) // 82BF56B8
+        {
+            for (int32_t i = items.count; i-- > 0;)
+                if (InList(m, cache, kItems, items, i).Get<int32_t>(u"m_RefCount") == 0)
+                    Remove(m, cache, kItems, i);
+            for (int32_t i = sets.count; i-- > 0;)
+                if (InList(m, cache, kSets, sets, i).Get<int32_t>(u"m_RefCount") == 0)
+                    Remove(m, cache, kSets, i);
+            if (sets.count == 0)
+                Field<bool>(m, cache, u"m_Dirty") = false;
+        }
+        if (Field<bool>(m, cache, u"m_Loading") || !Field<bool>(m, cache, u"m_Dirty"))
+            return;
+        // One after the other: the most urgent, and of these the one that most things need
+        std::optional<Members> next;
+        for (int32_t i = 0; i < sets.count; i++)
+        {
+            const Members set = InList(m, cache, kSets, sets, i);
+            if (set.Get<ScriptObject*>(u"m_AnimSet") || set.Get<bool>(u"m_NotFound") || set.Get<int32_t>(u"m_RefCount") <= 0)
+                continue;
+            const auto wish = [](const Members& one) { return std::pair(one.Get<uint8_t>(u"m_Priority"), one.Get<int32_t>(u"m_RefCount")); };
+            if (!next || wish(set) > wish(*next))
+                next.emplace(set);
+        }
+        if (!next)
+            return;
+        const auto file = [&m](ScriptName name) { // "Package.Set" lies in Package_SF
+            const std::u16string whole = m.World().Names().Text(name);
+            return whole.substr(0, whole.find(u'.')) + u"_SF";
+        };
+        const std::u16string package = file(next->Get<ScriptName>(u"m_Name"));
+        Field<bool>(m, cache, u"m_Loading") = true;
+        Field<float>(m, cache, u"m_LoadTime") = Field<float>(m, *Steps::WorldInfo(state), u"RealTimeSeconds");
+        Field<bool>(m, cache, u"m_Dirty") = false;
+        if (!state.load_package)
+            throw NotWritten("animations that are not loaded yet");
+        state.load_package(package, [&m, &state, package, file](ScriptObject* loaded) { // 82BF67E8
+            if (!state.animations)
+                return;
+            ScriptObject& cache = *state.animations;
+            Field<bool>(m, cache, u"m_Loading") = false, Field<bool>(m, cache, u"m_Dirty") = true;
+            float& took = Field<float>(m, cache, u"m_LoadTime");
+            took = Field<float>(m, *Steps::WorldInfo(state), u"RealTimeSeconds") - took;
+            if (!loaded)
+                return;
+            const ScriptArray& sets = Field<ScriptArray>(m, cache, kSets);
+            for (int32_t i = 0; i < sets.count; i++)
+            {
+                const Members set = InList(m, cache, kSets, sets, i);
+                const ScriptName name = set.Get<ScriptName>(u"m_Name");
+                ScriptObject*& animations = set.Get<ScriptObject*>(u"m_AnimSet");
+                if (animations || CompareText(file(name), package) != 0)
+                    continue;
+                const std::u16string whole = m.World().Names().Text(name);
+                animations = state.animations_in_memory ? state.animations_in_memory(whole.substr(whole.rfind(u'.') + 1)) : nullptr;
+                if (animations)
+                    GiveToItems(m, cache, name, animations);
+                else
+                    set.Get<bool>(u"m_NotFound") = true;
+            }
+        });
     }
 
     void RenewAnimations(ScriptMachine& m, EngineState& state)

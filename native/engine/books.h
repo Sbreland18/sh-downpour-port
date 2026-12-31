@@ -29,6 +29,7 @@ namespace Native
     ScriptObject* ShelfOf(ScriptMachine& m, EngineState& state); // 82AE83D0
     void CleanShelf(ScriptMachine& m, EngineState& state, ScriptObject& shelf);                                                    // 288
     void ClearShelf(ScriptMachine& m, EngineState& state, ScriptObject& shelf);                                                    // 292: no book is left
+    void TellOnce(ScriptMachine& m, ScriptObject& sender, const char16_t* variable, ScriptObject& book); // 82344120: a delegate hears of a book (or of the bag), and then nothing more
     void TickShelf(ScriptMachine& m, EngineState& state, ScriptObject& shelf, float seconds);                                      // 296
     ScriptObject* FindBook(ScriptMachine& m, ScriptObject& shelf, ScriptName name);                                                // 304: also the open one, if it is not on the shelf
     bool HasBook(ScriptMachine& m, ScriptObject& shelf, ScriptName name);                                                          // 308

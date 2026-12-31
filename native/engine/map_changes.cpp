@@ -57,16 +57,6 @@ namespace Native
         // What is read with a map: its world and the lasting level of that
         ScriptObject* InPackage(ScriptMachine& m, const std::u16string& package, const std::u16string& what) { return m.World().Find(package + u"." + what); }
 
-        void KeepAddress(const Members& place, const MapAddress& address) // 823B4878
-        {
-            place.Get<std::u16string>(u"Protocol") = address.protocol, place.Get<std::u16string>(u"Host") = address.host;
-            place.Get<std::u16string>(u"Map") = address.map, place.Get<std::u16string>(u"Portal") = address.portal;
-            place.Get<int32_t>(u"Port") = address.port, place.Get<int32_t>(u"Valid") = address.valid;
-            ScriptArray& options = place.Get<ScriptArray>(u"Op");
-            ResizeArray(place.ElementOf(u"Op"), options, int32_t(address.options.size()));
-            std::ranges::copy(address.options, reinterpret_cast<std::u16string*>(options.data));
-        }
-
         // 825C2EB8
         bool LoadWorld(ScriptMachine& m, EngineState& state, const MapAddress& address, std::u16string& error)
         {
@@ -120,6 +110,25 @@ namespace Native
             Inside(m, *state.engine, u"PendingChapter").Get<bool>(u"bIsDirty") = false;
             return LoadChapter(m, state, chapter, error);
         }
+    }
+
+    void KeepAddress(const Members& place, const MapAddress& address) // 823B4878
+    {
+        place.Get<std::u16string>(u"Protocol") = address.protocol, place.Get<std::u16string>(u"Host") = address.host;
+        place.Get<std::u16string>(u"Map") = address.map, place.Get<std::u16string>(u"Portal") = address.portal;
+        place.Get<int32_t>(u"Port") = address.port, place.Get<int32_t>(u"Valid") = address.valid;
+        ScriptArray& options = place.Get<ScriptArray>(u"Op");
+        ResizeArray(place.ElementOf(u"Op"), options, int32_t(address.options.size()));
+        std::ranges::copy(address.options, reinterpret_cast<std::u16string*>(options.data));
+    }
+
+    MapAddress AddressIn(const Members& place)
+    {
+        MapAddress a{ place.Get<std::u16string>(u"Protocol"), place.Get<std::u16string>(u"Host"), place.Get<std::u16string>(u"Map"), place.Get<std::u16string>(u"Portal"), place.Get<int32_t>(u"Port"), {}, place.Get<int32_t>(u"Valid") != 0 };
+        const ScriptArray& options = place.Get<ScriptArray>(u"Op");
+        const auto* const first = reinterpret_cast<const std::u16string*>(options.data);
+        a.options.assign(first, first + options.count);
+        return a;
     }
 
     void WaitForLoading(EngineState& state)

@@ -217,6 +217,67 @@ namespace
             Expect(!LoadChapter(machine, s, u"Village", error) && error == u"LoadChapter/CommitMapChange failed (Village)" && cleaned == 4, "what was prepared is forgotten; one that does not come is not there");
         }
 
+        // The player comes into the chapter, with the level that was there between the two
+        void Arrives()
+        {
+            Person& p = town();
+            EngineState& s = p.state;
+            ScriptObject &info = *p.info, &between = make(u"Engine.Object"), &its_info = make(u"Engine.WorldInfo"), &its_graph = make(u"Engine.Sequence");
+            ScriptObject &lasting = make(u"Engine.Object"), &lasting_info = make(u"Engine.WorldInfo"), &lasting_graph = make(u"Engine.Sequence"), &world_graph = *s.levels[0].graphs[0];
+            const auto part = [&](const char16_t* cls, const char16_t* package, ScriptObject* level, ScriptObject& in_world) -> ScriptObject& {
+                ScriptObject& one = make(cls);
+                named(one, u"PackageName") = name(package), in(one, u"LoadedLevel") = level, put(in_world, u"StreamingLevels", &one);
+                return one;
+            };
+            ScriptObject &entry = part(u"Engine.LevelStreamingKismet", u"Tunnel", nullptr, info), &chapter = part(u"Engine.LevelStreamingPersistent", u"Town", &lasting, info);
+            part(u"Engine.LevelStreamingKismet", u"Street", nullptr, lasting_info);
+            ScriptObject& named_there = part(u"Engine.LevelStreamingKismet", u"Tunnel", nullptr, lasting_info);
+            s.levels.resize(3);
+            s.levels[1].object = &lasting, s.levels[1].actors = { &lasting_info }, s.levels[1].graphs = { &lasting_graph };
+            s.levels[2].object = &between, s.levels[2].actors = { &its_info }, s.levels[2].graphs = { &its_graph };
+            const auto step = [&](const char16_t* cls, const char16_t* to, int32_t where) {
+                ScriptObject& one = make(cls);
+                const Members data = Inside(machine, one, u"m_Data");
+                data.Get<std::u16string>(u"m_Chapter") = to, data.Get<int32_t>(u"m_EntryID") = where, put(its_graph, u"SequenceObjects", &one);
+            };
+            step(u"SHGame.SeqAct_ChapterTravel", u"Town", 7), step(u"SHGame.SeqAct_ChapterTravel", u"Village", 8), step(u"SHGame.SeqAct_Chapter", u"Town", 9);
+
+            // Blows of weapons that are gone, and effects that nobody shows
+            ScriptObject &blows = *(s.blows = &make(u"SHGame.MeleeAttackCache")), &held = make(u"SHGame.MeleeAttackCache_WpnRecord"), &pool = *(in(info, u"MyEmitterPool") = &make(u"SHGame.SHEmitterPool")), &effect = make(u"Engine.ParticleSystemComponent");
+            in(held, u"m_WpnModel") = &effect, count(held, u"m_RefCount") = 1;
+            for (ScriptObject* one : { static_cast<ScriptObject*>(nullptr), &held, &make(u"SHGame.MeleeAttackCache_WpnRecord") })
+                put(blows, u"m_WpnRecords", one);
+            for (ScriptObject* by : { &held, &make(u"SHGame.MeleeAttackCache_WpnRecord"), static_cast<ScriptObject*>(nullptr) })
+            {
+                ScriptObject& one = make(u"SHGame.MeleeAttackCache_AnmRecord");
+                in(one, u"m_PawnMesh") = &effect, count(one, u"m_RefCount") = 1, in(one, u"m_WpnRecord") = by, put(blows, u"m_AnmRecords", &one);
+            }
+            in(effect, u"Template") = &make(u"Engine.ParticleSystem"), put(pool, u"PoolComponents", nullptr), put(pool, u"PoolComponents", &effect);
+
+            const Members to = Inside(machine, *game, u"m_ChapterTransitionData");
+            const auto comes = [&](const char16_t* where) {
+                to.Get<std::u16string>(u"m_Chapter") = u"TOWN", to.Get<ScriptObject*>(u"m_EntryLevel") = &between, to.Get<std::u16string>(u"m_EntryPackage") = u"Tunnel";
+                s.chapter.arrives = s.game_was_loaded = true, s.chapter_was_chosen = false, s.chapter.entry = 0;
+                ArriveInChapter(machine, s, where);
+            };
+            comes(u"Village");
+            Expect(s.game_was_loaded && !in(entry, u"LoadedLevel") && to.Get<ScriptObject*>(u"m_EntryLevel") == &between, "another chapter is not where they go");
+            comes(u"Town");
+            Expect(in(entry, u"LoadedLevel") == &between && yes(entry, u"bIsVisible") && yes(entry, u"bHasBeenAddedToWorld") && yes(entry, u"bShouldBeLoaded") && yes(entry, u"bShouldBeVisible"), "the level in between is a part of the world again");
+            Expect(in(its_graph, u"ParentSequence") == &lasting_graph && nth(lasting_graph, u"SequenceObjects", 0) == &its_graph && nth(lasting_graph, u"NestedSequences", 0) == &its_graph, "and its steps belong to those of the level that names it");
+            Expect(s.chapter.entry == 7 && s.chapter_was_chosen && !s.chapter.arrives && !s.game_was_loaded, "the step that leads here says where they come in");
+            Expect(to.Get<std::u16string>(u"m_Chapter").empty() && !to.Get<ScriptObject*>(u"m_EntryLevel") && to.Get<std::u16string>(u"m_EntryPackage").empty(), "the way is over");
+            Expect(list(blows, u"m_WpnRecords").count == 1 && nth(blows, u"m_WpnRecords", 0) == &held && list(blows, u"m_AnmRecords").count == 1, "what is known of old blows is forgotten");
+            Expect(list(pool, u"PoolComponents").count == 1 && !in(effect, u"Template"), "and effects that rest show nothing");
+
+            named(named_there, u"PackageName") = name(u"Bridge"), list(lasting_graph, u"SequenceObjects").count = list(lasting_graph, u"NestedSequences").count = 0;
+            comes(u"Town");
+            Expect(in(its_graph, u"ParentSequence") == &world_graph && nth(world_graph, u"NestedSequences", 0) == &its_graph && s.chapter.entry == 7, "or to the world's own");
+            s.levels.pop_back();
+            Expect(fails([&] { comes(u"Town"); }, "not in the world"), "a level that nobody knows");
+            in(chapter, u"LoadedLevel") = nullptr;
+        }
+
         // Another world
         void Loads()
         {
@@ -261,7 +322,7 @@ namespace
             world.UseSettings(nullptr);
         }
 
-        void Run() { Tells(), Prepares(), Changes(), Loads(); }
+        void Run() { Tells(), Prepares(), Changes(), Arrives(), Loads(); }
     };
 }
 

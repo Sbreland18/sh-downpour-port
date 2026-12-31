@@ -11,6 +11,7 @@
 #include "rain.h"
 #include "pickup_places.h"
 #include "pickups.h"
+#include "engine_turn.h"
 #include "map_changes.h"
 #include "map_marks.h"
 #include "mind_ends.h"
@@ -833,7 +834,7 @@ namespace Native
         RegisterMindEnds(machine, state);
         RegisterScreenClouds(machine, state);
         RegisterDataStores(machine);
-        RegisterWorldLoading(machine, state), RegisterGameBegins(machine, state), RegisterFragments(machine, state), RegisterMapChanges(machine, state);
+        RegisterWorldLoading(machine, state), RegisterGameBegins(machine, state), RegisterFragments(machine, state), RegisterMapChanges(machine, state), RegisterEngineTurn(machine, state);
         RegisterCrosshair(machine, state);
         RegisterInterfaceFilms(machine, state);
         RegisterInterfaceScreens(machine, state);
@@ -862,7 +863,8 @@ namespace Native
         if (!f)
             throw ScriptError("nobody hears what an object tells");
         const auto fill = [&](std::byte* values) {
-            if (!f->parameters.empty() && f->parameters[0]->type == kind)
+            const VariableType first = f->parameters.empty() ? VariableType::Byte : f->parameters[0]->type;
+            if (!f->parameters.empty() && (first == kind || (kind == VariableType::Object && first == VariableType::Component)))
                 *reinterpret_cast<std::remove_cvref_t<decltype(what)>*>(values + f->parameters[0]->offset) = what;
         };
         if (!f->IsNative())

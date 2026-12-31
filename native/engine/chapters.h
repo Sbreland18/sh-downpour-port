@@ -18,5 +18,6 @@ namespace Native
     // 82BFFCD0, after the game has heard of it (82B69460): the level in between belongs to the chapter's world, and the player comes in where they were to enter.
     void ArriveInChapter(ScriptMachine& m, EngineState& state, const std::u16string& chapter);
 
+    double ChapterClock(const EngineState& state); // the seconds that tell how long the way to a chapter takes
     bool WaitsForParts(ScriptMachine& m, EngineState& state); // 82C00768: whether a part of the world that belongs around the first player is not shown yet
 }

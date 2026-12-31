@@ -101,6 +101,7 @@ namespace Native
             for (ScriptObject* stage = FirstStage(m, mesh); stage; stage = StageBelow(m, *stage))
                 if (ScriptObject* const graph = m.Use(Field<ScriptObject*>(m, *stage, u"m_AnimGraph")))
                     StatesOf(m, *graph);
+            Inside(m, mesh, u"IgnoredActions").Get<int32_t>(u"HashSize") = 16; // function 720, 82BAD810 (LeavesToOthers)
             int32_t& stages = Field<int32_t>(m, mesh, u"StageNum");
             stages = 0;
             ScriptObject*& last = Field<ScriptObject*>(m, mesh, u"TerminalState");

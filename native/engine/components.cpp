@@ -1067,7 +1067,7 @@ namespace Native
             for (int32_t k = 0; k < Field<ScriptArray>(m, *other, u"Components").count; k++)
             {
                 ScriptObject* const c = listed(*other, u"Components", k);
-                if (!c || !Is(m, *c, u"Engine.PrimitiveComponent"))
+                if (!c || !Is(m, *c, u"Engine.MeshComponent")) // 823EC9E8
                     continue;
                 ScriptObject *const mesh = m.Use(Field<ScriptObject*>(m, actor, u"StaticMeshComponent")), *const lights = m.Use(Field<ScriptObject*>(m, actor, u"LightEnvironment"));
                 if (ScriptObject*& parent = Field<ScriptObject*>(m, *c, u"ShadowParent"); parent != mesh) // 8244BA60

@@ -134,4 +134,16 @@ namespace Native
 
     // 82343110; the four names that it compares first (Engine, Editor's place aside, Input, Game, UI) lead to texts of this form too.
     std::u16string SettingsFiles::FileFor(const std::u16string& config_name) { return u"..\\..\\SHGame\\Config\\Xe-SH" + config_name + u".ini"; }
+
+    const std::u16string* SettingsFiles::Setting(const std::u16string& config_name, const std::u16string& section, const std::u16string& key) const
+    {
+        const SettingsSection* const about = Find(FileFor(config_name), section);
+        return about ? about->Find(key) : nullptr;
+    }
+
+    bool SettingsFiles::IsOn(const std::u16string* setting)
+    {
+        const std::u16string text = setting ? Folded(*setting) : std::u16string();
+        return text == u"true" || text == u"yes" || text == u"on" || text == u"1";
+    }
 }

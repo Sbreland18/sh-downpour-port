@@ -16,6 +16,17 @@
 
 namespace Native
 {
+    float LightOf(uint8_t stored)
+    {
+        static const std::array<float, 256> kPowers = [] {
+            std::array<float, 256> all{};
+            for (size_t i = 0; i < all.size(); i++)
+                all[i] = float(std::pow(double(i) / 255.0, 2.2));
+            return all;
+        }();
+        return kPowers[stored];
+    }
+
     namespace
     {
         constexpr float kSmall = 1.0e-8f, kWhite = 3.544907808303833f; // twice the root of pi: what makes light from all around white
@@ -61,16 +72,10 @@ namespace Native
         }
 
         Colour ColourIn(const Members& of) { return { of.Get<float>(u"R"), of.Get<float>(u"G"), of.Get<float>(u"B"), of.Get<float>(u"A") }; }
-        // A stored colour as light: 256 numbers at 83736DD8, the power 2.2; how much covers is as it is.
+        // A stored colour as light; how much covers is as it is.
         Colour Bright(const Members& of)
         {
-            static const std::array<float, 256> kPowers = [] {
-                std::array<float, 256> all{};
-                for (size_t i = 0; i < all.size(); i++)
-                    all[i] = float(std::pow(double(i) / 255.0, 2.2));
-                return all;
-            }();
-            return { kPowers[of.Get<uint8_t>(u"R")], kPowers[of.Get<uint8_t>(u"G")], kPowers[of.Get<uint8_t>(u"B")], float(of.Get<uint8_t>(u"A")) * 0.003921569f };
+            return { LightOf(of.Get<uint8_t>(u"R")), LightOf(of.Get<uint8_t>(u"G")), LightOf(of.Get<uint8_t>(u"B")), float(of.Get<uint8_t>(u"A")) * 0.003921569f };
         }
         // 82301328: the other way, with the strength apart
         void Store(const Colour& light, const Members& colour, float& strength)

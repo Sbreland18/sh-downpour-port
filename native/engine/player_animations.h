@@ -12,5 +12,6 @@ namespace Native
     void HoldAnimations(ScriptMachine& m, EngineState& state, const std::u16string& item, uint8_t priority);
     void LetGoOfAnimations(ScriptMachine& m, EngineState& state, const std::u16string& item); // 82BF5C38
     void RenewAnimations(ScriptMachine& m, EngineState& state); // 82BF55A8: a new map. All is forgotten; what things need that name their set is held from now on
+    void TickAnimations(ScriptMachine& m, EngineState& state, float seconds); // 82BF5780: what nobody needs any more goes, and the next set is loaded
     void FindAnimations(ScriptMachine& m, EngineState& state); // 82BF5FA0: all that things wait for, now. Those that are not loaded still come later.
 }

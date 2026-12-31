@@ -288,7 +288,7 @@ namespace Native
             bool answer = false;
             Event(object, *f, [&](std::byte* block) {
                 size_t i = 0;
-                const auto set = [&]<typename V>(const V& value) {
+                [[maybe_unused]] const auto set = [&]<typename V>(const V& value) {
                     if (i >= f->parameters.size() || f->parameters[i]->element_size != sizeof(V))
                         throw ScriptError("an event with other parameters");
                     *reinterpret_cast<V*>(block + f->parameters[i++]->offset) = value;

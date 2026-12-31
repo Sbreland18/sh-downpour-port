@@ -31,12 +31,6 @@ namespace Native
     {
         ScriptObject& Needed(ScriptObject* o) { return o ? *o : throw ScriptError("a chapter needs something that is not there"); }
 
-        double Now(const EngineState& state) // 82FFDAE8, in seconds
-        {
-            using namespace std::chrono;
-            return state.chapter.clock ? state.chapter.clock() : duration<double>(steady_clock::now().time_since_epoch()).count();
-        }
-
         // 82C651F0: SHGameInfo.TownTravel for this chapter
         int32_t TownTravelOf(const std::u16string& chapter)
         {
@@ -128,7 +122,7 @@ namespace Native
             Field<uint8_t>(m, op, u"ChapterTravelState") = 1;
             state.chapter.entry = Inside(m, op, u"m_Data").Get<int32_t>(u"m_EntryID");
             state.chapter_was_chosen = true;
-            state.chapter.since = Now(state);
+            state.chapter.since = ChapterClock(state);
         }
 
         // 82BFF698: the game is told where it goes on
@@ -205,10 +199,10 @@ namespace Native
             float& saved = Field<float>(m, op, u"SaveFinished");
             if (saved == 0.0f)
             {
-                saved = float(Now(state));
+                saved = float(ChapterClock(state));
                 return true;
             }
-            if (Now(state) - double(saved) < 1.0)
+            if (ChapterClock(state) - double(saved) < 1.0)
                 return true;
             ScriptObject* const details = SavedAs(m, *manager, Field<std::u16string>(m, op, u"SaveName"));
             if (!details)
@@ -356,6 +350,12 @@ namespace Native
             WaitForLoading(state);
         tell(u"PostChapterLoad"), ArriveInChapter(m, state, chapter);
         return true;
+    }
+
+    double ChapterClock(const EngineState& state) // 82FFDAE8, in seconds
+    {
+        using namespace std::chrono;
+        return state.chapter.clock ? state.chapter.clock() : duration<double>(steady_clock::now().time_since_epoch()).count();
     }
 
     void ArriveInChapter(ScriptMachine& m, EngineState& state, const std::u16string& chapter)

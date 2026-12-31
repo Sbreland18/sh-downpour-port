@@ -40,6 +40,7 @@
 #include "level_files.h"
 #include "map_address.h"
 #include "map_changes.h"
+#include "engine_turn.h"
 #include "clearing.h"
 #include "world_loading.h"
 #include "level_streaming.h"
@@ -588,6 +589,32 @@ PPC_FUNC(sub_823788C8)
     else if (!g_only_ends)
         __imp__sub_823788C8(ctx, base);
 }
+// The engine's own turn without what it only begins (engine_turn_parity.inl)
+namespace
+{
+    std::vector<std::string>* g_turn = nullptr;
+}
+namespace
+{
+    bool g_finer_pictures = true; // whether it is compared which of the finer levels of pictures are to be read
+}
+#define NOTED_IN_A_TURN(ADDRESS, WHAT) \
+    extern "C" void __imp__sub_##ADDRESS(PPCContext& ctx, uint8_t* base); \
+    PPC_FUNC(sub_##ADDRESS) \
+    { \
+        if (g_turn) \
+            g_turn->push_back(WHAT); \
+        else \
+            __imp__sub_##ADDRESS(ctx, base); \
+    }
+NOTED_IN_A_TURN(8260B890, std::format("world {:a}", ctx.f1.f64))
+NOTED_IN_A_TURN(82317150, std::format("loads {:a}", ctx.f1.f64))
+NOTED_IN_A_TURN(8251F4C0, "draws")
+NOTED_IN_A_TURN(829D6D58, std::format("keys {:a}", ctx.f1.f64))
+NOTED_IN_A_TURN(829D6DC8, "still")
+NOTED_IN_A_TURN(82A095A0, std::format("films {:a}", ctx.f1.f64))
+NOTED_IN_A_TURN(82A08AD8, "ends the film")
+#undef NOTED_IN_A_TURN
 // What strikes the surface of water
 namespace
 {
@@ -941,7 +968,10 @@ namespace
                 for (uint32_t i = 0; i < rounds; i++)
                 {
                     g_runs++;
+                    if (name.starts_with("SHGame.GuiScenery")) // what is heard goes on while a book is shown
+                        HearAsOriginal(), m_engine.books.sounds.clear();
                     const int outcome = Try(f, *selves[i % selves.size()], name, uint32_t(i), why);
+                    m_engine.heard.clear();
                     good += outcome == 1;
                     if (outcome == 1)
                         for (size_t k = 0; k < m_reached.size(); k++)
@@ -1029,6 +1059,10 @@ namespace
                 RunWorldBegins(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "map-changes") && mine())
                 RunMapChanges(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "engine-turn") && mine())
+                RunEngineTurn(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "screen-pictures") && mine())
+                RunScreenPictures(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "clearing") && mine())
                 RunClearing(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "goodbyes") && mine())
@@ -6376,7 +6410,14 @@ namespace
                             const uint32_t list = Allocate(48), there = m_to_guest.at(part), bone = Pick(bones);
                             const Native::Vector place{ real(50), real(50), real(50) }, scale = maybe(3) ? Native::Vector{} : Native::Vector{ 1.0f + real(0.5f), 1.0f, 2.0f };
                             const Native::Rotator turned = turn();
-                            if (part != o)
+                            const std::function<bool(uint32_t)> holds = [&](uint32_t what) { // a ring of things that hang on each other never ends, in the original either
+                                const bool of_bones = m_to_native.contains(what) && m_program.IsA(m_to_native.at(what)->type->id, m_program.Find(u"Engine.SkeletalMeshComponent"));
+                                for (uint32_t k = 0; of_bones && k < Read32(what + 816); k++)
+                                    if (const uint32_t hung = Read32(Read32(what + 812) + 48 * k); hung == at || (hung && holds(hung)))
+                                        return true;
+                                return false;
+                            };
+                            if (part != o && !holds(there))
                                 changes.push_back([this, o, at, part, there, list, bone, place, scale, turned, name = bone_name(bone), name_there](bool is_native) {
                                     if (is_native)
                                     {
@@ -6999,6 +7040,8 @@ namespace
 #include "world_loading_parity.inl"
 #include "world_begins_parity.inl"
 #include "map_changes_parity.inl"
+#include "engine_turn_parity.inl"
+#include "screen_pictures_parity.inl"
 #include "clearing_parity.inl"
 #include "mind_parity.inl"
 
@@ -15801,6 +15844,8 @@ namespace
                         // Among which others a picture waits for its finer levels: when these are read is the renderer's.
                         if (path == u"Engine.Texture2D.StreamableTexturesLink" || path == u"Engine.Texture2D.StreamingIndex")
                             return;
+                        if (!g_finer_pictures && (path == u"Engine.Texture2D.RequestedMips" || path == u"Engine.Texture2D.PendingMipChangeRequestStatus"))
+                            return;
                         if (path == u"Engine.RB_BodyInstance.BodyData") // compared above
                             return;
                         if (path == u"Engine.PhysicsAssetInstance.CollisionDisableTable") // `apart` of the engine's state has this
@@ -15818,7 +15863,8 @@ namespace
                             }
                             i++;
                         }
-                        if (path == u"Engine.RB_ConstraintInstance.ConstraintData") // whether there is a joint
+                        // Whether there is a joint, or a spring and what holds it
+                        if (path == u"Engine.RB_ConstraintInstance.ConstraintData" || path == u"Engine.RB_BodyInstance.BoneSpring" || path == u"Engine.RB_BodyInstance.BoneSpringKinActor")
                         {
                             if ((Read32(m_to_guest.at(o) + Guest(v).offset) != 0) != (*reinterpret_cast<const uint32_t*>(o->data + v.offset) != 0))
                                 differ_at(Plain(o->path) + ": a joint on one side only");

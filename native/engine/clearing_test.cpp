@@ -3,6 +3,7 @@
 #include "things_people.h"
 
 #include "clearing.h"
+#include "pickups.h"
 #include "sequences.h"
 
 namespace
@@ -112,7 +113,92 @@ namespace
             Expect(!in(place, u"m_Pickup") && yes(lies, u"bDeleteMe"), "what lay in a place goes with it");
         }
 
-        void Run() { Finds(), Goes(), ComesBack(), SaysGoodbye(); }
+        // One of each kind that does something before it goes
+        void EachGoes()
+        {
+            Person& p = room();
+            EngineState& s = p.state;
+            const Around_ all = surroundings(p);
+            auto& actors = s.levels[0].actors;
+            const auto goes = [&](ScriptObject& one) { SayGoodbye(machine, s, { &one }); };
+            const auto holds = [&](ScriptObject& o, const char16_t* what, const ScriptObject& one) {
+                const ScriptArray& them = list(o, what);
+                return std::count(reinterpret_cast<ScriptObject**>(them.data), reinterpret_cast<ScriptObject**>(them.data) + them.count, &one) > 0;
+            };
+            const auto in_saves = [&](ScriptObject& one) {
+                for (int32_t i = 0; i < list(*all.saves, u"RegistredEntries").count; i++)
+                    if (at(*all.saves, u"RegistredEntries", i).Get<ScriptObject*>(u"Registrator") == &one)
+                        return true;
+                return false;
+            };
+            const auto saved = [&](ScriptObject& one, const char16_t* data) { RegisterInSaves(machine, *all.saves, &one, Native::Persons::ClassObject(machine, program.Find(data))); };
+
+            // Those who are saved, and can be used
+            for (const auto& [cls, data] : { std::pair{ u"SHGame.Door", u"SHGame.DoorSaveData" }, { u"SHGame.ActionPoint2", u"SHGame.ActionPoint2SaveData" }, { u"SHGame.SmashableActor", u"SHGame.SmashableActorSaveData" } })
+            {
+                ScriptObject& one = make(cls);
+                put(*all.lists, u"m_Interactions", &one), saved(one, data), goes(one);
+                Expect(!holds(*all.lists, u"m_Interactions", one) && !in_saves(one), "what can be used is no longer offered, and not saved");
+            }
+            for (const auto& [cls, data] : { std::pair{ u"SHGame.WalkieTalkieTarget", u"SHGame.EntityBaseSaveData" }, { u"SHGame.SHDamageVolume", u"SHGame.SHDamageVolumeSaveData" }, { u"SHGame.SeqAct_AIPawnFactory", u"SHGame.AIPawnFactorySaveData" } })
+            {
+                ScriptObject& one = make(cls);
+                saved(one, data), goes(one);
+                Expect(!in_saves(one), "nor is one that is only saved");
+            }
+            ScriptObject &trigger = make(u"SHGame.SHTrigger"), &pile = make(u"SHGame.SHPickupStack_Weapon"), &hidden = make(u"SHGame.HiddenSoundObject");
+            for (ScriptObject* const one : { &trigger, &pile })
+                put(*all.lists, u"m_Interactions", one), goes(*one);
+            Expect(holds(*all.lists, u"m_Interactions", trigger) && holds(*all.lists, u"m_Interactions", pile), "who offers nothing was never there");
+            more(*all.glows, u"m_Actors").Get<ScriptObject*>(u"m_Actor") = &pile;
+            yes(trigger, u"m_OfferUse") = yes(pile, u"m_Valid") = true, goes(trigger), goes(pile);
+            Expect(list(*all.lists, u"m_Interactions").count == 0 && list(*all.glows, u"m_Actors").count == 0, "who does leaves, and shines no more");
+            put(*all.lists, u"m_HiddenSounds", &hidden), goes(hidden);
+            Expect(holds(*all.lists, u"m_HiddenSounds", hidden), "a hidden sound that never began");
+            yes(hidden, u"m_Valid") = true, goes(hidden);
+            Expect(!holds(*all.lists, u"m_HiddenSounds", hidden), "and one that did");
+
+            // Lamps, shelters and what changes materials
+            ScriptObject &game = *(in(*p.info, u"Game") = &make(u"SHGame.SHGameInfo")), &effects = *(in(game, u"SHSpecialEffects") = &make(u"SHGame.SHSpecialEffectsManager")), &post = make(u"Engine.Actor");
+            actors = { p.info, &post };
+            for (const auto& [cls, their] : { std::pair{ u"SHGame.SHUVLightActor", u"UVLightActors" }, { u"SHGame.SHRainOcclusionActor", u"SHRainOcclusionActors" }, { u"SHGame.SHMaterialModifyingVolume", u"SHMaterialModifyingVolumes" } })
+            {
+                ScriptObject &one = make(cls), &stays = make(cls);
+                for (ScriptObject* const it : { static_cast<ScriptObject*>(nullptr), &one, &stays })
+                    put(effects, their, it);
+                in(one, u"Outer") = nullptr, goes(one);
+                Expect(holds(effects, their, one), "one that belongs to nothing says nothing");
+                in(one, u"Outer") = &post, goes(one);
+                Expect(list(effects, their).count == 1 && slot_of(effects, their, 0) == &stays, "the others stay");
+            }
+
+            // People, and those who throw pieces
+            ScriptObject &person = make(u"SHGame.SHPawn"), &action = make(u"OurGameFramework.ActorAction"), &bat = make(u"Engine.Actor");
+            actors.push_back(&bat), put(person, u"m_ActiveActions", &action), put(person, u"m_SpawnedBats", &bat), saved(person, u"SHGame.SHPawnSaveData"), goes(person);
+            Expect(count(action, u"m_Status") == 4 && yes(bat, u"bDeleteMe") && !list(person, u"m_ActiveActions").count && !list(person, u"m_SpawnedBats").count && !in_saves(person), "with somebody go their actions and their bats");
+
+            // What shines, once for the whole world
+            ScriptObject& ticker = make(u"SHGame.SHPostAsyncTicker");
+            yes(*all.glows, u"m_Initialized") = true, more(*all.glows, u"m_Actors"), Inside(machine, *all.glows, u"ObjectFlags").Get<uint32_t>(u"B") = 0x4001, goes(ticker);
+            Expect(!s.touched && !yes(*all.glows, u"m_Initialized") && !list(*all.glows, u"m_Actors").count && Inside(machine, *all.glows, u"ObjectFlags").Get<uint32_t>(u"B") == 1, "nothing shines any more");
+            goes(ticker);
+
+            // Files with lines
+            ScriptObject &reader = make(u"SHGame.LocalizationResourceReferencer"), &other = make(u"SHGame.LocalizationResourceReferencer"), &file = make(u"SHGame.FileWithLines"), &table = make(u"SHGame.LinesInGroups");
+            const auto wants = [&](ScriptObject& who, const char16_t* what) {
+                ScriptArray& names = list(who, u"mPackages");
+                InsertInArray(ElementOf(machine, who, u"mPackages"), names, names.count, 1), reinterpret_cast<std::u16string*>(names.data)[names.count - 1] = what;
+            };
+            wants(reader, u"Nowhere"), wants(reader, u"PRISON"), wants(other, u"prison");
+            s.texts.clear(), s.texts.emplace_back(u"Prison", &file), count(file, u"mRefCount") = 2, in(file, u"mLocalizationTable") = &table, yes(table, u"mGroupStringsInited") = true;
+            put(file, u"mLoadedPackages", &post), Inside(machine, file, u"ObjectFlags").Get<uint32_t>(u"B") = 0x4000;
+            goes(reader);
+            Expect(s.texts.size() == 1 && in(file, u"mLocalizationTable") == &table, "lines stay while somebody needs them");
+            goes(other);
+            Expect(s.texts.empty() && !in(file, u"mLocalizationTable") && !yes(table, u"mGroupStringsInited") && !list(file, u"mLoadedPackages").count && !Inside(machine, file, u"ObjectFlags").Get<uint32_t>(u"B"), "and go with the last who did");
+        }
+
+        void Run() { Finds(), Goes(), ComesBack(), SaysGoodbye(), EachGoes(); }
     };
 }
 

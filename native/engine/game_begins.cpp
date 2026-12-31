@@ -300,6 +300,7 @@ namespace Native
     {
         machine.Register(u"SHGame.SHSpecialEffectsManager.Init", [&state](NativeCall& call) { InitEffects(call.machine, state, *call.self); });
         machine.Register(u"SHGame.SHSpecialEffectsManager.GetOurPostProcessManager", [&state](NativeCall& call) { call.Return(PicturesOnScreen(call.machine, state)); }); // 82C4B528
+        machine.Register(u"OurEngine.OurPostProcessManager.Tick", [&state](NativeCall& call) { TickScreenPictures(call.machine, state, *call.self); });
         machine.Register(u"OurEngine.OurPostProcessManager.ResetManager", [](NativeCall& call) { ResetPictures(call.machine, *call.self), call.Return(false); });         // 82A11350
         machine.Register(u"SHGame.SHGameInfo.BuildUpPawnHitZonesData", [](NativeCall& call) { FindHitPlaces(call.machine, *call.self); });
         machine.Register(u"OurGameFramework.OurGameInfo.SetGameIsReadyToGo", [&state](NativeCall& call) { SetReady(call.machine, state, *call.self, call.Get<bool>(0)); });

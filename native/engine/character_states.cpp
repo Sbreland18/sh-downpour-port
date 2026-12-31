@@ -53,11 +53,12 @@ namespace Native
             return std::any_of(std::begin(all), std::end(all), [&](const char16_t* one) { return name == one; });
         }
 
-        // The title's meshes leave these to others, from when they begin (which those that others are copied from never do). 82BAD810
+        // The title's meshes leave these to others, from when their states begin, which those of weapons never do. 82BAD810 puts them into IgnoredActions;
+        // natively only the size of its table is noted (newcomers.cpp).
         bool LeavesToOthers(ScriptMachine& m, ScriptObject& mesh, ScriptObject& action)
         {
             constexpr const char16_t* kIgnored[] = { u"SHGame.PawnActionSetCamera", u"SHGame.PawnActionSpeech", u"SHGame.PawnActionSpecialEffect", u"SHGame.PawnActionAutohealSetting", u"SHGame.PawnActionSetGameSpeed" };
-            return !mesh.is_template && Is(m, mesh, u"SHGame.SHAnimSkelMeshComponent") && Among(ClassOf(m, action), kIgnored);
+            return Is(m, mesh, u"SHGame.SHAnimSkelMeshComponent") && Inside(m, mesh, u"IgnoredActions").Get<int32_t>(u"HashSize") > 0 && Among(ClassOf(m, action), kIgnored);
         }
 
         // Whether some state of a mesh can take on an action. 82A97730, 82BAD688

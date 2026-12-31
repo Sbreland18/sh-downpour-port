@@ -691,6 +691,8 @@ namespace Native
         ours(u"GetPlatform", [](NativeCall& call) { call.Return(std::u16string(u"Xenon")); }); // 82AB6EA0
 
         RegisterScreenSteps(machine), RegisterSignIn(machine, state);
+        machine.Register(u"OurEngine.OurEngineViewportClient.GetPostProcessManager", [](NativeCall& call) { call.Return(Field<ScriptObject*>(call.machine, *call.self, u"PostProcessManager")); }); // 82A07CE0
+        machine.Register(u"OurGameGFx.OurGFxGameViewportClient.GetGuiManager", [](NativeCall& call) { call.Return(Field<ScriptObject*>(call.machine, *call.self, u"GuiManager")); }); // 82B3C0E0
         machine.Register(u"OurGameGFx.OurGFxPlayerController.GetGuiManager", [](NativeCall& call) { call.Return(ScreensOf(call.machine, *call.self)); });
         machine.Register(u"OurGameGFx.OurGFxPlayerController.OpenGuiScreen", [&state](NativeCall& call) { // 82A381E8
             ScriptObject* const all = ScreensOf(call.machine, *call.self);

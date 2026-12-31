@@ -802,6 +802,12 @@ namespace
             Expect(gone && !in(mesh, u"PhysicsAssetInstance"), "they are made and taken away once");
             yes(mesh, u"bHasPhysicsAssetInstance") = false, machine.Tell(axe, u"EnablePhysAsset", true, true);
             Expect(solid().IsFree(id(0)) && solid().IsFree(id(1)) && solid().IsFast(id(0)), "free ones");
+            GiveBoneBodies(machine, state, mesh, false);
+            const ScriptFunction& enable = *machine.FindFunction(axe, name(u"EnablePhysAsset"));
+            std::vector<std::byte> block(enable.type->size);
+            block[size_t(enable.parameters[0]->offset)] = std::byte{ 1 };
+            machine.Call(axe, enable, block.data(), nullptr, 2);
+            Expect(solid().IsFree(id(0)) && solid().IsFast(id(0)), "also when nobody says whether they are free");
 
             // How they move
             const auto speed = [&](int32_t i) { return solid().VelocityOf(id(i)); };

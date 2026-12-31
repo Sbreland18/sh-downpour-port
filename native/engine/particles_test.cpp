@@ -131,7 +131,7 @@ namespace
         kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur"), kind("TypeDataBeam2", ""), kind("Velocity", "RawVector: StartVelocity RawFloat: StartVelocityRadial flag: bInWorldSpace bApplyOwnerScale");
         kind("VelocityInheritParent", "RawVector: Scale"), kind("VelocityOverLifetime", "RawVector: VelOverLife flag: Absolute bInWorldSpace bApplyOwnerScale"), kind("Unheard", "");
         With(m, build, words, "EmitterPool", actor, kPoolVariables,
-            { Task{ "GetPooledComponent", "one: EmitterTemplate flag: bAutoActivate", "one: ReturnValue" }, Task{ "ReturnToPool", "one: PSC", "" }, Task{ "ClearPoolComponents", "", "" }, Task{ "OnParticleSystemFinished", "one: PSC", "" } });
+            { Task{ "GetPooledComponent", "one: EmitterTemplate flag: bAutoActivate", "one: ReturnValue" }, Task{ "ReturnToPool", "one: PSC", "" }, Task{ "ClearPoolComponents", "", "" }, Task{ "OnParticleSystemFinished", "part: PSC", "" } });
         return m.Finish();
     }
     std::vector<uint8_t> Game()

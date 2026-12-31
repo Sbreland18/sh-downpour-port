@@ -45,6 +45,9 @@ namespace Native
         SettingsSection* Change(const std::u16string& file, const std::u16string& section);
         // The settings file that a class with `config(name)` uses: "..\..\SHGame\Config\Xe-SHEngine.ini" for Engine.
         static std::u16string FileFor(const std::u16string& config_name);
+        // One setting of the class's section there, or null, and whether it says yes (823070D0)
+        const std::u16string* Setting(const std::u16string& config_name, const std::u16string& section, const std::u16string& key) const;
+        static bool IsOn(const std::u16string* setting);
 
         struct File
         {

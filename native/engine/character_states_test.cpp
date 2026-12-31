@@ -245,6 +245,7 @@ namespace
                 tick(*p);
                 Expect(ask(*p, nothing) == ActionStatus::Taken && list(*p->mesh, u"ReportedActions").count == 0, "an action that no state knows stays as it is");
                 Expect(ask(*p, stop) == ActionStatus::Failed, "one that only others know has failed");
+                Inside(machine, *p->mesh, u"IgnoredActions").Get<int32_t>(u"HashSize") = 16;
                 Expect(ask(*p, speech) == ActionStatus::New, "speech is left to others");
                 count(*p->mesh, u"StageNum") = 3, ask(*p, stop);
                 const bool waits = status(stop) == ActionStatus::Taken && list(*p->mesh, u"ReportedActions").count == 1 && at(*p->mesh, u"ReportedActions", 0).Get<int32_t>(u"NCount") == 2 && at(*p->mesh, u"ReportedActions", 0).Get<ScriptObject*>(u"Action") == &stop;

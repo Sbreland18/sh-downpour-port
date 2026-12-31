@@ -1071,7 +1071,7 @@ namespace Native::Flash
 
     Item* Playback::Topmost(float x, float y, bool any)
     {
-        static const char16_t* const kHeard[] = { u"onPress", u"onRelease", u"onReleaseOutside", u"onRollOver", u"onRollOut", u"onDragOver", u"onDragOut" };
+        [[maybe_unused]] static const char16_t* const kHeard[] = { u"onPress", u"onRelease", u"onReleaseOutside", u"onRollOver", u"onRollOut", u"onDragOver", u"onDragOut" };
         constexpr uint32_t kHeardEvents = kPress | kRelease | kReleaseOutside | kRollOver | kRollOut | kDragOver | kDragOut;
         const auto inside = [&](const Item& item, const Placing& p) {
             const auto back = Inverse(p);

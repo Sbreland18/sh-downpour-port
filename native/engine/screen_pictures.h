@@ -17,6 +17,7 @@ namespace Native
     int32_t ShowPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, ScriptObject* chain, float seconds, bool own_effects, bool stays, int32_t priority);
     // Function 308, 82A10EA0: the one that level scripts show, in place of the one that they showed before.
     void SwapPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, ScriptObject& chain, float seconds);
+    void TickScreenPictures(ScriptMachine& m, EngineState& state, ScriptObject& pictures); // function 312, 82A126A8: in every frame
     void ResetPictures(ScriptMachine& m, ScriptObject& pictures); // function 316, 82A11350: none any more
     // Function 296, 82A0FAF0: no longer. Whether it was shown.
     bool EndPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, ScriptObject* chain);

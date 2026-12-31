@@ -292,6 +292,7 @@ namespace Native
             std::function<void()> halt, go_on;
             std::function<bool()> plays;
             std::function<void(bool)> under_menu; // the main menu lies over it, or does no more. 82A09170
+            std::function<void()> break_off;      // whatever plays ends now. Function 56, 82A08AD8
             std::function<void()> game_is_ready;  // it is no longer needed if it only waits for that. Function 120, 82A09C20
         } loading_films{};
         std::function<void()> give_achievements; // before the game is saved: the player gets those that they have earned meanwhile
@@ -442,6 +443,30 @@ namespace Native
             std::function<double()> clock{}; // the seconds that the computer counts; without it its own
             bool comes = false;             // the map that was read last named one. 837AB7BC
         } chapter{};
+        // What the engine does in each frame besides the world (engine_turn.h), and who does the rest of it
+        struct
+        {
+            std::function<void(float seconds)> world;                // for comparisons: has a turn in place of the world and of the interface's films
+            std::function<void(float seconds)> keys;                 // looks what has been pressed and moved, for player_keys.h. 829D6D58
+            std::function<void()> still;                             // controllers stop shaking, as the next frame may take long. 829D6DC8
+            std::function<void(float seconds, bool after)> services; // the platform's, before the world and after it. 8293B840
+            std::function<void(float seconds)> films;                // over the whole screen: they are drawn. 82A095A0
+            std::function<void()> draw;                              // the frame. 8251F4C0
+            std::function<bool()> window_is_open;                    // without it there is one
+            std::function<float()> work;                             // how many seconds the last frame took, without waiting for the screen
+            float least_rate = 30.0f;                                // Engine.Client.MinDesiredFrameRate
+            bool ends = false;                                       // the window is closed. 8379878C
+            int32_t saves_on_their_way = 0;                          // 837AB04C
+            float save_shows = 0.0f;                                 // seconds for which a loading film still says that the game is saved. 837AB7CC
+            std::pair<std::u16string, uint8_t> travels_later;        // where to when the game is saved, 837AB7C0
+            // When the game can begin after its levels were loaded
+            std::optional<bool> watches;     // whether anybody looks for that; the settings say so. 837D7764
+            float ready_in = 0.0f;           // 837CFC34
+            float stays_hidden = 0.0f;       // seconds until a level that is there and not shown is taken as it is. 837CFC30
+            float looks_in = 0.0f;           // 837CFC38
+            bool loaded_is_enough = false;   // 837CFC2C
+            int32_t last_level = 0;          // how far the level was that was looked at last. 837AAE54
+        } turn;
         // What the points of a mesh have for whoever it is of (socket_effects.h), by the SHGame.SocketDataInstanceComponent that holds it
         struct SocketEffect
         {

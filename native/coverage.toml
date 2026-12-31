@@ -4881,3 +4881,25 @@ test = "native_map_changes"
 functions = [
     "82B64B48", "82A62708", "82A625F8", "82A62578", "82BFF340", "82BFFCD0", "82C00730", "82B69460", "82BF55A8", "82BA1280", "82B0F318", "826F0AD0",
 ]
+
+[[subsystem]]
+name = "The engine's own turn in each frame"
+state = "verified"
+# The level that is asked for, what is loaded and waited for, the world's turn, films, chapters that come, and what friends are told. Not here:
+# joints that an editor moves (8257C510), and games on other computers.
+files = ["engine/engine_turn.cpp", "engine/map_changes.cpp", "engine/chapters.cpp", "engine/loading_screens.cpp", "engine/player_animations.cpp", "engine/interface_screens.cpp", "engine/books.cpp"]
+test = "native_engine_turn"
+functions = [
+    "82B64680", "825C64D0", "82A62190", "82B649F8", "825C4DF8", "82579BF8", "82697A10", "827C7918", "82698288", "825C1E40", "82B635B8", "82B6A1E8",
+    "82BF5780", "82BF56B8", "82BF67A0", "82BF67E8", "82BF6B70", "827C83D0", "82A0E810", "82AB8C00", "82AE0570", "82AE2F88", "8298BC48", "826BD510",
+    "8235B7C8", "82312300", "82B3C0E0", "8253C9D8", "82A07CE0", "82A055F8", "8275DF38", "82B9D840", "82764A08", "825BFFA8",
+]
+
+[[subsystem]]
+name = "The pictures over the screen, from turn to turn"
+state = "verified"
+# The one chain that is drawn, how the view looks between two settings, cameras with a look of their own, and pictures that come and go.
+# Not here: effects that draw into a picture, which no chain of the title has, and pictures for both eyes.
+files = ["engine/screen_pictures.cpp", "engine/light_environments.cpp"]
+test = "native_slides"
+functions = ["82A05D30", "82A126A8", "82A11508", "82A108A0", "82A12530", "82A0EE60", "82A0EC08", "82A10108", "82A10700", "82A12F00", "82A12F78", "82A12FF0", "82A14078", "8269D700"]

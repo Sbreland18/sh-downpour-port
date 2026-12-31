@@ -310,6 +310,9 @@ namespace
             Expect(Near(there, goal, 0.001f) && Near(looks, wanted, 0.001f) && Near(vector(mark, u"OriginalParentRelativeOrientationVec"), own_way, 0.001f), "and back");
             byte(mark, u"DecalTransform") = 0, Field<Rotator>(machine, post, u"Rotation") = { 1, 2, 3 }, SetMarkParent(machine, mark, to);
             Expect(vector(mark, u"Location") == vector(post, u"Location") && turned(mark).yaw == 2, "or be where they are");
+            vector(mark, u"ParentRelativeLocation") = { 0, 7, 0 }, Field<Rotator>(machine, mark, u"ParentRelativeOrientation") = {}, yes(mark, u"bHasBeenAttached") = false, SetMarkParent(machine, mark, to);
+            Expect(vector(mark, u"Location") == vector(post, u"Location") && vector(mark, u"OriginalParentRelativeLocation") == Vector{ 0, 7, 0 } && Near(vector(mark, u"OriginalParentRelativeOrientationVec"), { 1, 0, 0 }),
+                   "which notes the place that they were given all the same");
             in(mark, u"Owner") = nullptr;
             Expect(fails([&] { SetMarkParent(machine, mark, to); }, "with nobody"), "if there is an owner");
 

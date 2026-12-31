@@ -26,26 +26,27 @@ namespace Native
         }
     }
 
-    void ShowLoadingScreen(ScriptMachine& m, EngineState& state)
+    bool ShowLoadingScreen(ScriptMachine& m, EngineState& state)
     {
         const Members address = Inside(m, *state.engine, u"LastURL");
-        ShowLoadingScreen(m, state, address.Get<std::u16string>(u"Map"), OptionOf(address, u"chapter=").value_or(std::u16string()));
+        return ShowLoadingScreen(m, state, address.Get<std::u16string>(u"Map"), OptionOf(address, u"chapter=").value_or(std::u16string()));
     }
 
-    void ShowLoadingScreen(ScriptMachine& m, EngineState& state, const std::u16string& map, const std::u16string& chapter)
+    bool ShowLoadingScreen(ScriptMachine& m, EngineState& state, const std::u16string& map, const std::u16string& chapter)
     {
         const auto show = [&](const std::u16string& film) { return Quieten(m, state, state.loading_films.show && state.loading_films.show(film)); }; // 82A074C0
         if (!chapter.empty() && show(map + u"." + chapter))
-            return;
+            return true;
         if (show(map))
-            return;
+            return true;
         // 82579D78
         const SettingsFiles* const settings = m.World().Settings();
         const SettingsSection* const about = settings ? settings->Find(SettingsFiles::FileFor(u"Engine"), u"FullScreenMovie") : nullptr;
         if (!about)
-            return;
+            return false;
         if (const auto films = about->List(u"LoadMapMovies"); !films.empty())
-            show(*films[m.random.Next() % films.size()]);
+            return show(*films[m.random.Next() % films.size()]), true;
+        return false;
     }
 
     namespace

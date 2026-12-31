@@ -253,9 +253,9 @@ namespace Native
         ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, mark, u"Owner"));
         if (!Flag(m, mark, u"bHasBeenAttached"))
         {
-            if (from == kFromOwner)
+            if (from == kFromOwner || from == kWithOwner)
                 own = Field<Vector>(m, mark, u"ParentRelativeLocation"), way = Persons::Ahead(Field<Rotator>(m, mark, u"ParentRelativeOrientation"));
-            else if (from != kWithOwner)
+            else
             {
                 const auto a = parent.Inverse().m;
                 const auto x = [&](size_t i) { return MulAdd(a[0][i], at.x, MulAdd(a[2][i], at.z, a[1][i] * at.y)) + a[3][i]; };

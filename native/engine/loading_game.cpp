@@ -50,7 +50,7 @@ namespace Native
                 return;
             if (bool& shown = Field<bool>(m, manager, u"SaveIconIsShown"); !shown)
                 ShowSaving(m, state, true), shown = true;
-            Field<float>(m, manager, u"SaveIconShowTime") = 1.0f;
+            Field<float>(m, manager, u"SaveIconShowTime") = state.turn.save_shows = 1.0f;
             ForgetParts(m, state, manager, travel == kTownArrival);
         }
 

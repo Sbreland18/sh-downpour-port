@@ -15,6 +15,9 @@ namespace Native
 
     std::u16string PresentMap(ScriptMachine& m, const EngineState& state); // 82A624A8: the package of the lasting level that is played
 
+    void KeepAddress(const Members& place, const MapAddress& address); // 823B4878: in an Engine.Object.URL
+    MapAddress AddressIn(const Members& place);                        // and out of one
+
     // 825C4F50: these levels are to take the place of the present ones, and are read meanwhile. The first is the lasting one. What goes wrong is in the engine's
     // PendingMapChangeFailureDescription.
     bool PrepareMapChange(ScriptMachine& m, EngineState& state, const std::vector<ScriptName>& levels);

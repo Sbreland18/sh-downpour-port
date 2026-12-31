@@ -471,6 +471,6 @@ namespace Native
             const ScriptObject* const cls = call.Get<ScriptObject*>(0);
             FollowSockets(call.machine, state, *call.self, cls ? call.machine.Program().Path(cls->stored).c_str() : nullptr, call.Get<bool>(1));
         });
-        machine.Register(u"SHGame.SHInventory.EnablePhysAsset", [&state](NativeCall& call) { EnableBodies(call.machine, state, *call.self, call.Get<bool>(0), call.Get<bool>(1)); }); // 82B86758
+        machine.Register(u"SHGame.SHInventory.EnablePhysAsset", [&state](NativeCall& call) { EnableBodies(call.machine, state, *call.self, call.Get<bool>(0), call.Get(1, true)); }); // 82B86758
     }
 }
