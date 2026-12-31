@@ -360,7 +360,10 @@ namespace Native
     void ShowTask(ScriptMachine& m, ScriptObject& screen, ScriptName title, std::u16string picture, float seconds)
     {
         constexpr int32_t kTask = 2; // of the texts, the one about what there is to do
-        const Members one = InList(m, screen, u"PendingInfos", Field<ScriptArray>(m, screen, u"PendingInfos"), kTask);
+        const ScriptArray& all = Field<ScriptArray>(m, screen, u"PendingInfos");
+        if (all.count <= kTask)
+            throw ScriptError("a screen without a place for what there is to do");
+        const Members one = InList(m, screen, u"PendingInfos", all, kTask);
         std::replace(picture.begin(), picture.end(), u'.', u'/');
         one.Get<ScriptName>(u"TextID") = title;
         one.Get<std::u16string>(u"Image") = std::move(picture);

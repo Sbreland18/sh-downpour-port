@@ -275,6 +275,8 @@ int main()
         sound.Get<ScriptObject*>(u"Sound") = &cue, ResizeArray(ElementOf(machine, screen, u"PendingInfos"), list(screen, u"PendingInfos"), 1);
         Expect(refused([&] { ShowBriefText(machine, state, screen, name(u"Run"), 1); }, wrong), "a screen without a place for it");
         one_more(screen, u"PendingInfos");
+        Expect(refused([&] { ShowTask(machine, screen, name(u"Run"), u"", 1); }, wrong), "nor for what there is to do");
+        one_more(screen, u"PendingInfos");
 
         Expect(AddressOf(machine, nullptr).empty() && AddressOf(machine, &picture) == u"img://" + [&] { std::u16string p = PathOf(machine, &picture); for (char16_t& c : p) c = c == u'.' ? u'/' : c; return p; }(), "where a picture is");
         ScriptObject& movie = make(u"GFxUI.SwfMovie");
