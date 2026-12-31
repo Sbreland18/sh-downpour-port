@@ -1,18 +1,26 @@
 #pragma once
 // Draws the world of the native engine with the game's own shaders on the port's graphics layer.
 
+#include "drawn_marks.h"
 #include "drawn_meshes.h"
+#include "falling_light.h"
+#include "finish.h"
+#include "fog.h"
 #include "materials.h"
 #include "pictures.h"
 #include "rhi.h"
 #include "scene_shaders.h"
+#include "screen_steps.h"
 #include "vector_math.h"
 
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Native::Scene
@@ -28,11 +36,12 @@ namespace Native::Scene
     class SceneRenderer
     {
     public:
-        // `outside`: a part of a file with large pictures. `trouble` hears once of everything that cannot be drawn
-        SceneRenderer(Rhi::Device& device, ScriptMachine& m, ReadOutside outside, std::function<void(const std::string&)> trouble);
+        // `outside`: a part of a file with large pictures. `general`: the shaders that belong to no material. `trouble` hears once of everything that cannot be drawn
+        SceneRenderer(Rhi::Device& device, ScriptMachine& m, const EngineState& state, ReadOutside outside, ShaderCache general, std::function<void(const std::string&)> trouble);
         ~SceneRenderer();
 
-        bool Draw(const View& view, uint32_t width, uint32_t height); // into Picture()
+        // Into Picture(). `finish`: its last steps, in place of those that the player's chain of effects asks for
+        bool Draw(const View& view, uint32_t width, uint32_t height, const std::optional<Finish>& finish = {});
         Rhi::Texture* Picture() const { return m_picture.get(); }     // as a window shows it
         const std::string& Error() const { return m_error; }
 
@@ -51,14 +60,15 @@ namespace Native::Scene
         };
         struct Level
         {
-            DrawnLevel data; // without its corners
-            Stream places, along, away, colors;
+            DrawnLevel data;
+            Stream places, along, away, colors, bones, weights;
             std::vector<Stream> pictures;
             std::unique_ptr<Rhi::Buffer> order;
         };
         struct Mesh
         {
             std::vector<Level> levels;
+            std::vector<BoneAtom> to_bones; // DrawnMesh
             int32_t light_set = 0; // which of a corner's places are those on pictures of light
         };
         struct Lit // a component's own
@@ -72,22 +82,46 @@ namespace Native::Scene
             uint32_t index = 0, sampler = 0;
             bool cube = false;
         };
+        struct Mark // on one surface
+        {
+            std::vector<float> known; // what it was cut with
+            DrawnMark cut;
+            Mesh mesh;
+            Lit light;
+        };
         struct Piece // to be drawn
         {
             ScriptObject* component = nullptr;
             const Mesh* mesh = nullptr;
             const Lit* light = nullptr;
+            const FallingLight* falls = nullptr;
             size_t part = 0;
             const Material* material = nullptr;
             float distance = 0;
             bool behind = false; // its triangles from the other side
+            const DrawnMark* mark = nullptr;
+            float nearer = 0; // in the depth, which lets it win over what it lies on
+        };
+
+        // What a piece is drawn for: itself, with the light that comes with it, or to add one more light to it
+        struct Added
+        {
+            const std::array<Color, 7>* waves = nullptr;
+            const ShiningLight* light = nullptr;
+            explicit operator bool() const { return waves || light; }
         };
 
         Stream Make(const void* data, size_t bytes, uint32_t stride, Rhi::Format format, const char* name);
-        const Mesh* MeshOf(ScriptObject& mesh);
+        Stream Wide(const std::vector<std::array<uint8_t, 4>>& from, const char* name);
+        bool IsSeen(ScriptObject& component);
+        const Mesh* MeshOf(ScriptObject& mesh, bool with_bones);
+        void PutBones(const Piece& piece, const CompiledShader& shader, Constants& values);
         const Lit& LightOf(ScriptObject& component);
+        const Mark* MarkOn(ScriptObject& mark, ScriptObject& surface, const Mesh& mesh, const Lit& light);
+        std::vector<Piece> Marks(std::deque<FallingLight>& falling);
         const Loaded* PictureOf(ScriptObject* picture);
-        bool Piece_(const Piece& piece, const View& view, const Matrix& view_projection);
+        bool DrawFog(const Fog& fog, const View& view);
+        bool Piece_(const Piece& piece, const Added& added, const View& view, const Matrix& view_projection);
         void Trouble(const std::string& what);
 
         Rhi::Device& m_device;
@@ -97,22 +131,26 @@ namespace Native::Scene
         std::map<std::string, uint32_t> m_troubles;
         Materials m_materials;
         ShaderPairs m_shaders;
+        const EngineState& m_state;
+        FallingLights m_falling;
         std::unordered_map<const ScriptObject*, std::unique_ptr<Mesh>> m_meshes;
         std::unordered_map<const ScriptObject*, Lit> m_lights;
+        std::map<std::pair<const ScriptObject*, const ScriptObject*>, Mark> m_marks;
         std::unordered_map<const ScriptObject*, Loaded> m_pictures;
         struct Kind
         {
             const ShaderPair* pair;
             uint32_t formats;
             uint8_t blend, cull;
+            bool added;
             auto operator<=>(const Kind&) const = default;
         };
         std::map<Kind, std::unique_ptr<Rhi::Pipeline>> m_pipelines;
-        std::unique_ptr<Rhi::Texture> m_color, m_depth, m_picture;
+        std::unique_ptr<Rhi::Texture> m_color, m_depth, m_between, m_picture;
+        const Lit m_unlit;
         Loaded m_white, m_white_cube;
         Stream m_ones, m_nothing; // for what a mesh does not have
-        std::vector<uint8_t> m_whole, m_last;
-        std::unique_ptr<Rhi::Pipeline> m_last_pipeline;
+        ScreenSteps m_steps;
         std::string m_error;
         Count m_count;
         Matrix m_from_eye, m_back; // from the world to the eye; from the screen to the world

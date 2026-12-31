@@ -27,6 +27,7 @@ namespace Native
     void ContentRemoved(ScriptMachine& m, EngineState& state, ScriptObject& content);                                             // 348
     void ContentOpens(ScriptMachine& m, EngineState& state, ScriptObject& content);                                               // 352
 
+    bool IsTaskWanted(ScriptMachine& m, EngineState& state, const Members& task); // 82ACB9B8: whether an ObjectiveRecord is for how hard the player wants the game
     void OpenAtPage(ScriptMachine& m, EngineState& state, ScriptObject& content, int32_t page);                                   // 82AE9930
     void ChooseRecord(ScriptMachine& m, EngineState& state, ScriptObject& content, int32_t page);                                 // 82AE6978: one of those that are seen is the active one
     ScriptObject* MakePageFilm(ScriptMachine& m, EngineState& state, ScriptObject& content, int32_t place);                       // 82AE9780

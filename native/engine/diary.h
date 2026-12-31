@@ -13,6 +13,13 @@ namespace Native
     void AddNote(ScriptMachine& m, EngineState& state, ScriptObject& notes, ScriptName note, bool notify, bool open);                                                  // 82AC82B8
     void AddMystery(ScriptMachine& m, EngineState& state, ScriptObject& mysteries, ScriptObject* film, const ScriptArray& tags, bool notify, bool open); // 82AD3950
 
+    // What there is to do (SHGame.Objectives), each told by an SHGame.SHObjective: functions 360, 364 and 368. Only those that belong to how hard the
+    // player wants the game are told of; the others are kept as well.
+    void AddObjective(ScriptMachine& m, EngineState& state, ScriptObject& tasks, ScriptObject* objective, bool notify, bool open);                    // 82AC9F48
+    void RemoveObjective(ScriptMachine& m, EngineState& state, ScriptObject& tasks, ScriptObject* objective, bool notify);                            // 82ACA0A8
+    void SetObjectiveState(ScriptMachine& m, EngineState& state, ScriptObject& tasks, ScriptObject* objective, uint8_t to, bool notify, bool open); // 82ACA228
+    void RegisterDiary(ScriptMachine& machine, EngineState& state);
+
     // SeqAct_AddTip, _AddMystery, _AddNote, _InsertMapToDiary, _SetDiaryEnabled and _Subtitle, by the original's function
     bool ActivateDiaryStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function);
 }

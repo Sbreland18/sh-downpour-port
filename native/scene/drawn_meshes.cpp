@@ -1,8 +1,11 @@
 #include "drawn_meshes.h"
 
 #include "file_reader.h"
+#include "poses.h"
 #include "text.h"
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace Native::Scene
@@ -126,6 +129,142 @@ namespace Native::Scene
             return level;
         }
 
+        struct Group // 8272AA00
+        {
+            uint32_t first = 0, corners = 0;
+            std::vector<uint16_t> bones;
+        };
+        std::vector<DrawnPart> Sections(FileReader& in) // 8272ACA8
+        {
+            std::vector<DrawnPart> parts;
+            for (uint32_t left = in.Count(11); left-- > 0;)
+            {
+                DrawnPart& part = parts.emplace_back();
+                part.number = in.U16(), part.group = in.U16();
+                part.first = in.U32(), part.triangles = in.U16();
+                in.Skip(1); // in which order its triangles are
+            }
+            return parts;
+        }
+        std::vector<Group> Groups(FileReader& in) // 8272AAC8
+        {
+            std::vector<Group> groups;
+            for (uint32_t left = in.Count(28); left-- > 0;)
+            {
+                Group& group = groups.emplace_back();
+                group.first = in.U32();
+                in.SkipList(61), in.SkipList(68); // corners as they were made
+                for (uint32_t n = in.Count(2); n-- > 0;)
+                    group.bones.push_back(in.U16());
+                const uint32_t by_one = in.U32(), by_more = in.U32();
+                group.corners = by_one + by_more;
+                in.Skip(4); // how many bones move a corner at most
+            }
+            return groups;
+        }
+
+        // Three parts of a direction in 11, 11 and 10 bits, each from -1 to 1
+        Vector Packed(uint32_t bits)
+        {
+            const auto part = [&](int from, int size) {
+                const int32_t value = int32_t(bits << (32 - from - size)) >> (32 - size);
+                return std::max(float(value) / float((1 << (size - 1)) - 1), -1.0f);
+            };
+            return { part(0, 11), part(11, 11), part(22, 10) };
+        }
+
+        DrawnLevel SkinLevel(FileReader& in, bool with_colors) // 82719CD8
+        {
+            DrawnLevel level;
+            level.parts = Sections(in);
+            uint32_t count = 0;
+            ByteReader order = in.Values(2, count);
+            for (uint32_t i = 0; i < count; i++)
+                level.order.push_back(order.U16());
+            in.SkipList(2); // the bones of the parts that are left
+            const std::vector<Group> groups = Groups(in);
+            in.Skip(4);
+            level.corners = in.U32();
+            in.Bytes(); // the bones
+            in.SkipBulk();
+            level.picture_sets = in.U32();
+
+            // 827184A0
+            in.Skip(4);
+            const bool exact = in.U32() != 0, packed = in.U32() != 0;
+            const Vector size = in.Place(), start = in.Place();
+            if (packed)
+                level.size = size, level.start = start;
+            if (level.picture_sets == 0 || level.picture_sets > 4)
+                throw FormatError("a mesh with bones and too many pictures");
+            uint32_t stored = 0;
+            ByteReader values = in.Values(16 + (packed ? 4 : 12) + level.picture_sets * (exact ? 8 : 4), stored);
+            if (stored != level.corners)
+                throw FormatError("a mesh whose number of corners is not one");
+            const auto real = [&] { return std::bit_cast<float>(values.U32()); };
+            for (uint32_t i = 0; i < stored; i++)
+            {
+                for (auto* const list : { &level.along, &level.away, &level.bones, &level.weights })
+                    list->push_back(LowestFirst(values));
+                if (packed)
+                    level.places.push_back(Packed(values.U32()));
+                else
+                {
+                    const float x = real(), y = real(), z = real();
+                    level.places.push_back({ x, y, z });
+                }
+                for (uint32_t set = 0; set < level.picture_sets; set++)
+                {
+                    std::array<float, 2>& place = level.picture_places.emplace_back();
+                    for (float& x : place)
+                        x = exact ? real() : SmallNumber(values.U16());
+                }
+            }
+            if (with_colors)
+            {
+                ByteReader colors = in.Values(4, stored);
+                for (uint32_t i = 0; i < stored; i++)
+                    level.colors.push_back(Color(colors));
+                if (stored != 0 && stored != level.corners)
+                    throw FormatError("colors of corners that a mesh does not have");
+            }
+            for (uint32_t weights = in.Count(18); weights-- > 0;) // 8272A6F8: other weights, for meshes that come together
+            {
+                in.SkipList(8);
+                for (uint32_t pairs = in.Count(12); pairs-- > 0;)
+                    in.Skip(8), in.SkipList(2);
+                Sections(in), Groups(in), in.Bytes(), in.Skip(1);
+            }
+
+            for (const Group& group : groups)
+            {
+                if (group.first > level.corners || group.corners > level.corners - group.first)
+                    throw FormatError("a group of bones with corners that its mesh does not have");
+                for (uint32_t i = group.first; i < group.first + group.corners; i++)
+                {
+                    for (size_t k = 0; k < 4; k++)
+                    {
+                        if (level.weights[i][k] != 0 && level.bones[i][k] >= group.bones.size())
+                            throw FormatError("a corner that a bone of another group moves");
+                    }
+                }
+                level.groups.push_back(group.bones);
+            }
+            for (DrawnPart& part : level.parts)
+            {
+                if (part.group >= groups.size() || part.first > count || part.triangles > (count - part.first) / 3)
+                    throw FormatError("a part of a mesh with triangles that it does not have");
+                const Group& group = groups[part.group];
+                for (uint32_t i = part.first; i < part.first + part.triangles * 3; i++)
+                {
+                    if (level.order[i] < group.first || level.order[i] - group.first >= group.corners)
+                        throw FormatError("a triangle with a corner that its part does not have");
+                }
+                part.lowest = group.first, part.highest = group.first + group.corners - 1;
+            }
+            return level;
+        }
+
         const PackageExport* EntryOf(ScriptMachine& m, const ScriptObject& object)
         {
             return object.stored ? &m.Program().PackageAt(object.stored.package).Exports()[size_t(object.stored.object) - 1] : nullptr;
@@ -197,6 +336,47 @@ namespace Native::Scene
         in.Skip(4);                          // the version
         for (uint32_t left = in.Count(1); left-- > 0;)
             drawn.levels.push_back(Level(in));
+        return drawn;
+    }
+
+    DrawnMesh ReadDrawnSkin(ScriptMachine& m, ScriptObject& mesh)
+    {
+        DrawnMesh drawn;
+        const PackageExport* const entry = EntryOf(m, mesh);
+        if (!entry)
+            throw FormatError("a mesh that is in no package");
+        const std::span<const uint8_t> data = m.Program().PackageAt(mesh.stored.package).Data(*entry);
+        if (mesh.engine_data > data.size())
+            throw FormatError("a mesh whose file is shorter than what it has read");
+        FileReader in(m, mesh.stored.package, data, data.size() - mesh.engine_data);
+        drawn.middle = in.Place(), drawn.half = in.Place(), drawn.radius = in.Real();
+        std::vector<ScriptObject*> materials(in.Count(4));
+        for (ScriptObject*& one : materials)
+            one = in.Object();
+        in.Skip(12 + 12);  // where it stands in its component
+        std::vector<BoneAtom> bones;
+        for (uint32_t left = in.Count(52); left-- > 0;) // 8272A7F0
+        {
+            in.Skip(12);
+            BoneAtom rest;
+            rest.turn = OfLengthOne(in.Turn()), rest.place = in.Place();
+            in.Skip(4);
+            const uint32_t carrier = in.U32();
+            in.Skip(4);
+            if (!bones.empty() && carrier >= bones.size())
+                throw FormatError("a bone before the one that carries it");
+            bones.push_back(bones.empty() ? rest : Carried(bones[carrier], rest));
+            const Quaternion back{ -bones.back().turn.x, -bones.back().turn.y, -bones.back().turn.z, bones.back().turn.w };
+            const Vector& place = bones.back().place;
+            drawn.to_bones.push_back({ back, Turned(back, Vector{ -place.x, -place.y, -place.z }), 1 });
+        }
+        in.Skip(4);
+        for (uint32_t left = in.Count(4); left-- > 0;)
+        {
+            drawn.levels.push_back(SkinLevel(in, Field<bool>(m, mesh, u"bHasVertexColors")));
+            for (DrawnPart& part : drawn.levels.back().parts)
+                part.material = size_t(part.number) < materials.size() ? materials[size_t(part.number)] : nullptr;
+        }
         return drawn;
     }
 

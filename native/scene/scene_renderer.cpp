@@ -1,6 +1,7 @@
 #include "scene_renderer.h"
 
 #include "engine.h"
+#include "poses.h"
 #include "sequences.h"
 #include "value_lines.h"
 
@@ -18,40 +19,10 @@ namespace Native::Scene
     namespace
     {
         constexpr Rhi::Format kColor = Rhi::Format::R16G16B16A16_FLOAT, kDepth = Rhi::Format::D32_FLOAT_S8;
-        constexpr char kWholeVertex[] = R"HLSL(
-struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
-V main(uint id : SV_VertexID)
-{
-    V o;
-    o.uv = float2((id << 1) & 2, id & 2);
-    o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
-    return o;
-}
-)HLSL";
-        // Until the game's own picture effects are there
-        constexpr char kLastPixel[] = R"HLSL(
-struct V { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
-cbuffer Constants : register(b2, space4) { uint g_Texture; };
-Texture2D<float4> g_Textures[] : register(t0, space0);
-float4 main(V i) : SV_Target
-{
-    return float4(pow(saturate(g_Textures[g_Texture].Load(int3(i.pos.xy, 0)).rgb), 1 / 2.2), 1);
-}
-)HLSL";
 
-        struct Shared // xenos_shader_common.h
-        {
-            uint32_t flat[16] = {}, deep[16] = {}, cube[16] = {}, samplers[16] = {};
-            uint32_t booleans = 0, swapped = 0;
-            float half_pixel[2] = {};
-            float alpha_threshold = 0;
-            uint32_t choices = 0, w_format = 4, alpha_test = 7;
-            float scale[4] = { 1, 1, 1, 1 }, offset[4] = {};
-            uint32_t loops[32] = {}, switches[8] = {};
-            uint32_t more_flat[16] = {}, more_deep[16] = {}, more_cube[16] = {}, more_samplers[16] = {};
-            uint32_t pull[32] = {}, indexing[4] = {};
-        };
-        static_assert(sizeof(Shared) == 55 * 16);
+        constexpr float kNear = 10, kLess = 0.999f; // 1 - the original's Z_PRECISION
+        // How the shaders get the distance back from the depth. The original keeps 1 - the depth and tells them other numbers, for the same distance.
+        constexpr Color kDepthRange{ 1, -1 / kNear, -kNear * kLess, 1 - kLess };
 
         // From the world to the eye, and to the screen: without z of the far end
         std::pair<Matrix, Matrix> Look(const View& view, float width, float height)
@@ -61,7 +32,6 @@ float4 main(V i) : SV_Target
             const Matrix turn = Matrix::FromRotationAndOrigin(view.turn, {}).Transposed();
             Matrix axes;
             axes.m = { { { 0, 0, 1, 0 }, { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 0, 1 } } };
-            constexpr float kNear = 10, kLess = 0.99999f;
             const float slope = std::tan(view.width_angle * std::numbers::pi_v<float> / 360);
             Matrix lens;
             lens.m = { { { 1 / slope, 0, 0, 0 }, { 0, width / height / slope, 0, 0 }, { 0, 0, kLess, 1 }, { 0, 0, -kNear * kLess, 0 } } };
@@ -69,21 +39,17 @@ float4 main(V i) : SV_Target
             return { from_eye, from_eye * lens };
         }
 
-        Rhi::AddressMode Repeat(uint8_t way) { return way == 1 ? Rhi::AddressMode::Clamp : way == 2 ? Rhi::AddressMode::Mirror : Rhi::AddressMode::Wrap; }
-
-        struct Constants
+        bool Unlit(ScriptMachine& m, const Material& material)
         {
-            std::array<Color, 256> values{};
-            void Put(const ShaderPlace* place, const void* from, size_t bytes)
-            {
-                if (place && place->first < sizeof(values))
-                    std::memcpy(reinterpret_cast<std::byte*>(values.data()) + place->first, from, std::min({ bytes, size_t(place->count), sizeof(values) - place->first }));
-            }
-        };
+            constexpr uint8_t kUnlit = 2; // MLM_Unlit
+            return material.base && Field<uint8_t>(m, *material.base, u"LightingModel") == kUnlit;
+        }
+
+        Rhi::AddressMode Repeat(uint8_t way) { return way == 1 ? Rhi::AddressMode::Clamp : way == 2 ? Rhi::AddressMode::Mirror : Rhi::AddressMode::Wrap; }
     }
 
-    SceneRenderer::SceneRenderer(Rhi::Device& device, ScriptMachine& m, ReadOutside outside, std::function<void(const std::string&)> trouble)
-        : m_device(device), m_machine(m), m_outside(std::move(outside)), m_trouble(std::move(trouble)), m_materials(m), m_shaders(device)
+    SceneRenderer::SceneRenderer(Rhi::Device& device, ScriptMachine& m, const EngineState& state, ReadOutside outside, ShaderCache general, std::function<void(const std::string&)> trouble)
+        : m_device(device), m_machine(m), m_outside(std::move(outside)), m_trouble(std::move(trouble)), m_materials(m), m_shaders(device), m_state(state), m_falling(m, state), m_steps(device, std::move(general))
     {
         const uint32_t white = 0xFFFFFFFF;
         Rhi::TextureDesc desc;
@@ -120,28 +86,30 @@ float4 main(V i) : SV_Target
         return made;
     }
 
-    const SceneRenderer::Mesh* SceneRenderer::MeshOf(ScriptObject& object)
+    // The shaders want 0 to 255 for a part of a direction, as the console's chip gives it.
+    SceneRenderer::Stream SceneRenderer::Wide(const std::vector<std::array<uint8_t, 4>>& from, const char* name)
+    {
+        std::vector<Color> to;
+        for (const auto& one : from)
+            to.push_back({ float(one[0]), float(one[1]), float(one[2]), float(one[3]) });
+        return Make(to.data(), to.size() * 16, 16, Rhi::Format::R32G32B32A32_FLOAT, name);
+    }
+
+    const SceneRenderer::Mesh* SceneRenderer::MeshOf(ScriptObject& object, bool with_bones)
     {
         const auto [it, is_new] = m_meshes.try_emplace(&object);
         if (!is_new)
             return it->second.get();
         try
         {
-            DrawnMesh read = ReadDrawnMesh(m_machine, object);
+            DrawnMesh read = with_bones ? ReadDrawnSkin(m_machine, object) : ReadDrawnMesh(m_machine, object);
             auto mesh = std::make_unique<Mesh>();
-            mesh->light_set = read.light_set;
+            mesh->light_set = read.light_set, mesh->to_bones = std::move(read.to_bones);
             for (DrawnLevel& data : read.levels)
             {
                 Level& level = mesh->levels.emplace_back();
                 level.places = Make(data.places.data(), data.places.size() * 12, 12, Rhi::Format::R32G32B32_FLOAT, "Places");
-                // The shaders want 0 to 255 for a part of a direction, as the console's chip gives it.
-                const auto wide = [&](const std::vector<std::array<uint8_t, 4>>& from, const char* name) {
-                    std::vector<Color> to;
-                    for (const auto& one : from)
-                        to.push_back({ float(one[0]), float(one[1]), float(one[2]), float(one[3]) });
-                    return Make(to.data(), to.size() * 16, 16, Rhi::Format::R32G32B32A32_FLOAT, name);
-                };
-                level.along = wide(data.along, "Along"), level.away = wide(data.away, "Away");
+                level.along = Wide(data.along, "Along"), level.away = Wide(data.away, "Away");
                 for (uint32_t set = 0; set < data.picture_sets; set++)
                 {
                     std::vector<std::array<float, 2>> one;
@@ -149,10 +117,12 @@ float4 main(V i) : SV_Target
                         one.push_back(data.picture_places[i]);
                     level.pictures.push_back(Make(one.data(), one.size() * 8, 8, Rhi::Format::R32G32_FLOAT, "Places on pictures"));
                 }
+                if (!data.bones.empty())
+                    level.bones = Wide(data.bones, "Bones"), level.weights = Make(data.weights.data(), data.weights.size() * 4, 4, Rhi::Format::R8G8B8A8_UNORM, "Weights");
                 if (!data.colors.empty())
                     level.colors = Make(data.colors.data(), data.colors.size() * 4, 4, Rhi::Format::R8G8B8A8_UNORM, "Colors");
                 level.order = Make(data.order.data(), data.order.size() * 2, 2, Rhi::Format::R16_UINT, "Triangles").buffer;
-                data.places = {}, data.along = {}, data.away = {}, data.picture_places = {}, data.colors = {};
+                data.colors = {}, data.bones = {}, data.weights = {}; // the rest is for marks on it
                 level.data = std::move(data);
             }
             it->second = std::move(mesh);
@@ -187,6 +157,112 @@ float4 main(V i) : SV_Target
         return light;
     }
 
+    const SceneRenderer::Mark* SceneRenderer::MarkOn(ScriptObject& object, ScriptObject& surface, const Mesh& mesh, const Lit& light)
+    {
+        ScriptMachine& m = m_machine;
+        std::vector<float> now;
+        const auto know = [&](const auto& what) {
+            std::array<float, sizeof(what) / sizeof(float)> all;
+            std::memcpy(all.data(), &what, sizeof(all));
+            now.insert(now.end(), all.begin(), all.end());
+        };
+        know(Field<Matrix>(m, surface, u"LocalToWorld"));
+        for (const char16_t* const name : { u"HitLocation", u"HitTangent", u"HitBinormal", u"HitNormal" })
+            know(Field<Vector>(m, object, name));
+        for (const char16_t* const name : { u"Width", u"Height", u"TileX", u"TileY", u"OffsetX", u"OffsetY", u"NearPlane", u"FarPlane", u"BackfaceAngle" })
+            know(Field<float>(m, object, name));
+        Mark& mark = m_marks[{ &object, &surface }];
+        if (mark.known == now)
+            return &mark;
+        mark = {};
+        const DrawnLevel& data = mesh.levels[0].data;
+        try
+        {
+            mark.cut = CutMark(m, m_state, object, surface, data, mesh.light_set, light.levels.empty() ? StoredLight::None : light.levels[0].light.kind);
+        }
+        catch (const ScriptError& e)
+        {
+            Trouble(PlainText(object.path) + ": " + e.what());
+        }
+        mark.known = std::move(now);
+        const std::vector<MarkCorner>& corners = mark.cut.corners;
+        if (corners.empty())
+            return &mark;
+        Level& level = mark.mesh.levels.emplace_back();
+        std::vector<Vector> places;
+        std::vector<std::array<uint8_t, 4>> along, away;
+        std::vector<std::array<float, 2>> on_light;
+        for (const MarkCorner& one : corners)
+            places.push_back(one.place), along.push_back(data.along[one.of]), away.push_back(data.away[one.of]), on_light.push_back(one.place_of_light);
+        level.places = Make(places.data(), places.size() * 12, 12, Rhi::Format::R32G32B32_FLOAT, "Places of a mark");
+        level.along = Wide(along, "Along a mark"), level.away = Wide(away, "Away from a mark");
+        level.pictures.push_back(Make(on_light.data(), on_light.size() * 8, 8, Rhi::Format::R32G32_FLOAT, "Places on pictures of a mark"));
+        level.order = Make(mark.cut.order.data(), mark.cut.order.size() * 2, 2, Rhi::Format::R16_UINT, "Triangles of a mark").buffer;
+        DrawnPart& part = level.data.parts.emplace_back();
+        part.triangles = uint32_t(mark.cut.order.size() / 3), part.highest = uint32_t(corners.size()) - 1;
+        if (!light.levels.empty())
+        {
+            const ComponentLevel& its = light.levels[0];
+            ComponentLevel& own = mark.light.levels.emplace_back();
+            own.light = its.light, own.light.with_direction.clear(), own.light.plain.clear();
+            for (const MarkCorner& one : corners)
+            {
+                if (one.of < its.light.with_direction.size())
+                    own.light.with_direction.push_back(its.light.with_direction[one.of]);
+            }
+            const auto& both = own.light.with_direction;
+            mark.light.first.push_back(both.empty() ? Stream{} : Make(both.data(), both.size() * 8, 8, Rhi::Format::R8G8B8A8_UNORM, "Light on corners of a mark"));
+        }
+        return &mark;
+    }
+
+    std::vector<SceneRenderer::Piece> SceneRenderer::Marks(std::deque<FallingLight>& falling)
+    {
+        ScriptMachine& m = m_machine;
+        std::vector<Piece> all;
+        std::vector<std::pair<int32_t, size_t>> order;
+        for (const auto& [on, marks] : m_state.marks_on)
+        {
+            ScriptObject& surface = const_cast<ScriptObject&>(*on);
+            for (ScriptObject* const object : marks)
+            {
+                if (!Field<bool>(m, *object, u"bAttached") || Field<bool>(m, *object, u"HiddenGame") || !IsSeen(surface))
+                    continue;
+                if (!Is(m, surface, u"Engine.StaticMeshComponent"))
+                {
+                    Trouble(PlainText(object->path) + ": a mark on something else than a mesh without bones");
+                    continue;
+                }
+                ScriptObject* const worn = m.Use(Field<ScriptObject*>(m, surface, u"StaticMesh"));
+                const Mesh* const mesh = worn ? MeshOf(*worn, false) : nullptr;
+                if (!mesh || mesh->levels.empty())
+                    continue;
+                const Mark& mark = *MarkOn(*object, surface, *mesh, LightOf(surface));
+                if (mark.mesh.levels.empty())
+                    continue;
+                const bool stored = !mark.light.levels.empty() && mark.light.levels[0].light.kind != StoredLight::None;
+                Piece piece{ &surface, &mark.mesh, &mark.light, &falling.emplace_back(m_falling.On(surface, stored)), 0, &m_materials.Of(m.Use(Field<ScriptObject*>(m, *object, u"DecalMaterial"))) };
+                piece.mark = &mark.cut, piece.nearer = Field<float>(m, *object, u"DepthBias");
+                all.push_back(piece);
+                order.push_back({ Field<int32_t>(m, *object, u"SortOrder"), order.size() });
+            }
+        }
+        std::ranges::sort(order);
+        std::vector<Piece> sorted;
+        for (const auto& [number, at] : order)
+            sorted.push_back(all[at]);
+        return sorted;
+    }
+
+    bool SceneRenderer::IsSeen(ScriptObject& c)
+    {
+        ScriptMachine& m = m_machine;
+        if (!Field<bool>(m, c, u"bAttached") || Field<bool>(m, c, u"HiddenGame"))
+            return false;
+        ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, c, u"Owner"));
+        return !owner || !Field<bool>(m, *owner, u"bHidden") || Field<bool>(m, c, u"bIgnoreOwnerHidden");
+    }
+
     const SceneRenderer::Loaded* SceneRenderer::PictureOf(ScriptObject* picture)
     {
         picture = m_machine.Use(picture);
@@ -216,6 +292,14 @@ float4 main(V i) : SV_Target
                         throw FormatError("a side of it is missing");
                     faces.push_back(read(*one));
                 }
+            }
+            else if (known && Is(m_machine, *picture, u"Engine.TextureRenderTarget2D")) // painted while the game runs, which nothing here does yet: how it begins
+            {
+                const Color begins = Field<Color>(m_machine, *picture, u"ClearColor");
+                PictureData& one = faces.emplace_back();
+                one.kind = PictureData::Rgba, one.width = one.height = 1;
+                for (const float part : begins)
+                    one.bytes.push_back(uint8_t(std::clamp(part, 0.0f, 1.0f) * 255 + 0.5f));
             }
             else if (!known || Is(m_machine, *picture, u"Engine.Texture2D"))
                 faces.push_back(read(*picture));
@@ -256,18 +340,63 @@ float4 main(V i) : SV_Target
         return loaded.texture ? &loaded : nullptr;
     }
 
-    bool SceneRenderer::Piece_(const Piece& piece, const View& view, const Matrix& view_projection)
+    // 823F1CD0: how the bones of a part have moved since the mesh was made. 8272E7F0 works it out
+    void SceneRenderer::PutBones(const Piece& piece, const CompiledShader& shader, Constants& values)
+    {
+        ScriptMachine& m = m_machine;
+        ScriptObject& c = *piece.component;
+        const Mesh& mesh = *piece.mesh;
+        const DrawnLevel& level = mesh.levels[0].data;
+        const std::vector<uint16_t>& group = level.groups[level.parts[piece.part].group];
+        const ScriptArray& others = Field<ScriptArray>(m, c, u"ParentBoneMap");
+        ScriptObject* const parent = size_t(others.count) == mesh.to_bones.size() ? m.Use(Field<ScriptObject*>(m, c, u"ParentAnimComponent")) : nullptr;
+        ScriptObject& posed = parent ? *parent : c;
+        const ScriptArray& pose = Field<ScriptArray>(m, posed, u"SpaceBases");
+        std::vector<Color> rows;
+        for (const uint16_t bone : group)
+        {
+            const int32_t at = bone >= mesh.to_bones.size() ? -1 : parent ? reinterpret_cast<const int32_t*>(others.data)[bone] : bone;
+            BoneAtom moved;
+            if (at >= 0 && at < pose.count)
+            {
+                const Members one = InList(m, posed, u"SpaceBases", pose, at);
+                moved = Carried({ one.Get<Quaternion>(u"Rotation"), one.Get<Vector>(u"Translation"), one.Get<float>(u"Scale") }, mesh.to_bones[bone]);
+            }
+            const Matrix all = ToMatrix(moved.turn, moved.place, moved.scale);
+            for (size_t i = 0; i < 3; i++)
+                rows.push_back({ all.m[0][i], all.m[1][i], all.m[2][i], all.m[3][i] });
+        }
+        values.Put(shader.FindForShape("BoneMatrices"), rows.data(), rows.size() * sizeof(Color));
+        const float most = 4;
+        values.Put(shader.FindForShape("MaxBoneInfluences"), &most, sizeof(most));
+        values.Put(shader.FindForShape("MeshOrigin"), &level.start, sizeof(Vector));
+        values.Put(shader.FindForShape("MeshExtension"), &level.size, sizeof(Vector));
+    }
+
+    bool SceneRenderer::Piece_(const Piece& piece, const Added& added, const View& view, const Matrix& view_projection)
     {
         ScriptMachine& m = m_machine;
         const Material& material = *piece.material;
         const Level& level = piece.mesh->levels[0];
         const DrawnPart& part = level.data.parts[piece.part];
-        const StoredLight* const light = !piece.light->levels.empty() ? &piece.light->levels[0].light : nullptr;
+        const StoredLight* const light = !piece.light->levels.empty() && !(piece.mark && Unlit(m, material)) ? &piece.light->levels[0].light : nullptr;
         const StoredLight::Kind kind = light ? light->kind : StoredLight::None;
         const std::string policy = kind == StoredLight::Pictures ? "FDirectionalLightMapTexturePolicy" : kind == StoredLight::OnCorners ? "FDirectionalVertexLightMapPolicy" : "FNoLightMapPolicy";
-        const std::string corner_kind = "TBasePassVertexShader" + policy + "FNoDensityPolicy", pixel_kind = "TBasePassPixelShader" + policy + "NoSkyLight";
-        const Material::Found corners = material.Find(corner_kind, "FLocalVertexFactory");
-        Material::Found pixels = material.Find(pixel_kind, "FLocalVertexFactory");
+        std::string corner_kind = "TBasePassVertexShader" + policy + "FNoDensityPolicy", pixel_kind = "TBasePassPixelShader" + policy + "NoSkyLight";
+        const char* const shape = piece.mark ? "FLocalDecalVertexFactory" : piece.mesh->to_bones.empty() ? "FLocalVertexFactory" : "FGPUSkinVertexFactory";
+        const FallingLight* const falls = kind == StoredLight::None && !added && !Unlit(m, material) ? piece.falls : nullptr;
+        if (added)
+        {
+            const std::string its = std::string(added.waves ? "FSphericalHarmonicLightPolicy" : added.light->Policy()) + "FNoStaticShadowingPolicy";
+            corner_kind = "TLightVertexShader" + its, pixel_kind = "TLightPixelShader" + its;
+        }
+        else if (falls && (falls->directional || falls->sky))
+        {
+            const std::string its = falls->directional ? "FDirectionalLightLightMapPolicy" : "FNoLightMapPolicy";
+            corner_kind = "TBasePassVertexShader" + its + "FNoDensityPolicy", pixel_kind = "TBasePassPixelShader" + its + (falls->sky ? "SkyLight" : "NoSkyLight");
+        }
+        const Material::Found corners = material.Find(corner_kind, shape);
+        Material::Found pixels = material.Find(pixel_kind, shape);
         if (!pixels.shader)
             pixels = material.Find(pixel_kind, {});
         if (!corners.shader || !pixels.shader)
@@ -293,6 +422,8 @@ float4 main(V i) : SV_Target
             switch (input.what)
             {
             case CornerValue::Place: from = &level.places; break;
+            case CornerValue::BlendIndices: from = level.bones.buffer ? &level.bones : &m_nothing; break;
+            case CornerValue::BlendWeight: from = level.weights.buffer ? &level.weights : &m_nothing; break;
             case CornerValue::Tangent: from = &level.along; break;
             case CornerValue::Normal: from = &level.away; break;
             case CornerValue::Color:
@@ -314,7 +445,7 @@ float4 main(V i) : SV_Target
             streams.push_back(from);
         }
         const bool turned = Field<float>(m, *piece.component, u"LocalToWorldDeterminant") < 0;
-        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend), uint8_t(material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1) };
+        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend), uint8_t(material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1), bool(added) };
         std::unique_ptr<Rhi::Pipeline>& pipeline = m_pipelines[how];
         if (!pipeline)
         {
@@ -322,10 +453,12 @@ float4 main(V i) : SV_Target
             desc.vertex_shader = &pair.corners, desc.pixel_shader = &pair.pixels, desc.elements = elements;
             desc.color_format = kColor, desc.depth_format = kDepth;
             desc.cull = how.cull == 0 ? Rhi::CullMode::None : how.cull == 1 ? Rhi::CullMode::Front : Rhi::CullMode::Back; // the outside of a triangle is where its corners go the other way round
-            desc.depth_test = !material.through, desc.depth_func = Rhi::CompareFunc::LessEqual, desc.depth_write = material.blend <= Material::Masked;
+            desc.depth_test = !material.through, desc.depth_func = Rhi::CompareFunc::LessEqual, desc.depth_write = material.blend <= Material::Masked && !added;
             const auto blend = [&](Rhi::BlendFactor src, Rhi::BlendFactor dst) { desc.blend = true, desc.src = src, desc.dst = dst, desc.src_alpha = Rhi::BlendFactor::Zero, desc.dst_alpha = Rhi::BlendFactor::One; };
             using enum Rhi::BlendFactor;
-            switch (material.blend)
+            if (added)
+                blend(One, One);
+            else switch (material.blend)
             {
             case Material::Solid:
             case Material::Masked: break;
@@ -343,13 +476,18 @@ float4 main(V i) : SV_Target
         }
 
         const Matrix& world = Field<Matrix>(m, *piece.component, u"LocalToWorld");
-        const Matrix inverse = world.Inverse();
+        Matrix inverse = world.Inverse();
+        if (!piece.mesh->to_bones.empty())
+            inverse.m[0][3] = turned ? -1.0f : 1.0f; // 823F1E70
         Constants corner_values, pixel_values;
         const auto fixed = [](Constants& to, const ShaderCode& code) {
             for (const ShaderCode::Fixed& one : code.fixed)
                 to.values[one.place] = one.value;
         };
-        std::memcpy(&corner_values.values[kCornerViewProjection], &view_projection, sizeof(Matrix));
+        Matrix on_screen = view_projection;
+        for (auto& row : on_screen.m)
+            row[2] += piece.nearer * row[3];
+        std::memcpy(&corner_values.values[kCornerViewProjection], &on_screen, sizeof(Matrix));
         corner_values.values[kCornerEye] = { view.eye.x, view.eye.y, view.eye.z, 1 };
         fixed(corner_values, pair.corner_code);
         const float eye[4] = { view.eye.x, view.eye.y, view.eye.z, 1 };
@@ -358,6 +496,27 @@ float4 main(V i) : SV_Target
         corner_values.Put(c.FindForShape("LocalToWorld"), &world, sizeof(world));
         corner_values.Put(c.FindForShape("WorldToLocal"), &inverse, sizeof(inverse));
         corner_values.Put(c.FindForShape("LocalToWorldRotDeterminantFlip"), sign, sizeof(sign));
+        if (!piece.mesh->to_bones.empty())
+            PutBones(piece, c, corner_values);
+        if (piece.mark) // 823FD0F8
+        {
+            const DrawnMark& mark = *piece.mark;
+            corner_values.Put(c.FindForShape("DecalMatrix"), &mark.onto, sizeof(mark.onto));
+            corner_values.Put(c.FindForShape("DecalLocation"), &mark.place, sizeof(mark.place));
+            corner_values.Put(c.FindForShape("DecalOffset"), &mark.offset, sizeof(mark.offset));
+            corner_values.Put(c.FindForShape("DecalLocalBinormal"), &mark.up, sizeof(mark.up));
+            corner_values.Put(c.FindForShape("DecalLocalTangent"), &mark.across, sizeof(mark.across));
+            corner_values.Put(c.FindForShape("DecalLocalNormal"), &mark.away, sizeof(mark.away));
+            corner_values.Put(c.FindForShape("DecalBlendInterval"), &mark.slopes, sizeof(mark.slopes));
+        }
+        if (added.light || (falls && falls->directional))
+        {
+            const ShiningLight& shines = added.light ? *added.light : *falls->directional;
+            const auto [name, value] = shines.Where();
+            corner_values.Put(c.Find(name), &value, sizeof(value));
+            const Color way{ -shines.axis.x, -shines.axis.y, -shines.axis.z, 1 }; // 82483230
+            corner_values.Put(c.Find("LightDirectionAndbDirectional"), &way, sizeof(way));
+        }
         const float far_away[4] = { FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX };
         corner_values.Put(c.Find("FogExtinctionDistance"), far_away, sizeof(far_away)); // no fog
         if (light)
@@ -390,6 +549,7 @@ float4 main(V i) : SV_Target
 
         pixel_values.values[kPixelColorScale] = { 1, 1, 1, 1 };
         pixel_values.values[kPixelScreenPlace] = { 0.5f, -0.5f, 0.5f, 0.5f };
+        pixel_values.values[kPixelDepthRange] = kDepthRange;
         fixed(pixel_values, pair.pixel_code);
         const CompiledShader& p = *pixels.shader;
         const auto number = [&](const char* name, float value) { pixel_values.Put(p.Find(name), &value, sizeof(value)); };
@@ -397,10 +557,25 @@ float4 main(V i) : SV_Target
         pixel_values.Put(p.Find("WorldToViewMatrix"), &m_from_eye, sizeof(m_from_eye));
         pixel_values.Put(p.Find("InvViewProjectionMatrix"), &m_back, sizeof(m_back));
         number("TwoSidedSign", piece.behind ? -1.0f : 1.0f);
-        number("DecalFarPlaneDistance", 65536); // it is no decal
+        number("DecalFarPlaneDistance", piece.mark ? piece.mark->far_side : 65536);
         number("OcclusionPercentage", 1);
         number("DeviceAspectRatio", float(m_color->Height()) / float(m_color->Width()));
         number("MatInverseGamma", 1);
+        if (added.waves)
+            pixel_values.Put(p.Find("WorldIncidentLighting"), added.waves, sizeof(*added.waves)); // 82473778
+        if (added.light || (falls && falls->directional)) // 82481F18
+        {
+            const ShiningLight& shines = added.light ? *added.light : *falls->directional;
+            const Color angles{ shines.edge, shines.inside, 0, 0 };
+            pixel_values.Put(p.Find("LightColorAndFalloffExponent"), &shines.color, sizeof(shines.color));
+            pixel_values.Put(p.Find("SpotDirection"), &shines.axis, sizeof(shines.axis));
+            pixel_values.Put(p.Find("SpotAngles"), &angles, sizeof(angles));
+        }
+        if (falls && falls->sky)
+        {
+            pixel_values.Put(p.Find("UpperSkyColor"), &(*falls->sky)[0], sizeof(Color));
+            pixel_values.Put(p.Find("LowerSkyColor"), &(*falls->sky)[1], sizeof(Color));
+        }
         const float size[4] = { float(m_color->Width()), float(m_color->Height()), float(m_color->Width()), float(m_color->Height()) }, no_light[4] = { 0, 0, 0, 1 };
         pixel_values.Put(p.Find("BackBufferResolution"), size, sizeof(size));
         pixel_values.Put(p.Find("AmbientColorAndSkyFactor"), no_light, sizeof(no_light));
@@ -442,7 +617,26 @@ float4 main(V i) : SV_Target
         return true;
     }
 
-    bool SceneRenderer::Draw(const View& view, uint32_t width, uint32_t height)
+    bool SceneRenderer::DrawFog(const Fog& fog, const View& view)
+    {
+        if (fog.Count() == 0)
+            return true;
+        ScreenStep* const step = m_steps.Of(fog.CornerKind(), fog.PixelKind(), m_error, kColor, ScreenSteps::Mix::WeighedByAlpha);
+        if (!step)
+            return false;
+        const float slope = std::tan(view.width_angle * std::numbers::pi_v<float> / 360), upwards = slope * float(m_color->Height()) / float(m_color->Width());
+        const Matrix axes = Matrix::FromRotationAndOrigin(view.turn, {});
+        const auto way = [&](size_t axis, float length) { return Color{ axes.m[axis][0] * length, axes.m[axis][1] * length, axes.m[axis][2] * length, 0 }; };
+        Constants corners, values;
+        values.values[kPixelDepthRange] = kDepthRange;
+        fog.Fill(*step->corners, corners, *step->pixels, values, { way(1, slope), way(2, upwards), way(0, 1) });
+        m_device.PushMarker("Fog");
+        m_steps.Draw(*step, { { "SceneDepthTexture", m_depth.get() } }, *m_color, corners, values, false);
+        m_device.PopMarker();
+        return true;
+    }
+
+    bool SceneRenderer::Draw(const View& view, uint32_t width, uint32_t height, const std::optional<Finish>& finish)
     {
         ScriptMachine& m = m_machine;
         if (!m_color || m_color->Width() != width || m_color->Height() != height)
@@ -451,34 +645,35 @@ float4 main(V i) : SV_Target
             desc.width = width, desc.height = height, desc.render_target = true, desc.format = kColor, desc.name = "Scene";
             m_color = m_device.CreateTexture(desc);
             desc.format = Rhi::Format::R8G8B8A8_UNORM, desc.name = "Picture of the scene";
-            m_picture = m_device.CreateTexture(desc);
+            m_picture = m_device.CreateTexture(desc), m_between = m_device.CreateTexture(desc);
             desc.render_target = false, desc.depth_stencil = true, desc.format = kDepth, desc.name = "Depth of the scene";
             m_depth = m_device.CreateTexture(desc);
-            if (!m_color || !m_picture || !m_depth)
+            if (!m_color || !m_picture || !m_between || !m_depth)
                 return m_error = "no memory for the picture", false;
         }
         m_count = {};
         const auto [from_eye, view_projection] = Look(view, float(width), float(height));
         m_from_eye = from_eye, m_back = view_projection.Inverse();
+        m_falling.Begin();
+        std::deque<FallingLight> falling;
         std::vector<Piece> solid, clear;
         const auto look = [&](ScriptObject& c) {
-            if (c.type && c.data && Is(m, c, u"SHGame.SHSpecialEffects"))
+            if (Is(m, c, u"SHGame.SHSpecialEffects"))
             {
                 const ScriptArray& all = Field<ScriptArray>(m, c, u"GlobalParameterValues");
                 for (int32_t i = 0; i < all.count && i < 3; i++)
                     m_of_level[size_t(i)] = InList(m, c, u"GlobalParameterValues", all, i).Get<Color>(u"Data");
             }
-            if (!c.type || !c.data || !Is(m, c, u"Engine.StaticMeshComponent") || !Field<bool>(m, c, u"bAttached") || Field<bool>(m, c, u"HiddenGame"))
+            const bool with_bones = Is(m, c, u"Engine.SkeletalMeshComponent");
+            if ((!with_bones && !Is(m, c, u"Engine.StaticMeshComponent")) || (with_bones && Field<int32_t>(m, c, u"bHideSkin")) || !IsSeen(c))
                 return;
-            ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, c, u"Owner"));
-            if (owner && Field<bool>(m, *owner, u"bHidden") && !Field<bool>(m, c, u"bIgnoreOwnerHidden"))
-                return;
-            ScriptObject* const object = Field<ScriptObject*>(m, c, u"StaticMesh");
-            const Mesh* const mesh = object ? MeshOf(*object) : nullptr;
+            ScriptObject* const object = m.Use(Field<ScriptObject*>(m, c, with_bones ? u"SkeletalMesh" : u"StaticMesh"));
+            const Mesh* const mesh = object ? MeshOf(*object, with_bones) : nullptr;
             if (!mesh || mesh->levels.empty())
                 return;
             m_count.components++;
-            const Lit& light = LightOf(c);
+            const Lit& light = with_bones ? m_unlit : LightOf(c);
+            const FallingLight& falls = falling.emplace_back(m_falling.On(c, !light.levels.empty() && light.levels[0].light.kind != StoredLight::None));
             const ScriptArray& own = Field<ScriptArray>(m, c, u"Materials");
             const std::vector<DrawnPart>& parts = mesh->levels[0].data.parts;
             const Vector& middle = Inside(m, c, u"Bounds").Get<Vector>(u"Origin");
@@ -492,49 +687,61 @@ float4 main(V i) : SV_Target
                 for (const bool behind : { true, false })
                 {
                     if (!behind || (material.two_sided && material.apart))
-                        (material.blend <= Material::Masked ? solid : clear).push_back({ &c, mesh, &light, i, &material, distance, behind });
+                        (material.blend <= Material::Masked ? solid : clear).push_back({ &c, mesh, &light, &falls, i, &material, distance, behind });
                 }
             }
         };
+        std::vector<ScriptObject*> there;
         for (const std::deque<ScriptObject>* const all : { &m.World().Objects(), &m.World().Made() })
         {
             for (const ScriptObject& c : *all)
-                look(const_cast<ScriptObject&>(c));
+            {
+                if (c.type && c.data)
+                    there.push_back(const_cast<ScriptObject*>(&c));
+            }
         }
+        for (ScriptObject* const c : there) // this can bring new objects, which is why the list is made first
+            look(*c);
         std::ranges::stable_sort(clear, std::greater{}, &Piece::distance);
 
         m_device.PushMarker("Scene");
         const float black[4] = {};
         m_device.ClearTexture(*m_color, black);
         m_device.ClearDepth(*m_depth, 1, 0);
-        m_device.SetRenderTarget(*m_color, m_depth.get());
-        m_device.SetViewport(0, 0, float(width), float(height));
-        m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
-        for (const std::vector<Piece>* const list : { &solid, &clear })
+        const auto draw = [&](const std::vector<Piece>& list) {
+            m_device.SetRenderTarget(*m_color, m_depth.get());
+            m_device.SetViewport(0, 0, float(width), float(height));
+            m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
+            for (const Piece& piece : list)
+                m_count.left_out += !Piece_(piece, {}, view, view_projection);
+        };
+        // Marks that cover what is under them go with the meshes, as the original draws them; the others wait for the lights.
+        std::vector<Piece> marks = Marks(falling);
+        const auto covering = std::ranges::stable_partition(marks, [](const Piece& piece) { return piece.material->blend > Material::Masked; });
+        draw(solid);
+        m_device.PushMarker("Marks");
+        draw({ covering.begin(), covering.end() });
+        m_device.PopMarker();
+        marks.erase(covering.begin(), covering.end());
+        m_device.PushMarker("Lights");
+        for (const Piece& piece : solid)
         {
-            for (const Piece& piece : *list)
-                m_count.left_out += !Piece_(piece, view, view_projection);
+            if (Unlit(m, *piece.material))
+                continue;
+            if (piece.falls->waves)
+                m_count.left_out += !Piece_(piece, { &*piece.falls->waves, nullptr }, view, view_projection);
+            for (const ShiningLight& one : piece.falls->more)
+                m_count.left_out += !Piece_(piece, { nullptr, &one }, view, view_projection);
         }
+        m_device.PopMarker();
+        m_device.PushMarker("Marks you can see through");
+        draw(marks);
+        m_device.PopMarker();
+        if (!DrawFog(FogOf(m, view.eye), view))
+            return m_device.PopMarker(), false;
+        draw(clear);
         m_device.PopMarker();
 
-        if (!m_last_pipeline)
-        {
-            if (!m_device.CompileShader(kWholeVertex, false, m_whole, m_error) || !m_device.CompileShader(kLastPixel, true, m_last, m_error))
-                return false;
-            Rhi::PipelineDesc desc;
-            desc.vertex_shader = &m_whole, desc.pixel_shader = &m_last;
-            m_last_pipeline = m_device.CreatePipeline(desc);
-            if (!m_last_pipeline)
-                return m_error = "no pipeline for the last step", false;
-        }
-        m_device.PushMarker("To the window");
-        const uint32_t from[4] = { m_device.TextureIndex(*m_color, {}) };
-        m_device.SetRenderTarget(*m_picture);
-        m_device.SetPipeline(*m_last_pipeline);
-        for (const Rhi::ConstantBlock block : { Rhi::ConstantBlock::Vertex, Rhi::ConstantBlock::Pixel, Rhi::ConstantBlock::Shared })
-            m_device.SetConstants(block, from, sizeof(from));
-        m_device.Draw(3);
-        m_device.PopMarker();
-        return true;
+        return DrawFinish(m_device, m_steps, *m_color, *m_between, *m_picture, finish ? *finish : FinishOf(m, [this](const std::string& what) { Trouble(what); }), m_error);
     }
 }

@@ -196,6 +196,8 @@ namespace Native
         // computer, and what is inside such an object does not come either.
         bool Comes(DefinitionId stored) const;
         ScriptObject* Refer(DefinitionId stored, std::u16string path);
+        ScriptObject* Refer(DefinitionId stored, std::u16string path, const std::u16string& kind);
+        std::u16string Key(const std::u16string& path, const std::u16string& kind) const;
         void HasCome(DefinitionId stored); // a package has it that was not there when something referred to it before
         ScriptName Name(uint32_t package, PackageName name);
         // What a new value of the structure starts with; null if that is all zero.
@@ -204,6 +206,7 @@ namespace Native
     private:
         ScriptObject* Make(std::deque<ScriptObject>& where, DefinitionId cls, ScriptObject* outer, ScriptName name, uint64_t flags, const ScriptObject* object_template);
         void UseOwnComponents(ScriptObject& object);
+        ScriptObject* OwnOfOuter(const ScriptObject& object, ScriptObject& of_template);
         bool IsInDefaults(uint32_t package, ObjectReference object) const;
         static void Free(ScriptObject& object);
         uint64_t FlagsOf(const ScriptObject& object);

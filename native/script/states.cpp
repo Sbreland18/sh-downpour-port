@@ -480,8 +480,6 @@ namespace Native
             throw ScriptError("no event " + std::string(name.begin(), name.end()));
         if (!Wants(object, *f, event))
             return;
-        if (f->IsNative())
-            throw NotWritten("an event that is the engine's own: " + std::string(name.begin(), name.end()));
         if (f->parameters.size() != (parameter ? 1u : 0u) || (f->result != nullptr) != (answer != nullptr) || (answer && f->result->type != VariableType::Bool))
             throw ScriptError("an event with other parameters");
         std::vector<ScriptNode> arguments(parameter ? 2 : 1);

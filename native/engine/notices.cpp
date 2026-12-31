@@ -357,6 +357,17 @@ namespace Native
         Field<bool>(m, screen, u"bIsDirty") = true;
     }
 
+    void ShowTask(ScriptMachine& m, ScriptObject& screen, ScriptName title, std::u16string picture, float seconds)
+    {
+        constexpr int32_t kTask = 2; // of the texts, the one about what there is to do
+        const Members one = InList(m, screen, u"PendingInfos", Field<ScriptArray>(m, screen, u"PendingInfos"), kTask);
+        std::replace(picture.begin(), picture.end(), u'.', u'/');
+        one.Get<ScriptName>(u"TextID") = title;
+        one.Get<std::u16string>(u"Image") = std::move(picture);
+        one.Get<float>(u"Duration") = one.Get<float>(u"DisplayedFor") = seconds;
+        one.Get<bool>(u"bIsDirty") = Field<bool>(m, screen, u"bIsDirty") = true;
+    }
+
     // 82AE2420
     void ShowSubtitle(ScriptMachine& m, EngineState& state, ScriptObject& screen, ScriptName line, float seconds, float from)
     {

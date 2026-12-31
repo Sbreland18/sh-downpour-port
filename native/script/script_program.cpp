@@ -62,8 +62,13 @@ namespace Native
         }
         for (size_t i = 0; i < package.Exports().size(); i++)
         {
-            if (const auto [known, added] = m_by_path.emplace(Folded(FullPath(name, package, ObjectReference(i + 1))), DefinitionId{ index, ObjectReference(i + 1) }); !added && known->second.package == index)
+            const DefinitionId id{ index, ObjectReference(i + 1) };
+            const auto [known, added] = m_by_path.emplace(Folded(FullPath(name, package, id.object)), id);
+            if (!added && known->second.package == index)
                 m_shared.insert(known->first);
+            const auto kind = [&](DefinitionId one) { return Folded(one.package == index ? package.ClassName(package.Exports()[size_t(one.object) - 1]) : Kind(one)); };
+            if (!added && kind(id) != kind(known->second))
+                m_namesakes.emplace(std::pair(known->first, kind(id)), id);
             m_by_name.emplace(Folded(package.Text(package.Exports()[i].name)), DefinitionId{ index, ObjectReference(i + 1) });
         }
         m_definitions.merge(definitions);
@@ -122,6 +127,15 @@ namespace Native
     {
         const auto it = m_by_path.find(Folded(path));
         return it == m_by_path.end() ? DefinitionId{} : it->second;
+    }
+
+    DefinitionId ScriptProgram::FindObject(const std::u16string& path, const std::u16string& kind) const
+    {
+        const DefinitionId first = FindObject(path);
+        if (!first || Folded(Kind(first)) == Folded(kind))
+            return first;
+        const auto it = m_namesakes.find({ Folded(path), Folded(kind) });
+        return it == m_namesakes.end() ? DefinitionId{} : it->second;
     }
 
     std::vector<DefinitionId> ScriptProgram::Named(const std::u16string& name) const

@@ -621,6 +621,8 @@ namespace Native
         return all;
     }
 
+    bool SharesChannels(ScriptMachine& m, ScriptObject& light, ScriptObject& component) { return (ChannelsOf(m, light) & ChannelsOf(m, component) & 0x7FFFFFFF) != 0; }
+
     bool LightReaches(ScriptMachine& m, const EngineState& state, ScriptObject& light, ScriptObject& c)
     {
         ScriptObject* around = Field<ScriptObject*>(m, c, u"LightEnvironment");

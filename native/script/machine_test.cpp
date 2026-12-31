@@ -183,7 +183,9 @@ int main()
     Types kinds{ m, build, cls };
     Member own_one = One("Own", cls);
     own_one.flags = kCopied;
-    kinds.Class("Holder", cls, { One("Shared", cls), own_one, kinds.List("Several", "ObjectProperty", cls, kCopied), Whole("Number") });
+    const auto holder = kinds.Class("Holder", cls, { One("Shared", cls), own_one, kinds.List("Several", "ObjectProperty", cls, kCopied), Whole("Number") });
+    // Another with the name of the sleeper, as a material and its picture can have the same
+    stored(m.AddOf(holder, "Sleeper", 0), 70);
 
     std::string error;
     auto package = Package::Parse(m.Finish(), error);
@@ -219,6 +221,11 @@ int main()
         Expect(call(o, u"Sum", int32_t(100)) == 4950 && list.count == 100 && reinterpret_cast<const int32_t*>(list.data)[99] == 99, "a loop, and a list that grows");
         Expect(value(o, u"Label", static_cast<std::u16string*>(nullptr)) == u"x" && machine.Warnings().empty(), "text is joined");
         Expect(call(o, u"Read", 0) == 0 && machine.Warnings().size() == 1, "a bad index gives nothing and a warning");
+        const DefinitionId sleeps = program.FindObject(u"Core.Sleeper", u"object"), twin = program.FindObject(u"core.sleeper", u"Holder");
+        Expect(sleeps && twin && !(sleeps == twin) && sleeps == program.FindObject(u"Core.Sleeper") && !program.FindObject(u"Core.Sleeper", u"Class"), "two with one name, of different classes");
+        ScriptObject *const asleep = world.Refer(sleeps.package, sleeps.object), *const two = world.Refer(twin.package, twin.object);
+        world.Load(*asleep), world.Load(*two);
+        Expect(asleep != two && world.Refer(twin.package, twin.object) == two && asleep->path == two->path && number(*asleep) == 50 && number(*two) == 70, "each stays itself");
         ScriptObject& other = *world.Create(program.Find(u"Core.Object"), u"Other");
         machine.ClearWarnings();
         Expect(call(other, u"Lists", 0) == 48 && value(other, u"Numbers", static_cast<ScriptArray*>(nullptr)).count == 2 && machine.Warnings().size() == 1, "lists: added, inserted, removed, looked for and summed");

@@ -14,7 +14,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 
 using namespace Native;
@@ -28,6 +30,7 @@ int main(int count, char** given)
     const char* picture = nullptr;
     size_t least_parts = 0, least_colors = 0;
     Scene::View view;
+    std::optional<Scene::Finish> tones;
     for (int i = 1; i < count; i++)
         if (!std::strcmp(given[i], "--turns") && i + 1 < count)
             turns = std::atoi(given[++i]);
@@ -47,6 +50,13 @@ int main(int count, char** given)
             least_parts = size_t(std::atoi(given[++i]));
         else if (!std::strcmp(given[i], "--colors") && i + 1 < count)
             least_colors = size_t(std::atoi(given[++i]));
+        else if (!std::strcmp(given[i], "--tones") && i + 1 < count) // SceneHighLights, SceneMidTones and SceneDesaturation, for a level that is seen without the chapter that sets them
+        {
+            tones.emplace();
+            std::sscanf(given[++i], "%f,%f,%f", &tones->high.x, &tones->middle.x, &tones->less_color);
+            tones->colors = tones->smooth = true;
+            tones->high.y = tones->high.z = tones->high.x, tones->middle.y = tones->middle.z = tones->middle.x;
+        }
         else if (!std::strcmp(given[i], "--from") && i + 1 < count) // x,y,z,pitch,yaw,angle
         {
             int pitch = 0, yaw = 0;
@@ -82,8 +92,10 @@ int main(int count, char** given)
                 throw FormatError("a part of " + PlainText(name) + ".tfc cannot be read");
             return bytes;
         };
+        std::ifstream shaders(folder / "GlobalShaderCache-Xbox360.bin", std::ios::binary);
+        const std::vector<uint8_t> general{ std::istreambuf_iterator<char>(shaders), {} };
         int troubles = 0;
-        Scene::SceneRenderer renderer(*window.device, m, outside, [&](const std::string& what) { std::printf("  %s\n", what.c_str()), troubles++; });
+        Scene::SceneRenderer renderer(*window.device, m, game.State(), outside, ReadGlobalShaders(general), [&](const std::string& what) { std::printf("  %s\n", what.c_str()), troubles++; });
         if (!placed)
         {
             for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))
@@ -119,7 +131,7 @@ int main(int count, char** given)
                 std::printf("%5d %s\n", n, k.c_str());
         }
         std::vector<uint8_t> rgba;
-        if (!renderer.Draw(view, 1280, 720) || !window.device->ReadTexture(*renderer.Picture(), rgba))
+        if (!renderer.Draw(view, 1280, 720, tones) || !window.device->ReadTexture(*renderer.Picture(), rgba))
             return std::printf("not drawn: %s\n", renderer.Error().c_str()), 1;
         const auto& c = renderer.Counted();
         std::printf("%u components, %u parts, %u triangles, %u left out\n", c.components, c.parts, c.triangles, c.left_out);
@@ -127,10 +139,16 @@ int main(int count, char** given)
         for (size_t i = 0; i < rgba.size(); i += 4)
             colors.insert(uint32_t(rgba[i]) << 16 | uint32_t(rgba[i + 1]) << 8 | rgba[i + 2]);
         std::printf("%zu colors\n", colors.size());
+        const Scene::Finish last = Scene::FinishOf(m, [](const std::string&) {});
+        std::printf("last step %s, shadows %g, high %g %g %g, middle %g, less color %g, edges %g %g, %s\n", last.ShaderKind().c_str(), last.shadows.x, last.high.x, last.high.y, last.high.z,
+                    last.middle.x, last.less_color, last.dark_edges, last.dark_edges_size, last.smooth ? "smooth" : "not smooth");
         if (picture)
         {
             std::ofstream to(picture, std::ios::binary);
             to << "P6\n1280 720\n255\n";
+            const std::array<uint32_t, 256> ramp = Scene::ScreenRamp(); // as the television gets it
+            for (uint8_t& one : rgba)
+                one = uint8_t(((ramp[one] & 1023) * 255 + 511) / 1023);
             for (size_t i = 0; i < rgba.size(); i += 4)
                 to.write(reinterpret_cast<const char*>(&rgba[i]), 3);
         }

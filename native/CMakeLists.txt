@@ -68,7 +68,7 @@ add_library(DownpourNative STATIC
     package/package.cpp
     package/pictures.cpp package/shader_code.cpp package/shader_files.cpp package/shader_parameters.cpp
     package/settings_files.cpp
-    scene/drawn_meshes.cpp scene/materials.cpp
+    scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp
     script/definitions.cpp
     script/machine.cpp
     script/object_functions.cpp
@@ -135,6 +135,9 @@ add_test(NAME native_settings COMMAND NativeSettingsTest)
 add_executable(NativeLevelStartTest engine/level_start_test.cpp)
 target_link_libraries(NativeLevelStartTest PRIVATE DownpourNative)
 add_test(NAME native_level_start COMMAND NativeLevelStartTest)
+add_executable(NativeLevelThingsTest engine/level_things_test.cpp)
+target_link_libraries(NativeLevelThingsTest PRIVATE DownpourNative)
+add_test(NAME native_level_things COMMAND NativeLevelThingsTest)
 add_executable(NativeSequencesTest engine/sequences_test.cpp)
 target_link_libraries(NativeSequencesTest PRIVATE DownpourNative)
 add_test(NAME native_sequences COMMAND NativeSequencesTest)
@@ -153,6 +156,9 @@ add_test(NAME native_shader_files COMMAND NativeShaderFilesTest)
 add_executable(NativeSceneTest scene/scene_test.cpp)
 target_link_libraries(NativeSceneTest PRIVATE DownpourNative)
 add_test(NAME native_scene COMMAND NativeSceneTest)
+add_executable(NativeEffectsTest scene/effects_test.cpp)
+target_link_libraries(NativeEffectsTest PRIVATE DownpourNative)
+add_test(NAME native_effects COMMAND NativeEffectsTest)
 add_executable(NativeFilmPartsTest flash/film_parts_test.cpp)
 target_link_libraries(NativeFilmPartsTest PRIVATE DownpourNative)
 add_test(NAME native_film_parts COMMAND NativeFilmPartsTest)
@@ -467,7 +473,7 @@ elseif(TARGET DownpourGpu)
     set(NATIVE_GPU DownpourGpu)
 endif()
 if(NATIVE_GPU)
-    add_library(DownpourNativeShow STATIC scene/scene_renderer.cpp scene/scene_shaders.cpp show/film_renderer.cpp)
+    add_library(DownpourNativeShow STATIC scene/scene_renderer.cpp scene/scene_shaders.cpp scene/screen_steps.cpp show/film_renderer.cpp)
     target_include_directories(DownpourNativeShow PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/show" "${PROJECT_SOURCE_DIR}/runtime/gpu")
     target_link_libraries(DownpourNativeShow PUBLIC DownpourNative PRIVATE DOWNPOURXenosRecomp) # what xenos_shader.h speaks of
     if(MSVC) # clang-cl
@@ -494,7 +500,7 @@ if(NATIVE_GPU)
     set_target_properties(NativeScene PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/runtime")
     foreach(backend IN ITEMS d3d12 vulkan)
         if(WIN32 OR backend STREQUAL "vulkan")
-            add_test(NAME native_scene_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 01_mon_entrance --turns 5 --from -11134.3,41981.4,1885.85,352,-16872,75 --parts 1000 --colors 3000 --${backend})
+            add_test(NAME native_scene_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 00_pe_monastery --turns 60 --from -11134.3,41981.4,1885.85,352,-16872,75 --parts 1000 --colors 3000 --${backend})
             set_tests_properties(native_scene_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
         endif()
     endforeach()

@@ -1,6 +1,7 @@
 #pragma once
 // What is drawn of a mesh: its corners and triangles as they stand in the game's files, turned into values that a PC's graphics card takes.
 
+#include "engine.h"
 #include "fields.h"
 
 #include <array>
@@ -16,6 +17,7 @@ namespace Native::Scene
         bool throws_shadow = true;
         uint32_t first = 0, triangles = 0;  // in DrawnLevel::order
         uint32_t lowest = 0, highest = 0;   // corners
+        uint32_t group = 0;                 // of bones
     };
 
     struct DrawnLevel // of detail
@@ -29,6 +31,11 @@ namespace Native::Scene
         std::vector<std::array<uint8_t, 4>> colors;       // red, green, blue, alpha; empty when the mesh has none
         std::vector<uint16_t> order;                      // three corners for each triangle
         std::vector<DrawnPart> parts;
+
+        // Only of a mesh with bones
+        std::vector<std::array<uint8_t, 4>> bones, weights; // up to four of a group move a corner, 0 to 255 for how much
+        std::vector<std::vector<uint16_t>> groups;          // which of the mesh's bones the shader has at the same time
+        Vector start, size{ 1, 1, 1 };                      // what `places` count from, and in
     };
 
     struct DrawnMesh
@@ -37,10 +44,14 @@ namespace Native::Scene
         float radius = 0;
         int32_t light_set = 0; // LightMapCoordinateIndex: which of a corner's places on pictures are for stored light
         std::vector<DrawnLevel> levels; // the finest first
+        std::vector<BoneAtom> to_bones; // the mesh as it was made, as each of its bones sees it (RefBasesInvMatrix)
     };
 
     // An Engine.StaticMesh from its package. 82743D70. Throws FormatError.
     DrawnMesh ReadDrawnMesh(ScriptMachine& m, const ScriptObject& mesh);
+
+    // An Engine.SkeletalMesh from its package, each part with the mesh's own material. 8271A7A0. Throws FormatError.
+    DrawnMesh ReadDrawnSkin(ScriptMachine& m, ScriptObject& mesh);
 
     float SmallNumber(uint16_t bits); // a number of 16 bits, of which 10 say how much: the largest have no infinity here
 

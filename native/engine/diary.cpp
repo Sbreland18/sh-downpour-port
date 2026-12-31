@@ -1,5 +1,6 @@
 #include "diary.h"
 
+#include "book_contents.h"
 #include "books.h"
 #include "level_steps.h"
 #include "notices.h"
@@ -41,10 +42,29 @@ namespace Native
                 OpenDiary(m, state, part);
         }
 
-        void SayNew(ScriptMachine& m, EngineState& state, ScriptObject& part)
+        void SayNew(ScriptMachine& m, EngineState& state, ScriptObject& part, bool with_sound = true)
         {
             if (ScriptObject* const screen = Notices(m, state))
-                ShowNewIcon(m, state, *screen, AddressOf(m, Field<ScriptObject*>(m, part, u"BookIcon")), true);
+                ShowNewIcon(m, state, *screen, AddressOf(m, Field<ScriptObject*>(m, part, u"BookIcon")), with_sound);
+        }
+
+        enum TaskState : uint8_t { kActive, kFailed, kDone, kNoState }; // SHObjective.EObjectiveState
+
+        // 82ACA980: which of the tasks is told of by this name, or all of them
+        int32_t FindTask(ScriptMachine& m, ScriptObject& tasks, ScriptName title)
+        {
+            const ScriptArray& all = Field<ScriptArray>(m, tasks, u"Records");
+            int32_t i = 0;
+            while (i < all.count && InList(m, tasks, u"Records", all, i).Get<ScriptName>(u"TitleId") != title)
+                i++;
+            return i;
+        }
+
+        // The mark on the map follows it
+        void TellMark(ScriptMachine& m, ScriptObject& objective, uint8_t task)
+        {
+            if (task < kNoState && Field<ScriptObject*>(m, objective, u"m_MapComponent"))
+                Inside(m, objective, u"Record").Get<uint8_t>(u"State") = task;
         }
 
         const ScriptName* NamesIn(const ScriptArray& list) { return reinterpret_cast<const ScriptName*>(list.data); }
@@ -195,6 +215,101 @@ namespace Native
         }
         Field<ScriptName>(m, mysteries, u"LastAddedRecord") = name;
         Finish(m, state, mysteries, open);
+    }
+
+    void AddObjective(ScriptMachine& m, EngineState& state, ScriptObject& tasks, ScriptObject* objective, bool notify, bool open)
+    {
+        if (!objective)
+            return;
+        const Members task = Inside(m, *objective, u"Record");
+        ScriptArray& all = Field<ScriptArray>(m, tasks, u"Records");
+        if (FindTask(m, tasks, task.Get<ScriptName>(u"TitleId")) < all.count)
+            return;
+        TellMark(m, *objective, kActive);
+        const bool wanted = IsTaskWanted(m, state, task);
+        InsertInArray(ElementOf(m, tasks, u"Records"), all, all.count, 1);
+        CopyValue(ElementOf(m, tasks, u"Records"), InList(m, tasks, u"Records", all, all.count - 1).Data(), task.Data());
+        if (notify && wanted)
+        {
+            PlayInterfaceSound(m, state, Field<ScriptObject*>(m, tasks, u"ObjectiveAddedSound"));
+            if (ScriptObject* const screen = Notices(m, state)) // 82AC9E80
+            {
+                constexpr float kShown = 5.0f; // seconds
+                const Members icon = InList(m, tasks, u"StateIcons", Field<ScriptArray>(m, tasks, u"StateIcons"), std::min<uint8_t>(task.Get<uint8_t>(u"State"), kNoState));
+                ShowTask(m, *screen, task.Get<ScriptName>(u"TitleId"), AddressOf(m, icon.Get<ScriptObject*>(u"Screen")), kShown);
+            }
+            SayNew(m, state, tasks, false);
+        }
+        Count(m, state, tasks);
+        Finish(m, state, tasks, open && wanted);
+    }
+
+    void RemoveObjective(ScriptMachine& m, EngineState& state, ScriptObject& tasks, ScriptObject* objective, bool notify)
+    {
+        if (!objective)
+            return;
+        const Members task = Inside(m, *objective, u"Record");
+        const bool wanted = IsTaskWanted(m, state, task);
+        ScriptArray& all = Field<ScriptArray>(m, tasks, u"Records");
+        if (const int32_t i = FindTask(m, tasks, task.Get<ScriptName>(u"TitleId")); i < all.count)
+        {
+            if (notify && wanted)
+                SayNew(m, state, tasks, false);
+            RemoveFromArray(ElementOf(m, tasks, u"Records"), all, i, 1);
+        }
+        Finish(m, state, tasks, false);
+    }
+
+    void SetObjectiveState(ScriptMachine& m, EngineState& state, ScriptObject& tasks, ScriptObject* objective, uint8_t to, bool notify, bool open)
+    {
+        if (!objective)
+            return;
+        const Members task = Inside(m, *objective, u"Record");
+        const bool wanted = IsTaskWanted(m, state, task);
+        const ScriptArray& all = Field<ScriptArray>(m, tasks, u"Records");
+        const int32_t i = FindTask(m, tasks, task.Get<ScriptName>(u"TitleId"));
+        if (i == all.count)
+            return;
+        const Members kept = InList(m, tasks, u"Records", all, i);
+        int32_t& times = kept.Get<int32_t>(u"Count");
+        if (to != kDone && to != kFailed)
+            times = 0;
+        if (to != kDone || ++times >= kept.Get<int32_t>(u"MaxCount")) // some are to be done several times
+            kept.Get<uint8_t>(u"State") = to;
+        if (notify && wanted)
+        {
+            if (to == kDone)
+                PlayInterfaceSound(m, state, Field<ScriptObject*>(m, tasks, u"ObjectiveCompleteSound"));
+            SayNew(m, state, tasks, false);
+        }
+        TellMark(m, *objective, kept.Get<uint8_t>(u"State"));
+        Finish(m, state, tasks, open && wanted);
+    }
+
+    void RegisterDiary(ScriptMachine& machine, EngineState& state)
+    {
+        machine.Register(u"SHGame.Objectives.Add", [&state](NativeCall& call) { AddObjective(call.machine, state, *call.self, call.Get<ScriptObject*>(0), !call.Given(1) || call.Get<bool>(1), call.Get<bool>(2)); }); // 82B5A648
+        machine.Register(u"SHGame.Objectives.Remove", [&state](NativeCall& call) { RemoveObjective(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get<bool>(1)); });                // 82B5A768
+        machine.Register(u"SHGame.Objectives.SetState", [&state](NativeCall& call) { // 82B5A880
+            SetObjectiveState(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get<uint8_t>(1), !call.Given(2) || call.Get<bool>(2), call.Get<bool>(3));
+        });
+
+        // An objective passes on what a step of an event graph tells it: functions 944, 948 and 952
+        const auto told = [&](const char16_t* name, auto does) {
+            machine.Register(std::u16string(u"SHGame.SHObjective.") + name, [&state, does](NativeCall& call) {
+                ScriptMachine& m = call.machine;
+                ScriptObject* const step = m.Use(call.Get<ScriptObject*>(0));
+                ScriptObject* const tasks = DiaryPart(m, state, u"Objectives", u"SHGame.Objectives"); // 82AC9190
+                if (!step || !tasks)
+                    throw ScriptError("an objective without a diary");
+                does(m, state, *tasks, *call.self, *step, Field<bool>(m, *step, u"RecordNotifyPlayer"), Field<bool>(m, *step, u"RecordOpenDiary"));
+            });
+        };
+        told(u"OnAddObjective", [](ScriptMachine& m, EngineState& s, ScriptObject& tasks, ScriptObject& one, ScriptObject&, bool notify, bool open) { AddObjective(m, s, tasks, &one, notify, open); });  // 82B5A498, 82ACBA98
+        told(u"OnRemoveObjective", [](ScriptMachine& m, EngineState& s, ScriptObject& tasks, ScriptObject& one, ScriptObject&, bool notify, bool) { RemoveObjective(m, s, tasks, &one, notify); }); // 82B5A528, 82ACBAF0
+        told(u"OnSetObjectiveState", [](ScriptMachine& m, EngineState& s, ScriptObject& tasks, ScriptObject& one, ScriptObject& step, bool notify, bool open) { // 82B5A5B8, 82ACBB48
+            SetObjectiveState(m, s, tasks, &one, Field<uint8_t>(m, step, u"RecordState"), notify, open);
+        });
     }
 
     bool ActivateDiaryStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)

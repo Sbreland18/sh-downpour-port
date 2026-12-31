@@ -79,15 +79,6 @@ namespace Native
         }
         ScriptName NameOfMap(ScriptMachine& m, const Members& map) { return m.NameFrom(map.Get<std::u16string>(u"PathName")); }
 
-        // 82ACB9B8: whether a task is one for how hard the player wants it
-        bool IsWanted(ScriptMachine& m, EngineState& state, const Members& task)
-        {
-            static constexpr const char16_t* kLevels[] = { u"bEasy", u"bNormal", u"bHard" };
-            ScriptObject* const game = GameOf(m, state);
-            const size_t level = game ? AdventureDifficulty(m, state, *game) : std::size(kLevels);
-            return level < std::size(kLevels) && task.Get<bool>(kLevels[level]);
-        }
-
         // The names of the records in their order, as the kind keeps them
         ScriptName RecordAt(ScriptMachine& m, ScriptObject& content, Kind kind, int32_t i)
         {
@@ -313,7 +304,7 @@ namespace Native
             std::vector<int32_t> places;
             Texts texts;
             for (int32_t i = 0; i < List(m, tasks, kRecords).count; i++)
-                if (const Members task = Entry(m, tasks, kRecords, i); task.Get<uint8_t>(u"State") == which && IsWanted(m, state, task))
+                if (const Members task = Entry(m, tasks, kRecords, i); task.Get<uint8_t>(u"State") == which && IsTaskWanted(m, state, task))
                     texts.push_back(TaskText(m, state, tasks, i)), places.push_back(i);
             int32_t from = 0;
             for (const std::u16string& part : SplitTexts(m, state, tasks, texts))
@@ -508,6 +499,14 @@ namespace Native
         return Members(m, *pages.structure, content.data + pages.offset + size_t(place) * pages.element_size);
     }
 
+    bool IsTaskWanted(ScriptMachine& m, EngineState& state, const Members& task)
+    {
+        static constexpr const char16_t* kLevels[] = { u"bEasy", u"bNormal", u"bHard" };
+        ScriptObject* const game = GameOf(m, state);
+        const size_t level = game ? AdventureDifficulty(m, state, *game) : std::size(kLevels);
+        return level < std::size(kLevels) && task.Get<bool>(kLevels[level]);
+    }
+
     bool HasSomething(ScriptMachine& m, EngineState& state, ScriptObject& content)
     {
         switch (KindOf(m, content))
@@ -516,7 +515,7 @@ namespace Native
         case Kind::Maps: return !MapsOf(m, state).empty(); // 82ACC410
         case Kind::Tasks: // 82AC9240
             for (int32_t i = 0; i < List(m, content, kRecords).count; i++)
-                if (IsWanted(m, state, Entry(m, content, kRecords, i)))
+                if (IsTaskWanted(m, state, Entry(m, content, kRecords, i)))
                     return true;
             return false;
         default: return List(m, content, kRecords).count > 0; // 82AB7948
@@ -598,7 +597,7 @@ namespace Native
         for (int32_t i = 0; i < List(m, content, kRecords).count; i++)
         {
             const ScriptName record = RecordAt(m, content, kind, i);
-            if (kind == Kind::Tasks && !IsWanted(m, state, Entry(m, content, kRecords, i)))
+            if (kind == Kind::Tasks && !IsTaskWanted(m, state, Entry(m, content, kRecords, i)))
                 continue;
             if ((page == -1 || PageOfRecord(m, state, content, record) == page) && std::ranges::find(out, record) == out.end())
                 out.push_back(record);
@@ -633,7 +632,7 @@ namespace Native
             {
                 record = UsualRecordBeside(m, state, content, record, which);
                 const int32_t place = PlaceOf(m, content, Kind::Tasks, record);
-                if (place < 0 || IsWanted(m, state, Entry(m, content, kRecords, place)))
+                if (place < 0 || IsTaskWanted(m, state, Entry(m, content, kRecords, place)))
                     return record;
             }
         default: return by_page ? UsualRecordBeside(m, state, content, record, which) : ScriptName{}; // 82AD2468

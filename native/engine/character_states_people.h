@@ -69,7 +69,7 @@ namespace
         const auto cls = [&](const char* name, int32_t parent, const std::string& members, int32_t object = 0) { return t.Class(name, parent, words(members), object); };
         words.Structure("Double", "whole: A B");
         cls("Object", 0, "one: Outer ObjectArchetype Class name: Name Double: ObjectFlags", root);
-        words.Structure("Quat", "real: X Y Z W"), words.Structure("BoneAtom", "Quat: Rotation Vector: Translation real: Scale"), words.Structure("Range", "real: X Y");
+        words.Structure("Quat", "real: X Y Z W"), words.Structure("BoneAtom", "Quat: Rotation Vector: Translation real: Scale"), words.Structure("Range", "real: X Y"), words.Structure("Vector2D", "real: X Y");
         words.Structure("Plane", "real: X Y Z W"), words.Structure("Matrix", "Plane: XPlane YPlane ZPlane WPlane"), words.Structure("BoxSphereBounds", "Vector: Origin BoxExtent real: SphereRadius");
         words.Structure("LightingChannelContainer", "flag: bInitialized Static Dynamic CompositeDynamic Unnamed#2 Unnamed#3 Unnamed#4 Unnamed#5 Unnamed#6 Unnamed#7 Flashlight"), words.Structure("BasedPosition", "one: Base Vector: Position CachedBaseLocation Rotator: CachedBaseRotation Vector: CachedTransPosition");
         words.Structure("Child", "name: Name one: Anim real: Weight flag: bIsAdditive"), words.Structure("Notice", "one: Notify real: Time Duration");
@@ -156,6 +156,7 @@ namespace
             With(m, build, words, "PhysicsAssetInstance", root, "things: Bodies Constraints whole: RootBodyIndex flag: bInitBodies real: LinearSpringScale LinearDampingScale LinearForceLimitScale AngularSpringScale AngularDampingScale AngularForceLimitScale one: Owner", { Task{ "SetAllBodiesFixed", "flag: bNewFixed", "" } }), cls("CylinderComponent", shape, "real: CollisionRadius CollisionHeight"), cls("FluidSurfaceComponent", shape, "real: FluidWidth FluidHeight one: FluidMaterial");
         cls("SkeletalMesh", root, "things: Materials Sockets Guid: SkelMeshRUID Rotator: RotOrigin Vector: Origin BoxSphereBounds: Bounds one: BoundsPreviewAsset FaceFXAsset things: SkelMirrorTable PerPolyCollisionBones"), cls("AnimSet", root, "things: Sequences list-Linkup: LinkupCache names: TrackBoneNames"), cls("SkeletalMeshSocket", root, "name: SocketName BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
         const int32_t material = cls("MaterialInterface", root, "one: PhysMaterial PhysMaterialMask");
+        cls("Material", material, "byte: LightingModel");
         const int32_t with_mesh = cls("MeshComponent", shape, "");
         cls("MaterialInstanceConstant", cls("MaterialInstance", material, "one: Parent"), "list-Number: ScalarParameterValues list-Coloured: VectorParameterValues list-Painted: TextureParameterValues whole: Resources"), cls("StaticMesh", root, ""), cls("StaticMeshComponent", with_mesh, "one: StaticMesh things: Materials LODData");
         words.Structure("Detail", "flag: bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights byte: InstanceWeightUsage whole: InstanceWeightIdx");
@@ -208,7 +209,7 @@ namespace
         cls("LineBatchComponent", shape, ""), cls("FracturedStaticMeshComponent", shape, "one: StaticMesh"), cls("StaticMeshActorBase", actor, "");
         With(m, build, words, "FractureManager", actor, "whole: FSMPartPoolSize things: PartPool wholes: FreeParts", { Task{ "CreateFSMParts", "", "" }, Task{ "ReturnPartActor", "one: Part", "", false, Passes("GetsBack"), false }, Task{ "GetsBack", "one: Part", "" } });
         With(m, build, words, "FracturedStaticMeshPart", actor, "one: SkinnedComponent FracturedStaticMeshComponent BaseFracturedMeshActor flag: bHasBeenRecycled bCompositeThatExplodesOnImpact real: LifeSpan whole: PartPoolIndex", { Task{ "RecyclePart", "flag: ToStock", "" } });
-        cls("DecalComponent", shape, "one: DecalMaterial HitComponent real: Width Height DecalRotation FarPlane NearPlane BackfaceAngle DepthBias Vector: Location HitLocation HitNormal HitTangent HitBinormal OriginalParentRelativeLocation OriginalParentRelativeOrientationVec ParentRelativeLocation "
+        cls("DecalComponent", shape, "one: DecalMaterial HitComponent real: Width Height TileX TileY OffsetX OffsetY DecalRotation FarPlane NearPlane BackfaceAngle DepthBias Vector2D: BlendRange Vector: Location HitLocation HitNormal HitTangent HitBinormal OriginalParentRelativeLocation OriginalParentRelativeOrientationVec ParentRelativeLocation "
                                      "Rotator: Orientation ParentRelativeOrientation flag: bNoClip bStaticDecal bProjectOnBSP bProjectOnTerrain bProjectOnStaticMeshes bProjectOnSkeletalMeshes bProjectOnHidden bProjectOnBackfaces bFlipBackfaceDirection bMovableDecal bHasBeenAttached "
                                      "name: HitBone whole: HitNodeIndex HitLevelIndex FracturedStaticMeshComponentIndex SortOrder list-Plane: Planes list-Receiver: DecalReceivers things: StaticReceivers ReceiverImages Filter byte: FilterMode DecalTransform Blend: BlendRange");
         std::vector<Member> over = words("one: Finished"); // the mark that is over, as a script would hear of it

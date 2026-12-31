@@ -27,6 +27,7 @@
 #include "walkable.h"
 #include "weather.h"
 #include "data_stores.h"
+#include "diary.h"
 #include "doors.h"
 #include "player_commands.h"
 #include "player_camera.h"
@@ -860,6 +861,7 @@ namespace Native
         RegisterInterfaceScreens(machine, state);
         RegisterScreenClients(machine, state);
         RegisterBooks(machine, state);
+        RegisterDiary(machine, state);
         RegisterScenery(machine, state);
         RegisterSavedGames(machine, state);
         RegisterLoading(machine, state);

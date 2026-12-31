@@ -4,6 +4,7 @@
 #include "things_people.h"
 
 #include "components.h"
+#include "drawn_marks.h"
 #include "marks.h"
 #include "surfaces.h"
 
@@ -324,9 +325,95 @@ namespace
             Expect(stays && !(vector(own, u"Location") == Vector{ 1, 2, 3 }), "the title's own can stay where they are");
         }
 
+        // What is drawn of the wall under a mark
+        void Cut()
+        {
+            using namespace Native::Scene;
+            Scene_ s = scene();
+            EngineState& state = s.p().state;
+            ScriptObject &mark = lone(s), &paint = make(u"Engine.Material"), &dressed = make(u"Engine.MaterialInstanceConstant");
+            in(dressed, u"Parent") = &paint, in(mark, u"DecalMaterial") = &dressed;
+            real(mark, u"TileX") = real(mark, u"TileY") = 1, yes(mark, u"bStaticDecal") = true, BeforeMarkEnters(machine, mark);
+            MeshShape& shape = state.meshes[in(*s.plate, u"StaticMesh")];
+            DrawnLevel level;
+            level.places = { { -10, -200, -200 }, { -10, 200, -200 }, { -10, 200, 200 }, { -10, -200, 200 } }, level.picture_sets = 2;
+            level.picture_places = { { 9, 9 }, { 0, 0 }, { 9, 9 }, { 1, 0 }, { 9, 9 }, { 1, 1 }, { 9, 9 }, { 0, 1 } };
+            const auto facing = [&](bool turned) {
+                shape.triangles = turned ? std::vector<MeshTriangle>{ { { 0, 2, 1 } }, { { 0, 3, 2 } } } : std::vector<MeshTriangle>{ { { 0, 1, 2 } }, { { 0, 2, 3 } } };
+            };
+            const MeshNode all{ { -10, -200, -200 }, { -10, 200, 200 }, true, 2, 0 };
+            shape.nodes = { all };
+            const auto cut = [&](Scene::StoredLight::Kind light = Scene::StoredLight::Pictures) { return CutMark(machine, state, mark, *s.plate, level, 1, light); };
+            const auto area = [](const DrawnMark& d) {
+                float sum = 0;
+                for (size_t i = 0; i + 2 < d.order.size(); i += 3)
+                {
+                    const Vector &a = d.corners.at(d.order[i]).place, &b = d.corners.at(d.order[i + 1]).place, &c = d.corners.at(d.order[i + 2]).place;
+                    sum += std::abs((b.y - a.y) * (c.z - a.z) - (c.y - a.y) * (b.z - a.z)) / 2;
+                }
+                return sum;
+            };
+            facing(false);
+            const size_t plain = cut().order.size();
+            facing(true);
+            const size_t turned = cut().order.size();
+            Expect((plain == 0) != (turned == 0), "only the side that looks towards the mark has it");
+            yes(mark, u"bProjectOnBackfaces") = true;
+            facing(false);
+            const bool one = !cut().order.empty();
+            facing(true);
+            Expect(one && !cut().order.empty(), "or both");
+            yes(mark, u"bProjectOnBackfaces") = false, facing(plain == 0);
+
+            const DrawnMark made = cut();
+            bool inside = true, lit = true;
+            for (const MarkCorner& c : made.corners)
+                inside &= c.place.x == -10 && std::abs(c.place.y) < 5.3f && std::abs(c.place.z) < 10.3f,
+                    lit &= std::abs(c.place_of_light[0] - (c.place.y + 200) / 400) < 0.001f && std::abs(c.place_of_light[1] - (c.place.z + 200) / 400) < 0.001f;
+            Expect(inside && std::abs(area(made) - 200) < 0.5f, "cut to its size");
+            Expect(lit, "the light on what is left");
+            Expect(Near(made.place, { -14, 0, 0 }) && Near(made.across, { 0, -1, 0 }) && Near(made.up, { 0, 0, 1 }) && std::abs(std::abs(made.away.x) - 1) < 0.001f && std::abs(made.far_side - 7.5f) < 0.001f, "seen from the wall");
+            const auto onto = [&](const Vector& v, size_t i) { return v.x * made.onto.m[0][i] + v.y * made.onto.m[1][i] + v.z * made.onto.m[2][i] + made.onto.m[3][i]; };
+            Expect(std::abs(std::abs(onto({ -10, 5, 0 }, 0) - onto({ -10, -5, 0 }, 0)) - 1) < 0.001f && std::abs(std::abs(onto({ -10, 0, 10 }, 1) - onto({ -10, 0, -10 }, 1)) - 1) < 0.001f, "its picture lies on it once");
+
+            byte(paint, u"LightingModel") = 2;
+            Expect(cut().corners.at(0).place_of_light == std::array{ 0.0f, 0.0f }, "a material that shines by itself needs no stored light");
+            byte(paint, u"LightingModel") = 0;
+            Expect(area(cut(Scene::StoredLight::OnCorners)) == 160000, "whole triangles where the light is stored for corners");
+            yes(mark, u"bNoClip") = true;
+            Expect(area(cut()) == 160000 && cut().corners.size() == 6, "or where it says so");
+            yes(mark, u"bNoClip") = false;
+
+            const Vector beside{ -10, 100, 100 };
+            shape.nodes = { { all.low, all.high, false, 1, 2 }, { all.low, all.high, false, 3, 0xFFFF }, { beside, all.high, false, 4, 0xFFFF }, all, { beside, all.high, true, 2, 0 } };
+            Expect(cut().order == made.order, "boxes that it does not reach are left out");
+            shape.nodes = { all };
+            vector(mark, u"Location") = { 150, 0, 50 }, BeforeMarkEnters(machine, mark);
+            Expect(cut().order.empty() && cut().corners.empty(), "nothing where it does not reach");
+            vector(mark, u"Location") = { 196, 0, 50 }, BeforeMarkEnters(machine, mark);
+            yes(mark, u"bProjectOnStaticMeshes") = false;
+            Expect(cut().order.empty(), "not on meshes");
+            yes(mark, u"bProjectOnStaticMeshes") = true;
+            const auto refuses = [&] {
+                try
+                {
+                    cut();
+                }
+                catch (const ScriptError&)
+                {
+                    return true;
+                }
+                return false;
+            };
+            shape.nodes[0].first = 3;
+            const bool few = refuses();
+            shape.nodes[0].first = 2, level.places.pop_back();
+            Expect(few && refuses(), "a mesh that does not fit together is refused");
+        }
+
         void Run()
         {
-            Sides(), Leaving(), Surfaces(), Going(), Time(), Resetting(), Parents();
+            Cut(), Sides(), Leaving(), Surfaces(), Going(), Time(), Resetting(), Parents();
         }
     };
 }

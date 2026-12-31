@@ -91,7 +91,7 @@ namespace
         words.Structure("SettingsPropertyPropertyMetaData", "whole: Id name: Name byte: MappingType");
         words.Structure("LocalizedChunk", "name: Token text: Text one: Sound SoundCue names: Flags"), cls("LocalizationTable", anything, "list-LocalizedChunk: Chunks"), cls("LocalizedPackageInfo", anything, "one: mLocalizationTable");
 
-        words.Structure("GuiSound", "name: Ident one: Sound"), words.Structure("HudInfo", "text: Text Image flag: bIsPlainText real: Duration DisplayedFor flag: bIsDirty"), words.Structure("HudItems", "list-HudInfo: Data real: DisplayedFor flag: bIsDirty"), words.Structure("HudNotifyIcons", "texts: Icons real: DisplayedFor");
+        words.Structure("GuiSound", "name: Ident one: Sound"), words.Structure("HudInfo", "name: TextID text: Text Image flag: bIsPlainText real: Duration DisplayedFor flag: bIsDirty"), words.Structure("HudItems", "list-HudInfo: Data real: DisplayedFor flag: bIsDirty"), words.Structure("HudNotifyIcons", "texts: Icons real: DisplayedFor");
         words.Structure("HudSubtitle", "text: Text real: StartTime Duration flag: bActive bIsSpeech bTrimLeft"), words.Structure("HudSubtitleTrack", "list-HudSubtitle: Subtitles name: TextID real: Elapsed");
         std::vector<Member> tracks = words("HudSubtitleTrack: Tracks flag: bForceUpdate");
         tracks[0].count = 3, t.Class("SHHudSubtitles", anything, tracks);
@@ -114,6 +114,15 @@ namespace
         const int32_t content = With(m, build, words, "DiaryContent", teller, "name: Identifier one: BookIcon whole: TimeStamp flag: bDirty", { open });
         words.Structure("TipRecord", "name: BriefTextID FullTextID"), words.Structure("MysteryRecord", "name: Identifier names: Tags one: Renderer");
         cls("Tips", content, "list-TipRecord: Records name: LastAddedRecord"), cls("Notes", content, "names: Records name: LastAddedRecord"), cls("Mysteries", content, "list-MysteryRecord: Records name: LastAddedRecord");
+        words.Structure("ObjectiveRecord", "name: TitleId TextID whole: Count MaxCount flag: bEasy bNormal bHard byte: State"), words.Structure("ObjectiveStateIcon", "one: Screen Page");
+        cls("Objectives", content, "list-ObjectiveRecord: Records list-ObjectiveStateIcon: StateIcons one: ObjectiveAddedSound ObjectiveCompleteSound");
+        const int32_t objective = m.Add("Class", "SHObjective", 0);
+        std::vector<std::pair<const char*, int32_t>> hears;
+        for (const char* const one : { "OnAddObjective", "OnRemoveObjective", "OnSetObjectiveState" })
+            hears.push_back({ one, build.Add(objective, one, 0, kDefined | kNative, { { "Action", "ObjectProperty", kParameter, anything } }, nullptr).object });
+        std::vector<Member> its = words("one: m_MapComponent ObjectiveRecord: Record");
+        m.PutName(m.Data(build.AddClass("SHObjective", actor, its, hears, 0, "None", objective).defaults), "None");
+        cls("SeqAct_SetObjectiveState", step, "byte: RecordState flag: RecordNotifyPlayer RecordOpenDiary");
         words.Structure("SHMapInfo", "text: PathName"), With(m, build, words, "SHMapWorker", teller, "list-SHMapInfo: CollectedMaps flag: bForceUpdate", { open });
         cls("SeqAct_AddTip", step, "name: TipBriefText TipFullText flag: bTipNotify bTipOpenDiary"), cls("SeqAct_AddNote", step, "name: RecordID flag: bRecordNotify bRecordOpenDiary");
         cls("SeqAct_AddMystery", step, "one: RecordRenderer names: RecordTags flag: bRecordNotify bRecordOpenDiary"), cls("SeqAct_InsertMapToDiary", step, "one: Map things: Maps flag: bNotifyPlayer bOpenDiary");
@@ -194,7 +203,7 @@ int main()
         tips_wanted = 1;
         ScriptObject &screen = make(u"SHGame.SHHudWorker"), &film = make(u"GFxUI.GFxMoviePlayer"), &words_on_it = make(u"SHGame.SHHudSubtitles"), &cue = make(u"Engine.SoundCue"), &device = make(u"Engine.AudioDevice");
         in(game, u"HUD") = &screen, in(screen, u"Movie") = &film, in(screen, u"Subtitles") = &words_on_it;
-        one_more(screen, u"PendingInfos"), one_more(screen, u"PendingInfos");
+        one_more(screen, u"PendingInfos"), one_more(screen, u"PendingInfos"), one_more(screen, u"PendingInfos");
         one_more(screen, u"Sounds").Get<ScriptName>(u"Ident") = name(u"Notify");
         const Members sound = one_more(screen, u"Sounds");
         sound.Get<ScriptName>(u"Ident") = name(u"TipDisplay"), sound.Get<ScriptObject*>(u"Sound") = &cue;
@@ -367,6 +376,73 @@ int main()
                    "one that is there already is only looked at again");
             go(e, { u"Mine" });
             Expect(order() == u"Town Bus / Fire Bus / Bus Mine / Mine / Mine / " && all_icons.count == 4 && opened.back() == std::pair(&mysteries, &player) && counted(u"items.pickedup.mystery") == 7, "a new one has its picture shown");
+        }
+        // What there is to do, as an objective passes it on from a step
+        {
+            ScriptObject &tasks = make(u"SHGame.Objectives"), &one = make(u"SHGame.SHObjective"), &other = make(u"SHGame.SHObjective"), &op = step(u"SetObjectiveState"), &mark = make(u"Engine.Actor"), &done = make(u"Engine.SoundCue");
+            RegisterDiary(machine, state);
+            const auto opened_before = opened;
+            const auto go = [&](const char16_t* what, ScriptObject& to) { opened.clear(), machine.Event(to, what, &op); };
+            const auto throws = [&](const char16_t* what) {
+                try
+                {
+                    go(what, one);
+                }
+                catch (const ScriptError& e)
+                {
+                    return std::string_view(e.what()).find("without a diary") != std::string_view::npos;
+                }
+                return false;
+            };
+            Expect(throws(u"OnAddObjective") && throws(u"OnRemoveObjective") && throws(u"OnSetObjectiveState"), "an objective needs a diary");
+            named(tasks, u"Identifier") = name(u"Objectives"), Steps::Append(machine, diary, u"Contents", &tasks), in(tasks, u"BookIcon") = &picture;
+            for (int i = 0; i < 4; i++)
+                one_more(tasks, u"StateIcons").Get<ScriptObject*>(u"Screen") = i == 1 ? &picture : nullptr;
+            in(tasks, u"ObjectiveAddedSound") = &cue, in(tasks, u"ObjectiveCompleteSound") = &done;
+            const Members its = Inside(machine, one, u"Record");
+            its.Get<ScriptName>(u"TitleId") = name(u"Flee"), its.Get<bool>(u"bNormal") = true, its.Get<int32_t>(u"MaxCount") = 2, its.Get<uint8_t>(u"State") = 1;
+            Inside(machine, other, u"Record").Get<ScriptName>(u"TitleId") = name(u"Look");
+            const ScriptArray& all = list(tasks, u"Records");
+            const auto kept = [&](int32_t i) { return InList(machine, tasks, u"Records", all, i); };
+            const auto heard_last = [&](ScriptObject& what) {
+                ScriptObject* const last = world.Made().empty() ? nullptr : &const_cast<ScriptObject&>(world.Made().back());
+                return last && Steps::Is(machine, *last, u"Engine.AudioComponent") && in(*last, u"SoundCue") == &what;
+            };
+            const Members text_of_it = notice(2);
+            Inside(machine, screen, u"PendingNotifyIcons").Get<float>(u"DisplayedFor") = 0;
+            const auto flashes = [&] { return std::exchange(Inside(machine, screen, u"PendingNotifyIcons").Get<float>(u"DisplayedFor"), 0.0f) == 1; };
+
+            level = 0, yes(op, u"RecordNotifyPlayer") = yes(op, u"RecordOpenDiary") = true;
+            go(u"OnAddObjective", one);
+            Expect(all.count == 1 && opened.empty() && !flashes() && text_of_it.Get<ScriptName>(u"TextID") == ScriptName{} && counted(u"diary.collected.Objectives") == 1 && yes(tasks, u"bDirty") && whole(tasks, u"TimeStamp") == 72,
+                   "a task for others is kept, but not told of");
+            go(u"OnRemoveObjective", one);
+            Expect(all.count == 0 && !flashes(), "and goes in silence");
+            level = 1, go(u"OnAddObjective", one);
+            Expect(all.count == 1 && text(kept(0).Get<ScriptName>(u"TitleId")) == u"Flee" && kept(0).Get<uint8_t>(u"State") == 1 && kept(0).Get<int32_t>(u"MaxCount") == 2 && opened.size() == 1 && opened[0] == std::pair(&tasks, &player), "one for the player");
+            Expect(text(text_of_it.Get<ScriptName>(u"TextID")) == u"Flee" && text_of_it.Get<std::u16string>(u"Image") == u"img://Icons/New" && text_of_it.Get<float>(u"Duration") == 5 && text_of_it.Get<float>(u"DisplayedFor") == 5 && text_of_it.Get<bool>(u"bIsDirty") && flashes() && heard_last(cue), "is on the screen for five seconds");
+            go(u"OnAddObjective", one);
+            Expect(all.count == 1 && opened.empty() && !flashes(), "but once only");
+            yes(op, u"RecordNotifyPlayer") = false, in(other, u"m_MapComponent") = &mark, Inside(machine, other, u"Record").Get<uint8_t>(u"State") = 2;
+            go(u"OnAddObjective", other);
+            Expect(all.count == 2 && kept(1).Get<uint8_t>(u"State") == 0 && !flashes(), "one with a mark on the map begins anew");
+
+            const auto put = [&](uint8_t to, ScriptObject& which) { return Field<uint8_t>(machine, op, u"RecordState") = to, go(u"OnSetObjectiveState", which); };
+            yes(op, u"RecordNotifyPlayer") = true, put(2, one);
+            Expect(kept(0).Get<uint8_t>(u"State") == 1 && kept(0).Get<int32_t>(u"Count") == 1 && heard_last(done) && flashes() && opened.size() == 1, "one that is to be done twice");
+            put(2, one);
+            Expect(kept(0).Get<uint8_t>(u"State") == 2 && kept(0).Get<int32_t>(u"Count") == 2 && its.Get<uint8_t>(u"State") == 1, "is done then");
+            put(0, one);
+            Expect(kept(0).Get<uint8_t>(u"State") == 0 && kept(0).Get<int32_t>(u"Count") == 0, "or from the beginning");
+            put(1, other);
+            Expect(kept(1).Get<uint8_t>(u"State") == 1 && Inside(machine, other, u"Record").Get<uint8_t>(u"State") == 1 && opened.empty(), "the mark hears of it");
+            flashes(), whole(tasks, u"TimeStamp") = 0, go(u"OnRemoveObjective", one);
+            Expect(all.count == 1 && text(kept(0).Get<ScriptName>(u"TitleId")) == u"Look" && flashes() && whole(tasks, u"TimeStamp") == 72, "a task that is taken back");
+            yes(tasks, u"bDirty") = false, put(2, one);
+            Expect(!yes(tasks, u"bDirty") && opened.empty() && !flashes(), "is not there any more");
+            AddObjective(machine, state, tasks, nullptr, true, true), RemoveObjective(machine, state, tasks, nullptr, true), SetObjectiveState(machine, state, tasks, nullptr, 1, true, true);
+            Expect(!yes(tasks, u"bDirty") && all.count == 1, "nothing to do");
+            opened = opened_before;
         }
         // Maps
         {

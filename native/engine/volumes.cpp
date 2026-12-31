@@ -9,33 +9,28 @@
 
 namespace Native
 {
-    namespace
+    Plane Placed(const Plane& plane, const Matrix& world, const Matrix& of_normals, bool mirrored)
     {
-        // 823D2530: a plane of a brush, put in its place
-        BrushTree::Node Placed(const BrushTree::Node& node, const Matrix& world, const Matrix& of_normals, bool mirrored)
+        const auto &w = world.m, &t = of_normals.m;
+        const float x = plane.normal.x, y = plane.normal.y, z = plane.normal.z, d = plane.distance;
+        const float tx = MulAdd(t[0][0], x, MulAdd(t[1][0], y, t[2][0] * z)) + 0.0f;
+        const float ty = MulAdd(t[2][1], z, MulAdd(t[1][1], y, t[0][1] * x)) + 0.0f;
+        const float tz = MulAdd(t[2][2], z, MulAdd(t[1][2], y, t[0][2] * x)) + 0.0f;
+        const float squared = MulAdd(tx, tx, MulAdd(tz, tz, ty * ty));
+        Plane r;
+        if (squared > 1.0e-8f)
         {
-            const auto &w = world.m, &t = of_normals.m;
-            const float x = node.normal.x, y = node.normal.y, z = node.normal.z, d = node.distance;
-            const float tx = MulAdd(t[0][0], x, MulAdd(t[1][0], y, t[2][0] * z)) + 0.0f;
-            const float ty = MulAdd(t[2][1], z, MulAdd(t[1][1], y, t[0][1] * x)) + 0.0f;
-            const float tz = MulAdd(t[2][2], z, MulAdd(t[1][2], y, t[0][2] * x)) + 0.0f;
-            const float squared = MulAdd(tx, tx, MulAdd(tz, tz, ty * ty));
-            BrushTree::Node r = node;
-            r.normal = {};
-            if (squared > 1.0e-8f)
-            {
-                const float per = float(1.0 / std::sqrt(double(squared)));
-                r.normal = { tx * per, ty * per, tz * per };
-            }
-            if (mirrored)
-                r.normal = { -r.normal.x, -r.normal.y, -r.normal.z };
-            const float px = x * d, py = y * d, pz = z * d; // a place on it
-            const float ax = MulAdd(w[0][0], px, MulAdd(w[2][0], pz, w[1][0] * py)) + w[3][0];
-            const float ay = MulAdd(w[0][1], px, MulAdd(w[2][1], pz, w[1][1] * py)) + w[3][1];
-            const float az = MulAdd(w[0][2], px, MulAdd(w[2][2], pz, w[1][2] * py)) + w[3][2];
-            r.distance = MulAdd(ax, r.normal.x, MulAdd(az, r.normal.z, ay * r.normal.y));
-            return r;
+            const float per = float(1.0 / std::sqrt(double(squared)));
+            r.normal = { tx * per, ty * per, tz * per };
         }
+        if (mirrored)
+            r.normal = { -r.normal.x, -r.normal.y, -r.normal.z };
+        const float px = x * d, py = y * d, pz = z * d; // a place on it
+        const float ax = MulAdd(w[0][0], px, MulAdd(w[2][0], pz, w[1][0] * py)) + w[3][0];
+        const float ay = MulAdd(w[0][1], px, MulAdd(w[2][1], pz, w[1][1] * py)) + w[3][1];
+        const float az = MulAdd(w[0][2], px, MulAdd(w[2][2], pz, w[1][2] * py)) + w[3][2];
+        r.distance = MulAdd(ax, r.normal.x, MulAdd(az, r.normal.z, ay * r.normal.y));
+        return r;
     }
 
     bool IsInBrush(const BrushTree& brush, const Matrix& world, const Vector& place)
@@ -50,7 +45,7 @@ namespace Native
             if (at < 0 || size_t(at) >= brush.nodes.size())
                 throw ScriptError("a brush whose planes do not belong together");
             const BrushTree::Node& node = brush.nodes[size_t(at)];
-            const BrushTree::Node plane = Placed(node, world, of_normals, mirrored);
+            const Plane plane = Placed({ node.normal, node.distance }, world, of_normals, mirrored);
             const bool front = MulAdd(plane.normal.x, place.x, MulAdd(plane.normal.y, place.y, plane.normal.z * place.z)) - plane.distance > 0.0f;
             outside = front ? outside || node.is_wall : outside && !node.is_wall;
             at = front ? node.front : node.back;

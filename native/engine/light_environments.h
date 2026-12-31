@@ -15,6 +15,8 @@ namespace Native
     // Whether a component stops this light. 823F9948
     bool LightReaches(ScriptMachine& m, const EngineState& state, ScriptObject& light, ScriptObject& component);
 
+    bool SharesChannels(ScriptMachine& m, ScriptObject& light, ScriptObject& component); // whether they take part in the same light. A part of 823F9948
+
     float LightOf(uint8_t stored); // of a stored colour's red, green or blue: 256 numbers at 83736DD8, the power 2.2
 
     // Light environments in the world (823E27B8, 823E2958, 823E29E8), and as time passes (function 308, 823E2768).

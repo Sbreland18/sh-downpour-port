@@ -3,6 +3,7 @@
 
 #include "light_environments.h"
 #include "components.h"
+#include "falling_light.h"
 #include "test_types.h"
 
 #include <cmath>
@@ -253,10 +254,40 @@ namespace
         Expect(s.lights.size() == 3 && of(u"Engine.SkyLightComponent") == sky, "again the same: nothing new");
         real(first, u"Brightness") = 4.0f, MoveComponent(machine, state, around);
         Expect(s.lights.size() == 3 && of(u"Engine.DirectionalLightComponent") == sun && real(*sun, u"Brightness") > 1.0f, "a stronger lamp: the same lights are used again");
+
+        // What the renderer takes from it
+        Scene::FallingLights falling(machine, state);
+        falling.Begin();
+        in(wall, u"LightEnvironment") = &around, yes(wall, u"bAcceptsLights") = true;
+        const Scene::FallingLight on_wall = falling.On(wall, true);
+        Expect(on_wall.directional && Near(on_wall.directional->axis.z, matrix(*sun, u"WorldToLight").m[2][2]) && on_wall.directional->Where().second[2] > 0.999f && Near(on_wall.directional->color[0], real(*sun, u"Brightness") * LightOf(Inside(machine, *sun, u"LightColor").Get<uint8_t>(u"R"))) &&
+                   std::string(on_wall.directional->Policy()) == "FDirectionalLightPolicy" && std::string(on_wall.directional->Where().first) == "LightDirection",
+               "its light from one side, with the direction to it");
+        Expect(on_wall.sky && Near((*on_wall.sky)[0][3], 1 + real(*sky, u"Brightness")) && Near((*on_wall.sky)[1][3], 1 + real(*sky, u"LowerBrightness")) && !on_wall.waves && on_wall.more.empty() && on_wall.Any(), "its sky, and not what only casts a shadow");
+        in(wall, u"LightEnvironment") = nullptr, Inside(machine, wall, u"LightingChannels").Get<bool>(u"Static") = true, there = { 0, 0, 0 };
+        const Scene::FallingLight alone = falling.On(wall, false);
+        Expect(!alone.directional && !alone.sky && alone.more.size() == 1 && Near(alone.more[0].place, { 0, 0, 300 }) && Near(alone.more[0].Where().second[3], 0.001f, 1.0e-6f) && Near(alone.more[0].color[0], 4) && alone.more[0].color[3] == 1 && std::string(alone.more[0].Policy()) == "FPointLightPolicy",
+               "a lamp nearby on something without a light environment");
+        Expect(!falling.On(wall, true).Any() && (there = { 0, 0, 2000 }, !falling.On(wall, false).Any()), "not if it is stored with it, or too far away");
+        there = {}, Inside(machine, wall, u"LightingChannels").Get<bool>(u"Static") = false;
+        const bool apart = !falling.On(wall, false).Any();
+        yes(wall, u"bAcceptsLights") = false;
+        Expect(apart && !falling.On(wall, false).Any(), "not if they have no channel together, or it takes no light");
+        yes(wall, u"bAcceptsLights") = true;
+        const Scene::ShiningLight beam = Scene::ReadShiningLight(machine, torch);
+        Expect(std::string(beam.Policy()) == "FSpotLightPolicy" && Near(beam.edge, 0.866025f, 1.0e-5f) && Near(beam.inside, 8.41167f, 0.01f) && Near(beam.axis, { 1, 0, 0 }), "a torch's edge and middle");
+
         shade(around, u"AmbientGlow", 0.1f);
         yes(around, u"bSynthesizeSHLight") = yes(info, u"bAllowLightEnvSphericalHarmonicLights") = true, at(first, u"Translation") = { 200, 0, 0 }, MoveComponent(machine, state, first), MoveComponent(machine, state, around);
         ScriptObject* waves = of(u"Engine.SphericalHarmonicLightComponent");
         Expect(waves && !of(u"Engine.SkyLightComponent") && Field<std::array<float, 36>>(machine, *waves, u"WorldSpaceIncidentLighting")[0] != 0.0f && !yes(*waves, u"bRenderBeforeModShadows") && s.used_strongest.direction.z > 0.3f, "nine numbers instead, and a shadow that is not too long");
+        in(wall, u"LightEnvironment") = &around;
+        const auto& numbers = Field<std::array<float, 36>>(machine, *waves, u"WorldSpaceIncidentLighting");
+        const Scene::FallingLight waving = falling.On(wall, true);
+        Expect(waving.waves && !waving.sky && (*waving.waves)[0] == Scene::Color{ numbers[0], numbers[12], numbers[24], 0 } && (*waving.waves)[1] == Scene::Color{ numbers[1], numbers[2], numbers[3], numbers[4] } &&
+                   (*waving.waves)[4] == Scene::Color{ numbers[17], numbers[18], numbers[19], numbers[20] } && (*waving.waves)[6][3] == numbers[32],
+               "light from all around, for the shader");
+        in(wall, u"LightEnvironment") = nullptr;
         yes(around, u"bSynthesizeSHLight") = false, shade(around, u"AmbientGlow", 0), MoveComponent(machine, state, around);
 
         // Different kinds of light, each worked out from what it is made of

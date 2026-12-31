@@ -5099,12 +5099,44 @@ functions = [
 [[subsystem]]
 name = "The picture of a level"
 state = "written"
-# Materials, meshes and shaders for a graphics card, and what the shaders are told. Not yet: lights that move, shadows, fog, decals, people and the effects over the picture.
-files = ["package/pictures.cpp", "package/shader_code.cpp", "package/shader_files.cpp", "package/shader_parameters.cpp", "scene/drawn_meshes.cpp", "scene/materials.cpp", "scene/scene_renderer.cpp", "scene/scene_shaders.cpp"]
+# Materials, meshes and shaders for a graphics card, what the shaders are told, fog in layers, and the last steps of the picture. Not yet: lights that move, shadows,
+# decals, people, bloom, blur and a wet lens.
+files = ["package/pictures.cpp", "package/shader_code.cpp", "package/shader_files.cpp", "package/shader_parameters.cpp", "scene/drawn_meshes.cpp", "scene/finish.cpp", "scene/fog.cpp", "scene/materials.cpp", "scene/scene_renderer.cpp", "scene/scene_shaders.cpp", "scene/screen_steps.cpp"]
 test = "native_scene"
 functions = [
     "82471220", "82471AC0", "82850950", "827B3210", "82740F68", "827570C8", "82428C90", "82428D08", "82428E38", "82429058",
     "82429660", "82429808", "824299C8", "82429E80", "8242A108", "8242A418", "8242A618", "8242A7D8", "8242ABA8", "8242AD10",
     "8242AE78", "8242B008", "8242B168", "82428AB8", "82429278", "829C85C8", "827B10F8", "827B1DD0", "827B2C88", "827B3718",
     "82806F50", "82817CA8", "82817AF8", "8280A7E8",
+    "82A13788", "82A19808", "82405FC8", "82405C70", "82A19970", # tones and curve
+    "82819BA8", "828307D0", "82829358", "828297B8", "82819030", "82825C88", "82825E50", # fog
+]
+
+[[subsystem]]
+name = "What the player has to do, and areas that come to the map"
+state = "verified"
+files = ["engine/diary.cpp", "engine/map_marks.cpp", "engine/notices.cpp"]
+test = "native_diary"
+functions = [
+    "82AC9F48", "82ACA0A8", "82ACA228", "82B5A648", "82B5A768", "82B5A880", "82B5A498", "82B5A528", "82B5A5B8", "82ACBA98",
+    "82ACBAF0", "82ACBB48", "82AE3B20", "82ACE6F0", "82A54198", "82B59568",
+]
+
+[[subsystem]]
+name = "Decals as they are drawn"
+state = "verified"
+files = ["scene/drawn_marks.cpp"]
+test = "native_marks"
+functions = [
+    "8274A4D0", "823AE5F0", "823AFEC8", "823AFAE0", "82617060", "823B1448", "823B16C0", "82750350", "82750D98", "825CA888",
+    "823AF0C0", "823AEB34", "823B0000", "823D2210", "823D22C8", "823D2380", "82343820",
+]
+
+[[subsystem]]
+name = "Light on things that move, as their shaders get it"
+state = "written"
+files = ["scene/falling_light.cpp"]
+test = "native_light_environments"
+functions = [
+    "82473778", "82483230", "82481E68", "82481F18", "824817A0", "823B8AE0",
 ]

@@ -5,6 +5,14 @@
 
 namespace Native
 {
+    struct Plane
+    {
+        Vector normal;
+        float distance = 0; // from the middle, along the normal
+    };
+    // A plane put in its place. `of_normals`: the NormalMatrix of `world`. `mirrored`: that turns things inside out. 823D2530
+    Plane Placed(const Plane& plane, const Matrix& world, const Matrix& of_normals, bool mirrored);
+
     // Whether a place is on the inner side of a brush, which is `world` in the world. 82619EC0
     bool IsInBrush(const BrushTree& brush, const Matrix& world, const Vector& place);
 

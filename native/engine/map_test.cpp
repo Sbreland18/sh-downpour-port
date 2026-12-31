@@ -80,9 +80,11 @@ namespace
         const int32_t info = t.Structure("SHMapComponentInfo", { Of("ComponentID", guid), Of("BestVolumeID", guid), Byte("DisplayIn"), Of("Location", place), One("Resource", anything), Of("Scale", two), Byte("ZOrder"), Real("Rotation"), Of("Color", colour),
                                                                  Flag("bExplored"), Flag("bHidden"), Flag("bNeedsSave") });
         const int32_t area = t.Structure("SHMapVolumeInfo", { Of("VolumeID", guid), Flag("bIsLoaded"), Flag("bIsExplored"), Of("Boundaries", box), One("Map", anything), Byte("MapType"), Named("MapBoundaries"), Byte("ExploreType"), Real("IconScale"), Real("DirectionOffset") });
+        const int32_t collected = t.Structure("SHMapInfo", { { "PathName", "StrProperty" }, t.List("Volumes", "StructProperty", guid), t.List("Boundaries", "NameProperty") });
         with("SHMapWorker", anything,
              { Of("Volumes", t.Structure("SHMapVolumes", { t.List("Infos", "StructProperty", area), t.Things("Registered"), Of("ActiveVolumeID", guid), Flag("bDirty") })),
-               Of("Components", t.Structure("SHMapComponents", { t.List("Infos", "StructProperty", info), t.Things("Registered"), Flag("bDirty") })), Flag("bForceUpdate"), Real("UpdateDelay"), { "__OnMapVolumeTouched__Delegate", "DelegateProperty" } },
+               Of("Components", t.Structure("SHMapComponents", { t.List("Infos", "StructProperty", info), t.Things("Registered"), Flag("bDirty") })), Flag("bForceUpdate"), Real("UpdateDelay"), { "__OnMapVolumeTouched__Delegate", "DelegateProperty" },
+               { "__OnMapVolumeRegistered__Delegate", "DelegateProperty" }, { "__OnMapVolumeUnregistered__Delegate", "DelegateProperty" }, t.List("CollectedMaps", "StructProperty", collected) },
              { { "Tick", { given(Real("DeltaTime")) } } });
         return m.Finish();
     }
@@ -256,6 +258,27 @@ int main()
 
         add_area(3, { 500, 0, 0 }, { 300, 300, 300 }), at(lamp).y = 2, update();
         Expect(best(0) == 2, "the smallest area may come first");
+
+        // Areas come and go with their levels
+        {
+            ScriptArray &here = areas.Get<ScriptArray>(u"Registered"), &known = areas.Get<ScriptArray>(u"Infos");
+            const int32_t before = here.count, before_known = known.count;
+            LeaveMapArea(machine, state, house);
+            const bool gone = here.count == before - 1 && known.count == before_known && !area(1).Get<bool>(u"bIsLoaded") && areas.Get<bool>(u"bDirty");
+            EnterMapArea(machine, state, house);
+            Expect(gone && here.count == before - 1 && !area(1).Get<bool>(u"bIsLoaded"), "an area without a map does not come back");
+            in(house, u"Map") = &sheet, EnterMapArea(machine, state, house);
+            Expect(here.count == before && known.count == before_known && area(1).Get<bool>(u"bIsLoaded"), "one with a map does, once");
+            Number& its = Field<Number>(machine, house, u"VolumeID");
+            const Number old = std::exchange(its, Number{});
+            area(1).Get<bool>(u"bIsLoaded") = false, machine.ClearWarnings(), EnterMapArea(machine, state, house), its = old;
+            Expect(!area(1).Get<bool>(u"bIsLoaded") && !machine.Warnings().empty(), "but not without its number");
+            ScriptObject*& played = in(info, u"Game");
+            ScriptObject* const game_before = std::exchange(played, nullptr);
+            EnterMapArea(machine, state, house), LeaveMapArea(machine, state, house), played = game_before;
+            Expect(here.count == before, "without a game there is no map");
+            EnterMapArea(machine, state, house), in(house, u"Map") = nullptr, update();
+        }
 
         // Whether it was shown
         const auto shown = [&](int32_t n) {

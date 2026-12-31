@@ -397,9 +397,22 @@ namespace Native
         return { known[name.index], name.number };
     }
 
+    // Under what an object is known. The first one with a path has it for itself, those of other classes with their class.
+    std::u16string ObjectWorld::Key(const std::u16string& path, const std::u16string& kind) const
+    {
+        const DefinitionId first = m_program.FindObject(path);
+        return first && Folded(m_program.Kind(first)) != Folded(kind) ? Folded(path + u"\n" + kind) : Folded(path);
+    }
+
     ScriptObject* ObjectWorld::Refer(DefinitionId stored, std::u16string path)
     {
-        ScriptObject*& known = m_by_path[Folded(path)];
+        const DefinitionId one = stored ? stored : m_program.FindObject(path);
+        return Refer(stored, std::move(path), one ? m_program.Kind(one) : std::u16string());
+    }
+
+    ScriptObject* ObjectWorld::Refer(DefinitionId stored, std::u16string path, const std::u16string& kind)
+    {
+        ScriptObject*& known = m_by_path[Key(path, kind)];
         if (!known)
         {
             known = &m_objects.emplace_back();
@@ -411,7 +424,7 @@ namespace Native
 
     void ObjectWorld::HasCome(DefinitionId stored)
     {
-        if (const auto known = m_by_path.find(Folded(m_program.Path(stored))); known != m_by_path.end() && known->second && !known->second->loaded && !known->second->data)
+        if (const auto known = m_by_path.find(Key(m_program.Path(stored), m_program.Kind(stored))); known != m_by_path.end() && known->second && !known->second->loaded && !known->second->data)
             known->second->stored = stored;
     }
 
@@ -441,8 +454,9 @@ namespace Native
             return Comes(id) ? Refer(id, m_program.Path(id)) : nullptr;
         }
         std::u16string path = p.Path(reference);
-        const DefinitionId id = m_program.FindObject(path);
-        return Refer(id, std::move(path));
+        const std::u16string kind = p.Text(p.Imports()[size_t(-int64_t(reference)) - 1].class_name);
+        const DefinitionId id = m_program.FindObject(path, kind);
+        return Refer(id, std::move(path), kind);
     }
 
     ScriptObject* ObjectWorld::Load(const std::u16string& path)
@@ -770,16 +784,17 @@ namespace Native
         std::map<const ScriptObject*, ScriptObject*> own;
         for (auto [it, end] = components.equal_range(object.stored.object); it != end; ++it)
             own.emplace(Refer(package, p.Exports()[size_t(it->second) - 1].archetype), Refer(package, it->second));
+        std::vector<ScriptObject*> made;
         const auto own_for = [&](ScriptObject* of_template) -> ScriptObject* {
             const auto [it, added] = own.try_emplace(of_template);
             if (!added)
                 return it->second;
-            it->second = of_template;
+            it->second = OwnOfOuter(object, *of_template);
             if (object.object_template && of_template->path.starts_with(object.object_template->path + u".") && of_template->stored && of_template->stored.package < m_program.PackageCount())
             {
                 Load(*of_template);
                 if (of_template->type)
-                    it->second = Make(m_objects, of_template->type->id, &object, {}, 0, of_template);
+                    made.push_back(it->second = Make(m_objects, of_template->type->id, &object, {}, 0, of_template));
             }
             return it->second;
         };
@@ -796,6 +811,44 @@ namespace Native
                     self(self, *v.element, As<ScriptArray>(at).data + size_t(i) * v.element->element_size);
         };
         EachValue(*object.type, [&](const ObjectVariable& v, size_t offset) { replace(replace, v, object.data + offset); });
+        for (size_t i = 0; i < made.size(); i++) // which can know of each other, and of the stored ones
+            EachValue(*made[i]->type, [&](const ObjectVariable& v, size_t offset) { replace(replace, v, made[i]->data + offset); });
+    }
+
+    // A component can know of another one of the same actor, such as the light around it: it then has the one that the actor has in the place of the
+    // template's. This gives `of_template` itself if there is none.
+    ScriptObject* ObjectWorld::OwnOfOuter(const ScriptObject& object, ScriptObject& of_template)
+    {
+        const uint32_t package = object.stored.package;
+        const Package& p = m_program.PackageAt(package);
+        for (ObjectReference outer = p.Exports()[size_t(object.stored.object) - 1].outer; outer > 0; outer = p.Exports()[size_t(outer) - 1].outer)
+        {
+            ScriptObject& around = *Refer(package, outer);
+            if (std::find(m_loading.begin(), m_loading.end(), &around) != m_loading.end())
+                return &of_template;
+            Load(around);
+            if (!around.type || !around.object_template || !of_template.path.starts_with(around.object_template->path + u"."))
+                continue;
+            ScriptObject* found = nullptr;
+            const auto look = [&](const auto& self, const ObjectVariable& v, std::byte* at) -> void {
+                if (v.type == VariableType::Component)
+                {
+                    ScriptObject* const c = As<ScriptObject*>(at);
+                    if (!found && c && c != &of_template)
+                        if (const ScriptObject* const like = c->stored ? c->stored.package == package ? Refer(package, p.Exports()[size_t(c->stored.object) - 1].archetype) : nullptr : c->object_template; like == &of_template)
+                            found = c;
+                }
+                else if (v.type == VariableType::Structure)
+                    EachValue(*v.structure, [&](const ObjectVariable& member, size_t offset) { self(self, member, at + offset); });
+                else if (v.type == VariableType::Array && (v.element->type == VariableType::Component || v.element->type == VariableType::Structure))
+                    for (int32_t i = 0; i < As<ScriptArray>(at).count; i++)
+                        self(self, *v.element, As<ScriptArray>(at).data + size_t(i) * v.element->element_size);
+            };
+            EachValue(*around.type, [&](const ObjectVariable& v, size_t offset) { look(look, v, around.data + offset); });
+            if (found)
+                return found;
+        }
+        return &of_template;
     }
 
     std::u16string ObjectWorld::SettingsFileOf(DefinitionId cls)

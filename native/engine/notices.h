@@ -28,6 +28,7 @@ namespace Native
     void ShowFoundThing(ScriptMachine& m, ScriptObject& screen, const std::u16string& text, ScriptObject* picture, float seconds); // function 376, 82AE3D38
     void ShowBriefText(ScriptMachine& m, EngineState& state, ScriptObject& screen, ScriptName line, float seconds);              // function 344, 82AE3960
     void ShowNewIcon(ScriptMachine& m, EngineState& state, ScriptObject& screen, const std::u16string& picture, bool with_sound); // function 356, 82AE38D8
+    void ShowTask(ScriptMachine& m, ScriptObject& screen, ScriptName title, std::u16string picture, float seconds);              // function 360, 82AE3B20
     void ShowSubtitle(ScriptMachine& m, EngineState& state, ScriptObject& screen, ScriptName line, float seconds, float from);     // function 364, 82AE3BD8
     void HideSubtitle(ScriptMachine& m, ScriptObject& screen, ScriptName line); // function 368, 82AE3C20: those of a line, or all with no name
 }

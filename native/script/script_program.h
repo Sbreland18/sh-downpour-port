@@ -50,6 +50,8 @@ namespace Native
         DefinitionId Find(const std::u16string& path) const;
         // Any object of the packages, definition or not.
         DefinitionId FindObject(const std::u16string& path) const;
+        // The one of this class, as another can have the same path: a material and its picture.
+        DefinitionId FindObject(const std::u16string& path, const std::u16string& kind) const;
         // All objects with this name, in any package and place.
         std::vector<DefinitionId> Named(const std::u16string& name) const;
         bool IsClass(DefinitionId id) const;
@@ -86,6 +88,7 @@ namespace Native
         std::vector<Package> m_packages;
         std::map<DefinitionId, Definition> m_definitions;
         std::map<std::u16string, DefinitionId> m_by_path;
+        std::map<std::pair<std::u16string, std::u16string>, DefinitionId> m_namesakes; // path and class of those that are not in m_by_path
         std::set<std::u16string> m_shared;
         std::multimap<std::u16string, DefinitionId> m_by_name;
         std::map<DefinitionId, TypeLayout> m_layouts;

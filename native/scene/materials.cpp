@@ -86,6 +86,8 @@ namespace Native::Scene
                 break;
             if (!with_shaders && Field<bool>(m, *one, u"bHasStaticPermutationResource"))
                 with_shaders = one;
+            if (!Field<ScriptObject*>(m, *one, u"Parent")) // as those of an empty hand, whose mesh has no material
+                material.base = with_shaders = m.World().Find(u"EngineMaterials.DefaultMaterial");
         }
         if (!material.base)
             return material.trouble = "no material behind it", false;

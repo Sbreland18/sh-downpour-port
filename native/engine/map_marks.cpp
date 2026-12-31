@@ -603,6 +603,16 @@ namespace Native
         Field<bool>(m, maps, u"bForceUpdate") = true;
     }
 
+    void EnterMapArea(ScriptMachine& m, EngineState& state, ScriptObject& area)
+    {
+        ScriptObject* const maps = IsInTemplate(m, &area) ? nullptr : m.Use(Maps(m, state));
+        if (!maps)
+            return;
+        if (Field<Number>(m, area, u"VolumeID") == kNone)
+            return m.Warn("an area of the map without a number");
+        EnterArea(m, state, *maps, area);
+    }
+
     // 82ACDED0, 82AD06C8
     void LeaveMapArea(ScriptMachine& m, EngineState& state, ScriptObject& area)
     {
@@ -767,6 +777,8 @@ namespace Native
             }
             FindPlayer(m, state, maps);
         });
+        machine.Register(u"SHGame.SHMapVolume.Register", [&state](NativeCall& call) { EnterMapArea(call.machine, state, *call.self); });     // 82A54198
+        machine.Register(u"SHGame.SHMapVolume.Unregister", [&state](NativeCall& call) { LeaveMapArea(call.machine, state, *call.self); }); // 82B59568
         machine.Register(u"SHGame.SHMap.OnMapVolumeTouched", [](NativeCall& call) { // 82ACD6F8: the diary's page turns to the map of that place
             Field<bool>(call.machine, *call.self, u"bNeedDeduceCurrentMap") = Field<bool>(call.machine, *call.self, u"bDirty") = true;
         });

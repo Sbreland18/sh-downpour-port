@@ -5,6 +5,7 @@
 #include "fields.h"
 #include "films.h"
 #include "interface_films.h"
+#include "light_environments.h"
 #include "pickups.h"
 #include "puzzles.h"
 
@@ -68,8 +69,10 @@ namespace Native
                 for (auto& row : at.m)
                     for (float& v : row)
                         v = std::bit_cast<float>(in.U32());
-                // A light of the kinds without a variable for it keeps it turned the other way round (823F9D98): not written.
-                if (ScriptObject* c = At(own, i); c && m.Use(c)->type->by_name.contains({ m.World().Names().Index(place), 0 }))
+                ScriptObject* const c = m.Use(At(own, i));
+                if (c && Is(m, *c, u"Engine.LightComponent"))
+                    PlaceLight(m, *c, at); // function 288, of which 823F9D98 keeps it turned the other way round
+                else if (c && c->type->by_name.contains({ m.World().Names().Index(place), 0 }))
                     Field<Matrix>(m, *c, place) = at;
             }
             ScriptArray& all = Field<ScriptArray>(m, actor, u"Components");

@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include "guest_memory.h"
+#include "drawn_marks.h"
 #include "vfs.h"
 #include "host_compat.h"
 #include "engine.h"
@@ -251,6 +252,14 @@ PPC_FUNC(sub_82982378)
     for (uint32_t i = 0; i < ctx.r7.u32; i++)
         all += g_films_value(ctx.r6.u32 + 16 * i) + ", ";
     g_films_calls.push_back(all);
+}
+// What a clip of a film shows at a time. Where it is not among its group's sets, or has not begun, the original does not say whether it loops (it goes from
+// 825DFF04 to 825E004C), and its caller 825E01C8 uses what happens to be on its stack.
+extern "C" void __imp__sub_825DFD88(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_825DFD88)
+{
+    PPC_STORE_U32(ctx.r7.u32, 0);
+    __imp__sub_825DFD88(ctx, base);
 }
 PPC_FUNC(sub_82468370) {} // waits until all is drawn; nobody draws here
 PPC_FUNC(sub_8298F8D8) { if (!g_films_fake) __imp__sub_8298F8D8(ctx, base); }
@@ -1052,6 +1061,8 @@ namespace
                 RunWaters(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "meetings") && mine())
                 RunMeetings(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "cuts") && mine())
+                RunCuts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "menu-water") && mine())
                 RunMenuWater(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "police") && mine())
@@ -7102,6 +7113,7 @@ namespace
 #include "sign_in_parity.inl"
 #include "frame_parity.inl"
 #include "meetings_parity.inl"
+#include "marks_parity.inl"
 #include "menu_water_parity.inl"
 #include "police_parity.inl"
 #include "streaming_parity.inl"
