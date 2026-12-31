@@ -1947,15 +1947,22 @@
             const ScriptArray& services = Native::Field<ScriptArray>(m_machine, layer, u"m_ServiceBackup");
             m_engine.memories = Memories(), m_engine.controllers_made = m_engine.world ? int32_t(Read32(Read32(kWorld) + 344)) : 0; // `Replant` does so only after a run
             const int32_t turns = 2 * services.count, deeds = int32_t(std::size(kDeeds)) + 1;
-            for (int32_t which = 0; which < turns + deeds + 7; which++)
+            for (int32_t which = 0; which < turns + deeds + 8; which++)
             {
                 // What is done for a command, by itself: 82CE7CB8, 82CEA870
                 const std::u16string deed = which < turns ? u"" : which - turns < int32_t(std::size(kDeeds)) ? kDeeds[which - turns] : which < turns + deeds ? u"an offer" : u"";
                 const bool whole_mind = which == turns + deeds + 4; // 82A75CC0: its services, its brain and its services again
-                const bool others = which > turns + deeds + 4, behaves = which == turns + deeds + 3 || which == turns + deeds + 6, judges = behaves || others || which == turns + deeds + 2, brain = which >= turns + deeds && !judges, whole = whole_mind || which == turns + deeds; // or only its actions
-                ScriptObject& service = whole_mind ? *mind : judges ? *in(*mind, u"m_Brain") : brain ? whole ? *in(*mind, u"m_Brain") : *in(*in(*mind, u"m_Brain"), u"m_ActionLayer") : deed.empty() ? *m_machine.Use(reinterpret_cast<ScriptObject**>(services.data)[which / 2]) : *Native::ServiceOf(m_machine, layer, u"Resources");
-                const bool late = which % 2;
-                const std::string cls = Plain(m_program.Name(service.type->id)), title = behaves ? others ? "a behaviour of others" : "a behaviour" : judges ? others ? "a condition of others" : "a condition" : whole_mind ? "the turn of the mind" : brain ? whole ? "the turn of the brain" : "the turn of the actions" : deed.empty() ? cls + (late ? " after the brain" : " before the brain") : "the deed for " + Plain(deed);
+                const bool steers = which == turns + deeds + 7; // the older service that follows paths: only a template has one here
+                ScriptObject* follower = nullptr;
+                for (ScriptObject* o : m_live[kind(u"SHGameAI.SHAIServicePathFollowingSteering")])
+                    if (m_to_guest.contains(o) && Folded(o->path).starts_with(u"aibase.templates."))
+                        follower = m_machine.Use(o);
+                if (steers && !follower)
+                    continue;
+                const bool others = !steers && which > turns + deeds + 4, behaves = which == turns + deeds + 3 || which == turns + deeds + 6, judges = behaves || others || which == turns + deeds + 2, brain = which >= turns + deeds && !judges && !steers, whole = whole_mind || which == turns + deeds; // or only its actions
+                ScriptObject& service = steers ? *follower : whole_mind ? *mind : judges ? *in(*mind, u"m_Brain") : brain ? whole ? *in(*mind, u"m_Brain") : *in(*in(*mind, u"m_Brain"), u"m_ActionLayer") : deed.empty() ? *m_machine.Use(reinterpret_cast<ScriptObject**>(services.data)[which / 2]) : *Native::ServiceOf(m_machine, layer, u"Resources");
+                const bool late = steers || which % 2;
+                const std::string cls = Plain(m_program.Name(service.type->id)), title = steers ? cls + " after the brain's turn" : behaves ? others ? "a behaviour of others" : "a behaviour" : judges ? others ? "a condition of others" : "a condition" : whole_mind ? "the turn of the mind" : brain ? whole ? "the turn of the brain" : "the turn of the actions" : deed.empty() ? cls + (late ? " after the brain" : " before the brain") : "the deed for " + Plain(deed);
                 if (m_only.starts_with("mind-services:") && title.find(m_only.substr(14)) == std::string::npos)
                     continue;
                 uint32_t good = 0, bad = 0, left = 0;
@@ -2190,8 +2197,9 @@
                             else
                                 As<ScriptObject*>(set(*bridge, u"m_Controller")) = nullptr;
                         }
-                        else if (cls == "SHAIServicePathFollowingSteering2")
+                        else if (cls == "SHAIServicePathFollowingSteering2" || cls == "SHAIServicePathFollowingSteering")
                         {
+                            const bool old = cls == "SHAIServicePathFollowingSteering";
                             const auto usual = [&](const char16_t* name) -> ScriptObject* {
                                 for (ScriptObject* o : m_defaults)
                                     if (m_world.IsClassDefault(*o) && o->type->id == kind(name) && m_to_guest.contains(o))
@@ -2234,11 +2242,52 @@
                             ScriptObject& velocity = *in(resources, u"m_Velocity");
                             As<ScriptObject*>(set(velocity, u"m_KeyOwner")) = Pick(3) ? nullptr : Pick(2) ? &service : &resources;
                             As<float>(set(*bridge, u"m_DeltaTime")) = 0.005f * float(Pick(20));
-                            As<uint8_t>(set(service, u"m_DynamicPathReduction")) = uint8_t(Pick(3)), As<float>(set(service, u"m_InitialPathReduction")) = Pick(3) ? 90.0f : float(Pick(60));
-                            As<int32_t>(set(service, u"m_FailedTries")) = int32_t(Pick(18)), As<float>(set(service, u"m_LastMinimalDistance2ToNextNP")) = Pick(2) ? 0.0f : 1.0e9f;
-                            if (ScriptArray& steers = Native::Field<ScriptArray>(m_machine, service, u"m_SteeringBehaviours"); steers.count > 0)
+                            if (old)
                             {
-                                ScriptObject& one = *m_machine.Use(Native::Steps::At(steers, 0));
+                                As<bool>(set(service, u"m_DynamicPathReduction")) = Pick(3) != 0, As<bool>(set(service, u"m_DynamicPathReductionUseOnlyLineCheck")) = Pick(12) != 0, As<bool>(set(*path, u"m_DynamicReductionEnabled")) = Pick(4) != 0;
+                                As<float>(set(service, u"m_NextPathReductionTime")) = Native::Field<float>(m_machine, *now, u"m_Time") + float(Pick(3)) - 1.5f;
+                                As<float>(set(service, u"m_MinimalReachabilityTestRadius")) = float(Pick(4)) * 25.0f;
+                            }
+                            else
+                                As<uint8_t>(set(service, u"m_DynamicPathReduction")) = uint8_t(Pick(3));
+                            As<float>(set(service, u"m_InitialPathReduction")) = Pick(3) ? 90.0f : float(Pick(60));
+                            As<int32_t>(set(service, u"m_FailedTries")) = int32_t(Pick(18)), As<float>(set(service, u"m_LastMinimalDistance2ToNextNP")) = Pick(2) ? 0.0f : 1.0e9f;
+                            // Its own way to steer, and those of the template, in any order
+                            const ScriptArray &own = Native::Field<ScriptArray>(m_machine, service, u"m_SteeringBehaviours"), *const older = follower ? &Native::Field<ScriptArray>(m_machine, *follower, u"m_SteeringBehaviours") : nullptr;
+                            ScriptObject* const first = own.count > 0 ? m_machine.Use(Native::Steps::At(own, 0)) : nullptr;
+                            std::vector<ScriptObject*> ways;
+                            if (first && !old && Pick(5))
+                                ways.push_back(first);
+                            for (int32_t i = 0; older && i < older->count; i++)
+                                if (ScriptObject* const way = m_machine.Use(Native::Steps::At(*older, i)); Pick(old ? 4 : 3) != 0 && (old || !whole_mind))
+                                {
+                                    ways.push_back(way), std::swap(ways[Pick(uint32_t(ways.size()))], ways.back());
+                                    As<ScriptObject*>(set(*way, u"m_BrainWrapper")) = mind, As<uint8_t>(set(*way, u"m_Status")) = uint8_t(Pick(5));
+                                    if (is(*way, u"SHGameAI.SHAISteeringBehaviourPathFollowing"))
+                                    {
+                                        for (const char16_t* name : { u"m_ResetZAxisRequired", u"m_SmoothPathRequired", u"m_CollisionCheckForSmoothingRequired" })
+                                            As<bool>(set(*way, name)) = Pick(3) != 0;
+                                        As<float>(set(*way, u"m_SmoothDistance")) = float(Pick(5)) * 100.0f;
+                                    }
+                                    else
+                                        As<float>(set(*way, u"m_MaximalDistance")) = float(Pick(6)) * 100.0f, As<float>(set(*way, u"m_AvoidingCoeficient")) = 0.5f * float(Pick(6));
+                                    if (is(*way, u"SHGameAI.SHAISteeringBehaviourFriendAvoidance"))
+                                        As<float>(set(*way, u"m_AvoidingCoeficientAttacker")) = 0.3f * float(Pick(6));
+                                }
+                            if (old || !whole_mind)
+                            {
+                                put(service, u"m_SteeringBehaviours", ways);
+                                As<bool>(set(*now, u"m_Attacker")) = Pick(3) == 0;
+                                As<Native::Vector>(set(*body, u"Velocity")) = Pick(3) ? Native::Vector{ float(Pick(400)) - 200.0f, float(Pick(400)) - 200.0f, 0.0f } : Native::Vector{};
+                                std::vector<ScriptObject*> everybody = agents;
+                                everybody.insert(everybody.end(), places.begin(), places.end());
+                                const auto any = [](ScriptObject&) { return true; };
+                                put(*memory, u"m_AllAgents", some(everybody, 8, any)), put(*memory, u"m_MyEnemies", some(everybody, 5, any));
+                                As<ScriptObject*>(set(service, u"m_BrainWrapper")) = mind;
+                            }
+                            if (first && !old)
+                            {
+                                ScriptObject& one = *first;
                                 As<uint8_t>(set(one, u"m_Status")) = uint8_t(Pick(5)), As<bool>(set(one, u"m_CollisionCheckForSmoothingRequired")) = Pick(3) != 0, As<bool>(set(one, u"m_ResetZAxisRequired")) = Pick(2);
                                 As<float>(set(one, u"m_MaximalPointOnPathDistance")) = float(Pick(5)) * 60.0f, As<float>(set(one, u"m_WalkMaximalSpeedModifier")) = 0.5f + 0.25f * float(Pick(4));
                             }

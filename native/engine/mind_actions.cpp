@@ -4,6 +4,7 @@
 #include "conditions.h"
 #include "mind_parts.h"
 #include "minds.h"
+#include "path_following.h"
 #include "thinking.h"
 
 #include <cmath>
@@ -244,25 +245,6 @@ namespace Native
             Field<ScriptObject*>(a.m, a.self, u"m_MainRequest") = &request;
         }
 
-        bool Fits(const Action& a, ScriptObject& rule, ScriptObject& path) // 82C9E4D0
-        {
-            ScriptMachine& m = a.m;
-            const ScriptArray& points = Field<ScriptArray>(m, path, u"m_Points");
-            const auto is = [&](ScriptObject* kind, int32_t point) {
-                return IsComplete(m, The(m, kind)) && IsOfKind(m, a.state, *kind, As(m, Field<ScriptObject*>(m, The(m, At(points, point)), u"m_WrappedObject"), u"Engine.Actor"));
-            };
-            bool fits = true;
-            if (Is(m, rule, u"SHGameAI.SHAIPathRuleFirstNPType")) // 82CFA010
-                fits = points.count > 0 && is(Field<ScriptObject*>(m, rule, u"m_NPType"), 0);
-            else if (Is(m, rule, u"SHGameAI.SHAIPathRuleNPTypes")) // 82CFA0B0
-            {
-                const ScriptArray& kinds = Field<ScriptArray>(m, rule, u"m_NPTypes");
-                fits = points.count >= kinds.count;
-                for (int32_t i = 0; i < kinds.count && fits; i++)
-                    fits = is(At(kinds, i), i);
-            }
-            return fits != Field<bool>(m, rule, u"m_Negated");
-        }
         ScriptObject* SpecialMove(const Action& a, ScriptObject* path) // 82CB9FC0
         {
             ScriptMachine& m = a.m;
@@ -278,7 +260,7 @@ namespace Native
                 if (ScriptObject* const condition = m.Use(one.Get<ScriptObject*>(u"m_State")))
                     if (TakeTurn(m, a.state, *condition); !HoldsAsWanted(m, a.state, *condition))
                         continue;
-                if (ScriptObject* const rule = m.Use(one.Get<ScriptObject*>(u"m_Rule")); !rule || Fits(a, *rule, *path))
+                if (ScriptObject* const rule = m.Use(one.Get<ScriptObject*>(u"m_Rule")); !rule || PathFits(m, a.state, *rule, *path))
                     return &MakeThoughtLike(m, a.state, The(m, one.Get<ScriptObject*>(u"m_Command")));
             }
             return nullptr;

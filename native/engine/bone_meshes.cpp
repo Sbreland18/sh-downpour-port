@@ -693,9 +693,12 @@ namespace Native
     }
     ScriptObject* MaterialOf(ScriptMachine& m, ScriptObject& mesh, int32_t i)
     {
-        const ScriptArray &own = Field<ScriptArray>(m, mesh, u"Materials"), &usual = Field<ScriptArray>(m, *m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh")), u"Materials");
-        ScriptObject* const one = i < own.count ? m.Use(Steps::At(own, i)) : nullptr;
-        return one ? one : i < usual.count ? m.Use(Steps::At(usual, i)) : nullptr;
+        const ScriptArray& own = Field<ScriptArray>(m, mesh, u"Materials");
+        if (ScriptObject* const one = i < own.count ? m.Use(Steps::At(own, i)) : nullptr)
+            return one;
+        ScriptObject* const shape = m.Use(Field<ScriptObject*>(m, mesh, u"SkeletalMesh"));
+        const ScriptArray* const usual = shape ? &Field<ScriptArray>(m, *shape, u"Materials") : nullptr;
+        return usual && i < usual->count ? m.Use(Steps::At(*usual, i)) : nullptr;
     }
 
     void PaintMesh(ScriptMachine& m, EngineState& state, ScriptObject& mesh, int32_t i, ScriptObject* material)

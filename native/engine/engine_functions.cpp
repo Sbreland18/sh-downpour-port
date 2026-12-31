@@ -24,6 +24,7 @@
 #include "screen_clouds.h"
 #include "minds.h"
 #include "newcomers.h"
+#include "walkable.h"
 #include "weather.h"
 #include "data_stores.h"
 #include "doors.h"
@@ -79,7 +80,9 @@ namespace Native
             }
             return now;
         }
-        if (is(u"Engine.GravityVolume") || is(u"Engine.FracturedStaticMeshPart"))
+        if (is(u"Engine.GravityVolume")) // 824D79A0
+            return Field<float>(m, o, u"GravityZ");
+        if (is(u"Engine.FracturedStaticMeshPart"))
             throw NotWritten("gravity of its own");
         if (state.levels.empty() || state.levels[0].actors.empty() || !state.levels[0].actors[0])
             throw NotWritten("gravity without a world");
@@ -845,6 +848,7 @@ namespace Native
         RegisterDoors(machine, state);
         RegisterMap(machine, state);
         RegisterNewcomers(machine, state);
+        RegisterWalking(machine, state);
         RegisterMinds(machine, state);
         RegisterMindEnds(machine, state);
         RegisterScreenClouds(machine, state);

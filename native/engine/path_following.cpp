@@ -4,7 +4,9 @@
 #include "conditions.h"
 #include "hand_attacks.h"
 #include "mind_parts.h"
+#include "minds.h"
 #include "player_turn.h"
+#include "walkable.h"
 #include "world_checks.h"
 
 #include <cmath>
@@ -155,28 +157,102 @@ namespace Native
         };
 
         ScriptObject& PathOf(ScriptMachine& m, ScriptObject& behaviour) { return Needed(m, Needed(m, behaviour, u"m_PathRequest"), u"m_Path"); }
-        void MustPoint(ScriptMachine& m, ScriptObject& behaviour)
+
+        // The velocity as it was found, kept to a speed
+        Vector AtSpeed(const Vector& way, float square, float speed)
         {
-            if (!IsJust(m, behaviour, u"SHGameAI.SHAISteeringBehaviourPathFollowingPoint"))
-                throw NotWritten("another way to steer a character");
+            const Vector unit = UnitVector(way, square);
+            return { unit.x * speed, unit.y * speed, unit.z * speed };
+        }
+
+        // 82CFED08, 82CFF070: away from the enemies that are near, or from everybody else
+        void KeepAway(const Walker& who, ScriptObject& behaviour, bool enemies)
+        {
+            ScriptMachine& m = who.m;
+            Vector& velocity = Field<Vector>(m, behaviour, u"m_Velocity");
+            if (!(double(std::sqrt(SquareZYX(velocity))) > 0.0001))
+                return;
+            const bool attacks = Field<bool>(m, who.mind.State(), u"m_Attacker");
+            if (enemies && attacks)
+                return;
+            const float fastest = SpeedOf(m, who.resources), most = Field<float>(m, behaviour, u"m_MaximalDistance");
+            const float strength = SpeedOf(m, who.resources) * Field<float>(m, behaviour, attacks ? u"m_AvoidingCoeficientAttacker" : u"m_AvoidingCoeficient");
+            ScriptObject& memory = who.mind.Memory();
+            const ScriptArray &all = Field<ScriptArray>(m, memory, u"m_AllAgents"), &foes = Field<ScriptArray>(m, memory, u"m_MyEnemies");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                ScriptObject& one = The(m, At(all, i));
+                bool foe = false;
+                for (int32_t k = 0; k < foes.count && !foe; k++) // 82D075D0
+                    foe = AreSame(m, one, At(foes, k));
+                if (foe != enemies)
+                    continue;
+                const Vector there = PlaceOf(m, one), &here = who.Here();
+                const float x = here.x - there.x, y = here.y - there.y, square = MulAdd(y, y, x * x);
+                if (!(square < most * most) || !(MulAdd(velocity.z, 0.0f, MulAdd(velocity.y, y, x * velocity.x)) < 0.0f)) // far away, or it goes away already
+                    continue;
+                const float distance = std::sqrt(square), by = 1.0f / distance, force = (most - distance) / most * strength;
+                velocity = { x * force * by + velocity.x, velocity.y + y * force * by, velocity.z + force * 0.0f * by };
+            }
+            if (SquareZYX(velocity) > fastest * fastest)
+                velocity = AtSpeed(velocity, SquareYZX(velocity), fastest);
         }
 
         // Function 320, 82CFF878: a new path
         void BeginSteering(const Walker& who, ScriptObject& behaviour)
         {
             ScriptMachine& m = who.m;
-            MustPoint(m, behaviour);
             Status(m, behaviour) = 2; // it goes on
+            if (!IsJust(m, behaviour, u"SHGameAI.SHAISteeringBehaviourPathFollowingPoint")) // 82A776D8
+                return;
             const float distance = Field<float>(m, behaviour, u"m_MaximalPointOnPathDistance");
             Way way(m, PathOf(m, behaviour));
             who.Shorten(way, way.Move(distance), distance, behaviour);
         }
 
-        // Function 328, 82CFFA18: towards the point that moves on ahead of the body
+        // 82CFF3E0: towards the next point, or a little past it if that is near
+        void SteerToNext(const Walker& who, ScriptObject& behaviour)
+        {
+            ScriptMachine& m = who.m;
+            ScriptObject* const path = m.Use(Field<ScriptObject*>(m, Needed(m, behaviour, u"m_PathRequest"), u"m_Path"));
+            if (!path || Field<ScriptArray>(m, *path, u"m_Points").count <= 0)
+                return;
+            const Way way(m, *path);
+            const Vector here = who.Here();
+            Vector to = Between(here, way.Next());
+            const float distance = std::sqrt(MulAdd(to.y, to.y, MulAdd(to.x, to.x, to.z * to.z))), reach = Field<float>(m, behaviour, u"m_SmoothDistance");
+            if (Field<bool>(m, behaviour, u"m_SmoothPathRequired") && way.Left() > 1 && distance < reach)
+            {
+                const Vector next = way.Next(), on = Between(next, way.Next(1));
+                const float square = SquareZXY(on), length = std::sqrt(square), rest = reach - distance;
+                const Vector past = AtSpeed(on, square, rest - length >= 0.0f ? length : rest);
+                to = Between(here, { past.x + next.x, next.y + past.y, next.z + past.z });
+                if (const Vector& at = Field<Vector>(m, who.body, u"Location"); Field<bool>(m, behaviour, u"m_CollisionCheckForSmoothingRequired") && !who.IsFree({ to.x + at.x, at.y + to.y, at.z + to.z }))
+                {
+                    const Vector& moves = Field<Vector>(m, who.body, u"Velocity");
+                    to = std::sqrt(MulAdd(moves.z, moves.z, MulAdd(moves.x, moves.x, moves.y * moves.y))) > 0.0f ? moves : Between(here, next);
+                }
+            }
+            if (Field<bool>(m, behaviour, u"m_ResetZAxisRequired"))
+                to.z = 0;
+            to.Normalize(1.0e-8f);
+            const float speed = SpeedOf(m, who.resources);
+            Field<Vector>(m, behaviour, u"m_Velocity") = { to.x * speed, to.y * speed, to.z * speed };
+        }
+
+        // Function 328
         void Steer(const Walker& who, ScriptObject& behaviour)
         {
             ScriptMachine& m = who.m;
-            MustPoint(m, behaviour);
+            for (const bool enemies : { true, false })
+                if (IsJust(m, behaviour, enemies ? u"SHGameAI.SHAISteeringBehaviourEnemyAvoidance" : u"SHGameAI.SHAISteeringBehaviourFriendAvoidance"))
+                    return KeepAway(who, behaviour, enemies);
+            if (IsJust(m, behaviour, u"SHGameAI.SHAISteeringBehaviourPathFollowing"))
+                return SteerToNext(who, behaviour);
+            if (IsJust(m, behaviour, u"SHGameAI.SHAISteeringBehaviour")) // 82A0BD40
+                return;
+
+            // SHAISteeringBehaviourPathFollowingPoint, 82CFFA18: towards the point that moves on ahead of the body
             ScriptObject& request = Needed(m, behaviour, u"m_PathRequest");
             if (!Field<ScriptObject*>(m, request, u"m_Path"))
                 return;
@@ -203,32 +279,54 @@ namespace Native
             velocity = { to.x * speed, to.y * speed, to.z * speed };
         }
 
-        // The rest of 82CFDB20: points that are as good as passed when somebody begins to follow a path
-        void SkipPoints(const Walker& who, ScriptObject& service, Way& way)
+        bool AnyFits(const Walker& who, ScriptObject& service, ScriptObject& path) // by the rules that say when a path may become shorter
         {
-            enum : uint8_t { kNever, kAlways, kIfFree, kIfReachable };
+            const ScriptArray& rules = Field<ScriptArray>(who.m, service, u"m_DynamicReductionRules");
+            for (int32_t i = 0; i < rules.count; i++)
+                if (PathFits(who.m, who.state, The(who.m, At(rules, i)), path))
+                    return true;
+            return rules.count <= 0;
+        }
+        enum Shorter : uint8_t { kNever, kAlways, kIfFree, kIfReachable }; // m_DynamicPathReduction
+        bool ComesTo(const Walker& who, uint8_t how, const Vector& from, const Vector& to) // whether the body can go straight there
+        {
+            if (how == kIfReachable) // 825435B0: whoever the controller plays
+            {
+                ScriptObject* const controller = As(who.m, Field<ScriptObject*>(who.m, who.mind.Bridge(), u"m_Controller"), u"Engine.Controller");
+                ScriptObject* const pawn = controller ? who.m.Use(Field<ScriptObject*>(who.m, *controller, u"Pawn")) : nullptr;
+                return pawn && CanWalkTo(who.m, who.state, *pawn, to) != 0;
+            }
+            return how == kAlways || (how == kIfFree && !WorldLine(who.m, who.state, nullptr, from, to, who.size, 8838).actor);
+        }
+
+        // The rest of 82CFDB20 and 82CFC740: points that are as good as passed when somebody begins to follow a path
+        void SkipPoints(const Walker& who, ScriptObject& service, ScriptObject& path, uint8_t how)
+        {
             ScriptMachine& m = who.m;
-            const uint8_t how = Field<uint8_t>(m, service, u"m_DynamicPathReduction");
-            if (how == kNever || way.Left() <= 1)
+            Way way(m, path);
+            if (how == kNever)
                 return;
-            if (Field<ScriptArray>(m, service, u"m_DynamicReductionRules").count > 0 || how == kIfReachable) // 82C9E4D0, 825435B0
-                throw NotWritten("whether a character can walk straight to a later point of a path");
             const Vector here = who.Here();
             const float widest = float(double(Field<float>(m, service, u"m_InitialPathReduction")) * 0.017453292519943295);
             while (way.Left() > 1)
             {
-                if (how == kIfFree && WorldLine(m, who.state, nullptr, here, way.Next(1), who.size, 8838).actor)
+                if (!AnyFits(who, service, path) || !ComesTo(who, how, here, way.Next(1)))
                     return;
                 const Vector next = Between(here, way.Next()), later = Between(here, way.Next(1));
                 const Vector a = UnitVector(next, SquareZXY(next)), b = UnitVector(later, SquareZXY(later));
-                if (how > kIfReachable || !(MulAdd(b.y, a.y, MulAdd(b.x, a.x, b.z * a.z)) < widest)) // an angle is compared with a cosine here
+                if (!(MulAdd(b.y, a.y, MulAdd(b.x, a.x, b.z * a.z)) < widest)) // an angle is compared with a cosine here
                     return;
                 way.Pass();
             }
         }
+        float FarFromNext(const Walker& who, const Way& way) // how m_LastMinimalDistance2ToNextNP begins
+        {
+            const Vector left = Between(way.NextOrEnd(), who.Here());
+            return (way.Left() > 0 ? SquareZXY(left) : SquareYZX(left)) + 1.0f;
+        }
 
-        // 82CFDB20: which path it is, and whether that can be followed
-        ScriptObject* TakePath(const Walker& who, ScriptObject& service)
+        // 82CFDB20, and 82CFC740 for the older service: which path it is, and whether that can be followed
+        ScriptObject* TakePath(const Walker& who, ScriptObject& service, bool old)
         {
             ScriptMachine& m = who.m;
             ScriptObject* const request = As(m, Wanted(m, who.resources, u"m_Move"), u"SHGameAI.AIRequestFollowPath");
@@ -242,10 +340,11 @@ namespace Native
             {
                 status = kGoes;
                 Field<int32_t>(m, service, u"m_FailedTries") = 0;
-                Way way(m, *path);
-                SkipPoints(who, service, way);
+                if (old)
+                    Field<float>(m, service, u"m_LastMoveSpeed") = Field<float>(m, service, u"m_NextPathReductionTime") = 0.0f;
+                SkipPoints(who, service, *path, !old ? Field<uint8_t>(m, service, u"m_DynamicPathReduction") : Field<bool>(m, service, u"m_DynamicPathReductionUseOnlyLineCheck") ? kIfFree : kIfReachable);
                 const ScriptArray& behaviours = Field<ScriptArray>(m, service, u"m_SteeringBehaviours");
-                for (int32_t i = 0; i < behaviours.count; i++)
+                for (int32_t i = 0; i < behaviours.count && !old; i++)
                 {
                     ScriptObject& one = The(m, At(behaviours, i));
                     Field<ScriptObject*>(m, one, u"m_PathRequest") = nullptr;
@@ -254,8 +353,7 @@ namespace Native
                     ReplaceSettings(m, one);
                     BeginSteering(who, one);
                 }
-                const Vector left = Between(way.NextOrEnd(), who.Here());
-                Field<float>(m, service, u"m_LastMinimalDistance2ToNextNP") = (way.Left() > 0 ? SquareZXY(left) : SquareYZX(left)) + 1.0f;
+                Field<float>(m, service, u"m_LastMinimalDistance2ToNextNP") = FarFromNext(who, Way(m, *path));
             }
             if (status != kGoes)
                 return nullptr;
@@ -265,6 +363,16 @@ namespace Native
                 return nullptr;
             }
             return request;
+        }
+
+        // 82CFDA70: whether a place is so near as the body is large, or as the service says at least
+        bool IsAt(const Walker& who, ScriptObject& service, const Vector& place, const Vector& here, float radius)
+        {
+            ScriptMachine& m = who.m;
+            const float least = Field<float>(m, service, u"m_MinimalReachabilityTestRadius"), wide = radius >= least ? radius : least;
+            const float low = Field<float>(m, service, u"m_MinimalReachabilityTestHeight"), tall = Field<float>(m, Needed(m, who.body, u"CylinderComponent"), u"CollisionHeight");
+            const float x = place.x - here.x, y = place.y - here.y;
+            return MulAdd(x, x, y * y) < wide * wide && std::fabs(place.z - here.z) < (tall < low ? low : tall);
         }
 
         // Whether it is there. The radius is meant to be a distance, but the original compares the square of one with it.
@@ -277,6 +385,34 @@ namespace Native
                 return false;
             const float x = end.x - here.x, y = end.y - here.y;
             return !(MulAdd(y, y, x * x) > Field<float>(m, path, u"m_StopInRadius") + who.size.x);
+        }
+
+        // The first part of 82CFCD88: the older service lets points go that the body is at, or need not go to
+        void LetPointsGo(const Walker& who, ScriptObject& service, ScriptObject& path)
+        {
+            ScriptMachine& m = who.m;
+            Way way(m, path);
+            const Vector here = who.Here();
+            const auto number = [&](const char16_t* name) -> float& { return Field<float>(m, service, name); };
+            for (bool gone = true; gone;)
+            {
+                gone = false;
+                if (Field<bool>(m, service, u"m_DynamicPathReduction") && Field<bool>(m, path, u"m_DynamicReductionEnabled") && way.Left() > 1)
+                    if (const float now = Field<float>(m, who.mind.State(), u"m_Time"); number(u"m_NextPathReductionTime") < now)
+                    {
+                        number(u"m_NextPathReductionTime") = number(u"m_DynamicPathReductionDelay") + now;
+                        if (AnyFits(who, service, path) && ComesTo(who, Field<bool>(m, service, u"m_DynamicPathReductionUseOnlyLineCheck") ? kIfFree : kIfReachable, Field<Vector>(m, who.body, u"Location"), way.Next(1)))
+                            way.Pass(), gone = true;
+                    }
+                if (way.Left() > 0)
+                {
+                    ScriptObject& body = Needed(m, who.body, u"CylinderComponent");
+                    if (IsAt(who, service, way.Next(), here, Field<float>(m, body, u"CollisionRadius")))
+                        way.Pass(), gone = true;
+                }
+                if (gone)
+                    number(u"m_LastMinimalDistance2ToNextNP") = SquareZXY(Between(way.NextOrEnd(), who.Here())) + 1.0f;
+            }
         }
 
         // The rest of 82CFE178: which way the body goes now
@@ -294,7 +430,8 @@ namespace Native
                 {
                     ScriptObject& one = The(m, At(behaviours, i));
                     Field<Vector>(m, one, u"m_Velocity") = velocity, Field<ScriptObject*>(m, one, u"m_PathRequest") = &request;
-                    late ? MustPoint(m, one) : Steer(who, one); // function 332 of that one is empty, 82A0BD40
+                    if (!late) // function 332 of all of them is empty, 82A0BD40
+                        Steer(who, one);
                     velocity = Field<Vector>(m, one, u"m_Velocity");
                 }
             ScriptObject& wanted = Needed(m, who.resources, u"m_Velocity");
@@ -315,11 +452,44 @@ namespace Native
         }
     }
 
+    bool PathFits(ScriptMachine& m, EngineState& state, ScriptObject& rule, ScriptObject& path)
+    {
+        const ScriptArray& points = Field<ScriptArray>(m, path, u"m_Points");
+        const auto is = [&](ScriptObject* kind, int32_t point) {
+            return IsComplete(m, The(m, kind)) && IsOfKind(m, state, *kind, As(m, Field<ScriptObject*>(m, The(m, At(points, point)), u"m_WrappedObject"), u"Engine.Actor"));
+        };
+        bool fits = true;
+        if (Is(m, rule, u"SHGameAI.SHAIPathRuleFirstNPType")) // 82CFA010
+            fits = points.count > 0 && is(Field<ScriptObject*>(m, rule, u"m_NPType"), 0);
+        else if (Is(m, rule, u"SHGameAI.SHAIPathRuleNPTypes")) // 82CFA0B0
+        {
+            const ScriptArray& kinds = Field<ScriptArray>(m, rule, u"m_NPTypes");
+            fits = points.count >= kinds.count;
+            for (int32_t i = 0; i < kinds.count && fits; i++)
+                fits = is(At(kinds, i), i);
+        }
+        return fits != Field<bool>(m, rule, u"m_Negated");
+    }
+
+    void BeginToSteer(ScriptMachine& m, EngineState& state, ScriptObject& service)
+    {
+        Field<ScriptObject*>(m, service, u"m_ActualPathRequest") = nullptr, Status(m, service) = 2;
+        Field<float>(m, service, u"m_NextPathReductionTime") = 0.0f;
+        const ScriptArray& behaviours = Field<ScriptArray>(m, service, u"m_SteeringBehaviours");
+        for (int32_t i = 0; i < behaviours.count; i++)
+        {
+            ScriptObject& one = The(m, At(behaviours, i));
+            ReplaceSettings(m, one);
+            BeginSteering(Walker(m, state, service), one);
+        }
+    }
+
     void FollowPath(ScriptMachine& m, EngineState& state, ScriptObject& service)
     {
+        const bool old = IsJust(m, service, u"SHGameAI.SHAIServicePathFollowingSteering");
         const Walker who(m, state, service);
         ScriptObject& memory = who.mind.Memory();
-        ScriptObject* const request = Field<ScriptObject*>(m, service, u"m_ActualPathRequest") = TakePath(who, service);
+        ScriptObject* const request = Field<ScriptObject*>(m, service, u"m_ActualPathRequest") = TakePath(who, service, old);
         ScriptObject* const path = request ? m.Use(Field<ScriptObject*>(m, *request, u"m_Path")) : nullptr;
         Field<Vector>(m, memory, u"m_FuturePosition") = path ? Way(m, *path).End() : who.Here();
         if (path && Field<bool>(m, who.body, u"m_DebugDrawDirs"))
@@ -327,6 +497,8 @@ namespace Native
         int32_t& failures = Field<int32_t>(m, service, u"m_FailedTries");
         if (request && Status(m, *request) == kGoes && !Field<bool>(m, *request, u"m_Suspended"))
         {
+            if (old)
+                LetPointsGo(who, service, *path);
             if (ScriptObject* const moves = As(m, Wanted(m, who.resources, u"m_AnimBody"), u"OurGameAI.AIRequestAnim"); moves && Status(m, *moves) == kGoes)
             {
                 Status(m, *request) = kFailedToArrive;
@@ -334,14 +506,17 @@ namespace Native
             }
             const Way way(m, *path);
             const int32_t before = way.Left();
-            if (HasArrived(who, service, *path))
+            const auto is_there = [&] { // for the older one
+                return way.Left() <= 0 || (Field<bool>(m, *path, u"m_DynamicReductionEnabled") && IsAt(who, service, way.End(), who.Here(), Field<float>(m, *path, u"m_StopInRadius") + Field<float>(m, Needed(m, who.body, u"CylinderComponent"), u"CollisionRadius")));
+            };
+            if (old ? is_there() : HasArrived(who, service, *path))
                 Status(m, *request) = kArrived;
             else
                 Go(who, service, *request);
             constexpr uint32_t kHeldUp = 30;
             const float away = SquareYZX(Between(way.NextOrEnd(), who.Here()));
             float& least = Field<float>(m, service, u"m_LastMinimalDistance2ToNextNP");
-            if (away < least || HasPawnState(m, who.body, kHeldUp) || before != way.Left())
+            if (away < least || HasPawnState(m, who.body, kHeldUp) || (!old && before != way.Left()))
                 least = away, failures = 0;
             else
                 failures++;

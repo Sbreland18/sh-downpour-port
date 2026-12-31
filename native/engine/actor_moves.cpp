@@ -58,11 +58,34 @@ namespace Native
                             found = o;
                 return found;
             }
-            for (const LineHit& hit : WorldPlaces(m, state, at, {}, kTracePhysicsVolumes))
-                if (hit.actor && matters_more(*hit.actor))
-                    found = hit.actor;
-            return found;
+            return &VolumeAt(m, state, at);
         }
+    }
+
+    ScriptObject& VolumeAt(ScriptMachine& m, EngineState& state, const Vector& at) // 825FDEC8 and what follows it everywhere
+    {
+        ScriptObject* const world = World(state);
+        ScriptObject* found = &Everywhere(m, state, world ? *world : throw NotWritten("a place without a world"));
+        for (const LineHit& hit : WorldPlaces(m, state, at, {}, kTracePhysicsVolumes))
+            if (hit.actor && Field<int32_t>(m, *hit.actor, u"Priority") > Field<int32_t>(m, *found, u"Priority"))
+                found = hit.actor;
+        return *found;
+    }
+    ScriptObject& VolumeOfActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at) { return *VolumeOf(m, state, actor, at, false); }
+
+    bool TryPlace(ScriptMachine& m, EngineState& state, ScriptObject& actor, Vector to, bool anywhere)
+    {
+        if (Fixed(m, state, actor))
+            return false;
+        if (Field<Vector>(m, actor, u"Location") == to)
+            return true;
+        ScriptObject* const world = World(state);
+        const auto is = [&](const char16_t* flag) { return Field<bool>(m, actor, flag); };
+        if (!anywhere && (is(u"bCollideWorld") || (is(u"bCollideWhenPlacing") && !(world && Field<uint8_t>(m, *world, u"NetMode") == 3))) && !FindSpot(m, state, ActorExtent(m, actor), to, is(u"bCollideComplex")))
+            return false;
+        Field<Vector>(m, actor, u"Location") = to;
+        AfterMove(m, state, actor, true);
+        return true;
     }
 
     ScriptObject& Everywhere(ScriptMachine& m, EngineState& state, ScriptObject& world)

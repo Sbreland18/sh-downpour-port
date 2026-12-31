@@ -4559,11 +4559,23 @@ functions = [
 [[subsystem]]
 name = "How a character walks along the path that its mind has found"
 state = "verified"
-# Not yet: other ways to steer (82CFF3E0, 82CFED08, 82CFF070), and whether later points can be reached straight away (825435B0).
+# Both ways to steer: the usual one, and the older one of miners, brawlers, Napier and Sewell.
 files = ["engine/path_following.cpp"]
 test = "native_mind_paths"
 functions = [
-    "82CDFD60", "82CDFE78", "82CFDB20", "82CFE178", "82CFF878", "82CFFA18",
+    "82CDFD60", "82CDFE78", "82CFDB20", "82CFE178", "82CFF878", "82CFFA18", "82CFCD88", "82CFC740", "82CFCD08", "82CFDA70",
+    "82CFF3E0", "82CFED08", "82CFF070",
+]
+
+[[subsystem]]
+name = "Whether somebody can walk straight to a place, and how fast they have to jump off to land somewhere"
+state = "verified"
+# Not yet: swimming (82682230, 82685370, 82692EA0) and flying (82681F98, 82685160), which nobody in the game does.
+files = ["engine/walkable.cpp"]
+test = "native_mind_walking"
+functions = [
+    "825435B0", "82680958", "82681038", "82C26A58", "82681E98", "82682E18", "82682690", "82684D00", "82684DF0", "82681A68",
+    "82684558", "826834B8", "826842B0", "8267FEF0", "82682D40", "8259B828", "82597770", "824D79A0",
 ]
 
 [[subsystem]]

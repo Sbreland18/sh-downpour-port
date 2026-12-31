@@ -5,5 +5,9 @@
 
 namespace Native
 {
-    void FollowPath(ScriptMachine& m, EngineState& state, ScriptObject& service); // 82CFE178: the turn of SHGameAI.SHAIServicePathFollowingSteering2, after the brain's
+    // The turn of SHGameAI.SHAIServicePathFollowingSteering2 after the brain's, 82CFE178, and that of the older SHAIServicePathFollowingSteering, 82CFCD88
+    void FollowPath(ScriptMachine& m, EngineState& state, ScriptObject& service);
+    void BeginToSteer(ScriptMachine& m, EngineState& state, ScriptObject& service); // 82CFCD08: the older one begins
+
+    bool PathFits(ScriptMachine& m, EngineState& state, ScriptObject& rule, ScriptObject& path); // whether a path is as an SHGameAI.SHAIPathRule wants it. 82C9E4D0
 }

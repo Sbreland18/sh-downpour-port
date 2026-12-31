@@ -900,7 +900,7 @@ namespace Native
             return late ? AnswerInput(m, state, service) : LookAtInput(m, service), true;
         if (Is(m, service, u"SHGameAI.SHAIServiceResources"))
             return TickResources(m, state, service, late), true;
-        if (is(u"SHGameAI.SHAIServicePathFollowingSteering2"))
+        if (is(u"SHGameAI.SHAIServicePathFollowingSteering2") || is(u"SHGameAI.SHAIServicePathFollowingSteering"))
             return late ? FollowPath(m, state, service) : void(), true;
         if (is(u"SHGameAI.SHAIServiceMemory"))
             return late ? void() : RememberOthers(m, state, service), true;

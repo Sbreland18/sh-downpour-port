@@ -4,6 +4,7 @@
 #include "ai_orders.h"
 #include "animation_turns.h"
 #include "crosshair.h"
+#include "path_following.h"
 #include "sequences.h"
 #include "thinking.h"
 #include "world_checks.h"
@@ -698,6 +699,8 @@ namespace Native
             goes_on(), BeginStateService(m, state, part);
         else if (just({ u"SHGameAI.SHAIServicePathFollowingSteering2" })) // 82CFE160
             goes_on(), Field<ScriptObject*>(m, part, u"m_ActualPathRequest") = nullptr;
+        else if (just({ u"SHGameAI.SHAIServicePathFollowingSteering" }))
+            BeginToSteer(m, state, part);
         else if (Is(m, part, u"SHGameAI.SHAIServiceResources")) // 82CE7CB0
             goes_on(), BeginResources(m, state, part);
         else

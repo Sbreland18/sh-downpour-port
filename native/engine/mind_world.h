@@ -32,6 +32,10 @@ namespace MindTest
         bool answers = true; // or they change what the caller gave
         bool native = true;  // or they are scripts that do nothing
     };
+    inline std::vector<ScriptTask> more_tasks; // of one test, which gives them before it makes its world
+    // Each one makes the script `EachName`, which calls Object.Seen with what it finds in `foreach Name(...)`, and `FirstName`, which leaves the loop after one.
+    // The first parameter is a class, the second gets what is found.
+    inline std::vector<ScriptTask> loops;
     inline constexpr ScriptTask kTasks[] = {
         { "Controller", "IsLookInputIgnored", "flag: Result" },
         { "Controller", "IsMoveInputIgnored", "flag: Result" },
@@ -45,6 +49,82 @@ namespace MindTest
         { "SHPoliceCarBase", "AttachSocketDataInstances", "", false },
         { "SHPoliceCarBase", "InternalInterpolationStarted", "one: Film Group", false },
         { "SHPoliceCarBase", "InternalInterpolationFinished", "one: Film", false },
+        { "PhysicsVolume", "ActorEnteredVolume", "one: Who", false, false },
+        { "PhysicsVolume", "ActorLeavingVolume", "one: Who", false, false },
+        { "Actor", "PhysicsVolumeChange", "one: New", false, false },
+        { "PhysicsVolume", "PawnEnteredVolume", "one: Who", false, false },
+        { "PhysicsVolume", "PawnLeavingVolume", "one: Who", false, false },
+        { "Controller", "NotifyPhysicsVolumeChange", "one: New", false, false },
+        { "Pawn", "HeadVolumeChange", "one: New", false, false },
+        { "PhysicsVolume", "PhysicsChangedFor", "one: Who", false, false },
+        { "OnlineSubsystem", "PostInit", "flag: Result" },
+        { "OnlineSubsystem", "SetPlayerInterface", "one: Part flag: Result" },
+        { "OnlineSubsystem", "SetPlayerInterfaceEx", "one: Part flag: Result" },
+        { "OnlineSubsystem", "SetSystemInterface", "one: Part flag: Result" },
+        { "OnlineSubsystem", "SetGameInterface", "one: Part flag: Result" },
+        { "OnlineSubsystem", "SetContentInterface", "one: Part flag: Result" },
+        { "OnlineSubsystem", "SetStatsInterface", "one: Part flag: Result" },
+        { "OnlineSubsystem", "SetVoiceInterface", "one: Part flag: Result" },
+        { "OnlineSubsystem", "SetTitleFileInterface", "one: Part flag: Result" },
+        { "OnlineSubsystem", "SetPartyChatInterface", "one: Part flag: Result" },
+        { "GameViewportClient", "Init", "text: Wrong flag: Result" },
+        { "GameViewportClient", "GetNumCustomInteractions", "whole: Result" },
+        { "GameViewportClient", "GetCustomInteractionClass", "one: Result" },
+        { "GameViewportClient", "SetCustomInteractionObject", "one: Layer" },
+        { "OurGFxGameViewportClient", "CreateGuiManager", "one: Player" },
+        { "OurGameViewportClient", "CreatePostProcessManager", "one: Player" },
+        { "GameViewportClient", "HearsKey", "whole: Pad name: Key byte: Event real: Amount flag: IsGamepad flag: Result" },
+        { "GameViewportClient", "HearsStick", "whole: Pad name: Key real: Amount real: Seconds flag: IsGamepad flag: Result" },
+        { "OurInputGFxInteraction", "AssignControllerToPlayer", "one: Player whole: Pad", false, false },
+        { "Interaction", "Init", "" },
+        { "GFxInteraction", "NotifyPlayerAdded", "" },
+        { "DataStoreClient", "CreateDataStore", "one: Kind one: Result" },
+        { "UIDataStore", "Registered", "one: Player", false, false },
+        { "Actor", "GetActorFaceFXAsset", "one: Result", true, false },
+        { "Actor", "PlayActorFaceFXAnim", "one: Set text: Group Line one: Cue flag: Result", true, false },
+        { "Actor", "StopActorFaceFXAnim", "", false, false },
+        { "Actor", "SetMorphWeight", "name: Which real: Weight", false, false },
+        { "Actor", "SetSkelControlScale", "name: Which real: Weight", false, false },
+        { "Actor", "ForceNetRelevant", "", false, false },
+        { "Actor", "PostInitAnimTree", "one: Mesh", false, false },
+        { "Actor", "AnimTreeUpdated", "one: Mesh", false, false },
+        { "Controller", "SeePlayer", "one: Seen", false, false },
+        { "Controller", "SeeMonster", "one: Seen", false, false },
+        { "Controller", "EnemyNotVisible", "", false, false },
+        { "PlayerSkeletalMeshActor", "InternalInterpolationStarted", "one: Action Group", false },
+        { "PlayerSkeletalMeshActor", "InternalInterpolationFinished", "one: Action", false },
+        { "PlayerSkeletalMeshActor", "InternalGetActorFaceFXAsset", "one: Result" },
+        { "PlayerSkeletalMeshActor", "InternalSetAnimPosition", "one: Now Before real: Time", false },
+        { "SHDecalManager", "SpawnManagedDecal", "DecalDesc!: Desc", false },
+        { "Controller", "HearNoise", "real: Loudness one: Maker name: Kind", false, false },
+        { "PlayerController", "ClientPlayForceFeedbackWaveform", "one: How By", false, false },
+        { "PlayerController", "ClientStopForceFeedbackWaveform", "one: How", false, false },
+        { "PlayerController", "ClientHearSound", "one: Cue Source Vector!: Place flag: Stops Muffled", false, false },
+        { "SHPawn", "CallDied", "one: By Type Vector!: Place", false, false },
+        { "SHPawn", "PreDoAction", "one: Action", false },
+        { "SHPawn", "DoAction", "one: Action", false },
+        { "SHPawn", "ActionHasEnded", "one: Action", false },
+        { "SHPlayerPawn", "HandlePostProcessActions", "one: Action", false },
+        { "SHPlayerPawn", "HandleMaterialRelatedActions", "one: Action", false },
+        { "SHPawn", "PawnStateSet", "byte: Which one: What", false },
+        { "SHPawn", "PawnStateClear", "byte: Which", false },
+        { "SHPawn", "PlaySpeech", "text: Line flag: OfGroup one: Action", false },
+        { "SHPawn", "PlaySpecificSpeech", "text: Line", false },
+        { "SHPawn", "PlayGenericSpeech", "text: Line", false },
+        { "SHPawn", "OnAudioFinished", "one: Sound", false },
+        { "SHPawnScreamerBase", "ScreamEnd", "", false, false },
+        { "SHPawnScreamerBase", "ScreamEmitterEnd", "", false, false },
+        { "ActorAction", "IsDone", "flag: Result" },
+        { "ActorAction", "IsNotDone", "flag: Result" },
+        { "ActorAction", "IsInactive", "flag: Result" },
+        { "ActorAction", "IsWaiting", "flag: Result" },
+        { "ActorAction", "IsActive", "flag: Result" },
+        { "ActorAction", "IsSuccess", "flag: Result" },
+        { "ActorAction", "IsFailed", "flag: Result" },
+        { "ActorAction", "Waiting", "", false },
+        { "ActorAction", "Activate", "", false },
+        { "ActorAction", "Success", "", false },
+        { "ActorAction", "Fail", "", false },
     };
 
     // One package of mind_world.inl after the other
@@ -139,15 +219,41 @@ namespace MindTest
             const int32_t object = m_name == "Engine" && name == "Object" ? m_types.anything : m_maker.Add("Class", name, 0);
             std::vector<std::pair<const char*, int32_t>> functions;
             const auto nothing = [](TestPackage::Code& c, const std::vector<TestPackage::Member>&) { c.Do(Op::Return).Do(Op::Nothing); };
-            for (const ScriptTask& task : kTasks)
+            std::vector<ScriptTask> tasks(std::begin(kTasks), std::end(kTasks));
+            tasks.insert(tasks.end(), more_tasks.begin(), more_tasks.end());
+            for (const ScriptTask& loop : loops)
+                tasks.push_back({ loop.of, loop.name, loop.gives, false });
+            for (const ScriptTask& task : tasks)
                 if (name == task.of)
                 {
                     std::istringstream given(task.gives);
                     std::vector<TestPackage::Member> values = Members(given);
                     for (TestPackage::Member& v : values)
-                        v.flags = TestPackage::kParameter | (task.answers ? TestPackage::kResult : TestPackage::kChanged);
+                        v.flags = TestPackage::kParameter | (std::string_view(v.name) == "Result" ? TestPackage::kResult : (task.native && !task.answers) || std::string_view(v.name) == "Wrong" ? TestPackage::kChanged : 0);
                     functions.push_back({ task.name, m_build.Add(object, task.name, 0, task.native ? TestPackage::kDefined | TestPackage::kNative : TestPackage::kDefined, values, task.native ? nullptr : +nothing).object });
                 }
+            for (const ScriptTask& loop : loops)
+                for (const bool first : { false, true })
+                    if (name == loop.of)
+                    {
+                        std::istringstream given(loop.gives);
+                        std::vector<TestPackage::Member> values = Members(given);
+                        for (TestPackage::Member& v : values)
+                            v.flags = TestPackage::kParameter;
+                        const auto write = [&](TestPackage::Code& c, const std::vector<TestPackage::Member>& v) {
+                            c.Do(Op::Iterator).Do(Op::VirtualFunction), c.maker.PutName(c.bytes, loop.name);
+                            for (const TestPackage::Member& one : v)
+                                c.Variable(Op::LocalVariable, one.object);
+                            c.Do(Op::EndOfParameters).bytes.U16(0);
+                            const size_t end = c.bytes.data.size() - 2;
+                            c.Do(Op::VirtualFunction), c.maker.PutName(c.bytes, "Seen"), c.Variable(Op::LocalVariable, v[1].object).Do(Op::EndOfParameters);
+                            if (first)
+                                c.Do(Op::IteratorPop).Do(Op::Return).Do(Op::Nothing);
+                            c.Do(Op::IteratorNext), c.Land(end), c.Do(Op::IteratorPop).Do(Op::Return).Do(Op::Nothing);
+                        };
+                        const char* const called = Kept((first ? "First" : "Each") + std::string(loop.name));
+                        functions.push_back({ called, m_build.Add(object, called, 0, TestPackage::kDefined, values, write).object });
+                    }
             const auto made = m_build.AddClass(Kept(name), parent.empty() ? 0 : Find(parent), members, functions, 0, "None", object, interfaces);
             m_maker.PutName(m_maker.Data(made.defaults), "None");
             m_classes[name] = made.object;

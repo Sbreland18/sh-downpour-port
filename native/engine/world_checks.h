@@ -102,6 +102,10 @@ namespace Native
     void AlongTwoWalls(const Vector& direction, Vector& way, const Vector& normal, const Vector& first, float time);           // 826722B0
 
     // placing.cpp
+    bool TryPlace(ScriptMachine& m, EngineState& state, ScriptObject& actor, Vector to, bool anywhere); // the same as a trial: only its place and its volume are others then
+    // 825FDF98: the volume whose gravity and fluid count at a place, and for an actor there
+    ScriptObject& VolumeAt(ScriptMachine& m, EngineState& state, const Vector& at);
+    ScriptObject& VolumeOfActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at);
     bool FindSpot(ScriptMachine& m, EngineState& state, const Vector& extent, Vector& place, bool complex); // 825F8528: a free place close by
     // 825FA338: pushes others away. True if something does not let the actor be there, and then it is back. `touch`: touches what it can share a place with.
     bool Encroaches(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at, const Rotator& turned, bool touch);

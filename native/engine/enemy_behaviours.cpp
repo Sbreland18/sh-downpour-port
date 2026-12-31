@@ -1160,7 +1160,7 @@ namespace Native::Behaviours
         {
             ScriptMachine& m = b.m;
             ScriptObject*& asked = b.Of<ScriptObject*>(u"m_RequestToEnemy");
-            const uint8_t answer = asked ? Status(m, *m.Use(asked)) : kFailed;
+            const uint8_t answer = asked ? Status(m, *m.Use(asked)) : uint8_t(kFailed);
             if (answer == kFailed)
             {
                 ScriptObject* const enemy = EnemyOf(b);

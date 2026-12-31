@@ -95,7 +95,74 @@ namespace
             In(*bridge, u"m_Controller") = player, Path({ &far_one }, { 1000, 0, 0 }), Yes(*murphy, u"m_DebugDrawDirs") = true;
             const bool shown = Refused([&] { Go(); }, "showing the way");
             Yes(*murphy, u"m_DebugDrawDirs") = false, Put(*steps, u"m_SteeringBehaviours", { &Part(u"SHGameAI.SHAISteeringBehaviour") }), Path({ &far_one }, { 1000, 0, 0 });
-            Expect(shown && Refused([&] { Go(); }, "another way to steer"), "what is not there yet");
+            Expect(shown && Go() == kGoes && Wish() == Vector{}, "somebody who has no way to steer stays");
+        }
+
+        void Ground() // to walk on
+        {
+            Yes(*info, u"bBegunPlay") = true, In(*info, u"PhysicsVolume") = &Make(u"Engine.DefaultPhysicsVolume");
+            Stand(*murphy, {}, 20, 40), In(*murphy, u"CylinderComponent") = In(*murphy, u"CollisionComponent"), In(*murphy, u"Class") = Class(u"SHGame.SHPlayerPawn");
+            ScriptObject& cylinder = Make(u"Engine.CylinderComponent");
+            In(Default(u"SHGame.SHPlayerPawn"), u"CylinderComponent") = &cylinder, Real(cylinder, u"CollisionRadius") = 20, Real(cylinder, u"CollisionHeight") = 40;
+            In(*murphy, u"PhysicsVolume") = In(*info, u"PhysicsVolume"), Byte(*murphy, u"Physics") = 1, Real(*murphy, u"MaxStepHeight") = 25, Real(*murphy, u"WalkableFloorZ") = 0.7f;
+            Stand(Wall({}), { 0, 0, -61 }, 5000, 20);
+        }
+
+        // The older service, of those who don't walk so exactly
+        void Older()
+        {
+            Ready(), Ground();
+            ScriptObject &old = Part(u"SHGameAI.SHAIServicePathFollowingSteering"), &ahead = Part(u"SHGameAI.SHAISteeringBehaviourPathFollowing");
+            steps = &old, Whole(old, u"m_MaxFailedMoveTries") = 9, Put(old, u"m_SteeringBehaviours", { &ahead }), Real(old, u"m_LastMoveSpeed") = 5, Real(old, u"m_NextPathReductionTime") = 5;
+            BeginToSteer(machine, state, old);
+            Expect(Byte(old, u"m_Status") == 2 && Real(old, u"m_NextPathReductionTime") == 0, "it begins");
+            const auto points = [&] { return Objects{ &Point({ 100, 0, 0 }), &Point({ 100, 100, 0 }), &Point({ 0, 200, 0 }) }; };
+            const auto left = [&] { return Count(*path, u"m_Points") + 10 * Count(*path, u"m_VisitedPoints"); };
+            Path(points(), { 0, 200, 0 });
+            const bool goes = Go() == kGoes && left() == 3 && Near(Wish(), { 200, 0, 0 });
+            Here({ 85, 0, 0 });
+            const bool passes = Go() == kGoes && left() == 12 && Wish().y > 190;
+            Expect(goes && passes, "from point to point, as near as the body is wide");
+            Path(points(), { 0, 200, 0 }), Here({ 50, 0, 0 }), Real(ahead, u"m_SmoothDistance") = 80, Yes(ahead, u"m_SmoothPathRequired") = true, Go();
+            const Vector round = Wish(); // 30 of the 80 are on the next piece
+            Expect(std::abs(round.y / round.x - 0.6f) < 0.01f, "round a corner");
+            Wall({ 90, 30, 0 }), Yes(ahead, u"m_CollisionCheckForSmoothingRequired") = true, Path(points(), { 0, 200, 0 }), Here({ 50, 0, 0 }), Go();
+            const bool straight = Near(Wish(), { 200, 0, 0 });
+            Way(*murphy, u"Velocity") = { 0, -9, 0 }, Path(points(), { 0, 200, 0 }), Here({ 50, 0, 0 }), Go();
+            Expect(straight && Near(Wish(), { 0, -200, 0 }), "but not into a wall");
+            Way(*murphy, u"Velocity") = {};
+
+            // The end
+            Path({ &Point({ 0, 0, 0 }) }, { 0, 0, 0 });
+            const bool over = Go() == 2;
+            Path({ &Point({ 100, 0, 0 }) }, { 100, 0, 0 }), Yes(*path, u"m_DynamicReductionEnabled") = true, Real(*path, u"m_StopInRadius") = 90;
+            Expect(over && Go() == 2, "at the end, or near enough");
+
+            // Later points that one can go to straight away
+            Yes(old, u"m_DynamicPathReduction") = true, Real(old, u"m_DynamicPathReductionDelay") = 1;
+            const auto shorter = [&](bool line) { return Yes(old, u"m_DynamicPathReductionUseOnlyLineCheck") = line, Path({ &Point({ -100, 0, 0 }), &Point({ -100, -100, 0 }), &Point({ 0, -200, 0 }) }, { 0, -200, 0 }), Yes(*path, u"m_DynamicReductionEnabled") = true, Go(), left(); };
+            const int32_t by_line = shorter(true), by_foot = shorter(false);
+            Expect(by_line == 12 && by_foot == 12 && Real(old, u"m_NextPathReductionTime") == 11, "one point less now and then");
+        }
+
+        void Avoiding()
+        {
+            Ready(), Ground();
+            ScriptObject &old = Part(u"SHGameAI.SHAIServicePathFollowingSteering"), &ahead = Part(u"SHGameAI.SHAISteeringBehaviourPathFollowing");
+            ScriptObject &foes = Part(u"SHGameAI.SHAISteeringBehaviourEnemyAvoidance"), &friends = Part(u"SHGameAI.SHAISteeringBehaviourFriendAvoidance");
+            ScriptObject &foe = Agent(&Person(u"SHGame.SHPawn", { 50, 10, 0 })), &other = Agent(&Person(u"SHGame.SHPawn", { 50, -10, 0 })), &behind = Agent(&Person(u"SHGame.SHPawn", { -10, 0, 0 }));
+            steps = &old, Whole(old, u"m_MaxFailedMoveTries") = 99;
+            for (ScriptObject* const one : { &foes, &friends })
+                Real(*one, u"m_MaximalDistance") = 100, Real(*one, u"m_AvoidingCoeficient") = 1;
+            Real(friends, u"m_AvoidingCoeficientAttacker") = 2;
+            Put(*memory, u"m_AllAgents", { &foe, &other, &behind }), Put(*memory, u"m_MyEnemies", { &foe });
+            const auto way = [&](const Objects& how) { return Put(old, u"m_SteeringBehaviours", how), Path({ &Point({ 100, 0, 0 }) }, { 100, 0, 0 }), Go(), Wish(); };
+            const Vector none = way({ &ahead }), left = way({ &ahead, &foes }), right = way({ &ahead, &friends });
+            Expect(none.y == 0 && left.y < -5 && right.y > 5 && left.x < 200 && left.x > 50 && std::abs(left.x - right.x) < 0.01f, "round enemies on one side and friends on the other");
+            const Vector still = way({ &foes });
+            Yes(*now, u"m_Attacker") = true;
+            const Vector attacks = way({ &ahead, &foes }), pushes = way({ &ahead, &friends });
+            Expect(still == Vector{} && attacks.y == 0 && pushes.y > right.y, "who attacks goes to the enemy, and keeps further from friends");
         }
 
         void Shortening()
@@ -107,7 +174,12 @@ namespace
             const int32_t never = left(0), always = left(1), free = left(2);
             ScriptObject& wall = Wall({ 0, 50, 0 });
             const int32_t walled = left(2);
-            Expect(never == 3 && always == 12 && free == 12 && walled == 3 && Refused([&] { left(3); }, "straight to a later point"), "points that are as good as passed");
+            Expect(never == 3 && always == 12 && free == 12 && walled == 3 && Refused([&] { left(3); }, "has not begun"), "points that are as good as passed");
+            Ground();
+            const int32_t kept = left(3);
+            Yes(*In(wall, u"CollisionComponent"), u"BlockNonZeroExtent") = Yes(*In(wall, u"CollisionComponent"), u"BlockZeroExtent") = false;
+            Expect(kept == 3 && left(3) == 12, "or that one need not walk to");
+            Yes(*In(wall, u"CollisionComponent"), u"BlockNonZeroExtent") = Yes(*In(wall, u"CollisionComponent"), u"BlockZeroExtent") = true;
 
             // The point ahead comes back when something is in the way
             Yes(*guide, u"m_CollisionCheckForSmoothingRequired") = true, Byte(*steps, u"m_DynamicPathReduction") = 0, Path({ &Point({}), &Point({ 0, 100, 0 }) }, { 0, 100, 0 }), Real(*guide, u"m_MaximalPointOnPathDistance") = 80, Go();
@@ -213,7 +285,7 @@ namespace
 int main()
 {
     int failures = 0;
-    for (void (Test::*const part)() : { &Test::Following, &Test::Failing, &Test::Shortening, &Test::Remembering, &Test::Wishing, &Test::Passing, &Test::Being })
+    for (void (Test::*const part)() : { &Test::Following, &Test::Failing, &Test::Shortening, &Test::Older, &Test::Avoiding, &Test::Remembering, &Test::Wishing, &Test::Passing, &Test::Being })
         try
         {
             Test t; // each begins anew

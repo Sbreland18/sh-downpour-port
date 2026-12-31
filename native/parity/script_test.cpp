@@ -3541,6 +3541,20 @@ namespace
             g_arena = kArena;
             const uint32_t outer = Allocate(0x2000), code = Allocate(0x800), result_at = Allocate(0x800);
             uint32_t at = code;
+            // Somebody who might walk somewhere: from where another one stands, or a point of the level's paths
+            ScriptObject* const walks = name == "Engine.Controller.PointReachable" ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, self, u"Pawn")) : nullptr;
+            Native::Vector walks_from{};
+            if (walks)
+            {
+                walks_from = Native::Field<Native::Vector>(m_machine, *walks, u"Location");
+                std::vector<ScriptObject*> all;
+                for (const char16_t* kind : { u"Engine.Pawn", u"Engine.NavigationPoint" })
+                    for (ScriptObject* o : m_live[m_program.Find(kind)])
+                        if (m_to_guest.contains(o) && !o->is_template && !m_world.IsClassDefault(*o))
+                            all.push_back(o);
+                if (!all.empty() && Pick(4))
+                    walks_from = Native::Field<Native::Vector>(m_machine, *m_machine.Use(all[Pick(uint32_t(all.size()))]), u"Location");
+            }
             try
             {
                 for (size_t i = 0; i < f.parameters.size(); i++)
@@ -3583,6 +3597,13 @@ namespace
                             As<int32_t>(block.data + v.offset) = int32_t(Pick(6)) - 1;
                         if (name == "Engine.Actor.Spawn")
                             ChooseToMake(i, v, block.data + v.offset);
+                        const auto close = [&](const Native::Vector& to, float width, float height) {
+                            As<Native::Vector>(block.data + v.offset) = { to.x + (float(Pick(2001)) * 0.001f - 1.0f) * width, to.y + (float(Pick(2001)) * 0.001f - 1.0f) * width, to.z + (float(Pick(2001)) * 0.001f - 1.0f) * height };
+                        };
+                        if (walks && round % 8)
+                            close(walks_from, Pick(3) ? 300.0f : 1200.0f, Pick(4) ? 5.0f : 100.0f);
+                        else if (name == "Engine.Pawn.SuggestJumpVelocity" && i == 2 && Pick(8))
+                            close(As<Native::Vector>(block.data + f.parameters[1]->offset), 600.0f, 300.0f);
                         Export(v, block.data + v.offset + size_t(k) * v.element_size, outer + Guest(v).offset + k * Guest(v).element_size);
                     }
                     shown += (i ? ", " : "") + Show(v, block.data + v.offset);
@@ -3601,6 +3622,22 @@ namespace
             }
 
             std::vector<Put> puts;
+            if (walks || (name == "Engine.Pawn.SuggestJumpVelocity" && Pick(4)))
+            {
+                ScriptObject& person = walks ? *walks : self;
+                const auto put = [&](const char16_t* variable) {
+                    const ObjectVariable& v = Native::VariableOf(m_machine, *person.type, variable);
+                    puts.push_back({ &person, &v, std::make_unique<Block>(v) });
+                    return puts.back().value->data;
+                };
+                As<float>(put(u"JumpZ")) = float(Pick(8)) * 100.0f, As<float>(put(u"GroundSpeed")) = 100.0f + float(Pick(500));
+                if (walks)
+                {
+                    As<Native::Vector>(put(u"Location")) = walks_from, As<uint8_t>(put(u"Physics")) = uint8_t(Pick(4) ? 1 : Pick(3) ? 8 : Pick(12)), As<Native::Vector>(put(u"Floor")) = Pick(2) ? Native::Vector{ 0, 0, 1 } : Native::Vector{ 0, 0, -1 };
+                    As<bool>(put(u"bJumpCapable")) = Pick(3) != 0, As<bool>(put(u"bCanStrafe")) = Pick(2) != 0, As<bool>(put(u"bCanCrouch")) = Pick(4) == 0;
+                    As<float>(put(u"DestinationOffset")) = Pick(3) ? 0.0f : float(Pick(50)), As<float>(put(u"MaxStepHeight")) = Pick(3) ? 35.0f : float(Pick(200)), As<float>(put(u"MaxJumpHeight")) = Pick(3) ? 96.0f : float(Pick(300));
+                }
+            }
             const bool is_map = name == "SHGame.SHMapWorker.Load" || name == "SHGame.SHMap.Load";
             const bool is_save = name.starts_with("SHGame.") && name.ends_with(".Save"), saving = round % 2 != 0;
             if (name.starts_with("SHGame.SHPawnHitEffectBase.") && !m_world.IsClassDefault(self) && round % 5)
