@@ -2,7 +2,7 @@
 #include "pictures.h"
 
 #include "byte_reader.h"
-#include "test_package.h"
+#include "test_shaders.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -88,6 +88,64 @@ namespace
         }
         return false;
     }
+    // A picture of 128 x 64 whose larger sizes are in another file: the first packed, the next as it is; the smallest ones are together
+    void CheckSizes()
+    {
+        const auto block = [](uint32_t less, uint32_t x, uint32_t y) { return uint8_t(less * 50 + x + y * 5); };
+        const auto tiles = [&](uint32_t less, uint32_t width, uint32_t height, uint32_t top, std::vector<uint8_t>& to) {
+            to.resize(32 * 32 * 8);
+            for (uint32_t y = 0; y < height / 4; y++)
+                for (uint32_t x = 0; x < width / 4; x++)
+                    for (uint32_t i = 0; i < 8; i++)
+                        to[TiledPlace(x, y + top / 4, 32, 8) + i] = block(less, x, y);
+        };
+        std::vector<uint8_t> plain, next, small;
+        tiles(0, 128, 64, 0, plain), tiles(1, 64, 32, 0, next), tiles(2, 32, 16, 16, small), tiles(3, 16, 8, 8, small), tiles(4, 8, 4, 4, small);
+        const std::vector<uint8_t> packed = TestShaders::Packed(plain);
+        TestPackage::Bytes outside;
+        outside.data.assign(100, 0xEE);
+        outside.U32(0x9E2A83C1), outside.U32(0x20000), outside.U32(uint32_t(packed.size())), outside.U32(uint32_t(plain.size())), outside.U32(uint32_t(packed.size())), outside.U32(uint32_t(plain.size()));
+        TestShaders::Put(outside, packed);
+        const uint32_t second = uint32_t(outside.data.size());
+        TestShaders::Put(outside, next);
+
+        TestPackage::Maker m;
+        const int32_t object = m.Add("Texture2D", "Wall", 0);
+        TestPackage::Bytes& b = m.Data(object);
+        b.U32(0);
+        m.PutName(b, "Format"), m.PutName(b, "ByteProperty"), b.U32(8), b.U32(0), m.PutName(b, "EPixelFormat"), m.PutName(b, "PF_DXT1");
+        m.PutName(b, "TextureFileCacheName"), m.PutName(b, "NameProperty"), b.U32(8), b.U32(0), m.PutName(b, "Big");
+        m.PutName(b, "None");
+        for (int i = 0; i < 4; i++)
+            b.U32(0);
+        b.U32(5);
+        b.U32(0x21), b.U32(0), b.U32(0xFFFFFFFF), b.U32(0xFFFFFFFF), b.U32(256), b.U32(128); // it was thrown away
+        b.U32(0x81), b.U32(uint32_t(plain.size())), b.U32(second - 100), b.U32(100), b.U32(128), b.U32(64);
+        b.U32(0x01), b.U32(uint32_t(next.size())), b.U32(uint32_t(next.size())), b.U32(second), b.U32(64), b.U32(32);
+        b.U32(0), b.U32(uint32_t(small.size())), b.U32(uint32_t(small.size())), b.U32(0), TestShaders::Put(b, small), b.U32(32), b.U32(16);
+        b.U32(0x21), b.U32(0), b.U32(0xFFFFFFFF), b.U32(0xFFFFFFFF), b.U32(16), b.U32(8);
+        std::string error;
+        const std::optional<Package> package = Package::Parse(m.Finish(), error);
+        const PackageExport& wall = package->Exports().at(0);
+        const PictureData alone = ReadPicture(*package, wall);
+        Expect(alone.width == 32 && alone.height == 16 && alone.smaller.empty() && alone.bytes[0] == block(2, 0, 0), "without the other file: the largest that is here");
+        int asked = 0;
+        const PictureData all = ReadPicture(*package, wall, [&](const std::u16string& file, uint32_t where, uint32_t size) {
+            Expect(file == u"Big" && size_t(where) + size <= outside.data.size(), "what is asked for");
+            asked++;
+            return std::vector<uint8_t>(outside.data.begin() + where, outside.data.begin() + where + size);
+        });
+        Expect(asked == 2 && all.width == 128 && all.smaller.size() == 4, "all sizes");
+        for (uint32_t less = 0; less < 5 && less <= all.smaller.size(); less++)
+        {
+            const PictureData& one = less ? all.smaller[less - 1] : all;
+            bool same = one.width == 128u >> less && one.height == 64u >> less && one.bytes.size() == size_t(one.width / 4) * (one.height / 4) * 8;
+            for (uint32_t i = 0; same && i < one.bytes.size(); i++)
+                same = one.bytes[i] == block(less, i / 8 % (one.width / 4), i / 8 / (one.width / 4));
+            Expect(same, "each size as it was");
+        }
+        Expect(Refused([&] { ReadPicture(*package, wall, [](const std::u16string&, uint32_t, uint32_t size) { return std::vector<uint8_t>(size); }); }), "another file that has something else");
+    }
 }
 
 int main()
@@ -102,6 +160,7 @@ int main()
     }
     Expect(TiledPlace(1, 0, 32, 16) == 32 && TiledPlace(2, 0, 32, 16) == 256 && TiledPlace(0, 1, 32, 16) == 16 && TiledPlace(1, 0, 32, 4) == 4 && TiledPlace(0, 1, 32, 4) == 16, "the first places");
 
+    CheckSizes();
     using enum PictureData::Kind;
     std::vector<uint8_t> plain;
     const std::pair<Wanted, PictureData::Kind> all[] = {

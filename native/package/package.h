@@ -44,6 +44,11 @@ namespace Native
         uint32_t export_flags = 0;
     };
 
+    class ByteReader;
+
+    // Appends what is in a packed chunk (0x9E2A83C1, size of a block, packed size, size; both sizes of each block; the blocks). Throws FormatError.
+    void UnpackChunk(ByteReader& in, std::vector<uint8_t>& out);
+
     class Package
     {
     public:

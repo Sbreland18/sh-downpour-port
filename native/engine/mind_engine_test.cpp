@@ -41,7 +41,7 @@ namespace
             (std::memcpy(block + f->parameters[i++]->offset, &given, sizeof(given)), ...);
             machine.Call(self, *f, block, result);
             i = 0;
-            const auto back = [&]<typename T>(T& to, const std::byte* from) {
+            [[maybe_unused]] const auto back = [&]<typename T>(T& to, const std::byte* from) {
                 if constexpr (!std::is_const_v<T>)
                     std::memcpy(&to, from, sizeof(T));
             };
@@ -314,13 +314,6 @@ namespace
             const bool round = next(u"GetSlotIdxToLeft", 0, 1) == 2 && next(u"GetSlotIdxToRight", 2, 2) == 1 && next(u"GetSlotIdxToRight", 0, 1) == 1;
             Yes(cover, u"bLooped") = false;
             Expect(none && round && next(u"GetSlotIdxToLeft", 0, 1) == -1 && next(u"GetSlotIdxToRight", 2, 1) == -1, "places in a cover");
-        }
-
-        void Delegates()
-        {
-            ScriptObject& film = Make(u"GFxUI.GFxMoviePlayer");
-            Expect(true, "none");
-            (void)film;
         }
     };
 }

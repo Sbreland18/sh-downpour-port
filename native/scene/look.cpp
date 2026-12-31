@@ -1,0 +1,145 @@
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS // sscanf
+#endif
+// What the native program would draw: NativeScene FOLDER [--map ADDRESS] [--turns N] [--at POINT] [--from X,Y,Z,PITCH,YAW,ANGLE] [--list] [--picture FILE] [--d3d12 | --vulkan] [--parts N] [--colors N]
+// --parts and --colors: at least so many pieces and different colors, or it fails
+#include "game.h"
+#include "scene_renderer.h"
+#include "script.h"
+#include "sequences.h"
+#include "test_device.h"
+#include "value_lines.h"
+
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+
+using namespace Native;
+
+int main(int count, char** given)
+{
+    std::filesystem::path folder;
+    std::u16string map;
+    int turns = 30, point = 0;
+    bool vulkan = false, list = false, placed = false;
+    const char* picture = nullptr;
+    size_t least_parts = 0, least_colors = 0;
+    Scene::View view;
+    for (int i = 1; i < count; i++)
+        if (!std::strcmp(given[i], "--turns") && i + 1 < count)
+            turns = std::atoi(given[++i]);
+        else if (!std::strcmp(given[i], "--map") && i + 1 < count)
+            map.assign(given[i + 1], given[i + 1] + std::strlen(given[i + 1])), i++;
+        else if (!std::strcmp(given[i], "--vulkan"))
+            vulkan = true;
+        else if (!std::strcmp(given[i], "--d3d12"))
+            vulkan = false;
+        else if (!std::strcmp(given[i], "--list")) // what kinds of things are there
+            list = true;
+        else if (!std::strcmp(given[i], "--at") && i + 1 < count) // that point for walking
+            point = std::atoi(given[++i]);
+        else if (!std::strcmp(given[i], "--picture") && i + 1 < count)
+            picture = given[++i];
+        else if (!std::strcmp(given[i], "--parts") && i + 1 < count)
+            least_parts = size_t(std::atoi(given[++i]));
+        else if (!std::strcmp(given[i], "--colors") && i + 1 < count)
+            least_colors = size_t(std::atoi(given[++i]));
+        else if (!std::strcmp(given[i], "--from") && i + 1 < count) // x,y,z,pitch,yaw,angle
+        {
+            int pitch = 0, yaw = 0;
+            placed = std::sscanf(given[++i], "%f,%f,%f,%d,%d,%f", &view.eye.x, &view.eye.y, &view.eye.z, &pitch, &yaw, &view.width_angle) >= 5;
+            view.turn = { pitch, yaw, 0 };
+        }
+        else
+            folder = given[i];
+    std::error_code error_code;
+    if (!std::filesystem::is_directory(folder, error_code))
+        return std::puts("no folder with packages"), 77;
+    try
+    {
+        Game game(folder, [](const std::string& what) { std::puts(what.c_str()); });
+        game.Start();
+        std::u16string error;
+        if (!game.GoToMap(map, error))
+            return std::printf("no map: %s\n", PlainText(error).c_str()), 1;
+        for (int i = 0; i < turns; i++)
+            game.Turn(1.0f / 30);
+        ScriptMachine& m = game.Machine();
+        TestDevice window(vulkan ? Rhi::Backend::Vulkan : Rhi::Backend::D3D12);
+        if (!window.device)
+            return std::puts("no graphics card"), 77;
+        std::map<std::u16string, std::ifstream> files;
+        const auto outside = [&](const std::u16string& name, uint32_t where, uint32_t size) {
+            std::ifstream& file = files[name];
+            if (!file.is_open())
+                file.open(folder / (name + u".tfc"), std::ios::binary);
+            std::vector<uint8_t> bytes(size);
+            file.clear();
+            if (!file.seekg(where) || !file.read(reinterpret_cast<char*>(bytes.data()), size))
+                throw FormatError("a part of " + PlainText(name) + ".tfc cannot be read");
+            return bytes;
+        };
+        int troubles = 0;
+        Scene::SceneRenderer renderer(*window.device, m, outside, [&](const std::string& what) { std::printf("  %s\n", what.c_str()), troubles++; });
+        if (!placed)
+        {
+            for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))
+            {
+                if (o.type && o.data && o.path.find(u"Default__") == o.path.npos && m.Program().IsA(o.type->id, m.Program().Find(u"Engine.NavigationPoint")) && point-- == 0)
+                {
+                    view.eye = Field<Vector>(m, o, u"Location"), view.turn = Field<Rotator>(m, o, u"Rotation");
+                    view.eye.z += 60;
+                    std::printf("%s at %g %g %g, %d %d\n", PlainText(o.path).c_str(), view.eye.x, view.eye.y, view.eye.z, view.turn.pitch, view.turn.yaw);
+                    break;
+                }
+            }
+        }
+        if (list)
+        {
+            std::map<std::string, int> kinds;
+            for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))
+                if (o.type && o.data && Steps::Is(m, o, u"Engine.Actor") && o.path.find(u"Default__") == o.path.npos)
+                {
+                    const Vector at = Field<Vector>(m, o, u"Location");
+                    if (kinds[PlainText(m.Program().Path(o.type->id))]++ < 3)
+                        std::printf("%s %g %g %g\n", PlainText(o.path).c_str(), at.x, at.y, at.z);
+                }
+            for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))
+                if (o.stored && o.path.find(u"PersistentLevel") != o.path.npos)
+                {
+                    const Package& package = m.Program().PackageAt(o.stored.package);
+                    const std::u16string name = package.ClassName(package.Exports()[size_t(o.stored.object) - 1]);
+                    if (name.ends_with(u"Component") || name.ends_with(u"Model"))
+                        kinds["stored " + PlainText(name)]++;
+                }
+            for (auto& [k, n] : kinds)
+                std::printf("%5d %s\n", n, k.c_str());
+        }
+        std::vector<uint8_t> rgba;
+        if (!renderer.Draw(view, 1280, 720) || !window.device->ReadTexture(*renderer.Picture(), rgba))
+            return std::printf("not drawn: %s\n", renderer.Error().c_str()), 1;
+        const auto& c = renderer.Counted();
+        std::printf("%u components, %u parts, %u triangles, %u left out\n", c.components, c.parts, c.triangles, c.left_out);
+        std::set<uint32_t> colors;
+        for (size_t i = 0; i < rgba.size(); i += 4)
+            colors.insert(uint32_t(rgba[i]) << 16 | uint32_t(rgba[i + 1]) << 8 | rgba[i + 2]);
+        std::printf("%zu colors\n", colors.size());
+        if (picture)
+        {
+            std::ofstream to(picture, std::ios::binary);
+            to << "P6\n1280 720\n255\n";
+            for (size_t i = 0; i < rgba.size(); i += 4)
+                to.write(reinterpret_cast<const char*>(&rgba[i]), 3);
+        }
+        if (c.parts < least_parts || colors.size() < least_colors || troubles)
+            return std::printf("FAIL: too little of it, or something could not be drawn\n"), 1;
+    }
+    catch (const std::exception& e)
+    {
+        return std::printf("ERROR: %s\n", e.what()), 1;
+    }
+    return 0;
+}

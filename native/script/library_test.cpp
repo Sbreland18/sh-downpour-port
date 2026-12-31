@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -75,17 +76,14 @@ namespace
             (Put(block + f->parameters[i++]->offset, given), ...);
             R result{};
             machine->ClearWarnings();
-            const auto take_back = [&] { i = 0, (Take(block + f->parameters[i++]->offset, given), ...); };
-            try
             {
+                struct AtEnd // also when the function refuses them
+                {
+                    std::function<void()> take_back;
+                    ~AtEnd() { take_back(); }
+                } const at_end{ [&] { i = 0, (Take(block + f->parameters[i++]->offset, given), ...); } };
                 machine->Call(*self, *f, block, reinterpret_cast<std::byte*>(&result));
             }
-            catch (...)
-            {
-                take_back();
-                throw;
-            }
-            take_back();
             return result;
         }
         bool Yes(const char* name, auto... given) { return Get<bool>(name, given...); }

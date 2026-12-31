@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <iterator>
 #include <map>
 #include <string>
 
@@ -30,20 +31,42 @@ namespace Native
 
         struct Kept
         {
-            uint32_t flags = 0;
+            static constexpr uint32_t kElsewhere = 0x01, kNone = 0x20, kPacked = 0x80;
+            uint32_t flags = 0, size = 0, where = 0;
             std::span<const uint8_t> bytes;
         };
         Kept ReadKept(ByteReader& in)
         {
-            constexpr uint32_t kElsewhere = 0x01, kNone = 0x20;
             Kept kept;
             kept.flags = in.U32();
             in.U32();
-            const uint32_t size = in.U32();
-            in.U32();
-            if (!(kept.flags & (kElsewhere | kNone)))
-                kept.bytes = in.Take(size);
+            kept.size = in.U32(), kept.where = in.U32();
+            if (!(kept.flags & (Kept::kElsewhere | Kept::kNone)))
+                kept.bytes = in.Take(kept.size);
             return kept;
+        }
+
+        uint32_t Power(uint32_t v) { return uint32_t(std::bit_width(v - 1)); }
+
+        // One size of a picture from the console's tiles. `whole_width`: of the size whose tiles they are
+        void Untile(PictureData& picture, const Layout& layout, std::span<const uint8_t> from, uint32_t whole_width, uint32_t left, uint32_t top)
+        {
+            const uint32_t side = layout.side, size = layout.block_size;
+            const uint32_t wide = (picture.width + side - 1) / side, high = (picture.height + side - 1) / side, pitch = ((whole_width + side - 1) / side + 31) & ~31u;
+            left /= side, top /= side;
+            picture.bytes.resize(size_t(wide) * high * size);
+            uint8_t* to = picture.bytes.data();
+            for (uint32_t y = 0; y < high; y++)
+                for (uint32_t x = 0; x < wide; x++, to += size)
+                {
+                    const size_t at = TiledPlace(left + x, top + y, pitch, size);
+                    if (at + size > from.size())
+                        throw FormatError("a picture that ends early");
+                    for (uint32_t i = 0; i < size; i++)
+                        to[i] = from[at + (i ^ (layout.value_size - 1))];
+                    if (layout.kind == PictureData::Rgba) // stored as blue, green, red, alpha
+                        std::swap(to[0], to[2]);
+                }
         }
     }
 
@@ -62,11 +85,12 @@ namespace Native
         return ((at & ~0x1FFu) << 3) + ((y & 16) << 7) + ((at & 0x1C0) << 2) + (((((y & 8) >> 2) + (x >> 3)) & 3) << 6) + (at & 0x3F);
     }
 
-    PictureData ReadPicture(const Package& package, const PackageExport& object)
+    PictureData ReadPicture(const Package& package, const PackageExport& object, const ReadOutside& outside)
     {
         ByteReader in(package.Data(object));
         in.U32();
         PictureData picture;
+        std::u16string file;
         const Layout* layout = &kFormats.at(u"PF_A8R8G8B8"); // that of a texture that says nothing
         const auto name = [&](ByteReader& from) {
             PackageName n;
@@ -90,6 +114,11 @@ namespace Native
             if (type == u"ByteProperty" || type == u"StructProperty")
                 name(in); // of what
             const std::span<const uint8_t> value = in.Take(size);
+            if (what == u"TextureFileCacheName" && size == 8)
+            {
+                ByteReader chosen(value);
+                file = name(chosen);
+            }
             if (what == u"Format" && size == 8)
             {
                 ByteReader chosen(value);
@@ -101,37 +130,56 @@ namespace Native
             }
         }
         ReadKept(in);
-        std::span<const uint8_t> from;
-        for (uint32_t left = in.Count(24); left > 0 && from.empty(); left--)
-        {
-            from = ReadKept(in).bytes;
-            picture.width = in.U32(), picture.height = in.U32();
-        }
-        if (from.empty())
-            throw FormatError("a picture whose bytes are all in another file");
-        if (picture.width == 0 || picture.height == 0 || picture.width > 8192 || picture.height > 8192)
-            throw FormatError("a picture of an impossible size");
         picture.kind = layout->kind;
-
-        const uint32_t side = layout->side, size = layout->block_size;
-        const uint32_t wide = (picture.width + side - 1) / side, high = (picture.height + side - 1) / side, pitch = (wide + 31) & ~31u;
-        const auto power = [](uint32_t v) { return uint32_t(std::bit_width(v - 1)); };
-        uint32_t left = 0, top = 0;
-        if (std::min(power(picture.width), power(picture.height)) <= 4)
-            (power(picture.width) > power(picture.height) ? top : left) = 16 / side;
-        picture.bytes.resize(size_t(wide) * high * size);
-        uint8_t* to = picture.bytes.data();
-        for (uint32_t y = 0; y < high; y++)
-            for (uint32_t x = 0; x < wide; x++, to += size)
+        std::vector<PictureData> sizes;
+        for (uint32_t left = in.Count(24); left > 0; left--)
+        {
+            const Kept kept = ReadKept(in);
+            PictureData one;
+            one.kind = picture.kind, one.gamma = picture.gamma;
+            one.width = in.U32(), one.height = in.U32();
+            std::vector<uint8_t> read;
+            std::span<const uint8_t> from = kept.bytes;
+            if ((kept.flags & Kept::kElsewhere) && !(kept.flags & Kept::kNone) && outside)
             {
-                const size_t at = TiledPlace(left + x, top + y, pitch, size);
-                if (at + size > from.size())
-                    throw FormatError("a picture that ends early");
-                for (uint32_t i = 0; i < size; i++)
-                    to[i] = from[at + (i ^ (layout->value_size - 1))];
-                if (layout->kind == PictureData::Rgba) // stored as blue, green, red, alpha
-                    std::swap(to[0], to[2]);
+                read = outside(file, kept.where, kept.size);
+                if (kept.flags & Kept::kPacked)
+                {
+                    std::vector<uint8_t> unpacked;
+                    ByteReader chunk(read);
+                    UnpackChunk(chunk, unpacked);
+                    read = std::move(unpacked);
+                }
+                from = read;
             }
+            if (from.empty())
+                continue;
+            if (one.width == 0 || one.height == 0 || one.width > 8192 || one.height > 8192)
+                throw FormatError("a picture of an impossible size");
+            if (!sizes.empty() && (one.width != std::max(sizes.back().width / 2, layout->side) || one.height != std::max(sizes.back().height / 2, layout->side)))
+                break; // not half as large as the one before
+            const uint32_t width = one.width, height = one.height;
+            const bool last = std::min(Power(width), Power(height)) <= 4, flat = Power(width) > Power(height);
+            Untile(one, *layout, from, width, last && !flat ? 16 : 0, last && flat ? 16 : 0);
+            sizes.push_back(std::move(one));
+            if (!outside)
+                break;
+            if (last) // the ones after it are in the same tiles
+            {
+                for (uint32_t less = 1; less < 3 && std::min(width, height) >> less >= layout->side; less++)
+                {
+                    PictureData& next = sizes.emplace_back();
+                    next.kind = picture.kind, next.gamma = picture.gamma;
+                    next.width = width >> less, next.height = height >> less;
+                    Untile(next, *layout, from, width, flat ? 0 : 16 >> less, flat ? 16 >> less : 0);
+                }
+                break;
+            }
+        }
+        if (sizes.empty())
+            throw FormatError("a picture whose bytes are all in another file");
+        picture = std::move(sizes.front());
+        picture.smaller.assign(std::make_move_iterator(sizes.begin() + 1), std::make_move_iterator(sizes.end()));
         return picture;
     }
 }

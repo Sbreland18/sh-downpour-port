@@ -1,0 +1,70 @@
+#pragma once
+// The materials of the world for a graphics card: which shaders belong to one, and what its values are.
+
+#include "fields.h"
+#include "shader_files.h"
+
+#include <array>
+#include <deque>
+#include <map>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace Native::Scene
+{
+    using Color = std::array<float, 4>;
+
+    struct MaterialMoment // for values that change
+    {
+        float time = 0, real_time = 0; // seconds of the game, and of the clock
+    };
+
+    // A material as it is worn by something: an Engine.Material or an Engine.MaterialInstance
+    struct Material
+    {
+        ScriptObject* worn = nullptr;
+        ScriptObject* base = nullptr;                // the Engine.Material behind it
+        std::vector<const MaterialShaders*> shaders; // each package has those that its own things need
+        std::vector<const ShaderCache*> caches;      // where each of them is
+        std::vector<ScriptObject*> pictures;         // UniformExpression::option of a texture counts in these
+        std::string trouble;                         // why it has no shaders
+        enum Blend : uint8_t { Solid, Masked, Translucent, Additive, Modulate, Soft, AlphaComposite } blend = Solid;
+        bool two_sided = false, apart = false; // the back and the front one after the other
+        bool through = false;                  // it is seen through everything
+
+        struct Found
+        {
+            const ShaderCache* cache = nullptr;
+            const MaterialShaders* list = nullptr;
+            const CompiledShader* shader = nullptr;
+        };
+        Found Find(std::string_view kind, std::string_view shape) const; // `shape` is empty for those that need none
+    };
+
+    class Materials
+    {
+    public:
+        explicit Materials(ScriptMachine& m) : m_machine(m) {}
+
+        const Material& Of(ScriptObject* worn); // null: the engine's default material
+        // What a value is now. `material` is what the thing wears.
+        Color Worth(const UniformExpression& expression, const Material& material, const MaterialMoment& now) const;
+        ScriptObject* PictureOf(const UniformExpression& expression, const Material& material) const; // null: none
+
+        // The places of a shader for the values of its material, among 256 constants
+        void Fill(const Material::Found& found, const Material& material, const MaterialMoment& now, std::span<Color> constants) const;
+
+    private:
+        void ReadCaches(); // of packages that have come since
+        bool Read(Material& material);
+
+        ScriptMachine& m_machine;
+        uint32_t m_packages = 0; // that many have been looked at
+        std::deque<ShaderCache> m_caches;
+        std::unordered_map<const ScriptObject*, Material> m_materials;
+    };
+}

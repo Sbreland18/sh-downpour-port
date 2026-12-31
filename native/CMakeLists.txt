@@ -66,8 +66,9 @@ add_library(DownpourNative STATIC
     flash/drawing.cpp flash/movie_reader.cpp flash/playback.cpp flash/playback_classes.cpp flash/script.cpp flash/script_language.cpp flash/text_fields.cpp flash/triangles.cpp
     game/content.cpp game/game.cpp
     package/package.cpp
-    package/pictures.cpp
+    package/pictures.cpp package/shader_code.cpp package/shader_files.cpp package/shader_parameters.cpp
     package/settings_files.cpp
+    scene/drawn_meshes.cpp scene/materials.cpp
     script/definitions.cpp
     script/machine.cpp
     script/object_functions.cpp
@@ -80,7 +81,7 @@ add_library(DownpourNative STATIC
     "${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.cpp" # host code without guest dependencies
 )
 target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/engine" "${CMAKE_CURRENT_SOURCE_DIR}/flash" "${CMAKE_CURRENT_SOURCE_DIR}/game"
-                                                 "${CMAKE_CURRENT_SOURCE_DIR}/package"
+                                                 "${CMAKE_CURRENT_SOURCE_DIR}/package" "${CMAKE_CURRENT_SOURCE_DIR}/scene"
                                                  "${CMAKE_CURRENT_SOURCE_DIR}/script")
 # The decoder's header alone, not the folder with the kernel shims.
 configure_file("${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.h" "${CMAKE_CURRENT_BINARY_DIR}/include/lzx_decoder.h" COPYONLY)
@@ -146,6 +147,12 @@ add_test(NAME native_drawing COMMAND NativeDrawingTest)
 add_executable(NativePicturesTest package/pictures_test.cpp)
 target_link_libraries(NativePicturesTest PRIVATE DownpourNative)
 add_test(NAME native_pictures COMMAND NativePicturesTest)
+add_executable(NativeShaderFilesTest package/shader_files_test.cpp)
+target_link_libraries(NativeShaderFilesTest PRIVATE DownpourNative)
+add_test(NAME native_shader_files COMMAND NativeShaderFilesTest)
+add_executable(NativeSceneTest scene/scene_test.cpp)
+target_link_libraries(NativeSceneTest PRIVATE DownpourNative)
+add_test(NAME native_scene COMMAND NativeSceneTest)
 add_executable(NativeFilmPartsTest flash/film_parts_test.cpp)
 target_link_libraries(NativeFilmPartsTest PRIVATE DownpourNative)
 add_test(NAME native_film_parts COMMAND NativeFilmPartsTest)
@@ -460,9 +467,9 @@ elseif(TARGET DownpourGpu)
     set(NATIVE_GPU DownpourGpu)
 endif()
 if(NATIVE_GPU)
-    add_library(DownpourNativeShow STATIC show/film_renderer.cpp)
+    add_library(DownpourNativeShow STATIC scene/scene_renderer.cpp scene/scene_shaders.cpp show/film_renderer.cpp)
     target_include_directories(DownpourNativeShow PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/show" "${PROJECT_SOURCE_DIR}/runtime/gpu")
-    target_link_libraries(DownpourNativeShow PUBLIC DownpourNative)
+    target_link_libraries(DownpourNativeShow PUBLIC DownpourNative PRIVATE DOWNPOURXenosRecomp) # what xenos_shader.h speaks of
     if(MSVC) # clang-cl
         target_compile_options(DownpourNativeShow PRIVATE /W4)
     else()
@@ -481,6 +488,16 @@ if(NATIVE_GPU)
         add_test(NAME native_film_renderer_d3d12 COMMAND NativeFilmRendererTest d3d12)
         set_tests_properties(native_film_renderer_d3d12 PROPERTIES SKIP_RETURN_CODE 77)
     endif()
+    # A level as the native program would show it, with the game's own shaders. Without the game's files it leaves (77), too.
+    add_executable(NativeScene scene/look.cpp)
+    target_link_libraries(NativeScene PRIVATE DownpourNativeShow ${NATIVE_GPU} SDL3::SDL3-static)
+    set_target_properties(NativeScene PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/runtime")
+    foreach(backend IN ITEMS d3d12 vulkan)
+        if(WIN32 OR backend STREQUAL "vulkan")
+            add_test(NAME native_scene_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 01_mon_entrance --turns 5 --from -11134.3,41981.4,1885.85,352,-16872,75 --parts 1000 --colors 3000 --${backend})
+            set_tests_properties(native_scene_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+        endif()
+    endforeach()
     add_test(NAME native_film_renderer_vulkan COMMAND NativeFilmRendererTest vulkan)
     set_tests_properties(native_film_renderer_vulkan PROPERTIES SKIP_RETURN_CODE 77)
 endif()
@@ -488,6 +505,12 @@ endif()
 # Lists packages; tools/check_packages.py compares it with tools/upk.py.
 add_executable(NativePackageList package/package_list.cpp)
 target_link_libraries(NativePackageList PRIVATE DownpourNative)
+
+# Reads every shader of the game; each byte must have a meaning.
+add_executable(NativeShaderList package/shader_list.cpp)
+target_link_libraries(NativeShaderList PRIVATE DownpourNative)
+add_test(NAME native_shaders COMMAND NativeShaderList "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon")
+set_tests_properties(native_shaders PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
 # The game itself without the recompiled code, a picture or sound: it reads the title's packages and goes on by turns of 1/30 s.
 add_executable(NativeHeadless game/headless.cpp)

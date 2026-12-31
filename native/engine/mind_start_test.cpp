@@ -52,7 +52,9 @@ namespace
             if (give)
                 give(f, reinterpret_cast<std::byte*>(block));
             machine.Call(self, f, reinterpret_cast<std::byte*>(block), reinterpret_cast<std::byte*>(result));
-            return *reinterpret_cast<const T*>(result);
+            T answer{};
+            std::memcpy(&answer, result, sizeof(answer));
+            return answer;
         }
         ScriptObject* With(ScriptObject& self, const char16_t* name, ScriptObject* what) // one that is given an object and may answer with another
         {

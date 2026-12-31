@@ -13,39 +13,39 @@ namespace Native
         constexpr uint32_t kPackageTag = 0x9E2A83C1; // starts a package and also a chunk
         constexpr uint32_t kBlockSize = 0x20000;
         constexpr uint32_t kLargestPackage = 0x20000000; // the console had this much memory in all
+    }
 
-        void Unpack(ByteReader& in, std::vector<uint8_t>& out)
+    void UnpackChunk(ByteReader& in, std::vector<uint8_t>& out)
+    {
+        if (in.U32() != kPackageTag)
+            throw FormatError("no chunk at " + std::to_string(in.At() - 4));
+        const uint32_t block_size = in.U32();
+        in.U32(); // packed size of all blocks
+        const uint32_t size = in.U32();
+        if (block_size != kBlockSize || size > kLargestPackage - out.size())
+            throw FormatError("a chunk of an unknown kind");
+
+        std::vector<std::pair<uint32_t, uint32_t>> blocks((uint64_t(size) + block_size - 1) / block_size);
+        if (blocks.size() > in.Left() / 8)
+            throw FormatError("a chunk's block table is cut off");
+        for (auto& [packed, unpacked] : blocks)
         {
-            if (in.U32() != kPackageTag)
-                throw FormatError("no chunk at " + std::to_string(in.At() - 4));
-            const uint32_t block_size = in.U32();
-            in.U32(); // packed size of all blocks
-            const uint32_t size = in.U32();
-            if (block_size != kBlockSize || size > kLargestPackage - out.size())
-                throw FormatError("a chunk of an unknown kind");
-
-            std::vector<std::pair<uint32_t, uint32_t>> blocks((uint64_t(size) + block_size - 1) / block_size);
-            if (blocks.size() > in.Left() / 8)
-                throw FormatError("a chunk's block table is cut off");
-            for (auto& [packed, unpacked] : blocks)
-            {
-                packed = in.U32();
-                unpacked = in.U32();
-            }
-            const size_t end = out.size() + size;
-            out.reserve(end);
-            Lzx::Decoder decoder;
-            std::string error;
-            for (const auto& [packed, unpacked] : blocks)
-            {
-                const auto bytes = in.Take(packed);
-                decoder.Reset(); // each block is a stream of its own
-                if (unpacked > end - out.size() || !Lzx::DecompressCall(decoder, bytes.data(), bytes.size(), out, unpacked, error))
-                    throw FormatError("a block does not unpack: " + error);
-            }
-            if (out.size() != end)
-                throw FormatError("a chunk has the wrong size");
+            packed = in.U32();
+            unpacked = in.U32();
         }
+        const size_t end = out.size() + size;
+        out.reserve(end);
+        Lzx::Decoder decoder;
+        std::string error;
+        for (const auto& [packed, unpacked] : blocks)
+        {
+            const auto bytes = in.Take(packed);
+            decoder.Reset(); // each block is a stream of its own
+            if (unpacked > end - out.size() || !Lzx::DecompressCall(decoder, bytes.data(), bytes.size(), out, unpacked, error))
+                throw FormatError("a block does not unpack: " + error);
+        }
+        if (out.size() != end)
+            throw FormatError("a chunk has the wrong size");
     }
 
     std::optional<Package> Package::Load(const std::filesystem::path& file, std::string& error)
@@ -73,7 +73,7 @@ namespace Native
             {
                 std::vector<uint8_t> unpacked;
                 start.MoveTo(0);
-                Unpack(start, unpacked);
+                UnpackChunk(start, unpacked);
                 package.m_bytes = std::move(unpacked);
             }
             package.Read();
@@ -122,7 +122,7 @@ namespace Native
                 throw FormatError("the chunks overlap");
             whole.resize(offset);
             ByteReader chunk(m_bytes, packed_at);
-            Unpack(chunk, whole);
+            UnpackChunk(chunk, whole);
             if (whole.size() != size_t(offset) + size)
                 throw FormatError("a chunk differs from its table entry");
         }

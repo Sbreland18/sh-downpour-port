@@ -342,7 +342,7 @@ namespace Native
                 Field<int32_t>(m, service, u"m_FailedTries") = 0;
                 if (old)
                     Field<float>(m, service, u"m_LastMoveSpeed") = Field<float>(m, service, u"m_NextPathReductionTime") = 0.0f;
-                SkipPoints(who, service, *path, !old ? Field<uint8_t>(m, service, u"m_DynamicPathReduction") : Field<bool>(m, service, u"m_DynamicPathReductionUseOnlyLineCheck") ? kIfFree : kIfReachable);
+                SkipPoints(who, service, *path, !old ? Field<uint8_t>(m, service, u"m_DynamicPathReduction") : uint8_t(Field<bool>(m, service, u"m_DynamicPathReductionUseOnlyLineCheck") ? kIfFree : kIfReachable));
                 const ScriptArray& behaviours = Field<ScriptArray>(m, service, u"m_SteeringBehaviours");
                 for (int32_t i = 0; i < behaviours.count && !old; i++)
                 {
