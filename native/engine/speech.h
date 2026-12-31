@@ -11,6 +11,9 @@ namespace Native
     // None if there is no such line. 82C53288
     std::optional<Members> LineNamed(ScriptMachine& m, EngineState& state, ScriptName name);
 
+    // 82C52DC8: who had these files with lines (SHGame.LocalizationResourceReferencer) goes. Those that nobody else has go too.
+    void GiveUpTexts(ScriptMachine& m, EngineState& state, ScriptObject& holder);
+
     // How long a person needs for a line: as long as its sound, or as they need to read it if that counts too. 82C142E0
     float LengthOfSpeech(ScriptMachine& m, EngineState& state, ScriptObject& person, const std::u16string& line, bool reads);
 

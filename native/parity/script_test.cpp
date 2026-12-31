@@ -40,6 +40,7 @@
 #include "level_files.h"
 #include "map_address.h"
 #include "map_changes.h"
+#include "clearing.h"
 #include "world_loading.h"
 #include "level_streaming.h"
 #include "police_cars.h"
@@ -1028,6 +1029,10 @@ namespace
                 RunWorldBegins(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "map-changes") && mine())
                 RunMapChanges(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "clearing") && mine())
+                RunClearing(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "goodbyes") && mine())
+                RunFarewells(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "streaming") && mine())
                 RunStreaming(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "world-frames")
@@ -6994,6 +6999,7 @@ namespace
 #include "world_loading_parity.inl"
 #include "world_begins_parity.inl"
 #include "map_changes_parity.inl"
+#include "clearing_parity.inl"
 #include "mind_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
@@ -15670,6 +15676,7 @@ namespace
                     for (const auto& [instance, id] : std::map(m_engine.solid->of.begin(), m_engine.solid->of.end()))
                         if (m_to_guest.contains(instance))
                             objects.insert(const_cast<ScriptObject*>(instance));
+                std::erase_if(objects, [&](const ScriptObject* o) { return m_gone.contains(o); });
                 for (ScriptObject* o : objects)
                 {
                     if (m_engine.solid && m_program.Path(o->type->id) == u"Engine.RB_BodyInstance")
@@ -15734,7 +15741,7 @@ namespace
                             for (uint32_t i = 0; i < count; i++)
                             {
                                 const uint32_t on = Read32(Read32(at) + i * 8);
-                                bool found = false;
+                                bool found = on == 0; // what it lay on has gone
                                 for (int32_t j = 0; j < ours.count; j++)
                                     if (ScriptObject* const c = Native::InList(m_machine, *o, u"DecalReceivers", ours, j).Get<ScriptObject*>(u"Component"); c && m_to_guest.contains(c))
                                         found = found || m_to_guest.at(c) == on;
@@ -15790,6 +15797,9 @@ namespace
                             return;
                         // What the original keeps of a film beside its player, compared below, and what its library does not let go.
                         if (path == u"GFxUI.GFxMoviePlayer.pMovie" || path == u"GFxUI.GFxMoviePlayer.pCaptureKeys" || path == u"GFxUI.GFxMoviePlayer.pFocusIgnoreKeys" || path == u"GFxUI.GFxEngine.GCReferences" || path == u"GFxUI.GFxObject.Value")
+                            return;
+                        // Among which others a picture waits for its finer levels: when these are read is the renderer's.
+                        if (path == u"Engine.Texture2D.StreamableTexturesLink" || path == u"Engine.Texture2D.StreamingIndex")
                             return;
                         if (path == u"Engine.RB_BodyInstance.BodyData") // compared above
                             return;

@@ -17,7 +17,7 @@ add_library(DownpourNative STATIC
     engine/menu_water.cpp
     engine/police_cars.cpp
     engine/begin_play.cpp
-    engine/level_streaming.cpp engine/level_files.cpp engine/map_address.cpp engine/data_stores.cpp engine/subsystems.cpp engine/world_loading.cpp engine/map_changes.cpp engine/game_begins.cpp engine/fragments.cpp
+    engine/level_streaming.cpp engine/level_files.cpp engine/map_address.cpp engine/data_stores.cpp engine/subsystems.cpp engine/world_loading.cpp engine/map_changes.cpp engine/clearing.cpp engine/game_begins.cpp engine/fragments.cpp
     engine/films.cpp
     engine/input_rules.cpp
     engine/input_sets.cpp engine/key_settings.cpp
@@ -365,6 +365,10 @@ add_executable(NativeMapChangesTest engine/map_changes_test.cpp)
 target_link_libraries(NativeMapChangesTest PRIVATE DownpourNative)
 add_test(NAME native_map_changes COMMAND NativeMapChangesTest)
 set_tests_properties(native_map_changes PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(NativeClearingTest engine/clearing_test.cpp)
+target_link_libraries(NativeClearingTest PRIVATE DownpourNative)
+add_test(NAME native_clearing COMMAND NativeClearingTest)
+set_tests_properties(native_clearing PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(NativeLevelFilesTest engine/level_files_test.cpp)
 target_link_libraries(NativeLevelFilesTest PRIVATE DownpourNative)
 add_test(NAME native_level_files COMMAND NativeLevelFilesTest)

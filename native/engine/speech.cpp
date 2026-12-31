@@ -82,6 +82,34 @@ namespace Native
         return {};
     }
 
+    void GiveUpTexts(ScriptMachine& m, EngineState& state, ScriptObject& holder)
+    {
+        constexpr uint32_t kStays = 0x4000;
+        const ScriptArray& names = Field<ScriptArray>(m, holder, u"mPackages");
+        for (int32_t i = 0; i < names.count; i++)
+        {
+            const std::u16string name = Folded(reinterpret_cast<const std::u16string*>(names.data)[i]);
+            const auto one = std::find_if(state.texts.begin(), state.texts.end(), [&](const auto& text) { return Folded(text.first) == name; });
+            if (one == state.texts.end() || !one->second) // 82C52910
+                continue;
+            ScriptObject& file = *m.Use(one->second);
+            const int32_t loading = Field<int32_t>(m, file, u"mPackageLoadingCount");
+            if (--Field<int32_t>(m, file, u"mRefCount") != 0 || loading > 0)
+                continue;
+            ScriptArray& packages = Field<ScriptArray>(m, file, u"mLoadedPackages");
+            if (loading == 0 && packages.count > 0) // 82C52ED8
+            {
+                if (ScriptObject*& table = Field<ScriptObject*>(m, file, u"mLocalizationTable"); table)
+                    Field<bool>(m, *m.Use(table), u"mGroupStringsInited") = false, table = nullptr; // 82C53D40: natively nobody keeps lines by group
+                for (int32_t k = 0; k < packages.count; k++)
+                    m.Warn("a file with lines that nobody needs any more");
+                ResizeArray(ElementOf(m, file, u"mLoadedPackages"), packages, 0);
+            }
+            state.texts.erase(one); // 82C61FD8
+            Inside(m, file, u"ObjectFlags").Get<uint32_t>(u"B") &= ~kStays;
+        }
+    }
+
     float LengthOfSpeech(ScriptMachine& m, EngineState& state, ScriptObject& person, const std::u16string& line, bool reads)
     {
         const std::optional<Members> what = LineNamed(m, state, line.empty() ? ScriptName{} : m.NameFrom(line));

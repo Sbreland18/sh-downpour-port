@@ -513,6 +513,15 @@ namespace Native
         MarkGone(m, player);
     }
 
+    void ForgetMovie(ScriptMachine& m, EngineState& state, ScriptObject& player)
+    {
+        if (!state.films)
+            return;
+        if (const Film film = state.films->Of(&player))
+            std::erase(state.films->loaded, film), Stop(m, state, film, true);
+        state.films->captured.erase(&player), state.films->ignored.erase(&player);
+    }
+
     void EndFilms(ScriptMachine& m, EngineState& state)
     {
         InterfaceFilms& all = FilmsOf(state);

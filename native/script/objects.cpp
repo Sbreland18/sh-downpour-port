@@ -9,6 +9,7 @@
 #include <bit>
 #include <cstring>
 #include <new>
+#include <unordered_set>
 
 namespace Native
 {
@@ -533,7 +534,10 @@ namespace Native
         // One of the same class with this name ends, and the new one is made where it was: whoever still refers to it has the new one then.
         if (again && (!there->second || there->second->type != &type || !there->second->data || there->second == from))
             throw FormatError("a new object in the place of another");
-        ScriptObject& object = again ? *there->second : where.emplace_back();
+        const bool in_place = !again && &where == &m_made && !m_free.empty(); // of one that nobody knew any more
+        ScriptObject& object = again ? *there->second : in_place ? *m_free.back() : where.emplace_back();
+        if (in_place)
+            m_free.pop_back();
         if (again)
         {
             constexpr uint64_t kStay = 0x0C00018000086000; // 82374F9C: of its flags
@@ -588,7 +592,32 @@ namespace Native
             m_by_path.erase(Folded(o.path));
             Free(o);
         }
-        m_made.clear();
+        m_made.clear(), m_free.clear();
+    }
+
+    void ObjectWorld::Unload(const std::vector<ScriptObject*>& objects)
+    {
+        const std::unordered_set<const ScriptObject*> made = [&] {
+            std::unordered_set<const ScriptObject*> all;
+            for (const ScriptObject& o : m_made)
+                all.insert(&o);
+            return all;
+        }();
+        for (ScriptObject* const o : objects)
+        {
+            if (!o->data)
+                continue;
+            Free(*o);
+            if (!o->stored) // it was made by Create or New
+                if (const auto it = m_by_path.find(Folded(o->path)); it != m_by_path.end() && it->second == o)
+                    m_by_path.erase(it);
+            DefinitionId stored = o->stored;
+            std::u16string path = stored ? std::move(o->path) : std::u16string();
+            *o = ScriptObject();
+            o->stored = stored, o->path = std::move(path);
+            if (made.contains(o))
+                m_free.push_back(o);
+        }
     }
 
     void ObjectWorld::FreeNames(const std::function<bool(const ScriptObject&)>& in_use)

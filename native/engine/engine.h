@@ -197,6 +197,7 @@ namespace Native
         std::function<double()> clock;                        // seconds, for what may take only a part of a frame; without it, it takes no time
         std::function<void(const std::u16string& package)> load_level; // asks for one that is not loaded, which is put into hidden_levels when it is
         std::function<void(const std::u16string& package, const std::function<void(ScriptObject*)>& then)> load_package; // 82316DD8: one that the game can do without for a while; `then` gets it, or null
+        std::function<bool(const ScriptObject&)> always;     // what stays although nobody knows it: all that is loaded before the first map. Below 837A9184
         std::vector<ScriptObject*> levels_to_unload;          // the Engine.LevelStreaming whose levels nobody needs any more. -31876:23900
         int32_t level_requests = 0;                           // 1: levels may be asked for at any time; 0: not while something is on its way in; -1: not at all. World + 660
         std::vector<ScriptObject*> subsystems; // in the order in which the engine looks through them
@@ -396,7 +397,7 @@ namespace Native
         std::unordered_set<const ScriptObject*> levels_to_show; // that somebody waits to see, Level + 676
         bool clear_up = false;    // the game wants what nobody needs any more to be removed
         float unclean = 0.0f;     // seconds since that was done the last time. World + 400
-        std::function<void(bool whole)> clean;          // does it: all at once, or only what has gone already
+        std::function<void(bool whole)> clean;          // does it (clearing.h); and whether the memory has to be free at once
         std::function<void(float seconds)> move_bodies; // something else that moves the solid bodies, instead of the world of their own
         std::function<bool()> loads;                    // whether something is on its way in, during which nothing is removed
         std::function<void(float seconds)> tick_services; // the platform's services have a turn in every frame, also while the world waits

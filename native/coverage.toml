@@ -4837,7 +4837,7 @@ functions = [
 [[subsystem]]
 name = "From one map to the next"
 state = "partial"
-# Not here: reading a package while the game runs (`load_package`), rules that an address names, and clearing away what nobody needs any more (823788C8).
+# Not here: reading a package while the game runs (`load_package`), and rules that an address names.
 files = ["engine/map_changes.cpp", "engine/world_loading.cpp", "engine/sounds.cpp", "engine/sequences.cpp"]
 test = "native_map_changes"
 functions = [
@@ -4845,6 +4845,33 @@ functions = [
     "825C4F50", "825C4E68", "825C5258", "826D5648", "8250B018", # another lasting level in the same one
     "825A8970", "825A8B28", "825A8C08", "825A8C48", "825A8CB8", "825A8CF8", # natives of scripts
 ]
+
+[[subsystem]]
+name = "Clearing away what nobody needs any more"
+state = "verified"
+# Not here: figures of a film that go while they move like the player (82C73C50), animations that move the camera (824E7DE0), and what only an editor makes.
+# The original gives the memory back in steps (82378350); here nothing depends on when.
+files = ["engine/clearing.cpp", "engine/map_marks.cpp", "engine/speech.cpp", "engine/graded_sounds.cpp", "engine/interface_films.cpp", "script/objects.cpp"]
+test = "native_clearing"
+functions = [
+    "823788C8", "82377AE8", "8236B0E0", # who is needed, and what the others do
+    "8231F5A0", "823E2628", "827435F0", "823AF5E0", "826A44B0", # what some know besides their variables
+    "82B95840", "824AB7F0", "8250B9D0", "828A9120", "8298F0F8", "82C566D0", "82C616B8", # actors, components, sounds, effects, films, areas
+    "82C19828", "82B95750", "82B15180", # people, and who shows what can be used
+    "82C34DD0", "82C3B680", "82C3C278", "82BFBCB8", "82C72940", # places of things, steps that give them
+    "82B2C1F8", "82B28B28", "82B1C680", "82B1D340", "82B18178", "82B390E8", "82C3CB08", "82C3F990", # things in the level
+    "82ACBCC0", "82ACE288", "82ACE668", "82ACE808", "82ACFE18", "82ACDB18", # tasks, and what is on maps
+    "82C47DE8", "82C4A890", # lamps and shelters
+    "82C539E8", "82C52DC8", "82C52ED8", "82C53D40", # files with lines
+]
+
+[[subsystem]]
+name = "Clearing away kinds of things that none of the compared states has"
+state = "written"
+# Those who throw pieces, things that burn, triggers, hidden sounds, sounds of the weather, drops on the lens and cameras that stand.
+files = ["engine/clearing.cpp"]
+test = "native_clearing"
+functions = ["82C273A0", "82B39010", "82C3C598", "82B2CA48", "82C695D0", "82C50DB8", "82C09470"]
 
 [[subsystem]]
 name = "From one chapter to the next"

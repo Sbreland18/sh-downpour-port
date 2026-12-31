@@ -6,28 +6,28 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 654 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 655 |
 | Animation | 1,648 | 1,611 | 1,038 | 689 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 680 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 267 |
-| Rendering | 1,669 | 1,258 | 679 | 179 |
-| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 329 |
-| Engine source files | 219 | 1,146 | 426 | 24 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 697 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 269 |
+| Rendering | 1,669 | 1,258 | 679 | 182 |
+| Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 331 |
+| Engine source files | 219 | 1,146 | 426 | 26 |
 | Interface (Scaleform) | 891 | 654 | 386 | 342 |
-| World and levels | 524 | 664 | 340 | 76 |
-| Particles | 774 | 540 | 306 | 134 |
+| World and levels | 524 | 664 | 340 | 84 |
+| Particles | 774 | 540 | 306 | 135 |
 | Input and control | 772 | 419 | 229 | 354 |
 | Online and network | 572 | 411 | 220 | 18 |
-| Objects and scripts | 532 | 286 | 185 | 186 |
-| Sound | 385 | 275 | 136 | 76 |
+| Objects and scripts | 532 | 286 | 185 | 187 |
+| Sound | 385 | 275 | 136 | 77 |
 | Physics | 260 | 159 | 126 | 31 |
 | Camera | 327 | 153 | 125 | 171 |
 | Saves | 260 | 193 | 109 | 16 |
-| Editor remains | 243 | 88 | 55 | 5 |
+| Editor remains | 243 | 88 | 55 | 6 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 593 |
-| **All** | **18,443** | **47,650** | **16,576** | **4,824** |
+| Unplaced | 0 | 30,487 | 8,080 | 597 |
+| **All** | **18,443** | **47,650** | **16,576** | **4,867** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their

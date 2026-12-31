@@ -1,0 +1,119 @@
+// What nobody needs any more goes, with things made here (no game data). The comparison with the original is native/parity/clearing_parity.inl.
+
+#include "things_people.h"
+
+#include "clearing.h"
+#include "sequences.h"
+
+namespace
+{
+    // A package with one thing in it, whose size is stored
+    std::vector<uint8_t> Shelf()
+    {
+        using namespace TestPackage;
+        Maker m;
+        const int32_t vase = m.AddOf(m.Import("Engine", "Actor"), "Vase", 0);
+        Bytes& b = m.Data(vase);
+        b.U32(0), m.PutName(b, "DrawScale"), m.PutName(b, "FloatProperty"), b.U32(4), b.U32(0), b.U32(0x40400000), m.PutName(b, "None");
+        return m.Finish();
+    }
+    ScriptProgram& WithShelf(ScriptProgram& program)
+    {
+        std::string error;
+        auto package = Package::Parse(Shelf(), error);
+        if (!package || !program.Add(u"Shelf", std::move(*package), error))
+            throw ScriptError(error);
+        return program;
+    }
+
+    struct Clearings : Things
+    {
+        explicit Clearings(ScriptProgram& given) : Things(WithShelf(given)) {}
+
+        std::unique_ptr<Holder> kept;
+        auto room() -> Person&
+        {
+            kept = std::make_unique<Holder>(holder());
+            Person& p = world_of(*kept);
+            p.state.world = p.info, p.state.engine = &make(u"Engine.GameEngine"), p.state.transient = &make(u"Engine.Object");
+            p.state.always = [](const ScriptObject& o) { return o.is_template; };
+            p.state.playing = true, yes(*p.info, u"bBegunPlay") = true;
+            return p;
+        }
+        auto lives(const ScriptObject& o) { return o.data != nullptr; }
+
+        void Finds()
+        {
+            Person& p = room();
+            auto& actors = p.state.levels[0].actors;
+            ScriptObject &post = make(u"Engine.Actor"), &owner = make(u"Engine.Actor"), &leaves = make(u"Engine.Actor"), &under = make(u"Engine.Actor"), &one = make(u"Engine.Actor"), &other = make(u"Engine.Actor"),
+                         &stays = make(u"Engine.Actor"), &inner = make(u"Engine.Actor"), &heard = make(u"Engine.Actor");
+            actors = { p.info, &post, &leaves };
+            in(post, u"Owner") = &owner, in(post, u"Base") = &leaves, yes(leaves, u"bDeleteMe") = true;
+            put(post, u"Attached", &leaves), put(post, u"Attached", &under), more(post, u"Timers").Get<ScriptObject*>(u"TimerObj") = &heard;
+            in(one, u"Owner") = &other, in(other, u"Owner") = &one;
+            Inside(machine, stays, u"ObjectFlags").Get<uint32_t>(u"B") |= 0x4000, in(stays, u"Owner") = &inner;
+            const std::vector<ScriptObject*> found = FindUnneeded(machine, p.state);
+            const auto unneeded = [&](ScriptObject& o) { return std::find(found.begin(), found.end(), &o) != found.end(); };
+            Expect(!unneeded(post) && !unneeded(owner) && !unneeded(under) && !unneeded(heard), "what is in a level, and what that knows, also in lists");
+            Expect(unneeded(one) && unneeded(other), "two that only know each other");
+            Expect(!unneeded(stays) && !unneeded(inner), "one that is to stay, and what it knows");
+            Expect(unneeded(leaves) && !in(post, u"Base") && !actors[2] && list(post, u"Attached").count == 2 && !slot_of(post, u"Attached", 0) && slot_of(post, u"Attached", 1) == &under, "one that has gone is forgotten");
+        }
+
+        void Goes()
+        {
+            Person& p = room();
+            ScriptObject &post = make(u"Engine.Actor"), &lost = make(u"Engine.Actor");
+            p.state.levels[0].actors = { p.info, &post };
+            p.state.counted[&lost], p.state.counted[&post], p.state.marks_on[&post] = { &lost }, p.state.streaming_areas = { &lost }, p.state.thoughts = &lost;
+            const std::u16string path = lost.path;
+            const size_t made = machine.World().Made().size();
+            Clear(machine, p.state);
+            Expect(lives(post) && lives(*p.info) && !lives(lost) && !lost.type && lost.path.empty(), "nothing is left of what nobody needs");
+            Expect(p.state.counted.size() == 1 && p.state.marks_on[&post].empty() && p.state.streaming_areas.empty() && !p.state.thoughts, "nor in the lists of the engine");
+            Expect(!machine.World().Find(path), "nobody finds it by its name");
+            std::set<const ScriptObject*> places;
+            in(post, u"Owner") = &make(u"Engine.Actor");
+            Expect(machine.World().Made().size() == made && lives(*in(post, u"Owner")), "a new thing gets its place");
+            Clear(machine, p.state);
+            Expect(lives(*in(post, u"Owner")), "and stays when it is needed");
+        }
+
+        void ComesBack()
+        {
+            Person& p = room();
+            ScriptObject &post = make(u"Engine.Actor"), &vase = *machine.World().Load(u"Shelf.Vase");
+            p.state.levels[0].actors = { p.info, &post }, in(post, u"Owner") = &vase;
+            Expect(real(vase, u"DrawScale") == 3.0f, "a thing from a package");
+            real(vase, u"DrawScale") = 7.0f, Clear(machine, p.state);
+            Expect(lives(vase) && real(vase, u"DrawScale") == 7.0f, "is as it is while somebody has it");
+            in(post, u"Owner") = nullptr, yes(vase, u"bDeleteMe") = true, vase.pending_kill = true, Clear(machine, p.state);
+            Expect(!lives(vase) && !vase.loaded && !vase.pending_kill, "and is given up afterwards");
+            Expect(machine.World().Load(u"Shelf.Vase") == &vase && real(vase, u"DrawScale") == 3.0f && !yes(vase, u"bDeleteMe"), "when it is read again it is as in the package");
+        }
+
+        void SaysGoodbye()
+        {
+            Person& p = room();
+            const Around_ all = surroundings(p);
+            ScriptObject &area = make(u"SHGame.SHTriggerVolume"), &closed = make(u"SHGame.SHTriggerVolume"), &post = make(u"Engine.Actor");
+            p.state.levels[0].actors = { p.info, &post };
+            yes(area, u"m_OfferUse") = true;
+            for (ScriptObject* const one : { &area, &closed, &post })
+                put(*all.lists, u"m_Interactions", one);
+            SayGoodbye(machine, p.state, { &closed });
+            Expect(list(*all.lists, u"m_Interactions").count == 3 && real(*all.lists, u"m_TimeToUpdate") == 5, "an area that offered nothing");
+            SayGoodbye(machine, p.state, { &area });
+            Expect(list(*all.lists, u"m_Interactions").count == 2 && slot_of(*all.lists, u"m_Interactions", 0) == &post && real(*all.lists, u"m_TimeToUpdate") == 0, "one that did leaves the list, and the last takes its place");
+            ScriptObject &place = make(u"SHGame.SHPickupFactory"), &lies = make(u"Engine.Actor");
+            yes(place, u"m_Valid") = true, byte(place, u"m_SpawnType") = 1, in(place, u"m_Pickup") = &lies, p.state.levels[0].actors.push_back(&lies);
+            SayGoodbye(machine, p.state, { &place });
+            Expect(!in(place, u"m_Pickup") && yes(lies, u"bDeleteMe"), "what lay in a place goes with it");
+        }
+
+        void Run() { Finds(), Goes(), ComesBack(), SaysGoodbye(); }
+    };
+}
+
+int main() { return RunTest<Clearings>(); }

@@ -74,6 +74,7 @@ namespace Native
 
     bool StartMovie(ScriptMachine& m, EngineState& state, ScriptObject& player, bool paused);  // 8298FB28, 829A62F0 and 82A38170, by the player's class; whether it runs
     void CloseMovie(ScriptMachine& m, EngineState& state, ScriptObject& player, bool unload);  // 82990068
+    void ForgetMovie(ScriptMachine& m, EngineState& state, ScriptObject& player);             // the same for a player that nobody knows any more, whose scripts hear nothing
     void EndFilms(ScriptMachine& m, EngineState& state);                                      // 829854D0: with the world that they are shown in
     void LoseFilm(ScriptMachine& m, EngineState& state, const ScriptObject& player);           // 8298F0D0: the player ends without having closed it
     void FocusFilms(ScriptMachine& m, EngineState& state);                                    // 829887D8: finds out anew who gets the keys

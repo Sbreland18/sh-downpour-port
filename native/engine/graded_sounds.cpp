@@ -160,6 +160,13 @@ namespace Native
         }
     }
 
+    void HaltGrades(ScriptMachine& m, EngineState& state, ScriptObject& sounds)
+    {
+        for (const char16_t* grade : { u"ActualGrade", u"LastGrade" })
+            EndGrade(m, state, Inside(m, sounds, grade), 0.0f);
+        Field<bool>(m, sounds, u"bIsPlaying") = false;
+    }
+
     void LeaveWithGrades(ScriptMachine& m, EngineState& state, ScriptObject& sounds)
     {
         Field<bool>(m, sounds, u"bIsPlaying") = false;

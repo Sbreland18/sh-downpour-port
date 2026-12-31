@@ -9,6 +9,7 @@ namespace Native
     void ChangeGrade(ScriptMachine& m, EngineState& state, ScriptObject& sounds, float strength, float seconds);   // 82C69D18
     void PlayGrades(ScriptMachine& m, EngineState& state, ScriptObject& sounds, float seconds);                    // 82C69C40
 
+    void HaltGrades(ScriptMachine& m, EngineState& state, ScriptObject& sounds);      // a part of 82C695D0: none is heard any more
     void LeaveWithGrades(ScriptMachine& m, EngineState& state, ScriptObject& sounds); // a part of function 300, 82C69B70: they fade out by themselves
 
     // SHGame.SHDynamicSoundBase, an actor with such sounds: they follow the wind, the rain or the thunder of the level's weather.

@@ -170,6 +170,8 @@ namespace Native
         // The objects of New, in order, and their end. Nothing may refer to them any more then.
         const std::deque<ScriptObject>& Made() const { return m_made; }
         void ForgetMade();
+        // Objects that nobody knows any more end. What a package has is as if it had never been loaded, and a new object may get the place of a made one.
+        void Unload(const std::vector<ScriptObject*>& objects);
         // Gives up the made-up names of parts that loading an object made and that are not in use after all.
         void FreeNames(const std::function<bool(const ScriptObject&)>& in_use);
         // The object at a path that is in memory or in a package; null if there is none. Its variables may not be loaded yet.
@@ -213,6 +215,7 @@ namespace Native
         NameTable m_names;
         std::map<DefinitionId, std::unique_ptr<ObjectType>> m_types;
         std::deque<ScriptObject> m_objects, m_made;
+        std::vector<ScriptObject*> m_free; // places in m_made
         std::unordered_map<std::u16string, ScriptObject*> m_by_path;
         std::vector<std::vector<uint32_t>> m_package_names; // each package's names in our table
         std::map<uint32_t, std::multimap<ObjectReference, ObjectReference>> m_components; // of each package: by the object that they are in

@@ -604,6 +604,34 @@ namespace Native
     }
 
     // 82ACDED0, 82AD06C8
+    void LeaveMapArea(ScriptMachine& m, EngineState& state, ScriptObject& area)
+    {
+        const Number number = Field<Number>(m, area, u"VolumeID");
+        ScriptObject* const maps = IsInTemplate(m, &area) || number == kNone ? nullptr : m.Use(Maps(m, state));
+        if (!maps)
+            return;
+        const Members areas = Inside(m, *maps, u"Volumes"); // 82ACFE18
+        ScriptArray& known = areas.Get<ScriptArray>(u"Registered");
+        for (int32_t i = 0; i < known.count; i++)
+            if (At(known, i) == &area)
+            {
+                RemoveQuickly(areas.ElementOf(u"Registered"), known, i);
+                break;
+            }
+        const ScriptArray& entries = areas.Get<ScriptArray>(u"Infos");
+        int32_t i = 0;
+        while (i < entries.count && areas.InList(u"Infos", i).Get<Number>(u"VolumeID") != number)
+            i++;
+        if (i == entries.count)
+            return m.Warn("an area that the map does not know");
+        areas.InList(u"Infos", i).Get<bool>(u"bIsLoaded") = false;
+        if (Number& active = areas.Get<Number>(u"ActiveVolumeID"); active == number)
+            active = kNone;
+        FindOnMaps(m, *maps, areas);
+        TellListener(m, *maps, u"__OnMapVolumeUnregistered__Delegate", 1, [&](const ScriptFunction& f, std::byte* values) { *reinterpret_cast<ScriptObject**>(values + f.parameters[0]->offset) = &area; });
+        areas.Get<bool>(u"bDirty") = true;
+    }
+
     void LeaveMap(ScriptMachine& m, EngineState& state, ScriptObject& mark)
     {
         ScriptObject* maps = IsUsed(m, state, mark) ? Maps(m, state) : nullptr;
