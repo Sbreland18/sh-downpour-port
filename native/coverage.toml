@@ -4746,6 +4746,15 @@ test = "native_level_files"
 functions = ["825FEBB8", "826018A0", "82919A38", "82528830", "82528960", "82603018", "82603AA0", "8275CC80", "82448300", "82447E38", "82448728", "82463278"]
 
 [[subsystem]]
+name = "What the files of meshes, brushes, ground and animations say"
+state = "verified"
+# Shapes to run into, skeletons, the planes of brushes, what the ground is made of, keys of animations, and which bodies pass through each other.
+# What only the renderer needs (corners, pictures) is left out; it comes with the native renderer.
+files = ["engine/object_files.cpp"]
+test = "native_object_files"
+functions = ["82743D70", "8271A7A0", "82617C38", "825B3930", "8290DEB0", "82911D18", "826FEDE8", "8277C780", "827418C0", "82719CD8", "8272A7F0", "826177C8", "829061F8", "8290FF60", "8290F7C8"]
+
+[[subsystem]]
 name = "Stores of values for menus"
 state = "verified"
 # Not here: the store of what the game has (827CD3E8).
@@ -4903,3 +4912,21 @@ state = "verified"
 files = ["engine/screen_pictures.cpp", "engine/light_environments.cpp"]
 test = "native_slides"
 functions = ["82A05D30", "82A126A8", "82A11508", "82A108A0", "82A12530", "82A0EE60", "82A0EC08", "82A10108", "82A10700", "82A12F00", "82A12F78", "82A12FF0", "82A14078", "8269D700"]
+
+[[subsystem]]
+name = "Achievements, the gallery, and the turn of the engine's services"
+state = "verified"
+# What is counted for an achievement, when one is told and to whom, the pictures that finished tasks bring, and how services are made, begin,
+# have their turn and end. Not here: copying the disc to the console's hard drive (82C6ADA8, 82C6B3C0), which a game on a PC never needs, and
+# the console's own window with the achievements (829DD4B8).
+files = ["engine/achievements.cpp", "engine/subsystems.cpp", "engine/collectibles.cpp"]
+test = "native_services"
+functions = [
+    "829EDCE8", "829F1DF0", "829E23D8", "829E21D0", "829DF4A0", "829E1308", "829E1470", "829F2068", "82A4F198", "82A4F0E8", "82A511C0", "82A512B8",
+    "82A515C0", "82A51650", "82A516C8", "82A516E0", "82B9AC50", "82A51428", "82B9AAA8", "82B9A2A8", "82B9AB08", "82B9D4F0", "82B9D5F8", "82B9D680",
+    "82B9CEF8", "82B9CE40", "82B9CD88", "82B9CCD0", "82B9D548", "82B9C5B0", "82B9D5A0", "82B9D050", "82B9C9F0", "82B9CB70", "82B9CAB0", "82B9CC30",
+    "82A51170", "82A518A8", "82C41790", "82AE2B48", "82AEF520", "82AEF6F0", "82AEF640", "82B96B70", "82B9DF88", "82AD5BD0", "82C58A70", "82C56748",
+    "82C58E10", "8293B298", "8293B840", "8293B038", "8293AEF8", "8293AC58", "8293B138", "8293AD90", "8293A180", "82B98428", "82B98630", "82B98938",
+    "82B98A40", "82B98B48", "82B98D50", "82B99058", "82B99360", "82B99568", "82B99970", "82B99B78", "82B99C80", "82B99D88", "82B99E90", "82B9A098",
+    "82B9A1A0", "82B9A348", "82B9A4A0", "82B9A550", "82B9A6A8", "82B9A758", "82B9A808", "82B9A960", "82B9AA10",
+]

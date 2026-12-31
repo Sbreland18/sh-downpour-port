@@ -1,0 +1,465 @@
+// Reads what the title's own Serialize functions read after an object's variables: Engine.StaticMesh (82743D70), SkeletalMesh (8271A7A0), Model (82617C38) with its
+// Polys (825B3930), Terrain (8290DEB0), TerrainComponent (82911D18), AnimSequence (826FEDE8) and PhysicsAssetInstance (8277C780).
+
+#include "object_files.h"
+
+#include "byte_reader.h"
+#include "components.h"
+#include "text.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+
+namespace Native
+{
+    namespace
+    {
+        constexpr uint64_t kClassDefault = 0x200;
+
+        class FileReader : public ByteReader
+        {
+        public:
+            FileReader(ScriptMachine& m, uint32_t package, std::span<const uint8_t> bytes, size_t at) : ByteReader(bytes, at), m_machine(m), m_package(package) {}
+
+            float Real() { return std::bit_cast<float>(U32()); }
+            Vector Place()
+            {
+                const float x = Real(), y = Real(), z = Real();
+                return { x, y, z };
+            }
+            Quaternion Turn() // 82356748
+            {
+                const float x = Real(), y = Real(), z = Real(), w = Real();
+                return { x, y, z, w };
+            }
+            ScriptObject* Object() { return m_machine.World().Refer(m_package, I32()); }
+            std::u16string Word()
+            {
+                const uint32_t index = U32(), number = U32();
+                return m_machine.Program().PackageAt(m_package).Text({ index, number });
+            }
+            ScriptName Name()
+            {
+                const uint32_t index = U32(), number = U32();
+                return m_machine.World().Name(m_package, { index, number });
+            }
+            // 82750EE8 and others: values as they are in memory, with the size of one in front
+            ByteReader Values(uint32_t size, uint32_t& count)
+            {
+                if (U32() != size)
+                    throw FormatError("values of another size than the game's own");
+                count = Count(size);
+                return ByteReader(Take(size_t(count) * size));
+            }
+            void SkipValues()
+            {
+                const uint32_t size = U32();
+                Skip(size_t(Count(std::max(size, 1u))) * size);
+            }
+            std::vector<uint8_t> Bytes() // 82311C70
+            {
+                const auto bytes = Take(Count(1));
+                return { bytes.begin(), bytes.end() };
+            }
+            void SkipList(size_t size) { Skip(size_t(Count(size)) * size); }
+            void SkipBulk() // 82319BF8: what may be in another file, or packed: its kind, how much, how many bytes that is here, and where
+            {
+                const uint32_t kind = U32();
+                Skip(4);
+                const uint32_t size = U32();
+                Skip(4);
+                if ((kind & 1) == 0)
+                    Skip(size);
+            }
+
+        private:
+            ScriptMachine& m_machine;
+            uint32_t m_package;
+        };
+
+        // The switches among the variables of a class that no script knows, by name
+        std::map<std::u16string, bool> Switches(FileReader& in)
+        {
+            std::map<std::u16string, bool> all;
+            in.Skip(4); // a number for playing with others
+            for (std::u16string name = in.Word(); name != u"None"; name = in.Word())
+            {
+                const std::u16string type = in.Word();
+                const uint32_t size = in.U32();
+                in.Skip(4);
+                if (type == u"StructProperty" || type == u"ByteProperty")
+                    in.Skip(8);
+                if (type == u"BoolProperty")
+                    all[Folded(name)] = in.Take(1)[0] != 0;
+                in.Skip(size);
+            }
+            return all;
+        }
+
+        void ReadMesh(FileReader& in, MeshShape& shape)
+        {
+            const std::map<std::u16string, bool> all = Switches(in);
+            const auto is = [&](const char16_t* name, bool otherwise) {
+                const auto it = all.find(name);
+                return it == all.end() ? otherwise : it->second;
+            };
+            shape.simple_for_lines = is(u"usesimplelinecollision", true), shape.simple_for_boxes = is(u"usesimpleboxcollision", true);
+            shape.simple_for_solids = is(u"usesimplerigidbodycollision", true), shape.can_come_loose = is(u"bcanbecomedynamic", false);
+            const Vector middle = in.Place(), half = in.Place(); // 825CD458
+            shape.bounds = { { middle, half }, in.Real() };
+            shape.bodies = in.Object();
+            shape.has_simple = shape.bodies != nullptr;
+            uint32_t count = 0, corners = 0;
+            ByteReader nodes = in.Values(32, count);
+            const auto real = [](ByteReader& from) { return std::bit_cast<float>(from.U32()); };
+            for (uint32_t i = 0; i < count; i++)
+            {
+                MeshNode& node = shape.nodes.emplace_back();
+                for (float* const x : { &node.low.x, &node.low.y, &node.low.z, &node.high.x, &node.high.y, &node.high.z })
+                    *x = real(nodes);
+                node.leaf = nodes.U32() != 0, node.first = nodes.U16(), node.second = nodes.U16();
+            }
+            ByteReader triangles = in.Values(8, count);
+            for (uint32_t i = 0; i < count; i++)
+            {
+                MeshTriangle& one = shape.triangles.emplace_back();
+                for (uint16_t& corner : one.corners)
+                    corner = triangles.U16(), corners = std::max(corners, corner + 1u);
+                one.material = triangles.U16();
+            }
+            in.Skip(4); // the version
+            if (in.Count(1) == 0)
+                return;
+            // 827418C0: the finest of its levels of detail; the others are only seen
+            in.SkipBulk();
+            for (uint32_t left = in.Count(41); left-- > 0;) // 827570C8
+            {
+                MeshPart& part = shape.parts.emplace_back();
+                part.material = in.Object();
+                in.Skip(28);
+                part.number = in.I32();
+                in.SkipList(8);
+                if (in.Take(1)[0] != 0)
+                    throw FormatError("a mesh for another console");
+            }
+            const uint32_t size = in.U32(), points = in.U32();
+            uint32_t stored = 0;
+            ByteReader places = in.Values(size, stored);
+            if (size < 12 || stored != points || corners > points)
+                throw FormatError("a mesh whose triangles have corners that it lacks");
+            shape.can_be_drawn = points > 0;
+            for (uint32_t i = 0; i < corners; i++)
+            {
+                places.MoveTo(size_t(i) * size);
+                const float x = real(places), y = real(places), z = real(places);
+                shape.points.push_back({ x, y, z });
+            }
+        }
+
+        void SkipSections(FileReader& in) { in.SkipList(11); } // 8272AD88
+        void SkipChunks(FileReader& in)                        // 8272AAC8
+        {
+            for (uint32_t left = in.Count(28); left-- > 0;)
+            {
+                in.Skip(4);
+                in.SkipList(61), in.SkipList(68), in.SkipList(2); // corners that one bone moves, or several, and the bones
+                in.Skip(12);
+            }
+        }
+
+        void ReadSkeleton(ScriptMachine& m, FileReader& in, ScriptObject& mesh, Skeleton& skeleton)
+        {
+            const Vector middle = in.Place(), half = in.Place();
+            const float radius = in.Real();
+            const Members bounds = Inside(m, mesh, u"Bounds");
+            bounds.Get<Vector>(u"Origin") = middle, bounds.Get<Vector>(u"BoxExtent") = half, bounds.Get<float>(u"SphereRadius") = radius;
+            const uint32_t count = in.Count(4);
+            ScriptArray& materials = Field<ScriptArray>(m, mesh, u"Materials");
+            ResizeArray(ElementOf(m, mesh, u"Materials"), materials, int32_t(count));
+            for (uint32_t i = 0; i < count; i++)
+                reinterpret_cast<ScriptObject**>(materials.data)[i] = in.Object();
+            Field<Vector>(m, mesh, u"Origin") = in.Place();
+            const Members turn = Inside(m, mesh, u"RotOrigin");
+            for (const char16_t* const axis : { u"Pitch", u"Yaw", u"Roll" })
+                turn.Get<int32_t>(axis) = in.I32();
+            for (uint32_t left = in.Count(52); left-- > 0;) // 8272A7F0
+            {
+                skeleton.bones.push_back(in.Name());
+                in.Skip(4);
+                BoneAtom rest;
+                rest.turn = in.Turn(), rest.place = in.Place();
+                Quaternion& q = rest.turn; // 82739FE0
+                if (const float square = MulAdd(q.w, q.w, MulAdd(q.z, q.z, MulAdd(q.x, q.x, q.y * q.y))); square > 0x1.5798eep-27f)
+                {
+                    const float scale = float(1.0 / std::sqrt(double(square)));
+                    q = { q.x * scale, q.y * scale, q.z * scale, q.w * scale };
+                }
+                else
+                    q = { 0, 0, 0, 1 };
+                skeleton.rest.push_back(rest);
+                in.Skip(4); // how many it carries
+                skeleton.parents.push_back(in.I32());
+                in.Skip(4); // the colour in which it is drawn
+            }
+            Field<int32_t>(m, mesh, u"SkeletalDepth") = in.I32();
+            for (uint32_t left = in.Count(4); left-- > 0;) // 82719CD8
+            {
+                SkeletonDetail& detail = skeleton.details.emplace_back();
+                SkipSections(in);
+                in.SkipValues(); // the triangles
+                in.SkipList(2);
+                SkipChunks(in);
+                in.Skip(8);
+                detail.bones = in.Bytes();
+                in.SkipBulk();
+                in.Skip(4);
+                in.Skip(4 + 4 + 4 + 24); // 827184A0: how its corners are stored, and these
+                in.SkipValues();
+                if (Field<bool>(m, mesh, u"bHasVertexColors"))
+                    in.SkipValues();
+                for (uint32_t weights = in.Count(18); weights-- > 0;) // 8272A6F8
+                {
+                    in.SkipList(8);
+                    for (uint32_t pairs = in.Count(12); pairs-- > 0;)
+                        in.Skip(8), in.SkipList(2);
+                    SkipSections(in), SkipChunks(in);
+                    detail.of_weights.push_back(in.Bytes());
+                    const bool whole = in.Take(1)[0] == 1; // the first set speaks for all, 827090CC
+                    if (detail.of_weights.size() == 1)
+                        detail.whole_weights = whole;
+                }
+            }
+            in.SkipList(12); // the bones by name
+            skeleton.each_with_triangles = in.U32() != 0;
+        }
+
+        // 825B3930: of each polygon a place and three directions, its corners, and how it looks
+        std::vector<Vector> ReadCorners(FileReader& in)
+        {
+            std::vector<Vector> all;
+            const uint32_t count = in.U32();
+            in.Skip(4), in.Object();
+            for (uint32_t i = 0; i < count; i++) // 826177C8
+            {
+                in.Skip(48);
+                for (uint32_t left = in.Count(12); left-- > 0;)
+                    all.push_back(in.Place());
+                in.Skip(4 + 4 + 8 + 4 + 4 + 4 + 4 + 4);
+                in.Skip(36); // 825B2CB0: how it is lit
+                in.Skip(8);
+            }
+            return all;
+        }
+
+        void ReadModel(ScriptMachine& m, EngineState& state, FileReader& in, ScriptObject& model)
+        {
+            BrushTree tree;
+            in.Skip(28);                        // the box and the ball around it
+            in.SkipValues(), in.SkipValues();   // directions and points
+            uint32_t count = 0;
+            ByteReader nodes = in.Values(64, count);
+            for (uint32_t i = 0; i < count; i++)
+            {
+                BrushTree::Node& node = tree.nodes.emplace_back();
+                nodes.MoveTo(size_t(i) * 64);
+                for (float* const x : { &node.normal.x, &node.normal.y, &node.normal.z, &node.distance })
+                    *x = std::bit_cast<float>(nodes.U32());
+                nodes.Skip(20);
+                node.back = nodes.I32(), node.front = nodes.I32();
+                nodes.Skip(10);
+                const auto flags = nodes.Take(2);
+                node.is_wall = flags[0] != 0 && (flags[1] & 1) == 0;
+            }
+            in.Skip(4);
+            in.SkipList(60); // 82617630: surfaces
+            in.SkipValues();
+            in.Skip(4);
+            for (uint32_t zones = in.U32(); zones-- > 0;)
+                in.Skip(24);
+            ScriptObject* const polygons = in.Object();
+            in.SkipValues(), in.SkipValues();
+            tree.outside_is_free = in.U32() != 0;
+            if (!tree.nodes.empty())
+                state.walls.insert_or_assign(&model, std::move(tree));
+            if (!polygons || !polygons->stored)
+                return;
+            const Package& from = m.Program().PackageAt(polygons->stored.package);
+            FileReader file(m, polygons->stored.package, from.Data(from.Exports()[size_t(polygons->stored.object) - 1]), 0);
+            Switches(file);
+            if (std::vector<Vector> corners = ReadCorners(file); !corners.empty())
+                state.brushes.insert_or_assign(&model, std::move(corners));
+        }
+
+        void ReadGround(ScriptMachine& m, FileReader& in, ScriptObject& actor, Ground& ground)
+        {
+            ground.width = Field<int32_t>(m, actor, u"NumVerticesX"), ground.height = Field<int32_t>(m, actor, u"NumVerticesY");
+            ground.detail = Field<int32_t>(m, actor, u"MaxTesselationLevel");
+            in.SkipList(2); // heights
+            ground.places = in.Bytes();
+            for (uint32_t left = in.Count(4); left-- > 0;) // 829196E8
+                ground.alphas.push_back(in.Bytes());
+            CoverGround(m, actor, ground);
+        }
+
+        void ReadGroundPart(ScriptMachine& m, EngineState& state, FileReader& in, ScriptObject& component, GroundPart& part)
+        {
+            if (ScriptObject* const actor = m.Use(Field<ScriptObject*>(m, component, u"Outer")))
+            {
+                if (!state.grounds.contains(actor))
+                    ReadObjectFile(m, state, *actor);
+                if (const auto it = state.grounds.find(actor); it != state.grounds.end())
+                    part.ground = &it->second;
+            }
+            part.x = Field<int32_t>(m, component, u"SectionBaseX"), part.y = Field<int32_t>(m, component, u"SectionBaseY");
+            part.width = Field<int32_t>(m, component, u"TrueSectionSizeX");
+            for (uint32_t left = in.Count(12); left-- > 0;)
+                part.points.push_back(in.Place());
+            for (uint32_t left = in.Count(37); left-- > 0;) // 829061F8
+            {
+                GroundNode& node = part.nodes.emplace_back();
+                node.low = in.Place(), node.high = in.Place();
+                in.Skip(1); // whether that is a box
+                node.leaf = in.U32() != 0;
+                for (uint16_t& one : node.parts)
+                    one = in.U16();
+            }
+        }
+
+        void ReadKeys(ScriptMachine& m, FileReader& in, ScriptObject& sequence)
+        {
+            if (in.U32() != 0) // 827053F0
+                throw FormatError("an animation with keys that were not made for the console");
+            const auto keys = in.Take(in.Count(1)); // 8238D4D0 only turns the bytes around where a computer needs that
+            ScriptArray& stream = Field<ScriptArray>(m, sequence, u"CompressedByteStream");
+            ResizeArray(ElementOf(m, sequence, u"CompressedByteStream"), stream, int32_t(keys.size()));
+            if (!keys.empty())
+                std::memcpy(stream.data, keys.data(), keys.size());
+        }
+    }
+
+    void CoverGround(ScriptMachine& m, ScriptObject& actor, Ground& ground)
+    {
+        ground.layers.clear();
+        const size_t places = size_t(ground.width) * size_t(ground.height);
+        const ScriptArray& layers = Field<ScriptArray>(m, actor, u"Layers");
+        std::vector<uint8_t> left(places, 255), here(places);
+        for (int32_t i = layers.count - 1; i >= 0; i--)
+        {
+            const Members layer = InList(m, actor, u"Layers", layers, i);
+            const int32_t alpha = layer.Get<int32_t>(u"AlphaMapIndex"); // -1: there is none, 82911550
+            for (size_t k = 0; k < places; k++)
+            {
+                const float part = i == 0 ? 1.0f : float(alpha >= 0 && size_t(alpha) < ground.alphas.size() ? ground.alphas[size_t(alpha)].at(k) : 0) * (1.0f / 255.0f);
+                here[k] = uint8_t(std::clamp(int32_t(float(left[k]) * part), 0, 255));
+                left[k] = uint8_t(left[k] - here[k]);
+            }
+            ScriptObject* const setup = m.Use(layer.Get<ScriptObject*>(u"Setup"));
+            if (setup && !layer.Get<bool>(u"Hidden"))
+            {
+                const ScriptArray& materials = Field<ScriptArray>(m, *setup, u"Materials");
+                for (int32_t k = 0; k < materials.count; k++) // 8290F7C8
+                {
+                    const Members one = InList(m, *setup, u"Materials", materials, k);
+                    ScriptObject* const material = one.Get<ScriptObject*>(u"Material");
+                    if (!material)
+                        continue;
+                    const auto limited = [&](const char16_t* what) { return one.Inside(what).Get<bool>(u"Enabled"); };
+                    if (one.Get<bool>(u"UseNoise") || limited(u"MinHeight") || limited(u"MaxHeight") || limited(u"MinSlope") || limited(u"MaxSlope"))
+                        throw NotWritten("ground that is only at some heights or slopes covered with something");
+                    std::vector<uint8_t> weights(places);
+                    for (size_t p = 0; p < places; p++)
+                        if (here[p])
+                        {
+                            weights[p] = uint8_t(std::clamp(int32_t(one.Get<float>(u"Alpha") * float(here[p])), 0, 255)); // 82906BC8
+                            here[p] = uint8_t(here[p] - weights[p]);
+                        }
+                    // The console's pictures of these are as wide as a power of two, 829144E8; here nobody draws them
+                    const auto same = std::ranges::find(ground.layers, material, &Ground::Layer::material);
+                    if (same == ground.layers.end())
+                        ground.layers.push_back({ material, ground.width, std::move(weights) });
+                    else
+                        for (size_t p = 0; p < places; p++)
+                            same->weights[p] = uint8_t(same->weights[p] + weights[p]);
+                }
+            }
+            for (size_t k = 0; k < places; k++)
+                left[k] = uint8_t(left[k] + here[k]);
+        }
+    }
+
+    void ReadObjectFile(ScriptMachine& m, EngineState& state, ScriptObject& object, DefinitionId file)
+    {
+        const Package& from = m.Program().PackageAt(file.package);
+        const PackageExport& entry = from.Exports()[size_t(file.object) - 1];
+        if (entry.object_flags & kClassDefault)
+            return;
+        const std::u16string kind = from.ClassName(entry);
+        const std::span<const uint8_t> data = from.Data(entry);
+        const auto rest = [&] {
+            if (object.engine_data > data.size())
+                throw FormatError("an object whose file is shorter than what it has read");
+            return FileReader(m, file.package, data, data.size() - object.engine_data);
+        };
+        FileReader whole(m, file.package, data, 0);
+        if (kind == u"StaticMesh")
+        {
+            MeshShape shape;
+            ReadMesh(whole, shape);
+            state.meshes.insert_or_assign(&object, std::move(shape));
+        }
+        else if (kind == u"Model")
+        {
+            Switches(whole);
+            ReadModel(m, state, whole, object);
+        }
+        else if (!object.type || object.engine_data == 0)
+            return;
+        else if (kind == u"SkeletalMesh")
+        {
+            Skeleton skeleton;
+            FileReader in = rest();
+            ReadSkeleton(m, in, object, skeleton);
+            state.skeletons.insert_or_assign(&object, std::move(skeleton));
+        }
+        else if (kind == u"Terrain")
+        {
+            Ground ground;
+            FileReader in = rest();
+            ReadGround(m, in, object, ground);
+            state.grounds.insert_or_assign(&object, std::move(ground));
+        }
+        else if (kind == u"TerrainComponent")
+        {
+            GroundPart part;
+            FileReader in = rest();
+            ReadGroundPart(m, state, in, object, part);
+            state.ground_parts.insert_or_assign(&object, std::move(part));
+        }
+        else if (kind == u"AnimSequence")
+        {
+            FileReader in = rest();
+            ReadKeys(m, in, object);
+        }
+        else if (kind == u"PhysicsAssetInstance")
+        {
+            FileReader in = rest();
+            std::vector<std::pair<int32_t, int32_t>> apart;
+            for (uint32_t left = in.Count(12); left-- > 0;) // 8278AE90
+            {
+                const int32_t first = in.I32(), second = in.I32();
+                apart.push_back({ first, second });
+                in.Skip(4);
+            }
+            if (const ScriptObject* const asset = Field<ScriptObject*>(m, object, u"Outer"))
+                state.apart.insert_or_assign(asset, std::move(apart));
+        }
+    }
+
+    void ReadObjectFile(ScriptMachine& m, EngineState& state, ScriptObject& object)
+    {
+        if (object.stored)
+            ReadObjectFile(m, state, object, object.stored);
+    }
+}

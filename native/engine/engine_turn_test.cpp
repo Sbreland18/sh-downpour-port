@@ -176,7 +176,33 @@ namespace
             t.turn.keys = nullptr, t.turn.draw = nullptr, t.turn.services = nullptr;
             TickEngine(machine, t, 0.01f);
             Expect(!next.Get<bool>(u"bIsDirty") && films == std::vector<std::u16string>{ u"Town.Second" } && said.back() == "film ends" && last() == u"Town?Listen?causeevent=start" && !yes(*t.world, u"bRequestedBlockOnAsyncLoading"), "a chapter that is not there");
+
+            // The next map, which is there only after everybody has waited for it
+            EngineState& u = town();
+            u.turn.keys = nullptr, u.turn.draw = nullptr, u.turn.services = nullptr;
+            InsertInArray(ElementOf(machine, *engine, u"LevelsToLoadForPendingMapChange"), list(*engine, u"LevelsToLoadForPendingMapChange"), 0, 1);
+            yes(*engine, u"bShouldCommitPendingMapChange") = true;
+            TickEngine(machine, u, 0.01f);
+            Expect(said.back() == "loads" && !yes(*engine, u"bShouldCommitPendingMapChange") && text(*engine, u"PendingMapChangeFailureDescription") == u"Map change is not ready yet", "a map that does not come is not waited for again");
             world.UseSettings(nullptr);
+        }
+
+        // What friends in the network hear of the player
+        void Tells()
+        {
+            EngineState& s = town();
+            ScriptObject& told = make(u"SHGame.RichPresenceManager");
+            std::vector<int32_t> heard;
+            machine.Register(u"SHGame.RichPresenceManager.UpdateRichPresence", [&](NativeCall& c) { heard.push_back(c.Get<int32_t>(0)); });
+            count(*local, u"ControllerId") = 3, s.presence = &told;
+            int32_t& does = count(told, u"m_ActivityVal");
+            float& left = real(told, u"m_ActivityTime");
+            const auto turn = [&](int32_t where, int32_t what, float time, float seconds) { return count(told, u"m_LocationVal") = where, does = what, left = time, TickEngine(machine, s, seconds), left; };
+            Expect(turn(0, 2, 0.5f, 1) == 0.5f && turn(4, 11, 0.5f, 1) == 0.5f && turn(4, 2, 0, 1) == 0 && turn(4, 2, 3, 1) == 2 && does == 2 && heard.empty(), "nothing new to tell");
+            Expect(turn(4, 2, 0.5f, 1) == 300 && does >= 1 && does <= 10 && heard == std::vector<int32_t>{ 3 }, "something else after some time");
+            yes(told, u"m_InCombat") = true;
+            Expect(turn(4, 2, 0.5f, 1) == 300 && heard.size() == 1, "but not in a fight");
+            s.presence = nullptr;
         }
 
         void Animates()
@@ -214,7 +240,7 @@ namespace
             Expect(fails([&] { TickAnimations(machine, t, 0.1f); }, "not loaded"), "nobody loads them");
         }
 
-        void Run() { Usual(), Travels(), Goes(), Readies(), Animates(); }
+        void Run() { Usual(), Travels(), Goes(), Readies(), Tells(), Animates(); }
     };
 }
 

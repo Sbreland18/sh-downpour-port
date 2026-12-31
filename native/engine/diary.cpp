@@ -108,10 +108,15 @@ namespace Native
         }
     }
 
-    ScriptObject* DiaryPart(ScriptMachine& m, EngineState& state, const char16_t* name, const char16_t* kind)
+    ScriptObject* Diary(ScriptMachine& m, EngineState& state)
     {
         ScriptObject* const shelf = PartOfGame(m, state, u"BookCase");
-        ScriptObject* const book = shelf ? As(m, FindBook(m, *shelf, m.NameFrom(u"Diary")), u"SHGame.DiaryBook") : nullptr; // 82AC5C38
+        return shelf ? As(m, FindBook(m, *shelf, m.NameFrom(u"Diary")), u"SHGame.DiaryBook") : nullptr;
+    }
+
+    ScriptObject* DiaryPart(ScriptMachine& m, EngineState& state, const char16_t* name, const char16_t* kind)
+    {
+        ScriptObject* const book = Diary(m, state);
         if (!book)
             return nullptr;
         const ScriptName wanted = m.NameFrom(name);

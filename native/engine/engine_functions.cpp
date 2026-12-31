@@ -1,5 +1,6 @@
 #include "animations.h"
 #include "books.h"
+#include "achievements.h"
 #include "films.h"
 #include "scenery.h"
 #include "gadgets.h"
@@ -834,7 +835,7 @@ namespace Native
         RegisterMindEnds(machine, state);
         RegisterScreenClouds(machine, state);
         RegisterDataStores(machine);
-        RegisterWorldLoading(machine, state), RegisterGameBegins(machine, state), RegisterFragments(machine, state), RegisterMapChanges(machine, state), RegisterEngineTurn(machine, state);
+        RegisterWorldLoading(machine, state), RegisterGameBegins(machine, state), RegisterFragments(machine, state), RegisterMapChanges(machine, state), RegisterEngineTurn(machine, state), RegisterAchievements(machine, state);
         RegisterCrosshair(machine, state);
         RegisterInterfaceFilms(machine, state);
         RegisterInterfaceScreens(machine, state);

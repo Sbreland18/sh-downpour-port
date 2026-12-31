@@ -632,6 +632,17 @@ int main()
         yes(folder, u"bIsFolder") = true;
         put(cut.data, u"InterpGroups", &director), put(cut.data, u"InterpGroups", &folder);
         const auto over = [&](const Film& f) { start(f, 2), tick(0.1f), tick(0.1f); };
+        Steps::AddPlayerToFilm(machine, state, cut.film, &two);
+        const int32_t idle = count(cut.film, u"GroupInst");
+        in(one_player, u"NextController") = nullptr, start(cut), tick(0.1f);
+        const int32_t alone = count(cut.film, u"GroupInst");
+        Steps::AddPlayerToFilm(machine, state, cut.film, nullptr), Steps::AddPlayerToFilm(machine, state, cut.film, &one_player);
+        const bool same = count(cut.film, u"GroupInst") == alone;
+        Field<int32_t>(machine, cut.film, u"PreferredSplitScreenNum") = 1, Steps::AddPlayerToFilm(machine, state, cut.film, &two);
+        const bool not_theirs = count(cut.film, u"GroupInst") == alone;
+        Field<int32_t>(machine, cut.film, u"PreferredSplitScreenNum") = 0, Steps::AddPlayerToFilm(machine, state, cut.film, &two), Steps::AddPlayerToFilm(machine, state, cut.film, &two);
+        Expect(!idle && alone == 2 && same && not_theirs && count(cut.film, u"GroupInst") == 3 && in(*Steps::At(Field<ScriptArray>(machine, cut.film, u"GroupInst"), 2), u"Group") == &director && in(*Steps::At(Field<ScriptArray>(machine, cut.film, u"GroupInst"), 2), u"GroupActor") == &two, "who comes while a film plays has a part in it, once");
+        over(cut), in(one_player, u"NextController") = &two, position(cut) = 0.0f;
         start(cut), tick(0.1f);
         const int32_t everyone = count(cut.film, u"GroupInst");
         over(cut);

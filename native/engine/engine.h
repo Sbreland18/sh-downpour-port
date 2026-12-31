@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -295,7 +296,25 @@ namespace Native
             std::function<void()> break_off;      // whatever plays ends now. Function 56, 82A08AD8
             std::function<void()> game_is_ready;  // it is no longer needed if it only waits for that. Function 120, 82A09C20
         } loading_films{};
-        std::function<void()> give_achievements; // before the game is saved: the player gets those that they have earned meanwhile
+        // The platform's own list of achievements for each player
+        struct KnownAchievement
+        {
+            int32_t id = 0;
+            std::u16string name, description, how;
+            int32_t points = 0;
+            bool secret = false, won_online = false, won = false;
+        };
+        struct
+        {
+            std::function<bool(uint8_t user, int32_t id)> give; // whether that works; without it nobody gets any
+            std::function<std::vector<KnownAchievement>(uint8_t user)> known;
+            struct Wait
+            {
+                uint8_t user;
+                bool reads; // otherwise one is given
+            };
+            std::vector<Wait> waits; // what is done when the platform has its turn (FinishAchievements)
+        } achievements{};
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
         ScriptObject* impacts = nullptr;   // SHGame.SHPhysEffectsManager: the sounds and sparks of things that fall and slide
         bool second_impact_sound = false;  // of an Engine.KActor: whether the first of its two is next. -31884:22048
@@ -449,7 +468,7 @@ namespace Native
             std::function<void(float seconds)> world;                // for comparisons: has a turn in place of the world and of the interface's films
             std::function<void(float seconds)> keys;                 // looks what has been pressed and moved, for player_keys.h. 829D6D58
             std::function<void()> still;                             // controllers stop shaking, as the next frame may take long. 829D6DC8
-            std::function<void(float seconds, bool after)> services; // the platform's, before the world and after it. 8293B840
+            std::function<void(float seconds, bool after)> services; // instead of those of the engine (subsystems.h), before the world and after it
             std::function<void(float seconds)> films;                // over the whole screen: they are drawn. 82A095A0
             std::function<void()> draw;                              // the frame. 8251F4C0
             std::function<bool()> window_is_open;                    // without it there is one

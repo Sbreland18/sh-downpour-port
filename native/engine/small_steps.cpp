@@ -1,5 +1,6 @@
 #include "small_steps.h"
 
+#include "achievements.h"
 #include "ai_orders.h"
 #include "animation_trees.h"
 #include "bone_meshes.h"
@@ -178,39 +179,6 @@ namespace Native
                     there = InList(m, *page, u"Records", all, i).Get<ScriptName>(u"TitleId") == name;
             }
             FireNamed(m, op, there ? u"True" : u"False");
-        }
-
-        // Function 284 of an achievement: the console's number for it
-        int32_t NumberOf(ScriptMachine& m, ScriptObject& achievement)
-        {
-            static constexpr std::pair<const char16_t*, int32_t> kNumbers[] = { { u"NowYouAreCooking", 1 }, { u"OutOfTheFryingPan", 2 }, { u"GoingOffTheRails", 3 }, { u"FoundAFriend", 4 }, { u"WhateverDoesNotKillYou", 5 },
-                { u"AshesAshes", 6 }, { u"BrokenCycle", 7 }, { u"NoTurningBack", 8 }, { u"EndingA", 9 }, { u"EndingC", 10 }, { u"EndingB", 11 }, { u"EndingD", 12 }, { u"EndingE", 13 }, { u"CapitalPunishment", 14 },
-                { u"GoodBehavior", 15 }, { u"SilentHillTourGuide", 16 }, { u"UselessTrinkets", 17 }, { u"Birdman", 18 }, { u"CallingAllCars", 20 }, { u"NeighborhoodWatch", 22 }, { u"ArtAppreciation", 23 }, { u"SilentAlarm", 24 },
-                { u"WillWorkForFood", 25 }, { u"CuttingRoomFloor", 26 }, { u"TurnBackTime", 27 }, { u"WhatIsYourSign", 29 }, { u"TelltaleHeart", 30 }, { u"DustToDust", 31 }, { u"LongWalkShortPier", 32 }, { u"SpotTheDifference", 33 },
-                { u"SilenceIsGolden", 34 }, { u"ShadowBoxer", 35 }, { u"PinataParty", 36 }, { u"Lockdown", 37 }, { u"TheBiggerTheyAre", 38 }, { u"FightOrFlight", 39 }, { u"SilentHillHistoricSociety", 42 }, { u"StayOfExecution", 43 },
-                { u"GunControl", 44 }, { u"Hypochondriac", 45 }, { u"PuzzleMaster", 46 } };
-            for (const auto& [name, number] : kNumbers)
-                if (As(m, &achievement, (std::u16string(u"SHGame.SHAchievement_") + name).c_str()))
-                    return number;
-            return -1;
-        }
-
-        // 82A510C8: it is given to the player as soon as the console can do that
-        void WinAchievement(ScriptMachine& m, EngineState& state, ScriptObject& achievement)
-        {
-            const auto there = std::ranges::find_if(state.subsystems, [&](ScriptObject* one) { return As(m, one, u"OurGameOnlineSubsystem.OurAchievements") != nullptr; }); // 82A52E70
-            if (there == state.subsystems.end())
-                return;
-            const int32_t number = NumberOf(m, achievement);
-            const ScriptArray& all = Field<ScriptArray>(m, **there, u"Achievements");
-            for (int32_t i = 0; i < all.count; i++)
-                if (const Members one = InList(m, **there, u"Achievements", all, i); one.Get<int32_t>(u"Id") == number)
-                {
-                    constexpr uint8_t kLocked = 0, kWon = 1;
-                    if (uint8_t& now = one.Get<uint8_t>(u"State"); now == kLocked)
-                        now = kWon;
-                    return;
-                }
         }
 
         // 82A46B38

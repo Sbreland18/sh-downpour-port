@@ -5,6 +5,7 @@
 
 namespace Native
 {
+    ScriptObject* Diary(ScriptMachine& m, EngineState& state); // 82AC5C38: the player's, or null
     ScriptObject* DiaryPart(ScriptMachine& m, EngineState& state, const char16_t* name, const char16_t* kind); // 82AD1D28, 82AD2D90: null if there is none
 
     // Functions 360 of the parts. `notify`: the screen says so; `open`: the diary opens there.

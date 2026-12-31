@@ -580,11 +580,10 @@ namespace
         {
             ScriptObject &g = *game, &engine = make(u"Engine.GameEngine"), &local = make(u"Engine.LocalPlayer"), &view = make(u"OurEngine.OurEngineViewportClient"), &pictures = make(u"OurEngine.OurPostProcessManager"), &cue = make(u"Engine.SoundCue", u"Music.Rain"), &worlds = make(u"SHWorldState");
             whole(g, u"TownTravel") = 3, put(of(g), u"AmbientSoundInfo", 8), put(of(g), u"CurrentPawnClasses", std::u16string(u"Doll"));
-            int earned = 0;
             Expect(fails([&] { saved(g, u"SHGameInfoSaveData"); }) && fails([&] { saved(g, u"RadioSaveData"); }), "a game has effects, and data of its own");
-            in(g, u"SHSpecialEffects") = &make(u"Nothing"), state.give_achievements = [&] { earned++; };
+            in(g, u"SHSpecialEffects") = &make(u"Nothing");
             ScriptObject& little = saved(g, u"SHGameInfoSaveData");
-            Expect(whole(little, u"TownTravel") == 3 && earned == 1 && numbers(little, u"AmbientSoundInfo").empty(), "without a view that is all");
+            Expect(whole(little, u"TownTravel") == 3 && numbers(little, u"AmbientSoundInfo").empty(), "without a view that is all");
             state.engine = &engine, put(of(engine), u"GamePlayers", &local), in(local, u"ViewportClient") = &view, in(view, u"PostProcessManager") = &pictures, state.transient = &make(u"Nothing", u"Transient");
             ScriptObject& quiet = saved(g, u"SHGameInfoSaveData");
             Expect(texts(quiet, u"PostprocessReferences").empty() && !Inside(machine, quiet, u"MusicTrackInfo").Get<bool>(u"bMusicActive") && numbers(quiet, u"AmbientSoundInfo") == std::vector<int32_t>{ 8 } && texts(quiet, u"CurrentPawnClasses") == Texts{ u"Doll" } && byte(quiet, u"WorldType") == 0, "sounds and people around");

@@ -64,7 +64,7 @@ namespace
         const auto says = [](const char* native) { return [native](Code& c, const std::vector<Member>&) { c.Do(Op::VirtualFunction), c.maker.PutName(c.bytes, native), c.Do(Op::EndOfParameters).Do(Op::Return).Do(Op::Nothing); }; };
         const int32_t player = With(m, build, words, "GFxMoviePlayer", t.anything,
                                     "one: MovieInfo ExternalInterface RenderTexture DataStoreSubscriber byte: Priority RenderTextureMode TimingMode whole: LocalPlayerOwnerIndex things: ExternalTextures DataStoreBindings SoundThemes WidgetBindings ObjectValues names: CaptureKeys FocusIgnoreKeys "
-                                    "flag: bAllowInput bAllowFocus bCaptureInput bMovieIsOpen bOnlyOwnerFocusable bBlurLesserMovies bHideLesserMovies bWidgetsInitializedThisFrame bEnableGammaCorrection bDisplayWithHudOff bClearBeforeRendering delegate: __OnPostAdvance__Delegate",
+                                    "flag: bAllowInput bAllowFocus bCaptureInput bMovieIsOpen bOnlyOwnerFocusable bCloseOnLevelChange bBlurLesserMovies bHideLesserMovies bWidgetsInitializedThisFrame bEnableGammaCorrection bDisplayWithHudOff bClearBeforeRendering delegate: __OnPostAdvance__Delegate",
                                     { { "Start", "flag: StartPaused", "flag: ReturnValue" }, { "Close", "flag: Unload", "" }, { "SetPause", "flag: Pause", "" }, { "Advance", "real: Time", "" }, { "SetTimingMode", "byte: Mode", "" },
                                       { "SetMovieCanReceiveFocus", "flag: V", "" }, { "SetMovieCanReceiveInput", "flag: V", "" }, { "AddCaptureKey", "name: Key", "" }, { "AddFocusIgnoreKey", "name: Key", "" }, { "ClearCaptureKeys", "", "" }, { "ClearFocusIgnoreKeys", "", "" },
                                       { "GetVisibleFrameRect", "real: A B C D", "" }, { "SetViewScaleMode", "byte: Mode", "" }, { "SetAlignment", "byte: Mode", "" },
@@ -411,6 +411,27 @@ int main()
             Expect(all.captured[&one].size() == 2 && all.ignored[&one].size() == 2, "it may get more"), call(one, u"ClearCaptureKeys", 0), call(one, u"ClearFocusIgnoreKeys", 0);
             Expect(!all.captured.contains(&one) && !all.ignored.contains(&one), "or none"), SetFilmPriority(machine, state, one, 8), TickFilms(machine, state), CloseMovie(machine, state, one, true);
             Expect(all.on_textures.empty(), "it is closed like others");
+
+            // The end of a level closes the films that say so, wherever they are
+            one.pending_kill = false, yes(one, u"bCloseOnLevelChange") = false, call(one, u"Start", false), TickFilms(machine, state), EndFilms(machine, state);
+            const bool stays = film(one) && all.on_textures.size() == 1 && all.closed.empty();
+            yes(one, u"bCloseOnLevelChange") = true, EndFilms(machine, state);
+            Expect(stays && !film(one) && all.on_textures.empty() && one.pending_kill && all.closed.empty(), "at the end of a level films go that say so");
+            in(one, u"RenderTexture") = nullptr, one.pending_kill = false, TickFilms(machine, state), call(one, u"Start", false), call(one, u"Close", false);
+            const bool waits = all.open.empty() && all.loaded.size() == 1;
+            EndFilms(machine, state);
+            Expect(waits && all.loaded.empty() && !film(one), "also those that are only loaded"), TickFilms(machine, state);
+            one.pending_kill = false, call(one, u"Start", false), film(one)->owner = nullptr, all.by_player.erase(&one), EndFilms(machine, state);
+            Expect(all.open.empty() && all.closed.empty(), "and those that nobody has any more"), all.loaded.clear(), TickFilms(machine, state);
+
+            // A player that is cleared away takes its film with it, and says nothing
+            one.pending_kill = false, call(one, u"Start", false), call(one, u"AddCaptureKey", name(u"Enter"));
+            const int closes = heard(one, "OnClose");
+            ForgetMovie(machine, state, one);
+            Expect(!film(one) && all.open.empty() && all.loaded.empty() && all.captured.empty() && heard(one, "OnClose") == closes && all.closed.size() == 1, "a player that goes takes its film with it");
+            ForgetMovie(machine, state, one), TickFilms(machine, state);
+            EngineState none;
+            ForgetMovie(machine, none, one), in(one, u"RenderTexture") = &picture, yes(one, u"bCloseOnLevelChange") = false;
             // One of which only the lists are known begins without a word
             const auto known = std::make_shared<InterfaceFilm>();
             known->owner = &one, known->info = &file;

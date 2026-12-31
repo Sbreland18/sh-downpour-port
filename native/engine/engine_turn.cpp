@@ -12,6 +12,7 @@
 #include "saving.h"
 #include "screen_clouds.h"
 #include "sequences.h"
+#include "subsystems.h"
 #include "text.h"
 #include "world_frame.h"
 #include "world_loading.h"
@@ -183,14 +184,18 @@ namespace Native
             SetDetail(m, state, seconds);
             if (state.load_now)
                 state.load_now(0.005f);
-            if (turn.services)
-                turn.services(seconds, false);
+            const auto services = [&](bool after) {
+                if (turn.services)
+                    turn.services(seconds, after);
+                else
+                    TickServices(m, state, seconds, after ? kServicesAfterWorld : kServicesBeforeWorld);
+            };
+            services(false);
             if (turn.world)
                 turn.world(seconds);
             else
                 TickWorld(m, state, seconds);
-            if (turn.services)
-                turn.services(seconds, true);
+            services(true);
 
             if (Field<bool>(m, engine, u"bWorldWasLoadedThisTick"))
                 if (const auto event = OptionOf(AddressIn(Inside(m, engine, u"LastURL")), u"causeevent="))

@@ -3,8 +3,11 @@
 #include "notices.h"
 #include "player_settings.h"
 #include "sequences.h"
+#include "statistics.h"
 
+#include <algorithm>
 #include <bit>
+#include <iterator>
 #include <string>
 
 namespace Native
@@ -67,6 +70,35 @@ namespace Native
         const std::string count = "\n" + std::to_string(found) + "/" + std::to_string(kThings);
         ShowFoundThing(m, *screen, label + std::u16string(count.begin(), count.end()), thing.Get<ScriptObject*>(u"Resource"), kSeconds);
         ShowBriefText(m, state, *screen, Field<ScriptName>(m, things, u"TipTextID"), kSeconds);
+    }
+
+    void BeginGallery(ScriptMachine& m, ScriptObject& gallery)
+    {
+        static constexpr const char16_t* kNames[] = { u"sidequest.cinemaverite.finished", u"vatragames", u"sidequest.gramophone.finished", u"sidequest.mirrormirror.finished", u"sidequest.shadowplay.finished",
+            u"sidequest.allpointbulletin.finished", u"sidequest.ashestoashes.finished", u"sidequest.cagedbirds.finished", u"sidequest.stolengoods.finished", u"sidequest.ribbons.finished", u"sidequest.deadmanshand.finished" };
+        ScriptArray& all = Field<ScriptArray>(m, gallery, u"Items");
+        ResizeArray(ElementOf(m, gallery, u"Items"), all, int32_t(std::size(kNames)));
+        for (size_t i = 0; i < std::size(kNames); i++)
+            reinterpret_cast<ScriptName*>(all.data)[i] = m.NameFrom(kNames[i]);
+    }
+
+    void TickGallery(ScriptMachine& m, EngineState& state, ScriptObject& gallery)
+    {
+        ScriptObject* const counted = GameOf(m, state) ? Statistics(m, state) : nullptr;
+        if (!counted)
+            return;
+        const int32_t before = PlayerSetting(m, state, int32_t(Setting::Pictures));
+        uint32_t won = uint32_t(before);
+        const ScriptArray &keys = Field<ScriptArray>(m, *counted, u"Keys"), &all = Field<ScriptArray>(m, gallery, u"Items");
+        const ScriptName* const items = reinterpret_cast<const ScriptName*>(all.data);
+        for (int32_t i = 0; i < keys.count; i++) // 82B96B70 with 82AEF640: whatever was counted, even 0
+            if (const ScriptName* const item = std::find(items, items + all.count, reinterpret_cast<const ScriptName*>(keys.data)[i]); item != items + all.count)
+                won |= item - items < 32 ? 1u << (item - items) : 0;
+        if (int32_t(won) == before)
+            return;
+        if (ScriptObject* const settings = SettingsOfPlayer(m, state))
+            ChangeSetting(m, *settings, int32_t(Setting::Pictures), int32_t(won));
+        StoreSettings(m, state);
     }
 
     bool ActivateCollectibleStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)

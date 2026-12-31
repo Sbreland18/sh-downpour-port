@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include "guest_memory.h"
+#include "vfs.h"
 #include "host_compat.h"
 #include "engine.h"
 #include "player_keys.h"
@@ -38,6 +39,7 @@
 #include "particles.h"
 #include "meetings.h"
 #include "level_files.h"
+#include "object_files.h"
 #include "map_address.h"
 #include "map_changes.h"
 #include "engine_turn.h"
@@ -80,6 +82,11 @@
 #include "sequences.h"
 #include "shots.h"
 #include "statistics.h"
+#include "achievements.h"
+#include "collectibles.h"
+#include "diary.h"
+#include "pickups.h"
+#include "subsystems.h"
 #include "thinking.h"
 #include "mind_ends.h"
 #include "input_sets.h"
@@ -1051,6 +1058,8 @@ namespace
                 RunPoliceCars(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "level-files") && mine())
                 RunLevelFiles(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "object-files") && mine())
+                RunObjectFiles(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "addresses")
                 RunAddresses(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "world-ends") && mine())
@@ -1061,6 +1070,8 @@ namespace
                 RunMapChanges(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "engine-turn") && mine())
                 RunEngineTurn(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "services") && mine())
+                RunServices(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "screen-pictures") && mine())
                 RunScreenPictures(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "clearing") && mine())
@@ -1168,6 +1179,7 @@ namespace
         // divided by the time of a frame.
         std::map<const ScriptObject*, float> m_led;
         float m_led_time = 0; // of the frame
+        std::map<const ScriptObject*, float> m_hair; // the same for meshes of whose bones some always follow a body, whatever the others do
         bool m_vectors = false; // numbers too small for the vector unit count as zero
         uint32_t m_name_count = 0; // of the snapshot
         const std::u16string& GuestName(uint32_t index)
@@ -1880,6 +1892,16 @@ namespace
             return mesh != m_engine.meshes.end() && mesh->second.bodies && Native::Inside(m_machine, *mesh->second.bodies, u"AggGeom").Get<ScriptArray>(u"ConvexElems").count > 0;
         }
         // What is different about a body, if anything
+        // The turns of the bodies that some bones follow are up to 1.2e-4 apart in the two libraries, which is 0.001 at the end of the hair. And the original turns their places back to the carrying bone's
+        // before it takes one from the other (8277799C), so a last digit there is also up to three steps of the numbers that far from the middle of the world:
+        // 0.0002 each in the diner, 0.004 in the monastery.
+        float HairStep(ScriptObject& mesh)
+        {
+            ScriptObject* const owner = Native::Field<ScriptObject*>(m_machine, mesh, u"Owner");
+            const Native::Vector at = owner ? Native::Field<Native::Vector>(m_machine, *owner, u"Location") : Native::Vector{};
+            const float far_out = std::max({ 1.0f, std::abs(at.x), std::abs(at.y), std::abs(at.z) });
+            return 1e-3f + 4.0f * (std::nextafter(far_out, INFINITY) - far_out);
+        }
         std::string BodyDifference(ScriptObject& instance)
         {
             const uint32_t actor = Read32(m_to_guest.at(&instance) + 96);
@@ -3621,6 +3643,7 @@ namespace
                 shown += " after PushState(" + Show(v, push_block.data + v.offset) + ")";
             }
 
+            const bool about_achievements = name.ends_with(".ReadAchievements") || name.ends_with(".UnlockAchievement") || name.ends_with(".UnlockUsingOnlineSubSystem");
             const auto native = [&] {
                 if (is_save || is_map)
                 {
@@ -3632,7 +3655,10 @@ namespace
                     m_engine.dialogs_made = int32_t(Read32(0x83745C44)), Native::FilmsOf(m_engine).interaction = keys_of_films;
                 if (pushed)
                     m_machine.Call(self, push, push_block.data, nullptr, 2);
+                if (about_achievements) // the console takes them all
+                    m_engine.achievements.give = [](uint8_t, int32_t) { return true; };
                 m_machine.Call(self, f, block.data, result ? result->data : nullptr, left_out);
+                m_engine.achievements = {};
             };
             const auto original = [&] {
                 if (is_map)
@@ -3645,6 +3671,10 @@ namespace
                 const uint32_t ended = failed ? failed : CallOriginal(self, f, outer, code, result_at);
                 if (g_console_answers) // what is under way has no form of its own in scripts
                     Write32(m_to_guest.at(&self) + 808, 0);
+                if (about_achievements)
+                    for (const auto& [guest, object] : m_to_native)
+                        if (object->type && m_program.Path(object->type->id) == u"OnlineSubsystemLive.OnlineSubsystemLive")
+                            Write32(guest + 808, 0);
                 return ended;
             };
             const auto results = [&](const Check& check, const Differ& differ) {
@@ -7042,6 +7072,8 @@ namespace
 #include "map_changes_parity.inl"
 #include "engine_turn_parity.inl"
 #include "screen_pictures_parity.inl"
+#include "services_parity.inl"
+#include "object_files_parity.inl"
 #include "clearing_parity.inl"
 #include "mind_parity.inl"
 
@@ -10989,12 +11021,18 @@ namespace
                     ShakeMesh(*actors[0], i, puts, drawn);
                 if (way < kSound) // what lies far from the middle of the world and is led by its bodies: PhysX and Jolt are a rounding apart, 0.002 at 41,000
                     for (ScriptObject* mesh : m_live[m_program.Find(u"Engine.SkeletalMeshComponent")])
-                        if (mesh && Native::Field<ScriptObject*>(m_machine, *m_machine.Use(mesh), u"PhysicsAssetInstance") && Native::Field<float>(m_machine, *mesh, u"PhysicsWeight") > 0.0f)
+                    {
+                        if (!mesh || !Native::Field<ScriptObject*>(m_machine, *m_machine.Use(mesh), u"PhysicsAssetInstance"))
+                            continue;
+                        else if (Native::Field<bool>(m_machine, *mesh, u"bEnableFullAnimWeightBodies") && !(Native::Field<float>(m_machine, *mesh, u"PhysicsWeight") > 0.0f))
+                            m_hair[mesh] = HairStep(*mesh);
+                        else if (Native::Field<float>(m_machine, *mesh, u"PhysicsWeight") > 0.0f)
                         {
                             m_led[mesh] = 5e-3f, m_led_time = 0.25f * seconds; // time goes four times slower for some
                             for (ScriptObject* place : m_live[m_program.Find(u"SHGame.SHSocketRTimeData")])
                                 m_led[place] = 5e-3f;
                         }
+                    }
                 const uint32_t new_in = Pick(5), scratch = Allocate(64), list = Allocate(uint32_t(4 * actors.size() + 256));
                 const auto native = [&] {
                     PutNatively(puts);
@@ -11293,7 +11331,7 @@ namespace
                                          });
                 m_unset_too = m_unset_three = m_unset_four = m_unset_five = nullptr, m_body_strikes = false;
                 m_drawn.reset();
-                m_led.clear();
+                m_led.clear(), m_hair.clear();
                 m_engine.ticking = m_engine.ticked_late = false, m_engine.tick_group = 0, m_engine.made_meanwhile.clear();
                 for (auto& later : m_engine.later)
                     later = {};
@@ -12549,7 +12587,7 @@ namespace
             for (ScriptObject* const o : m_defaults)
                 if (o->type->id == m_program.Find(u"SHGame.SHGameSaveDetails") && m_world.IsClassDefault(*o))
                     some = o;
-            g_room = Pick(12) != 0, g_own_files = Pick(5) != 0;
+            g_room = Pick(12) != 0 && manager, g_own_files = Pick(5) != 0; // of the other steps only what they do without room is compared here; RunSavedGames has the rest
             if (known && some && m_to_guest.contains(known) && m_to_guest.contains(some))
             {
                 ScriptArray& all = As<ScriptArray>(set(*known, u"List"));
@@ -15744,6 +15782,12 @@ namespace
                             const std::u16string_view name = m_world.Names().Text(v.name.index);
                             m_from_bodies = true, m_of_bodies = name == u"CurrLinVel" || name == u"CurrAngVel" ? led->second / m_led_time : led->second;
                         }
+                        else if (const auto hair = m_hair.find(path == u"Engine.SkeletalMeshComponent.SpaceBases" || path == u"Engine.SkeletalMeshComponent.LocalAtoms" ? o
+                                                               : path == u"SHGame.SHPawnDamageModel.m_Data" || path == u"SHGame.SHPawnDamageModel.m_BBox" ? Native::Field<ScriptObject*>(m_machine, *o, u"m_SkelMesh") : nullptr);
+                                 hair != m_hair.end())
+                            m_from_bodies = true, m_of_bodies = hair->second;
+                        else if (path == u"SHGame.SHSkelControlLookAt.DeltaRotation" && Native::Field<Native::Vector>(m_machine, *o, u"BaseLookDir") == Native::Vector{})
+                            return; // the bone has shrunk to nothing, and what a turn is that takes it back to its size depends on the last digits
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down; the playing sounds are compared below.
                         for (const char16_t* name : { u"Engine.PrimitiveComponent.Tag", u"Engine.MaterialInterface.ParentRefFence", u"Engine.PrimitiveComponent.OctreeNodes", u"Engine.PrimitiveComponent.SceneInfo", u"Engine.PrimitiveComponent.DetachFence",
                                                       u"Engine.PrimitiveComponent.LastSubmitTime", u"Engine.FluidSurfaceComponent.FluidSimulation", u"Engine.Actor.DetachFence", u"Engine.Actor.OverlapTag", u"Core.Object.StateFrame", u"SHGame.SocketDataInstanceComponent.Instances", u"Engine.AnimNode.SearchTag", u"SHGameAI.SHAIManager.m_FastPoolSearch", u"Engine.AudioDevice.AudioComponents",
@@ -16106,6 +16150,13 @@ int main(int argc, char** argv)
             return 1;
         }
     }
+    // What the original saves goes to a folder of this run, never to the player's own
+    struct Scratch
+    {
+        std::filesystem::path folder = std::filesystem::temp_directory_path() / ("downpour-parity-" + std::to_string(GetCurrentProcessId()));
+        Scratch() { std::filesystem::create_directories(folder); }
+    } scratch;
+    Vfs::SetSaveDirectory(scratch.folder);
     if (!GuestMemory::Init() || !GuestMemory::LoadXex(files[0]))
         return 1;
     GuestMemory::InstallFunctionTable(PPCFuncMappings, Unmapped);
@@ -16173,5 +16224,7 @@ int main(int argc, char** argv)
         std::printf("%s (%s)\n", e.what(), g_running.c_str());
     }
     std::fflush(stdout);
+    std::error_code ignored;
+    std::filesystem::remove_all(scratch.folder, ignored);
     TerminateProcess(GetCurrentProcess(), UINT(code));
 }

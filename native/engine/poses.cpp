@@ -331,12 +331,18 @@ namespace Native
             {
                 const BoneAtom by = bone ? in_world(size_t(skeleton.parents.at(bone))) : first;
                 world[bone] = BoneAtom{ at->turn, at->place, 1.0f };
-                const Quaternion back{ -by.turn.x, -by.turn.y, -by.turn.z, by.turn.w };
-                const float shrink = by.scale > 0.0f || by.scale < 0.0f ? 1.0f / by.scale : 0.0f;
-                Vector place = Turned(back, Vector{ at->place.x - by.place.x, at->place.y - by.place.y, at->place.z - by.place.z });
-                const float units = shrink / scale;
-                place = { place.x * units, place.y * units, place.z * units };
-                const Quaternion turn = OfLengthOne(Turned(back, at->turn));
+                // 8277799C: first the way back into the bone that carries it, then the two together. Far from the middle of the world the order shows in the digits.
+                BoneAtom back{ { 0.0f, 0.0f, 0.0f, 1.0f }, {}, 1.0f }; // 82777A6C: a bone that has shrunk to nothing
+                if (by.scale > 0.0f || by.scale < 0.0f)
+                {
+                    back = { { -by.turn.x, -by.turn.y, -by.turn.z, by.turn.w }, {}, 1.0f / by.scale };
+                    const Quaternion from = Turned(Turned(back.turn, { back.scale * by.place.x, back.scale * by.place.y, back.scale * by.place.z, 0.0f }), by.turn);
+                    back.place = { -from.x, -from.y, -from.z };
+                }
+                const BoneAtom seen_from = Carried(back, *world[bone]);
+                const float units = 1.0f / scale;
+                const Vector place = { seen_from.place.x * units, seen_from.place.y * units, seen_from.place.z * units };
+                const Quaternion turn = OfLengthOne(seen_from.turn);
 
                 BoneAtom& own = local[bone];
                 const float w = at->weight, rest = 1.0f - w;

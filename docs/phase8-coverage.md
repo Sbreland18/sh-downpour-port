@@ -7,27 +7,27 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
 | AI and navigation | 2,924 | 1,971 | 1,083 | 655 |
-| Animation | 1,648 | 1,611 | 1,038 | 689 |
+| Animation | 1,648 | 1,611 | 1,038 | 693 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
-| Downpour gameplay | 2,273 | 1,551 | 780 | 699 |
-| Actors and gameplay framework | 1,699 | 1,002 | 780 | 275 |
-| Rendering | 1,669 | 1,258 | 679 | 195 |
+| Downpour gameplay | 2,273 | 1,551 | 780 | 760 |
+| Actors and gameplay framework | 1,699 | 1,002 | 780 | 283 |
+| Rendering | 1,669 | 1,258 | 679 | 197 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 331 |
-| Engine source files | 219 | 1,146 | 426 | 26 |
+| Engine source files | 219 | 1,146 | 426 | 27 |
 | Interface (Scaleform) | 891 | 654 | 386 | 345 |
-| World and levels | 524 | 664 | 340 | 84 |
+| World and levels | 524 | 664 | 340 | 91 |
 | Particles | 774 | 540 | 306 | 135 |
 | Input and control | 772 | 419 | 229 | 358 |
-| Online and network | 572 | 411 | 220 | 18 |
+| Online and network | 572 | 411 | 220 | 23 |
 | Objects and scripts | 532 | 286 | 185 | 187 |
 | Sound | 385 | 275 | 136 | 77 |
-| Physics | 260 | 159 | 126 | 31 |
+| Physics | 260 | 159 | 126 | 32 |
 | Camera | 327 | 153 | 125 | 172 |
-| Saves | 260 | 193 | 109 | 16 |
+| Saves | 260 | 193 | 109 | 19 |
 | Editor remains | 243 | 88 | 55 | 6 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 616 |
-| **All** | **18,443** | **47,650** | **16,576** | **4,915** |
+| Unplaced | 0 | 30,487 | 8,080 | 620 |
+| **All** | **18,443** | **47,650** | **16,576** | **5,011** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -274,7 +274,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-4,915 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+5,011 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project. PhysX is replaced by Jolt
 Physics 5.7.0 (MIT), which Spencer approved. Scaleform is replaced by a player of the port's own (`native/flash`), written from Adobe's published
 file format; it is not counted in the number above, because it does not follow the original function by function. It reads and runs the films and makes

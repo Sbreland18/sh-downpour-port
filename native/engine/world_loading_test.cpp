@@ -5,6 +5,7 @@
 
 #include "data_stores.h"
 #include "level_steps.h"
+#include "player_settings.h"
 #include "sequences.h"
 #include "subsystems.h"
 #include "world_loading.h"
@@ -139,7 +140,7 @@ namespace
             machine.Register(u"SHGame.SHAchievements.IsPlayerSignedIn", [&](NativeCall& call) { call.Return(signed_in); });
             machine.Register(u"SHGame.SHAchievements.UnlockUsingOnlineSubSystem", [&](NativeCall& call) { given.push_back(call.Get<int32_t>(1)), call.Return(given.back() == 2); });
             machine.Register(u"SHGame.SHAchievements.UnregisterCallbacks", [&](NativeCall& call) { left += call.Get<ScriptObject*>(0) == local; });
-            in(*(in(*p.state.engine, u"OnlineSubsystem") = &make(u"Engine.OnlineSubsystem")), u"PlayerInterface") = &earned;
+            in(*(in(*player, u"OnlineSub") = &make(u"Engine.OnlineSubsystem")), u"PlayerInterface") = &earned;
             ServicesBeforeMap(machine, p.state);
             Expect(list(stays, u"Store").count == 0 && text(stays, u"ActivePuzzle").empty() && list(puzzles, u"Store").count == 0 && list(idle, u"Store").count == 1, "those that work hear that the map changes");
             Expect(p.state.subsystems == std::vector<ScriptObject*>{ &stays } && list(*around.saves, u"RegistredEntries").count == 1 && at(*around.saves, u"RegistredEntries", 0).Get<ScriptObject*>(u"Registrator") == &stays, "those that begin again with each map end");
@@ -198,7 +199,119 @@ namespace
             Expect(all.count == 0 && !in(*p.info, u"Pauser"), "or nobody");
         }
 
-        void Run() { Stores(), Services(), Pausers(), Ends(); }
+        // What the interface may show of an object, and as what
+        void Fields()
+        {
+            ScriptObject &provider = make(u"Engine.UIDynamicDataProvider"), &source = make(u"Engine.ToldThings");
+            const ScriptFunction& asks = *machine.FindFunction(provider, name(u"GetProviderFieldType"));
+            const auto is = [&](ScriptObject& o, const char16_t* field) -> int {
+                std::vector<std::max_align_t> room(asks.type->size / sizeof(std::max_align_t) + 1);
+                std::byte* const block = reinterpret_cast<std::byte*>(room.data());
+                std::u16string& text = *new (block + asks.parameters[0]->offset) std::u16string(field);
+                const struct End { std::u16string& of; ~End() { std::destroy_at(&of); } } end{ text };
+                bool known = false;
+                machine.Call(o, asks, block, reinterpret_cast<std::byte*>(&known));
+                return known ? int(*reinterpret_cast<const uint8_t*>(block + asks.parameters[1]->offset)) : -1;
+            };
+            constexpr int kValue = 0, kProvider = 1, kRange = 2, kNetId = 3, kList = 4, kProviders = 5, kNone = -1;
+            Expect(is(provider, u"Score") == kNone, "nothing tells nothing");
+            in(provider, u"DataSource") = &source;
+            Expect(is(provider, u"score") == kValue && is(provider, u"Secret") == kNone && is(provider, u"Nobody") == kNone, "only what an object wants to tell");
+            Expect(is(provider, u"Range") == kRange && is(provider, u"Who") == kNetId && is(provider, u"Two") == kValue && is(provider, u"Others") == kList && is(provider, u"Others;2") == kList && is(provider, u"Teller") == kValue, "as what each kind is shown");
+            for (const char16_t* one : { u"Core.ArrayProperty", u"Core.StructProperty", u"Core.ObjectProperty" })
+            {
+                ScriptObject& type = make(u"Engine.Object"); // only its name counts
+                type.path = one, put(provider, u"ComplexPropertyTypes", &type);
+            }
+            Expect(is(provider, u"Score") == kValue && is(provider, u"Range") == kRange && is(provider, u"Who") == kNetId && is(provider, u"Two") == kValue, "structures that everybody knows are plain");
+            Expect(is(provider, u"Others") == kValue && is(provider, u"Tellers") == kProviders && is(provider, u"Teller") == kProvider && is(provider, u"Friend") == kValue && is(provider, u"Ranges") == kList, "somebody else who tells may be told of");
+            Field<ScriptDelegate>(machine, provider, u"__CanSupportComplexPropertyType__Delegate") = { &source, name(u"Score") };
+            Expect(fails([&] { is(provider, u"Others"); }, "somebody who says which variables"), "nobody else is asked");
+            ScriptObject& other = make(u"Engine.PlayerOwnerDataProvider");
+            Expect(fails([&] { is(other, u"Score"); }, "the fields of other providers"), "other kinds are not written");
+        }
+
+        // What the settings files say of a new player
+        void Defaults()
+        {
+            ScriptObject& settings = make(u"OurGameFramework.OurProfileSettings");
+            RegisterPlayerSettings(machine, first);
+            constexpr uint8_t kWhole = 1, kText = 4, kFraction = 5, kOther = 2;
+            int32_t next = 0;
+            const auto adds = [&](const char16_t* called, uint8_t type, int32_t value) {
+                const Members kind_of = more(settings, u"ProfileMappings"), one = more(settings, u"DefaultSettings").Inside(u"ProfileSetting"), data = one.Inside(u"Data");
+                kind_of.Get<int32_t>(u"Id") = one.Get<int32_t>(u"PropertyId") = ++next;
+                kind_of.Get<ScriptName>(u"Name") = called ? name(called) : ScriptName{};
+                data.Get<uint8_t>(u"Type") = type, data.Get<int32_t>(u"Value1") = value, data.Get<int32_t>(u"Value2") = 9;
+            };
+            const auto value = [&](int32_t i, const char16_t* which = u"Value1") { return InList(machine, settings, u"DefaultSettings", list(settings, u"DefaultSettings"), i).Inside(u"ProfileSetting").Inside(u"Data").Get<int32_t>(which); };
+            const auto load = [&] { machine.Tell(settings, u"LoadDefaultsFromConfig", std::u16string(u"New.Player")); };
+            adds(u"Lines", kWhole, 1), adds(nullptr, kWhole, 2), adds(u"Loud", kFraction, 3), adds(u"Odd", kOther, 4), adds(u"Unsaid", kWhole, 5);
+            load();
+            SettingsFiles files;
+            machine.World().UseSettings(&files), load();
+            Expect(value(0) == 1 && value(2) == 3, "without a file they stay as they are");
+            SettingsSection& section = files.Make(u"..\\..\\SHGame\\Config\\SHGame.ini", u"New.Player");
+            section.Add(u"Lines", u"7"), section.Add(u"Loud", u"0.5"), section.Add(u"Odd", u"8"), load();
+            Expect(value(0) == 7 && value(0, u"Value2") == 0 && value(2) == std::bit_cast<int32_t>(0.5f), "numbers that the file has are taken");
+            Expect(value(1) == 2 && value(3) == 4 && value(4) == 5 && value(4, u"Value2") == 9, "and nothing else");
+            adds(u"Called", kText, 0), section.Add(u"Called", u"Murphy");
+            Expect(fails([&] { load(); }, "no plain number"), "a text is not written");
+            machine.World().UseSettings(nullptr);
+        }
+
+        // What stands on something that moves has its shadow and the light around it
+        void Cages()
+        {
+            Person& p = world();
+            EngineState& state = p.state;
+            RegisterAttaching(machine, state);
+            const auto light = [&] { ScriptObject& one = make(u"Engine.DynamicLightEnvironmentComponent"); return yes(one, u"bEnabled") = yes(one, u"bAttached") = true, &one; };
+            const auto mesh = [&](const char16_t* cls, ScriptObject* lit) { ScriptObject& one = make(cls); return yes(one, u"bAttached") = true, in(one, u"LightEnvironment") = lit, &one; };
+            const auto marked = [&](ScriptObject& one) { return std::exchange(yes(one, u"bNeedsReattach"), false); };
+            ScriptObject &lift = make(u"Engine.InterpActor"), &floor = *mesh(u"Engine.StaticMeshComponent", nullptr), &around = *light(), &own = *light();
+            ScriptObject &cage = make(u"Engine.Actor"), &bars = *mesh(u"Engine.StaticMeshComponent", &own), &shape = *mesh(u"Engine.CylinderComponent", nullptr), &door = *mesh(u"Engine.StaticMeshComponent", &around), &neighbour = *mesh(u"Engine.StaticMeshComponent", &own);
+            for (ScriptObject* c : { &bars, &shape, &door })
+                in(*c, u"Owner") = &cage, put(cage, u"Components", c);
+            put(cage, u"Components", nullptr), yes(door, u"bAttached") = false;
+            put(own, u"AffectedComponents", &bars), put(own, u"AffectedComponents", nullptr), put(own, u"AffectedComponents", &neighbour), in(neighbour, u"Owner") = in(own, u"Owner") = &cage;
+            put(lift, u"Attached", &cage), put(lift, u"Attached", nullptr), put(lift, u"Attached", p.person);
+            const Members channels = Inside(machine, floor, u"LightingChannels");
+            channels.Get<bool>(u"Dynamic") = true;
+            in(lift, u"StaticMeshComponent") = &floor, in(lift, u"LightEnvironment") = &around;
+            const auto share = [&] { machine.Tell(lift, u"SetShadowParentOnAllAttachedComponents"); };
+            share();
+            Expect(in(bars, u"ShadowParent") == &floor && yes(bars, u"bHasExplicitShadowParent") && in(door, u"ShadowParent") == &floor && !in(shape, u"ShadowParent") && !in(shape, u"LightEnvironment"), "what stands in a lift has its shadow, but not a plain shape");
+            Expect(in(bars, u"LightEnvironment") == &around && in(bars, u"PreviousLightEnvironment") == &own && in(door, u"LightEnvironment") == &around && !in(door, u"PreviousLightEnvironment"), "and its light");
+            Expect(!yes(own, u"bEnabled") && yes(around, u"bEnabled") && Inside(machine, bars, u"LightingChannels").Get<bool>(u"Dynamic"), "its own light goes out");
+            Expect(marked(bars) && marked(neighbour) && marked(own) && !marked(shape), "all that it lit are renewed");
+            in(lift, u"StaticMeshComponent") = nullptr, share();
+            Expect(!in(bars, u"ShadowParent") && !yes(bars, u"bHasExplicitShadowParent") && marked(bars) && !marked(neighbour), "or it has no shadow of another");
+        }
+
+        // Fog that fills a shape
+        void Haze()
+        {
+            Person& p = world();
+            EngineState& state = p.state;
+            ScriptObject &info = make(u"Engine.FogVolumeDensityInfo"), &fog = make(u"Engine.FogVolumeConstantDensityComponent"), &own = make(u"Engine.StaticMeshComponent"), &house = make(u"Engine.Actor"), &wall = make(u"Engine.StaticMeshComponent"), &light = make(u"Engine.DynamicLightEnvironmentComponent");
+            in(info, u"AutomaticMeshComponent") = &own, put(fog, u"FogVolumeActors", &house), put(fog, u"FogVolumeActors", nullptr), put(house, u"Components", &wall), put(house, u"Components", &light), put(house, u"Components", nullptr);
+            in(fog, u"Owner") = &info, yes(fog, u"bEnabled") = true;
+            MoveComponent(machine, state, fog);
+            Expect(in(own, u"FogVolumeComponent") == &fog && in(wall, u"FogVolumeComponent") == &fog, "the shapes that fog fills know it");
+            yes(fog, u"bEnabled") = false, MoveComponent(machine, state, fog);
+            Expect(!in(own, u"FogVolumeComponent") && !in(wall, u"FogVolumeComponent"), "while there is some");
+            AttachComponent(machine, state, fog, &info, {}), in(own, u"FogVolumeComponent") = in(wall, u"FogVolumeComponent") = &fog;
+            const bool enters = yes(fog, u"bAttached");
+            DetachComponent(machine, state, fog);
+            Expect(enters && !yes(fog, u"bAttached") && !in(own, u"FogVolumeComponent") && !in(wall, u"FogVolumeComponent"), "until it goes");
+            yes(fog, u"bEnabled") = true;
+            Expect(fails([&] { AttachComponent(machine, state, fog, &info, {}); }, "fills a shape"), "to paint them with it is not written");
+            in(fog, u"Owner") = &house;
+            Expect(fails([&] { MoveComponent(machine, state, fog); }, "belongs to something else"), "it has a place of its own");
+        }
+
+        void Run() { Cages(), Haze(), Stores(), Fields(), Defaults(), Services(), Pausers(), Ends(); }
     };
 }
 

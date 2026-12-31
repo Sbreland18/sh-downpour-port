@@ -1,5 +1,6 @@
 #include "saved_games.h"
 
+#include "achievements.h"
 #include "character_parts.h"
 #include "level_steps.h"
 #include "hands.h"
@@ -403,8 +404,8 @@ namespace Native
         {
             ScriptObject& data = Needed(As(m, to, u"SHGame.SHGameInfoSaveData"));
             Field<int32_t>(m, data, u"TownTravel") = Field<int32_t>(m, game, u"TownTravel");
-            if (state.give_achievements) // 82A514B0: those that the player has earned meanwhile
-                state.give_achievements();
+            if (ScriptObject* const service = Achievements(m, state)) // those that the player has earned meanwhile
+                GiveEarned(m, state, *service, true);
             Part(m, game, u"SHSpecialEffects");
             ScriptObject* const pictures = m.Use(PicturesOnScreen(m, state)); // 82C4B528
             if (!pictures)
