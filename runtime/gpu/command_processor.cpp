@@ -452,6 +452,8 @@ void CommandProcessor::TraceDraw(uint32_t opcode, const uint32_t* data, uint32_t
              RegFloat(PA_CL_VPORT_XSCALE + 3), RegFloat(PA_CL_VPORT_XSCALE + 4), RegFloat(PA_CL_VPORT_XSCALE + 5),
              r(PA_SC_WINDOW_OFFSET), r(PA_SC_WINDOW_SCISSOR_TL), r(PA_SC_WINDOW_SCISSOR_BR));
     line += buf;
+    snprintf(buf, sizeof(buf), " offs %g %g %g %g", RegFloat(0x2380), RegFloat(0x2381), RegFloat(0x2382), RegFloat(0x2383)); // PA_SU_POLY_OFFSET_*
+    line += buf;
     snprintf(buf, sizeof(buf), " | copy %08X base %08X pitch %08X info %08X", r(RB_COPY_CONTROL), r(RB_COPY_DEST_BASE),
              r(RB_COPY_DEST_PITCH), r(RB_COPY_DEST_INFO));
     line += buf;

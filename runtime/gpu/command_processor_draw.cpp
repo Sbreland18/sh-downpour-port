@@ -70,6 +70,7 @@ namespace
         constexpr uint32_t PA_CL_CLIP_CNTL = 0x2204;
         constexpr uint32_t PA_SU_SC_MODE_CNTL = 0x2205, PA_CL_VTE_CNTL = 0x2206, RB_MODECONTROL = 0x2208;
         constexpr uint32_t PA_SU_VTX_CNTL = 0x2302;
+        constexpr uint32_t PA_SU_POLY_OFFSET_FRONT_SCALE = 0x2380, PA_SU_POLY_OFFSET_FRONT_OFFSET = 0x2381; // BACK_SCALE, BACK_OFFSET
         constexpr uint32_t RB_COPY_CONTROL = 0x2318, RB_COPY_DEST_BASE = 0x2319, RB_COPY_DEST_PITCH = 0x231A,
                            RB_COPY_DEST_INFO = 0x231B;
         constexpr uint32_t RB_DEPTH_CLEAR = 0x231D, RB_COLOR_CLEAR = 0x231E;
@@ -1579,6 +1580,16 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
     float ndc_scale[4] = {2.0f * scale[0] * view_kx / W, -2.0f * scale[1] * view_ky / H, scale[2], 0.0f};
     float ndc_offset[4] = {2.0f * (offset[0] + half) * view_kx / W - 1.0f, 1.0f - 2.0f * (offset[1] + half) * view_ky / H, offset[2],
                            0.0f};
+    // Polygon offset (PA_SU_SC_MODE_CNTL bit 11 for front faces, 12 for back faces), in units of the depth
+    // itself: Downpour's decals lie on the walls' own triangles, cut to size, and without it whole
+    // triangles of a crack lose the depth test against the wall.
+    if (const uint32_t mode = R(PA_SU_SC_MODE_CNTL); (mode & (3u << 11)) != 0)
+    {
+        const uint32_t face = (mode & (1u << 11)) != 0 ? 0 : 2;
+        ndc_offset[2] += RegFloat(PA_SU_POLY_OFFSET_FRONT_OFFSET + face);
+        if (const float slope = RegFloat(PA_SU_POLY_OFFSET_FRONT_SCALE + face); slope != 0.0f)
+            LogOnce("Polygon offset by the slope (%g) is not supported yet: only its constant part is", slope);
+    }
     // Screen-space passes drawn with the scene (no depth test: Condemned 2's per-tile glow and
     // motion-blur composite, pixel shader 588A.., which also reads the last frame's composite)
     // are not moved: they sample the already jittered scene, and moved they shifted the

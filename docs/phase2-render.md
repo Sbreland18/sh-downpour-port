@@ -39,6 +39,10 @@ build/main/runtime/DownpourRecomp.exe source/downpour/default_unpacked.xex --gam
 * **Quad patches** (primitive type 18), for the title's water: 2432 patches with `VGT_HOS_CNTL` 1 and level 3.0, drawn as 4x4
   cells each. `r0.x` is the patch, `r0.yz` the position on it.
 
+* **Depth shift of decals** (`PA_SU_POLY_OFFSET_*`, added during Phase 8): the title moves its decals 6e-05 towards the camera
+  when `PA_SU_SC_MODE_CNTL` bits 11 and 12 are set. The port ignored that, so parts of cracks and stains on walls vanished. The
+  constant part is added to the clip space offset of the draw; a part by slope is logged once, and the title was not seen using one.
+
 ## Verified
 
 | Check | Result |
