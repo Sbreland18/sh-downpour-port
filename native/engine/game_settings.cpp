@@ -1,9 +1,12 @@
 // What the game asks its settings for, and how it changes them: functions of SHGame.SHGameInfo.
 
+#include "collectibles.h"
 #include "game_turn.h"
 #include "player_settings.h"
+#include "screen_clouds.h"
 #include "reach.h"
 #include "sequences.h"
+#include "text.h"
 
 #include <string>
 #include <utility>
@@ -23,6 +26,13 @@ namespace Native
                 ChangeSetting(m, *settings, int32_t(which), value);
             const bool now = which == Setting::Depth || which == Setting::EyeSeparation;
             SayThatSettingsChanged(m, state, game, now);
+        }
+
+        // 82B68338: before the settings have been stored twice whoever does not hear English sees what is said, and others where a keyword asks for it
+        bool StartsWithSubtitles(ScriptMachine& m, EngineState& state)
+        {
+            const std::u16string heard = Folded(state.language);
+            return (Whole(m, state, Setting::TimesStored) <= 1 && heard != u"eng" && heard != u"int") || IsKeyword(m, u"subtitles_on");
         }
 
         int32_t PlaceOf(const ScriptArray& all, const ScriptDelegate& one) // 82A4B270
@@ -90,6 +100,39 @@ namespace Native
         add(u"GetEyeSeparation", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject&) { call.Return(PlayerFraction(m, SettingsOfPlayer(m, s), int32_t(Setting::EyeSeparation))); });
         add(u"SetEyeSeparation", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { SetGameSetting(m, s, game, Setting::EyeSeparation, call.Get<float>(0)); });
 
+        // Function 1072, 82B68488: a player's settings have been read
+        add(u"OnProfileSettingsChanged", [](NativeCall&, ScriptMachine& m, EngineState& s, ScriptObject& game) { // 82B8FF70
+            if (const float gamma = PlayerFraction(m, SettingsOfPlayer(m, s), int32_t(Setting::Gamma)); gamma > 0.0f) // lfs f0,44(r8); fcmpu f1,f0; ble
+                s.gamma = gamma;
+            if (StartsWithSubtitles(m, s))
+                SetGameSetting(m, s, game, Setting::Subtitles, 1);
+            if (ScriptObject* const things = Collectibles(m, s))
+                SetCollectibles(m, *things, Whole(m, s, Setting::Collectibles));
+            if (s.pickups)
+            {
+                bool& any = Field<bool>(m, *s.pickups, u"m_Unlocked");
+                any = false;
+                int32_t won = Whole(m, s, Setting::Weapons);
+                const ScriptArray& all = Field<ScriptArray>(m, *s.pickups, u"m_UnlockableRecords");
+                for (int32_t i = 0; i < all.count; i++, won >>= 1)
+                {
+                    InList(m, *s.pickups, u"m_UnlockableRecords", all, i).Get<bool>(u"m_Unlocked") = (won & 1) != 0;
+                    any = any || (won & 1);
+                }
+            }
+            SayThatSettingsChanged(m, s, game, true);
+        });
+        // Function 1068, 82B680D8: which event of the game hears when the player's settings change
+        add(u"SetupOnProfileSettingsChangedDelegate", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { // 82B8FEA8
+            ScriptObject* const settings = SettingsOfPlayer(m, s);
+            if (!settings)
+                return;
+            const std::u16string event = call.Get<std::u16string>(0, u"OnProfileSettingsChanged");
+            if (!event.empty())
+                BeCleaned(m, game, settings);
+            const ScriptName name = event.empty() ? ScriptName{} : m.NameFrom(event);
+            Field<ScriptDelegate>(m, *settings, u"__OnSettingsChanged__Delegate") = name == ScriptName{} ? ScriptDelegate{} : ScriptDelegate{ &game, name };
+        });
         add(u"SHSaveConfig", [](NativeCall&, ScriptMachine& m, EngineState& s, ScriptObject&) { StoreSettings(m, s); }); // function 1060
         add(u"NotifyConfigChanged", [](NativeCall& call, ScriptMachine& m, EngineState& s, ScriptObject& game) { SayThatSettingsChanged(m, s, game, call.Get<bool>(0)); });
         add(u"AddConfigChangedDelegate", [](NativeCall& call, ScriptMachine& m, EngineState&, ScriptObject& game) { // 82B90000, 82A3C8B0

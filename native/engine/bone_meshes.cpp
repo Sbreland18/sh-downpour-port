@@ -164,7 +164,7 @@ namespace Native
             throw NotWritten("cloth that enters the world");
         WearFace(m, state, c);
         Field<uint32_t>(m, c, u"MeshObject") = IsDrawn(m, state, c); // the original keeps the renderer's copy here
-        if (ScriptObject* own = Field<ScriptObject*>(m, c, u"AnimTreeTemplate"); own && state.playing && !Field<ScriptObject*>(m, c, u"Animations"))
+        if (ScriptObject* own = Field<ScriptObject*>(m, c, u"AnimTreeTemplate"); own && !state.before_play && !Field<ScriptObject*>(m, c, u"Animations"))
             GiveTree(m, state, c, own);
         else
             StartTree(m, state, c, false);
@@ -497,7 +497,7 @@ namespace Native
             if (ScriptObject* part = InList(m, c, u"Attachments", parts, i).Get<ScriptObject*>(u"Component"))
                 MarkComponent(m, state, *part, Change::Place);
         ScriptObject* owner = Field<ScriptObject*>(m, c, u"Owner");
-        if (!owner || !state.playing)
+        if (!owner || state.before_play)
             return;
         for (int32_t i = 0; i < Field<ScriptArray>(m, *owner, u"Attached").count; i++)
         {

@@ -143,7 +143,6 @@ namespace Native
             if (!Field<ScriptObject*>(m, signs, u"SignInInteraction"))
             {
                 ScriptObject* const made = m.MakeObject(m.Program().Find(kKeys), window, u"", nullptr, 0, nullptr, true); // a place of its own first: making it may move what is there
-                m.StartStates(*made); // its constructor, 82A50328
                 Field<ScriptObject*>(m, signs, u"SignInInteraction") = made;
             }
             const ScriptFunction* const insert = m.FindFunction(*window, m.NameFrom(u"InsertInteraction"));

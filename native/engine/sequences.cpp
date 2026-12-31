@@ -1079,7 +1079,7 @@ namespace Native
             if (most != 0 && times >= most)
                 return false;
             const float pause = Field<float>(m, event, u"ReTriggerDelay");
-            if (pause != 0.0f && times != 0 && !(Now(m, state) - Field<float>(m, event, u"ActivationTime") > pause))
+            if (pause != 0.0f && times != 0 && state.events_wait && !(Now(m, state) - Field<float>(m, event, u"ActivationTime") > pause))
                 return false;
             if (!test && Field<bool>(m, event, u"bEnabled"))
                 ActivateEvent(m, state, event, originator, instigator, outputs, first, false);

@@ -21,6 +21,7 @@ namespace Native
     void ShowClouds(ScriptMachine& m, EngineState& state, ScriptObject& clouds, bool shown);
 
     // Whether there is a game that calls the event Clean of `who` when it ends. 82A077F0
+    void BeCleaned(ScriptMachine& m, ScriptObject& game, ScriptObject* who); // 82A077F0: the same of a certain game
     bool AskToBeCleaned(ScriptMachine& m, const EngineState& state, ScriptObject& who);
     void ForgetToClean(ScriptMachine& m, const EngineState& state, const ScriptObject& who); // and that it no longer does
 

@@ -177,13 +177,7 @@ namespace Native
             if (!pictures)
                 return;
 
-            // Function 316 of the pictures, 82A11350: none any more
-            Anew(m, *pictures, u"DesiredState", 0);
-            Field<bool>(m, *pictures, u"bPostProcessChanged") = true;
-            ScriptObject& local = Needed(m.Use(Field<ScriptObject*>(m, *pictures, u"LocalPlayer")));
-            Anew(m, local, u"PlayerPostProcessChains", 0), Field<ScriptObject*>(m, local, u"PlayerPostProcess") = nullptr; // function 296, 8269D668
-            Anew(m, *pictures, u"MaterialInstances", 0);
-            Field<uint8_t>(m, *pictures, u"PprType") = 0;
+            ResetPictures(m, *pictures);
             const int32_t shown = Count(m, data, u"PostprocessReferences"); // 82A110E0: the last is the one that level scripts show
             for (int32_t i = 0; i + 1 < shown; i++)
                 ShowPicture(m, state, *pictures, named(TextAt(m, data, u"PostprocessReferences", i), u"Engine.PostProcessChain"), 1.0f, false, true, 0);

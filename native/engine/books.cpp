@@ -575,6 +575,13 @@ namespace Native
         ForgetPending(m, shelf);
     }
 
+    void ClearShelf(ScriptMachine& m, EngineState& state, ScriptObject& shelf) // 82AE84F8
+    {
+        CleanShelf(m, state, shelf);
+        EachBook(m, shelf, [&](ScriptObject& book) { Destroy(m, state, book); });
+        ResizeArray(ElementOf(m, shelf, u"Books"), Books(m, shelf), 0);
+    }
+
     void TickShelf(ScriptMachine& m, EngineState& state, ScriptObject& shelf, float seconds) // 82AE8648
     {
         if (Pending(m, shelf).Get<ScriptObject*>(u"Book"))
@@ -688,12 +695,7 @@ namespace Native
         const auto shelf = [&](const char16_t* name, auto native) { machine.Register(std::u16string(u"SHGame.BookCase.") + name, native); };
         shelf(u"Initialize", [&state](NativeCall& call) { AskToBeCleaned(call.machine, state, *call.self); }); // 82AE04E0
         shelf(u"Clean", [&state](NativeCall& call) { CleanShelf(call.machine, state, *call.self); });
-        shelf(u"Destroy", [&state](NativeCall& call) { // 82AE84F8
-            ScriptMachine& m = call.machine;
-            CleanShelf(m, state, *call.self);
-            EachBook(m, *call.self, [&](ScriptObject& book) { Destroy(m, state, book); });
-            ResizeArray(ElementOf(m, *call.self, u"Books"), Books(m, *call.self), 0);
-        });
+        shelf(u"Destroy", [&state](NativeCall& call) { ClearShelf(call.machine, state, *call.self); });
         shelf(u"Tick", [&state](NativeCall& call) { TickShelf(call.machine, state, *call.self, call.Get<float>(0)); });
         shelf(u"GetCurrentBook", [](NativeCall& call) { call.Return(Current(call.machine, *call.self)); });
         shelf(u"FindBook", [](NativeCall& call) { call.Return(FindBook(call.machine, *call.self, call.Get<ScriptName>(0))); });
@@ -709,6 +711,7 @@ namespace Native
         shelf(u"OnBookClosed", [](NativeCall& call) { // 82AE8F60
             BookClosed(call.machine, *call.self, call.Get<ScriptObject*>(0));
         });
+        machine.Register(u"SHGame.BookBase.RegisterContent", [&state](NativeCall& call) { AddContent(call.machine, state, *call.self, call.Get<ScriptObject*>(0)); }); // 82B58330
         machine.Register(u"SHGame.BookContentBase.ValidateAction", [&state](NativeCall& call) {
             ScriptObject* const scenery = As(call.machine, call.Get<ScriptObject*>(0), u"SHGame.GuiScenery_Book");
             const Members action(call.machine, *call.function.parameters.at(1)->structure, call.Place(1));

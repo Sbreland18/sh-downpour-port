@@ -16,6 +16,8 @@ namespace Native
     void ChangeRain(ScriptMachine& m, EngineState& state, ScriptObject& rain, const Members& wanted); // function 904: 82C489E8
     void SoundOfRain(ScriptMachine& m, EngineState& state, float strength, float seconds);            // 82C49D70
 
+    void Shelter(ScriptMachine& m, EngineState& state, ScriptObject& shelter, ScriptObject* rain); // function 888 of SHGame.SHRainOcclusionActor, 82C47E90
+
     int32_t SplashesOf(ScriptMachine& m, EngineState& state, ScriptObject& rain);    // how many there are now, on the way from one number to another
     std::optional<float> SeenAngle(ScriptMachine& m, EngineState& state);            // how much of the way around the first player sees. 826C3D38, 82BF7CE8
     Vector SizeOfCurtain(ScriptMachine& m, ScriptObject& curtains, const Members& curtain, float angle); // 82C44588

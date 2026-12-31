@@ -1,5 +1,7 @@
 #include "book_contents.h"
 
+#include "character_parts.h"
+
 #include "film_texts.h"
 #include "interface_films.h"
 #include "level_steps.h"
@@ -722,11 +724,33 @@ namespace Native
                 Field<bool>(m, *texture, u"bCleared") = true; // the renderer paints it with its ClearColor
     }
 
+    namespace
+    {
+        // 82AC7898: what is written in all notes is in a package of its own, which comes while the game goes on
+        void LoadNotes(ScriptMachine& m, EngineState& state, ScriptObject& content)
+        {
+            std::u16string package = u"NotesRecords"; // 82AC86C8
+            if (state.has_package && !state.has_package(package) && state.has_package(package + u"_SF"))
+                package += u"_SF"; // as it is on the disc
+            if (!state.load_package)
+                throw NotWritten("loading a package while the game goes on");
+            state.load_package(package, [&m, &state, &content](ScriptObject* there) { // 82AC7558
+                if (!there)
+                    return m.Warn("the texts of the notes can't be loaded");
+                const DefinitionId kind = m.Program().Find(u"SHGame.NotesRecordProvider");
+                ScriptObject* texts = FindObject(m, u"NotesRecords.Records", Persons::ClassObject(m, kind), true); // 82AC8850
+                if (!texts)
+                    texts = m.MakeObject(kind, state.transient, u"Records", nullptr);
+                Field<ScriptObject*>(m, content, u"RecordProvider") = texts;
+            });
+        }
+    }
+
     void ContentAdded(ScriptMachine& m, EngineState& state, ScriptObject& content)
     {
         switch (KindOf(m, content))
         {
-        case Kind::Notes: throw NotWritten("loading the texts of the notes");  // 82AC7898
+        case Kind::Notes: return LoadNotes(m, state, content);
         case Kind::Maps: return HearOfMaps(m, state, &content);                // 82ACC450
         default: break;
         }

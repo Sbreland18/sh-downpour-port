@@ -129,7 +129,10 @@ namespace Native
     void AfterMove(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool quiet = false, bool everywhere = false);
     bool PlaceActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to); // puts it somewhere else, not along the way there. 825F88E8
     bool MoveActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& way, const Rotator& to, uint32_t flags = 0); // MoveFlags
-    ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator);
+    ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& at, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator, const std::u16string& name = {});
+    ScriptObject& Everywhere(ScriptMachine& m, EngineState& state, ScriptObject& world); // 825FDEC8: the volume of all places that are in no other; it is made if there is none
+    void TakeTime(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool to); // 824A7A98: whether an actor does without its turn in each frame
+    void ClearTimer(ScriptMachine& m, ScriptObject& actor, ScriptName function, ScriptObject* object = nullptr); // 826C0D60
     void SetTimer(ScriptMachine& m, ScriptObject& actor, float seconds, bool again, ScriptName function, ScriptObject* object = nullptr); // 826C0B90: `function` of `object`, or of the actor
     void PerformPhysics(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds); // function 496
 

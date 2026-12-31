@@ -13,11 +13,12 @@ namespace
 {
     struct Worlds : Things
     {
-        explicit Worlds(ScriptProgram& given) : Things(given) { RegisterDataStores(machine), RegisterWorldLoading(machine); }
+        explicit Worlds(ScriptProgram& given) : Things(given) { RegisterDataStores(machine), RegisterWorldLoading(machine, first); }
 
         // One more in a list of something else than structures, which nobody looks at
         void longer(ScriptObject& o, const char16_t* n) { InsertInArray(ElementOf(machine, o, n), list(o, n), list(o, n).count, 1); }
 
+        EngineState first;
         std::unique_ptr<Holder> kept;
         ScriptObject *local = nullptr, *player = nullptr, *game = nullptr;
         auto nth(ScriptObject& o, const char16_t* n, int32_t i) -> ScriptObject* { return i < list(o, n).count ? slot_of(o, n, i) : nullptr; }

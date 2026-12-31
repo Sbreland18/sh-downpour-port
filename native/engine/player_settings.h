@@ -28,6 +28,7 @@ namespace Native
         Highlights = 59,
     };
 
+    bool IsKeyword(ScriptMachine& m, const std::u16string& word); // whether the game's settings file names this among its keywords, 82307230 and 82311DE8
     ScriptObject* SettingsOfPlayer(ScriptMachine& m, EngineState& state); // 82A651F0 and what follows its callers: null if nobody plays
     // 82A5A508: a whole number among them; -1 if there is none
     int32_t PlayerSetting(ScriptMachine& m, EngineState& state, int32_t which);
@@ -42,6 +43,9 @@ namespace Native
     void StoreSettings(ScriptMachine& m, EngineState& state);
 
     // OnlineSubsystemLive.OnlineSubsystemLive.WriteProfileSettings, 829EC090: who keeps them for the player (EngineState::store_settings) does so at once
+    // 829E3CD8, 829E4168: what players asked for with OnlineSubsystemLive.ReadProfileSettings comes, if it is stored and of this version of the game
+    void FinishReadingSettings(ScriptMachine& m, EngineState& state, ScriptObject& online);
+
     void RegisterPlayerSettings(ScriptMachine& machine, EngineState& state);
 
     // What SHGame.SHGameInfo has for them (game_settings.cpp)

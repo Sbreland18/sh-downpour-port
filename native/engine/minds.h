@@ -9,6 +9,9 @@ namespace Native
 {
     // The mind of a person after their plan, or null if they have none or it does not fit together. 82C19E80
     ScriptObject* BuildMind(ScriptMachine& m, EngineState& state, ScriptObject& person);
+    ScriptObject* BuildPlan(ScriptMachine& m, EngineState& state, ScriptObject& plan);            // the same after any plan (OurGameAI.AIBrainWrapper)
+    void InitMind(ScriptMachine& m, ScriptObject& mind, ScriptObject* bridge);                    // function 296, 82A75B48: its parts learn whose they are
+    void StartMind(ScriptMachine& m, EngineState& state, ScriptObject& mind);                     // function 300, 82A75C48
 
     // A part and all below it belong to a mind from now on, and wait to begin. Functions 308 and 344; `holder`: the wish that asks a condition
     void JoinMind(ScriptMachine& m, ScriptObject& part, ScriptObject* mind, ScriptObject* holder = nullptr);

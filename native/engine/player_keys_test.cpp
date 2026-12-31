@@ -5,7 +5,9 @@
 
 #include "engine.h"
 #include "input_rules.h"
+#include "key_settings.h"
 #include "sequences.h"
+#include "settings_files.h"
 #include "test_words.h"
 
 #include <cmath>
@@ -77,12 +79,12 @@ namespace
         cls("InputLayer_Application", layer, ""), cls("InputLayer_Gui", layer, "names: KeysToAllowRepeat");
         const int32_t game = With(m, build, words, "InputLayer_Game", layer, "flag: bNeedsFlushInput list-Offer: Interactions delegate: __OnPerformInteraction__Delegate", { { "Use", "whole: Which", "" }, { "UseByScript", "whole: Which", "", false, Says("Used") }, { "Used", "", "" } });
         With(m, build, words, "InputLayer_Rules", game, "things: Rules names: ActiveAliases AxisNames bytes: AggregatedAcceptableEvents delegates: RulesRemovedDelegates RuleAddedDelegates CurrentRuleDelegates name: LastAlias byte: LastEvent", { { "HearRule", "one: Rule", "" } });
-        cls("InputLayers", t.anything, "things: Layers"), cls("InputAliases", t.anything, "list-InputAliasSet: AliasSets Pointer: ActiveAliasSet");
+        cls("InputLayers", t.anything, "things: Layers"), cls("InputAvatars", t.anything, ""), cls("InputAliases", t.anything, "list-InputAliasSet: AliasSets Pointer: ActiveAliasSet");
         const int32_t rule = cls("InputRule", t.anything, "one: Owner byte: State Result Transparency real: ElapsedTime DeltaTreshold bytes: AcceptableEvents delegates: RuleStateDelegates");
         const int32_t simple = cls("InputRule_SimpleInput", rule, "InputData: Data flag: bCanReactivate");
         cls("InputRule_Axis", simple, "real: Value"), cls("InputRule_Roll", rule, ""), cls("InputRule_SimpleSequence", rule, "list-InputData: Rules whole: CurrentRule real: ElapsedRuleTime byte: IgnoreFailures");
         With(m, build, words, "OurPlayerInput", t.anything,
-             "list-KeyBinding: Bindings names: PressedKeys KeyAliasesToReactivate flag: bUseOurInputSystem bIsFlushing bIsDirty bIgnoreInput bInputTrapped bUsingGamepad bFilterDPadAxis bEnableFOVScaling one: Layers Aliases "
+             "list-KeyBinding: Bindings names: PressedKeys KeyAliasesToReactivate flag: bUseOurInputSystem bIsFlushing bIsDirty bIgnoreInput bInputTrapped bUsingGamepad bFilterDPadAxis bEnableFOVScaling one: Layers Aliases Avatars name: LayersClassName AliasesClassName AvatarsClassName "
              "byte: CurrentEvent real: CurrentDelta CurrentDeltaTime SmoothedMouse MouseSamplingTotal MouseMovementMultiplier MouseSensitivity whole: MouseSamples name: LastAxisKeyName CurrentKey delegate: __OnReceivedNativeInputKey__Delegate "
              "stick: aUp aTurn button: bRun bAim",
              { { "FilterInput", "name: Key flag: Inactive", "flag: ReturnValue", false, Asks("Filters"), false }, { "Filters", "", "flag: ReturnValue" }, { "OurSmoothMouse", "real: Amount Seconds whole: Which", "real: ReturnValue", false, Asks("Smooth"), false }, { "Smooth", "", "real: ReturnValue" },
@@ -220,6 +222,71 @@ namespace
             bind(game, u"Walk", u"Axis aUp Speed=2 DeadZone=0.2");
         }
     };
+
+    // What the settings file says about layers, commands, names of keys and pictures
+    void KeySettings(Test& t)
+    {
+        ScriptObject &own = t.make(u"OurGameInput.OurPlayerInput");
+        t.in<ScriptObject*>(own, u"Outer") = &t.player;
+        for (const auto& [variable, cls] : { std::pair{ u"LayersClassName", u"InputLayers" }, std::pair{ u"AliasesClassName", u"InputAliases" }, std::pair{ u"AvatarsClassName", u"Nothing" } })
+            t.in<ScriptName>(own, variable) = t.name(cls);
+        const size_t warnings = t.m.Warnings().size();
+        MakeInputHelpers(t.m, own);
+        ScriptObject* const own_layers = t.in<ScriptObject*>(own, u"Layers");
+        Expect(own_layers && t.in<ScriptObject*>(own, u"Aliases") && !t.in<ScriptObject*>(own, u"Avatars") && t.m.Warnings().size() == warnings + 1, "a player's input has helpers, of the classes that it names");
+        t.in<ScriptName>(own, u"AvatarsClassName") = t.name(u"InputAvatars"), MakeInputHelpers(t.m, own);
+        ScriptObject* const pictures = t.in<ScriptObject*>(own, u"Avatars");
+        Expect(pictures && t.in<ScriptObject*>(own, u"Layers") == own_layers, "and gets each of them once");
+
+        LoadKeySettings(t.m, t.state, own);
+        Expect(t.in<ScriptArray>(*own_layers, u"Layers").count == 0, "without settings there are no layers");
+        SettingsFiles settings;
+        const auto section = [&](const char16_t* name) -> SettingsSection& { return settings.Make(SettingsFiles::FileFor(u"Input"), name); };
+        SettingsSection& walking = section(u"InputLayer.Walking");
+        walking.Add(u"Type", u"Rules"), walking.Add(u"bEnabled", u"True"), walking.Add(u"Opacity", u"2"), walking.Add(u"Order", u"7"), walking.Add(u"Unknown", u"1");
+        SettingsSection& hidden = section(u"InputLayer.Mistakes");
+        hidden.Add(u"bForDebugOnly", u"True");
+        section(u"InputLayer.Broken").Add(u"Type", u"Nowhere");
+        SettingsSection& set = section(u"InputLayer.Walking:Usual");
+        set.Add(u"Base", u"Other"), set.Add(u"InputAliases", u"Hands"), set.Add(u"Bindings", u"(Name=\"Go\",Command=\"Fire\")"), set.Add(u"Bindings", u"(Name=\"Rest\",Command=\"Stop\",Alt=True)");
+        SettingsSection& names = section(u"InputAliases:Hands");
+        names.Add(u"Go", u"XboxTypeS_A | Keyboard | Gamepad_B ; a remark"), names.Add(u"Rest", u"XboxTypeS_X");
+        section(u"InputAliases:Feet").Add(u"Kick", u"SixAxis_1");
+        section(u"CommandAliases").Add(u"cmd_All", u"Fire | Stop");
+        section(u"ActionAvatars").Add(u"Open", u"img://Pictures/Door.Open");
+        SettingsSection& seen = section(u"InputAvatars");
+        seen.Add(u"XboxTypeS_A", u"img://Pictures/Keys/A"), seen.Add(u";XboxTypeS_B", u"img://Pictures/Keys/B"), seen.Add(u"MouseX", u"img://Pictures/Keys/Mouse"), seen.Add(u"XboxTypeS_X", u"Pictures/X");
+        section(u"Engine.UIInputConfiguration").Add(u"AxisEmulationDefinitions", u"(AxisInputKey=XboxTypeS_LeftX,InputKeyToEmulate[0]=Gamepad_LeftStick_Right,InputKeyToEmulate[1]=Gamepad_LeftStick_Left)");
+        section(u"Somebody.Else").Add(u"A", u"B");
+        t.world.UseSettings(&settings);
+        PlayerKeys& heard = KeysOfPlayer(t.state, own);
+        heard.cross = 2, heard.commands[t.name(u"old")] = u"Fire";
+        LoadKeySettings(t.m, t.state, own);
+
+        const ScriptArray& layers = t.in<ScriptArray>(*own_layers, u"Layers");
+        ScriptObject* const layer = layers.count == 1 ? reinterpret_cast<ScriptObject**>(layers.data)[0] : nullptr;
+        Expect(layer && layer->type->id == t.program.Find(u"OurGameInput.InputLayer_Rules") && t.in<bool>(*layer, u"bEnabled") && t.in<uint8_t>(*layer, u"Opacity") == 2 && t.in<uint8_t>(*layer, u"PendingOpacity") == 2 && t.in<int32_t>(*layer, u"PendingOrder") == 7,
+            "a layer is of the kind that is asked for and gets its values; one for finding mistakes and one of no kind are not made");
+        const ScriptArray& sets = t.in<ScriptArray>(*layer, u"CommandSets");
+        const Members first = InList(t.m, *layer, u"CommandSets", sets, 0);
+        Expect(sets.count == 1 && first.Get<ScriptName>(u"Name") == t.name(u"Usual") && first.Get<ScriptName>(u"Base") == t.name(u"Other") && first.Get<ScriptName>(u"InputAliases") == t.name(u"Hands"), "it has a set of commands");
+        const Members last = first.InList(u"Bindings", 0);
+        Expect(first.Get<ScriptArray>(u"Bindings").count == 2 && last.Get<ScriptName>(u"Name") == t.name(u"Rest") && last.Get<bool>(u"Alt") && first.InList(u"Bindings", 1).Get<std::u16string>(u"Command") == u"Fire", "for keys, the last one first");
+        ScriptObject& own_aliases = *t.in<ScriptObject*>(own, u"Aliases");
+        const auto& known = t.state.named_keys[&own_aliases];
+        const ScriptArray& groups = t.in<ScriptArray>(own_aliases, u"AliasSets");
+        const size_t hands = groups.count == 2 && InList(t.m, own_aliases, u"AliasSets", groups, 0).Get<ScriptName>(u"Name") == t.name(u"Hands") ? 0 : 1;
+        Expect(known.size() == 2 && known[hands].at(t.name(u"Go")).size() == 2 && known[hands].at(t.name(u"Rest")).size() == 1 && known[1 - hands].size() == 1, "keys have names, in groups; those of other machines are left out");
+        const ScriptName button = t.name(u"XboxTypeS_A");
+        Expect(heard.names.size() == 2 && heard.names[hands].at({ button.index, 0 }) == t.name(u"Go") && heard.heard.at({ int32_t(hands), t.name(u"Go") }).time == 10.0f, "each key knows its name, which nobody has heard yet");
+        Expect(heard.cross == -1 && heard.commands.size() == 1 && heard.commands.at(t.name(u"cmd_All")) == u"Fire | Stop" && heard.directions.size() == 1, "commands have names, and what was there before is forgotten");
+        Expect(t.state.action_pictures[pictures].at(t.name(u"Open")) == u"img://Pictures/Door.Open" && t.state.key_pictures[pictures].size() == 2 && t.state.key_pictures[pictures].at(button) == u"Pictures.Keys.A" && t.state.key_pictures[pictures].at(t.name(u"XboxTypeS_X")) == u"Pictures.X", "keys and actions have pictures");
+        Expect(t.in<bool>(own, u"bIsDirty") && Inside(t.m, own_aliases, u"ActiveAliasSet").Get<int32_t>(u"Dummy") == 0, "which commands count is found out later");
+        LoadKeySettings(t.m, t.state, own);
+        Expect(t.in<ScriptArray>(*own_layers, u"Layers").count == 1 && t.in<ScriptArray>(own_aliases, u"AliasSets").count == 2, "read once more, they are no more than before");
+        t.world.UseSettings(nullptr);
+        t.in<ScriptObject*>(own, u"Avatars") = nullptr;
+    }
 
     void Commands(Test& t)
     {
@@ -434,7 +501,7 @@ int main()
             return 1;
         }
     }
-    for (const auto part : { Commands, Keys, Layers, Sticks, LettingGo, Rules })
+    for (const auto part : { KeySettings, Commands, Keys, Layers, Sticks, LettingGo, Rules })
         try
         {
             Test test(program);

@@ -51,7 +51,7 @@ namespace Native
         void PutOn(ScriptMachine& m, EngineState& state, ScriptObject& mark, ScriptObject& c)
         {
             const bool moves = Flag(m, mark, u"bMovableDecal"), stays = Flag(m, mark, u"bStaticDecal");
-            if (!(Flag(m, c, u"bAcceptsStaticDecals") && (stays || moves)) && !(Flag(m, c, u"bAcceptsDynamicDecals") && ((state.playing && !stays) || moves)))
+            if (!(Flag(m, c, u"bAcceptsStaticDecals") && (stays || moves)) && !(Flag(m, c, u"bAcceptsDynamicDecals") && ((!state.before_play && !stays) || moves)))
                 return;
             if (!CanBear(m, c) || !CanEnter(m, state, c) || !Flag(m, c, u"bAttached"))
                 return;

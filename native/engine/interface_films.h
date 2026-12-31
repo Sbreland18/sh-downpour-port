@@ -89,6 +89,7 @@ namespace Native
 
     // ---- Keys for films: film_keys.cpp ----
     enum class KeyEvent : uint8_t { Pressed, Released, Again, Twice, Axis }; // Object.EInputEvent
+    std::map<ScriptName, InterfaceFilms::Stick> SticksOfSettings(ScriptMachine& m);                                            // Engine.UIInputConfiguration.AxisEmulationDefinitions
     void ReadFilmKeys(ScriptMachine& m, EngineState& state, const std::u16string& map);                                         // 82982AB0: GFxUI.KeyMap:<map> of the settings
     bool KeyInFilms(ScriptMachine& m, EngineState& state, int32_t controller, ScriptName key, KeyEvent event);                  // 82987758; whether nobody else gets it
     bool KeyInInterface(ScriptMachine& m, EngineState& state, ScriptObject& interaction, int32_t controller, ScriptName key, KeyEvent event); // 82A37ED0: of OurGFxInteraction

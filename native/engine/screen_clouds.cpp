@@ -238,16 +238,21 @@ namespace Native
         }
     }
 
+    void BeCleaned(ScriptMachine& m, ScriptObject& game, ScriptObject* who)
+    {
+        ScriptArray& requests = Field<ScriptArray>(m, game, u"CleanRequesters");
+        if (PlaceAmong(requests, who) < requests.count)
+            return;
+        InsertInArray(ElementOf(m, game, u"CleanRequesters"), requests, requests.count, 1);
+        reinterpret_cast<ScriptDelegate*>(requests.data)[requests.count - 1] = { who, m.NameFrom(u"Clean") };
+    }
+
     bool AskToBeCleaned(ScriptMachine& m, const EngineState& state, ScriptObject& who)
     {
         ScriptObject* const game = Game(m, state);
         if (!game)
             return false;
-        ScriptArray& requests = Field<ScriptArray>(m, *game, u"CleanRequesters");
-        if (PlaceAmong(requests, &who) < requests.count)
-            return true;
-        InsertInArray(ElementOf(m, *game, u"CleanRequesters"), requests, requests.count, 1);
-        reinterpret_cast<ScriptDelegate*>(requests.data)[requests.count - 1] = { &who, m.NameFrom(u"Clean") };
+        BeCleaned(m, *game, &who);
         return true;
     }
 

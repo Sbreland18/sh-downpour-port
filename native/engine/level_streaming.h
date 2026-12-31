@@ -13,6 +13,12 @@ namespace Native
     void AddToWorld(ScriptMachine& m, EngineState& state, ScriptObject& part, const Vector& moved = {});
     void TakeFromWorld(ScriptMachine& m, EngineState& state, ScriptObject& part); // 827638C8; not while another one enters
 
+    // Steps of any level that enters, which the first one of a world takes at once (world_loading.h)
+    void EnterAll(ScriptMachine& m, EngineState& state, Level& level, bool bodies); // the parts of its actors, 825FFF48, or their solid bodies, 827A5238
+    void StartActors(ScriptMachine& m, EngineState& state, Level& level);           // 826019E8
+    void BeginLevel(ScriptMachine& m, EngineState& state, Level& level);            // 82601BA8
+    void SortActors(ScriptMachine& m, Level& level);                                // 825FF1B8: first those that never move, and of these first those that only this computer knows
+
     // Function 356 of a step of an event graph: it is about to go with its level. A graph tells all that is in it.
     void StepGoes(ScriptMachine& m, EngineState& state, ScriptObject& op);
     void ForgetWays(ScriptMachine& m, EngineState& state, ScriptObject& controller, const ScriptObject& level); // function 1052 of a controller, 82541268: ways through a level that goes

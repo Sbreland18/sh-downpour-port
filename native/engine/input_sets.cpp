@@ -1,6 +1,7 @@
 #include "input_sets.h"
 
 #include "input_rules.h"
+#include "key_settings.h"
 #include "player_keys.h"
 #include "sequences.h"
 
@@ -314,6 +315,21 @@ namespace Native
             HasChanged(m, layer);
     }
 
+    void InputLayerChanged(ScriptMachine& m, ScriptObject& layer) { HasChanged(m, layer); }
+
+    void RenewInputLayer(ScriptMachine& m, ScriptObject& layer) { RenewLayer(m, layer); }
+
+    Members CommandSetFor(ScriptMachine& m, ScriptObject& layer, ScriptName name)
+    {
+        if (const int32_t known = SetNamed(m, layer, name); known >= 0)
+            return SetAt(m, layer, known);
+        ScriptArray& sets = Field<ScriptArray>(m, layer, u"CommandSets");
+        InsertInArray(ElementOf(m, layer, u"CommandSets"), sets, sets.count, 1);
+        const Members set = SetAt(m, layer, sets.count - 1);
+        set.Get<ScriptName>(u"Name") = name, set.Get<ScriptName>(u"InputAliases") = m.NameFrom(u"Default");
+        return set;
+    }
+
     bool HasCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name) { return SetNamed(m, layer, name) >= 0; }
 
     void AddCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name, bool take, const std::function<void(const Members& set)>& fill)
@@ -478,6 +494,47 @@ namespace Native
         machine.Register(u"OurGameInput.OurPlayerInput.CanIgnoreInput", [](NativeCall& call) { // 82A45E98
             call.Return(Field<bool>(call.machine, *call.self, u"bIgnoreInput") && !Field<bool>(call.machine, *call.self, u"bIsFlushing"));
         });
+        machine.Register(u"OurGameInput.OurPlayerInput.CreateHelpers", [](NativeCall& call) { MakeInputHelpers(call.machine, *call.self); });
+        machine.Register(u"OurGameInput.OurPlayerInput.LoadFromConfig", [&state](NativeCall& call) { LoadKeySettings(call.machine, state, *call.self); }); // 82A3E6F0
+        machine.Register(u"OurGameInput.OurPlayerInput.Validate", [&state](NativeCall& call) { RenewInput(call.machine, state, *call.self); });            // 82A3E6E0
+        machine.Register(u"OurGameInput.OurPlayerInput.Invalidate", [](NativeCall& call) { Field<bool>(call.machine, *call.self, u"bIsDirty") = true; });  // 82A3E6C0
+        machine.Register(u"OurGameInput.OurPlayerInput.GetLayer", [](NativeCall& call) { // 82A45F70
+            ScriptObject* const layer = LayerOf(call.machine, call.self, call.Get<ScriptName>(0));
+            call.Return(layer);
+        });
+        // Who wants to hear of the layers: 82A3EE98 and 82A3EF48, 82A3F3A8 and 82A3F458, 82A3F520 and 82A3F5D0, 82A3F698 and 82A3F748
+        static constexpr struct { const char16_t *add, *remove, *list; } kListeners[] = {
+            { u"OurGameInput.InputLayer_Game.AddInteractionRegisteredDelegate", u"OurGameInput.InputLayer_Game.RemoveInteractionRegisteredDelegate", u"InteractionsRegisteredDelegates" },
+            { u"OurGameInput.InputLayer_Rules.AddRuleAddedDelegate", u"OurGameInput.InputLayer_Rules.RemoveRuleAddedDelegate", u"RuleAddedDelegates" },
+            { u"OurGameInput.InputLayer_Rules.AddRulesRemovedDelegate", u"OurGameInput.InputLayer_Rules.RemoveRulesRemovedDelegate", u"RulesRemovedDelegates" },
+            { u"OurGameInput.InputLayer_Rules.AddCurrentRuleDelegate", u"OurGameInput.InputLayer_Rules.RemoveCurrentRuleDelegate", u"CurrentRuleDelegates" },
+        };
+        for (const auto& kind : kListeners)
+        {
+            const auto place = [](NativeCall& call, const ScriptArray& all) { // 82A4B270
+                const ScriptDelegate* const first = reinterpret_cast<const ScriptDelegate*>(all.data);
+                return int32_t(std::find_if(first, first + all.count, [&](const ScriptDelegate& d) { return d.object == call.Get<ScriptObject*>(0) && d.function == call.Get<ScriptName>(1); }) - first);
+            };
+            machine.Register(kind.add, [place, list = kind.list](NativeCall& call) {
+                ScriptArray& all = Field<ScriptArray>(call.machine, *call.self, list);
+                const bool is_new = place(call, all) == all.count;
+                if (is_new)
+                {
+                    InsertInArray(ElementOf(call.machine, *call.self, list), all, all.count, 1);
+                    reinterpret_cast<ScriptDelegate*>(all.data)[all.count - 1] = { call.Get<ScriptObject*>(0), call.Get<ScriptName>(1) };
+                }
+                call.Return(is_new);
+            });
+            machine.Register(kind.remove, [place, list = kind.list](NativeCall& call) {
+                ScriptArray& all = Field<ScriptArray>(call.machine, *call.self, list);
+                if (const int32_t i = place(call, all); i < all.count)
+                    RemoveFromArray(ElementOf(call.machine, *call.self, list), all, i, 1);
+            });
+        }
+        // VERIFIED_NOOP: tilting the controller, which the Xbox's can't tell: functions 60 to 72 and 312 of the window (82A44348 and what follows) only return
+        for (const char16_t* const name : { u"SetControllerTiltDesiredIfAvailable", u"SetControllerTiltActive", u"SetOnlyUseControllerTiltInput", u"SetUseTiltForwardAndBack" })
+            machine.Register(std::u16string(u"OurGameInput.OurInputController.") + name, [](NativeCall&) {});
+        machine.Register(u"OurGameInput.OurInputController.IsControllerTiltActive", [](NativeCall& call) { call.Return(false); }); // 82882AD0
         machine.Register(u"OurGameInput.OurInputController.ActivateInputLayer", [](NativeCall& call) { // 82A3D608
             call.Return(SwitchInputLayer(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<bool>(1), call.Get<ScriptObject*>(2)));
         });

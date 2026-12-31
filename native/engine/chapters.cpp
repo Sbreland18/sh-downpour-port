@@ -137,7 +137,7 @@ namespace Native
         }
 
         // 82C002F0
-        void Travel(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        void TravelTo(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             Field<uint8_t>(m, op, u"ChapterTravelState") = 0;
             Field<bool>(m, op, u"bLatentExecution") = false;
@@ -300,7 +300,7 @@ namespace Native
         switch (function)
         {
         case 0x82BFF698: PrepareChapter(m, state, op, false); return true;
-        case 0x82C002F0: Travel(m, state, op); return true;
+        case 0x82C002F0: TravelTo(m, state, op); return true;
         case 0x82C00040: TellEntry(m, state, op); return true;
         case 0x82A5A220: ReadAddress(m, state, op); return true;
         case 0x82C65C38: LoadByName(m, state, op); return true;

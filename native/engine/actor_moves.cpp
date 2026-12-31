@@ -2,6 +2,7 @@
 
 #include "begin_play.h"
 #include "components.h"
+#include "game_begins.h"
 #include "graded_sounds.h"
 #include "map_marks.h"
 #include "marks.h"
@@ -36,9 +37,7 @@ namespace Native
         ScriptObject* VolumeOf(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& at, bool touching)
         {
             ScriptObject* world = World(state);
-            ScriptObject* everywhere = world ? Field<ScriptObject*>(m, *world, u"PhysicsVolume") : nullptr;
-            if (!everywhere)
-                throw NotWritten("a world without its volume");
+            ScriptObject* everywhere = &Everywhere(m, state, world ? *world : throw NotWritten("an actor without a world"));
             ScriptObject* base = Field<ScriptObject*>(m, actor, u"Base");
             const bool collides = Field<bool>(m, actor, u"bCollideActors");
             if (base && (Field<ScriptObject*>(m, actor, u"BaseSkelComponent") || (!collides && !Field<bool>(m, actor, u"bCollideWorld") && state.playing)))
@@ -64,6 +63,21 @@ namespace Native
                     found = hit.actor;
             return found;
         }
+    }
+
+    ScriptObject& Everywhere(ScriptMachine& m, EngineState& state, ScriptObject& world)
+    {
+        ScriptObject*& volume = Field<ScriptObject*>(m, world, u"PhysicsVolume");
+        if (!volume)
+        {
+            const DefinitionId cls = m.Program().Find(u"Engine.DefaultPhysicsVolume");
+            volume = MakeActor(m, state, m.World().Refer(cls.package, cls.object), nullptr, {}, {}, {}, nullptr, false, nullptr);
+            if (!volume)
+                throw ScriptError("a world without its volume");
+            Field<int32_t>(m, *volume, u"Priority") = -1000000;
+            Field<bool>(m, *volume, u"bNoDelete") = true;
+        }
+        return *m.Use(volume);
     }
 
     void FollowActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool later)
@@ -365,7 +379,18 @@ namespace Native
         {
             for (const char16_t* cls : special)
                 if (const DefinitionId id = m.Program().Find(cls); id && m.Program().IsA(actor.type->id, id))
-                    throw NotWritten(what);
+                    throw NotWritten(std::string(what) + ": " + std::string(cls, cls + std::char_traits<char16_t>::length(cls)));
+        }
+
+        // 8251CDE0: a new camera leaves the picture's settings to others
+        void SetUpCamera(ScriptMachine& m, ScriptObject& camera)
+        {
+            if (Field<ScriptObject*>(m, camera, u"MeshComp") || Field<ScriptObject*>(m, camera, u"DrawFrustum"))
+                throw NotWritten("what an editor shows of a camera");
+            const Members picture = Inside(m, camera, u"CamOverridePostProcess");
+            for (const ObjectVariable& v : picture.Type().variables)
+                if (v.type == VariableType::Bool && m.World().Names().Text(v.name).starts_with(u"bOverride_"))
+                    *reinterpret_cast<bool*>(picture.Data() + v.offset) = false;
         }
 
         void ForList(ScriptMachine& m, ScriptObject& actor, const char16_t* list, const std::function<void(ScriptObject&)>& act)
@@ -700,7 +725,7 @@ namespace Native
     }
 
     // 825F7170. `anywhere`: even where others are in the way.
-    ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& wanted, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator)
+    ScriptObject* MakeActor(ScriptMachine& m, EngineState& state, ScriptObject* cls, ScriptObject* owner, ScriptName tag, const Vector& wanted, const Rotator& turned, ScriptObject* like, bool anywhere, ScriptObject* instigator, const std::u16string& name)
     {
         constexpr uint32_t kAbstract = 0x1, kDeprecated = 0x2000000;
         if (!cls)
@@ -718,13 +743,13 @@ namespace Native
         if (like && Field<ScriptObject*>(m, *like, u"Class") != cls)
             return nullptr;
         ScriptObject& first = like ? *like : plain;
-        Refuse(m, first, { u"Engine.AmbientSound", u"Engine.CameraActor", u"Engine.DirectionalLight", u"Engine.Emitter", u"Engine.InteractiveFoliageActor", u"Engine.Landscape",
+        Refuse(m, first, { u"Engine.AmbientSound", u"Engine.DirectionalLight", u"Engine.Emitter", u"Engine.InteractiveFoliageActor", u"Engine.Landscape",
                            u"Engine.LevelStreamingVolume", u"Engine.NavigationPoint", u"Engine.NxForceField", u"Engine.NxGenericForceFieldBrush", u"Engine.PhysXDestructiblePart", u"Engine.PointLight",
                            u"Engine.Pylon", u"Engine.RB_ConstraintActor", u"Engine.RB_ForceFieldExcludeVolume", u"Engine.SceneCaptureCubeMapActor", u"Engine.SceneCaptureReflectActor", u"Engine.SpotLight",
-                           u"Engine.StaticMeshActorBase", u"Engine.Terrain", u"GameFramework.GameCrowdAgent", u"OurEngine.OurEngineGameInfo", u"SHGame.ActionPoint2", u"SHGame.EntityBase", u"SHGame.HiddenSoundObject",
+                           u"Engine.StaticMeshActorBase", u"Engine.Terrain", u"GameFramework.GameCrowdAgent", u"SHGame.ActionPoint2", u"SHGame.EntityBase", u"SHGame.HiddenSoundObject",
                            u"SHGame.ObjectCaster", u"SHGame.PlaneVolumeFogActor", u"SHGame.PlayerSkeletalMeshActor", u"SHGame.SHCameraActor", u"SHGame.SHDamageVolume", u"SHGame.SHDecalManager",
-                           u"SHGame.SHGameInfo", u"SHGame.SHMaterialModifyingVolume", u"SHGame.SHPickupFactory", u"SHGame.SHPickupStack",
-                           u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker", u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSkeletalMeshActor", u"SHGame.SHSunActor", u"SHGame.SHTrigger",
+                           u"SHGame.SHMaterialModifyingVolume", u"SHGame.SHPickupFactory", u"SHGame.SHPickupStack",
+                           u"SHGame.SHSceneCapture2DActor", u"SHGame.SHSkeletalMeshActor", u"SHGame.SHSunActor", u"SHGame.SHTrigger",
                            u"SHGame.SHTriggerVolume", u"SHGame.SHUVLightActor", u"SHGame.SHVolumetricActor" },
                "making a special actor"); // functions 388, 484, 488, 592
         const bool newcomer = Is(m, first, u"Engine.Controller") || Is(m, first, u"Engine.Pawn");
@@ -740,7 +765,7 @@ namespace Native
         if (level == state.levels.end())
             throw NotWritten("a new actor outside of the levels");
         constexpr uint64_t kTransactional = uint64_t(1) << 32;
-        ScriptObject* made = m.MakeObject(cls->stored, place, {}, &first, kTransactional, nullptr, true);
+        ScriptObject* made = m.MakeObject(cls->stored, place, name, &first, kTransactional, nullptr, true);
         if (!made)
             return nullptr;
         ScriptObject& actor = *made;
@@ -756,7 +781,12 @@ namespace Native
                 throw ScriptError("an actor that collides with something it does not have"); // the original stops here
         }
         ScriptName& own_tag = Field<ScriptName>(m, actor, u"Tag");
-        if (own_tag == ScriptName{})
+        if (own_tag == ScriptName{} && !name.empty()) // 825F75A8: the class's name
+        {
+            const std::u16string path = m.Program().Path(cls->stored);
+            own_tag = m.NameFrom(path.substr(path.rfind(u'.') + 1));
+        }
+        else if (own_tag == ScriptName{})
             own_tag = Field<ScriptName>(m, *made, u"Name").number == 0 ? Field<ScriptName>(m, *made, u"Name") : ScriptName{ Field<ScriptName>(m, *made, u"Name").index, 0 };
         Field<bool>(m, actor, u"bTicked") = !state.ticked;
         Field<float>(m, actor, u"CreationTime") = world ? Field<float>(m, *world, u"TimeSeconds") : 0.0f;
@@ -775,11 +805,15 @@ namespace Native
         NameCollisionType(m, actor);
         if (Is(m, actor, u"SHGame.SHVolumetricActor")) // function 388, 82C50998
             PaintShaft(m, state, actor);
+        if (Is(m, actor, u"Engine.CameraActor")) // function 388, 8251CDE0
+            SetUpCamera(m, actor);
         if (newcomer)
             CountNewcomer(m, state, actor);
         if (begun) // 825FC958
         {
             BeforeAnyPlay(m, state, actor);
+            if (Is(m, actor, u"SHGame.SHPostAsyncTicker"))
+                BeginMeetings(m, state);
             if (newcomer)
                 PrepareNewcomer(m, state, actor);
             if (gone())
@@ -824,6 +858,25 @@ namespace Native
 
     bool PlaceActor(ScriptMachine& m, EngineState& state, ScriptObject& actor, const Vector& to) { return PutActor(m, state, actor, to, false, false); }
 
+    void TakeTime(ScriptMachine& m, EngineState& state, ScriptObject& actor, bool to)
+    {
+        if (bool& now = Field<bool>(m, actor, u"bTickIsDisabled"); now != to && !Field<bool>(m, actor, u"bDeleteMe") && !Field<bool>(m, actor, u"bStatic"))
+        {
+            const auto level = std::find_if(state.levels.begin(), state.levels.end(), [&](const Level& l) { return l.object == Field<ScriptObject*>(m, actor, u"Outer"); });
+            if (level == state.levels.end())
+                throw NotWritten("the time of an actor that is in no level");
+            // One without time stays in the list of the others until the next tick finds it there.
+            if (to)
+                level->without_tick.push_back(&actor);
+            else if (std::erase(level->without_tick, &actor) == 0)
+            {
+                level->with_tick.push_back(&actor);
+                Field<bool>(m, actor, u"bTicked") = !state.ticked;
+            }
+            now = to;
+        }
+    }
+
     void RegisterMoves(ScriptMachine& machine, EngineState& state)
     {
         machine.Register(u"Engine.Actor.SetLocation", [&state](NativeCall& call) { call.Return(PutActor(call.machine, state, *call.self, call.Get<Vector>(0), false, false)); }); // 825AB798
@@ -844,26 +897,7 @@ namespace Native
             call.Return(cls ? MakeActor(m, state, cls, call.Get<ScriptObject*>(1), call.Get<ScriptName>(2), at, turned, call.Get<ScriptObject*>(5), call.Get<bool>(6), Field<ScriptObject*>(m, self, u"Instigator"))
                             : static_cast<ScriptObject*>(nullptr));
         });
-        machine.Register(u"Engine.Actor.SetTickIsDisabled", [&state](NativeCall& call) { // 825AD790, 824A7A98
-            ScriptMachine& m = call.machine;
-            ScriptObject& actor = *call.self;
-            const bool to = call.Get<bool>(0);
-            if (bool& now = Field<bool>(m, actor, u"bTickIsDisabled"); now != to && !Field<bool>(m, actor, u"bDeleteMe") && !Field<bool>(m, actor, u"bStatic"))
-            {
-                const auto level = std::find_if(state.levels.begin(), state.levels.end(), [&](const Level& l) { return l.object == Field<ScriptObject*>(m, actor, u"Outer"); });
-                if (level == state.levels.end())
-                    throw NotWritten("the time of an actor that is in no level");
-                // One without time stays in the list of the others until the next tick finds it there.
-                if (to)
-                    level->without_tick.push_back(&actor);
-                else if (std::erase(level->without_tick, &actor) == 0)
-                {
-                    level->with_tick.push_back(&actor);
-                    Field<bool>(m, actor, u"bTicked") = !state.ticked;
-                }
-                now = to;
-            }
-        });
+        machine.Register(u"Engine.Actor.SetTickIsDisabled", [&state](NativeCall& call) { TakeTime(call.machine, state, *call.self, call.Get<bool>(0)); }); // 825AD790
         machine.Register(u"Engine.Actor.Destroy", [&state](NativeCall& call) { call.Return(RemoveActor(call.machine, state, *call.self)); });                                        // 826C0B40
     }
 }

@@ -12,6 +12,15 @@
             return text;
         }
 
+        Native::MapAddress GuestAddress(uint32_t at)
+        {
+            Native::MapAddress a;
+            a.protocol = GuestText(at), a.host = GuestText(at + 12), a.port = int32_t(Read32(at + 24)), a.map = GuestText(at + 28), a.portal = GuestText(at + 52), a.valid = Read32(at + 64) != 0;
+            for (uint32_t i = 0; i < Read32(at + 44); i++)
+                a.options.push_back(GuestText(Read32(at + 40) + 12 * i));
+            return a;
+        }
+
         void RunAddresses(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
             constexpr uint32_t kRead = 0x8275CF48, kWrite = 0x8275DC58, kOption = 0x8275E410, kAdd = 0x8275DFA8, kSize = 68;
@@ -24,13 +33,7 @@
                     GuestMemory::Write16(at + 2 * k, k < s.size() ? uint16_t(s[k]) : uint16_t(0));
                 return at;
             };
-            const auto there = [&](uint32_t at) {
-                Native::MapAddress a;
-                a.protocol = GuestText(at), a.host = GuestText(at + 12), a.port = int32_t(Read32(at + 24)), a.map = GuestText(at + 28), a.portal = GuestText(at + 52), a.valid = Read32(at + 64) != 0;
-                for (uint32_t i = 0; i < Read32(at + 44); i++)
-                    a.options.push_back(GuestText(Read32(at + 40) + 12 * i));
-                return a;
-            };
+            const auto there = [&](uint32_t at) { return GuestAddress(at); };
             for (uint32_t round = g_from; round < g_from + m_rounds * 200; round++)
             {
                 g_running = kTitle, g_arena = kArena;

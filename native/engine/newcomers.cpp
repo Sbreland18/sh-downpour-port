@@ -393,7 +393,7 @@ namespace Native
     bool MayAppear(ScriptMachine& m, ScriptObject& like)
     {
         if (Is(m, like, u"Engine.Controller"))
-            return Is(m, like, u"SHGame.SHAIController");
+            return Is(m, like, u"SHGame.SHAIController") || Is(m, like, u"SHGame.SHPlayerController"); // their functions 388, 484, 488 and 592 are the same
         // Another that function 488 makes something for: 82C27438, for a miner that things fall from
         return Is(m, like, u"SHGame.SHPawn") && !(Is(m, like, u"SHGame.SHPawnMinerBase") && Field<ScriptObject*>(m, like, u"m_DebrisTemplate"));
     }

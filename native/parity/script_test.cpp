@@ -412,6 +412,84 @@ namespace
         VirtualProtect(from, 12, before, &before);
     }
 }
+// Or somebody is, and the settings will come
+static bool g_console_answers = false;
+extern "C" void __imp__sub_83000EA0(PPCContext& ctx, uint8_t* base);
+extern "C" void __imp__sub_82D3B0D8(PPCContext& ctx, uint8_t* base);
+static bool g_nobody_there = false; // or nobody at all is there: neither a state nor a name nor a number
+PPC_FUNC(sub_83000EA0)
+{
+    if (g_nobody_there)
+    {
+        ctx.r3.u64 = 1317;
+        return;
+    }
+    if (!g_console_answers)
+        return __imp__sub_83000EA0(ctx, base);
+    if (ctx.r3.u32 != 0) // only the first player is there
+    {
+        ctx.r3.u64 = 1317;
+        return;
+    }
+    std::memset(base + ctx.r5.u32, 0, 40);
+    PPC_STORE_U32(ctx.r5.u32 + 4, 1);
+    ctx.r3.u64 = 0;
+}
+extern "C" void __imp__sub_83000850(PPCContext& ctx, uint8_t* base);
+extern "C" void __imp__sub_83000858(PPCContext& ctx, uint8_t* base);
+extern "C" void __imp__sub_83000BB8(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_83000850)
+{
+    if (!g_nobody_there)
+        return __imp__sub_83000850(ctx, base);
+    ctx.r3.u64 = 1317;
+}
+PPC_FUNC(sub_83000858)
+{
+    if (!g_nobody_there)
+        return __imp__sub_83000858(ctx, base);
+    ctx.r3.u64 = 0;
+}
+PPC_FUNC(sub_83000BB8)
+{
+    if (!g_nobody_there)
+        return __imp__sub_83000BB8(ctx, base);
+    ctx.r3.u64 = 1317;
+}
+PPC_FUNC(sub_82D3B0D8) // reads settings
+{
+    if (!g_console_answers)
+        return __imp__sub_82D3B0D8(ctx, base);
+    ctx.r3.u64 = 997;
+}
+static std::vector<std::u16string> g_packages_asked; // since the last run
+PPC_FUNC(sub_82316DD8) // asks for a package that comes later; here nobody brings it
+{
+    (void)base;
+    std::u16string name;
+    for (uint32_t at = PPC_LOAD_U32(ctx.r3.u32); GuestMemory::Read16(at); at += 2)
+        name += char16_t(GuestMemory::Read16(at));
+    g_packages_asked.push_back(name);
+}
+PPC_FUNC(sub_829DAA40) // whose number the platform gives: the first player's, although nobody is signed in for settings
+{
+    if (ctx.r3.u32 != 0 || ctx.r4.u32 == 0 || g_nobody_there)
+    {
+        ctx.r3.u64 = 1317; // 829DAA94: li r3,1317
+        return;
+    }
+    PPC_STORE_U64(ctx.r4.u32, 0xB13EBABEBABEBABEull);
+    ctx.r3.u64 = 0;
+}
+// A new camera is asked for its picture before it knows any way to look (Camera.InitializeFor: UpdateCamera comes before InitCameraModes). Then the
+// original takes what lies on its stack for the picture; it is empty here, as it is natively. 82B47788: lwz r10,1128(r3) / cmpwi cr6,r10,0
+extern "C" void __imp__sub_82B47788(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_82B47788)
+{
+    if (PPC_LOAD_U32(ctx.r3.u32 + 1128) == 0)
+        std::memset(base + ctx.r4.u32, 0, 28);
+    __imp__sub_82B47788(ctx, base);
+}
 PPC_FUNC(sub_82C5DCE0) { (void)base; ctx.r3.u64 = g_room; }
 PPC_FUNC(sub_82C65070) // a text in place of 8230E650's
 {
@@ -845,6 +923,7 @@ namespace
                 m_about_states = name.starts_with("Core.Object.") && (name.ends_with("State") || name.ends_with("able"));
                 functions++;
                 g_running = name;
+                g_console_answers = name == "OnlineSubsystemLive.OnlineSubsystemLive.ReadProfileSettings"; // the native side knows the first player too
                 m_shown = 0;
                 uint32_t good = 0, bad = 0;
                 std::string why;
@@ -936,6 +1015,8 @@ namespace
                 RunAddresses(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "world-ends") && mine())
                 RunWorldEnds(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "world-begins") && mine())
+                RunWorldBegins(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "streaming") && mine())
                 RunStreaming(functions, compared, untested, wrong, runs, abandoned, missing);
             if (m_only.empty() || m_only == "world-frames")
@@ -1100,6 +1181,13 @@ namespace
                 if (std::holds_alternative<Native::ClassDefinition>(d.what))
                     if (const auto it = m_guest_objects.find(Folded(m_program.Path(id))); it != m_guest_objects.end())
                         m_world.LastNumber(id) = m_last_numbers[id] = int32_t(Read32(it->second + 208));
+            // What shakes the controller has a class that no package has
+            const Native::DefinitionId shakes = m_program.Find(u"Engine.ForceFeedbackManager");
+            if (const auto real = m_guest_objects.find(u"xedrv.xnaforcefeedbackmanager"); real != m_guest_objects.end() && shakes)
+            {
+                m_to_native[real->second] = m_world.Refer(shakes.package, shakes.object);
+                m_world.LastNumber(shakes) = m_last_numbers[shakes] = int32_t(Read32(real->second + 208));
+            }
             size_t failures = 0;
             // Everything of a class with script gets its variables: what the packages store, and what the running game made.
             for (uint32_t i = 0; i < count; i++)
@@ -1160,6 +1248,16 @@ namespace
                 if (!is_default)
                     for (const Native::ObjectType* t = native->type; t; t = t->parent)
                         m_live[t->id].push_back(native);
+            }
+            // Its usual object stands for the engine's, from which the game's differs in nothing that scripts see. Only now: the values above are the engine's.
+            if (const auto usual = m_guest_objects.find(u"xedrv.default__xnaforcefeedbackmanager"), real = m_guest_objects.find(u"xedrv.xnaforcefeedbackmanager");
+                usual != m_guest_objects.end() && real != m_guest_objects.end() && shakes)
+            {
+                ScriptObject *const twin = m_to_native[usual->second], *const engines = m_machine.DefaultObject(m_to_native[real->second]);
+                m_to_native[usual->second] = engines;
+                for (ScriptObject* o : m_defaults)
+                    if (ScriptObject*& like = Native::Field<ScriptObject*>(m_machine, *o, u"ObjectArchetype"); twin && like == twin)
+                        like = engines;
             }
             for (ScriptObject* o : m_defaults)
                 Remember(*o);
@@ -2404,6 +2502,19 @@ namespace
             return std::equal(a.begin(), a.end(), b.begin(), b.end(),
                               [](const Native::Level& x, const Native::Level& y) { return x.actors == y.actors && x.with_tick == y.with_tick && x.without_tick == y.without_tick; });
         }
+        static std::string ActorsDifference(const std::vector<Native::Level>& a, const std::vector<Native::Level>& b)
+        {
+            for (size_t i = 0; i < std::min(a.size(), b.size()); i++)
+                for (const auto list : { &Native::Level::actors, &Native::Level::with_tick, &Native::Level::without_tick })
+                {
+                    const auto &x = a[i].*list, &y = b[i].*list;
+                    const auto name = [](const auto& from, size_t k) { return k >= from.size() ? std::string("the end") : from[k] ? Plain(from[k]->path) : std::string("nobody"); };
+                    for (size_t k = 0; k < std::max(x.size(), y.size()); k++)
+                        if (k >= x.size() || k >= y.size() || x[k] != y[k])
+                            return ": level " + std::to_string(i) + (list == &Native::Level::actors ? "" : list == &Native::Level::with_tick ? ", with turns" : ", without turns") + ", place " + std::to_string(k) + ": original " + name(x, k) + ", native " + name(y, k);
+                }
+            return "";
+        }
         // Which component sits where in the original's tree. A cube (16 bytes) has a list and, at 12, eight smaller ones. 82677FF8
         Native::CollisionTree::Layout LayoutFrom(uint32_t cube)
         {
@@ -2874,6 +2985,8 @@ namespace
             if (Acts())
                 std::erase_if(g_new_objects, [&](uint32_t o) { return Plain(GuestPath(Read32(o + 52))) == "SHGame.SHInteractionExecDesc"; });
             std::erase_if(g_new_objects, [&](uint32_t o) { return m_by_address.contains(o) || Plain(GuestPath(Read32(o + 52))) == "Core.Package"; });
+            // One that is only made for reading its settings, 82A465F8
+            std::erase_if(g_new_objects, [&](uint32_t o) { return Plain(GuestPath(Read32(o + 52))) == "Engine.UIInputConfiguration"; });
             // The library that shows films keeps the pictures that it makes for one in a list of its own (GFxEngine.GCReferences).
             if (const ScriptObject* const library = m_world.Find(u"Transient.GFxEngine_0"); library && m_to_guest.contains(library))
                 for (uint32_t list = m_to_guest.at(library) + 60, i = 0; i < Read32(list + 4); i++)
@@ -2883,7 +2996,7 @@ namespace
             for (const ScriptObject& o : m_world.Made())
                 made.push_back(const_cast<ScriptObject*>(&o));
             for (size_t i = 0; i < made.size() && i < g_new_objects.size(); i++)
-                if (const std::string theirs = Plain(GuestPath(Read32(g_new_objects[i] + 52))), own = Plain(m_program.Path(made[i]->type->id)); made[i]->type && theirs != own)
+                if (const std::string kind = Plain(GuestPath(Read32(g_new_objects[i] + 52))), theirs = kind == "XeDrv.XnaForceFeedbackManager" ? "Engine.ForceFeedbackManager" : kind, own = Plain(m_program.Path(made[i]->type->id)); made[i]->type && theirs != own)
                 {
                     if (m_list)
                         for (size_t k = 0; k < made.size() || k < g_new_objects.size(); k++)
@@ -2894,6 +3007,8 @@ namespace
             {
                 m_to_native[g_new_objects[i]] = made[i];
                 m_to_guest[made[i]] = g_new_objects[i];
+                if (made[i]->path.find(u".ForceFeedbackManager_") != std::u16string::npos)
+                    Native::Field<ScriptName>(m_machine, *made[i], u"Name").index = m_world.Names().Index(u"XnaForceFeedbackManager");
             }
             return made.size() == g_new_objects.size() ? "" : "original " + std::to_string(g_new_objects.size()) + ", native " + std::to_string(made.size());
         }
@@ -3470,7 +3585,10 @@ namespace
                 else
                     PutInOriginal(puts);
                 const uint32_t failed = pushed ? CallOriginal(self, push, push_outer, push_code, result_at) : 0;
-                return failed ? failed : CallOriginal(self, f, outer, code, result_at);
+                const uint32_t ended = failed ? failed : CallOriginal(self, f, outer, code, result_at);
+                if (g_console_answers) // what is under way has no form of its own in scripts
+                    Write32(m_to_guest.at(&self) + 808, 0);
+                return ended;
             };
             const auto results = [&](const Check& check, const Differ& differ) {
                 if (is_map)
@@ -6856,6 +6974,7 @@ namespace
 #include "streaming_parity.inl"
 #include "level_files_parity.inl"
 #include "world_loading_parity.inl"
+#include "world_begins_parity.inl"
 #include "mind_parity.inl"
 
         // Light environments worked out anew, as time passes, and out of the world and in again, with what they are told made up; and lights that leave and enter.
@@ -15202,11 +15321,12 @@ namespace
                 if (Read32(bits + i / 32 * 4) >> i % 32 & 1)
                     each(Read32(map) + size * i);
         }
-        Native::PlayerKeys PlayerKeysThere(ScriptObject& input)
+        Native::PlayerKeys PlayerKeysThere(ScriptObject& input) { return PlayerKeysThere(m_to_guest.at(&input)); }
+        Native::PlayerKeys PlayerKeysThere(uint32_t at)
         {
             constexpr uint32_t kCross = 0x83741AB8;
             const auto number = [](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
-            const uint32_t at = m_to_guest.at(&input), aliases = Read32(at + 396);
+            const uint32_t aliases = Read32(at + 396);
             Native::PlayerKeys keys;
             EachPair(at + 416, 32, [&](uint32_t e) { keys.down[NameFrom(e)] = { number(e + 16), GuestMemory::Base()[e + 20] }; }); // with the key once more
             EachPair(at + 596, 20, [&](uint32_t e) { keys.sticks[NameFrom(e)] = number(e + 8); });
@@ -15233,6 +15353,13 @@ namespace
                 parts.push_back(std::format("down {} {} {}", name(key), d.since, d.state));
             for (const auto& [key, amount] : keys.sticks)
                 parts.push_back(std::format("stick {} {}", name(key), amount));
+            for (const auto& [axis, d] : keys.directions)
+                parts.push_back(std::format("axis {} is {} and {}", name(axis), name(d.as[0]), name(d.as[1])));
+            for (const auto& [alias, text] : keys.commands)
+                parts.push_back(std::format("command {}: {}", name(alias), Plain(text)));
+            for (size_t i = 0; i < keys.names.size(); i++)
+                for (const auto& [key, alias] : keys.names[i])
+                    parts.push_back(std::format("{} is {} in set {}", name(key), name(alias), i));
             for (const auto& [alias, h] : keys.heard)
                 parts.push_back(std::format("heard {} of set {} {} {}", name(alias.second), alias.first, h.event, h.time));
             std::ranges::sort(parts);
@@ -15375,6 +15502,7 @@ namespace
             m_engine.near_plane = std::bit_cast<float>(Read32(kNearPlane));
             m_engine.lamp_flicker = m_engine.flame_flicker = {}, m_engine.lamp_turn = {}, m_engine.lamp_was_on = false; // as in the memory files
             m_engine.console_menu_open = Read32(0x837ABC5C) != 0;
+            m_engine.next_player = int32_t(Read32(0x8374561C)); // -31884:22044
             m_engine.drawn_before_interface = DrawnBeforeInterface(), m_engine.drawn_in_view = DrawnBeforeInterface(32);
             m_engine.socket_effects.clear();
             for (const ScriptObject* const holder : SocketHolders())
@@ -15557,6 +15685,26 @@ namespace
                                                       u"OurGameAnim.AnimSkelMeshComponent.SupportedActions", u"OurGameAnim.AnimSkelMeshComponent.IgnoredActions" }) // natively found when they are needed
                             if (name && path == name)
                                 return;
+                        // Copied settings have copies of their texts, each at a place of its own.
+                        if (path == u"Engine.OnlinePlayerStorage.ProfileSettings")
+                        {
+                            constexpr uint32_t kSize = 24, kType = 8, kText = 4;
+                            const Native::ScriptArray& own = Native::Field<Native::ScriptArray>(m_machine, *o, u"ProfileSettings");
+                            const uint32_t theirs = m_to_guest.at(o) + Guest(v).offset;
+                            for (uint32_t i = 0; i < Read32(theirs + 4) && i < uint32_t(own.count); i++)
+                            {
+                                const uint32_t data = Read32(theirs) + kSize * i + kType, text = Read32(data + 8);
+                                const Native::Members here = Native::InList(m_machine, *o, u"ProfileSettings", own, int32_t(i)).Inside(u"ProfileSetting").Inside(u"Data");
+                                uint32_t at = uint32_t(here.Inside(u"Value2").Get<int32_t>(u"Dummy"));
+                                if (GuestMemory::Base()[data] != kText || here.Get<uint8_t>(u"Type") != kText || !text || !at || text == at)
+                                    continue;
+                                uint32_t k = 0;
+                                while (GuestMemory::Read16(at + k) == GuestMemory::Read16(text + k) && GuestMemory::Read16(at + k) != 0)
+                                    k += 2;
+                                if (GuestMemory::Read16(at + k) == GuestMemory::Read16(text + k))
+                                    here.Inside(u"Value2").Get<int32_t>(u"Dummy") = int32_t(text);
+                            }
+                        }
                         // Which triangles a mark covers is the renderer's matter. The original only counts those on which it finds one.
                         if (path == u"Engine.PrimitiveComponent.DecalList" || path == u"Engine.PrimitiveComponent.DecalsToReattach" || path == u"Engine.DecalComponent.ReleaseResourcesFence")
                             return;
@@ -15719,8 +15867,8 @@ namespace
                     if (const std::string what = SettingsDifference(); !what.empty())
                         differ_at("settings: " + what);
                 }
-                if (!SameActors(LevelsFrom(), m_engine.levels))
-                    differ_at("the levels' lists of actors");
+                if (const auto levels = LevelsFrom(); !SameActors(levels, m_engine.levels))
+                    differ_at("the levels' lists of actors" + ActorsDifference(levels, m_engine.levels));
                 for (const auto& [at, list] : { std::pair(376, &m_engine.spare_bodies), std::pair(388, &m_engine.spare_joints) })
                     if (SparesFrom(uint32_t(at)) != *list)
                         differ("spare instances", std::to_string(SparesFrom(uint32_t(at)).size()), std::to_string(list->size()));

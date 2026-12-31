@@ -425,8 +425,30 @@ namespace Native
     ScriptObject* BuildMind(ScriptMachine& m, EngineState& state, ScriptObject& person)
     {
         ScriptObject* const plan = m.Use(Field<ScriptObject*>(m, person, u"m_BrainTemplate"));
-        ScriptObject* const root = plan ? Field<ScriptObject*>(m, *plan, u"m_EditorSpecificData") : nullptr;
+        return plan ? BuildPlan(m, state, *plan) : nullptr;
+    }
+
+    ScriptObject* BuildPlan(ScriptMachine& m, EngineState& state, ScriptObject& plan)
+    {
+        ScriptObject* const root = Field<ScriptObject*>(m, plan, u"m_EditorSpecificData");
         return root ? As(m, Builder(m, state).Build(root, {}), u"OurGameAI.AIBrainWrapper") : nullptr;
+    }
+
+    void InitMind(ScriptMachine& m, ScriptObject& mind, ScriptObject* bridge)
+    {
+        Field<ScriptObject*>(m, mind, u"m_Bridge") = bridge;
+        ScriptObject &brain = Needed(m, mind, u"m_Brain"), &services = Needed(m, mind, u"m_Services");
+        Field<ScriptObject*>(m, brain, u"m_ServiceLayer") = &services;
+        JoinMind(m, services, &mind);
+        JoinMind(m, brain, &mind);
+        Field<uint8_t>(m, mind, u"m_Status") = kBegins;
+    }
+
+    void StartMind(ScriptMachine& m, EngineState& state, ScriptObject& mind)
+    {
+        Field<uint8_t>(m, mind, u"m_Status") = kGoesOn;
+        for (const char16_t* part : { u"m_Services", u"m_Brain" })
+            ReplaceSettings(m, Needed(m, mind, part)), BeginThought(m, state, Needed(m, mind, part));
     }
 
     bool IsComplete(ScriptMachine& m, ScriptObject& part)
@@ -650,7 +672,8 @@ namespace Native
         }
         else if (just({ u"OurGameAI.AITacticalLayerSimple" })) // 82A79F90
             goes_on(), begin(Needed(m, part, u"m_MainBehaviour"));
-        else if (just({ u"OurGameAI.AIActionLayerComplexMapping", u"OurGameAI.AIActionLayerSimpleMapping", u"SHGameAI.AIServiceScriptControl", u"SHGameAI.SHAIServiceDebug", u"SHGameAI.SHAIServiceMemory",
+        else if (just({ u"OurGameAI.AIActionLayerComplexMapping", u"OurGameAI.AIActionLayerSimpleMapping", u"SHGameAI.AIServiceScriptControl", u"SHGameAI.SHAIGlobalServiceMemory", u"SHGameAI.SHAIGlobalServiceAttackerSelection",
+                     u"SHGameAI.SHAIGlobalServiceNavigation", u"SHGameAI.SHAIGlobalServiceSpaceDivision", u"SHGameAI.SHAIServiceDebug", u"SHGameAI.SHAIServiceMemory",
                      u"SHGameAI.SHAIServiceInput", u"SHGameAI.SHAIServiceCollectLocalInformation", u"SHGameAI.SHAIServiceExternalCommunication" })) // 82A776D8
             goes_on();
         else if (just({ u"SHGameAI.SHAIServiceNavigation" }))
@@ -727,7 +750,10 @@ namespace Native
     void RegisterMinds(ScriptMachine& machine, EngineState& state)
     {
         // Such as 82A6C4C0, 82A6FCA8 and 82A707B8: a new thought holds no command, whatever its pattern holds.
-        machine.construct = [&m = machine, thought = machine.Program().Find(u"OurGameAI.AIBase"), place = machine.Program().Find(u"OurGameAI.AIUtilities.TAICommand")](ScriptObject& made) {
+        // 82696C40: whatever listens to keys has states from the start.
+        machine.construct = [&m = machine, listens = machine.Program().Find(u"Engine.Interaction"), thought = machine.Program().Find(u"OurGameAI.AIBase"), place = machine.Program().Find(u"OurGameAI.AIUtilities.TAICommand")](ScriptObject& made) {
+            if (listens && m.Program().IsA(made.type->id, listens))
+                m.StartStates(made);
             if (!place || !thought || !m.Program().IsA(made.type->id, thought))
                 return;
             for (const ObjectType* type = made.type; type; type = type->parent)
@@ -757,27 +783,13 @@ namespace Native
                 Field<ScriptObject*>(m, *call.self, name) = nullptr;
         });
         machine.Register(u"SHGame.SHPawn.CreateBrainWrapperNative", [&state](NativeCall& call) { call.Return(BuildMind(call.machine, state, *call.self)); });
-        machine.Register(u"OurGameAI.AIBrainWrapper.Initialize", [](NativeCall& call) { // 82A75B48
-            ScriptMachine& m = call.machine;
-            ScriptObject& mind = *call.self;
-            Field<ScriptObject*>(m, mind, u"m_Bridge") = call.Get<ScriptObject*>(0);
-            ScriptObject &brain = Needed(m, mind, u"m_Brain"), &services = Needed(m, mind, u"m_Services");
-            Field<ScriptObject*>(m, brain, u"m_ServiceLayer") = &services;
-            JoinMind(m, services, &mind);
-            JoinMind(m, brain, &mind);
-            Field<uint8_t>(m, mind, u"m_Status") = kBegins;
-        });
+        machine.Register(u"OurGameAI.AIBrainWrapper.Initialize", [](NativeCall& call) { InitMind(call.machine, *call.self, call.Get<ScriptObject*>(0)); });
         machine.Register(u"OurGameAI.AIBrainWrapper.Process", [&state](NativeCall& call) { // 824594F8, function 328
             if (Is(call.machine, *call.self, u"SHGameAI.SHAIManager"))
                 Think(call.machine, state, *call.self);
             else
                 TickMind(call.machine, state, *call.self);
         });
-        machine.Register(u"OurGameAI.AIBrainWrapper.Activate", [&state](NativeCall& call) { // 82A75C48
-            ScriptMachine& m = call.machine;
-            Field<uint8_t>(m, *call.self, u"m_Status") = kGoesOn;
-            for (const char16_t* part : { u"m_Services", u"m_Brain" })
-                ReplaceSettings(m, Needed(m, *call.self, part)), BeginThought(m, state, Needed(m, *call.self, part));
-        });
+        machine.Register(u"OurGameAI.AIBrainWrapper.Activate", [&state](NativeCall& call) { StartMind(call.machine, state, *call.self); });
     }
 }

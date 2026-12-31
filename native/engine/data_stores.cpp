@@ -1,10 +1,14 @@
 #include "data_stores.h"
 
 #include "sequences.h"
+#include "text.h"
 
 #include <algorithm>
 #include <optional>
 #include <span>
+#include <string>
+#include <variant>
+#include <vector>
 
 namespace Native
 {
@@ -117,8 +121,93 @@ namespace Native
         return true;
     }
 
+    namespace
+    {
+        enum FieldType : uint8_t { kValue = 0, kProvider = 1, kRange = 2, kNetId = 3, kList = 4, kProviders = 5 }; // Engine.UIRoot.EUIDataProviderFieldType
+
+        // The variables of what a provider tells about which the interface may show, 827D2408
+        std::vector<const ObjectVariable*> Shown(const ScriptObject& source)
+        {
+            constexpr uint64_t kDataBinding = 0x40000000;
+            std::vector<const ObjectVariable*> all;
+            for (const ObjectType* type = source.type; type; type = type->parent)
+                for (const ObjectVariable& v : type->variables)
+                    if (v.flags & kDataBinding)
+                        all.push_back(&v);
+            return all;
+        }
+
+        FieldType TypeOfStructure(ScriptMachine& m, const ObjectVariable& v)
+        {
+            for (const ObjectType* type = v.structure; type; type = type->parent)
+                if (const std::u16string name = m.Program().Path(type->id); name == u"Engine.UIRoot.UIRangeData")
+                    return kRange;
+                else if (name == u"Engine.OnlineSubsystem.UniqueNetId")
+                    return kNetId;
+            return kValue;
+        }
+
+        // Function 336, 827D22C8: whether it is one that the provider can write as a text
+        bool IsPlain(ScriptMachine& m, ScriptObject& provider, const ObjectVariable& v)
+        {
+            static constexpr const char16_t* kKinds[] = { u"Byte", u"Int", u"Bool", u"Float", u"Object", u"Component", u"Class", u"Interface", u"Name", u"Str", u"Array", u"Map", u"Struct", u"Delegate" };
+            const std::u16string kind = kKinds[size_t(v.type)] + std::u16string(u"Property");
+            const ScriptArray& left_out = Field<ScriptArray>(m, provider, u"ComplexPropertyTypes");
+            if (std::ranges::none_of(In(left_out), [&](const ScriptObject* cls) { return cls && cls->path.ends_with(u'.' + kind); }))
+                return true;
+            if (v.type == VariableType::Structure)
+                if (const std::u16string name = m.Program().Path(v.structure->id); name.ends_with(u".UIRangeData") || name.ends_with(u".UniqueNetId"))
+                    return true;
+            if (Field<ScriptDelegate>(m, provider, u"__CanSupportComplexPropertyType__Delegate").function != ScriptName{})
+                throw NotWritten("somebody who says which variables the interface can show");
+            return false;
+        }
+
+        // 827C9AA0: what a field of a provider is, by its name
+        std::optional<FieldType> TypeOfField(ScriptMachine& m, ScriptObject& provider, const std::u16string& field)
+        {
+            if (!Is(m, provider, u"Engine.UIDynamicDataProvider"))
+                throw NotWritten("the fields of other providers for the interface");
+            const std::u16string name = field.substr(0, field.find(u';')); // function 284, 827C9DC0: without a place in a list
+            const auto look = [&](ScriptObject& from, bool lists) -> std::optional<FieldType> {
+                ScriptObject* const source = m.Use(Field<ScriptObject*>(m, from, u"DataSource"));
+                if (!source)
+                    return {};
+                for (const ObjectVariable* const v : Shown(*source))
+                {
+                    if (Folded(m.World().Names().Text(v->name)) != Folded(name) || (!lists && !IsPlain(m, from, *v)))
+                        continue;
+                    if (!lists) // 827D6248
+                        return v->type == VariableType::Array ? kList : v->type == VariableType::Structure ? TypeOfStructure(m, *v) : kValue;
+                    // 827D65A0
+                    const bool many = v->count > 1 || v->type == VariableType::Array;
+                    const ObjectVariable& one = v->count <= 1 && v->type == VariableType::Array ? *v->element : *v;
+                    if (one.type == VariableType::Object || one.type == VariableType::Component || one.type == VariableType::Class)
+                    {
+                        const auto* const d = std::get_if<VariableDefinition>(&m.Program().Get(one.id).what);
+                        const DefinitionId cls = d ? m.Program().Resolve(one.id.package, d->detail) : DefinitionId{};
+                        return !cls || !m.Program().IsA(cls, m.Program().Find(u"Engine.UIDataProvider")) ? kValue : many ? kProviders : kProvider;
+                    }
+                    return many ? kList : one.type == VariableType::Structure ? TypeOfStructure(m, one) : kValue;
+                }
+                return {};
+            };
+            // Function 304, 827D8638: the player's own provider tells what is told about any player
+            ScriptObject* const of_player = Is(m, provider, u"Engine.PlayerOwnerDataProvider") ? m.Use(Field<ScriptObject*>(m, provider, u"PlayerData")) : nullptr;
+            if (const std::optional<FieldType> plain = look(of_player ? *of_player : provider, false))
+                return plain;
+            return look(provider, true);
+        }
+    }
+
     void RegisterDataStores(ScriptMachine& machine)
     {
+        machine.Register(u"Engine.UIDataProvider.GetProviderFieldType", [](NativeCall& call) { // 82536A58
+            const std::optional<FieldType> is = TypeOfField(call.machine, *call.self, call.Get<std::u16string>(0));
+            if (is)
+                call.Get<uint8_t>(1) = *is;
+            call.Return(is.has_value());
+        });
         const auto client = [&](const char16_t* name, auto body) { machine.Register(std::u16string(u"Engine.DataStoreClient.") + name, body); };
         client(u"FindDataStore", [](NativeCall& call) { call.Return(FindDataStore(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<ScriptObject*>(1))); });     // 82535578
         client(u"RegisterDataStore", [](NativeCall& call) { call.Return(AddDataStore(call.machine, *call.self, call.Get<ScriptObject*>(0), call.Get<ScriptObject*>(1))); }); // 825356B0

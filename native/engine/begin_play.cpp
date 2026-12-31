@@ -7,6 +7,7 @@
 #include "components.h"
 #include "diary.h"
 #include "doors.h"
+#include "game_begins.h"
 #include "graded_sounds.h"
 #include "level_steps.h"
 #include "menu_water.h"
@@ -340,9 +341,13 @@ namespace Native
 
     void BeforePlay(ScriptMachine& m, EngineState& state, ScriptObject& actor)
     {
-        if (IsAny(m, actor, { u"SHGame.SHPostAsyncTicker", u"SHGame.SHPostUpdateTicker", u"Engine.GameInfo", u"GameFramework.GameCrowdAgent", u"SHGame.SHDecalManager", u"SHGame.SHPawn" }))
+        if (IsAny(m, actor, { u"GameFramework.GameCrowdAgent", u"SHGame.SHDecalManager", u"SHGame.SHPawn" }))
             throw NotWritten("a special actor of a level before play begins");
+        if (Is(m, actor, u"Engine.GameInfo"))
+            return BeforeGame(m, state, actor);
         BeforeAnyPlay(m, state, actor);
+        if (Is(m, actor, u"SHGame.SHPostAsyncTicker"))
+            BeginMeetings(m, state);
         if (Is(m, actor, u"SHGame.EntityBase")) // 82B2C150, 826C8B30
         {
             ScriptObject* const mark = Of(m, actor, u"m_MapComponent");
@@ -394,9 +399,11 @@ namespace Native
             Field<bool>(m, actor, u"bScriptInitialized") = true;
             return;
         }
-        if (IsAny(m, actor, { u"SHGame.SHSceneCapture2DActor", u"SHGame.SHTrigger", u"SHGame.PlaneVolumeFogActor", u"SHGame.SHSunActor", u"Engine.GameInfo", u"SHGame.SkeletalMeshSocketDataActor",
+        if (IsAny(m, actor, { u"SHGame.SHSceneCapture2DActor", u"SHGame.SHTrigger", u"SHGame.PlaneVolumeFogActor", u"SHGame.SHSunActor", u"SHGame.SkeletalMeshSocketDataActor",
                               u"Engine.Pawn", u"Engine.Controller", u"SHGame.SHMaterialModifyingVolume", u"SHGame.EmitterWeatherBase", u"Engine.Pylon" }))
             throw NotWritten("a special actor of a level when play begins");
+        if (Is(m, actor, u"Engine.GameInfo"))
+            return BeginGame(m, state, actor);
         BeginAnyPlay(m, state, actor);
         const auto is = [&](const char16_t* cls) { return Is(m, actor, cls); };
         if (is(u"SHGame.EntityBase")) // 82B2C188

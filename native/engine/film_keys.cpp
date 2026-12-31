@@ -81,10 +81,7 @@ namespace Native
             all.usual_keys = UsualKeys(m);
             if (all.keys.empty())
                 ReadFilmKeys(m, state, {});
-            if (const SettingsSection* const sticks = Section(m, u"Input", u"Engine.UIInputConfiguration"))
-                for (const std::u16string* const one : sticks->List(u"AxisEmulationDefinitions"))
-                    if (const std::u16string axis = ValueIn(*one, u"AxisInputKey"); !axis.empty())
-                        all.sticks[m.NameFrom(axis)] = { { m.NameFrom(ValueIn(*one, u"InputKeyToEmulate[0]")), m.NameFrom(ValueIn(*one, u"InputKeyToEmulate[1]")) }, Folded(ValueIn(*one, u"bEmulateButtonPress")) == u"true" };
+            all.sticks = SticksOfSettings(m);
             if (const SettingsSection* const times = Section(m, u"UI", u"Engine.UIInteraction"))
                 for (const auto& [name, to] : { std::pair{ u"AxisRepeatDelay", &all.again_after }, { u"AxisRepeatDelayFirst", &all.first_again }, { u"AxisRepeatDelayNext", &all.next_again }, { u"UIJoystickDeadZone", &all.stick_edge } })
                     if (const std::u16string* const text = times->Find(name))
@@ -190,6 +187,16 @@ namespace Native
                         return true;
             return false;
         }
+    }
+
+    std::map<ScriptName, InterfaceFilms::Stick> SticksOfSettings(ScriptMachine& m)
+    {
+        std::map<ScriptName, InterfaceFilms::Stick> all;
+        if (const SettingsSection* const sticks = Section(m, u"Input", u"Engine.UIInputConfiguration"))
+            for (const std::u16string* const one : sticks->List(u"AxisEmulationDefinitions"))
+                if (const std::u16string axis = ValueIn(*one, u"AxisInputKey"); !axis.empty())
+                    all[m.NameFrom(axis)] = { { m.NameFrom(ValueIn(*one, u"InputKeyToEmulate[0]")), m.NameFrom(ValueIn(*one, u"InputKeyToEmulate[1]")) }, Folded(ValueIn(*one, u"bEmulateButtonPress")) == u"true" };
+        return all;
     }
 
     void ReadFilmKeys(ScriptMachine& m, EngineState& state, const std::u16string& map)

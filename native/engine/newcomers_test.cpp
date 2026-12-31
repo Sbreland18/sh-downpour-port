@@ -61,7 +61,7 @@ namespace
             yes(second, u"bDeleteMe") = yes(other, u"bDeleteMe") = true;
             WelcomeNewcomer(machine, p.state, second), WelcomeNewcomer(machine, p.state, other), WelcomeNewcomer(machine, p.state, make(u"Engine.Actor"));
             Expect(in(*p.info, u"PawnList") == &someone && in(*p.info, u"ControllerList") == &first, "nor who is gone already");
-            Expect(MayAppear(machine, first) && MayAppear(machine, someone) && MayAppear(machine, make(u"SHGame.SHPlayerPawn")) && MayAppear(machine, make(u"SHGame.SHPawnCharlesBase")) && !MayAppear(machine, make(u"SHGame.SHPlayerController")) && !MayAppear(machine, make(u"Engine.Pawn")),
+            Expect(MayAppear(machine, first) && MayAppear(machine, someone) && MayAppear(machine, make(u"SHGame.SHPlayerPawn")) && MayAppear(machine, make(u"SHGame.SHPawnCharlesBase")) && MayAppear(machine, make(u"SHGame.SHPlayerController")) && !MayAppear(machine, make(u"Engine.Pawn")),
                    "monsters and bodies of players can appear, players themselves not yet");
             ScriptObject& miner = make(u"SHGame.SHPawnMinerBase");
             const bool bare = MayAppear(machine, miner);

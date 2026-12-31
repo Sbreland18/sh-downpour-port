@@ -1341,6 +1341,32 @@ namespace Native::Steps
                 Field<float>(m, film, u"TerminationTime") = Field<float>(m, *info, u"TimeSeconds");
         }
 
+        void AddGroup(ScriptMachine& m, EngineState& state, ScriptObject& film, const char16_t* cls, ScriptObject& definition, ScriptObject* actor)
+        {
+            ScriptObject* const made = m.MakeObject(m.Program().Find(cls), &film, {}, nullptr, kTransactional);
+            if (!made)
+                throw ScriptError("a film's group that cannot be made");
+            Append(m, film, u"GroupInst", made);
+            StartGroup(m, state, *made, definition, actor);
+        }
+
+        // 825D60D8: a film that plays already also counts for a player who comes
+        void AddPlayer(ScriptMachine& m, EngineState& state, ScriptObject& film, ScriptObject* player)
+        {
+            ScriptObject* const data = m.Use(Field<ScriptObject*>(m, film, u"InterpData"));
+            if (!player || !data || Field<ScriptArray>(m, film, u"GroupInst").count <= 0 || !state.playing)
+                return;
+            for (ScriptObject* const group : All(m, *data, u"InterpGroups"))
+            {
+                if (!group || !Is(m, *group, u"Engine.InterpGroupDirector"))
+                    continue;
+                const std::vector<ScriptObject*> there = All(m, film, u"GroupInst");
+                const bool known = std::ranges::any_of(there, [&](ScriptObject* one) { return Field<ScriptObject*>(m, *one, u"Group") == group && Field<ScriptObject*>(m, *one, u"GroupActor") == player; });
+                if (!known && IsFor(m, state, film, *player))
+                    AddGroup(m, state, film, u"Engine.InterpGroupInstDirector", *group, player);
+            }
+        }
+
         // 825D5828: the film's groups, and who they are about
         void Prepare(ScriptMachine& m, EngineState& state, ScriptObject& film)
         {
@@ -1354,13 +1380,7 @@ namespace Native::Steps
             ScriptObject* info = WorldInfo(state);
             if (ScriptObject* game = info ? Field<ScriptObject*>(m, *info, u"GRI") : nullptr)
                 gore = m.Ask(*game, u"ShouldShowGore");
-            const auto make = [&](const char16_t* cls, ScriptObject& definition, ScriptObject* actor) {
-                ScriptObject* made = m.MakeObject(m.Program().Find(cls), &film, {}, nullptr, kTransactional);
-                if (!made)
-                    throw ScriptError("a film's group that cannot be made");
-                Append(m, film, u"GroupInst", made);
-                StartGroup(m, state, *made, definition, actor);
-            };
+            const auto make = [&](const char16_t* cls, ScriptObject& definition, ScriptObject* actor) { AddGroup(m, state, film, cls, definition, actor); };
             for (ScriptObject* group : All(m, *data, u"InterpGroups"))
             {
                 if (!group)
@@ -1651,6 +1671,8 @@ namespace Native::Steps
         UpdateCopy(m, film);
     }
 
+    void AddPlayerToFilm(ScriptMachine& m, EngineState& state, ScriptObject& film, ScriptObject* player) { AddPlayer(m, state, film, player); }
+
     void ResumeFilm(ScriptMachine& m, EngineState& state, ScriptObject& film)
     {
         if (!Flag(m, film, u"bIsPlaying"))
@@ -1659,7 +1681,7 @@ namespace Native::Steps
         const ScriptArray& actors = Field<ScriptArray>(m, film, u"LatentActors");
         for (int32_t i = 0; i < actors.count; i++)
             if (ScriptObject* const actor = m.Use(Steps::At(actors, i)))
-                AppendNew(m, *actor, u"LatentActions", &film);
+                Append(m, *actor, u"LatentActions", &film); // also if it is there already, as when the world begins anew
         ShowElsewhere(m, state, film);
     }
 

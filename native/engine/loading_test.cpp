@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <bit>
 #include <cstdio>
 #include <deque>
 #include <functional>
@@ -71,6 +72,20 @@ namespace
         return m.Finish();
     }
 
+    std::vector<uint8_t> Online()
+    {
+        Maker m;
+        Builder build{ m };
+        Types t{ m, build, m.Import("Engine", "Object") };
+        Words words{ t, {} };
+        words.Structure("Cache", "one: Profile delegates: ReadDelegates WriteDelegates");
+        const int32_t service = m.Add("Class", "Service", 0);
+        std::vector<Member> kept{ { "ProfileCache", "StructProperty", 0, words.structures["Cache"], 0, 4 } };
+        m.PutName(m.Data(build.AddClass("Service", t.anything, kept, {}, 0, "None", service).defaults), "None");
+        With(m, build, words, "OnlineSubsystemLive", service, "", { { "ReadProfileSettings", "byte: User one: Settings", "flag: ReturnValue" }, { "Heard", "byte: User flag: Done", "" } });
+        return m.Finish();
+    }
+
     std::vector<uint8_t> Game()
     {
         Maker m;
@@ -100,11 +115,13 @@ namespace
         for (const char* part : { "DisplayGamma", "EyeSeparation" })
             settings.push_back({ keep(std::string("Get") + part), "", "real: ReturnValue" }), settings.push_back({ keep(std::string("Set") + part), "real: To", "" });
         settings.push_back({ "NotifyConfigChanged", "flag: Now", "" }), settings.push_back({ "CallConfigChangedDelegates", "", "" });
+        settings.push_back({ "OnProfileSettingsChanged", "one: Settings", "" }), settings.push_back({ "SetupOnProfileSettingsChangedDelegate", "text: Callback", "" });
+        words.Structure("Item", "flag: bUnlocked"), cls("Collectibles", 0, "list-Item: Items"), words.Structure("Prize", "flag: m_Unlocked"), cls("SHPickupsManager", 0, "list-Prize: m_UnlockableRecords flag: m_Unlocked");
         settings.push_back({ "AddConfigChangedDelegate", "one: Who name: How", "flag: ReturnValue" }), settings.push_back({ "RemoveConfigChangedDelegate", "one: Who name: How", "" });
-        With(m, build, words, "SHGameInfo", actor, "one: GameStats HUD WorldState BookCase byte: SHAdventureDifficulty SHGameDifficulty whole: TownTravel flag: bConfigChanged delegates: ConfigChangedDelegates", settings);
+        With(m, build, words, "SHGameInfo", actor, "one: GameStats HUD WorldState BookCase byte: SHAdventureDifficulty SHGameDifficulty whole: TownTravel flag: bConfigChanged delegates: ConfigChangedDelegates things: CleanRequesters", settings);
         words.Structure("SettingsData", "byte: Type whole: Value1 Value2"), words.Structure("SettingsProperty", "whole: PropertyId SettingsData: Data"), words.Structure("OnlineProfileSetting", "byte: Owner SettingsProperty: ProfileSetting");
         words.Structure("SettingsPropertyPropertyMetaData", "whole: Id name: Name byte: MappingType");
-        cls("Profile", 0, "byte: AsyncState whole: VersionNumber list-SettingsPropertyPropertyMetaData: ProfileMappings list-OnlineProfileSetting: ProfileSettings delegate: __NotifySettingValueUpdated__Delegate");
+        cls("Profile", 0, "byte: AsyncState whole: VersionNumber list-SettingsPropertyPropertyMetaData: ProfileMappings list-OnlineProfileSetting: ProfileSettings DefaultSettings wholes: ProfileSettingIds delegate: __OnSettingsChanged__Delegate __NotifySettingValueUpdated__Delegate");
         // Things, and what was saved about them
         const int32_t data = cls("SHGameSaveDataContainer", 0, "texts: RequiredPackages byte: LoadMode flag: AllowFind AllowCreate");
         cls("ThingData", data, "whole: Number text: Said"), loads("Thing", actor, "whole: Number one: World");
@@ -680,7 +697,87 @@ namespace
             Expect(list(*game, u"ConfigChangedDelegates").count == 2 && reinterpret_cast<const ScriptDelegate*>(list(*game, u"ConfigChangedDelegates").data)[1].object == engine, "until they don't want to any more");
         }
 
-        void Run() { Files(), Things(), Waiting(), Graphs(), Whole(), Levels(), Kinds(), Settings(); }
+        // The settings of a player are read, and the game takes what it needs of them
+        void Read()
+        {
+            ScriptObject &online = make(u"OnlineSubsystemLive.OnlineSubsystemLive"), &things = make(u"Collectibles"), &prizes = make(u"SHPickupsManager"), &other = make(u"Profile");
+            const auto set = [&](ScriptObject& o, const char16_t* where, int32_t which, uint8_t type, int32_t value) {
+                const Members one = more(of(o), where).Inside(u"ProfileSetting");
+                one.Get<int32_t>(u"PropertyId") = which, one.Inside(u"Data").Get<uint8_t>(u"Type") = type, one.Inside(u"Data").Get<int32_t>(u"Value1") = value;
+                more(of(o), u"ProfileMappings").Get<int32_t>(u"Id") = which;
+            };
+            for (int i = 0; i < 10; i++)
+                more(of(things), u"Items");
+            for (int i = 0; i < 3; i++)
+                more(of(prizes), u"m_UnlockableRecords");
+            clear(*profile, u"ProfileSettings"), clear(*profile, u"ProfileMappings");
+            for (const auto& [which, value] : { std::pair{ Setting::Subtitles, 0 }, { Setting::TimesStored, 1 }, { Setting::Collectibles, 0b10'0000'0101 }, { Setting::Weapons, 0b010 } })
+                set(*profile, u"ProfileSettings", int32_t(which), 1, value);
+            const auto changed = [&] { machine.Tell(*game, u"OnProfileSettingsChanged", profile); };
+            const auto subtitles = [&] { return PlayerSetting(machine, state, int32_t(Setting::Subtitles)); };
+            state.language = u"INT", state.gamma = 2, heard = 0, changed();
+            Expect(state.gamma == 2.0f && subtitles() == 0 && heard == 1, "settings have been read, and who wants to know hears of it");
+            state.subsystems.push_back(&things), state.pickups = &prizes, state.language = u"Deu", set(*profile, u"ProfileSettings", int32_t(Setting::Gamma), 5, std::bit_cast<int32_t>(0.5f)), changed();
+            Expect(state.gamma == 0.5f && subtitles() == 1, "who does not hear English sees what is said at first");
+            std::string found;
+            for (int i = 0; i < 10; i++)
+                found += entry(things, u"Items", i).Get<bool>(u"bUnlocked") ? '1' : '0';
+            Expect(found == "1010000001" && yes(prizes, u"m_Unlocked") && !entry(prizes, u"m_UnlockableRecords", 0).Get<bool>(u"m_Unlocked") && entry(prizes, u"m_UnlockableRecords", 1).Get<bool>(u"m_Unlocked"), "what was found and won in earlier games is there");
+            const auto store = [&](Setting which, int32_t value) { ChangeSetting(machine, *profile, int32_t(which), value); };
+            store(Setting::Subtitles, 0), store(Setting::TimesStored, 2), store(Setting::Weapons, 0), changed();
+            Expect(subtitles() == 0 && !yes(prizes, u"m_Unlocked"), "later it is as the player has set it");
+            SettingsFiles files;
+            files.Make(SettingsFiles::FileFor(u"Game"), u"SHGame.SeqAct_AreKeywordsDefined").Add(u"Keywords", u"Subtitles_On");
+            world.UseSettings(&files), changed();
+            Expect(subtitles() == 1 && IsKeyword(machine, u"SUBTITLES_ON") && !IsKeyword(machine, u"demo"), "unless a keyword asks for it"), world.UseSettings(nullptr);
+            state.language = u"INT", state.pickups = nullptr;
+            machine.Tell(*game, u"SetupOnProfileSettingsChangedDelegate", std::u16string(u"OnProfileSettingsChanged"));
+            Expect(Field<ScriptDelegate>(machine, *profile, u"__OnSettingsChanged__Delegate").object == game, "the game hears when they change");
+
+            // From the console
+            std::vector<bool> told_done;
+            machine.Register(u"OnlineSubsystemLive.OnlineSubsystemLive.Heard", [&](NativeCall& c) { told_done.push_back(c.Get<bool>(1)); });
+            const ObjectVariable& caches = VariableOf(machine, *online.type, u"ProfileCache");
+            const Members cache(machine, *caches.structure, online.data + caches.offset);
+            const auto listens = [&] {
+                ScriptArray& all = cache.Get<ScriptArray>(u"ReadDelegates");
+                InsertInArray(cache.ElementOf(u"ReadDelegates"), all, all.count, 1);
+                reinterpret_cast<ScriptDelegate*>(all.data)[all.count - 1] = { nullptr, name(u"Heard") };
+            };
+            const auto reads = [&](ScriptObject* settings, uint8_t user = 0) { return machine.AskWith(online, u"ReadProfileSettings", user, settings); };
+            listens(), set(*profile, u"DefaultSettings", 7, 1, 3), set(*profile, u"DefaultSettings", 26, 1, 0), whole(*profile, u"VersionNumber") = 9;
+            const auto value = [&](ScriptObject& o, int32_t i) { return list(o, u"ProfileSettings").count > i ? entry(o, u"ProfileSettings", i).Inside(u"ProfileSetting").Inside(u"Data").Get<int32_t>(u"Value1") : -1; };
+            Expect(!reads(nullptr) && told_done.empty() && fails([&] { reads(profile, 4); }), "without settings, and for a fifth player, there is nothing to read");
+            state.signed_in[0] = EngineState::SignedIn::Nobody;
+            Expect(!reads(profile) && told_done == std::vector<bool>{ true } && value(*profile, 0) == 3 && value(*profile, 1) == 9 && byte(*profile, u"AsyncState") == 0 && list(*profile, u"ProfileSettingIds").count == 1, "who is not signed in has the usual ones");
+            Expect(reads(&other) && value(other, 0) == 3 && told_done.size() == 2 && cache.Get<ScriptObject*>(u"Profile") == &other, "what has been read once is copied");
+            Expect(fails([&] { reads(nullptr); }), "into nothing it cannot be"), cache.Get<ScriptObject*>(u"Profile") = profile;
+            const auto first = [&](ScriptObject& o) { return entry(o, u"ProfileSettings", 0).Inside(u"ProfileSetting").Inside(u"Data"); };
+            constexpr uint8_t kText = 4;
+            first(*profile).Get<uint8_t>(u"Type") = kText, state.setting_texts = { { { profile, 7 }, u"abc" } };
+            Expect(reads(&other) && state.setting_texts.at({ &other, 7 }) == u"abc", "with their texts"), cache.Get<ScriptObject*>(u"Profile") = profile, state.setting_texts.erase({ profile, 7 });
+            Expect(fails<NotWritten>([&] { reads(&other); }), "a text must be known"), cache.Get<ScriptObject*>(u"Profile") = profile, first(*profile).Get<int32_t>(u"Value1") = 0;
+            Expect(reads(&other) && state.setting_texts.empty(), "or empty"), first(*profile).Get<uint8_t>(u"Type") = 1, told_done.resize(2);
+            cache.Get<ScriptObject*>(u"Profile") = nullptr, state.signed_in[0] = EngineState::SignedIn::Here;
+            Expect(reads(profile) && state.settings_to_read.size() == 1 && list(*profile, u"ProfileSettings").count == 0 && list(*profile, u"ProfileSettingIds").count == 1 && byte(*profile, u"AsyncState") == 1 && told_done.size() == 2, "others wait for the console");
+            Expect(!reads(&other) && !told_done.back(), "and nobody can read them meanwhile");
+            state.load_settings = [&](ScriptObject& o) { set(o, u"ProfileSettings", 7, 1, 5), set(o, u"ProfileSettings", 26, 1, 9); };
+            FinishReadingSettings(machine, state, online);
+            Expect(value(*profile, 0) == 5 && byte(*profile, u"AsyncState") == 0 && told_done.back() && state.settings_to_read.empty(), "then they are there");
+            for (const int version : { 8, -1 })
+            {
+                cache.Get<ScriptObject*>(u"Profile") = nullptr, reads(profile);
+                state.load_settings = [&](ScriptObject& o) { set(o, u"ProfileSettings", 7, 1, 5), set(o, u"ProfileSettings", version < 0 ? 25 : 26, 1, version); };
+                FinishReadingSettings(machine, state, online);
+                Expect(value(*profile, 0) == 3 && value(*profile, 1) == 9, "those of another version do not count");
+            }
+            cache.Get<ScriptObject*>(u"Profile") = nullptr, reads(profile), cache.Get<ScriptObject*>(u"Profile") = nullptr;
+            const size_t before = told_done.size();
+            FinishReadingSettings(machine, state, online);
+            Expect(told_done.size() == before + 1, "whoever waits hears of it even if they are not wanted any more"), state.load_settings = nullptr;
+        }
+
+        void Run() { Files(), Things(), Waiting(), Graphs(), Whole(), Levels(), Kinds(), Settings(), Read(); }
     };
 }
 
@@ -691,7 +788,7 @@ int main()
     ScriptProgram program;
     try
     {
-        for (const auto& [name, bytes] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurGameFramework", Controls() }, std::pair{ u"SHGame", Game() } })
+        for (const auto& [name, bytes] : { std::pair{ u"Engine", Engine() }, std::pair{ u"OurGameFramework", Controls() }, std::pair{ u"OnlineSubsystemLive", Online() }, std::pair{ u"SHGame", Game() } })
         {
             auto package = Package::Parse(bytes, error);
             if (!package || !program.Add(name, std::move(*package), error))

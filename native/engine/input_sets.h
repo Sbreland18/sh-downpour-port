@@ -15,6 +15,9 @@ namespace Native
     void RenewInput(ScriptMachine& m, EngineState& state, ScriptObject& input);
 
     void SwitchLayer(ScriptMachine& m, ScriptObject& layer, bool on, ScriptObject* who); // function 284 of a layer, 82A42CC8
+    void InputLayerChanged(ScriptMachine& m, ScriptObject& layer); // 82A422A8
+    void RenewInputLayer(ScriptMachine& m, ScriptObject& layer);   // function 312, 82A42300, 82A47370
+    Members CommandSetFor(ScriptMachine& m, ScriptObject& layer, ScriptName name); // 82A42AE0: a new one if there is none of that name
     bool HasCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name);
     // Function 304, 82A42E98: a layer gets one more set, unless it has one of that name, and takes it at once if `take` or if it has none so far. `fill`: what is in it
     void AddCommandSet(ScriptMachine& m, ScriptObject& layer, ScriptName name, bool take, const std::function<void(const Members& set)>& fill);

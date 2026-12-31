@@ -422,6 +422,13 @@ namespace Native
                 else
                     object = DefaultObject(m_world.Refer(self->type->id.package, self->type->id.object));
             }
+            if (!object->data && node.op == Op::InstanceVariable && m_world.Names().Text(node.variable->name) == u"Name") // a class or something else that a program is made of
+            {
+                ScriptName& name = m_names_of_definitions[object];
+                name = m_world.Names().Split(object->path.substr(object->path.rfind(u'.') + 1));
+                m_variable = node.variable, m_owner = nullptr;
+                return { reinterpret_cast<std::byte*>(&name) };
+            }
             if (!object->data || uint64_t(node.variable->offset) + uint64_t(node.variable->element_size) * node.variable->count > object->type->size)
                 throw ScriptError("a variable that the object does not have");
             m_variable = node.variable;
@@ -1318,7 +1325,7 @@ namespace Native
     {
         constexpr uint32_t kAbstract = 0x1, kConfiguredAlone = 0x400;
         const auto& c = std::get<ClassDefinition>(m_program.Get(cls).what);
-        if (c.flags & kAbstract)
+        if ((c.flags & kAbstract) && std::ranges::none_of(only_in_engine, [&](const auto& one) { return one.second == cls; }))
         {
             Warn("an object of an abstract class");
             return nullptr;
@@ -1841,6 +1848,7 @@ namespace Native
             give(format("%i,%i,%i", r.pitch, r.yaw, r.roll));
             return;
         }
+        case 0x60: give(NameFrom(value(std::u16string{}))); return;
         default: throw NotWritten("conversion " + std::to_string(node.number));
         }
     }

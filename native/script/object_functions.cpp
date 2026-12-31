@@ -4,6 +4,7 @@
 
 #include "machine.h"
 #include "scalar_math.h"
+#include "text.h"
 #include "vector_math.h"
 
 #include <algorithm>
@@ -528,6 +529,8 @@ namespace Native
         if (m.Program().IsShared(path))
             throw NotWritten("which one of two objects of the same name");
         ScriptObject* object = m.World().Find(path);
+        if (const auto known = object ? m.only_in_engine.end() : m.only_in_engine.find(Folded(path)); known != m.only_in_engine.end() && known->second)
+            object = m.World().Refer(known->second.package, known->second.object);
         if (!object || !cls || cls->path == u"Core.Object")
             return object;
         const bool is_class = object->stored && m.Program().Resolve(object->stored.package, object->stored.object) && std::holds_alternative<ClassDefinition>(m.Program().Get(object->stored).what);

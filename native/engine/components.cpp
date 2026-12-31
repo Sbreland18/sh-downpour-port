@@ -17,6 +17,7 @@
 #include "solid_bodies.h"
 
 #include <algorithm>
+#include <deque>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -72,6 +73,8 @@ namespace Native
             for (const char16_t* one : { u"Engine.StaticMeshComponent", u"OurGameFramework.BillboardMeshComponent", u"SHGame.SHFxLightningBoltComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Mesh;
+            if (IsExactly(m, c, u"Engine.FracturedStaticMeshComponent")) // 825B8F40, 825B92F8, 825B9068 and 825B8DC0 do more only for a mesh
+                return !Field<ScriptObject*>(m, c, u"StaticMesh") ? Kind::Mesh : throw NotWritten("a mesh that can shatter");
             for (const char16_t* one : { u"Engine.LineBatchComponent", u"SHGame.SHFxSceneRainSurfaceComponent" })
                 if (IsExactly(m, c, one))
                     return Kind::Picture;
@@ -380,7 +383,7 @@ namespace Native
         bool MeasureBones(ScriptMachine& m, const EngineState& state, ScriptObject& c, MeshBounds& now)
         {
             ScriptObject* owner = OwnerOf(m, c);
-            if (state.playing && Field<int32_t>(m, c, u"FramesPhysicsAsleep") > 5 && owner && Field<uint8_t>(m, *owner, u"Physics") == 10)
+            if (!state.before_play && Field<int32_t>(m, c, u"FramesPhysicsAsleep") > 5 && owner && Field<uint8_t>(m, *owner, u"Physics") == 10)
                 return false;
             ScriptObject* mesh = Field<ScriptObject*>(m, c, u"SkeletalMesh");
             if (!mesh)
@@ -577,7 +580,7 @@ namespace Native
             ScriptObject* owner = OwnerOf(m, c);
             if (!Field<bool>(m, c, u"CollideActors") || (owner && !Field<bool>(m, *owner, u"bCollideActors")))
                 return;
-            const bool moves = (state.playing && !state.level_enters && !(owner && Field<bool>(m, *owner, u"bStatic"))) || (owner && Field<bool>(m, *owner, u"bForceOctreeSNFilter"));
+            const bool moves = (!state.before_play && !state.level_enters && !(owner && Field<bool>(m, *owner, u"bStatic"))) || (owner && Field<bool>(m, *owner, u"bForceOctreeSNFilter"));
             std::vector<ScriptObject*> gathered;
             if (state.tree.Add(c, Field<MeshBounds>(m, c, u"Bounds").box, moves, &gathered))
             {
@@ -990,6 +993,18 @@ namespace Native
                         return true;
             return false;
         }
+    }
+
+    void RenewAllOf(ScriptMachine& m, EngineState& state, const char16_t* kind)
+    {
+        const DefinitionId cls = m.Program().Find(kind);
+        std::deque<OutOfWorld> out;
+        for (const auto* const some : { &m.World().Objects(), &m.World().Made() })
+            for (const ScriptObject& o : *some)
+                if (o.type && !o.pending_kill && !m.World().IsClassDefault(o) && m.Program().IsA(o.type->id, cls))
+                    out.emplace_back(m, state, const_cast<ScriptObject&>(o));
+        for (OutOfWorld& one : out)
+            one.Return();
     }
 
     void WhileOutOfWorld(ScriptMachine& m, EngineState& state, ScriptObject& component, const std::function<void()>& change)
@@ -1407,6 +1422,11 @@ namespace Native
         ScriptObject* owner = OwnerOf(m, c);
         if ((to == mesh && !even_the_same) || (owner && Field<bool>(m, *owner, u"bStatic")))
             return false;
+        const bool shatters = Is(m, c, u"Engine.FracturedBaseComponent"); // 825B8A68
+        if (shatters && (to == mesh || (to && !Is(m, *to, u"Engine.FracturedStaticMesh"))))
+            return false;
+        if (shatters && to)
+            throw NotWritten("a mesh that can shatter");
         EndBody(m, state, c);
         OutOfWorld out(m, state, c);
         mesh = to;
@@ -1414,6 +1434,8 @@ namespace Native
         constexpr uint8_t kRigidBody = 10;
         if (Field<bool>(m, c, u"bAttached"))
             MakeBody(m, state, c, (owner = OwnerOf(m, c)) && Field<uint8_t>(m, *owner, u"Physics") != kRigidBody);
+        if (shatters)
+            ResizeArray(ElementOf(m, c, u"VisibleFragments"), Field<ScriptArray>(m, c, u"VisibleFragments"), 0);
         return true;
     }
 

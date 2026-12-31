@@ -1,5 +1,6 @@
 #include "animations.h"
 #include "books.h"
+#include "films.h"
 #include "scenery.h"
 #include "gadgets.h"
 #include "input_sets.h"
@@ -45,6 +46,8 @@
 #include "vector_math.h"
 #include "wounds.h"
 #include "volumes.h"
+#include "fragments.h"
+#include "game_begins.h"
 #include "world_loading.h"
 
 #include <cmath>
@@ -267,9 +270,7 @@ namespace Native
             machine.Register(u"Engine.Actor.SetTimer", [function](NativeCall& call) { // 825ADD08
                 SetTimer(call.machine, *call.self, call.Get<float>(0), call.Get<bool>(1), function(call, 2), call.Get<ScriptObject*>(3));
             });
-            machine.Register(u"Engine.Actor.ClearTimer", [function](NativeCall& call) { // 825ADE70, 826C0D60
-                ForTimers(call, function(call, 0), call.Get<ScriptObject*>(1), false, [](const Members& t) { return t.Get<float>(u"Rate") = 0.0f, true; });
-            });
+            machine.Register(u"Engine.Actor.ClearTimer", [function](NativeCall& call) { ClearTimer(call.machine, *call.self, function(call, 0), call.Get<ScriptObject*>(1)); }); // 825ADE70
             machine.Register(u"Engine.Actor.ClearAllTimers", [](NativeCall& call) { // 825ADF48
                 ForTimers(call, {}, call.Get<ScriptObject*>(0), true, [](const Members& t) { return t.Get<float>(u"Rate") = 0.0f, true; });
             });
@@ -657,12 +658,40 @@ namespace Native
                 ScriptObject* view = state.engine ? Field<ScriptObject*>(call.machine, *state.engine, u"GameViewport") : nullptr;
                 call.Return(view ? Field<ScriptObject*>(call.machine, *view, u"UIController") : nullptr);
             });
+            for (const bool speaks : { true, false }) // functions 648 and 652, 829EFD48 and 829EFD70
+                machine.Register(speaks ? u"OnlineSubsystemLive.OnlineSubsystemLive.StartNetworkedVoice" : u"OnlineSubsystemLive.OnlineSubsystemLive.StopNetworkedVoice", [speaks](NativeCall& call) {
+                    const ObjectVariable& all = VariableOf(call.machine, *call.self->type, u"LocalTalkers");
+                    if (const uint8_t player = call.Get<uint8_t>(0); player < 4)
+                        Members(call.machine, *all.structure, call.self->data + all.offset + size_t(player) * all.element_size).Get<bool>(u"bHasNetworkedVoice") = speaks;
+                });
+            machine.Register(u"Engine.OnlineSubsystem.AreUniqueNetIdsEqual", [](NativeCall& call) { // 825A0430
+                using Id = std::array<uint32_t, 2>;
+                call.Return(call.Get<Id>(0) == call.Get<Id>(1));
+            });
+            machine.Register(u"Engine.SeqAct_Interp.AddPlayerToDirectorTracks", [&state](NativeCall& call) { // 8252FF20
+                Steps::AddPlayerToFilm(call.machine, state, *call.self, call.machine.Use(call.Get<ScriptObject*>(0)));
+            });
+            machine.Register(u"Engine.PlayerController.GetPlayerNetworkAddress", [](NativeCall& call) { call.Return(std::u16string()); }); // 82598B00: only one who plays over a network has one
+            machine.Register(u"Engine.PlayerController.SetNetSpeed", [](NativeCall&) {}); // VERIFIED_NOOP: 82598A30 does nothing without a connection to others
             machine.Register(u"OnlineSubsystemLive.OnlineSubsystemLive.GetLoginStatus", [&state](NativeCall& call) { // 829DC8F0, 829E7C48
                 const uint8_t player = call.Get<uint8_t>(0);
                 call.Return(uint8_t(player < state.signed_in.size() ? state.signed_in[player] : EngineState::SignedIn::Nobody));
             });
+            machine.Register(u"OnlineSubsystemLive.OnlineSubsystemLive.GetPlayerNickname", [&state](NativeCall& call) { // 829DCB60, 829E7E00
+                const uint8_t player = call.Get<uint8_t>(0);
+                const bool known = player < state.signed_in.size() && state.signed_in[player] != EngineState::SignedIn::Nobody;
+                call.Return(known ? state.profiles[player].name : std::u16string());
+            });
+            machine.Register(u"OnlineSubsystemLive.OnlineSubsystemLive.GetUniquePlayerId", [&state](NativeCall& call) { // 829DCA70, 829E7DA8, 829DAA40
+                const uint8_t player = call.Get<uint8_t>(0);
+                const bool known = player < state.signed_in.size() && state.signed_in[player] != EngineState::SignedIn::Nobody;
+                if (known) // ld r11,80(r1) / std r11,0(r31): the upper half is the first of the two numbers
+                    call.Get<std::array<uint32_t, 2>>(1) = { uint32_t(state.profiles[player].number >> 32), uint32_t(state.profiles[player].number) };
+                call.Return(known);
+            });
             for (const char16_t* path : { u"Engine.WorldInfo.IsDemoBuild", u"Engine.WorldInfo.IsPlayInEditor" }) // 825AFCF8, 825A8748: never in the finished game
                 machine.Register(path, [](NativeCall& call) { call.Return(false); });
+            machine.only_in_engine[u"xedrv.xnaforcefeedbackmanager"] = machine.Program().Find(u"Engine.ForceFeedbackManager"); // which shakes the controller
             machine.Register(u"Core.Object.ScriptTrace", [](NativeCall&) {}); // VERIFIED_NOOP: 82715140 only passes over its code
             machine.Register(u"Engine.Engine.GetEngine", [&state](NativeCall& call) { call.Return(state.engine); }); // 825B0598
             machine.Register(u"Engine.GameEngine.GetOnlineSubsystem", [&state](NativeCall& call) { // 825C75A0
@@ -715,6 +744,11 @@ namespace Native
         }
         MarkOwned(m, state, actor);
         Field<bool>(m, actor, u"bNetDirty") = true;
+    }
+
+    void ClearTimer(ScriptMachine& m, ScriptObject& actor, ScriptName function, ScriptObject* object)
+    {
+        ForTimers(m, actor, function, object, false, [](const Members& t) { return t.Get<float>(u"Rate") = 0.0f, true; });
     }
 
     void SetTimer(ScriptMachine& m, ScriptObject& actor, float seconds, bool again, ScriptName function, ScriptObject* object)
@@ -798,7 +832,7 @@ namespace Native
         RegisterMindEnds(machine, state);
         RegisterScreenClouds(machine, state);
         RegisterDataStores(machine);
-        RegisterWorldLoading(machine);
+        RegisterWorldLoading(machine, state), RegisterGameBegins(machine, state), RegisterFragments(machine, state);
         RegisterCrosshair(machine, state);
         RegisterInterfaceFilms(machine, state);
         RegisterInterfaceScreens(machine, state);

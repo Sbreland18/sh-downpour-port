@@ -567,6 +567,26 @@ namespace Native
         };
         if (IsJust(m, thought, u"OurGameAI.AIBehaviourEmpty")) // 82A776D8
             life = kGoesOn;
+        else if (IsJust(m, thought, u"SHGameAI.SHAIGlobalServiceDynamicSpawning")) // 82CF6710
+        {
+            life = kGoesOn;
+            Field<float>(m, thought, u"m_RespawnPossibleSince") = Field<float>(m, The(m, WorldInfo(state)), u"TimeSeconds");
+            ScriptObject& memory = The(m, As(m, ServiceOf(m, Needed(m, Needed(m, thought, u"m_BrainWrapper"), u"m_Services"), u"Memory"), u"SHGameAI.SHAIGlobalServiceMemory")); // 82D07650
+            const ScriptName name = m.NameFrom(u"AI_WeatherLevel");
+            int32_t weather = 0;
+            if (ScriptObject* const known = As(m, KeptInMind(m, state, memory, name), u"SHGameAI.SHAIHolderFloat")) // 82CF6668
+                weather = int32_t(Field<float>(m, *known, u"m_Value"));
+            else
+            {
+                ScriptObject& calm = MakeThought(m, state, u"SHGameAI.SHAIHolderFloat");
+                Field<float>(m, calm, u"m_Value") = 0;
+                KeepInMind(m, state, memory, name, &calm);
+            }
+            Field<int32_t>(m, thought, u"m_LastWeatherLevel") = weather;
+            const ScriptArray& all = Field<ScriptArray>(m, thought, u"m_WeatherLevelSetting");
+            if (all.count > 0)
+                Field<float>(m, thought, u"m_NextRespawnDelay") = Draw(m, InList(m, thought, u"m_WeatherLevelSetting", all, std::min(weather, all.count - 1)).Inside(u"m_PotentialRespawnTime"));
+        }
         else if (ChoosesWishes(m, thought)) // 82A7BD58
         {
             life = kGoesOn;

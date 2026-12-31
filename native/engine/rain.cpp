@@ -256,24 +256,29 @@ namespace Native
             ChangeRain(m, state, rain, none);
         }
 
-        // Function 888 of SHGame.SHRainOcclusionActor, 82C47E90: what keeps the rain off is only there for the rain
-        void Shelter(ScriptMachine& m, EngineState& state, ScriptObject& shelter, ScriptObject* rain)
-        {
-            const auto show = [&](bool shown) {
-                if (Field<bool>(m, shelter, u"bHidden") != shown)
-                    return false;
-                Field<bool>(m, shelter, u"bHidden") = !shown;
-                Field<bool>(m, shelter, u"bNetDirty") = true;
-                return true;
-            };
-            if (!rain && show(false))
-                MarkActor(m, state, shelter, Change::Everything);
-            SetOwner(m, state, shelter, rain);
-            Field<bool>(m, shelter, u"bOnlyOwnerSee") = rain != nullptr;
+    }
+
+    // Function 888 of SHGame.SHRainOcclusionActor, 82C47E90: what keeps the rain off is only there for the rain
+    void Shelter(ScriptMachine& m, EngineState& state, ScriptObject& shelter, ScriptObject* rain)
+    {
+        const auto show = [&](bool shown) {
+            if (Field<bool>(m, shelter, u"bHidden") != shown)
+                return false;
+            Field<bool>(m, shelter, u"bHidden") = !shown;
+            Field<bool>(m, shelter, u"bNetDirty") = true;
+            return true;
+        };
+        if (!rain && show(false))
             MarkActor(m, state, shelter, Change::Everything);
-            if (rain && show(true))
-                MarkActor(m, state, shelter, Change::Everything);
-        }
+        SetOwner(m, state, shelter, rain);
+        Field<bool>(m, shelter, u"bOnlyOwnerSee") = rain != nullptr;
+        MarkActor(m, state, shelter, Change::Everything);
+        if (rain && show(true))
+            MarkActor(m, state, shelter, Change::Everything);
+    }
+
+    namespace
+    {
         void TellShelters(ScriptMachine& m, EngineState& state, ScriptObject& effects)
         {
             ScriptObject* const rain = Field<ScriptObject*>(m, effects, u"SceneRainEffect");

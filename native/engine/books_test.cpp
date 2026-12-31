@@ -218,7 +218,7 @@ namespace
         With(m, build, words, "SeqAct_Book", m.Import("Engine", "SequenceAction"), "flag: bUserCanKeep name: Identifier list-Sheet: Data one: BookClass BookContentClass Book byte: BookState", { { "OnBookClosed", "one: Which", "" }, { "OnBookOpenFailed", "one: Which", "" } });
         const int32_t part = cls("DiaryContent", content, "real: ActivatedTime flag: bFullPagePanX");
         words.Structure("TipRecord", "name: BriefTextID FullTextID"), cls("Tips", part, "list-TipRecord: Records wholes: Pages name: LastAddedRecord TipsPageStyle: PageStyle");
-        words.Structure("NotePage", "name: RecordID text: Header Text name: BitmapReference IntPoint: BitmapSize"), cls("Notes", part, "names: Records name: LastAddedRecord one: RecordProvider list-NotePage: Pages BookPageStyle: PageStyle");
+        words.Structure("NotePage", "name: RecordID text: Header Text name: BitmapReference IntPoint: BitmapSize"), cls("NotesRecordProvider", t.anything, ""), cls("Notes", part, "names: Records name: LastAddedRecord one: RecordProvider list-NotePage: Pages BookPageStyle: PageStyle");
         words.Structure("NoteRecord", "name: Title Text Bitmap"), cls("NoteProvider", t.anything, "list-NoteRecord: Records");
         words.Structure("Task", "name: TitleId TextID whole: Count MaxCount flag: bEasy bNormal bHard byte: State"), words.Structure("TaskPage", "wholes: Indexes"), words.Structure("StateIcon", "one: Screen Page");
         cls("Objectives", part, "list-Task: Records list-TaskPage: Pages ObjectivesPageStyle: PageStyle list-StateIcon: StateIcons");
@@ -414,8 +414,20 @@ int main()
         for (int i = 0; i < 4; i++)
             one_more(tasks, u"StateIcons");
         AddContent(m, state, diary, &tips), AddContent(m, state, diary, &tasks), AddContent(m, state, diary, &tips), AddContent(m, state, diary, nullptr);
-        Expect(Field<ScriptArray>(m, diary, u"Contents").count == 2 && fails([&] { AddContent(m, state, diary, &notes); }, "loading the texts of the notes"), "each part is there once; those of the notes are not loaded yet");
-        Steps::Append(m, diary, u"Contents", &notes), Steps::Append(m, diary, u"Contents", &mysteries);
+        Expect(Field<ScriptArray>(m, diary, u"Contents").count == 2 && fails([&] { AddContent(m, state, diary, &notes); }, "loading a package"), "each part is there once; nobody brings the texts of the notes");
+        std::u16string asked;
+        std::function<void(ScriptObject*)> comes;
+        state.has_package = [](const std::u16string& package) { return package == u"NotesRecords_SF"; };
+        state.load_package = [&](const std::u16string& package, const std::function<void(ScriptObject*)>& then) { asked = package, comes = then; };
+        ResizeArray(ElementOf(m, diary, u"Contents"), Field<ScriptArray>(m, diary, u"Contents"), 2);
+        AddContent(m, state, diary, &notes);
+        const size_t before_texts = m.Warnings().size();
+        comes(nullptr);
+        Expect(asked == u"NotesRecords_SF" && m.Warnings().size() == before_texts + 1, "their package is asked for as it is on the disc"), comes(&diary);
+        ScriptObject* const provider = Field<ScriptObject*>(m, notes, u"RecordProvider");
+        Expect(provider && provider->type->id == program.Find(u"SHGame.NotesRecordProvider"), "and once it is there the notes have their texts");
+        state.has_package = nullptr, state.load_package = nullptr, Field<ScriptObject*>(m, notes, u"RecordProvider") = nullptr;
+        Steps::Append(m, diary, u"Contents", &mysteries);
         ScriptObject& unnamed = content(u"SHGame.SHMap", u"None");
         named(unnamed, u"Identifier") = {}, AddContent(m, state, diary, &unnamed);
         Expect(text_of(named(unnamed, u"Identifier")) == u"SHMap" && Field<ScriptDelegate>(m, mind, u"__OnNewMapCollected__Delegate").object == &unnamed, "one without a name has that of its kind, and that with the maps hears of new ones");

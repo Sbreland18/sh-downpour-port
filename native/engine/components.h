@@ -18,6 +18,8 @@ namespace Native
     void DetachComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, bool returns = false);                                           // 824ABCD0
     void DetachFrom(ScriptMachine& m, EngineState& state, ScriptObject& actor, ScriptObject& component, bool returns = false); // 826C8AD8: if it is one of the actor's; it `returns` in 826C8B30
     void DetachFromAny(ScriptMachine& m, EngineState& state, ScriptObject& component); // 824ABFF0
+    // 82492830, 823EEB10: takes all components of a kind out of the world, then puts them back. For what has to look anew at what is around it
+    void RenewAllOf(ScriptMachine& m, EngineState& state, const char16_t* kind);
     void MoveComponent(ScriptMachine& m, EngineState& state, ScriptObject& component); // function 296: its parent is somewhere else now
     void PlaceComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, const Matrix& parent); // 824ABC68: there from now on
     void RenewComponent(ScriptMachine& m, EngineState& state, ScriptObject& component, ScriptObject* owner, const Matrix& parent); // 824AC0A8: enters, or what was marked

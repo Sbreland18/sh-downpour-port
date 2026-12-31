@@ -40,6 +40,12 @@ namespace Native
         return found;
     }
 
+    void SetCollectibles(ScriptMachine& m, ScriptObject& things, int32_t found)
+    {
+        for (int32_t i = 0; i < kThings; i++)
+            Thing(m, things, i).Get<bool>(u"bUnlocked") = (found >> i & 1) != 0;
+    }
+
     void UnlockCollectible(ScriptMachine& m, EngineState& state, ScriptObject& things, int32_t which)
     {
         if (which < 0 || which >= kThings)

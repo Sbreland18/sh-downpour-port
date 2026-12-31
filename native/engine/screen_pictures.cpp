@@ -224,6 +224,17 @@ namespace Native
         shown = &chain;
     }
 
+    void ResetPictures(ScriptMachine& m, ScriptObject& pictures)
+    {
+        const auto empty = [&](ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), 0); };
+        empty(pictures, u"DesiredState");
+        Field<bool>(m, pictures, u"bPostProcessChanged") = true;
+        ScriptObject& local = Needed(m.Use(Field<ScriptObject*>(m, pictures, u"LocalPlayer")));
+        empty(local, u"PlayerPostProcessChains"), Field<ScriptObject*>(m, local, u"PlayerPostProcess") = nullptr; // function 296, 8269D668
+        empty(pictures, u"MaterialInstances");
+        Field<uint8_t>(m, pictures, u"PprType") = 0;
+    }
+
     bool EndPicture(ScriptMachine& m, EngineState& state, ScriptObject& pictures, ScriptObject* chain)
     {
         if (!chain || Field<bool>(m, pictures, u"bEngineShuttingDown"))

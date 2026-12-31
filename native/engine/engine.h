@@ -4,6 +4,7 @@
 
 #include "collision_tree.h"
 #include "light_state.h"
+#include "map_address.h"
 #include "sound_modes.h"
 #include "machine.h"
 #include "vector_math.h"
@@ -195,6 +196,7 @@ namespace Native
         } arriving{};
         std::function<double()> clock;                        // seconds, for what may take only a part of a frame; without it, it takes no time
         std::function<void(const std::u16string& package)> load_level; // asks for one that is not loaded, which is put into hidden_levels when it is
+        std::function<void(const std::u16string& package, const std::function<void(ScriptObject*)>& then)> load_package; // 82316DD8: one that the game can do without for a while; `then` gets it, or null
         std::vector<ScriptObject*> levels_to_unload;          // the Engine.LevelStreaming whose levels nobody needs any more. -31876:23900
         int32_t level_requests = 0;                           // 1: levels may be asked for at any time; 0: not while something is on its way in; -1: not at all. World + 660
         std::vector<ScriptObject*> subsystems; // in the order in which the engine looks through them
@@ -215,7 +217,8 @@ namespace Native
         std::array<Later, 4> later{};
         std::vector<ScriptObject*> made_meanwhile; // new actors, which get their first turn after the others of the group
         uint8_t tick_group = 0;    // the group that has its turn
-        bool playing = false;      // the world's actors have begun to play
+        bool playing = false;      // this is the game, not an editor. 837A0FEC
+        bool before_play = false;  // the world's actors have not begun to play yet: WorldInfo.bBegunPlay is off
         bool level_enters = false; // a level is on its way into the world just now. 837A0FF8
         uint32_t scene = 0;        // the renderer's number for this world
         bool audible = false;      // there is something that plays sounds
@@ -233,6 +236,8 @@ namespace Native
         ScriptObject* saves = nullptr;     // SHGame.SHGameSaveRegistrator: what a saved game will have in it
         bool saving = false;               // the whole game is being saved, not a level that is about to go. 837AC0A0
         std::map<std::pair<const ScriptObject*, int32_t>, std::u16string> setting_texts; // of the player's settings (player_settings.h) by number: those that are texts
+        std::function<void(ScriptObject& settings)> load_settings;  // what was stored, if there is any
+        std::vector<uint8_t> settings_to_read;                      // the players that wait for theirs
         std::function<void(ScriptObject& settings)> store_settings; // for the next time that the game is played; without it nobody keeps them
         // What saving a whole game needs besides (saving.h)
         struct SavedGames
@@ -286,6 +291,7 @@ namespace Native
             std::function<void()> halt, go_on;
             std::function<bool()> plays;
             std::function<void(bool)> under_menu; // the main menu lies over it, or does no more. 82A09170
+            std::function<void()> game_is_ready;  // it is no longer needed if it only waits for that. Function 120, 82A09C20
         } loading_films{};
         std::function<void()> give_achievements; // before the game is saved: the player gets those that they have earned meanwhile
         ScriptObject* touched = nullptr;   // SHGame.SHInteractionEffectManager: what glows because it can be used
@@ -309,7 +315,13 @@ namespace Native
         std::function<bool(const std::u16string& name)> has_package; // whether the game has a package with this name; without it, it does
         enum class SignedIn : uint8_t { Nobody = 0, Here = 1, Online = 2 };
         std::array<SignedIn, 4> signed_in{ SignedIn::Here }; // whom the platform knows at each controller
+        struct Profile { std::u16string name; uint64_t number = 0; };
+        std::array<Profile, 4> profiles{ Profile{ u"User", 0xB13EBABEBABEBABEull } }; // and what it calls them: kernel_xam_user.cpp's own player
         std::function<bool(bool online)> show_sign_in; // the platform asks who plays; whether it does. Without it nobody is asked
+        bool events_wait = true; // whether events of level scripts that come again keep to their ReTriggerDelay. 837375B4
+        int32_t next_player = 0; // the number that the next player gets. -31884:22044
+        int32_t solid_scenes = 1; // the number of the next world of solid bodies. 83731280
+        MapAddress address{};    // of the map that is played. World + 220
         bool console_menu_open = false; // whether the console shows something of its own over the game. 837ABC5C
         float input_checked = 0.0f; // seconds since the player last did anything, or the inputs asked what kind of build this is. 837AC0B4
         ScriptObject* foot_steps = nullptr; // SHGame.SHPawnFootStepsManager: the traces of feet

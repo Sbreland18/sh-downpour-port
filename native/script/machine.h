@@ -205,6 +205,8 @@ namespace Native
         ScriptObject& DuplicateObject(ScriptObject& from, ScriptObject* outer);
         // An object is as if it had just been made after another one, and keeps its name and owner. 8236FC10
         void MakeAgain(ScriptObject& object, const ScriptObject& from);
+        // Classes that only the engine's own code has, by their paths in small letters, and the classes in the packages that they are the only kinds of
+        std::map<std::u16string, DefinitionId> only_in_engine;
         std::function<void(ScriptObject&)> construct; // what the engine's own constructors do to such a new object, once it has its values. May be empty
         ScriptName NameFrom(const std::u16string& text);
         void ClearWarnings() { m_warnings.clear(); }
@@ -318,6 +320,7 @@ namespace Native
         std::map<uint32_t, DefinitionId> m_numbered;
         std::map<std::u16string, std::function<void(NativeCall&)>> m_natives;
         std::vector<std::string> m_warnings;
+        std::map<const ScriptObject*, ScriptName> m_names_of_definitions; // those that scripts have asked for
 
         // The original's globals: the variable that was found last and its object, whether a parameter was left out, and
         // whether a list may not grow (a member of an element is meant).

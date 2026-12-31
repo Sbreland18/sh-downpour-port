@@ -14,6 +14,7 @@
 #include "notices.h"
 #include "playback.h"
 #include "screen_clouds.h"
+#include "player_settings.h"
 #include "puzzles.h"
 #include "sequences.h"
 #include "sounds.h"
@@ -50,8 +51,7 @@ namespace Native
             return { first, first + list.count };
         }
 
-        // 82A36278 (function 288 of OurGameGFx.AvatarCache)
-        ScriptObject* PictureAt(ScriptMachine& m, ScriptObject& known, const std::u16string& path)
+        ScriptObject* PictureIn(ScriptMachine& m, ScriptObject& known, const std::u16string& path)
         {
             enum : uint8_t { kNothing, kNoPath, kNoPackage };
             uint8_t& error = Field<uint8_t>(m, known, u"LastError");
@@ -80,7 +80,7 @@ namespace Native
             if (!known || all == state.key_pictures.end())
                 return nullptr;
             const auto path = all->second.find(key);
-            return path == all->second.end() ? nullptr : PictureAt(m, *known, path->second);
+            return path == all->second.end() ? nullptr : PictureIn(m, *known, path->second);
         }
 
         // 82ABC5B8: the picture of the key for something, on a gamepad if it is on one
@@ -238,6 +238,8 @@ namespace Native
         }
     }
 
+    ScriptObject* PictureAt(ScriptMachine& m, ScriptObject& known, const std::u16string& path) { return PictureIn(m, known, path); }
+
     ScriptObject* ScreenOf(ScriptMachine& m, ScriptObject& client, const char16_t* kind) { return As(m, OuterOf(m, client), kind); }
 
     // A film asked something, with a number by which it knows the answer again.
@@ -308,13 +310,7 @@ namespace Native
             Respond(call.machine, state, *call.self, call.Get<int32_t>(0), std::move(answers));
         };
         ours(u"ActivateRemoteEvent", [&state](NativeCall& call) { ActivateRemoteEvents(call.machine, state, call.machine.NameFrom(call.Get<std::u16string>(0))); }); // 82AB6A08
-        ours(u"IsKeywordDefined", [](NativeCall& call) { // 82AB6ED8
-            const SettingsFiles* const files = call.machine.World().Settings();
-            const SettingsSection* const section = files ? files->Find(SettingsFiles::FileFor(u"Game"), u"SHGame.SeqAct_AreKeywordsDefined") : nullptr;
-            const std::vector<const std::u16string*> words = section ? section->List(u"Keywords") : std::vector<const std::u16string*>();
-            const std::u16string wanted = Folded(call.Get<std::u16string>(0));
-            call.Return(int32_t(std::ranges::any_of(words, [&](const std::u16string* one) { return Folded(*one) == wanted; })));
-        });
+        ours(u"IsKeywordDefined", [](NativeCall& call) { call.Return(int32_t(IsKeyword(call.machine, call.Get<std::u16string>(0)))); }); // 82AB6ED8
         ours(u"GetActionsInfo", [actions](NativeCall& call) { // 82AB6F78
             if (ScriptObject* const screen = ScreenOf(call.machine, *call.self, kScreen))
                 actions(call, *screen, [](const Members&) { return true; });

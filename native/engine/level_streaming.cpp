@@ -306,7 +306,7 @@ namespace Native
             ScriptObject& info = Needed(WorldInfo(state));
             EachActor(m, level, [&](ScriptObject& actor) {
                 Field<ScriptObject*>(m, actor, u"WorldInfo") = &info;
-                Field<ScriptObject*>(m, actor, u"PhysicsVolume") = &Needed(Of(m, info, u"PhysicsVolume")); // 825FDEC8 makes it if there is none
+                Field<ScriptObject*>(m, actor, u"PhysicsVolume") = &Everywhere(m, state, info);
                 ResizeArray(ElementOf(m, actor, u"GeneratedEvents"), Field<ScriptArray>(m, actor, u"GeneratedEvents"), 0);
             });
             return level;
@@ -345,51 +345,6 @@ namespace Native
                 a.next_body = 0, a.bodies = true;
         }
 
-        void StartActors(ScriptMachine& m, EngineState& state, Level& level) // 826019E8
-        {
-            ScriptObject* const everywhere = &Needed(Of(m, Needed(WorldInfo(state)), u"PhysicsVolume"));
-            EachActor(m, level, [&](ScriptObject& actor) {
-                if (Field<bool>(m, actor, u"bDeleteMe") || actor.pending_kill)
-                    return;
-                Field<float>(m, actor, u"LastRenderTime") = -std::numeric_limits<float>::max();
-                Field<ScriptObject*>(m, actor, u"PhysicsVolume") = everywhere;
-                ResizeArray(ElementOf(m, actor, u"Touching"), Field<ScriptArray>(m, actor, u"Touching"), 0);
-                if (!Field<bool>(m, actor, u"bScriptInitialized") || !actor.state)
-                    m.StartStates(actor);
-            });
-        }
-
-        void BeginLevel(ScriptMachine& m, EngineState& state, Level& level) // 82601BA8
-        {
-            EnterMarks(m, state, level);
-            const auto begun = [&](ScriptObject& actor) -> bool& { return Field<bool>(m, actor, u"bScriptInitialized"); };
-            const auto still = [&](ScriptObject& actor) { return Field<bool>(m, actor, u"bStatic") && !Field<bool>(m, actor, u"bRouteBeginPlayEvenIfStatic"); };
-            std::vector<ScriptObject*> volumes;
-            EachActor(m, level, [&](ScriptObject& actor) {
-                if (!begun(actor) && !still(actor))
-                    BeforePlay(m, state, actor);
-                if (Is(m, actor, u"Engine.Volume") && !Field<bool>(m, actor, u"bBlockActors")) // function 752
-                    volumes.push_back(&actor);
-            });
-            EachActor(m, level, [&](ScriptObject& actor) {
-                if (!begun(actor))
-                    EnterVolumes(m, state, actor, volumes);
-                if (!still(actor))
-                {
-                    const ScriptArray& parts = Field<ScriptArray>(m, actor, u"Components");
-                    for (int32_t i = 0; i < parts.count; i++)
-                        if (ScriptObject* const part = m.Use(At(parts, i)); part && Field<bool>(m, *part, u"bAttached"))
-                            BeginComponent(m, state, *part);
-                }
-                if (begun(actor))
-                    return;
-                if (still(actor))
-                    begun(actor) = true;
-                else
-                    BeginPlay(m, state, actor);
-            });
-        }
-
         // The level's event graphs go into that of the level that asks for it, or else into the world's
         void EnterGraphs(ScriptMachine& m, EngineState& state, const Level& level)
         {
@@ -415,28 +370,6 @@ namespace Native
                     JoinSequence(m, *m.Use(graph), Needed(around));
                     StartSequence(m, *graph, &state); // function 464
                 }
-        }
-
-        // 825FF1B8: first those that never move, and of these first those that only this computer knows
-        void SortActors(ScriptMachine& m, Level& level)
-        {
-            std::vector<ScriptObject*> sorted(level.actors.begin(), level.actors.begin() + ptrdiff_t(std::min<size_t>(2, level.actors.size())));
-            sorted.resize(2);
-            level.with_tick.clear();
-            const auto add = [&](const auto& fits) {
-                for (size_t i = 2; i < level.actors.size(); i++)
-                    if (ScriptObject* const actor = m.Use(level.actors[i]); actor && !Field<bool>(m, *actor, u"bDeleteMe") && fits(*actor))
-                        sorted.push_back(actor);
-            };
-            const auto stands = [&](ScriptObject& actor) { return Field<bool>(m, actor, u"bStatic"); };
-            add([&](ScriptObject& actor) { return stands(actor) && Field<uint8_t>(m, actor, u"RemoteRole") == 0; });
-            add([&](ScriptObject& actor) { return stands(actor) && Field<uint8_t>(m, actor, u"RemoteRole") != 0; });
-            level.first_dynamic = sorted.size();
-            add([&](ScriptObject& actor) { return !stands(actor); });
-            for (size_t i = level.first_dynamic; i < sorted.size(); i++)
-                if (!Field<bool>(m, *sorted[i], u"bTickIsDisabled") && std::ranges::find(level.with_tick, sorted[i]) == level.with_tick.end())
-                    level.with_tick.push_back(sorted[i]);
-            level.actors = std::move(sorted);
         }
 
         // As much of its way as there is time for in this frame; whether it is there
@@ -519,6 +452,82 @@ namespace Native
                 throw NotWritten("a part of the world that comes and goes by itself");
             return { always, always }; // 8276AFD8
         }
+    }
+
+    void StartActors(ScriptMachine& m, EngineState& state, Level& level) // 826019E8
+    {
+        ScriptObject* const everywhere = &Everywhere(m, state, Needed(WorldInfo(state)));
+        EachActor(m, level, [&](ScriptObject& actor) {
+            if (Field<bool>(m, actor, u"bDeleteMe") || actor.pending_kill)
+                return;
+            Field<float>(m, actor, u"LastRenderTime") = -std::numeric_limits<float>::max();
+            Field<ScriptObject*>(m, actor, u"PhysicsVolume") = everywhere;
+            ResizeArray(ElementOf(m, actor, u"Touching"), Field<ScriptArray>(m, actor, u"Touching"), 0);
+            if (!Field<bool>(m, actor, u"bScriptInitialized") || !actor.state)
+                m.StartStates(actor);
+        });
+    }
+
+    void BeginLevel(ScriptMachine& m, EngineState& state, Level& level) // 82601BA8
+    {
+        EnterMarks(m, state, level);
+        const auto begun = [&](ScriptObject& actor) -> bool& { return Field<bool>(m, actor, u"bScriptInitialized"); };
+        const auto still = [&](ScriptObject& actor) { return Field<bool>(m, actor, u"bStatic") && !Field<bool>(m, actor, u"bRouteBeginPlayEvenIfStatic"); };
+        std::vector<ScriptObject*> volumes;
+        EachActor(m, level, [&](ScriptObject& actor) {
+            if (!begun(actor) && !still(actor))
+                BeforePlay(m, state, actor);
+            if (Is(m, actor, u"Engine.Volume") && !Field<bool>(m, actor, u"bBlockActors")) // function 752
+                volumes.push_back(&actor);
+        });
+        EachActor(m, level, [&](ScriptObject& actor) {
+            if (!begun(actor))
+                EnterVolumes(m, state, actor, volumes);
+            if (!still(actor))
+            {
+                const ScriptArray& parts = Field<ScriptArray>(m, actor, u"Components");
+                for (int32_t i = 0; i < parts.count; i++)
+                    if (ScriptObject* const part = m.Use(At(parts, i)); part && Field<bool>(m, *part, u"bAttached"))
+                        BeginComponent(m, state, *part);
+            }
+            if (begun(actor))
+                return;
+            if (still(actor))
+                begun(actor) = true;
+            else
+                BeginPlay(m, state, actor);
+        });
+    }
+
+    void SortActors(ScriptMachine& m, Level& level)
+    {
+        std::vector<ScriptObject*> sorted(level.actors.begin(), level.actors.begin() + ptrdiff_t(std::min<size_t>(2, level.actors.size())));
+        sorted.resize(2);
+        level.with_tick.clear();
+        const auto add = [&](const auto& fits) {
+            for (size_t i = 2; i < level.actors.size(); i++)
+                if (ScriptObject* const actor = m.Use(level.actors[i]); actor && !Field<bool>(m, *actor, u"bDeleteMe") && fits(*actor))
+                    sorted.push_back(actor);
+        };
+        const auto stands = [&](ScriptObject& actor) { return Field<bool>(m, actor, u"bStatic"); };
+        add([&](ScriptObject& actor) { return stands(actor) && Field<uint8_t>(m, actor, u"RemoteRole") == 0; });
+        add([&](ScriptObject& actor) { return stands(actor) && Field<uint8_t>(m, actor, u"RemoteRole") != 0; });
+        level.first_dynamic = sorted.size();
+        add([&](ScriptObject& actor) { return !stands(actor); });
+        for (size_t i = level.first_dynamic; i < sorted.size(); i++)
+            if (!Field<bool>(m, *sorted[i], u"bTickIsDisabled")) // 825FF478: it looks whether the actor is there and adds it in any case
+                level.with_tick.push_back(sorted[i]);
+        level.actors = std::move(sorted);
+    }
+
+    void EnterAll(ScriptMachine& m, EngineState& state, Level& level, bool bodies)
+    {
+        if (!bodies)
+            for (bool& done = level.arrival.parts; !std::exchange(done, false);)
+                EnterParts(m, state, level);
+        else // 82765D70: all of them at once, also those of a level that has had this before, and the note stays
+            for (level.arrival.bodies = false; !level.arrival.bodies;)
+                EnterBodies(m, state, level);
     }
 
     Level* FindLevel(EngineState& state, const ScriptObject* object)

@@ -28,6 +28,7 @@ namespace Native
     // ---- The shelf ----
     ScriptObject* ShelfOf(ScriptMachine& m, EngineState& state); // 82AE83D0
     void CleanShelf(ScriptMachine& m, EngineState& state, ScriptObject& shelf);                                                    // 288
+    void ClearShelf(ScriptMachine& m, EngineState& state, ScriptObject& shelf);                                                    // 292: no book is left
     void TickShelf(ScriptMachine& m, EngineState& state, ScriptObject& shelf, float seconds);                                      // 296
     ScriptObject* FindBook(ScriptMachine& m, ScriptObject& shelf, ScriptName name);                                                // 304: also the open one, if it is not on the shelf
     bool HasBook(ScriptMachine& m, ScriptObject& shelf, ScriptName name);                                                          // 308
