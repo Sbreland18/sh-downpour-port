@@ -14,6 +14,9 @@ namespace
 {
     using namespace MindTest;
 
+    template <typename T> constexpr bool kList = false; // not inside the test: GCC takes no such special cases in a class
+    template <typename T> constexpr bool kList<std::vector<T>> = true;
+
     struct Test : MindWorld
     {
         static constexpr int32_t kStock = 6;
@@ -266,8 +269,6 @@ namespace
         }
 
         // What scripts ask
-        template <typename T> static constexpr bool kList = false;
-        template <typename T> static constexpr bool kList<std::vector<T>> = true;
         template <typename T> static std::vector<T> AllOf(const ScriptArray& a) { return { reinterpret_cast<const T*>(a.data), reinterpret_cast<const T*>(a.data) + a.count }; }
         template <typename T> void Give(const ObjectVariable& v, std::byte* to, const T& value)
         {
