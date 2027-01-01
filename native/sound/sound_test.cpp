@@ -7,12 +7,14 @@
 #include "test_types.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <numeric>
+#include <thread>
 
 using namespace Native;
 
@@ -298,6 +300,46 @@ namespace
         wave.wave = &torn;
         Expect(!mixer.Take(2, wave, sound) && said.find("torn") != std::string::npos && !mixer.Take(2, wave, sound) && reads == 3, "one that cannot be read is said once");
         mixer.Forget({ &torn, &bell }), Expect(!mixer.Take(2, wave, sound) && reads == 4, "a file whose level is gone is read again");
+
+        // While another thread fetches what the speakers get, as in the game (show/sound_output.cpp). With a thread sanitizer this says more
+        {
+            std::string unread;
+            Mixer shared(read, [](uint32_t, uint32_t channels) { return std::make_unique<Plain>(channels); }, [&](const std::string& what) { unread = what; });
+            std::atomic<bool> ends{ false }, right{ true };
+            std::atomic<int> blocks{ 0 };
+            std::thread speakers([&] {
+                std::array<float, Mixer::kBlock * 6> heard;
+                while (!ends)
+                {
+                    shared.Render(heard.data(), Mixer::kBlock), blocks++;
+                    if (!std::ranges::all_of(heard, [](float one) { return std::isfinite(one); }))
+                        right = false;
+                }
+            });
+            HeardWave one;
+            VoiceSound now = wide;
+            for (int turn = 0; turn < 400; turn++)
+            {
+                const size_t voice = size_t(turn) % 40; // more and more of them while the others play
+                one.wave = turn % 3 ? &bell : &both, one.rounds = turn % 2 ? HeardWave::Rounds::WhileTold : HeardWave::Rounds::One;
+                now.pitch = 0.5f + float(turn % 7) * 0.5f, now.equalised = turn % 4 == 0, now.echoes = turn % 5 == 0;
+                right = shared.Take(voice, one, now) && right;
+                shared.Play(voice), now.volumes[VoiceSound::FrontLeft] = float(turn % 10) * 0.1f, shared.Change(voice, now);
+                const size_t other = size_t(turn) * 7 % 40;
+                shared.How(other), right = shared.Seconds(other) >= 0 && right, shared.LastRound(other);
+                if (turn % 6 == 0)
+                    shared.Pause(other);
+                if (turn % 11 == 0)
+                    shared.Stop(other);
+                echo.settings = EchoOf(uint8_t(turn / 50 % 8)), equal.settings[1] = 1 + float(turn % 3) * 0.2f, shared.Tune(echo, equal);
+                if (turn % 20 == 0)
+                    shared.Forget({ &bell, &both }); // those that play keep their files
+                for (const int before = blocks; turn % 8 == 0 && blocks == before;) // the other thread comes to its turn, too
+                    std::this_thread::yield();
+            }
+            ends = true, speakers.join();
+            Expect(right && unread.empty() && blocks >= 50, "two threads at once");
+        }
 
         // Without a decoder
         Mixer silent(read, nullptr, [](const std::string&) {});
