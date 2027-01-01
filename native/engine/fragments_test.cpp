@@ -294,8 +294,7 @@ namespace
             if (!f.result)
                 return;
             read(static_cast<const std::byte*>(answer.data()));
-            if (f.result->type == VariableType::Array)
-                ResizeArray(*f.result->element, *reinterpret_cast<ScriptArray*>(answer.data()), 0);
+            DestroyValue(*f.result, answer.data());
         }
         template <typename R, typename... T> R Asked(ScriptObject& o, const char16_t* name, const T&... values)
         {
