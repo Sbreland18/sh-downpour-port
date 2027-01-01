@@ -395,20 +395,6 @@ namespace Native
             return d.Find(d.Of(u"m_PosHead"), way, kForBlocks);
         }
 
-        // 82CB21E0: how far one has to turn to somebody, from 0 to a whole circle
-        float TurnTo(ScriptMachine& m, const Vector& from, const Vector& ahead, ScriptObject& agent)
-        {
-            const Vector at = PlaceOf(m, agent);
-            float x = at.x - from.x, y = at.y - from.y; // 82403470
-            const float square = MulAdd(x, x, y * y), scale = square > kTiny ? float(1.0 / std::sqrt(double(square))) : 0.0f;
-            x *= scale, y *= scale;
-            float along = MulAdd(x, ahead.x, y * ahead.y);
-            const float aside = MulAdd(y, ahead.x, x * -ahead.y);
-            along = along < -1.0f ? -1.0f : along < 1.0f ? along : 1.0f;
-            const auto angle = float(std::acos(double(along)));
-            return aside >= 0.0f ? angle : float(6.283185307179586 - double(angle));
-        }
-
         ScriptObject* AimAtNext(const Doer& d, bool first) // the first one on one side, or on the other
         {
             constexpr uint32_t kInTheWay = 8343;
@@ -431,7 +417,7 @@ namespace Native
                 if (const LineHit hit = WorldLine(m, d.state, &d.person, from, Field<Vector>(m, *one, u"Location"), {}, kInTheWay); hit.time < 1.0f && hit.actor != one)
                     continue;
                 ScriptObject& agent = The(m, As(m, AgentOf(m, d.state, one), u"SHGameAI.AIAgentActor"));
-                const float turn = TurnTo(m, from, ahead, agent);
+                const float turn = TurnToAgent(m, from, ahead, agent);
                 if (!best || (first ? turn < least : turn >= least))
                     best = &agent, least = turn;
             }

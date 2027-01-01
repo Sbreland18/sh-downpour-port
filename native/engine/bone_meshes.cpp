@@ -128,6 +128,18 @@ namespace Native
         }
     }
 
+    void PoseAtOnce(ScriptMachine& m, EngineState& state, ScriptObject& c)
+    {
+        if (!Field<bool>(m, c, u"bAttached"))
+            return;
+        const float last = std::exchange(Field<float>(m, c, u"LastRenderTime"), Field<float>(m, *Steps::WorldInfo(state), u"TimeSeconds"));
+        ChooseDetail(m, state, c);
+        PoseMesh(m, state, c, 0.0f);
+        if (Field<bool>(m, c, u"bAttached"))
+            MoveComponent(m, state, c);
+        Field<float>(m, c, u"LastRenderTime") = last;
+    }
+
     void PrepareDetails(ScriptMachine& m, const EngineState& state, ScriptObject& c)
     {
         ScriptObject* mesh = MeshOf(m, c);

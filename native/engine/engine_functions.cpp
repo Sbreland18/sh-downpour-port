@@ -375,6 +375,15 @@ namespace Native
                 if (const uint8_t mode = world ? Field<uint8_t>(m, *world, u"NetMode") : 0; mode != 0 && mode != 3)
                     throw NotWritten("a variable for the other players");
             });
+            machine.Register(u"Engine.Actor.PlayerCanSeeMe", [](NativeCall& call) { // 825AEB80, 8267DC98: whether it was drawn within the last second
+                ScriptMachine& m = call.machine;
+                ScriptObject* const world = Field<ScriptObject*>(m, *call.self, u"WorldInfo");
+                if (!world)
+                    throw ScriptError("an actor without its world");
+                if (const uint8_t mode = Field<uint8_t>(m, *world, u"NetMode"); mode != 0 && mode != 3)
+                    throw NotWritten("what the players of other computers see");
+                call.Return(Field<float>(m, *world, u"TimeSeconds") - Field<float>(m, *call.self, u"LastRenderTime") < 1.0f);
+            });
             machine.Register(u"Engine.PlayerController.ServerUpdateLevelVisibility", [](NativeCall&) {}); // 8259A0D0, 825418F0: VERIFIED_NOOP: only for somebody on another computer
             machine.Register(u"Engine.PlayerController.IsLocalPlayerController", [](NativeCall& call) { // 8295A178, 82541408
                 ScriptObject* player = Field<ScriptObject*>(call.machine, *call.self, u"Player");

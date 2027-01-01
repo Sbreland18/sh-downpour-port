@@ -810,9 +810,13 @@ functions = [
     "82CB7F68", # a sphere
     "82CB7D28", # a cylinder
     "82CB8180", # a volume
+    "82CF8E58", # the room around somebody
+    "82CF9908", # how those around an enemy share it
+    "82CF96A0", # a step of that
+    "82CF95B0", # in the order of their directions
 ]
 # Partly: the brain (82A79068) and its actions (82A7A590) stop at commands and actions; the common memory (82CF83E8) at something new to remember
-# and at commands that go on; the room around somebody (82CF8E58) at sharing it; characters that appear on their own (82CF6890, 82CF6CB8) at
+# and at commands that go on; characters that appear on their own (82CF6890, 82CF6CB8) at
 # their settings; whether an attack goes on (82CBB2C0); the turns of interesting points (82CBB738) and of custom actions (82CBB610); and settings
 # that a character gives to its behaviour (82A759E8).
 
@@ -3244,6 +3248,12 @@ functions = [
     "82BD6278",
     "82BD6448",
     "82BD65B0",
+    "82BDF738", # a gesture with the name of a branch: begins
+    "82BDF8F8",
+    "82BDFA10",
+    "82BEF8A8",
+    "82BDFB10",
+    "82BEF328", # the one that somebody is busy with
     "82BD6370",
     "82BD66D0", # hiding: begins
     "82BD69E0",
@@ -5050,6 +5060,7 @@ state = "verified"
 files = ["engine/conditions.cpp", "engine/contests.cpp", "engine/enemy_behaviours.cpp", "engine/mind_body.cpp", "engine/mind_deeds.cpp", "engine/mind_ends.cpp", "engine/minds.cpp", "engine/ordered_commands.cpp", "engine/player_buttons.cpp", "engine/thinking.cpp"]
 test = "native_mind_kinds"
 functions = [
+    "82AB49E0", "82CD9578", # how much is to be wished: more if all conditions hold, and only near an enemy
     "82CC71D8", "82CB1298", "82B12528", "82CB1C78", "82CB1CE0", "82CB0AC0", "82CB0EF8", "82CB0E48", "82A76020", "82CB6BE8",
     "82CEFC70", "82CEFA18", "82CEF848", "82CEE338", "82CEE198", "82CB69F0", "82D03B48", "82CEFFB8", "82CF4540", "82CEF148",
     "82CEF2B0", "82CEED30", "82CF2108", "82CF3F60", "82CB1A18", "82CF02F0", "82CBC090", "82CBAE10", "82D05200", "82CF4230",
@@ -5530,6 +5541,7 @@ state = "written"
 files = ["engine/actor_moves.cpp", "engine/actor_physics.cpp", "engine/actor_tick.cpp", "engine/ai_orders.cpp", "engine/animation_notes.cpp", "engine/animation_stages.cpp", "engine/animation_trees.cpp", "engine/animation_turns.cpp", "engine/animations.cpp", "engine/begin_play.cpp", "engine/bone_meshes.cpp", "engine/clearing.cpp", "engine/components.cpp", "engine/conditions.cpp", "engine/engine.cpp", "engine/entities.cpp", "engine/films.cpp", "engine/level_steps.cpp", "engine/mesh_checks.cpp", "engine/minds.cpp", "engine/newcomers.cpp", "engine/object_files.cpp", "engine/pawn_moves.cpp", "engine/pickup_places.cpp", "engine/player_turn.cpp", "engine/sequence_steps.cpp", "engine/sequences.cpp", "engine/solid_bodies.cpp", "engine/sound_functions.cpp", "engine/things_loaded.cpp", "engine/ultraviolet.cpp", "engine/weather.cpp", "engine/world_checks.cpp"]
 test = "native_components"
 functions = [
+    "82A8C500", "82A9A4B8",
     "82B2C260", "826C8F18", "824A9A68", "824A9B70", "825AB9F0", "826BECE8", "825AB978", "826BF170", "8268F268", "826B7DE0",
     "82693E68", "826941E0", "82CDDB78", "82CDF350", "82CDACB0", "82C1B3F0", "82C32E10", "82BAB880", "82A8D858", "82A8D810",
     "82A8D878", "825511A8", "825512B0", "82552890", "825529C8", "825A9ED0", "82C328E8", "82B195E8", "82B1C088", "82B1B0B0",
@@ -5767,4 +5779,74 @@ functions = [
     "829FA058", # and back
     "829FA4F8", # the echo's numbers
     "829FA6A8", # the equaliser's
+]
+
+[[subsystem]]
+# Not yet compared with the original one by one.
+name = "What a player finds and looks at"
+state = "written"
+files = ["engine/map_marks.cpp", "engine/diary.cpp", "engine/book_contents.cpp", "engine/hands.cpp", "engine/interface_screens.cpp", "engine/reach.cpp", "engine/player_turn.cpp", "engine/crosshair.cpp", "engine/bone_meshes.cpp"]
+test = "native_found_things"
+functions = [
+    "82ACF5C8", # where things are on a map
+    "82ACF958", # an area by its number
+    "82ACD718", # a map has been found
+    "82ACD470", # the maps in order
+    "82ACD340", # the map around the player
+    "82ACC5C0", # the diary opens at it
+    "82ACCDB0", # what is in an area
+    "82ACC028", # a mark as the film draws it
+    "8230C858", # the checksum of a number
+    "82B00258", # a map that is found
+    "82B005D8", # a page of a mystery that is found
+    "82AD3590", # the film of a mystery has come
+    "82A3C188", # a film by the name it has on the disc
+    "82B00188", # the same map
+    "82B00540", # the same mystery
+    "82AE3CC8", # what was found is shown
+    "82AE0640", # the bag opens
+    "82AF2578", # it was closed
+    "82B14070", # what was chosen is used
+    "82B88CA0", # the key that does it
+    "82A37DF8", # where a place is on the screen
+    "82716018", # a body is posed at once
+]
+
+[[subsystem]]
+# Not yet compared with the original one by one.
+name = "Scripted input and the orders around it"
+state = "written"
+files = ["engine/ai_orders.cpp", "engine/sequence_steps.cpp", "engine/films.cpp"]
+test = "native_found_things"
+functions = [
+    "82CDE448", # what a step with scripted input asks for
+    "82CDE770", # a contest
+    "82CDEB80", # the older kind
+    "82CDE728", # it waits for the end
+    "82CDE890", # its data: an end
+    "82CDE898", # pressing again and again
+    "82CDE8B8", # searching around
+    "82CDE9B8", # keys in a row
+    "82D05878", # a copy of the data
+    "82D05760", # a copy of a contest
+    "82CDD988", # what a prisoner may do
+    "82CDDCA0", # what a doll's shadow may do
+    "82CDE050", # the Wheelman's stage
+    "82B45050", # the sounds of a camera that turns
+]
+
+[[subsystem]]
+# Their turns are compared with the original; the blows are not yet.
+name = "Things that break under blows"
+state = "written"
+files = ["engine/smashed_things.cpp", "engine/entities.cpp", "engine/animation_notes.cpp"]
+test = "native_found_things"
+functions = [
+    "82B18280", # a blow
+    "82B187B8", # a note in the animation of breaking
+    "82B18910", # how it sounds
+    "82B189D8", # how it looks
+    "82B1EA20", # the level hears of it
+    "82B81AC0", # ApplyDamage
+    "82B81C28", # ShowDestroyedModel
 ]

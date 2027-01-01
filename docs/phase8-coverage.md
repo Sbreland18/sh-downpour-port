@@ -6,8 +6,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 <!-- map -->
 | Subsystem | Functions by evidence | Inferred | Code, KB | Native, verified |
 | :--- | ---: | ---: | ---: | ---: |
-| AI and navigation | 2,924 | 1,971 | 1,083 | 933 |
-| Animation | 1,648 | 1,611 | 1,038 | 695 |
+| AI and navigation | 2,924 | 1,971 | 1,083 | 939 |
+| Animation | 1,648 | 1,611 | 1,038 | 701 |
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
 | Downpour gameplay | 2,273 | 1,551 | 780 | 790 |
 | Actors and gameplay framework | 1,699 | 1,002 | 780 | 303 |
@@ -27,7 +27,7 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Editor remains | 243 | 88 | 55 | 17 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
 | Unplaced | 0 | 30,487 | 8,080 | 730 |
-| **All** | **18,443** | **47,650** | **16,576** | **5,624** |
+| **All** | **18,443** | **47,650** | **16,576** | **5,636** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their

@@ -456,7 +456,7 @@ int main()
         yes(crate, u"bCollideActors") = true, turn(crate, 0.5f);
         Expect(yes(crate, u"bCollideActors"), "it breaks once");
         in(crate, u"SaveDataTmp") = &thing;
-        Expect(refused([&] { turn(crate, 0.5f); }), "one that was saved is not there yet");
+        Expect(refused([&] { turn(crate, 0.5f); }) && in(crate, u"SaveDataTmp"), "one that was saved needs a mesh");
 
         ScriptObject &mark = actor(u"SHGame.SHMapEntity"), &cylinder = make(u"Engine.CylinderComponent");
         in(cylinder, u"Owner") = &mark, in(mark, u"CollisionComponent") = &cylinder, turn(mark, 0.5f);

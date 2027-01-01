@@ -227,6 +227,7 @@ namespace Native
                 { u"SHGame.AnimStateDrop", EnterDrop, TickDrop, LeaveDrop, DropHearsOfEnd, DropTakes, DropForbids },
                 { u"SHGame.AnimStateStun", EnterStun, nullptr, LeaveStun, StunHearsOfEnd, StunTakes, nothing, u"bStunTerminated" },
                 { u"SHGame.AnimStateGesture", EnterGesture, nullptr, LeaveGesture, GestureHearsOfEnd, GestureTakes, GestureForbids },
+                { u"SHGame.AnimStatePlayGesture", EnterNamedGesture, nullptr, LeaveNamedGesture, NamedGestureHearsOfEnd, NamedGestureTakes, nothing, u"bAnimFinished" },
                 { u"SHGame.AnimStateHide", EnterHide, nullptr, LeaveHide, HideHearsOfEnd, HideTakes, nothing },
                 { u"SHGame.AnimStatePickUp", EnterPickUp, TickPickUp, LeavePickUp, PickUpHearsOfEnd, PickUpTakes, PickUpForbids },
                 { u"SHGame.AnimStateDamage", EnterDamage, TickDamage, LeaveDamage, DamageHearsOfEnd, DamageTakes, DamageForbids, u"bDamageFinished" },

@@ -136,6 +136,23 @@ namespace Native
             return CallScript(m, film, *who, *f, values);
         }
 
+        // 82982048: a film asks for something by a name ("fscommand"). Its screen hears that or, without one, events of the level's script.
+        void HearCommand(ScriptMachine& m, InterfaceFilm& film, const std::u16string& command, const std::u16string& values)
+        {
+            if (!film.owner)
+                throw NotWritten("a command of a film that nobody plays");
+            ScriptObject* const none = nullptr;
+            if (ScriptObject* const hears = Steps::Is(m, *film.owner, u"GFxUI.GFxMovie") ? m.Use(Field<ScriptObject*>(m, *film.owner, u"FSCmdHandler")) : nullptr)
+            {
+                m.AskWith(*hears, u"FSCommand", film.owner, none, command, values);
+                return;
+            }
+            for (const auto* const some : { &m.World().Objects(), &m.World().Made() }) // no level of the game has such an event
+                for (const ScriptObject& any : *some)
+                    if (ScriptObject& event = const_cast<ScriptObject&>(any); any.type && !any.pending_kill && Steps::Is(m, event, u"GFxUI.GFxEvent_FSCommand") && Field<ScriptObject*>(m, event, u"Movie") == film.info)
+                        throw NotWritten("a command of a film for the level's script");
+        }
+
         // 8298F448 with 8298F768 or 8298F828: a part of a film that the scripts may want to know is there, or goes
         Flash::Value TellOfPart(ScriptMachine& m, InterfaceFilm& film, const char16_t* event, Flash::Call& call)
         {
@@ -205,7 +222,7 @@ namespace Native
                 host.fonts.push_back(FilmsOf(state).letters);
             host.random = [&random = FilmsOf(state).random] { return std::uniform_real_distribution<>()(random); }; // it has numbers of its own
             host.call = [&m, one](Flash::Playback&, const std::u16string& name, std::span<const Flash::Value> values) { return CallScripts(m, *one, name, values); };
-            host.command = [](const std::u16string&, const std::u16string&) { throw NotWritten("a command of a film"); }; // 82982048
+            host.command = [&m, one](const std::u16string& command, const std::u16string& values) { HearCommand(m, *one, command, values); };
             film->playback = std::make_unique<Flash::Playback>(movie, host, false);
             film->playback->in_use = [one](Flash::Marker& marker) {
                 for (const auto& [object, value] : one->things)

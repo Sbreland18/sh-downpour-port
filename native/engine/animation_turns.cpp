@@ -747,6 +747,13 @@ namespace Native
             TickOwnList(m, node, seconds);
         }
 
+        void TickByPose(ScriptMachine& m, ScriptObject& node, float seconds) // 82A8C500: the first child stands, the second one crouches
+        {
+            if (ScriptObject* const person = PersonOf(m, node, u"Engine.Pawn"))
+                BeginChoice(m, node, Field<bool>(m, *person, u"bIsCrouched"));
+            TickOwnList(m, node, seconds);
+        }
+
         void TickByScare(ScriptMachine& m, ScriptObject& node, float seconds) // 82BF0900
         {
             if (ScriptObject* person = PersonOf(m, node))
@@ -1042,6 +1049,8 @@ namespace Native
                 TickByBalance(m, node);
             else if (is(u"OurGameAnim.AnimNodeBlendByDirection") || is(u"SHGame.AnimNodeBlendByDirectionSH"))
                 TickByDirection(m, node, seconds);
+            else if (is(u"OurGameAnim.AnimNodeBlendByPose"))
+                TickByPose(m, node, seconds);
             else if (is(u"SHGame.AnimNodeBlendByHealth"))
                 TickByHealth(m, node, seconds);
             else if (is(u"SHGame.AnimNodeBlendByLocomotion"))

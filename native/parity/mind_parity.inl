@@ -2629,7 +2629,10 @@
                             return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), 0x82A75CC0));
                         return RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), Read32(Read32(ctx.r3.u32) + (late && !brain ? 332 : 328))));
                     };
+                    // For the place of the aiming mark the original makes a whole view, 8269E2E0, which also takes the picture's effects on to now. Natively that waits for the next picture.
+                    m_unset = u"Engine.LocalPlayer.CurrentPPInfo", m_unset_too = u"Engine.LocalPlayer.LevelPPInfo", m_unset_three = u"Engine.PlayerController.LODDistanceFactor";
                     const int outcome = Both(title, std::format("round {}{}", round, deed.empty() || !m_monster ? "" : " of " + Plain(m_monster->service)), service, round, why, native, original, nullptr);
+                    m_unset = m_unset_too = m_unset_three = nullptr;
                     good += outcome == 1, bad += outcome == 0, left += outcome < 0;
                     if (outcome < 0)
                         reasons[why]++;

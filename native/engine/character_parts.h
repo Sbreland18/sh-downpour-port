@@ -212,6 +212,10 @@ namespace Native::Persons
     bool AboveDoes(ScriptMachine& m, ScriptObject& above, ScriptObject& action); // 82A9C788: that one or one further up already does it, or it is over
     uint32_t DropForbids(ScriptMachine& m, ScriptObject& state);
     uint32_t GestureForbids(ScriptMachine& m, ScriptObject& state);
+    void EnterNamedGesture(ScriptMachine& m, EngineState& engine, ScriptObject& state);
+    void LeaveNamedGesture(ScriptMachine& m, EngineState& engine, ScriptObject& state);
+    void NamedGestureHearsOfEnd(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node);
+    bool NamedGestureTakes(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject* action);
 
     // Function 400 of a state, for a note (animation_notes.h) that an animation on its stage has come to. character_notes.cpp
     void StateHearsNote(ScriptMachine& m, EngineState& engine, ScriptObject& state, ScriptObject& note, ScriptObject& node);

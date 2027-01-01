@@ -7,6 +7,7 @@
 #include "playback.h"
 #include "notices.h"
 #include "scalar_math.h"
+#include "sequences.h"
 #include "screen_clouds.h"
 
 #include <algorithm>
@@ -107,11 +108,33 @@ namespace Native
         Draw(m, state, mark);
     }
 
+    std::optional<std::array<float, 2>> PlaceOnScreen(const Vector& eye, const Rotator& turn, float width_angle, float shape, const Vector& place)
+    {
+        const Matrix seen = Matrix::FromRotationAndOrigin(turn, {});
+        const Vector way{ place.x - eye.x, place.y - eye.y, place.z - eye.z };
+        const auto along = [&](size_t axis) { return MulAdd(way.x, seen.m[axis][0], MulAdd(way.y, seen.m[axis][1], way.z * seen.m[axis][2])); };
+        const float ahead = along(0), by = float(Tan(double(width_angle * 0x1.1df46ap-7f)));
+        if (!(ahead > 0.0f))
+            return std::nullopt;
+        return std::array{ MulAdd(along(1) / by / ahead, 0.5f, 0.5f), LessMul(along(2) / by / shape / ahead, 0.5f, 0.5f) };
+    }
+
+    std::optional<std::array<float, 2>> OnScreen(ScriptMachine& m, EngineState& state, ScriptObject& player, const Vector& place)
+    {
+        ScriptObject* const camera = m.Use(Field<ScriptObject*>(m, player, u"Player")) ? m.Use(Field<ScriptObject*>(m, player, u"PlayerCamera")) : nullptr;
+        if (!camera)
+            return std::nullopt;
+        const Members seen = Inside(m, *camera, u"CameraCache").Inside(u"POV");
+        const std::array<float, 2> screen = FilmsOf(state).screen.value_or(std::array{ 1280.0f, 720.0f });
+        return PlaceOnScreen(seen.Get<Vector>(u"Location"), seen.Get<Rotator>(u"Rotation"), seen.Get<float>(u"FOV"), screen[1] / screen[0], place);
+    }
+
     void PutCrosshairAt(ScriptMachine& m, EngineState& state, ScriptObject& mark, const Vector& place)
     {
-        if (!state.where_on_screen)
-            throw NotWritten("where a place in the level is on the screen");
-        if (const std::optional<std::array<float, 2>> at = state.where_on_screen(place))
+        ScriptObject* const player = Steps::As(m, Field<ScriptObject*>(m, mark, u"Outer"), u"Engine.PlayerController"); // 82AE4E20
+        if (!player)
+            return;
+        if (const std::optional<std::array<float, 2>> at = state.where_on_screen ? state.where_on_screen(place) : OnScreen(m, state, *player, place))
             Set(m, mark, u"CrossLocation", *at); // behind the player the original takes what was in its memory before: here it stays where it is
     }
 

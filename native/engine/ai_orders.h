@@ -41,5 +41,6 @@ namespace Native
     void StartOrders(ScriptMachine& m, EngineState& state, ScriptObject& op);
     void StartOrderForAll(ScriptMachine& m, EngineState& state, ScriptObject& op); // SHGameAI.ScriptControlManager: 82CDACB0
     bool FollowOrders(ScriptMachine& m, ScriptObject& op);
+    bool FollowInput(ScriptMachine& m, ScriptObject& op); // 82CDE728: with scripted input it waits for what happens, not for the order
     void EndOrders(ScriptMachine& m, ScriptObject& op);
 }

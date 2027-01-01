@@ -378,6 +378,33 @@ namespace
             Expect(status(0) != 2 && !IsDone(machine, many), "all of them end");
             Real(*wishes[0], u"m_BaseDesirability") = 0, Yes(*now, u"m_CinematicMode") = false, GoOn(many);
             Expect(!In(many, u"m_ActualDesire") && !IsWanted(machine, many), "nothing is wanted");
+
+            // One that is wanted more under a condition, and one that needs the enemy to be near
+            ScriptObject &rather = Judge(u"OurGameAICommon.AIDesireEnvelopePreffereIf"), &close = Judge(u"SHGameAI.SHAIDesireEnvelopeEnemyClose");
+            In(rather, u"m_InnerDesire") = In(close, u"m_InnerDesire") = wishes[1], Real(rather, u"m_BaseDesirability") = Real(close, u"m_BaseDesirability") = 2;
+            Put(rather, u"m_MyStates", { &calm }), Real(rather, u"m_IncreaseDesirabilityBy") = 1.5f;
+            Begin(rather), GoOn(rather);
+            const bool plain = Real(rather, u"m_ActualDesirability") == 2;
+            Yes(*now, u"m_CinematicMode") = true, GoOn(rather);
+            Expect(plain && Real(rather, u"m_ActualDesirability") == 3.5f && !IsDone(machine, rather), "wanted more while something holds");
+            DoWanted(machine, state, rather);
+            const bool done = IsDone(machine, rather);
+            GiveUpWish(machine, state, rather);
+            Expect(done && !IsDone(machine, rather), "it does what the wish in it is for");
+            const float by = std::exchange(Real(*wishes[1], u"m_BaseDesirability"), 0.0f);
+            GoOn(rather);
+            Expect(!IsWanted(machine, rather), "but not if that isn't wanted");
+            Real(*wishes[1], u"m_BaseDesirability") = by;
+            ScriptObject& monster = Person(u"SHGame.SHPawn", { 100, 0, 0 });
+            ScriptObject*& enemy = In(*memory, u"m_PriorityEnemy");
+            enemy = nullptr, Real(close, u"m_Distance") = 100, Begin(close), GoOn(close);
+            const bool alone = !IsWanted(machine, close);
+            enemy = &Agent(&monster);
+            const Vector here = Way(*In(*body, u"m_Position"), u"m_Act");
+            Way(monster, u"Location") = { here.x + 100, here.y, here.z }, GoOn(close);
+            const bool there = Real(close, u"m_ActualDesirability") == 2;
+            Way(monster, u"Location") = { here.x + 101, here.y, here.z }, GoOn(close);
+            Expect(alone && there && !IsWanted(machine, close), "wanted only with the enemy near");
         }
         void Put(ScriptObject& o, const char16_t* list) { ResizeArray(ElementOf(machine, o, list), List(o, list), 0); }
         using MindWorld::Put;

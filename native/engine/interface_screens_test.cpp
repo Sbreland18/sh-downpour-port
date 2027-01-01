@@ -9,6 +9,7 @@
 #include "playback.h"
 #include "sequences.h"
 #include "test_words.h"
+#include "value_lines.h"
 
 #include <array>
 #include <cmath>
@@ -111,7 +112,7 @@ namespace
                { "FSCommand", "one: Film whole: Level text: Command Values", "flag: ReturnValue" } });
         With(m, build, words, "GuiClient", t.anything, "", { { "CloseScreen", "", "" }, { "ForceCloseScreen", "", "" }, { "TargetWidth", "", "whole: ReturnValue" }, { "TargetHeight", "", "whole: ReturnValue" }, { "Translate", "text: Word", "text: ReturnValue" } });
         // Hears what a manager or a screen tells
-        With(m, build, words, "Listener", t.anything, "", { { "Captures", "flag: Yes one: Who", "" }, { "Disables", "flag: Yes", "" }, { "Closing", "one: Who", "" } });
+        With(m, build, words, "Listener", t.anything, "", { { "Captures", "flag: Yes one: Who", "" }, { "Disables", "flag: Yes", "" }, { "Closing", "one: Who", "" }, { "Handle", "one: Screen text: Command", "flag: ReturnValue" } });
         return m.Finish();
     }
 
@@ -131,7 +132,8 @@ namespace
         const int32_t cloud = t.Class("CloudComponent", t.anything, words("flag: bVisible bFirstInit real: PlaneSizeCoefficient TransitionTime StartTime LastUpdateTime CloudData: DesiredState CurrentState ActualData Vector: MoveVector LastMoveVector ActScale LastScale "
                                                                           "one: CloudMatInst UniqueCloudMat"));
         t.Class("PreUICloudComponent", cloud, {});
-        t.Class("SHGameInfo", m.Import("OurGameGFx", "OurGFxGameInfo"), words("one: HUD things: CleanRequesters")), t.Class("Hud", t.anything, words("one: Movie Layout: LayoutType Actions: PendingActions flag: bIsDirty bPendingVisibility"));
+        With(m, build, words, "SHInventoryUI", t.anything, "one: Screen ScreenTemplate delegate: __NotifyClosed__Delegate", {});
+        t.Class("SHGameInfo", m.Import("OurGameGFx", "OurGFxGameInfo"), words("one: HUD Inventory things: CleanRequesters")), t.Class("Hud", t.anything, words("one: Movie Layout: LayoutType Actions: PendingActions flag: bIsDirty bPendingVisibility"));
         t.Class("SHPlayerController", m.Import("OurGameGFx", "OurGFxPlayerController"), words("one: OnScreenTextManager"));
         t.Class("SHPawn", m.Import("Engine", "Pawn"), { t.Things("m_NewActions"), One("m_InventoryManager", t.anything), { "m_PawnStateData", "ObjectProperty", 0, t.anything, 0, 64 } });
         t.Class("PawnActionInteraction", t.anything, words("one: m_Desc"));
@@ -211,6 +213,9 @@ int main()
         m.Register(u"OurGameGFx.OurGFxGuiManager.HeardPause", [&](NativeCall& c) { told.push_back(c.Get<bool>(0) ? "pause" : "go on"); });
         m.Register(u"OurGameGFx.Listener.Captures", [&](NativeCall& c) { told.push_back(c.Get<bool>(0) ? "keys" : "no keys"); });
         m.Register(u"OurGameGFx.Listener.Disables", [&](NativeCall& c) { told.push_back(c.Get<bool>(0) ? "still" : "free"); });
+        m.Register(u"OurGameGFx.Listener.Handle", [&](NativeCall& c) { // it only wants to hear of this once
+            told.push_back("asked for " + PlainText(c.Get<Text>(1))), c.Return(std::count(told.begin(), told.end(), told.back()) == 1);
+        });
         m.Register(u"OurGameGFx.Listener.Closing", [&](NativeCall& c) { told.push_back("closing " + std::string(1, char(m.NameOf(c.Get<ScriptObject*>(0))[0]))); });
         m.Register(u"Engine.PlayerController.Kismet_ClientStopSound", [&](NativeCall& c) { told.push_back("silent after " + std::to_string(int(c.Get<float>(2)))); });
 
@@ -399,11 +404,26 @@ int main()
         ScriptObject& again = *open(menu);
         Expect(&again == screen && Field<ScriptArray>(m, again, u"Sounds").count == 0 && in(again, u"Client") && !Ask<bool>(m, again, u"IsLoaded"), "opened again it is made anew where it was");
         in(again, u"ExternalCommandHandler") = &listener;
-        Expect(fails([&] { Ask<int>(m, *in(again, u"Client"), u"CloseScreen"); }, "somebody else who hears"), "somebody else who would hear it is not known yet");
+        Ask<int>(m, *in(again, u"Client"), u"CloseScreen"), tick(0.0f);
+        Expect(is_open(u"Menu") && heard("asked for Cancel"), "who opened it can do that in their way");
         in(again, u"ExternalCommandHandler") = nullptr, yes(again, u"bUserCanCloseScreen") = false, Ask<int>(m, *in(again, u"Client"), u"CloseScreen"), tick(0.0f);
         Expect(is_open(u"Menu"), "the player may not close every one");
         Ask<int>(m, *in(again, u"Client"), u"ForceCloseScreen"), tick(0.0f);
         Expect(!is_open(u"Menu"), "its film may");
+
+        // The bag of the running game
+        ScriptObject& sack = make(u"SHGame.SHInventoryUI", u"Sack");
+        Expect(!BagScreen(m, state), "a game of another kind has none");
+        in(info, u"Game") = &game, in(game, u"Inventory") = &sack;
+        Expect(BagScreen(m, state) == &sack && !OpenBag(m, state, sack) && !in(sack, u"Screen"), "without a screen it does not open");
+        CloseBag(m, state, sack), in(sack, u"ScreenTemplate") = &bag_kind;
+        Field<ScriptDelegate>(m, sack, u"__NotifyClosed__Delegate") = { &listener, name(u"Closing") };
+        const bool opened = OpenBag(m, state, sack) && is_open(u"Bag") && in(sack, u"Screen");
+        tick(0.0f), told.clear(), CloseBag(m, state, sack), tick(0.0f);
+        Expect(opened && !is_open(u"Bag") && !in(sack, u"Screen") && heard("closing S") && !Field<ScriptDelegate>(m, sack, u"__NotifyClosed__Delegate").object, "it opens and closes, and who waits for that hears of it once");
+        told.clear(), CloseBag(m, state, sack);
+        Expect(told.empty(), "once");
+        in(info, u"Game") = &plain_game;
 
         // A dialogue, a book, and a film drawn on something
         ScriptObject &talk_kind = kind(u"SHGame.GuiScreen_InteractiveDialogue", u"Talk", u"GuiClient_InteractiveDialogue"), &book_kind = kind(u"SHGame.GuiScreen_Book", u"Book", u"GuiClient_Book"), &board = make(u"Engine.TextureRenderTarget2D", u"Board");

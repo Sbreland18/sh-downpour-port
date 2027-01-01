@@ -1,9 +1,13 @@
-// The game without a window, a picture or a sound: NativeHeadless FOLDER [--map ADDRESS] [--turns N] [--values FILE] [--press TURN:BUTTON]... [--play TURN[:NUMBER]] [--reach MAP] [--tell] [--missing]
+// The game without a window, a picture or a sound: NativeHeadless FOLDER [--map ADDRESS] [--turns N] [--values FILE] [--press TURN:BUTTON]... [--play TURN[:NUMBER]] [--roam TURNS] [--stir TURNS] [--entry N] [--reach MAP] [--tell] [--missing]
 // BUTTON: up, down, left, right, start, back, a, b, x, y, lb, rb, ls or rs, held for three turns. --tell shows what the films of the interface are told.
 // --play lets somebody play who presses what comes, from that turn on; the number is where it draws from. Without MAP at the end the result is 1.
+// --roam puts that player somewhere else every so many turns: at one of the places that characters walk by, in any level that is there.
+// --stir lets one of the named events of the levels' scripts happen every so many turns, whichever comes: the story jumps about.
+// --entry is the number of the way into a chapter, as if it had been chosen from the list of chapters.
 // --missing passes over functions of the engine's that nobody has written yet, names them and goes on, to see what else a map needs. What it does then is wrong.
 // FILE gets all objects with their values at the end, as tools/live_objects.py --values writes them from the original's memory.
 
+#include "world_checks.h"
 #include "game.h"
 #include "interface_films.h"
 #include "script.h"
@@ -72,9 +76,9 @@ namespace
             }
             pad.left = m_left, pad.right = m_right, pad.buttons |= m_button, pad.triggers = m_triggers;
         }
+        uint32_t Draw(uint32_t below) { return m_next = m_next * 1664525 + 1013904223, uint32_t(uint64_t(m_next) * below >> 32); }
 
     private:
-        uint32_t Draw(uint32_t below) { return m_next = m_next * 1664525 + 1013904223, uint32_t(uint64_t(m_next) * below >> 32); }
         int16_t Way() { return int16_t(int(Draw(65000)) - 32500); }
         uint32_t m_next;
         int m_walks = 0, m_holds = 0;
@@ -97,7 +101,8 @@ int main(int count, char** given)
     int turns = 60;
     std::vector<std::pair<int, uint16_t>> presses;
     std::optional<Player> player;
-    int plays_from = 0;
+    int plays_from = 0, roams = 0, stirs = 0;
+    std::optional<int32_t> entry;
     bool tells = false, passes_over = false;
     std::set<std::string> missing;
     std::u16string to_reach;
@@ -117,6 +122,12 @@ int main(int count, char** given)
             plays_from = std::atoi(one.c_str());
             player.emplace(colon == std::string::npos ? 1u : uint32_t(std::atoi(one.c_str() + colon + 1)));
         }
+        else if (!std::strcmp(given[i], "--roam") && i + 1 < count)
+            roams = std::atoi(given[++i]);
+        else if (!std::strcmp(given[i], "--stir") && i + 1 < count)
+            stirs = std::atoi(given[++i]);
+        else if (!std::strcmp(given[i], "--entry") && i + 1 < count)
+            entry = std::atoi(given[++i]);
         else if (!std::strcmp(given[i], "--tell"))
             tells = true;
         else if (!std::strcmp(given[i], "--missing"))
@@ -133,7 +144,7 @@ int main(int count, char** given)
         else
             folder = given[i];
     if (folder.empty())
-        return std::fprintf(stderr, "NativeHeadless FOLDER [--map ADDRESS] [--turns N] [--values FILE] [--press TURN:BUTTON] [--play TURN[:NUMBER]] [--reach MAP] [--tell] [--missing]\n"), 1;
+        return std::fprintf(stderr, "NativeHeadless FOLDER [--map ADDRESS] [--turns N] [--values FILE] [--press TURN:BUTTON] [--play TURN[:NUMBER]] [--roam TURNS] [--stir TURNS] [--entry N] [--reach MAP] [--tell] [--missing]\n"), 1;
     if (!std::filesystem::is_directory(folder))
         return std::printf("the game is not there: %s\n", folder.string().c_str()), 77; // a test that is left out
     std::optional<Native::Mixer> mixer; // of sounds that are silent, but start and end
@@ -168,6 +179,8 @@ int main(int count, char** given)
         say("the engine has started");
         doing = "going to the first map";
         std::u16string error;
+        if (entry)
+            game->State().chapter.entry = *entry, game->State().chapter_was_chosen = true;
         const bool there = game->GoToMap(map, error);
         warnings();
         if (!there)
@@ -180,13 +193,44 @@ int main(int count, char** given)
             if (now != map_now)
                 say("turn " + std::to_string(turn) + ": the map " + Native::PlainText(now)), map_now = now;
         };
-        const auto where = [&] {
+        const auto person = [&] {
             Native::ScriptMachine& m = game->Machine();
             const Native::ScriptArray& players = Native::Field<Native::ScriptArray>(m, *game->State().engine, u"GamePlayers");
             Native::ScriptObject* const who = players.count ? m.Use(Native::Field<Native::ScriptObject*>(m, **static_cast<Native::ScriptObject**>(static_cast<void*>(players.data)), u"Actor")) : nullptr;
-            if (Native::ScriptObject* const body = who ? m.Use(Native::Field<Native::ScriptObject*>(m, *who, u"Pawn")) : nullptr)
+            return who ? m.Use(Native::Field<Native::ScriptObject*>(m, *who, u"Pawn")) : nullptr;
+        };
+        const auto roam = [&] {
+            Native::ScriptMachine& m = game->Machine();
+            Native::ScriptObject* const body = person();
+            // Not while a film moves the player: the level of the film would go away around it, which the original doesn't survive either (82C73C50)
+            bool in_film = false;
+            for (const Native::ScriptObject& o : m.World().Objects())
+                in_film = in_film || (o.type && o.data && m.Program().IsA(o.type->id, m.Program().Find(u"SHGame.PlayerSkeletalMeshActor")) && Native::Field<bool>(m, const_cast<Native::ScriptObject&>(o), u"bActive"));
+            if (in_film)
+                return say("a film is playing");
+            std::vector<Native::Vector> places;
+            for (const Native::ScriptObject& o : m.World().Objects())
+                if (o.type && o.data && m.Program().IsA(o.type->id, m.Program().Find(u"Engine.NavigationPoint")) && Native::Field<Native::ScriptObject*>(m, const_cast<Native::ScriptObject&>(o), u"WorldInfo"))
+                    places.push_back(Native::Field<Native::Vector>(m, const_cast<Native::ScriptObject&>(o), u"Location"));
+            if (body && !places.empty() && Native::PutActor(m, game->State(), *body, places[player->Draw(uint32_t(places.size()))], false, false))
+                say("one of " + std::to_string(places.size()) + " places");
+        };
+        const auto stir = [&] {
+            Native::ScriptMachine& m = game->Machine();
+            std::set<std::u16string> names;
+            for (const Native::ScriptObject& o : m.World().Objects())
+                if (o.type && o.data && m.Program().IsA(o.type->id, m.Program().Find(u"Engine.SeqEvent_RemoteEvent")))
+                    names.insert(m.World().Names().Text(Native::Field<Native::ScriptName>(m, const_cast<Native::ScriptObject&>(o), u"EventName")));
+            if (names.empty())
+                return;
+            const std::u16string& one = *std::next(names.begin(), player->Draw(uint32_t(names.size())));
+            say("turn " + std::to_string(turn) + ": the event " + Native::PlainText(one) + ", one of " + std::to_string(names.size()));
+            Native::Steps::ActivateRemoteEvents(m, game->State(), m.NameFrom(one));
+        };
+        const auto where = [&] {
+            if (Native::ScriptObject* const body = person())
             {
-                const Native::Vector& at = Native::Field<Native::Vector>(m, *body, u"Location");
+                const Native::Vector& at = Native::Field<Native::Vector>(game->Machine(), *body, u"Location");
                 say("turn " + std::to_string(turn) + ": the player is at " + std::to_string(int(at.x)) + ' ' + std::to_string(int(at.y)) + ' ' + std::to_string(int(at.z)));
             }
         };
@@ -200,6 +244,10 @@ int main(int count, char** given)
                     pad.buttons |= button;
             if (player && turn >= plays_from)
                 player->Do(pad);
+            if (player && roams > 0 && turn > plays_from && turn % roams == 0)
+                roam(), where();
+            if (player && stirs > 0 && turn > plays_from && turn % stirs == 0)
+                stir();
             game->Turn(1.0f / 30), sounds.Go(1.0f / 30), warnings(), look();
             if (player && turn >= plays_from && turn % 300 == 0)
                 where();

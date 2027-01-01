@@ -222,9 +222,10 @@ namespace
         words.Structure("NoteRecord", "name: Title Text Bitmap"), cls("NoteProvider", t.anything, "list-NoteRecord: Records");
         words.Structure("Task", "name: TitleId TextID whole: Count MaxCount flag: bEasy bNormal bHard byte: State"), words.Structure("TaskPage", "wholes: Indexes"), words.Structure("StateIcon", "one: Screen Page");
         cls("Objectives", part, "list-Task: Records list-TaskPage: Pages ObjectivesPageStyle: PageStyle list-StateIcon: StateIcons");
-        words.Structure("Mystery", "name: Identifier one: Renderer"), cls("Mysteries", part, "list-Mystery: Records name: LastAddedRecord things: PendingPackages");
-        words.Structure("MapInfo", "text: PathName whole: UpMap DownMap"), cls("SHMapWorker", t.anything, "list-MapInfo: CollectedMaps delegate: __OnMapVolumeTouched__Delegate __OnNewMapCollected__Delegate");
-        cls("SHMap", part, "things: Cache flag: bNeedDeduceCurrentMap");
+        words.Structure("Mystery", "name: Identifier one: Renderer"), cls("Mysteries", part, "list-Mystery: Records name: LastAddedRecord texts: PendingPackages");
+        words.Structure("MapNumber", "whole: A B C D"), words.Structure("AreaInfo", "MapNumber: VolumeID one: Map name: MapBoundaries"), words.Structure("Areas", "list-AreaInfo: Infos MapNumber: ActiveVolumeID");
+        words.Structure("MapInfo", "text: PathName Resource whole: UpMap DownMap list-MapNumber: Volumes"), cls("SHMapWorker", t.anything, "list-MapInfo: CollectedMaps Areas: Volumes whole: FisrtTransientMapIndex delegate: __OnMapVolumeTouched__Delegate __OnNewMapCollected__Delegate");
+        cls("SHMap", part, "things: Cache flag: bNeedDeduceCurrentMap bNeedSortMaps");
         With(m, build, words, "BookMovie", m.Import("GFxUI", "GFxMovie"), "one: Renderer flag: bIsLeft list-ASValue: Data",
              { { "HeardData", "flag: Left list-ASValue: What", "" }, { "CallSetData", "flag: Left list-ASValue: What", "", false, calls("HeardData"), false }, { "Splits", "list-ASValue: What", "one: ReturnValue" }, { "CallSplitText", "list-ASValue: What", "one: ReturnValue", false, calls("Splits", true), false } });
         return m.Finish();
@@ -573,6 +574,25 @@ int main()
         Expect(SpreadOverPages(m, state, mysteries, false) && page(mysteries, 0) == 2 && !InList(m, mysteries, u"Records", Field<ScriptArray>(m, mysteries, u"Records"), 0).Get<ScriptObject*>(u"Renderer"), "the new one is opened, and what is far from it forgotten");
         yes(mysteries, u"bDirty") = false;
         Expect(PageOfRecord(m, state, mysteries, name(u"Why")) == 1 && RecordBeside(m, state, mysteries, name(u"Who"), Neighbour::After) == ScriptName{}, "each has a page");
+        {
+            // The films of those beside the open page are fetched while it is shown
+            std::vector<std::pair<Text, std::function<void(ScriptObject*)>>> wanted;
+            const auto load = std::exchange(state.load_package, [&](const Text& package, const std::function<void(ScriptObject*)>& then) { wanted.push_back({ package, then }); });
+            const auto there = std::exchange(state.has_package, [](const Text& package) { return package != u"Who" && package != u"Why" && package != u"Why_SF"; });
+            for (int32_t i = 0; i < 2; i++)
+                Steps::Append(m, mysteries, u"Players", Steps::At(Field<ScriptArray>(m, notes, u"Players"), i));
+            const size_t before = pages.size();
+            PaintPages(m, state, mysteries), PaintPages(m, state, mysteries);
+            const auto film_of = [&](int32_t i) { return InList(m, mysteries, u"Records", Field<ScriptArray>(m, mysteries, u"Records"), i).Get<ScriptObject*>(u"Renderer"); };
+            Expect(pages.size() == before + 2 && pages[before].second.size() == 1 && pages[before + 1].second.empty() && wanted.size() == 2 && wanted[0].first == u"Who_SF" && wanted[1].first == u"Where" && Field<ScriptArray>(m, mysteries, u"PendingPackages").count == 2,
+                   "each of their packages is asked for once, if there is one");
+            ScriptObject& who = *world.Create(program.Find(u"GFxUI.SwfMovie"), u"Who");
+            wanted[0].second(nullptr);
+            Expect(film_of(0) == &who && !film_of(1) && !film_of(2) && Field<ScriptArray>(m, mysteries, u"PendingPackages").count == 1, "what has come is used");
+            wanted[0].second(nullptr), wanted[1].second(nullptr);
+            Expect(!film_of(2) && !Field<ScriptArray>(m, mysteries, u"PendingPackages").count, "what has not stays away");
+            Field<ScriptArray>(m, mysteries, u"Players").count = 0, state.load_package = load, state.has_package = there;
+        }
         for (const auto& [path, up, down] : { std::tuple{ u"House.Cellar", 1, -1 }, { u"House.Ground", -1, 0 } })
         {
             const Members one = one_more(mind, u"CollectedMaps");
@@ -582,7 +602,23 @@ int main()
         Expect(HasSomething(m, state, maps) && PagesOf(m, state, maps) == 4 && PageOfRecord(m, state, maps, name(u"House.Ground")) == 2 && PageOfRecord(m, state, maps, name(u"Elsewhere")) == -1 && RecordsOn(m, state, maps, 2).size() == 1, "each map has two pages");
         Expect(RecordBeside(m, state, maps, name(u"House.Cellar"), Neighbour::Before) == name(u"House.Ground") && RecordBeside(m, state, maps, name(u"House.Cellar"), Neighbour::After) == ScriptName{} && RecordBeside(m, state, maps, name(u"House.Cellar"), Neighbour::PageAfter) == name(u"House.Ground"), "the floor above, and the next map");
         ForgetRecords(m, maps, Forget::All);
-        Expect(yes(maps, u"bNeedDeduceCurrentMap") && fails([&] { ContentOpens(m, state, maps); }, "at the maps"), "opening it at the maps is not written yet");
+        {
+            Expect(yes(maps, u"bNeedDeduceCurrentMap"), "where the player is has to be found again");
+            ScriptObject& ground = *world.Create(program.Find(u"GFxUI.SwfMovie"), u"House.Ground");
+            const Members areas = Inside(m, mind, u"Volumes");
+            ScriptArray& infos = areas.Get<ScriptArray>(u"Infos");
+            InsertInArray(areas.ElementOf(u"Infos"), infos, 0, 1);
+            areas.InList(u"Infos", 0).Get<ScriptObject*>(u"Map") = &ground, areas.InList(u"Infos", 0).Get<std::array<int32_t, 4>>(u"VolumeID") = areas.Get<std::array<int32_t, 4>>(u"ActiveVolumeID") = { 7, 0, 0, 0 };
+            InList(m, mind, u"CollectedMaps", Field<ScriptArray>(m, mind, u"CollectedMaps"), 1).Get<Text>(u"Resource") = u"gfx://House/Ground";
+            yes(maps, u"bNeedSortMaps") = true, ContentOpens(m, state, maps);
+            Expect(page(maps, 0) == 2 && page(maps, 1) == 3 && !yes(maps, u"bNeedDeduceCurrentMap") && !yes(maps, u"bNeedSortMaps"), "it opens at the map of where the player is");
+            for (int32_t i = 0; i < 2; i++)
+                Steps::Append(m, maps, u"Players", Steps::At(Field<ScriptArray>(m, notes, u"Players"), i));
+            const size_t before = pages.size();
+            PaintPages(m, state, maps);
+            Expect(pages.size() == before + 2 && pages[before].first && pages[before].second == std::vector<Text>{ u"source=gfx://House/Ground|bounds=default|" } && Steps::At(Field<ScriptArray>(m, maps, u"Cache"), 0) == &ground, "and its pages show it");
+            Field<ScriptArray>(m, maps, u"Players").count = 0;
+        }
         {
             const Members one = one_more(tips, u"Records");
             one.Get<ScriptName>(u"BriefTextID") = one.Get<ScriptName>(u"FullTextID") = name(u"tip5"), named(tips, u"LastAddedRecord") = name(u"tip5");

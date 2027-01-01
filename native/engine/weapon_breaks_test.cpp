@@ -150,11 +150,10 @@ namespace
             const Members kind_of_box = at(*h.bag, u"m_GunTypeAmmo", 2);
             kind_of_box.Get<ScriptObject*>(u"m_ItemDef") = definition, kind_of_box.Get<ScriptObject*>(u"m_AmmoDef") = &shells, byte(shells, u"m_GunType") = 2, yes(*h.bag, u"m_Sorted") = true;
             data(*box).Get<int32_t>(u"m_MaxAmount") = 10;
-            Expect(fails([&] { PutCartridges(machine, state, *h.bag, 2, 7, true); }, "the picture of") && slots(h) == 1, "pictures of new things are not there yet");
             const int32_t before = slots(h), at_place = PutCartridges(machine, state, *h.bag, 2, 7, false);
             ScriptObject& fresh = *slot(h, before).Get<ScriptObject*>(u"m_Item");
             Expect(at_place == before && slots(h) == before + 1 && slot(h, before).Get<int32_t>(u"m_Amount") == 7 && in(fresh, u"m_Owner") == f.p().person && count(fresh, u"m_Flags") == 0 && !yes(*h.bag, u"m_Sorted"), "new cartridges come into the bag");
-            Expect(PutCartridges(machine, state, *h.bag, 2, 5, false) == before + 1 && slot(h, before).Get<int32_t>(u"m_Amount") == 10 && slot(h, before + 1).Get<int32_t>(u"m_Amount") == 2 && fails([&] { PutCartridges(machine, state, *h.bag, 2, 20, true); }, "the picture of"),
+            Expect(PutCartridges(machine, state, *h.bag, 2, 5, false) == before + 1 && slot(h, before).Get<int32_t>(u"m_Amount") == 10 && slot(h, before + 1).Get<int32_t>(u"m_Amount") == 2 ,
                    "what does not fit comes to a place of its own");
 
             // What it is made of

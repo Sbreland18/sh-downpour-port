@@ -5,11 +5,14 @@
 #include "character_parts.h"
 #include "character_states.h"
 #include "components.h"
+#include "diary.h"
 #include "gadgets.h"
+#include "interface_screens.h"
 #include "offers.h"
 #include "pickups.h"
 #include "player_animations.h"
 #include "level_steps.h"
+#include "notices.h"
 #include "poses.h"
 #include "sequences.h"
 #include "shots.h"
@@ -20,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <span>
 
 namespace Native
 {
@@ -57,7 +61,7 @@ namespace Native
             ScriptObject& kind = Needed(m.Use(Inside(m, SpecOf(m, weapon), u"m_10Basic").Get<ScriptObject*>(u"m_Definition")));
             return Inside(m, kind, u"m_XFire").Get<bool>(u"m_Allowed");
         }
-        // What there is besides maps and riddles, which do more than these: by what they are counted, and what else has to be the same for two of a kind
+        // By what things are counted, and what else has to be the same for two of a kind
         struct Sort
         {
             const char16_t *cls, *count, *kind;
@@ -66,25 +70,40 @@ namespace Native
         {
             static constexpr Sort kSorts[] = { { u"SHGame.SHInventory_Weapon", u"items.pickedup.weapon", u"m_WeaponSpec" }, { u"SHGame.SHInventory_Ammo", u"items.pickedup.ammo", u"m_AmmoDef" },
                                                { u"SHGame.SHInventory_Medikit", u"items.pickedup.medikit", u"m_MedikitDef" }, { u"SHGame.SHInventory_Puzzle", u"items.pickedup.puzzle", nullptr },
-                                               { u"SHGame.SHInventory_Gadget", u"items.pickedup.gadget", nullptr } };
+                                               { u"SHGame.SHInventory_Gadget", u"items.pickedup.gadget", nullptr }, { u"SHGame.SHInventory_Map", u"items.pickedup.map", nullptr },
+                                               { u"SHGame.SHInventory_Mystery", u"items.pickedup.mystery", nullptr } };
             if (!Is(m, item, u"SHGame.SHInventory_WeaponFlashlight"))
                 for (const Sort& one : kSorts)
                     if (Is(m, item, one.cls))
                         return one;
-            throw NotWritten("a map or riddle that comes into a hand or the bag, or out of it");
+            throw NotWritten("a bright flashlight, or a thing of an unknown kind, that comes into a hand or the bag, or out of it");
+        }
+        bool IsForDiary(ScriptMachine& m, ScriptObject& item) { return Is(m, item, u"SHGame.SHInventory_Map") || Is(m, item, u"SHGame.SHInventory_Mystery"); } // not function 300
+
+        void ShowFound(ScriptMachine& m, EngineState& state, ScriptObject& item) // in 82AFFD50
+        {
+            const Members words = Inside(m, Part(m, item, u"m_Definition"), u"m_Desc");
+            ScriptObject *const picture = words.Get<ScriptObject*>(u"m_Picture"), *const screen = picture ? Notices(m, state) : nullptr;
+            if (!screen)
+                return;
+            constexpr float kShown = 3.0f; // seconds
+            ShowNewIcon(m, state, *screen, AddressOf(m, Field<ScriptObject*>(m, item, u"m_PickedUpNotifyIcon")), true);
+            ShowFoundThing(m, *screen, TextOf(m, state, words.Get<ScriptName>(u"m_BDesc")), picture, kShown); // function 372, 82AE3CC8
         }
 
-        // Functions 324 (82AFFD50, 82B00838, 82AFFFF8, 82B00410, 82B00748, 82B000F0)
+        // Functions 324 (82AFFD50, 82B00838, 82AFFFF8, 82B00410, 82B00748, 82B000F0, 82B00258, 82B005D8)
         void BecomesOwn(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& item, bool shows)
         {
             const Sort& sort = SortOf(m, item);
-            const bool gadget = IsGadget(m, item);
+            const bool gadget = IsGadget(m, item), for_diary = IsForDiary(m, item);
             int32_t& flags = Field<int32_t>(m, item, u"m_Flags");
-            if ((shows || (!sort.kind && !gadget)) && !(flags & 8))
+            if ((shows || (!sort.kind && !gadget && !for_diary)) && !(flags & 8))
                 CountForPlayer(m, state, &person, sort.count);
             flags |= 8;
-            if (shows && !WeaponIn(m, &item) && Inside(m, Part(m, item, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture"))
-                throw NotWritten("the picture of something that the player picks up");
+            if (for_diary)
+                Is(m, item, u"SHGame.SHInventory_Map") ? GetFromMap(m, state, item) : GetFromMystery(m, state, item);
+            else if (shows && !WeaponIn(m, &item))
+                ShowFound(m, state, item);
             if (ScriptObject* mesh = m.Use(Field<ScriptObject*>(m, item, u"m_Mesh")))
             {
                 Field<bool>(m, *mesh, u"BlockActors") = false, Field<bool>(m, *mesh, u"CollideActors") = false;
@@ -235,6 +254,16 @@ namespace Native
             const Sort& sort = SortOf(m, a);
             if (Field<ScriptObject*>(m, a, u"m_Definition") != Field<ScriptObject*>(m, b, u"m_Definition"))
                 return false;
+            if (Is(m, b, u"SHGame.SHInventory_Mystery")) // 82B00540
+                return Is(m, a, u"SHGame.SHInventory_Mystery") && Inside(m, a, u"m_MysteryDef").Get<ScriptObject*>(u"m_GfxMovie") == Inside(m, b, u"m_MysteryDef").Get<ScriptObject*>(u"m_GfxMovie");
+            if (Is(m, a, u"SHGame.SHInventory_Map") && Is(m, b, u"SHGame.SHInventory_Map")) // 82B00188
+            {
+                const auto maps = [&](ScriptObject& of) {
+                    const ScriptArray& all = Inside(m, of, u"m_MapDef").Get<ScriptArray>(u"m_Maps");
+                    return std::span(reinterpret_cast<ScriptObject* const*>(all.data), size_t(all.count));
+                };
+                return std::ranges::equal(maps(a), maps(b));
+            }
             return Is(m, b, sort.cls) && (!sort.kind || Field<ScriptObject*>(m, a, sort.kind) == Field<ScriptObject*>(m, b, sort.kind));
         }
         int32_t MostOf(ScriptMachine& m, ScriptObject& item)
@@ -987,9 +1016,12 @@ namespace Native
                 return Exchange(m, state, hands, old, item);
             }
         TellsAnimations(m, state, person, IdOf(m, item), true);
-        SortOf(m, item); // function 300: maps and riddles do not come into the bag
-        Quietly(m, bag, [&] { return PutInBag(m, state, &bag, &item); });
-        const bool worn = Holster(m, state, person, item);
+        bool worn = false;
+        if (!IsForDiary(m, item))
+        {
+            Quietly(m, bag, [&] { return PutInBag(m, state, &bag, &item); });
+            worn = Holster(m, state, person, item);
+        }
         BecomesOwn(m, state, person, item, true);
         MoveItem(m, state, item, Goes::Bag, -1, worn);
         TellLevel(m, state, hands, 0, item);
@@ -1270,7 +1302,15 @@ namespace Native
             else if (is(u"SHGame.PawnActionUnequipInstant"))
                 return PutAway(m, state, hands, Field<int32_t>(m, action, u"m_AttachIndex"), false);
             else if (is(kOpen))
-                throw NotWritten("the bag on the screen"); // 82AE0480
+            {
+                ScriptObject* const screen = BagScreen(m, state);
+                if (!screen)
+                    throw ScriptError("a game without a screen for the bag");
+                if (!OpenBag(m, state, *screen))
+                    return Finish(m, &action, false);
+                Field<ScriptDelegate>(m, *screen, u"__NotifyClosed__Delegate") = { &hands, m.NameFrom(u"OnInventoryUIClosed") };
+                return;
+            }
             else if (is(u"SHGame.PawnActionInventory"))
                 return UseBag(m, state, hands, action);
             else if (is(u"SHGame.PawnActionSwapItem"))
@@ -1335,6 +1375,24 @@ namespace Native
     }
 
     // Function 292, 82AF1490
+    void BagWasClosed(ScriptMachine& m, ScriptObject& hands, ScriptObject* what)
+    {
+        if (!what || !Is(m, *what, u"SHGame.SHInventoryUI"))
+            return;
+        const ScriptArray& kinds = Field<ScriptArray>(m, hands, u"m_Actions");
+        for (int32_t i = 0; i < kinds.count; i++)
+        {
+            const Members kind = InList(m, hands, u"m_Actions", kinds, i);
+            if (!TakesClass(m, kind, m.Program().Find(kOpen)))
+                continue;
+            const ScriptArray& open = kind.Get<ScriptArray>(u"m_Active");
+            if (ScriptObject* const first = open.count > 0 ? m.Use(At(open, 0)) : nullptr)
+                if (const auto now = ActionStatus(Field<int32_t>(m, *first, u"m_Status")); now != ActionStatus::Done && now != ActionStatus::Failed)
+                    Finish(m, first, false);
+            return;
+        }
+    }
+
     void DoWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject* action)
     {
         if (!action || IsOver(m, *action))

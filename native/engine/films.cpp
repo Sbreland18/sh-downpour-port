@@ -13,6 +13,7 @@
 #include "lightning.h"
 #include "notices.h"
 #include "particles.h"
+#include "player_camera.h"
 #include "poses.h"
 #include "scalar_math.h"
 #include "sounds.h"
@@ -739,7 +740,7 @@ namespace Native::Steps
         }
 
         // Function 1156 of a player: the camera leaves an actor. 82BF8BB8, 82B490F8
-        void Leave(ScriptMachine& m, ScriptObject& player, ScriptObject& actor, const Transition& how)
+        void Leave(ScriptMachine& m, EngineState& state, ScriptObject& player, ScriptObject& actor, const Transition& how)
         {
             ScriptObject* camera = As(m, Field<ScriptObject*>(m, player, u"PlayerCamera"), u"SHGame.SHPlayerCamera");
             if (!camera || !Is(m, player, u"SHGame.SHPlayerController") || !Is(m, actor, u"Engine.CameraActor"))
@@ -757,12 +758,18 @@ namespace Native::Steps
                 blend.Get<uint8_t>(u"BlendType") = !own ? how.curve : Flag(m, actor, u"bUseBlendInType") ? Field<uint8_t>(m, actor, u"BlendInType") : kNoBlendType;
                 if (!own)
                     continue;
-                if (Flag(m, actor, u"bResetPlayerCamera") && Field<ScriptObject*>(m, *camera, u"ActiveCameraMode"))
-                    throw NotWritten("turning the player's camera after a cut");
+                if (ScriptObject* const mode = Flag(m, actor, u"bResetPlayerCamera") ? ActiveMode(m, *camera) : nullptr)
+                {
+                    constexpr float kUnits = 65536.0f / 360.0f; // of a degree
+                    const Rotator& own_turn = Field<Rotator>(m, actor, u"Rotation");
+                    TurnMode(m, *mode, Flag(m, actor, u"bSetCameraActorAnglesToPlayerCamera") ? Rotator{ own_turn.pitch, own_turn.yaw, 0 }
+                                                                                            : Rotator{ WholeNumber(Field<float>(m, actor, u"ResetPlayerCameraVerAngle") * kUnits),
+                                                                                                       WholeNumber(Field<float>(m, actor, u"ResetPlayerCameraHorAngle") * kUnits), 0 });
+                }
                 // 82B45050: the sounds of a camera that turns
                 for (const char16_t* part : { u"AudioComponent_TurnLeft", u"AudioComponent_TurnRight", u"AudioComponent_TurnUp", u"AudioComponent_TurnDown", u"AudioComponent_ZoomIn", u"AudioComponent_ZoomOut" })
                     if (ScriptObject* sound = Field<ScriptObject*>(m, actor, part); sound && Field<ScriptObject*>(m, *sound, u"SoundCue") && Flag(m, *sound, u"bWasPlaying") && !Flag(m, *sound, u"bFinished"))
-                        throw NotWritten("halting a camera's sound");
+                        HaltSound(m, state, *sound);
             }
         }
 
@@ -772,10 +779,10 @@ namespace Native::Steps
             ScriptName group;
         };
 
-        void GiveBack(ScriptMachine& m, ScriptObject& player, ScriptObject*& shown, float time)
+        void GiveBack(ScriptMachine& m, EngineState& state, ScriptObject& player, ScriptObject*& shown, float time)
         {
             if (shown)
-                Leave(m, player, *shown, { time });
+                Leave(m, state, player, *shown, { time });
             shown = nullptr;
         }
         void NoLonger(ScriptMachine& m, ScriptObject& player)
@@ -786,7 +793,7 @@ namespace Native::Steps
         }
 
         // 825DEAB0, with 825DED68: the camera that is on now
-        void Direct(ScriptMachine& m, ScriptObject& film, ScriptObject& track, ScriptObject& instance, float time)
+        void Direct(ScriptMachine& m, EngineState& state, ScriptObject& film, ScriptObject& track, ScriptObject& instance, float time)
         {
             ScriptObject& group = GroupOf(m, instance);
             ScriptObject* player = PlayerOf(m, ActorOf(m, group));
@@ -815,7 +822,7 @@ namespace Native::Steps
             {
                 if (before == camera)
                     return;
-                GiveBack(m, *player, old, now.transition);
+                GiveBack(m, state, *player, old, now.transition);
                 Show(m, *player, *camera, { now.transition });
                 old = camera;
                 Field<bool>(m, *player, u"bClientSimulatingViewTarget") = Flag(m, track, u"bSimulateCameraCutsOnClients");
@@ -824,17 +831,17 @@ namespace Native::Steps
             }
             else if (old)
             {
-                GiveBack(m, *player, old, now.transition);
+                GiveBack(m, state, *player, old, now.transition);
                 NoLonger(m, *player);
             }
         }
 
         // 825DEEC8
-        void EndDirect(ScriptMachine& m, ScriptObject& instance)
+        void EndDirect(ScriptMachine& m, EngineState& state, ScriptObject& instance)
         {
             if (ScriptObject* player = PlayerOf(m, ActorOf(m, GroupOf(m, instance))))
             {
-                GiveBack(m, *player, Field<ScriptObject*>(m, instance, u"OldViewTarget"), 0.0f);
+                GiveBack(m, state, *player, Field<ScriptObject*>(m, instance, u"OldViewTarget"), 0.0f);
                 NoLonger(m, *player);
             }
         }
@@ -1592,7 +1599,7 @@ namespace Native::Steps
                     Field<ScriptObject*>(m, instance, u"PropertyUpdateCallback") = nullptr;
                     Field<ScriptObject*>(m, instance, u"PropertyOuterObjectInst") = nullptr;
                     break;
-                case Kind::Director: EndDirect(m, instance); break;
+                case Kind::Director: EndDirect(m, state, instance); break;
                 case Kind::Material: Empty(m, instance, u"MICInfos"); break; // 825E9458
                 case Kind::Face: // 825E57E0
                     if (ScriptObject* const actor = ActorOf(m, group))
@@ -1642,7 +1649,7 @@ namespace Native::Steps
                 case Kind::Event: return SetOffEvents(m, *film, track, instance, time, jump);
                 case Kind::Visibility: return ShowOrHide(m, state, *film, track, instance, time, jump);
                 case Kind::Property: return ChangeProperty(m, state, track, instance, time);
-                case Kind::Director: return Direct(m, *film, track, instance, time);
+                case Kind::Director: return Direct(m, state, *film, track, instance, time);
                 case Kind::Material: return ChangeMaterial(m, track, instance, time);
                 case Kind::Switch: return Switch(m, state, film, track, instance, time, jump);
                 case Kind::Replay: return Replay(m, state, film, track, instance, time, jump);

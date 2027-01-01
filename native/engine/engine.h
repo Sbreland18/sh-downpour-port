@@ -441,7 +441,7 @@ namespace Native
         bool healed = false; // whether the player of the next saved game that is loaded has all of their health, 0x837ABE7C
         std::shared_ptr<InterfaceFilms> films; // those of the interface (interface_films.h), once there are any
         std::function<void(ScriptObject& screen, float seconds)> show_notices; // function 292 of the notices, 82AE2D00: their film shows how they are now, seconds later
-        // Where a place in the level is on the screen as the player sees it now, from its upper left corner (0) to the lower right one (1); nothing behind them. 82A37DF8
+        // In place of OnScreen (crosshair.h), for tests
         std::function<std::optional<std::array<float, 2>>(const Vector& place)> where_on_screen;
         std::function<void(bool goes_on)> sounds_now;  // the sounds get a turn between two frames, as a screen that pauses the game comes or goes; whether the world goes on
         float notices_wait = 0;        // 0x837CFBDC: until short texts come again, once the bag is closed

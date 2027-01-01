@@ -32,7 +32,7 @@ namespace
         Test()
         {
             state.world = &Make(u"Engine.Object", u"World");
-            Yes(*info, u"bBegunPlay") = true;
+            Yes(*info, u"bBegunPlay") = true, In(mark, u"Outer") = player;
             RegisterCrosshair(machine, state);
             state.where_on_screen = [this](const Vector& place) -> std::optional<std::array<float, 2>> {
                 marked.push_back(place);
@@ -250,6 +250,7 @@ namespace
         void Mark()
         {
             HideCrosshair(machine, state, mark);
+            PutCrosshairAt(machine, state, Make(u"SHGame.Crosshair"), { 1, 0.5f, 0.25f }); // a mark that is nobody's
             const Members look = Inside(machine, mark, u"CrossInfo");
             PutCrosshairAt(machine, state, mark, { 1, 0.5f, 0.25f });
             Expect(Yes(mark, u"bDirty") && Of<std::array<float, 2>>(mark, u"CrossLocation") == std::array{ 0.5f, 0.25f }, "the mark is put over a place");
@@ -310,7 +311,13 @@ namespace
             ShowCrosshair(machine, state, mark), film->shown = true, HideCrosshair(machine, state, mark);
             Expect(not_shown && said.size() == 9 && said[8] == u"false" && Count(*game, u"CleanRequesters") == 0, "a film that is seen hears when the mark goes");
             state.where_on_screen = nullptr;
-            Expect(Refused([&] { PutCrosshairAt(machine, state, mark, {}); }, "on the screen"), "somebody has to know where places are on the screen");
+            const auto before = Of<std::array<float, 2>>(mark, u"CrossLocation");
+            PutCrosshairAt(machine, state, mark, { 1, 2, 3 });
+            Expect(Of<std::array<float, 2>>(mark, u"CrossLocation") == before, "without a player's camera it stays");
+            const auto on = [](const Vector& place, const Rotator& turn = {}) { return PlaceOnScreen({ 10, 20, 30 }, turn, 90, 0.5f, place).value_or(std::array{ -9.0f, -9.0f }); };
+            const auto is = [](const std::array<float, 2>& a, float x, float y) { return std::abs(a[0] - x) < 1e-4f && std::abs(a[1] - y) < 1e-4f; };
+            Expect(is(on({ 110, 20, 30 }), 0.5f, 0.5f) && is(on({ 110, 120, 30 }), 1, 0.5f) && is(on({ 110, -30, 30 }), 0.25f, 0.5f) && is(on({ 110, 20, 80 }), 0.5f, 0) && is(on({ 110, 20, 5 }), 0.5f, 0.75f), "ahead is the middle, and right and up are where they are");
+            Expect(is(on({ -90, 20, 30 }), -9, -9) && is(on({ 10, 20, 30 }), -9, -9) && is(on({ 10, 120, 30 }, { 0, 16384, 0 }), 0.5f, 0.5f), "nothing is there behind somebody, until they turn round");
         }
     };
 }

@@ -314,7 +314,26 @@ namespace
             Expect(blocks && Has({}), "a blow that counts as blocking");
             const auto refuses = [&](ScriptObject& who, const char16_t* kind, const char* why) { return Refused([&] { Do(who, Action(kind)); }, why); };
             In(*foe, u"m_BatArchetype") = In(*foe, u"m_BatMaterial") = info;
-            Expect(refuses(*murphy, u"UIOpenDiary", "opens the diary") && refuses(*foe, u"SpawnBats", "bats"), "what is not written");
+            Expect(refuses(*foe, u"SpawnBats", "bats"), "what is not written");
+            // The diary is asked for and opens with the next frame
+            ScriptObject &shelf = Make(u"SHGame.BookCase"), &diary = Make(u"SHGame.DiaryBook"), &reads = Action(u"UIOpenDiary"), &looks_in = Action(u"UIOpenInventory");
+            In(*info, u"Game") = game, In(*game, u"BookCase") = In(*game, u"Inventory") = nullptr;
+            const bool nothing = Do(*murphy, reads) == kDidNotSucceed && Do(*murphy, looks_in) == kDidNotSucceed;
+            In(*game, u"BookCase") = &shelf, Of<ScriptName>(diary, u"Identifier") = Name(u"Diary"), Of<ScriptName>(reads, u"m_Content") = Name(u"Map");
+            const bool none = Do(*murphy, reads) == kDidNotSucceed;
+            Put(shelf, u"Books", { &diary });
+            const Members wanted = Inside(machine, shelf, u"PendingBook");
+            const ScriptDelegate& tells = Of<ScriptDelegate>(shelf, u"__NotifyClosed__Delegate");
+            Expect(nothing && none && Do(*murphy, reads) == kActive && wanted.Get<ScriptObject*>(u"Book") == &diary && wanted.Get<ScriptName>(u"Content") == Name(u"Map") && tells.object == murphy && tells.function == Name(u"OnUIClosed"), "the diary, if there is one");
+            Put(*murphy, u"m_ActiveActions", { nullptr, &named, &reads });
+            ScriptObject* const nobody = nullptr;
+            machine.Tell(*murphy, u"OnUIClosed", nobody), machine.Tell(*murphy, u"OnUIClosed", &named);
+            const bool still = Course(reads) == kActive;
+            machine.Tell(*murphy, u"OnUIClosed", &diary);
+            const bool read = Course(reads) == kSucceeded;
+            End(*murphy, reads, kDidNotSucceed), End(*murphy, looks_in, kDidNotSucceed);
+            Expect(still && read && !wanted.Get<ScriptObject*>(u"Book"), "closed, they have done it; if they could not, nothing opens any more");
+            Put(*murphy, u"m_ActiveActions", {});
             // From the bag
             ScriptObject &takes = Action(u"Inventory"), &item = Make(u"SHGame.SHInventory"), &kind = Make(u"SHGame.SHInventoryDef");
             More(*bag, u"m_Slots").Get<ScriptObject*>(u"m_Item") = &item, In(item, u"m_Definition") = &kind, Inside(machine, kind, u"m_Data").Get<std::u16string>(u"m_ID") = u"Axe";

@@ -239,6 +239,18 @@ namespace Native
             at.z += 40.0f;
         return at;
     }
+    float TurnToAgent(ScriptMachine& m, const Vector& from, const Vector& ahead, ScriptObject& agent)
+    {
+        const Vector at = PlaceOf(m, agent);
+        float x = at.x - from.x, y = at.y - from.y; // 82403470
+        const float square = MulAdd(x, x, y * y), scale = square > 0x1.5798eep-27f ? float(1.0 / std::sqrt(double(square))) : 0.0f;
+        x *= scale, y *= scale;
+        float along = MulAdd(x, ahead.x, y * ahead.y);
+        const float aside = MulAdd(y, ahead.x, x * -ahead.y);
+        along = along < -1.0f ? -1.0f : along < 1.0f ? along : 1.0f;
+        const auto angle = float(std::acos(double(along)));
+        return aside >= 0.0f ? angle : float(6.283185307179586 - double(angle));
+    }
 
     std::vector<ScriptObject*> ThingsHeld(ScriptMachine& m, EngineState& state, ScriptObject& agent, uint8_t where, ScriptObject* kind)
     {
@@ -1302,13 +1314,19 @@ namespace Native
                 use(The(m, At(all, i)));
         }
 
-        enum class Wish { kNone, kSimple, kConditional, kOneOfMany };
+        enum class Wish { kNone, kSimple, kConditional, kPreferred, kNearEnemy, kOneOfMany };
+        bool IsAround(Wish wish) { return wish == Wish::kConditional || wish == Wish::kPreferred || wish == Wish::kNearEnemy; } // it has another wish in it
+        bool HasConditions(Wish wish) { return wish == Wish::kConditional || wish == Wish::kPreferred; }
         Wish WishOf(ScriptMachine& m, ScriptObject& o)
         {
             if (IsJust(m, o, u"OurGameAI.AIDesireSimple"))
                 return Wish::kSimple;
             if (IsJust(m, o, u"OurGameAI.AIDesireEnvelopeIsInState"))
                 return Wish::kConditional;
+            if (IsJust(m, o, u"OurGameAICommon.AIDesireEnvelopePreffereIf"))
+                return Wish::kPreferred;
+            if (IsJust(m, o, u"SHGameAI.SHAIDesireEnvelopeEnemyClose"))
+                return Wish::kNearEnemy;
             if (IsJust(m, o, u"OurGameAI.AIDesireComposite"))
                 return Wish::kOneOfMany;
             if (Is(m, o, u"OurGameAI.AIDesire"))
@@ -1391,12 +1409,13 @@ namespace Native
         if (wish != Wish::kNone)
         {
             Status(m, thought) = kGoesOn;
-            if (wish == Wish::kConditional) // 82A79AB8, 82A79780
+            if (IsAround(wish)) // 82A79AB8, 82A79780
             {
                 ScriptObject& inner = Needed(m, thought, u"m_InnerDesire");
                 begin(inner);
                 Status(m, thought) = Status(m, inner);
-                EachCondition(m, thought, begin);
+                if (HasConditions(wish))
+                    EachCondition(m, thought, begin);
             }
             if (wish == Wish::kOneOfMany) // 82A79328
                 EachWish(m, thought, begin);
@@ -1443,18 +1462,38 @@ namespace Native
         const Wish wish = WishOf(m, thought);
         if (wish == Wish::kSimple) // 82A795C8
             Strength(m, thought) = Field<float>(m, thought, u"m_BaseDesirability");
-        else if (wish == Wish::kConditional) // 82A799C0, 82A797E8
+        else if (IsAround(wish)) // 82A797E8
         {
             ScriptObject& inner = Needed(m, thought, u"m_InnerDesire");
             go_on(inner);
             float& strength = Strength(m, thought);
             strength = IsWanted(m, inner) ? Field<float>(m, thought, u"m_BaseDesirability") : 0.0f;
             Status(m, thought) = Status(m, inner);
-            EachCondition(m, thought, go_on);
-            const ScriptArray& all = Field<ScriptArray>(m, thought, u"m_MyStates");
-            for (int32_t i = 0; i < all.count && strength > 0.0f; i++)
-                if (!HoldsAsWanted(m, state, The(m, At(all, i))))
+            if (HasConditions(wish)) // 82A799C0, 82AB49E0: nobody wants it, or wants it even more
+            {
+                EachCondition(m, thought, go_on);
+                const ScriptArray& all = Field<ScriptArray>(m, thought, u"m_MyStates");
+                bool hold = true;
+                for (int32_t i = 0; i < all.count && strength > 0.0f && hold; i++)
+                    hold = HoldsAsWanted(m, state, The(m, At(all, i)));
+                if (wish == Wish::kPreferred && hold && strength > 0.0f)
+                    strength = Field<float>(m, thought, u"m_IncreaseDesirabilityBy") + strength;
+                else if (wish == Wish::kConditional && !hold)
                     strength = 0.0f;
+            }
+            else if (strength > 0.0f) // 82CD9578: only if the enemy is near
+            {
+                const Services ask{ m, thought };
+                ScriptObject* const enemy = m.Use(Field<ScriptObject*>(m, ask.Memory(), u"m_PriorityEnemy"));
+                const Vector here = Field<Vector>(m, Needed(m, ask.Resources(), u"m_Position"), u"m_Act");
+                const auto near_enemy = [&] {
+                    const Vector there = PlaceOf(m, *enemy);
+                    const float x = here.x - there.x, y = here.y - there.y, z = here.z - there.z, most = Field<float>(m, thought, u"m_Distance");
+                    return MulAdd(x, x, MulAdd(z, z, y * y)) <= most * most;
+                };
+                if (!enemy || !near_enemy())
+                    strength = 0.0f;
+            }
         }
         else if (wish == Wish::kOneOfMany) // 82A79340, 82A82B58: the strongest one
         {
@@ -1503,7 +1542,7 @@ namespace Native
 
     void DoWanted(ScriptMachine& m, EngineState& state, ScriptObject& wish)
     {
-        if (WishOf(m, wish) == Wish::kConditional) // 82A798B0
+        if (IsAround(WishOf(m, wish))) // 82A798B0
             DoWanted(m, state, Needed(m, wish, u"m_InnerDesire"));
         else if (WishOf(m, wish) == Wish::kOneOfMany) // 82A79408
         {
@@ -1520,7 +1559,7 @@ namespace Native
     bool IsDone(ScriptMachine& m, ScriptObject& wish)
     {
         const Wish kind = WishOf(m, wish);
-        if (kind == Wish::kConditional) // 82AB5360
+        if (IsAround(kind)) // 82AB5360
             return IsDone(m, Needed(m, wish, u"m_InnerDesire"));
         if (kind != Wish::kOneOfMany) // 82A79718
             return Status(m, Needed(m, wish, u"m_AssociatedBehaviour")) == kGoesOn;
@@ -1540,7 +1579,7 @@ namespace Native
         }
         else if (IsDone(m, wish))
         {
-            if (WishOf(m, wish) == Wish::kConditional) // 82A79950
+            if (IsAround(WishOf(m, wish))) // 82A79950
                 GiveUpWish(m, state, Needed(m, wish, u"m_InnerDesire"));
             else // 82A796B8
                 Finish(m, state, Needed(m, wish, u"m_AssociatedBehaviour"));

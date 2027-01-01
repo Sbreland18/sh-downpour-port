@@ -16,6 +16,7 @@ namespace Native
     bool HoldsAsWanted(ScriptMachine& m, EngineState& state, ScriptObject& condition);
 
     bool IsOfKind(ScriptMachine& m, EngineState& state, ScriptObject& kind, ScriptObject* who); // whether an actor is of a kind (SHGameAI.AIActorTypeBase). 82CAEAD0
+    float TurnToAgent(ScriptMachine& m, const Vector& from, const Vector& ahead, ScriptObject& agent); // 82CB21E0: how far one has to turn to somebody, from 0 to a whole circle
     Vector PlaceOf(ScriptMachine& m, ScriptObject& agent);                                        // where an agent is. Its function 316
 
     bool CoversPlace(ScriptMachine& m, EngineState& state, ScriptObject& shape, const Vector& middle, const Vector& place); // function 308 of what a sphere of influence covers

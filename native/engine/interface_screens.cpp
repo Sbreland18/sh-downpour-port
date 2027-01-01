@@ -1,5 +1,6 @@
 #include "interface_screens.h"
 
+#include "books.h"
 #include "interface_clients.h"
 #include "input_hints.h"
 #include "input_rules.h"
@@ -223,7 +224,7 @@ namespace Native
             {
                 movie = m.MakeObject(cls->stored, &screen, name, nullptr, kOfOneRun);
                 if (movie)
-                    Field<ScriptObject*>(m, *movie, u"MovieInfo") = As(m, kind, u"GFxUI.GFxMovieInfo");
+                    Field<ScriptObject*>(m, *movie, u"MovieInfo") = As(m, kind, u"GFxUI.SwfMovie");
             }
             if (!movie || !Field<ScriptObject*>(m, *movie, u"MovieInfo"))
             {
@@ -589,8 +590,9 @@ namespace Native
             return true;
         if (MovieOf(m, screen) != film)
             return false;
-        if (Field<ScriptObject*>(m, screen, u"ExternalCommandHandler"))
-            throw NotWritten("somebody else who hears what the film of a screen asks for");
+        // Function 284 of who opened it. The values would come along, parted at the commas; but only things held before the camera hear it, and they do not look at them.
+        if (ScriptObject* const hears = m.Use(Field<ScriptObject*>(m, screen, u"ExternalCommandHandler")); hears && m.AskWith(*hears, u"Handle", &screen, command))
+            return true;
         if (!Field<bool>(m, screen, u"bUserCanCloseScreen") || Folded(command) != u"cancel")
             return false;
         ScriptObject* const manager = As(m, OuterOf(m, screen), u"OurGameGFx.OurGFxGuiManager");
@@ -598,6 +600,30 @@ namespace Native
             throw ScriptError("a screen that belongs to nobody");
         CloseScreen(m, state, *manager, &screen, true);
         return true;
+    }
+
+    ScriptObject* BagScreen(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject* const game = GameOf(m, state);
+        return game ? m.Use(Field<ScriptObject*>(m, *game, u"Inventory")) : nullptr;
+    }
+
+    bool OpenBag(ScriptMachine& m, EngineState& state, ScriptObject& bag)
+    {
+        ScriptObject* const screens = ScreensOfPlayer(m, state);
+        if (!screens)
+            return false;
+        return Field<ScriptObject*>(m, bag, u"Screen") = As(m, OpenScreen(m, state, *screens, m.Use(Field<ScriptObject*>(m, bag, u"ScreenTemplate")), nullptr), u"SHGame.GuiScreen_Inventory");
+    }
+
+    void CloseBag(ScriptMachine& m, EngineState& state, ScriptObject& bag)
+    {
+        if (!Field<ScriptObject*>(m, bag, u"Screen"))
+            return;
+        if (ScriptObject* const screens = ScreensOfPlayer(m, state))
+            CloseScreen(m, state, *screens, Field<ScriptObject*>(m, bag, u"Screen"), true);
+        Field<ScriptObject*>(m, bag, u"Screen") = nullptr;
+        TellOnce(m, bag, u"__NotifyClosed__Delegate", bag); // 82AE0728
     }
 
     void RegisterInterfaceScreens(ScriptMachine& machine, EngineState& state)
@@ -613,15 +639,7 @@ namespace Native
         manager(u"SetScreenFocus", [](NativeCall& call) { FocusScreen(call.machine, *call.self, call.Get<ScriptObject*>(0), call.Get<bool>(1)); });
         manager(u"Clean", [&state](NativeCall& call) { CloseAllScreens(call.machine, state, *call.self); });
         machine.Register(u"SHGame.SHInventoryUI.Clean", [&state](NativeCall& call) { // 82AE2CA8, 82AE06B8: the player's bag is closed
-            ScriptMachine& m = call.machine;
-            if (ScriptObject*& open = Field<ScriptObject*>(m, *call.self, u"Screen"))
-            {
-                if (ScriptObject* const screens = ScreensOfPlayer(m, state))
-                    CloseScreen(m, state, *screens, open, true);
-                open = nullptr;
-                if (Say(m, *call.self, u"__NotifyClosed__Delegate")) // 82AE0728
-                    Field<ScriptDelegate>(m, *call.self, u"__NotifyClosed__Delegate") = {};
-            }
+            CloseBag(call.machine, state, *call.self);
         });
         manager(u"CanUnpauseDelegate", [](NativeCall& call) { call.Return(ScreensLetTheGameGoOn(call.machine, *call.self)); });
 

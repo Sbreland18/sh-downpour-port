@@ -300,31 +300,30 @@ namespace Native
         }
     }
 
+    void ShowMystery(ScriptMachine& m, EngineState& state, ScriptObject& place)
+    {
+        ScriptObject*& film = Field<ScriptObject*>(m, place, u"m_MoviePlayer");
+        const Members how = Inside(m, place, u"m_GfxSettings");
+        if (!film)
+        {
+            ScriptObject* const cls = m.Use(how.Get<ScriptObject*>(u"m_MoviePlayerClass"));
+            if (!cls)
+                throw ScriptError("a mystery without the class of its film");
+            film = m.MakeObject(cls->stored, &place, {}, nullptr);
+            if (film)
+                Inside(m, *film, u"ObjectFlags").Get<int32_t>(u"A") |= 0x4000;
+        }
+        if (!film)
+            return;
+        Field<ScriptObject*>(m, *film, u"MovieInfo") = As(m, Inside(m, place, u"m_MysteryDef").Get<ScriptObject*>(u"m_GfxMovie"), u"GFxUI.SwfMovie"); // 829ACB80
+        Field<ScriptObject*>(m, *film, u"RenderTexture") = how.Get<ScriptObject*>(u"m_RenderTexture");
+        Field<uint8_t>(m, *film, u"RenderTextureMode") = how.Get<uint8_t>(u"m_RenderTextureMode");
+        Field<bool>(m, *film, u"bAllowFocus") = Field<bool>(m, *film, u"bAllowInput") = false;
+        StartMovie(m, state, *film, false);
+    }
+
     namespace
     {
-        // 82C3A7A0: a film on a texture of the level shows what there is to find
-        void ShowMystery(ScriptMachine& m, EngineState& state, ScriptObject& place)
-        {
-            ScriptObject*& film = Field<ScriptObject*>(m, place, u"m_MoviePlayer");
-            const Members how = Inside(m, place, u"m_GfxSettings");
-            if (!film)
-            {
-                ScriptObject* const cls = m.Use(how.Get<ScriptObject*>(u"m_MoviePlayerClass"));
-                if (!cls)
-                    throw ScriptError("a mystery without the class of its film");
-                film = m.MakeObject(cls->stored, &place, {}, nullptr);
-                if (film)
-                    Inside(m, *film, u"ObjectFlags").Get<int32_t>(u"A") |= 0x4000;
-            }
-            if (!film)
-                return;
-            Field<ScriptObject*>(m, *film, u"MovieInfo") = As(m, Inside(m, place, u"m_MysteryDef").Get<ScriptObject*>(u"m_GfxMovie"), u"GFxUI.GFxMovieInfo"); // 829ACB80
-            Field<ScriptObject*>(m, *film, u"RenderTexture") = how.Get<ScriptObject*>(u"m_RenderTexture");
-            Field<uint8_t>(m, *film, u"RenderTextureMode") = how.Get<uint8_t>(u"m_RenderTextureMode");
-            Field<bool>(m, *film, u"bAllowFocus") = Field<bool>(m, *film, u"bAllowInput") = false;
-            StartMovie(m, state, *film, false);
-        }
-
         void Enable(ScriptMachine& m, EngineState& state, ScriptObject& place)
         {
             if (!Field<bool>(m, place, u"m_Valid"))

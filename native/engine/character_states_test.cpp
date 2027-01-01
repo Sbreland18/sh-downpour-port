@@ -1513,6 +1513,66 @@ namespace
             }
         }
 
+        // Gestures with the name of a branch
+        struct Named
+        {
+            Actor a;
+            Branch moves;
+            ScriptObject* action;
+        };
+        auto named_gesture(const char16_t* usual, const char16_t* own, const char16_t* tree = u"Poses")
+        {
+            Named r{ able(u"SHGame.AnimStatePlayGesture", u"SHGame.PawnActionPlayGesture"), {}, &make(u"SHGame.PawnActionPlayGesture") };
+            Person& p = *r.a.p;
+            r.moves = grow(p, *p.body, u"Poses", { u"Wave", u"Nod" });
+            ScriptObject& state = *r.a.body;
+            named(state, u"SubTreeName") = name(tree), named(state, u"LinkName") = name(usual), named(*r.action, u"m_GestureLinkName") = name(own), real(state, u"BlendTime") = 0.3f;
+            byte(state, u"RootMotionMode") = 3, byte(state, u"RootMotionRotationMode") = 1, yes(state, u"bCollideActors") = true, yes(state, u"bSetSuccessToAction") = true;
+            yes(*p.person, u"bCollideWorld") = true, yes(*p.person, u"bCollideActors") = false, byte(*p.person, u"Physics") = 1;
+            put(*p.person, u"m_ActiveActions", r.action);
+            ask(p, *r.action);
+            return r;
+        }
+        void NamedGestures()
+        {
+            {
+                Named r = named_gesture(u"Wave", u"Nod");
+                Person& p = *r.a.p;
+                ScriptObject& state = *r.a.body;
+                Expect(on_way(*p.body) == &state && plays(*p.body, r.moves, 1, 0.3f) && in(state, u"AnimSubTreeNode") == r.moves.node && !yes(state, u"bAnimFinished"), "the one that is asked for comes before the usual one");
+                Expect(byte(*p.mesh, u"RootMotionMode") == 3 && byte(*p.mesh, u"RootMotionRotationMode") == 1 && !yes(*p.person, u"bCollideWorld") && yes(*p.person, u"bCollideActors") && byte(*p.person, u"Physics") == 0,
+                       "the animation moves the person, through walls if the state says so");
+                ends(p, *p.body, r.moves, 0);
+                const bool other = yes(state, u"bAnimFinished");
+                ends(p, *p.body, r.moves, 1), tick(p);
+                Expect(!other && !on_way(*p.body) && status(*r.action) == ActionStatus::Done && byte(*p.mesh, u"RootMotionMode") == 2 && byte(*p.mesh, u"RootMotionRotationMode") == 0, "it is over with its animation");
+                Expect(yes(*p.person, u"bCollideWorld") && yes(*p.person, u"bCollideActors") && byte(*p.person, u"Physics") == 2, "then the person falls to the ground");
+            }
+            {
+                Named r = named_gesture(u"Wave", u"");
+                Expect(plays(*r.a.p->body, r.moves, 0, 0.3f), "without a name it is the usual one");
+                ends(*r.a.p, *r.a.p->body, r.moves, 0);
+                Expect(yes(*r.a.body, u"bAnimFinished"), "which also ends it");
+                Expect(on_way(*named_gesture(u"Bow", u"").a.p->body) == nullptr && on_way(*named_gesture(u"Wave", u"", u"").a.p->body) == nullptr, "one without an animation is over at once");
+            }
+            for (const bool breaks : { true, false })
+            {
+                Named r = named_gesture(u"Wave", u"");
+                ScriptObject &blow = make(u"SHGame.PawnActionDamage"), &state = *r.a.body;
+                yes(*r.action, u"m_BreakableByDamage") = breaks;
+                ask(*r.a.p, blow);
+                Expect((on_way(*r.a.p->body) == &state) != breaks && (breaks || status(blow) == ActionStatus::Failed), "a blow ends some of them");
+                Named s = named_gesture(u"Wave", u"");
+                yes(*s.action, u"m_BreakableByAttack") = breaks;
+                ask(*s.a.p, make(u"SHGame.PawnActionAttackStandard"));
+                Expect((on_way(*s.a.p->body) == s.a.body) != breaks, "and so does an attack");
+                ScriptArray& busy = list(*s.a.p->person, u"m_ActiveActions");
+                ResizeArray(ElementOf(machine, *s.a.p->person, u"m_ActiveActions"), busy, 0);
+                if (!breaks)
+                    Expect(fails([&] { ask(*s.a.p, blow); }, "a gesture that is over"), "a blow needs a gesture");
+            }
+        }
+
         // Hiding
         auto hiding(bool ground, Branch& hides)
         {
@@ -1602,6 +1662,7 @@ namespace
             PickingUp();
             Stunned();
             Gestures();
+            NamedGestures();
             Hiding();
         }
     };

@@ -211,6 +211,16 @@ namespace
             In(*player, u"Player") = &local;
             Expect(Do(*player, u"IsLocalPlayerController") && !Do(other, u"IsLocalPlayerController"), "a player of this console");
             Expect(Do(*murphy, u"IsHumanControlled", nobody) && !Do(*murphy, u"IsHumanControlled", &foe) && !Do(Make(u"SHGame.SHPawn"), u"IsHumanControlled", nobody), "led by a player");
+            Real(*info, u"TimeSeconds") = 20, Real(*murphy, u"LastRenderTime") = 19.5f;
+            const bool seen = Do(*murphy, u"PlayerCanSeeMe");
+            Real(*murphy, u"LastRenderTime") = 19;
+            Expect(seen && !Do(*murphy, u"PlayerCanSeeMe"), "somebody who was drawn a moment ago");
+            ScriptObject& hurts = Make(u"SHGame.SHDamageVolume");
+            In(hurts, u"WorldInfo") = info;
+            Do(hurts, u"EnableVolume");
+            const bool on = Yes(hurts, u"m_Enabled") && Yes(hurts, u"bCollideActors");
+            Do(hurts, u"DisableVolume");
+            Expect(on && !Yes(hurts, u"m_Enabled") && !Yes(hurts, u"bCollideActors"), "a place that hurts, on and off");
             Do(*murphy, u"SetRemoteViewPitch", 0x1234);
             const bool pitch = Byte(*murphy, u"RemoteViewPitch") == 0x12;
             using Id = std::array<uint32_t, 2>;
@@ -328,7 +338,7 @@ int main()
         { "Actor", "IsTimerActive", timer.c_str() }, { "Actor", "GetTimerCount", number.c_str() }, { "Actor", "GetTimerRate", number.c_str() },
         { "Actor", "SetOwner", "one: New" }, { "Actor", "IsOwnedBy", "one: Who flag: Result" }, { "Actor", "LostChild", "one: Which", false, false }, { "Actor", "GainedChild", "one: Which", false, false },
         { "Actor", "SetHidden", "flag: New" }, { "Actor", "SetOnlyOwnerSee", "flag: New" }, { "Actor", "SetDrawScale", "real: New" }, { "Actor", "SetDrawScale3D", "Vector!: New" }, { "Actor", "SetForcedInitialReplicatedProperty", "name: Which" },
-        { "Actor", "IsInPersistentLevel", "flag: Streamed Result" },
+        { "Actor", "IsInPersistentLevel", "flag: Streamed Result" }, { "Actor", "PlayerCanSeeMe", "flag: Result" }, { "Actor", "CollisionChanged", "", false, false }, { "SHDamageVolume", "EnableVolume", "" }, { "SHDamageVolume", "DisableVolume", "" },
         { "PrimitiveComponent", "SetTranslation", "Vector!: New" }, { "PrimitiveComponent", "SetRotation", "Rotator!: New" }, { "PrimitiveComponent", "SetScale", "real: New" }, { "LightComponent", "SetEnabled", "flag: New" },
         { "PrimitiveComponent", "SetHidden", "flag: New" }, { "PrimitiveComponent", "SetOwnerNoSee", "flag: New" }, { "PrimitiveComponent", "SetOnlyOwnerSee", "flag: New" }, { "PrimitiveComponent", "SetIgnoreOwnerHidden", "flag: New" },
         { "PrimitiveComponent", "SetCullDistance", "real: New" }, { "PrimitiveComponent", "SetDepthPriorityGroup", "byte: New" }, { "ActorComponent", "SetTickGroup", "byte: New" },

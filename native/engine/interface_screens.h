@@ -27,6 +27,11 @@ namespace Native
 
     void SceneryActs(ScriptMachine& m, ScriptObject& manager, bool acts);                                                            // 320, 82AB8D00: of SHGame.GuiManagerSH
 
+    // ---- The player's bag, SHGame.SHInventoryUI ----
+    ScriptObject* BagScreen(ScriptMachine& m, EngineState& state);              // 82AE0480: of the game
+    bool OpenBag(ScriptMachine& m, EngineState& state, ScriptObject& bag);      // function 300, 82AE0640: whether it is open now
+    void CloseBag(ScriptMachine& m, EngineState& state, ScriptObject& bag);     // 304, 82AE06B8
+
     // ---- One screen ----
     bool ScreenShows(ScriptMachine& m, EngineState& state, ScriptObject& screen, float strength);                     // 300, 82A39108 and 82C6F590; whether it has a film that can
     bool PrepareScreen(ScriptMachine& m, EngineState& state, ScriptObject& screen);                                   // 308, 82A38868 and 82C6F238: gets it its film and its client
