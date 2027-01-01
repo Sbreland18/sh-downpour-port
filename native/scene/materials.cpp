@@ -93,6 +93,7 @@ namespace Native::Scene
             return material.trouble = "no material behind it", false;
         const auto blend = Field<uint8_t>(m, *material.base, u"BlendMode");
         material.blend = Material::Blend(blend), material.two_sided = Field<bool>(m, *material.base, u"TwoSided");
+        material.holes = Field<bool>(m, *material.base, u"bIsMasked") || Field<bool>(m, *material.base, u"bCastLitTranslucencyShadowAsMasked"); // 82428680, 824286A0
         // 82817AF8: only what light shines on
         const auto lit = Field<uint8_t>(m, *material.base, u"LightingModel");
         material.apart = Field<bool>(m, *material.base, u"TwoSidedSeparatePass") && lit != 1 && lit != 2;

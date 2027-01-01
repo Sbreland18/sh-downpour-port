@@ -68,7 +68,7 @@ add_library(DownpourNative STATIC
     package/package.cpp
     package/pictures.cpp package/shader_code.cpp package/shader_files.cpp package/shader_parameters.cpp
     package/settings_files.cpp
-    scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/thrown_shadow.cpp
+    scene/drawn_beams.cpp scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/thrown_shadow.cpp
     script/definitions.cpp
     script/machine.cpp
     script/object_functions.cpp
@@ -530,7 +530,10 @@ if(NATIVE_GPU)
         if(WIN32 OR backend STREQUAL "vulkan")
             add_test(NAME native_scene_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 00_pe_monastery --turns 60 --from -11134.3,41981.4,1885.85,352,-16872,75
                      --lamp SHGame.Default__SHInventory_WeaponFlashlight.FlashlightLight,-11150,41750,1765,300,-2000 --lamp SHGame.Default__SHInventory_GadgetLighter.LighterLight,-11080,41750,1765,0,0 --parts 1000 --colors 3000 --${backend})
-            set_tests_properties(native_scene_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+            # Beams and a ribbon of particles, in the last fight
+            add_test(NAME native_scene_lightning_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 14_prn_otw_boss_wheelman_cs --turns 30 --draws 6 --from -900,0,200,0,0,75
+                     --effect Par_Enviroment.emiters.lightning.wheelman_light_attack_supp03_ak,0,0,0,0,0 --effect char_wheelman_boss.emiters.wheelman_telekinetic_blast_ak,0,0,0,0,0 --parts 60 --colors 2000 --${backend})
+            set_tests_properties(native_scene_${backend} native_scene_lightning_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
         endif()
     endforeach()
     add_test(NAME native_film_renderer_vulkan COMMAND NativeFilmRendererTest vulkan)

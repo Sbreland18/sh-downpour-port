@@ -48,16 +48,6 @@ namespace Native::Scene
             return one;
         }();
 
-        // 8286DC18: the effect's size, and its actor's
-        Vector SizeOf(ScriptMachine& m, ScriptObject& effect)
-        {
-            const Vector scale = Times(Field<Vector>(m, effect, u"Scale3D"), Field<float>(m, effect, u"Scale"));
-            ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, effect, u"Owner"));
-            if (!owner || Field<bool>(m, effect, u"AbsoluteScale"))
-                return scale;
-            const Vector its = Times(Field<Vector>(m, *owner, u"DrawScale3D"), Field<float>(m, *owner, u"DrawScale"));
-            return { scale.x * its.x, scale.y * its.y, scale.z * its.z };
-        }
         // How many of them may be drawn
         size_t CountOf(ScriptMachine& m, ScriptObject& needs, size_t count)
         {
@@ -73,6 +63,16 @@ namespace Native::Scene
                         return it->second;
             return -1;
         }
+    }
+
+    Vector SizeOfEffect(ScriptMachine& m, ScriptObject& effect)
+    {
+        const Vector scale = Times(Field<Vector>(m, effect, u"Scale3D"), Field<float>(m, effect, u"Scale"));
+        ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, effect, u"Owner"));
+        if (!owner || Field<bool>(m, effect, u"AbsoluteScale"))
+            return scale;
+        const Vector its = Times(Field<Vector>(m, *owner, u"DrawScale3D"), Field<float>(m, *owner, u"DrawScale"));
+        return { scale.x * its.x, scale.y * its.y, scale.z * its.z };
     }
 
     std::vector<uint16_t> OrderOfParticles(const std::vector<Particle>& particles, int32_t mode, const Matrix* space, const ParticleEye& eye)
@@ -175,7 +175,7 @@ namespace Native::Scene
         if (!drawn.parts_of_picture) // the others keep them as they are
             stand.centre = Carried(stand.centre, place), stand.axis = Turned(stand.axis, place);
 
-        const Vector scale = SizeOf(m, effect);
+        const Vector scale = SizeOfEffect(m, effect);
         const size_t count = std::min(CountOf(m, needs, emitter.particles.size()), kMost);
         const int32_t mode = emitter.sort_mode;
         const std::vector<uint16_t> order = OrderOfParticles(emitter.particles, mixes || mode == 3 || mode == 4 ? mode : 0, own ? &place : nullptr, eye);
@@ -272,7 +272,7 @@ namespace Native::Scene
         if (Field<bool>(m, form, u"bCameraFacing") || Field<uint8_t>(m, form, u"AxisLockOption") != 0 || (emitter.axis_lock && Field<uint8_t>(m, *emitter.axis_lock, u"LockAxisFlags") != 0))
             throw NotWritten("meshes of particles that are locked to an axis");
         MeshParticleLook look;
-        look.scale = SizeOf(m, *emitter.effect), look.place = Field<Matrix>(m, *emitter.effect, u"LocalToWorld");
+        look.scale = SizeOfEffect(m, *emitter.effect), look.place = Field<Matrix>(m, *emitter.effect, u"LocalToWorld");
         look.shape = Field<uint8_t>(m, needs, u"ScreenAlignment"), look.own = Field<bool>(m, needs, u"bUseLocalSpace");
         if (look.shape == ParticleStand::FacingAxis && Field<uint8_t>(m, form, u"MeshAlignment") != 0)
             throw NotWritten("meshes of particles that stand in the wind");

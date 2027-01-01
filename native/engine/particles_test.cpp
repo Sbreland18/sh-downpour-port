@@ -3,6 +3,7 @@
 
 #include "bone_meshes.h"
 #include "components.h"
+#include "drawn_beams.h"
 #include "drawn_particles.h"
 #include "effect_words.h"
 #include "particles.h"
@@ -18,6 +19,7 @@
 #include <functional>
 #include <memory>
 #include <numbers>
+#include <set>
 
 namespace
 {
@@ -134,13 +136,13 @@ namespace
         kind("MeshRotationRate", "RawVector: StartRotationRate"), kind("MeshRotationRateMultiplyLife", "RawVector: LifeMultiplier"), kind("Orbit", "byte: ChainMode RawVector: OffsetAmount RotationAmount RotationRateAmount Options: OffsetOptions RotationOptions RotationRateOptions");
         kind("OrientationAxisLock", "byte: LockAxisFlags"), kind("ParameterDynamic", "list-Given: DynamicParams"), kind("Rotation", "RawFloat: StartRotation"), kind("RotationRate", "RawFloat: StartRotationRate"), kind("Size", "RawVector: StartSize");
         kind("SizeMultiplyLife", "RawVector: LifeMultiplier flag: MultiplyX MultiplyY MultiplyZ"), kind("SizeScaleByTime", "RawVector: SizeScaleByTime flag: bEnableX bEnableY bEnableZ"), kind("SubUV", "RawFloat: SubImageIndex");
-        kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur bOverrideMaterial bCameraFacing byte: MeshAlignment AxisLockOption real: Pitch Roll Yaw"), kind("TypeDataAnimTrail", ""), kind("TypeDataBeam2", "byte: BeamMethod TaperMethod whole: TextureTile MaxBeamCount InterpolationPoints real: Speed flag: bAlwaysOn RawFloat: Distance TaperFactor TaperScale");
+        kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur bOverrideMaterial bCameraFacing byte: MeshAlignment AxisLockOption real: Pitch Roll Yaw"), kind("TypeDataAnimTrail", ""), kind("TypeDataBeam2", "byte: BeamMethod TaperMethod whole: TextureTile MaxBeamCount InterpolationPoints Sheets UpVectorStepSize real: Speed TextureTileDistance flag: bAlwaysOn RenderGeometry RawFloat: Distance TaperFactor TaperScale");
         kind("BeamSource", "byte: SourceMethod SourceTangentMethod name: SourceName flag: bSourceAbsolute bLockSource bLockSourceTangent bLockSourceStength RawVector: Source SourceTangent RawFloat: SourceStrength");
-        kind("TypeDataRibbon", "whole: SheetsPerTrail MaxTrailCount MaxParticleInTrailCount flag: bDeadTrailsOnDeactivate bEnablePreviousTangentRecalculation bTangentRecalculationEveryFrame byte: RenderAxis real: TilingDistance");
+        kind("TypeDataRibbon", "whole: SheetsPerTrail MaxTrailCount MaxParticleInTrailCount flag: bDeadTrailsOnDeactivate bEnablePreviousTangentRecalculation bTangentRecalculationEveryFrame bRenderGeometry byte: RenderAxis real: TilingDistance DistanceTessellationStepSize TangentTessellationScalar");
         kind("TrailSource", "byte: SourceMethod SelectionMethod name: SourceName whole: SourceOffsetCount list-Vector: SourceOffsetDefaults");
         kind("SpawnPerUnit", "");
         kind("BeamTarget", "byte: TargetMethod TargetTangentMethod name: TargetName flag: bTargetAbsolute bLockTarget bLockTargetTangent bLockTargetStength RawVector: Target TargetTangent RawFloat: TargetStrength real: LockRadius");
-        kind("BeamNoise", "flag: bLowFreq_Enabled bSmooth bApplyNoiseScale whole: Frequency Frequency_LowRange NoiseTessellation RawVector: NoiseRange RawFloat: NoiseScale real: NoiseLockTime FrequencyDistance");
+        kind("BeamNoise", "flag: bLowFreq_Enabled bSmooth bApplyNoiseScale whole: Frequency Frequency_LowRange NoiseTessellation flag: bTargetNoise RawVector: NoiseRange NoiseSpeed RawFloat: NoiseScale NoiseRangeScale NoiseTangentStrength real: NoiseLockTime FrequencyDistance NoiseLockRadius NoiseTension");
         words.Structure("BeamOptions", "flag: bModify bScale bLockCaseFix");
         kind("BeamModifier", "byte: ModifierType BeamOptions: PositionOptions TangentOptions StrengthOptions RawVector: Position Tangent RawFloat: Strength flag: bAbsoluteTangent");
         kind("Velocity", "RawVector: StartVelocity RawFloat: StartVelocityRadial flag: bInWorldSpace bApplyOwnerScale");
@@ -2611,6 +2613,136 @@ namespace
         }
     }
 
+    // Beams and trails as they are drawn
+    void AsStrips(Stage& s)
+    {
+        using namespace Scene;
+        const Onlooker eye{ { 50, 0, 100 }, { 0, 1, 0 } }; // above the middle of a beam along x
+        const auto beam = [](const Vector& from, const Vector& to) {
+            Particle p;
+            p.size = { 2, 2, 2 }, p.colour = { 1, 0.5f, 0.25f, 1 }, p.place = to;
+            ParticleBeam& b = p.beam.emplace();
+            b.source = from, b.target = to, b.way = b.source_way = b.target_way = { 1, 0, 0 }, b.step = to.x - from.x, b.arrived = true, b.triangles = 2;
+            return p;
+        };
+        BeamLook look;
+        look.place = Matrix::FromRotationAndOrigin({}, {});
+        {
+            std::vector<Particle> all{ beam({ 0, 0, 0 }, { 100, 0, 0 }) };
+            Strips strips = CornersOfBeams(all, look, eye);
+            Expect(strips.corners.size() == 4 && strips.ends == std::vector<size_t>{ 4 }, "a straight beam has four corners");
+            Expect(Same(std::fabs(strips.corners[0].place.y), 2) && Same(strips.corners[0].place.y, -strips.corners[1].place.y) && Same(strips.corners[0].place.z, 0), "flat before the eye, its particle's size to each side");
+            Expect(Same(strips.corners[2].place.x, 100) && Same(strips.corners[0].on_picture[0], 0) && Same(strips.corners[2].on_picture[0], 1) && strips.corners[0].on_picture[1] != strips.corners[1].on_picture[1], "the picture goes along it");
+            const std::vector<uint16_t> order = TrianglesOf(strips);
+            Expect(order.size() == 6 && std::set<uint16_t>(order.begin(), order.end()).size() == 4, "two triangles");
+            look.sheets = 2, look.tile_distance = 25, strips = CornersOfBeams(all, look, eye);
+            Expect(strips.corners.size() == 8 && strips.ends.size() == 2 && TrianglesOf(strips).size() == 12 && Same(std::fabs(strips.corners[4].place.z), 2), "a second sheet stands across the first");
+            Expect(Same(strips.corners[2].on_picture[0], 4), "its picture again and again");
+            look.sheets = 1, look.tile_distance = 0, look.tapers = true, all[0].beam->taper = { 1, 0.5f };
+            strips = CornersOfBeams(all, look, eye);
+            Expect(Same(std::fabs(strips.corners[2].place.y), 1), "narrower at its end");
+            look.tapers = false, look.up_step = 1, all.push_back(all[0]), all[1].beam->source.z = all[1].beam->target.z = 7;
+            strips = CornersOfBeams(all, look, eye);
+            Expect(strips.corners.size() == 8 && Same(strips.corners[4].place.y, strips.corners[0].place.y) && Same(strips.corners[4].place.z, 7), "one side for all beams");
+            look.up_step = 0, all.resize(1), all[0].beam->triangles = 0;
+            Expect(CornersOfBeams(all, look, eye).corners.empty() && TrianglesOf({}).empty(), "one without triangles is not there");
+        }
+        {
+            look = {}, look.place = Matrix::FromRotationAndOrigin({}, {}), look.points = 4;
+            std::vector<Particle> all{ beam({ 0, 0, 0 }, { 100, 0, 0 }) };
+            ParticleBeam& b = *all[0].beam;
+            b.bends = b.steps = 4, b.step = 25, b.points = { { 25, 10, 0 }, { 50, 20, 0 }, { 75, 10, 0 }, { 100, 0, 0 } }, b.triangles = 8;
+            Strips strips = CornersOfBeams(all, look, eye);
+            Expect(strips.corners.size() == 10 && Same((strips.corners[4].place.y + strips.corners[5].place.y) / 2, 20), "a bent one goes through its places");
+            look.up_step = 1;
+            Expect(s.refused([&] { CornersOfBeams(all, look, eye); }), "with one side for all it is not written, and says so");
+            look.up_step = 0, b.arrived = false, b.steps = 2, b.part = 0.5f, all[0].place = { 60, 15, 0 };
+            strips = CornersOfBeams(all, look, eye);
+            Expect(!strips.corners.empty() && strips.corners.back().place.x < 75, "one on its way ends before");
+            b.arrived = true, b.steps = 9;
+            Expect(s.wrong([&] { CornersOfBeams(all, look, eye); }), "one that is longer than its places is an error");
+        }
+        {
+            look = {}, look.place = Matrix::FromRotationAndOrigin({}, {}), look.trembles = look.glides = true, look.frequency = 4, look.strength = 5, look.speed = { 1, 1, 1 }, look.lock_time = 1, look.lock_radius = 0.1f;
+            std::vector<Particle> all{ beam({ 0, 0, 0 }, { 100, 0, 0 }) };
+            ParticleBeam& b = *all[0].beam;
+            b.steps = 4, b.step = 20, b.noise.assign(5, { 0, 4, 0 }), b.next_noise.assign(5, { 0, 8, 0 }), b.noise_time = 0.5f, b.triangles = 10;
+            Strips strips = CornersOfBeams(all, look, eye);
+            const float once = b.noise[1].y;
+            Expect(strips.corners.size() == 12 && once > 4 && once < 8, "what trembles moves on while it is drawn");
+            const float middle = (strips.corners[4].place.y + strips.corners[5].place.y) / 2;
+            Expect(middle > 3 && middle < 8 && Same((strips.corners[10].place.y + strips.corners[11].place.y) / 2, 0), "away from the line, but not at its end");
+            look.scales = true, b.noise_scale = 0, strips = CornersOfBeams(all, look, eye);
+            Expect(Same((strips.corners[4].place.y + strips.corners[5].place.y) / 2, 0), "unless its scale is nothing");
+            look.scales = false, look.sections = 3, look.source_known = look.target_known = look.end_trembles = true, b.target_strength = 2, b.triangles = 30;
+            Expect(CornersOfBeams(all, look, eye).corners.size() > 12, "with more corners between them");
+            look.points = 4, b.bends = 4, b.points = { { 25, 10, 0 }, { 50, 20, 0 }, { 75, 10, 0 }, { 100, 0, 0 } };
+            strips = CornersOfBeams(all, look, eye);
+            Expect(strips.corners.size() > 12 && std::any_of(strips.corners.begin(), strips.corners.end(), [](const ParticleCorner& c) { return c.place.y > 15; }), "along its bend");
+        }
+        {
+            std::vector<Particle> points(3);
+            for (int i = 0; i < 3; i++)
+            {
+                points[size_t(i)].place = { float(i) * 50, 0, 0 }, points[size_t(i)].size = { 2, 2, 2 };
+                ParticleTrail& t = points[size_t(i)].trail.emplace();
+                t.number = i, t.previous = i - 1, t.next = i < 2 ? i + 1 : -1, t.slope = { 50, 0, 0 }, t.up = { 0, 0, 1 }, t.tile = float(i);
+                t.part = i == 0 ? ParticleTrail::Start : i == 2 ? ParticleTrail::End : ParticleTrail::Middle;
+            }
+            TrailLook trail;
+            trail.step = 25, trail.tiles = true;
+            Expect(CountTrail(points, trail) && points[0].trail->pictured >= 1, "places between its points");
+            Strips strips = CornersOfTrail(points, trail, eye);
+            Expect(strips.ends.size() == 1 && strips.corners.size() >= 6 && strips.corners.size() % 2 == 0 && Same(std::fabs(strips.corners[0].place.y), 2 * 100 / std::sqrt(12500.0f)), "flat before the eye, narrower where it is seen from the side");
+            Expect(Same(strips.corners.back().place.x, 100) && Same(strips.corners.back().on_picture[4] + strips.corners.back().on_picture[0], 2, 2.01f), "to its end");
+            trail.faces = false, strips = CornersOfTrail(points, trail, eye);
+            Expect(Same(std::fabs(strips.corners[0].place.y) + std::fabs(strips.corners[0].place.z), 2), "or as the points stand");
+            points.resize(1), points[0].trail->next = -1;
+            Expect(!CountTrail(points, trail), "a single point is nothing to see");
+        }
+        {
+            // With the rules of an effect
+            ScriptObject &effect = s.component(), &lives = s.rule(u"Lifetime"), &size = s.rule(u"Size"), &noise = s.rule(u"BeamNoise"), &type = s.rule(u"TypeDataBeam2");
+            Field<Matrix>(s.machine, effect, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { 10, 0, 0 });
+            s.fixed(lives, u"Lifetime", 100.0f), s.fixed(size, u"StartSize", Vector{ 2, 2, 2 }), s.fixed(noise, u"NoiseRange", Vector{ 3, 3, 3 }), s.fixed(noise, u"NoiseRangeScale", 1.0f), s.fixed(noise, u"NoiseTangentStrength", 1.0f), s.fixed(noise, u"NoiseSpeed", Vector{});
+            s.fixed(type, u"Distance", 200.0f), s.yes(type, u"bAlwaysOn") = s.yes(type, u"RenderGeometry") = true;
+            ScriptObject &detail = s.detail({ &lives, &size }), &rules = s.emitter({ &detail });
+            s.in(detail, u"TypeDataModule") = &type, s.real(s.needs(rules), u"EmitterDuration") = 1000, s.byte(s.needs(rules), u"ScreenAlignment") = 2;
+            Emitter e = s.begun(rules, effect);
+            Expect(IsBeamOrTrail(e) && ReadDrawnBeams(s.machine, s.state, e, eye).corners.empty(), "nothing to see");
+            TickEmitter(s.machine, s.state, e, 0.1f, false);
+            DrawnParticles drawn = ReadDrawnBeams(s.machine, s.state, e, eye);
+            Expect(drawn.strips && drawn.corners.size() == 4 && drawn.order.size() == 6 && drawn.stand.shape == 2 && drawn.world.m[3][0] == 0 && Same(drawn.corners[2].place.x, 210), "a beam of an effect");
+            s.yes(s.needs(rules), u"bUseLocalSpace") = true;
+            Expect(ReadDrawnBeams(s.machine, s.state, e, eye).world.m[3][0] == 10, "in its space");
+            s.yes(effect, u"bDeferredBeamUpdate") = true;
+            Expect(s.refused([&] { ReadDrawnBeams(s.machine, s.state, e, eye); }), "ends that change when it is drawn are not written, and say so");
+            s.yes(effect, u"bDeferredBeamUpdate") = false, s.yes(type, u"RenderGeometry") = false;
+            Expect(ReadDrawnBeams(s.machine, s.state, e, eye).corners.empty(), "one that shall not be seen");
+            s.yes(type, u"RenderGeometry") = s.yes(noise, u"bLowFreq_Enabled") = true, s.whole(noise, u"Frequency") = 3;
+            const Members range = s.raw(noise, u"NoiseRange");
+            ScriptArray& table = range.Get<ScriptArray>(u"LookupTable"); // how far it may tremble
+            if (!table.count)
+                InsertInArray(*range.Type().by_name.at(s.name(u"LookupTable"))->element, table, 0, 2);
+            ScriptObject &other = s.detail({ &lives, &size, &noise }), &shaking = s.emitter({ &other });
+            s.in(other, u"TypeDataModule") = &type, s.real(s.needs(shaking), u"EmitterDuration") = 1000;
+            Emitter f = s.begun(shaking, effect);
+            TickEmitter(s.machine, s.state, f, 0.1f, false);
+            Expect(ReadDrawnBeams(s.machine, s.state, f, eye).corners.size() > 4, "one that trembles");
+
+            ScriptObject &ribbon = s.rule(u"TypeDataRibbon"), &many = s.detail({ &lives, &size }, 10), &trail = s.emitter({ &many });
+            s.yes(ribbon, u"bRenderGeometry") = true, s.real(ribbon, u"DistanceTessellationStepSize") = 15, s.in(many, u"TypeDataModule") = &ribbon, s.real(s.needs(trail), u"EmitterDuration") = 1000;
+            Emitter g = s.begun(trail, effect);
+            TickEmitter(s.machine, s.state, g, 0.125f, false);
+            Expect(ReadDrawnBeams(s.machine, s.state, g, eye).corners.empty(), "too short a trail");
+            for (const float x : { 60.0f, 90.0f })
+                Field<Matrix>(s.machine, effect, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, { x, 0, 0 }), TickEmitter(s.machine, s.state, g, 0.125f, false);
+            drawn = ReadDrawnBeams(s.machine, s.state, g, eye);
+            Expect(drawn.strips && drawn.corners.size() >= 6 && drawn.world.m[3][0] == 0, "a trail of an effect");
+            s.yes(ribbon, u"bRenderGeometry") = false;
+            Expect(ReadDrawnBeams(s.machine, s.state, g, eye).corners.empty(), "a trail that shall not be seen");
+        }
+    }
 }
 
 int main()
@@ -2626,7 +2758,7 @@ int main()
             return 1;
         }
     }
-    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "beams", Beams }, { "trails", Trails } })
+    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
     {
         std::printf("-- %s\n", name);
         try

@@ -49,7 +49,7 @@ namespace Native::Scene
         Rhi::AddressMode Repeat(uint8_t way) { return way == 1 ? Rhi::AddressMode::Clamp : way == 2 ? Rhi::AddressMode::Mirror : Rhi::AddressMode::Wrap; }
     }
 
-    SceneRenderer::SceneRenderer(Rhi::Device& device, ScriptMachine& m, const EngineState& state, ReadOutside outside, ShaderCache general, std::function<void(const std::string&)> trouble)
+    SceneRenderer::SceneRenderer(Rhi::Device& device, ScriptMachine& m, EngineState& state, ReadOutside outside, ShaderCache general, std::function<void(const std::string&)> trouble)
         : m_device(device), m_machine(m), m_outside(std::move(outside)), m_trouble(std::move(trouble)), m_materials(m), m_shaders(device), m_state(state), m_falling(m, state), m_steps(device, std::move(general))
     {
         const uint32_t white = 0xFFFFFFFF;
@@ -437,7 +437,7 @@ namespace Native::Scene
         const bool with_bones = !flock && !piece.mesh->to_bones.empty();
         const char* shape = piece.mark ? "FLocalDecalVertexFactory" : with_bones ? "FGPUSkinVertexFactory" : "FLocalVertexFactory";
         if (flock)
-            shape = flock->drawn.parts_of_picture ? "FParticleSubUVVertexFactory" : "FParticleVertexFactory";
+            shape = flock->drawn.strips ? "FParticleBeamTrailVertexFactory" : flock->drawn.parts_of_picture ? "FParticleSubUVVertexFactory" : "FParticleVertexFactory";
         const FallingLight* const falls = kind == StoredLight::None && !added && !Unlit(m, material) ? piece.falls : nullptr;
         if (added)
         {
@@ -454,7 +454,7 @@ namespace Native::Scene
         Material::Found corners = material.Find(corner_kind, shape);
         if (!corners.shader && flock) // materials that take values from particles have only these
         {
-            shape = flock->drawn.parts_of_picture ? "FParticleSubUVDynamicParameterVertexFactory" : "FParticleDynamicParameterVertexFactory";
+            shape = flock->drawn.strips ? "FParticleBeamTrailDynamicParameterVertexFactory" : flock->drawn.parts_of_picture ? "FParticleSubUVDynamicParameterVertexFactory" : "FParticleDynamicParameterVertexFactory";
             corners = material.Find(corner_kind, shape);
         }
         Material::Found pixels = material.Find(pixel_kind, shape);
@@ -485,7 +485,7 @@ namespace Native::Scene
         {
             const Stream* from = &m_nothing;
             uint32_t offset = 0;
-            if (flock) // 828996C8, 828999B0
+            if (flock) // 828996C8, 828999B0; 82868C68, 82868F28 of beams and trails
             {
                 Rhi::Format format = Rhi::Format::R32G32B32_FLOAT;
                 switch (input.what)
@@ -497,7 +497,7 @@ namespace Native::Scene
                 case CornerValue::Texture:
                 {
                     constexpr uint32_t kPlaces[] = { offsetof(ParticleCorner, on_picture), offsetof(ParticleCorner, color), offsetof(ParticleCorner, on_picture) + 16, offsetof(ParticleCorner, parameters) };
-                    offset = kPlaces[std::min<size_t>(input.which, 3)], format = Rhi::Format::R32G32B32A32_FLOAT;
+                    offset = kPlaces[flock->drawn.strips && input.which == 2 ? 3 : std::min<size_t>(input.which, 3)], format = Rhi::Format::R32G32B32A32_FLOAT;
                     break;
                 }
                 default: Trouble("a particle's value " + std::to_string(int(input.what)) + " is not known"); break;
@@ -534,7 +534,7 @@ namespace Native::Scene
         }
         const bool turned = Field<float>(m, *piece.component, u"LocalToWorldDeterminant") < 0;
         // 82852118: the same for everything in the picture of a shadow
-        const uint8_t cull = added.shadow ? (material.two_sided ? 0 : 1) : material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1;
+        const uint8_t cull = added.shadow ? (material.two_sided || piece.both_sides ? 0 : 1) : material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1;
         const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend), cull, uint8_t(added.shadow ? 2 : added ? 1 : 0) };
         std::unique_ptr<Rhi::Pipeline>& pipeline = m_pipelines[how];
         if (!pipeline)
@@ -696,6 +696,7 @@ namespace Native::Scene
         m_materials.Fill(pixels, material, now, pixel_values.values);
 
         Shared shared;
+        shared.choices = added.shadow ? 0 : kIntoSmallFloats;
         PutPictures(pixels, material, shared);
         if (added.less)
         {
@@ -792,16 +793,14 @@ namespace Native::Scene
                 }
                 continue;
             }
-            if (emitter->detail && Field<ScriptObject*>(m, *emitter->detail, u"TypeDataModule"))
-            {
-                Trouble(PlainText(effect.path) + ": particles that are beams or trails");
-                continue;
-            }
             const Material& material = m_materials.Of(emitter->material);
             DrawnParticles drawn;
             try
             {
-                drawn = ReadDrawnParticles(m, *emitter, { view.eye, m_ahead }, material.blend == Material::Translucent || material.blend == Material::AlphaComposite || material.bends);
+                if (IsBeamOrTrail(*emitter)) // 828CC850, 828D6430
+                    drawn = ReadDrawnBeams(m, m_state, *emitter, { view.eye, emitter->trail.type ? m_ahead : m_up });
+                else
+                    drawn = ReadDrawnParticles(m, *emitter, { view.eye, m_ahead }, material.blend == Material::Translucent || material.blend == Material::AlphaComposite || material.bends);
             }
             catch (const std::runtime_error& e)
             {
@@ -1097,8 +1096,9 @@ namespace Native::Scene
                 if (!piece->mesh->levels[0].data.parts[piece->part].throws_shadow)
                     continue;
                 Piece one = *piece;
-                if (one.material->blend == Material::Solid && !one.material->two_sided) // 82851CD8: what covers all of its triangles does not need its own shaders
+                if (!one.material->holes) // 82851CD8: what covers all of its triangles does not need its own shaders
                 {
+                    one.both_sides = one.material->two_sided;
                     const Material& usual = m_materials.Of(nullptr);
                     if (usual.Find("TShadowDepthVertexShader<ShadowDepth_OutputDepth>", one.mesh->to_bones.empty() ? "FLocalVertexFactory" : "FGPUSkinVertexFactory").shader)
                         one.material = &usual;

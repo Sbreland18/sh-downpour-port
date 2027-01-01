@@ -6,7 +6,7 @@ namespace TestPackage
 {
     inline constexpr const char* kEffectVariables = // Engine.ParticleSystemComponent
         "one: Template LightEnvironmentClass flag: bAutoActivate bResetOnDetach bUpdateOnDedicatedServer bWasCompleted bSuppressSpawning bWasDeactivated bUpdateComponentInTick bIsActive bWarmingUp bIsCachedInPool bOverrideLODMethod bSkipUpdateDynamicDataDuringTick "
-        "bForcedInActive bIsViewRelevanceDirty bRecacheViewRelevance bLODUpdatePending bSkipSpawnCountCheck bJustAttached list-Told: InstanceParameters Vector: OldPosition PartSysVelocity real: WarmupTime EmitterDelay AccumTickTime AccumLODDistanceCheckTime SecondsBeforeInactive "
+        "bForcedInActive bIsViewRelevanceDirty bDeferredBeamUpdate bRecacheViewRelevance bLODUpdatePending bSkipSpawnCountCheck bJustAttached list-Told: InstanceParameters Vector: OldPosition PartSysVelocity real: WarmupTime EmitterDelay AccumTickTime AccumLODDistanceCheckTime SecondsBeforeInactive "
         "TimeSinceLastForceUpdateTransform MaxTimeBeforeForceUpdateTransform CustomTimeDilation whole: LODLevel EditorLODLevel byte: LODMethod ReplayState things: SMComponents SMMaterialInterfaces wholes: SpawnEvents DeathEvents CollisionEvents KismetEvents delegate: __OnSystemFinished__Delegate";
     inline constexpr const char* kSystemVariables = // Engine.ParticleSystem
         "things: Emitters reals: LODDistances list-Setting: LODSettings real: WarmupTime UpdateTime_Delta Delay DelayLow SecondsBeforeInactive byte: LODMethod SystemUpdateMode Box: FixedRelativeBoundingBox "

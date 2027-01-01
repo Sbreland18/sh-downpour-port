@@ -5179,6 +5179,24 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Beams and trails of particles as they are drawn"
+state = "verified"
+# The corners of their strips, compared with the original (beams drawn in native/parity), with settings at random
+files = ["scene/drawn_beams.cpp"]
+test = "native_particles"
+functions = [
+    "828684D0", # what a beam's rules say about its picture
+    "828CE2F0", # the order of a beam's corners
+    "828CE680", # corners of beams that do not tremble
+    "828CF480", # of those that do
+    "828D2A88", # and that bend as well
+    "828942E8", # what a ribbon's rules say
+    "82893C80", # how many places a ribbon has
+    "828D69C0", # the order of its corners
+    "828D71D0", # its corners
+]
+
+[[subsystem]]
 name = "Lines and boxes through a level's built walls"
 state = "verified"
 # Compared with the original on the planes of brushes (object-files in native/parity). Three levels have such walls.

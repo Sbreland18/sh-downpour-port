@@ -13,6 +13,7 @@
 #include "guest_memory.h"
 #include "drawn_marks.h"
 #include "level_start.h"
+#include "drawn_beams.h"
 #include "drawn_particles.h"
 #include "thrown_shadow.h"
 #include "vfs.h"
@@ -1083,6 +1084,8 @@ namespace
                 RunShadows(functions, compared, untested, wrong, runs, abandoned, missing), RunRoomShadows(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "particles drawn") && mine())
                 RunDrawnParticles(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "beams drawn") && mine())
+                RunDrawnBeams(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "loaded") && mine())
                 RunLoaded(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "menu-water") && mine())

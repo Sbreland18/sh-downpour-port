@@ -21,6 +21,7 @@ constexpr char kXenosShaderCommon[] = R"HLSL(
 #define SPEC_CONSTANT_RT_REFLECTIONS   (1 << 2)
 #define SPEC_CONSTANT_RT_SHADOW        (1 << 3) // shadow map comparisons are rays
 #define SPEC_CONSTANT_RT_SHADOW_ALL    (1 << 4) // ... that everything stops, not only the objects in the map (bits 20-31: its number)
+#define SPEC_CONSTANT_FLOAT10_TARGET   (1 << 5) // colours go into 10-bit floats
 
 #define FLT_MIN asfloat(0xff7fffff)
 #define FLT_MAX asfloat(0x7f7fffff)
@@ -96,6 +97,15 @@ float xenosAlphaTestValue(float alpha, float ref, uint func)
     return pass ? 1.0 : -1.0;
 }
 #define xenosAlphaTest(alpha) xenosAlphaTestValue((alpha), g_AlphaThreshold, g_AlphaFunc)
+
+// What a k_2_10_10_10_FLOAT target takes, before it is blended: 0 to 31.875, and alpha 0 to 1
+// (Xenia's render_target_cache, 7e3 colours). The host's target is 16-bit float: without this a
+// colour below 0 would darken what is behind it. max gives 0 for what is not a number.
+float4 xenosTargetColourValue(float4 colour, uint specConstants)
+{
+    return (specConstants & SPEC_CONSTANT_FLOAT10_TARGET) != 0 ? min(max(colour, 0.0), float4(31.875, 31.875, 31.875, 1.0)) : colour;
+}
+#define xenosTargetColour(colour) xenosTargetColourValue((colour), g_SpecConstants())
 
 float4 xenosPosition(float4 p, float4 scale, float4 offset, uint flags)
 {

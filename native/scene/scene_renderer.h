@@ -3,6 +3,7 @@
 
 #include "drawn_marks.h"
 #include "drawn_meshes.h"
+#include "drawn_beams.h"
 #include "drawn_particles.h"
 #include "falling_light.h"
 #include "finish.h"
@@ -40,7 +41,7 @@ namespace Native::Scene
     {
     public:
         // `outside`: a part of a file with large pictures. `general`: the shaders that belong to no material. `trouble` hears once of everything that cannot be drawn
-        SceneRenderer(Rhi::Device& device, ScriptMachine& m, const EngineState& state, ReadOutside outside, ShaderCache general, std::function<void(const std::string&)> trouble);
+        SceneRenderer(Rhi::Device& device, ScriptMachine& m, EngineState& state, ReadOutside outside, ShaderCache general, std::function<void(const std::string&)> trouble);
         ~SceneRenderer();
 
         // Into Picture(). `finish`: its last steps, in place of those that the player's chain of effects asks for
@@ -112,6 +113,7 @@ namespace Native::Scene
             const Flock* flock = nullptr; // in place of a mesh
             int32_t later = 0; // than others that are seen through
             const MeshParticle* one = nullptr; // the mesh is this particle
+            bool both_sides = false; // throw its shadow, also with the usual material
         };
 
         struct Shadow
@@ -183,7 +185,7 @@ namespace Native::Scene
         std::map<std::string, uint32_t> m_troubles;
         Materials m_materials;
         ShaderPairs m_shaders;
-        const EngineState& m_state;
+        EngineState& m_state; // random numbers are drawn from it, and beams that tremble move on when they are drawn
         FallingLights m_falling;
         Fog m_fog;
         std::unordered_map<const ScriptObject*, std::unique_ptr<Mesh>> m_meshes;

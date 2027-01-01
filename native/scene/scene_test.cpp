@@ -60,7 +60,7 @@ namespace
             words.Structure("ScalarParameterValue", "name: ParameterName real: ParameterValue"), words.Structure("VectorParameterValue", "name: ParameterName LinearColor: ParameterValue");
             words.Structure("TextureParameterValue", "name: ParameterName one: ParameterValue");
             t.Class("Object", 0, words("one: Outer"), root);
-            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: TwoSided TwoSidedSeparatePass bDisableDepthTest bAllowFog bUsedWithDecals bUsesDistortion bUseOneLayerDistortion"));
+            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: TwoSided TwoSidedSeparatePass bIsMasked bCastLitTranslucencyShadowAsMasked bDisableDepthTest bAllowFog bUsedWithDecals bUsesDistortion bUseOneLayerDistortion"));
             const int32_t instance = t.Class("MaterialInstance", root, words("one: Parent flag: bHasStaticPermutationResource"));
             const int32_t constant = t.Class("MaterialInstanceConstant", instance, words("list-ScalarParameterValue: ScalarParameterValues list-VectorParameterValue: VectorParameterValues list-TextureParameterValue: TextureParameterValues"));
             const int32_t component = t.Class("StaticMeshComponent", root, {});
@@ -75,7 +75,7 @@ namespace
             m.PutName(m.Data(bricks), "None"), m.PutName(m.Data(tiles), "None");
 
             const auto [stone, s] = thing(surface, "Stone");
-            for (const char* const flag : { "TwoSided", "TwoSidedSeparatePass" })
+            for (const char* const flag : { "TwoSided", "TwoSidedSeparatePass", "bIsMasked" })
                 start_of(s, flag, "BoolProperty", 0), s.U8(1);
             m.PutName(s, "None");
             s.U32(0), s.U32(0), s.U32(0);
@@ -300,7 +300,7 @@ try
 
     Materials materials(m);
     const Material& stone = materials.Of(&thing(u"Stone"));
-    Expect(stone.trouble.empty() && stone.shaders.size() == 1 && stone.two_sided && stone.apart && !stone.through && stone.pictures.size() == 2 && !stone.pictures[1], "a material");
+    Expect(stone.trouble.empty() && stone.shaders.size() == 1 && stone.two_sided && stone.holes && stone.apart && !stone.through && stone.pictures.size() == 2 && !stone.pictures[1], "a material");
     const Material& wet = materials.Of(&thing(u"Wet"));
     Expect(wet.base == stone.base && wet.shaders == stone.shaders && &wet == &materials.Of(&thing(u"Wet")), "one that is made from it");
     Expect(materials.Of(&thing(u"Bare")).trouble == "no package has shaders for it" && !materials.Of(&thing(u"Bare")).apart, "one without shaders");

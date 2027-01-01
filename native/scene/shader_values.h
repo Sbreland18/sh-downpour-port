@@ -25,6 +25,9 @@ namespace Native::Scene
     };
     static_assert(sizeof(Shared) == 55 * 16);
 
+    // Shared::choices: pixels go into what stands for the original's picture of 10-bit floats, which holds 0 to 31.875 (xenosTargetColour)
+    inline constexpr uint32_t kIntoSmallFloats = 1 << 5;
+
     struct Constants
     {
         std::array<Color, 256> values{};

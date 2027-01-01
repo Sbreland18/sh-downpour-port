@@ -185,3 +185,244 @@
             for (Count* const count : { &sorted, &corners, &parts, &locked, &meshes })
                 Report(count->title, count->good, count->bad, count->left, count->reasons, functions, compared, untested, wrong, runs, abandoned, missing);
         }
+
+        // Beams and trails as they are drawn: the corners of all their strips
+        void RunDrawnBeams(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            constexpr uint32_t kStill = 0x828CE680, kTrembling = 0x828CF480, kCount = 0x82893C80, kTrail = 0x828D71D0;
+            constexpr uint32_t kHead = 320, kCorner = 72, kMostCorners = 4000, kUnset = 0x7FC12345;
+            const auto put = [](uint32_t at, float value) { Write32(at, std::bit_cast<uint32_t>(value)); };
+            const auto get = [](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
+            const auto put_vector = [&](uint32_t at, const Native::Vector& v) { put(at, v.x), put(at + 4, v.y), put(at + 8, v.z); };
+            std::mt19937 numbers(11);
+            const auto between = [&](float low, float high) { return std::uniform_real_distribution<float>(low, high)(numbers); };
+            const auto anywhere = [&](float far_away) { return Native::Vector{ between(-far_away, far_away), between(-far_away, far_away), between(-far_away, far_away) }; };
+            struct Count
+            {
+                const char* title;
+                uint32_t good = 0, bad = 0, left = 0;
+                std::map<std::string, uint32_t> reasons;
+            } still{ "corners of straight and bent beams" }, trembling{ "corners of beams that tremble" }, bent{ "corners of bent beams that tremble" }, counted{ "how many places a trail has" }, trail{ "corners of trails" };
+            using Values = std::vector<std::pair<uint32_t, uint32_t>>;
+            const auto both = [](Values& values, uint32_t a, float b) { values.push_back({ a, std::bit_cast<uint32_t>(b) }); };
+            const auto judge = [&](Count& count, uint32_t code, const Values& values) {
+                if (code)
+                {
+                    count.left++, count.reasons["the original did not end"]++;
+                    return;
+                }
+                const auto same = [](const auto& v) { return v.first == v.second || ((v.first | v.second) << 1) == 0 || (std::isnan(std::bit_cast<float>(v.first)) && std::isnan(std::bit_cast<float>(v.second))); };
+                const auto other = std::ranges::find_if_not(values, same);
+                count.good += other == values.end(), count.bad += other != values.end();
+                if (other != values.end() && count.bad <= m_show)
+                    std::printf("%s: value %zu of %zu is %.9g, natively %.9g\n", count.title, size_t(other - values.begin()), values.size(), std::bit_cast<float>(other->first), std::bit_cast<float>(other->second));
+            };
+            const auto put_particle = [&](uint32_t at, const Native::Particle& p) {
+                put_vector(at, p.old_place), put(at + 12, p.age), put_vector(at + 16, p.place), put(at + 44, p.turned), put_vector(at + 80, p.size);
+                for (uint32_t k = 0; k < 4; k++)
+                    put(at + 96 + 4 * k, p.colour[k]), put(at + 240 + 4 * k, p.parameters[k]);
+            };
+            const auto any_particle = [&] {
+                Native::Particle p;
+                p.old_place = anywhere(900), p.age = between(0, 1), p.place = anywhere(900), p.turned = between(-7, 7), p.size = anywhere(50);
+                p.colour = { between(0, 2), between(0, 2), between(0, 2), between(0, 1) };
+                p.parameters = { between(-3, 3), between(-3, 3), between(-3, 3), between(-3, 3) };
+                return p;
+            };
+            // Every number of a corner that the original writes
+            const auto corners = [&](Values& values, uint32_t at, const Native::Scene::Strips& strips, uint32_t size, bool tiles) {
+                for (const Native::Scene::ParticleCorner& c : strips.corners)
+                {
+                    const auto here = std::bit_cast<std::array<float, 26>>(c);
+                    for (uint32_t k = 0; k < (tiles ? 18u : 16u); k++)
+                        both(values, Read32(at + 4 * k), here[k]);
+                    for (uint32_t k = 0; size > kCorner && k < 4; k++)
+                        both(values, Read32(at + kCorner + 4 * k), c.parameters[k]);
+                    at += size;
+                }
+                values.push_back({ Read32(at), kUnset }); // and no more of them
+            };
+
+            for (uint32_t round = 0; round < 900; round++)
+            {
+                Native::Matrix place = Native::Matrix::FromRotationAndOrigin({ int32_t(numbers() % 65536), int32_t(numbers() % 65536), int32_t(numbers() % 65536) }, anywhere(5000));
+                const Native::Vector eye = anywhere(4000);
+                Native::Scene::BeamLook look;
+                look.width = between(0.5f, 3), look.place = place, look.sheets = int32_t(numbers() % 4), look.up_step = int32_t(numbers() % 2);
+                look.tile_distance = numbers() % 2 ? between(20, 200) : 0.0f, look.tapers = numbers() % 2, look.trembles = round % 3 != 0;
+                look.points = round % 3 == 1 ? 0 : int32_t(numbers() % 12);
+                if (!look.trembles && look.points > 1)
+                    look.up_step = 0;
+                look.source_known = numbers() % 2, look.target_known = numbers() % 2, look.glides = numbers() % 2, look.end_trembles = numbers() % 2, look.scales = numbers() % 2;
+                look.frequency = int32_t(1 + numbers() % 10), look.sections = int32_t(1 + numbers() % 6), look.range = between(0, 2), look.strength = between(0, 60), look.tension = between(-1, 1);
+                look.speed = anywhere(50), look.lock_time = numbers() % 4 ? between(0, 1) : -1.0f, look.lock_radius = between(0, 8);
+
+                const uint32_t points = uint32_t(look.points), room = uint32_t(look.frequency + 1), sections = uint32_t(look.sections);
+                const uint32_t tapers = look.trembles ? (room + 1) * sections : points > 0 ? points + 1 : 2;
+                const uint32_t noise_at = 96 + 12 * points, next_at = noise_at + 8 + 12 * room, scale_at = next_at + (look.glides ? 12 * room : 0), taper_at = scale_at + (look.scales ? 4 : 0);
+                const uint32_t size = kHead + taper_at + 4 * tapers;
+                std::vector<Native::Particle> particles(1 + numbers() % 4);
+                for (Native::Particle& p : particles)
+                {
+                    p = any_particle();
+                    Native::ParticleBeam& b = p.beam.emplace();
+                    b.source = anywhere(900), b.source_way = anywhere(1), b.source_strength = between(0, 90), b.target = anywhere(900), b.target_way = anywhere(1), b.target_strength = between(0, 90);
+                    b.way = b.target + Native::Vector{ -b.source.x, -b.source.y, -b.source.z };
+                    const float length = std::sqrt(b.way.x * b.way.x + b.way.y * b.way.y + b.way.z * b.way.z);
+                    b.way = { b.way.x / length, b.way.y / length, b.way.z / length };
+                    b.arrived = numbers() % 2, b.bends = look.points, b.part = numbers() % 2 ? between(0, 1) : 0.0f;
+                    b.steps = look.trembles ? int32_t(numbers() % room) : int32_t(numbers() % (points + 1));
+                    b.step = length / float(b.steps + 1), b.triangles = &p == &particles[0] || numbers() % 8 ? 2 : 0; // the first finds the side for all: without it the original uses what its memory happens to hold
+                    for (uint32_t i = 0; i < points; i++)
+                        b.points.push_back(anywhere(900));
+                    b.noise_time = between(0, 1), b.noise_step = between(0, 0.1f), b.noise_scale = between(0, 2);
+                    for (uint32_t i = 0; look.trembles && i < room; i++)
+                    {
+                        b.noise.push_back(anywhere(40));
+                        if (look.glides)
+                            b.next_noise.push_back(anywhere(40));
+                    }
+                    for (uint32_t i = 0; look.tapers && i < tapers; i++)
+                        b.taper.push_back(between(0, 2));
+                }
+
+                const uint32_t count = uint32_t(particles.size());
+                g_arena = kArena, g_watching = true;
+                const uint32_t all = Allocate(count * size), indices = Allocate(64), data = Allocate(360), proxy = Allocate(128), view = Allocate(900), corners_at = Allocate(kMostCorners * kCorner);
+                for (uint32_t i = 0; i < 32; i += 2)
+                    Write32(indices + 2 * i, i << 16 | (i + 1));
+                for (uint32_t i = 0; i < kMostCorners; i++)
+                    Write32(corners_at + i * kCorner, kUnset);
+                for (uint32_t i = 0; i < 16; i++)
+                    put(proxy + 32 + 4 * i, place.m[i / 4][i % 4]), put(view + 96 + 4 * i, i % 5 == 0 ? 1.0f : 0.0f);
+                put_vector(view + 96 + 48, { -eye.x, -eye.y, -eye.z });
+                for (uint32_t i = 0; i < count; i++)
+                {
+                    const Native::Particle& p = particles[i];
+                    const Native::ParticleBeam& b = *p.beam;
+                    put_particle(all + i * size, p);
+                    const uint32_t at = all + i * size + kHead;
+                    put_vector(at, b.source), put_vector(at + 12, b.source_way), put(at + 24, b.source_strength), put_vector(at + 28, b.target), put_vector(at + 40, b.target_way), put(at + 52, b.target_strength);
+                    Write32(at + 56, uint32_t(b.arrived) << 31), Write32(at + 60, uint32_t(b.bends)), put_vector(at + 64, b.way), put(at + 76, b.step), Write32(at + 80, uint32_t(b.steps)), put(at + 84, b.part);
+                    Write32(at + 88, uint32_t(b.triangles));
+                    for (uint32_t k = 0; k < points; k++)
+                        put_vector(at + 96 + 12 * k, b.points[k]);
+                    if (look.trembles)
+                    {
+                        put(at + noise_at, b.noise_time), put(at + noise_at + 4, b.noise_step);
+                        for (uint32_t k = 0; k < room; k++)
+                        {
+                            put_vector(at + noise_at + 8 + 12 * k, b.noise[k]);
+                            if (look.glides)
+                                put_vector(at + next_at + 12 * k, b.next_noise[k]);
+                        }
+                        if (look.scales)
+                            put(at + scale_at, b.noise_scale);
+                    }
+                    for (uint32_t k = 0; k < b.taper.size(); k++)
+                        put(at + (look.trembles ? taper_at : 96 + 12 * points) + 4 * k, b.taper[k]);
+                }
+                Write32(data + 48, count), Write32(data + 52, size), Write32(data + 56, all), Write32(data + 68, indices), put(data + 80, look.width);
+                Write32(data + 188, uint32_t(look.up_step)), Write32(data + 192, kHead), Write32(data + 196, points ? kHead + 96 : ~0u);
+                Write32(data + 200, look.trembles ? kHead + noise_at : ~0u), Write32(data + 204, look.trembles ? kHead + noise_at + 4 : ~0u), Write32(data + 208, look.trembles ? kHead + noise_at + 8 : ~0u);
+                Write32(data + 212, look.trembles && look.glides ? kHead + next_at : ~0u), Write32(data + 216, !look.tapers ? ~0u : kHead + (look.trembles ? taper_at : 96 + 12 * points));
+                Write32(data + 220, look.trembles && look.scales ? kHead + scale_at : ~0u);
+                Write32(data + 224, look.trembles), Write32(data + 232, look.glides), Write32(data + 236, look.source_known), Write32(data + 240, look.target_known), Write32(data + 244, look.end_trembles);
+                Write32(data + 248, uint32_t(look.sheets)), Write32(data + 252, uint32_t(look.frequency)), Write32(data + 256, uint32_t(look.sections)), put(data + 260, look.range), put(data + 264, look.strength);
+                put_vector(data + 268, look.speed), put(data + 280, look.lock_time), put(data + 284, look.lock_radius), put(data + 288, look.tension), put(data + 296, look.tile_distance);
+                Write32(data + 300, uint32_t(look.tapers) << 24), Write32(data + 304, points), Write32(data + 328, corners_at);
+
+                PPCContext& ctx = NewContext();
+                ctx.r3.u64 = data, ctx.r4.u64 = look.trembles ? proxy : view, ctx.r5.u64 = view;
+                const uint32_t code = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), look.trembles ? kTrembling : kStill));
+                Count& here = !look.trembles ? still : points ? bent : trembling;
+                try
+                {
+                    const Native::Scene::Strips ours = Native::Scene::CornersOfBeams(particles, look, { eye, { 0, 1, 0 } });
+                    Values values;
+                    corners(values, corners_at, ours, kCorner, false);
+                    for (uint32_t i = 0; look.trembles && i < count; i++) // what trembles has moved on
+                        for (uint32_t k = 0; k < room * 3; k++)
+                            both(values, Read32(all + i * size + kHead + noise_at + 8 + 4 * k), (&particles[i].beam->noise[k / 3].x)[k % 3]);
+                    judge(here, code, values);
+                }
+                catch (const std::runtime_error& e)
+                {
+                    here.left++, here.reasons[e.what()]++;
+                }
+                g_watching = false;
+                PutBack();
+            }
+
+            for (uint32_t round = 0; round < 400; round++)
+            {
+                constexpr uint32_t kSize = 400;
+                using Part = Native::ParticleTrail;
+                Native::Scene::TrailLook look;
+                look.width = between(0.5f, 3), look.step = between(20, 200), look.bend = numbers() % 2 ? between(0, 25) : 0.0f, look.tiles = numbers() % 2, look.faces = numbers() % 3 != 0, look.has_parameters = numbers() % 2;
+                const Native::Vector eye = anywhere(4000);
+                std::vector<Native::Particle> particles;
+                for (uint32_t k = 1 + numbers() % 3; k > 0; k--)
+                {
+                    const int32_t first = int32_t(particles.size()), length = int32_t(1 + numbers() % 8);
+                    Native::Vector at = anywhere(900);
+                    for (int32_t i = 0; i < length; i++)
+                    {
+                        Native::Particle& p = particles.emplace_back(any_particle());
+                        const Native::Vector by = anywhere(120);
+                        p.place = at, at = at + by;
+                        Part& t = p.trail.emplace();
+                        t.number = first + i, t.previous = i > 0 ? first + i - 1 : -1, t.next = i + 1 < length ? first + i + 1 : -1;
+                        t.part = i == 0 ? (length > 1 && numbers() % 3 == 0 ? Part::Dead : Part::Start) : i + 1 == length ? Part::End : Part::Middle;
+                        t.slope = numbers() % 10 ? by : Native::Vector{}, t.up = anywhere(1), t.tile = between(0, 9);
+                    }
+                }
+                const uint32_t count = uint32_t(particles.size());
+                g_arena = kArena, g_watching = true;
+                const uint32_t all = Allocate(count * kSize), indices = Allocate(64), emitter = Allocate(600), rules = Allocate(112), data = Allocate(360), view = Allocate(900);
+                for (uint32_t i = 0; i < 32; i += 2)
+                    Write32(indices + 2 * i, i << 16 | (i + 1));
+                for (uint32_t i = 0; i < count; i++)
+                {
+                    put_particle(all + i * kSize, particles[i]);
+                    const Part& t = *particles[i].trail;
+                    const uint32_t at = all + i * kSize + kHead, kinds[] = { 0, 1, 2, 4, 8 };
+                    Write32(at, kinds[t.part] << 28 | (uint32_t(t.previous) & 0x3FFF) << 14 | (uint32_t(t.next) & 0x3FFF));
+                    put(at + 20, t.tile), put_vector(at + 36, t.slope), put_vector(at + 48, t.up);
+                }
+                Write32(emitter + 20, kHead), Write32(emitter + 64, all), Write32(emitter + 68, indices), Write32(emitter + 208, kSize), Write32(emitter + 212, count), Write32(emitter + 412, rules);
+                put(rules + 104, look.step), put(rules + 108, look.bend);
+                PPCContext& counts = NewContext();
+                counts.r3.u64 = emitter;
+                uint32_t code = RunOriginal(counts, PPC_LOOKUP_FUNC(GuestMemory::Base(), kCount));
+                const bool enough = Native::Scene::CountTrail(particles, look);
+                Values values{ { int32_t(Read32(emitter + 336)) > 0, enough } };
+                for (uint32_t i = 0; i < count; i++)
+                {
+                    const Part& t = *particles[i].trail;
+                    if (t.next >= 0 || t.previous >= 0)
+                        values.push_back({ Read32(all + i * kSize + kHead + 24) >> 16 & 0xFF, t.pictured });
+                    if (t.previous < 0)
+                        values.push_back({ Read32(all + i * kSize + kHead + 8), uint32_t(t.triangles) });
+                }
+                judge(counted, code, values);
+
+                const uint32_t all_corners = Read32(emitter + 332), each = look.has_parameters ? 88 : 72, corners_at = Allocate((all_corners + 1) * each);
+                for (uint32_t i = 0; i < 16; i++)
+                    put(view + 96 + 4 * i, i % 5 == 0 ? 1.0f : 0.0f);
+                put_vector(view + 96 + 48, { -eye.x, -eye.y, -eye.z });
+                Write32(corners_at + all_corners * each, kUnset);
+                Write32(data + 24, look.has_parameters), Write32(data + 44, all_corners), Write32(data + 48, corners_at), Write32(data + 72, look.tiles ? 0x04000000 : 0), Write32(data + 96, count), Write32(data + 100, kSize);
+                Write32(data + 104, all), Write32(data + 116, indices), put(data + 128, look.width), Write32(data + 172, look.has_parameters ? 240 : 0), Write32(data + 228, kHead), Write32(data + 248, look.faces ? 0 : 0x40000000);
+                PPCContext& fill = NewContext();
+                fill.r3.u64 = data, fill.r6.u64 = view;
+                code = code ? code : RunOriginal(fill, PPC_LOOKUP_FUNC(GuestMemory::Base(), kTrail));
+                values.clear();
+                corners(values, corners_at, Native::Scene::CornersOfTrail(particles, look, { eye, { 0, 0, 1 } }), each, true);
+                judge(trail, code, values);
+                g_watching = false;
+                PutBack();
+            }
+            for (Count* const count : { &still, &trembling, &bent, &counted, &trail })
+                Report(count->title, count->good, count->bad, count->left, count->reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }

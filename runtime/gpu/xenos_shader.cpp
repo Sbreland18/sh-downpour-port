@@ -99,6 +99,19 @@ namespace XenosShader
             out.hlsl.insert(at + sizeof(kCubeData) - 1, "\txenosRayBegin(iPos, g_SpecConstants());\n");
             out.samples_cube = true;
         }
+        // Before every end: the colour as the target takes it (xenosTargetColour)
+        static const char kAlphaTest[] = "clip(xenosAlphaTest(oC0.w));\n";
+        for (size_t at = 0; pixel && (at = out.hlsl.find(kAlphaTest, at)) != std::string::npos;)
+        {
+            at = out.hlsl.find('}', at);
+            if (at == std::string::npos)
+            {
+                error = "the alpha test has no end";
+                return false;
+            }
+            static const char kTarget[] = "\n\toC0 = xenosTargetColour(oC0);\n";
+            out.hlsl.insert(at + 1, kTarget);
+        }
         if (pixel)
             TraceShadowMap(out);
         return true;

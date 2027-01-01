@@ -40,7 +40,7 @@ namespace Native::Scene
     {
         std::vector<ParticleCorner> corners;
         std::vector<uint16_t> order; // three corners for each triangle
-        bool parts_of_picture = false;
+        bool parts_of_picture = false, strips = false; // strips: of beams or trails
         ParticleStand stand;
         Matrix world; // from their own space
     };
@@ -49,6 +49,8 @@ namespace Native::Scene
     {
         Vector place, ahead;
     };
+
+    Vector SizeOfEffect(ScriptMachine& m, ScriptObject& effect); // 8286DC18: its own, and its actor's
 
     // 8286DC18, 828C62E8, 828C7308. None of them: there is nothing to see. It remembers where a circling particle was drawn. `mixes`: what is behind them
     // matters for the color, so that the far ones come first if the effect asks for it

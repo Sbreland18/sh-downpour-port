@@ -7,6 +7,7 @@
 // --parts and --colors: at least so many pieces and different colors, or it fails
 #include "game.h"
 #include "light_environments.h"
+#include "particles.h"
 #include "scene_renderer.h"
 #include "script.h"
 #include "sequences.h"
@@ -41,7 +42,7 @@ int main(int count, char** given)
         Vector place;
         Rotator turn;
     };
-    std::vector<Lamp> lamps;
+    std::vector<Lamp> lamps, effects;
     for (int i = 1; i < count; i++)
         if (!std::strcmp(given[i], "--turns") && i + 1 < count)
             turns = std::atoi(given[++i]);
@@ -57,11 +58,12 @@ int main(int count, char** given)
             point = std::atoi(given[++i]);
         else if (!std::strcmp(given[i], "--picture") && i + 1 < count)
             picture = given[++i];
-        else if (!std::strcmp(given[i], "--lamp") && i + 1 < count)
+        else if ((!std::strcmp(given[i], "--lamp") || !std::strcmp(given[i], "--effect")) && i + 1 < count)
         {
+            std::vector<Lamp>& to = given[i][2] == 'l' ? lamps : effects;
             const char* const from = given[++i];
             const char* const numbers = from + std::strcspn(from, ",");
-            Lamp& lamp = lamps.emplace_back();
+            Lamp& lamp = to.emplace_back();
             lamp.like.assign(from, numbers);
             std::sscanf(numbers, ",%f,%f,%f,%d,%d", &lamp.place.x, &lamp.place.y, &lamp.place.z, &lamp.turn.pitch, &lamp.turn.yaw);
         }
@@ -104,9 +106,16 @@ int main(int count, char** given)
         std::u16string error;
         if (!game.GoToMap(map, error))
             return std::printf("no map: %s\n", PlainText(error).c_str()), 1;
+        ScriptMachine& m = game.Machine();
         for (int i = draws; i < turns; i++)
             game.Turn(1.0f / 30);
-        ScriptMachine& m = game.Machine();
+        for (const Lamp& effect : effects) // they begin with the first picture of --draws
+        {
+            ScriptObject* const pool = m.Use(Field<ScriptObject*>(m, *Steps::WorldInfo(game.State()), u"MyEmitterPool"));
+            ScriptObject* const like = const_cast<ScriptObject*>(m.World().Find(effect.like));
+            if (!pool || !like || !SpawnEffect(m, game.State(), *pool, like, effect.place, effect.turn))
+                return std::printf("no effect %s\n", PlainText(effect.like).c_str()), 1;
+        }
         for (const Lamp& lamp : lamps)
         {
             const ScriptObject* const like = m.World().Find(lamp.like);

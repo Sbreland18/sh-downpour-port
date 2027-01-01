@@ -1551,6 +1551,9 @@ void CommandProcessor::RenderDraw(uint32_t opcode, const uint32_t* data, uint32_
             alpha_func = func; // xenosAlphaTest (xenos_shader_common.h)
         }
     }
+    // k_2_10_10_10_FLOAT (3) and its form that blends as 16 bits (12), which the scene is drawn into
+    if (const uint32_t info = R(RB_COLOR_INFO), format = info >> 16 & 0xF; (format == 3 || format == 12) && (info >> 20 & 0x3F) == 0)
+        spec |= 32; // SPEC_CONSTANT_FLOAT10_TARGET
     memcpy(&shared[68], &alpha_threshold, 4); // c17.x
     shared[69] = spec;                        // c17.y
     shared[71] = alpha_func;                  // c17.w
