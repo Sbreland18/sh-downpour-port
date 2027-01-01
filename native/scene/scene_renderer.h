@@ -1,6 +1,7 @@
 #pragma once
 // Draws the world of the native engine with the game's own shaders on the port's graphics layer.
 
+#include "box_counter.h"
 #include "drawn_ground.h"
 #include "drawn_water.h"
 #include "drawn_marks.h"
@@ -117,6 +118,8 @@ namespace Native::Scene
         struct Flock // the particles of one emitter
         {
             DrawnParticles drawn;
+            bool flare = false;  // ... or the four corners of a lamp's glow (FlareCorner)
+            float uncovered = 1; // how much of that lamp
             std::unique_ptr<Rhi::Buffer> corners, order; // as large as they have ever had to be
         };
         struct Piece // to be drawn
@@ -138,6 +141,7 @@ namespace Native::Scene
             int32_t later = 0; // than others that are seen through
             const MeshParticle* one = nullptr; // the mesh is this particle
             bool both_sides = false; // throw its shadow, also with the usual material
+            bool in_front = false;   // of everything in the scene
             bool finished = false;   // it lies on Picture(), as a window shows it, and not in the scene
         };
 
@@ -201,6 +205,8 @@ namespace Native::Scene
         bool DrawShadows(const std::vector<Shadow>& shadows, const View& view, const Matrix& view_projection, bool less = false);
         bool MakeBoxOrder();
         bool DrawPattern(const Lamp& lamp, const View& view);
+        void Flare_(ScriptObject& flare, const View& view, const Matrix& view_projection, std::vector<Piece>& clear);
+        bool SendFlock(Flock& flock, const void* corners, size_t bytes);
         bool DrawDarkening(const std::vector<Piece>& clear, const View& view, const Matrix& view_projection);
         bool DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection);
         bool DrawFog(const View& view);
@@ -267,6 +273,8 @@ namespace Native::Scene
         FineRipples m_ripples;
         std::unique_ptr<DrawnFilms> m_films;
         WaitingRipples* m_waiting = nullptr;
+        BoxCounter m_boxes;
+        std::unordered_map<const ScriptObject*, float> m_uncovered; // of each lamp whose glow has been in view: 824506F0
         Rhi::Texture* m_left = nullptr; // how much light is left where something darkens what is there, a quarter as wide and high. Null: all of it
         std::string m_error;
         Count m_count;

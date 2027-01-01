@@ -4,6 +4,7 @@
 #include "bone_meshes.h"
 #include "components.h"
 #include "drawn_beams.h"
+#include "drawn_flares.h"
 #include "drawn_particles.h"
 #include "effect_words.h"
 #include "particles.h"
@@ -87,7 +88,7 @@ namespace
         const int32_t actor = cls("Actor", root, "Vector: Velocity Location DrawScale3D PrePivot Rotator: Rotation real: DrawScale CustomTimeDilation one: Base BaseSkelComponent things: Components AllComponents Attached Touching "
                                                  "flag: bDeleteMe bStatic bTickIsDisabled bMovable bHidden bCollideActors bShadowParented bForceOctreeSNFilter bComponentOutsideWorld byte: TickGroup Physics");
         { const int32_t brush = cls("Brush", actor, ""); cls("Volume", brush, ""), cls("BrushShape", brush, ""); }
-        cls("WorldInfo", actor, "real: TimeSeconds one: ControllerList MyEmitterPool byte: NetMode flag: bBegunPlay"), cls("Player", root, ""), cls("LocalPlayer", root, "one: Actor"), cls("GameEngine", root, "things: GamePlayers whole: MaxParticleResize MaxParticleVertexMemory MaxParticleSubUVCount MaxParticleSpriteCount");
+        cls("WorldInfo", actor, "real: TimeSeconds one: ControllerList MyEmitterPool byte: NetMode flag: bBegunPlay"), cls("Player", root, ""), cls("LocalPlayer", root, "one: Actor"), cls("GameEngine", root, "things: GamePlayers whole: MaxParticleResize MaxParticleVertexMemory MaxParticleSubUVCount MaxParticleSpriteCount real: MaxTrackedOcclusionIncrement TrackedOcclusionStepSize");
         cls("PlayerController", cls("Controller", actor, "one: NextController Pawn"), "one: Player PlayerCamera"), cls("Camera", actor, "Cache: LastFrameCameraCache");
         const int32_t emitter = With(m, build, words, "Emitter", actor, "one: ParticleSystemComponent LightEnvironment flag: bDestroyOnSystemFinish bPostUpdateTickGroup bCurrentlyActive", { Task{ "SetTemplate", "one: NewTemplate flag: bDestroyOnFinish", "" }, Task{ "ForceNetRelevant", "", "", false } });
         words.Structure("Pair", "whole: A B");
@@ -105,6 +106,13 @@ namespace
         words.Structure("Attachment", "one: Component name: BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
         cls("SkeletalMesh", root, "things: Sockets"), cls("SkeletalMeshSocket", root, "name: SocketName BoneName Vector: RelativeLocation RelativeScale Rotator: RelativeRotation");
         cls("SkeletalMeshComponent", shape, "one: SkeletalMesh ParentAnimComponent AttachedToSkelComponent list-Attachment: Attachments list-BoneAtom: SpaceBases wholes: ParentBoneMap flag: bOverrideAttachmentOwnerVisibility bForceUpdateAttachmentsInTick");
+
+        // The glow of a lamp
+        words.Structure("Linear", "real: R G B A"), words.Structure("FlareNumbers", "things: ElementMaterials");
+        words.Structure("FlarePart", "real: RayDistance flag: bIsEnabled bUseSourceDistance bNormalizeRadialDistance bModulateColorBySource Vector: Size things: LFMaterials RawFloat: LFMaterialIndex Scaling RawVector: AxisScaling RawFloat: Rotation "
+                                     "RawVector: Color RawFloat: Alpha RawVector: Offset DistMap_Scale DistMap_Color RawFloat: DistMap_Alpha");
+        cls("LensFlare", root, "FlarePart: SourceElement byte: SourceDPG ReflectionsDPG list-FlarePart: Reflections RawFloat: ScreenPercentageMap");
+        cls("LensFlareComponent", shape, "one: Template flag: bIsActive real: OuterCone InnerCone ConeFudgeFactor Radius Linear: SourceColor list-FlareNumbers: Materials");
 
         // Effects
         const std::string from = "name: ParameterName", number = from + " real: Value", three = from + " Vector: Value", colour = from + " Colour: Value", one = from + " one: Value", yes = "flag: ReturnValue";
@@ -2320,6 +2328,110 @@ namespace
         }
     }
 
+    // The glow of a lamp that stands at 100, 0, 0 and looks back to the eye in the middle of the world. The eye looks along X, and its picture is as wide as high
+    void Flares(Stage& s)
+    {
+        using namespace Scene;
+        ScriptObject &flare = s.component(u"LensFlareComponent"), &pattern = s.make(u"LensFlare"), &a = s.make(u"Object"), &b = s.make(u"Object");
+        Matrix& stands = Field<Matrix>(s.machine, flare, u"LocalToWorld");
+        stands = {}, stands.m[0][0] = stands.m[1][1] = -1, stands.m[2][2] = stands.m[3][3] = 1, stands.m[3][0] = 100;
+        FlareEye eye{ {}, {}, {}, { 1, 0, 0 } };
+        eye.onto_screen.m = { { { 0, 0, 1, 1 }, { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, -1, 0 } } }, eye.back = eye.onto_screen.Inverse();
+
+        // From where it can be seen
+        const auto strength = [&] { return StrengthOfFlare(s.machine, flare, eye); };
+        const auto cone = [&](float inner, float outer, float radius) { s.real(flare, u"InnerCone") = inner, s.real(flare, u"OuterCone") = outer, s.real(flare, u"Radius") = radius; };
+        const auto lamp_at = [&](float x, float y) { stands.m[3][0] = x, stands.m[3][1] = y; };
+        s.real(flare, u"ConeFudgeFactor") = 1;
+        Expect(strength() == 1.0f, "a lamp without a cone glows everywhere");
+        cone(0, 0, 99);
+        const bool far_away = !strength();
+        cone(0, 0, 101);
+        Expect(far_away && strength() == 1.0f, "or as far as it is to");
+        lamp_at(-100, 0);
+        Expect(!strength(), "not behind the eye");
+        lamp_at(100, 100), cone(10, 110, 0), eye.ahead = { 0, 1, 0 };
+        Expect(strength() == 1.0f, "an angle at the lamp and one at the eye can make up for each other");
+        eye.ahead = { 1, 1, 0 };
+        Expect(Same(strength().value_or(-1), 1 - (45 - 10) / (89.991f - 10)), "to the side it is weaker");
+        cone(10, 40, 0);
+        const bool outside = !strength();
+        cone(50, 40, 0);
+        Expect(outside && strength() == 1.0f, "outside of the cone there is none, and the inner one counts first");
+        stands.m[0][0] = 1;
+        Expect(!strength(), "and none behind the lamp");
+        stands.m[0][0] = -1, eye.ahead = { 1, 0, 0 }, lamp_at(100, 50);
+
+        // Its squares
+        const auto materials = [&](std::initializer_list<ScriptObject*> all) {
+            ScriptArray& to = s.more(flare, u"Materials").Get<ScriptArray>(u"ElementMaterials");
+            ResizeArray(InList(s.machine, flare, u"Materials", s.list(flare, u"Materials"), 0).ElementOf(u"ElementMaterials"), to, int32_t(all.size()));
+            std::copy(all.begin(), all.end(), reinterpret_cast<ScriptObject**>(to.data));
+        };
+        const auto part = [&](const Members& one, float along) {
+            const auto number = [&](const char16_t* n, float v) { s.real(*(one.Inside(n).Get<ScriptObject*>(u"Distribution") = &s.make(u"DistributionFloatConstant")), u"Constant") = v; };
+            const auto three = [&](const char16_t* n, const Vector& v) { s.at(*(one.Inside(n).Get<ScriptObject*>(u"Distribution") = &s.make(u"DistributionVectorConstant")), u"Constant") = v; };
+            one.Get<float>(u"RayDistance") = along, one.Get<bool>(u"bIsEnabled") = true, one.Get<Vector>(u"Size") = { 4, 6, 0 };
+            number(u"Scaling", 2), number(u"Rotation", 0.5f), number(u"Alpha", 0.5f), number(u"DistMap_Alpha", 0.5f);
+            three(u"AxisScaling", { 1, 2, 3 }), three(u"Color", { 1, 2, 3 }), three(u"DistMap_Scale", { 2, 2, 2 }), three(u"DistMap_Color", { 1, 0.5f, 1 });
+        };
+        const auto squares = [&] { return SquaresOfFlare(s.machine, s.state, flare, eye, 0.75f); };
+        Expect(squares().empty(), "without a pattern there is nothing");
+        s.in(flare, u"Template") = &pattern, Field<Color>(s.machine, flare, u"SourceColor") = { 2, 1, 1, 0.5f }, s.byte(pattern, u"SourceDPG") = 1, s.byte(pattern, u"ReflectionsDPG") = 2;
+        part(Inside(s.machine, pattern, u"SourceElement"), 0), materials({ &a, &b });
+        for (const float along : { 1.0f, 0.5f, 0.25f })
+            part(s.more(pattern, u"Reflections"), along), materials({ &b });
+        s.more(pattern, u"Reflections").Get<bool>(u"bIsEnabled") = true, materials({});
+        const auto reflection = [&](int32_t i) { return InList(s.machine, pattern, u"Reflections", s.list(pattern, u"Reflections"), i); };
+        auto all = squares();
+        Expect(all.size() == 4 && all[0].material == &a && !all[0].in_front && all[0].world.m[3][0] == 100, "first the lamp, in its own space");
+        if (all.size() != 4)
+            return;
+        const FlareCorner& lamp = all[0].corners[3];
+        Expect(lamp.place == Color{ 0, 0, 0, 1 } && lamp.size == Color{ 8, 12, 2, 4 } && lamp.turned == 0.5f && lamp.color == Color{ 1, 1, 3, 0.25f } && lamp.on_picture == std::array{ 1.0f, 1.0f }, "how large it is and its color");
+        Expect(Same(lamp.distances[0], 0.5f) && lamp.distances[1] == 0 && lamp.distances[2] == 0 && lamp.distances[3] == 0.75f, "and where in the picture");
+        Expect(all[1].corners[0].distances[2] == 0.25f && all[2].corners[0].distances[2] == 0.5f && all[3].corners[0].distances[2] == 1 && all[1].in_front && all[1].material == &b && all[1].world.m[3][0] == 0, "then the others, the nearest first");
+        const FlareCorner& last = all[3].corners[0];
+        // 0.1 deep in this picture is where X is 1 / 0.9
+        Expect(Near(Vector{ last.place[0], last.place[1], last.place[2] }, Vector{ 1 / 0.9f, -0.5f / 0.9f, 0 }) && Same(last.size[0], 8 / 0.9f) && last.size[2] == 2, "the last one on the other side of the middle");
+        Expect(Same(last.distances[0], 0.5f) && Same(last.distances[1], 0.5f), "as far from there as the lamp");
+
+        // Other ways to count
+        lamp_at(100, 50), stands.m[3][2] = 50;
+        reflection(0).Get<bool>(u"bNormalizeRadialDistance") = reflection(0).Get<bool>(u"bModulateColorBySource") = true, reflection(1).Get<bool>(u"bNormalizeRadialDistance") = true;
+        ScriptObject& index = *(reflection(0).Inside(u"LFMaterialIndex").Get<ScriptObject*>(u"Distribution") = &s.make(u"DistributionFloatConstant"));
+        s.real(index, u"Constant") = 7;
+        all = squares();
+        Expect(all.size() == 4 && Same(all[3].corners[0].distances[0], 0.5f) && all[3].corners[0].color == Color{ 2, 1, 3, 0.125f }, "the edge can count as far away in every direction, and the lamp can color it");
+        Expect(all.size() == 4 && all[3].material == &b, "a number without a material means the first");
+        lamp_at(100, 20), stands.m[3][2] = 10;
+        all = squares();
+        Expect(all.size() == 4 && Same(all[3].corners[0].distances[0], 0.2f), "the wider way counts");
+        reflection(0).Get<bool>(u"bUseSourceDistance") = true;
+        s.points<float>(*(reflection(0).Inside(u"Scaling").Get<ScriptObject*>(u"Distribution") = &s.make(u"DistributionFloatConstantCurve")), { { 0.0f, 0.0f }, { 1.0f, 1.0f } });
+        all = squares();
+        Expect(all.size() == 4 && Same(all[3].corners[0].size[0], 4 * all[3].corners[0].distances[1] / 0.9f), "and it can go by how far the lamp is away");
+
+        // How much of it nothing covers
+        ScriptObject& engine = *s.state.engine;
+        s.real(engine, u"MaxTrackedOcclusionIncrement") = s.real(engine, u"TrackedOcclusionStepSize") = 0.1f;
+        const Members bounds = Inside(s.machine, flare, u"Bounds");
+        bounds.Get<Vector>(u"Origin") = { 100, 0, 0 }, bounds.Get<Vector>(u"BoxExtent") = { 9, 9, 9 };
+        const FlareBox box = BoxOfFlare(s.machine, flare);
+        Expect(Near(box.half, { 11, 11, 11 }) && box.Holds({ 90, 1, 1 }) && !box.Holds({ 88, 1, 1 }) && Near(box.Corners()[5], { 111, -11, 11 }), "a box a little larger than the glow");
+        const auto uncovered = [&](float before, float counted, const FlareBox& of) { return Uncovered(s.machine, s.state, before, counted, of, eye.onto_screen, 100, 100); };
+        const float whole = 12 * 12 / 10000.0f; // 11 of 89 to each side, in pixels
+        Expect(Same(uncovered(0, whole, box), 0.1f) && Same(uncovered(0.95f, whole, box), 1) && Same(uncovered(1, 0, box), 0.9f) && Same(uncovered(0.45f, whole / 2, box), 0.5f), "it changes in small steps");
+        Expect(Same(uncovered(0.05f, 1, { { -100, 0, 0 }, { 1, 1, 1 } }), 0), "nothing of what is behind the eye");
+
+        // What its shaders hear
+        CompiledShader shader;
+        shader.shape_places = { { "CameraRight", { 0, 16, 0 } }, { "CameraUp", { 16, 16, 0 } }, { "LocalToWorld", { 32, 64, 0 } } };
+        Constants heard;
+        Scene::FillFlare(shader, heard, stands, eye.back);
+        Expect(heard.values[0] == Color{ 0, 0, -1, 0 } && heard.values[1] == Color{ 0, -1, 0, 0 } && heard.values[5][0] == 100, "how the squares stand");
+    }
+
     // Beams: lines from one place to another
     void Beams(Stage& s)
     {
@@ -2781,7 +2893,7 @@ int main()
             return 1;
         }
     }
-    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
+    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "flares", Flares }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
     {
         std::printf("-- %s\n", name);
         try

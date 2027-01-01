@@ -25,11 +25,13 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #define XXH_INLINE_ALL
@@ -1511,6 +1513,7 @@ namespace
                                          uint64_t(m_frame_slot) * 16);
                 m_frames[m_frame_slot].timed = true;
             }
+            ResolveCounts();
             if (!Check(m_list->Close(), "CommandList::Close"))
                 return false;
             m_open = false;
@@ -1604,6 +1607,7 @@ namespace
             src.SubresourceIndex = 0;
             m_list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
             PIXEndEvent(m_list.Get()); // "Frame"
+            ResolveCounts();
             if (!Check(m_list->Close(), "CommandList::Close"))
                 return false;
             m_open = false;
@@ -4186,18 +4190,28 @@ namespace
             m_list->IASetIndexBuffer(&view);
         }
 
+        void CountPixels(uint64_t tag) override { m_count_next = tag; }
+        bool PixelsCounted(uint64_t tag, uint64_t& pixels) const override
+        {
+            const auto it = m_counted.find(tag);
+            if (it == m_counted.end())
+                return false;
+            pixels = it->second;
+            return true;
+        }
+
         void Draw(uint32_t vertex_count, uint32_t first_vertex) override
         {
             Census("draw");
             if (PrepareDraw())
-                m_list->DrawInstanced(vertex_count, 1, first_vertex, 0);
+                Counted([&] { m_list->DrawInstanced(vertex_count, 1, first_vertex, 0); });
         }
 
         void DrawIndexed(uint32_t index_count, int32_t base_vertex) override
         {
             Census("draw");
             if (PrepareDraw())
-                m_list->DrawIndexedInstanced(index_count, 1, 0, base_vertex, 0);
+                Counted([&] { m_list->DrawIndexedInstanced(index_count, 1, 0, base_vertex, 0); });
         }
 
     private:
@@ -4213,6 +4227,8 @@ namespace
             uint64_t fence_value = 0;
             std::vector<ComPtr<ID3D12Resource>> overflow; // upload buffers beyond the ring
             bool timed = false; // its start and end timestamps were resolved (GpuFrameMs)
+            std::vector<uint64_t> counted; // the tags of its counting draws (CountPixels)
+            bool counts_resolved = false;
         };
 
     public:
@@ -4350,6 +4366,66 @@ namespace
             m_timestamp_readback->Unmap(0, &none);
             if (t[1] > t[0])
                 m_gpu_frame_ms.store(float(double(t[1] - t[0]) * m_ms_per_tick));
+        }
+
+        // Counting draws (CountPixels): kCountsPerFrame queries per frame slot, made at the first
+        // use, resolved when the frame ends and read when the slot is next used.
+        bool CreateCounts()
+        {
+            if (m_counts != nullptr)
+                return true;
+            D3D12_QUERY_HEAP_DESC qd{};
+            qd.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
+            qd.Count = kFramesInFlight * kCountsPerFrame;
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_READBACK;
+            const D3D12_RESOURCE_DESC rd = BufferDesc(uint64_t(qd.Count) * 8);
+            if (Check(m_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                        IID_PPV_ARGS(&m_count_readback)),
+                      "CreateCommittedResource (pixel count readback)") &&
+                Check(m_device->CreateQueryHeap(&qd, IID_PPV_ARGS(&m_counts)), "CreateQueryHeap (pixel counts)"))
+                return true;
+            m_counts.Reset();
+            m_count_readback.Reset();
+            return false;
+        }
+        template <typename F> void Counted(F&& draw)
+        {
+            const std::optional<uint64_t> tag = std::exchange(m_count_next, std::nullopt);
+            Frame& f = m_frames[m_frame_slot];
+            if (!tag || f.counted.size() >= kCountsPerFrame || !CreateCounts())
+                return draw();
+            const UINT query = m_frame_slot * kCountsPerFrame + UINT(f.counted.size());
+            f.counted.push_back(*tag);
+            m_list->BeginQuery(m_counts.Get(), D3D12_QUERY_TYPE_OCCLUSION, query);
+            draw();
+            m_list->EndQuery(m_counts.Get(), D3D12_QUERY_TYPE_OCCLUSION, query);
+        }
+        void ResolveCounts() // before the command list closes
+        {
+            Frame& f = m_frames[m_frame_slot];
+            if (f.counted.empty())
+                return;
+            m_list->ResolveQueryData(m_counts.Get(), D3D12_QUERY_TYPE_OCCLUSION, m_frame_slot * kCountsPerFrame, UINT(f.counted.size()),
+                                     m_count_readback.Get(), uint64_t(m_frame_slot) * kCountsPerFrame * 8);
+            f.counts_resolved = true;
+        }
+        void ReadCounts(Frame& f)
+        {
+            m_counted.clear();
+            if (std::exchange(f.counts_resolved, false))
+            {
+                const size_t begin = size_t(m_frame_slot) * kCountsPerFrame * 8;
+                const D3D12_RANGE range{begin, begin + f.counted.size() * 8}, none{0, 0};
+                void* data = nullptr;
+                if (SUCCEEDED(m_count_readback->Map(0, &range, &data)))
+                {
+                    for (size_t i = 0; i < f.counted.size(); ++i)
+                        memcpy(&m_counted[f.counted[i]], static_cast<const uint8_t*>(data) + begin + i * 8, 8);
+                    m_count_readback->Unmap(0, &none);
+                }
+            }
+            f.counted.clear();
         }
 
         struct Upload
@@ -4529,6 +4605,7 @@ namespace
             Frame& f = m_frames[m_frame_slot];
             WaitForFence(f.fence_value);
             ReadFrameTime(f);
+            ReadCounts(f);
             FreeRetired();
             if (!Check(f.allocator->Reset(), "CommandAllocator::Reset") ||
                 !Check(m_list->Reset(f.allocator.Get(), nullptr), "CommandList::Reset"))
@@ -5271,6 +5348,11 @@ namespace
         std::vector<int32_t> m_free_srv, m_free_rtv, m_free_dsv; // their descriptor slots, free again
         ComPtr<ID3D12QueryHeap> m_timestamps;
         ComPtr<ID3D12Resource> m_timestamp_readback;
+        // Counting draws (CountPixels).
+        ComPtr<ID3D12QueryHeap> m_counts;
+        ComPtr<ID3D12Resource> m_count_readback;
+        std::optional<uint64_t> m_count_next;
+        std::unordered_map<uint64_t, uint64_t> m_counted; // of the newest finished frame
         double m_ms_per_tick = 0.0;
         std::atomic<float> m_gpu_frame_ms{0.0f};
         // Frame pacing (LatencySleep): the swap chain's frame-latency waitable object, presents

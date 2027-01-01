@@ -67,7 +67,7 @@ namespace Native::Scene
     }
 
     SceneRenderer::SceneRenderer(Rhi::Device& device, ScriptMachine& m, EngineState& state, ReadOutside outside, ShaderCache general, std::function<void(const std::string&)> trouble)
-        : m_device(device), m_machine(m), m_outside(std::move(outside)), m_trouble(std::move(trouble)), m_materials(m), m_shaders(device), m_state(state), m_falling(m, state), m_steps(device, std::move(general)), m_ripples(device, m_steps)
+        : m_device(device), m_machine(m), m_outside(std::move(outside)), m_trouble(std::move(trouble)), m_materials(m), m_shaders(device), m_state(state), m_falling(m, state), m_steps(device, std::move(general)), m_ripples(device, m_steps), m_boxes(device)
     {
         m_films = std::make_unique<DrawnFilms>(device, m, state, [this](ScriptObject& picture) -> Show::FilmRenderer::Found {
             const Loaded* const loaded = PictureOf(&picture);
@@ -599,7 +599,7 @@ namespace Native::Scene
         const std::string policy = kind == StoredLight::Pictures ? "FDirectionalLightMapTexturePolicy" : kind == StoredLight::OnCorners ? "FDirectionalVertexLightMapPolicy" : "FNoLightMapPolicy";
         std::string corner_kind = "TBasePassVertexShader" + policy + "FNoDensityPolicy", pixel_kind = "TBasePassPixelShader" + policy + "NoSkyLight";
         const bool with_bones = !flock && !piece.mesh->to_bones.empty();
-        const char* shape = !flock ? ShapeOf(piece) : flock->drawn.strips ? "FParticleBeamTrailVertexFactory" : flock->drawn.parts_of_picture ? "FParticleSubUVVertexFactory" : "FParticleVertexFactory";
+        const char* shape = !flock ? ShapeOf(piece) : flock->flare ? "FLensFlareVertexFactory" : flock->drawn.strips ? "FParticleBeamTrailVertexFactory" : flock->drawn.parts_of_picture ? "FParticleSubUVVertexFactory" : "FParticleVertexFactory";
         const FallingLight* const falls = kind == StoredLight::None && !added && !Unlit(m, material) ? piece.falls : nullptr;
         if (added)
         {
@@ -616,7 +616,7 @@ namespace Native::Scene
             corner_kind = "TBasePassVertexShader" + its + "FNoDensityPolicy", pixel_kind = "TBasePassPixelShader" + its + (falls->sky ? "SkyLight" : "NoSkyLight");
         }
         Material::Found corners = material.Find(corner_kind, shape);
-        if (!corners.shader && flock) // materials that take values from particles have only these
+        if (!corners.shader && flock && !flock->flare) // materials that take values from particles have only these
         {
             shape = flock->drawn.strips ? "FParticleBeamTrailDynamicParameterVertexFactory" : flock->drawn.parts_of_picture ? "FParticleSubUVDynamicParameterVertexFactory" : "FParticleDynamicParameterVertexFactory";
             corners = material.Find(corner_kind, shape);
@@ -649,6 +649,25 @@ namespace Native::Scene
         {
             const Stream* from = &m_nothing;
             uint32_t offset = 0;
+            if (flock && flock->flare) // 828E9868
+            {
+                Rhi::Format format = Rhi::Format::R32G32B32A32_FLOAT;
+                switch (input.what)
+                {
+                case CornerValue::Place: offset = offsetof(FlareCorner, place); break;
+                case CornerValue::Tangent: offset = offsetof(FlareCorner, size); break;
+                case CornerValue::BlendWeight: offset = offsetof(FlareCorner, turned), format = Rhi::Format::R32_FLOAT; break;
+                case CornerValue::Texture:
+                    offset = input.which == 0 ? offsetof(FlareCorner, on_picture) : input.which == 1 ? offsetof(FlareCorner, color) : offsetof(FlareCorner, distances);
+                    format = input.which == 0 ? Rhi::Format::R32G32_FLOAT : format;
+                    break;
+                default: Trouble("a glow's value " + std::to_string(int(input.what)) + " is not known"); break;
+                }
+                elements.push_back({ input.semantic, format, uint32_t(streams.size()), offset });
+                formats = formats * 31 + uint32_t(format) * 64 + offset;
+                streams.push_back({ flock->corners.get(), sizeof(FlareCorner) });
+                continue;
+            }
             if (flock) // 828996C8, 828999B0; 82868C68, 82868F28 of beams and trails
             {
                 Rhi::Format format = Rhi::Format::R32G32B32_FLOAT;
@@ -707,7 +726,7 @@ namespace Native::Scene
         const bool turned = piece.component && Field<float>(m, *piece.component, u"LocalToWorldDeterminant") < 0;
         // 82852118: the same for everything in the picture of a shadow
         const uint8_t cull = added.shadow ? (material.two_sided || piece.both_sides ? 0 : 1) : !piece.component || (material.two_sided && !material.apart) ? 0 : (turned != piece.behind) != (piece.waves && piece.sea->drawn.other_way) ? 2 : 1;
-        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend | (material.covers ? 0x80 : 0)), cull, uint8_t(added.darkens ? 4 : piece.finished ? 3 : added.shadow ? 2 : added ? 1 : 0) };
+        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend | (material.covers ? 0x80 : 0)), cull, uint8_t(piece.in_front ? 5 : added.darkens ? 4 : piece.finished ? 3 : added.shadow ? 2 : added ? 1 : 0) };
         std::unique_ptr<Rhi::Pipeline>& pipeline = m_pipelines[how];
         if (!pipeline)
         {
@@ -716,7 +735,7 @@ namespace Native::Scene
             const bool alone = piece.finished || added.darkens; // on a picture without depth
             desc.color_format = alone ? Rhi::Format::R8G8B8A8_UNORM : kColor, desc.depth_format = alone ? Rhi::Format::Unknown : kDepth;
             desc.cull = how.cull == 0 ? Rhi::CullMode::None : how.cull == 1 ? Rhi::CullMode::Front : Rhi::CullMode::Back; // the outside of a triangle is where its corners go the other way round
-            desc.depth_test = !material.through && !alone, desc.depth_func = Rhi::CompareFunc::LessEqual, desc.depth_write = material.blend <= Material::Masked && !added && !piece.finished;
+            desc.depth_test = !material.through && !alone && !piece.in_front, desc.depth_func = Rhi::CompareFunc::LessEqual, desc.depth_write = material.blend <= Material::Masked && !added && !piece.finished;
             const auto blend = [&](Rhi::BlendFactor src, Rhi::BlendFactor dst) { desc.blend = true, desc.src = src, desc.dst = dst, desc.src_alpha = Rhi::BlendFactor::Zero, desc.dst_alpha = Rhi::BlendFactor::One; };
             using enum Rhi::BlendFactor;
             if (added.shadow)
@@ -746,7 +765,7 @@ namespace Native::Scene
             }
         }
 
-        Matrix world = piece.one ? piece.one->place : !piece.component ? Matrix::FromRotationAndOrigin({}, {}) : Field<Matrix>(m, *piece.component, u"LocalToWorld");
+        Matrix world = piece.one ? piece.one->place : flock && flock->flare ? flock->drawn.world : !piece.component ? Matrix::FromRotationAndOrigin({}, {}) : Field<Matrix>(m, *piece.component, u"LocalToWorld");
         Matrix inverse = world.Inverse();
         const Vector& middle = added.shadow ? added.shadow->space.from : view.eye; // everything is seen from the lamp or from the eye
         const auto seen = [&](Matrix at) {
@@ -792,7 +811,9 @@ namespace Native::Scene
         corner_values.Put(c.FindForShape("LocalToWorldRotDeterminantFlip"), sign, sizeof(sign));
         if (with_bones)
             PutBones(piece, c, corner_values);
-        if (flock)
+        if (flock && flock->flare)
+            FillFlare(c, corner_values, placed, m_back);
+        else if (flock)
             FillParticles(c, corner_values, flock->drawn.stand, seen(flock->drawn.world), middle, m_right, m_up);
         if (piece.land)
             FillGround(c, corner_values, piece.land->drawn, world * m_from_eye);
@@ -870,7 +891,7 @@ namespace Native::Scene
         pixel_values.Put(p.Find("InvViewProjectionMatrix"), &m_back, sizeof(m_back));
         number("TwoSidedSign", piece.behind ? -1.0f : 1.0f);
         number("DecalFarPlaneDistance", piece.mark ? piece.mark->far_side : 65536);
-        number("OcclusionPercentage", 1);
+        number("OcclusionPercentage", flock ? flock->uncovered : 1); // 828F5888
         number("DeviceAspectRatio", float(m_color->Height()) / float(m_color->Width()));
         number("MatInverseGamma", piece.finished ? 1 / Finish{}.gamma : 1); // 827B9790
         if (added.waves)
@@ -1092,22 +1113,64 @@ namespace Native::Scene
             Flock& flock = m_flocks[m_flocks_used++];
             flock.drawn = std::move(drawn);
             m_count.particles += uint32_t(flock.drawn.corners.size() / 4);
-            const auto send = [&](std::unique_ptr<Rhi::Buffer>& to, const void* data, size_t bytes, const char* name) {
-                if (!to || to->Size() < bytes)
-                    to = m_device.CreateBuffer(uint32_t(bytes * 2), name);
-                if (to)
-                    m_device.UploadBuffer(*to, 0, data, uint32_t(bytes));
-                return to != nullptr;
-            };
-            if (!send(flock.corners, flock.drawn.corners.data(), flock.drawn.corners.size() * sizeof(ParticleCorner), "Particles") ||
-                !send(flock.order, flock.drawn.order.data(), flock.drawn.order.size() * 2, "Triangles of particles"))
-            {
-                Trouble("no memory for particles");
+            flock.flare = false, flock.uncovered = 1;
+            if (!SendFlock(flock, flock.drawn.corners.data(), flock.drawn.corners.size() * sizeof(ParticleCorner)))
                 continue;
-            }
             Piece piece{ &effect, nullptr, &m_unlit, its_light(), 0, &material, distance };
             piece.flock = &flock, piece.later = later;
             (material.blend <= Material::Masked ? solid : clear).push_back(piece);
+        }
+    }
+
+    bool SceneRenderer::SendFlock(Flock& flock, const void* corners, size_t bytes)
+    {
+        const auto send = [&](std::unique_ptr<Rhi::Buffer>& to, const void* data, size_t size, const char* name) {
+            if (!to || to->Size() < size)
+                to = m_device.CreateBuffer(uint32_t(size * 2), name);
+            if (to)
+                m_device.UploadBuffer(*to, 0, data, uint32_t(size));
+            return to != nullptr;
+        };
+        if (send(flock.corners, corners, bytes, "Particles") && send(flock.order, flock.drawn.order.data(), flock.drawn.order.size() * 2, "Triangles of particles"))
+            return true;
+        Trouble("no memory for particles");
+        return false;
+    }
+
+    // 828E9040, 828E9400
+    void SceneRenderer::Flare_(ScriptObject& flare, const View& view, const Matrix& view_projection, std::vector<Piece>& clear)
+    {
+        ScriptMachine& m = m_machine;
+        ScriptObject* const pattern = m.Use(Field<ScriptObject*>(m, flare, u"Template"));
+        if (!pattern || !Field<bool>(m, flare, u"bIsActive"))
+            return;
+        m_count.components++;
+        const FlareEye eye{ Matrix::FromRotationAndOrigin({}, { -view.eye.x, -view.eye.y, -view.eye.z }) * view_projection, m_back, view.eye, m_ahead };
+        const FlareBox box = BoxOfFlare(m, flare);
+        float& uncovered = m_uncovered[&flare];
+        // Nothing counted yet: bFirstFrameOcclusion, which every glow has, makes it nothing at all
+        uncovered = Uncovered(m, m_state, uncovered, m_boxes.Counted(flare).value_or(0) / float(m_color->Width() * m_color->Height()), box, eye.onto_screen, float(m_color->Width()), float(m_color->Height()));
+        const std::optional<float> strength = StrengthOfFlare(m, flare, eye);
+        if (!strength)
+            return;
+        const float shown = NumberAt(m, m_state, Inside(m, *pattern, u"ScreenPercentageMap"), uncovered, nullptr);
+        const Vector& middle = Inside(m, flare, u"Bounds").Get<Vector>(u"Origin");
+        const float distance = std::hypot(middle.x - view.eye.x, middle.y - view.eye.y, middle.z - view.eye.z);
+        for (const DrawnFlare& square : SquaresOfFlare(m, m_state, flare, eye, *strength))
+        {
+            const Material& material = m_materials.Of(square.material);
+            if (material.blend <= Material::Masked) // 828E9178: only what one can see through
+                continue;
+            if (m_flocks_used == m_flocks.size())
+                m_flocks.emplace_back();
+            Flock& flock = m_flocks[m_flocks_used++];
+            flock.drawn = {}, flock.drawn.order = { 0, 1, 2, 2, 1, 3 }, flock.drawn.world = square.world;
+            flock.flare = true, flock.uncovered = shown;
+            if (!SendFlock(flock, square.corners.data(), sizeof(square.corners)))
+                return;
+            Piece piece{ &flare, nullptr, &m_unlit, nullptr, 0, &material, distance };
+            piece.flock = &flock, piece.later = Field<int32_t>(m, flare, u"TranslucencySortPriority"), piece.in_front = square.in_front;
+            clear.push_back(piece);
         }
     }
 
@@ -1693,6 +1756,7 @@ namespace Native::Scene
         m_fog = FogOf(m, view.eye);
         std::deque<FallingLight> falling;
         std::vector<Piece> solid, clear;
+        std::vector<ScriptObject*> flares;
         const auto look = [&](ScriptObject& c) {
             if (Is(m, c, u"SHGame.SHSpecialEffectsManager"))
             {
@@ -1704,6 +1768,12 @@ namespace Native::Scene
             {
                 if (IsSeen(c) && IsInView(c, view))
                     Remember(c), Particles_(c, view, falling, solid, clear);
+                return;
+            }
+            if (Is(m, c, u"Engine.LensFlareComponent"))
+            {
+                if (IsSeen(c) && IsInView(c, view))
+                    Remember(c), flares.push_back(&c), Flare_(c, view, view_projection, clear);
                 return;
             }
             if (Is(m, c, u"Engine.TerrainComponent"))
@@ -1795,7 +1865,7 @@ namespace Native::Scene
         }
         for (ScriptObject* const c : there) // this can bring new objects, which is why the list is made first
             look(*c);
-        std::ranges::stable_sort(clear, [](const Piece& a, const Piece& b) { return a.later != b.later ? a.later < b.later : a.distance > b.distance; });
+        std::ranges::stable_sort(clear, [](const Piece& a, const Piece& b) { return a.in_front != b.in_front ? b.in_front : a.later != b.later ? a.later < b.later : a.distance > b.distance; });
 
         m_device.PushMarker("Scene");
         const float black[4] = {};
@@ -1816,6 +1886,16 @@ namespace Native::Scene
         draw({ covering.begin(), covering.end() });
         m_device.PopMarker();
         marks.erase(covering.begin(), covering.end());
+        if (!flares.empty()) // 82839EB0
+        {
+            const Rhi::ScopedMarker marker(m_device, "How much of each lamp is uncovered");
+            const Matrix onto_screen = Matrix::FromRotationAndOrigin({}, { -view.eye.x, -view.eye.y, -view.eye.z }) * view_projection;
+            for (ScriptObject* const flare : flares)
+            {
+                if (const FlareBox box = BoxOfFlare(m, *flare); !box.Holds(view.eye) && !m_boxes.Count(*flare, box, onto_screen, kColor, kDepth, m_error))
+                    return m_device.PopMarker(), false;
+            }
+        }
         if (!DrawShadows(Shadows(solid, view), view, view_projection))
             return m_device.PopMarker(), false;
         m_device.SetRenderTarget(*m_color, m_depth.get());

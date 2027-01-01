@@ -699,6 +699,19 @@ namespace Rhi
         virtual void Draw(uint32_t vertex_count, uint32_t first_vertex = 0) = 0;
         virtual void DrawIndexed(uint32_t index_count, int32_t base_vertex = 0) = 0;
 
+        // The next Draw or DrawIndexed counts the pixels that pass its depth test, under a tag of
+        // the caller's (at most kCountsPerFrame draws a frame; more are drawn uncounted).
+        // PixelsCounted: what was counted under a tag in the newest frame that the GPU has
+        // finished (or in the part of a frame that a ReadTexture finished). False: nothing was
+        // counted there under it, or the backend cannot count.
+        static constexpr uint32_t kCountsPerFrame = 64;
+        virtual void CountPixels(uint64_t tag) { (void)tag; } // VERIFIED_NOOP: PixelsCounted says that nothing was counted
+        virtual bool PixelsCounted(uint64_t tag, uint64_t& pixels) const
+        {
+            (void)tag, (void)pixels;
+            return false;
+        }
+
         // Overlay drawn over the presented picture (runtime/gpu/perf_overlay.h), with Dear
         // ImGui: its context is current on the calling thread (the GPU thread). InitOverlay
         // once; BeginOverlayFrame before each ImGui::NewFrame (sets the display size to the

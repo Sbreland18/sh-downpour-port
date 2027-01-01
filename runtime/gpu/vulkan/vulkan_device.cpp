@@ -44,10 +44,12 @@
 #include <fstream>
 #include <cwchar>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #define XXH_INLINE_ALL
 #include <xxhash.h>
@@ -308,6 +310,7 @@ namespace
         VkFence fence = VK_NULL_HANDLE;
         VkSemaphore acquired = VK_NULL_HANDLE;
         bool timed = false; // its start and end timestamps were written (GpuFrameMs)
+        std::vector<uint64_t> counted; // the tags of its counting draws (CountPixels)
         std::vector<StagingChunk> staging;
         size_t staging_chunk = 0;
         VkDeviceSize staging_offset = 0;
@@ -420,6 +423,7 @@ namespace
                 return false;
             OpenDiskCache(desc.cache_dir);
             CreateFrameTimer(); // optional (GpuFrameMs then reports 0); before the first frame opens
+            CreateCounts();     // optional (PixelsCounted then says so)
             m_display_key = Rhi::WindowDisplayKey(m_hwnd);
             ChooseOutputFormat();
             if (!CreateSwapchain())
@@ -1732,11 +1736,21 @@ namespace
             vkCmdBindIndexBuffer(m_frames[m_frame_slot].commands, b.buffer, offset, index32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
         }
 
+        void CountPixels(uint64_t tag) override { m_count_next = tag; }
+        bool PixelsCounted(uint64_t tag, uint64_t& pixels) const override
+        {
+            const auto it = m_counted.find(tag);
+            if (it == m_counted.end())
+                return false;
+            pixels = it->second;
+            return true;
+        }
+
         void Draw(uint32_t vertex_count, uint32_t first_vertex) override
         {
             if (PrepareDraw())
             {
-                vkCmdDraw(m_frames[m_frame_slot].commands, vertex_count, 1, first_vertex, 0);
+                Counted([&](VkCommandBuffer cb) { vkCmdDraw(cb, vertex_count, 1, first_vertex, 0); });
                 FinishDraw();
             }
         }
@@ -1745,7 +1759,7 @@ namespace
         {
             if (PrepareDraw())
             {
-                vkCmdDrawIndexed(m_frames[m_frame_slot].commands, index_count, 1, 0, base_vertex, 0);
+                Counted([&](VkCommandBuffer cb) { vkCmdDrawIndexed(cb, index_count, 1, 0, base_vertex, 0); });
                 FinishDraw();
             }
         }
@@ -2647,6 +2661,8 @@ namespace
             enable.features.depthClamp = supported.features.depthClamp;
             m_depth_clamp = supported.features.depthClamp == VK_TRUE;
             enable.features.samplerAnisotropy = supported.features.samplerAnisotropy;
+            enable.features.occlusionQueryPrecise = supported.features.occlusionQueryPrecise;
+            m_counts_exactly = supported.features.occlusionQueryPrecise == VK_TRUE;
             m_anisotropy = supported.features.samplerAnisotropy == VK_TRUE; // 16x: every GPU with the feature
             enable.pNext = &enable13;
             VkPhysicalDeviceAccelerationStructureFeaturesKHR enable_as = VkStruct<VkPhysicalDeviceAccelerationStructureFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR);
@@ -3414,6 +3430,8 @@ namespace
                     vkDestroySampler(m_device, s, nullptr);
                 if (m_timestamps != VK_NULL_HANDLE)
                     vkDestroyQueryPool(m_device, m_timestamps, nullptr);
+                if (m_counts != VK_NULL_HANDLE)
+                    vkDestroyQueryPool(m_device, m_counts, nullptr);
                 for (VkDescriptorPool p : m_constant_pools)
                     vkDestroyDescriptorPool(m_device, p, nullptr);
                 vkDestroyDescriptorPool(m_device, m_bindless_pool, nullptr);
@@ -4911,6 +4929,50 @@ namespace
                 m_gpu_frame_ms.store(float(double(t[1] - t[0]) * m_ms_per_tick));
         }
 
+        // Counting draws (CountPixels), as on D3D12: kCountsPerFrame queries per frame slot, made
+        // when a frame opens that may use them, read when the slot is next used. Exact counts need
+        // occlusionQueryPrecise; without it a query only says whether anything was seen, so there
+        // is no counting.
+        template <typename F> void Counted(F&& draw)
+        {
+            const std::optional<uint64_t> tag = std::exchange(m_count_next, std::nullopt);
+            Frame& f = m_frames[m_frame_slot];
+            if (!tag || m_counts == VK_NULL_HANDLE || f.counted.size() >= kCountsPerFrame)
+                return draw(f.commands);
+            const uint32_t query = m_frame_slot * kCountsPerFrame + uint32_t(f.counted.size());
+            f.counted.push_back(*tag);
+            vkCmdBeginQuery(f.commands, m_counts, query, VK_QUERY_CONTROL_PRECISE_BIT);
+            draw(f.commands);
+            vkCmdEndQuery(f.commands, m_counts, query);
+        }
+        void CreateCounts()
+        {
+            if (!m_counts_exactly)
+            {
+                LOG_GPU(WARN, "Vulkan: the GPU has no exact pixel counts (occlusionQueryPrecise)");
+                return;
+            }
+            VkQueryPoolCreateInfo qi = VkStruct<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
+            qi.queryType = VK_QUERY_TYPE_OCCLUSION;
+            qi.queryCount = kFramesInFlight * kCountsPerFrame;
+            Check(vkCreateQueryPool(m_device, &qi, nullptr, &m_counts), "vkCreateQueryPool (pixel counts)");
+        }
+        void ReadCounts(Frame& f)
+        {
+            m_counted.clear();
+            if (m_counts == VK_NULL_HANDLE)
+                return;
+            std::array<uint64_t, kCountsPerFrame> pixels{};
+            if (!f.counted.empty() && vkGetQueryPoolResults(m_device, m_counts, m_frame_slot * kCountsPerFrame, uint32_t(f.counted.size()), sizeof(pixels), pixels.data(),
+                                                            sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+            {
+                for (size_t i = 0; i < f.counted.size(); ++i)
+                    m_counted[f.counted[i]] = pixels[i];
+            }
+            f.counted.clear();
+            vkCmdResetQueryPool(f.commands, m_counts, m_frame_slot * kCountsPerFrame, kCountsPerFrame);
+        }
+
         // ---- Recording helpers ---------------------------------------------------------------
 
         // Opens the frame on the first recording call after EndFrame: waits until the GPU is done
@@ -4944,6 +5006,7 @@ namespace
                 vkCmdResetQueryPool(f.commands, m_timestamps, m_frame_slot * 2, 2);
                 vkCmdWriteTimestamp2(f.commands, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, m_timestamps, m_frame_slot * 2);
             }
+            ReadCounts(f);
             m_open = true;
             ++m_frame_number;
             m_labels.clear();
@@ -5467,6 +5530,8 @@ namespace
                 m_open = false; // nothing can be recorded; the next call opens a new frame
                 return false;
             }
+            if (!f.counted.empty())
+                ReadCounts(f);
             vkCmdBindDescriptorSets(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline_layout, 0, 4, m_bindless, 0, nullptr);
             if (m_raster_ray_set != VK_NULL_HANDLE)
                 vkCmdBindDescriptorSets(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline_layout, 5, 1, &m_raster_ray_set, 0, nullptr);
@@ -5591,6 +5656,11 @@ namespace
 
         // GPU frame time (CreateFrameTimer).
         VkQueryPool m_timestamps = VK_NULL_HANDLE;
+        // Counting draws (CountPixels).
+        VkQueryPool m_counts = VK_NULL_HANDLE;
+        bool m_counts_exactly = false;
+        std::optional<uint64_t> m_count_next;
+        std::unordered_map<uint64_t, uint64_t> m_counted; // of the newest finished frame
         double m_ms_per_tick = 0.0;
         uint64_t m_timestamp_mask = ~uint64_t(0);
         std::atomic<float> m_gpu_frame_ms{0.0f};

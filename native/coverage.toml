@@ -5331,6 +5331,31 @@ functions = [
 ]
 
 [[subsystem]]
+name = "The glow of lamps as it is drawn"
+state = "verified"
+# How much a lamp looks to the eye and the squares of its glow, compared with the original (flares drawn in native/parity), with places at random
+files = ["scene/drawn_flares.cpp"]
+test = "native_particles"
+functions = [
+    "828E9500", # how much a lamp looks to the eye
+    "828E87B8", # the numbers of one part of a glow
+    "828E7C48", # the lamp's own squares
+    "828E80C8", # the others, along the line through the middle of the picture
+    "828E8AA0", # in which order
+    "828F4A18", # how that is sorted
+]
+
+[[subsystem]]
+name = "How much of a lamp's glow nothing covers"
+state = "written"
+# Tested on made-up numbers; the original asks its graphics chip, so it was not compared
+files = ["scene/drawn_flares.cpp", "scene/box_counter.cpp"]
+test = "native_particles"
+functions = [
+    "824506F0", # from the counted pixels, in small steps
+]
+
+[[subsystem]]
 name = "Lines and boxes through a level's built walls"
 state = "verified"
 # Compared with the original on the planes of brushes (object-files in native/parity). Three levels have such walls.
