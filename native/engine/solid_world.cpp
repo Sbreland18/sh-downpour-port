@@ -229,7 +229,14 @@ namespace Native
         struct Listener final : JPH::ContactListener
         {
             std::vector<SolidContact> found;
+            std::set<std::pair<uint32_t, uint32_t>> ignoring; // the smaller first
             float step = 0.0f; // seconds
+
+            JPH::ValidateResult OnContactValidate(const JPH::Body& a, const JPH::Body& b, JPH::RVec3Arg, const JPH::CollideShapeResult&) override
+            {
+                const bool meet = ignoring.empty() || !ignoring.contains(std::minmax(uint32_t(a.GetUserData()), uint32_t(b.GetUserData())));
+                return meet ? JPH::ValidateResult::AcceptAllContactsForThisBodyPair : JPH::ValidateResult::RejectAllContactsForThisBodyPair;
+            }
 
             void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& where, JPH::ContactSettings&) override { Note(a, b, where); }
             void OnContactPersisted(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& where, JPH::ContactSettings&) override { Note(a, b, where); }
@@ -479,6 +486,7 @@ namespace Native
     void SolidWorld::Remove(Id id)
     {
         const Inside::Body body = m_inside->Find(id);
+        std::erase_if(m_inside->listener.ignoring, [&](const auto& pair) { return pair.first == id || pair.second == id; });
         std::erase_if(m_inside->joints, [&](const auto& one) {
             const bool ends = one.second.first == id || one.second.second == id;
             if (ends)
@@ -499,6 +507,14 @@ namespace Native
             m_inside->families->ignoring.insert(Families::Pair(family, a, b));
         else
             m_inside->families->ignoring.erase(Families::Pair(family, a, b));
+    }
+    void SolidWorld::IgnoreBodies(Id a, Id b, bool ignore)
+    {
+        m_inside->Find(a), m_inside->Find(b);
+        if (ignore)
+            m_inside->listener.ignoring.insert(std::minmax(a, b));
+        else
+            m_inside->listener.ignoring.erase(std::minmax(a, b));
     }
     void SolidWorld::Forget(uint32_t family)
     {

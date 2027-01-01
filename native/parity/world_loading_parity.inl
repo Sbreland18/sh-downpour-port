@@ -142,7 +142,7 @@
                 });
                 g_no_films = false, m_engine.loading_films = {};
                 m_engine.hidden_levels.clear(), m_engine.arriving = {}, m_engine.levels_to_show.clear(), m_engine.levels_to_unload.clear(), m_engine.loads = {}, m_engine.saved = {};
-                m_engine.levels = m_levels, m_engine.world = ObjectFrom(kWorld), rest() = before;
+                m_engine.levels = m_levels, m_engine.scene = Read32(Read32(kWorld) + 64), m_engine.world = ObjectFrom(kWorld), rest() = before;
                 good += outcome == 1, bad += outcome == 0, left += outcome < 0;
                 if (outcome < 0)
                     reasons[why]++;

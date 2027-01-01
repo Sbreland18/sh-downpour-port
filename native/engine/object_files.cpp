@@ -126,12 +126,28 @@ namespace Native
                 if (type == u"BoolProperty")
                 {
                     const bool on = in.Take(1)[0] != 0;
-                    if (name == u"buniformfragmenthealth")
-                        shape.health.all_alike = on;
+                    bool* const flag = name == u"buniformfragmenthealth" ? &shape.health.all_alike : name == u"bcompositechunksexplodeonimpact" ? &shape.flying.groups_burst : name == u"bfixisolatedchunks" ? &shape.flying.drop_loose : name == u"bspawnphysicschunks" ? &shape.flying.fly : nullptr;
+                    if (flag)
+                        *flag = on;
                 }
                 float* const number = type != u"FloatProperty" ? nullptr : name == u"fragmenthealthscale" ? &shape.health.by_size : name == u"fragmentminhealth" ? &shape.health.least : name == u"fragmentmaxhealth" ? &shape.health.most : nullptr;
-                if (number)
-                    *number = in.Real();
+                FlyingPieces& flying = shape.flying;
+                const std::pair<std::u16string_view, float*> numbers[] = {
+                    { u"fragmentdestroyeffectscale", &flying.effect_scale }, { u"chunklinvel", &flying.speed }, { u"chunkangvel", &flying.spin }, { u"chunklinhorizontalscale", &flying.flat },
+                    { u"explosionvelscale", &flying.blast_speed }, { u"chanceofphysicschunk", &flying.chance }, { u"explosionchanceofphysicschunk", &flying.blast_chance },
+                    { u"normalphysicschunkscalemin", &flying.sizes[0] }, { u"normalphysicschunkscalemax", &flying.sizes[1] }, { u"explosionphysicschunkscalemin", &flying.blast_sizes[0] },
+                    { u"explosionphysicschunkscalemax", &flying.blast_sizes[1] }, { u"minconnectionsupportarea", &flying.least_contact },
+                };
+                const auto other = type == u"FloatProperty" ? std::ranges::find(numbers, std::u16string_view(name), &std::pair<std::u16string_view, float*>::first) : std::end(numbers);
+                if (number || other != std::end(numbers))
+                    *(number ? number : other->second) = in.Real();
+                else if (name == u"losechunkoutsidematerial" || name == u"dynamicoutsidematerial")
+                    (name[0] == u'l' ? flying.broken_material : flying.own_material) = in.Object();
+                else if (name == u"outsidematerialindex")
+                    flying.outside = in.I32();
+                else if (name == u"fragmentdestroyeffects")
+                    for (uint32_t n = in.Count(4); n-- > 0;)
+                        flying.effects.push_back(in.Object());
                 else
                     in.Skip(size);
             }

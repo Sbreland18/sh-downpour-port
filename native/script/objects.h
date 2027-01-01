@@ -78,6 +78,8 @@ namespace Native
         uint32_t names_package = 0;                     // the package whose names the enum uses
     };
 
+    ObjectVariable PlainVariable(VariableType type); // a variable that no package declares; not a structure or a list
+
     struct ObjectType
     {
         static constexpr uint32_t kImmutable = 0x20, kImmutableWhenCooked = 0x80;

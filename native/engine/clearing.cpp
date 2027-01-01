@@ -183,6 +183,10 @@ namespace Native
                     Reach(it->second.bodies);
                     for (const MeshPart& part : it->second.parts)
                         Reach(part.material);
+                    const FlyingPieces& flying = it->second.flying;
+                    for (const ScriptObject* const one : flying.effects)
+                        Reach(one);
+                    Reach(flying.own_material), Reach(flying.broken_material);
                 }
                 if (const auto [from, to] = m_under.equal_range(&one); from != to) // 823AF5E0
                     for (auto it = from; it != to; ++it)

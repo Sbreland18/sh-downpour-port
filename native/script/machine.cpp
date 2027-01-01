@@ -276,6 +276,9 @@ namespace Native
         case Op::LocalVariable: case Op::InstanceVariable: case Op::DefaultVariable: case Op::LocalOutVariable: case Op::NativeParameter:
         case Op::ReturnNothing: case Op::DiscardReturnValue: case Op::DelegateProperty: case Op::DelegateCall: case Op::Switch:
             n.variable = variable(i.object);
+            if (!n.variable && i.op == Op::InstanceVariable && i.object != 0)
+                if (const auto it = engine_variables.find(m_world.Refer(package, i.object)->path); it != engine_variables.end())
+                    n.of_engine = &it->second, n.variable = &it->second.variable;
             n.missing = !n.variable && i.op != Op::ReturnNothing && i.op != Op::DiscardReturnValue && i.op != Op::DelegateProperty && i.op != Op::Switch;
             break;
         case Op::StructMember:
@@ -419,6 +422,15 @@ namespace Native
         case Op::InstanceVariable: // 82329D48
         case Op::DefaultVariable:  // 82329DE8
         {
+            if (node.of_engine)
+            {
+                std::byte* const at = node.of_engine->at(*self);
+                if (!at)
+                    throw ScriptError("a variable that the object does not have");
+                m_variable = node.variable;
+                m_owner = nullptr;
+                return { at };
+            }
             ScriptObject* object = self;
             if (node.op == Op::DefaultVariable)
             {
@@ -760,6 +772,11 @@ namespace Native
         {
             ScriptObject* object = Use(evaluate(0, static_cast<ScriptObject*>(nullptr)));
             const auto* c = node.object->stored ? std::get_if<ClassDefinition>(&m_program.Get(node.object->stored).what) : nullptr;
+            if (const auto kind = c ? engine_kinds.end() : engine_kinds.find(node.object->path); kind != engine_kinds.end())
+            {
+                give(object && kind->second(*object) ? object : nullptr);
+                return;
+            }
             if (!c)
                 throw NotWritten("a cast to " + Plain(node.object->path));
             if (object && !object->type)

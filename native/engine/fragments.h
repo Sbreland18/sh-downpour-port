@@ -20,5 +20,9 @@ namespace Native
     void ShowFirstPieces(ScriptMachine& m, const EngineState& state, ScriptObject& component);               // 825B89A0
     void MakeFragments(ScriptMachine& m, EngineState& state, ScriptObject& stock);                 // 825BEB00
     void PutFragmentBack(ScriptMachine& m, EngineState& state, ScriptObject& piece, bool to_stock); // 825BDF60: it rests, and nobody sees it
+    // 825BE658: the one block that a piece (or a few that fly together) is for solid bodies, as large as all that is there of its mesh
+    Box BlockOfPieces(ScriptMachine& m, const EngineState& state, ScriptObject& part);
+    void TickFlyingPiece(ScriptMachine& m, EngineState& state, ScriptObject& part);                   // 825BE280: besides what any actor does
+    void PieceLands(ScriptMachine& m, EngineState& state, ScriptObject& part, const Vector& place, float speed); // 825BE4D0: it met something, that fast
     void RegisterFragments(ScriptMachine& machine, EngineState& state);
 }

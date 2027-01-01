@@ -5322,3 +5322,18 @@ functions = [
     "827949D8", "82794A88", "82794B38", "82794BE8", "82797580", "82794C98", "82794D48", "827952F0", "82794DF8", "82795218",
     "82794EA8", "82794F58", "82795008", "827950B8", "82795168", "827955A8", "82795370", "82711340", "827974D0",
 ]
+
+[[subsystem]]
+name = "Pieces that fly off things which shatter"
+state = "written"
+# The saved states have the stock of pieces but nothing that shatters: what scripts call is compared with the original only without a mesh.
+files = ["engine/fragments.cpp", "engine/bone_meshes.cpp", "engine/engine_functions.cpp", "engine/object_files.cpp"]
+test = "native_fragments"
+functions = [
+    "825BB570", "825BA4E8", "825BA010", "825B9F68", "825BA0B0", "825BA1E8", "825BA6B8", "825BA5A8", "825BA940", "825CB678",
+    "82343920", "82799178", "825B44C0", "825BCE28", "825BBFE0", "825BC310", "825BB220", "8277B768", "825BC4D8", "825BEAE0",
+    "825BDE78", "825BED58", "825691A0", "82569230", "825692A8", "82569320", "82569398", "82569428", "825694B8", "82569510",
+    "825695F8", "825696B8", "82568F48", "82568FC0", "82569040", "82569088", "82569708", "82569870", "82569C10", "82569A08",
+    "82569D38", "82569C58", "82799230", "825A9540", "8256A4A0", "8256A4E8", "8256A530", "8256A578", "825BECE0", "8256A5C0",
+    "825BE658", "825BE280", "825BE4D0", "8244CA08", "82426A48", "825BE498",
+]

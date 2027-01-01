@@ -717,6 +717,35 @@ namespace Native
 
     void RegisterBoneMeshes(ScriptMachine& machine, EngineState& state)
     {
+        machine.Register(u"Engine.MeshComponent.GetMaterial", [&state](NativeCall& call) { // 8244CA08, function 632
+            ScriptMachine& m = call.machine;
+            const int32_t i = call.Get<int32_t>(0);
+            if (Is(m, *call.self, u"Engine.StaticMeshComponent"))
+                call.Return(MaterialOfMesh(m, state, *call.self, i));
+            else if (Is(m, *call.self, u"Engine.SkeletalMeshComponent"))
+                call.Return(MaterialOf(m, *call.self, i));
+            else
+                throw NotWritten("what another kind of mesh is made of");
+        });
+        // What a material was made from in the end. 82426A48, function 328: 82408AA8, 82415510. Without a parent, or as its own, it is the engine's plain one
+        machine.Register(u"Engine.MaterialInterface.GetMaterial", [&state](NativeCall& call) {
+            ScriptMachine& m = call.machine;
+            ScriptObject* one = call.self;
+            if (!Is(m, *one, u"Engine.Material") && !Is(m, *one, u"Engine.MaterialInstance")) // the class that both are made from: 823D3600
+            {
+                m.Warn("a material that is none");
+                return call.Return<ScriptObject*>(nullptr);
+            }
+            for (std::vector<const ScriptObject*> seen; one && Is(m, *one, u"Engine.MaterialInstance"); one = m.Use(Field<ScriptObject*>(m, *one, u"Parent")))
+                if (std::ranges::find(seen, one) != seen.end())
+                {
+                    one = nullptr;
+                    break;
+                }
+                else
+                    seen.push_back(one);
+            call.Return(one ? one : Field<ScriptObject*>(m, *state.engine, u"DefaultMaterial"));
+        });
         machine.Register(u"Engine.MeshComponent.SetMaterial", [&state](NativeCall& call) { // 8244CA88
             if (const int32_t i = call.Get<int32_t>(0); i >= 0)
                 PaintMesh(call.machine, state, *call.self, i, call.Get<ScriptObject*>(1));

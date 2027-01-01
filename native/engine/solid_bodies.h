@@ -77,6 +77,7 @@ namespace Native
     void CarryBodies(ScriptMachine& m, EngineState& state, ScriptObject& mesh, const Vector& by, const Rotator& turn); // 82BB4240: those that are free, with their actor
 
     void SetSpeed(ScriptMachine& m, EngineState& state, ScriptObject& component, const Vector& velocity, bool further); // function 428: of those that are free. 82790C10, 8278E370
+    void SetSpin(ScriptMachine& m, EngineState& state, ScriptObject& component, const Vector& spin, bool further);      // function 432. 82790D20, 8278E510
 
     // body_moves.cpp
     void FollowBody(ScriptMachine& m, EngineState& state, ScriptObject& actor);                  // function 628, 82771DE0: an actor goes where its body is

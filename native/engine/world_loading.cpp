@@ -290,6 +290,7 @@ namespace Native
     void EnterWorld(ScriptMachine& m, EngineState& state, ScriptObject& world, Level level)
     {
         state.world = &world, state.current = level.object;
+        state.scene = 1; // each world has one of its own, and there is one world: without it nothing that changes would enter again (823D3330)
         state.levels.clear();
         state.levels.push_back(std::move(level));
         state.arriving = {}, state.levels_to_show.clear(), state.controllers_made = 0;
@@ -495,6 +496,6 @@ namespace Native
         EachPlayer(m, state, [&](ScriptObject& player) { LeavePlayer(m, state, player); });
         EndSounds(m, state);
         state.levels.clear(), state.hidden_levels.clear(), state.spare_bodies.clear(), state.spare_joints.clear();
-        state.world = state.lines = state.brief_lines = state.current = nullptr;
+        state.world = state.lines = state.brief_lines = state.current = nullptr, state.scene = 0;
     }
 }

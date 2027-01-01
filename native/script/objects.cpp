@@ -323,6 +323,17 @@ namespace Native
             }
     }
 
+    ObjectVariable PlainVariable(VariableType type)
+    {
+        ObjectVariable v;
+        v.type = type;
+        WithType(type, [&]<typename T>(T*) {
+            v.element_size = sizeof(T);
+            v.alignment = alignof(T);
+        });
+        return v;
+    }
+
     const std::byte* ObjectWorld::Defaults(const ObjectType& structure)
     {
         if (const auto it = m_defaults.find(&structure); it != m_defaults.end())

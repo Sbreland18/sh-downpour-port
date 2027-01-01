@@ -207,7 +207,7 @@ namespace
             machine.Tell(*second, u"RecyclePart", true);
             Expect(back == std::vector<ScriptObject*>{ second } && yes(*second, u"bHidden") && yes(shape, u"HiddenGame") && !yes(*second, u"bCollideActors") && byte(*second, u"Physics") == 0 && !in(*second, u"BaseFracturedMeshActor"), "one that has fallen goes back");
             yes(*second, u"bHasBeenRecycled") = false, in(shape, u"StaticMesh") = &stock;
-            Expect(fails([&] { machine.Tell(*second, u"RecyclePart", true); }, "shattered"), "but none looks like anything yet");
+            machine.Tell(*second, u"RecyclePart", true), Expect(!in(shape, u"StaticMesh") && back.size() == 2, "and looks like nothing then");
         }
 
         // A world, its game, and who plays

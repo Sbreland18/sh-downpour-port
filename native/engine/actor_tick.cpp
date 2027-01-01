@@ -9,6 +9,7 @@
 #include "doors.h"
 #include "films.h"
 #include "forces.h"
+#include "fragments.h"
 #include "fields.h"
 #include "game_turn.h"
 #include "pawn_moves.h"
@@ -447,6 +448,8 @@ namespace Native
         {
             if (Field<bool>(m, actor, u"bBreakChunksOnActorTouch"))
                 throw NotWritten("something that breaks when it is touched");
+            if (Is(m, actor, u"Engine.FracturedStaticMeshPart"))
+                TickFlyingPiece(m, state, actor);
         }
         else if (Is(m, actor, u"Engine.KActor")) // 82773EC8
         {

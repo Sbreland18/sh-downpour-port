@@ -7,6 +7,7 @@
 #include "bone_meshes.h"
 #include "components.h"
 #include "engine.h"
+#include "fragments.h"
 #include "particles.h"
 #include "pickups.h"
 #include "police_cars.h"
@@ -329,9 +330,11 @@ namespace Native
 
     void HearMeeting(ScriptMachine& m, EngineState& state, ScriptObject& actor, const SolidSide& mine, const SolidSide& other, std::span<const SolidTouch> touches)
     {
-        for (const char16_t* kind : { u"Engine.SVehicle", u"Engine.FracturedStaticMeshPart", u"Engine.PhysXDestructible", u"Engine.PhysXDestructiblePart" }) // 8275A660, 825BE4D0, 82442568, 82442848
+        for (const char16_t* kind : { u"Engine.SVehicle", u"Engine.PhysXDestructible", u"Engine.PhysXDestructiblePart" }) // 8275A660, 82442568, 82442848
             if (Is(m, actor, kind))
                 throw NotWritten("a car or something that breaks into pieces that runs into something");
+        if (Is(m, actor, u"Engine.FracturedStaticMeshPart")) // as fast as both are once they have met, not before as elsewhere
+            return PieceLands(m, state, actor, touches[0].place, YZX(touches[0].normal, Less(touches[0].speed[1], touches[0].speed[0])));
         if (Is(m, actor, u"SHGame.SHPoliceCarBase"))
             return PoliceCarMeets(m, state, actor, other);
         if (Is(m, actor, u"SHGame.Door")) // VERIFIED_NOOP: 82A0BD40 is an empty function

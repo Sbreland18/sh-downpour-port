@@ -3,6 +3,7 @@
 #include "bone_meshes.h"
 #include "cloths.h"
 #include "components.h"
+#include "fragments.h"
 #include "poses.h"
 #include "scalar_math.h"
 #include "solid_joints.h"
@@ -199,10 +200,17 @@ namespace Native
             body.shape = ShapeOf(Inside(m, setup, u"AggGeom"), scale);
             if (body.shape.Empty())
                 return {};
+            const bool flies = owner && Is(m, *owner, u"Engine.FracturedStaticMeshPart"); // function 616 of an actor
+            if (flies)
+            {
+                const Box block = BlockOfPieces(m, state, *owner);
+                body.shape = {};
+                body.shape.blocks.push_back({ Matrix::FromRotationAndOrigin({}, block.centre), block.extent });
+            }
             body.place = place;
             SetMatter(m, body, MatterOf(m, state, instance));
             body.is = KindOf(Field<uint8_t>(m, c, u"RBChannel")), body.meets = MeetsOf(m, c);
-            body.solid = !Field<bool>(m, setup, u"bNoCollision") && Field<bool>(m, c, u"BlockRigidBody");
+            body.solid = flies || (!Field<bool>(m, setup, u"bNoCollision") && Field<bool>(m, c, u"BlockRigidBody"));
             body.ghost = !Field<bool>(m, instance, u"bEnableCollisionResponse") || Field<bool>(m, instance, u"bPushBody");
             body.family = family.of, body.member = family.member;
             if (owner && (Field<bool>(m, *owner, u"bStatic") || !Field<bool>(m, *owner, u"bMovable")))
@@ -1273,26 +1281,27 @@ namespace Native
             else if (ScriptObject* const instance = Field<ScriptObject*>(m, c, u"BodyInstance"))
                 one(*instance);
         }
-        // Function 432: 82790D20, 8278E510
-        void SetSpin(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& spin, bool further)
-        {
-            if (SingleBody(m, c))
-                return EachFree(m, state, c, [&](SolidWorld& world, SolidWorld::Id id) { world.SetVelocity(id, world.VelocityOf(id), further ? spin + world.SpinOf(id) : spin); });
-            ScriptObject* const made = Field<ScriptObject*>(m, c, u"PhysicsAssetInstance");
-            if (!made)
-                return;
-            const int32_t root = Field<int32_t>(m, *made, u"RootBodyIndex");
-            const ScriptArray& bodies = Field<ScriptArray>(m, *made, u"Bodies");
-            const SolidWorld::Id first = root >= 0 && root < bodies.count ? BodyOf(m, state, ObjectAt(bodies, root)) : 0;
-            if (!first)
-                return;
-            const Matrix place = BodiesIn(state).world.PlaceOf(first);
-            EachFree(m, state, c, [&](SolidWorld& world, SolidWorld::Id id) { // all of them around the first
-                const Vector at = world.CentreOf(id), off{ at.x - place.m[3][0], at.y - place.m[3][1], at.z - place.m[3][2] };
-                const Vector around{ MulSub(off.z, spin.y, off.y * spin.z), MulSub(off.x, spin.z, off.z * spin.x), MulSub(off.y, spin.x, off.x * spin.y) };
-                world.SetVelocity(id, further ? around + world.VelocityOf(id) : around, further ? spin + world.SpinOf(id) : spin);
-            });
-        }
+    }
+
+    // Function 432: 82790D20, 8278E510
+    void SetSpin(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& spin, bool further)
+    {
+        if (SingleBody(m, c))
+            return EachFree(m, state, c, [&](SolidWorld& world, SolidWorld::Id id) { world.SetVelocity(id, world.VelocityOf(id), further ? spin + world.SpinOf(id) : spin); });
+        ScriptObject* const made = Field<ScriptObject*>(m, c, u"PhysicsAssetInstance");
+        if (!made)
+            return;
+        const int32_t root = Field<int32_t>(m, *made, u"RootBodyIndex");
+        const ScriptArray& bodies = Field<ScriptArray>(m, *made, u"Bodies");
+        const SolidWorld::Id first = root >= 0 && root < bodies.count ? BodyOf(m, state, ObjectAt(bodies, root)) : 0;
+        if (!first)
+            return;
+        const Matrix place = BodiesIn(state).world.PlaceOf(first);
+        EachFree(m, state, c, [&](SolidWorld& world, SolidWorld::Id id) { // all of them around the first
+            const Vector at = world.CentreOf(id), off{ at.x - place.m[3][0], at.y - place.m[3][1], at.z - place.m[3][2] };
+            const Vector around{ MulSub(off.z, spin.y, off.y * spin.z), MulSub(off.x, spin.z, off.z * spin.x), MulSub(off.y, spin.x, off.x * spin.y) };
+            world.SetVelocity(id, further ? around + world.VelocityOf(id) : around, further ? spin + world.SpinOf(id) : spin);
+        });
     }
 
     void SetSpeed(ScriptMachine& m, EngineState& state, ScriptObject& c, const Vector& velocity, bool further)

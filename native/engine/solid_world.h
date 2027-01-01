@@ -136,6 +136,7 @@ namespace Native
         size_t Count() const;
         void Ignore(uint32_t family, uint32_t a, uint32_t b, bool ignore = true);
         void Forget(uint32_t family); // which of them ignore each other
+        void IgnoreBodies(Id a, Id b, bool ignore = true); // any two, until one of them ends
         void SetKind(Id id, uint32_t is, uint32_t meets);
         std::pair<uint32_t, uint32_t> KindOf(Id id) const; // the two
         void SetSolid(Id id, bool solid); // or nothing meets it, whatever it is

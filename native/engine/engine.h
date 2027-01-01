@@ -85,6 +85,24 @@ namespace Native
         Vector outward;
     };
 
+    // What an Engine.FracturedStaticMesh says about its pieces that fly. No package has that class. 825B74C8
+    struct FlyingPieces
+    {
+        std::vector<ScriptObject*> effects{};        // one of them where a piece was, as large as effect_scale
+        float effect_scale = 1.0f;
+        float speed = 150.0f, spin = 4.0f, flat = 3.0f; // `flat`: how much less they fly up
+        float blast_speed = 1.0f;
+        bool groups_burst = false;                   // several that fly together come apart where they land
+        bool drop_loose = false;                     // what nothing holds any more falls
+        bool fly = true;
+        float chance = 1.0f, blast_chance = 1.0f;
+        std::array<float, 2> sizes{ 1.0f, 1.0f }, blast_sizes{ 1.0f, 1.0f }; // the smallest and the largest
+        float least_contact = 20.0f;                 // with less than this, two do not hold each other
+        ScriptObject *own_material = nullptr, *broken_material = nullptr; // for the outside of a piece that flies, and of what stays
+        int32_t outside = 0;                         // the number of that material
+        ScriptArray for_scripts{};                   // `effects`, as scripts read them
+    };
+
     // What there is of a mesh to run into, and how large it is.
     struct MeshShape
     {
@@ -105,6 +123,7 @@ namespace Native
         } health{}; // of its pieces
         std::vector<MeshPiece> pieces{}; // none: it cannot shatter. The material of a triangle then counts the pieces too.
         int32_t core = -1;               // the piece that stays when all others are gone
+        FlyingPieces flying{};
     };
 
     // A piece of ground: heights on a grid of places, each square of it two triangles.

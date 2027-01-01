@@ -86,8 +86,7 @@ namespace Native
         }
         if (is(u"Engine.GravityVolume")) // 824D79A0
             return Field<float>(m, o, u"GravityZ");
-        if (is(u"Engine.FracturedStaticMeshPart"))
-            throw NotWritten("gravity of its own");
+        const float own = is(u"Engine.FracturedStaticMeshPart") ? Field<float>(m, o, u"FracPartGravScale") : 1.0f; // 825BE498
         if (state.levels.empty() || state.levels[0].actors.empty() || !state.levels[0].actors[0])
             throw NotWritten("gravity without a world");
         ScriptObject& world = *state.levels[0].actors[0];
@@ -96,9 +95,9 @@ namespace Native
         ScriptObject* volume = Field<ScriptObject*>(m, o, u"PhysicsVolume");
         constexpr uint8_t kRigidBody = 10;
         if (Field<uint8_t>(m, o, u"Physics") != kRigidBody)
-            return Gravity(m, state, volume ? *volume : world);
+            return Gravity(m, state, volume ? *volume : world) * own;
         const float gravity = Gravity(m, state, volume ? *volume : world); // function 916 of a volume, 82A77DC0
-        return gravity * Field<float>(m, *Field<ScriptObject*>(m, o, u"WorldInfo"), u"RBPhysicsGravityScaling");
+        return gravity * Field<float>(m, *Field<ScriptObject*>(m, o, u"WorldInfo"), u"RBPhysicsGravityScaling") * own;
     }
 
     namespace

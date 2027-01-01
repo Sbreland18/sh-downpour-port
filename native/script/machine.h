@@ -35,6 +35,13 @@ namespace Native
     };
 
     // An instruction with its objects, names, variables and functions looked up.
+    // A variable of a class that only the engine's own code has, and where an object keeps it.
+    struct EngineVariable
+    {
+        ObjectVariable variable;
+        std::function<std::byte*(ScriptObject&)> at; // null if the object has none
+    };
+
     struct ScriptNode
     {
         Op op = Op::Nothing;
@@ -43,6 +50,7 @@ namespace Native
         bool has_target = false;
         bool missing = false;                       // its variable is not in the game (a few functions nobody reaches)
         const ObjectVariable* variable = nullptr;
+        const EngineVariable* of_engine = nullptr;  // instead of a place among the object's variables
         const ObjectType* structure = nullptr;
         const ScriptFunction* function = nullptr;
         ScriptObject* object = nullptr;
@@ -209,6 +217,9 @@ namespace Native
         void MakeAgain(ScriptObject& object, const ScriptObject& from);
         // Classes that only the engine's own code has, by their paths in small letters, and the classes in the packages that they are the only kinds of
         std::map<std::u16string, DefinitionId> only_in_engine;
+        // Classes that no package has although scripts use them, by their paths: whether an object is one, and their variables by their paths.
+        std::map<std::u16string, std::function<bool(const ScriptObject&)>> engine_kinds;
+        std::map<std::u16string, EngineVariable> engine_variables;
         // Asked before a function of the engine's that nobody has written is refused: true passes over it, to see what else is missing. What follows is wrong then.
         std::function<bool(const ScriptFunction&)> passes_over;
         std::function<void(ScriptObject&)> construct; // what the engine's own constructors do to such a new object, once it has its values. May be empty
