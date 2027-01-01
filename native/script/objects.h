@@ -6,6 +6,7 @@
 #include "byte_reader.h"
 #include "script_program.h"
 #include "settings_files.h"
+#include "text.h"
 
 #include <cstddef>
 #include <deque>
@@ -13,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +31,11 @@ namespace Native
         auto operator<=>(const ScriptName&) const = default;
     };
 
+    struct HashOfName
+    {
+        size_t operator()(ScriptName name) const { return size_t((uint64_t(name.number) << 32 | name.index) * 0x9E3779B97F4A7C15ull >> 20); }
+    };
+
     class NameTable
     {
     public:
@@ -39,13 +46,18 @@ namespace Native
             for (const char16_t* text : { u"None", u"Brush", u"Default__Brush" })
                 Index(text);
         }
-        uint32_t Index(const std::u16string& text); // added if new
+        uint32_t Index(const KnownWord& word) // added if new
+        {
+            const auto known = m_index.find(word);
+            return known != m_index.end() ? known->second : Add(word.text);
+        }
         const std::u16string& Text(uint32_t index) const { return m_texts[index]; }
         std::u16string Text(ScriptName name) const;
         ScriptName Split(const std::u16string& text); // "Door_2" is Door with the number 3; added if new
 
     private:
-        std::unordered_map<std::u16string, uint32_t> m_index; // by the text in small letters
+        uint32_t Add(std::u16string_view text);
+        std::unordered_map<std::u16string, uint32_t, FoldedHash, FoldedEqual> m_index;
         std::deque<std::u16string> m_texts;
     };
 
@@ -89,7 +101,7 @@ namespace Native
         uint32_t size = 0, alignment = 1;
         uint32_t flags = 0; // of a structure
         std::vector<ObjectVariable> variables; // its own; the parent's sit before them at the same offsets
-        std::map<ScriptName, const ObjectVariable*> by_name; // the parents' too
+        std::unordered_map<ScriptName, const ObjectVariable*, HashOfName> by_name; // the parents' too
 
         // Structures that are stored as their bare members, without names.
         bool StoredBare() const { return (flags & (kImmutable | kImmutableWhenCooked)) != 0; }

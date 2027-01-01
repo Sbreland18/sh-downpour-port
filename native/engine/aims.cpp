@@ -16,7 +16,7 @@ namespace Native
         constexpr float kSome = 0x1.4f8b58p-17f; // 0.00001: a weight below it does not count
         constexpr double kNothing = 0x1.5798ee2308c3ap-27, kRadians = 0x1.1df46a2529d39p-6;
 
-        bool Is(ScriptMachine& m, ScriptObject* o, const char16_t* cls) { return o && m.Program().IsA(m.Use(o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject* o, const KnownWord& cls) { return o && m.Program().IsA(m.Use(o)->type->id, m.Program().Find(cls)); }
 
         // The person whose mesh the node moves, if the game is running. 82ADA748
         ScriptObject* PersonOf(ScriptMachine& m, const EngineState& state, ScriptObject& node)

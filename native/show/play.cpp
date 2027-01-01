@@ -1,0 +1,287 @@
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS // sscanf
+#endif
+// The game in its window, without the recompiled code: NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--bindings FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden]
+//     [--turns N] [--press TURN:BUTTON]... [--stick FROM:TO:LEFT X:LEFT Y:RIGHT X:RIGHT Y]... [--picture FILE [--each N]] [--colors N] [--times] [--validation]
+// FOLDER is the one with the game's packages (CookedXenon). Alt and Return: the whole screen or a window.
+// With --turns the game goes on by turns of 1/30 s and ends after so many; then only --press presses anything, where BUTTON is the number that the gamepad has for it: 16 is Start, 4096 is A.
+// --picture writes what was shown last; --colors: at least so many different ones in it, or it fails. --times tells every few seconds how long a turn and a picture take.
+// No sound yet.
+#include "game.h"
+#include "interface_films.h"
+#include "picture_files.h"
+#include "saved_files.h"
+#include "scene_renderer.h"
+#include "script.h"
+#include "sequences.h"
+#include "value_lines.h"
+#include "window_device.h"
+#include "window_input.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace Native;
+
+namespace
+{
+    struct Wishes
+    {
+        std::filesystem::path folder, saves, bindings = "bindings.ini";
+        std::u16string map;
+        std::string picture;
+#ifdef _WIN32
+        bool vulkan = false;
+#else
+        bool vulkan = true;
+#endif
+        bool full = false, hidden = false, times = false, validation = false, waits = true;
+        int width = 1280, height = 720, turns = 0;
+        size_t least_colors = 0;
+        int each = 0; // also a picture after every so many turns
+        std::vector<std::pair<int, int>> presses;
+        struct Stick { int from = 0, to = 0; std::array<float, 4> sticks{}; }; // the left one's sideways and forward, and the right one's
+        std::vector<Stick> sticks;
+    };
+
+    std::optional<Wishes> WishesOf(int count, char** given)
+    {
+        Wishes w;
+        for (int i = 1; i < count; i++)
+        {
+            const std::string one = given[i];
+            const char* const next = i + 1 < count ? given[i + 1] : nullptr;
+            if (one == "--vulkan" || one == "--d3d12")
+                w.vulkan = one == "--vulkan";
+            else if (one == "--full")
+                w.full = true;
+            else if (one == "--hidden")
+                w.hidden = true;
+            else if (one == "--times")
+                w.times = true;
+            else if (one == "--validation") // the graphics system looks for mistakes
+                w.validation = true;
+            else if (one == "--no-vsync")
+                w.waits = false;
+            else if (!one.starts_with("--"))
+                w.folder = one;
+            else if (!next)
+                return std::nullopt;
+            else
+            {
+                i++;
+                if (one == "--map")
+                    w.map.assign(next, next + std::strlen(next));
+                else if (one == "--saves")
+                    w.saves = next;
+                else if (one == "--bindings")
+                    w.bindings = next;
+                else if (one == "--picture")
+                    w.picture = next;
+                else if (one == "--turns")
+                    w.turns = std::atoi(next);
+                else if (one == "--each")
+                    w.each = std::atoi(next);
+                else if (one == "--colors")
+                    w.least_colors = size_t(std::atoi(next));
+                else if (one == "--press")
+                {
+                    auto& [turn, button] = w.presses.emplace_back();
+                    if (std::sscanf(next, "%d:%d", &turn, &button) != 2)
+                        return std::nullopt;
+                }
+                else if (one == "--stick")
+                {
+                    auto& [from, to, at] = w.sticks.emplace_back();
+                    if (std::sscanf(next, "%d:%d:%f:%f:%f:%f", &from, &to, &at[0], &at[1], &at[2], &at[3]) != 6)
+                        return std::nullopt;
+                }
+                else if (one != "--size" || std::sscanf(next, "%dx%d", &w.width, &w.height) != 2 || w.width < 16 || w.height < 16)
+                    return std::nullopt;
+            }
+        }
+        return w.folder.empty() ? std::nullopt : std::optional(w);
+    }
+
+    double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+    bool WritePicture(const std::string& path, const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height)
+    {
+        std::ofstream to(path, std::ios::binary);
+        to << "P6\n" << width << ' ' << height << "\n255\n";
+        const std::array<uint32_t, 256> ramp = Scene::ScreenRamp(); // as the television gets it
+        for (size_t i = 0; i < rgba.size(); i += 4)
+            for (size_t k = 0; k < 3; k++)
+                to.put(char(((ramp[rgba[i + k]] & 1023) * 255 + 511) / 1023));
+        return bool(to.flush());
+    }
+
+    // How long things take, on average and at most
+    struct Times
+    {
+        double turns = 0, draws = 0, most = 0, since = Now();
+        int frames = 0;
+        void Add(double turn, double draw)
+        {
+            turns += turn, draws += draw, most = std::max(most, turn + draw), frames++;
+            if (const double now = Now(); now - since >= 5)
+            {
+                std::printf("%.1f pictures in a second; a turn takes %.1f ms, a picture %.1f ms; the longest both %.1f ms\n", frames / (now - since), turns / frames * 1000, draws / frames * 1000, most * 1000), std::fflush(stdout);
+                *this = {};
+            }
+        }
+    };
+
+    int Play(const Wishes& w)
+    {
+        const bool by_itself = w.turns > 0;
+        // The window comes first, as reading the game takes a while.
+        WindowDevice window(w.vulkan ? Rhi::Backend::Vulkan : Rhi::Backend::D3D12, "Silent Hill: Downpour", w.width, w.height, (w.hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | (w.full ? SDL_WINDOW_FULLSCREEN : 0), w.validation);
+        if (!window.device)
+            return std::puts("no graphics card that can do it"), 77;
+#ifndef _WIN32 // there the program's own icon is the window's
+        {
+#include NATIVE_WINDOW_ICON
+            SDL_Surface* const icon = SDL_CreateSurfaceFrom(kWindowIconSize, kWindowIconSize, SDL_PIXELFORMAT_RGBA32, const_cast<unsigned char*>(kWindowIconPixels), kWindowIconSize * 4);
+            if (icon)
+                SDL_SetWindowIcon(window.window, icon);
+            SDL_DestroySurface(icon);
+        }
+#endif
+        const std::array<uint32_t, 256> ramp = Scene::ScreenRamp();
+        window.device->SetGammaRamp(ramp.data());
+        std::optional<WindowInput> input;
+        if (!by_itself)
+            input.emplace(LoadBindings(w.bindings.string()));
+
+        Game game(w.folder, [](const std::string& what) { std::puts(what.c_str()), std::fflush(stdout); });
+        SavedFiles kept;
+        if (!w.saves.empty())
+            game.saved_games = kept = ReadSavedFiles(w.saves);
+        game.Start();
+        std::u16string error;
+        if (!game.GoToMap(w.map, error))
+            return std::printf("no map: %s\n", PlainText(error).c_str()), 1;
+        ScriptMachine& m = game.Machine();
+        Scene::WaitingRipples ripples;
+        game.State().ripple = [&](ScriptObject& surface, Water& water) { ripples.Move(m, surface, water); };
+        std::ifstream shaders(w.folder / "GlobalShaderCache-Xbox360.bin", std::ios::binary);
+        const std::vector<uint8_t> general{ std::istreambuf_iterator<char>(shaders), {} };
+        Scene::SceneRenderer renderer(*window.device, m, game.State(), Scene::PictureFiles(w.folder), ReadGlobalShaders(general), [](const std::string& what) { std::printf("  not drawn: %s\n", what.c_str()), std::fflush(stdout); });
+        renderer.Ripples(ripples);
+
+        int pixel_width = 0, pixel_height = 0;
+        SDL_GetWindowSizeInPixels(window.window, &pixel_width, &pixel_height);
+        uint32_t width = 0, height = 0; // of the picture
+        Scene::View view;
+        Times times;
+        double before = Now();
+        for (int turn = 0; !by_itself || turn < w.turns; turn++)
+        {
+            for (SDL_Event event; SDL_PollEvent(&event);)
+            {
+                if (event.type == SDL_EVENT_QUIT)
+                    return 0;
+                if (event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT) && !event.key.repeat)
+                    SDL_SetWindowFullscreen(window.window, !(SDL_GetWindowFlags(window.window) & SDL_WINDOW_FULLSCREEN));
+                if (!by_itself && (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST))
+                    SDL_SetWindowRelativeMouseMode(window.window, event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+                if (input)
+                    input->Hear(event);
+            }
+            if (int x = 0, y = 0; SDL_GetWindowSizeInPixels(window.window, &x, &y) && x > 0 && y > 0 && (x != pixel_width || y != pixel_height))
+            {
+                pixel_width = x, pixel_height = y;
+                if (!window.device->Resize(uint32_t(x), uint32_t(y)))
+                    return std::puts("the window's new size cannot be used"), 1;
+            }
+            const double start = Now();
+            float seconds = 1.0f / 30;
+            if (by_itself)
+            {
+                Gamepad& pad = game.pads[0];
+                pad = {}, pad.there = !w.presses.empty() || !w.sticks.empty();
+                for (const auto& [from, button] : w.presses)
+                    if (turn >= from && turn < from + 3)
+                        pad.buttons |= uint16_t(button);
+                for (const auto& [from, to, at] : w.sticks)
+                {
+                    const auto whole = [](float part) { return int16_t(std::lround(std::clamp(part, -1.0f, 1.0f) * 32767)); };
+                    if (turn >= from && turn < to)
+                        pad.left = { whole(at[0]), whole(at[1]) }, pad.right = { whole(at[2]), whole(at[3]) };
+                }
+            }
+            else
+            {
+                seconds = std::clamp(float(start - before), 0.0005f, 0.1f); // after something that took long, the game does not jump
+                game.pads = input->Held(window.window, float(start - before));
+            }
+            before = start;
+            game.Turn(seconds);
+            if (!w.saves.empty() && !WriteSavedFiles(w.saves, game.saved_games, kept))
+                std::puts("a saved game could not be written"), std::fflush(stdout);
+            const double turned = Now();
+            if (const auto seen = Scene::ViewOfPlayer(m, game.State())) // otherwise from where it was
+                view = *seen;
+            // As large as the window lets a picture of this shape be
+            width = uint32_t(std::min(pixel_width, pixel_height * 16 / 9)), height = uint32_t(std::min(pixel_height, pixel_width * 9 / 16));
+            if (!renderer.Draw(view, width, height) || !renderer.DrawFilms())
+                return std::printf("not drawn in turn %d: %s\n", turn, renderer.Error().c_str()), 1;
+            if (by_itself && turn + 1 == w.turns)
+                break;
+            if (w.each > 0 && turn > 0 && turn % w.each == 0 && !w.picture.empty())
+                if (std::vector<uint8_t> now; !window.device->ReadTexture(*renderer.Picture(), now) || !WritePicture(w.picture + "." + std::to_string(turn), now, width, height))
+                    return std::puts("a picture cannot be written"), 1;
+            const double drawn = Now();
+            if (!window.device->EndFrame(renderer.Picture(), !by_itself && w.waits ? 1 : 0))
+                return std::puts("the picture could not be shown"), 1;
+            if (w.times)
+                times.Add(turned - start, drawn - turned);
+        }
+        std::vector<uint8_t> rgba;
+        if (!window.device->ReadTexture(*renderer.Picture(), rgba))
+            return std::puts("the picture cannot be read"), 1;
+        std::set<uint32_t> colors;
+        for (size_t i = 0; i < rgba.size(); i += 4)
+            colors.insert(uint32_t(rgba[i]) << 16 | uint32_t(rgba[i + 1]) << 8 | rgba[i + 2]);
+        std::printf("%d turns, %zu colors\n", w.turns, colors.size());
+        if (!w.picture.empty() && !WritePicture(w.picture, rgba, width, height))
+            return std::puts("the picture cannot be written"), 1;
+        return colors.size() < w.least_colors ? (std::puts("FAIL: too few colors"), 1) : 0;
+    }
+}
+
+int main(int count, char** given)
+{
+    const std::optional<Wishes> wishes = WishesOf(count, given);
+    if (!wishes)
+        return std::fputs("NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--bindings FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden]\n"
+                          "    [--turns N] [--press TURN:BUTTON] [--stick FROM:TO:X:Y:X:Y] [--picture FILE [--each N]] [--colors N] [--times] [--validation]\n", stderr), 1;
+    std::error_code error;
+    if (!std::filesystem::is_directory(wishes->folder, error))
+        return std::puts("no folder with packages"), 77;
+    try
+    {
+        return Play(*wishes);
+    }
+    catch (const NotWritten& e)
+    {
+        std::printf("NOT WRITTEN: %s\n", e.what());
+    }
+    catch (const std::exception& e)
+    {
+        std::printf("ERROR: %s\n", e.what());
+    }
+    return 1;
+}

@@ -40,7 +40,7 @@ namespace Native::Minds
     inline ScriptObject* Wanted(ScriptMachine& m, ScriptObject& resources, const char16_t* which)
     {
         ScriptObject& holder = Needed(m, resources, which);
-        return Field<ScriptObject*>(m, holder, Field<ScriptObject*>(m, holder, u"m_KeyOwner") ? u"m_Req" : u"m_Act");
+        return Field<ScriptObject*>(m, holder, Field<ScriptObject*>(m, holder, u"m_KeyOwner") ? u"m_Req" : +u"m_Act");
     }
     // Function 348, 82CE6D48: the last of its speeds is the one that counts
     inline float SpeedOf(ScriptMachine& m, ScriptObject& resources)

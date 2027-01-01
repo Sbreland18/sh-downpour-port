@@ -15,7 +15,7 @@ namespace Native
     {
         constexpr uint8_t kFalling = 2, kSolid = 10;
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         ScriptObject* ObjectAt(const ScriptArray& list, int32_t i) { return i >= 0 && i < list.count ? reinterpret_cast<ScriptObject**>(list.data)[i] : nullptr; }
         ScriptObject* CharacterMesh(ScriptMachine& m, ScriptObject* mesh) { return mesh && Is(m, *mesh, u"SHGame.SHAnimSkelMeshComponent") ? mesh : nullptr; }
 

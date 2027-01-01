@@ -20,7 +20,7 @@ namespace Native
             kRigidBody = 10,
         };
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
     }
 
     // Function 300 of an actor: 8268A130, and for the marks of the ways 82673D08, 82674070

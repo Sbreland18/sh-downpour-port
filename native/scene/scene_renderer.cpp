@@ -378,6 +378,45 @@ namespace Native::Scene
         return sorted;
     }
 
+    SceneRenderer::What SceneRenderer::WhatIs(const ObjectType& type)
+    {
+        const auto [known, added] = m_kinds.try_emplace(&type, What::Nothing);
+        if (added)
+        {
+            const ScriptProgram& all = m_machine.Program();
+            if (type.id == all.Find(u"Engine.SceneCaptureReflectComponent"))
+                known->second = What::Mirror;
+            else if (type.id == all.Find(u"Engine.SceneCapture2DComponent"))
+                known->second = What::Camera;
+            else
+                for (const auto& [cls, what] : { std::pair(u"SHGame.SHSpecialEffectsManager", What::LevelEffects), std::pair(u"Engine.ParticleSystemComponent", What::Particles),
+                         std::pair(u"Engine.LensFlareComponent", What::Flare), std::pair(u"Engine.TerrainComponent", What::Ground), std::pair(u"Engine.FluidSurfaceComponent", What::Water),
+                         std::pair(u"Engine.SkeletalMeshComponent", What::Skin), std::pair(u"Engine.StaticMeshComponent", What::Mesh) })
+                    if (known->second == What::Nothing && all.IsA(type.id, all.Find(cls)))
+                        known->second = what;
+        }
+        return known->second;
+    }
+
+    void SceneRenderer::Look()
+    {
+        m_there.clear();
+        const ObjectType* last = nullptr;
+        What what = What::Nothing;
+        for (const std::deque<ScriptObject>* const some : { &m_machine.World().Objects(), &m_machine.World().Made() })
+        {
+            for (const ScriptObject& one : *some)
+            {
+                if (!one.type || !one.data)
+                    continue;
+                if (one.type != last)
+                    what = WhatIs(*one.type), last = one.type;
+                if (what != What::Nothing)
+                    m_there.push_back({ const_cast<ScriptObject*>(&one), what });
+            }
+        }
+    }
+
     bool SceneRenderer::IsSeen(ScriptObject& c)
     {
         ScriptMachine& m = m_machine;
@@ -453,10 +492,11 @@ namespace Native::Scene
                 Rhi::TextureDesc desc;
                 desc.width = uint32_t(std::max(1, Field<int32_t>(m_machine, *picture, u"SizeX"))), desc.height = uint32_t(std::max(1, Field<int32_t>(m_machine, *picture, u"SizeY")));
                 desc.format = Rhi::Format::R8G8B8A8_UNORM, desc.render_target = true, desc.name = "Picture that films are painted on";
+                const Color empty = Field<Color>(m_machine, *picture, u"ClearColor");
                 loaded.painted = true, loaded.texture = m_device.CreateTexture(desc);
                 if (!loaded.texture)
                     throw FormatError("no memory for it");
-                m_device.ClearTexture(*loaded.texture, Field<Color>(m_machine, *picture, u"ClearColor").data());
+                m_device.ClearTexture(*loaded.texture, empty.data());
                 // 82499748: what it holds has the screen's gamma, if nothing else is said
                 float gamma = Field<float>(m_machine, *picture, u"TargetGamma");
                 if (!(gamma > 0.001))
@@ -1634,7 +1674,7 @@ namespace Native::Scene
         if (std::ranges::none_of(clear, [](const Piece& piece) { return piece.material->darkens; }))
             return true;
         const uint32_t width = m_canvas.color->Width() / 4, height = m_canvas.color->Height() / 4;
-        Rhi::Texture *const left = m_steps.Between("Light that is left", width, height, Rhi::Format::R8G8B8A8_UNORM),
+        Rhi::Texture *const left = m_steps.Between("Light that is left", width, height, Rhi::Format::R8G8B8A8_UNORM, 1),
                      *const other = m_steps.Between("Light that is left, blurred along lines", width, height, Rhi::Format::R8G8B8A8_UNORM);
         if (!left || !other)
             return m_error = "no memory for the light that is left", false;
@@ -1704,6 +1744,7 @@ namespace Native::Scene
         {
             Rhi::TextureDesc desc;
             desc.width = width, desc.height = height, desc.render_target = true, desc.format = kBeside, desc.name = "Light that arrives";
+            std::ranges::fill(desc.clear_color, 1.0f);
             if (m_canvas.reaching = m_device.CreateTexture(desc); !m_canvas.reaching)
                 return m_error = "no memory for the light that arrives", false;
         }
@@ -1895,7 +1936,8 @@ namespace Native::Scene
         }
         m_films->OnPictures(painted, under);
         m_falling.Begin();
-        const Seeing from = Look(view, float(height) / float(width));
+        const Seeing from = Scene::Look(view, float(height) / float(width));
+        Look();
         if (!Captures(view, from) || !Scene_(view, from, { true, true, true, true }))
             return false;
         const Finish last = finish ? *finish : FinishOf(m, [this](const std::string& what) { Trouble(what); });
@@ -1925,12 +1967,9 @@ namespace Native::Scene
     {
         ScriptMachine& m = m_machine;
         std::vector<ScriptObject*> all;
-        const DefinitionId reflects = m.Program().Find(u"Engine.SceneCaptureReflectComponent"), looks = m.Program().Find(u"Engine.SceneCapture2DComponent");
-        for (const std::deque<ScriptObject>* const some : { &m.World().Objects(), &m.World().Made() })
-            for (const ScriptObject& one : *some)
-                if (ScriptObject& c = const_cast<ScriptObject&>(one); c.type && c.data && (c.type->id == reflects || c.type->id == looks))
-                    if (Field<bool>(m, c, u"bAttached") && Field<bool>(m, c, u"bEnabled"))
-                        all.push_back(&c);
+        for (const auto& [c, what] : m_there)
+            if ((what == What::Mirror || what == What::Camera) && Field<bool>(m, *c, u"bAttached") && Field<bool>(m, *c, u"bEnabled"))
+                all.push_back(c);
         const float now = all.empty() ? 0 : Field<float>(m, *Steps::WorldInfo(m_state), u"TimeSeconds");
         for (ScriptObject* const capture : all)
         {
@@ -1942,7 +1981,7 @@ namespace Native::Scene
             const Shown shown = ShownIn(m, *capture);
             if (shown.effects)
                 Trouble(PlainText(capture->path) + ": effects on a picture that is in the scene");
-            const bool mirror = capture->type->id == reflects;
+            const bool mirror = WhatIs(*capture->type) == What::Mirror;
             const Seeing its = mirror ? InMirror(from, FlatOf(m, *capture)) : ThroughCamera(m, *capture);
             View other = view;
             other.eye = its.eye, other.farthest = Field<float>(m, *capture, u"MaxViewDistanceOverride");
@@ -1982,26 +2021,26 @@ namespace Native::Scene
         std::vector<Piece> solid, clear;
         std::vector<ScriptObject*> flares;
         const bool main = shown.effects; // the picture of the player, and not one that is in the scene
-        const auto look = [&](ScriptObject& c) {
-            if (Is(m, c, u"SHGame.SHSpecialEffectsManager"))
+        const auto look = [&](ScriptObject& c, What what) {
+            if (what == What::LevelEffects)
             {
                 const ScriptArray& all = Field<ScriptArray>(m, c, u"GlobalParameterValues");
                 for (int32_t i = 0; i < all.count && i < 3; i++)
                     m_of_level[size_t(i)] = InList(m, c, u"GlobalParameterValues", all, i).Get<Color>(u"Data");
             }
-            if (Is(m, c, u"Engine.ParticleSystemComponent"))
+            if (what == What::Particles)
             {
                 if (IsSeen(c) && IsInView(c, view))
                     Remember(c), Particles_(c, view, falling, solid, clear);
                 return;
             }
-            if (Is(m, c, u"Engine.LensFlareComponent"))
+            if (what == What::Flare)
             {
                 if (IsSeen(c) && IsInView(c, view))
                     Remember(c), flares.push_back(&c), Flare_(c, view, view_projection, clear);
                 return;
             }
-            if (Is(m, c, u"Engine.TerrainComponent"))
+            if (what == What::Ground)
             {
                 const Land* const land = IsSeen(c) ? LandOf(c) : nullptr;
                 if (!land)
@@ -2016,7 +2055,7 @@ namespace Native::Scene
                 solid.push_back(piece);
                 return;
             }
-            if (Is(m, c, u"Engine.FluidSurfaceComponent")) // 828FAD28
+            if (what == What::Water) // 828FAD28
             {
                 if (main && m_waiting && !m_ripples.Draw(c, m_waiting->Take(c), m_error))
                     Trouble(m_error);
@@ -2046,8 +2085,8 @@ namespace Native::Scene
                 }
                 return;
             }
-            const bool with_bones = Is(m, c, u"Engine.SkeletalMeshComponent");
-            if ((!with_bones && !Is(m, c, u"Engine.StaticMeshComponent")) || (with_bones && Field<int32_t>(m, c, u"bHideSkin")) || !IsSeen(c))
+            const bool with_bones = what == What::Skin;
+            if ((!with_bones && what != What::Mesh) || (with_bones && Field<int32_t>(m, c, u"bHideSkin")) || !IsSeen(c))
                 return;
             ScriptObject* const object = m.Use(Field<ScriptObject*>(m, c, with_bones ? u"SkeletalMesh" : u"StaticMesh"));
             const Mesh* const mesh = object ? MeshOf(*object, with_bones) : nullptr;
@@ -2079,17 +2118,8 @@ namespace Native::Scene
                 }
             }
         };
-        std::vector<ScriptObject*> there;
-        for (const std::deque<ScriptObject>* const all : { &m.World().Objects(), &m.World().Made() })
-        {
-            for (const ScriptObject& c : *all)
-            {
-                if (c.type && c.data)
-                    there.push_back(const_cast<ScriptObject*>(&c));
-            }
-        }
-        for (ScriptObject* const c : there) // this can bring new objects, which is why the list is made first
-            look(*c);
+        for (const auto& [c, what] : m_there) // this can bring new objects, which wait for the next picture
+            look(*c, what);
         std::ranges::stable_sort(clear, [](const Piece& a, const Piece& b) { return a.in_front != b.in_front ? b.in_front : a.later != b.later ? a.later < b.later : a.distance > b.distance; });
 
         m_device.PushMarker("Scene");

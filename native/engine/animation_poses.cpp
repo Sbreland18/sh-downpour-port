@@ -21,7 +21,7 @@ namespace Native
         using Bones = std::vector<uint8_t>;
         constexpr float kSome = 0x1.4f8b58p-17f; // 0.00001: a weight below it does not count
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         ScriptObject& MeshOf(ScriptMachine& m, ScriptObject& node)
         {
             ScriptObject* c = Field<ScriptObject*>(m, node, u"SkelComponent");

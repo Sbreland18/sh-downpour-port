@@ -20,7 +20,7 @@ namespace Native
         // 8279C188: how one of the two sees the joint, without its place
         Matrix Axes(ScriptMachine& m, ScriptObject& setup, bool second)
         {
-            const Vector &x = Field<Vector>(m, setup, second ? u"PriAxis2" : u"PriAxis1"), &y = Field<Vector>(m, setup, second ? u"SecAxis2" : u"SecAxis1"), z = Cross(x, y);
+            const Vector &x = Field<Vector>(m, setup, second ? u"PriAxis2" : +u"PriAxis1"), &y = Field<Vector>(m, setup, second ? u"SecAxis2" : +u"SecAxis1"), z = Cross(x, y);
             Matrix r;
             r.m[0][0] = x.x, r.m[0][1] = x.y, r.m[0][2] = x.z;
             r.m[1][0] = y.x, r.m[1][1] = y.y, r.m[1][2] = y.z;

@@ -94,7 +94,7 @@ namespace Native
         {
             for (const int32_t which : { kFar, kNear })
             {
-                ScriptObject* const texture = Field<ScriptObject*>(m, op, which == kFar ? u"RenderTargetLores" : u"RenderTargetHires");
+                ScriptObject* const texture = Field<ScriptObject*>(m, op, which == kFar ? u"RenderTargetLores" : +u"RenderTargetHires");
                 ScriptObject* const cls = Field<ScriptObject*>(m, op, u"MoviePlayerClass");
                 ScriptObject* const player = cls ? As(m, m.MakeObject(cls->stored, &op, m.NameOf(&op) + u"_" + m.NameOf(texture), nullptr, kOfOneRun, nullptr, true), u"GFxUI.GFxMovie") : nullptr;
                 if (!player)

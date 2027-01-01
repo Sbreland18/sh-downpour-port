@@ -67,7 +67,7 @@ namespace Native
                 {
                     ScriptObject& service = *At(all, i);
                     if (Is(m, service, u"SHGameAI.SHAIServiceInput")) // 82CE1D80
-                        return Append(m, service, Is(m, request, u"SHGame.SHAIServiceRequestInput") ? u"m_InputRequests" : u"m_OtherRequests", &request);
+                        return Append(m, service, Is(m, request, u"SHGame.SHAIServiceRequestInput") ? u"m_InputRequests" : +u"m_OtherRequests", &request);
                     if (Is(m, service, u"SHGameAI.SHAIServiceMemoryBase")) // 82CF5C20
                         return Append(m, service, u"m_NewRequests", &request);
                     if (Is(m, service, u"SHGameAI.SHAIServiceState")) // 82D11258
@@ -215,7 +215,7 @@ namespace Native
             if (is(u"SHGameAI.ScriptControl_SetFriend") || is(u"SHGameAI.ScriptControl_SetLeader")) // 82CDCE48, 82CDD288
             {
                 const bool leader = is(u"SHGameAI.ScriptControl_SetLeader");
-                ScriptObject* other = Field<ScriptObject*>(m, op, leader ? u"m_Leader" : u"m_Friend");
+                ScriptObject* other = Field<ScriptObject*>(m, op, leader ? u"m_Leader" : +u"m_Friend");
                 ScriptObject* agent = PersonOf(m, other) ? AgentOfPerson(m, state, PersonOf(m, other)) : nullptr;
                 if (!PersonOf(m, other))
                     return nullptr;

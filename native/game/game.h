@@ -30,6 +30,7 @@ namespace Native
         bool GoToMap(const std::u16string& address, std::u16string& error); // an empty one: the first
         void Turn(float seconds);
         std::map<std::u16string, std::vector<std::byte>> saved_games; // by name; who owns the game keeps them for the next time
+        static constexpr const char16_t* kSettings = u"player's settings"; // among them, what the player chose; no saved game has such a name
         std::array<Gamepad, Gamepads::kCount> pads{}; // what the players hold during the next turn
 
         ScriptMachine& Machine() { return m_machine; }
@@ -43,6 +44,8 @@ namespace Native
         };
         std::optional<uint32_t> Add(const std::u16string& name); // which one of the program's packages it is
         bool LoadPackage(const std::u16string& name); // whether it is in memory then
+        void StoreSettings(ScriptObject& settings);
+        void LoadSettings(ScriptObject& settings);
         bool LoadNext();                              // the next one that something waits for
         void Read(const std::vector<uint32_t>& packages); // all objects that they have
 

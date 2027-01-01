@@ -58,12 +58,10 @@ namespace Native
         };
     }
 
-    uint32_t NameTable::Index(const std::u16string& text)
+    uint32_t NameTable::Add(std::u16string_view text)
     {
-        const auto [it, added] = m_index.try_emplace(Folded(text), uint32_t(m_texts.size()));
-        if (added)
-            m_texts.push_back(text);
-        return it->second;
+        m_texts.emplace_back(text);
+        return m_index.emplace(std::u16string(text), uint32_t(m_texts.size() - 1)).first->second;
     }
 
     std::u16string NameTable::Text(ScriptName name) const

@@ -34,6 +34,7 @@ namespace Native::Scene
         {
             Rhi::TextureDesc desc;
             desc.width = desc.height = step.points, desc.render_target = true, desc.format = kHeights, desc.name = "Ripples";
+            std::ranges::copy(kLevel, desc.clear_color);
             for (std::unique_ptr<Rhi::Texture>& one : surface.heights)
                 one = m_device.CreateTexture(desc);
             desc.format = kSteepness, desc.name = "How steep ripples are";

@@ -68,7 +68,7 @@ namespace Native
                 if (std::ranges::find(nodes, &node) == nodes.end())
                     nodes.push_back(&node);
                 const bool ambient = Is(m, node, u"Engine.SoundNodeAmbient");
-                const ScriptArray& below = Field<ScriptArray>(m, node, ambient ? u"SoundSlots" : u"ChildNodes");
+                const ScriptArray& below = Field<ScriptArray>(m, node, ambient ? u"SoundSlots" : +u"ChildNodes");
                 int32_t most = Is(m, node, u"Engine.SoundNodeWave") ? 0 : 1; // function 316
                 for (const char16_t* many : { u"Engine.SoundNodeAmbient", u"Engine.SoundNodeConcatenator", u"Engine.SoundNodeDistanceCrossFade", u"Engine.SoundNodeMature", u"Engine.SoundNodeMixer", u"Engine.SoundNodeRandom" })
                     if (Is(m, node, many))

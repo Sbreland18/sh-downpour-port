@@ -19,7 +19,7 @@ namespace Native
 {
     namespace
     {
-        bool Is(ScriptMachine& m, const ScriptObject& o, const char16_t* cls)
+        bool Is(ScriptMachine& m, const ScriptObject& o, const KnownWord& cls)
         {
             const DefinitionId id = m.Program().Find(cls);
             return id && m.Use(const_cast<ScriptObject*>(&o))->type && m.Program().IsA(o.type->id, id);

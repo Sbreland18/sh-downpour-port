@@ -16,7 +16,7 @@ namespace Native
     {
         constexpr uint32_t kGround = 0x209F; // what stops a person's feet and hands
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         ScriptObject* As(ScriptMachine& m, ScriptObject* o, const char16_t* cls) { return o && Is(m, *o, cls) ? o : nullptr; }
         Vector Row(const Matrix& a, size_t i) { return { a.m[i][0], a.m[i][1], a.m[i][2] }; }
 

@@ -79,7 +79,7 @@ namespace Native::Persons
                 const ScriptArray& others = Field<ScriptArray>(m, state, u"OtherMeshes");
                 for (int32_t i = 0; i < others.count; i++)
                     meshes.push_back(At(others, i));
-                const ScriptName link = Named(m, Field<int32_t>(m, state, u"ActiveLinkId") ? u"ProgressRate2" : u"ProgressRate1");
+                const ScriptName link = Named(m, Field<int32_t>(m, state, u"ActiveLinkId") ? u"ProgressRate2" : +u"ProgressRate1");
                 for (ScriptObject* one : meshes)
                     if (ScriptObject* tree = one ? AnyBranchNamed(m, *one, Named(m, u"ActionPoint")) : nullptr)
                         SetRate(m, *tree, ChildNamed(m, *tree, link, false), 1.0f);

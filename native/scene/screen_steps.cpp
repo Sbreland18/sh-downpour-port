@@ -97,13 +97,14 @@ namespace Native::Scene
         m_device.Draw(3);
     }
 
-    Rhi::Texture* ScreenSteps::Between(const char* name, uint32_t width, uint32_t height, Rhi::Format format)
+    Rhi::Texture* ScreenSteps::Between(const char* name, uint32_t width, uint32_t height, Rhi::Format format, float empty)
     {
         std::unique_ptr<Rhi::Texture>& one = m_between[name];
         if (!one || one->Width() != width || one->Height() != height)
         {
             Rhi::TextureDesc desc;
             desc.width = width, desc.height = height, desc.render_target = true, desc.format = format, desc.name = name;
+            std::ranges::fill(desc.clear_color, empty);
             one = m_device.CreateTexture(desc);
         }
         return one.get();

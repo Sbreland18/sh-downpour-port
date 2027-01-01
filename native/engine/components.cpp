@@ -36,7 +36,7 @@ namespace Native
     {
         constexpr float kSmall = 0x1.5798eep-27f;
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         bool IsExactly(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Use(&o)->type->id == m.Program().Find(cls); }
         ScriptObject*& OwnerOf(ScriptMachine& m, ScriptObject& c) { return Field<ScriptObject*>(m, c, u"Owner"); }
         bool Gone(ScriptMachine& m, ScriptObject& actor) { return Field<bool>(m, actor, u"bDeleteMe") || actor.pending_kill || actor.is_template; }

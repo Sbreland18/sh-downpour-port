@@ -18,7 +18,7 @@ namespace Native
 {
     namespace
     {
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         bool Leaving(ScriptMachine& m, ScriptObject& actor) { return Field<bool>(m, actor, u"bDeleteMe") || actor.pending_kill; }
 
         // 82C69110: a sound whose pitch slides from one value to another between two moments

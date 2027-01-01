@@ -20,7 +20,7 @@ namespace Native
         constexpr uint8_t kTurnsActor = 1; // of RootMotionRotationMode
         constexpr double kLittle = 1e-8;
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         bool Goes(const Vector& v) { return double(MulAdd(v.x, v.x, MulAdd(v.y, v.y, v.z * v.z))) > kLittle; }
 
         // The way that a curve of the person says is the place of the root bone.

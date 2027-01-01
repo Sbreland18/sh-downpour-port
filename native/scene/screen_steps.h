@@ -38,7 +38,7 @@ namespace Native::Scene
         ScreenStep Shaders(const std::string& corners, const std::string& pixels, std::string& error);
 
         // A picture that such steps hand on to each other: the same as long as its size is the same. Null if there is no memory
-        Rhi::Texture* Between(const char* name, uint32_t width, uint32_t height, Rhi::Format format);
+        Rhi::Texture* Between(const char* name, uint32_t width, uint32_t height, Rhi::Format format, float empty = 0); // `empty`: what it is cleared to
 
         // Along the lines, then down the columns: 82837CA8, 82838168. `other` is like `picture`, and only what is `inside` counts
         bool Blur(Rhi::Texture& picture, Rhi::Texture& other, Rhi::Format format, const std::vector<BlurTap>& taps, const Color& inside, std::string& error);

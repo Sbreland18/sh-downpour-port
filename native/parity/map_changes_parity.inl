@@ -79,7 +79,7 @@
                                     if (Pick(3))
                                         As<int32_t>(put(*one, u"m_RefCount")) = int32_t(Pick(2));
                                     else
-                                        As<ScriptObject*>(put(*one, list[2] == u'A' ? u"m_PawnMesh" : u"m_WpnModel")) = nullptr;
+                                        As<ScriptObject*>(put(*one, list[2] == u'A' ? u"m_PawnMesh" : +u"m_WpnModel")) = nullptr;
                                 }
                         }
                     if (kind == kEnters || kind == kChapter)

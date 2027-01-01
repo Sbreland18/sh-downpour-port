@@ -74,8 +74,9 @@ namespace Native::Scene
     Fog FogOf(ScriptMachine& m, const Vector& eye)
     {
         std::vector<Fog::Layer> layers;
+        Steps::OfKind is_fog(m, u"Engine.HeightFogComponent");
         const auto look = [&](ScriptObject& c) {
-            if (!c.type || !c.data || !Steps::Is(m, c, u"Engine.HeightFogComponent") || !Field<bool>(m, c, u"bAttached") || !Field<bool>(m, c, u"bEnabled"))
+            if (!is_fog(c.type) || !c.data || !Field<bool>(m, c, u"bAttached") || !Field<bool>(m, c, u"bEnabled"))
                 return;
             Fog::Layer& one = layers.emplace_back();
             one.height = Field<float>(m, c, u"Height"), one.density = Field<float>(m, c, u"Density"), one.end = Field<float>(m, c, u"ExtinctionDistance");

@@ -126,9 +126,10 @@ namespace Native::Scene
     {
         Finish how;
         bool mixed = false;
+        Steps::OfKind is_player(m, u"Engine.LocalPlayer");
         const auto look = [&](const ScriptObject& each) {
             ScriptObject& player = const_cast<ScriptObject&>(each);
-            if (!player.type || !player.data || player.path.find(u"Default__") != player.path.npos || !Is(m, player, u"Engine.LocalPlayer"))
+            if (!is_player(player.type) || !player.data || player.path.find(u"Default__") != player.path.npos)
                 return false;
             if (ScriptObject* const chain = m.Use(Field<ScriptObject*>(m, player, u"PlayerPostProcess")))
             {

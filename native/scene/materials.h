@@ -79,10 +79,12 @@ namespace Native::Scene
         void FindShaders(Material& material, const MaterialChoices& choices);
         template <typename T>
         const T* Given(const Material& material, const char16_t* list, const std::u16string& name) const;
+        bool HasOwn(const ObjectType* type) const; // whether that class is a material with values of its own
 
         ScriptMachine& m_machine;
         uint32_t m_packages = 0; // that many have been looked at
         std::deque<ShaderCache> m_caches;
+        mutable std::unordered_map<const ObjectType*, bool> m_instances;
         std::unordered_map<const ScriptObject*, Material> m_materials;
         std::map<std::pair<const ScriptObject*, uint64_t>, Material> m_grounds;
     };

@@ -24,7 +24,7 @@ namespace Native
 {
     namespace
     {
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
 
         ScriptObject* World(EngineState& state) { return state.levels.empty() || state.levels[0].actors.empty() ? nullptr : state.levels[0].actors[0]; }
 
