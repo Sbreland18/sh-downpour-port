@@ -4,6 +4,7 @@
 
 #include "byte_reader.h"
 #include "scalar_math.h"
+#include "text.h"
 
 #include <algorithm>
 #include <bit>
@@ -192,6 +193,16 @@ namespace Native
         for (ScriptObject* const actor : level.actors) // 826018A0
             if (m.Use(actor) && !Field<bool>(m, *actor, u"bDeleteMe") && !Field<bool>(m, *actor, u"bStatic") && !Field<bool>(m, *actor, u"bTickIsDisabled"))
                 level.with_tick.push_back(actor);
+        return level;
+    }
+
+    Level ReadLevel(ScriptMachine& m, EngineState& state, ScriptObject& object)
+    {
+        constexpr uint32_t kOwnLight = 0x01000000;
+        Level level = ReadLevel(m, object);
+        const std::u16string package = Folded(object.path.substr(0, object.path.find(u'.')));
+        if ((m.Program().PackageAt(object.stored.package).Flags() & kOwnLight) && std::ranges::find(state.own_light, package) == state.own_light.end())
+            state.own_light.push_back(package);
         return level;
     }
 }

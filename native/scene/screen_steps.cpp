@@ -50,7 +50,7 @@ namespace Native::Scene
         return step;
     }
 
-    void ScreenSteps::Draw(ScreenStep& step, std::initializer_list<std::pair<const char*, Rhi::Texture*>> from, Rhi::Texture& to, Constants& corner_values, Constants& values, bool soft)
+    void ScreenSteps::Draw(ScreenStep& step, std::initializer_list<std::pair<const char*, Rhi::Texture*>> from, Rhi::Texture& to, Constants& corner_values, Constants& values, bool soft, const Rhi::Rect* within)
     {
         values.values[kPixelColorScale] = { 1, 1, 1, 1 };
         for (const auto& [to_fill, code] : { std::pair(&corner_values, &step.pair->corner_code), std::pair(&values, &step.pair->pixel_code) })
@@ -77,7 +77,10 @@ namespace Native::Scene
         }
         m_device.SetRenderTarget(to);
         m_device.SetViewport(0, 0, float(to.Width()), float(to.Height()));
-        m_device.SetScissor(0, 0, int32_t(to.Width()), int32_t(to.Height()));
+        if (within)
+            m_device.SetScissor(within->left, within->top, within->right, within->bottom);
+        else
+            m_device.SetScissor(0, 0, int32_t(to.Width()), int32_t(to.Height()));
         m_device.SetPipeline(*step.pipeline);
         m_device.SetConstants(Rhi::ConstantBlock::Vertex, corner_values.values.data(), sizeof(corner_values.values));
         m_device.SetConstants(Rhi::ConstantBlock::Pixel, values.values.data(), sizeof(values.values));

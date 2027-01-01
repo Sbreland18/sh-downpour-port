@@ -30,7 +30,7 @@ namespace Native::Scene
         // One draws always into pictures of one format and mixes in one way. Null, and `error`, if there is none
         ScreenStep* Of(const std::string& corners, const std::string& pixels, std::string& error, Rhi::Format format = Rhi::Format::R8G8B8A8_UNORM, Mix mix = Mix::Replace);
         // `from`: the pictures by the names that the shader has for them. They are looked at between their dots only if `soft`
-        void Draw(ScreenStep& step, std::initializer_list<std::pair<const char*, Rhi::Texture*>> from, Rhi::Texture& to, Constants& corner_values, Constants& values, bool soft = true);
+        void Draw(ScreenStep& step, std::initializer_list<std::pair<const char*, Rhi::Texture*>> from, Rhi::Texture& to, Constants& corner_values, Constants& values, bool soft = true, const Rhi::Rect* within = nullptr);
 
         // Two of the shaders for something else than a whole picture: without a pipeline
         ScreenStep Shaders(const std::string& corners, const std::string& pixels, std::string& error);

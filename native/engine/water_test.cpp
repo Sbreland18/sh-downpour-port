@@ -4,6 +4,8 @@
 #include "mind_world.h"
 #include "water.h"
 
+#include "../scene/ripple_steps.h"
+
 #include <cmath>
 #include <numeric>
 
@@ -126,6 +128,32 @@ namespace
             Expect(Refused([&] { Tick(); }, "fine ripples"), "the graphics card works them out, which is not written, and says so");
         }
 
+        // What the graphics card is told to do for the fine ripples. The comparison with the original is native/parity/fine_ripples_parity.inl
+        void Steps()
+        {
+            using Scene::RippleStep;
+            for (const auto& [name, value] : { std::pair(u"DetailUpdateRate", 20.0f), { u"DetailDamping", 3.0f }, { u"DetailTravelSpeed", 0.5f }, { u"DetailTransfer", 0.5f }, { u"DetailHeightScale", 2.0f } })
+                Real(*surface, name) = value;
+            Yes(*surface, u"EnableDetail") = true, Yes(*surface, u"EnableSimulation") = false;
+            MakeWater(machine, state, *surface, false);
+            Scene::WaitingRipples waiting;
+            state.ripple = [&](ScriptObject& component, Water& water) { waiting.Move(machine, component, water); };
+            Expect(waiting.Take(*surface).empty(), "nothing is to be done for water that nobody has heard of");
+            // A turn works with the strokes and the time of the turn before it.
+            const auto later = [&](float seconds) { return Tick(seconds), waiting.Take(*surface), Tick(0), waiting.Take(*surface); };
+            Way(*eyes, u"LastViewLocation") = { 1010, 0, 200 }, Strike({ 1010, 0, 100 }, 1, 5);
+            const std::vector<RippleStep> early = later(0.01f);
+            Expect(early.size() == 1 && early[0].kind == RippleStep::Push && std::fabs(early[0].place[0] - 0.5f) < 0.01f && early[0].radius == 0.05f && early[0].within[2] > 20 && Now().ripples_begun, "a stroke is felt at once, even when there is no time for it to spread");
+            Strike({ 1010, 0, 100 }, 1, 5), Strike({ 1012, 0, 100 }, 1, 5, false), Strike({ 1010, 44.9f, 100 }, 1, 5);
+            const std::vector<RippleStep> steps = later(0.11f);
+            std::vector<int> kinds;
+            for (const RippleStep& step : steps)
+                kinds.push_back(step.kind);
+            Expect(kinds == std::vector<int>{ 0, 0, 0, 1, 0, 1, 2 }, "strokes come first, what goes on comes before each step, and in the end it is seen how steep they are");
+            Expect(kinds.size() == 7 && steps[3].from == steps[0].into && steps[5].from == steps[3].into && steps[5].older == steps[3].from && steps[6].from == steps[5].into && std::fabs(steps[3].keeps - 0.9f) < 1e-6f && steps[6].scale == 2 && std::fabs(steps[1].within[1] + steps[1].within[3] - 255) < 0.01f, "each picture comes from the two before it");
+            Expect(later(5).size() == 17 && waiting.Take(*surface).empty(), "no more than sixteen steps at once, and each is done once");
+        }
+
         void Calls()
         {
             In(*surface, u"Owner") = nullptr, MakeWater(machine, state, *surface, true);
@@ -137,7 +165,7 @@ namespace
 int main()
 {
     int failures = 0;
-    for (void (Test::*const part)() : { &Test::Making, &Test::Spreading, &Test::Following, &Test::Trying, &Test::Fine, &Test::Calls })
+    for (void (Test::*const part)() : { &Test::Making, &Test::Spreading, &Test::Following, &Test::Trying, &Test::Fine, &Test::Steps, &Test::Calls })
         try
         {
             Test t; // each begins anew

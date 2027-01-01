@@ -17,6 +17,8 @@ namespace Native
 
     bool IsStill(ScriptMachine& m, ScriptObject& light);  // 823F9D48: it never changes at all
     bool IsStored(ScriptMachine& m, ScriptObject& light); // 823F9C80: what it does to things that don't move is stored with these
+    // Whether the picture knows it at all. All that some lights do is stored with the walls. 82824E48
+    bool IsInPicture(ScriptMachine& m, ScriptObject& light);
 
     void Widen(Box& box, float& radius, const Box& more, float its); // 823D44C8: so that both hold something else, too
     bool SharesChannels(ScriptMachine& m, ScriptObject& light, ScriptObject& component); // whether they take part in the same light. A part of 823F9948

@@ -2370,6 +2370,7 @@ functions = [
     "823EB710", # a list with free places
     "82828F08",
     "823F9948", # AffectsPrimitive
+    "82824E48", # whether the picture knows a light at all
     "823F9D48", # whether it never changes
     "823F9C80", # whether what it does is stored
     "823F9B18", # AffectsLevel
@@ -5204,15 +5205,47 @@ functions = [
 ]
 
 [[subsystem]]
+name = "The fine ripples of water"
+state = "verified"
+# What the graphics card is told to do, with every value, picture and rectangle, compared with the original (fine ripples in native/parity)
+files = ["scene/ripple_steps.cpp", "scene/fine_ripples.cpp"]
+test = "native_water"
+functions = [
+    "828F67C0", # a turn of them
+    "828F66A8", # the next of the three pictures
+    "828F5FC0", # into which one
+    "828F6458", # they begin without ripples
+    "828F7250", # somebody pushes
+    "828F6FE0",
+    "828F7EA0", # they spread
+    "828F7A18",
+    "828F8560", # how steep they are
+    "828F8340",
+]
+
+[[subsystem]]
 name = "How water gets into the picture"
 state = "written"
 # Seen in pictures; not compared with the original yet
 files = ["scene/drawn_water.cpp", "scene/scene_renderer.cpp"]
 test = "native_scene"
 functions = [
+    "826175C8", # a material over the picture
+    "82617158",
+    "82617258",
+    "8249A8A0",
+    "8249A990",
+    "8249AAA0",
+    "8249ADA8",
+    "82861BE8", # lights on see-through things; the one-pass mode is not written
+    "82861670",
+    "82428308", # materials that mix themselves with what is behind them
     "828FA488", # a flat sheet
     "828EE200", # the triangles
     "828F9920", # what the shaders hear
+    "828F9F78", # where the fine ripples are
+    "828FA0F0",
+    "82861568", # what is behind things that look at it
     "828FAD28",
 ]
 

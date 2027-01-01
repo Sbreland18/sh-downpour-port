@@ -16,6 +16,7 @@
 #include "drawn_beams.h"
 #include "drawn_ground.h"
 #include "drawn_water.h"
+#include "ripple_steps.h"
 #include "drawn_particles.h"
 #include "thrown_shadow.h"
 #include "vfs.h"
@@ -171,6 +172,7 @@ extern "C" void __imp__sub_82A08F20(PPCContext& ctx, uint8_t* base); // and goes
 extern "C" void __imp__sub_82FFDAE8(PPCContext& ctx, uint8_t* base); // the clock of the computer
 extern "C" void __imp__sub_82759900(PPCContext& ctx, uint8_t* base); // adds a force to a body
 extern "C" void __imp__sub_82770728(PPCContext& ctx, uint8_t* base); // the same, unless it sleeps
+#include "drawing_calls.inl"
 
 namespace
 {
@@ -1092,10 +1094,14 @@ namespace
                 RunDrawnGround(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "water drawn") && mine())
                 RunDrawnWater(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "fine ripples") && mine())
+                RunFineRipples(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "loaded") && mine())
                 RunLoaded(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "menu-water") && mine())
                 RunMenuWater(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "lamps") && mine())
+                RunLampsInPicture(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "police") && mine())
                 RunPoliceCars(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "level-files") && mine())
@@ -3178,6 +3184,7 @@ namespace
                 w.waves = whole(284) != 0, w.ripples = whole(288) != 0, w.begun = whole(352) != 0, w.seen = whole(360) != 0;
                 w.wanted = { whole(292), whole(296) }, w.begins = { Native::Water::Place{ whole(300), whole(304) }, { whole(308), whole(312) } };
                 w.unrest = real(356), w.sums = { real(376), real(372) }, w.struck = whole(380) != 0, w.turn = whole(3644), w.seconds = real(516);
+                w.ripples_begun = whole(3424 + 208) != 0;
                 w.ripples_near = { real(3424 + 32), real(3424 + 36) }, w.ripple_points = whole(3424 + 24), w.ripples_size = real(3424 + 28);
                 const uint32_t shown = 3424 + 44 + 12 * Read32(at + 3424 + 20);
                 w.ripples_at = { real(shown), real(shown + 4) };
@@ -7161,8 +7168,10 @@ namespace
 #include "drawn_particles_parity.inl"
 #include "drawn_ground_parity.inl"
 #include "drawn_water_parity.inl"
+#include "fine_ripples_parity.inl"
 #include "loaded_parity.inl"
 #include "menu_water_parity.inl"
+#include "lamps_parity.inl"
 #include "police_parity.inl"
 #include "streaming_parity.inl"
 #include "level_files_parity.inl"

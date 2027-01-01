@@ -254,7 +254,7 @@ namespace Native
         std::optional<float> gamma; // of the screen, once the player has changed it. Client + 68
         std::vector<Level> levels; // the first is the persistent one
         // 828F67C0: the fine ripples of a surface in one frame, which only the picture shows; the water has what pushed them, and for how long
-        std::function<void(ScriptObject& surface, const Water& water)> ripple;
+        std::function<void(ScriptObject& surface, Water& water)> ripple;
         std::vector<Level> hidden_levels; // those that are loaded, but not in the world
         struct
         {

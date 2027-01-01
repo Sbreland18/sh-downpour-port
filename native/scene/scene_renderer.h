@@ -14,6 +14,7 @@
 #include "pictures.h"
 #include "rhi.h"
 #include "scene_shaders.h"
+#include "fine_ripples.h"
 #include "screen_steps.h"
 #include "thrown_shadow.h"
 #include "vector_math.h"
@@ -56,6 +57,7 @@ namespace Native::Scene
             uint32_t components = 0, parts = 0, triangles = 0, particles = 0, left_out = 0;
         };
         const Count& Counted() const { return m_count; }
+        void Ripples(WaitingRipples& waiting) { m_waiting = &waiting; } // water has none without it
 
     private:
         struct Stream
@@ -114,7 +116,7 @@ namespace Native::Scene
         };
         struct Piece // to be drawn
         {
-            ScriptObject* component = nullptr;
+            ScriptObject* component = nullptr; // without one it lies on the screen
             const Mesh* mesh = nullptr;
             const Lit* light = nullptr;
             const FallingLight* falls = nullptr;
@@ -194,9 +196,11 @@ namespace Native::Scene
         bool DrawPattern(const Lamp& lamp, const View& view);
         bool DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection);
         bool DrawFog(const View& view);
+        bool LayOver(const std::vector<ScriptObject*>& materials, const View& view);
         void Particles_(ScriptObject& effect, const View& view, std::deque<FallingLight>& falling, std::vector<Piece>& solid, std::vector<Piece>& clear);
         bool Piece_(const Piece& piece, const Added& added, const View& view, const Matrix& view_projection);
         void Trouble(const std::string& what);
+        void LookBehind(const CompiledShader& pixels, Shared& shared);
 
         Rhi::Device& m_device;
         ScriptMachine& m_machine;
@@ -224,6 +228,8 @@ namespace Native::Scene
         };
         std::map<Kind, std::unique_ptr<Rhi::Pipeline>> m_pipelines;
         std::unique_ptr<Rhi::Texture> m_color, m_depth, m_between, m_picture;
+        std::unique_ptr<Rhi::Texture> m_color_seen; // the colors to look at, as they were before the first thing that does
+        bool m_color_is_seen = false, m_depth_is_seen = false; // in this picture
         std::unique_ptr<Rhi::Texture> m_depth_seen, m_shadow, m_shadow_beside; // the depth to look at while its own is in use; the picture of a shadow, and what stands next to it as a target
         std::vector<std::unique_ptr<Rhi::Buffer>> m_shadow_boxes;
         std::deque<Flock> m_flocks; // the first ones are in use
@@ -241,11 +247,14 @@ namespace Native::Scene
         std::vector<std::unique_ptr<Rhi::Buffer>> m_pattern_boxes;
         size_t m_patterns_used = 0;
         const Lit m_unlit;
+        Mesh m_whole; // the screen
         Loaded m_white, m_white_cube;
-        uint32_t m_exact = 0; // a sampler: the dots as they are
-        uint32_t m_of_waves = 0;
+        uint32_t m_exact = 0, m_even = 0; // samplers: the dots as they are, and what is between them
+        uint32_t m_of_waves = 0, m_of_ripples = 0;
         Stream m_ones, m_nothing; // for what a mesh does not have
         ScreenSteps m_steps;
+        FineRipples m_ripples;
+        WaitingRipples* m_waiting = nullptr;
         std::string m_error;
         Count m_count;
         Matrix m_from_eye, m_back; // from the world to the eye; from the screen to the world

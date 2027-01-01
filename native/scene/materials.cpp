@@ -119,6 +119,7 @@ namespace Native::Scene
         material.through = Field<bool>(m, *material.base, u"bDisableDepthTest");
         material.in_fog = Field<bool>(m, *material.base, u"bAllowFog") && !Field<bool>(m, *material.base, u"bUsedWithDecals"); // 824282D8
         material.bends = Field<bool>(m, *material.base, u"bUsesDistortion") && !Field<bool>(m, *material.base, u"bUseOneLayerDistortion"); // 82428640
+        material.covers = blend > Material::Masked && blend != Material::Soft && Field<bool>(m, *material.base, u"bUseOneLayerDistortion"); // 82428308
         if (!with_shaders)
             with_shaders = material.base;
         if (!with_shaders->stored || with_shaders->engine_data == 0)

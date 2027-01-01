@@ -758,7 +758,7 @@ namespace Native
     {
         if (!level || !WorldInfo(state))
             return;
-        state.hidden_levels.push_back(ReadLevel(m, *level));
+        state.hidden_levels.push_back(ReadLevel(m, state, *level));
         const ScriptName name = m.NameFrom(package);
         const ScriptArray& parts = Field<ScriptArray>(m, Needed(WorldInfo(state)), u"StreamingLevels");
         for (int32_t i = 0; i < parts.count; i++)

@@ -77,7 +77,7 @@ namespace Native
                 error = u"Failed to load package '" + address.map + u"'";
                 return false;
             }
-            EnterWorld(m, state, Needed(InPackage(m, address.map, u"TheWorld")), ReadLevel(m, Needed(InPackage(m, address.map, u"TheWorld.PersistentLevel"))));
+            EnterWorld(m, state, Needed(InPackage(m, address.map, u"TheWorld")), ReadLevel(m, state, Needed(InPackage(m, address.map, u"TheWorld.PersistentLevel"))));
             SetGame(m, state, address);
             if (!OptionOf(address, u"Mutator=").value_or(std::u16string()).empty())
                 throw NotWritten("changes to the rules that the address of a map names");
@@ -187,7 +187,7 @@ namespace Native
                 if (there && !level)
                     Complaint(m, state) = u"Couldn't find level in package " + package;
                 if (level && !FindLevel(state, level))
-                    state.hidden_levels.push_back(ReadLevel(m, *level));
+                    state.hidden_levels.push_back(ReadLevel(m, state, *level));
                 Append(m, *state.engine, u"LoadedLevelsForPendingMapChange", level);
             });
         }

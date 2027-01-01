@@ -59,7 +59,7 @@ namespace Native::Scene
         const auto gather = [&](const std::vector<ScriptObject*>& from, std::vector<Known>& to) {
             for (ScriptObject* const light : from)
             {
-                if (light && Field<bool>(m, *light, u"bEnabled") && Field<float>(m, *light, u"Brightness") > 0 && (Is(m, *light, u"Engine.DirectionalLightComponent") || Is(m, *light, u"Engine.PointLightComponent")))
+                if (light && Field<bool>(m, *light, u"bEnabled") && Field<float>(m, *light, u"Brightness") > 0 && IsInPicture(m, *light) && (Is(m, *light, u"Engine.DirectionalLightComponent") || Is(m, *light, u"Engine.PointLightComponent")))
                     to.push_back({ light, ReadShiningLight(m, *light) });
             }
         };

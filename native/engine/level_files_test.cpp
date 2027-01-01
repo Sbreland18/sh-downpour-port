@@ -113,7 +113,9 @@ namespace
     {
         std::string error;
         ScriptProgram program;
-        auto package = Package::Parse(Levels(), error);
+        std::vector<uint8_t> file = Levels();
+        file[16 + file[15]] |= 1; // behind the folder's name: its light is its own
+        auto package = Package::Parse(std::move(file), error);
         if (!package || !program.Add(u"Levels", std::move(*package), error))
             return Expect(false, error.c_str());
         ObjectWorld world(program);
@@ -134,6 +136,9 @@ namespace
         const Level dark = ReadLevel(m, *find(u"Dark"));
         Expect(!dark.has_walls && !dark.stored_light && !ReadLevel(m, *find(u"Open")).has_walls, "one without walls and light");
         Expect(Fails([&] { ReadLevel(m, *find(u"Odd")); }, ""), "one that says something else");
+        EngineState state;
+        ReadLevel(m, state, *find(u"Open")), ReadLevel(m, state, *find(u"Dark"));
+        Expect(state.own_light == std::vector<std::u16string>{ u"levels" }, "a package that leaves out the stored light of others, noted once");
         ScriptObject& made = *world.Create(program.Find(u"Levels.Other"), u"made");
         Expect(Fails([&] { ReadLevel(m, made); }, "no package"), "one that has no file");
     }

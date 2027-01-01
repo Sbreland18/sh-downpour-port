@@ -408,6 +408,14 @@ try
         Native::Field<bool>(m, land, u"bMorphingEnabled") = true, Native::Field<bool>(m, land, u"bUseWorldOriginTextureUVs") = true;
         const DrawnGround melts = GroundToDraw(m, square, part);
         Expect(melts.coarser.size() == 15 && melts.coarser[6] == std::array<float, 4>{ 1, 0, 100, 128 } && melts.coarser[2] == std::array<float, 4>{ 0, 0, 200, 128 } && melts.shift.x == 5 && melts.shift.y == 5, "ground that melts into coarser ground");
+        Native::CompiledShader shader;
+        for (const std::string_view name : { "LocalToView", "TerrainLightmapCoordinateScaleBias", "TessellationInterpolation", "InvMaxTesselationLevel_ZScale", "InvTerrainSize_SectionBase", "TessellationDistanceScale", "TessInterpDistanceValues", "TerrainLayerCoordinateOffset" })
+            shader.shape_places.push_back({ name, { uint16_t(shader.shape_places.size() * 80), 80, 0 } });
+        Native::Scene::Constants heard;
+        const Matrix to_eye = Matrix::FromRotationAndOrigin({}, { 7, 8, 9 });
+        FillGround(shader, heard, melts, to_eye);
+        Expect(std::memcmp(heard.values.data(), &to_eye, sizeof(to_eye)) == 0 && heard.values[5] == melts.on_light && heard.values[10][0] == 1 && heard.values[15] == Color{ 1, 1.0f / 128, melts.steep[0], 0.25f }
+                   && heard.values[20] == Color{ 0.2f, 1.0f / 3, 0, 0 } && heard.values[25][0] == 3 && heard.values[30] == Color{ 0, -1, 0, 0 } && heard.values[34][1] == 4096 && heard.values[35][1] == 5, "where the shaders hear it");
         Native::Field<int32_t>(m, square, u"TrueSectionSizeX") = 300;
         Expect(Refused([&] { GroundToDraw(m, square, part); }, "of a size that cannot be") && Refused([&] { GroundToDraw(m, square, {}); }, "that is not there"), "ground that cannot be");
         const auto light = ReadGroundLight(m, square);

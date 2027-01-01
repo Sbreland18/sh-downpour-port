@@ -47,6 +47,7 @@ namespace Native::Scene
         float gamma = 2.2f;
         Softness soft;
         bool smooth = false; // FXAA3PostProcess
+        std::vector<ScriptObject*> over_scene; // materials that are laid over the whole scene before all this, one after another (Engine.MaterialEffect)
 
         std::string ShaderKind() const;                           // 82A13788
         // The colors of film (82406B88, FLUTBlenderPixelShader<1>): what 16 x 16 x 16 even steps of red, green and blue become, red first and blue last, as bytes R, G, B, A.

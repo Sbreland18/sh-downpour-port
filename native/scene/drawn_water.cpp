@@ -33,7 +33,7 @@ namespace Native::Scene
             if (!(std::fabs(value) <= 65504.0f))
                 return uint16_t(sign | 0x7FFF);
             if (power > 0x70)
-                return uint16_t(sign | ((power - 0x70) << 10) + rest);
+                return uint16_t(sign | (((power - 0x70) << 10) + rest));
             return uint16_t(sign | (0x71 - power > 31 ? 0 : (0x400 + rest) >> (0x71 - power)));
         }
         float MinusSquare(float v) { return LessMul(v, v, 1.0f); }

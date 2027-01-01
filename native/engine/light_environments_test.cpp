@@ -76,7 +76,7 @@ namespace
                                                                               Real("Brightness"), Of("LightColor", colour), Of("ModShadowColor", light), Whole("LightListIndex"), Of("LightEnv_BouncedModulationColor", colour), Real("LightEnv_BouncedLightBrightness"),
                                                                               t.Things("InclusionConvexVolumes"), t.Things("ExclusionConvexVolumes"), t.List("OtherLevelsToAffect", "NameProperty"), Byte("LightShadowMode"), Byte("ShadowFilterQuality"),
                                                                               Real("ModShadowFadeoutTime"), Real("ModShadowFadeoutExponent"), Whole("MinShadowResolution"), Whole("MaxShadowResolution"), Whole("ShadowFadeResolution") },
-                                                                            { "bEnabled", "CastShadows", "CastStaticShadows", "bForceDynamicLight", "bUseVolumes", "bCastCompositeShadow", "bAffectCompositeShadowDirection", "bOnlyAffectSameAndSpecifiedLevels",
+                                                                            { "bEnabled", "CastShadows", "CastStaticShadows", "bForceDynamicLight", "bUseVolumes", "bCastCompositeShadow", "bAffectCompositeShadowDirection", "bOnlyAffectSameAndSpecifiedLevels", "UseDirectLightMap", "bCanAffectDynamicPrimitivesOutsideDynamicChannel",
                                                                               "bRenderBeforeModShadows" }));
         const int32_t point = t.Class("PointLightComponent", lights, { Real("Radius"), Real("FalloffExponent"), Real("MinShadowFalloffRadius"), Of("CachedParentToWorld", matrix), Of("Translation", vector) });
         const int32_t spot = t.Class("SpotLightComponent", point, { Real("InnerConeAngle"), Real("OuterConeAngle"), Of("Rotation", rotator) }), sun = t.Class("DirectionalLightComponent", lights, { Real("TraceDistance") });
@@ -202,6 +202,24 @@ namespace
         yes(off, u"bEnabled") = true, MoveComponent(machine, state, off);
         Expect(dark && place(off) != 0, "one that is switched on comes when it moves");
         leave(off);
+
+        // Which lights the picture knows
+        const auto takes = [&](const char16_t* name) -> bool& { return Inside(machine, first, u"LightingChannels").Get<bool>(name); };
+        const bool static_before = takes(u"Static"), dynamic_before = takes(u"Dynamic"), composite_before = takes(u"CompositeDynamic");
+        takes(u"Static") = takes(u"CompositeDynamic") = true, takes(u"Dynamic") = false;
+        const bool its_own = IsInPicture(machine, first);
+        yes(first, u"UseDirectLightMap") = true;
+        const bool all_stored = !IsInPicture(machine, first);
+        takes(u"Dynamic") = true;
+        const bool on_moving = IsInPicture(machine, first);
+        takes(u"Dynamic") = false, yes(first, u"bCanAffectDynamicPrimitivesOutsideDynamicChannel") = true;
+        const bool on_nothing = !IsInPicture(machine, first);
+        takes(u"Dynamic") = true;
+        const bool on_others = IsInPicture(machine, first);
+        takes(u"Dynamic") = false, yes(first, u"bForceDynamicLight") = true;
+        Expect(its_own && all_stored && on_moving && on_nothing && on_others && IsInPicture(machine, first), "lights of which all is stored are not in the picture");
+        yes(first, u"bForceDynamicLight") = yes(first, u"UseDirectLightMap") = yes(first, u"bCanAffectDynamicPrimitivesOutsideDynamicChannel") = false;
+        takes(u"Static") = static_before, takes(u"Dynamic") = dynamic_before, takes(u"CompositeDynamic") = composite_before;
 
         // What lights reach
         ScriptObject &wall = make(u"Engine.StaticMeshComponent"), &street = make(u"Engine.StaticMeshComponent", u"Street");

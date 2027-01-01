@@ -50,7 +50,7 @@ namespace
         cls("HeightFogComponent", root, "flag: bAttached bEnabled real: Height Density LightBrightness Tint: LightColor real: ExtinctionDistance StartDistance FogNearPower FogClipDistance");
         cls("PostProcessChain", root, "things: Effects");
         const int32_t effect = cls("PostProcessEffect", root, "flag: bShowInGame");
-        cls("FXAA3PostProcess", effect, ""), cls("BlurEffect", effect, "");
+        cls("FXAA3PostProcess", effect, ""), cls("BlurEffect", effect, ""), cls("MaterialEffect", effect, "one: Material"), cls("Material", root, "");
         cls("LocalPlayer", root, "one: PlayerPostProcess Actor"), cls("PlayerController", root, "one: PlayerCamera");
         cls("Camera", root, "flag: bEnableFading bEnableColorScaling Tint: FadeColor real: FadeAmount Vector: ColorScale");
         return m.Finish();
@@ -307,6 +307,16 @@ try
     Expect(!soft.on_place && soft.bloom_scale == 0 && Near({ soft.bloom_tint.x, soft.bloom_tint.y, soft.bloom_tint.z, 0 }, { 1, 0.2195197f, 0, 0 }), "how it shines");
     Expect(how.colors && how.smooth && how.bloom && how.less_color == 1 && how.dark_edges_size == 3 && how.middle.y == 2 && how.over == Color{} && how.scale == Color{ 1, 1, 1, 1 }, "a player's effects");
     Expect(troubles.size() == 1 && troubles[0].find("Engine.BlurEffect") != std::string::npos, "what is not drawn yet is told");
+    // A material over the whole picture counts only if it comes before the other effects
+    ScriptObject &edges = make(u"Engine.MaterialEffect"), &paint = make(u"Engine.Material");
+    in(edges, u"Material") = &paint, yes(edges, u"bShowInGame") = true;
+    reinterpret_cast<ScriptObject**>(effects.data)[2] = &edges, troubles.clear();
+    how = FinishOf(m, hear);
+    Expect(how.over_scene.empty() && troubles.size() == 1, "a material after the other effects is not drawn yet");
+    reinterpret_cast<ScriptObject**>(effects.data)[0] = &edges, reinterpret_cast<ScriptObject**>(effects.data)[2] = &uber, troubles.clear();
+    how = FinishOf(m, hear);
+    Expect(how.over_scene == std::vector<ScriptObject*>{ &paint } && how.colors && troubles.empty(), "a material over the scene");
+    reinterpret_cast<ScriptObject**>(effects.data)[0] = &uber, reinterpret_cast<ScriptObject**>(effects.data)[2] = &other;
     yes(camera, u"bEnableFading") = yes(camera, u"bEnableColorScaling") = true, tint(camera, u"FadeColor", 255, 51, 0), Field<Vector>(m, camera, u"ColorScale") = { 1, 0.5f, 2 };
     how = FinishOf(m, hear);
     Expect(Near(how.over, { 1, 0.2f, 0, 1 }) && how.scale == Color{ 1, 0.5f, 2, 1 }, "and those of the camera");

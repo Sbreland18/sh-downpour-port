@@ -2638,6 +2638,9 @@ namespace
             look.sheets = 2, look.tile_distance = 25, strips = CornersOfBeams(all, look, eye);
             Expect(strips.corners.size() == 8 && strips.ends.size() == 2 && TrianglesOf(strips).size() == 12 && Same(std::fabs(strips.corners[4].place.z), 2), "a second sheet stands across the first");
             Expect(Same(strips.corners[2].on_picture[0], 4), "its picture again and again");
+            all[0].beam->part = 0.5f, strips = CornersOfBeams(all, look, eye);
+            Expect(Same(strips.corners[2].on_picture[0], 2), "half as often when it is half way");
+            all[0].beam->part = 0;
             look.sheets = 1, look.tile_distance = 0, look.tapers = true, all[0].beam->taper = { 1, 0.5f };
             strips = CornersOfBeams(all, look, eye);
             Expect(Same(std::fabs(strips.corners[2].place.y), 1), "narrower at its end");
@@ -2679,6 +2682,13 @@ namespace
             look.points = 4, b.bends = 4, b.points = { { 25, 10, 0 }, { 50, 20, 0 }, { 75, 10, 0 }, { 100, 0, 0 } };
             strips = CornersOfBeams(all, look, eye);
             Expect(strips.corners.size() > 12 && std::any_of(strips.corners.begin(), strips.corners.end(), [](const ParticleCorner& c) { return c.place.y > 15; }), "along its bend");
+            const ParticleBeam kept = b;
+            b.points.resize(3);
+            Expect(!CornersOfBeams(all, look, eye).corners.empty(), "behind its last place it takes what the original finds there");
+            b = kept, b.points.clear();
+            Expect(s.wrong([&] { CornersOfBeams(all, look, eye); }), "but not more than that");
+            b = kept, b.noise.clear();
+            Expect(CornersOfBeams(all, look, eye).corners.empty(), "one that has not begun to tremble is not there");
         }
         {
             std::vector<Particle> points(3);
@@ -2697,6 +2707,19 @@ namespace
             Expect(Same(strips.corners.back().place.x, 100) && Same(strips.corners.back().on_picture[4] + strips.corners.back().on_picture[0], 2, 2.01f), "to its end");
             trail.faces = false, strips = CornersOfTrail(points, trail, eye);
             Expect(Same(std::fabs(strips.corners[0].place.y) + std::fabs(strips.corners[0].place.z), 2), "or as the points stand");
+            trail.has_parameters = true;
+            for (size_t i = 0; i < 3; i++)
+                points[i].parameters = { float(i), 0, 0, 7 };
+            points.emplace_back(); // one that belongs to no trail
+            Expect(CountTrail(points, trail), "what belongs to no trail is passed over");
+            strips = CornersOfTrail(points, trail, eye);
+            Expect(strips.corners.front().parameters[3] == 7 && Same(strips.corners[0].parameters[0] + strips.corners.back().parameters[0], 2) && std::any_of(strips.corners.begin(), strips.corners.end(), [](const ParticleCorner& c) { return std::fabs(c.parameters[0] - 0.5f) < 1e-4f; }), "the numbers of its points, mixed between them");
+            points.pop_back();
+            std::vector<Particle> hole = points;
+            hole[1].trail->number = 9;
+            Expect(s.wrong([&] { CountTrail(hole, trail); }) && s.wrong([&] { CornersOfTrail(hole, trail, eye); }), "a trail with a hole");
+            strips.corners.resize(65537);
+            Expect(s.refused([&] { TrianglesOf(strips); }), "too many corners");
             points.resize(1), points[0].trail->next = -1;
             Expect(!CountTrail(points, trail), "a single point is nothing to see");
         }

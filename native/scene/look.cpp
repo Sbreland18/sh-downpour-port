@@ -110,6 +110,8 @@ int main(int count, char** given)
         if (!game.GoToMap(map, error))
             return std::printf("no map: %s\n", PlainText(error).c_str()), 1;
         ScriptMachine& m = game.Machine();
+        Scene::WaitingRipples ripples;
+        game.State().ripple = [&](ScriptObject& surface, Water& water) { ripples.Move(m, surface, water); };
         int fallen = 0;
         for (int i = draws; i < turns; i++)
         {
@@ -162,6 +164,7 @@ int main(int count, char** given)
         const std::vector<uint8_t> general{ std::istreambuf_iterator<char>(shaders), {} };
         int troubles = 0;
         Scene::SceneRenderer renderer(*window.device, m, game.State(), outside, ReadGlobalShaders(general), [&](const std::string& what) { std::printf("  %s\n", what.c_str()), troubles++; });
+        renderer.Ripples(ripples);
         if (!placed)
         {
             for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))

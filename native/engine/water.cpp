@@ -350,7 +350,8 @@ namespace Native
         {
             const float room = w->size[i] - own, low = room * -0.5f, high = room * 0.5f;
             w->ripples_near[i] = to[i] < low ? low : to[i] < high ? to[i] : high;
-            w->ripples_at[i] = w->ripples_near[i] - float(std::fmod(double(w->ripples_near[i]), double(step)));
+            if (!w->ripples_begun)
+                w->ripples_at[i] = w->ripples_near[i] - float(std::fmod(double(w->ripples_near[i]), double(step)));
         }
     }
 

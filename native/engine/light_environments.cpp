@@ -795,6 +795,15 @@ namespace Native
                !Forced(m, light);
     }
 
+    bool IsInPicture(ScriptMachine& m, ScriptObject& light)
+    {
+        constexpr uint32_t kMoving = 0x10000000, kOfSurroundings = 0x08000000;
+        if (!Field<bool>(m, light, u"UseDirectLightMap") || !IsStill(m, light))
+            return true;
+        const uint32_t channels = ChannelsOf(m, light);
+        return Field<bool>(m, light, u"bCanAffectDynamicPrimitivesOutsideDynamicChannel") ? (channels & 0x1FFFFFFF & ~kOfSurroundings) != 0 : (channels & kMoving) != 0;
+    }
+
     bool SharesChannels(ScriptMachine& m, ScriptObject& light, ScriptObject& component) { return (ChannelsOf(m, light) & ChannelsOf(m, component) & 0x7FFFFFFF) != 0; }
 
     bool LightReaches(ScriptMachine& m, const EngineState& state, ScriptObject& light, ScriptObject& c)

@@ -96,7 +96,7 @@ namespace Native
         m_state.turn.keys = [this](float seconds) { m_gamepads.Tell(m_machine, m_state, pads, seconds, m_now); };
         m_state.turn.draw = [this] { SeeWorld(m_machine, m_state); };
         m_state.show_notices = [this](ScriptObject& screen, float seconds) { TellNotices(m_machine, m_state, screen, seconds); };
-        m_state.ripple = [](ScriptObject&, const Water&) {}; // VERIFIED_NOOP: there is no picture here, and nothing else shows them
+        m_state.ripple = [](ScriptObject&, Water&) {}; // VERIFIED_NOOP: there is no picture here, and nothing else shows them
         m_state.transient = m_world.Refer(DefinitionId{}, u"Transient");
     }
 

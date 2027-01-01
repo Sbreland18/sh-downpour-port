@@ -42,6 +42,7 @@ namespace Native::Scene
         bool holes = false;                    // that its shadow shows
         bool through = false;                  // it is seen through everything
         bool in_fog = false;                   // fog lies on it, if it is seen through
+        bool covers = false;                   // it mixes itself with the picture behind it, so it is laid over that as it is
         bool bends = false;                    // what is behind it looks bent
 
         struct Found

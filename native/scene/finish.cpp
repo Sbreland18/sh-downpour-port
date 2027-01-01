@@ -125,6 +125,7 @@ namespace Native::Scene
     Finish FinishOf(ScriptMachine& m, const std::function<void(const std::string&)>& trouble)
     {
         Finish how;
+        bool mixed = false;
         const auto look = [&](const ScriptObject& each) {
             ScriptObject& player = const_cast<ScriptObject&>(each);
             if (!player.type || !player.data || player.path.find(u"Default__") != player.path.npos || !Is(m, player, u"Engine.LocalPlayer"))
@@ -139,8 +140,14 @@ namespace Native::Scene
                         continue;
                     if (Is(m, *effect, u"Engine.FXAA3PostProcess"))
                         how.smooth = true;
+                    else if (Is(m, *effect, u"Engine.MaterialEffect") && !mixed) // 826175C8
+                    {
+                        if (ScriptObject* const material = m.Use(Field<ScriptObject*>(m, *effect, u"Material")))
+                            how.over_scene.push_back(material);
+                    }
                     else if (Is(m, *effect, u"OurEngine.OurUberPostProcessEffect"))
                     {
+                        mixed = true;
                         how.colors = Field<bool>(m, *effect, u"bEnableColorCorrections"), how.film_tones = Field<bool>(m, *effect, u"bEnableHDRTonemapper");
                         how.bloom = Field<bool>(m, *effect, u"bEnableBloom"), how.blur = Field<bool>(m, *effect, u"bEnableDOF");
                         how.wet = Field<bool>(m, *effect, u"ShouldApplyWetLensTexture");

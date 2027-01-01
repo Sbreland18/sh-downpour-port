@@ -45,6 +45,7 @@ namespace Native
         std::array<float, 2> ripples_near{}, ripples_at{}; // where the fine ones are wanted, and are in whole steps. 3456, 3468
         int32_t ripple_points = 0;
         float ripples_size = 0.0f;
+        bool ripples_begun = false;        // there are pictures of them, which move on in their own time. 3632
     };
 
     void MoveWaves(Water& water, const Water::Push& push);   // 828EC520: strikes it
