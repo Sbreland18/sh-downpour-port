@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -307,21 +306,27 @@ namespace
             std::string unread;
             Mixer shared(read, [](uint32_t, uint32_t channels) { return std::make_unique<Plain>(channels); }, [&](const std::string& what) { unread = what; });
             std::atomic<bool> ends{ false }, right{ true };
-            std::atomic<int> blocks{ 0 };
+            std::atomic<int> turns{ 0 }, blocks{ 0 }; // both threads begin each turn together: neither keeps the other out, and they meet often
             std::thread speakers([&] {
                 std::array<float, Mixer::kBlock * 6> heard;
                 while (!ends)
                 {
-                    shared.Render(heard.data(), Mixer::kBlock), blocks++;
+                    if (turns.load(std::memory_order_relaxed) == blocks)
+                    {
+                        std::this_thread::yield();
+                        continue;
+                    }
+                    shared.Render(heard.data(), Mixer::kBlock);
                     if (!std::ranges::all_of(heard, [](float one) { return std::isfinite(one); }))
                         right = false;
-                    std::this_thread::sleep_for(std::chrono::microseconds(100)); // as it waits for the speakers; else the game hardly gets a turn
+                    blocks++;
                 }
             });
             HeardWave one;
             VoiceSound now = wide;
             for (int turn = 0; turn < 400; turn++)
             {
+                turns.store(turn + 1, std::memory_order_relaxed);
                 const size_t voice = size_t(turn) % 40; // more and more of them while the others play
                 one.wave = turn % 3 ? &bell : &both, one.rounds = turn % 2 ? HeardWave::Rounds::WhileTold : HeardWave::Rounds::One;
                 now.pitch = 0.5f + float(turn % 7) * 0.5f, now.equalised = turn % 4 == 0, now.echoes = turn % 5 == 0;
@@ -336,11 +341,22 @@ namespace
                 echo.settings = EchoOf(uint8_t(turn / 50 % 8)), equal.settings[1] = 1 + float(turn % 3) * 0.2f, shared.Tune(echo, equal);
                 if (turn % 20 == 0)
                     shared.Forget({ &bell, &both }); // those that play keep their files
-                for (const int before = blocks; turn % 8 == 0 && blocks == before;) // the other thread comes to its turn, too
+                for (int call = turn; blocks <= turn; call++) // one thing after the other for as long as the speakers' block takes
+                {
+                    switch (call % 6)
+                    {
+                    case 0: shared.Change(voice, now); break;
+                    case 1: shared.Pause(other); break;
+                    case 2: shared.Play(other); break;
+                    case 3: shared.LastRound(voice); break;
+                    case 4: shared.How(voice); break;
+                    default: shared.Seconds(voice); break;
+                    }
                     std::this_thread::yield();
+                }
             }
             ends = true, speakers.join();
-            Expect(right && unread.empty() && blocks >= 50, "two threads at once");
+            Expect(right && unread.empty(), "two threads at once");
         }
 
         // Without a decoder
