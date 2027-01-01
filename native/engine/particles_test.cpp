@@ -6,6 +6,7 @@
 #include "drawn_beams.h"
 #include "drawn_flares.h"
 #include "haze.h"
+#include "mirrors.h"
 #include "drawn_particles.h"
 #include "effect_words.h"
 #include "particles.h"
@@ -117,6 +118,8 @@ namespace
 
         // Fog that fills a shape
         words.Structure("Flat", "real: X Y Z W");
+        cls("SceneCaptureReflectComponent", component, "one: Owner byte: ViewMode real: FrameRate MaxUpdateDist flag: bEnableFog bEnablePostProcess bSkipUpdateIfOwnerOccluded");
+        cls("SceneCapture2DComponent", component, "Matrix: ViewMatrix ProjMatrix"), cls("Mirror", actor, "real: LastRenderTime");
         const int32_t haze = cls("FogVolumeDensityComponent", component, "real: StartDistance");
         cls("FogVolumeConstantDensityComponent", haze, "real: Density"), cls("FogVolumeLinearHalfspaceDensityComponent", haze, "real: PlaneDistanceFactor Flat: HalfspacePlane");
         cls("FogVolumeSphericalDensityComponent", haze, "real: MaxDensity Vector: SphereCenter real: SphereRadius"), cls("FogVolumeConeDensityComponent", haze, "");
@@ -2480,6 +2483,56 @@ namespace
         Expect(heard.values[0][0] == 1 && heard.values[1] == Color{ 100, 0, -30, 9 } && heard.values[2][0] == 1 / 250000.0f && heard.values[6] == Color{ 1, 2, 3, 1 } && heard.values[7][0] == 250000, "what its shaders hear");
     }
 
+    void Mirrors(Stage& s)
+    {
+        using namespace Scene;
+        const auto near_to = [](const Vector& a, const Vector& b) { return std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) < 0.01f; };
+        ScriptObject &mirror = s.make(u"SceneCaptureReflectComponent"), &wall = s.actor(u"Mirror", { 100, 0, 0 });
+        Expect(FlatOf(s.machine, mirror) == Color{ 0, 0, 1, 0 }, "the glass of a mirror that is nobody's lies flat");
+        s.in(mirror, u"Owner") = &wall, Field<Rotator>(s.machine, wall, u"Rotation") = { 0, 32768, 0 };
+        const Color flat = FlatOf(s.machine, mirror);
+        Expect(std::fabs(flat[0] + 1) < 1e-6f && std::fabs(flat[3] + 100) < 1e-4f, "its glass looks where it looks");
+
+        // An eye before it that looks along x, and sees as far aside as ahead
+        Seeing eye;
+        eye.eye = { 40, 10, 5 };
+        eye.axes.m = { { { 0, 0, 1, 0 }, { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 0, 1 } } };
+        eye.lens.m = { { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 0.999f, 1 }, { 0, 0, -9.99f, 0 } } };
+        const Seeing other = InMirror(eye, flat);
+        Expect(near_to(other.eye, { 160, 10, 5 }) && other.turned && InMirror(other, flat).turned == false && near_to(InMirror(other, flat).eye, eye.eye), "behind the glass, as far as before it");
+        const auto seen = [&](const Vector& at) { // where it is on the screen, and how deep
+            const Matrix there = Matrix::FromRotationAndOrigin({}, at) * other.FromWorld() * other.lens;
+            return Vector{ there.m[3][0] / there.m[3][3], there.m[3][1] / there.m[3][3], there.m[3][2] / there.m[3][3] };
+        };
+        const Matrix straight = Matrix::FromRotationAndOrigin({}, { 100, 30, 15 }) * eye.FromWorld() * eye.lens;
+        const Vector glass = seen({ 100, 30, 15 });
+        Expect(std::fabs(glass.x - straight.m[3][0] / straight.m[3][3]) < 1e-4f && std::fabs(glass.y - straight.m[3][1] / straight.m[3][3]) < 1e-4f && std::fabs(glass.z) < 1e-4f, "what is on the glass is where one sees it, and is nearest");
+        Expect(seen({ 50, 20, 9 }).z > 0 && seen({ 130, 20, 9 }).z < 0, "what is behind the glass is not in it");
+
+        // When
+        s.real(mirror, u"FrameRate") = 30;
+        Expect(!IsDue(s.machine, mirror, 1, 1.01f, eye.eye) && IsDue(s.machine, mirror, 1, 1.05f, eye.eye) && !IsDue(s.machine, mirror, 5, 1, eye.eye), "31 times a second");
+        s.real(mirror, u"MaxUpdateDist") = 50;
+        Expect(!IsDue(s.machine, mirror, 1, 2, eye.eye), "nobody is near");
+        s.real(mirror, u"MaxUpdateDist") = 70;
+        Expect(IsDue(s.machine, mirror, 1, 2, eye.eye), "somebody is near");
+        s.yes(mirror, u"bSkipUpdateIfOwnerOccluded") = true, s.real(wall, u"LastRenderTime") = 0.5f;
+        Expect(!IsDue(s.machine, mirror, 1, 2, eye.eye), "nobody has seen it for long");
+        s.yes(mirror, u"bSkipUpdateIfOwnerOccluded") = false, s.real(mirror, u"FrameRate") = -1;
+        Expect(IsDue(s.machine, mirror, 0, 2, eye.eye) && !IsDue(s.machine, mirror, 1, 2, eye.eye), "only once");
+
+        // What
+        const auto shows = [&](uint8_t mode) { return s.byte(mirror, u"ViewMode") = mode, ShownIn(s.machine, mirror); };
+        Expect(shows(0).lights && shows(0).shadows && !shows(0).fog && !shows(0).effects && !shows(1).lights && shows(2).lights && !shows(2).shadows && !shows(3).lights, "as its kind of view says");
+        s.yes(mirror, u"bEnableFog") = s.yes(mirror, u"bEnablePostProcess") = true;
+        Expect(shows(2).fog && shows(2).effects && !shows(3).effects, "fog and effects when it wants them");
+
+        ScriptObject& camera = s.make(u"SceneCapture2DComponent");
+        Field<Matrix>(s.machine, camera, u"ViewMatrix") = eye.FromWorld(), Field<Matrix>(s.machine, camera, u"ProjMatrix") = eye.lens;
+        const Seeing through = ThroughCamera(s.machine, camera);
+        Expect(near_to(through.eye, eye.eye) && through.axes.m == eye.axes.m && through.lens.m == eye.lens.m && !through.turned, "what a camera in the level sees");
+    }
+
     // Beams: lines from one place to another
     void Beams(Stage& s)
     {
@@ -2996,7 +3049,7 @@ int main()
             return 1;
         }
     }
-    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "flares", Flares }, { "hazes", Hazes }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
+    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "flares", Flares }, { "hazes", Hazes }, { "mirrors", Mirrors }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
     {
         std::printf("-- %s\n", name);
         try

@@ -5346,6 +5346,35 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Mirrors: when they are drawn, where the glass is, and the lens that leaves out what is behind it"
+state = "verified"
+# Compared with the original (mirrors drawn in native/parity), with places and settings at random
+files = ["scene/mirrors.cpp"]
+test = "native_particles"
+functions = [
+    "826B5840", # what the picture knows of a mirror
+    "826BBF98",
+    "826B2D38", # what is drawn in it
+    "826B2F30", # whether it is time again
+    "826BBD88", # the lens
+]
+
+[[subsystem]]
+name = "Mirrors and cameras in a level: their pictures"
+state = "written"
+# Seen in the pictures of six levels, not compared with the original. Not done: to wait while nobody sees the glass, and glows that count for themselves how much of them a mirror shows
+files = ["scene/scene_renderer.cpp", "scene/mirrors.cpp"]
+test = "native_particles"
+functions = [
+    "826B5A60", # a mirror: whether
+    "826B5C18", # its picture
+    "826B69A8",
+    "826B3960", # its picture
+    "8283AC78", # the last step of both
+    "8283DBF8", # nothing farther away than they say
+]
+
+[[subsystem]]
 name = "Fog that fills a shape, as it is drawn"
 state = "verified"
 # What its shaders hear of it, compared with the original (haze drawn in native/parity), with places at random

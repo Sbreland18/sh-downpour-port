@@ -14,6 +14,7 @@
 #include "fog.h"
 #include "haze.h"
 #include "materials.h"
+#include "mirrors.h"
 #include "pictures.h"
 #include "rhi.h"
 #include "scene_shaders.h"
@@ -40,6 +41,7 @@ namespace Native::Scene
         Rotator turn;
         float width_angle = 90; // degrees, from the left edge to the right one
         MaterialMoment now;
+        float farthest = 0; // that things are drawn, or 0: however far
         float times_as_far = 1; // that effects are, when they choose how much detail they have (Engine.PlayerController.LODDistanceFactor)
     };
 
@@ -185,8 +187,19 @@ namespace Native::Scene
 
         Stream Make(const void* data, size_t bytes, uint32_t stride, Rhi::Format format, const char* name);
         Stream Wide(const std::vector<std::array<uint8_t, 4>>& from, const char* name);
+        struct Canvas // what the scene is drawn into, as large as the picture that it is for
+        {
+            std::unique_ptr<Rhi::Texture> color, depth;
+            std::unique_ptr<Rhi::Texture> color_seen; // the colors to look at, as they were before the first thing that does
+            std::unique_ptr<Rhi::Texture> depth_seen; // the depth to look at while its own is in use
+            std::unique_ptr<Rhi::Texture> reaching;   // how much of a lamp's light arrives
+        };
+        bool Fit(Canvas& canvas, uint32_t width, uint32_t height);
+        bool Scene_(const View& view, const Seeing& from, const Shown& shown); // onto m_canvas
+        bool Captures(const View& view, const Seeing& from); // pictures of the scene that things in it show
         bool IsSeen(ScriptObject& component);
         bool IsInView(ScriptObject& component, const View& view);
+        bool IsTooFar(ScriptObject& component, const View& view);
         void Remember(ScriptObject& component);
         const Mesh* MeshOf(ScriptObject& mesh, bool with_bones);
         void PutBones(const Piece& piece, const CompiledShader& shader, Constants& values);
@@ -213,7 +226,7 @@ namespace Native::Scene
         bool DrawDarkening(const std::vector<Piece>& clear, const View& view, const Matrix& view_projection);
         bool DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection);
         bool DrawHaze(const Piece& piece, const View& view, const Matrix& view_projection);
-        bool DrawFog(const View& view);
+        bool DrawFog();
         bool WholeScreen(); // makes m_whole
         void PaintOn(Rhi::Texture& to, ScriptObject& paint, const std::array<float, 4>& place); // left, top, width and height in dots of it
         MaterialMoment m_now_of_films;
@@ -248,10 +261,11 @@ namespace Native::Scene
             auto operator<=>(const Kind&) const = default;
         };
         std::map<Kind, std::unique_ptr<Rhi::Pipeline>> m_pipelines;
-        std::unique_ptr<Rhi::Texture> m_color, m_depth, m_between, m_picture;
-        std::unique_ptr<Rhi::Texture> m_color_seen; // the colors to look at, as they were before the first thing that does
+        Canvas m_canvas, m_other; // the second: while a picture that is in the scene is drawn, that of the scene, and otherwise that of the last such picture
+        std::unique_ptr<Rhi::Texture> m_between, m_picture;
+        std::unordered_map<const ScriptObject*, float> m_captured; // when each of those pictures was last drawn
         bool m_color_is_seen = false, m_depth_is_seen = false; // in this picture
-        std::unique_ptr<Rhi::Texture> m_depth_seen, m_shadow, m_shadow_beside; // the depth to look at while its own is in use; the picture of a shadow, and what stands next to it as a target
+        std::unique_ptr<Rhi::Texture> m_shadow, m_shadow_beside; // the picture of a shadow, and what stands next to it as a target
         std::vector<std::unique_ptr<Rhi::Buffer>> m_shadow_boxes;
         std::deque<Flock> m_flocks; // the first ones are in use
         size_t m_flocks_used = 0;
@@ -263,8 +277,7 @@ namespace Native::Scene
             std::unique_ptr<Rhi::Pipeline> darken;
         };
         PutShadow m_put_shadow, m_put_less; // on the scene, and into m_reaching
-        std::unique_ptr<Rhi::Texture> m_reaching; // how much of a lamp's light arrives
-        std::map<const ShaderPair*, std::unique_ptr<Rhi::Pipeline>> m_patterns;
+        std::map<std::pair<const ShaderPair*, bool>, std::unique_ptr<Rhi::Pipeline>> m_patterns; // the second ones in a mirror
         std::vector<std::unique_ptr<Rhi::Buffer>> m_pattern_boxes;
         size_t m_patterns_used = 0;
         const Lit m_unlit;
@@ -284,6 +297,9 @@ namespace Native::Scene
         uint8_t m_hazes = 0;                   // the last number in the stencil that one of them has left there
         std::string m_error;
         Count m_count;
+        Seeing m_seeing;
+        Shown m_shown;
+        Color m_depth_range; // how far away something is, from its depth: 82823208
         Matrix m_from_eye, m_back; // from the world to the eye; from the screen to the world
         Vector m_ahead, m_right, m_up; // the eye's directions
         std::array<Color, 3> m_of_level{};
