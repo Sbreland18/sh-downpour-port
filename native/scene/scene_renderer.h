@@ -12,6 +12,7 @@
 #include "falling_light.h"
 #include "finish.h"
 #include "fog.h"
+#include "haze.h"
 #include "materials.h"
 #include "pictures.h"
 #include "rhi.h"
@@ -177,7 +178,9 @@ namespace Native::Scene
             const Shadow* shadow = nullptr;
             bool less = false; // the light is weakened by the picture of how much of it arrives
             bool darkens = false; // onto the picture that takes light away
-            explicit operator bool() const { return waves || light || shadow || darkens; }
+            const Haze* haze = nullptr; // fog that fills it: how much there is up to its sides, or, `over_scene`, the fog itself
+            bool over_scene = false;
+            explicit operator bool() const { return waves || light || shadow || darkens || haze; }
         };
 
         Stream Make(const void* data, size_t bytes, uint32_t stride, Rhi::Format format, const char* name);
@@ -209,6 +212,7 @@ namespace Native::Scene
         bool SendFlock(Flock& flock, const void* corners, size_t bytes);
         bool DrawDarkening(const std::vector<Piece>& clear, const View& view, const Matrix& view_projection);
         bool DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection);
+        bool DrawHaze(const Piece& piece, const View& view, const Matrix& view_projection);
         bool DrawFog(const View& view);
         bool WholeScreen(); // makes m_whole
         void PaintOn(Rhi::Texture& to, ScriptObject& paint, const std::array<float, 4>& place); // left, top, width and height in dots of it
@@ -240,7 +244,7 @@ namespace Native::Scene
             const ShaderPair* pair;
             uint32_t formats;
             uint8_t blend, cull;
-            uint8_t added; // 1: more light, 2: into the picture of a shadow, 3: on the finished picture
+            uint8_t added; // what it is drawn for
             auto operator<=>(const Kind&) const = default;
         };
         std::map<Kind, std::unique_ptr<Rhi::Pipeline>> m_pipelines;
@@ -276,6 +280,8 @@ namespace Native::Scene
         BoxCounter m_boxes;
         std::unordered_map<const ScriptObject*, float> m_uncovered; // of each lamp whose glow has been in view: 824506F0
         Rhi::Texture* m_left = nullptr; // how much light is left where something darkens what is there, a quarter as wide and high. Null: all of it
+        std::array<Rhi::Texture*, 2> m_haze{}; // how much fog there is up to the near sides of a shape and up to the far ones, while that is drawn
+        uint8_t m_hazes = 0;                   // the last number in the stencil that one of them has left there
         std::string m_error;
         Count m_count;
         Matrix m_from_eye, m_back; // from the world to the eye; from the screen to the world

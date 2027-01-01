@@ -33,6 +33,7 @@ namespace MindTest
         bool native = true;  // or they are scripts that do nothing
     };
     inline std::vector<ScriptTask> more_tasks; // of one test, which gives them before it makes its world
+    inline std::vector<const char*> more_structures; // the same for structures of Engine that only its tasks need: "struct Name | real: X"
     // Each one makes the script `EachName`, which calls Object.Seen with what it finds in `foreach Name(...)`, and `FirstName`, which leaves the loop after one.
     // The first parameter is a class, the second gets what is found.
     inline std::vector<ScriptTask> loops;
@@ -141,7 +142,12 @@ namespace MindTest
                 const std::string name = std::string(kLines[i++]).substr(8);
                 Shapes shapes(name);
                 for (; i < std::size(kLines) && std::string_view(kLines[i]).substr(0, 8) != "package "; i++)
+                {
                     shapes.Add(kLines[i]);
+                    if (name == "Engine" && std::string_view(kLines[i]).starts_with("struct Box |"))
+                        for (const char* const line : more_structures)
+                            shapes.Add(line);
+                }
                 std::string error;
                 auto package = Package::Parse(shapes.m_maker.Finish(), error);
                 if (!package || !program.Add(std::u16string(name.begin(), name.end()), std::move(*package), error))

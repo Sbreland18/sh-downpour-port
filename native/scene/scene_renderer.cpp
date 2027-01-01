@@ -609,6 +609,8 @@ namespace Native::Scene
                 corner_kind = "TShadowDepthVertexShader<ShadowDepth_OutputDepth>", pixel_kind = "TShadowDepthPixelShaderFALSEFALSE";
             if (added.darkens) // 829365A0
                 corner_kind = "TPPPMeshVertexShader<FPPPMeshPolicy>", pixel_kind = "TPPPMeshPixelShader<FPPPMeshPolicy>";
+            if (added.haze) // 82829B18, 8281B240
+                corner_kind = added.over_scene ? "FFogVolumeApplyVertexShader" : "TFogIntegralVertexShader<" + added.haze->Policy() + ">", pixel_kind = added.over_scene ? "FFogVolumeApplyPixelShader" : "TFogIntegralPixelShader<" + added.haze->Policy() + ">";
         }
         else if (falls && (falls->directional || falls->sky))
         {
@@ -726,13 +728,13 @@ namespace Native::Scene
         const bool turned = piece.component && Field<float>(m, *piece.component, u"LocalToWorldDeterminant") < 0;
         // 82852118: the same for everything in the picture of a shadow
         const uint8_t cull = added.shadow ? (material.two_sided || piece.both_sides ? 0 : 1) : !piece.component || (material.two_sided && !material.apart) ? 0 : (turned != piece.behind) != (piece.waves && piece.sea->drawn.other_way) ? 2 : 1;
-        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend | (material.covers ? 0x80 : 0)), cull, uint8_t(piece.in_front ? 5 : added.darkens ? 4 : piece.finished ? 3 : added.shadow ? 2 : added ? 1 : 0) };
+        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend | (material.covers ? 0x80 : 0)), cull, uint8_t(added.haze ? added.over_scene ? 7 : 6 : piece.in_front ? 5 : added.darkens ? 4 : piece.finished ? 3 : added.shadow ? 2 : added ? 1 : 0) };
         std::unique_ptr<Rhi::Pipeline>& pipeline = m_pipelines[how];
         if (!pipeline)
         {
             Rhi::PipelineDesc desc;
             desc.vertex_shader = &pair.corners, desc.pixel_shader = &pair.pixels, desc.elements = elements;
-            const bool alone = piece.finished || added.darkens; // on a picture without depth
+            const bool alone = piece.finished || added.darkens || (added.haze && !added.over_scene); // on a picture without depth
             desc.color_format = alone ? Rhi::Format::R8G8B8A8_UNORM : kColor, desc.depth_format = alone ? Rhi::Format::Unknown : kDepth;
             desc.cull = how.cull == 0 ? Rhi::CullMode::None : how.cull == 1 ? Rhi::CullMode::Front : Rhi::CullMode::Back; // the outside of a triangle is where its corners go the other way round
             desc.depth_test = !material.through && !alone && !piece.in_front, desc.depth_func = Rhi::CompareFunc::LessEqual, desc.depth_write = material.blend <= Material::Masked && !added && !piece.finished;
@@ -742,6 +744,13 @@ namespace Native::Scene
                 desc.color_format = kBeside, desc.write_mask = 0, desc.depth_test = desc.depth_write = true;
             else if (added.darkens) // 82935A80: the darkest stays
                 blend(One, One), desc.src_alpha = desc.dst_alpha = One, desc.op = desc.op_alpha = Rhi::BlendOp::Min;
+            else if (added.haze && !added.over_scene) // 823C8740
+                blend(One, One), desc.src_alpha = desc.dst_alpha = One;
+            else if (added.haze) // 8282CD98, and each dot only once: 8281B488
+            {
+                blend(InvSrcAlpha, SrcAlpha), desc.depth_test = false, desc.stencil_test = true;
+                desc.front = desc.back = { Rhi::CompareFunc::NotEqual, Rhi::StencilOp::Keep, Rhi::StencilOp::Keep, Rhi::StencilOp::Replace };
+            }
             else if (added)
                 blend(material.blend == Material::Translucent || material.blend == Material::Soft ? SrcAlpha : One, One);
             else if (material.covers) // 82806F50
@@ -913,10 +922,19 @@ namespace Native::Scene
         pixel_values.Put(p.Find("BackBufferResolution"), size, sizeof(size));
         pixel_values.Put(p.Find("AmbientColorAndSkyFactor"), no_light, sizeof(no_light));
         pixel_values.Put(p.Find("ViewProjectionMatrix"), &view_projection, sizeof(view_projection));
+        if (added.haze)
+        {
+            if (!added.over_scene) // the original's dots have their middle where the first of four dots of the scene has it
+                pixel_values.values[kPixelScreenPlace] = { 0.5f, -0.5f, 0.5f - 0.5f / size[1], 0.5f - 0.5f / size[0] };
+            const float beside[2] = { 1 / size[0], 1 / size[1] }; // 82830F88
+            const float four[8] = { -beside[0], 0, 0, beside[1], beside[0], 0, 0, -beside[1] };
+            pixel_values.Put(p.Find("DepthFilterSampleOffsets"), four, sizeof(four));
+            added.haze->Fill(p, pixel_values, view_projection.Inverse());
+        }
         m_materials.Fill(pixels, material, now, pixel_values.values);
 
         Shared shared;
-        shared.choices = added.shadow || added.darkens || piece.finished ? 0 : kIntoSmallFloats;
+        shared.choices = added.shadow || added.darkens || (added.haze && !added.over_scene) || piece.finished ? 0 : kIntoSmallFloats;
         PutPictures(pixels, material, shared);
         if (material.blend > Material::Masked && !added.shadow)
             LookBehind(p, shared);
@@ -932,6 +950,12 @@ namespace Native::Scene
         }
         if (const ShaderPlace* const at = p.Find("PartialPostProcessMask"); at && at->count && at->extra < 16) // 82850488
             shared.flat[at->extra] = m_left ? m_device.TextureIndex(*m_left, {}) : m_white.index, shared.samplers[at->extra] = m_even;
+        if (added.over_scene) // 828158F8
+        {
+            for (const auto& [name, picture] : { std::pair("AccumulatedFrontfacesLineIntegralTexture", m_haze[0]), std::pair("AccumulatedBackfacesLineIntegralTexture", m_haze[1]) })
+                if (const ShaderPlace* const at = p.Find(name); at && at->count && at->extra < 16)
+                    shared.flat[at->extra] = m_device.TextureIndex(*picture, {}), shared.samplers[at->extra] = m_even;
+        }
         if (piece.waves)
         {
             const DrawnWater& water = piece.sea->drawn;
@@ -1616,6 +1640,44 @@ namespace Native::Scene
         return blurred;
     }
 
+    // 8281B488: how much fog is before the far sides of the shape and how much before its near ones, in pictures half as wide and high, and then
+    // the difference over the scene. Nothing stands before the sides themselves; the fog ends at what is there
+    bool SceneRenderer::DrawHaze(const Piece& piece, const View& view, const Matrix& view_projection)
+    {
+        const std::optional<Haze> haze = piece.component ? HazeOf(m_machine, *piece.component, view.eye) : std::nullopt;
+        if (!haze)
+            return true;
+        const uint32_t width = std::max(m_color->Width() / 2, 1u), height = std::max(m_color->Height() / 2, 1u);
+        m_haze = { m_steps.Between("Fog before the near sides", width, height, Rhi::Format::R8G8B8A8_UNORM), m_steps.Between("Fog before the far sides", width, height, Rhi::Format::R8G8B8A8_UNORM) };
+        if (!m_haze[0] || !m_haze[1])
+            return m_error = "no memory for fog that fills a shape", false;
+        const Rhi::ScopedMarker marker(m_device, "Fog that fills a shape");
+        if (!m_depth_is_seen)
+            m_device.CopyTexture(*m_depth_seen, 0, 0, *m_depth, 0, 0, m_depth->Width(), m_depth->Height()), m_depth_is_seen = true;
+        Piece sides = piece;
+        constexpr float kNothing[4] = {};
+        bool drawn = true;
+        for (const bool far_sides : { true, false })
+        {
+            sides.behind = far_sides;
+            m_device.ClearTexture(*m_haze[far_sides], kNothing);
+            m_device.SetRenderTarget(*m_haze[far_sides], nullptr);
+            m_device.SetViewport(0, 0, float(width), float(height));
+            m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
+            drawn &= Piece_(sides, { .haze = &*haze }, view, view_projection);
+        }
+        if (m_hazes == 255) // the original clears the stencil, which the depth would not outlive here
+            return Trouble("more than 255 shapes full of fog"), true;
+        m_hazes++;
+        m_device.SetRenderTarget(*m_color, m_depth.get());
+        m_device.SetViewport(0, 0, float(m_color->Width()), float(m_color->Height()));
+        m_device.SetScissor(0, 0, int32_t(m_color->Width()), int32_t(m_color->Height()));
+        m_device.SetStencilRef(m_hazes);
+        sides.behind = true;
+        m_count.left_out += !(drawn && Piece_(sides, { .haze = &*haze, .over_scene = true }, view, view_projection));
+        return true;
+    }
+
     bool SceneRenderer::DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection)
     {
         const uint32_t width = m_color->Width(), height = m_color->Height();
@@ -1929,8 +1991,15 @@ namespace Native::Scene
         m_device.SetRenderTarget(*m_color, m_depth.get());
         m_device.SetViewport(0, 0, float(width), float(height));
         m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
+        m_hazes = 0;
         for (const Piece& piece : clear) // 82861670: each with its lights before the next one
         {
+            if (piece.material->of_haze)
+            {
+                if (!DrawHaze(piece, view, view_projection))
+                    return m_device.PopMarker(), false;
+                continue;
+            }
             m_count.left_out += !Piece_(piece, {}, view, view_projection);
             if (!piece.falls || Unlit(m, *piece.material))
                 continue;

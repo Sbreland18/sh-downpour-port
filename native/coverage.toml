@@ -5346,6 +5346,43 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Fog that fills a shape, as it is drawn"
+state = "verified"
+# What its shaders hear of it, compared with the original (haze drawn in native/parity), with places at random
+files = ["scene/haze.cpp"]
+test = "native_particles"
+functions = [
+    "823E4158", # what the picture knows of fog that is as dense everywhere
+    "823E42F0", # ... that grows denser under a plane
+    "823E4468", # ... that fills a ball
+    "8281AC48", # what all three have
+    "8281AFB0", # how dense they are
+    "8281AE28", # the most of each that its pictures can hold
+    "8281AF20",
+    "8281B018",
+    "8281AEB8", # the plane, seen from the eye
+    "8281AFD8", # the ball, seen from the eye
+]
+
+[[subsystem]]
+name = "How fog that fills a shape is laid over the scene"
+state = "written"
+# Seen in the pictures of seven levels, not compared with the original
+files = ["scene/scene_renderer.cpp", "scene/haze.cpp"]
+test = "native_particles"
+functions = [
+    "8281B488", # up to its far sides, up to its near ones, then over the scene
+    "8281B240", # over the scene
+    "8281B110",
+    "828158F8", # the constants of that step
+    "82829B18", # up to its sides, for each of the three
+    "82829D60",
+    "8282A1F0",
+    "82830F88", # the constants of that step
+    "82830A58",
+]
+
+[[subsystem]]
 name = "How much of a lamp's glow nothing covers"
 state = "written"
 # Tested on made-up numbers; the original asks its graphics chip, so it was not compared

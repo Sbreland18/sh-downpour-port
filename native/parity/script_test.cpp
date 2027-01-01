@@ -15,6 +15,7 @@
 #include "level_start.h"
 #include "drawn_beams.h"
 #include "drawn_flares.h"
+#include "haze.h"
 #include "drawn_ground.h"
 #include "drawn_water.h"
 #include "ripple_steps.h"
@@ -1111,6 +1112,8 @@ namespace
                 RunDrawnBeams(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "flares drawn") && mine())
                 RunDrawnFlares(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "haze drawn") && mine())
+                RunDrawnHaze(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "ground drawn") && mine())
                 RunDrawnGround(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "water drawn") && mine())
@@ -7188,6 +7191,7 @@ namespace
 #include "shadows_parity.inl"
 #include "drawn_particles_parity.inl"
 #include "drawn_flares_parity.inl"
+#include "drawn_haze_parity.inl"
 #include "drawn_ground_parity.inl"
 #include "drawn_water_parity.inl"
 #include "fine_ripples_parity.inl"

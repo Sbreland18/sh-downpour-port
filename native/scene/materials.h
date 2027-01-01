@@ -46,6 +46,7 @@ namespace Native::Scene
         bool in_fog = false;                   // fog lies on it, if it is seen through
         bool covers = false;                   // it mixes itself with the picture behind it, so it is laid over that as it is
         bool bends = false;                    // what is behind it looks bent
+        bool of_haze = false;                  // bUsedWithFogVolumes: it is only how fog looks that fills a shape
 
         struct Found
         {
