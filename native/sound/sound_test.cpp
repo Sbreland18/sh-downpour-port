@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -314,6 +315,7 @@ namespace
                     shared.Render(heard.data(), Mixer::kBlock), blocks++;
                     if (!std::ranges::all_of(heard, [](float one) { return std::isfinite(one); }))
                         right = false;
+                    std::this_thread::sleep_for(std::chrono::microseconds(100)); // as it waits for the speakers; else the game hardly gets a turn
                 }
             });
             HeardWave one;
