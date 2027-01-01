@@ -160,6 +160,8 @@ namespace Native
         {
             Particle p; // function 120, 8286D288
             p.orbits.resize(e.orbits), p.pushes.resize(e.pushes), p.clocks.resize(e.clocks), p.movies.resize(e.movies);
+            if (e.trail.type)
+                p.trail.emplace();
             ScriptObject& required = RequiredOf(m, *e.detail);
             const bool local = Field<bool>(m, required, u"bUseLocalSpace");
             if (!local)
@@ -169,7 +171,8 @@ namespace Native
             if (e.mesh)
                 ApplyAtStart(m, state, e, Needed(Field<ScriptObject*>(m, *e.detail, u"TypeDataModule")), nullptr, p, time);
             ScriptObject& finest = Needed(ObjectIn(m, *e.rules, u"LODLevels", 0));
-            for (int32_t i = 0; ScriptObject* rule = ObjectIn(m, *e.detail, u"SpawnModules", i); i++)
+            ScriptObject& rules = e.trail.type && !place ? finest : *e.detail; // points of trails are made by the finest level (82891530), unless forced
+            for (int32_t i = 0; ScriptObject* rule = ObjectIn(m, rules, u"SpawnModules", i); i++)
                 if (Field<bool>(m, *rule, u"bEnabled"))
                     ApplyAtStart(m, state, e, *rule, ObjectIn(m, finest, u"SpawnModules", i), p, time);
             if (e.beams.type)
@@ -275,6 +278,34 @@ namespace Native
             for (int32_t i = 0; i < count; i++)
                 SpawnOne(m, state, e, 1.0f - float(i + 1) / float(count), LessMul(float(i), each, first), nullptr, nullptr);
             e.unspawned = left;
+        }
+
+        // The points of a trail: no bursts, and when there are too many the oldest go. 82891530
+        float SpawnTrail(ScriptMachine& m, EngineState& state, Emitter& e, float seconds)
+        {
+            ScriptObject& spawn = Needed(Field<ScriptObject*>(m, Needed(ObjectIn(m, *e.rules, u"LODLevels", 0)), u"SpawnModule"));
+            const float before = e.unspawned;
+            const float scale = NumberAt(m, state, Inside(m, spawn, u"RateScale"), e.time, e.effect);
+            const float rate = NumberAt(m, state, Inside(m, spawn, u"Rate"), e.time, e.effect) * (scale < 0.0f ? 0.0f : scale);
+            const float all = MulAdd(rate, seconds, before);
+            const int32_t count = WholeNumber(float(Floor(double(all))));
+            e.unspawned = all - float(count);
+            if (const int32_t most = Field<int32_t>(m, *e.trail.type, u"MaxParticleInTrailCount"), over = int32_t(e.particles.size()) - most + count; most > 0 && over > 0)
+                KillOldest(e, over);
+            if (const int32_t total = int32_t(e.particles.size()) + count; total >= e.room)
+                if (!Resize(m, state, e, total + WholeNumber(float(std::sqrt(double(total)))) + 1, seconds < 0.25f))
+                    return before;
+            TrailStep step = BeginTrailStep(m, e);
+            if (!(rate > 0.0f) || count <= 0)
+                return e.unspawned;
+            const float each = 1.0f / rate, first = MulAdd(each, before, seconds) - each, part = 1.0f / float(count);
+            for (int32_t i = 0; i < count; i++)
+            {
+                const float back = float(i) * each, into = std::clamp(part * float(i + 1), 0.0f, 1.0f) * seconds;
+                SpawnOne(m, state, e, 1.0f - float(i + 1) / float(count), first - back, nullptr, nullptr);
+                TieToTrail(m, e, step, back, into, seconds);
+            }
+            return e.unspawned;
         }
 
         // A step of a circle: puts together what the rules before it gave. 8286B818
@@ -521,8 +552,10 @@ namespace Native
             const auto is = [&](const char16_t* name) { return m.Program().IsA(m.Use(type)->type->id, m.Program().Find(name)); };
             if (is(u"Engine.ParticleModuleTypeDataBeam2"))
                 return PrepareBeams(m, e);
+            if (is(u"Engine.ParticleModuleTypeDataRibbon"))
+                return PrepareTrail(m, state, e);
             if (!is(u"Engine.ParticleModuleTypeDataMesh"))
-                throw NotWritten("trails of particles");
+                throw NotWritten("trails of particles that follow an animation");
             e.mesh = type;
             e.mesh_turns = Field<uint8_t>(m, RequiredOf(m, finest), u"ScreenAlignment") == kAlongVelocity;
             for (int32_t i = 0; ScriptObject* rule = ObjectIn(m, finest, u"Modules", i); i++)
@@ -569,6 +602,8 @@ namespace Native
         e.changed = true;
         if (e.beams.type)
             FindBeamRules(m, e); // 82865F30
+        if (e.trail.type)
+            FindTrailRules(m, e);
     }
 
     void SetDetail(ScriptMachine& m, Emitter& e, int32_t level, bool whole)
@@ -644,7 +679,13 @@ namespace Native
 
         const bool first = !(e.seconds > 0.0f);
         const float delay = SetTime(m, e, seconds);
-        Kill(e);
+        if (e.trail.type)
+        {
+            FollowSource(m, state, e, first);
+            KillTrail(m, state, e);
+        }
+        else
+            Kill(e);
         if (const int32_t rounds = Field<int32_t>(m, required, u"EmitterLoops"); e.beams.type)
         {
             if (!e.halted && !stop && !(e.time < 0.0f) && (rounds == 0 || e.rounds < rounds || e.seconds < e.duration * float(rounds)))
@@ -652,7 +693,7 @@ namespace Native
         }
         else if (!e.halted && !stop && !(e.time < 0.0f)) // 8286A858
             if (rounds == 0 || e.rounds < rounds || e.seconds < e.duration * float(rounds) || first)
-                e.unspawned = Spawn(m, state, e, seconds);
+                e.unspawned = e.trail.type ? SpawnTrail(m, state, e, seconds) : Spawn(m, state, e, seconds);
         Reset(e, seconds);
         e.material = Field<ScriptObject*>(m, required, u"Material");
         ScriptObject& finest = Needed(ObjectIn(m, *e.rules, u"LODLevels", 0));
@@ -669,13 +710,15 @@ namespace Native
             GoOnWithBeams(m, state, e, seconds);
             MoveBeams(m, state, e, ScaleOf(m, *e.effect), seconds);
         }
+        else if (e.trail.type)
+            MoveTrail(m, state, e, ScaleOf(m, *e.effect), seconds);
         else
         {
             Orbits(m, e, seconds);
             Move(m, state, e, seconds);
         }
         e.changed = true;
-        e.time += e.beams.type ? e.delay : delay; // 82866408: of beams the whole delay, also in rounds that had none
+        e.time += e.beams.type || e.trail.type ? e.delay : delay; // 82866408, 8288F768: of beams and trails the whole delay, also in rounds that had none
 
         if (e.mesh && e.mesh_turns)
             for (Particle& p : e.particles)

@@ -55,12 +55,12 @@
                         return int32_t(Read32(Read32(map) + 16 * i + 4));
                 return -1;
             };
-            if (const uint32_t kind = Read32(at); kind != 0x8218D3C8 && kind != 0x8218D498 && kind != 0x8218D568 && kind != 0x8218D638)
-                throw Native::NotWritten("trails");
+            if (const uint32_t kind = Read32(at); kind != 0x8218D3C8 && kind != 0x8218D498 && kind != 0x8218D568 && kind != 0x8218D638 && kind != 0x8218EEE0)
+                throw Native::NotWritten("trails that follow an animation");
             auto made = std::make_unique<Native::Emitter>();
             Native::Emitter& e = *made;
             e.rules = ObjectFrom(at + 4), e.effect = ObjectFrom(at + 8), e.detail = ObjectFrom(at + 16), e.detail_level = int32_t(Read32(at + 12));
-            const bool is_mesh = Read32(at) == 0x8218D568, is_beam = Read32(at) == 0x8218D638;
+            const bool is_mesh = Read32(at) == 0x8218D568, is_beam = Read32(at) == 0x8218D638, is_trail = Read32(at) == 0x8218EEE0;
             if (is_mesh)
                 e.mesh = ObjectFrom(at + 332), e.mesh_turns = Read32(at + 340) != 0;
             const bool rests = !e.rules; // after an effect has ended (828AB9F8)
@@ -95,6 +95,19 @@
                     const size_t i = size_t(level);
                     b.rules.push_back({ Native::Field<ScriptObject*>(m_machine, *detail, u"TypeDataModule"), rule(376, i), rule(388, i), rule(400, i), rule(412, i), rule(424, i) });
                 }
+            }
+            if (is_trail)
+            {
+                Native::EmitterTrail& t = e.trail;
+                t.type = ObjectFrom(at + 412), t.source = ObjectFrom(at + 420), t.source_actor = ObjectFrom(at + 548);
+                t.source_emitter = Read32(at + 564) ? made.get() : nullptr; // only whether there is one
+                t.choices = int32_t(Read32(at + 568)), t.chosen = int32_t(Read32(Read32(at + 572))), t.source_age = real(Read32(at + 584)), t.source_age_before = real(Read32(at + 596));
+                t.time = real(at + 348), t.spawned = real(Read32(at + 360)), t.last_turn = real(at + 352), t.length = real(Read32(at + 396));
+                const auto point = [&](Native::TrailPoint& to, uint32_t from) {
+                    const std::array<float, 4> turn = four(Read32(at + from + 12));
+                    to = { vector(Read32(at + from)), vector(Read32(at + from + 24)), vector(Read32(at + from + 36)), { turn[0], turn[1], turn[2], turn[3] }, real(Read32(at + from + 48)) };
+                };
+                point(t.now, 428), point(t.before, 488);
             }
             const uint32_t flags = Read32(at + 56);
             e.ends_when_stopped = flags >> 31, e.ends_when_done = flags >> 30 & 1, e.halted = (flags & 0x10000000) != 0;
@@ -132,6 +145,17 @@
                 if (is_mesh)
                     if (const uint32_t turns = p + Read32(at + 344))
                         q.mesh_turned = vector(turns), q.mesh_spin = vector(turns + 12), q.mesh_start_spin = vector(turns + 24);
+                if (is_trail)
+                {
+                    using Part = Native::ParticleTrail;
+                    const uint32_t there = p + Read32(at + 20), links = Read32(there), kind = links >> 28;
+                    Part& t = q.trail.emplace();
+                    t.part = kind == 8 ? Part::End : kind == 4 ? Part::Start : kind == 2 ? Part::Middle : kind == 1 ? Part::Dead : Part::Loose;
+                    const auto neighbour = [](uint32_t n) { return n == 16383 ? -1 : int32_t(n); };
+                    t.number = GuestMemory::Read16(Read32(at + 68) + 2 * i), t.previous = neighbour(links >> 14 & 16383), t.next = neighbour(links & 16383);
+                    t.triangles = int32_t(Read32(there + 8)), t.time = real(there + 12), t.back = real(there + 16), t.tile = real(there + 20), t.between = Read32(there + 32) >> 31;
+                    t.slope = vector(there + 36), t.up = vector(there + 48);
+                }
                 if (is_beam)
                     q.beam = BeamFrom(p + Read32(at + 20), at, p, e);
                 if (e.mesh && Native::Field<bool>(m_machine, *e.mesh, u"bAllowMotionBlur"))
@@ -212,6 +236,17 @@
                 vectors("given source", x.sources, y.sources), vectors("given source way", x.source_ways, y.source_ways), vectors("given target", x.targets, y.targets), vectors("given target way", x.target_ways, y.target_ways);
                 whole("given strengths", x.source_strengths == y.source_strengths && x.target_strengths == y.target_strengths, true);
             }
+            {
+                const Native::EmitterTrail &x = a.trail, &y = b.trail;
+                object("trail's type", x.type, y.type), object("trail's source", x.source, y.source), object("trail's actor", x.source_actor, y.source_actor), whole("trail's emitter", x.source_emitter != nullptr, y.source_emitter != nullptr);
+                whole("trail's particle", x.chosen, y.chosen), whole("trail's choices", x.choices, y.choices), real("age of its source", x.source_age, y.source_age), real("age before", x.source_age_before, y.source_age_before);
+                real("trail's time", x.time, y.time), real("trail spawned", x.spawned, y.spawned), real("trail's last turn", x.last_turn, y.last_turn), real("trail's length", x.length, y.length);
+                const auto point = [&](const std::string& what, const Native::TrailPoint& v, const Native::TrailPoint& w) {
+                    vector(what + "place", v.place, w.place), vector(what + "up", v.up, w.up), vector(what + "way", v.way, w.way), real(what + "strength", v.strength, w.strength);
+                    four(what + "turn", { v.turn.x, v.turn.y, v.turn.z, v.turn.w }, { w.turn.x, w.turn.y, w.turn.z, w.turn.w });
+                };
+                point("trail now: ", x.now, y.now), point("trail before: ", x.before, y.before);
+            }
             whole("mesh turns", a.mesh_turns, b.mesh_turns), whole("meshes", a.meshes, b.meshes), whole("mesh materials", a.mesh_materials == b.mesh_materials, true);
             for (const auto& [rule, next] : a.counters)
                 whole("counter", next, b.counters.contains(rule) ? b.counters.at(rule) : 0);
@@ -227,6 +262,23 @@
                 real(n + "next across", p.images.next_across, q.images.next_across), real(n + "next down", p.images.next_down, q.images.next_down);
                 vector(n + "mesh turned", p.mesh_turned, q.mesh_turned), vector(n + "mesh spin", p.mesh_spin, q.mesh_spin), vector(n + "mesh start spin", p.mesh_start_spin, q.mesh_start_spin), whole(n + "mesh number", p.mesh_number, q.mesh_number);
                 four(n + "parameter", p.parameters, q.parameters);
+                whole(n + "is part of a trail", p.trail.has_value(), q.trail.has_value());
+                if (p.trail && q.trail)
+                {
+                    const Native::ParticleTrail &x = *p.trail, &y = *q.trail;
+                    const auto at = [](const Native::Emitter& e, int32_t number) -> int64_t { // the original names a neighbour by its place in memory
+                        for (size_t k = 0; k < e.particles.size(); k++)
+                            if (number >= 0 && e.particles[k].trail && e.particles[k].trail->number == number)
+                                return int64_t(k);
+                        return -1;
+                    };
+                    whole(n + "part", x.part, y.part);
+                    if (x.part != Native::ParticleTrail::Loose)
+                        whole(n + "newer", at(a, x.previous), at(b, y.previous)), whole(n + "older", at(a, x.next), at(b, y.next));
+                    real(n + "made", x.time, y.time), real(n + "back", x.back, y.back), real(n + "tile", x.tile, y.tile), whole(n + "between", x.between, y.between), whole(n + "trail's triangles", x.triangles, y.triangles);
+                    vector(n + "slope", x.slope, y.slope), vector(n + "up", x.up, y.up);
+                    m_points_compared++;
+                }
                 whole(n + "is a beam", p.beam.has_value(), q.beam.has_value());
                 if (p.beam && q.beam)
                 {
@@ -422,7 +474,46 @@
                         }
                     }
 
-                    enum Doing { kTick, kForce, kRewind, kDetail, kDone, kHalt, kBeam };
+                    // No saved moment has a trail, so some emitters of pictures become one, with the rules that serve as patterns.
+                    const auto pattern = [&](const char16_t* path) -> ScriptObject* {
+                        for (const auto& [at, o] : m_by_address)
+                            if (o->path == path && m_to_guest.contains(o))
+                                return o;
+                        return nullptr;
+                    };
+                    static ScriptObject* const ribbon = pattern(u"Engine.Default__ParticleModuleTypeDataRibbon");
+                    static ScriptObject* const drawn_by = pattern(u"Engine.Default__ParticleModuleTrailSource");
+                    const int32_t last_rule = finest ? Native::Field<Native::ScriptArray>(m_machine, *finest, u"Modules").count - 1 : -1;
+                    const bool is_trail = way == kNew && !type && last_rule >= 0 && ribbon && drawn_by && Pick(4) == 0 && [&] {
+                        const ScriptObject* const goes = Native::ObjectIn(m_machine, *finest, u"Modules", last_rule); // one that remembers nothing for a particle
+                        return !is(goes, u"Engine.ParticleModuleOrbit") && !is(goes, u"Engine.ParticleModuleAcceleration") && !is(goes, u"Engine.ParticleModuleSizeScaleByTime") && !is(goes, u"Engine.ParticleModuleSubUVMovie");
+                    }();
+                    if (is_trail)
+                    {
+                        const auto set = [&](ScriptObject& o, const char16_t* name, auto value) {
+                            const ObjectVariable& v = *m_machine.Use(&o)->type->by_name.at({ m_world.Names().Index(name), 0 });
+                            puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                            As<decltype(value)>(puts.back().value->data) = value;
+                        };
+                        set(*finest, u"TypeDataModule", ribbon);
+                        set(*ribbon, u"SheetsPerTrail", int32_t(Pick(2))), set(*ribbon, u"MaxTrailCount", int32_t(Pick(3)));
+                        set(*ribbon, u"MaxParticleInTrailCount", int32_t(Pick(2) ? Pick(12) : 500));
+                        set(*ribbon, u"RenderAxis", uint8_t(1 + Pick(2))); // 0 gives points whatever the original had on its stack
+                        set(*ribbon, u"TilingDistance", Pick(2) ? float(Pick(300)) : 0.0f);
+                        set(*ribbon, u"bDeadTrailsOnDeactivate", Pick(3) != 0), set(*ribbon, u"bEnablePreviousTangentRecalculation", Pick(3) != 0);
+                        set(*drawn_by, u"SourceMethod", uint8_t(Pick(3))), set(*drawn_by, u"SelectionMethod", uint8_t(Pick(2)));
+                        std::vector<ScriptName> names;
+                        for (const auto& one : Native::ParticlesOf(m_engine).emitters[effect])
+                            if (one && one->rules)
+                                names.push_back(Native::Field<ScriptName>(m_machine, *one->rules, u"EmitterName"));
+                        const Native::ScriptArray& given = Native::Field<Native::ScriptArray>(m_machine, c, u"InstanceParameters");
+                        for (int32_t k = 0; k < given.count; k++)
+                            names.push_back(Native::InList(m_machine, c, u"InstanceParameters", given, k).Get<ScriptName>(u"Name"));
+                        if (!names.empty())
+                            set(*drawn_by, u"SourceName", names[Pick(uint32_t(names.size()))]);
+                    }
+
+                    enum Doing { kTick, kForce, kRewind, kDetail, kDone, kHalt, kBeam, kEndTrail };
                     struct Step
                     {
                         Doing what = kTick;
@@ -443,6 +534,8 @@
                         step.stop = Pick(15) == 0;
                         if (is_beam && Pick(4) == 0)
                             step.what = kBeam, step.beam = Pick(7);
+                        if (is_trail && Pick(12) == 0)
+                            step.what = kEndTrail;
                         step.count = int32_t(Pick(4)), step.burst = int32_t(Pick(3));
                         if ((step.moves = Pick(3) == 0))
                             step.place = somewhere();
@@ -453,6 +546,8 @@
                     uint32_t theirs = 0;
                     const auto native = [&] {
                         PutNatively(puts);
+                        if (is_trail) // the last of the rules becomes the one that says what draws it
+                            reinterpret_cast<ScriptObject**>(Native::Field<Native::ScriptArray>(m_machine, *finest, u"Modules").data)[last_rule] = drawn_by;
                         if (way == kLive)
                             own = EmitterFrom(of);
                         else
@@ -474,6 +569,7 @@
                             case kDetail: Native::SetDetail(m_machine, *own, step.count, step.stop); break;
                             case kDone: own_done.push_back(Native::IsDone(m_machine, m_engine, *own)); break;
                             case kHalt: own->halted = step.count == 0; break;
+                            case kEndTrail: Native::EndTrail(m_machine, *own); break;
                             case kBeam:
                             {
                                 Native::EmitterBeams& b = own->beams;
@@ -499,6 +595,8 @@
                     };
                     const auto original = [&]() -> uint32_t {
                         PutInOriginal(puts);
+                        if (is_trail)
+                            Write32(Read32(m_to_guest.at(finest) + 72) + 4 * uint32_t(last_rule), m_to_guest.at(drawn_by));
                         theirs = of;
                         const uint32_t component = m_to_guest.at(effect);
                         const auto call = [&](uint32_t object, uint32_t function, const auto& arguments) {
@@ -537,6 +635,7 @@
                                 failed = call(theirs, 124, [](PPCContext&) {});
                                 their_done.push_back(m_ctx->r3.u32 != 0);
                                 break;
+                            case kEndTrail: failed = call(theirs, 188, [](PPCContext&) {}); break;
                             case kHalt: failed = call(theirs, 144, [&](PPCContext& ctx) { ctx.r4.u64 = step.count == 0; }); break;
                             case kBeam:
                                 failed = call(theirs, step.beam ? 220 + 4 * step.beam : 216, [&](PPCContext& ctx) {
@@ -565,6 +664,7 @@
                     if (outcome < 0)
                         reasons[way][why]++;
                 }
+            std::printf("%llu points of trails\n", static_cast<unsigned long long>(m_points_compared));
             std::printf("%llu beams\n", static_cast<unsigned long long>(m_beams_compared));
             std::printf("%zu emitters, %zu effects, %zu live emitters; %llu particles compared, %llu of them meshes\n", rules.size(), effects.size(), live.size(), static_cast<unsigned long long>(seen), static_cast<unsigned long long>(meshes));
             m_loose_emitters = false;
@@ -631,7 +731,7 @@
                 if (const auto it = m_to_native.find(at); it != m_to_native.end() && it->second->type && m_program.IsA(it->second->type->id, m_program.Find(u"Engine.ParticleSystemComponent")))
                     one(at, it->second);
         }
-        uint64_t m_emitters_compared = 0, m_beams_compared = 0;
+        uint64_t m_emitters_compared = 0, m_beams_compared = 0, m_points_compared = 0;
 
         // What happens to an effect: several steps, one after another. And a pool that gives effects out.
         void RunEffects(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)

@@ -69,6 +69,20 @@ namespace Native
         BeamChange source_change, target_change;
     };
 
+    // A particle that is a point of a trail (particle_trails.cpp)
+    struct ParticleTrail
+    {
+        enum Part : uint8_t { Loose, Dead, Middle, Start, End }; // Dead: the start of one that nothing is put before any more
+        Part part = Loose;
+        int32_t number = -1, previous = -1, next = -1; // its own number, and those of the newer and the older point
+        int32_t triangles = 0;
+        float time = 0;            // when it was made, on the clock of the trail
+        float back = 0;            // how long before the end of that step
+        float tile = 0;            // how often the picture was repeated up to here
+        bool between = false;      // put between two others
+        uint8_t pictured = 1;      // how many points are drawn from here to the next
+        Vector slope, up;
+    };
     struct Particle
     {
         enum Flags : uint32_t { kFrozen = 1, kStaysThere = 4, kDoesNotTurn = 8 };
@@ -99,6 +113,7 @@ namespace Native
         std::vector<ParticleMovie> movies;
 
         std::optional<ParticleBeam> beam;
+        std::optional<ParticleTrail> trail;
     };
 
     // The space that particles take, in their own space or the world's.
@@ -126,6 +141,30 @@ namespace Native
         std::vector<Vector> sources, source_ways, targets, target_ways;
         std::vector<float> source_strengths, target_strengths;
         ScriptObject *source_actor = nullptr, *target_actor = nullptr;
+    };
+
+    struct TrailPoint // of what draws a trail
+    {
+        Vector place, up, way;
+        Quaternion turn{ 0, 0, 0, 1 };
+        float strength = 0;
+    };
+    struct Emitter;
+    struct EmitterTrail
+    {
+        ScriptObject *type = nullptr, *source = nullptr; // its rules
+        ScriptObject* source_actor = nullptr;            // what draws it: an actor, or a particle of another emitter
+        Emitter* source_emitter = nullptr;
+        int32_t chosen = -1, choices = -1;               // which particle
+        float source_age = 0, source_age_before = 0;
+        TrailPoint now, before;
+        float time = 0, spawned = 0, last_turn = 0, length = 0;
+        int32_t numbers = 0;
+    };
+    struct TrailStep // while new points are made
+    {
+        int32_t start = -1;
+        Vector up;
     };
 
     struct Emitter
@@ -159,6 +198,7 @@ namespace Native
         std::vector<ScriptObject*> mesh_materials;
 
         EmitterBeams beams;                // only of beams: its `type` is null for all others
+        EmitterTrail trail;                // the same for trails
 
         std::unordered_map<const ScriptObject*, int32_t> places; // of a rule of the finest level: which of its kind it is
         size_t orbits = 0, pushes = 0, clocks = 0, movies = 0;   // how many there are of each kind
@@ -202,6 +242,19 @@ namespace Native
     void MakeBeam(ScriptMachine& m, EngineState& state, Emitter& e, Particle& p, bool thrown);
     void GoOnWithBeams(ScriptMachine& m, EngineState& state, Emitter& e, float seconds);
     void MoveBeams(ScriptMachine& m, EngineState& state, Emitter& e, const Vector& scale, float seconds);
+
+    void ForgetRule(ScriptMachine& m, ScriptObject& detail, const char16_t* list, const ScriptObject* rule); // takes it out of a list of rules
+
+    // Trails (particle_trails.cpp)
+    void PrepareTrail(ScriptMachine& m, EngineState& state, Emitter& e);
+    void FindTrailRules(ScriptMachine& m, Emitter& e);
+    void FollowSource(ScriptMachine& m, EngineState& state, Emitter& e, bool first);
+    void KillTrail(ScriptMachine& m, EngineState& state, Emitter& e);
+    void KillOldest(Emitter& e, int32_t count);
+    TrailStep BeginTrailStep(ScriptMachine& m, Emitter& e);
+    void TieToTrail(ScriptMachine& m, Emitter& e, TrailStep& step, float back, float into, float seconds); // the newest particle
+    void MoveTrail(ScriptMachine& m, EngineState& state, Emitter& e, const Vector& scale, float seconds);
+    void EndTrail(ScriptMachine& m, Emitter& e);
 
     // Emitters (particle_emitters.cpp)
     void MakeEmitter(ScriptMachine& m, EngineState& state, Emitter& e, ScriptObject& rules, ScriptObject& effect); // function 16

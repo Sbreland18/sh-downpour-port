@@ -421,13 +421,14 @@ namespace Native
                     what(e.particles[i], i);
         }
 
-        void TakeOut(ScriptMachine& m, ScriptObject& detail, const char16_t* name, const ScriptObject* rule)
-        {
-            ScriptArray& list = Field<ScriptArray>(m, detail, name);
-            for (int32_t i = 0; i < list.count; i++)
-                if (ObjectIn(m, detail, name, i) == rule)
-                    return RemoveFromArray(ElementOf(m, detail, name), list, i, 1);
-        }
+    }
+
+    void ForgetRule(ScriptMachine& m, ScriptObject& detail, const char16_t* name, const ScriptObject* rule)
+    {
+        ScriptArray& list = Field<ScriptArray>(m, detail, name);
+        for (int32_t i = 0; i < list.count; i++)
+            if (ObjectIn(m, detail, name, i) == rule)
+                return RemoveFromArray(ElementOf(m, detail, name), list, i, 1);
     }
 
     void PrepareBeams(ScriptMachine& m, Emitter& e) // 82865CC8
@@ -477,8 +478,8 @@ namespace Native
                     continue;
                 if (to && !*to)
                     *to = rule;
-                TakeOut(m, *detail, u"UpdateModules", rule);
-                TakeOut(m, *detail, u"SpawnModules", rule);
+                ForgetRule(m, *detail, u"UpdateModules", rule);
+                ForgetRule(m, *detail, u"SpawnModules", rule);
             }
         }
         if (!b.rules.empty())

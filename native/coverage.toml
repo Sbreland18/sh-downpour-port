@@ -5390,3 +5390,26 @@ functions = [
     "82561498", # how strongly
     "82865C50", # in the list
 ]
+
+[[subsystem]]
+# No effect has points at even distances (SpawnPerUnit: 828911B8 and that half of 82891530) or finds its slopes anew in every frame (82890F30); both end
+# a run as not written. The one effect with a ribbon is in no saved moment, so the comparison gives other emitters the ribbon's rules, with values at random.
+name = "Trails of particles"
+state = "verified"
+files = ["engine/particle_trails.cpp"]
+test = "native_particles"
+functions = [
+    "82890770", # a trail begins
+    "8288F718", # with its rules
+    "828929F8", # its rules are found
+    "82892B60", # what draws it is found
+    "82892E68", # it follows that
+    "82893090", # where that is now
+    "828914A0", # a point goes before the newest one
+    "82891530", # new points
+    "8288F768", # its turn
+    "8288F968", # its points move, and the space they need
+    "8288FDD0", # points go at the end of their lives
+    "82890080", # the oldest go when there are too many
+    "828901B0", # it is given up when its effect stops
+]

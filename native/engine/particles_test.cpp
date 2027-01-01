@@ -82,7 +82,7 @@ namespace
         cls("DistributionVectorUniformCurve", root, "CurveTwoVectors: ConstantCurve flag: bUseExtremes byte: LockedAxes trio: MirrorFlags"), cls("DistributionVectorParticleParameter", root, "Vector: Constant name: ParameterName Vector: MinInput MaxInput MinOutput MaxOutput trio: ParamModes");
 
         // Things in the world
-        const int32_t actor = cls("Actor", root, "Vector: Location DrawScale3D PrePivot Rotator: Rotation real: DrawScale CustomTimeDilation one: Base BaseSkelComponent things: Components AllComponents Attached Touching "
+        const int32_t actor = cls("Actor", root, "Vector: Velocity Location DrawScale3D PrePivot Rotator: Rotation real: DrawScale CustomTimeDilation one: Base BaseSkelComponent things: Components AllComponents Attached Touching "
                                                  "flag: bDeleteMe bStatic bTickIsDisabled bMovable bHidden bCollideActors bShadowParented bForceOctreeSNFilter bComponentOutsideWorld byte: TickGroup Physics");
         { const int32_t brush = cls("Brush", actor, ""); cls("Volume", brush, ""), cls("BrushShape", brush, ""); }
         cls("WorldInfo", actor, "real: TimeSeconds one: ControllerList MyEmitterPool byte: NetMode flag: bBegunPlay"), cls("Player", root, ""), cls("LocalPlayer", root, "one: Actor"), cls("GameEngine", root, "things: GamePlayers whole: MaxParticleResize MaxParticleVertexMemory MaxParticleSubUVCount MaxParticleSpriteCount");
@@ -134,8 +134,11 @@ namespace
         kind("MeshRotationRate", "RawVector: StartRotationRate"), kind("MeshRotationRateMultiplyLife", "RawVector: LifeMultiplier"), kind("Orbit", "byte: ChainMode RawVector: OffsetAmount RotationAmount RotationRateAmount Options: OffsetOptions RotationOptions RotationRateOptions");
         kind("OrientationAxisLock", "byte: LockAxisFlags"), kind("ParameterDynamic", "list-Given: DynamicParams"), kind("Rotation", "RawFloat: StartRotation"), kind("RotationRate", "RawFloat: StartRotationRate"), kind("Size", "RawVector: StartSize");
         kind("SizeMultiplyLife", "RawVector: LifeMultiplier flag: MultiplyX MultiplyY MultiplyZ"), kind("SizeScaleByTime", "RawVector: SizeScaleByTime flag: bEnableX bEnableY bEnableZ"), kind("SubUV", "RawFloat: SubImageIndex");
-        kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur bOverrideMaterial bCameraFacing byte: MeshAlignment AxisLockOption real: Pitch Roll Yaw"), kind("TypeDataRibbon", ""), kind("TypeDataBeam2", "byte: BeamMethod TaperMethod whole: TextureTile MaxBeamCount InterpolationPoints real: Speed flag: bAlwaysOn RawFloat: Distance TaperFactor TaperScale");
+        kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur bOverrideMaterial bCameraFacing byte: MeshAlignment AxisLockOption real: Pitch Roll Yaw"), kind("TypeDataAnimTrail", ""), kind("TypeDataBeam2", "byte: BeamMethod TaperMethod whole: TextureTile MaxBeamCount InterpolationPoints real: Speed flag: bAlwaysOn RawFloat: Distance TaperFactor TaperScale");
         kind("BeamSource", "byte: SourceMethod SourceTangentMethod name: SourceName flag: bSourceAbsolute bLockSource bLockSourceTangent bLockSourceStength RawVector: Source SourceTangent RawFloat: SourceStrength");
+        kind("TypeDataRibbon", "whole: SheetsPerTrail MaxTrailCount MaxParticleInTrailCount flag: bDeadTrailsOnDeactivate bEnablePreviousTangentRecalculation bTangentRecalculationEveryFrame byte: RenderAxis real: TilingDistance");
+        kind("TrailSource", "byte: SourceMethod SelectionMethod name: SourceName whole: SourceOffsetCount list-Vector: SourceOffsetDefaults");
+        kind("SpawnPerUnit", "");
         kind("BeamTarget", "byte: TargetMethod TargetTangentMethod name: TargetName flag: bTargetAbsolute bLockTarget bLockTargetTangent bLockTargetStength RawVector: Target TargetTangent RawFloat: TargetStrength real: LockRadius");
         kind("BeamNoise", "flag: bLowFreq_Enabled bSmooth bApplyNoiseScale whole: Frequency Frequency_LowRange NoiseTessellation RawVector: NoiseRange RawFloat: NoiseScale real: NoiseLockTime FrequencyDistance");
         words.Structure("BeamOptions", "flag: bModify bScale bLockCaseFix");
@@ -1367,7 +1370,7 @@ namespace
         }
         {
             ScriptObject &beam = s.detail(), &tells = s.detail(), &hears = s.detail(), &comes = s.detail(), &empty = s.detail();
-            s.in(beam, u"TypeDataModule") = &s.rule(u"TypeDataRibbon"), s.in(tells, u"EventGenerator") = &empty, s.put(hears, u"EventReceiverModules", empty), s.put(comes, u"SpawningModules", empty), s.in(empty, u"RequiredModule") = nullptr;
+            s.in(beam, u"TypeDataModule") = &s.rule(u"TypeDataAnimTrail"), s.in(tells, u"EventGenerator") = &empty, s.put(hears, u"EventReceiverModules", empty), s.put(comes, u"SpawningModules", empty), s.in(empty, u"RequiredModule") = nullptr;
             for (ScriptObject* d : { &beam, &tells, &hears, &comes })
                 Expect(s.refused([&] { s.begun(s.emitter({ d }), effect); }), "what is not written says so");
             Expect(s.wrong([&] { s.begun(s.emitter({ &empty }), effect); }), "an emitter needs its rules");
@@ -2471,6 +2474,143 @@ namespace
             all.clear();
         }
     }
+    // Trails: ribbons behind something that moves
+    void Trails(Stage& s)
+    {
+        ScriptObject& effect = s.component();
+        Matrix& place = Field<Matrix>(s.machine, effect, u"LocalToWorld");
+        const auto go = [&](float x) { place = Matrix::FromRotationAndOrigin({ 0, 16384, 0 }, { x, 0, 0 }); };
+        go(0);
+        s.at(effect, u"PartSysVelocity") = { 3, 0, 4 };
+        struct Parts
+        {
+            ScriptObject *type, *source, *detail, *rules;
+        };
+        const auto ribbon = [&](float rate, float life, bool with_source) {
+            Parts p{};
+            ScriptObject &lives = s.rule(u"Lifetime"), &size = s.rule(u"Size");
+            s.fixed(lives, u"Lifetime", life), s.fixed(size, u"StartSize", Vector{ 2, 2, 2 });
+            std::vector<ScriptObject*> all{ &lives, &size };
+            if (with_source)
+                p.source = &s.rule(u"TrailSource"), all.push_back(p.source);
+            p.type = &s.rule(u"TypeDataRibbon"), s.byte(*p.type, u"RenderAxis") = 1;
+            s.yes(*p.type, u"bDeadTrailsOnDeactivate") = s.yes(*p.type, u"bEnablePreviousTangentRecalculation") = true;
+            p.detail = &s.detail(all, rate), s.in(*p.detail, u"TypeDataModule") = p.type;
+            s.real(s.needs(*(p.rules = &s.emitter({ p.detail }))), u"EmitterDuration") = 1000;
+            return p;
+        };
+        const auto tick = [&](Emitter& e, float seconds) { TickEmitter(s.machine, s.state, e, seconds, false); };
+        const auto of = [](Emitter& e, ParticleTrail::Part part) {
+            return int(std::count_if(e.particles.begin(), e.particles.end(), [&](const Particle& p) { return p.trail->part == part; }));
+        };
+        using T = ParticleTrail;
+        {
+            // From afar the points still follow the rules for near by, unless they are forced
+            const Parts fine = ribbon(8, 100, true), coarse = ribbon(0, 4, true);
+            s.in(*coarse.detail, u"TypeDataModule") = fine.type;
+            ScriptObject& rules = s.emitter({ fine.detail, coarse.detail });
+            s.real(s.needs(rules, 0), u"EmitterDuration") = s.real(s.needs(rules, 1), u"EmitterDuration") = 1000;
+            Emitter e = s.begun(rules, effect);
+            SetDetail(s.machine, e, 1, true);
+            tick(e, 0.125f);
+            Expect(e.detail == coarse.detail && e.particles.size() == 1 && Same(e.particles[0].over_life, 0.01f), "a distant trail has the points of a near one");
+            ForceSpawn(s.machine, s.state, e, 0, 0, 1, {}, {});
+            Expect(e.particles.size() == 2 && Same(e.particles[1].over_life, 0.25f), "a forced point follows its own level");
+        }
+        {
+            const Parts p = ribbon(10, 100, true);
+            s.real(*p.type, u"TilingDistance") = 5;
+            Emitter e = s.begun(*p.rules, effect);
+            Expect(s.whole(*p.type, u"MaxTrailCount") == 1 && e.trail.source == p.source, "a single trail, and what draws it");
+            Expect(s.list(*p.detail, u"SpawnModules").count == 2 && s.list(*p.detail, u"Modules").count == 3, "that rule is none for particles");
+            tick(e, 0.125f);
+            Expect(e.particles.size() == 1 && e.particles[0].trail->part == T::Start && e.particles[0].trail->next == -1, "the first point");
+            Expect(Same(e.trail.now.strength, 25) && Near(e.trail.now.up, { 0, 0, 1 }) && Near(e.particles[0].trail->up, { 0, 0, 1 }), "the effect draws it");
+            go(10), tick(e, 0.125f);
+            Expect(e.particles.size() == 2 && e.particles[0].trail->part == T::End && e.particles[1].trail->part == T::Start, "a newer point becomes the start");
+            Expect(e.particles[1].trail->next == e.particles[0].trail->number && e.particles[0].trail->previous == e.particles[1].trail->number, "they know each other");
+            Expect(e.particles[1].trail->slope.x > 0 && Near(e.particles[0].trail->slope, e.particles[1].trail->slope), "a slope along the way");
+            Expect(Same(e.particles[1].trail->tile, (e.particles[1].place.x - e.particles[0].place.x) / 5), "the picture repeats with the distance");
+            go(20), tick(e, 0.125f);
+            Expect(e.particles.size() == 3 && of(e, T::Middle) == 1 && of(e, T::End) == 1 && of(e, T::Start) == 1, "one in the middle");
+            Expect(e.bounds.any && e.bounds.low.x <= -2 && e.bounds.high.x >= 20, "it knows its space");
+            Expect(Near(e.trail.now.way, { 80, 0, 0 }), "how fast its source has gone since the beginning");
+
+            Emitter copy = e;
+            copy.particles[2].age = 2, KillTrail(s.machine, s.state, copy);
+            Expect(copy.particles.size() == 2 && copy.particles[1].trail->part == T::Start && copy.particles[1].trail->previous == -1, "without its start the next one is it");
+            copy = e, copy.particles[1].age = 2, KillTrail(s.machine, s.state, copy);
+            Expect(copy.particles.size() == 2 && of(copy, T::Start) == 1 && of(copy, T::Loose) == 1 && copy.particles[1].trail->next == -1, "without its middle the rest is loose");
+            copy = e, copy.particles[0].age = 2, KillTrail(s.machine, s.state, copy);
+            Expect(copy.particles.size() == 2 && of(copy, T::End) == 1 && of(copy, T::Start) == 1, "without its end the one before is it");
+            copy = e, KillOldest(copy, 2);
+            Expect(copy.particles.size() < 3 && of(copy, T::Start) == 1, "the oldest go first");
+
+            EndTrail(s.machine, e);
+            Expect(of(e, T::Dead) == 1 && of(e, T::Start) == 0, "a trail that is given up");
+            tick(e, 0.125f);
+            Expect(of(e, T::Start) == 1 && of(e, T::Dead) == 1, "what comes later begins another one");
+            for (Particle& one : e.particles)
+                if (one.trail->part == T::Dead)
+                    one.age = 2;
+            KillTrail(s.machine, s.state, e);
+            Expect(of(e, T::Dead) == 1 && e.particles.size() == 4, "the next point of a dead one is as dead");
+            s.yes(*p.type, u"bDeadTrailsOnDeactivate") = false, EndTrail(s.machine, e);
+            Expect(of(e, T::Start) == 1, "or it is not given up");
+        }
+        {
+            const Parts p = ribbon(40, 100, false);
+            s.whole(*p.type, u"MaxParticleInTrailCount") = 3;
+            go(0);
+            Emitter e = s.begun(*p.rules, effect);
+            for (int i = 0; i < 8; i++)
+                go(float(i) * 10), tick(e, 0.025f);
+            Expect(e.particles.size() == 3 && of(e, T::Start) == 1 && of(e, T::End) == 1, "no more points than it may have");
+            s.yes(*p.type, u"bTangentRecalculationEveryFrame") = true;
+            bool refused = false;
+            try { Emitter other = s.begun(*p.rules, effect); }
+            catch (const NotWritten&) { refused = true; }
+            Expect(refused, "slopes that are found in every frame are not written");
+        }
+        {
+            // Behind a particle of another emitter
+            auto& all = ParticlesOf(s.state).emitters[&effect];
+            ScriptObject& still = s.detail({}, 0);
+            ScriptObject& named = s.emitter({ &still }, u"Trail");
+            go(0);
+            all.push_back(std::make_unique<Emitter>(s.begun(named, effect)));
+            Emitter& source = *all.back();
+            Particle dot;
+            dot.place = { 7, 8, 9 }, dot.old_place = { 6, 8, 9 }, dot.age = 0.5f;
+            source.particles = { dot };
+            const Parts p = ribbon(40, 100, true);
+            s.byte(*p.source, u"SourceMethod") = 1, s.byte(*p.source, u"SelectionMethod") = 1, s.named(*p.source, u"SourceName") = s.name(u"Trail");
+            Emitter e = s.begun(*p.rules, effect);
+            tick(e, 0.025f);
+            Expect(e.trail.source_emitter == &source && Near(e.trail.now.place, { 7, 8, 9 }) && Same(e.trail.now.strength, 1) && Same(e.trail.source_age, 0.5f), "a particle draws it");
+            tick(e, 0.025f);
+            const int before = of(e, T::Dead);
+            e.trail.source_age_before = 0.75f, tick(e, 0.025f);
+            Expect(before == 0 && of(e, T::Dead) == 1 && of(e, T::Start) == 1 && Same(e.trail.source_age_before, 0.5f), "a new particle draws a new trail");
+            source.particles.clear(), tick(e, 0.025f);
+            Expect(Near(e.trail.now.place, { 0, 0, 0 }) && Same(e.trail.now.strength, 25), "without a particle it is where the emitter is");
+            all.clear(), tick(e, 0.025f);
+            Expect(!e.trail.source_emitter && Near(e.trail.now.up, { 0, 0, 1 }), "without the emitter where the effect is");
+        }
+        {
+            // Behind an actor that a script names
+            const Parts p = ribbon(40, 100, true);
+            ScriptObject& who = s.actor(u"Actor", { 50, 60, 70 });
+            s.at(who, u"Velocity") = { 0, 2, 0 };
+            s.byte(*p.source, u"SourceMethod") = 2, s.named(*p.source, u"SourceName") = s.name(u"Who");
+            const Members given = s.more(effect, u"InstanceParameters");
+            given.Get<ScriptName>(u"Name") = s.name(u"Who"), given.Get<ScriptObject*>(u"Actor") = &who;
+            Emitter e = s.begun(*p.rules, effect);
+            tick(e, 0.025f);
+            Expect(e.trail.source_actor == &who && Near(e.trail.now.place, { 50, 60, 70 }) && Same(e.trail.now.strength, 4), "an actor draws it");
+        }
+    }
+
 }
 
 int main()
@@ -2486,7 +2626,7 @@ int main()
             return 1;
         }
     }
-    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "beams", Beams } })
+    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "beams", Beams }, { "trails", Trails } })
     {
         std::printf("-- %s\n", name);
         try

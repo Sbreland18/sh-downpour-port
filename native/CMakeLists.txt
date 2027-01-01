@@ -34,7 +34,7 @@ add_library(DownpourNative STATIC
     engine/tree_copies.cpp
     engine/bone_meshes.cpp engine/faces.cpp engine/face_meshes.cpp
     engine/animations.cpp engine/animation_notes.cpp engine/character_notes.cpp engine/hands.cpp engine/lamps.cpp engine/recorders.cpp engine/blows.cpp engine/blow_hits.cpp engine/weapon_breaks.cpp engine/surfaces.cpp engine/hand_attacks.cpp engine/shots.cpp engine/marks.cpp engine/pickups.cpp engine/pickup_places.cpp engine/player_animations.cpp
-    engine/particle_numbers.cpp engine/particle_rules.cpp engine/particle_emitters.cpp engine/particle_systems.cpp engine/particle_beams.cpp
+    engine/particle_numbers.cpp engine/particle_rules.cpp engine/particle_emitters.cpp engine/particle_systems.cpp engine/particle_beams.cpp engine/particle_trails.cpp
     engine/sequences.cpp
     engine/sequence_steps.cpp
     engine/ai_orders.cpp

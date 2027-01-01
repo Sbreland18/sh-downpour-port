@@ -358,6 +358,8 @@ namespace Native
         for (auto& e : EmittersOf(state, c))
             if (e && e->ends_when_stopped)
                 e = nullptr;
+            else if (e)
+                EndTrail(m, *e);
         Field<float>(m, c, u"LastRenderTime") = Now(m, state);
     }
 
