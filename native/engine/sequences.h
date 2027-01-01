@@ -5,13 +5,40 @@
 
 #include <algorithm>
 #include <functional>
+#include <unordered_map>
 
 namespace Native::Steps
 {
-    bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls);
+    bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls);
+    // The same for many objects: it looks each class up once
+    class OfKind
+    {
+    public:
+        OfKind(ScriptMachine& m, const char16_t* cls) : m_program(m.Program()), m_class(m.Program().Find(cls)) {}
+        bool operator()(const ObjectType* type)
+        {
+            if (!type)
+                return false;
+            if (type != m_last)
+            {
+                const auto [known, added] = m_known.try_emplace(type, false);
+                if (added)
+                    known->second = m_program.IsA(type->id, m_class);
+                m_last = type, m_last_is = known->second;
+            }
+            return m_last_is;
+        }
+
+    private:
+        const ScriptProgram& m_program;
+        DefinitionId m_class;
+        std::unordered_map<const ObjectType*, bool> m_known;
+        const ObjectType* m_last = nullptr;
+        bool m_last_is = false;
+    };
     inline ScriptObject* At(const ScriptArray& list, int32_t i) { return reinterpret_cast<ScriptObject**>(list.data)[i]; }
     // `o` if it is there and of the class
-    inline ScriptObject* As(ScriptMachine& m, ScriptObject* o, const char16_t* cls) { return o && m.Use(o)->type && Is(m, *o, cls) ? o : nullptr; }
+    inline ScriptObject* As(ScriptMachine& m, ScriptObject* o, const KnownWord& cls) { return o && m.Use(o)->type && Is(m, *o, cls) ? o : nullptr; }
 
     // A step's links. They throw where the original would read past the end.
     const ScriptArray& Links(ScriptMachine& m, ScriptObject& op, const char16_t* list); // InputLinks, OutputLinks, VariableLinks

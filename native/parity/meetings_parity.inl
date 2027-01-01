@@ -105,7 +105,7 @@
                         for (int32_t i = 0; i < 2; i++)
                         {
                             const Native::Members one(m_machine, *link.structure, links.data + size_t(i) * link.element_size);
-                            one.Get<std::u16string>(u"LinkDesc") = i ? u"ImpactLocation" : u"ImpactVelocity";
+                            one.Get<std::u16string>(u"LinkDesc") = i ? u"ImpactLocation" : +u"ImpactVelocity";
                             one.Get<ScriptObject*>(u"ExpectedType") = Native::Persons::ClassObject(m_machine, m_program.Find(i ? u"Engine.SeqVar_Vector" : u"Engine.SeqVar_Float"));
                             ScriptArray& to = one.Get<ScriptArray>(u"LinkedVariables");
                             const auto& all = i ? places : numbers;

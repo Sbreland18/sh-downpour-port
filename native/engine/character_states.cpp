@@ -104,7 +104,7 @@ namespace Native
                 at(place).Get<ScriptObject*>(u"Action") = action;
                 at(place).Get<int32_t>(u"PCount") = at(place).Get<int32_t>(u"NCount") = 0;
             }
-            at(place).Get<int32_t>(taken ? u"PCount" : u"NCount")++;
+            at(place).Get<int32_t>(taken ? u"PCount" : +u"NCount")++;
             for (int32_t i = 0; i < reports.count; i++)
             {
                 const int32_t yes = at(i).Get<int32_t>(u"PCount"), no = at(i).Get<int32_t>(u"NCount");

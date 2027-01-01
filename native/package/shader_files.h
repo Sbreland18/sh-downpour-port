@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -95,12 +96,12 @@ namespace Native
 
     struct MaterialShaders
     {
-        using Shaders = std::map<std::string, ShaderIdentity>; // kind of shader: which one
+        using Shaders = std::map<std::string, ShaderIdentity, std::less<>>; // kind of shader: which one
         MaterialChoices choices;
         ShaderIdentity material{};
         std::u16string name;
         Shaders shaders;                       // those that need no shape
-        std::map<std::string, Shaders> shapes; // by the kind of shape
+        std::map<std::string, Shaders, std::less<>> shapes; // by the kind of shape
         std::vector<UniformExpression> pixel_colors, pixel_numbers, pixel_textures, pixel_cubes, corner_colors, corner_numbers;
     };
 

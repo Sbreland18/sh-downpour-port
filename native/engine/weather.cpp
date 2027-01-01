@@ -22,7 +22,7 @@ namespace Native
     {
         using Four = std::array<float, 4>;
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
 
         // One of the numbers that all materials get: 0 where the camera looks, and how far things have dissolved; 2 the wind
         Four& ForMaterials(ScriptMachine& m, ScriptObject& effects, int32_t which)

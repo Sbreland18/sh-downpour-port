@@ -21,7 +21,7 @@ namespace Native
     {
         using Colour = std::array<float, 4>;
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         ScriptObject*& At(const ScriptArray& list, int32_t i) { return reinterpret_cast<ScriptObject**>(list.data)[i]; }
 
         // An entry goes, and the last one takes its place (82C4CF40 and its like).

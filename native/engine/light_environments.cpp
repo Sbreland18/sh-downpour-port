@@ -36,7 +36,7 @@ namespace Native
         constexpr double kDegree = 0.017453292519943295;
         constexpr uint32_t kDynamic = 0x10000000, kComposite = 0x08000000;
 
-        bool Is(ScriptMachine& m, const ScriptObject& o, const char16_t* cls) { return m.Program().IsA(o.type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, const ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(o.type->id, m.Program().Find(cls)); }
         float Greatest(float a, float b) { return a - b >= 0.0f ? a : b; }
         float Between(float v, float low, float high) { return v < low ? low : v >= high ? high : v; }
         Vector Less(const Vector& a, const Vector& b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }

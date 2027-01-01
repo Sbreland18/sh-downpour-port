@@ -62,7 +62,7 @@ namespace Native
                     r.high[i] = w.reach[i] + r.low[i];
                     continue;
                 }
-                const int32_t quads = std::min(Field<int32_t>(m, c, i ? u"SimulationQuadsY" : u"SimulationQuadsX"), WholeNumber(1.0f / spacing * w.size[i]));
+                const int32_t quads = std::min(Field<int32_t>(m, c, i ? u"SimulationQuadsY" : +u"SimulationQuadsX"), WholeNumber(1.0f / spacing * w.size[i]));
                 r.low[i] = MulSub(float(begin[i]), spacing, w.size[i] * 0.5f);
                 r.high[i] = MulAdd(spacing, float(quads), r.low[i]);
             }
@@ -330,7 +330,7 @@ namespace Native
         {
             const float step = w->waves ? w->step[i] : spacing;
             const int32_t all = w->waves ? w->all_points[i] : WholeNumber(1.0f / spacing * w->size[i]);
-            const int32_t points = w->waves ? w->points[i] : std::min(Field<int32_t>(m, c, i ? u"SimulationQuadsY" : u"SimulationQuadsX"), all);
+            const int32_t points = w->waves ? w->points[i] : std::min(Field<int32_t>(m, c, i ? u"SimulationQuadsY" : +u"SimulationQuadsX"), all);
             w->wanted[i] = std::min(std::max(WholeNumber(MulAdd(w->size[i], 0.5f, to[i]) / step) - points / 2, 0), all - points);
         }
         if (!w->seen)

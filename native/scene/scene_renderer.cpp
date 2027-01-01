@@ -378,6 +378,45 @@ namespace Native::Scene
         return sorted;
     }
 
+    SceneRenderer::What SceneRenderer::WhatIs(const ObjectType& type)
+    {
+        const auto [known, added] = m_kinds.try_emplace(&type, What::Nothing);
+        if (added)
+        {
+            const ScriptProgram& all = m_machine.Program();
+            if (type.id == all.Find(u"Engine.SceneCaptureReflectComponent"))
+                known->second = What::Mirror;
+            else if (type.id == all.Find(u"Engine.SceneCapture2DComponent"))
+                known->second = What::Camera;
+            else
+                for (const auto& [cls, what] : { std::pair(u"SHGame.SHSpecialEffectsManager", What::LevelEffects), std::pair(u"Engine.ParticleSystemComponent", What::Particles),
+                         std::pair(u"Engine.LensFlareComponent", What::Flare), std::pair(u"Engine.TerrainComponent", What::Ground), std::pair(u"Engine.FluidSurfaceComponent", What::Water),
+                         std::pair(u"Engine.SkeletalMeshComponent", What::Skin), std::pair(u"Engine.StaticMeshComponent", What::Mesh) })
+                    if (known->second == What::Nothing && all.IsA(type.id, all.Find(cls)))
+                        known->second = what;
+        }
+        return known->second;
+    }
+
+    void SceneRenderer::Look()
+    {
+        m_there.clear();
+        const ObjectType* last = nullptr;
+        What what = What::Nothing;
+        for (const std::deque<ScriptObject>* const some : { &m_machine.World().Objects(), &m_machine.World().Made() })
+        {
+            for (const ScriptObject& one : *some)
+            {
+                if (!one.type || !one.data)
+                    continue;
+                if (one.type != last)
+                    what = WhatIs(*one.type), last = one.type;
+                if (what != What::Nothing)
+                    m_there.push_back({ const_cast<ScriptObject*>(&one), what });
+            }
+        }
+    }
+
     bool SceneRenderer::IsSeen(ScriptObject& c)
     {
         ScriptMachine& m = m_machine;
@@ -453,10 +492,11 @@ namespace Native::Scene
                 Rhi::TextureDesc desc;
                 desc.width = uint32_t(std::max(1, Field<int32_t>(m_machine, *picture, u"SizeX"))), desc.height = uint32_t(std::max(1, Field<int32_t>(m_machine, *picture, u"SizeY")));
                 desc.format = Rhi::Format::R8G8B8A8_UNORM, desc.render_target = true, desc.name = "Picture that films are painted on";
+                const Color empty = Field<Color>(m_machine, *picture, u"ClearColor");
                 loaded.painted = true, loaded.texture = m_device.CreateTexture(desc);
                 if (!loaded.texture)
                     throw FormatError("no memory for it");
-                m_device.ClearTexture(*loaded.texture, Field<Color>(m_machine, *picture, u"ClearColor").data());
+                m_device.ClearTexture(*loaded.texture, empty.data());
                 // 82499748: what it holds has the screen's gamma, if nothing else is said
                 float gamma = Field<float>(m_machine, *picture, u"TargetGamma");
                 if (!(gamma > 0.001))
@@ -1634,7 +1674,7 @@ namespace Native::Scene
         if (std::ranges::none_of(clear, [](const Piece& piece) { return piece.material->darkens; }))
             return true;
         const uint32_t width = m_canvas.color->Width() / 4, height = m_canvas.color->Height() / 4;
-        Rhi::Texture *const left = m_steps.Between("Light that is left", width, height, Rhi::Format::R8G8B8A8_UNORM),
+        Rhi::Texture *const left = m_steps.Between("Light that is left", width, height, Rhi::Format::R8G8B8A8_UNORM, 1),
                      *const other = m_steps.Between("Light that is left, blurred along lines", width, height, Rhi::Format::R8G8B8A8_UNORM);
         if (!left || !other)
             return m_error = "no memory for the light that is left", false;
@@ -1704,6 +1744,7 @@ namespace Native::Scene
         {
             Rhi::TextureDesc desc;
             desc.width = width, desc.height = height, desc.render_target = true, desc.format = kBeside, desc.name = "Light that arrives";
+            std::ranges::fill(desc.clear_color, 1.0f);
             if (m_canvas.reaching = m_device.CreateTexture(desc); !m_canvas.reaching)
                 return m_error = "no memory for the light that arrives", false;
         }
@@ -1744,6 +1785,80 @@ namespace Native::Scene
         m_device.PushMarker("Fog");
         m_steps.Draw(*step, { { "SceneDepthTexture", m_canvas.depth.get() } }, *m_canvas.color, corners, values, false);
         m_device.PopMarker();
+        return true;
+    }
+
+    // 82821378, 8282B138, 828212A8: for one light after the other, with what the light before it has left
+    bool SceneRenderer::DrawShafts(const View& view, const Matrix& view_projection)
+    {
+        constexpr Rhi::Format kSmallColor = Rhi::Format::R16G16B16A16_FLOAT, kShafts = Rhi::Format::R16G16B16A16_SNORM; // as the original's, where nothing is brighter than 1
+        const uint32_t width = m_canvas.color->Width(), height = m_canvas.color->Height();
+        const Matrix onto_screen = Matrix::FromRotationAndOrigin({}, { -view.eye.x, -view.eye.y, -view.eye.z }) * view_projection;
+        std::vector<ScriptObject*> lights;
+        for (const std::vector<ScriptObject*>& some : { m_state.moving_lights.All(), m_state.still_lights.All(), m_state.strongest_points.All(), m_state.strongest_spots.All(), std::vector{ m_state.strongest_sun } })
+            lights.insert(lights.end(), some.begin(), some.end());
+        Rhi::Texture* half = nullptr;
+        for (ScriptObject* const light : lights)
+        {
+            if (!light || !Field<bool>(m_machine, *light, u"bEnabled") || !IsInPicture(m_machine, *light))
+                continue;
+            const std::optional<LightShafts> shafts = ShaftsOf(m_machine, *light, view.eye, onto_screen, width, height);
+            if (!shafts)
+                continue;
+            const Rhi::ScopedMarker marker(m_device, "Shafts of light");
+            const float dot_wide = 1 / float(width), dot_high = 1 / float(height);
+            if (!half) // the original sees its picture as one of half the size with four samples a dot, and as half as bright
+            {
+                half = m_steps.Between("Half of the scene", std::max(width / 2, 1u), std::max(height / 2, 1u), kSmallColor);
+                ScreenStep* const less = m_steps.Of("TFilterVertexShader<4>", "TFilterPixelShaderDepthInAlpha<4>", m_error, kSmallColor);
+                if (!half || !less)
+                    return m_error = m_error.empty() ? "no half of the scene" : m_error, false;
+                Constants corners, values;
+                values.values[kPixelDepthRange] = m_depth_range;
+                const float x = 0.5f * dot_wide, y = 0.5f * dot_high;
+                const std::vector<Color> places = TapPlaces({ { -x, -y }, { x, -y }, { -x, y }, { x, y } });
+                corners.Put(less->corners->Find("SampleOffsets"), places.data(), places.size() * sizeof(Color));
+                std::array<Color, 4> even;
+                even.fill({ 0.125f, 0.125f, 0.125f, 0.125f });
+                values.Put(less->pixels->Find("SampleWeights"), even.data(), sizeof(even));
+                m_steps.Draw(*less, { { "FilterTexture", m_canvas.color.get() }, { "SceneDepthTexture", m_canvas.depth.get() } }, *half, corners, values);
+            }
+            const uint32_t wide = std::max(width / LightShafts::kSmaller, 1u), high = std::max(height / LightShafts::kSmaller, 1u);
+            Rhi::Texture *const bright = m_steps.Between("What shines around a lamp", wide, high, kShafts), *const smeared = m_steps.Between("Shafts of light", wide, high, kShafts);
+            ScreenStep* const gather = m_steps.Of("FDownsampleLightShaftsVertexShader", shafts->has_place ? "TDownsampleLightShaftsPixelShader<TRUE>" : "TDownsampleLightShaftsPixelShader<FALSE>", m_error, kShafts);
+            ScreenStep* const smear = gather ? m_steps.Of("FScreenVertexShader", "FBlurLightShaftsPixelShader", m_error, kShafts) : nullptr;
+            ScreenStep* const lay = smear ? m_steps.Of("FApplyLightShaftsVertexShader", "FApplyLightShaftsPixelShader", m_error, kColor, ScreenSteps::Mix::WeighedByAlpha) : nullptr;
+            if (!bright || !smeared || !lay)
+                return m_error = m_error.empty() ? "no memory for shafts of light" : m_error, false;
+            {
+                // For the original a dot is where its upper left corner is. So its rays are those of the first of the dots that it puts together
+                constexpr float kAside = float(LightShafts::kSmaller - 1);
+                const auto way = [](const Vector& axis, float length) { return Color{ axis.x * length, axis.y * length, axis.z * length, 0 }; };
+                std::array<Color, 3> rays{ way(m_right, 1 / m_seeing.lens.m[0][0]), way(m_up, 1 / m_seeing.lens.m[1][1]), way(m_ahead, 1) };
+                for (size_t i = 0; i < 3; i++)
+                    rays[2][i] += rays[1][i] * kAside * dot_high - rays[0][i] * kAside * dot_wide;
+                Constants corners, values;
+                corners.Put(gather->corners->Find("ScreenToWorld"), rays.data(), sizeof(rays));
+                values.values[kPixelDepthRange] = m_depth_range;
+                shafts->Fill(*gather->pixels, values);
+                const std::array<Color, 2> dots{ { { 0, 0, 2 * dot_wide, 0 }, { 0, 2 * dot_high, 2 * dot_wide, 2 * dot_high } } };
+                values.Put(gather->pixels->Find("SampleOffsets"), dots.data(), sizeof(dots));
+                m_steps.Draw(*gather, { { "SmallSceneColorTexture", half }, { "SceneDepthTexture", m_canvas.depth.get() } }, *bright, corners, values, true, nullptr, "SceneDepthTexture");
+            }
+            {
+                Constants corners, values;
+                shafts->Fill(*smear->pixels, values);
+                m_steps.Draw(*smear, { { "SourceTexture", bright } }, *smeared, corners, values);
+            }
+            Constants corners, values;
+            const auto onto = [&](const char* name, float dots_wide, float dots_high) { // 82820D58, half a dot of each picture aside
+                const Color place{ 0.5f, -0.5f, 0.5f + 0.5f / dots_high - 0.5f * dot_high, 0.5f + 0.5f / dots_wide - 0.5f * dot_wide };
+                corners.Put(lay->corners->Find(name), place.data(), sizeof(place));
+            };
+            onto("SourceTextureScaleBias", float(wide), float(high)), onto("SceneColorScaleBias", float(half->Width()), float(half->Height()));
+            shafts->Fill(*lay->pixels, values);
+            m_steps.Draw(*lay, { { "SourceTexture", smeared }, { "SmallSceneColorTexture", half } }, *m_canvas.color, corners, values);
+        }
         return true;
     }
 
@@ -1821,7 +1936,8 @@ namespace Native::Scene
         }
         m_films->OnPictures(painted, under);
         m_falling.Begin();
-        const Seeing from = Look(view, float(height) / float(width));
+        const Seeing from = Scene::Look(view, float(height) / float(width));
+        Look();
         if (!Captures(view, from) || !Scene_(view, from, { true, true, true, true }))
             return false;
         const Finish last = finish ? *finish : FinishOf(m, [this](const std::string& what) { Trouble(what); });
@@ -1851,12 +1967,9 @@ namespace Native::Scene
     {
         ScriptMachine& m = m_machine;
         std::vector<ScriptObject*> all;
-        const DefinitionId reflects = m.Program().Find(u"Engine.SceneCaptureReflectComponent"), looks = m.Program().Find(u"Engine.SceneCapture2DComponent");
-        for (const std::deque<ScriptObject>* const some : { &m.World().Objects(), &m.World().Made() })
-            for (const ScriptObject& one : *some)
-                if (ScriptObject& c = const_cast<ScriptObject&>(one); c.type && c.data && (c.type->id == reflects || c.type->id == looks))
-                    if (Field<bool>(m, c, u"bAttached") && Field<bool>(m, c, u"bEnabled"))
-                        all.push_back(&c);
+        for (const auto& [c, what] : m_there)
+            if ((what == What::Mirror || what == What::Camera) && Field<bool>(m, *c, u"bAttached") && Field<bool>(m, *c, u"bEnabled"))
+                all.push_back(c);
         const float now = all.empty() ? 0 : Field<float>(m, *Steps::WorldInfo(m_state), u"TimeSeconds");
         for (ScriptObject* const capture : all)
         {
@@ -1868,7 +1981,7 @@ namespace Native::Scene
             const Shown shown = ShownIn(m, *capture);
             if (shown.effects)
                 Trouble(PlainText(capture->path) + ": effects on a picture that is in the scene");
-            const bool mirror = capture->type->id == reflects;
+            const bool mirror = WhatIs(*capture->type) == What::Mirror;
             const Seeing its = mirror ? InMirror(from, FlatOf(m, *capture)) : ThroughCamera(m, *capture);
             View other = view;
             other.eye = its.eye, other.farthest = Field<float>(m, *capture, u"MaxViewDistanceOverride");
@@ -1908,26 +2021,26 @@ namespace Native::Scene
         std::vector<Piece> solid, clear;
         std::vector<ScriptObject*> flares;
         const bool main = shown.effects; // the picture of the player, and not one that is in the scene
-        const auto look = [&](ScriptObject& c) {
-            if (Is(m, c, u"SHGame.SHSpecialEffectsManager"))
+        const auto look = [&](ScriptObject& c, What what) {
+            if (what == What::LevelEffects)
             {
                 const ScriptArray& all = Field<ScriptArray>(m, c, u"GlobalParameterValues");
                 for (int32_t i = 0; i < all.count && i < 3; i++)
                     m_of_level[size_t(i)] = InList(m, c, u"GlobalParameterValues", all, i).Get<Color>(u"Data");
             }
-            if (Is(m, c, u"Engine.ParticleSystemComponent"))
+            if (what == What::Particles)
             {
                 if (IsSeen(c) && IsInView(c, view))
                     Remember(c), Particles_(c, view, falling, solid, clear);
                 return;
             }
-            if (Is(m, c, u"Engine.LensFlareComponent"))
+            if (what == What::Flare)
             {
                 if (IsSeen(c) && IsInView(c, view))
                     Remember(c), flares.push_back(&c), Flare_(c, view, view_projection, clear);
                 return;
             }
-            if (Is(m, c, u"Engine.TerrainComponent"))
+            if (what == What::Ground)
             {
                 const Land* const land = IsSeen(c) ? LandOf(c) : nullptr;
                 if (!land)
@@ -1942,7 +2055,7 @@ namespace Native::Scene
                 solid.push_back(piece);
                 return;
             }
-            if (Is(m, c, u"Engine.FluidSurfaceComponent")) // 828FAD28
+            if (what == What::Water) // 828FAD28
             {
                 if (main && m_waiting && !m_ripples.Draw(c, m_waiting->Take(c), m_error))
                     Trouble(m_error);
@@ -1972,8 +2085,8 @@ namespace Native::Scene
                 }
                 return;
             }
-            const bool with_bones = Is(m, c, u"Engine.SkeletalMeshComponent");
-            if ((!with_bones && !Is(m, c, u"Engine.StaticMeshComponent")) || (with_bones && Field<int32_t>(m, c, u"bHideSkin")) || !IsSeen(c))
+            const bool with_bones = what == What::Skin;
+            if ((!with_bones && what != What::Mesh) || (with_bones && Field<int32_t>(m, c, u"bHideSkin")) || !IsSeen(c))
                 return;
             ScriptObject* const object = m.Use(Field<ScriptObject*>(m, c, with_bones ? u"SkeletalMesh" : u"StaticMesh"));
             const Mesh* const mesh = object ? MeshOf(*object, with_bones) : nullptr;
@@ -2005,17 +2118,8 @@ namespace Native::Scene
                 }
             }
         };
-        std::vector<ScriptObject*> there;
-        for (const std::deque<ScriptObject>* const all : { &m.World().Objects(), &m.World().Made() })
-        {
-            for (const ScriptObject& c : *all)
-            {
-                if (c.type && c.data)
-                    there.push_back(const_cast<ScriptObject*>(&c));
-            }
-        }
-        for (ScriptObject* const c : there) // this can bring new objects, which is why the list is made first
-            look(*c);
+        for (const auto& [c, what] : m_there) // this can bring new objects, which wait for the next picture
+            look(*c, what);
         std::ranges::stable_sort(clear, [](const Piece& a, const Piece& b) { return a.in_front != b.in_front ? b.in_front : a.later != b.later ? a.later < b.later : a.distance > b.distance; });
 
         m_device.PushMarker("Scene");
@@ -2097,7 +2201,8 @@ namespace Native::Scene
             for (const ShiningLight& one : piece.falls->more)
                 m_count.left_out += !Piece_(piece, { nullptr, &one }, view, view_projection);
         }
+        const bool all = !shown.lights || !shown.shadows || DrawShafts(view, view_projection);
         m_device.PopMarker();
-        return true;
+        return all;
     }
 }

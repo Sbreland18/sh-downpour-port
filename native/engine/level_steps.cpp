@@ -120,8 +120,8 @@ namespace Native
             if (ScriptObject* player = ThePlayer(m, state))
             {
                 const bool most = Field<bool>(m, op, u"bSetMaxLevel");
-                Field<float>(m, *player, most ? u"TargetScareMaxLevel" : u"TargetScareMinLevel") = Field<float>(m, op, u"Value");
-                Field<float>(m, *player, most ? u"ScareMaxLevelTime2Go" : u"ScareMinLevelTime2Go") = Field<float>(m, op, u"Time");
+                Field<float>(m, *player, most ? u"TargetScareMaxLevel" : +u"TargetScareMinLevel") = Field<float>(m, op, u"Value");
+                Field<float>(m, *player, most ? u"ScareMaxLevelTime2Go" : +u"ScareMinLevelTime2Go") = Field<float>(m, op, u"Time");
             }
             FireIf(m, op, 0);
         }

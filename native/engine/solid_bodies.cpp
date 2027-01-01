@@ -44,7 +44,7 @@ namespace Native
         constexpr uint8_t kRigidBody = 10;
         constexpr uint64_t kTransactional = 0x400000000; // li r6,1 / rldicr r6,r6,34,63
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         ScriptObject* ObjectAt(const ScriptArray& list, int32_t i) { return i >= 0 && i < list.count ? reinterpret_cast<ScriptObject**>(list.data)[i] : nullptr; }
         ScriptObject* OwnerOf(ScriptMachine& m, ScriptObject& c) { return Field<ScriptObject*>(m, c, u"Owner"); }
         int32_t& Handle(ScriptMachine& m, ScriptObject& instance) { return Inside(m, instance, u"BodyData").Get<int32_t>(u"Dummy"); }

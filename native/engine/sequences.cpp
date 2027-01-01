@@ -30,7 +30,7 @@ namespace Native
         };
         constexpr uint32_t kNothing = 0x82A0BD40, kDoneAtOnce = 0x82A84CA8, kNeverDone = 0x82882AD0; // "blr", "li r3,1 / blr" and "li r3,0 / blr"
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
 
         // One of a step's lists of links, and one link.
         const ScriptArray& Links(ScriptMachine& m, ScriptObject& op, const char16_t* list) { return Field<ScriptArray>(m, op, list); }
@@ -1378,7 +1378,7 @@ namespace Native
         const std::vector<int32_t> outputs{ output };
         const bool all = output < 0;
         const auto ask = [&](ScriptObject* event) {
-            if (event && Is(m, *event, kind) && Field<ScriptName>(m, *event, all ? u"NotifyName" : u"m_NotifyID") == name)
+            if (event && Is(m, *event, kind) && Field<ScriptName>(m, *event, all ? u"NotifyName" : +u"m_NotifyID") == name)
                 CheckActivate(m, state, *event, actor, who, false, all ? nullptr : &outputs, false);
         };
         if (all)

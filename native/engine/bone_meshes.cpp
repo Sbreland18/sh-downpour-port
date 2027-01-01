@@ -30,7 +30,7 @@ namespace Native
 {
     namespace
     {
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         ScriptObject* MeshOf(ScriptMachine& m, ScriptObject& c) { return Field<ScriptObject*>(m, c, u"SkeletalMesh"); }
         void Resize(ScriptMachine& m, ScriptObject& o, const char16_t* list, size_t count) { ResizeArray(ElementOf(m, o, list), Field<ScriptArray>(m, o, list), int32_t(count)); }
 

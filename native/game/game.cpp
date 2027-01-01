@@ -94,11 +94,56 @@ namespace Native
         };
         m_state.saved.store = [this](const std::u16string& name, const std::vector<std::byte>& file) { saved_games[Folded(name)] = file; };
         m_state.saved.fetch = [this](const std::u16string& name) { m_wanted_save = Folded(name); };
+        m_state.store_settings = [this](ScriptObject& settings) { StoreSettings(settings); };
+        m_state.load_settings = [this](ScriptObject& settings) { LoadSettings(settings); };
         m_state.turn.keys = [this](float seconds) { m_gamepads.Tell(m_machine, m_state, pads, seconds, m_now); };
         m_state.turn.draw = [this] { SeeWorld(m_machine, m_state); };
         m_state.show_notices = [this](ScriptObject& screen, float seconds) { TellNotices(m_machine, m_state, screen, seconds); };
         m_state.ripple = [](ScriptObject&, Water&) {}; // VERIFIED_NOOP: there is no picture here, and nothing else shows them
         m_state.transient = m_world.Refer(DefinitionId{}, u"Transient");
+    }
+
+    namespace
+    {
+        constexpr size_t kPartsOfSetting = 5; // who it belongs to, which one it is, its kind, and its value in two parts; each in four bytes, the lowest first
+    }
+
+    void Game::StoreSettings(ScriptObject& settings)
+    {
+        const ScriptArray& all = Field<ScriptArray>(m_machine, settings, u"ProfileSettings");
+        std::vector<std::byte>& file = saved_games[kSettings];
+        file.clear();
+        const auto put = [&](uint32_t value) {
+            for (int i = 0; i < 4; i++)
+                file.push_back(std::byte(value >> i * 8));
+        };
+        for (int32_t i = 0; i < all.count; i++)
+        {
+            const Members one = InList(m_machine, settings, u"ProfileSettings", all, i);
+            const Members setting = one.Inside(u"ProfileSetting"), data = setting.Inside(u"Data");
+            put(one.Get<uint8_t>(u"Owner")), put(uint32_t(setting.Get<int32_t>(u"PropertyId"))), put(data.Get<uint8_t>(u"Type"));
+            put(uint32_t(data.Get<int32_t>(u"Value1"))), put(uint32_t(data.Get<int32_t>(u"Value2")));
+        }
+    }
+
+    void Game::LoadSettings(ScriptObject& settings)
+    {
+        const auto known = saved_games.find(kSettings);
+        if (known == saved_games.end() || known->second.size() % (kPartsOfSetting * 4) != 0)
+            return;
+        const std::vector<std::byte>& file = known->second;
+        ScriptArray& all = Field<ScriptArray>(m_machine, settings, u"ProfileSettings");
+        ResizeArray(ElementOf(m_machine, settings, u"ProfileSettings"), all, int32_t(file.size() / (kPartsOfSetting * 4)));
+        for (int32_t i = 0; i < all.count; i++)
+        {
+            std::array<uint32_t, kPartsOfSetting> parts{};
+            for (size_t k = 0; k < kPartsOfSetting * 4; k++)
+                parts[k / 4] |= uint32_t(file[size_t(i) * kPartsOfSetting * 4 + k]) << k % 4 * 8;
+            const Members one = InList(m_machine, settings, u"ProfileSettings", all, i);
+            const Members setting = one.Inside(u"ProfileSetting"), data = setting.Inside(u"Data");
+            one.Get<uint8_t>(u"Owner") = uint8_t(parts[0]), setting.Get<int32_t>(u"PropertyId") = int32_t(parts[1]), data.Get<uint8_t>(u"Type") = uint8_t(parts[2]);
+            data.Get<int32_t>(u"Value1") = int32_t(parts[3]), data.Get<int32_t>(u"Value2") = int32_t(parts[4]);
+        }
     }
 
     void Game::Start()

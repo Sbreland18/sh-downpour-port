@@ -302,6 +302,8 @@ namespace
     class D3D12Pipeline final : public Rhi::Pipeline
     {
     public:
+        ~D3D12Pipeline() override; // hands the pipeline to the device (RetirePipeline)
+        std::weak_ptr<D3D12Device*> owner; // expires with the device
         ComPtr<ID3D12PipelineState> state;
         D3D12_PRIMITIVE_TOPOLOGY topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
         bool stream_output = false;
@@ -322,6 +324,8 @@ namespace
     class D3D12ComputePipeline final : public Rhi::ComputePipeline
     {
     public:
+        ~D3D12ComputePipeline() override; // as above
+        std::weak_ptr<D3D12Device*> owner;
         ComPtr<ID3D12PipelineState> state;
         ComPtr<ID3D12RootSignature> root; // fixed bindings (CreateFixedComputePipeline) only
         uint32_t textures = 0, storage_textures = 0;
@@ -2593,6 +2597,7 @@ namespace
         std::unique_ptr<Rhi::Pipeline> CreateStreamOutputPipeline(const Rhi::PipelineDesc& desc)
         {
             auto p = std::make_unique<D3D12Pipeline>();
+            p->owner = m_self;
             p->stream_output = true;
             std::vector<D3D12_INPUT_ELEMENT_DESC> elements;
             for (const auto& e : desc.elements)
@@ -3012,6 +3017,7 @@ namespace
                     WriteCachedShader(file, bytecode);
             }
             auto p = std::make_unique<D3D12ComputePipeline>();
+            p->owner = m_self;
             p->name = name != nullptr ? name : "";
             p->state = ComputeState(m_compute_root.Get(), m_compute_root_hash, m_compute_root_blob, bytecode.data(), bytecode.size());
             if (p->state == nullptr)
@@ -3287,6 +3293,7 @@ namespace
             rs.NumStaticSamplers = desc.sampler_count;
             rs.pStaticSamplers = samplers;
             auto p = std::make_unique<D3D12ComputePipeline>();
+            p->owner = m_self;
             p->name = desc.name != nullptr ? desc.name : "";
             ComPtr<ID3DBlob> blob, errors;
             if (FAILED(D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)))
@@ -3891,6 +3898,7 @@ namespace
             if (desc.stream_output)
                 return CreateStreamOutputPipeline(desc);
             auto p = std::make_unique<D3D12Pipeline>();
+            p->owner = m_self;
             std::vector<D3D12_INPUT_ELEMENT_DESC> elements;
             for (const auto& e : desc.elements)
                 elements.push_back({"TEXCOORD", e.semantic_index, ToDxgi(e.format), e.slot, e.offset,
@@ -4256,6 +4264,7 @@ namespace
             r.dsv = t.dsv;
             if (t.uav >= 0)
                 r.srv.push_back(uint32_t(t.uav));
+            std::lock_guard lock(m_retired_mutex);
             m_retired.push_back(std::move(r));
         }
 
@@ -4272,6 +4281,20 @@ namespace
             r.fence_value = m_fence_counter + 1;
             r.resource = std::move(resource);
             r.pool_class = pool_class;
+            std::lock_guard lock(m_retired_mutex);
+            m_retired.push_back(std::move(r));
+        }
+
+        // A destroyed pipeline, which the frames in flight may still draw with.
+        void RetirePipeline(ComPtr<ID3D12PipelineState> state, ComPtr<ID3D12RootSignature> root = nullptr)
+        {
+            if (state == nullptr)
+                return;
+            Retired r;
+            r.fence_value = m_fence_counter + 1;
+            r.pipeline = std::move(state);
+            r.root = std::move(root);
+            std::lock_guard lock(m_retired_mutex);
             m_retired.push_back(std::move(r));
         }
 
@@ -4280,6 +4303,8 @@ namespace
         {
             uint64_t fence_value = 0;
             ComPtr<ID3D12Resource> resource;
+            ComPtr<ID3D12PipelineState> pipeline;
+            ComPtr<ID3D12RootSignature> root; // of a compute pipeline with fixed bindings
             std::vector<uint32_t> srv;
             int32_t rtv = -1, dsv = -1;
             int32_t pool_class = -1; // back to CreatePooledBuffer's free list
@@ -4299,6 +4324,7 @@ namespace
                         LOG_GPU(INFO, "D3D12: releasing %zu resources took %.1f ms", freed, ms);
                 }
             } report{t0};
+            std::lock_guard lock(m_retired_mutex);
             while (!m_retired.empty() && m_retired.front().fence_value <= done)
             {
                 report.freed++;
@@ -5346,6 +5372,7 @@ namespace
         std::vector<ComPtr<ID3D12Heap>> m_pool_heaps;
         uint64_t m_pool_used = 0; // of the last heap
         std::vector<ComPtr<ID3D12Resource>> m_pool_free[kPoolClasses];
+        std::mutex m_retired_mutex;
         std::deque<Retired> m_retired;                       // destroyed textures the GPU may still use
         std::vector<int32_t> m_free_srv, m_free_rtv, m_free_dsv; // their descriptor slots, free again
         ComPtr<ID3D12QueryHeap> m_timestamps;
@@ -5475,6 +5502,18 @@ D3D12Buffer::~D3D12Buffer()
             (*device)->SetStreamOutputNone();
         (*device)->RetireResource(std::move(resource), pool_class);
     }
+}
+
+D3D12Pipeline::~D3D12Pipeline()
+{
+    if (const auto device = owner.lock())
+        (*device)->RetirePipeline(std::move(state));
+}
+
+D3D12ComputePipeline::~D3D12ComputePipeline()
+{
+    if (const auto device = owner.lock())
+        (*device)->RetirePipeline(std::move(state), std::move(root));
 }
 
 D3D12AccelerationStructure::~D3D12AccelerationStructure()

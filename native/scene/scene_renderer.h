@@ -13,6 +13,7 @@
 #include "finish.h"
 #include "fog.h"
 #include "haze.h"
+#include "light_shafts.h"
 #include "materials.h"
 #include "mirrors.h"
 #include "pictures.h"
@@ -197,6 +198,9 @@ namespace Native::Scene
         bool Fit(Canvas& canvas, uint32_t width, uint32_t height);
         bool Scene_(const View& view, const Seeing& from, const Shown& shown); // onto m_canvas
         bool Captures(const View& view, const Seeing& from); // pictures of the scene that things in it show
+        enum class What : uint8_t { Nothing, LevelEffects, Particles, Flare, Ground, Water, Skin, Mesh, Mirror, Camera };
+        What WhatIs(const ObjectType& type); // for the picture
+        void Look(); // what is there: fills m_there
         bool IsSeen(ScriptObject& component);
         bool IsInView(ScriptObject& component, const View& view);
         bool IsTooFar(ScriptObject& component, const View& view);
@@ -226,6 +230,7 @@ namespace Native::Scene
         bool DrawDarkening(const std::vector<Piece>& clear, const View& view, const Matrix& view_projection);
         bool DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection);
         bool DrawHaze(const Piece& piece, const View& view, const Matrix& view_projection);
+        bool DrawShafts(const View& view, const Matrix& view_projection);
         bool DrawFog();
         bool WholeScreen(); // makes m_whole
         void PaintOn(Rhi::Texture& to, ScriptObject& paint, const std::array<float, 4>& place); // left, top, width and height in dots of it
@@ -246,6 +251,8 @@ namespace Native::Scene
         EngineState& m_state; // random numbers are drawn from it, and beams that tremble move on when they are drawn
         FallingLights m_falling;
         Fog m_fog;
+        std::vector<std::pair<ScriptObject*, What>> m_there; // everything that a picture may need
+        std::unordered_map<const ObjectType*, What> m_kinds;
         std::unordered_map<const ScriptObject*, std::unique_ptr<Mesh>> m_meshes;
         std::unordered_map<const ScriptObject*, Lit> m_lights;
         std::unordered_map<const ScriptObject*, std::unique_ptr<Land>> m_lands;

@@ -29,14 +29,16 @@ namespace Native::Scene
         enum class Mix : uint8_t { Replace, WeighedByAlpha }; // the second: what the shader gives, and what was there times its fourth number
         // One draws always into pictures of one format and mixes in one way. Null, and `error`, if there is none
         ScreenStep* Of(const std::string& corners, const std::string& pixels, std::string& error, Rhi::Format format = Rhi::Format::R8G8B8A8_UNORM, Mix mix = Mix::Replace);
-        // `from`: the pictures by the names that the shader has for them. They are looked at between their dots only if `soft`
-        void Draw(ScreenStep& step, std::initializer_list<std::pair<const char*, Rhi::Texture*>> from, Rhi::Texture& to, Constants& corner_values, Constants& values, bool soft = true, const Rhi::Rect* within = nullptr);
+        // `from`: the pictures by the names that the shader has for them. They are looked at between their dots only if `soft`, and never
+        // the one named `by_dots`
+        void Draw(ScreenStep& step, std::initializer_list<std::pair<const char*, Rhi::Texture*>> from, Rhi::Texture& to, Constants& corner_values, Constants& values, bool soft = true, const Rhi::Rect* within = nullptr,
+                  const char* by_dots = nullptr);
 
         // Two of the shaders for something else than a whole picture: without a pipeline
         ScreenStep Shaders(const std::string& corners, const std::string& pixels, std::string& error);
 
         // A picture that such steps hand on to each other: the same as long as its size is the same. Null if there is no memory
-        Rhi::Texture* Between(const char* name, uint32_t width, uint32_t height, Rhi::Format format);
+        Rhi::Texture* Between(const char* name, uint32_t width, uint32_t height, Rhi::Format format, float empty = 0); // `empty`: what it is cleared to
 
         // Along the lines, then down the columns: 82837CA8, 82838168. `other` is like `picture`, and only what is `inside` counts
         bool Blur(Rhi::Texture& picture, Rhi::Texture& other, Rhi::Format format, const std::vector<BlurTap>& taps, const Color& inside, std::string& error);

@@ -904,7 +904,7 @@ namespace Native
                 const Vector& way = Field<Vector>(m, body, u"Velocity");
                 const float speed = std::sqrt(MulAdd(way.z, way.z, MulAdd(way.x, way.x, way.y * way.y)));
                 constexpr double kStands = 0x1.5798ee2308c3ap-27; // 1e-8
-                const float change = f(speed < kStands ? u"m_StaminaModificationWhileStanding" : Field<uint8_t>(m, *controller, u"bRun") == 1 ? u"m_StaminaModificationWhileWalking" : u"m_StaminaModificationWhileRunning");
+                const float change = f(speed < kStands ? u"m_StaminaModificationWhileStanding" : Field<uint8_t>(m, *controller, u"bRun") == 1 ? u"m_StaminaModificationWhileWalking" : +u"m_StaminaModificationWhileRunning");
                 f(u"m_Stamina") = within(MulAdd(change, seconds, f(u"m_Stamina")), f(u"m_MaximalStamina"));
             }
             else

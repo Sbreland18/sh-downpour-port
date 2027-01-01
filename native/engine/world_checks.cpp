@@ -27,7 +27,7 @@ namespace Native
         constexpr float kSmall = 0x1.5798eep-27f, kSmallest = 0x1.5798ecp-27f; // about 1e-8
         constexpr uint8_t kInterpolating = 7, kRigidBody = 10;                 // kinds of physics
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
         bool IsZero(const Vector& v) { return v.x == 0.0f && v.y == 0.0f && v.z == 0.0f; }
         float Limited(float t) { return t < 0.0f ? 0.0f : t < 1.0f ? t : 1.0f; }
 

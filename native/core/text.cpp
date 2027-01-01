@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
 
 namespace Native
@@ -19,12 +20,28 @@ namespace Native
         return at == std::u16string_view::npos ? nullptr : text + at;
     }
 
+    namespace
+    {
+        constexpr char16_t Small(char16_t c) { return c >= u'A' && c <= u'Z' ? char16_t(c + 32) : c; }
+    }
+
     std::u16string Folded(std::u16string text)
     {
         for (char16_t& c : text)
-            if (c >= u'A' && c <= u'Z')
-                c = char16_t(c + 32);
+            c = Small(c);
         return text;
+    }
+
+    bool FoldedEqual::Same(std::u16string_view a, std::u16string_view b)
+    {
+        if (a.size() != b.size())
+            return false;
+        if (std::memcmp(a.data(), b.data(), a.size() * sizeof(char16_t)) == 0)
+            return true;
+        for (size_t i = 0; i < a.size(); i++)
+            if (a[i] != b[i] && Small(a[i]) != Small(b[i]))
+                return false;
+        return true;
     }
 
     std::string DecimalText(double value, int digits)

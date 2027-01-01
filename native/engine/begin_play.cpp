@@ -517,7 +517,7 @@ namespace Native
         if (m.Use(mesh))
             DetachFrom(m, state, glass, *mesh);
         const bool whole = Field<int32_t>(m, glass, u"m_Durability") >= 0;
-        ScriptObject* const shape = Inside(m, glass, u"m_Assets").Get<ScriptObject*>(whole ? u"m_MeshNormal" : u"m_MeshBroken");
+        ScriptObject* const shape = Inside(m, glass, u"m_Assets").Get<ScriptObject*>(whole ? u"m_MeshNormal" : +u"m_MeshBroken");
         if (!shape)
             mesh = nullptr;
         else if (!mesh)

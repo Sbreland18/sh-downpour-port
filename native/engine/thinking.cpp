@@ -795,7 +795,7 @@ namespace Native
                     return;
                 chosen = nullptr;
             }
-            if (Field<bool>(m, holder, chose ? u"m_TerminateWhenBehaviourIsTerminatedRequired" : u"m_TerminateWhenNoDesireCanBeSelectedRequired"))
+            if (Field<bool>(m, holder, chose ? u"m_TerminateWhenBehaviourIsTerminatedRequired" : +u"m_TerminateWhenNoDesireCanBeSelectedRequired"))
                 Status(m, holder) = kEnds;
         }
     }

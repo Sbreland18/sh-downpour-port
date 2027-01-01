@@ -2259,7 +2259,7 @@
                                     ScriptObject& o = *in(resources, name);
                                     const bool taken = Pick(2);
                                     As<ScriptObject*>(set(o, u"m_KeyOwner")) = taken ? &resources : nullptr;
-                                    As<ScriptObject*>(set(o, taken ? u"m_Req" : u"m_Act")) = what, As<ScriptObject*>(set(o, taken ? u"m_Act" : u"m_Req")) = instead;
+                                    As<ScriptObject*>(set(o, taken ? u"m_Req" : +u"m_Act")) = what, As<ScriptObject*>(set(o, taken ? u"m_Act" : +u"m_Req")) = instead;
                                 };
                                 holder(u"m_Move", Pick(12) == 0 ? nullptr : Pick(15) == 0 ? anim : follow, nullptr);
                                 holder(u"m_AnimBody", Pick(5) == 0 ? anim : nullptr, follow);

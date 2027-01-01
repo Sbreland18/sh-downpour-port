@@ -139,7 +139,7 @@ namespace Native
             const Vector at = Field<Vector>(m, object, u"Location");
             const LineHit hit = WorldLine(m, state, &object, { at.x, at.y, at.z + 50.0f }, { at.x, at.y, at.z - 50.0f }, {}, kFloor);
             ScriptObject* const known = KnownAt(m, state, hit);
-            return Inside(m, Needed(known), u"m_PushPull").Get<ScriptObject*>(Field<bool>(m, object, u"m_IsRolling") ? u"m_RollingSound" : u"m_HaulingSound");
+            return Inside(m, Needed(known), u"m_PushPull").Get<ScriptObject*>(Field<bool>(m, object, u"m_IsRolling") ? u"m_RollingSound" : +u"m_HaulingSound");
         }
     }
 

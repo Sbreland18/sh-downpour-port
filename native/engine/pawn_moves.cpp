@@ -36,7 +36,7 @@ namespace Native
         constexpr float kFloorReach = 0x1.333334p+1f; // 2.4: what is looked for further down than a step
         constexpr uint32_t kFloorKinds = kTracePawns | kTraceMovers | kTraceLevel | kTraceVolumes | kTraceOthers | kTraceLevelGeometry | kTraceTerrain;
 
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls)
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls)
         {
             const DefinitionId id = m.Program().Find(cls);
             return id && m.Program().IsA(m.Use(&o)->type->id, id);

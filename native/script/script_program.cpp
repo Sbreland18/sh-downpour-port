@@ -63,24 +63,26 @@ namespace Native
         for (size_t i = 0; i < package.Exports().size(); i++)
         {
             const DefinitionId id{ index, ObjectReference(i + 1) };
-            const auto [known, added] = m_by_path.emplace(Folded(FullPath(name, package, id.object)), id);
+            const auto [known, added] = m_by_path.emplace(FullPath(name, package, id.object), id);
             if (!added && known->second.package == index)
-                m_shared.insert(known->first);
+                m_shared.insert(Folded(known->first));
             const auto kind = [&](DefinitionId one) { return Folded(one.package == index ? package.ClassName(package.Exports()[size_t(one.object) - 1]) : Kind(one)); };
             if (!added && kind(id) != kind(known->second))
-                m_namesakes.emplace(std::pair(known->first, kind(id)), id);
+                m_namesakes.emplace(std::pair(Folded(known->first), kind(id)), id);
             m_by_name.emplace(Folded(package.Text(package.Exports()[i].name)), DefinitionId{ index, ObjectReference(i + 1) });
         }
-        m_definitions.merge(definitions);
+        for (const auto& [id, definition] : definitions)
+            m_quick.emplace(id, &definition);
+        m_definitions.merge(definitions); // they stay where they are
         m_names.push_back(std::move(name));
         m_packages.push_back(std::move(package));
         return true;
     }
 
-    DefinitionId ScriptProgram::Find(const std::u16string& path) const
+    DefinitionId ScriptProgram::Find(const KnownWord& path) const
     {
         const DefinitionId id = FindObject(path);
-        return m_definitions.contains(id) ? id : DefinitionId{};
+        return m_quick.contains(id) ? id : DefinitionId{};
     }
 
     std::vector<DefinitionId> ScriptProgram::Variables(DefinitionId type) const
@@ -102,13 +104,31 @@ namespace Native
 
     bool ScriptProgram::IsA(DefinitionId type, DefinitionId parent) const
     {
+        if (type == parent)
+            return bool(type);
+        const std::pair<DefinitionId, DefinitionId> asked{ type, parent };
+        if (const auto known = m_is_a.find(asked); known != m_is_a.end())
+            return known->second;
         for (size_t steps = 0; type && steps <= m_definitions.size(); steps++)
         {
             if (type == parent)
-                return true;
-            type = Resolve(type.package, Get(type).parent);
+                return m_is_a.emplace(asked, true), true;
+            const DefinitionId next = ParentOf(type);
+            if (!next && Get(type).parent == 0) // else its package may still come
+                m_is_a.emplace(asked, false);
+            type = next;
         }
         return false;
+    }
+
+    DefinitionId ScriptProgram::ParentOf(DefinitionId type) const
+    {
+        if (const auto known = m_parents.find(type); known != m_parents.end())
+            return known->second;
+        const DefinitionId parent = Resolve(type.package, Get(type).parent);
+        if (parent) // else its package may still come
+            m_parents.emplace(type, parent);
+        return parent;
     }
 
     bool ScriptProgram::Implements(DefinitionId type, DefinitionId interface_class) const // 82343F70
@@ -118,14 +138,14 @@ namespace Native
             for (const auto& [declared, variable] : std::get<ClassDefinition>(Get(type).what).interfaces)
                 if (IsA(Resolve(type.package, declared), interface_class))
                     return true;
-            type = Resolve(type.package, Get(type).parent);
+            type = ParentOf(type);
         }
         return false;
     }
 
-    DefinitionId ScriptProgram::FindObject(const std::u16string& path) const
+    DefinitionId ScriptProgram::FindObject(const KnownWord& path) const
     {
-        const auto it = m_by_path.find(Folded(path));
+        const auto it = m_by_path.find(path);
         return it == m_by_path.end() ? DefinitionId{} : it->second;
     }
 
@@ -149,8 +169,8 @@ namespace Native
 
     bool ScriptProgram::IsClass(DefinitionId id) const
     {
-        const auto it = m_definitions.find(id);
-        return it != m_definitions.end() && std::holds_alternative<ClassDefinition>(it->second.what);
+        const auto it = m_quick.find(id);
+        return it != m_quick.end() && std::holds_alternative<ClassDefinition>(it->second->what);
     }
 
     DefinitionId ScriptProgram::ClassOf(DefinitionId object) const
@@ -168,7 +188,7 @@ namespace Native
         if (reference < 0)
             return Find(m_packages[package].Path(reference));
         const DefinitionId id{ package, reference };
-        return m_definitions.contains(id) ? id : DefinitionId{};
+        return m_quick.contains(id) ? id : DefinitionId{};
     }
 
     std::u16string ScriptProgram::Path(DefinitionId id) const { return FullPath(m_names[id.package], m_packages[id.package], id.object); }

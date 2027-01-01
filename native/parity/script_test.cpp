@@ -16,6 +16,7 @@
 #include "drawn_beams.h"
 #include "drawn_flares.h"
 #include "haze.h"
+#include "light_shafts.h"
 #include "mirrors.h"
 #include "drawn_ground.h"
 #include "drawn_water.h"
@@ -1117,6 +1118,8 @@ namespace
                 RunDrawnHaze(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "mirrors drawn") && mine())
                 RunDrawnMirrors(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "shafts drawn") && mine())
+                RunDrawnShafts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "ground drawn") && mine())
                 RunDrawnGround(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "water drawn") && mine())
@@ -3821,7 +3824,7 @@ namespace
                     if ((Read32(result_at) != 0) != As<bool>(result->data))
                         differ("result", Read32(result_at) ? "true" : "false", Show(*f.result, result->data));
                 }
-                else if (result && name == "OurGameGFx.GuiClient.Translate") // it may give back the name it was asked for, whose letters each side writes as it first met them
+                else if (result && (name == "OurGameGFx.GuiClient.Translate" || name == "SHGame.SHMovie.Translate")) // it may give back the name it was asked for, whose letters each side writes as it first met them
                 {
                     const std::u16string there = GuestText(result_at), &here = *reinterpret_cast<const std::u16string*>(result->data);
                     if (Folded(there) != Folded(here))
@@ -7196,6 +7199,7 @@ namespace
 #include "drawn_flares_parity.inl"
 #include "drawn_haze_parity.inl"
 #include "drawn_mirrors_parity.inl"
+#include "drawn_shafts_parity.inl"
 #include "drawn_ground_parity.inl"
 #include "drawn_water_parity.inl"
 #include "fine_ripples_parity.inl"
@@ -12009,7 +12013,7 @@ namespace
             for (int32_t i = 0; i < links.count; i++)
             {
                 const Native::Members link = Native::InList(m_machine, op, u"VariableLinks", links, i);
-                link.Get<std::u16string>(u"LinkDesc") = Pick(4) ? u"Value" : Pick(2) ? u"VALUE" : u"Other";
+                link.Get<std::u16string>(u"LinkDesc") = Pick(4) ? u"Value" : Pick(2) ? u"VALUE" : +u"Other";
                 ScriptArray& to = link.Get<ScriptArray>(u"LinkedVariables");
                 Native::ResizeArray(link.ElementOf(u"LinkedVariables"), to, int32_t(Pick(5) ? 1 + Pick(2) : 0));
                 for (int32_t k = 0; k < to.count; k++)
@@ -12240,7 +12244,7 @@ namespace
             }
             if (step == "SeqAct_OnScreenText")
             {
-                ScriptObject* const effect = Pick(10) ? m_world.Find(Pick(2) ? u"SHGame.Default__OnScreenHorizontalBlurTextEffect" : u"SHGame.Default__OnScreenHorizontalFadeTextEffect") : nullptr;
+                ScriptObject* const effect = Pick(10) ? m_world.Find(Pick(2) ? u"SHGame.Default__OnScreenHorizontalBlurTextEffect" : +u"SHGame.Default__OnScreenHorizontalFadeTextEffect") : nullptr;
                 As<ScriptObject*>(set(op, u"MovieInfo")) = Pick(12) ? there(u"GFxUI.SwfMovie") : nullptr, As<ScriptObject*>(set(op, u"RenderTarget")) = there(u"Engine.TextureRenderTarget2D");
                 As<ScriptObject*>(set(op, u"Effect")) = effect, As<ScriptObject*>(set(op, u"Movie")) = nullptr;
                 float* const place = reinterpret_cast<float*>(set(op, u"ScreenPosition"));
@@ -12831,7 +12835,7 @@ namespace
                 As<std::u16string>(set(*some, u"save_name")) = Pick(4) ? u"Some" : u"Another", As<std::u16string>(set(*some, u"save_path_short")) = u"20120101010101_07";
                 As<uint8_t>(set(*some, u"save_type")) = uint8_t(Pick(4) ? 0 : Pick(3)), As<int32_t>(set(*some, u"save_seq_no")) = 3;
                 if (Pick(5) == 0)
-                    As<bool>(set(*manager, Pick(2) ? u"SaveInProgress" : u"LoadInProgress")) = true;
+                    As<bool>(set(*manager, Pick(2) ? u"SaveInProgress" : +u"LoadInProgress")) = true;
                 if (Pick(8) == 0)
                     As<ScriptObject*>(set(*manager, u"LastSaveDetails")) = some;
             }
@@ -13807,7 +13811,7 @@ namespace
                         if (m_program.IsA(o.type->id, kind(u"SHGame.CameraModeTrajectory")) && Pick(2))
                             refer(o, u"Base", Native::Field<ScriptObject*>(m_machine, *m_machine.Use(person), u"Base"));
                         if (o.type->by_name.contains({ m_world.Names().Index(u"BoneName"), 0 }) && Pick(3))
-                            As<ScriptName>(put(o, u"BoneName")) = m_machine.NameFrom(Pick(4) ? u"Hips" : u"Head");
+                            As<ScriptName>(put(o, u"BoneName")) = m_machine.NameFrom(Pick(4) ? u"Hips" : +u"Head");
                         if (m_program.IsA(o.type->id, kind(u"SHGame.CameraModeDeath")))
                             refer(o, u"Pawn", Pick(6) ? person : nullptr);
                     };
@@ -14566,7 +14570,7 @@ namespace
                         if (op->type->id == kind(u"SHGame.SeqAct_OnScreenText")) // to show, to end, and one for each effect
                         {
                             Native::ResizeArray(*inputs.element, As<ScriptArray>(at), 3);
-                            As<std::u16string>(member(inputs, at, 2, u"LinkDesc").second) = Pick(2) ? u"Default__OnScreenHorizontalBlurTextEffect" : u"default__onscreenhorizontalfadetexteffect";
+                            As<std::u16string>(member(inputs, at, 2, u"LinkDesc").second) = Pick(2) ? u"Default__OnScreenHorizontalBlurTextEffect" : +u"default__onscreenhorizontalfadetexteffect";
                         }
                         if (of_menu)
                             As<std::u16string>(member(inputs, at, 1, u"LinkDesc").second) = u"hide";

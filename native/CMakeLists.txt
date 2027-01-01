@@ -64,11 +64,11 @@ add_library(DownpourNative STATIC
     engine/world_checks.cpp
     engine/placing.cpp
     flash/drawing.cpp flash/movie_reader.cpp flash/playback.cpp flash/playback_classes.cpp flash/script.cpp flash/script_language.cpp flash/text_fields.cpp flash/triangles.cpp
-    game/content.cpp game/game.cpp
+    game/content.cpp game/saved_files.cpp game/game.cpp
     package/package.cpp
     package/pictures.cpp package/shader_code.cpp package/shader_files.cpp package/shader_parameters.cpp
     package/settings_files.cpp
-    scene/drawn_beams.cpp scene/drawn_flares.cpp scene/haze.cpp scene/mirrors.cpp scene/drawn_ground.cpp scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/drawn_water.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/ripple_steps.cpp scene/thrown_shadow.cpp
+    scene/drawn_beams.cpp scene/drawn_flares.cpp scene/haze.cpp scene/mirrors.cpp scene/drawn_ground.cpp scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/drawn_water.cpp scene/falling_light.cpp scene/light_shafts.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/ripple_steps.cpp scene/thrown_shadow.cpp
     script/definitions.cpp
     script/machine.cpp
     script/object_functions.cpp
@@ -153,6 +153,9 @@ add_test(NAME native_pictures COMMAND NativePicturesTest)
 add_executable(NativeShaderFilesTest package/shader_files_test.cpp)
 target_link_libraries(NativeShaderFilesTest PRIVATE DownpourNative)
 add_test(NAME native_shader_files COMMAND NativeShaderFilesTest)
+add_executable(NativeSavedFilesTest game/saved_files_test.cpp)
+target_link_libraries(NativeSavedFilesTest PRIVATE DownpourNative)
+add_test(NAME native_saved_files COMMAND NativeSavedFilesTest)
 add_executable(NativeSceneTest scene/scene_test.cpp)
 target_link_libraries(NativeSceneTest PRIVATE DownpourNative)
 add_test(NAME native_scene COMMAND NativeSceneTest)
@@ -496,9 +499,11 @@ add_test(NAME native_collision_tree COMMAND NativeTreeTest)
 
 # What is seen of it, through the port's own graphics layer (runtime/gpu/rhi.h), which the rest does not know.
 if(TARGET DOWNPOURGpu)
-    set(NATIVE_GPU DOWNPOURGpu) # of a build without the game's code (runtime/CMakeLists.txt)
+    set(NATIVE_GPU DOWNPOURGpu)
+    set(NATIVE_INPUT DOWNPOURInput) # of a build without the game's code (runtime/CMakeLists.txt)
 elseif(TARGET DownpourGpu)
     set(NATIVE_GPU DownpourGpu)
+    set(NATIVE_INPUT DownpourInput)
 endif()
 if(NATIVE_GPU)
     add_library(DownpourNativeShow STATIC scene/box_counter.cpp scene/drawn_films.cpp scene/fine_ripples.cpp scene/scene_renderer.cpp scene/scene_shaders.cpp scene/screen_steps.cpp show/film_renderer.cpp)
@@ -544,6 +549,28 @@ if(NATIVE_GPU)
     endforeach()
     add_test(NAME native_film_renderer_vulkan COMMAND NativeFilmRendererTest vulkan)
     set_tests_properties(native_film_renderer_vulkan PROPERTIES SKIP_RETURN_CODE 77)
+
+    # The game itself, in its window
+    add_executable(NativePlay show/play.cpp show/window_input.cpp)
+    target_link_libraries(NativePlay PRIVATE DownpourNativeShow ${NATIVE_GPU} ${NATIVE_INPUT} SDL3::SDL3-static)
+    target_compile_definitions(NativePlay PRIVATE NATIVE_WINDOW_ICON="window_icon_downpour.inc")
+    set_target_properties(NativePlay PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/runtime")
+    if(WIN32)
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/native_icon.rc.in" "1 ICON \"${PROJECT_SOURCE_DIR}/tools/icon/downpour.ico\"\n")
+        configure_file("${CMAKE_CURRENT_BINARY_DIR}/native_icon.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/native_icon.rc" COPYONLY)
+        target_sources(NativePlay PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/native_icon.rc")
+    endif()
+    add_executable(NativeWindowInputTest show/window_input_test.cpp show/window_input.cpp)
+    target_link_libraries(NativeWindowInputTest PRIVATE DownpourNativeShow ${NATIVE_INPUT} SDL3::SDL3-static)
+    add_test(NAME native_window_input COMMAND NativeWindowInputTest)
+    foreach(backend IN ITEMS d3d12 vulkan)
+        if(WIN32 OR backend STREQUAL "vulkan")
+            # From the logos past Start and New Game into the first prison, some steps along its corridor
+            add_test(NAME native_play_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 3900 --press 800:16 --press 1100:4096 --press 1400:4096
+                     --press 1700:4096 --press 2000:4096 --press 2300:4096 --press 2600:4096 --stick 3700:3900:0:1:0:0 --size 640x360 --colors 3000 --${backend})
+            set_tests_properties(native_play_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+        endif()
+    endforeach()
 endif()
 
 # Lists packages; tools/check_packages.py compares it with tools/upk.py.
@@ -559,7 +586,7 @@ set_tests_properties(native_shaders PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 # The game itself without the recompiled code, a picture or sound: it reads the title's packages and goes on by turns of 1/30 s.
 add_executable(NativeHeadless game/headless.cpp)
 target_link_libraries(NativeHeadless PRIVATE DownpourNative)
-add_test(NAME native_game COMMAND NativeHeadless "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --turns 2200 --press 900:start --press 1100:a --press 1200:a --press 1300:a --press 1400:a --reach SHSuper)
+add_test(NAME native_game COMMAND NativeHeadless "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --turns 3000 --press 900:start --press 1100:a --press 1200:a --press 1300:a --press 1400:a --press 1500:a --press 1600:a --press 1700:a --reach SHSuper)
 set_tests_properties(native_game PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 
 # The original functions against the native ones, on the same inputs.

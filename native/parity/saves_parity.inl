@@ -296,7 +296,7 @@
                     const Sort& sort = kSorts[Pick(6)];
                     ScriptObject* const place = any(sort.place);
                     const auto of = [&](const char16_t* what) { return place ? m_machine.Use(Native::Field<ScriptObject*>(m_machine, *place, what)) : nullptr; };
-                    item.Get<ScriptObject*>(u"m_Class") = sort.cls ? Native::Persons::ClassObject(m_machine, m_program.Find(sort.cls)) : of(sort.kind ? u"m_ZWeaponClass" : u"m_ZGadgetClass");
+                    item.Get<ScriptObject*>(u"m_Class") = sort.cls ? Native::Persons::ClassObject(m_machine, m_program.Find(sort.cls)) : of(sort.kind ? u"m_ZWeaponClass" : +u"m_ZGadgetClass");
                     item.Get<std::u16string>(u"m_ResCommon") = Pick(12) ? path(of(u"m_ItemDef")) : u"there.is.none";
                     item.Get<std::u16string>(u"m_ResSpecific") = !Pick(12) ? u"there.is.none" : sort.kind ? path(of(sort.kind)) : u"";
                     item.Get<int32_t>(u"m_ItemData") = int32_t(Pick(6));
@@ -1183,7 +1183,7 @@
                         reinterpret_cast<ScriptObject**>(all.data)[i] = i || all.count == 1 ? some : nullptr;
                     As<std::u16string>(one(*some, u"save_name")) = u"Another", As<std::u16string>(one(*some, u"save_path_short")) = base;
                     if (Pick(6) == 0)
-                        As<bool>(one(*manager, Pick(2) ? u"SaveInProgress" : u"LoadInProgress")) = true;
+                        As<bool>(one(*manager, Pick(2) ? u"SaveInProgress" : +u"LoadInProgress")) = true;
                 }
 
                 std::u16string address;
@@ -1596,7 +1596,7 @@
                         As<ScriptObject*>(one(*manager, u"LastSaveDetails")) = some;
                 }
                 if (Pick(8) == 0)
-                    As<bool>(one(*manager, Pick(2) ? u"SaveInProgress" : u"LoadInProgress")) = true;
+                    As<bool>(one(*manager, Pick(2) ? u"SaveInProgress" : +u"LoadInProgress")) = true;
                 g_room = Pick(12) != 0;
                 std::array<uint32_t, 8>& c = g_clock;
                 c = { 1990 + Pick(60), 1 + Pick(12), Pick(7), 1 + Pick(28), Pick(24), Pick(60), Pick(60), Pick(1000) };

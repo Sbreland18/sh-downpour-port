@@ -398,7 +398,7 @@ namespace Native
         bool IsPlaying(ScriptMachine& m, ScriptObject& resources, const char16_t* which)
         {
             ScriptObject& holder = Needed(m, resources, which);
-            ScriptObject* const action = Field<ScriptObject*>(m, holder, Field<ScriptObject*>(m, holder, u"m_KeyOwner") ? u"m_Req" : u"m_Act");
+            ScriptObject* const action = Field<ScriptObject*>(m, holder, Field<ScriptObject*>(m, holder, u"m_KeyOwner") ? u"m_Req" : +u"m_Act");
             return action && Field<uint8_t>(m, The(m, action), u"m_Status") == kBegins;
         }
 

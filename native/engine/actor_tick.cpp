@@ -88,7 +88,7 @@ namespace Native
 
     namespace
     {
-        bool Is(ScriptMachine& m, ScriptObject& o, const char16_t* cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
+        bool Is(ScriptMachine& m, ScriptObject& o, const KnownWord& cls) { return m.Program().IsA(m.Use(&o)->type->id, m.Program().Find(cls)); }
 
         void Refuse(ScriptMachine& m, ScriptObject& o, std::initializer_list<const char16_t*> special, const char* what)
         {

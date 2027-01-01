@@ -15,18 +15,21 @@ namespace Native::Scene
     {
         // An instance's own value with that name, or its parent's: Engine.MaterialInstance's arrays
         template <typename T>
-        const T* Chosen(ScriptMachine& m, ScriptObject* instance, const char16_t* list, const std::u16string& name)
+        const T* Chosen(ScriptMachine& m, ScriptObject* instance, const KnownWord& list, ScriptName name, const auto& has_own)
         {
             for (int depth = 0; instance && depth < 100; depth++)
             {
-                if (!instance->type || (!Is(m, *instance, u"Engine.MaterialInstanceConstant") && !Is(m, *instance, u"Engine.MaterialInstanceTimeVarying")))
+                if (!has_own(instance->type))
                     return nullptr;
                 const ScriptArray& all = Field<ScriptArray>(m, *instance, list);
-                for (int32_t i = 0; i < all.count; i++)
+                if (all.count > 0)
                 {
-                    const Members one = InList(m, *instance, list, all, i);
-                    if (Folded(m.World().Names().Text(one.Get<ScriptName>(u"ParameterName"))) == name)
-                        return &one.Get<T>(u"ParameterValue");
+                    const size_t size = ElementOf(m, *instance, list).element_size;
+                    const Members first = InList(m, *instance, list, all, 0);
+                    const ptrdiff_t name_at = reinterpret_cast<std::byte*>(&first.Get<ScriptName>(u"ParameterName")) - all.data;
+                    for (size_t i = 0; i < size_t(all.count); i++)
+                        if (*reinterpret_cast<const ScriptName*>(all.data + i * size + name_at) == name)
+                            return &InList(m, *instance, list, all, int32_t(i)).template Get<T>(u"ParameterValue");
                 }
                 instance = m.Use(Field<ScriptObject*>(m, *instance, u"Parent"));
             }
@@ -35,7 +38,7 @@ namespace Native::Scene
 
         // What a parameter is in the material itself: its step of the calculation stays in the packages
         template <typename T>
-        const T* Usual(ScriptMachine& m, ScriptObject* worn, const char16_t* kind, const char16_t* value, const std::u16string& name)
+        const T* Usual(ScriptMachine& m, ScriptObject* worn, const char16_t* kind, const char16_t* value, ScriptName name)
         {
             for (int depth = 0; worn && worn->type && Is(m, *worn, u"Engine.MaterialInstance") && depth < 100; depth++)
                 worn = m.Use(Field<ScriptObject*>(m, *worn, u"Parent"));
@@ -45,7 +48,7 @@ namespace Native::Scene
             for (int32_t i = 0; i < all.count; i++)
             {
                 ScriptObject* const one = m.Use(static_cast<ScriptObject**>(static_cast<void*>(all.data))[i]);
-                if (one && one->type && Is(m, *one, kind) && Folded(m.World().Names().Text(Field<ScriptName>(m, *one, u"ParameterName"))) == name)
+                if (one && one->type && Is(m, *one, kind) && Field<ScriptName>(m, *one, u"ParameterName") == name)
                     return &Field<T>(m, *one, value);
             }
             return nullptr;
@@ -59,12 +62,12 @@ namespace Native::Scene
             const MaterialShaders::Shaders* list = &shaders[i]->shaders;
             if (!shape.empty())
             {
-                const auto it = shaders[i]->shapes.find(std::string(shape));
+                const auto it = shaders[i]->shapes.find(shape);
                 if (it == shaders[i]->shapes.end())
                     continue;
                 list = &it->second;
             }
-            const auto one = list->find(std::string(kind));
+            const auto one = list->find(kind);
             if (one == list->end())
                 continue;
             if (const auto shader = caches[i]->shaders.find(one->second); shader != caches[i]->shaders.end() && !caches[i]->Code(one->second).empty())
@@ -215,13 +218,15 @@ namespace Native::Scene
 
     // 8291BBA0: what the first covering says that knows the name, also where that one is not
     template <typename T>
-    const T* Materials::Given(const Material& material, const char16_t* list, const std::u16string& name) const
+    const T* Materials::Given(const Material& material, const char16_t* list, const std::u16string& text) const
     {
+        const ScriptName name = m_machine.World().Names().Split(text);
+        const auto has_own = [this](const ObjectType* type) { return HasOwn(type); };
         if (material.several.empty())
-            return Chosen<T>(m_machine, material.worn, list, name);
+            return Chosen<T>(m_machine, material.worn, list, name, has_own);
         for (ScriptObject* const one : material.several)
         {
-            if (const T* const chosen = Chosen<T>(m_machine, one, list, name))
+            if (const T* const chosen = Chosen<T>(m_machine, one, list, name, has_own))
                 return chosen;
             const std::u16string_view kind = list;
             const T* const usual = kind == u"VectorParameterValues" ? Usual<T>(m_machine, one, u"Engine.MaterialExpressionVectorParameter", u"DefaultValue", name)
@@ -231,6 +236,19 @@ namespace Native::Scene
                 return usual;
         }
         return nullptr;
+    }
+
+    bool Materials::HasOwn(const ObjectType* type) const
+    {
+        if (!type)
+            return false;
+        const auto [known, added] = m_instances.try_emplace(type, false);
+        if (added)
+        {
+            const ScriptProgram& all = m_machine.Program();
+            known->second = all.IsA(type->id, all.Find(u"Engine.MaterialInstanceConstant")) || all.IsA(type->id, all.Find(u"Engine.MaterialInstanceTimeVarying"));
+        }
+        return known->second;
     }
 
     const Material& Materials::Of(ScriptObject* worn)
@@ -271,13 +289,13 @@ namespace Native::Scene
         {
         case E::Constant: return e.value;
         case E::ColorParameter:
-            if (const auto given = std::ranges::find(now.given, Folded(e.name), [](const auto& one) { return one.first; }); given != now.given.end())
+            if (const auto given = std::ranges::find_if(now.given, [&](const auto& one) { return FoldedEqual{}(one.first, e.name); }); given != now.given.end())
                 return given->second;
-            if (const Color* const chosen = Given<Color>(material, u"VectorParameterValues", Folded(e.name)))
+            if (const Color* const chosen = Given<Color>(material, u"VectorParameterValues", e.name))
                 return *chosen;
             return e.value;
         case E::NumberParameter:
-            if (const float* const chosen = Given<float>(material, u"ScalarParameterValues", Folded(e.name)))
+            if (const float* const chosen = Given<float>(material, u"ScalarParameterValues", e.name))
                 return { *chosen, 0, 0, 0 };
             return { e.value[0], 0, 0, 0 };
         case E::Time: result[0] = now.time; break;
@@ -327,7 +345,7 @@ namespace Native::Scene
     {
         if (e.kind == UniformExpression::TextureParameter)
         {
-            if (const std::u16string name = Folded(e.name); !material.several.empty() && name.starts_with(u"tweightmap")) // 8291BAE0
+            if (const std::u16string name = material.several.empty() ? std::u16string() : Folded(e.name); name.starts_with(u"tweightmap")) // 8291BAE0
             {
                 for (size_t i = 0; i < material.weights.size(); i++)
                 {
@@ -335,7 +353,7 @@ namespace Native::Scene
                         return m_machine.Use(material.weights[i]);
                 }
             }
-            if (ScriptObject* const* const chosen = Given<ScriptObject*>(material, u"TextureParameterValues", Folded(e.name)); chosen && *chosen)
+            if (ScriptObject* const* const chosen = Given<ScriptObject*>(material, u"TextureParameterValues", e.name); chosen && *chosen)
                 return m_machine.Use(*chosen);
         }
         if (e.option < 0 || size_t(e.option) >= material.pictures.size())

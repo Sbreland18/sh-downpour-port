@@ -4,12 +4,15 @@
 
 #include "definitions.h"
 #include "package.h"
+#include "text.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace Native
@@ -43,13 +46,19 @@ namespace Native
     class ScriptProgram
     {
     public:
+        ScriptProgram() = default;
+        ScriptProgram(ScriptProgram&&) = default;
+        ScriptProgram& operator=(ScriptProgram&&) = default;
+        ScriptProgram(const ScriptProgram&) = delete; // m_quick points into m_definitions
+        ScriptProgram& operator=(const ScriptProgram&) = delete;
+
         // Reads all definitions of the package, named as other packages call it ("Core"). False with a message in `error`.
         bool Add(std::u16string name, Package package, std::string& error);
 
         // The definition at a path ("Core.Object.Vector"); none for objects that are not definitions.
-        DefinitionId Find(const std::u16string& path) const;
+        DefinitionId Find(const KnownWord& path) const;
         // Any object of the packages, definition or not.
-        DefinitionId FindObject(const std::u16string& path) const;
+        DefinitionId FindObject(const KnownWord& path) const;
         // The one of this class, as another can have the same path: a material and its picture.
         DefinitionId FindObject(const std::u16string& path, const std::u16string& kind) const;
         // All objects with this name, in any package and place.
@@ -71,7 +80,7 @@ namespace Native
         bool Implements(DefinitionId type, DefinitionId interface_class) const;
         // What a reference in one of the packages means; none for 0 and for objects that no package declares.
         DefinitionId Resolve(uint32_t package, ObjectReference reference) const;
-        const Definition& Get(DefinitionId id) const { return m_definitions.at(id); }
+        const Definition& Get(DefinitionId id) const { return *m_quick.at(id); }
         std::u16string Path(DefinitionId id) const;
         std::u16string Name(DefinitionId id) const;
         std::u16string Kind(DefinitionId id) const; // "Class", "IntProperty" ...
@@ -86,8 +95,18 @@ namespace Native
 
         std::vector<std::u16string> m_names;
         std::vector<Package> m_packages;
+        DefinitionId ParentOf(DefinitionId type) const;
+
+        struct HashOfId
+        {
+            size_t operator()(DefinitionId id) const { return size_t((uint64_t(id.package) << 32 | uint32_t(id.object)) * 0x9E3779B97F4A7C15ull >> 17); }
+        };
         std::map<DefinitionId, Definition> m_definitions;
-        std::map<std::u16string, DefinitionId> m_by_path;
+        std::unordered_map<DefinitionId, const Definition*, HashOfId> m_quick; // the same
+        mutable std::unordered_map<DefinitionId, DefinitionId, HashOfId> m_parents; // as far as they were asked for
+        struct HashOfIds { size_t operator()(const std::pair<DefinitionId, DefinitionId>& ids) const { return HashOfId{}(ids.first) * 31 + HashOfId{}(ids.second); } };
+        mutable std::unordered_map<std::pair<DefinitionId, DefinitionId>, bool, HashOfIds> m_is_a; // as far as it was asked for
+        std::unordered_map<std::u16string, DefinitionId, FoldedHash, FoldedEqual> m_by_path;
         std::map<std::pair<std::u16string, std::u16string>, DefinitionId> m_namesakes; // path and class of those that are not in m_by_path
         std::set<std::u16string> m_shared;
         std::multimap<std::u16string, DefinitionId> m_by_name;

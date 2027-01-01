@@ -509,7 +509,7 @@ namespace Native
                 if (const Members one = InList(m, known, list, special, i); one.Get<uint8_t>(u"m_ID") == Field<uint8_t>(m, Needed(own), u"m_ID"))
                     found.emplace(one);
             if (!found)
-                found.emplace(Inside(m, known, slides ? u"m_Slide" : u"m_Melee"));
+                found.emplace(Inside(m, known, slides ? u"m_Slide" : +u"m_Melee"));
             fall.sound = found->Get<ScriptObject*>(u"m_Sound"), fall.effect = found->Get<ScriptObject*>(u"m_Particle");
         }
 
