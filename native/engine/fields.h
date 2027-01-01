@@ -8,7 +8,7 @@
 
 namespace Native
 {
-    inline std::string PlainWord(const KnownWord& word)
+    inline std::string PlainWord(KnownWord word)
     {
         std::string plain;
         for (const char16_t c : word.text)
@@ -17,7 +17,7 @@ namespace Native
     }
 
     // An object's variable by name.
-    template <typename T> T& Field(ScriptMachine& m, ScriptObject& object, const KnownWord& name)
+    template <typename T> T& Field(ScriptMachine& m, ScriptObject& object, KnownWord name)
     {
         if (m.Use(&object)->type)
             if (const auto it = object.type->by_name.find({ m.World().Names().Index(name), 0 }); it != object.type->by_name.end() && it->second->element_size == sizeof(T))
@@ -34,7 +34,7 @@ namespace Native
         throw NotWritten("an engine function on an object without one of its numbered variables");
     }
 
-    inline const ObjectVariable& VariableOf(ScriptMachine& m, const ObjectType& type, const KnownWord& name)
+    inline const ObjectVariable& VariableOf(ScriptMachine& m, const ObjectType& type, KnownWord name)
     {
         const auto it = type.by_name.find({ m.World().Names().Index(name), 0 });
         return it != type.by_name.end() ? *it->second : throw ScriptError("something without its variable " + PlainWord(name));
@@ -45,21 +45,21 @@ namespace Native
     {
     public:
         Members(ScriptMachine& m, const ObjectType& type, std::byte* data) : m_machine(m), m_type(type), m_data(data) {}
-        template <typename T> T& Get(const KnownWord& name) const
+        template <typename T> T& Get(KnownWord name) const
         {
             const auto it = m_type.by_name.find({ m_machine.World().Names().Index(name), 0 });
             if (it == m_type.by_name.end() || it->second->element_size != sizeof(T))
                 throw ScriptError("a structure without its variable " + PlainWord(name));
             return *reinterpret_cast<T*>(m_data + it->second->offset);
         }
-        Members Inside(const KnownWord& name) const
+        Members Inside(KnownWord name) const
         {
             const ObjectVariable& v = VariableOf(m_machine, m_type, name);
             return Members(m_machine, *v.structure, m_data + v.offset);
         }
         // What a list among them holds, and one of these
-        const ObjectVariable& ElementOf(const KnownWord& list) const { return *VariableOf(m_machine, m_type, list).element; }
-        Members InList(const KnownWord& list, int32_t i) const
+        const ObjectVariable& ElementOf(KnownWord list) const { return *VariableOf(m_machine, m_type, list).element; }
+        Members InList(KnownWord list, int32_t i) const
         {
             const ObjectVariable& element = ElementOf(list);
             return Members(m_machine, *element.structure, Get<ScriptArray>(list).data + size_t(i) * element.element_size);
@@ -73,19 +73,19 @@ namespace Native
         std::byte* m_data;
     };
 
-    inline Members InList(ScriptMachine& m, const ScriptObject& object, const KnownWord& list, const ScriptArray& a, int32_t i)
+    inline Members InList(ScriptMachine& m, const ScriptObject& object, KnownWord list, const ScriptArray& a, int32_t i)
     {
         const ObjectVariable& element = *VariableOf(m, *object.type, list).element;
         return Members(m, *element.structure, a.data + size_t(i) * element.element_size);
     }
 
-    inline const ObjectVariable& ElementOf(ScriptMachine& m, const ScriptObject& object, const KnownWord& list)
+    inline const ObjectVariable& ElementOf(ScriptMachine& m, const ScriptObject& object, KnownWord list)
     {
         return *VariableOf(m, *object.type, list).element;
     }
 
     // A structure among an object's variables.
-    inline Members Inside(ScriptMachine& m, ScriptObject& object, const KnownWord& name)
+    inline Members Inside(ScriptMachine& m, ScriptObject& object, KnownWord name)
     {
         const auto it = m.Use(&object)->type->by_name.find({ m.World().Names().Index(name), 0 });
         if (it == object.type->by_name.end() || !it->second->structure)
@@ -104,7 +104,7 @@ namespace Native
         ResizeArray(element, list, list.count - 1);
     }
     // All structures that fit, from the last on
-    template <typename Fits> void RemoveSwapping(ScriptMachine& m, ScriptObject& o, const KnownWord& name, const Fits& fits)
+    template <typename Fits> void RemoveSwapping(ScriptMachine& m, ScriptObject& o, KnownWord name, const Fits& fits)
     {
         ScriptArray& list = Field<ScriptArray>(m, o, name);
         for (int32_t i = list.count; i-- > 0;)
