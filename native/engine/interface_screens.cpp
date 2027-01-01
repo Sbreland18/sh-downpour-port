@@ -613,7 +613,9 @@ namespace Native
         ScriptObject* const screens = ScreensOfPlayer(m, state);
         if (!screens)
             return false;
-        return Field<ScriptObject*>(m, bag, u"Screen") = As(m, OpenScreen(m, state, *screens, m.Use(Field<ScriptObject*>(m, bag, u"ScreenTemplate")), nullptr), u"SHGame.GuiScreen_Inventory");
+        ScriptObject* const screen = As(m, OpenScreen(m, state, *screens, m.Use(Field<ScriptObject*>(m, bag, u"ScreenTemplate")), nullptr), u"SHGame.GuiScreen_Inventory");
+        Field<ScriptObject*>(m, bag, u"Screen") = screen;
+        return screen;
     }
 
     void CloseBag(ScriptMachine& m, EngineState& state, ScriptObject& bag)
