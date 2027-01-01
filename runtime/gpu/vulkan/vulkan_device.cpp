@@ -1753,6 +1753,7 @@ namespace
                 Counted([&](VkCommandBuffer cb) { vkCmdDraw(cb, vertex_count, 1, first_vertex, 0); });
                 FinishDraw();
             }
+            m_count_next.reset(); // also of a draw that could not be made
         }
 
         void DrawIndexed(uint32_t index_count, int32_t base_vertex) override
@@ -1762,6 +1763,7 @@ namespace
                 Counted([&](VkCommandBuffer cb) { vkCmdDrawIndexed(cb, index_count, 1, 0, base_vertex, 0); });
                 FinishDraw();
             }
+            m_count_next.reset(); // also of a draw that could not be made
         }
 
         // ---- Ray tracing, compute, stream output, reads (milestone 4) --------------------------
