@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <vector>
 
 namespace Native::Scene
@@ -50,7 +51,7 @@ namespace Native::Scene
         return step;
     }
 
-    void ScreenSteps::Draw(ScreenStep& step, std::initializer_list<std::pair<const char*, Rhi::Texture*>> from, Rhi::Texture& to, Constants& corner_values, Constants& values, bool soft, const Rhi::Rect* within)
+    void ScreenSteps::Draw(ScreenStep& step, std::initializer_list<std::pair<const char*, Rhi::Texture*>> from, Rhi::Texture& to, Constants& corner_values, Constants& values, bool soft, const Rhi::Rect* within, const char* by_dots)
     {
         values.values[kPixelColorScale] = { 1, 1, 1, 1 };
         for (const auto& [to_fill, code] : { std::pair(&corner_values, &step.pair->corner_code), std::pair(&values, &step.pair->pixel_code) })
@@ -61,14 +62,21 @@ namespace Native::Scene
         Shared shared;
         Rhi::SamplerDesc edge;
         edge.u = edge.v = Rhi::AddressMode::Clamp;
+        Rhi::SamplerDesc dots = edge;
+        dots.min = dots.mag = dots.mip = Rhi::Filter::Point;
         if (!soft)
-            edge.min = edge.mag = edge.mip = Rhi::Filter::Point;
+            edge = dots;
         std::ranges::fill(shared.flat, m_device.TextureIndex(*from.begin()->second, {}));
         std::ranges::fill(shared.samplers, m_device.SamplerIndex(edge));
         for (const auto& [name, picture] : from)
         {
             if (const ShaderPlace* const place = step.pixels->Find(name); place && place->extra < std::size(shared.flat))
                 (picture == m_tones.get() ? shared.deep : shared.flat)[place->extra] = m_device.TextureIndex(*picture, {});
+            if (by_dots && !std::strcmp(name, by_dots))
+            {
+                if (const ShaderPlace* const place = step.pixels->Find(name); place && place->extra < std::size(shared.samplers))
+                    shared.samplers[place->extra] = m_device.SamplerIndex(dots);
+            }
         }
         for (const ShaderCode* const code : { &step.pair->corner_code, &step.pair->pixel_code })
         {

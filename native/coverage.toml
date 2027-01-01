@@ -5346,6 +5346,32 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Shafts of light: which lights have them, and every number that their shaders hear"
+state = "verified"
+# Compared with the original (shafts drawn in native/parity): its whole pass runs for one light, with places and settings at random
+files = ["scene/light_shafts.cpp"]
+test = "native_particles"
+functions = [
+    "82821378", # the whole pass
+    "82820010", # the numbers of its three steps
+    "823BA1D8", # where the sun is
+    "82447918", # where a lamp is
+]
+
+[[subsystem]]
+name = "Shafts of light: their pictures"
+state = "written"
+# Seen in pictures of the clock tower, the same on D3D12 and Vulkan, not laid over the original. The order of several lights may not be the original's
+files = ["scene/scene_renderer.cpp"]
+test = "native_particles"
+functions = [
+    "8282B138", # what shines around the lamp
+    "82820808", # the way from the eye to each dot of it
+    "828212A8", # laid over the scene
+    "82820D58", # where each dot of it lies there
+]
+
+[[subsystem]]
 name = "Mirrors: when they are drawn, where the glass is, and the lens that leaves out what is behind it"
 state = "verified"
 # Compared with the original (mirrors drawn in native/parity), with places and settings at random

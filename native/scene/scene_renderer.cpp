@@ -1747,6 +1747,80 @@ namespace Native::Scene
         return true;
     }
 
+    // 82821378, 8282B138, 828212A8: for one light after the other, with what the light before it has left
+    bool SceneRenderer::DrawShafts(const View& view, const Matrix& view_projection)
+    {
+        constexpr Rhi::Format kSmallColor = Rhi::Format::R16G16B16A16_FLOAT, kShafts = Rhi::Format::R16G16B16A16_SNORM; // as the original's, where nothing is brighter than 1
+        const uint32_t width = m_canvas.color->Width(), height = m_canvas.color->Height();
+        const Matrix onto_screen = Matrix::FromRotationAndOrigin({}, { -view.eye.x, -view.eye.y, -view.eye.z }) * view_projection;
+        std::vector<ScriptObject*> lights;
+        for (const std::vector<ScriptObject*>& some : { m_state.moving_lights.All(), m_state.still_lights.All(), m_state.strongest_points.All(), m_state.strongest_spots.All(), std::vector{ m_state.strongest_sun } })
+            lights.insert(lights.end(), some.begin(), some.end());
+        Rhi::Texture* half = nullptr;
+        for (ScriptObject* const light : lights)
+        {
+            if (!light || !Field<bool>(m_machine, *light, u"bEnabled") || !IsInPicture(m_machine, *light))
+                continue;
+            const std::optional<LightShafts> shafts = ShaftsOf(m_machine, *light, view.eye, onto_screen, width, height);
+            if (!shafts)
+                continue;
+            const Rhi::ScopedMarker marker(m_device, "Shafts of light");
+            const float dot_wide = 1 / float(width), dot_high = 1 / float(height);
+            if (!half) // the original sees its picture as one of half the size with four samples a dot, and as half as bright
+            {
+                half = m_steps.Between("Half of the scene", std::max(width / 2, 1u), std::max(height / 2, 1u), kSmallColor);
+                ScreenStep* const less = m_steps.Of("TFilterVertexShader<4>", "TFilterPixelShaderDepthInAlpha<4>", m_error, kSmallColor);
+                if (!half || !less)
+                    return m_error = m_error.empty() ? "no half of the scene" : m_error, false;
+                Constants corners, values;
+                values.values[kPixelDepthRange] = m_depth_range;
+                const float x = 0.5f * dot_wide, y = 0.5f * dot_high;
+                const std::vector<Color> places = TapPlaces({ { -x, -y }, { x, -y }, { -x, y }, { x, y } });
+                corners.Put(less->corners->Find("SampleOffsets"), places.data(), places.size() * sizeof(Color));
+                std::array<Color, 4> even;
+                even.fill({ 0.125f, 0.125f, 0.125f, 0.125f });
+                values.Put(less->pixels->Find("SampleWeights"), even.data(), sizeof(even));
+                m_steps.Draw(*less, { { "FilterTexture", m_canvas.color.get() }, { "SceneDepthTexture", m_canvas.depth.get() } }, *half, corners, values);
+            }
+            const uint32_t wide = std::max(width / LightShafts::kSmaller, 1u), high = std::max(height / LightShafts::kSmaller, 1u);
+            Rhi::Texture *const bright = m_steps.Between("What shines around a lamp", wide, high, kShafts), *const smeared = m_steps.Between("Shafts of light", wide, high, kShafts);
+            ScreenStep* const gather = m_steps.Of("FDownsampleLightShaftsVertexShader", shafts->has_place ? "TDownsampleLightShaftsPixelShader<TRUE>" : "TDownsampleLightShaftsPixelShader<FALSE>", m_error, kShafts);
+            ScreenStep* const smear = gather ? m_steps.Of("FScreenVertexShader", "FBlurLightShaftsPixelShader", m_error, kShafts) : nullptr;
+            ScreenStep* const lay = smear ? m_steps.Of("FApplyLightShaftsVertexShader", "FApplyLightShaftsPixelShader", m_error, kColor, ScreenSteps::Mix::WeighedByAlpha) : nullptr;
+            if (!bright || !smeared || !lay)
+                return m_error = m_error.empty() ? "no memory for shafts of light" : m_error, false;
+            {
+                // For the original a dot is where its upper left corner is. So its rays are those of the first of the dots that it puts together
+                constexpr float kAside = float(LightShafts::kSmaller - 1);
+                const auto way = [](const Vector& axis, float length) { return Color{ axis.x * length, axis.y * length, axis.z * length, 0 }; };
+                std::array<Color, 3> rays{ way(m_right, 1 / m_seeing.lens.m[0][0]), way(m_up, 1 / m_seeing.lens.m[1][1]), way(m_ahead, 1) };
+                for (size_t i = 0; i < 3; i++)
+                    rays[2][i] += rays[1][i] * kAside * dot_high - rays[0][i] * kAside * dot_wide;
+                Constants corners, values;
+                corners.Put(gather->corners->Find("ScreenToWorld"), rays.data(), sizeof(rays));
+                values.values[kPixelDepthRange] = m_depth_range;
+                shafts->Fill(*gather->pixels, values);
+                const std::array<Color, 2> dots{ { { 0, 0, 2 * dot_wide, 0 }, { 0, 2 * dot_high, 2 * dot_wide, 2 * dot_high } } };
+                values.Put(gather->pixels->Find("SampleOffsets"), dots.data(), sizeof(dots));
+                m_steps.Draw(*gather, { { "SmallSceneColorTexture", half }, { "SceneDepthTexture", m_canvas.depth.get() } }, *bright, corners, values, true, nullptr, "SceneDepthTexture");
+            }
+            {
+                Constants corners, values;
+                shafts->Fill(*smear->pixels, values);
+                m_steps.Draw(*smear, { { "SourceTexture", bright } }, *smeared, corners, values);
+            }
+            Constants corners, values;
+            const auto onto = [&](const char* name, float dots_wide, float dots_high) { // 82820D58, half a dot of each picture aside
+                const Color place{ 0.5f, -0.5f, 0.5f + 0.5f / dots_high - 0.5f * dot_high, 0.5f + 0.5f / dots_wide - 0.5f * dot_wide };
+                corners.Put(lay->corners->Find(name), place.data(), sizeof(place));
+            };
+            onto("SourceTextureScaleBias", float(wide), float(high)), onto("SceneColorScaleBias", float(half->Width()), float(half->Height()));
+            shafts->Fill(*lay->pixels, values);
+            m_steps.Draw(*lay, { { "SourceTexture", smeared }, { "SmallSceneColorTexture", half } }, *m_canvas.color, corners, values);
+        }
+        return true;
+    }
+
     bool SceneRenderer::DrawFilms()
     {
         if (!m_picture)
@@ -2097,7 +2171,8 @@ namespace Native::Scene
             for (const ShiningLight& one : piece.falls->more)
                 m_count.left_out += !Piece_(piece, { nullptr, &one }, view, view_projection);
         }
+        const bool all = !shown.lights || !shown.shadows || DrawShafts(view, view_projection);
         m_device.PopMarker();
-        return true;
+        return all;
     }
 }

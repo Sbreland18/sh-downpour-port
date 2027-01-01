@@ -13,6 +13,7 @@
 #include "finish.h"
 #include "fog.h"
 #include "haze.h"
+#include "light_shafts.h"
 #include "materials.h"
 #include "mirrors.h"
 #include "pictures.h"
@@ -226,6 +227,7 @@ namespace Native::Scene
         bool DrawDarkening(const std::vector<Piece>& clear, const View& view, const Matrix& view_projection);
         bool DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection);
         bool DrawHaze(const Piece& piece, const View& view, const Matrix& view_projection);
+        bool DrawShafts(const View& view, const Matrix& view_projection);
         bool DrawFog();
         bool WholeScreen(); // makes m_whole
         void PaintOn(Rhi::Texture& to, ScriptObject& paint, const std::array<float, 4>& place); // left, top, width and height in dots of it

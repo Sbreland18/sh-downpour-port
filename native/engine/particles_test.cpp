@@ -6,6 +6,7 @@
 #include "drawn_beams.h"
 #include "drawn_flares.h"
 #include "haze.h"
+#include "light_shafts.h"
 #include "mirrors.h"
 #include "drawn_particles.h"
 #include "effect_words.h"
@@ -120,6 +121,8 @@ namespace
         words.Structure("Flat", "real: X Y Z W");
         cls("SceneCaptureReflectComponent", component, "one: Owner byte: ViewMode real: FrameRate MaxUpdateDist flag: bEnableFog bEnablePostProcess bSkipUpdateIfOwnerOccluded");
         cls("SceneCapture2DComponent", component, "Matrix: ViewMatrix ProjMatrix"), cls("Mirror", actor, "real: LastRenderTime");
+        const int32_t lamp = cls("LightComponent", component, "Matrix: WorldToLight LightToWorld flag: bRenderLightShafts Colour: BloomTint real: OcclusionDepthRange BloomScale BloomThreshold BloomScreenBlendThreshold RadialBlurPercent OcclusionMaskDarkness");
+        cls("SkyLightComponent", lamp, ""), cls("SphericalHarmonicLightComponent", lamp, ""), cls("DirectionalLightComponent", lamp, "real: TraceDistance"), cls("PointLightComponent", lamp, "real: Radius");
         const int32_t haze = cls("FogVolumeDensityComponent", component, "real: StartDistance");
         cls("FogVolumeConstantDensityComponent", haze, "real: Density"), cls("FogVolumeLinearHalfspaceDensityComponent", haze, "real: PlaneDistanceFactor Flat: HalfspacePlane");
         cls("FogVolumeSphericalDensityComponent", haze, "real: MaxDensity Vector: SphereCenter real: SphereRadius"), cls("FogVolumeConeDensityComponent", haze, "");
@@ -2533,6 +2536,59 @@ namespace
         Expect(near_to(through.eye, eye.eye) && through.axes.m == eye.axes.m && through.lens.m == eye.lens.m && !through.turned, "what a camera in the level sees");
     }
 
+    // Shafts of light: where they come from on the picture, and how much of them is seen from there
+    void Shafts(Stage& s)
+    {
+        using namespace Scene;
+        // An eye in the middle that looks along x and sees as far aside as ahead
+        Matrix onto_screen;
+        onto_screen.m = { { { 0, 0, 0.999f, 1 }, { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, -9.99f, 0 } } };
+        ScriptObject& lamp = s.make(u"PointLightComponent");
+        Field<Matrix>(s.machine, lamp, u"LightToWorld") = Matrix::FromRotationAndOrigin({}, { 300, 150, 0 });
+        s.real(lamp, u"Radius") = 200, s.real(lamp, u"BloomScale") = 2, s.real(lamp, u"OcclusionDepthRange") = 400, s.real(lamp, u"RadialBlurPercent") = 50, s.real(lamp, u"OcclusionMaskDarkness") = 0.25f;
+        s.real(lamp, u"BloomThreshold") = 0.125f, s.real(lamp, u"BloomScreenBlendThreshold") = 3;
+        Inside(s.machine, lamp, u"BloomTint").Get<uint8_t>(u"R") = 255;
+        const auto of = [&](ScriptObject& light) { return ShaftsOf(s.machine, light, {}, onto_screen, 1280, 720); };
+        Expect(!of(lamp), "only lamps that want them have shafts of light");
+        s.yes(lamp, u"bRenderLightShafts") = true;
+        const std::optional<LightShafts> shafts = of(lamp);
+        Expect(shafts && shafts->has_place, "a lamp before the eye has them");
+        if (!shafts)
+            return;
+        const auto near_to = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+        Expect(near_to(shafts->shape[1], 16 / 9.0f) && near_to(shafts->middle[0], 0.75f) && near_to(shafts->middle[1], 0.5f * 9 / 16), "where the lamp is, on a picture as high as it is wide");
+        const float away = std::sqrt(300.0f * 300 + 150 * 150) + 200;
+        Expect(shafts->place == Color{ 300, 150, 0, 200 } && near_to(shafts->eye[3], away) && near_to(shafts->faded, away / 1000), "the farther away, the less is seen");
+        Expect(near_to(shafts->inside[2], 319 / 320.0f) && near_to(shafts->inside[3], 179 / 180.0f), "what is beside the picture does not count");
+        Expect(shafts->how == Color{ 1 / 400.0f, 2, 0.5f, 0.25f } && shafts->tint == Color{ 1, 0, 0, 0.125f } && shafts->least == 3, "as its settings say");
+
+        CompiledShader pixels;
+        pixels.places = { { "DistanceFade", { 16, 16, 0 } }, { "BloomTintAndThreshold", { 32, 16, 0 } } };
+        Constants values;
+        shafts->Fill(pixels, values);
+        Expect(values.values[1][0] == shafts->faded && values.values[2] == shafts->tint && values.values[0] == Color{}, "the shader hears what it asks for");
+
+        s.real(lamp, u"Radius") = 100;
+        Expect(!of(lamp), "too far away");
+        s.real(lamp, u"Radius") = 200, s.real(lamp, u"BloomScale") = 0;
+        Expect(of(lamp).has_value(), "one that only darkens");
+        s.real(lamp, u"OcclusionMaskDarkness") = 1;
+        Expect(!of(lamp), "one that does neither");
+        s.real(lamp, u"BloomScale") = 2, Field<Matrix>(s.machine, lamp, u"LightToWorld") = Matrix::FromRotationAndOrigin({}, { -300, 0, 0 });
+        Expect(!of(lamp), "behind the eye");
+
+        ScriptObject& sun = s.make(u"DirectionalLightComponent");
+        s.yes(sun, u"bRenderLightShafts") = true, s.real(sun, u"BloomScale") = 1, s.real(sun, u"TraceDistance") = 100000, s.real(sun, u"OcclusionDepthRange") = 1;
+        Matrix to_light{};
+        to_light.m[0][2] = -1; // it shines against x
+        Field<Matrix>(s.machine, sun, u"WorldToLight") = to_light;
+        const std::optional<LightShafts> far_away = of(sun);
+        Expect(far_away && !far_away->has_place && far_away->faded == 0 && near_to(far_away->middle[0], 0.5f) && far_away->place[0] == 100000, "the sun is never too far away");
+        ScriptObject& sky = s.make(u"SkyLightComponent");
+        s.yes(sky, u"bRenderLightShafts") = true, s.real(sky, u"BloomScale") = 1;
+        Expect(!of(sky), "the sky comes from nowhere");
+    }
+
     // Beams: lines from one place to another
     void Beams(Stage& s)
     {
@@ -3049,7 +3105,7 @@ int main()
             return 1;
         }
     }
-    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "flares", Flares }, { "hazes", Hazes }, { "mirrors", Mirrors }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
+    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "flares", Flares }, { "hazes", Hazes }, { "mirrors", Mirrors }, { "shafts", Shafts }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
     {
         std::printf("-- %s\n", name);
         try

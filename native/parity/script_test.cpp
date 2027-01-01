@@ -16,6 +16,7 @@
 #include "drawn_beams.h"
 #include "drawn_flares.h"
 #include "haze.h"
+#include "light_shafts.h"
 #include "mirrors.h"
 #include "drawn_ground.h"
 #include "drawn_water.h"
@@ -1117,6 +1118,8 @@ namespace
                 RunDrawnHaze(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "mirrors drawn") && mine())
                 RunDrawnMirrors(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "shafts drawn") && mine())
+                RunDrawnShafts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "ground drawn") && mine())
                 RunDrawnGround(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "water drawn") && mine())
@@ -7196,6 +7199,7 @@ namespace
 #include "drawn_flares_parity.inl"
 #include "drawn_haze_parity.inl"
 #include "drawn_mirrors_parity.inl"
+#include "drawn_shafts_parity.inl"
 #include "drawn_ground_parity.inl"
 #include "drawn_water_parity.inl"
 #include "fine_ripples_parity.inl"

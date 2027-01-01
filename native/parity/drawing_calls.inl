@@ -37,6 +37,11 @@ TOLD_INSTEAD(829C8758, (void)ctx)  // which sides are seen
 TOLD_INSTEAD(829C8A68, (void)ctx)  // depth
 TOLD_INSTEAD(82484338, (void)ctx)  // the shaders
 TOLD_INSTEAD(82D263F8, (void)ctx)  // clears
+TOLD_INSTEAD(829CA038, (void)ctx)  // clears what is drawn into
+TOLD_INSTEAD(829C85C8, (void)ctx)  // where the eye is
+TOLD_INSTEAD(829C8388, (void)ctx)  // a corner shader's constants
+TOLD_INSTEAD(829C8F08, (void)ctx)  // which colors are written
+TOLD_INSTEAD(829C9F28, g_told->drawings.push_back(std::exchange(g_told->next, {}))) // draws corners that are given with the call
 TOLD_INSTEAD(823D3200, (void)ctx)  // lets go of a surface
 TOLD_INSTEAD(823D2BF8, GuestMemory::Write32(ctx.r3.u32, ctx.r4.u32)) // holds on to a picture
 TOLD_INSTEAD(823A5A78, (void)ctx)  // lets go of something
