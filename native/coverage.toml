@@ -4024,13 +4024,57 @@ functions = [
 [[subsystem]]
 name = "Clouds over the screen"
 state = "verified"
-# Not yet: how they are drawn, and texts that change (82AEDAF0).
+# How they go on with every picture and where they are painted is compared, too. Not yet: texts that change (82AEDAF0).
 files = ["engine/screen_clouds.cpp"]
 test = "native_screen_clouds"
 functions = [
     "826E7DC8", "82A077F0", "82AE04E0", "82AED220", "82AED298", "82AED358", "82AED3D8", "82AED440", "82AED530", "82AED608",
     "82AED6E8", "82AED7A8", "82AED900", "82AF7510", "82C3FD20", "82C402E8", "82C40308", "82C40468", "82C40488", "82C40788",
     "82C6C5C0", "82C6C638",
+    "82C3FF10",
+    "82C404B8",
+    "82C6B5D0",
+    "82C6B7B0",
+]
+
+[[subsystem]]
+name = "The interface in the picture"
+state = "written"
+# Seen in pictures on Direct3D and Vulkan beside the original's; not compared number by number. Not yet: displays that are less wide than 16:9 (82A37280)
+files = ["scene/drawn_films.cpp", "scene/scene_renderer.cpp", "show/film_renderer.cpp"]
+test = "native_interface_films"
+functions = [
+    "829861F8",
+    "829866E8",
+    "82986960",
+    "82985E40",
+    "82A37280",
+    "826985C0",
+    "823F10E0",
+    "823F0CD8",
+    "823F0D10",
+    "823F0D88",
+    "823F0F28",
+    "82499748",
+    "82499330",
+]
+
+[[subsystem]]
+name = "What takes light away from things one can see through"
+state = "written"
+# Black smoke and ink: 82924C48. Seen beside the original's picture of the main menu
+files = ["scene/scene_renderer.cpp", "scene/screen_steps.cpp"]
+test = "native_scene"
+functions = [
+    "82924C48",
+    "82925370",
+    "829365A0",
+    "82936840",
+    "82935A80",
+    "82838168",
+    "82850488",
+    "82428670",
+    "82823208",
 ]
 
 [[subsystem]]

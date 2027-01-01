@@ -40,7 +40,9 @@ namespace Native::Scene
         enum Blend : uint8_t { Solid, Masked, Translucent, Additive, Modulate, Soft, AlphaComposite } blend = Solid;
         bool two_sided = false, apart = false; // the back and the front one after the other
         bool holes = false;                    // that its shadow shows
+        bool keeps_alpha = false;              // what it is drawn on becomes at least as little seen through as it is itself
         bool through = false;                  // it is seen through everything
+        bool darkens = false;                  // bUsesPartialPostProcess: it also takes light away from what is drawn after it where it lies
         bool in_fog = false;                   // fog lies on it, if it is seen through
         bool covers = false;                   // it mixes itself with the picture behind it, so it is laid over that as it is
         bool bends = false;                    // what is behind it looks bent

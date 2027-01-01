@@ -2305,7 +2305,7 @@ namespace
             };
             ParticleStand stand;
             const auto usual = told(stand);
-            Expect(Near(usual[0], Four{ 1, 2, 3, 0 }) && Near(usual[1], Four{ 0, 0, -1, 0 }) && Near(usual[2], Four{ 0, -1, 0, 0 }) && Near(usual[3], Four{ 0, 1, 0, 0 }) && Near(usual[10], Four{ 1, 0, 0, 0 }), "towards the eye");
+            Expect(Near(usual[0], Four{}) && Near(usual[1], Four{ 0, 0, -1, 0 }) && Near(usual[2], Four{ 0, -1, 0, 0 }) && Near(usual[3], Four{ 0, 1, 0, 0 }) && Near(usual[10], Four{ 1, 0, 0, 0 }), "towards the eye");
             stand.shape = ParticleStand::AlongTheWay;
             Expect(Near(told(stand)[10], Four{ 0, 1, 0, 0 }), "along their way");
             stand.lock = 1, stand.up = { 0, 0, 1 }, stand.right = { 1, 0, 0 };
@@ -2316,7 +2316,7 @@ namespace
             stand.lock = 9;
             const auto other = told(stand);
             Expect(Near(upright[7], Four{ 0, 0, 1, 1 }) && Near(upright[9], Four{}) && Near(upright[10], Four{ 0, 0, 1, 0 }) && Near(other[8], Four{ 1, 0, 0, -1 }) && Near(other[9], Four{ 1, 0, 0, 0 }), "around an axis");
-            Expect(upright[11][0] == 2 && Near(upright[12], Four{ 4, 5, 6, 0 }) && Near(upright[13], Four{ 0, 1, 0, 0 }), "light as on a tube");
+            Expect(upright[11][0] == 2 && Near(upright[12], Four{ 3, 3, 3, 0 }) && Near(upright[13], Four{ 0, 1, 0, 0 }), "light as on a tube");
         }
     }
 

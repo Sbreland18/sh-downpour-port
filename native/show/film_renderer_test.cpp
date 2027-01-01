@@ -209,6 +209,14 @@ namespace
         Expect(c.Draw({ slope }, { 0, 0, int32_t(kWidth), int32_t(kHeight) }, 1) && (c.At(25, 25)[0] == 255 || c.At(25, 25)[0] == 51), "but not with one sample");
         Expect(c.Draw({ Rectangle({ 0, 0, 100, 50 }, kRed) }, { 20, 10, 60, 30 }) && c.Is(9.5f, 10, 51, 51, 51) && c.Is(10, 5, 255, 0, 0) && c.Is(29.5f, 14.5f, 255, 0, 0) && c.Is(30, 10, 51, 51, 51) && c.Is(20, 15, 51, 51, 51), "in a part of the picture");
         Expect(c.Draw({}) && c.Is(20, 15, 51, 51, 51), "nothing");
+
+        // On a picture that something else shows: what is covered becomes solid there, and the rest stays as clear as it was
+        const float clear[4] = {};
+        c.device.ClearTexture(*c.target, clear);
+        const bool good = c.films.Draw(*c.target, { 0, 0, int32_t(kWidth), int32_t(kHeight) }, { Rectangle({ 0, 0, 40, 50 }, kRed), Rectangle({ 50, 0, 80, 50 }, { 0, 255, 0, 128 }) }, 100, 50, false, 2, true);
+        Expect(good && c.device.EndFrame(nullptr, 0) && c.device.ReadTexture(*c.target, c.seen), "a film on a clear picture");
+        const auto is = [&](float x, int r, int g, int alpha) { const uint8_t* const p = c.At(x, 25); return std::abs(p[0] - r) <= 1 && std::abs(p[1] - g) <= 1 && p[2] == 0 && std::abs(p[3] - alpha) <= 1; };
+        Expect(is(20, 255, 0, 255) && is(60, 0, 128, 128) && is(90, 0, 0, 0), "with how much it covers");
     }
 }
 

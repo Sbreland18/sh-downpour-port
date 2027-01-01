@@ -14,7 +14,7 @@
 namespace Native::Scene
 {
     // The places of constants in both kinds of shaders that every shader finds its view at
-    enum CornerRegister : uint32_t { kCornerViewProjection = 0, kCornerEye = 4 };
+    enum CornerRegister : uint32_t { kCornerViewProjection = 0, kCornerEye = 4, kCornerFromWorld = 5 };
     enum PixelRegister : uint32_t { kPixelColorScale = 0, kPixelScreenPlace = 1, kPixelDepthRange = 2 };
 
     struct ShaderPair

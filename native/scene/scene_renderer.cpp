@@ -4,6 +4,7 @@
 #include "engine.h"
 #include "light_environments.h"
 #include "poses.h"
+#include "screen_clouds.h"
 #include "sequences.h"
 #include "value_lines.h"
 
@@ -26,7 +27,8 @@ namespace Native::Scene
         // How the shaders get the distance back from the depth. The original keeps 1 - the depth and tells them other numbers, for the same distance.
         constexpr Color kDepthRange{ 1, -1 / kNear, -kNear * kLess, 1 - kLess };
 
-        // From the world to the eye, and to the screen: without z of the far end
+        // From the world to the eye; and to the screen from a world whose middle is the eye, as the original draws (82823208): far from the
+        // middle of a level small differences are kept. Without z of the far end
         std::pair<Matrix, Matrix> Look(const View& view, float width, float height)
         {
             Matrix back;
@@ -38,7 +40,7 @@ namespace Native::Scene
             Matrix lens;
             lens.m = { { { 1 / slope, 0, 0, 0 }, { 0, width / height / slope, 0, 0 }, { 0, 0, kLess, 1 }, { 0, 0, -kNear * kLess, 0 } } };
             const Matrix from_eye = back * turn * axes;
-            return { from_eye, from_eye * lens };
+            return { from_eye, turn * axes * lens };
         }
 
         bool Unlit(ScriptMachine& m, const Material& material)
@@ -50,9 +52,27 @@ namespace Native::Scene
         Rhi::AddressMode Repeat(uint8_t way) { return way == 1 ? Rhi::AddressMode::Clamp : way == 2 ? Rhi::AddressMode::Mirror : Rhi::AddressMode::Wrap; }
     }
 
+    std::optional<View> ViewOfPlayer(ScriptMachine& m, const EngineState& state)
+    {
+        const ScriptArray* const players = state.engine ? &Field<ScriptArray>(m, *state.engine, u"GamePlayers") : nullptr;
+        ScriptObject* const player = players && players->count ? m.Use(Steps::At(*players, 0)) : nullptr;
+        ScriptObject* const who = player ? m.Use(Field<ScriptObject*>(m, *player, u"Actor")) : nullptr;
+        ScriptObject* const camera = who ? m.Use(Field<ScriptObject*>(m, *who, u"PlayerCamera")) : nullptr;
+        if (!camera)
+            return std::nullopt;
+        const Members seen = Inside(m, *camera, u"CameraCache").Inside(u"POV");
+        View view;
+        view.eye = seen.Get<Vector>(u"Location"), view.turn = seen.Get<Rotator>(u"Rotation"), view.width_angle = seen.Get<float>(u"FOV");
+        return view;
+    }
+
     SceneRenderer::SceneRenderer(Rhi::Device& device, ScriptMachine& m, EngineState& state, ReadOutside outside, ShaderCache general, std::function<void(const std::string&)> trouble)
         : m_device(device), m_machine(m), m_outside(std::move(outside)), m_trouble(std::move(trouble)), m_materials(m), m_shaders(device), m_state(state), m_falling(m, state), m_steps(device, std::move(general)), m_ripples(device, m_steps)
     {
+        m_films = std::make_unique<DrawnFilms>(device, m, state, [this](ScriptObject& picture) -> Show::FilmRenderer::Found {
+            const Loaded* const loaded = PictureOf(&picture);
+            return loaded ? Show::FilmRenderer::Found{ loaded->texture.get(), loaded->gamma } : Show::FilmRenderer::Found{};
+        }, [this](const std::string& what) { Trouble(what); });
         const uint32_t white = 0xFFFFFFFF;
         Rhi::TextureDesc desc;
         desc.name = "White";
@@ -416,6 +436,26 @@ namespace Native::Scene
         try
         {
             std::vector<PictureData> faces;
+            if (known && Is(m_machine, *picture, u"Engine.TextureRenderTarget2D")) // films paint on it. How it begins
+            {
+                Rhi::TextureDesc desc;
+                desc.width = uint32_t(std::max(1, Field<int32_t>(m_machine, *picture, u"SizeX"))), desc.height = uint32_t(std::max(1, Field<int32_t>(m_machine, *picture, u"SizeY")));
+                desc.format = Rhi::Format::R8G8B8A8_UNORM, desc.render_target = true, desc.name = "Picture that films are painted on";
+                loaded.painted = true, loaded.texture = m_device.CreateTexture(desc);
+                if (!loaded.texture)
+                    throw FormatError("no memory for it");
+                m_device.ClearTexture(*loaded.texture, Field<Color>(m_machine, *picture, u"ClearColor").data());
+                // 82499748: what it holds has the screen's gamma, if nothing else is said
+                float gamma = Field<float>(m_machine, *picture, u"TargetGamma");
+                if (!(gamma > 0.001))
+                    gamma = Field<uint8_t>(m_machine, *picture, u"Format") == 9 || Field<bool>(m_machine, *picture, u"bForceLinearGamma") ? 1.0f : Finish{}.gamma;
+                loaded.gamma = std::abs(gamma - 1) >= 0.0001;
+                loaded.index = m_device.TextureIndex(*loaded.texture, {}) | (loaded.gamma ? 1u << 24 : 0u);
+                Rhi::SamplerDesc how;
+                how.u = Repeat(Field<uint8_t>(m_machine, *picture, u"AddressX")), how.v = Repeat(Field<uint8_t>(m_machine, *picture, u"AddressY"));
+                loaded.sampler = m_device.SamplerIndex(how);
+                return &loaded;
+            }
             if (known && Is(m_machine, *picture, u"Engine.TextureCube"))
             {
                 loaded.cube = true;
@@ -426,14 +466,6 @@ namespace Native::Scene
                         throw FormatError("a side of it is missing");
                     faces.push_back(read(*one));
                 }
-            }
-            else if (known && Is(m_machine, *picture, u"Engine.TextureRenderTarget2D")) // painted while the game runs, which nothing here does yet: how it begins
-            {
-                const Color begins = Field<Color>(m_machine, *picture, u"ClearColor");
-                PictureData& one = faces.emplace_back();
-                one.kind = PictureData::Rgba, one.width = one.height = 1;
-                for (const float part : begins)
-                    one.bytes.push_back(uint8_t(std::clamp(part, 0.0f, 1.0f) * 255 + 0.5f));
             }
             else if (!known || Is(m_machine, *picture, u"Engine.Texture2D"))
                 faces.push_back(read(*picture));
@@ -459,6 +491,7 @@ namespace Native::Scene
             Rhi::Swizzle order;
             if (first.kind == PictureData::Gray)
                 order = { { 0, 0, 0, 5 } };
+            loaded.gamma = first.gamma;
             loaded.index = m_device.TextureIndex(*loaded.texture, order) | (first.gamma ? 1u << 24 : 0u);
             Rhi::SamplerDesc how;
             how.anisotropy = 4, how.mip = Rhi::Filter::Linear;
@@ -574,6 +607,8 @@ namespace Native::Scene
             corner_kind = "TLightVertexShader" + its, pixel_kind = "TLightPixelShader" + its;
             if (added.shadow)
                 corner_kind = "TShadowDepthVertexShader<ShadowDepth_OutputDepth>", pixel_kind = "TShadowDepthPixelShaderFALSEFALSE";
+            if (added.darkens) // 829365A0
+                corner_kind = "TPPPMeshVertexShader<FPPPMeshPolicy>", pixel_kind = "TPPPMeshPixelShader<FPPPMeshPolicy>";
         }
         else if (falls && (falls->directional || falls->sky))
         {
@@ -672,19 +707,22 @@ namespace Native::Scene
         const bool turned = piece.component && Field<float>(m, *piece.component, u"LocalToWorldDeterminant") < 0;
         // 82852118: the same for everything in the picture of a shadow
         const uint8_t cull = added.shadow ? (material.two_sided || piece.both_sides ? 0 : 1) : !piece.component || (material.two_sided && !material.apart) ? 0 : (turned != piece.behind) != (piece.waves && piece.sea->drawn.other_way) ? 2 : 1;
-        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend | (material.covers ? 0x80 : 0)), cull, uint8_t(added.shadow ? 2 : added ? 1 : 0) };
+        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend | (material.covers ? 0x80 : 0)), cull, uint8_t(added.darkens ? 4 : piece.finished ? 3 : added.shadow ? 2 : added ? 1 : 0) };
         std::unique_ptr<Rhi::Pipeline>& pipeline = m_pipelines[how];
         if (!pipeline)
         {
             Rhi::PipelineDesc desc;
             desc.vertex_shader = &pair.corners, desc.pixel_shader = &pair.pixels, desc.elements = elements;
-            desc.color_format = kColor, desc.depth_format = kDepth;
+            const bool alone = piece.finished || added.darkens; // on a picture without depth
+            desc.color_format = alone ? Rhi::Format::R8G8B8A8_UNORM : kColor, desc.depth_format = alone ? Rhi::Format::Unknown : kDepth;
             desc.cull = how.cull == 0 ? Rhi::CullMode::None : how.cull == 1 ? Rhi::CullMode::Front : Rhi::CullMode::Back; // the outside of a triangle is where its corners go the other way round
-            desc.depth_test = !material.through, desc.depth_func = Rhi::CompareFunc::LessEqual, desc.depth_write = material.blend <= Material::Masked && !added;
+            desc.depth_test = !material.through && !alone, desc.depth_func = Rhi::CompareFunc::LessEqual, desc.depth_write = material.blend <= Material::Masked && !added && !piece.finished;
             const auto blend = [&](Rhi::BlendFactor src, Rhi::BlendFactor dst) { desc.blend = true, desc.src = src, desc.dst = dst, desc.src_alpha = Rhi::BlendFactor::Zero, desc.dst_alpha = Rhi::BlendFactor::One; };
             using enum Rhi::BlendFactor;
             if (added.shadow)
                 desc.color_format = kBeside, desc.write_mask = 0, desc.depth_test = desc.depth_write = true;
+            else if (added.darkens) // 82935A80: the darkest stays
+                blend(One, One), desc.src_alpha = desc.dst_alpha = One, desc.op = desc.op_alpha = Rhi::BlendOp::Min;
             else if (added)
                 blend(material.blend == Material::Translucent || material.blend == Material::Soft ? SrcAlpha : One, One);
             else if (material.covers) // 82806F50
@@ -698,6 +736,8 @@ namespace Native::Scene
             case Material::AlphaComposite: blend(One, InvSrcAlpha), desc.src_alpha = One, desc.dst_alpha = InvSrcAlpha; break;
             default: blend(SrcAlpha, InvSrcAlpha); break;
             }
+            if (piece.finished && material.keeps_alpha) // 0A660706 in the original's picture of its menus
+                desc.op_alpha = Rhi::BlendOp::Max, desc.src_alpha = desc.dst_alpha = One;
             pipeline = m_device.CreatePipeline(desc);
             if (!pipeline)
             {
@@ -708,8 +748,12 @@ namespace Native::Scene
 
         Matrix world = piece.one ? piece.one->place : !piece.component ? Matrix::FromRotationAndOrigin({}, {}) : Field<Matrix>(m, *piece.component, u"LocalToWorld");
         Matrix inverse = world.Inverse();
-        if (added.shadow) // everything is seen from the lamp
-            world.m[3][0] -= added.shadow->space.from.x, world.m[3][1] -= added.shadow->space.from.y, world.m[3][2] -= added.shadow->space.from.z;
+        const Vector& middle = added.shadow ? added.shadow->space.from : view.eye; // everything is seen from the lamp or from the eye
+        const auto seen = [&](Matrix at) {
+            at.m[3][0] -= middle.x, at.m[3][1] -= middle.y, at.m[3][2] -= middle.z;
+            return at;
+        };
+        const Matrix placed = seen(world);
         if (with_bones)
             inverse.m[0][3] = turned ? -1.0f : 1.0f; // 823F1E70
         MaterialMoment now = view.now;
@@ -738,18 +782,18 @@ namespace Native::Scene
         for (auto& row : on_screen.m)
             row[2] += piece.nearer * row[3];
         std::memcpy(&corner_values.values[kCornerViewProjection], &on_screen, sizeof(Matrix));
-        corner_values.values[kCornerEye] = { view.eye.x, view.eye.y, view.eye.z, 1 };
+        corner_values.values[kCornerEye] = { 0, 0, 0, 1 }, corner_values.values[kCornerFromWorld] = { -middle.x, -middle.y, -middle.z, 1 }; // 829C85C8
         fixed(corner_values, pair.corner_code);
         const float eye[4] = { view.eye.x, view.eye.y, view.eye.z, 1 };
         const float sign[4] = { turned ? -1.0f : 1.0f, 0, 0, 0 };
         const CompiledShader& c = *corners.shader;
-        corner_values.Put(c.FindForShape("LocalToWorld"), &world, sizeof(world));
+        corner_values.Put(c.FindForShape("LocalToWorld"), &placed, sizeof(placed));
         corner_values.Put(c.FindForShape("WorldToLocal"), &inverse, sizeof(inverse));
         corner_values.Put(c.FindForShape("LocalToWorldRotDeterminantFlip"), sign, sizeof(sign));
         if (with_bones)
             PutBones(piece, c, corner_values);
         if (flock)
-            FillParticles(c, corner_values, flock->drawn.stand, flock->drawn.world, view.eye, m_right, m_up);
+            FillParticles(c, corner_values, flock->drawn.stand, seen(flock->drawn.world), middle, m_right, m_up);
         if (piece.land)
             FillGround(c, corner_values, piece.land->drawn, world * m_from_eye);
         if (piece.sea)
@@ -768,7 +812,9 @@ namespace Native::Scene
         if (added.light || (falls && falls->directional))
         {
             const ShiningLight& shines = added.light ? *added.light : *falls->directional;
-            const auto [name, value] = shines.Where();
+            auto [name, value] = shines.Where();
+            if (shines.kind != ShiningLight::Directional) // 82483230
+                value = { value[0] - middle.x, value[1] - middle.y, value[2] - middle.z, value[3] };
             corner_values.Put(c.Find(name), &value, sizeof(value));
             const Color way{ -shines.axis.x, -shines.axis.y, -shines.axis.z, 1 }; // 82483230
             corner_values.Put(c.Find("LightDirectionAndbDirectional"), &way, sizeof(way));
@@ -780,7 +826,7 @@ namespace Native::Scene
             corner_values.Put(c.Find("InvMaxSubjectDepth"), &by_depth, sizeof(by_depth));
             corner_values.Put(c.Find("DepthBias"), &farther, sizeof(farther));
         }
-        m_fog.FillThing(c, corner_values, material.in_fog);
+        m_fog.FillThing(c, corner_values, material.in_fog && !piece.finished);
         if (light)
         {
             const float place[4] = { light->scale[0], light->scale[1], light->start[1], light->start[0] };
@@ -826,7 +872,7 @@ namespace Native::Scene
         number("DecalFarPlaneDistance", piece.mark ? piece.mark->far_side : 65536);
         number("OcclusionPercentage", 1);
         number("DeviceAspectRatio", float(m_color->Height()) / float(m_color->Width()));
-        number("MatInverseGamma", 1);
+        number("MatInverseGamma", piece.finished ? 1 / Finish{}.gamma : 1); // 827B9790
         if (added.waves)
             pixel_values.Put(p.Find("WorldIncidentLighting"), added.waves, sizeof(*added.waves)); // 82473778
         if (added.light || (falls && falls->directional)) // 82481F18
@@ -849,7 +895,7 @@ namespace Native::Scene
         m_materials.Fill(pixels, material, now, pixel_values.values);
 
         Shared shared;
-        shared.choices = added.shadow ? 0 : kIntoSmallFloats;
+        shared.choices = added.shadow || added.darkens || piece.finished ? 0 : kIntoSmallFloats;
         PutPictures(pixels, material, shared);
         if (material.blend > Material::Masked && !added.shadow)
             LookBehind(p, shared);
@@ -863,6 +909,8 @@ namespace Native::Scene
                     shared.flat[one.place.extra] = m_device.TextureIndex(*steepness, { { 0, 1, 5, 5 } }), shared.samplers[one.place.extra] = m_of_ripples;
             }
         }
+        if (const ShaderPlace* const at = p.Find("PartialPostProcessMask"); at && at->count && at->extra < 16) // 82850488
+            shared.flat[at->extra] = m_left ? m_device.TextureIndex(*m_left, {}) : m_white.index, shared.samplers[at->extra] = m_even;
         if (piece.waves)
         {
             const DrawnWater& water = piece.sea->drawn;
@@ -910,11 +958,8 @@ namespace Native::Scene
         return true;
     }
 
-    // 82617258, 8249ADA8: a square over the whole screen (8249A990), which the material sees as something that stands at the middle of the world, before an eye without a place
-    bool SceneRenderer::LayOver(const std::vector<ScriptObject*>& materials, const View& view)
+    bool SceneRenderer::WholeScreen()
     {
-        if (materials.empty())
-            return true;
         if (m_whole.levels.empty())
         {
             Level level;
@@ -932,6 +977,16 @@ namespace Native::Scene
             level.data.parts.emplace_back().triangles = 2, level.data.parts[0].highest = 3;
             m_whole.levels.push_back(std::move(level));
         }
+        return true;
+    }
+
+    // 82617258, 8249ADA8: a square over the whole screen (8249A990), which the material sees as something that stands at the middle of the world, before an eye without a place
+    bool SceneRenderer::LayOver(const std::vector<ScriptObject*>& materials, const View& view)
+    {
+        if (materials.empty())
+            return true;
+        if (!WholeScreen())
+            return false;
         View there = view;
         there.eye = {};
         m_device.PushMarker("Materials over the scene");
@@ -1465,6 +1520,39 @@ namespace Native::Scene
     }
 
     // 8281DBF0
+    // 82924C48. What takes light away is drawn twice: first here, how dark it makes what is under it, then like all that is seen through. The materials that
+    // ask for it weaken themselves by this picture
+    bool SceneRenderer::DrawDarkening(const std::vector<Piece>& clear, const View& view, const Matrix& view_projection)
+    {
+        m_left = nullptr;
+        if (std::ranges::none_of(clear, [](const Piece& piece) { return piece.material->darkens; }))
+            return true;
+        const uint32_t width = m_color->Width() / 4, height = m_color->Height() / 4;
+        Rhi::Texture *const left = m_steps.Between("Light that is left", width, height, Rhi::Format::R8G8B8A8_UNORM),
+                     *const other = m_steps.Between("Light that is left, blurred along lines", width, height, Rhi::Format::R8G8B8A8_UNORM);
+        if (!left || !other)
+            return m_error = "no memory for the light that is left", false;
+        m_device.PushMarker("Light that is left");
+        if (!m_depth_is_seen)
+            m_device.CopyTexture(*m_depth_seen, 0, 0, *m_depth, 0, 0, m_depth->Width(), m_depth->Height()), m_depth_is_seen = true;
+        const float all[4] = { 1, 1, 1, 1 };
+        m_device.ClearTexture(*left, all);
+        m_device.SetRenderTarget(*left, nullptr);
+        m_device.SetViewport(0, 0, float(width), float(height));
+        m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
+        Added darkens;
+        darkens.darkens = true;
+        for (const Piece& piece : clear)
+        {
+            if (piece.material->darkens)
+                m_count.left_out += !Piece_(piece, darkens, view, view_projection);
+        }
+        const bool blurred = m_steps.Blur(*left, *other, Rhi::Format::R8G8B8A8_UNORM, BlurTaps(4, 1), { -1, -1, 2, 2 }, m_error);
+        m_device.PopMarker();
+        m_left = left;
+        return blurred;
+    }
+
     bool SceneRenderer::DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection)
     {
         const uint32_t width = m_color->Width(), height = m_color->Height();
@@ -1517,6 +1605,47 @@ namespace Native::Scene
         return true;
     }
 
+    bool SceneRenderer::DrawFilms()
+    {
+        if (!m_picture)
+            return m_error = "films need a picture to lie on", false;
+        m_films->Over(*m_picture, m_picture->Width(), m_picture->Height());
+        // 82A37280: the picture that the other films are painted on, over the whole screen
+        ScriptMachine& m = m_machine;
+        ScriptObject* const window = m.Use(Field<ScriptObject*>(m, *m_state.engine, u"GameViewport"));
+        ScriptObject* const way = window && Is(m, *window, u"OurGameGFx.OurGFxGameViewportClient") ? m.Use(Field<ScriptObject*>(m, *window, u"UIApplyMaterial")) : nullptr;
+        if (!way) // the original lays the picture there by itself then; the game always has one
+            return true;
+        if (!WholeScreen())
+            return false;
+        const Rhi::ScopedMarker marker(m_device, "Interface");
+        const float width = float(m_picture->Width()), height = float(m_picture->Height());
+        for (ScriptObject* const cloud : m_state.drawn_in_view)
+            if (Is(m, *cloud, u"SHGame.CloudComponent"))
+                if (const auto one = PaintOf(m, *cloud, { width, height }, { width, height }))
+                    PaintOn(*m_picture, *one->paint, { one->left, one->top, one->width, one->height });
+        // As high as it is wide, whatever the window's shape: the films have square stages that are squeezed into the picture, and are drawn for what then stays at the middle
+        PaintOn(*m_picture, *way, { 0, (height - width) * 0.5f, width, width });
+        return true;
+    }
+
+    // 827B9790
+    void SceneRenderer::PaintOn(Rhi::Texture& to, ScriptObject& paint, const std::array<float, 4>& place)
+    {
+        const float width = float(to.Width()), height = float(to.Height());
+        m_device.SetRenderTarget(to, nullptr);
+        m_device.SetViewport(0, 0, width, height);
+        m_device.SetScissor(0, 0, int32_t(to.Width()), int32_t(to.Height()));
+        Piece piece{ nullptr, &m_whole, &m_unlit };
+        piece.material = &m_materials.Of(&paint), piece.finished = true;
+        Matrix there = Matrix::FromRotationAndOrigin({}, {});
+        there.m[0][0] = place[2] / width, there.m[3][0] = (place[0] * 2 + place[2]) / width - 1;
+        there.m[1][1] = place[3] / height, there.m[3][1] = 1 - (place[1] * 2 + place[3]) / height;
+        View view;
+        view.now = m_now_of_films;
+        m_count.left_out += !Piece_(piece, {}, view, there);
+    }
+
     bool SceneRenderer::Draw(const View& view, uint32_t width, uint32_t height, const std::optional<Finish>& finish)
     {
         ScriptMachine& m = m_machine;
@@ -1535,9 +1664,27 @@ namespace Native::Scene
                 return m_error = "no memory for the picture", false;
         }
         m_count = {};
+        m_now_of_films = view.now;
+        const auto painted = [&](ScriptObject& picture) -> Rhi::Texture* {
+            const Loaded* const on = PictureOf(&picture);
+            return on && on->painted ? on->texture.get() : nullptr;
+        };
+        // 826985C0, 823F10E0: what lies under the films comes first, and then the films leave it there
+        ScriptObject* const under = m_state.drawn_before_interface.empty() ? nullptr : m.World().Find(u"RenderTargets.UITexture");
+        if (Rhi::Texture* const to = under ? painted(*m.Use(under)) : nullptr; to && WholeScreen())
+        {
+            constexpr float kNothing[4] = {};
+            const Rhi::ScopedMarker marker(m_device, "Under the interface");
+            m_device.ClearTexture(*to, kNothing);
+            for (ScriptObject* const cloud : m_state.drawn_before_interface)
+                if (Is(m, *cloud, u"SHGame.CloudComponent"))
+                    if (const auto one = PaintOf(m, *cloud, { float(to->Width()), float(to->Height()) }, { float(width), float(height) }))
+                        PaintOn(*to, *one->paint, { one->left, one->top, one->width, one->height });
+        }
+        m_films->OnPictures(painted, under);
         m_color_is_seen = m_depth_is_seen = false;
         const auto [from_eye, view_projection] = Look(view, float(width), float(height));
-        m_from_eye = from_eye, m_back = view_projection.Inverse();
+        m_from_eye = from_eye, m_back = view_projection.Inverse() * Matrix::FromRotationAndOrigin({}, view.eye);
         const Matrix axes = Matrix::FromRotationAndOrigin(view.turn, {});
         for (const auto& [to, axis] : { std::pair(&m_ahead, 0), std::pair(&m_right, 1), std::pair(&m_up, 2) })
             *to = { axes.m[axis][0], axes.m[axis][1], axes.m[axis][2] };
@@ -1697,7 +1844,7 @@ namespace Native::Scene
         m_device.PushMarker("Marks you can see through");
         draw(marks);
         m_device.PopMarker();
-        if (!DrawFog(view))
+        if (!DrawFog(view) || !DrawDarkening(clear, view, view_projection))
             return m_device.PopMarker(), false;
         m_device.SetRenderTarget(*m_color, m_depth.get());
         m_device.SetViewport(0, 0, float(width), float(height));

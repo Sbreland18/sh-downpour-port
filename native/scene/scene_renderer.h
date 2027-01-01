@@ -6,6 +6,7 @@
 #include "drawn_marks.h"
 #include "drawn_meshes.h"
 #include "drawn_beams.h"
+#include "drawn_films.h"
 #include "drawn_particles.h"
 #include "falling_light.h"
 #include "finish.h"
@@ -40,6 +41,9 @@ namespace Native::Scene
         float times_as_far = 1; // that effects are, when they choose how much detail they have (Engine.PlayerController.LODDistanceFactor)
     };
 
+    // What the first player sees now, through the camera of the game; nothing when there is no player or no camera yet
+    std::optional<View> ViewOfPlayer(ScriptMachine& m, const EngineState& state);
+
     class SceneRenderer
     {
     public:
@@ -57,6 +61,7 @@ namespace Native::Scene
             uint32_t components = 0, parts = 0, triangles = 0, particles = 0, left_out = 0;
         };
         const Count& Counted() const { return m_count; }
+        bool DrawFilms(); // over Picture(), after Draw: the films of the interface that are open, and the picture that the others are painted on
         void Ripples(WaitingRipples& waiting) { m_waiting = &waiting; } // water has none without it
 
     private:
@@ -88,7 +93,7 @@ namespace Native::Scene
         {
             std::unique_ptr<Rhi::Texture> texture;
             uint32_t index = 0, sampler = 0;
-            bool cube = false;
+            bool cube = false, gamma = false, painted = false; // painted: by films, while the game runs
         };
         struct Mark // on one surface
         {
@@ -133,6 +138,7 @@ namespace Native::Scene
             int32_t later = 0; // than others that are seen through
             const MeshParticle* one = nullptr; // the mesh is this particle
             bool both_sides = false; // throw its shadow, also with the usual material
+            bool finished = false;   // it lies on Picture(), as a window shows it, and not in the scene
         };
 
         struct Shadow
@@ -166,7 +172,8 @@ namespace Native::Scene
             const ShiningLight* light = nullptr;
             const Shadow* shadow = nullptr;
             bool less = false; // the light is weakened by the picture of how much of it arrives
-            explicit operator bool() const { return waves || light || shadow; }
+            bool darkens = false; // onto the picture that takes light away
+            explicit operator bool() const { return waves || light || shadow || darkens; }
         };
 
         Stream Make(const void* data, size_t bytes, uint32_t stride, Rhi::Format format, const char* name);
@@ -194,8 +201,12 @@ namespace Native::Scene
         bool DrawShadows(const std::vector<Shadow>& shadows, const View& view, const Matrix& view_projection, bool less = false);
         bool MakeBoxOrder();
         bool DrawPattern(const Lamp& lamp, const View& view);
+        bool DrawDarkening(const std::vector<Piece>& clear, const View& view, const Matrix& view_projection);
         bool DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection);
         bool DrawFog(const View& view);
+        bool WholeScreen(); // makes m_whole
+        void PaintOn(Rhi::Texture& to, ScriptObject& paint, const std::array<float, 4>& place); // left, top, width and height in dots of it
+        MaterialMoment m_now_of_films;
         bool LayOver(const std::vector<ScriptObject*>& materials, const View& view);
         void Particles_(ScriptObject& effect, const View& view, std::deque<FallingLight>& falling, std::vector<Piece>& solid, std::vector<Piece>& clear);
         bool Piece_(const Piece& piece, const Added& added, const View& view, const Matrix& view_projection);
@@ -223,7 +234,7 @@ namespace Native::Scene
             const ShaderPair* pair;
             uint32_t formats;
             uint8_t blend, cull;
-            uint8_t added; // 1: more light, 2: into the picture of a shadow
+            uint8_t added; // 1: more light, 2: into the picture of a shadow, 3: on the finished picture
             auto operator<=>(const Kind&) const = default;
         };
         std::map<Kind, std::unique_ptr<Rhi::Pipeline>> m_pipelines;
@@ -254,7 +265,9 @@ namespace Native::Scene
         Stream m_ones, m_nothing; // for what a mesh does not have
         ScreenSteps m_steps;
         FineRipples m_ripples;
+        std::unique_ptr<DrawnFilms> m_films;
         WaitingRipples* m_waiting = nullptr;
+        Rhi::Texture* m_left = nullptr; // how much light is left where something darkens what is there, a quarter as wide and high. Null: all of it
         std::string m_error;
         Count m_count;
         Matrix m_from_eye, m_back; // from the world to the eye; from the screen to the world

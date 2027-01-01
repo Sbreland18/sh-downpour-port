@@ -490,6 +490,13 @@ namespace Native
         return object && (!is_there || is_there(*object)) ? object : nullptr;
     }
 
+    ScriptObject* ObjectWorld::Find(const std::u16string& path, const std::u16string& kind)
+    {
+        const DefinitionId id = m_program.FindObject(path, kind);
+        ScriptObject* const object = id ? Refer(id, m_program.Path(id), kind) : nullptr;
+        return object && (!is_there || is_there(*object)) ? object : nullptr;
+    }
+
     void ObjectWorld::LoadAll()
     {
         for (size_t i = 0; i < m_objects.size(); i++) // grows while it runs

@@ -101,6 +101,31 @@ namespace Native::Scene
         return one.get();
     }
 
+    bool ScreenSteps::Blur(Rhi::Texture& picture, Rhi::Texture& other, Rhi::Format format, const std::vector<BlurTap>& taps, const Color& inside, std::string& error)
+    {
+        const std::string count = "<" + std::to_string(taps.size()) + ">";
+        ScreenStep* const step = Of("TFilterVertexShader" + count, "TFilterPixelShader" + count, error, format);
+        if (!step)
+            return false;
+        for (const bool down : { false, true })
+        {
+            std::vector<std::pair<float, float>> places;
+            std::vector<Color> weights;
+            for (const BlurTap& tap : taps)
+            {
+                places.emplace_back(down ? 0.0f : tap.along / float(picture.Width()), down ? tap.along / float(picture.Height()) : 0.0f);
+                weights.push_back({ tap.weight, tap.weight, tap.weight, tap.weight });
+            }
+            const std::vector<Color> offsets = TapPlaces(places);
+            Constants corners, values;
+            corners.Put(step->corners->Find("SampleOffsets"), offsets.data(), offsets.size() * sizeof(Color));
+            values.Put(step->pixels->Find("SampleWeights"), weights.data(), weights.size() * sizeof(Color));
+            values.Put(step->pixels->Find("SampleMaskRect"), inside.data(), sizeof(inside));
+            Draw(*step, { { "FilterTexture", down ? &other : &picture } }, down ? picture : other, corners, values);
+        }
+        return true;
+    }
+
     Rhi::Texture* ScreenSteps::Tones(const std::vector<uint32_t>& colors)
     {
         if (!m_tones)
@@ -197,32 +222,11 @@ namespace Native::Scene
                 return to;
             }
 
-            bool Blur(Rhi::Texture& picture, float size, float scale) // 82837CA8: along the lines, then down the columns
+            bool Blur(Rhi::Texture& picture, float size, float scale) // 82837CA8
             {
                 Rhi::Texture* const other = m_steps.Between("Blurred along lines", picture.Width(), picture.Height(), kQuarter);
-                const std::vector<BlurTap> taps = BlurTaps(BlurRadius(size, m_width), scale);
-                const std::string count = "<" + std::to_string(taps.size()) + ">";
-                ScreenStep* const step = m_steps.Of("TFilterVertexShader" + count, "TFilterPixelShader" + count, m_error, kQuarter);
-                if (!other || !step)
-                    return m_error = m_error.empty() ? "no picture to blur" : m_error, false;
-                for (const bool down : { false, true })
-                {
-                    std::vector<std::pair<float, float>> places;
-                    std::vector<Color> weights;
-                    for (const BlurTap& tap : taps)
-                    {
-                        places.emplace_back(down ? 0.0f : tap.along / float(picture.Width()), down ? tap.along / float(picture.Height()) : 0.0f);
-                        weights.push_back({ tap.weight, tap.weight, tap.weight, tap.weight });
-                    }
-                    const std::vector<Color> offsets = TapPlaces(places);
-                    const Color inside{ 0, 0, float(m_width - 1) / float(m_width), float(m_height - 1) / float(m_height) };
-                    Constants corners, values;
-                    corners.Put(step->corners->Find("SampleOffsets"), offsets.data(), offsets.size() * sizeof(Color));
-                    values.Put(step->pixels->Find("SampleWeights"), weights.data(), weights.size() * sizeof(Color));
-                    values.Put(step->pixels->Find("SampleMaskRect"), inside.data(), sizeof(inside));
-                    m_steps.Draw(*step, { { "FilterTexture", down ? other : &picture } }, down ? picture : *other, corners, values);
-                }
-                return true;
+                const Color inside{ 0, 0, float(m_width - 1) / float(m_width), float(m_height - 1) / float(m_height) };
+                return other ? m_steps.Blur(picture, *other, kQuarter, BlurTaps(BlurRadius(size, m_width), scale), inside, m_error) : (m_error = "no picture to blur", false);
             }
 
             static constexpr Rhi::Format kQuarter = Rhi::Format::R16G16B16A16_SNORM; // nothing brighter than 1 fits in: the original writes 32 times as much into numbers up to 32

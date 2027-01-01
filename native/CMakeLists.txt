@@ -501,7 +501,7 @@ elseif(TARGET DownpourGpu)
     set(NATIVE_GPU DownpourGpu)
 endif()
 if(NATIVE_GPU)
-    add_library(DownpourNativeShow STATIC scene/fine_ripples.cpp scene/scene_renderer.cpp scene/scene_shaders.cpp scene/screen_steps.cpp show/film_renderer.cpp)
+    add_library(DownpourNativeShow STATIC scene/drawn_films.cpp scene/fine_ripples.cpp scene/scene_renderer.cpp scene/scene_shaders.cpp scene/screen_steps.cpp show/film_renderer.cpp)
     target_include_directories(DownpourNativeShow PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/show" "${PROJECT_SOURCE_DIR}/runtime/gpu")
     target_link_libraries(DownpourNativeShow PUBLIC DownpourNative PRIVATE DOWNPOURXenosRecomp) # what xenos_shader.h speaks of
     if(MSVC) # clang-cl

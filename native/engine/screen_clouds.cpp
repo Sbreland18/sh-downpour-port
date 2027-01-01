@@ -1,8 +1,11 @@
 #include "screen_clouds.h"
 
+#include "level_steps.h"
 #include "sequences.h"
 
 #include <algorithm>
+#include <cmath>
+#include <numbers>
 
 namespace Native
 {
@@ -214,6 +217,115 @@ namespace Native
                 RemoveFromArray(ElementOf(m, clouds, u"Clouds"), all, i, 1);
             }
         }
+    }
+
+    namespace
+    {
+        bool InView(ScriptMachine& m, ScriptObject& cloud) { return Is(m, cloud, u"SHGame.ViewportCloudComponent"); }
+        struct Speed
+        {
+            float time;
+            Vector value;
+        };
+
+        // 82C404B8. The places come nearer by a part of what is left, and the strength goes with the time
+        void Move(ScriptMachine& m, ScriptObject& cloud, float now, float seconds)
+        {
+            if (seconds <= 0.0f)
+                return;
+            const Members wanted = Inside(m, cloud, u"DesiredState"), before = Inside(m, cloud, u"CurrentState"), actual = Inside(m, cloud, u"ActualData");
+            const float time = Field<float>(m, cloud, u"TransitionTime"), gone = now - Field<float>(m, cloud, u"StartTime");
+            const float done = (gone - time >= 0.0f ? time : gone) / time;
+            const float turn = float(std::cos(double(float(double(done) * std::numbers::pi))));
+            const float some = seconds / time, part = some - 1.0f >= 0.0f ? 1.0f : some;
+            const float eased = LessMul(turn + 1.0f, 0.5f, 1.0f) * Field<float>(m, cloud, u"MotionStiffness"), way = eased - 1.0f >= 0.0f ? 1.0f : eased;
+            const double rest = 1.0 - way;
+
+            Vector &at = actual.Get<Vector>(u"Position"), &size = actual.Get<Vector>(u"Scale"), &move = Field<Vector>(m, cloud, u"MoveVector");
+            const Vector &to = wanted.Get<Vector>(u"Position"), &to_size = wanted.Get<Vector>(u"Scale");
+            Vector left{ to.x - at.x, to.y - at.y, to.z - at.z };
+            if (Field<bool>(m, cloud, u"bSmootherTransitions"))
+            {
+                const Vector& last = Field<Vector>(m, cloud, u"LastMoveVector");
+                const float old = float(rest);
+                left = { left.x * way + last.x * old, left.y * way + last.y * old, last.z * old + left.z * way };
+            }
+            move = { left.x * part, left.y * part, left.z * part };
+            size = { size.x + (to_size.x - size.x) * part, size.y + (to_size.y - size.y) * part, size.z + (to_size.z - size.z) * part };
+            at = { move.x + at.x, move.y + at.y, move.z + at.z };
+            float& strength = actual.Get<float>(u"Intensity");
+            strength = float(std::fma(rest, double(before.Get<float>(u"Intensity")), double(wanted.Get<float>(u"Intensity") * way)));
+            const float twice = strength * 2.0f;
+            ScriptObject* const material = m.Use(Field<ScriptObject*>(m, cloud, u"CloudMatInst"));
+            if (!material)
+                throw ScriptError("a cloud without a material"); // the original looks for its functions then
+            SetMaterialNumber(m, *material, m.NameFrom(u"Intensity"), twice - 1.0f >= 0.0f ? 1.0f : twice);
+            Field<bool>(m, cloud, u"bInterpolationFinished") = !(way < 1.0f);
+        }
+    }
+
+    bool PassCloud(ScriptMachine& m, const EngineState& state, ScriptObject& cloud)
+    {
+        const float now = Field<float>(m, *WorldInfo(state), u"RealTimeSeconds");
+        if (!Field<ScriptObject*>(m, cloud, u"UniqueCloudMat")) // 82C6B5D0, 82C6B7B0
+            return false;
+        float& before = Field<float>(m, cloud, u"LastUpdateTime");
+        const bool passes = Field<bool>(m, cloud, u"bVisible") && before < now;
+        if (passes)
+            Move(m, cloud, now, now - before), before = now;
+        if (InView(m, cloud))
+            return passes;
+        ScriptArray& all = Field<ScriptArray>(m, cloud, u"SpeedHistory");
+        Vector& sum = Field<Vector>(m, cloud, u"SpeedHistoryAvg");
+        if (float& last = Field<float>(m, cloud, u"SpeedHistoryLastUpdate"); now - last > Field<float>(m, cloud, u"SpeedHistoryTimeDelta"))
+        {
+            const Vector &move = Field<Vector>(m, cloud, u"MoveVector"), &size = Field<Vector>(m, cloud, u"ActScale");
+            const Speed one{ now, { move.y, move.z, (size.z + size.y + size.x) * (1.0f / 3) } }; // as the original has it
+            InsertInArray(ElementOf(m, cloud, u"SpeedHistory"), all, all.count, 1);
+            reinterpret_cast<Speed*>(all.data)[all.count - 1] = one;
+            last = now, sum = { sum.x + one.value.x, sum.y + one.value.y, sum.z + one.value.z };
+        }
+        while (all.count)
+        {
+            const Speed first = *reinterpret_cast<const Speed*>(all.data);
+            if (first.time + Field<float>(m, cloud, u"SpeedHistoryQueueDuration") >= now)
+                break;
+            sum = { sum.x - first.value.x, sum.y - first.value.y, sum.z - first.value.z };
+            RemoveFromArray(ElementOf(m, cloud, u"SpeedHistory"), all, 0, 1);
+        }
+        return passes;
+    }
+
+    void PassClouds(ScriptMachine& m, const EngineState& state)
+    {
+        for (const auto* const all : { &state.drawn_before_interface, &state.drawn_in_view })
+            for (ScriptObject* const one : *all)
+                if (Is(m, *one, u"SHGame.CloudComponent"))
+                    PassCloud(m, state, *one);
+    }
+
+    std::optional<PaintedCloud> PaintOf(ScriptMachine& m, ScriptObject& cloud, const std::array<float, 2>& picture, const std::array<float, 2>& window)
+    {
+        ScriptObject* const paint = m.Use(Field<ScriptObject*>(m, cloud, u"UniqueCloudMat"));
+        if (!paint || !Field<bool>(m, cloud, u"bVisible"))
+            return std::nullopt;
+        const auto [width, height] = picture;
+        if (InView(m, cloud)) // 82C6B7B0
+        {
+            const Members wanted = Inside(m, cloud, u"DesiredState");
+            const Vector &at = wanted.Get<Vector>(u"Position"), &size = wanted.Get<Vector>(u"Scale");
+            const float across = size.x * 0.5f, up = size.y * 0.5f * (width / height);
+            const float left = (at.x - across) * width, right = (across + at.x) * width, top = (at.y - up) * height, bottom = (up + at.y) * height;
+            return PaintedCloud{ paint, left, top, right - left, bottom - top };
+        }
+        const Members actual = Inside(m, cloud, u"ActualData");
+        if (!(actual.Get<float>(u"Intensity") > 0.0f))
+            return std::nullopt;
+        // What is seen of the picture when it lies square over the window
+        const Vector &at = actual.Get<Vector>(u"Position"), &size = actual.Get<Vector>(u"Scale");
+        const float shape = window[1] / window[0], high = height * shape, start = height * ((1.0f - shape) * 0.5f);
+        const float left = (at.x - size.x) * width, right = (size.x + at.x) * width, top = MulAdd(at.y - size.y, high, start), bottom = MulAdd(size.y + at.y, high, start);
+        return PaintedCloud{ paint, left, top, right - left, bottom - top };
     }
 
     void ShowClouds(ScriptMachine& m, EngineState& state, ScriptObject& clouds, bool shown)

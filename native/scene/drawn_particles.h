@@ -93,6 +93,6 @@ namespace Native::Scene
     std::vector<MeshParticle> PlacesOfMeshes(const std::vector<Particle>& particles, size_t count, const MeshParticleLook& look, const Vector& eye);
     std::vector<MeshParticle> ReadMeshParticles(ScriptMachine& m, Emitter& emitter, const Vector& eye);
 
-    // 82899D68. `right` and `up`: the eye's
+    // 82899D68. `world` counts from the eye, a stand's middle does not. `right` and `up`: the eye's
     void FillParticles(const CompiledShader& corners, Constants& values, const ParticleStand& stand, const Matrix& world, const Vector& eye, const Vector& right, const Vector& up);
 }

@@ -808,6 +808,24 @@ namespace
     std::vector<std::string> g_painted; // what the renderer was to do with pictures for texts over the screen
 }
 PPC_FUNC(sub_82C40B28) { g_painted.push_back(std::format("clear {:x}", PPC_LOAD_U32(ctx.r3.u32 + 4))); }
+// What is painted on a canvas with a material: 827B9790, and 827BABF0, which has the canvas drawn
+namespace
+{
+    std::vector<std::string>* g_tiles = nullptr;
+}
+extern "C" void __imp__sub_827B9790(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_827B9790)
+{
+    if (!g_tiles)
+        return __imp__sub_827B9790(ctx, base);
+    g_tiles->push_back(std::format("{:a} {:a} {:a} {:a}, {} {} {} {}", float(ctx.f1.f64), float(ctx.f2.f64), float(ctx.f3.f64), float(ctx.f4.f64), ctx.f5.f64, ctx.f6.f64, ctx.f7.f64, ctx.f8.f64));
+}
+extern "C" void __imp__sub_827BABF0(PPCContext& ctx, uint8_t* base);
+PPC_FUNC(sub_827BABF0)
+{
+    if (!g_tiles)
+        __imp__sub_827BABF0(ctx, base);
+}
 PPC_FUNC(sub_82C41078)
 {
     const auto number = [&](uint32_t at) { return std::bit_cast<float>(PPC_LOAD_U32(ctx.r3.u32 + at)); };

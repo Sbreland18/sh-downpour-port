@@ -199,9 +199,7 @@ namespace Native
                 const std::u16string* const font = fonts ? fonts->Find(name.substr(1)) : nullptr;
                 return font ? font->substr(0, font->find(u',')) : name.substr(1);
             };
-            const SettingsSection* const library = texts(u"FontLib");
-            const std::u16string* const which = library ? library->Find(u"FontLib") : nullptr;
-            if (const auto letters = MovieOf(m, state, m.World().Find(which ? *which : u"fonts_en.fonts_en")))
+            if (const auto letters = MovieOf(m, state, m.World().Find(FilmLetters(m))))
                 host.fonts.push_back(letters);
             else if (FilmsOf(state).letters)
                 host.fonts.push_back(FilmsOf(state).letters);
@@ -465,6 +463,13 @@ namespace Native
         using namespace std::chrono;
         const InterfaceFilms& all = FilmsOf(state);
         return all.clock ? all.clock() : duration<double>(steady_clock::now().time_since_epoch()).count();
+    }
+
+    std::u16string FilmLetters(ScriptMachine& m)
+    {
+        const SettingsSection* const library = m.World().Settings() ? m.World().Settings()->Find(uR"(..\..\SHGame\Localization\INT\GFxUI.int)", u"FontLib") : nullptr;
+        const std::u16string* const which = library ? library->Find(u"FontLib") : nullptr;
+        return which ? *which : u"fonts_en.fonts_en";
     }
 
     InterfaceFilms& FilmsOf(EngineState& state)

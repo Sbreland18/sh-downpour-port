@@ -274,15 +274,14 @@ try
         real(fog, u"LightBrightness") = i == 0 ? 0.1f : 0.2f, i == 0 ? tint(fog, u"LightColor", 49, 49, 51) : tint(fog, u"LightColor", 35, 37, 38);
     }
     Expect(monastery(FogOf(m, eye)), "the fog of a level");
-    // On what is seen through: draws 1567 to 1572 of the same picture, whose places are counted from the eye
+    // On what is seen through: draws 1567 to 1572 of the same picture, whose places are counted from the eye, too
     const CompiledShader thing = Wants({ { "FogDistanceScale", 1 }, { "FogExtinctionDistance", 1 }, { "FogInScattering", 4 }, { "FogStartDistance", 1 }, { "FogMinHeight", 1 }, { "FogMaxHeight", 1 }, { "bUseExponentialHeightFog", 1 } });
     Constants on, off;
     off.values.fill({ 9, 9, 9, 9 });
     FogOf(m, eye).FillThing(thing, on, true), FogOf(m, eye).FillThing(thing, off, false);
     const auto &a = on.values, &b = off.values;
-    const float z = eye.z;
     Expect(Near(a[0], { -0.0014434f, -0.000721562f, 0, 0 }) && a[1] == Color{ 1e8f, 1e8f, FLT_MAX, FLT_MAX } && Near(a[2], { -0.00383017f, -0.00383017f, -0.00418254f, 0 }) && Near(a[3], { -0.00365398f, -0.00412914f, -0.00437865f, 0 }) &&
-               a[4] == Color{ 0, 0, 0, 1 } && a[6] == Color{} && Near(a[7], { z - 262144, z - 483.852f, z, z }) && Near(a[8], { z - 483.852f, z + 2741.148f, z, z }) && a[9][0] == 0,
+               a[4] == Color{ 0, 0, 0, 1 } && a[6] == Color{} && Near(a[7], { -262144, -483.852f, 0, 0 }) && Near(a[8], { -483.852f, 2741.148f, 0, 0 }) && a[9][0] == 0,
            "fog on what is seen through");
     Expect(b[0] == Color{} && b[1] == Color{ FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX } && b[2] == Color{ 0, 0, 0, 1 } && b[5] == b[2] && b[6] == Color{} && b[7] == b[6] && b[8] == b[6] && b[9][0] == 0, "no fog on what does not take it");
 

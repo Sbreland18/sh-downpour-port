@@ -286,7 +286,7 @@ namespace Native::Scene
     void FillParticles(const CompiledShader& corners, Constants& values, const ParticleStand& stand, const Matrix& world, const Vector& eye, const Vector& right, const Vector& up)
     {
         const auto put = [&](const char* name, const Color& value) { values.Put(corners.FindForShape(name), &value, sizeof(value)); };
-        put("CameraWorldPosition", { eye.x, eye.y, eye.z, 0 });
+        put("CameraWorldPosition", {});
         Color upwards{ 0, 0, 0, 1 }, sideways = upwards, which{ 1, 0, 0, 0 };
         if (stand.lock == 0)
         {
@@ -310,7 +310,7 @@ namespace Native::Scene
         values.Put(corners.FindForShape("LocalToWorld"), &world, sizeof(world));
         put("NormalsType", { float(stand.normals), 0, 0, 0 });
         if (stand.normals == 1 || stand.normals == 2)
-            put("NormalsSphereCenter", { stand.centre.x, stand.centre.y, stand.centre.z, 0 });
+            put("NormalsSphereCenter", { stand.centre.x - eye.x, stand.centre.y - eye.y, stand.centre.z - eye.z, 0 });
         if (stand.normals == 2)
         {
             const Vector axis = OfLengthOne(stand.axis);

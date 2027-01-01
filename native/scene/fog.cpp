@@ -15,7 +15,7 @@ namespace Native::Scene
     {
         m_end.fill(FLT_MAX), m_near_power.fill(0.0025f), m_light.fill({ 0, 0, 0, 1 }); // 8283C3C8
         std::ranges::stable_sort(layers, std::greater{}, &Layer::height); // 828307D0
-        m_count = std::min(layers.size(), m_from.size()), m_eye = eye.z;
+        m_count = std::min(layers.size(), m_from.size());
         // From the lowest one up to the eye, then from the highest one down to it
         std::array<size_t, 4> order{};
         size_t n = 0;
@@ -57,7 +57,7 @@ namespace Native::Scene
         put("FogMinStartDistance", first), put("FogClipDistance", clip);
     }
 
-    // 82819030. The heights are those of the world here, as the places of the corners are
+    // 82819030. The heights count from the eye, as the places of the corners do
     void Fog::FillThing(const CompiledShader& corners, Constants& values, bool allowed) const
     {
         const auto put = [&](const char* name, const auto& value) { values.Put(corners.Find(name), value.data(), sizeof(value)); };
@@ -66,11 +66,7 @@ namespace Native::Scene
         std::array<Color, 4> light;
         end.fill(FLT_MAX), light.fill({ 0, 0, 0, 1 });
         if (allowed)
-        {
             from = m_from, to = m_to, scale = m_scale, start = m_start, end = m_end, light = m_light;
-            for (size_t i = 0; i < from.size(); i++)
-                from[i] += m_eye, to[i] += m_eye;
-        }
         put("FogMinHeight", from), put("FogMaxHeight", to), put("FogInScattering", light);
         put("FogDistanceScale", scale), put("FogExtinctionDistance", end), put("FogStartDistance", start);
     }

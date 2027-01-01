@@ -134,7 +134,8 @@ float4 main(V i) : SV_Target
         constexpr char kEnlargePixel[] = R"HLSL(
 float4 main(V i) : SV_Target
 {
-    return g_Flags ? float4(0, 0, 0, 1) : float4(g_Textures[g_Texture].Load(int3(int2(i.pos.xy) / g_Samples + g_Origin, 0)).rgb, 1);
+    const float4 there = g_Textures[g_Texture].Load(int3(int2(i.pos.xy) / g_Samples + g_Origin, 0));
+    return g_Flags == 1 ? float4(0, 0, 0, 1) : g_Flags == 2 ? there : float4(there.rgb, 1); // 1: of a loading film, 2: with its alpha
 }
 )HLSL";
         constexpr char kReducePixel[] = R"HLSL(
@@ -589,7 +590,7 @@ float4 main(V i) : SV_Target
         return true;
     }
 
-    bool FilmRenderer::Draw(Rhi::Texture& target, const Rhi::Rect& place, const std::vector<Command>& commands, float width, float height, bool loading, uint32_t samples)
+    bool FilmRenderer::Draw(Rhi::Texture& target, const Rhi::Rect& place, const std::vector<Command>& commands, float width, float height, bool loading, uint32_t samples, bool with_alpha)
     {
         m_error.clear();
         if (commands.empty() || IsEmpty(place) || !(width > 0) || !(height > 0))
@@ -608,10 +609,10 @@ float4 main(V i) : SV_Target
             return false;
         Constants c;
         c.samples = int32_t(samples), c.origin[0] = place.left, c.origin[1] = place.top;
-        c.texture = m_device.TextureIndex(target, {}), c.flags = loading;
+        c.texture = m_device.TextureIndex(target, {}), c.flags = loading ? 1 : with_alpha ? 2 : 0;
         if (!Pass(Shape::Enlarge, *work, { 0, 0, int32_t(w), int32_t(h) }, c, Mix::Replace) || !Commands(commands, *work))
             return false;
         c.texture = m_device.TextureIndex(*work, {}), c.strength = loading ? 1 / kLoadingPower : 0;
-        return Pass(Shape::Reduce, target, place, c, Mix::ReplaceColor);
+        return Pass(Shape::Reduce, target, place, c, with_alpha ? Mix::Replace : Mix::ReplaceColor);
     }
 }

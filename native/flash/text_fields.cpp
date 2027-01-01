@@ -411,8 +411,9 @@ namespace Native::Flash
             const TextLook* look;
             char16_t code;
         };
+        std::vector<std::pair<uint8_t, float>> taken; // by each line: to which side, and how wide
         const auto lay = [&](float shrink) {
-            letters.clear(), lines.clear(), text_width = 0;
+            letters.clear(), lines.clear(), taken.clear(), text_width = 0;
             const float width = std::max((box.right - box.left) / kTwips - 2 * kGutter, 0.0f);
             float y = kGutter;
             size_t first = 0; // of the text
@@ -515,7 +516,7 @@ namespace Native::Flash
                     }
                     line.letters_to = letters.size(), text_width = std::max(text_width, wide + indent + p.right);
                     y += line.height;
-                    lines.push_back(line), i = end;
+                    lines.push_back(line), taken.push_back({ p.align, wide + indent + p.right }), i = end;
                 } while (i < all.size());
                 first += all.size() + 1;
             }
@@ -552,6 +553,15 @@ namespace Native::Flash
                 lay(good);
             }
         }
+        if (as_wide) // the field is as wide as its widest line was before the letters got smaller
+            for (size_t i = 0; i < taken.size(); i++)
+                if (const auto [side, used] = taken[i]; side == 1 || side == 2)
+                {
+                    const float over = std::max(full_width - used, 0.0f) / (side == 2 ? 2 : 1);
+                    lines[i].x += over;
+                    for (size_t k = lines[i].letters_from; k < lines[i].letters_to; k++)
+                        letters[k].x += over;
+                }
         const float wide = (full_width + 2 * kGutter) * kTwips, high = (text_height + 2 * kGutter) * kTwips;
         const Box before = box;
         if (auto_size)

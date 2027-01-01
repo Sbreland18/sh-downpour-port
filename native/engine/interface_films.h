@@ -70,6 +70,7 @@ namespace Native
         std::shared_ptr<InterfaceFilm> Of(const ScriptObject* player) const;
     };
     InterfaceFilms& FilmsOf(EngineState& state); // 829826C0: made when they are first asked for
+    std::u16string FilmLetters(ScriptMachine& m);                                       // the film with the letters for all others, by the texts
     Flash::Playback& PlaybackOf(ScriptMachine& m, EngineState& state, const std::shared_ptr<InterfaceFilm>& film);
 
     bool StartMovie(ScriptMachine& m, EngineState& state, ScriptObject& player, bool paused);  // 8298FB28, 829A62F0 and 82A38170, by the player's class; whether it runs

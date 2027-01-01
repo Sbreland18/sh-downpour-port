@@ -1,11 +1,13 @@
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS // sscanf
 #endif
-// What the native program would draw: NativeScene FOLDER [--map ADDRESS] [--turns N] [--at POINT] [--from X,Y,Z,PITCH,YAW,ANGLE] [--list] [--picture FILE] [--d3d12 | --vulkan] [--parts N] [--colors N] [--draws N]
+// What the native program would draw: NativeScene FOLDER [--map ADDRESS] [--turns N] [--at POINT] [--from X,Y,Z,PITCH,YAW,ANGLE] [--list] [--films] [--press TURN:BUTTON] [--picture FILE] [--d3d12 | --vulkan] [--parts N] [--colors N] [--draws N]
 // --lamp PATH,X,Y,Z,PITCH,YAW: also with a lamp like the one of that path, such as a flashlight that somebody holds
+// --press TURN:BUTTON: what the first player presses for three turns, as the number that the gamepad has for it: 16 is Start, 4096 is A
 // --draws: also in so many of the last turns, as effects and people rest that nobody sees
 // --parts and --colors: at least so many pieces and different colors, or it fails
 #include "game.h"
+#include "interface_films.h"
 #include "light_environments.h"
 #include "particles.h"
 #include "scene_renderer.h"
@@ -14,6 +16,7 @@
 #include "test_device.h"
 #include "value_lines.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -30,8 +33,8 @@ int main(int count, char** given)
 {
     std::filesystem::path folder;
     std::u16string map;
-    int turns = 30, point = 0, draws = 0;
-    bool vulkan = false, list = false, placed = false;
+    int turns = 30, point = -1, draws = 0;
+    bool vulkan = false, list = false, placed = false, films = false;
     const char* picture = nullptr;
     size_t least_parts = 0, least_colors = 0;
     Scene::View view;
@@ -43,6 +46,7 @@ int main(int count, char** given)
         Rotator turn;
     };
     std::vector<Lamp> lamps, effects;
+    std::vector<std::pair<int, int>> presses;
     float splash = 0, splash_radius = 0;
     for (int i = 1; i < count; i++)
         if (!std::strcmp(given[i], "--turns") && i + 1 < count)
@@ -53,6 +57,13 @@ int main(int count, char** given)
             vulkan = true;
         else if (!std::strcmp(given[i], "--d3d12"))
             vulkan = false;
+        else if (!std::strcmp(given[i], "--films")) // the interface, too
+            films = true;
+        else if (!std::strcmp(given[i], "--press") && i + 1 < count)
+        {
+            auto& [turn, button] = presses.emplace_back();
+            std::sscanf(given[++i], "%d:%d", &turn, &button);
+        }
         else if (!std::strcmp(given[i], "--list")) // what kinds of things are there
             list = true;
         else if (!std::strcmp(given[i], "--at") && i + 1 < count) // that point for walking
@@ -113,6 +124,14 @@ int main(int count, char** given)
         Scene::WaitingRipples ripples;
         game.State().ripple = [&](ScriptObject& surface, Water& water) { ripples.Move(m, surface, water); };
         int fallen = 0;
+        auto turn = [&, now = 0]() mutable {
+            Gamepad& pad = game.pads[0];
+            pad = {}, pad.there = !presses.empty();
+            for (const auto& [from, button] : presses)
+                if (now >= from && now < from + 3)
+                    pad.buttons |= uint16_t(button);
+            now++, game.Turn(1.0f / 30);
+        };
         for (int i = draws; i < turns; i++)
         {
             for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))
@@ -127,7 +146,7 @@ int main(int count, char** given)
                 at.x += float(fallen % 3 - 1) * splash_radius * 3, at.y += float(fallen / 3 % 3 - 1) * splash_radius * 3;
                 StrikeWater(m, game.State(), o, at, splash, splash_radius, true), fallen++;
             }
-            game.Turn(1.0f / 30);
+            turn();
         }
         for (const Lamp& effect : effects) // they begin with the first picture of --draws
         {
@@ -165,8 +184,14 @@ int main(int count, char** given)
         int troubles = 0;
         Scene::SceneRenderer renderer(*window.device, m, game.State(), outside, ReadGlobalShaders(general), [&](const std::string& what) { std::printf("  %s\n", what.c_str()), troubles++; });
         renderer.Ripples(ripples);
-        if (!placed)
+        if (const auto seen = placed || point >= 0 ? std::nullopt : Scene::ViewOfPlayer(m, game.State()))
         {
+            view.eye = seen->eye, view.turn = seen->turn, view.width_angle = seen->width_angle;
+            std::printf("the player sees from %g %g %g, %d %d %d, %g degrees\n", view.eye.x, view.eye.y, view.eye.z, view.turn.pitch, view.turn.yaw, view.turn.roll, view.width_angle);
+        }
+        else if (!placed)
+        {
+            point = std::max(point, 0);
             for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))
             {
                 if (o.type && o.data && o.path.find(u"Default__") == o.path.npos && m.Program().IsA(o.type->id, m.Program().Find(u"Engine.NavigationPoint")) && point-- == 0)
@@ -180,6 +205,8 @@ int main(int count, char** given)
         }
         if (list)
         {
+            for (const auto& film : FilmsOf(game.State()).loaded)
+                std::printf("  film %s%s%s%s\n", film->info ? PlainText(film->info->path).c_str() : "?", film->shown ? ", shown" : "", film->plays ? ", plays" : "", film->takes_keys ? ", takes keys" : "");
             std::map<std::string, int> kinds;
             for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))
                 if (o.type && o.data && Steps::Is(m, o, u"Engine.Actor") && o.path.find(u"Default__") == o.path.npos)
@@ -206,9 +233,9 @@ int main(int count, char** given)
                 return std::printf("not drawn: %s\n", renderer.Error().c_str()), 1;
             if (list && renderer.Counted().particles)
                 std::printf("turn %d: %u particles\n", turns - draws + i, renderer.Counted().particles);
-            game.Turn(1.0f / 30);
+            turn();
         }
-        if (!renderer.Draw(view, 1280, 720, tones) || !window.device->ReadTexture(*renderer.Picture(), rgba))
+        if (!renderer.Draw(view, 1280, 720, tones) || (films && !renderer.DrawFilms()) || !window.device->ReadTexture(*renderer.Picture(), rgba))
             return std::printf("not drawn: %s\n", renderer.Error().c_str()), 1;
         const auto& c = renderer.Counted();
         std::printf("%u components, %u parts, %u triangles, %u particles, %u left out\n", c.components, c.parts, c.triangles, c.particles, c.left_out);

@@ -38,6 +38,7 @@ namespace
         words.Usual(), words.Structure("QWord", "whole: A B");
         t.Class("Object", 0, words("one: Outer name: Name one: Class ObjectArchetype QWord: ObjectFlags"), root);
         t.Class("WorldInfo", t.Class("Actor", root, {}), words("one: Game real: RealTimeSeconds"));
+        words.Structure("Number", "name: ParameterName real: ParameterValue"), t.Class("MaterialInstanceConstant", root, words("one: Parent list-Number: ScalarParameterValues"));
         return m.Finish();
     }
 
@@ -48,11 +49,11 @@ namespace
         Types t{ m, build, m.Import("Engine", "Object") };
         Words words{ t, {} };
         words.Usual(), words.Structure("Two", "real: X Y");
-        words.Structure("CloudInfo", "name: Name real: UpdateTime byte: State flag: bVisible real: Intensity TransitionTime Two: TopLeft BottomRight"), words.Structure("CloudData", "Vector: Position Scale real: Intensity Interp TTime");
+        words.Structure("CloudInfo", "name: Name real: UpdateTime byte: State flag: bVisible real: Intensity TransitionTime Two: TopLeft BottomRight"), words.Structure("CloudData", "Vector: Position Scale real: Intensity Interp TTime"), words.Structure("Speed", "real: Time Vector: Value");
         const int32_t clouds = With(m, build, words, "CloudManager", t.anything, "list-CloudInfo: Clouds things: CloudComponents real: DefaultTransitionTime",
                                     { { "Initialize", "", "" }, { "Clean", "", "" }, { "ForceCleanAndUnregister", "", "" }, { "Tick", "real: Seconds", "" } });
         words.Structure("ActiveText", "one: Effect Cloud name: CommonName flag: DestroyableAfterEffect"), With(m, build, words, "OnScreenTextManager", clouds, "list-ActiveText: ActiveTexts", { { "Tick", "real: Seconds", "" } });
-        const int32_t cloud = t.Class("CloudComponent", t.anything, words("flag: bInterpolationFinished bVisible bFirstInit real: PlaneSizeCoefficient TransitionTime StartTime CloudData: DesiredState CurrentState ActualData Vector: MoveVector LastMoveVector ActScale LastScale"));
+        const int32_t cloud = t.Class("CloudComponent", t.anything, words("flag: bInterpolationFinished bVisible bFirstInit bSmootherTransitions one: UniqueCloudMat CloudMatInst list-Speed: SpeedHistory Vector: SpeedHistoryAvg real: LastUpdateTime MotionStiffness SpeedHistoryTimeDelta SpeedHistoryLastUpdate SpeedHistoryQueueDuration real: PlaneSizeCoefficient TransitionTime StartTime CloudData: DesiredState CurrentState ActualData Vector: MoveVector LastMoveVector ActScale LastScale"));
         t.Class("PreUICloudComponent", cloud, {}), t.Class("ViewportCloudComponent", cloud, {}), t.Class("SHGameInfo", m.Import("Engine", "Actor"), words("delegates: CleanRequesters"));
         return m.Finish();
     }
@@ -123,6 +124,41 @@ int main()
             Expect(part(cloud, u"CurrentState").Get<float>(u"Intensity") == 0.5f && same(part(cloud, u"CurrentState").Get<Vector>(u"Position"), { 20, 50, 0 }) && same(vector(cloud, u"LastMoveVector"), { 1, 2, 3 }) && same(vector(cloud, u"LastScale"), { 4, 5, 6 }), "and it begins where the cloud is now");
             move(-1, {}, {}, false);
             Expect(part(cloud, u"DesiredState").Get<float>(u"Intensity") == 0, "nor weaker than nothing");
+        }
+
+        // One goes on its way with every picture
+        {
+            ScriptObject &cloud = make(u"SHGame.PreUICloudComponent"), &material = make(u"Engine.MaterialInstanceConstant");
+            const Members wanted = part(cloud, u"DesiredState"), actual = part(cloud, u"ActualData");
+            real(info, u"RealTimeSeconds") = 1, real(cloud, u"TransitionTime") = 2, real(cloud, u"MotionStiffness") = 1, real(cloud, u"SpeedHistoryQueueDuration") = 2, Field<bool>(machine, cloud, u"bVisible") = true;
+            wanted.Get<Vector>(u"Position") = { 10, 20, 30 }, wanted.Get<Vector>(u"Scale") = { 2, 4, 6 }, wanted.Get<float>(u"Intensity") = 1, vector(cloud, u"ActScale") = { 1, 2, 3 };
+            Expect(!PassCloud(machine, state, cloud) && !PaintOf(machine, cloud, { 1, 1 }, { 1, 1 }) && count(cloud, u"SpeedHistory") == 0, "without its own material nothing happens to it");
+            Field<ScriptObject*>(machine, cloud, u"UniqueCloudMat") = &material;
+            Expect(!PaintOf(machine, cloud, { 1, 1 }, { 1, 1 }), "one without strength is not painted");
+            Expect(throws([&] { PassCloud(machine, state, cloud); }, "without a material"), "it changes a material"), Field<ScriptObject*>(machine, cloud, u"CloudMatInst") = &material;
+            actual.Get<Vector>(u"Position") = actual.Get<Vector>(u"Scale") = {}, real(cloud, u"LastUpdateTime") = 0;
+            Expect(PassCloud(machine, state, cloud) && same(actual.Get<Vector>(u"Position"), { 5, 10, 15 }) && same(actual.Get<Vector>(u"Scale"), { 1, 2, 3 }) && actual.Get<float>(u"Intensity") == 0.5f, "in half of its time it goes half of its way");
+            const Members value = InList(machine, material, u"ScalarParameterValues", Field<ScriptArray>(machine, material, u"ScalarParameterValues"), 0);
+            Expect(value.Get<ScriptName>(u"ParameterName") == machine.NameFrom(u"Intensity") && value.Get<float>(u"ParameterValue") == 1 && !Field<bool>(machine, cloud, u"bInterpolationFinished"), "at half of its strength all of it is seen");
+            Expect(count(cloud, u"SpeedHistory") == 1 && same(vector(cloud, u"SpeedHistoryAvg"), { 10, 15, 2 }) && !PassCloud(machine, state, cloud) && count(cloud, u"SpeedHistory") == 1, "how fast it was is kept, once for each time");
+            real(info, u"RealTimeSeconds") = 2, Field<bool>(machine, cloud, u"bSmootherTransitions") = true, vector(cloud, u"LastMoveVector") = { 8, 8, 8 };
+            Expect(PassCloud(machine, state, cloud) && Field<bool>(machine, cloud, u"bInterpolationFinished") && actual.Get<float>(u"Intensity") == 1 && same(actual.Get<Vector>(u"Position"), { 7.5f, 15, 22.5f }), "after all of its time it is done");
+            real(info, u"RealTimeSeconds") = 3.5f, Field<bool>(machine, cloud, u"bVisible") = false;
+            Expect(!PassCloud(machine, state, cloud) && count(cloud, u"SpeedHistory") == 2 && !PaintOf(machine, cloud, { 1, 1 }, { 1, 1 }), "a hidden one stays where it is, and old speeds are forgotten");
+            Field<bool>(machine, cloud, u"bVisible") = true, actual.Get<Vector>(u"Position") = { 0.5f, 0.5f, 0 }, actual.Get<Vector>(u"Scale") = { 0.25f, 0.25f, 0 };
+            const auto painted = [&](ScriptObject& one, std::array<float, 2> picture, std::array<float, 2> window, std::array<float, 4> place) {
+                const auto is = PaintOf(machine, one, picture, window);
+                return is && is->paint == &material && std::array{ is->left, is->top, is->width, is->height } == place;
+            };
+            Expect(painted(cloud, { 1024, 720 }, { 1280, 720 }, { 256, 258.75f, 512, 202.5f }), "it is painted for a picture that lies square over a wide window");
+            ScriptObject& near = make(u"SHGame.ViewportCloudComponent");
+            Field<ScriptObject*>(machine, near, u"UniqueCloudMat") = Field<ScriptObject*>(machine, near, u"CloudMatInst") = &material, Field<bool>(machine, near, u"bVisible") = true, real(near, u"TransitionTime") = 1;
+            part(near, u"DesiredState").Get<Vector>(u"Position") = { 0.5f, 0.5f, 0 }, part(near, u"DesiredState").Get<Vector>(u"Scale") = { 0.5f, 0.25f, 0 };
+            Expect(painted(near, { 1600, 800 }, { 1600, 800 }, { 400, 200, 800, 400 }), "one on the window itself is where it is to be, as high as the window is wide");
+            state.drawn_before_interface = { &cloud, &info }, state.drawn_in_view = { &near };
+            PassClouds(machine, state);
+            Expect(real(near, u"LastUpdateTime") == 3.5f && count(near, u"SpeedHistory") == 0 && real(cloud, u"LastUpdateTime") == 3.5f, "all that are on the screen go on");
+            state.drawn_before_interface.clear(), state.drawn_in_view.clear();
         }
 
         // The one that manages them

@@ -226,6 +226,7 @@ int main()
         ScriptObject *const asleep = world.Refer(sleeps.package, sleeps.object), *const two = world.Refer(twin.package, twin.object);
         world.Load(*asleep), world.Load(*two);
         Expect(asleep != two && world.Refer(twin.package, twin.object) == two && asleep->path == two->path && number(*asleep) == 50 && number(*two) == 70, "each stays itself");
+        Expect(world.Find(u"core.sleeper", u"Object") == asleep && world.Find(u"Core.Sleeper", u"holder") == two && !world.Find(u"Core.Sleeper", u"Class") && !world.Find(u"Core.Nobody", u"Object"), "and is found by its class");
         ScriptObject& other = *world.Create(program.Find(u"Core.Object"), u"Other");
         machine.ClearWarnings();
         Expect(call(other, u"Lists", 0) == 48 && value(other, u"Numbers", static_cast<ScriptArray*>(nullptr)).count == 2 && machine.Warnings().size() == 1, "lists: added, inserted, removed, looked for and summed");

@@ -179,6 +179,7 @@ namespace Native
         void FreeNames(const std::function<bool(const ScriptObject&)>& in_use);
         // The object at a path that is in memory or in a package; null if there is none. Its variables may not be loaded yet.
         ScriptObject* Find(const std::u16string& path);
+        ScriptObject* Find(const std::u16string& path, const std::u16string& kind); // the one of this class, if others are called the same
         // Whether an object of a package counts as being in memory, for a game that has only some of its packages there.
         std::function<bool(const ScriptObject&)> is_there;
         // The title's settings files, which set variables of the classes' default objects when these are loaded.

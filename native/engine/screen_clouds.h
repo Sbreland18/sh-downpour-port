@@ -17,6 +17,18 @@ namespace Native
 
     void TickClouds(ScriptMachine& m, EngineState& state, ScriptObject& clouds, float seconds); // 82AED7A8
 
+    // Once in every picture: each of them goes on its way, and remembers how fast it was. 82C3FF10, 82C404B8, 82C6B7B0
+    // Whether the original paints it then: not twice at the same time. Here a picture may be drawn again without a turn of the game between
+    bool PassCloud(ScriptMachine& m, const EngineState& state, ScriptObject& cloud);
+    void PassClouds(ScriptMachine& m, const EngineState& state);
+    struct PaintedCloud
+    {
+        ScriptObject* paint;
+        float left, top, width, height; // in dots of what it is painted on
+    };
+    // Where it is then, if it is seen, on a picture of this size that lies square over the window, or on the window itself
+    std::optional<PaintedCloud> PaintOf(ScriptMachine& m, ScriptObject& cloud, const std::array<float, 2>& picture, const std::array<float, 2>& window);
+
     // Whether they are seen while something else is on the screen. Those that are about to go are gone at once. 82AED998
     void ShowClouds(ScriptMachine& m, EngineState& state, ScriptObject& clouds, bool shown);
 

@@ -65,7 +65,7 @@ namespace
             words.Structure("TextureParameterValue", "name: ParameterName one: ParameterValue");
             words.Structure("Plane", "real: W X Y Z"), words.Structure("Matrix", "Plane: XPlane YPlane ZPlane WPlane");
             t.Class("Object", 0, words("one: Outer"), root);
-            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: TwoSided TwoSidedSeparatePass bIsMasked bCastLitTranslucencyShadowAsMasked bDisableDepthTest bAllowFog bUsedWithDecals bUsesDistortion bUseOneLayerDistortion things: Expressions"));
+            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: TwoSided TwoSidedSeparatePass bIsMasked bCastLitTranslucencyShadowAsMasked bDisableDepthTest bAllowFog bUsedWithDecals bUsesDistortion bUseOneLayerDistortion bUsesPartialPostProcess bOverwriteDestTargetAlpha things: Expressions"));
             t.Class("MaterialExpressionVectorParameter", root, words("name: ParameterName LinearColor: DefaultValue")), t.Class("MaterialExpressionScalarParameter", root, words("name: ParameterName real: DefaultValue"));
             t.Class("MaterialExpressionTextureSampleParameter", root, words("name: ParameterName one: Texture"));
             t.Class("TerrainMaterial", root, words("one: Material"));
@@ -350,6 +350,28 @@ try
         ScriptObject& usual = *world.Create(program.Find(u"Engine.Material"), u"EngineMaterials.DefaultMaterial");
         Materials others(m);
         Expect(others.Of(&thing(u"Lost")).base == &usual && others.Of(nullptr).worn == &usual, "the engine's default material where there is none");
+    }
+    {
+        ScriptObject& base = *m.Use(stone.base);
+        uint8_t& blend = Field<uint8_t>(m, base, u"BlendMode");
+        const uint8_t before = blend;
+        Field<bool>(m, base, u"bUseOneLayerDistortion") = true;
+        std::string covering;
+        for (const uint8_t one : { 0, 1, 2, 3, 4, 5 })
+        {
+            blend = one;
+            Materials others(m);
+            covering += others.Of(&base).covers ? 'x' : '-';
+        }
+        Expect(covering == "--xxx-", "what bends the picture behind it covers it, when it can be seen through");
+        blend = before, Field<bool>(m, base, u"bUseOneLayerDistortion") = false;
+        for (const bool is : { true, false })
+        {
+            Field<bool>(m, base, u"bUsesPartialPostProcess") = Field<bool>(m, base, u"bOverwriteDestTargetAlpha") = is;
+            Materials others(m);
+            const Material& one = others.Of(&base);
+            Expect(one.darkens == is && one.keeps_alpha == is, "what takes light away, and what hides what it is drawn on");
+        }
     }
     const Material::Found found = wet.Find(kPixels, "FLocalVertexFactory");
     Expect(found.shader && !wet.Find(kPixels, "FOther").shader && !wet.Find("FScreenPixelShader", "").shader && !wet.Find("FOther", "").shader, "its shaders");

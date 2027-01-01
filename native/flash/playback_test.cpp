@@ -151,6 +151,16 @@ int main()
             Expect(Number(p, u"_root.field._width") == 44 && Number(p, u"_root.field._x") == 170 && Number(p, u"_root.field._height") == 24, "a field as large as its text, which keeps its right side");
             p.SetVariable(u"_root.field.autoSize", u"none"), p.SetVariable(u"_root.field._width", 44), p.SetVariable(u"_root.field.textAutoSize", u"shrink"), p.SetVariable(u"_root.field.text", u"twice as");
             Expect(Near(Number(p, u"_root.field.textWidth"), 40, 1) && Near(Number(p, u"_root.field.textHeight"), 10, 1), "letters that get smaller to fit");
+            {
+                // As wide as the text was before it got smaller, which is then in the middle of it
+                Field& field = *dynamic_cast<Field*>(p.Target(&p.Root(), u"field"));
+                const Box before = field.box;
+                p.SetVariable(u"_root.field.html", true), p.SetVariable(u"_root.field.htmlText", u"<p align='center'>twice as</p>"), p.SetVariable(u"_root.field._height", 14);
+                p.SetVariable(u"_root.field.autoSize", u"center"), p.SetVariable(u"_root.field.verticalAutoSize", u"none"), field.Lay();
+                const float wide = (field.box.right - field.box.left) / 20;
+                Expect(Near(wide, 84, 0.1) && field.text_width < 45 && field.letters.size() >= 8 && Near(field.letters[0].x + field.text_width / 2, wide / 2, 0.1) && Near(field.lines[0].x, field.letters[0].x, 0.01), "smaller letters in the middle of a field that is as wide as they were");
+                p.SetVariable(u"_root.field.autoSize", u"none"), field.box = before, field.Changed();
+            }
             p.SetVariable(u"_root.field.textAutoSize", u"none"), p.SetVariable(u"_root.field.html", true), p.SetVariable(u"_root.field.htmlText", u"<p>a<b>b</b> &lt;<font size='40'>c</font></p>");
             Expect(Words(p, u"_root.field.text") == u"ab <c\r" && Number(p, u"_root.field.textWidth") == 60 && Number(p, u"_root.field.textHeight") == 40, "marks within a text");
             p.SetVariable(u"_root.field.text", u"$yes");

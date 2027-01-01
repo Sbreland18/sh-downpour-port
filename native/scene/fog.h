@@ -41,7 +41,7 @@ namespace Native::Scene
         // What the view hears of them (3664 to 3824 in the original), for layers that are not there, too
         std::array<float, 4> m_from{}, m_to{}, m_scale{}, m_end, m_start{}, m_near_power;
         std::array<Color, 4> m_light;
-        float m_clip = 0, m_eye = 0; // m_eye: the height that m_from and m_to count from
+        float m_clip = 0;
     };
 
     Fog FogOf(ScriptMachine& m, const Vector& eye);

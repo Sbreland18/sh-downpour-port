@@ -33,8 +33,10 @@ namespace Native::Show
         // Over what is in `place` of `target`, a render target. The commands are for a view of `width` x `height`, which is stretched over the place.
         // `loading`: as the original shows its loading films. They begin on black, all but plain shapes is drawn darker (to the power of 2.2), and the whole
         // picture is made linear once more as it goes to the window (to the power of 1 / 2.2). All other films are drawn as they are.
-        // `samples`: this many to a pixel each way, which makes edges smooth. The alpha of the target stays what it was. False: the reason is in Error()
-        bool Draw(Rhi::Texture& target, const Rhi::Rect& place, const std::vector<Flash::Command>& commands, float width, float height, bool loading = false, uint32_t samples = 2);
+        // `samples`: this many to a pixel each way, which makes edges smooth. The alpha of the target stays what it was, unless `with_alpha`: what the film covers
+        // becomes solid then, for a picture that something else shows. False: the reason is in Error()
+        bool Draw(Rhi::Texture& target, const Rhi::Rect& place, const std::vector<Flash::Command>& commands, float width, float height, bool loading = false, uint32_t samples = 2, bool with_alpha = false);
+        Found Find(const Flash::Movie& movie, const Flash::Picture& picture) const { return m_find(movie, picture); }
         const std::string& Error() const { return m_error; }
 
     private:

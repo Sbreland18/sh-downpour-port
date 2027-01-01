@@ -13,6 +13,7 @@
 #include "notices.h"
 #include "object_files.h"
 #include "saving.h"
+#include "screen_clouds.h"
 #include "subsystems.h"
 #include "text.h"
 
@@ -112,6 +113,9 @@ namespace Native
         RegisterEngineFunctions(m_machine, m_state);
         Read(first); // together, as they know each other's classes
         m_said(std::to_string(first.size()) + " packages with " + std::to_string(m_world.Objects().size()) + " objects");
+        const std::u16string letters = FilmLetters(m_machine);
+        if (!LoadPackage(letters.substr(0, letters.find(u'.')) + u"_SF")) // as cooked packages are called that are loaded by themselves
+            m_said("no letters for the interface");
         StartEngine(m_machine, m_state);
         m_state.load_now(std::numeric_limits<float>::infinity());
         m_always = uint32_t(m_program.PackageCount()); // 829FF008
@@ -139,6 +143,7 @@ namespace Native
         TickServices(m_machine, m_state, seconds, kServicesFirst);
         TickEngine(m_machine, m_state, seconds);
         TickServices(m_machine, m_state, seconds, kServicesAtEnd);
+        PassClouds(m_machine, m_state); // the original does it when it draws
     }
 
     bool Game::LoadNext()
