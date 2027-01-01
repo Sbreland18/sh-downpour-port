@@ -4205,6 +4205,7 @@ namespace
             Census("draw");
             if (PrepareDraw())
                 Counted([&] { m_list->DrawInstanced(vertex_count, 1, first_vertex, 0); });
+            m_count_next.reset(); // also of a draw that could not be made
         }
 
         void DrawIndexed(uint32_t index_count, int32_t base_vertex) override
@@ -4212,6 +4213,7 @@ namespace
             Census("draw");
             if (PrepareDraw())
                 Counted([&] { m_list->DrawIndexedInstanced(index_count, 1, 0, base_vertex, 0); });
+            m_count_next.reset(); // also of a draw that could not be made
         }
 
     private:

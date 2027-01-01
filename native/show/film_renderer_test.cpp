@@ -218,6 +218,55 @@ namespace
         const auto is = [&](float x, int r, int g, int alpha) { const uint8_t* const p = c.At(x, 25); return std::abs(p[0] - r) <= 1 && std::abs(p[1] - g) <= 1 && p[2] == 0 && std::abs(p[3] - alpha) <= 1; };
         Expect(is(20, 255, 0, 255) && is(60, 0, 128, 128) && is(90, 0, 0, 0), "with how much it covers");
     }
+
+    // How many pixels of a draw can be seen (Rhi::Device::CountPixels), which the glow of lamps asks for
+    void Counts(Rhi::Device& device)
+    {
+        Rhi::TextureDesc desc;
+        desc.width = desc.height = 100, desc.render_target = true, desc.name = "Test picture";
+        const std::unique_ptr<Rhi::Texture> color = device.CreateTexture(desc);
+        desc.render_target = false, desc.depth_stencil = true, desc.format = Rhi::Format::D32_FLOAT_S8, desc.name = "Test depth";
+        const std::unique_ptr<Rhi::Texture> depth = device.CreateTexture(desc);
+        std::vector<uint8_t> corners, pixels;
+        std::string error;
+        if (!device.CompileShader("float4 main(float4 place : TEXCOORD0) : SV_Position { return place; }", false, corners, error) ||
+            !device.CompileShader("float4 main() : SV_Target0 { return 0; }", true, pixels, error))
+            return Expect(false, error.c_str());
+        Rhi::PipelineDesc how;
+        how.vertex_shader = &corners, how.pixel_shader = &pixels, how.write_mask = 0;
+        how.elements = { { 0, Rhi::Format::R32G32B32A32_FLOAT, 0, 0 } };
+        how.depth_format = Rhi::Format::D32_FLOAT_S8, how.depth_test = true, how.depth_func = Rhi::CompareFunc::LessEqual;
+        const std::unique_ptr<Rhi::Pipeline> pipeline = device.CreatePipeline(how);
+        if (!pipeline)
+            return Expect(false, "a pipeline that counts");
+
+        const auto begin = [&] { // with something near in the 20 columns on the left
+            const float black[4] = {};
+            const Rhi::Rect covered{ 0, 0, 20, 100 };
+            device.ClearTexture(*color, black), device.ClearDepth(*depth, 1, 0), device.ClearDepth(*depth, 0, 0, &covered);
+            device.SetRenderTarget(*color, depth.get()), device.SetViewport(0, 0, 100, 100), device.SetScissor(0, 0, 100, 100), device.SetPipeline(*pipeline);
+        };
+        const auto draw = [&](float left, float top, float right, float bottom) {
+            const float l = left / 50 - 1, t = 1 - top / 50, r = right / 50 - 1, b = 1 - bottom / 50;
+            const float places[6][4] = { { l, t, 0.5f, 1 }, { r, t, 0.5f, 1 }, { r, b, 0.5f, 1 }, { l, t, 0.5f, 1 }, { r, b, 0.5f, 1 }, { l, b, 0.5f, 1 } };
+            device.SetVertexBuffer(0, places, sizeof(places), sizeof(places[0])), device.Draw(6);
+        };
+        for (int i = 0; i < 6; i++) // the answer comes a few pictures later
+        {
+            begin();
+            device.CountPixels(1), draw(40, 40, 80, 80);
+            device.CountPixels(2), draw(10, 0, 30, 10);
+            device.CountPixels(3), draw(0, 0, 20, 100);
+            device.SetScissor(0, 0, 0, 0), device.CountPixels(4), draw(0, 0, 100, 100); // is not drawn at all
+            device.SetScissor(0, 0, 100, 100), draw(40, 40, 80, 80);
+            Expect(device.EndFrame(nullptr, 0), "a picture with counts");
+        }
+        begin();
+        const auto counted = [&](uint64_t tag) { uint64_t n = 0; return device.PixelsCounted(tag, n) ? int64_t(n) : -1; };
+        Expect(counted(1) == 1600 && counted(2) == 100 && counted(3) == 0, "what can be seen of one in the open, one half behind something, and one behind it");
+        Expect(counted(4) <= 0, "one that is not drawn does not count the next");
+        Expect(device.EndFrame(nullptr, 0), "the last picture");
+    }
 }
 
 int main(int count, char** words)
@@ -232,6 +281,7 @@ int main(int count, char** words)
         for (const auto part : { Fills, Pictures, Masks, Blends, Layers, Edges })
             part(c);
     }
+    Counts(*test.device);
     std::printf("%d failures\n", g_failures);
     return g_failures != 0;
 }
