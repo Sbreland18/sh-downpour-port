@@ -3,6 +3,7 @@
 
 #include "content.h"
 #include "fields.h"
+#include "heard_sounds.h"
 #include "map_address.h"
 #include "settings_files.h"
 #include "window_keys.h"
@@ -23,8 +24,8 @@ namespace Native
     class Game
     {
     public:
-        // `said` hears what goes on
-        Game(const std::filesystem::path& content, std::function<void(const std::string&)> said);
+        // `said` hears what goes on. Without `voices` the game has no sounds
+        Game(const std::filesystem::path& content, std::function<void(const std::string&)> said, Voices* voices = nullptr);
 
         void Start(); // the packages that it always needs, and the engine
         bool GoToMap(const std::u16string& address, std::u16string& error); // an empty one: the first
@@ -57,7 +58,9 @@ namespace Native
         ScriptMachine m_machine;
         EngineState m_state;
         Gamepads m_gamepads;
+        std::optional<SoundPlayer> m_sounds;
         double m_now = 0.0;
+        float m_seconds = 0.0f; // that this turn is long
         std::deque<Wanted> m_wanted;
         std::optional<std::u16string> m_wanted_save; // the saved game that is asked for
         std::map<std::u16string, uint32_t> m_packages; // those that were read, by their names in small letters

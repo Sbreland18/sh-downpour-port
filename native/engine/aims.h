@@ -6,6 +6,8 @@
 
 namespace Native
 {
+    Vector NearestOnWay(const Vector& a, const Vector& b, const Vector& to); // 8234F230: the nearest place on the way from `a` to `b`
+
     Rotator ToRotator(const Vector& v); // the angles that turn forwards to where a vector points. 8234EF90
 
     Vector AlongArc(const Vector& from, const Vector& to, float part); // 82B91D10: between two directions

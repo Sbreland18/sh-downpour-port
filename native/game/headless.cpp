@@ -7,6 +7,7 @@
 #include "game.h"
 #include "interface_films.h"
 #include "script.h"
+#include "sound_record.h"
 #include "sequences.h"
 #include "value_lines.h"
 #include "vector_math.h"
@@ -135,6 +136,7 @@ int main(int count, char** given)
         return std::fprintf(stderr, "NativeHeadless FOLDER [--map ADDRESS] [--turns N] [--values FILE] [--press TURN:BUTTON] [--play TURN[:NUMBER]] [--reach MAP] [--tell] [--missing]\n"), 1;
     if (!std::filesystem::is_directory(folder))
         return std::printf("the game is not there: %s\n", folder.string().c_str()), 77; // a test that is left out
+    std::optional<Native::Mixer> mixer; // of sounds that are silent, but start and end
     std::optional<Native::Game> game;
     const auto say = [](const std::string& what) { std::printf("%s\n", what.c_str()), std::fflush(stdout); };
     const auto warnings = [&] {
@@ -146,7 +148,9 @@ int main(int count, char** given)
     int turn = 0;
     try
     {
-        game.emplace(folder, say);
+        mixer.emplace([&](const Native::ScriptObject& wave) { return Native::StoredSound(game->Machine().Program(), wave); }, nullptr, [&](const std::string& what) { say("  not heard: " + what); });
+        Native::SoundRecord sounds(*mixer, false);
+        game.emplace(folder, say, &*mixer);
         if (passes_over)
             game->Machine().passes_over = [&](const Native::ScriptFunction& f) {
                 if (const std::string name = Native::PlainText(game->Machine().Program().Path(f.id)); missing.insert(name).second)
@@ -196,7 +200,7 @@ int main(int count, char** given)
                     pad.buttons |= button;
             if (player && turn >= plays_from)
                 player->Do(pad);
-            game->Turn(1.0f / 30), warnings(), look();
+            game->Turn(1.0f / 30), sounds.Go(1.0f / 30), warnings(), look();
             if (player && turn >= plays_from && turn % 300 == 0)
                 where();
         }

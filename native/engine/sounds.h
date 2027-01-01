@@ -27,5 +27,11 @@ namespace Native
     // 826C4180: one that comes from an actor, for each player who can hear it
     void PlayFor(ScriptMachine& m, EngineState& state, ScriptObject& source, ScriptObject* cue, const Vector& place, bool here_only, bool stops);
 
+    // How loud the fades make a sound now. 8250D1C0, 8250D230
+    float FadedIn(ScriptMachine& m, ScriptObject& sound);
+    float FadedOut(ScriptMachine& m, ScriptObject& sound);
+
+    std::vector<ScriptObject*> SoundNodesOf(ScriptMachine& m, ScriptObject& first); // function 312 of the nodes: itself and all that it is made of, each once
+
     void RegisterSounds(ScriptMachine& machine, EngineState& state); // sound_functions.cpp
 }

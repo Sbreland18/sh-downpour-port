@@ -76,6 +76,7 @@
 #include "frame.h"
 #include "gadgets.h"
 #include "graded_sounds.h"
+#include "heard_sounds.h"
 #include "sounds.h"
 #include "level_steps.h"
 #include "light_environments.h"
@@ -177,6 +178,7 @@ extern "C" void __imp__sub_82FFDAE8(PPCContext& ctx, uint8_t* base); // the cloc
 extern "C" void __imp__sub_82759900(PPCContext& ctx, uint8_t* base); // adds a force to a body
 extern "C" void __imp__sub_82770728(PPCContext& ctx, uint8_t* base); // the same, unless it sleeps
 #include "drawing_calls.inl"
+#include "voice_calls.inl"
 
 namespace
 {
@@ -1120,6 +1122,8 @@ namespace
                 RunDrawnMirrors(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "shafts drawn") && mine())
                 RunDrawnShafts(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "sounds") && mine())
+                RunHeardSounds(functions, compared, untested, wrong, runs, abandoned, missing), RunEars(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "ground drawn") && mine())
                 RunDrawnGround(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "water drawn") && mine())
@@ -1247,6 +1251,7 @@ namespace
     private:
         // ---- The snapshot's objects ----
         const char16_t *m_unset = nullptr, *m_unset_too = nullptr, *m_unset_three = nullptr, *m_unset_four = nullptr, *m_unset_five = nullptr; // variables that are not compared now
+        std::set<std::u16string> m_unset_all;
         // Places that come out of a solid body: Jolt keeps where the centre of mass is, in metres, and PhysX where the body is, so the last bit of a place may
         // differ (0.0005 some thousands of units from the middle, and with it the size of a box around it), and a body that sleeps has no speed at all in Jolt.
         bool m_from_bodies = false;
@@ -2750,7 +2755,7 @@ namespace
                 g.offset = Read32(g.property + 84);
                 g.element_size = Read32(g.property + 68);
                 g.mask = v.type == VariableType::Bool ? Read32(g.property + 116) : 0;
-                if (g.mask && m_program.Path(v.id) == u"SHGame.SHPawnHitEffectBase.UsedHits.UsedHits") // the original writes 1 into this list, and asks for anything but zero
+                if (const std::u16string& path = m_program.Path(v.id); g.mask && (path == u"SHGame.SHPawnHitEffectBase.UsedHits.UsedHits" || path == u"Engine.SoundNodeRandom.HasBeenUsed.HasBeenUsed")) // the original writes 1 into these lists, and asks for anything but zero
                     g.mask = 1;
             }
             return g;
@@ -7200,6 +7205,7 @@ namespace
 #include "drawn_haze_parity.inl"
 #include "drawn_mirrors_parity.inl"
 #include "drawn_shafts_parity.inl"
+#include "heard_sounds_parity.inl"
 #include "drawn_ground_parity.inl"
 #include "drawn_water_parity.inl"
 #include "fine_ripples_parity.inl"
@@ -16043,7 +16049,7 @@ namespace
                                                       u"Engine.UIDataStore_GameResource.ListElementProviders", // see game_window.cpp
                                                       u"Engine.GameViewportClient.ScaleformInteraction", // compared with the films below
                                                       u"OurGameAnim.AnimSkelMeshComponent.SupportedActions", u"OurGameAnim.AnimSkelMeshComponent.IgnoredActions" }) // natively found when they are needed
-                            if (name && path == name)
+                            if ((name && path == name) || m_unset_all.contains(path))
                                 return;
                         // Copied settings have copies of their texts, each at a place of its own.
                         if (path == u"Engine.OnlinePlayerStorage.ProfileSettings")

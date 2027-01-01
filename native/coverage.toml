@@ -5682,3 +5682,89 @@ functions = [
     "82890080", # the oldest go when there are too many
     "828901B0", # it is given up when its effect stops
 ]
+
+[[subsystem]]
+# Not yet, and each ends a run as not written: subtitles of a sound file, sound through portals, and behind walls (8250C278). No level of the game has any of them switched on.
+name = "Which sounds are heard"
+state = "verified"
+files = ["engine/heard_sounds.cpp"]
+test = "native_heard_sounds"
+functions = [
+    "8250ABB8", # a frame of all sounds
+    "8250A5C8", # the sound files that are to be heard, the most important last
+    "82517000", # in this order
+    "8250A868", # voices that are not wanted any more
+    "8250AA08", # new ones, and those that go on
+    "8250A498", # all but the interface rests, or goes on
+    "8250AD70", # all end
+    "8250A008", # where the ears are
+    "8250E770", # the echo there
+    "8250E988", # on its way from one to another
+    "8250E0D0", # in between
+    "825FE2B0", # the room at a place
+    "82509C10", # how the player goes into another one
+    "82509B98", # how far that is
+    "8250C408", # what is in another room
+    "8250C628", # one sound
+    "8250D2F8", # that gets louder or quieter
+    "82514B28", # how long a cue is
+    "82517368", # whether it has a node of a kind
+    "82517430", # the same
+    "8250F020", # nodes: those below
+    "82510C78", # a file
+    "82511400", # how it gets quieter far away
+    "8250F4F0", # in five ways
+    "8250F728", # several at once
+    "82513450", # one that is given by name
+    "82512490", # with numbers that change
+    "82512258", # a little different each time
+    "82513B60", # later
+    "82511788", # again
+    "82511970", # whether it is enough
+    "8250F218", # those below begin again
+    "82513FD8", # one after the other
+    "82513E60", # the next one
+    "825136B8", # any of them
+    "82513630", # each once
+    "82512860", # sounds of a place
+    "82512C80", # that go on
+    "82512D80", # that come again and again
+    "82513138", # after a rest
+    "825132C0", # one of them
+    "8250F468", # how long nodes are: the longest below
+    "82513EF8", # all together
+    "82511C18", # with repeats
+    "82513CB8", # with the wait
+    "82504A00", # without an end
+    "8230E1F0", # not known
+    "829FAF88", # a voice begins
+    "829FBAB8", # how it sounds
+    "829FB0E8", # on each speaker
+    "82D12580", # how five speakers share a direction
+    "829FC098", # whether it has ended
+    "829FBE28", # it stops
+    "8250B7C0", # and its nodes hear of it
+    "829FC288", # how far it is
+    "829F8E20", # directions as the ears have them
+    "82BF8D50", # the ears of a player: nearer to the person than the camera
+    "82BF8C20", # not through a wall
+    "8250C080", # a sound ends
+]
+
+[[subsystem]]
+# The original leaves these to XAudio2. The decoder is FFmpeg's, in the port's own part (show/sound_output). The echo takes the same numbers (I3DL2) but is another algorithm,
+# and the radio effect (829FB930) is left out, as no class of sounds uses it. Checked by loudness on each speaker against a recording of the original.
+name = "Making the sounds"
+state = "written"
+files = ["sound/mixer.cpp", "sound/sound_effects.cpp", "sound/sound_record.cpp", "package/sound_files.cpp", "engine/engine_start.cpp", "engine/sound_modes.cpp"]
+test = "native_sound"
+functions = [
+    "829F8988", # the settings of what plays
+    "82508978", # all classes of sounds
+    "82508DF0", # all modes
+    "829FB510", # to the speakers
+    "829FB828", # to the echo
+    "829FA058", # and back
+    "829FA4F8", # the echo's numbers
+    "829FA6A8", # the equaliser's
+]

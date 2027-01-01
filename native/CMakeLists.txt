@@ -24,6 +24,7 @@ add_library(DownpourNative STATIC
     engine/player_commands.cpp
     engine/player_keys.cpp
     engine/sounds.cpp
+    engine/heard_sounds.cpp
     engine/sound_functions.cpp engine/sound_modes.cpp
     engine/aims.cpp
     engine/animation_keys.cpp
@@ -67,7 +68,8 @@ add_library(DownpourNative STATIC
     game/content.cpp game/saved_files.cpp game/game.cpp
     package/package.cpp
     package/pictures.cpp package/shader_code.cpp package/shader_files.cpp package/shader_parameters.cpp
-    package/settings_files.cpp
+    package/settings_files.cpp package/sound_files.cpp
+    sound/mixer.cpp sound/sound_effects.cpp sound/sound_record.cpp
     scene/drawn_beams.cpp scene/drawn_flares.cpp scene/haze.cpp scene/mirrors.cpp scene/drawn_ground.cpp scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/drawn_water.cpp scene/falling_light.cpp scene/light_shafts.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/ripple_steps.cpp scene/thrown_shadow.cpp
     script/definitions.cpp
     script/machine.cpp
@@ -81,7 +83,7 @@ add_library(DownpourNative STATIC
     "${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.cpp" # host code without guest dependencies
 )
 target_include_directories(DownpourNative PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/core" "${CMAKE_CURRENT_SOURCE_DIR}/engine" "${CMAKE_CURRENT_SOURCE_DIR}/flash" "${CMAKE_CURRENT_SOURCE_DIR}/game"
-                                                 "${CMAKE_CURRENT_SOURCE_DIR}/package" "${CMAKE_CURRENT_SOURCE_DIR}/scene"
+                                                 "${CMAKE_CURRENT_SOURCE_DIR}/package" "${CMAKE_CURRENT_SOURCE_DIR}/scene" "${CMAKE_CURRENT_SOURCE_DIR}/sound"
                                                  "${CMAKE_CURRENT_SOURCE_DIR}/script")
 # The decoder's header alone, not the folder with the kernel shims.
 configure_file("${PROJECT_SOURCE_DIR}/runtime/kernel/lzx_decoder.h" "${CMAKE_CURRENT_BINARY_DIR}/include/lzx_decoder.h" COPYONLY)
@@ -279,6 +281,12 @@ add_test(NAME native_mind_ends COMMAND NativeMindEndsTest)
 add_executable(NativeScreenCloudsTest engine/screen_clouds_test.cpp)
 target_link_libraries(NativeScreenCloudsTest PRIVATE DownpourNative)
 add_test(NAME native_screen_clouds COMMAND NativeScreenCloudsTest)
+add_executable(NativeHeardSoundsTest engine/heard_sounds_test.cpp)
+target_link_libraries(NativeHeardSoundsTest PRIVATE DownpourNative)
+add_test(NAME native_heard_sounds COMMAND NativeHeardSoundsTest)
+add_executable(NativeSoundTest sound/sound_test.cpp)
+target_link_libraries(NativeSoundTest PRIVATE DownpourNative)
+add_test(NAME native_sound COMMAND NativeSoundTest)
 add_executable(NativeInterfaceFilmsTest engine/interface_films_test.cpp)
 target_link_libraries(NativeInterfaceFilmsTest PRIVATE DownpourNative)
 add_test(NAME native_interface_films COMMAND NativeInterfaceFilmsTest)
@@ -500,10 +508,12 @@ add_test(NAME native_collision_tree COMMAND NativeTreeTest)
 # What is seen of it, through the port's own graphics layer (runtime/gpu/rhi.h), which the rest does not know.
 if(TARGET DOWNPOURGpu)
     set(NATIVE_GPU DOWNPOURGpu)
-    set(NATIVE_INPUT DOWNPOURInput) # of a build without the game's code (runtime/CMakeLists.txt)
+    set(NATIVE_INPUT DOWNPOURInput)
+    set(NATIVE_AUDIO DOWNPOURAudio) # of a build without the game's code (runtime/CMakeLists.txt)
 elseif(TARGET DownpourGpu)
     set(NATIVE_GPU DownpourGpu)
     set(NATIVE_INPUT DownpourInput)
+    set(NATIVE_AUDIO DownpourAudio)
 endif()
 if(NATIVE_GPU)
     add_library(DownpourNativeShow STATIC scene/box_counter.cpp scene/drawn_films.cpp scene/fine_ripples.cpp scene/scene_renderer.cpp scene/scene_shaders.cpp scene/screen_steps.cpp show/film_renderer.cpp)
@@ -551,8 +561,8 @@ if(NATIVE_GPU)
     set_tests_properties(native_film_renderer_vulkan PROPERTIES SKIP_RETURN_CODE 77)
 
     # The game itself, in its window
-    add_executable(NativePlay show/play.cpp show/window_input.cpp)
-    target_link_libraries(NativePlay PRIVATE DownpourNativeShow ${NATIVE_GPU} ${NATIVE_INPUT} SDL3::SDL3-static)
+    add_executable(NativePlay show/play.cpp show/sound_output.cpp show/window_input.cpp)
+    target_link_libraries(NativePlay PRIVATE DownpourNativeShow ${NATIVE_GPU} ${NATIVE_INPUT} ${NATIVE_AUDIO} SDL3::SDL3-static)
     target_compile_definitions(NativePlay PRIVATE NATIVE_WINDOW_ICON="window_icon_downpour.inc")
     set_target_properties(NativePlay PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/runtime")
     if(WIN32)
@@ -567,7 +577,7 @@ if(NATIVE_GPU)
         if(WIN32 OR backend STREQUAL "vulkan")
             # From the logos past Start and New Game into the first prison, some steps along its corridor
             add_test(NAME native_play_${backend} COMMAND NativePlay "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --hidden --validation --turns 3900 --press 800:16 --press 1100:4096 --press 1400:4096
-                     --press 1700:4096 --press 2000:4096 --press 2300:4096 --press 2600:4096 --stick 3700:3900:0:1:0:0 --size 640x360 --colors 3000 --${backend})
+                     --press 1700:4096 --press 2000:4096 --press 2300:4096 --press 2600:4096 --stick 3700:3900:0:1:0:0 --size 640x360 --colors 3000 --loud 0.02 --${backend})
             set_tests_properties(native_play_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
         endif()
     endforeach()

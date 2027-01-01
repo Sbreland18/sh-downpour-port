@@ -43,8 +43,16 @@ namespace Native
 
     bool SetSoundMode(ScriptMachine& m, EngineState& state, ScriptName name);   // 8250A100; "Default" and "Default_OW" end all modes
     bool ClearSoundMode(ScriptMachine& m, EngineState& state, ScriptName name); // 8250A320
+    void FindSoundModes(ScriptMachine& m, EngineState& state);                  // 82508978, 82508DF0: all modes and classes that are in memory now
     void RestartMixing(ScriptMachine& m, EngineState& state);                   // 82505CE0: every class at once as it is meant to be
     void MixClasses(ScriptMachine& m, EngineState& state);                      // 825090D8: `aimed` without what a mode changes
     void ApplyMode(ScriptMachine& m, EngineState& state);                       // 82509348: what the mode changes in `aimed`
+    void PassMixing(ScriptMachine& m, EngineState& state);                      // 825097E8: how far every class has got on its way to `aimed`
+    void PassEqualiser(SoundMixer& mixer);                                      // a part of 8250E988: and the equaliser
+
+    // Moments in time, which objects keep in two halves
+    double MomentOf(ScriptMachine& m, ScriptObject& object, const char16_t* name);
+    void SetMoment(ScriptMachine& m, ScriptObject& object, const char16_t* name, double seconds);
+
     void RegisterSoundModes(ScriptMachine& machine, EngineState& state);
 }
