@@ -13,6 +13,7 @@
 #include "guest_memory.h"
 #include "drawn_marks.h"
 #include "level_start.h"
+#include "drawn_particles.h"
 #include "thrown_shadow.h"
 #include "vfs.h"
 #include "host_compat.h"
@@ -1072,6 +1073,8 @@ namespace
                 RunCuts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "shadows") && mine())
                 RunShadows(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "particles drawn") && mine())
+                RunDrawnParticles(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "loaded") && mine())
                 RunLoaded(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "menu-water") && mine())
@@ -7130,6 +7133,7 @@ namespace
 #include "meetings_parity.inl"
 #include "marks_parity.inl"
 #include "shadows_parity.inl"
+#include "drawn_particles_parity.inl"
 #include "loaded_parity.inl"
 #include "menu_water_parity.inl"
 #include "police_parity.inl"

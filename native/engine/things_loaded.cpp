@@ -19,6 +19,13 @@ namespace Native
     {
         ScriptObject* Of(ScriptMachine& m, ScriptObject& thing, const char16_t* name) { return m.Use(Field<ScriptObject*>(m, thing, name)); }
 
+        ScriptObject& Needed(ScriptObject* o, const char* what)
+        {
+            if (!o)
+                throw ScriptError(what);
+            return *o;
+        }
+
         bool IsExample(ScriptMachine& m, const ScriptObject& thing) // the default of a class, or a part of one
         {
             for (const ScriptObject* o = &thing; o; o = o->type ? m.Use(Field<ScriptObject*>(m, *const_cast<ScriptObject*>(o), u"Outer")) : nullptr)
@@ -336,6 +343,126 @@ namespace Native
             const ObjectVariable& v = VariableOf(m, *o.type, variable);
             return v.names && value < v.names->names.size() ? m.World().Names().Text(m.World().Name(v.names_package, v.names->names[value])) : std::u16string();
         }
+
+        void Append(ScriptMachine& m, ScriptObject& thing, const char16_t* name, ScriptObject* more)
+        {
+            ScriptArray& list = Field<ScriptArray>(m, thing, name);
+            ResizeArray(ElementOf(m, thing, name), list, list.count + 1);
+            reinterpret_cast<ScriptObject**>(list.data)[list.count - 1] = more;
+        }
+
+        // 828A69F0: what the rules of an emitter are for at one level of detail
+        void SortRules(ScriptMachine& m, ScriptObject& level, const EngineState* state)
+        {
+            for (const char16_t* name : { u"SpawningModules", u"SpawnModules", u"UpdateModules", u"OrbitModules", u"EventReceiverModules" })
+                ResizeArray(ElementOf(m, level, name), Field<ScriptArray>(m, level, name), 0);
+            ScriptObject*& teller = Field<ScriptObject*>(m, level, u"EventGenerator");
+            teller = nullptr;
+            ScriptArray& rules = Field<ScriptArray>(m, level, u"Modules");
+            const ObjectVariable& element = ElementOf(m, level, u"Modules");
+            const auto at = [&](int32_t i) -> ScriptObject*& { return reinterpret_cast<ScriptObject**>(rules.data)[i]; };
+            int32_t kind = -1;
+            for (int32_t i = 0; i < rules.count; i++)
+            {
+                ScriptObject* const rule = m.Use(at(i));
+                if (!rule)
+                    continue;
+                const bool at_start = Field<bool>(m, *rule, u"bSpawnModule"), in_time = Field<bool>(m, *rule, u"bUpdateModule");
+                if (at_start)
+                    Append(m, level, u"SpawnModules", rule);
+                if (in_time || Field<bool>(m, *rule, u"bFinalUpdateModule"))
+                    Append(m, level, u"UpdateModules", rule);
+                if (Is(m, *rule, u"Engine.ParticleModuleTypeDataBase"))
+                {
+                    Field<ScriptObject*>(m, level, u"TypeDataModule") = rule;
+                    if (!at_start && !in_time)
+                        kind = i;
+                }
+                else if (Is(m, *rule, u"Engine.ParticleModuleSpawnBase"))
+                    Append(m, level, u"SpawningModules", rule);
+                else if (Is(m, *rule, u"Engine.ParticleModuleOrbit"))
+                    Append(m, level, u"OrbitModules", rule);
+                else if (Is(m, *rule, u"Engine.ParticleModuleEventGenerator"))
+                    teller = rule;
+                else if (Is(m, *rule, u"Engine.ParticleModuleEventReceiverBase"))
+                    Append(m, level, u"EventReceiverModules", rule);
+            }
+            if (teller) // it comes first
+            {
+                for (int32_t i = rules.count; i-- > 0;)
+                    if (at(i) == teller)
+                        RemoveFromArray(element, rules, i, 1);
+                InsertInArray(element, rules, 0, 1);
+                at(0) = teller;
+            }
+            if (kind != -1)
+                RemoveFromArray(element, rules, kind, 1);
+            // Particles that are meshes look as the first part of their mesh
+            ScriptObject *const type = Of(m, level, u"TypeDataModule"), *const around = Of(m, level, u"Outer");
+            if (!state || !type || !Is(m, *type, u"Engine.ParticleModuleTypeDataMesh") || !around || !Is(m, *around, u"Engine.ParticleSpriteEmitter") || Field<bool>(m, *type, u"bOverrideMaterial"))
+                return;
+            const ScriptObject* const mesh = Field<ScriptObject*>(m, *type, u"Mesh");
+            if (!mesh)
+                return;
+            const auto shape = state->meshes.find(mesh);
+            if (shape == state->meshes.end())
+                throw NotWritten("the materials of a mesh that is not there");
+            if (!shape->second.parts.empty() && shape->second.parts[0].material)
+                Field<ScriptObject*>(m, Needed(Of(m, level, u"RequiredModule"), "a level of detail without its first rule"), u"Material") = shape->second.parts[0].material;
+        }
+
+        void EmitterLoaded(ScriptMachine& m, ScriptObject& emitter, const EngineState* state) // 828A7818, 828A82C0
+        {
+            Field<bool>(m, emitter, u"ConvertedModules") = true;
+            const ScriptArray& levels = Field<ScriptArray>(m, emitter, u"LODLevels");
+            for (int32_t i = 0; i < levels.count; i++)
+                if (ScriptObject* const level = m.Use(reinterpret_cast<ScriptObject**>(levels.data)[i]))
+                {
+                    if (!Field<ScriptObject*>(m, *level, u"SpawnModule")) // 828A7288
+                        throw NotWritten("particles of an old editor, without the rule of how many come");
+                    ScriptArray& rules = Field<ScriptArray>(m, *level, u"Modules");
+                    for (int32_t k = rules.count; k-- > 0;)
+                        if (!reinterpret_cast<ScriptObject**>(rules.data)[k])
+                            RemoveFromArray(ElementOf(m, *level, u"Modules"), rules, k, 1);
+                }
+            for (int32_t i = 0; i < levels.count; i++) // function 292, 828A77B8
+                if (ScriptObject* const level = m.Use(reinterpret_cast<ScriptObject**>(levels.data)[i]))
+                    SortRules(m, *level, state);
+        }
+
+        void EffectLoaded(ScriptMachine& m, ScriptObject& system) // 828A8B50
+        {
+            const ScriptArray& emitters = Field<ScriptArray>(m, system, u"Emitters");
+            const auto one = [&](const ScriptArray& list, int32_t i) { return m.Use(reinterpret_cast<ScriptObject**>(list.data)[i]); };
+            bool& solid = Field<bool>(m, system, u"bHasPhysics");
+            solid = false;
+            for (int32_t i = 0; i < emitters.count; i++)
+            {
+                ScriptObject* const emitter = one(emitters, i);
+                if (!emitter || !Is(m, *emitter, u"Engine.ParticleSpriteEmitter") || Field<bool>(m, *emitter, u"bCookedOut"))
+                    continue;
+                const ScriptArray& levels = Field<ScriptArray>(m, *emitter, u"LODLevels");
+                for (int32_t k = 0; k < levels.count; k++)
+                    if (ScriptObject* const level = one(levels, k))
+                    {
+                        const ScriptArray& rules = Field<ScriptArray>(m, *level, u"Modules");
+                        for (int32_t n = 0; n < rules.count && !solid; n++)
+                            if (ScriptObject* const rule = one(rules, n); rule && Is(m, *rule, u"Engine.ParticleModuleCollision"))
+                                solid = Field<bool>(m, *rule, u"bApplyPhysics");
+                    }
+            }
+            const auto levels = [&] { return Field<ScriptArray>(m, *one(emitters, 0), u"LODLevels").count; };
+            const bool has_first = emitters.count > 0 && one(emitters, 0);
+            if (ScriptArray& settings = Field<ScriptArray>(m, system, u"LODSettings"); settings.count == 0 && (has_first || emitters.count <= 0)) // without light
+                ResizeArray(ElementOf(m, system, u"LODSettings"), settings, has_first ? levels() : 1);
+            if (ScriptArray& distances = Field<ScriptArray>(m, system, u"LODDistances"); distances.count == 0 && has_first)
+            {
+                ResizeArray(ElementOf(m, system, u"LODDistances"), distances, levels());
+                for (int32_t i = 0; i < distances.count; i++)
+                    reinterpret_cast<float*>(distances.data)[i] = float(i) * 2500.0f;
+            }
+            Inside(m, system, u"FixedRelativeBoundingBox").Get<uint8_t>(u"IsValid") = 1;
+        }
     }
 
     void ThingLoaded(ScriptMachine& m, ScriptObject& thing, EngineState* state)
@@ -477,6 +604,23 @@ namespace Native
             LampLoaded(m, thing);
         else if (is(u"Engine.ParticleSystemComponent")) // 828A9040
             Field<bool>(m, thing, u"bIsViewRelevanceDirty") = true;
+        else if (is(u"Engine.ParticleEmitter"))
+            EmitterLoaded(m, thing, state);
+        else if (is(u"Engine.ParticleLODLevel")) // 828A6790
+        {
+            if (ScriptObject* const required = Of(m, thing, u"RequiredModule"))
+                Field<bool>(m, *required, u"bEnabled") = Field<bool>(m, thing, u"bEnabled");
+        }
+        else if (is(u"Engine.ParticleSystem"))
+            EffectLoaded(m, thing);
+        else if (is(u"Engine.ParticleModuleRequired")) // 828B8828
+            for (const char16_t* name : { u"SubImages_Horizontal", u"SubImages_Vertical" })
+                Field<int32_t>(m, thing, name) = std::max(Field<int32_t>(m, thing, name), 1);
+        else if (is(u"Engine.ParticleModuleTrailSpawn")) // 828DDB70
+        {
+            if (ScriptObject*& map = Field<ScriptObject*>(m, thing, u"SpawnDistanceMap"); !map && !IsExample(m, thing))
+                map = Field<ScriptObject*>(m, *m.DefaultObject(Field<ScriptObject*>(m, thing, u"Class")), u"SpawnDistanceMap");
+        }
         else if (is(u"Engine.LensFlare")) // 828E5D80
             Field<uint8_t>(m, thing, u"SourceDPG") = 1; // with the world
         else if (is(u"OurEngine.OurUberPostProcessEffect") || is(u"Engine.UberPostProcessEffect")) // 82A14088, 8249C438

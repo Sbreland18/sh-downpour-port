@@ -1,7 +1,8 @@
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS // sscanf
 #endif
-// What the native program would draw: NativeScene FOLDER [--map ADDRESS] [--turns N] [--at POINT] [--from X,Y,Z,PITCH,YAW,ANGLE] [--list] [--picture FILE] [--d3d12 | --vulkan] [--parts N] [--colors N]
+// What the native program would draw: NativeScene FOLDER [--map ADDRESS] [--turns N] [--at POINT] [--from X,Y,Z,PITCH,YAW,ANGLE] [--list] [--picture FILE] [--d3d12 | --vulkan] [--parts N] [--colors N] [--draws N]
+// --draws: also in so many of the last turns, as effects and people rest that nobody sees
 // --parts and --colors: at least so many pieces and different colors, or it fails
 #include "game.h"
 #include "scene_renderer.h"
@@ -25,7 +26,7 @@ int main(int count, char** given)
 {
     std::filesystem::path folder;
     std::u16string map;
-    int turns = 30, point = 0;
+    int turns = 30, point = 0, draws = 0;
     bool vulkan = false, list = false, placed = false;
     const char* picture = nullptr;
     size_t least_parts = 0, least_colors = 0;
@@ -46,6 +47,8 @@ int main(int count, char** given)
             point = std::atoi(given[++i]);
         else if (!std::strcmp(given[i], "--picture") && i + 1 < count)
             picture = given[++i];
+        else if (!std::strcmp(given[i], "--draws") && i + 1 < count)
+            draws = std::atoi(given[++i]);
         else if (!std::strcmp(given[i], "--parts") && i + 1 < count)
             least_parts = size_t(std::atoi(given[++i]));
         else if (!std::strcmp(given[i], "--colors") && i + 1 < count)
@@ -83,7 +86,7 @@ int main(int count, char** given)
         std::u16string error;
         if (!game.GoToMap(map, error))
             return std::printf("no map: %s\n", PlainText(error).c_str()), 1;
-        for (int i = 0; i < turns; i++)
+        for (int i = draws; i < turns; i++)
             game.Turn(1.0f / 30);
         ScriptMachine& m = game.Machine();
         TestDevice window(vulkan ? Rhi::Backend::Vulkan : Rhi::Backend::D3D12);
@@ -139,10 +142,18 @@ int main(int count, char** given)
                 std::printf("%5d %s\n", n, k.c_str());
         }
         std::vector<uint8_t> rgba;
+        for (int i = 0; i < draws; i++)
+        {
+            if (!renderer.Draw(view, 1280, 720, tones) || !window.device->ReadTexture(*renderer.Picture(), rgba))
+                return std::printf("not drawn: %s\n", renderer.Error().c_str()), 1;
+            if (list && renderer.Counted().particles)
+                std::printf("turn %d: %u particles\n", turns - draws + i, renderer.Counted().particles);
+            game.Turn(1.0f / 30);
+        }
         if (!renderer.Draw(view, 1280, 720, tones) || !window.device->ReadTexture(*renderer.Picture(), rgba))
             return std::printf("not drawn: %s\n", renderer.Error().c_str()), 1;
         const auto& c = renderer.Counted();
-        std::printf("%u components, %u parts, %u triangles, %u left out\n", c.components, c.parts, c.triangles, c.left_out);
+        std::printf("%u components, %u parts, %u triangles, %u particles, %u left out\n", c.components, c.parts, c.triangles, c.particles, c.left_out);
         std::set<uint32_t> colors;
         for (size_t i = 0; i < rgba.size(); i += 4)
             colors.insert(uint32_t(rgba[i]) << 16 | uint32_t(rgba[i + 1]) << 8 | rgba[i + 2]);

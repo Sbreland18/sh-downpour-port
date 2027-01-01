@@ -3,6 +3,7 @@
 
 #include "drawn_marks.h"
 #include "drawn_meshes.h"
+#include "drawn_particles.h"
 #include "falling_light.h"
 #include "finish.h"
 #include "fog.h"
@@ -32,6 +33,7 @@ namespace Native::Scene
         Rotator turn;
         float width_angle = 90; // degrees, from the left edge to the right one
         MaterialMoment now;
+        float times_as_far = 1; // that effects are, when they choose how much detail they have (Engine.PlayerController.LODDistanceFactor)
     };
 
     class SceneRenderer
@@ -48,7 +50,7 @@ namespace Native::Scene
 
         struct Count
         {
-            uint32_t components = 0, parts = 0, triangles = 0, left_out = 0;
+            uint32_t components = 0, parts = 0, triangles = 0, particles = 0, left_out = 0;
         };
         const Count& Counted() const { return m_count; }
 
@@ -90,6 +92,11 @@ namespace Native::Scene
             Mesh mesh;
             Lit light;
         };
+        struct Flock // the particles of one emitter
+        {
+            DrawnParticles drawn;
+            std::unique_ptr<Rhi::Buffer> corners, order; // as large as they have ever had to be
+        };
         struct Piece // to be drawn
         {
             ScriptObject* component = nullptr;
@@ -102,6 +109,9 @@ namespace Native::Scene
             bool behind = false; // its triangles from the other side
             const DrawnMark* mark = nullptr;
             float nearer = 0; // in the depth, which lets it win over what it lies on
+            const Flock* flock = nullptr; // in place of a mesh
+            int32_t later = 0; // than others that are seen through
+            const MeshParticle* one = nullptr; // the mesh is this particle
         };
 
         struct Shadow
@@ -127,6 +137,8 @@ namespace Native::Scene
         Stream Make(const void* data, size_t bytes, uint32_t stride, Rhi::Format format, const char* name);
         Stream Wide(const std::vector<std::array<uint8_t, 4>>& from, const char* name);
         bool IsSeen(ScriptObject& component);
+        bool IsInView(ScriptObject& component, const View& view);
+        void Remember(ScriptObject& component);
         const Mesh* MeshOf(ScriptObject& mesh, bool with_bones);
         void PutBones(const Piece& piece, const CompiledShader& shader, Constants& values);
         const Lit& LightOf(ScriptObject& component);
@@ -136,6 +148,7 @@ namespace Native::Scene
         std::vector<Shadow> Shadows(const std::vector<Piece>& solid, const View& view);
         bool DrawShadows(const std::vector<Shadow>& shadows, const View& view, const Matrix& view_projection);
         bool DrawFog(const View& view);
+        void Particles_(ScriptObject& effect, const View& view, std::deque<FallingLight>& falling, std::vector<Piece>& solid, std::vector<Piece>& clear);
         bool Piece_(const Piece& piece, const Added& added, const View& view, const Matrix& view_projection);
         void Trouble(const std::string& what);
 
@@ -165,6 +178,9 @@ namespace Native::Scene
         std::unique_ptr<Rhi::Texture> m_color, m_depth, m_between, m_picture;
         std::unique_ptr<Rhi::Texture> m_depth_seen, m_shadow, m_shadow_beside; // the depth to look at while its own is in use; the picture of a shadow, and what stands next to it as a target
         std::vector<std::unique_ptr<Rhi::Buffer>> m_shadow_boxes;
+        std::deque<Flock> m_flocks; // the first ones are in use
+        size_t m_flocks_used = 0;
+        std::deque<MeshParticle> m_mesh_particles;
         std::unique_ptr<Rhi::Buffer> m_box_order;
         ScreenStep m_put_shadow; // its pipeline: where the depth lies within a shadow's box
         std::unique_ptr<Rhi::Pipeline> m_darken;
@@ -175,6 +191,7 @@ namespace Native::Scene
         std::string m_error;
         Count m_count;
         Matrix m_from_eye, m_back; // from the world to the eye; from the screen to the world
+        Vector m_ahead, m_right, m_up; // the eye's directions
         std::array<Color, 3> m_of_level{};
     };
 }

@@ -98,6 +98,7 @@ namespace Native::Scene
         material.apart = Field<bool>(m, *material.base, u"TwoSidedSeparatePass") && lit != 1 && lit != 2;
         material.through = Field<bool>(m, *material.base, u"bDisableDepthTest");
         material.in_fog = Field<bool>(m, *material.base, u"bAllowFog") && !Field<bool>(m, *material.base, u"bUsedWithDecals"); // 824282D8
+        material.bends = Field<bool>(m, *material.base, u"bUsesDistortion") && !Field<bool>(m, *material.base, u"bUseOneLayerDistortion"); // 82428640
         if (!with_shaders)
             with_shaders = material.base;
         if (!with_shaders->stored || with_shaders->engine_data == 0)
@@ -164,6 +165,8 @@ namespace Native::Scene
         {
         case E::Constant: return e.value;
         case E::ColorParameter:
+            if (const auto given = std::ranges::find(now.given, Folded(e.name), [](const auto& one) { return one.first; }); given != now.given.end())
+                return given->second;
             if (const Color* const chosen = Chosen<Color>(m_machine, material.worn, u"VectorParameterValues", Folded(e.name)))
                 return *chosen;
             return e.value;

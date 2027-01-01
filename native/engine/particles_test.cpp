@@ -3,6 +3,7 @@
 
 #include "bone_meshes.h"
 #include "components.h"
+#include "drawn_particles.h"
 #include "effect_words.h"
 #include "particles.h"
 #include "sounds.h"
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <numbers>
 
 namespace
 {
@@ -117,8 +119,8 @@ namespace
         cls("ParticleLODLevel", root, "whole: Level PeakActiveParticles flag: bEnabled one: RequiredModule SpawnModule TypeDataModule EventGenerator things: Modules SpawnModules UpdateModules OrbitModules SpawningModules EventReceiverModules");
         const int32_t rule = cls("ParticleModule", root, "flag: bEnabled bSpawnModule bUpdateModule bFinalUpdateModule");
         const auto kind = [&](const char* name, const std::string& members) { cls(("ParticleModule" + std::string(name)).c_str(), rule, members); };
-        kind("Required", "one: Material byte: ScreenAlignment InterpolationMethod SortMode flag: bUseLocalSpace bKillOnDeactivate bKillOnCompleted bUseLegacyEmitterTime bDelayFirstLoopOnly bDurationRecalcEachLoop bEmitterDelayUseRange bEmitterDurationUseRange bDirectUV "
-                         "whole: EmitterLoops RandomImageChanges SubImages_Horizontal SubImages_Vertical real: EmitterDelay EmitterDelayLow EmitterDuration EmitterDurationLow RandomImageTime");
+        kind("Required", "one: Material byte: ScreenAlignment InterpolationMethod SortMode flag: bUseLocalSpace bKillOnDeactivate bKillOnCompleted bUseLegacyEmitterTime bDelayFirstLoopOnly bDurationRecalcEachLoop bEmitterDelayUseRange bEmitterDurationUseRange bDirectUV bScaleUV bUseMaxDrawCount byte: EmitterNormalsMode Vector: NormalsSphereCenter NormalsCylinderDirection "
+                         "whole: MaxDrawCount EmitterLoops RandomImageChanges SubImages_Horizontal SubImages_Vertical real: EmitterDelay EmitterDelayLow EmitterDuration EmitterDurationLow RandomImageTime");
         kind("Spawn", "RawFloat: Rate RateScale list-Burst: BurstList"), kind("Acceleration", "RawVector: Acceleration flag: bApplyOwnerScale bAlwaysInWorldSpace"), kind("AccelerationOverLifetime", "RawVector: AccelOverLife flag: bAlwaysInWorldSpace");
         kind("AttractorPoint", "RawVector: Position RawFloat: Range Strength flag: StrengthByDistance bAffectBaseVelocity bUseWorldSpacePosition"), kind("Color", "RawVector: StartColor RawFloat: StartAlpha"), kind("ColorByParameter", "name: ColorParam Colour: DefaultColor");
         kind("ColorOverLife", "RawVector: ColorOverLife RawFloat: AlphaOverLife"), kind("ColorScaleOverLife", "RawVector: ColorScaleOverLife RawFloat: AlphaScaleOverLife flag: bEmitterTime"), kind("KillBox", "RawVector: LowerLeftCorner UpperRightCorner flag: bAbsolute bKillInside");
@@ -126,9 +128,9 @@ namespace
         const std::string solid = "flag: Positive_X Positive_Y Positive_Z Negative_X Negative_Y Negative_Z SurfaceOnly Velocity RawFloat: VelocityScale StartRadius RawVector: StartLocation";
         kind("LocationPrimitiveSphere", solid), kind("LocationPrimitiveCylinder", solid + " flag: RadialVelocity RawFloat: StartHeight byte: HeightAxis"), kind("MeshMaterial", "things: MeshMaterials"), kind("MeshRotation", "RawVector: StartRotation flag: bInheritParent");
         kind("MeshRotationRate", "RawVector: StartRotationRate"), kind("MeshRotationRateMultiplyLife", "RawVector: LifeMultiplier"), kind("Orbit", "byte: ChainMode RawVector: OffsetAmount RotationAmount RotationRateAmount Options: OffsetOptions RotationOptions RotationRateOptions");
-        kind("OrientationAxisLock", ""), kind("ParameterDynamic", "list-Given: DynamicParams"), kind("Rotation", "RawFloat: StartRotation"), kind("RotationRate", "RawFloat: StartRotationRate"), kind("Size", "RawVector: StartSize");
+        kind("OrientationAxisLock", "byte: LockAxisFlags"), kind("ParameterDynamic", "list-Given: DynamicParams"), kind("Rotation", "RawFloat: StartRotation"), kind("RotationRate", "RawFloat: StartRotationRate"), kind("Size", "RawVector: StartSize");
         kind("SizeMultiplyLife", "RawVector: LifeMultiplier flag: MultiplyX MultiplyY MultiplyZ"), kind("SizeScaleByTime", "RawVector: SizeScaleByTime flag: bEnableX bEnableY bEnableZ"), kind("SubUV", "RawFloat: SubImageIndex");
-        kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur"), kind("TypeDataBeam2", ""), kind("Velocity", "RawVector: StartVelocity RawFloat: StartVelocityRadial flag: bInWorldSpace bApplyOwnerScale");
+        kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur bOverrideMaterial bCameraFacing byte: MeshAlignment AxisLockOption real: Pitch Roll Yaw"), kind("TypeDataBeam2", ""), kind("Velocity", "RawVector: StartVelocity RawFloat: StartVelocityRadial flag: bInWorldSpace bApplyOwnerScale");
         kind("VelocityInheritParent", "RawVector: Scale"), kind("VelocityOverLifetime", "RawVector: VelOverLife flag: Absolute bInWorldSpace bApplyOwnerScale"), kind("Unheard", "");
         With(m, build, words, "EmitterPool", actor, kPoolVariables,
             { Task{ "GetPooledComponent", "one: EmitterTemplate flag: bAutoActivate", "one: ReturnValue" }, Task{ "ReturnToPool", "one: PSC", "" }, Task{ "ClearPoolComponents", "", "" }, Task{ "OnParticleSystemFinished", "part: PSC", "" } });
@@ -2144,6 +2146,164 @@ namespace
             Expect(!s.yes(d, u"bAttached") && !s.yes(d, u"bAcceptsLights"), "as it was made");
         }
     }
+
+    // What an emitter gives to who draws it
+    void Drawn(Stage& s)
+    {
+        using namespace Scene;
+        const ParticleEye eye{ { -100, 0, 0 }, { 1, 0, 0 } };
+        ScriptObject &effect = s.component(), &owner = s.actor();
+        Matrix& place = Field<Matrix>(s.machine, effect, u"LocalToWorld");
+        place = {}, place.m[0][1] = 1, place.m[1][0] = -1, place.m[2][2] = place.m[3][3] = 1, place.m[3][0] = 10; // turned by a quarter
+        s.real(effect, u"Scale") = 2, s.at(effect, u"Scale3D") = { 1, 2, 3 }, s.in(effect, u"Owner") = &owner, s.real(owner, u"DrawScale") = 5;
+        {
+            ScriptObject &circle = s.rule(u"Orbit"), &rules = s.emitter({ &s.detail({ &circle }) }), &needs = s.needs(rules);
+            Emitter e = s.begun(rules, effect);
+            Expect(ReadDrawnParticles(s.machine, e, eye, true).corners.empty(), "nothing to see");
+            for (const float x : { 5.0f, 50.0f, 20.0f })
+            {
+                Particle p = s.particle(e);
+                p.place = { x, 0, 0 }, p.size = { 1, 2, 3 }, p.age = x / 100, p.colour = { x, 0, 0, 1 }, p.orbits[0].offset = { 1, 0, 0 }, p.orbits[0].before = { 0, 0, 7 };
+                e.particles.push_back(p);
+            }
+            const auto shown = [&](bool mixes = true) { return ReadDrawnParticles(s.machine, e, eye, mixes); };
+            const auto colors = [](const DrawnParticles& d) {
+                std::vector<float> all;
+                for (size_t i = 0; i < d.corners.size(); i += 4)
+                    all.push_back(d.corners[i].color[0]);
+                return all;
+            };
+            using Floats = std::vector<float>;
+            const DrawnParticles plain = shown();
+            Expect(colors(plain) == Floats{ 5, 50, 20 } && plain.order == std::vector<uint16_t>{ 0, 2, 3, 0, 1, 2, 4, 6, 7, 4, 5, 6, 8, 10, 11, 8, 9, 10 }, "as they are, two triangles each");
+            Expect(Near(plain.corners[0].size, { 10, 10, 90 }) && Near(plain.corners[0].place, { 5, 1, 0 }) && Near(plain.corners[0].old_place, { 0, 0, 7 }), "a square, where it circles");
+            Expect(plain.corners[2].on_picture == std::array<float, 8>{ 1, 1 } && plain.corners[3].on_picture == std::array<float, 8>{ 1, 0 }, "its corners on the picture");
+            Expect(Near(shown().corners[0].old_place, { 0, 1, 0 }) && shown().world.m[0][0] == 1, "where it circled before");
+            e.sort_mode = 1;
+            Expect(colors(shown()) == Floats{ 50, 20, 5 } && colors(shown(false)) == Floats{ 5, 50, 20 }, "the far ones first, where that matters");
+            e.sort_mode = 2;
+            Expect(colors(shown()) == Floats{ 50, 20, 5 }, "or by how far they are");
+            e.sort_mode = 3;
+            const bool old = colors(shown(false)) == Floats{ 50, 20, 5 };
+            e.sort_mode = 4;
+            Expect(old && colors(shown(false)) == Floats{ 5, 20, 50 }, "by age");
+            s.yes(needs, u"bUseMaxDrawCount") = true, s.whole(needs, u"MaxDrawCount") = -1;
+            const size_t all = shown().corners.size();
+            s.whole(needs, u"MaxDrawCount") = 2, s.yes(effect, u"AbsoluteScale") = true, s.byte(needs, u"ScreenAlignment") = ParticleStand::Rectangle, e.sort_mode = 0;
+            s.yes(needs, u"bUseLocalSpace") = true;
+            const DrawnParticles own = shown();
+            Expect(all == 12 && own.corners.size() == 8 && Near(own.corners[0].size, { 2, 8, 18 }) && own.world.m == place.m && Near(own.corners[0].place, { 6, 0, 0 }), "some of them, in their effect's space");
+            e.sort_mode = 1;
+            Expect(colors(shown()) == Floats{ 5, 50 }, "all equally far there");
+
+            // How they stand
+            e.sort_mode = 0;
+            s.byte(needs, u"EmitterNormalsMode") = 2, s.at(needs, u"NormalsSphereCenter") = { 1, 0, 0 }, s.at(needs, u"NormalsCylinderDirection") = { 0, 0, 2 };
+            ScriptObject& lock = s.rule(u"OrientationAxisLock");
+            s.byte(lock, u"LockAxisFlags") = 5, e.axis_lock = &lock;
+            const ParticleStand stand = shown().stand;
+            Expect(stand.lock == 5 && Near(stand.up, { 0, 0, 1 }) && Near(stand.right, { 0, 1, 0 }) && Near(stand.centre, { 10, 1, 0 }) && Near(stand.axis, { 0, 0, 2 }), "locked to an axis of their effect");
+
+            // Parts of pictures
+            e.has_images = e.has_parameters = true, s.whole(needs, u"SubImages_Horizontal") = 4, s.whole(needs, u"SubImages_Vertical") = 2;
+            e.particles.resize(1), e.particles[0].images = { 0, 1.75f, 1, 0.25f, 2, 0 }, e.particles[0].parameters = { 1, 2, 3, 4 };
+            const DrawnParticles parts = shown();
+            Expect(parts.parts_of_picture && parts.corners[2].on_picture == std::array<float, 8>{ 0.5f, 1, 0.75f, 0.5f, 0.25f, 0, 1, 1 } && parts.corners[2].parameters[3] == 4 && Near(parts.stand.centre, { 1, 0, 0 }), "two parts of a picture");
+            s.yes(needs, u"bDirectUV") = true;
+            Expect(s.refused([&] { shown(); }), "parts given in dots");
+            s.yes(*e.detail, u"bEnabled") = false;
+            Expect(shown().corners.empty(), "a level of detail that is switched off");
+        }
+        {
+            // All locks: up, and to the right
+            const Vector x{ 0, 1, 0 }, y{ -1, 0, 0 }, z{ 0, 0, 1 }, none{};
+            const auto against = [](const Vector& v) { return By(v, -1); };
+            const std::pair<Vector, Vector> all[] = { { z, y }, { z, against(x) }, { x, against(y) }, { z, against(y) }, { z, x }, { x, y }, { x, none }, { y, none }, { none, z } };
+            bool good = true;
+            for (uint8_t i = 1; i <= 9; i++)
+            {
+                ParticleStand stand;
+                stand.lock = i, LockParticles(stand, place, true);
+                good = Near(stand.up, all[i - 1].first) && Near(stand.right, all[i - 1].second) && good;
+            }
+            ParticleStand around;
+            around.lock = 9, LockParticles(around, place, false);
+            Matrix flat{};
+            ParticleStand nowhere;
+            nowhere.lock = 7, LockParticles(nowhere, flat, true);
+            Expect(good && Near(around.right, { 0, 0, -1 }) && Near(nowhere.up, {}), "all axes");
+        }
+        {
+            // Whole meshes, the last one first
+            ScriptObject &form = s.rule(u"TypeDataMesh"), &rules = s.emitter({ &s.detail({}) }), &needs = s.needs(rules);
+            Emitter e = s.begun(rules, effect);
+            Expect(ReadMeshParticles(s.machine, e, eye.place).empty(), "no meshes");
+            e.mesh = &form;
+            for (const float x : { 5.0f, 50.0f, 20.0f })
+            {
+                Particle p = s.particle(e);
+                p.place = { x, 0, 0 }, p.size = { 1, 1, 1 }, p.turned = float(std::numbers::pi) / 2, p.mesh_turned = { 0, 0, 90 }, p.age = x == 50 ? 1.0f : 0.5f, p.colour = { x, 0, 0, 1 }, p.parameters = { 1, 2, 3, 4 };
+                p.images = { 0, 0.25f, 0.5f, 0.75f, 0.5f, 0 }, p.orbits.resize(1), p.orbits[0].offset = { 0, 4, 0 };
+                e.particles.push_back(p);
+            }
+            s.byte(needs, u"ScreenAlignment") = ParticleStand::Square, s.yes(needs, u"bUseLocalSpace") = false, s.yes(effect, u"AbsoluteScale") = true;
+            e.mesh_turns = e.has_images = e.has_parameters = false;
+            const auto shown = [&] { return ReadMeshParticles(s.machine, e, eye.place); };
+            const auto row = [](const MeshParticle& p, size_t i, const Vector& v) { return std::fabs(p.place.m[i][0] - v.x) + std::fabs(p.place.m[i][1] - v.y) + std::fabs(p.place.m[i][2] - v.z) < 0.01f; };
+            const auto plain = shown();
+            Expect(plain.size() == 2 && plain[0].color[0] == 20 && plain[1].color[0] == 5 && row(plain[1], 3, { 5, 0, 0 }) && plain[0].part_size == Color{} && plain[0].parameters == Color{ 1, 1, 1, 1 }, "those that still live");
+            e.mesh_turns = e.has_images = e.has_parameters = true;
+            const auto turned = shown();
+            Expect(row(turned[1], 0, { 0, 2, 0 }) && row(turned[1], 1, { -4, 0, 0 }) && row(turned[1], 2, { 0, 0, 6 }) && turned[1].parameters[3] == 4, "turned by their own angles, as large as their effect");
+            Expect(turned[0].part == Color{ 0.25f, 0.5f, 0.75f, 0 } && turned[0].next_part == Color{ 0.5f, 0, 0, 0 } && turned[0].part_size == Color{ 1, 1, 0, 0 }, "a part of a picture");
+            s.yes(needs, u"bScaleUV") = true, s.whole(needs, u"SubImages_Horizontal") = 4, s.whole(needs, u"SubImages_Vertical") = 2, s.yes(needs, u"bUseLocalSpace") = true;
+            const auto own = shown();
+            Expect(row(own[1], 0, { -2, 0, 0 }) && row(own[1], 3, { 10, 5, 0 }) && own[0].part_size == Color{ 0.25f, 0.5f, 0, 0 }, "in their effect's space");
+            s.byte(needs, u"ScreenAlignment") = ParticleStand::FacingAxis;
+            const auto faces = ReadMeshParticles(s.machine, e, { 10, 105, 0 }), there = ReadMeshParticles(s.machine, e, { 10, 5, 0 });
+            Expect(row(faces[1], 0, { 0, 2, 0 }) && row(faces[1], 3, { 10, 5, 0 }) && std::fabs(std::fabs(faces[1].place.m[1][2]) - 4) < 0.01f, "their front to the eye, turned around that");
+            Expect(row(there[1], 0, { 2, 0, 0 }), "an eye in their middle");
+            s.byte(needs, u"ScreenAlignment") = ParticleStand::Square;
+            MeshParticleLook look;
+            look.scale = { 1, 1, 1 }, look.place = place, look.circles = 0, look.turns = true;
+            Expect(row(PlacesOfMeshes(e.particles, 1, look, {})[0], 3, { 1, 0, 0 }) && (look.own = true, row(PlacesOfMeshes(e.particles, 1, look, {})[0], 3, { 6, 5, 0 })), "where they circle");
+            s.byte(form, u"MeshAlignment") = 1;
+            const bool no_wind = !s.refused([&] { shown(); }) && (s.byte(needs, u"ScreenAlignment") = ParticleStand::FacingAxis, s.refused([&] { shown(); }));
+            s.byte(form, u"MeshAlignment") = 0, s.byte(form, u"AxisLockOption") = 2;
+            const bool no_lock = s.refused([&] { shown(); });
+            s.real(form, u"Yaw") = 3;
+            Expect(no_wind && no_lock && s.refused([&] { shown(); }), "what no effect of the game asks for");
+            s.yes(*e.detail, u"bEnabled") = false;
+            Expect(shown().empty(), "meshes of a level of detail that is switched off");
+        }
+        {
+            // What their shader is told
+            CompiledShader shader;
+            uint16_t at = 0;
+            for (const auto& [name, count] : std::initializer_list<std::pair<std::string_view, uint16_t>>{ { "CameraWorldPosition", 1 }, { "CameraRight", 1 }, { "CameraUp", 1 }, { "LocalToWorld", 4 }, { "AxisRotationVectors", 2 }, { "AxisRotationVectorSourceIndex", 1 },
+                     { "ParticleUpRightResultScalars", 1 }, { "NormalsType", 1 }, { "NormalsSphereCenter", 1 }, { "NormalsCylinderUnitDirection", 1 } })
+                shader.shape_places.push_back({ name, { at, uint16_t(count * 16), 0 } }), at = uint16_t(at + count * 16);
+            const auto told = [&](const ParticleStand& stand) {
+                Constants values;
+                FillParticles(shader, values, stand, place, { 1, 2, 3 }, { 0, 1, 0 }, { 0, 0, 1 });
+                return values.values;
+            };
+            ParticleStand stand;
+            const auto usual = told(stand);
+            Expect(Near(usual[0], Four{ 1, 2, 3, 0 }) && Near(usual[1], Four{ 0, 0, -1, 0 }) && Near(usual[2], Four{ 0, -1, 0, 0 }) && Near(usual[3], Four{ 0, 1, 0, 0 }) && Near(usual[10], Four{ 1, 0, 0, 0 }), "towards the eye");
+            stand.shape = ParticleStand::AlongTheWay;
+            Expect(Near(told(stand)[10], Four{ 0, 1, 0, 0 }), "along their way");
+            stand.lock = 1, stand.up = { 0, 0, 1 }, stand.right = { 1, 0, 0 };
+            const auto locked = told(stand);
+            Expect(Near(locked[1], Four{ 1, 0, 0, 0 }) && Near(locked[2], Four{ 0, 0, 1, 0 }) && Near(locked[10], Four{ 1, 0, 0, 0 }), "locked");
+            stand.lock = 7, stand.normals = 2, stand.centre = { 4, 5, 6 }, stand.axis = { 0, 2, 0 };
+            const auto upright = told(stand);
+            stand.lock = 9;
+            const auto other = told(stand);
+            Expect(Near(upright[7], Four{ 0, 0, 1, 1 }) && Near(upright[9], Four{}) && Near(upright[10], Four{ 0, 0, 1, 0 }) && Near(other[8], Four{ 1, 0, 0, -1 }) && Near(other[9], Four{ 1, 0, 0, 0 }), "around an axis");
+            Expect(upright[11][0] == 2 && Near(upright[12], Four{ 4, 5, 6, 0 }) && Near(upright[13], Four{ 0, 1, 0, 0 }), "light as on a tube");
+        }
+    }
 }
 
 int main()
@@ -2159,7 +2319,7 @@ int main()
             return 1;
         }
     }
-    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom } })
+    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn } })
     {
         std::printf("-- %s\n", name);
         try

@@ -12,6 +12,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace Native::Scene
@@ -21,6 +22,7 @@ namespace Native::Scene
     struct MaterialMoment // for values that change
     {
         float time = 0, real_time = 0; // seconds of the game, and of the clock
+        std::span<const std::pair<std::u16string_view, Color>> given{}; // what a particle says in place of the material, by names in small letters
     };
 
     // A material as it is worn by something: an Engine.Material or an Engine.MaterialInstance
@@ -36,6 +38,7 @@ namespace Native::Scene
         bool two_sided = false, apart = false; // the back and the front one after the other
         bool through = false;                  // it is seen through everything
         bool in_fog = false;                   // fog lies on it, if it is seen through
+        bool bends = false;                    // what is behind it looks bent
 
         struct Found
         {

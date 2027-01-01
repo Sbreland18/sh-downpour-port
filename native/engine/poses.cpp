@@ -182,6 +182,12 @@ namespace Native
         return { (cross.x + along * q.x) + left * v.x, (cross.y + along * q.y) + v.y * left, (cross.z + along * q.z) + v.z * left };
     }
 
+    Quaternion TurnAbout(const Vector& axis, float angle)
+    {
+        const float half = angle * 0.5f, sine = float(Sin(double(half)));
+        return { axis.x * sine, axis.y * sine, axis.z * sine, float(Cos(double(half))) };
+    }
+
     Quaternion TurnBetween(const Vector& a, const Vector& b)
     {
         const Vector axis{ MulSub(b.z, a.y, b.y * a.z), MulSub(b.x, a.z, a.x * b.z), MulSub(a.x, b.y, b.x * a.y) };

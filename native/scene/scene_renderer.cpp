@@ -264,6 +264,34 @@ namespace Native::Scene
         return !owner || !Field<bool>(m, *owner, u"bHidden") || Field<bool>(m, c, u"bIgnoreOwnerHidden");
     }
 
+    // 823A7010: whether the box around it reaches into what the eye sees
+    bool SceneRenderer::IsInView(ScriptObject& c, const View& view)
+    {
+        const Members bounds = Inside(m_machine, c, u"Bounds");
+        const Vector &middle = bounds.Get<Vector>(u"Origin"), &half = bounds.Get<Vector>(u"BoxExtent");
+        const Vector from{ middle.x - view.eye.x, middle.y - view.eye.y, middle.z - view.eye.z };
+        const float aside = std::tan(view.width_angle * std::numbers::pi_v<float> / 360), upwards = aside * float(m_color->Height()) / float(m_color->Width());
+        const auto outside = [&](const Vector& side, float slope) { // a plane through the eye that leans by so much from straight ahead
+            const Vector away{ side.x - m_ahead.x * slope, side.y - m_ahead.y * slope, side.z - m_ahead.z * slope };
+            return from.x * away.x + from.y * away.y + from.z * away.z > std::fabs(away.x) * half.x + std::fabs(away.y) * half.y + std::fabs(away.z) * half.z;
+        };
+        const Vector left{ -m_right.x, -m_right.y, -m_right.z }, below{ -m_up.x, -m_up.y, -m_up.z };
+        return !outside(m_right, aside) && !outside(left, aside) && !outside(m_up, upwards) && !outside(below, upwards);
+    }
+
+    // 82841780: when it was drawn, by which the engine knows what need not move
+    void SceneRenderer::Remember(ScriptObject& c)
+    {
+        ScriptMachine& m = m_machine;
+        const float now = Field<float>(m, *Steps::WorldInfo(m_state), u"TimeSeconds");
+        Field<float>(m, c, u"LastRenderTime") = now;
+        if (ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, c, u"Owner")))
+            Field<float>(m, *owner, u"LastRenderTime") = now;
+        if (const auto its = m_state.marks_on.find(&c); its != m_state.marks_on.end())
+            for (ScriptObject* const mark : its->second)
+                Field<float>(m, *mark, u"LastRenderTime") = now;
+    }
+
     const SceneRenderer::Loaded* SceneRenderer::PictureOf(ScriptObject* picture)
     {
         picture = m_machine.Use(picture);
@@ -378,13 +406,19 @@ namespace Native::Scene
     {
         ScriptMachine& m = m_machine;
         const Material& material = *piece.material;
-        const Level& level = piece.mesh->levels[0];
-        const DrawnPart& part = level.data.parts[piece.part];
+        static const Level kNoLevel;
+        static const DrawnPart kNoPart;
+        const Flock* const flock = piece.flock;
+        const Level& level = flock ? kNoLevel : piece.mesh->levels[0];
+        const DrawnPart& part = flock ? kNoPart : level.data.parts[piece.part];
         const StoredLight* const light = !piece.light->levels.empty() && !(piece.mark && Unlit(m, material)) ? &piece.light->levels[0].light : nullptr;
         const StoredLight::Kind kind = light ? light->kind : StoredLight::None;
         const std::string policy = kind == StoredLight::Pictures ? "FDirectionalLightMapTexturePolicy" : kind == StoredLight::OnCorners ? "FDirectionalVertexLightMapPolicy" : "FNoLightMapPolicy";
         std::string corner_kind = "TBasePassVertexShader" + policy + "FNoDensityPolicy", pixel_kind = "TBasePassPixelShader" + policy + "NoSkyLight";
-        const char* const shape = piece.mark ? "FLocalDecalVertexFactory" : piece.mesh->to_bones.empty() ? "FLocalVertexFactory" : "FGPUSkinVertexFactory";
+        const bool with_bones = !flock && !piece.mesh->to_bones.empty();
+        const char* shape = piece.mark ? "FLocalDecalVertexFactory" : with_bones ? "FGPUSkinVertexFactory" : "FLocalVertexFactory";
+        if (flock)
+            shape = flock->drawn.parts_of_picture ? "FParticleSubUVVertexFactory" : "FParticleVertexFactory";
         const FallingLight* const falls = kind == StoredLight::None && !added && !Unlit(m, material) ? piece.falls : nullptr;
         if (added)
         {
@@ -398,7 +432,12 @@ namespace Native::Scene
             const std::string its = falls->directional ? "FDirectionalLightLightMapPolicy" : "FNoLightMapPolicy";
             corner_kind = "TBasePassVertexShader" + its + "FNoDensityPolicy", pixel_kind = "TBasePassPixelShader" + its + (falls->sky ? "SkyLight" : "NoSkyLight");
         }
-        const Material::Found corners = material.Find(corner_kind, shape);
+        Material::Found corners = material.Find(corner_kind, shape);
+        if (!corners.shader && flock) // materials that take values from particles have only these
+        {
+            shape = flock->drawn.parts_of_picture ? "FParticleSubUVDynamicParameterVertexFactory" : "FParticleDynamicParameterVertexFactory";
+            corners = material.Find(corner_kind, shape);
+        }
         Material::Found pixels = material.Find(pixel_kind, shape);
         if (!pixels.shader)
             pixels = material.Find(pixel_kind, {});
@@ -415,13 +454,40 @@ namespace Native::Scene
         }
 
         // What each input reads
-        std::vector<const Stream*> streams;
+        struct Source
+        {
+            Rhi::Buffer* buffer;
+            uint32_t stride;
+        };
+        std::vector<Source> streams;
         std::vector<Rhi::VertexElement> elements;
         uint32_t formats = 0;
         for (const ShaderPair::Input& input : pair.inputs)
         {
             const Stream* from = &m_nothing;
             uint32_t offset = 0;
+            if (flock) // 828996C8, 828999B0
+            {
+                Rhi::Format format = Rhi::Format::R32G32B32_FLOAT;
+                switch (input.what)
+                {
+                case CornerValue::Place: offset = offsetof(ParticleCorner, place); break;
+                case CornerValue::Normal: offset = offsetof(ParticleCorner, old_place); break;
+                case CornerValue::Tangent: offset = offsetof(ParticleCorner, size); break;
+                case CornerValue::BlendWeight: offset = offsetof(ParticleCorner, turned), format = Rhi::Format::R32_FLOAT; break;
+                case CornerValue::Texture:
+                {
+                    constexpr uint32_t kPlaces[] = { offsetof(ParticleCorner, on_picture), offsetof(ParticleCorner, color), offsetof(ParticleCorner, on_picture) + 16, offsetof(ParticleCorner, parameters) };
+                    offset = kPlaces[std::min<size_t>(input.which, 3)], format = Rhi::Format::R32G32B32A32_FLOAT;
+                    break;
+                }
+                default: Trouble("a particle's value " + std::to_string(int(input.what)) + " is not known"); break;
+                }
+                elements.push_back({ input.semantic, format, uint32_t(streams.size()), offset });
+                formats = formats * 31 + uint32_t(format) * 64 + offset;
+                streams.push_back({ flock->corners.get(), sizeof(ParticleCorner) });
+                continue;
+            }
             switch (input.what)
             {
             case CornerValue::Place: from = &level.places; break;
@@ -445,7 +511,7 @@ namespace Native::Scene
             }
             elements.push_back({ input.semantic, from->format, uint32_t(streams.size()), offset });
             formats = formats * 31 + uint32_t(from->format) * 64 + offset;
-            streams.push_back(from);
+            streams.push_back({ from->buffer.get(), from->stride });
         }
         const bool turned = Field<float>(m, *piece.component, u"LocalToWorldDeterminant") < 0;
         const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend), uint8_t(material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1), uint8_t(added.shadow ? 2 : added ? 1 : 0) };
@@ -480,12 +546,23 @@ namespace Native::Scene
             }
         }
 
-        Matrix world = Field<Matrix>(m, *piece.component, u"LocalToWorld");
+        Matrix world = piece.one ? piece.one->place : Field<Matrix>(m, *piece.component, u"LocalToWorld");
         Matrix inverse = world.Inverse();
         if (added.shadow) // everything is seen from the lamp
             world.m[3][0] -= added.shadow->space.from.x, world.m[3][1] -= added.shadow->space.from.y, world.m[3][2] -= added.shadow->space.from.z;
-        if (!piece.mesh->to_bones.empty())
+        if (with_bones)
             inverse.m[0][3] = turned ? -1.0f : 1.0f; // 823F1E70
+        MaterialMoment now = view.now;
+        std::array<std::pair<std::u16string_view, Color>, 5> given; // 828DC830
+        if (piece.one)
+        {
+            given = { { { u"meshemittervertexcolor", piece.one->color },
+                        { u"textureoffsetparameter", piece.one->part },
+                        { u"textureoffset1parameter", piece.one->next_part },
+                        { u"texturescaleparameter", piece.one->part_size },
+                        { u"meshemitterdynamicparameter", piece.one->parameters } } };
+            now.given = given;
+        }
         Constants corner_values, pixel_values;
         const auto fixed = [](Constants& to, const ShaderCode& code) {
             for (const ShaderCode::Fixed& one : code.fixed)
@@ -503,8 +580,10 @@ namespace Native::Scene
         corner_values.Put(c.FindForShape("LocalToWorld"), &world, sizeof(world));
         corner_values.Put(c.FindForShape("WorldToLocal"), &inverse, sizeof(inverse));
         corner_values.Put(c.FindForShape("LocalToWorldRotDeterminantFlip"), sign, sizeof(sign));
-        if (!piece.mesh->to_bones.empty())
+        if (with_bones)
             PutBones(piece, c, corner_values);
+        if (flock)
+            FillParticles(c, corner_values, flock->drawn.stand, flock->drawn.world, view.eye, m_right, m_up);
         if (piece.mark) // 823FD0F8
         {
             const DrawnMark& mark = *piece.mark;
@@ -558,7 +637,7 @@ namespace Native::Scene
                 values->Put(shader->Find(std::array{ "GlobalShaderParameter_1", "GlobalShaderParameter_2", "GlobalShaderParameter_3" }[i]), &m_of_level[i], sizeof(Color));
         }
         corner_values.Put(c.Find("ObjectOrientation"), upwards, 12);
-        m_materials.Fill(corners, material, view.now, corner_values.values);
+        m_materials.Fill(corners, material, now, corner_values.values);
 
         pixel_values.values[kPixelColorScale] = { 1, 1, 1, 1 };
         pixel_values.values[kPixelScreenPlace] = { 0.5f, -0.5f, 0.5f, 0.5f };
@@ -593,7 +672,7 @@ namespace Native::Scene
         pixel_values.Put(p.Find("BackBufferResolution"), size, sizeof(size));
         pixel_values.Put(p.Find("AmbientColorAndSkyFactor"), no_light, sizeof(no_light));
         pixel_values.Put(p.Find("ViewProjectionMatrix"), &view_projection, sizeof(view_projection));
-        m_materials.Fill(pixels, material, view.now, pixel_values.values);
+        m_materials.Fill(pixels, material, now, pixel_values.values);
 
         Shared shared;
         for (uint32_t i = 0; i < 16; i++)
@@ -623,11 +702,115 @@ namespace Native::Scene
         m_device.SetConstants(Rhi::ConstantBlock::Pixel, pixel_values.values.data(), sizeof(pixel_values.values));
         m_device.SetConstants(Rhi::ConstantBlock::Shared, &shared, sizeof(shared));
         for (uint32_t i = 0; i < streams.size(); i++)
-            m_device.SetVertexBuffer(i, *streams[i]->buffer, 0, streams[i]->buffer->Size(), streams[i]->stride);
-        m_device.SetIndexBuffer(*level.order, part.first * 2, part.triangles * 6, false);
-        m_device.DrawIndexed(part.triangles * 3);
-        m_count.parts++, m_count.triangles += part.triangles;
+            m_device.SetVertexBuffer(i, *streams[i].buffer, 0, streams[i].buffer->Size(), streams[i].stride);
+        const uint32_t triangles = flock ? uint32_t(flock->drawn.order.size() / 3) : part.triangles;
+        m_device.SetIndexBuffer(flock ? *flock->order : *level.order, part.first * 2, triangles * 6, false);
+        m_device.DrawIndexed(triangles * 3);
+        m_count.parts++, m_count.triangles += triangles;
         return true;
+    }
+
+    // 828C6D10, 828C8020
+    void SceneRenderer::Particles_(ScriptObject& effect, const View& view, std::deque<FallingLight>& falling, std::vector<Piece>& solid, std::vector<Piece>& clear)
+    {
+        ScriptMachine& m = m_machine;
+        if (!m_state.particles || !Field<bool>(m, effect, u"bIsActive"))
+            return;
+        const auto its = m_state.particles->emitters.find(&effect);
+        if (its == m_state.particles->emitters.end())
+            return;
+        const Matrix& place = Field<Matrix>(m, effect, u"LocalToWorld");
+        m_state.particles->seen_from[&effect] = std::hypot(place.m[3][0] - view.eye.x, place.m[3][1] - view.eye.y, place.m[3][2] - view.eye.z) * view.times_as_far; // 828DA278
+        const Vector& middle = Inside(m, effect, u"Bounds").Get<Vector>(u"Origin");
+        const float distance = std::hypot(middle.x - view.eye.x, middle.y - view.eye.y, middle.z - view.eye.z);
+        const FallingLight* falls = nullptr;
+        m_count.components++;
+        for (const std::unique_ptr<Emitter>& emitter : its->second)
+        {
+            if (!emitter || emitter->particles.empty())
+                continue;
+            const auto its_light = [&] { return falls ? falls : falls = &falling.emplace_back(m_falling.On(effect, false)); };
+            const int32_t later = Field<int32_t>(m, effect, u"TranslucencySortPriority");
+            if (emitter->mesh) // 828C8C90
+            {
+                ScriptObject* const form = m.Use(Field<ScriptObject*>(m, *emitter->mesh, u"Mesh"));
+                const Mesh* const mesh = form ? MeshOf(*form, false) : nullptr;
+                if (!mesh || mesh->levels.empty())
+                    continue;
+                std::vector<MeshParticle> all;
+                try
+                {
+                    all = ReadMeshParticles(m, *emitter, view.eye);
+                }
+                catch (const std::runtime_error& e)
+                {
+                    Trouble(PlainText(effect.path) + ": " + e.what());
+                }
+                m_count.particles += uint32_t(all.size());
+                const std::vector<DrawnPart>& parts = mesh->levels[0].data.parts;
+                for (const MeshParticle& its_place : all)
+                {
+                    const MeshParticle& one = m_mesh_particles.emplace_back(its_place);
+                    for (size_t i = 0; i < parts.size(); i++)
+                    {
+                        if (parts[i].triangles == 0)
+                            continue;
+                        // 8286E890
+                        ScriptObject* worn = i < emitter->mesh_materials.size() ? emitter->mesh_materials[i] : nullptr;
+                        if (!worn && Field<bool>(m, *emitter->mesh, u"bOverrideMaterial"))
+                            worn = emitter->material;
+                        const Material& material = m_materials.Of(worn ? worn : parts[i].material);
+                        for (const bool behind : { true, false })
+                        {
+                            if (behind && !(material.two_sided && material.apart))
+                                continue;
+                            Piece piece{ &effect, mesh, &m_unlit, its_light(), i, &material, distance, behind };
+                            piece.one = &one, piece.later = later;
+                            (material.blend <= Material::Masked ? solid : clear).push_back(piece);
+                        }
+                    }
+                }
+                continue;
+            }
+            if (emitter->detail && Field<ScriptObject*>(m, *emitter->detail, u"TypeDataModule"))
+            {
+                Trouble(PlainText(effect.path) + ": particles that are beams or trails");
+                continue;
+            }
+            const Material& material = m_materials.Of(emitter->material);
+            DrawnParticles drawn;
+            try
+            {
+                drawn = ReadDrawnParticles(m, *emitter, { view.eye, m_ahead }, material.blend == Material::Translucent || material.blend == Material::AlphaComposite || material.bends);
+            }
+            catch (const std::runtime_error& e)
+            {
+                Trouble(PlainText(effect.path) + ": " + e.what());
+            }
+            if (drawn.order.empty())
+                continue;
+            if (m_flocks_used == m_flocks.size())
+                m_flocks.emplace_back();
+            Flock& flock = m_flocks[m_flocks_used++];
+            flock.drawn = std::move(drawn);
+            m_count.particles += uint32_t(flock.drawn.corners.size() / 4);
+            const auto send = [&](std::unique_ptr<Rhi::Buffer>& to, const void* data, size_t bytes, const char* name) {
+                if (!to || to->Size() < bytes)
+                    to = m_device.CreateBuffer(uint32_t(bytes * 2), name);
+                if (to)
+                    m_device.UploadBuffer(*to, 0, data, uint32_t(bytes));
+                return to != nullptr;
+            };
+            if (!send(flock.corners, flock.drawn.corners.data(), flock.drawn.corners.size() * sizeof(ParticleCorner), "Particles") ||
+                !send(flock.order, flock.drawn.order.data(), flock.drawn.order.size() * 2, "Triangles of particles"))
+            {
+                Trouble("no memory for particles");
+                continue;
+            }
+            Piece piece{ &effect, nullptr, &m_unlit, its_light(), 0, &material, distance };
+            piece.flock = &flock, piece.later = later;
+            (material.blend <= Material::Masked ? solid : clear).push_back(piece);
+        }
     }
 
     // 82822070, 82824548, 8285C140: things that stand in a light environment, each with all that throws its shadow together with it. Only their environment's
@@ -641,7 +824,7 @@ namespace Native::Scene
         for (const Piece& piece : solid)
         {
             ScriptObject& c = *piece.component;
-            if (piece.behind || !Field<bool>(m, c, u"CastShadow"))
+            if (piece.behind || piece.flock || piece.one || !Field<bool>(m, c, u"CastShadow"))
                 continue;
             ScriptObject* const parent = m.Use(Field<ScriptObject*>(m, c, u"ShadowParent"));
             ScriptObject* const thing = parent ? parent : &c;
@@ -879,6 +1062,10 @@ namespace Native::Scene
         m_count = {};
         const auto [from_eye, view_projection] = Look(view, float(width), float(height));
         m_from_eye = from_eye, m_back = view_projection.Inverse();
+        const Matrix axes = Matrix::FromRotationAndOrigin(view.turn, {});
+        for (const auto& [to, axis] : { std::pair(&m_ahead, 0), std::pair(&m_right, 1), std::pair(&m_up, 2) })
+            *to = { axes.m[axis][0], axes.m[axis][1], axes.m[axis][2] };
+        m_flocks_used = 0, m_mesh_particles.clear();
         m_falling.Begin();
         m_fog = FogOf(m, view.eye);
         std::deque<FallingLight> falling;
@@ -890,6 +1077,12 @@ namespace Native::Scene
                 for (int32_t i = 0; i < all.count && i < 3; i++)
                     m_of_level[size_t(i)] = InList(m, c, u"GlobalParameterValues", all, i).Get<Color>(u"Data");
             }
+            if (Is(m, c, u"Engine.ParticleSystemComponent"))
+            {
+                if (IsSeen(c) && IsInView(c, view))
+                    Remember(c), Particles_(c, view, falling, solid, clear);
+                return;
+            }
             const bool with_bones = Is(m, c, u"Engine.SkeletalMeshComponent");
             if ((!with_bones && !Is(m, c, u"Engine.StaticMeshComponent")) || (with_bones && Field<int32_t>(m, c, u"bHideSkin")) || !IsSeen(c))
                 return;
@@ -898,6 +1091,8 @@ namespace Native::Scene
             if (!mesh || mesh->levels.empty())
                 return;
             m_count.components++;
+            if (IsInView(c, view))
+                Remember(c);
             const Lit& light = with_bones ? m_unlit : LightOf(c);
             const FallingLight& falls = falling.emplace_back(m_falling.On(c, !light.levels.empty() && light.levels[0].light.kind != StoredLight::None));
             const ScriptArray& own = Field<ScriptArray>(m, c, u"Materials");
@@ -913,7 +1108,11 @@ namespace Native::Scene
                 for (const bool behind : { true, false })
                 {
                     if (!behind || (material.two_sided && material.apart))
-                        (material.blend <= Material::Masked ? solid : clear).push_back({ &c, mesh, &light, &falls, i, &material, distance, behind });
+                    {
+                        Piece piece{ &c, mesh, &light, &falls, i, &material, distance, behind };
+                        piece.later = Field<int32_t>(m, c, u"TranslucencySortPriority");
+                        (material.blend <= Material::Masked ? solid : clear).push_back(piece);
+                    }
                 }
             }
         };
@@ -928,7 +1127,7 @@ namespace Native::Scene
         }
         for (ScriptObject* const c : there) // this can bring new objects, which is why the list is made first
             look(*c);
-        std::ranges::stable_sort(clear, std::greater{}, &Piece::distance);
+        std::ranges::stable_sort(clear, [](const Piece& a, const Piece& b) { return a.later != b.later ? a.later < b.later : a.distance > b.distance; });
 
         m_device.PushMarker("Scene");
         const float black[4] = {};
@@ -973,8 +1172,7 @@ namespace Native::Scene
         draw(clear);
         m_device.PopMarker();
 
-        const Matrix axes = Matrix::FromRotationAndOrigin(view.turn, {});
-        const Seen seen{ m_depth.get(), kDepthRange, view.eye, { axes.m[0][0], axes.m[0][1], axes.m[0][2] } };
+        const Seen seen{ m_depth.get(), kDepthRange, view.eye, m_ahead };
         return DrawFinish(m_device, m_steps, *m_color, seen, *m_between, *m_picture, finish ? *finish : FinishOf(m, [this](const std::string& what) { Trouble(what); }), m_error);
     }
 }

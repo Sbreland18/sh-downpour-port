@@ -117,6 +117,20 @@ namespace
         Expect(high.r > 0.1f && low.r < high.r, "halves of it");
     }
 
+    void Together()
+    {
+        Box box{ { 0, 0, 0 }, { 1, 2, 2 } };
+        float radius = 3;
+        Widen(box, radius, { { 10, 0, 0 }, { 1, 1, 1 } }, 1.5f);
+        const bool apart = box.centre == Vector{ 5, 0, 0 } && box.extent == Vector{ 6, 2, 2 } && Near(radius, std::sqrt(44.0f));
+        Widen(box, radius, { { 5, 0, 0 }, { 1, 1, 1 } }, 1);
+        Expect(apart && box.extent == Vector{ 6, 2, 2 } && Near(radius, std::sqrt(44.0f)), "a box around two");
+        Box small{ { 0, 0, 0 }, { 2, 2, 2 } };
+        float its = 2;
+        Widen(small, its, { { 0, 0, 0 }, { 1, 1, 1 } }, 1);
+        Expect(its == 2, "a ball that is smaller than the corners of its box");
+    }
+
     void InTheWorld(ScriptProgram& program)
     {
         ObjectWorld world(program);
@@ -424,7 +438,7 @@ int main()
     }
     try
     {
-        OfWaves();
+        OfWaves(), Together();
         InTheWorld(program);
     }
     catch (const std::exception& e)

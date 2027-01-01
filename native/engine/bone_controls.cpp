@@ -82,12 +82,6 @@ namespace Native
             return { one(0), one(1), one(2) };
         }
 
-        // 82355BB8
-        Quaternion TurnAbout(const Vector& axis, float angle)
-        {
-            const float half = angle * 0.5f, sine = float(Sin(double(half)));
-            return { axis.x * sine, axis.y * sine, axis.z * sine, float(Cos(double(half))) };
-        }
         // 82A89B50
         float AngleBetween(const Vector& from, const Vector& to, Vector& axis)
         {

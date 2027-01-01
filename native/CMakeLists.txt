@@ -68,7 +68,7 @@ add_library(DownpourNative STATIC
     package/package.cpp
     package/pictures.cpp package/shader_code.cpp package/shader_files.cpp package/shader_parameters.cpp
     package/settings_files.cpp
-    scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/thrown_shadow.cpp
+    scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/thrown_shadow.cpp
     script/definitions.cpp
     script/machine.cpp
     script/object_functions.cpp

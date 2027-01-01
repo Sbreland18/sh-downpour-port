@@ -114,11 +114,12 @@ namespace
             works = false;
             StartEngine(machine, state);
             Expect(!In(*state.engine, u"OnlineSubsystem"), "a platform that does not work");
-            works = true, parts.clear();
+            works = true, parts.clear(), Whole(usual, u"MaxParticleVertexMemory") = 131972;
             StartEngine(machine, state);
             ScriptObject &begun = *state.engine, &platform = *In(begun, u"OnlineSubsystem");
             Expect(IsA(&begun, u"SHGame.SHGameEngine") && state.playing && state.text_manager && state.surfaces && state.animations && state.saves && state.presence, "all that lasts as long as the game");
             Expect(IsA(In(begun, u"SubsystemManager"), u"Engine.SubsystemManager") && In(begun, u"ConsoleClass") == Class(u"Engine.Console") && !In(begun, u"DefaultMaterial"), "what the settings name");
+            Expect(Whole(begun, u"MaxParticleSpriteCount") == 515 && Whole(begun, u"MaxParticleSubUVCount") == 374, "how many particles there may be");
             Expect(IsA(&platform, u"OnlineSubsystemLive.OnlineSubsystemLive") && parts.size() == 9 && parts.front() == u"SetPlayerInterface" && parts.back() == u"SetPartyChatInterface", "a platform with its parts");
             Expect(window && In(begun, u"GameViewport") == window && IsA(window, u"OurGameFramework.OurGameViewportClient"), "a window");
             opens = false;

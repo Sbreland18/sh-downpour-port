@@ -51,7 +51,14 @@ namespace
         words.Structure("Point", "real: InVal Vector: OutVal ArriveTangent LeaveTangent byte: InterpMode"), words.Structure("Curve", "list-Point: Points byte: InterpMethod"), cls("InterpTrackSound", track, "Curve: VectorTrack");
         words.Structure("Played", "real: AnimPlayRate"), cls("InterpTrackAnimControl", track, "list-Played: AnimSeqs things: AnimSets");
         words.Structure("Meant", "one: TargetMaterial things: AffectedMaterialRefs"), cls("InterpTrackFloatMaterialParam", track, "one: Material list-Meant: Materials");
-        cls("LensFlare", root, "byte: SourceDPG"), cls("ParticleSystemComponent", root, "flag: bIsViewRelevanceDirty"), cls("FogVolumeDensityInfo", actor, "one: AutomaticMeshComponent");
+        cls("LensFlare", root, "byte: SourceDPG"), cls("ParticleSystemComponent", root, "flag: bIsViewRelevanceDirty");
+        words.Structure("Space", "byte: IsValid"), words.Structure("Lit", "flag: bLit"), cls("ParticleSystem", root, "flag: bHasPhysics things: Emitters list-Lit: LODSettings reals: LODDistances Space: FixedRelativeBoundingBox");
+        cls("ParticleSpriteEmitter", cls("ParticleEmitter", root, "flag: ConvertedModules bCookedOut things: LODLevels"), "");
+        cls("ParticleLODLevel", root, "flag: bEnabled one: RequiredModule SpawnModule TypeDataModule EventGenerator things: Modules SpawningModules SpawnModules UpdateModules OrbitModules EventReceiverModules");
+        const int32_t rule = cls("ParticleModule", root, "flag: bEnabled bSpawnModule bUpdateModule bFinalUpdateModule");
+        cls("ParticleModuleRequired", rule, "one: Material whole: SubImages_Horizontal SubImages_Vertical"), cls("ParticleModuleSpawnPerUnit", cls("ParticleModuleSpawnBase", rule, ""), ""), cls("ParticleModuleOrbit", rule, "");
+        cls("ParticleModuleEventGenerator", rule, ""), cls("ParticleModuleEventReceiverSpawn", cls("ParticleModuleEventReceiverBase", rule, ""), ""), cls("ParticleModuleCollision", rule, "flag: bApplyPhysics");
+        cls("StaticMesh", root, ""), cls("ParticleModuleTypeDataMesh", cls("ParticleModuleTypeDataBase", rule, ""), "one: Mesh flag: bOverrideMaterial"), cls("FogVolumeDensityInfo", actor, "one: AutomaticMeshComponent");
         cls("InterpGroup", root, "things: InterpTracks GroupAnimSets");
         cls("DynamicLightEnvironmentComponent", root, "whole: NumVolumeVisibilitySamples"), cls("SkelControlBase", root, "flag: bEnableEaseInOut byte: BlendType");
         cls("Light", actor, "one: LightComponent"), cls("UberPostProcessEffect", root, "byte: SceneDPG real: SceneDesaturation");
@@ -89,7 +96,7 @@ namespace
         ScriptProgram& program;
         ObjectWorld world{ program };
         ScriptMachine machine{ program, world };
-        EngineState state;
+        EngineState state{};
         int made = 0;
 
         auto make(const std::u16string& cls) -> ScriptObject&
@@ -280,7 +287,45 @@ namespace
             Expect(whole(loaded(wears), u"m_Version") == 1 && extent(0) == 1 && extent(1) == 5 && extent(2) == 1000, "how a weapon wears off");
         }
 
-        void Run() { Actors(), Ground(), Effects(), Films(), Lamps(), Steps(); }
+        void Particles()
+        {
+            const auto rule = [&](const char16_t* kind, bool at_start, bool in_time) -> ScriptObject& {
+                ScriptObject& r = make(u"ParticleModule" + std::u16string(kind));
+                return yes(r, u"bSpawnModule") = at_start, yes(r, u"bUpdateModule") = in_time, r;
+            };
+            ScriptObject &emitter = make(u"ParticleSpriteEmitter"), &level = make(u"ParticleLODLevel"), &needs = rule(u"Required", false, false), &spawn = rule(u"", false, false);
+            ScriptObject &first = rule(u"", true, false), &both = rule(u"Orbit", true, true), &last = rule(u"", false, false), &more = rule(u"SpawnPerUnit", false, false), &tells = rule(u"EventGenerator", true, false);
+            ScriptObject &hears = rule(u"EventReceiverSpawn", false, false), &kind = rule(u"TypeDataMesh", false, false), &hits = rule(u"Collision", false, false);
+            yes(last, u"bFinalUpdateModule") = true, yes(hits, u"bApplyPhysics") = true;
+            in(level, u"Outer") = &emitter, in(level, u"RequiredModule") = &needs, in(level, u"SpawnModule") = &spawn, yes(level, u"bEnabled") = true;
+            for (ScriptObject* o : { &first, static_cast<ScriptObject*>(nullptr), &both, &last, &more, &tells, &hears, &kind, &hits })
+                put(level, u"Modules", o);
+            put(level, u"SpawnModules", &last), put(emitter, u"LODLevels", &level), put(emitter, u"LODLevels", static_cast<ScriptObject*>(nullptr));
+            loaded(emitter);
+            Expect(things(level, u"SpawnModules") == All{ &first, &both, &tells } && things(level, u"UpdateModules") == All{ &both, &last } && things(level, u"OrbitModules") == All{ &both }, "what the rules of particles are for");
+            Expect(things(level, u"SpawningModules") == All{ &more } && things(level, u"EventReceiverModules") == All{ &hears } && in(level, u"EventGenerator") == &tells && in(level, u"TypeDataModule") == &kind, "rules of their own kind");
+            Expect(things(level, u"Modules") == All{ &tells, &first, &both, &last, &more, &hears, &hits } && yes(emitter, u"ConvertedModules"), "who tells comes first, and nothing is there in vain");
+
+            ScriptObject &mesh = make(u"StaticMesh"), &look = make(u"Object");
+            in(kind, u"Mesh") = &mesh;
+            bool refused = false;
+            try { loaded(emitter); } catch (const NotWritten&) { refused = true; }
+            state.meshes[&mesh].parts.resize(1), state.meshes[&mesh].parts[0].material = &look;
+            loaded(emitter);
+            Expect(refused && in(needs, u"Material") == &look, "particles that are meshes look like them");
+
+            ScriptObject &system = make(u"ParticleSystem"), &empty = make(u"ParticleSystem"), &old = make(u"ParticleEmitter"), &before = make(u"ParticleLODLevel");
+            put(system, u"Emitters", &emitter), loaded(system), loaded(empty);
+            const ScriptArray& away = list(system, u"LODDistances");
+            Expect(away.count == 2 && reinterpret_cast<float*>(away.data)[1] == 2500 && list(system, u"LODSettings").count == 2 && list(empty, u"LODSettings").count == 1 && yes(system, u"bHasPhysics"), "how far away an effect is simpler");
+            put(old, u"LODLevels", &before), refused = false;
+            try { loaded(old); } catch (const NotWritten&) { refused = true; }
+            Expect(refused, "particles of an old editor");
+            yes(needs, u"bEnabled") = false, loaded(level), whole(needs, u"SubImages_Horizontal") = 0, whole(needs, u"SubImages_Vertical") = 3, loaded(needs);
+            Expect(yes(needs, u"bEnabled") && whole(needs, u"SubImages_Horizontal") == 1 && whole(needs, u"SubImages_Vertical") == 3, "at least one part of a picture");
+        }
+
+        void Run() { Actors(), Ground(), Particles(), Effects(), Films(), Lamps(), Steps(); }
     };
 }
 

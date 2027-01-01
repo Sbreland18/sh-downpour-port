@@ -172,6 +172,10 @@ namespace Native
         const std::u16string* const kind = Setting(m, u"Engine.Engine", u"GameEngine");
         state.engine = &Make(m, kind ? *kind : std::u16string(u"SHGame.SHGameEngine"), state.transient);
         ScriptObject& engine = *state.engine;
+        // 829FFD68: how many particles fit into the memory for their corners, four of 64 bytes each or four of 88 with two images
+        const auto memory = uint32_t(Field<int32_t>(m, engine, u"MaxParticleVertexMemory"));
+        Field<int32_t>(m, engine, u"MaxParticleSpriteCount") = int32_t(memory / 256);
+        Field<int32_t>(m, engine, u"MaxParticleSubUVCount") = int32_t(memory / 352);
         state.playing = true;
 
         MakeTexts(m, state);

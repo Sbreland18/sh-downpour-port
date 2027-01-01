@@ -6,7 +6,7 @@
             // What only a renderer or a mixer has a use for: the native game reads these files in other places
             static constexpr const char16_t* kElsewhere[] = { u"Engine.Surface", u"Engine.StaticMesh", u"Engine.SkeletalMesh", u"Engine.SoundNode", u"Engine.Font", u"Engine.PhysicsAsset", u"Engine.World", u"Engine.Level",
                 u"Engine.Model", u"Engine.AnimSequence", u"Engine.AnimSet", u"Engine.FaceFXAsset", u"Engine.FaceFXAnimSet", u"GFxUI.GFxMovieInfo", u"Core.Field", u"Engine.MaterialExpression", u"Engine.AnimTree",
-                u"Engine.ParticleModule", u"Engine.ParticleSystem", u"Engine.ParticleEmitter", u"Engine.ParticleLODLevel", u"Engine.ModelComponent", u"Engine.TerrainComponent", u"Engine.Texture",
+                u"Engine.ModelComponent", u"Engine.TerrainComponent", u"Engine.Texture",
                 // These have their parts from their files, which only come once:
                 u"Engine.StaticLightCollectionActor", u"Engine.StaticMeshCollectionActor",
                 // No file of the game has one of these, or it only sees to what an editor shows of it:
