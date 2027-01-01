@@ -12,6 +12,8 @@
 
 #include "guest_memory.h"
 #include "drawn_marks.h"
+#include "level_start.h"
+#include "thrown_shadow.h"
 #include "vfs.h"
 #include "host_compat.h"
 #include "engine.h"
@@ -353,12 +355,17 @@ PPC_FUNC(sub_829FD288) { (void)ctx, (void)base; }
 PPC_FUNC(sub_82FE61C8) { (void)base; ctx.r3.u64 = Allocate(ctx.r3.u32); } // malloc and free of the C library
 PPC_FUNC(sub_82FE6168) { (void)ctx, (void)base; }
 static bool g_only_ends = false, g_waits_not = false;
-PPC_FUNC(sub_82356AC0) { (void)base, g_warnings++, g_warned_from = uint32_t(ctx.lr); }
+PPC_FUNC(sub_82356AC0)
+{
+    (void)base;
+    if (uint32_t(ctx.lr) != 0x82C52B34) // which only says that texts are there already
+        g_warnings++, g_warned_from = uint32_t(ctx.lr);
+}
 // (828EB7A8 only tells how much memory the waves of water take)
 PPC_FUNC(sub_82356B70)
 {
     (void)base;
-    if (const uint32_t from = uint32_t(ctx.lr); from < 0x828EB7A8 || from > 0x828EC200)
+    if (const uint32_t from = uint32_t(ctx.lr); (from < 0x828EB7A8 || from > 0x828EC200) && from != 0x82468728) // (nor can a renderer do anything with a picture whose data went to it before)
         g_warnings++, g_warned_from = from;
 }
 // Loading a package, and the rest of one. No files are read here: all that the game has loaded is there already, as in the native game.
@@ -1063,6 +1070,10 @@ namespace
                 RunMeetings(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "cuts") && mine())
                 RunCuts(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "shadows") && mine())
+                RunShadows(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "loaded") && mine())
+                RunLoaded(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "menu-water") && mine())
                 RunMenuWater(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "police") && mine())
@@ -3077,6 +3088,8 @@ namespace
             if (Acts())
                 std::erase_if(g_new_objects, [&](uint32_t o) { return Plain(GuestPath(Read32(o + 52))) == "SHGame.SHInteractionExecDesc"; });
             std::erase_if(g_new_objects, [&](uint32_t o) { return m_by_address.contains(o) || Plain(GuestPath(Read32(o + 52))) == "Core.Package"; });
+            // What a package tells an editor about its names is made when it is first asked for the name of a value, and holds nothing.
+            std::erase_if(g_new_objects, [&](uint32_t o) { return Plain(GuestPath(Read32(o + 52))) == "Core.MetaData"; });
             // One that is only made for reading its settings, 82A465F8
             std::erase_if(g_new_objects, [&](uint32_t o) { return Plain(GuestPath(Read32(o + 52))) == "Engine.UIInputConfiguration"; });
             // The library that shows films keeps the pictures that it makes for one in a list of its own (GFxEngine.GCReferences).
@@ -3102,6 +3115,8 @@ namespace
                 if (made[i]->path.find(u".ForceFeedbackManager_") != std::u16string::npos)
                     Native::Field<ScriptName>(m_machine, *made[i], u"Name").index = m_world.Names().Index(u"XnaForceFeedbackManager");
             }
+            if (m_list && g_new_objects.size() > made.size())
+                std::printf("    new only in the original: %s of %s\n", Plain(GuestPath(g_new_objects.back())).c_str(), Plain(GuestPath(Read32(g_new_objects.back() + 52))).c_str());
             return made.size() == g_new_objects.size() ? "" : "original " + std::to_string(g_new_objects.size()) + ", native " + std::to_string(made.size());
         }
         void CountNamesAgain()
@@ -7114,6 +7129,8 @@ namespace
 #include "frame_parity.inl"
 #include "meetings_parity.inl"
 #include "marks_parity.inl"
+#include "shadows_parity.inl"
+#include "loaded_parity.inl"
 #include "menu_water_parity.inl"
 #include "police_parity.inl"
 #include "streaming_parity.inl"

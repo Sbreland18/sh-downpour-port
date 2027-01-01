@@ -60,7 +60,7 @@ namespace
             words.Structure("ScalarParameterValue", "name: ParameterName real: ParameterValue"), words.Structure("VectorParameterValue", "name: ParameterName LinearColor: ParameterValue");
             words.Structure("TextureParameterValue", "name: ParameterName one: ParameterValue");
             t.Class("Object", 0, words("one: Outer"), root);
-            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: TwoSided TwoSidedSeparatePass bDisableDepthTest"));
+            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: TwoSided TwoSidedSeparatePass bDisableDepthTest bAllowFog bUsedWithDecals"));
             const int32_t instance = t.Class("MaterialInstance", root, words("one: Parent flag: bHasStaticPermutationResource"));
             const int32_t constant = t.Class("MaterialInstanceConstant", instance, words("list-ScalarParameterValue: ScalarParameterValues list-VectorParameterValue: VectorParameterValues list-TextureParameterValue: TextureParameterValues"));
             const int32_t component = t.Class("StaticMeshComponent", root, {});

@@ -97,6 +97,7 @@ namespace Native::Scene
         const auto lit = Field<uint8_t>(m, *material.base, u"LightingModel");
         material.apart = Field<bool>(m, *material.base, u"TwoSidedSeparatePass") && lit != 1 && lit != 2;
         material.through = Field<bool>(m, *material.base, u"bDisableDepthTest");
+        material.in_fog = Field<bool>(m, *material.base, u"bAllowFog") && !Field<bool>(m, *material.base, u"bUsedWithDecals"); // 824282D8
         if (!with_shaders)
             with_shaders = material.base;
         if (!with_shaders->stored || with_shaders->engine_data == 0)

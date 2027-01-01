@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 #include <utility>
 
 namespace Native::Scene
@@ -31,14 +32,33 @@ namespace Native::Scene
         // `from`: the pictures by the names that the shader has for them. They are looked at between their dots only if `soft`
         void Draw(ScreenStep& step, std::initializer_list<std::pair<const char*, Rhi::Texture*>> from, Rhi::Texture& to, Constants& corner_values, Constants& values, bool soft = true);
 
+        // Two of the shaders for something else than a whole picture: without a pipeline
+        ScreenStep Shaders(const std::string& corners, const std::string& pixels, std::string& error);
+
+        // A picture that such steps hand on to each other: the same as long as its size is the same. Null if there is no memory
+        Rhi::Texture* Between(const char* name, uint32_t width, uint32_t height, Rhi::Format format);
+
+        // 16 x 16 x 16 colors, for a step that looks one up. Null if there is no memory
+        Rhi::Texture* Tones(const std::vector<uint32_t>& colors);
+
     private:
         Rhi::Device& m_device;
         ShaderCache m_cache;
         ShaderPairs m_shaders;
         std::map<std::string, ScreenStep> m_steps;
         std::unique_ptr<Rhi::Buffer> m_corners;
+        std::map<std::string, std::unique_ptr<Rhi::Texture>> m_between;
+        std::unique_ptr<Rhi::Texture> m_tones;
+        std::vector<uint32_t> m_tone_colors;
+    };
+
+    struct Seen // what the lens saw
+    {
+        Rhi::Texture* depth = nullptr;
+        Color depth_range{};
+        Vector eye, ahead{ 1, 0, 0 };
     };
 
     // Draws them. `between` and `picture` are alike
-    bool DrawFinish(Rhi::Device& device, ScreenSteps& steps, Rhi::Texture& scene, Rhi::Texture& between, Rhi::Texture& picture, const Finish& how, std::string& error);
+    bool DrawFinish(Rhi::Device& device, ScreenSteps& steps, Rhi::Texture& scene, const Seen& seen, Rhi::Texture& between, Rhi::Texture& picture, const Finish& how, std::string& error);
 }

@@ -27,6 +27,9 @@ namespace Native
 
     void BreakThrown(ScriptMachine& m, EngineState& state, ScriptObject& pickup, float amount, const Vector& way); // 82C34430: a pickup that was thrown has met something
 
+    bool IsWhole(ScriptMachine& m, ScriptObject& definition); // 82AFD088: all is known that a thing for the bag needs
+    bool FitsTogether(ScriptMachine& m, ScriptObject& spec);  // 82AFD490: what is known about a weapon makes sense
+
     // Things for the bag and the level. Null if what is known about one is not enough.
     ScriptObject* MakeThing(ScriptMachine& m, EngineState& state, DefinitionId cls, ScriptObject* creater, ScriptObject* definition); // 82AFFAC0, with its shape
     ScriptObject* MakeWeapon(ScriptMachine& m, EngineState& state, ScriptObject* creater, ScriptObject* definition, ScriptObject* spec, const ScriptObject* cls = nullptr); // 82AFB810. `cls`: an SHInventory_Weapon if null

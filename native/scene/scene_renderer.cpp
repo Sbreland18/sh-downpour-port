@@ -1,12 +1,12 @@
 #include "scene_renderer.h"
 
 #include "engine.h"
+#include "light_environments.h"
 #include "poses.h"
 #include "sequences.h"
 #include "value_lines.h"
 
 #include <algorithm>
-#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -20,6 +20,7 @@ namespace Native::Scene
     {
         constexpr Rhi::Format kColor = Rhi::Format::R16G16B16A16_FLOAT, kDepth = Rhi::Format::D32_FLOAT_S8;
 
+        constexpr Rhi::Format kBeside = Rhi::Format::R8G8B8A8_UNORM;
         constexpr float kNear = 10, kLess = 0.999f; // 1 - the original's Z_PRECISION
         // How the shaders get the distance back from the depth. The original keeps 1 - the depth and tells them other numbers, for the same distance.
         constexpr Color kDepthRange{ 1, -1 / kNear, -kNear * kLess, 1 - kLess };
@@ -387,8 +388,10 @@ namespace Native::Scene
         const FallingLight* const falls = kind == StoredLight::None && !added && !Unlit(m, material) ? piece.falls : nullptr;
         if (added)
         {
-            const std::string its = std::string(added.waves ? "FSphericalHarmonicLightPolicy" : added.light->Policy()) + "FNoStaticShadowingPolicy";
+            const std::string its = std::string(!added.light ? "FSphericalHarmonicLightPolicy" : added.light->Policy()) + "FNoStaticShadowingPolicy";
             corner_kind = "TLightVertexShader" + its, pixel_kind = "TLightPixelShader" + its;
+            if (added.shadow)
+                corner_kind = "TShadowDepthVertexShader<ShadowDepth_OutputDepth>", pixel_kind = "TShadowDepthPixelShaderFALSEFALSE";
         }
         else if (falls && (falls->directional || falls->sky))
         {
@@ -445,7 +448,7 @@ namespace Native::Scene
             streams.push_back(from);
         }
         const bool turned = Field<float>(m, *piece.component, u"LocalToWorldDeterminant") < 0;
-        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend), uint8_t(material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1), bool(added) };
+        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend), uint8_t(material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1), uint8_t(added.shadow ? 2 : added ? 1 : 0) };
         std::unique_ptr<Rhi::Pipeline>& pipeline = m_pipelines[how];
         if (!pipeline)
         {
@@ -456,7 +459,9 @@ namespace Native::Scene
             desc.depth_test = !material.through, desc.depth_func = Rhi::CompareFunc::LessEqual, desc.depth_write = material.blend <= Material::Masked && !added;
             const auto blend = [&](Rhi::BlendFactor src, Rhi::BlendFactor dst) { desc.blend = true, desc.src = src, desc.dst = dst, desc.src_alpha = Rhi::BlendFactor::Zero, desc.dst_alpha = Rhi::BlendFactor::One; };
             using enum Rhi::BlendFactor;
-            if (added)
+            if (added.shadow)
+                desc.color_format = kBeside, desc.write_mask = 0, desc.depth_test = desc.depth_write = true;
+            else if (added)
                 blend(One, One);
             else switch (material.blend)
             {
@@ -475,8 +480,10 @@ namespace Native::Scene
             }
         }
 
-        const Matrix& world = Field<Matrix>(m, *piece.component, u"LocalToWorld");
+        Matrix world = Field<Matrix>(m, *piece.component, u"LocalToWorld");
         Matrix inverse = world.Inverse();
+        if (added.shadow) // everything is seen from the lamp
+            world.m[3][0] -= added.shadow->space.from.x, world.m[3][1] -= added.shadow->space.from.y, world.m[3][2] -= added.shadow->space.from.z;
         if (!piece.mesh->to_bones.empty())
             inverse.m[0][3] = turned ? -1.0f : 1.0f; // 823F1E70
         Constants corner_values, pixel_values;
@@ -517,8 +524,14 @@ namespace Native::Scene
             const Color way{ -shines.axis.x, -shines.axis.y, -shines.axis.z, 1 }; // 82483230
             corner_values.Put(c.Find("LightDirectionAndbDirectional"), &way, sizeof(way));
         }
-        const float far_away[4] = { FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX };
-        corner_values.Put(c.Find("FogExtinctionDistance"), far_away, sizeof(far_away)); // no fog
+        if (added.shadow) // 828514A0. bClampToNearPlane stays 0
+        {
+            const float by_depth = 1 / added.shadow->space.depth, farther = ShadowBias(added.shadow->size);
+            corner_values.Put(c.Find("ProjectionMatrix"), &added.shadow->space.thrower, sizeof(Matrix));
+            corner_values.Put(c.Find("InvMaxSubjectDepth"), &by_depth, sizeof(by_depth));
+            corner_values.Put(c.Find("DepthBias"), &farther, sizeof(farther));
+        }
+        m_fog.FillThing(c, corner_values, material.in_fog);
         if (light)
         {
             const float place[4] = { light->scale[0], light->scale[1], light->start[1], light->start[0] };
@@ -617,8 +630,218 @@ namespace Native::Scene
         return true;
     }
 
-    bool SceneRenderer::DrawFog(const Fog& fog, const View& view)
+    // 82822070, 82824548, 8285C140: things that stand in a light environment, each with all that throws its shadow together with it. Only their environment's
+    // lamp throws shadows here
+    std::vector<SceneRenderer::Shadow> SceneRenderer::Shadows(const std::vector<Piece>& solid, const View& view)
     {
+        ScriptMachine& m = m_machine;
+        std::vector<Shadow> all;
+        std::vector<std::pair<ScriptObject*, std::vector<const Piece*>>> things;
+        std::unordered_map<const ScriptObject*, size_t> at;
+        for (const Piece& piece : solid)
+        {
+            ScriptObject& c = *piece.component;
+            if (piece.behind || !Field<bool>(m, c, u"CastShadow"))
+                continue;
+            ScriptObject* const parent = m.Use(Field<ScriptObject*>(m, c, u"ShadowParent"));
+            ScriptObject* const thing = parent ? parent : &c;
+            const auto [it, is_new] = at.try_emplace(thing, things.size());
+            if (is_new)
+                things.push_back({ thing, {} });
+            things[it->second].second.push_back(&piece);
+        }
+        const Vector ahead = [&] { const Matrix axes = Matrix::FromRotationAndOrigin(view.turn, {}); return Vector{ axes.m[0][0], axes.m[0][1], axes.m[0][2] }; }();
+        const float scale = float(m_color->Width()) * 0.5f / std::tan(view.width_angle * std::numbers::pi_v<float> / 360);
+        for (auto& [thing, pieces] : things)
+        {
+            ScriptObject* const around = m.Use(Field<ScriptObject*>(m, *thing, u"LightEnvironment"));
+            if (!around || !Field<bool>(m, *around, u"bEnabled") || !Field<bool>(m, *thing, u"CastShadow") || !Field<bool>(m, *thing, u"bCastDynamicShadow") || !IsSeen(*thing) ||
+                Field<ScriptObject*>(m, *thing, u"ShadowParent"))
+                continue;
+            const auto its = m_state.surroundings.find(around);
+            ScriptObject* const lamp = its == m_state.surroundings.end() ? nullptr : its->second.shadow;
+            if (!lamp || !Field<bool>(m, *lamp, u"bAttached") || !Field<bool>(m, *lamp, u"CastShadows") || !Field<bool>(m, *lamp, u"CastDynamicShadows"))
+                continue;
+            if (Field<uint8_t>(m, *lamp, u"LightShadowMode") == 0)
+            {
+                Trouble(PlainText(thing->path) + ": a shadow that takes one lamp's light away");
+                continue;
+            }
+            Box box;
+            float radius = 0;
+            const ScriptObject* last = nullptr;
+            const auto include = [&](ScriptObject& c, bool first) {
+                const Members bounds = Inside(m, c, u"Bounds");
+                const Box one{ bounds.Get<Vector>(u"Origin"), bounds.Get<Vector>(u"BoxExtent") };
+                if (first)
+                    box = one, radius = bounds.Get<float>(u"SphereRadius");
+                else
+                    Widen(box, radius, one, bounds.Get<float>(u"SphereRadius"));
+            };
+            include(*thing, true);
+            for (const Piece* const piece : pieces)
+            {
+                if (piece->component != thing && piece->component != last)
+                    include(*piece->component, false);
+                last = piece->component;
+            }
+            Shadow shadow;
+            const Matrix& place = Field<Matrix>(m, *lamp, u"LightToWorld");
+            shadow.lamp = { place.m[3][0], place.m[3][1], place.m[3][2] }, shadow.reach = Field<float>(m, *lamp, u"Radius");
+            const std::optional<ShadowSpace> space = SpaceOfShadow({ shadow.lamp, shadow.reach, Field<float>(m, *lamp, u"ShadowRadiusMultiplier") }, { box.centre, box.extent, radius });
+            if (!space)
+                continue;
+            shadow.space = *space;
+            const Vector& v = box.centre;
+            const float distance = (v.x - view.eye.x) * ahead.x + (v.y - view.eye.y) * ahead.y + (v.z - view.eye.z) * ahead.z;
+            shadow.size = SizeOfShadow(*space, radius, scale, distance, Field<int32_t>(m, *lamp, u"MinShadowResolution"), Field<int32_t>(m, *lamp, u"MaxShadowResolution"), Field<int32_t>(m, *lamp, u"ShadowFadeResolution"));
+            if (!shadow.size.shown)
+                continue;
+            shadow.color = Field<Color>(m, *lamp, u"ModShadowColor"), shadow.color[3] = 1;
+            // 824460B8: dark up to MinShadowFalloffRadius
+            const float begins = Field<float>(m, *lamp, u"MinShadowFalloffRadius");
+            shadow.fades = { Field<float>(m, *lamp, u"ShadowFalloffExponent"), 1 / std::max(1 - begins / shadow.reach, 1e-5f), -(begins / (shadow.reach - begins)) };
+            shadow.of = std::move(pieces);
+            all.push_back(std::move(shadow));
+        }
+        return all;
+    }
+
+    // 82855A98: each darkens what is behind the thing, as seen from the lamp
+    bool SceneRenderer::DrawShadows(const std::vector<Shadow>& shadows, const View& view, const Matrix& view_projection)
+    {
+        if (shadows.empty())
+            return true;
+        if (!m_shadow)
+        {
+            Rhi::TextureDesc desc;
+            desc.width = desc.height = kShadowPicture, desc.depth_stencil = true, desc.format = kDepth, desc.name = "Shadow";
+            m_shadow = m_device.CreateTexture(desc);
+            desc.depth_stencil = false, desc.render_target = true, desc.format = kBeside, desc.name = "Beside the shadow";
+            m_shadow_beside = m_device.CreateTexture(desc);
+            constexpr uint16_t kSides[36] = { 0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3 };
+            m_box_order = m_device.CreateBuffer(sizeof(kSides), "Sides of a box");
+            m_put_shadow = m_steps.Shaders("FModShadowProjectionVertexShader", "TModShadowProjectionPixelShaderFPointLightPolicyF4SampleManualPCF", m_error);
+            if (!m_put_shadow.pair)
+                return false;
+            if (!m_shadow || !m_shadow_beside || !m_box_order)
+                return m_error = "no memory for shadows", false;
+            m_device.UploadBuffer(*m_box_order, 0, kSides, sizeof(kSides));
+            Rhi::PipelineDesc how;
+            how.vertex_shader = &m_put_shadow.pair->corners, how.pixel_shader = &m_put_shadow.pair->pixels, how.color_format = kColor, how.depth_format = kDepth;
+            for (const ShaderPair::Input& input : m_put_shadow.pair->inputs)
+                how.elements.push_back({ input.semantic, Rhi::Format::R32G32B32A32_FLOAT, 0, 0 });
+            // First the dots that lie in the box are found: more of its near sides than of its far ones are in front of them. This counts right wherever the eye is.
+            how.write_mask = 0, how.depth_test = true, how.depth_func = Rhi::CompareFunc::LessEqual, how.stencil_test = true;
+            how.front.depth_fail = Rhi::StencilOp::IncrementWrap, how.back.depth_fail = Rhi::StencilOp::DecrementWrap;
+            m_put_shadow.pipeline = m_device.CreatePipeline(how);
+            // Then each of them once
+            how.write_mask = 0xF, how.depth_test = false, how.depth_func = Rhi::CompareFunc::Always;
+            how.front = how.back = { Rhi::CompareFunc::NotEqual, Rhi::StencilOp::Keep, Rhi::StencilOp::Keep, Rhi::StencilOp::Zero };
+            how.blend = true, how.src = Rhi::BlendFactor::DestColor, how.dst = Rhi::BlendFactor::Zero, how.src_alpha = Rhi::BlendFactor::Zero, how.dst_alpha = Rhi::BlendFactor::One;
+            m_darken = m_device.CreatePipeline(how);
+        }
+        if (!m_put_shadow.pipeline || !m_darken)
+            return m_error = "no pipeline for shadows", false;
+
+        // From the eye, where the numbers are small
+        const auto [from_eye, on_screen] = Look({ {}, view.turn, view.width_angle, view.now }, float(m_color->Width()), float(m_color->Height()));
+        const Matrix back = on_screen.Inverse();
+        Matrix lens;
+        lens.m[2][2] = kLess, lens.m[3][2] = -kNear * kLess;
+        const Matrix to_world = FromDots(lens) * back;
+        m_device.CopyTexture(*m_depth_seen, 0, 0, *m_depth, 0, 0, m_depth->Width(), m_depth->Height());
+        const CompiledShader& p = *m_put_shadow.pixels;
+        for (size_t i = 0; i < shadows.size(); i++)
+        {
+            const Shadow& shadow = shadows[i];
+            m_device.PushMarker("Shadow");
+            m_device.ClearDepth(*m_shadow, 1, 0);
+            m_device.SetRenderTarget(*m_shadow_beside, m_shadow.get());
+            m_device.SetViewport(float(kShadowEdge), float(kShadowEdge), float(shadow.size.width), float(shadow.size.height));
+            m_device.SetScissor(int32_t(kShadowEdge), int32_t(kShadowEdge), int32_t(kShadowEdge + shadow.size.width), int32_t(kShadowEdge + shadow.size.height));
+            for (const Piece* const piece : shadow.of)
+            {
+                if (!piece->mesh->levels[0].data.parts[piece->part].throws_shadow)
+                    continue;
+                Piece one = *piece;
+                if (one.material->blend == Material::Solid && !one.material->two_sided) // 82851CD8: what covers all of its triangles does not need its own shaders
+                {
+                    const Material& usual = m_materials.Of(nullptr);
+                    if (usual.Find("TShadowDepthVertexShader<ShadowDepth_OutputDepth>", one.mesh->to_bones.empty() ? "FLocalVertexFactory" : "FGPUSkinVertexFactory").shader)
+                        one.material = &usual;
+                }
+                m_count.left_out += !Piece_(one, { nullptr, nullptr, &shadow }, view, view_projection);
+            }
+
+            std::array<Color, 8> corners; // 828535D8
+            const Matrix from_shadow = shadow.space.receiver.Inverse();
+            const Vector& lamp = shadow.space.from;
+            for (size_t k = 0; k < 8; k++)
+            {
+                const Color at{ k & 4 ? 1.0f : -1.0f, k & 2 ? 1.0f : -1.0f, k & 1 ? 1.0f : 0.0f, 1 };
+                Color to{};
+                for (size_t to_axis = 0; to_axis < 4; to_axis++)
+                    for (size_t axis = 0; axis < 4; axis++)
+                        to[to_axis] += at[axis] * from_shadow.m[axis][to_axis];
+                corners[k] = { to[0] / to[3] + lamp.x - view.eye.x, to[1] / to[3] + lamp.y - view.eye.y, to[2] / to[3] + lamp.z - view.eye.z, 1 };
+            }
+            if (m_shadow_boxes.size() <= i)
+                m_shadow_boxes.push_back(m_device.CreateBuffer(sizeof(corners), "Box of a shadow"));
+            if (!m_shadow_boxes[i])
+                return m_device.PopMarker(), m_error = "no memory for the box of a shadow", false;
+            m_device.UploadBuffer(*m_shadow_boxes[i], 0, corners.data(), sizeof(corners));
+
+            Constants corner_values, values;
+            std::memcpy(corner_values.values.data(), &on_screen, sizeof(on_screen));
+            values.values[kPixelColorScale] = { 1, 1, 1, 1 }, values.values[kPixelScreenPlace] = { 0.5f, -0.5f, 0.5f, 0.5f }, values.values[kPixelDepthRange] = kDepthRange;
+            Shared shared;
+            for (const auto& [to_fill, code] : { std::pair(&corner_values, &m_put_shadow.pair->corner_code), std::pair(&values, &m_put_shadow.pair->pixel_code) })
+            {
+                for (const ShaderCode::Fixed& one : code->fixed)
+                    to_fill->values[one.place] = one.value;
+                for (const ShaderCode::Loop& one : code->loops)
+                    shared.loops[one.place] = one.value;
+            }
+            const Matrix into = FromScreenToShadow(shadow.space, shadow.size, lens, back, view.eye);
+            const Color place{ shadow.lamp.x - view.eye.x, shadow.lamp.y - view.eye.y, shadow.lamp.z - view.eye.z, 1 / shadow.reach };
+            const Color size{ float(kShadowPicture), float(kShadowPicture), 60, 0 };
+            values.Put(p.Find("ScreenToShadowMatrix"), &into, sizeof(into));
+            values.Put(p.Find("ScreenToWorld"), &to_world, sizeof(to_world));
+            values.Put(p.Find("ShadowModulateColor"), &shadow.color, sizeof(shadow.color));
+            values.Put(p.Find("ShadowBufferSizeAndSoftTransitionScale"), &size, sizeof(size));
+            values.Put(p.Find("LightPosition"), &place, sizeof(place)); // 82446B20
+            values.Put(p.Find("FalloffParameters"), &shadow.fades, sizeof(shadow.fades));
+            Rhi::SamplerDesc exact;
+            exact.u = exact.v = Rhi::AddressMode::Clamp, exact.min = exact.mag = exact.mip = Rhi::Filter::Point;
+            std::ranges::fill(shared.flat, m_white.index), std::ranges::fill(shared.samplers, m_device.SamplerIndex(exact));
+            for (const auto& [name, picture] : { std::pair("SceneDepthTexture", m_depth_seen.get()), std::pair("ShadowDepthTexture", m_shadow.get()) })
+            {
+                if (const ShaderPlace* const at = p.Find(name); at && at->extra < std::size(shared.flat))
+                    shared.flat[at->extra] = m_device.TextureIndex(*picture, {});
+            }
+            m_device.SetRenderTarget(*m_color, m_depth.get());
+            m_device.SetViewport(0, 0, float(m_color->Width()), float(m_color->Height()));
+            m_device.SetScissor(0, 0, int32_t(m_color->Width()), int32_t(m_color->Height()));
+            m_device.SetStencilRef(0);
+            for (Rhi::Pipeline* const pipeline : { m_put_shadow.pipeline.get(), m_darken.get() })
+            {
+                m_device.SetPipeline(*pipeline);
+                m_device.SetConstants(Rhi::ConstantBlock::Vertex, corner_values.values.data(), sizeof(corner_values.values));
+                m_device.SetConstants(Rhi::ConstantBlock::Pixel, values.values.data(), sizeof(values.values));
+                m_device.SetConstants(Rhi::ConstantBlock::Shared, &shared, sizeof(shared));
+                m_device.SetVertexBuffer(0, *m_shadow_boxes[i], 0, sizeof(corners), sizeof(Color));
+                m_device.SetIndexBuffer(*m_box_order, 0, 72, false);
+                m_device.DrawIndexed(36);
+            }
+            m_device.PopMarker();
+        }
+        return true;
+    }
+
+    bool SceneRenderer::DrawFog(const View& view)
+    {
+        const Fog& fog = m_fog;
         if (fog.Count() == 0)
             return true;
         ScreenStep* const step = m_steps.Of(fog.CornerKind(), fog.PixelKind(), m_error, kColor, ScreenSteps::Mix::WeighedByAlpha);
@@ -648,13 +871,16 @@ namespace Native::Scene
             m_picture = m_device.CreateTexture(desc), m_between = m_device.CreateTexture(desc);
             desc.render_target = false, desc.depth_stencil = true, desc.format = kDepth, desc.name = "Depth of the scene";
             m_depth = m_device.CreateTexture(desc);
-            if (!m_color || !m_picture || !m_between || !m_depth)
+            desc.name = "Depth to look at";
+            m_depth_seen = m_device.CreateTexture(desc);
+            if (!m_color || !m_picture || !m_between || !m_depth || !m_depth_seen)
                 return m_error = "no memory for the picture", false;
         }
         m_count = {};
         const auto [from_eye, view_projection] = Look(view, float(width), float(height));
         m_from_eye = from_eye, m_back = view_projection.Inverse();
         m_falling.Begin();
+        m_fog = FogOf(m, view.eye);
         std::deque<FallingLight> falling;
         std::vector<Piece> solid, clear;
         const auto look = [&](ScriptObject& c) {
@@ -723,6 +949,11 @@ namespace Native::Scene
         draw({ covering.begin(), covering.end() });
         m_device.PopMarker();
         marks.erase(covering.begin(), covering.end());
+        if (!DrawShadows(Shadows(solid, view), view, view_projection))
+            return m_device.PopMarker(), false;
+        m_device.SetRenderTarget(*m_color, m_depth.get());
+        m_device.SetViewport(0, 0, float(width), float(height));
+        m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
         m_device.PushMarker("Lights");
         for (const Piece& piece : solid)
         {
@@ -737,11 +968,13 @@ namespace Native::Scene
         m_device.PushMarker("Marks you can see through");
         draw(marks);
         m_device.PopMarker();
-        if (!DrawFog(FogOf(m, view.eye), view))
+        if (!DrawFog(view))
             return m_device.PopMarker(), false;
         draw(clear);
         m_device.PopMarker();
 
-        return DrawFinish(m_device, m_steps, *m_color, *m_between, *m_picture, finish ? *finish : FinishOf(m, [this](const std::string& what) { Trouble(what); }), m_error);
+        const Matrix axes = Matrix::FromRotationAndOrigin(view.turn, {});
+        const Seen seen{ m_depth.get(), kDepthRange, view.eye, { axes.m[0][0], axes.m[0][1], axes.m[0][2] } };
+        return DrawFinish(m_device, m_steps, *m_color, seen, *m_between, *m_picture, finish ? *finish : FinishOf(m, [this](const std::string& what) { Trouble(what); }), m_error);
     }
 }

@@ -262,23 +262,8 @@ namespace Native
                 const float radius = of.Get<float>(u"SphereRadius");
                 if (!any)
                     s.bounds = box, s.radius = radius, s.channels = ChannelsOf(m, c);
-                else // 823D44C8
-                {
-                    const Vector a = s.bounds.Low(), b = box.Low(), d{ s.bounds.centre.x + s.bounds.extent.x, s.bounds.centre.y + s.bounds.extent.y, s.bounds.centre.z + s.bounds.extent.z },
-                                 e{ box.centre.x + box.extent.x, box.centre.y + box.extent.y, box.centre.z + box.extent.z };
-                    const auto least = [](float x, float y) { return x - y >= 0.0f ? y : x; };
-                    const Vector low{ least(a.x, b.x), least(a.y, b.y), least(a.z, b.z) }, high{ Greatest(d.x, e.x), Greatest(d.y, e.y), Greatest(d.z, e.z) };
-                    const Vector half{ (high.x - low.x) * 0.5f, (high.y - low.y) * 0.5f, (high.z - low.z) * 0.5f }, centre = half + low;
-                    const auto far_side = [&](const Vector& from, float r) {
-                        const Vector v = Less(from, centre);
-                        return std::sqrt(MulAdd(v.y, v.y, MulAdd(v.x, v.x, v.z * v.z))) + r;
-                    };
-                    const float reach = Greatest(far_side(s.bounds.centre, s.radius), far_side(box.centre, radius));
-                    const float corner = std::sqrt(MulAdd(half.z, half.z, MulAdd(half.x, half.x, half.y * half.y)));
-                    s.bounds = { centre, half };
-                    s.radius = corner - reach >= 0.0f ? reach : corner;
-                    s.channels |= ChannelsOf(m, c);
-                }
+                else
+                    Widen(s.bounds, s.radius, box, radius), s.channels |= ChannelsOf(m, c);
                 any = true;
             };
             ScriptObject* owner = Field<ScriptObject*>(m, environment, u"Owner");
@@ -619,6 +604,22 @@ namespace Native
                     left.push_back({ cube.parts[i], { i & 4 ? now.centre.x + offset : now.centre.x - offset, i & 2 ? now.centre.y + offset : now.centre.y - offset, i & 1 ? now.centre.z + offset : now.centre.z - offset }, part });
         }
         return all;
+    }
+
+    void Widen(Box& box, float& radius, const Box& more, float its)
+    {
+        const Vector a = box.Low(), b = more.Low(), d = box.High(), e = more.High();
+        const auto least = [](float x, float y) { return x - y >= 0.0f ? y : x; };
+        const Vector low{ least(a.x, b.x), least(a.y, b.y), least(a.z, b.z) }, high{ Greatest(d.x, e.x), Greatest(d.y, e.y), Greatest(d.z, e.z) };
+        const Vector half{ (high.x - low.x) * 0.5f, (high.y - low.y) * 0.5f, (high.z - low.z) * 0.5f }, centre = half + low;
+        const auto far_side = [&](const Vector& from, float r) {
+            const Vector v = Less(from, centre);
+            return std::sqrt(MulAdd(v.y, v.y, MulAdd(v.x, v.x, v.z * v.z))) + r;
+        };
+        const float reach = Greatest(far_side(box.centre, radius), far_side(more.centre, its));
+        const float corner = std::sqrt(MulAdd(half.z, half.z, MulAdd(half.x, half.x, half.y * half.y)));
+        box = { centre, half };
+        radius = corner - reach >= 0.0f ? reach : corner;
     }
 
     bool SharesChannels(ScriptMachine& m, ScriptObject& light, ScriptObject& component) { return (ChannelsOf(m, light) & ChannelsOf(m, component) & 0x7FFFFFFF) != 0; }

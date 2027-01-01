@@ -41,36 +41,40 @@ namespace Native
 
         // ---- Making a weapon ----
 
-        bool IsWhole(ScriptMachine& m, ScriptObject& definition) // 82AFD088
-        {
-            const Members data = Inside(m, definition, u"m_Data"), models = Inside(m, definition, u"m_ModelAssets"), words = Inside(m, definition, u"m_Desc"), may = Inside(m, definition, u"m_PickupPermission");
-            const auto named = [](const ScriptName& name) { return !(name == ScriptName{}); };
-            return !data.Get<std::u16string>(u"m_ID").empty() && models.Get<ScriptObject*>(u"m_Mesh") && models.Get<ScriptObject*>(u"m_PhyAsset") && named(words.Get<ScriptName>(u"m_BDesc")) &&
-                   named(words.Get<ScriptName>(u"m_DDesc")) && words.Get<ScriptObject*>(u"m_Picture") && (may.Get<bool>(u"m_Charles") || may.Get<bool>(u"m_Denise") || may.Get<bool>(u"m_Enemies"));
-        }
-        bool FitsTogether(ScriptMachine& m, ScriptObject& spec) // 82AFD490
-        {
-            const auto both = [](ScriptObject* a, ScriptObject* b) { return !a == !b; };
-            const Members basic = Inside(m, spec, u"m_10Basic"), end = Inside(m, spec, u"m_40Destruction"), later = end.Inside(u"m_BrokenVersion");
-            ScriptObject* const kind = m.Use(basic.Get<ScriptObject*>(u"m_Definition"));
-            if (!kind || basic.Get<float>(u"m_DurabilityCoef") < 0.0f || Of<int32_t>(m, spec, u"m_15Block", u"m_WearOut") < 0)
-                return false;
-            const auto positive = [&](const char16_t* part, const char16_t* name) { return Of<float>(m, spec, part, name) > 0.0f; };
-            if (!positive(u"m_20Animation", u"m_AttackShift") || !positive(u"m_20Animation", u"m_AttackSpeed") || !positive(u"m_30Fire", u"m_DamageCoef") || !positive(u"m_30Melee", u"m_DamageCoef") || !positive(u"m_30Throw", u"m_DamageCoef"))
-                return false;
-            if (Inside(m, spec, u"m_30Fire").Inside(u"m_XAmmo").Get<int32_t>(u"m_ClipAmmo") < 1 && Inside(m, *kind, u"m_XFire").Get<bool>(u"m_Allowed"))
-                return false;
-            if (!both(later.Get<ScriptObject*>(u"m_Definition"), later.Get<ScriptObject*>(u"m_Specificator")))
-                return false;
-            for (int32_t i = 0; i < end.Get<ScriptArray>(u"m_Items").count; i++)
-                if (const Members one = end.InList(u"m_Items", i); !both(one.Get<ScriptObject*>(u"m_ItemDef"), one.Get<ScriptObject*>(u"m_WeaponSpec")))
-                    return false;
-            for (int32_t i = 0; i < end.Get<ScriptArray>(u"m_Parts").count; i++)
-                if (const Members one = end.InList(u"m_Parts", i); !one.Get<ScriptObject*>(u"m_Mesh") || !one.Get<ScriptObject*>(u"m_PhyAsset"))
-                    return false;
-            return true;
-        }
+    }
 
+    bool IsWhole(ScriptMachine& m, ScriptObject& definition) // 82AFD088
+    {
+        const Members data = Inside(m, definition, u"m_Data"), models = Inside(m, definition, u"m_ModelAssets"), words = Inside(m, definition, u"m_Desc"), may = Inside(m, definition, u"m_PickupPermission");
+        const auto named = [](const ScriptName& name) { return !(name == ScriptName{}); };
+        return !data.Get<std::u16string>(u"m_ID").empty() && models.Get<ScriptObject*>(u"m_Mesh") && models.Get<ScriptObject*>(u"m_PhyAsset") && named(words.Get<ScriptName>(u"m_BDesc")) &&
+               named(words.Get<ScriptName>(u"m_DDesc")) && words.Get<ScriptObject*>(u"m_Picture") && (may.Get<bool>(u"m_Charles") || may.Get<bool>(u"m_Denise") || may.Get<bool>(u"m_Enemies"));
+    }
+    bool FitsTogether(ScriptMachine& m, ScriptObject& spec) // 82AFD490
+    {
+        const auto both = [](ScriptObject* a, ScriptObject* b) { return !a == !b; };
+        const Members basic = Inside(m, spec, u"m_10Basic"), end = Inside(m, spec, u"m_40Destruction"), later = end.Inside(u"m_BrokenVersion");
+        ScriptObject* const kind = m.Use(basic.Get<ScriptObject*>(u"m_Definition"));
+        if (!kind || basic.Get<float>(u"m_DurabilityCoef") < 0.0f || Of<int32_t>(m, spec, u"m_15Block", u"m_WearOut") < 0)
+            return false;
+        const auto positive = [&](const char16_t* part, const char16_t* name) { return Of<float>(m, spec, part, name) > 0.0f; };
+        if (!positive(u"m_20Animation", u"m_AttackShift") || !positive(u"m_20Animation", u"m_AttackSpeed") || !positive(u"m_30Fire", u"m_DamageCoef") || !positive(u"m_30Melee", u"m_DamageCoef") || !positive(u"m_30Throw", u"m_DamageCoef"))
+            return false;
+        if (Inside(m, spec, u"m_30Fire").Inside(u"m_XAmmo").Get<int32_t>(u"m_ClipAmmo") < 1 && Inside(m, *kind, u"m_XFire").Get<bool>(u"m_Allowed"))
+            return false;
+        if (!both(later.Get<ScriptObject*>(u"m_Definition"), later.Get<ScriptObject*>(u"m_Specificator")))
+            return false;
+        for (int32_t i = 0; i < end.Get<ScriptArray>(u"m_Items").count; i++)
+            if (const Members one = end.InList(u"m_Items", i); !both(one.Get<ScriptObject*>(u"m_ItemDef"), one.Get<ScriptObject*>(u"m_WeaponSpec")))
+                return false;
+        for (int32_t i = 0; i < end.Get<ScriptArray>(u"m_Parts").count; i++)
+            if (const Members one = end.InList(u"m_Parts", i); !one.Get<ScriptObject*>(u"m_Mesh") || !one.Get<ScriptObject*>(u"m_PhyAsset"))
+                return false;
+        return true;
+    }
+
+    namespace
+    {
         // ---- What flies off ----
 
         // 82A02530: where a socket is while nothing moves the bones. As it was if there is none

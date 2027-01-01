@@ -57,6 +57,14 @@ int main(int count, char** given)
             tones->colors = tones->smooth = true;
             tones->high.y = tones->high.z = tones->high.x, tones->middle.y = tones->middle.z = tones->middle.x;
         }
+        else if (!std::strcmp(given[i], "--film") && tones) // after --tones
+            tones->film_tones = true;
+        else if (!std::strcmp(given[i], "--soft") && i + 1 < count && tones) // after --tones. What is sharp: distance, radius, falloff, size of the blur, near most, far most. The shine: scale, threshold, size
+        {
+            Scene::Softness& soft = tones->soft;
+            std::sscanf(given[++i], "%f,%f,%f,%f,%f,%f,%f,%f,%f", &soft.distance, &soft.inner_radius, &soft.falloff, &soft.size, &soft.near_most, &soft.far_most, &soft.bloom_scale, &soft.bloom_threshold, &soft.bloom_size);
+            tones->blur = soft.near_most > 0 || soft.far_most > 0, tones->bloom = soft.bloom_scale > 0;
+        }
         else if (!std::strcmp(given[i], "--from") && i + 1 < count) // x,y,z,pitch,yaw,angle
         {
             int pitch = 0, yaw = 0;

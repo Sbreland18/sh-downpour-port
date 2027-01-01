@@ -35,6 +35,7 @@ namespace Native::Scene
         enum Blend : uint8_t { Solid, Masked, Translucent, Additive, Modulate, Soft, AlphaComposite } blend = Solid;
         bool two_sided = false, apart = false; // the back and the front one after the other
         bool through = false;                  // it is seen through everything
+        bool in_fog = false;                   // fog lies on it, if it is seen through
 
         struct Found
         {

@@ -59,7 +59,7 @@ add_library(DownpourNative STATIC
     engine/poses.cpp
     engine/bone_controls.cpp
     engine/engine_functions.cpp
-    engine/level_start.cpp
+    engine/level_start.cpp engine/things_loaded.cpp
     engine/mesh_checks.cpp
     engine/world_checks.cpp
     engine/placing.cpp
@@ -68,7 +68,7 @@ add_library(DownpourNative STATIC
     package/package.cpp
     package/pictures.cpp package/shader_code.cpp package/shader_files.cpp package/shader_parameters.cpp
     package/settings_files.cpp
-    scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp
+    scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/thrown_shadow.cpp
     script/definitions.cpp
     script/machine.cpp
     script/object_functions.cpp
@@ -299,6 +299,9 @@ add_test(NAME native_wounds COMMAND NativeWoundsTest)
 add_executable(NativeChaptersTest engine/chapters_test.cpp)
 target_link_libraries(NativeChaptersTest PRIVATE DownpourNative)
 add_test(NAME native_chapters COMMAND NativeChaptersTest)
+add_executable(NativeThingsLoadedTest engine/things_loaded_test.cpp)
+target_link_libraries(NativeThingsLoadedTest PRIVATE DownpourNative)
+add_test(NAME native_things_loaded COMMAND NativeThingsLoadedTest)
 add_executable(NativePlayerChangeTest engine/player_change_test.cpp)
 target_link_libraries(NativePlayerChangeTest PRIVATE DownpourNative)
 add_test(NAME native_player_change COMMAND NativePlayerChangeTest)

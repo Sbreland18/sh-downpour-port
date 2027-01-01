@@ -7,6 +7,7 @@
 #include "pickup_places.h"
 #include "sequences.h"
 #include "small_steps.h"
+#include "things_loaded.h"
 
 namespace
 {
@@ -397,7 +398,69 @@ namespace
             Expect(step(true) && known() == 1, "a glow that there is not");
         }
 
-        void Run() { Conditions(), Later(), Lying(), Kinds(), Again(), Model(), Switching(), Steps(), Highlights(); }
+        // ---- Right after loading ----
+
+        void Loaded()
+        {
+            Level l = level();
+            const auto [thing_, spec] = complete(u"axe", shape_with({}));
+            ScriptObject &good = make(u"SHGame.SHPickupFactory_Puzzle"), &nothing = make(u"SHGame.ThingDefinition");
+            const auto right = [&](ScriptObject& one, ScriptObject* definition) {
+                in(one, u"m_ItemDef") = definition, byte(one, u"m_State") = kGone, in(one, u"m_Model") = &one;
+                ThingLoaded(machine, one, nullptr);
+                Expect(byte(one, u"m_State") == kFirst && in(one, u"m_Model") != &one, "a place begins anew");
+                return yes(one, u"m_Valid");
+            };
+            Expect(!right(good, nullptr) && !right(good, &nothing) && right(good, thing_), "a place with something whole");
+            ScriptObject &body = make(u"Engine.SkeletalMeshComponent"), &light = make(u"Engine.DynamicLightEnvironmentComponent");
+            put(good, u"Components", static_cast<ScriptObject*>(nullptr)), put(good, u"Components", &light), put(good, u"Components", &body);
+            Expect(right(good, thing_) && in(good, u"m_Model") == &body && in(good, u"m_DynLightEnv") == &light, "its parts");
+            ScriptObject& weapon = make(u"SHGame.SHPickupFactory_Weapon");
+            in(weapon, u"m_XWeaponSpec") = spec;
+            Expect(!right(weapon, thing_), "a weapon without a class");
+            in(weapon, u"m_ZWeaponClass") = &nothing;
+            Expect(right(weapon, thing_), "a weapon");
+            ScriptObject& kind = *Inside(machine, *spec, u"m_10Basic").Get<ScriptObject*>(u"m_Definition");
+            const int32_t before = count(kind, u"m_Durability");
+            count(kind, u"m_Durability") = -1;
+            Expect(!right(weapon, thing_), "one that breaks before it is used");
+            count(kind, u"m_Durability") = before;
+            ScriptObject &box = make(u"SHGame.SHPickupFactory_Ammo"), &shells = make(u"SHGame.AmmoDefinition"), &aid = make(u"SHGame.SHPickupFactory_Medikit"), &kit = make(u"SHGame.MedikitDefinition");
+            in(box, u"m_XAmmoDef") = &shells;
+            const bool empty = right(box, thing_);
+            count(shells, u"m_ShellsNum") = 3;
+            Expect(!empty && right(box, thing_), "a box with cartridges in it");
+            const bool without = right(aid, thing_);
+            in(aid, u"m_XMedikitDef") = &kit;
+            const bool useless = right(aid, thing_);
+            count(kit, u"m_ModHealth") = 20;
+            const bool helps = right(aid, thing_);
+            in(kit, u"m_Effect") = &nothing;
+            Expect(!without && !useless && helps && !right(aid, thing_), "what helps, and how long");
+            real(kit, u"m_Duration") = 2;
+            Expect(right(aid, thing_), "what helps for a while");
+            ScriptObject &lamp = make(u"SHGame.SHPickupFactory_Gadget"), &paper = make(u"SHGame.SHPickupFactory_Map"), &page = make(u"SHGame.SHPickupFactory_Mystery");
+            const bool dark = right(lamp, thing_), blank = right(paper, thing_), unread = right(page, thing_);
+            in(lamp, u"m_ZGadgetClass") = &nothing;
+            const Members maps = Inside(machine, paper, u"m_MapDef"), film = Inside(machine, page, u"m_GfxSettings");
+            ScriptArray& all = maps.Get<ScriptArray>(u"m_Maps");
+            InsertInArray(maps.ElementOf(u"m_Maps"), all, 0, 2), reinterpret_cast<ScriptObject**>(all.data)[1] = &nothing;
+            Inside(machine, page, u"m_MysteryDef").Get<ScriptObject*>(u"m_GfxMovie") = film.Get<ScriptObject*>(u"m_MoviePlayerClass") = film.Get<ScriptObject*>(u"m_RenderTexture") = &nothing;
+            Expect(!dark && !blank && !unread && right(lamp, thing_) && right(paper, thing_) && right(page, thing_), "lamps, maps and pages");
+
+            ScriptObject& heap = make(u"SHGame.SHPickupStack_Weapon");
+            const auto stands = [&] { return ThingLoaded(machine, heap, nullptr), yes(heap, u"m_Valid"); };
+            Expect(!stands(), "a stack of nothing");
+            ScriptArray& weapons = list(heap, u"m_SpawnItem");
+            InsertInArray(ElementOf(machine, heap, u"m_SpawnItem"), weapons, 0, 1);
+            const Members first = InList(machine, heap, u"m_SpawnItem", weapons, 0);
+            first.Get<ScriptObject*>(u"m_Def") = thing_;
+            const bool half = stands();
+            first.Get<ScriptObject*>(u"m_Spec") = spec;
+            Expect(!half && stands(), "a stack of weapons");
+        }
+
+        void Run() { Conditions(), Later(), Lying(), Kinds(), Again(), Model(), Switching(), Steps(), Highlights(), Loaded(); }
     };
 }
 

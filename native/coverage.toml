@@ -5140,3 +5140,25 @@ test = "native_light_environments"
 functions = [
     "82473778", "82483230", "82481E68", "82481F18", "824817A0", "823B8AE0",
 ]
+
+[[subsystem]]
+name = "What each kind of thing does right after loading"
+state = "verified"
+files = ["engine/things_loaded.cpp", "engine/weapon_breaks.cpp"]
+test = "native_things_loaded"
+functions = [
+    "82AFD390", "82C34C50", "82C35198", "82C35A10", "82C35960", "82C3A9B8", "82C3A440", "82C3A5E8", "82C3A478", "82C3A548",
+    "82C3A8E0", "82C3B418", "82C3C070", "82C3C3B0", "82C3BC58", "82B2F530", "82B2F988", "82C0C168", "82B18AA0", "82B1C388",
+    "82BFBC50", "82C02908", "82C08710", "82C115A0", "82B16338", "82BA5060", "82A14088", "8249C438", "826DA258", "826F1FB0",
+    "825FD568", "826A05E8", "82C32CF8", "82C4A7C8", "82C54818", "825E0DF0", "825DF4F8", "825E2150", "825D6C78", "823E2710",
+    "823FB1F0", "823FA1E8", "823FA268", "823FA370", "8251D2C8", "82474770", "826B7458", "826B7570", "826B7710", "82911068",
+]
+
+[[subsystem]]
+name = "Shadows of things near a lamp"
+state = "verified"
+files = ["scene/thrown_shadow.cpp"]
+test = "native_effects"
+functions = [
+    "824461F8", "82858070", "82857858", "828574B0", "82851088", "828551A0", "8285A298", "828573D0",
+]

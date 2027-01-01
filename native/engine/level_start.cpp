@@ -8,6 +8,7 @@
 #include "light_environments.h"
 #include "pickups.h"
 #include "puzzles.h"
+#include "things_loaded.h"
 
 #include <algorithm>
 #include <array>
@@ -84,11 +85,16 @@ namespace Native
         }
 
         // 8244B1A0
-        void PrimitiveLoaded(ScriptMachine& m, ScriptObject& c)
+        void PrimitiveLoaded(ScriptMachine& m, ScriptObject& c, EngineState* state)
         {
             const bool precomputed = Field<bool>(m, c, u"bUsePrecomputedShadows");
-            if (ScriptObject* light = Field<ScriptObject*>(m, c, u"LightEnvironment"); precomputed && light) // 823FC1C0, while nothing is attached yet
-                Field<bool>(m, *light, u"bEnabled") = false;
+            if (ScriptObject* light = Field<ScriptObject*>(m, c, u"LightEnvironment"); precomputed && light && Field<bool>(m, *light, u"bEnabled"))
+            {
+                if (state)
+                    SwitchLight(m, *state, *light, false);
+                else // nothing is attached yet
+                    Field<bool>(m, *light, u"bEnabled") = false;
+            }
             // A mesh that only has unlit materials takes no light (82745250); which those are, only the renderer knows so far.
             if (!precomputed)
             {
@@ -116,8 +122,10 @@ namespace Native
             else if (Is(m, o, u"Engine.SeqAct_Delay")) // 826E07A8: a duration that was changed only as default
             {
                 ScriptObject* from = const_cast<ScriptObject*>(o.object_template);
-                if (const float now = Field<float>(m, o, u"DefaultDuration"); from && Is(m, *from, u"Engine.SeqAct_Delay") && now != Field<float>(m, *from, u"DefaultDuration") &&
-                                                                              Field<float>(m, o, u"Duration") == Field<float>(m, *from, u"Duration"))
+                if (from && !Is(m, *from, u"Engine.SeqAct_Delay"))
+                    from = nullptr; // only the pattern of all: as if it had been made after a pattern without any duration
+                if (const float now = Field<float>(m, o, u"DefaultDuration"); now != (from ? Field<float>(m, *from, u"DefaultDuration") : 0.0f) &&
+                                                                              Field<float>(m, o, u"Duration") == (from ? Field<float>(m, *from, u"Duration") : 0.0f))
                     Field<float>(m, o, u"Duration") = now;
             }
             else if (Is(m, o, u"Engine.Sequence")) // 826D4EE0
@@ -290,7 +298,7 @@ namespace Native
                 PuzzleLoaded(m, *state, o);
         }
         else if (Is(m, o, u"Engine.PrimitiveComponent"))
-            PrimitiveLoaded(m, o);
+            PrimitiveLoaded(m, o, state);
         else if (state && Is(m, o, u"Engine.TextureRenderTarget2D")) // 82499110: never larger than the screen
         {
             const std::array<float, 2> screen = FilmsOf(*state).screen.value_or(std::array{ 1280.0f, 720.0f });
@@ -313,6 +321,7 @@ namespace Native
             if (state && Is(m, o, u"SHGame.LocalizationResourceReferencer"))
                 LoadTextsOf(m, *state, o);
         }
+        ThingLoaded(m, o, state);
     }
 
     void JoinSequence(ScriptMachine& m, ScriptObject& sequence, ScriptObject& around)

@@ -11,6 +11,7 @@
 #include "rhi.h"
 #include "scene_shaders.h"
 #include "screen_steps.h"
+#include "thrown_shadow.h"
 #include "vector_math.h"
 
 #include <deque>
@@ -103,12 +104,24 @@ namespace Native::Scene
             float nearer = 0; // in the depth, which lets it win over what it lies on
         };
 
-        // What a piece is drawn for: itself, with the light that comes with it, or to add one more light to it
+        struct Shadow
+        {
+            ShadowSpace space;
+            ShadowSize size;
+            Vector lamp;
+            float reach = 0;
+            Color color{};                 // what is left of the light in it
+            std::array<float, 3> fades{};  // towards the lamp's reach: an exponent, then the part of the reach times the second, and the third
+            std::vector<const Piece*> of;
+        };
+
+        // What a piece is drawn for: itself, with the light that comes with it, or to add one more light to it, or into the picture of its shadow
         struct Added
         {
             const std::array<Color, 7>* waves = nullptr;
             const ShiningLight* light = nullptr;
-            explicit operator bool() const { return waves || light; }
+            const Shadow* shadow = nullptr;
+            explicit operator bool() const { return waves || light || shadow; }
         };
 
         Stream Make(const void* data, size_t bytes, uint32_t stride, Rhi::Format format, const char* name);
@@ -120,7 +133,9 @@ namespace Native::Scene
         const Mark* MarkOn(ScriptObject& mark, ScriptObject& surface, const Mesh& mesh, const Lit& light);
         std::vector<Piece> Marks(std::deque<FallingLight>& falling);
         const Loaded* PictureOf(ScriptObject* picture);
-        bool DrawFog(const Fog& fog, const View& view);
+        std::vector<Shadow> Shadows(const std::vector<Piece>& solid, const View& view);
+        bool DrawShadows(const std::vector<Shadow>& shadows, const View& view, const Matrix& view_projection);
+        bool DrawFog(const View& view);
         bool Piece_(const Piece& piece, const Added& added, const View& view, const Matrix& view_projection);
         void Trouble(const std::string& what);
 
@@ -133,6 +148,7 @@ namespace Native::Scene
         ShaderPairs m_shaders;
         const EngineState& m_state;
         FallingLights m_falling;
+        Fog m_fog;
         std::unordered_map<const ScriptObject*, std::unique_ptr<Mesh>> m_meshes;
         std::unordered_map<const ScriptObject*, Lit> m_lights;
         std::map<std::pair<const ScriptObject*, const ScriptObject*>, Mark> m_marks;
@@ -142,11 +158,16 @@ namespace Native::Scene
             const ShaderPair* pair;
             uint32_t formats;
             uint8_t blend, cull;
-            bool added;
+            uint8_t added; // 1: more light, 2: into the picture of a shadow
             auto operator<=>(const Kind&) const = default;
         };
         std::map<Kind, std::unique_ptr<Rhi::Pipeline>> m_pipelines;
         std::unique_ptr<Rhi::Texture> m_color, m_depth, m_between, m_picture;
+        std::unique_ptr<Rhi::Texture> m_depth_seen, m_shadow, m_shadow_beside; // the depth to look at while its own is in use; the picture of a shadow, and what stands next to it as a target
+        std::vector<std::unique_ptr<Rhi::Buffer>> m_shadow_boxes;
+        std::unique_ptr<Rhi::Buffer> m_box_order;
+        ScreenStep m_put_shadow; // its pipeline: where the depth lies within a shadow's box
+        std::unique_ptr<Rhi::Pipeline> m_darken;
         const Lit m_unlit;
         Loaded m_white, m_white_cube;
         Stream m_ones, m_nothing; // for what a mesh does not have
