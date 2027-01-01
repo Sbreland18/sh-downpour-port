@@ -1,5 +1,6 @@
 #include "materials.h"
 
+#include "file_reader.h"
 #include "sequences.h"
 #include "text.h"
 
@@ -28,6 +29,24 @@ namespace Native::Scene
                         return &one.Get<T>(u"ParameterValue");
                 }
                 instance = m.Use(Field<ScriptObject*>(m, *instance, u"Parent"));
+            }
+            return nullptr;
+        }
+
+        // What a parameter is in the material itself: its step of the calculation stays in the packages
+        template <typename T>
+        const T* Usual(ScriptMachine& m, ScriptObject* worn, const char16_t* kind, const char16_t* value, const std::u16string& name)
+        {
+            for (int depth = 0; worn && worn->type && Is(m, *worn, u"Engine.MaterialInstance") && depth < 100; depth++)
+                worn = m.Use(Field<ScriptObject*>(m, *worn, u"Parent"));
+            if (!worn || !worn->type || !Is(m, *worn, u"Engine.Material"))
+                return nullptr;
+            const ScriptArray& all = Field<ScriptArray>(m, *worn, u"Expressions");
+            for (int32_t i = 0; i < all.count; i++)
+            {
+                ScriptObject* const one = m.Use(static_cast<ScriptObject**>(static_cast<void*>(all.data))[i]);
+                if (one && one->type && Is(m, *one, kind) && Folded(m.World().Names().Text(Field<ScriptName>(m, *one, u"ParameterName"))) == name)
+                    return &Field<T>(m, *one, value);
             }
             return nullptr;
         }
@@ -68,7 +87,7 @@ namespace Native::Scene
             }
         }
         if (m_caches.size() != before)
-            m_materials.clear();
+            m_materials.clear(), m_grounds.clear();
     }
 
     bool Materials::Read(Material& material)
@@ -115,6 +134,14 @@ namespace Native::Scene
             choices = *file.choices;
         else
             choices.material = file.identity;
+        FindShaders(material, choices);
+        if (material.shaders.empty())
+            return material.trouble = "no package has shaders for it", false;
+        return true;
+    }
+
+    void Materials::FindShaders(Material& material, const MaterialChoices& choices)
+    {
         for (const ShaderCache& cache : m_caches)
         {
             for (const MaterialShaders& one : cache.materials)
@@ -123,9 +150,83 @@ namespace Native::Scene
                     material.shaders.push_back(&one), material.caches.push_back(&cache);
             }
         }
-        if (material.shaders.empty())
-            return material.trouble = "no package has shaders for it", false;
-        return true;
+    }
+
+    const Material& Materials::OfGround(ScriptObject& ground, const Ground& its, uint64_t covered)
+    {
+        ReadCaches();
+        const auto [it, is_new] = m_grounds.try_emplace({ &ground, covered });
+        if (!is_new)
+            return it->second;
+        try
+        {
+            it->second.worn = &ground;
+            ReadGround(it->second, its, covered);
+        }
+        catch (const FormatError& e)
+        {
+            it->second.trouble = e.what();
+        }
+        if (it->second.shaders.empty()) // 8291C410
+            return it->second = Of(nullptr);
+        return it->second;
+    }
+
+    // 8290DEB0: what follows the heights of an Engine.Terrain in its file. 8291BF98, 8291C410. It is never seen through and has no holes: its functions are all the simplest ones.
+    void Materials::ReadGround(Material& material, const Ground& its, uint64_t covered)
+    {
+        ScriptMachine& m = m_machine;
+        const ScriptObject& ground = *material.worn;
+        if (!ground.stored || ground.engine_data == 0)
+            throw FormatError("ground that is in no package");
+        const Package& package = m.Program().PackageAt(ground.stored.package);
+        const std::span<const uint8_t> data = package.Data(package.Exports()[size_t(ground.stored.object) - 1]);
+        if (ground.engine_data > data.size())
+            throw FormatError("ground whose file is shorter than what it has read");
+        FileReader in(m, ground.stored.package, data, data.size() - ground.engine_data);
+        in.SkipList(2), in.SkipList(1);
+        for (uint32_t left = in.Count(4); left-- > 0;)
+            in.SkipList(1);
+        for (uint32_t left = in.Count(4); left-- > 0;)
+            material.weights.push_back(in.Object());
+        for (uint32_t left = in.Count(1); left-- > 0;)
+        {
+            const MaterialFile file = ReadMaterialFile(package, data, in.At(), false);
+            in.Skip(file.end - in.At());
+            in.Skip(4 + 4); // the ground, and how many bits count
+            const uint64_t high = in.U32(), which = high << 32 | in.U32();
+            in.SkipList(16), in.Skip(16);
+            if (which != covered)
+                continue;
+            for (const ObjectReference one : file.pictures)
+                material.pictures.push_back(m.World().Refer(ground.stored.package, one));
+            MaterialChoices choices;
+            choices.material = file.identity;
+            FindShaders(material, choices);
+            break;
+        }
+        for (const Ground::Layer& layer : its.layers)
+            material.several.push_back(layer.material ? m.Use(Field<ScriptObject*>(m, *layer.material, u"Material")) : nullptr);
+    }
+
+    // 8291BBA0: what the first covering says that knows the name, also where that one is not
+    template <typename T>
+    const T* Materials::Given(const Material& material, const char16_t* list, const std::u16string& name) const
+    {
+        if (material.several.empty())
+            return Chosen<T>(m_machine, material.worn, list, name);
+        for (ScriptObject* const one : material.several)
+        {
+            if (const T* const chosen = Chosen<T>(m_machine, one, list, name))
+                return chosen;
+            const std::u16string_view kind = list;
+            const T* const usual = kind == u"VectorParameterValues" ? Usual<T>(m_machine, one, u"Engine.MaterialExpressionVectorParameter", u"DefaultValue", name)
+                : kind == u"ScalarParameterValues" ? Usual<T>(m_machine, one, u"Engine.MaterialExpressionScalarParameter", u"DefaultValue", name)
+                                                   : Usual<T>(m_machine, one, u"Engine.MaterialExpressionTextureSampleParameter", u"Texture", name);
+            if (usual)
+                return usual;
+        }
+        return nullptr;
     }
 
     const Material& Materials::Of(ScriptObject* worn)
@@ -168,11 +269,11 @@ namespace Native::Scene
         case E::ColorParameter:
             if (const auto given = std::ranges::find(now.given, Folded(e.name), [](const auto& one) { return one.first; }); given != now.given.end())
                 return given->second;
-            if (const Color* const chosen = Chosen<Color>(m_machine, material.worn, u"VectorParameterValues", Folded(e.name)))
+            if (const Color* const chosen = Given<Color>(material, u"VectorParameterValues", Folded(e.name)))
                 return *chosen;
             return e.value;
         case E::NumberParameter:
-            if (const float* const chosen = Chosen<float>(m_machine, material.worn, u"ScalarParameterValues", Folded(e.name)))
+            if (const float* const chosen = Given<float>(material, u"ScalarParameterValues", Folded(e.name)))
                 return { *chosen, 0, 0, 0 };
             return { e.value[0], 0, 0, 0 };
         case E::Time: result[0] = now.time; break;
@@ -222,7 +323,15 @@ namespace Native::Scene
     {
         if (e.kind == UniformExpression::TextureParameter)
         {
-            if (ScriptObject* const* const chosen = Chosen<ScriptObject*>(m_machine, material.worn, u"TextureParameterValues", Folded(e.name)); chosen && *chosen)
+            if (const std::u16string name = Folded(e.name); !material.several.empty() && name.starts_with(u"tweightmap")) // 8291BAE0
+            {
+                for (size_t i = 0; i < material.weights.size(); i++)
+                {
+                    if (name.substr(10) == Folded(std::u16string{ char16_t(u'0' + i) }))
+                        return m_machine.Use(material.weights[i]);
+                }
+            }
+            if (ScriptObject* const* const chosen = Given<ScriptObject*>(material, u"TextureParameterValues", Folded(e.name)); chosen && *chosen)
                 return m_machine.Use(*chosen);
         }
         if (e.option < 0 || size_t(e.option) >= material.pictures.size())

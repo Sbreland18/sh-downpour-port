@@ -5179,6 +5179,38 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Ground as it is drawn"
+state = "verified"
+# Its corners, triangles and coverings, compared with the original (ground drawn in native/parity), also with heights, holes and sizes at random. Always in full detail, on purpose
+files = ["scene/drawn_ground.cpp"]
+test = "native_scene"
+functions = [
+    "8291C880", # its corners
+    "82922C38", # its triangles
+    "82922A40", # how many
+    "8291DDF8", # which coverings lie on a part of it
+]
+
+[[subsystem]]
+name = "The materials of ground and marks on it"
+state = "written"
+# Seen in pictures of all 34 levels with ground; not compared with the original yet
+files = ["scene/drawn_ground.cpp", "scene/materials.cpp", "scene/drawn_marks.cpp"]
+test = "native_scene"
+functions = [
+    "8290A108", # what the shaders of ground hear
+    "8290A8D8", # and those of marks on it
+    "8291C410", # the stored material for what lies together
+    "8291BF98",
+    "8291BBA0", # the values of its parameters
+    "8291BA08",
+    "8291BA80",
+    "8291BAE0", # its pictures, and those of how much is where
+    "829135D8", # a mark on a part of ground
+    "82920488", # how that is drawn
+]
+
+[[subsystem]]
 name = "Beams and trails of particles as they are drawn"
 state = "verified"
 # The corners of their strips, compared with the original (beams drawn in native/parity), with settings at random

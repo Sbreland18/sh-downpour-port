@@ -146,7 +146,7 @@ namespace Native::Scene
             return light;
         try
         {
-            light.levels = ReadComponentLevels(m_machine, component);
+            light.levels = Is(m_machine, component, u"Engine.TerrainComponent") ? ReadGroundLight(m_machine, component) : ReadComponentLevels(m_machine, component);
         }
         catch (const FormatError& e)
         {
@@ -159,6 +159,46 @@ namespace Native::Scene
             light.colors.push_back(level.colors.empty() ? Stream{} : Make(level.colors.data(), level.colors.size() * 4, 4, Rhi::Format::R8G8B8A8_UNORM, "Colors"));
         }
         return light;
+    }
+
+    const SceneRenderer::Land* SceneRenderer::LandOf(ScriptObject& component)
+    {
+        const auto [it, is_new] = m_lands.try_emplace(&component);
+        if (!is_new)
+            return it->second.get();
+        try
+        {
+            const auto part = m_state.ground_parts.find(&component);
+            if (part == m_state.ground_parts.end())
+                throw FormatError("ground that is in no package");
+            auto land = std::make_unique<Land>();
+            land->drawn = GroundToDraw(m_machine, component, part->second);
+            DrawnGround& drawn = land->drawn;
+            if (drawn.order.empty())
+                return nullptr;
+            Level& level = land->mesh.levels.emplace_back();
+            level.places = Make(drawn.places.data(), drawn.places.size() * 16, 16, Rhi::Format::R32G32B32A32_FLOAT, "Places of ground");
+            level.along = Make(drawn.slopes.data(), drawn.slopes.size() * 8, 8, Rhi::Format::R32G32_FLOAT, "Slopes of ground");
+            if (!drawn.coarser.empty())
+                level.away = Make(drawn.coarser.data(), drawn.coarser.size() * 16, 16, Rhi::Format::R32G32B32A32_FLOAT, "Coarser ground");
+            level.order = Make(drawn.order.data(), drawn.order.size() * 2, 2, Rhi::Format::R16_UINT, "Triangles of ground").buffer;
+            DrawnPart& whole = level.data.parts.emplace_back();
+            whole.triangles = uint32_t(drawn.order.size() / 3), whole.highest = uint32_t(drawn.places.size()) - 1;
+            drawn.places = {}, drawn.slopes = {}, drawn.order = {};
+            it->second = std::move(land);
+        }
+        catch (const FormatError& e)
+        {
+            Trouble(PlainText(component.path) + ": " + e.what());
+        }
+        return it->second.get();
+    }
+
+    const char* SceneRenderer::ShapeOf(const Piece& piece)
+    {
+        if (piece.land)
+            return piece.land->drawn.coarser.empty() ? piece.mark ? "FTerrainDecalVertexFactory" : "FTerrainVertexFactory" : piece.mark ? "FTerrainMorphDecalVertexFactory" : "FTerrainMorphVertexFactory";
+        return piece.mark ? "FLocalDecalVertexFactory" : piece.mesh->to_bones.empty() ? "FLocalVertexFactory" : "FGPUSkinVertexFactory";
     }
 
     const SceneRenderer::Mark* SceneRenderer::MarkOn(ScriptObject& object, ScriptObject& surface, const Mesh& mesh, const Lit& light)
@@ -232,6 +272,20 @@ namespace Native::Scene
             {
                 if (!Field<bool>(m, *object, u"bAttached") || Field<bool>(m, *object, u"HiddenGame") || !IsSeen(surface))
                     continue;
+                if (Is(m, surface, u"Engine.TerrainComponent"))
+                {
+                    const Land* const land = Field<bool>(m, *object, u"bProjectOnTerrain") ? LandOf(surface) : nullptr;
+                    if (!land)
+                        continue;
+                    const Lit& light = LightOf(surface);
+                    const bool stored = !light.levels.empty() && light.levels[0].light.kind != StoredLight::None;
+                    DrawnMark& mark = m_marks[{ object, &surface }].cut = MarkOnGround(m, *object, surface);
+                    Piece piece{ &surface, &land->mesh, &light, &falling.emplace_back(m_falling.On(surface, stored)), 0, &m_materials.Of(m.Use(Field<ScriptObject*>(m, *object, u"DecalMaterial"))) };
+                    piece.land = land, piece.mark = &mark, piece.nearer = Field<float>(m, *object, u"DepthBias") * 0.1f;
+                    all.push_back(piece);
+                    order.push_back({ Field<int32_t>(m, *object, u"SortOrder"), order.size() });
+                    continue;
+                }
                 if (!Is(m, surface, u"Engine.StaticMeshComponent"))
                 {
                     Trouble(PlainText(object->path) + ": a mark on something else than a mesh without bones");
@@ -430,14 +484,13 @@ namespace Native::Scene
         const Flock* const flock = piece.flock;
         const Level& level = flock ? kNoLevel : piece.mesh->levels[0];
         const DrawnPart& part = flock ? kNoPart : level.data.parts[piece.part];
-        const StoredLight* const light = !piece.light->levels.empty() && !(piece.mark && Unlit(m, material)) ? &piece.light->levels[0].light : nullptr;
+        // A material that takes no light has no shaders with stored light either
+        const StoredLight* const light = !piece.light->levels.empty() && !Unlit(m, material) ? &piece.light->levels[0].light : nullptr;
         const StoredLight::Kind kind = light ? light->kind : StoredLight::None;
         const std::string policy = kind == StoredLight::Pictures ? "FDirectionalLightMapTexturePolicy" : kind == StoredLight::OnCorners ? "FDirectionalVertexLightMapPolicy" : "FNoLightMapPolicy";
         std::string corner_kind = "TBasePassVertexShader" + policy + "FNoDensityPolicy", pixel_kind = "TBasePassPixelShader" + policy + "NoSkyLight";
         const bool with_bones = !flock && !piece.mesh->to_bones.empty();
-        const char* shape = piece.mark ? "FLocalDecalVertexFactory" : with_bones ? "FGPUSkinVertexFactory" : "FLocalVertexFactory";
-        if (flock)
-            shape = flock->drawn.strips ? "FParticleBeamTrailVertexFactory" : flock->drawn.parts_of_picture ? "FParticleSubUVVertexFactory" : "FParticleVertexFactory";
+        const char* shape = !flock ? ShapeOf(piece) : flock->drawn.strips ? "FParticleBeamTrailVertexFactory" : flock->drawn.parts_of_picture ? "FParticleSubUVVertexFactory" : "FParticleVertexFactory";
         const FallingLight* const falls = kind == StoredLight::None && !added && !Unlit(m, material) ? piece.falls : nullptr;
         if (added)
         {
@@ -605,6 +658,8 @@ namespace Native::Scene
             PutBones(piece, c, corner_values);
         if (flock)
             FillParticles(c, corner_values, flock->drawn.stand, flock->drawn.world, view.eye, m_right, m_up);
+        if (piece.land)
+            FillGround(c, corner_values, piece.land->drawn, world * m_from_eye);
         if (piece.mark) // 823FD0F8
         {
             const DrawnMark& mark = *piece.mark;
@@ -1100,7 +1155,7 @@ namespace Native::Scene
                 {
                     one.both_sides = one.material->two_sided;
                     const Material& usual = m_materials.Of(nullptr);
-                    if (usual.Find("TShadowDepthVertexShader<ShadowDepth_OutputDepth>", one.mesh->to_bones.empty() ? "FLocalVertexFactory" : "FGPUSkinVertexFactory").shader)
+                    if (usual.Find("TShadowDepthVertexShader<ShadowDepth_OutputDepth>", ShapeOf(one)).shader)
                         one.material = &usual;
                 }
                 m_count.left_out += !Piece_(one, { nullptr, nullptr, &shadow }, view, view_projection);
@@ -1332,6 +1387,21 @@ namespace Native::Scene
             {
                 if (IsSeen(c) && IsInView(c, view))
                     Remember(c), Particles_(c, view, falling, solid, clear);
+                return;
+            }
+            if (Is(m, c, u"Engine.TerrainComponent"))
+            {
+                const Land* const land = IsSeen(c) ? LandOf(c) : nullptr;
+                if (!land)
+                    return;
+                m_count.components++;
+                if (IsInView(c, view))
+                    Remember(c);
+                const GroundPart& part = m_state.ground_parts.at(&c);
+                const Lit& light = LightOf(c);
+                Piece piece{ &c, &land->mesh, &light, &falling.emplace_back(m_falling.On(c, !light.levels.empty() && light.levels[0].light.kind != StoredLight::None)) };
+                piece.material = &m_materials.OfGround(*m.Use(Field<ScriptObject*>(m, c, u"Outer")), *part.ground, land->drawn.covered), piece.land = land;
+                solid.push_back(piece);
                 return;
             }
             const bool with_bones = Is(m, c, u"Engine.SkeletalMeshComponent");

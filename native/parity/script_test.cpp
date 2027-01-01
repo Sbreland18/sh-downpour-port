@@ -14,6 +14,7 @@
 #include "drawn_marks.h"
 #include "level_start.h"
 #include "drawn_beams.h"
+#include "drawn_ground.h"
 #include "drawn_particles.h"
 #include "thrown_shadow.h"
 #include "vfs.h"
@@ -1086,6 +1087,8 @@ namespace
                 RunDrawnParticles(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "beams drawn") && mine())
                 RunDrawnBeams(functions, compared, untested, wrong, runs, abandoned, missing);
+            if ((m_only.empty() || m_only == "ground drawn") && mine())
+                RunDrawnGround(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "loaded") && mine())
                 RunLoaded(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "menu-water") && mine())
@@ -7153,6 +7156,7 @@ namespace
 #include "marks_parity.inl"
 #include "shadows_parity.inl"
 #include "drawn_particles_parity.inl"
+#include "drawn_ground_parity.inl"
 #include "loaded_parity.inl"
 #include "menu_water_parity.inl"
 #include "police_parity.inl"

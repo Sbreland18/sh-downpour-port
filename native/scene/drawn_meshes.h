@@ -75,4 +75,7 @@ namespace Native::Scene
 
     // 82745B30. Empty when the component is not from a package. Throws FormatError.
     std::vector<ComponentLevel> ReadComponentLevels(ScriptMachine& m, const ScriptObject& component);
+
+    // 82911D18: an Engine.TerrainComponent's, as a single level. Throws FormatError.
+    std::vector<ComponentLevel> ReadGroundLight(ScriptMachine& m, const ScriptObject& component);
 }

@@ -30,4 +30,7 @@ namespace Native::Scene
     // 8274A4D0, 823AFEC8: `mark` (Engine.DecalComponent) on `surface` (Engine.StaticMeshComponent) with the finest level of its mesh. `light_set`: which of
     // a corner's places on pictures is that for stored light. No triangles: it does not reach any.
     DrawnMark CutMark(ScriptMachine& m, const EngineState& state, ScriptObject& mark, ScriptObject& surface, const DrawnLevel& level, int32_t light_set, StoredLight::Kind light);
+
+    // 823AE5F0, 829135D8, 82920488: `mark` on a part of ground, which is drawn whole again. Its pixels find their places on the picture in the world.
+    DrawnMark MarkOnGround(ScriptMachine& m, ScriptObject& mark, ScriptObject& ground);
 }

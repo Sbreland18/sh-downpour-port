@@ -578,7 +578,7 @@ namespace Native
                             weights[p] = uint8_t(std::clamp(int32_t(one.Get<float>(u"Alpha") * float(here[p])), 0, 255)); // 82906BC8
                             here[p] = uint8_t(here[p] - weights[p]);
                         }
-                    // The console's pictures of these are as wide as a power of two, 829144E8; here nobody draws them
+                    // The console's pictures of these are as wide as a power of two, 829144E8; here they are as the ground
                     const auto same = std::ranges::find(ground.layers, material, &Ground::Layer::material);
                     if (same == ground.layers.end())
                         ground.layers.push_back({ material, ground.width, std::move(weights) });

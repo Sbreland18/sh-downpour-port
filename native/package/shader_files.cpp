@@ -460,6 +460,7 @@ namespace Native
         in.Skip(4);
         if (instance)
             file.choices = reader.Choices();
+        file.end = in.At();
         return file;
     }
 

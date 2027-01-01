@@ -1,6 +1,9 @@
 // Meshes, their stored light and materials for a graphics card, from a package that is made here (no game data).
 
+#include "drawn_ground.h"
+#include "drawn_marks.h"
 #include "drawn_meshes.h"
+#include "fields.h"
 #include "materials.h"
 #include "poses.h"
 
@@ -59,8 +62,15 @@ namespace
             words.Usual();
             words.Structure("ScalarParameterValue", "name: ParameterName real: ParameterValue"), words.Structure("VectorParameterValue", "name: ParameterName LinearColor: ParameterValue");
             words.Structure("TextureParameterValue", "name: ParameterName one: ParameterValue");
+            words.Structure("Plane", "real: W X Y Z"), words.Structure("Matrix", "Plane: XPlane YPlane ZPlane WPlane");
             t.Class("Object", 0, words("one: Outer"), root);
-            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: TwoSided TwoSidedSeparatePass bIsMasked bCastLitTranslucencyShadowAsMasked bDisableDepthTest bAllowFog bUsedWithDecals bUsesDistortion bUseOneLayerDistortion"));
+            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: TwoSided TwoSidedSeparatePass bIsMasked bCastLitTranslucencyShadowAsMasked bDisableDepthTest bAllowFog bUsedWithDecals bUsesDistortion bUseOneLayerDistortion things: Expressions"));
+            t.Class("MaterialExpressionVectorParameter", root, words("name: ParameterName LinearColor: DefaultValue")), t.Class("MaterialExpressionScalarParameter", root, words("name: ParameterName real: DefaultValue"));
+            t.Class("MaterialExpressionTextureSampleParameter", root, words("name: ParameterName one: Texture"));
+            t.Class("TerrainMaterial", root, words("one: Material"));
+            const int32_t ground = t.Class("Terrain", root, words("Vector: DrawScale3D Location real: TesselationDistanceScale whole: StaticLightingResolution flag: bMorphingEnabled bUseWorldOriginTextureUVs"));
+            const int32_t piece = t.Class("TerrainComponent", root, words("whole: TrueSectionSizeX TrueSectionSizeY Matrix: LocalToWorld"));
+            t.Class("DecalComponent", root, words("Vector: HitLocation HitNormal HitTangent HitBinormal real: Width Height TileX TileY OffsetX OffsetY FarPlane flag: bProjectOnTerrain"));
             const int32_t instance = t.Class("MaterialInstance", root, words("one: Parent flag: bHasStaticPermutationResource"));
             const int32_t constant = t.Class("MaterialInstanceConstant", instance, words("list-ScalarParameterValue: ScalarParameterValues list-VectorParameterValue: VectorParameterValues list-TextureParameterValue: TextureParameterValues"));
             const int32_t component = t.Class("StaticMeshComponent", root, {});
@@ -99,6 +109,28 @@ namespace
             start_of(list, "ParameterValue", "ObjectProperty", 4), list.U32(uint32_t(tiles)), m.PutName(list, "None");
             start_of(x, "TextureParameterValues", "ArrayProperty", uint32_t(list.data.size())), x.Add(list);
             m.PutName(x, "None");
+            // Ground: its heights and places, how much of things is where, its pictures of that, and two materials for what lies together
+            for (const bool whole : { true, false })
+            {
+                Bytes& land = thing(ground, whole ? "Land" : "Moor").second;
+                m.PutName(land, "None");
+                land.U32(2), Junk(land, 4), land.U32(2), Junk(land, 2), land.U32(1), land.U32(3), Junk(land, 3), land.U32(2), land.U32(uint32_t(tiles)), land.U32(uint32_t(bricks));
+                land.U32(2);
+                for (uint32_t i = 0; whole && i < 2; i++)
+                {
+                    land.U32(0), land.U32(0), land.U32(0);
+                    TestShaders::Writer{ land, {} }.PutIdentity(i ? 50 : 60);
+                    land.U32(0), land.U32(1), land.U32(uint32_t(i ? bricks : tiles)), Junk(land, 24), land.U32(0), land.U32(0);
+                    land.U32(0), land.U32(2), land.U32(0), land.U32(2 + i), land.U32(1), Junk(land, 16), Junk(land, 16);
+                }
+            }
+            Bytes& lit = thing(piece, "Square").second; // three lists that only the game's own checks need, and its light
+            m.PutName(lit, "None");
+            lit.U32(1), Junk(lit, 12), lit.U32(1), Junk(lit, 37), lit.U32(0), lit.U32(2), lit.U32(0);
+            for (int i = 0; i < 3; i++)
+                lit.U32(uint32_t(i == 1 ? 0 : bricks)), Reals(lit, { float(i), 0, 0 });
+            Reals(lit, { 0.5f, 0.25f, 0.125f, 0 });
+
             const auto [lost, l] = thing(constant, "Lost");
             m.PutName(l, "None");
 
@@ -344,6 +376,63 @@ try
     }
     for (const auto& [e, result] : all)
         Expect(worth(e) == result, ("a step of the calculation: " + std::to_string(e.kind) + " " + std::to_string(e.option)).c_str());
+
+    {
+        const auto made = [&](const char16_t* cls, const std::u16string& name) -> ScriptObject& { return *world.Create(program.Find(std::u16string(u"Engine.") + cls), u"Made." + name); };
+        ScriptObject &land = thing(u"Land"), &square = thing(u"Square"), &moss = made(u"TerrainMaterial", u"Moss"), &mud = made(u"TerrainMaterial", u"Mud");
+        Native::Field<ScriptObject*>(m, square, u"Outer") = &land;
+        Native::Field<Vector>(m, land, u"DrawScale3D") = { 2, 4, 1 }, Native::Field<Vector>(m, land, u"Location") = { 10, 20, 30 };
+        Native::Field<int32_t>(m, square, u"TrueSectionSizeX") = 4, Native::Field<int32_t>(m, square, u"TrueSectionSizeY") = 2;
+        Native::Field<int32_t>(m, land, u"StaticLightingResolution") = 2, Native::Field<float>(m, land, u"TesselationDistanceScale") = 3;
+        Native::Ground ground{ 5, 3, 2 };
+        for (int32_t i = 0; i < 15; i++)
+            ground.heights.push_back(uint16_t(32768 + 100 * (i % 5) + (i == 6 ? 8 : 0)));
+        ground.places.assign(15, 0), ground.places[2] = 1, ground.places[3] = 2, ground.places[1] = 2;
+        ground.layers = { { &moss, 5, std::vector<uint8_t>(15) }, { &mud, 5, std::vector<uint8_t>(15) } };
+        ground.layers[1].weights[14] = 1;
+        Native::GroundPart part{ &ground, 0, 0, 4 };
+        const DrawnGround flat = GroundToDraw(m, square, part);
+        Expect(flat.places.size() == 15 && flat.places[6] == std::array<float, 4>{ 1, 1, 108, 128 } && flat.places[13] == std::array<float, 4>{ 3, 2, 44, 129 } && flat.coarser.empty(), "the corners of ground");
+        Expect(flat.slopes[0] == std::array{ 25.0f, 0.0f } && flat.slopes[2] == std::array{ 50.0f, 0.0f } && flat.slopes[1] == std::array{ 50.0f, 1.0f } && flat.slopes[4] == std::array{ 25.0f, 0.0f }, "how steep it is");
+        Expect(flat.order.size() == 24 && std::vector(flat.order.begin(), flat.order.begin() + 12) == std::vector<uint16_t>{ 0, 5, 6, 0, 6, 1, 1, 6, 2, 2, 6, 7 }, "its triangles, without those of a hole");
+        Expect(flat.covered == 2 && flat.far_scale == 3 && flat.steep[1] == 0.25f && flat.whole[0] == 5 && flat.on_light == std::array{ 2.0f / 17, 2.0f / 13, 2 * (2.0f / 13), 2 * (2.0f / 17) } && flat.shift.x == 0, "what its shaders hear");
+        Native::Field<bool>(m, land, u"bMorphingEnabled") = true, Native::Field<bool>(m, land, u"bUseWorldOriginTextureUVs") = true;
+        const DrawnGround melts = GroundToDraw(m, square, part);
+        Expect(melts.coarser.size() == 15 && melts.coarser[6] == std::array<float, 4>{ 1, 0, 100, 128 } && melts.coarser[2] == std::array<float, 4>{ 0, 0, 200, 128 } && melts.shift.x == 5 && melts.shift.y == 5, "ground that melts into coarser ground");
+        Native::Field<int32_t>(m, square, u"TrueSectionSizeX") = 300;
+        Expect(Refused([&] { GroundToDraw(m, square, part); }, "of a size that cannot be") && Refused([&] { GroundToDraw(m, square, {}); }, "that is not there"), "ground that cannot be");
+        const auto light = ReadGroundLight(m, square);
+        Expect(light.size() == 1 && light[0].light.kind == Native::Scene::StoredLight::Pictures && light[0].light.pictures[0] == &thing(u"Bricks") && light[0].light.start[0] == 0.125f && ReadGroundLight(m, ScriptObject{}).empty(), "the light of ground");
+
+        Native::Field<ScriptObject*>(m, moss, u"Material") = &thing(u"Stone"), Native::Field<ScriptObject*>(m, mud, u"Material") = &thing(u"Wet");
+        Materials covers(m);
+        const Material& both = covers.OfGround(land, ground, 3);
+        Expect(both.shaders.size() == 1 && both.worn == &land && both.several.size() == 2 && both.weights.size() == 2 && both.pictures == std::vector<ScriptObject*>{ &thing(u"Bricks") }, "the material of ground");
+        const Material::Found its = both.Find(kPixels, "FLocalVertexFactory");
+        covers.Fill(its, both, now, constants);
+        Expect(constants[1][0] == 9 && covers.PictureOf(its.list->pixel_textures.at(0), both) == &thing(u"Tiles"), "the first covering that says something of a value");
+        UniformExpression where = Value(UniformExpression::TextureParameter);
+        where.name = u"TWeightMap1";
+        Expect(covers.PictureOf(where, both) == &thing(u"Bricks"), "the picture of how much is where");
+        ScriptObject &number = made(u"MaterialExpressionScalarParameter", u"Number"), &other = made(u"MaterialExpressionVectorParameter", u"Other");
+        Native::Field<ScriptName>(m, number, u"ParameterName") = { world.Names().Index(u"depth"), 0 }, Native::Field<float>(m, number, u"DefaultValue") = 4;
+        ScriptArray& steps = Native::Field<ScriptArray>(m, thing(u"Stone"), u"Expressions");
+        Native::ResizeArray(Native::ElementOf(m, thing(u"Stone"), u"Expressions"), steps, 2);
+        static_cast<ScriptObject**>(static_cast<void*>(steps.data))[0] = &other, static_cast<ScriptObject**>(static_cast<void*>(steps.data))[1] = &number;
+        covers.Fill(its, both, now, constants);
+        Expect(constants[1][0] == 4, "what the first covering has without saying it");
+        Expect(covers.OfGround(land, ground, 2).trouble == covers.Of(nullptr).trouble && covers.OfGround(land, ground, 1).shaders.empty() && covers.OfGround(thing(u"Moor"), ground, 3).shaders.empty(), "what lies together nowhere");
+
+        ScriptObject& mark = made(u"DecalComponent", u"Blood");
+        Native::Field<Matrix>(m, square, u"LocalToWorld") = Matrix::FromRotationAndOrigin({ 0, 16384, 0 }, { 5, 6, 7 });
+        Native::Field<Vector>(m, mark, u"HitLocation") = { 1, 2, 3 }, Native::Field<Vector>(m, mark, u"HitTangent") = { 0, 1, 0 }, Native::Field<Vector>(m, mark, u"HitBinormal") = { 1, 0, 0 }, Native::Field<Vector>(m, mark, u"HitNormal") = { 0, 0, 1 };
+        for (const char16_t* const size : { u"Width", u"Height", u"TileX", u"TileY", u"FarPlane" })
+            Native::Field<float>(m, mark, size) = size[0] == u'T' ? 2.0f : 8.0f;
+        Expect(MarkOnGround(m, mark, square).far_side == 0, "a mark that is not for ground");
+        Native::Field<bool>(m, mark, u"bProjectOnTerrain") = true;
+        const DrawnMark blood = MarkOnGround(m, mark, square);
+        Expect(blood.far_side == 8 && blood.place.z == 3 && blood.onto.m[1][0] == 0.25f && blood.onto.m[0][1] == 0.25f && near(blood.across, { 1, 0, 0 }) && near(blood.up, { 0, -1, 0 }), "a mark on ground");
+    }
 
     std::printf("%d failures\n", g_failures);
     return g_failures != 0;

@@ -1,6 +1,7 @@
 #pragma once
 // Draws the world of the native engine with the game's own shaders on the port's graphics layer.
 
+#include "drawn_ground.h"
 #include "drawn_marks.h"
 #include "drawn_meshes.h"
 #include "drawn_beams.h"
@@ -93,6 +94,11 @@ namespace Native::Scene
             Mesh mesh;
             Lit light;
         };
+        struct Land // a part of a piece of ground
+        {
+            DrawnGround drawn;
+            Mesh mesh;
+        };
         struct Flock // the particles of one emitter
         {
             DrawnParticles drawn;
@@ -111,6 +117,7 @@ namespace Native::Scene
             const DrawnMark* mark = nullptr;
             float nearer = 0; // in the depth, which lets it win over what it lies on
             const Flock* flock = nullptr; // in place of a mesh
+            const Land* land = nullptr;   // the mesh is of this
             int32_t later = 0; // than others that are seen through
             const MeshParticle* one = nullptr; // the mesh is this particle
             bool both_sides = false; // throw its shadow, also with the usual material
@@ -158,6 +165,8 @@ namespace Native::Scene
         const Mesh* MeshOf(ScriptObject& mesh, bool with_bones);
         void PutBones(const Piece& piece, const CompiledShader& shader, Constants& values);
         const Lit& LightOf(ScriptObject& component);
+        const Land* LandOf(ScriptObject& component);
+        static const char* ShapeOf(const Piece& piece); // the kind of its corners for the shaders
         const Mark* MarkOn(ScriptObject& mark, ScriptObject& surface, const Mesh& mesh, const Lit& light);
         std::vector<Piece> Marks(std::deque<FallingLight>& falling);
         const Loaded* PictureOf(ScriptObject* picture);
@@ -190,6 +199,7 @@ namespace Native::Scene
         Fog m_fog;
         std::unordered_map<const ScriptObject*, std::unique_ptr<Mesh>> m_meshes;
         std::unordered_map<const ScriptObject*, Lit> m_lights;
+        std::unordered_map<const ScriptObject*, std::unique_ptr<Land>> m_lands;
         std::map<std::pair<const ScriptObject*, const ScriptObject*>, Mark> m_marks;
         std::unordered_map<const ScriptObject*, Loaded> m_pictures;
         struct Kind

@@ -124,6 +124,7 @@ namespace Native
         ShaderIdentity identity{};
         std::vector<ObjectReference> pictures; // UniformExpression::option of a texture counts in these
         std::optional<MaterialChoices> choices;
+        size_t end = 0; // what follows it
     };
     MaterialFile ReadMaterialFile(const Package& package, std::span<const uint8_t> object, size_t at, bool instance); // throws FormatError
     // Whether these lead to the same shaders; whether somebody chose them, and which step of the calculation asks, does not matter

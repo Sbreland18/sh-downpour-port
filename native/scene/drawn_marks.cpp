@@ -125,6 +125,16 @@ namespace Native::Scene
             return true;
         }
 
+        // 823AE5F0: from the world to a mark's picture
+        Matrix Picture(ScriptMachine& m, ScriptObject& mark)
+        {
+            const Vector &tangent = Field<Vector>(m, mark, u"HitTangent"), &up = Field<Vector>(m, mark, u"HitBinormal"), &normal = Field<Vector>(m, mark, u"HitNormal");
+            const float wide = Field<float>(m, mark, u"TileX") / Field<float>(m, mark, u"Width"), high = Field<float>(m, mark, u"TileY") / Field<float>(m, mark, u"Height");
+            Matrix picture;
+            picture.m = { { { tangent.x * wide, up.x * high, normal.x, 0 }, { tangent.y * wide, up.y * high, normal.y, 0 }, { tangent.z * wide, up.z * high, normal.z, 0 }, { 0, 0, 0, 1 } } };
+            return picture;
+        }
+
         // 823AF0C0: from the mark's range of angles
         std::array<float, 2> Slopes(const std::array<float, 2>& angles)
         {
@@ -149,12 +159,8 @@ namespace Native::Scene
         const float determinant = Determinant(back);
         const bool mirrored = determinant < 0, inside_out = flag(u"bFlipBackfaceDirection");
 
-        // 823AE5F0: from the world to its picture, and from the mesh to that
         const Vector &tangent = vector(u"HitTangent"), &up = vector(u"HitBinormal"), &normal = vector(u"HitNormal");
-        const float wide = real(u"TileX") / real(u"Width"), high = real(u"TileY") / real(u"Height");
-        Matrix picture;
-        picture.m = { { { tangent.x * wide, up.x * high, normal.x, 0 }, { tangent.y * wide, up.y * high, normal.y, 0 }, { tangent.z * wide, up.z * high, normal.z, 0 }, { 0, 0, 0, 1 } } };
-        made.onto = world * picture;
+        made.onto = world * Picture(m, mark);
         const Vector& at = vector(u"HitLocation");
         // 823AFAE0, which adds in another order for each of them
         const auto& w = back.m;
@@ -241,6 +247,24 @@ namespace Native::Scene
                     made.order.push_back(uint16_t(first)), made.order.push_back(uint16_t(first + k - 1)), made.order.push_back(uint16_t(first + k));
             }
         }
+        return made;
+    }
+
+    DrawnMark MarkOnGround(ScriptMachine& m, ScriptObject& mark, ScriptObject& ground)
+    {
+        DrawnMark made;
+        if (!Field<bool>(m, mark, u"bProjectOnTerrain"))
+            return made;
+        made.onto = Picture(m, mark), made.place = Field<Vector>(m, mark, u"HitLocation");
+        const Matrix back = Field<Matrix>(m, ground, u"LocalToWorld").Inverse();
+        const auto seen = [&](const Vector& way) {
+            const auto along = [&](size_t i) { return MulAdd(way.x, back.m[0][i], MulAdd(way.y, back.m[1][i], way.z * back.m[2][i])); };
+            const Vector r{ along(0), along(1), along(2) };
+            return OfLengthOne(r, MulAdd(r.x, r.x, MulAdd(r.z, r.z, r.y * r.y)));
+        };
+        made.across = seen(Field<Vector>(m, mark, u"HitTangent")), made.up = seen(Field<Vector>(m, mark, u"HitBinormal"));
+        made.offset = { Field<float>(m, mark, u"OffsetX"), Field<float>(m, mark, u"OffsetY") };
+        made.far_side = Field<float>(m, mark, u"FarPlane");
         return made;
     }
 }

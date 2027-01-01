@@ -1,6 +1,7 @@
 #pragma once
 // The materials of the world for a graphics card: which shaders belong to one, and what its values are.
 
+#include "engine.h"
 #include "fields.h"
 #include "shader_files.h"
 
@@ -34,6 +35,8 @@ namespace Native::Scene
         std::vector<const ShaderCache*> caches;      // where each of them is
         std::vector<ScriptObject*> pictures;         // UniformExpression::option of a texture counts in these
         std::string trouble;                         // why it has no shaders
+        std::vector<ScriptObject*> several;          // all that cover a piece of ground, whose values these are in place of `worn`
+        std::vector<ScriptObject*> weights;          // pictures of how much of each of them is where: four on each
         enum Blend : uint8_t { Solid, Masked, Translucent, Additive, Modulate, Soft, AlphaComposite } blend = Solid;
         bool two_sided = false, apart = false; // the back and the front one after the other
         bool holes = false;                    // that its shadow shows
@@ -56,6 +59,8 @@ namespace Native::Scene
         explicit Materials(ScriptMachine& m) : m_machine(m) {}
 
         const Material& Of(ScriptObject* worn); // null: the engine's default material
+        // All of `ground` (an Engine.Terrain) that lies together in some place: bits of Ground::layers
+        const Material& OfGround(ScriptObject& ground, const Ground& its, uint64_t covered);
         // What a value is now. `material` is what the thing wears.
         Color Worth(const UniformExpression& expression, const Material& material, const MaterialMoment& now) const;
         ScriptObject* PictureOf(const UniformExpression& expression, const Material& material) const; // null: none
@@ -66,10 +71,15 @@ namespace Native::Scene
     private:
         void ReadCaches(); // of packages that have come since
         bool Read(Material& material);
+        void ReadGround(Material& material, const Ground& its, uint64_t covered);
+        void FindShaders(Material& material, const MaterialChoices& choices);
+        template <typename T>
+        const T* Given(const Material& material, const char16_t* list, const std::u16string& name) const;
 
         ScriptMachine& m_machine;
         uint32_t m_packages = 0; // that many have been looked at
         std::deque<ShaderCache> m_caches;
         std::unordered_map<const ScriptObject*, Material> m_materials;
+        std::map<std::pair<const ScriptObject*, uint64_t>, Material> m_grounds;
     };
 }
