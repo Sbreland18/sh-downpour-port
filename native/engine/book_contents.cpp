@@ -5,6 +5,7 @@
 #include "film_texts.h"
 #include "interface_films.h"
 #include "level_steps.h"
+#include "map_marks.h"
 #include "notices.h"
 #include "playback.h"
 #include "reach.h"
@@ -400,12 +401,45 @@ namespace Native
             return true;
         }
 
+        // 82AD33B0: those on the pages beside come while the game goes on
+        void LoadMystery(ScriptMachine& m, EngineState& state, ScriptObject& mysteries, const std::u16string& film)
+        {
+            std::u16string package = film.substr(0, film.find(u'.'));
+            if (state.has_package && !state.has_package(package))
+                package += u"_SF"; // as it is on the disc
+            if (!state.load_package || (state.has_package && !state.has_package(package)))
+                return;
+            ScriptArray& pending = Field<ScriptArray>(m, mysteries, u"PendingPackages");
+            const auto place = [&m, &mysteries, package] {
+                const ScriptArray& all = Field<ScriptArray>(m, mysteries, u"PendingPackages");
+                const auto *first = reinterpret_cast<const std::u16string*>(all.data), *end = first + all.count, *at = std::find(first, end, package);
+                return at == end ? -1 : int32_t(at - first);
+            };
+            if (place() >= 0)
+                return;
+            InsertInArray(ElementOf(m, mysteries, u"PendingPackages"), pending, pending.count, 1);
+            reinterpret_cast<std::u16string*>(pending.data)[pending.count - 1] = package;
+            state.load_package(package, [&m, &mysteries, place](ScriptObject*) { // 82AD3590
+                const int32_t at = place();
+                if (at < 0)
+                    return;
+                RemoveFromArray(ElementOf(m, mysteries, u"PendingPackages"), Field<ScriptArray>(m, mysteries, u"PendingPackages"), at, 1);
+                for (int32_t i = 0; i < List(m, mysteries, kRecords).count; i++)
+                {
+                    const Members record = Entry(m, mysteries, kRecords, i);
+                    if (ScriptObject*& renderer = record.Get<ScriptObject*>(u"Renderer"); !renderer)
+                        renderer = As(m, m.World().Find(m.World().Names().Text(record.Get<ScriptName>(u"Identifier"))), u"GFxUI.SwfMovie");
+                }
+            });
+        }
+
         // Function 308: what is on a page
         Texts TextsOn(ScriptMachine& m, EngineState& state, ScriptObject& content, int32_t page)
         {
-            const int32_t count = List(m, content, kRecords).count;
+            const Kind kind = KindOf(m, content);
+            const int32_t count = kind == Kind::Maps ? 0 : List(m, content, kRecords).count; // maps are kept elsewhere
             Texts out;
-            switch (KindOf(m, content))
+            switch (kind)
             {
             case Kind::Pictures: // 82AEAEA8
             {
@@ -433,10 +467,15 @@ namespace Native
                 const int32_t from = std::max(page, 0), end = std::min(from + 1, count);
                 for (int32_t i = std::max(from - 2, 0); i < std::min(end + 2, count); i++)
                     if (!Entry(m, content, kRecords, i).Get<ScriptObject*>(u"Renderer"))
-                        throw NotWritten("loading the film of a mystery"); // 82AD33B0, 82A3C188
+                        LoadMystery(m, state, content, m.World().Names().Text(Entry(m, content, kRecords, i).Get<ScriptName>(u"Identifier")));
                 for (int32_t i = from; i < end; i++)
-                    if (const Members record = Entry(m, content, kRecords, i); true)
-                        out.push_back(FilmText(m, m.World().Names().Text(record.Get<ScriptName>(u"Identifier")), record.Get<ScriptObject*>(u"Renderer")));
+                {
+                    const Members record = Entry(m, content, kRecords, i);
+                    const std::u16string name = m.World().Names().Text(record.Get<ScriptName>(u"Identifier"));
+                    if (ScriptObject*& film = record.Get<ScriptObject*>(u"Renderer"); !film)
+                        film = FilmByName(m, state, name);
+                    out.push_back(FilmText(m, name, record.Get<ScriptObject*>(u"Renderer")));
+                }
                 break;
             }
             case Kind::Tasks: // 82AC92A0
@@ -446,7 +485,10 @@ namespace Native
                     out.push_back(TaskText(m, state, content, reinterpret_cast<const int32_t*>(on.data)[i]));
                 break;
             }
-            case Kind::Maps: throw NotWritten("a page with a map"); // 82ACC698
+            case Kind::Maps:
+                if (ScriptObject* const maps = Maps(m, state))
+                    return TextsOfMap(m, state, content, *maps, page / 2);
+                break;
             case Kind::None: break;
             }
             return out;
@@ -764,7 +806,13 @@ namespace Native
     void ContentOpens(ScriptMachine& m, EngineState& state, ScriptObject& content)
     {
         if (KindOf(m, content) == Kind::Maps)
-            throw NotWritten("opening the diary at the maps"); // 82ACC5C0
+            if (ScriptObject* const maps = Maps(m, state)) // 82ACC5C0
+            {
+                if (std::exchange(Field<bool>(m, content, u"bNeedSortMaps"), false))
+                    SortMaps(m, *maps);
+                if (std::exchange(Field<bool>(m, content, u"bNeedDeduceCurrentMap"), false))
+                    OpenAtPage(m, state, content, MapAroundPlayer(m, *maps) * 2);
+            }
         if (Is(m, content, u"SHGame.DiaryContent")) // 82AC5D18
             CountOne(m, state, (u"diary.displayed." + m.World().Names().Text(Field<ScriptName>(m, content, u"Identifier"))).c_str());
     }

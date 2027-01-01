@@ -29,6 +29,8 @@ namespace Native
     // Its pose now, `seconds` after the last one. 8270EBF8
     void PoseMesh(ScriptMachine& m, EngineState& state, ScriptObject& component, float seconds, bool face_goes_on = true);
 
+    void PoseAtOnce(ScriptMachine& m, EngineState& state, ScriptObject& component); // 82716018: as if it were seen now, and what hangs on it goes along
+
     // Where the bone is on which `part` hangs, with the part's own place and turn; if it hangs on none, where the part is. 82707568
     Matrix PlaceOnMesh(ScriptMachine& m, const EngineState& state, ScriptObject& component, ScriptObject& part);
     // What hangs on its bones enters, or follows it. 82708038 (function 312)

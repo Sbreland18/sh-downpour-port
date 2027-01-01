@@ -24,6 +24,8 @@ namespace Native
 
     void SetReachState(ScriptMachine& m, EngineState& state, ScriptObject& reach, uint8_t to); // function 292, 82B12E10: 0 looks for things, 1 waits, 2 finds nothing
 
+    void UseChosen(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& rule); // function 300, 82B14070: the key for it was pressed
+
     void HintSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& game); // 82B86970, function HandleConfigChanges
 
     // How hard the puzzles and the fights are, from 0 to 2: as the game has it or, if it leaves that open, as the settings have it.

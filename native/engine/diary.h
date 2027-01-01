@@ -18,6 +18,8 @@ namespace Native
     void AddObjective(ScriptMachine& m, EngineState& state, ScriptObject& tasks, ScriptObject* objective, bool notify, bool open);                    // 82AC9F48
     void RemoveObjective(ScriptMachine& m, EngineState& state, ScriptObject& tasks, ScriptObject* objective, bool notify);                            // 82ACA0A8
     void SetObjectiveState(ScriptMachine& m, EngineState& state, ScriptObject& tasks, ScriptObject* objective, uint8_t to, bool notify, bool open); // 82ACA228
+    void GetFromMap(ScriptMachine& m, EngineState& state, ScriptObject& item);     // the middle of 82B00258: what an SHGame.SHInventory_Map has comes into the diary
+    void GetFromMystery(ScriptMachine& m, EngineState& state, ScriptObject& item); // the same of 82B005D8, for an SHGame.SHInventory_Mystery
     void RegisterDiary(ScriptMachine& machine, EngineState& state);
 
     // SeqAct_AddTip, _AddMystery, _AddNote, _InsertMapToDiary, _SetDiaryEnabled and _Subtitle, by the original's function

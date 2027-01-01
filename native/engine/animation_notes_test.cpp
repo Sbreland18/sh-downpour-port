@@ -496,7 +496,8 @@ namespace
             Expect(all && in(door, u"AudioComponent") && heard().empty(), "a door has a sound for each of its notes");
             in(*p.mesh, u"Owner") = p.person, HearNote(machine, p.state, called_note(u"SHGame.AnimNotifyEntityBase", u"Id", u"Lock"), played);
             in(*p.mesh, u"Owner") = &thing(p, u"SHGame.SmashableActor", { 300, 0, 0 }, 5, 5);
-            Expect(heard().empty() && fails([&] { HearNote(machine, p.state, called_note(u"SHGame.AnimNotifyEntityBase", u"Id", u"Lock"), played); }, "breaks further"), "things that break are not there yet");
+            HearNote(machine, p.state, called_note(u"SHGame.AnimNotifyEntityBase", u"Id", u"Lock"), played);
+            Expect(heard().empty(), "nobody else, and a thing that breaks without an animation neither"); // the others: found_things_test.cpp
 
             const auto tells = [&](const char16_t* text) {
                 count(moves, u"ActiveChildIndex") = 15, byte(door, u"WingState") = 2;

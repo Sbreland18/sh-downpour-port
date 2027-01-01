@@ -1,11 +1,17 @@
 #include "map_marks.h"
 
 #include "reach.h"
+#include "components.h"
 #include "doors.h"
+#include "film_texts.h"
+#include "interface_films.h"
 #include "level_steps.h"
 #include "notices.h"
+#include "playback.h"
 #include "scalar_math.h"
 #include "sequences.h"
+#include "statistics.h"
+#include "text.h"
 
 #include <algorithm>
 #include <array>
@@ -62,8 +68,8 @@ namespace Native
 
     namespace
     {
-        using Number = std::array<int32_t, 4>; // by which a mark is known, also in saved games
-        constexpr Number kNone{};
+        using MapNumber = EngineState::MapNumber; // by which a mark is known, also in saved games
+        constexpr MapNumber kNone{};
 
         bool IsInTemplate(ScriptMachine& m, ScriptObject* o)
         {
@@ -81,7 +87,7 @@ namespace Native
         }
 
         // 829C6860: a number that nothing else has, from the time of day and from a clock that counts faster
-        Number NewNumber()
+        MapNumber NewNumber()
         {
             using namespace std::chrono;
             const auto now = floor<milliseconds>(system_clock::now());
@@ -225,10 +231,10 @@ namespace Native
             return !(place == before);
         }
 
-        int32_t Find(const Members& marks, const Number& number)
+        int32_t Find(const Members& marks, const MapNumber& number)
         {
             for (int32_t i = 0; i < marks.Get<ScriptArray>(u"Infos").count; i++)
-                if (marks.InList(u"Infos", i).Get<Number>(u"ComponentID") == number)
+                if (marks.InList(u"Infos", i).Get<MapNumber>(u"ComponentID") == number)
                     return i;
             return -1;
         }
@@ -268,11 +274,11 @@ namespace Native
         }
 
         // 82ACF8B0: an area of the map, if its level is there
-        ScriptObject* AreaNumbered(ScriptMachine& m, const Members& areas, const Number& number)
+        ScriptObject* AreaNumbered(ScriptMachine& m, const Members& areas, const MapNumber& number)
         {
             const ScriptArray& known = areas.Get<ScriptArray>(u"Registered");
             for (int32_t i = 0; i < known.count; i++)
-                if (ScriptObject* one = m.Use(At(known, i)); one && Field<Number>(m, *one, u"VolumeID") == number)
+                if (ScriptObject* one = m.Use(At(known, i)); one && Field<MapNumber>(m, *one, u"VolumeID") == number)
                     return one;
             return nullptr;
         }
@@ -283,7 +289,7 @@ namespace Native
             constexpr uint8_t kByEntering = 1;
             if (!area.Get<bool>(u"bIsExplored") && !any && area.Get<uint8_t>(u"ExploreType") != kByEntering)
                 return false;
-            ScriptObject* there = AreaNumbered(m, areas, area.Get<Number>(u"VolumeID"));
+            ScriptObject* there = AreaNumbered(m, areas, area.Get<MapNumber>(u"VolumeID"));
             return there && !Field<bool>(m, *there, u"bHidden") && IsInside(m, *there, place);
         }
 
@@ -317,11 +323,11 @@ namespace Native
                 entry.Get<float>(name) = Field<float>(m, area, name);
         }
 
-        ScriptObject* MarkNumbered(ScriptMachine& m, const Members& marks, const Number& number) // 82AD02E0
+        ScriptObject* MarkNumbered(ScriptMachine& m, const Members& marks, const MapNumber& number) // 82AD02E0
         {
             const ScriptArray& known = marks.Get<ScriptArray>(u"Registered");
             for (int32_t i = 0; i < known.count; i++)
-                if (ScriptObject* one = m.Use(At(known, i)); one && Field<Number>(m, *one, u"ComponentID") == number)
+                if (ScriptObject* one = m.Use(At(known, i)); one && Field<MapNumber>(m, *one, u"ComponentID") == number)
                     return one;
             return nullptr;
         }
@@ -329,7 +335,7 @@ namespace Native
         // 82AD0080: which marks are in an area. Those in only one area have it already; the others are in each that the player knows.
         void Gather(ScriptMachine& m, EngineState& state, const Members& areas, const Members& marks, const Members& area)
         {
-            const Number number = area.Get<Number>(u"VolumeID");
+            const MapNumber number = area.Get<MapNumber>(u"VolumeID");
             ScriptObject* there = AreaNumbered(m, areas, number);
             const uint8_t world = WorldNow(m, state);
             auto& contents = state.map_contents[number];
@@ -337,10 +343,10 @@ namespace Native
             for (int32_t i = 0; i < marks.Get<ScriptArray>(u"Infos").count; i++)
             {
                 const Members entry = marks.InList(u"Infos", i);
-                if (entry.Get<uint8_t>(u"DisplayIn") == 0 ? entry.Get<Number>(u"BestVolumeID") != number
+                if (entry.Get<uint8_t>(u"DisplayIn") == 0 ? entry.Get<MapNumber>(u"BestVolumeID") != number
                                                          : !area.Get<bool>(u"bIsExplored") || !there || Field<bool>(m, *there, u"bHidden") || !IsInside(m, *there, entry.Get<Vector>(u"Location")))
                     continue;
-                const Number& own = entry.Get<Number>(u"ComponentID");
+                const MapNumber& own = entry.Get<MapNumber>(u"ComponentID");
                 const auto is_own = [&](const auto& one) { return one.first == own; };
                 const auto known = std::ranges::find_if(before, is_own);
                 int32_t shown = known == before.end() ? 0 : known->second;
@@ -370,7 +376,7 @@ namespace Native
         void FindPlayer(ScriptMachine& m, EngineState& state, ScriptObject& maps)
         {
             const Members areas = Inside(m, maps, u"Volumes");
-            Number& active = areas.Get<Number>(u"ActiveVolumeID");
+            MapNumber& active = areas.Get<MapNumber>(u"ActiveVolumeID");
             if (WorldNow(m, state) == 1)
             {
                 active = kNone;
@@ -392,8 +398,8 @@ namespace Native
                 return;
             const Members area = areas.InList(u"Infos", which);
             if (!area.Get<bool>(u"bIsExplored") && area.Get<ScriptObject*>(u"Map")) // 82ACF2A0
-                throw NotWritten("a map that the player gets by going there");
-            const Number number = area.Get<Number>(u"VolumeID");
+                AddMap(m, state, maps, area.Get<ScriptObject*>(u"Map"), false, false);
+            const MapNumber number = area.Get<MapNumber>(u"VolumeID");
             if (number != active)
                 TellListener(m, maps, u"__OnMapVolumeTouched__Delegate", 2, [&](const ScriptFunction& f, std::byte* values) {
                     std::memcpy(values + f.parameters[0]->offset, &number, sizeof(number));
@@ -430,32 +436,132 @@ namespace Native
         }
 
         // 82ACF700: the areas on the maps that the player has. One that is drawn for an area shows that the player knows it.
+        void FindOnMap(ScriptMachine& m, const Members& map, const Members& areas) // 82ACF5C8
+        {
+            ScriptArray& on_it = map.Get<ScriptArray>(u"Volumes");
+            const ScriptArray& names = map.Get<ScriptArray>(u"Boundaries");
+            for (int32_t k = 0; k < areas.Get<ScriptArray>(u"Infos").count; k++)
+            {
+                const Members area = areas.InList(u"Infos", k);
+                ScriptObject* const drawn = area.Get<ScriptObject*>(u"Map");
+                const bool own = CompareText(drawn ? PathOf(m, drawn) : u"None", map.Get<std::u16string>(u"PathName")) == 0;
+                const auto *name = reinterpret_cast<const ScriptName*>(names.data), *end = name + names.count;
+                if (!own && std::find(name, end, area.Get<ScriptName>(u"MapBoundaries")) == end)
+                    continue;
+                const MapNumber& number = area.Get<MapNumber>(u"VolumeID");
+                if (const auto* all = reinterpret_cast<const MapNumber*>(on_it.data); std::find(all, all + on_it.count, number) == all + on_it.count) // 823FD4E0
+                {
+                    InsertInArray(map.ElementOf(u"Volumes"), on_it, on_it.count, 1);
+                    reinterpret_cast<MapNumber*>(on_it.data)[on_it.count - 1] = number;
+                }
+                if (own)
+                    area.Get<bool>(u"bIsExplored") = true;
+            }
+        }
         void FindOnMaps(ScriptMachine& m, ScriptObject& maps, const Members& areas)
         {
             const ScriptArray& collected = Field<ScriptArray>(m, maps, u"CollectedMaps");
             for (int32_t i = 0; i < collected.count; i++)
+                FindOnMap(m, InList(m, maps, u"CollectedMaps", collected, i), areas);
+        }
+
+        // 82ACEB30: the film of a map has a list of the areas that are drawn on it
+        void ReadBoundaries(ScriptMachine& m, EngineState& state, const Members& entry, ScriptObject& map)
+        {
+            ScriptObject& player = *m.MakeObject(m.Program().Find(u"SHGame.SHMovie"), state.transient, {}, nullptr);
+            Field<ScriptObject*>(m, player, u"MovieInfo") = &map;
+            StartMovie(m, state, player, false);
+            ShowFilm(m, state, player, false);
+            AdvanceFilm(m, state, player, 0.0f);
+            if (const std::shared_ptr<InterfaceFilm> film = FilmsOf(state).Of(&player))
             {
-                const Members map = InList(m, maps, u"CollectedMaps", collected, i);
-                ScriptArray& on_it = map.Get<ScriptArray>(u"Volumes");
-                const ScriptArray& names = map.Get<ScriptArray>(u"Boundaries");
-                for (int32_t k = 0; k < areas.Get<ScriptArray>(u"Infos").count; k++)
+                Flash::Playback& plays = PlaybackOf(m, state, film);
+                Flash::Machine& scripts = plays.Scripts();
+                const Flash::Value areas = plays.GetVariable(u"_root._boundProvider");
+                ScriptArray& names = entry.Get<ScriptArray>(u"Boundaries");
+                if (areas.AsObject())
+                    ThingInFilm(m, *film, areas, {}); // the original reads the list by way of the objects that scripts get, which go with the film
+                for (int32_t i = 0; areas.AsObject(); i++)
                 {
-                    const Members area = areas.InList(u"Infos", k);
-                    ScriptObject* const drawn = area.Get<ScriptObject*>(u"Map");
-                    const bool own = CompareText(drawn ? PathOf(m, drawn) : u"None", map.Get<std::u16string>(u"PathName")) == 0;
-                    const auto *name = reinterpret_cast<const ScriptName*>(names.data), *end = name + names.count;
-                    if (!own && std::find(name, end, area.Get<ScriptName>(u"MapBoundaries")) == end)
+                    const Flash::Value area = scripts.Get(areas, Flash::Machine::NumberText(i));
+                    if (!area.AsObject())
+                        break;
+                    ThingInFilm(m, *film, area, {});
+                    const Flash::Value name = scripts.Get(area, u"name");
+                    if (!name.IsText() || name.text->empty())
                         continue;
-                    const Number& number = area.Get<Number>(u"VolumeID");
-                    if (const auto* all = reinterpret_cast<const Number*>(on_it.data); std::find(all, all + on_it.count, number) == all + on_it.count) // 823FD4E0
-                    {
-                        InsertInArray(map.ElementOf(u"Volumes"), on_it, on_it.count, 1);
-                        reinterpret_cast<Number*>(on_it.data)[on_it.count - 1] = number;
-                    }
-                    if (own)
-                        area.Get<bool>(u"bIsExplored") = true;
+                    const ScriptName one = m.NameFrom(*name.text);
+                    if (const auto* all = reinterpret_cast<const ScriptName*>(names.data); std::find(all, all + names.count, one) != all + names.count)
+                        continue;
+                    InsertInArray(entry.ElementOf(u"Boundaries"), names, names.count, 1);
+                    reinterpret_cast<ScriptName*>(names.data)[names.count - 1] = one;
                 }
             }
+            CloseMovie(m, state, player, true);
+        }
+
+        uint32_t Checksum(const MapNumber& number) // 8230C858: of its bytes, as the console has them
+        {
+            uint32_t sum = ~0u;
+            for (const int32_t word : number)
+                for (int32_t shift = 24; shift >= 0; shift -= 8)
+                {
+                    sum ^= (uint32_t(word) >> shift & 255) << 24;
+                    for (int32_t bit = 0; bit < 8; bit++)
+                        sum = sum << 1 ^ (sum & 0x80000000u ? 0x04C11DB7u : 0);
+                }
+            return ~sum;
+        }
+
+        // 82ACC028: a mark as the film of a map draws it
+        std::u16string TextOfMark(ScriptMachine& m, const Members& area, const Members& mark)
+        {
+            const auto real = [](float v) {
+                char text[64];
+                return std::u16string(text, text + std::snprintf(text, sizeof(text), "%f", double(v)));
+            };
+            const Members box = area.Inside(u"Boundaries");
+            const Vector &least = box.Get<Vector>(u"Min"), &most = box.Get<Vector>(u"Max"), &at = mark.Get<Vector>(u"Location");
+            const float turn = area.Get<float>(u"DirectionOffset"), size = area.Get<float>(u"IconScale") * 0.01f;
+            float x = (at.x - least.x) / (most.x - least.x), y = (at.y - least.y) / (most.y - least.y);
+            if (constexpr float kNothing = 1e-8f; std::fabs(turn) < kNothing)
+                x = std::exchange(y, 1.0f - x);
+            const MapNumber& number = mark.Get<MapNumber>(u"ComponentID");
+            char hex[40];
+            std::snprintf(hex, sizeof(hex), "%08X%08X%08X%08X", uint32_t(number[0]), uint32_t(number[1]), uint32_t(number[2]), uint32_t(number[3]));
+            ScriptObject* const picture = mark.Get<ScriptObject*>(u"Resource");
+            const std::u16string path = PathOf(m, picture);
+            const Members scale = mark.Inside(u"Scale");
+
+            std::u16string out;
+            Say(out, u"name", path.substr(path.find_last_of(u'.') + 1) + u"_" + std::u16string(hex, hex + 32));
+            Say(out, u"ident", Native::Number(int32_t(Checksum(number))));
+            Say(out, u"bounds", InSmallLetters(m.World().Names().Text(area.Get<ScriptName>(u"MapBoundaries"))));
+            Say(out, u"visible", true);
+            Say(out, u"image", AddressOf(m, picture));
+            Say(out, u"x", real(x));
+            Say(out, u"y", real(y));
+            Say(out, u"zorder", Native::Number(mark.Get<uint8_t>(u"ZOrder")));
+            Say(out, u"rotation", real(mark.Get<float>(u"Rotation") + turn));
+            Say(out, u"xscale", real(scale.Get<float>(u"X") * size));
+            Say(out, u"yscale", real(scale.Get<float>(u"Y") * size));
+            Say(out, u"alpha", real(100.0f)); // the original always takes white here, whatever the mark's own colour
+            Say(out, u"color", Native::Number(0xFFFFFF));
+            return out;
+        }
+
+        // 82ACCDB0: what is in an area, with the highest first
+        void SayMarks(ScriptMachine& m, EngineState& state, const Members& marks, const Members& area, std::vector<std::u16string>& out)
+        {
+            const auto mark = [&](int32_t i) { return marks.InList(u"Infos", i); };
+            std::vector<int32_t> shown;
+            if (const auto contents = state.map_contents.find(area.Get<MapNumber>(u"VolumeID")); contents != state.map_contents.end())
+                for (const auto& [number, visible] : contents->second)
+                    if (const int32_t i = visible ? Find(marks, number) : -1; i >= 0 && mark(i).Get<ScriptObject*>(u"Resource"))
+                        shown.push_back(i);
+            std::ranges::stable_sort(shown, std::ranges::greater(), [&](int32_t i) { return mark(i).Get<uint8_t>(u"ZOrder"); });
+            for (const int32_t i : shown)
+                out.push_back(TextOfMark(m, area, mark(i)));
         }
 
         void EnterArea(ScriptMachine& m, EngineState& state, ScriptObject& maps, ScriptObject& area) // 82ACFB80
@@ -464,7 +570,7 @@ namespace Native
                 return;
             if (!Field<ScriptObject*>(m, area, u"Map"))
                 return m.Warn("an area of the map without a map");
-            const Number number = Field<Number>(m, area, u"VolumeID");
+            const MapNumber number = Field<MapNumber>(m, area, u"VolumeID");
             if (number == kNone)
                 return m.Warn("an area of the map without a number");
             if (!Field<ScriptObject*>(m, area, u"BrushComponent"))
@@ -473,13 +579,13 @@ namespace Native
             Register(areas, area);
             ScriptArray& entries = areas.Get<ScriptArray>(u"Infos");
             int32_t i = 0;
-            while (i < entries.count && areas.InList(u"Infos", i).Get<Number>(u"VolumeID") != number)
+            while (i < entries.count && areas.InList(u"Infos", i).Get<MapNumber>(u"VolumeID") != number)
                 i++;
             const bool is_new = i == entries.count;
             if (is_new)
             {
                 InsertInArray(areas.ElementOf(u"Infos"), entries, i, 1);
-                areas.InList(u"Infos", i).Get<Number>(u"VolumeID") = number;
+                areas.InList(u"Infos", i).Get<MapNumber>(u"VolumeID") = number;
             }
             // For a new one the original asks its list here whether the player gets the map with it (ExploreType 2), which that does not know yet: never.
             DescribeArea(m, areas.InList(u"Infos", i), area);
@@ -494,7 +600,7 @@ namespace Native
         {
             if (!state.playing)
                 return;
-            const Number number = Field<Number>(m, mark, u"ComponentID");
+            const MapNumber number = Field<MapNumber>(m, mark, u"ComponentID");
             if (number == kNone)
                 return m.Warn("a mark on the map without a number");
             const Members marks = Inside(m, maps, u"Components");
@@ -506,7 +612,7 @@ namespace Native
             {
                 i = entries.count;
                 InsertInArray(marks.ElementOf(u"Infos"), entries, i, 1);
-                marks.InList(u"Infos", i).Get<Number>(u"ComponentID") = number;
+                marks.InList(u"Infos", i).Get<MapNumber>(u"ComponentID") = number;
             }
             const Members entry = marks.InList(u"Infos", i);
             if (!is_new)
@@ -522,7 +628,7 @@ namespace Native
     {
         if (!IsUsed(m, state, mark))
             return;
-        Number& number = Field<Number>(m, mark, u"ComponentID");
+        MapNumber& number = Field<MapNumber>(m, mark, u"ComponentID");
         if (number == kNone && !(state.playing && Field<bool>(m, mark, u"bNeedsSave")))
             number = state.new_number ? state.new_number() : NewNumber();
         ScriptObject* maps = Maps(m, state);
@@ -568,7 +674,7 @@ namespace Native
         for (int32_t i = 0; i < places.count; i++)
         {
             const Members from = InList(m, data, u"Volumes", places, i), to = areas.InList(u"Infos", i), box = to.Inside(u"Boundaries"), old = from.Inside(u"Boundaries");
-            const Number& number = to.Get<Number>(u"VolumeID") = from.Get<Number>(u"VolumeID");
+            const MapNumber& number = to.Get<MapNumber>(u"VolumeID") = from.Get<MapNumber>(u"VolumeID");
             to.Get<bool>(u"bIsLoaded") = AreaNumbered(m, areas, number) != nullptr;
             box.Get<Vector>(u"Min") = old.Get<Vector>(u"Min"), box.Get<Vector>(u"Max") = old.Get<Vector>(u"Max"), box.Get<uint8_t>(u"IsValid") = old.Get<uint8_t>(u"IsValid");
             to.Get<ScriptObject*>(u"Map") = named(from.Get<std::u16string>(u"MapResource"), u"GFxUI.SwfMovie"), to.Get<uint8_t>(u"MapType") = uint8_t(from.Get<int32_t>(u"MapType"));
@@ -578,7 +684,7 @@ namespace Native
             auto& contents = state.map_contents[number];
             const ScriptArray& inside = from.Get<ScriptArray>(u"Components");
             for (int32_t k = 0; k < inside.count; k++)
-                if (const Number& mark = reinterpret_cast<const Number*>(inside.data)[k]; std::ranges::none_of(contents, [&](const auto& one) { return one.first == mark; }))
+                if (const MapNumber& mark = reinterpret_cast<const MapNumber*>(inside.data)[k]; std::ranges::none_of(contents, [&](const auto& one) { return one.first == mark; }))
                     contents.push_back({ mark, 1 });
         }
         WithoutNothing(areas);
@@ -591,7 +697,7 @@ namespace Native
         for (int32_t i = 0; i < signs.count; i++)
         {
             const Members from = InList(m, data, u"Components", signs, i), to = marks.InList(u"Infos", i);
-            to.Get<Number>(u"ComponentID") = from.Get<Number>(u"ComponentID"), to.Get<uint8_t>(u"DisplayIn") = uint8_t(from.Get<int32_t>(u"DisplayIn"));
+            to.Get<MapNumber>(u"ComponentID") = from.Get<MapNumber>(u"ComponentID"), to.Get<uint8_t>(u"DisplayIn") = uint8_t(from.Get<int32_t>(u"DisplayIn"));
             to.Get<Vector>(u"Location") = from.Get<Vector>(u"Location"), to.Get<ScriptObject*>(u"Resource") = named(from.Get<std::u16string>(u"Resource"), u"Core.Object");
             to.Get<Two>(u"Scale") = from.Get<Two>(u"Scale"), to.Get<uint8_t>(u"ZOrder") = from.Get<uint8_t>(u"ZOrder");
             to.Get<float>(u"Rotation") = from.Get<float>(u"Rotation"), to.Get<Colour>(u"Color") = from.Get<Colour>(u"Color");
@@ -608,7 +714,7 @@ namespace Native
         ScriptObject* const maps = IsInTemplate(m, &area) ? nullptr : m.Use(Maps(m, state));
         if (!maps)
             return;
-        if (Field<Number>(m, area, u"VolumeID") == kNone)
+        if (Field<MapNumber>(m, area, u"VolumeID") == kNone)
             return m.Warn("an area of the map without a number");
         EnterArea(m, state, *maps, area);
     }
@@ -616,7 +722,7 @@ namespace Native
     // 82ACDED0, 82AD06C8
     void LeaveMapArea(ScriptMachine& m, EngineState& state, ScriptObject& area)
     {
-        const Number number = Field<Number>(m, area, u"VolumeID");
+        const MapNumber number = Field<MapNumber>(m, area, u"VolumeID");
         ScriptObject* const maps = IsInTemplate(m, &area) || number == kNone ? nullptr : m.Use(Maps(m, state));
         if (!maps)
             return;
@@ -630,12 +736,12 @@ namespace Native
             }
         const ScriptArray& entries = areas.Get<ScriptArray>(u"Infos");
         int32_t i = 0;
-        while (i < entries.count && areas.InList(u"Infos", i).Get<Number>(u"VolumeID") != number)
+        while (i < entries.count && areas.InList(u"Infos", i).Get<MapNumber>(u"VolumeID") != number)
             i++;
         if (i == entries.count)
             return m.Warn("an area that the map does not know");
         areas.InList(u"Infos", i).Get<bool>(u"bIsLoaded") = false;
-        if (Number& active = areas.Get<Number>(u"ActiveVolumeID"); active == number)
+        if (MapNumber& active = areas.Get<MapNumber>(u"ActiveVolumeID"); active == number)
             active = kNone;
         FindOnMaps(m, *maps, areas);
         TellListener(m, *maps, u"__OnMapVolumeUnregistered__Delegate", 1, [&](const ScriptFunction& f, std::byte* values) { *reinterpret_cast<ScriptObject**>(values + f.parameters[0]->offset) = &area; });
@@ -647,7 +753,7 @@ namespace Native
         ScriptObject* maps = IsUsed(m, state, mark) ? Maps(m, state) : nullptr;
         if (maps && state.followed == &mark)
             state.followed = nullptr;
-        const Number number = Field<Number>(m, mark, u"ComponentID");
+        const MapNumber number = Field<MapNumber>(m, mark, u"ComponentID");
         if (!maps || number == kNone)
             return;
         const Members marks = Inside(m, *maps, u"Components");
@@ -690,13 +796,13 @@ namespace Native
         for (int32_t i = 0; i < marks.Get<ScriptArray>(u"Infos").count; i++)
         {
             const Members entry = marks.InList(u"Infos", i);
-            ScriptObject* const mark = MarkNumbered(m, marks, entry.Get<Number>(u"ComponentID"));
+            ScriptObject* const mark = MarkNumbered(m, marks, entry.Get<MapNumber>(u"ComponentID"));
             if (!(mark ? IsSaved(m, *mark) : entry.Get<bool>(u"bNeedsSave")))
                 continue;
             ScriptArray& all = list(u"Components");
             ResizeArray(ElementOf(m, data, u"Components"), all, all.count + 1);
             const Members to = InList(m, data, u"Components", all, all.count - 1);
-            to.Get<Number>(u"ComponentID") = entry.Get<Number>(u"ComponentID"), to.Get<int32_t>(u"DisplayIn") = entry.Get<uint8_t>(u"DisplayIn");
+            to.Get<MapNumber>(u"ComponentID") = entry.Get<MapNumber>(u"ComponentID"), to.Get<int32_t>(u"DisplayIn") = entry.Get<uint8_t>(u"DisplayIn");
             to.Get<Vector>(u"Location") = entry.Get<Vector>(u"Location"), to.Get<std::u16string>(u"Resource") = path(entry.Get<ScriptObject*>(u"Resource"));
             to.Get<Two>(u"Scale") = entry.Get<Two>(u"Scale"), to.Get<uint8_t>(u"ZOrder") = entry.Get<uint8_t>(u"ZOrder");
             to.Get<float>(u"Rotation") = entry.Get<float>(u"Rotation"), to.Get<Colour>(u"Color") = entry.Get<Colour>(u"Color");
@@ -711,7 +817,7 @@ namespace Native
             ScriptArray& all = list(u"Volumes");
             ResizeArray(ElementOf(m, data, u"Volumes"), all, all.count + 1);
             const Members to = InList(m, data, u"Volumes", all, all.count - 1), box = to.Inside(u"Boundaries"), from = entry.Inside(u"Boundaries");
-            const Number& number = to.Get<Number>(u"VolumeID") = entry.Get<Number>(u"VolumeID");
+            const MapNumber& number = to.Get<MapNumber>(u"VolumeID") = entry.Get<MapNumber>(u"VolumeID");
             box.Get<Vector>(u"Min") = from.Get<Vector>(u"Min"), box.Get<Vector>(u"Max") = from.Get<Vector>(u"Max"), box.Get<uint8_t>(u"IsValid") = from.Get<uint8_t>(u"IsValid");
             to.Get<std::u16string>(u"MapResource") = path(entry.Get<ScriptObject*>(u"Map")), to.Get<int32_t>(u"MapType") = entry.Get<uint8_t>(u"MapType");
             to.Get<std::u16string>(u"MapBoundaries") = name(entry.Get<ScriptName>(u"MapBoundaries")), to.Get<int32_t>(u"ExploreType") = entry.Get<uint8_t>(u"ExploreType");
@@ -723,7 +829,7 @@ namespace Native
                     if (shown == 1)
                     {
                         ResizeArray(to.ElementOf(u"Components"), inside, inside.count + 1);
-                        reinterpret_cast<Number*>(inside.data)[inside.count - 1] = mark;
+                        reinterpret_cast<MapNumber*>(inside.data)[inside.count - 1] = mark;
                     }
         }
 
@@ -738,6 +844,148 @@ namespace Native
             for (int32_t k = 0; k < names.count; k++)
                 reinterpret_cast<std::u16string*>(texts.data)[k] = name(reinterpret_cast<const ScriptName*>(names.data)[k]);
         }
+    }
+
+    void AddMap(ScriptMachine& m, EngineState& state, ScriptObject& maps, ScriptObject* map, bool notify, bool open)
+    {
+        if (!m.Use(map))
+            return;
+        ScriptArray& all = Field<ScriptArray>(m, maps, u"CollectedMaps");
+        const auto entry = [&](int32_t i) { return InList(m, maps, u"CollectedMaps", all, i); };
+        const std::u16string path = Folded(PathOf(m, map));
+        bool there = false; // 82ACF4E0
+        for (int32_t i = 0; i < all.count && !there; i++)
+            there = Folded(entry(i).Get<std::u16string>(u"PathName")) == path;
+        if (!there)
+        {
+            InsertInArray(ElementOf(m, maps, u"CollectedMaps"), all, all.count, 1);
+            const Members one = entry(all.count - 1);
+            one.Get<std::u16string>(u"Resource") = AddressOf(m, map), one.Get<std::u16string>(u"PathName") = path;
+            one.Get<int32_t>(u"UpMap") = one.Get<int32_t>(u"DownMap") = -1;
+            ReadBoundaries(m, state, one, *map);
+            FindOnMap(m, one, Inside(m, maps, u"Volumes"));
+            TellListener(m, maps, u"__OnNewMapCollected__Delegate", 2, [&](const ScriptFunction& f, std::byte* values) {
+                CopyValue(*f.parameters[0], values + f.parameters[0]->offset, one.Data());
+                *reinterpret_cast<bool*>(values + f.parameters[1]->offset) = notify;
+            });
+            CountOne(m, state, u"diary.collected.maps");
+        }
+        if (open)
+            m.Event(maps, u"OpenDiary", FirstPlayer(m, state));
+        Field<bool>(m, maps, u"bForceUpdate") = true;
+    }
+
+    ScriptObject* FilmByName(ScriptMachine& m, EngineState& state, const std::u16string& path)
+    {
+        ScriptObject* const there = m.World().Find(path);
+        const size_t end = path.find(u'.');
+        if (there || end == std::u16string::npos || !state.load_package_now)
+            return As(m, there, u"GFxUI.SwfMovie");
+        std::u16string package = path.substr(0, end);
+        if (state.has_package && !state.has_package(package))
+            package += u"_SF"; // as it is on the disc
+        if (!state.has_package || state.has_package(package))
+            state.load_package_now(package);
+        return As(m, m.World().Find(path), u"GFxUI.SwfMovie");
+    }
+
+    std::vector<std::u16string> TextsOfMap(ScriptMachine& m, EngineState& state, ScriptObject& content, ScriptObject& maps, int32_t which)
+    {
+        const Members areas = Inside(m, maps, u"Volumes"), map = InList(m, maps, u"CollectedMaps", Field<ScriptArray>(m, maps, u"CollectedMaps"), which);
+        const std::u16string& address = map.Get<std::u16string>(u"Resource");
+        if (address.empty())
+            return {};
+        const ScriptArray& on_it = map.Get<ScriptArray>(u"Volumes");
+        const auto area = [&](const MapNumber& number) { // 82ACF958
+            int32_t i = 0;
+            while (i < areas.Get<ScriptArray>(u"Infos").count && areas.InList(u"Infos", i).Get<MapNumber>(u"VolumeID") != number)
+                i++;
+            return i < areas.Get<ScriptArray>(u"Infos").count ? i : -1;
+        };
+        std::vector<int32_t> drawn;
+        for (int32_t i = 0; i < on_it.count; i++)
+            if (const int32_t k = area(reinterpret_cast<const MapNumber*>(on_it.data)[i]); k >= 0)
+                drawn.push_back(k);
+
+        std::u16string bounds = u"default";
+        for (const int32_t k : drawn)
+            if (areas.InList(u"Infos", k).Get<MapNumber>(u"VolumeID") == areas.Get<MapNumber>(u"ActiveVolumeID"))
+            {
+                if (const ScriptName name = areas.InList(u"Infos", k).Get<ScriptName>(u"MapBoundaries"); name != ScriptName{})
+                    bounds = InSmallLetters(m.World().Names().Text(name));
+                break;
+            }
+
+        const std::u16string path = Replaced(address.substr(address.find(u"://") == std::u16string::npos ? 0 : address.find(u"://") + 3), u"/", u"."); // 82A35CB8
+        if (ScriptObject* const film = FilmByName(m, state, path)) // the last ones are kept, as the page's film looks for them
+        {
+            constexpr int32_t kKept = 5;
+            ScriptArray& cache = Field<ScriptArray>(m, content, u"Cache");
+            bool known = false;
+            for (int32_t i = 0; i < cache.count && !known; i++)
+                known = At(cache, i) == film;
+            if (!known)
+                Append(m, content, u"Cache", film);
+            if (!known && cache.count > kKept)
+                RemoveFromArray(ElementOf(m, content, u"Cache"), cache, 0, 1);
+        }
+
+        std::vector<std::u16string> out(1);
+        Say(out[0], u"source", address);
+        Say(out[0], u"bounds", bounds);
+        if (WorldNow(m, state) != 1) // the other world shows no marks
+            for (const int32_t k : drawn)
+                SayMarks(m, state, Inside(m, maps, u"Components"), areas.InList(u"Infos", k), out);
+        return out;
+    }
+
+    void SortMaps(ScriptMachine& m, ScriptObject& maps)
+    {
+        const SettingsSection* const section = m.World().Settings() ? m.World().Settings()->Find(SettingsFiles::FileFor(u"Game"), u"SHMap") : nullptr;
+        const std::vector<const std::u16string*> wanted = section ? section->List(u"PriorityList") : std::vector<const std::u16string*>{};
+        ScriptArray& all = Field<ScriptArray>(m, maps, u"CollectedMaps");
+        const ObjectVariable& element = ElementOf(m, maps, u"CollectedMaps");
+        const int32_t first = std::max(Field<int32_t>(m, maps, u"FisrtTransientMapIndex"), 0);
+        std::vector<int32_t> order(wanted.size(), -1); // the later of two with one name counts
+        for (int32_t i = first; i < all.count; i++)
+        {
+            const std::u16string path = Folded(InList(m, maps, u"CollectedMaps", all, i).Get<std::u16string>(u"PathName"));
+            const auto place = std::ranges::find_if(wanted, [&](const std::u16string* one) { return Folded(*one) == path; });
+            if (place != wanted.end())
+                order[size_t(place - wanted.begin())] = i;
+            else
+                order.push_back(i);
+        }
+        std::erase(order, -1);
+        ScriptArray sorted;
+        ResizeArray(element, sorted, std::min(first, all.count) + int32_t(order.size()));
+        for (int32_t i = 0; i < sorted.count; i++)
+            CopyValue(element, sorted.data + size_t(i) * element.element_size, all.data + size_t(i < first ? i : order[size_t(i - first)]) * element.element_size);
+        std::swap(all, sorted);
+        ResizeArray(element, sorted, 0);
+    }
+
+    int32_t MapAroundPlayer(ScriptMachine& m, ScriptObject& maps)
+    {
+        const Members areas = Inside(m, maps, u"Volumes");
+        const ScriptArray& all = Field<ScriptArray>(m, maps, u"CollectedMaps");
+        for (int32_t i = 0; i < areas.Get<ScriptArray>(u"Infos").count; i++)
+        {
+            const Members area = areas.InList(u"Infos", i);
+            if (area.Get<MapNumber>(u"VolumeID") != areas.Get<MapNumber>(u"ActiveVolumeID"))
+                continue;
+            ScriptObject* const drawn = area.Get<ScriptObject*>(u"Map");
+            const std::u16string path = drawn ? Folded(PathOf(m, drawn)) : std::u16string();
+            for (int32_t k = 0; k < all.count && !path.empty(); k++)
+            {
+                const std::u16string& address = InList(m, maps, u"CollectedMaps", all, k).Get<std::u16string>(u"Resource");
+                const size_t from = address.find(u"://");
+                if (Folded(Replaced(from == std::u16string::npos ? address : address.substr(from + 3), u"/", u".")) == path)
+                    return k;
+            }
+            break;
+        }
+        return 0;
     }
 
     void RegisterMap(ScriptMachine& machine, EngineState& state)
@@ -759,19 +1007,19 @@ namespace Native
             for (int32_t i = 0; i < marks.Get<ScriptArray>(u"Infos").count; i++) // 82ACF190
             {
                 const Members entry = marks.InList(u"Infos", i);
-                ScriptObject* mark = MarkNumbered(m, marks, entry.Get<Number>(u"ComponentID"));
-                Number& area = entry.Get<Number>(u"BestVolumeID");
+                ScriptObject* mark = MarkNumbered(m, marks, entry.Get<MapNumber>(u"ComponentID"));
+                MapNumber& area = entry.Get<MapNumber>(u"BestVolumeID");
                 if (!(mark && Describe(m, state, entry, *mark)) && area != kNone)
                     continue;
                 const int32_t best = entry.Get<uint8_t>(u"DisplayIn") == 0 ? AreaAround(m, areas, entry.Get<Vector>(u"Location"), true) : -1;
-                area = best < 0 ? kNone : areas.InList(u"Infos", best).Get<Number>(u"VolumeID");
+                area = best < 0 ? kNone : areas.InList(u"Infos", best).Get<MapNumber>(u"VolumeID");
             }
             for (int32_t i = 0; i < areas.Get<ScriptArray>(u"Infos").count; i++)
             {
                 const Members area = areas.InList(u"Infos", i);
                 if (!area.Get<bool>(u"bIsLoaded"))
                     continue;
-                if (ScriptObject* there = AreaNumbered(m, areas, area.Get<Number>(u"VolumeID")))
+                if (ScriptObject* there = AreaNumbered(m, areas, area.Get<MapNumber>(u"VolumeID")))
                     DescribeArea(m, area, *there);
                 Gather(m, state, areas, marks, area);
             }

@@ -1,5 +1,6 @@
 // States of a character in which it stays as it is until something ends them: stunned, making a gesture, hiding.
 #include "character_parts.h"
+#include "character_states.h"
 
 #include "aims.h"
 #include "animation_nodes.h"
@@ -304,6 +305,100 @@ namespace Native::Persons
         return true;
     }
     uint32_t GestureForbids(ScriptMachine& m, ScriptObject& state) { return Over(m, state) ? 1 : 2049; } // 82BD65B0
+
+    // ---- A gesture that its level or its mind has chosen by the name of its branch ----
+
+    namespace
+    {
+        constexpr uint8_t kWalking = 1, kFalling = 2; // Physics
+
+        ScriptObject* GestureNow(ScriptMachine& m, ScriptObject* person) // 82BEF328: the one that it is busy with
+        {
+            if (!person)
+                throw ScriptError("a gesture without somebody who makes it");
+            const ScriptArray& all = Field<ScriptArray>(m, *person, u"m_ActiveActions");
+            for (int32_t i = 0; i < all.count; i++)
+                if (ScriptObject* const one = As(m, At(all, i), u"SHGame.PawnActionPlayGesture"); one && Field<uint32_t>(m, *one, u"m_Status") == uint32_t(ActionStatus::Busy))
+                    return one;
+            return nullptr;
+        }
+    }
+
+    void EnterNamedGesture(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BDF738
+    {
+        ScriptObject*& tree = Field<ScriptObject*>(m, state, u"AnimSubTreeNode");
+        bool& finished = Field<bool>(m, state, u"bAnimFinished");
+        tree = nullptr, finished = true;
+        const Whose who = WhoseIs(m, state);
+        ScriptObject* const action = GestureNow(m, who.person);
+        if (const ScriptName branch = Field<ScriptName>(m, state, u"SubTreeName"); !(branch == ScriptName{}))
+        {
+            const auto play = [&](ScriptName child) { // 82A9A4B8
+                if (child == ScriptName{} || tree)
+                    return;
+                ScriptObject* const on = BranchNamed(m, *who.stage, branch);
+                if (const int32_t i = on ? ChildNamed(m, *on, child, false) : -1; i != -1)
+                    PlayOnBranch(m, engine, *on, i, Field<float>(m, state, u"BlendTime"), true, false, false), tree = on;
+            };
+            if (action)
+                play(Field<ScriptName>(m, *action, u"m_GestureLinkName")); // its function 352
+            play(Field<ScriptName>(m, state, u"LinkName"));
+            finished = !tree;
+        }
+        const bool stays = Field<bool>(m, state, u"bCollideWorld");
+        Field<bool>(m, *who.person, u"bCollideWorld") = stays, Field<bool>(m, *who.person, u"bCollideActors") = Field<bool>(m, state, u"bCollideActors");
+        SetRootMotion(m, *who.mesh, Field<uint8_t>(m, state, u"RootMotionMode"), Field<uint8_t>(m, state, u"RootMotionRotationMode"));
+        SetPhysics(m, engine, *who.person, stays ? kWalking : 0);
+    }
+
+    void LeaveNamedGesture(ScriptMachine& m, EngineState& engine, ScriptObject& state) // 82BDF8F8
+    {
+        const Whose who = WhoseIs(m, state, u"Engine.Pawn");
+        if (Field<bool>(m, state, u"bSetSuccessToAction"))
+        {
+            if (!who.stage)
+                throw ScriptError("a gesture on no stage");
+            if (ScriptObject* const action = ActionOf(m, *who.stage); action && !IsOver(m, *action))
+                Finish(m, action);
+        }
+        if (!who)
+            return;
+        Field<bool>(m, *who.person, u"bCollideWorld") = Field<bool>(m, *who.person, u"bCollideActors") = true;
+        SetRootMotion(m, *who.mesh, kIgnores, 0);
+        if (const uint8_t now = Field<uint8_t>(m, *who.person, u"Physics"); now != kWalking && now != kFalling)
+            SetPhysics(m, engine, *who.person, kFalling);
+    }
+
+    void NamedGestureHearsOfEnd(ScriptMachine& m, EngineState&, ScriptObject& state, ScriptObject& stage, ScriptObject& branch, ScriptObject& node) // 82BDFA10
+    {
+        if (&stage != Field<ScriptObject*>(m, state, u"m_AnimStageNode") || &branch != Field<ScriptObject*>(m, state, u"AnimSubTreeNode"))
+            return;
+        ScriptName name = Field<ScriptName>(m, state, u"LinkName");
+        if (ScriptObject* const action = GestureNow(m, WhoseIs(m, state).person))
+            if (const ScriptName own = Field<ScriptName>(m, *action, u"m_GestureLinkName"); !(own == ScriptName{}))
+                name = own;
+        if (const int32_t child = ChildOf(m, branch, node); child >= 0 && Children(m, branch)[child].Get<ScriptName>(u"Name") == name) // 82A85D68
+            Field<bool>(m, state, u"bAnimFinished") = true;
+    }
+
+    bool NamedGestureTakes(ScriptMachine& m, EngineState&, ScriptObject& state, ScriptObject* action) // 82BDFB10: whether a blow ends it
+    {
+        ScriptObject* const gesture = GestureNow(m, WhoseIs(m, state).person);
+        bool& finished = Field<bool>(m, state, u"bAnimFinished");
+        if (!action)
+            throw ScriptError("somebody who makes a gesture is asked to do nothing");
+        if (Is(m, *action, u"SHGame.PawnActionDamage"))
+        {
+            if (!gesture)
+                throw ScriptError("a blow during a gesture that is over");
+            if (!Field<bool>(m, *gesture, u"m_BreakableByDamage"))
+                return Finish(m, action, false), true;
+            finished = true;
+        }
+        else if (gesture && Is(m, *action, u"SHGame.PawnActionAttack"))
+            finished = Field<bool>(m, *gesture, u"m_BreakableByAttack");
+        return false;
+    }
 
     // ---- Hiding ----
 

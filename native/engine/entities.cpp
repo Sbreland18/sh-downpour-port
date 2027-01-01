@@ -7,6 +7,7 @@
 #include "pushed_things.h"
 #include "radios.h"
 #include "sequences.h"
+#include "smashed_things.h"
 #include "text.h"
 #include "ultraviolet.h"
 
@@ -224,6 +225,8 @@ namespace Native
         machine.Register(u"SHGame.SHMaterialModifyingVolume.GetMaterialsNum", [](NativeCall& call) { call.Return(Field<ScriptArray>(call.machine, *call.self, u"MaterialsToModify").count); });          // 82B8ECF0
         machine.Register(u"SHGame.SHUVMaterialModifyingVolume.GetMaterialInstance", [material](NativeCall& call) { call.Return(Steps::As(call.machine, material(call), u"Engine.MaterialInstanceConstant")); }); // 82B8EBD8
         machine.Register(u"SHGame.SHUVMaterialModifyingVolume.SetUVLightIntensity", [](NativeCall& call) { LightMaterials(call.machine, *call.self, call.Get<float>(0)); });                              // 82B8EC58
+        machine.Register(u"SHGame.SmashableActor.ApplyDamage", [&state](NativeCall& call) { Smash(call.machine, state, *call.self, call.Get<int32_t>(0), call.Get<ScriptObject*>(3)); }); // 82B81AC0
+        machine.Register(u"SHGame.SmashableActor.ShowDestroyedModel", [&state](NativeCall& call) { ShowSmashed(call.machine, state, *call.self); }); // 82B81C28
         machine.Register(u"SHGame.BreakableGlass.ApplyDamage", [&state](NativeCall& call) { StrikeGlass(call.machine, state, *call.self, call.Get<int32_t>(0)); }); // 82B8EFA8
         machine.Register(u"SHGame.EntityBase.EnableEntity", [&state](NativeCall& call) { EnableEntity(call.machine, state, *call.self); });   // 82B82350
         machine.Register(u"SHGame.EntityBase.DisableEntity", [&state](NativeCall& call) { DisableEntity(call.machine, state, *call.self); }); // 82B823B0

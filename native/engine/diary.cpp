@@ -3,6 +3,7 @@
 #include "book_contents.h"
 #include "books.h"
 #include "level_steps.h"
+#include "map_marks.h"
 #include "notices.h"
 #include "scalar_math.h"
 #include "sequences.h"
@@ -70,7 +71,7 @@ namespace Native
         const ScriptName* NamesIn(const ScriptArray& list) { return reinterpret_cast<const ScriptName*>(list.data); }
         bool Has(const ScriptArray& list, ScriptName name) { return std::find(NamesIn(list), NamesIn(list) + list.count, name) != NamesIn(list) + list.count; }
 
-        // 82ACBD38. Only for maps that the player has already.
+        // 82ACBD38
         void InsertMaps(ScriptMachine& m, EngineState& state, ScriptObject& op)
         {
             ScriptArray& maps = Field<ScriptArray>(m, op, u"Maps");
@@ -83,21 +84,12 @@ namespace Native
                 Append(m, op, u"Maps", first);
                 first = nullptr;
             }
-            for (int32_t i = 0; i < maps.count; i++) // 82ACF2A0
+            for (int32_t i = 0; i < maps.count; i++)
             {
                 ScriptObject* const map = At(maps, i);
                 if (!map)
                     continue;
-                const std::u16string path = Folded(PathOf(m, map));
-                const ScriptArray& all = Field<ScriptArray>(m, *keeper, u"CollectedMaps");
-                bool there = false; // 82ACF4E0
-                for (int32_t k = 0; k < all.count && !there; k++)
-                    there = Folded(InList(m, *keeper, u"CollectedMaps", all, k).Get<std::u16string>(u"PathName")) == path;
-                if (!there)
-                    throw NotWritten("a map that is new to the player");
-                if (i == 0 && Field<bool>(m, op, u"bOpenDiary"))
-                    OpenDiary(m, state, *keeper);
-                Field<bool>(m, *keeper, u"bForceUpdate") = true;
+                AddMap(m, state, *keeper, map, i == 0 && Field<bool>(m, op, u"bNotifyPlayer"), i == 0 && Field<bool>(m, op, u"bOpenDiary"));
             }
         }
 
@@ -294,6 +286,14 @@ namespace Native
             SetObjectiveState(call.machine, state, *call.self, call.Get<ScriptObject*>(0), call.Get<uint8_t>(1), !call.Given(2) || call.Get<bool>(2), call.Get<bool>(3));
         });
 
+        machine.Register(u"SHGame.SHMap.OnNewMapCollected", [&state](NativeCall& call) { // 82ACD718
+            ScriptMachine& m = call.machine;
+            Field<bool>(m, *call.self, u"bNeedSortMaps") = true;
+            if (call.Get<bool>(1))
+                SayNew(m, state, *call.self);
+            Finish(m, state, *call.self, false);
+        });
+
         // An objective passes on what a step of an event graph tells it: functions 944, 948 and 952
         const auto told = [&](const char16_t* name, auto does) {
             machine.Register(std::u16string(u"SHGame.SHObjective.") + name, [&state, does](NativeCall& call) {
@@ -310,6 +310,24 @@ namespace Native
         told(u"OnSetObjectiveState", [](ScriptMachine& m, EngineState& s, ScriptObject& tasks, ScriptObject& one, ScriptObject& step, bool notify, bool open) { // 82B5A5B8, 82ACBB48
             SetObjectiveState(m, s, tasks, &one, Field<uint8_t>(m, step, u"RecordState"), notify, open);
         });
+    }
+
+    void GetFromMap(ScriptMachine& m, EngineState& state, ScriptObject& item)
+    {
+        const Members what = Inside(m, item, u"m_MapDef");
+        ScriptObject* const keeper = PartOfGame(m, state, u"MapWorker");
+        if (!keeper)
+            return m.Warn("there is nobody who keeps the maps");
+        const ScriptArray& maps = what.Get<ScriptArray>(u"m_Maps");
+        for (int32_t i = 0; i < maps.count; i++)
+            AddMap(m, state, *keeper, At(maps, i), i == 0 && what.Get<bool>(u"m_NotifyPlayer"), i == 0 && what.Get<bool>(u"m_OpenDiary"));
+    }
+
+    void GetFromMystery(ScriptMachine& m, EngineState& state, ScriptObject& item)
+    {
+        const Members what = Inside(m, item, u"m_MysteryDef");
+        if (ScriptObject* const mysteries = DiaryPart(m, state, u"Mysteries", u"SHGame.Mysteries"))
+            AddMystery(m, state, *mysteries, m.Use(what.Get<ScriptObject*>(u"m_GfxMovie")), what.Get<ScriptArray>(u"m_DiaryTags"), what.Get<bool>(u"m_NotifyPlayer"), what.Get<bool>(u"m_OpenDiary"));
     }
 
     bool ActivateDiaryStep(ScriptMachine& m, EngineState& state, ScriptObject& op, uint32_t function)

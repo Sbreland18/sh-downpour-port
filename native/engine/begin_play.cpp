@@ -302,16 +302,12 @@ namespace Native
             if (Field<uint8_t>(m, place, u"m_State") == 0)
                 AppearIn(m, state, place, kFromTheBeginning, false);
             if (!Field<bool>(m, place, u"m_Enabled"))
-            {
-                if (mystery && Field<ScriptObject*>(m, place, u"m_MoviePlayer")) // 82C3A740
-                    throw NotWritten("the film of a mystery that is not there yet");
                 DisablePlace(m, state, place);
-            }
             if (Field<uint8_t>(m, place, u"m_SpawnType") == kInTheLevel)
                 EnterInteractions(m, state, place);
             KeepInSaves(m, state, place, u"SHGame.SHPickupFactorySaveData");
             if (mystery && Field<bool>(m, place, u"m_Enabled") && Field<bool>(m, place, u"m_Valid"))
-                throw NotWritten("the film of a mystery that lies in the level"); // 82C3A7A0
+                ShowMystery(m, state, place);
         }
 
         void BeginStack(ScriptMachine& m, EngineState& state, ScriptObject& stack) // 82C3B450, 82C3C240

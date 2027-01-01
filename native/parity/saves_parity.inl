@@ -1762,7 +1762,7 @@
                     if (i != own.size() || i != theirs.size())
                         differ("the file at " + std::to_string(i), show(theirs), show(own));
                 });
-                m_engine.saved = {}, m_engine.saving = false;
+                m_engine.saved = {}, m_engine.saving = false, g_room = false;
                 good += outcome == 1, bad += outcome == 0, left += outcome < 0, refused += outcome == 1 && !saved;
                 if (outcome < 0)
                     reasons[why]++;

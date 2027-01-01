@@ -1188,6 +1188,10 @@ namespace Native
         });
         machine.Register(u"SHGame.SHInventoryController.PreProcessActions", [&state](NativeCall& call) { TickHands(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B8C010
         machine.Register(u"SHGame.SHInventoryController.PostProcessActions", [&state](NativeCall& call) { FinishHands(call.machine, state, *call.self, call.Get<float>(0)); });                        // 82B58490
+        machine.Register(u"SHGame.SHInteractionManager.OnInputRuleStateChange", [&state](NativeCall& call) { // 82B88CA0
+            ScriptObject* const rule = call.machine.Use(call.Get<ScriptObject*>(0));
+            UseChosen(call.machine, state, *call.self, rule ? *rule : throw ScriptError("no key"));
+        });
         machine.Register(u"SHGame.SHInteractionManager.Update", [&state](NativeCall& call) { UpdateReach(call.machine, state, *call.self); }); // 82B12EC8
         RegisterPlayerPictures(machine, state);
         machine.Register(u"SHGame.SHPlayerPawn.UpdateChaseMaterialInstances", [&state](NativeCall& call) { FadeAway(call.machine, state, *call.self, call.Get<float>(0, 0.0f)); }); // 82B89328

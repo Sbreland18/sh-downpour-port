@@ -54,7 +54,7 @@ namespace
         words.Structure("Chance", "real: Chance BlendInTime LastPosition byte: LoopCountMin LoopCountMax LoopCount Range: PlayRateRange flag: bStillFrame");
         words.Structure("Group", "things: SeqNodes one: SynchMaster NotifyMaster name: GroupName real: RateScale SynchPctPosition");
         const int32_t actor = With(m, build, words, "Actor", root, "Vector: Location Velocity Acceleration DrawScale3D PrePivot Rotator: Rotation real: DrawScale", { hears("OnAnimEnd", "one: SeqNode real: PlayedTime ExcessTime"), hears("OnAnimPlay", "one: SeqNode") });
-        cls("Pawn", actor, "whole: Health HealthMax");
+        cls("Pawn", actor, "whole: Health HealthMax flag: bIsCrouched");
         cls("SkeletalMeshComponent", root, "one: Owner Animations SkeletalMesh things: AnimTickArray AnimAlwaysTickArray SkelControlTickArray AnimSets reals: AnimTickWeightsArray wholes: AnimTickRelevancyArray whole: TickTag InitTag bForceRefpose real: GlobalAnimRateScale "
                                             "flag: bPauseAnims bUseRawData bRecentlyRendered bNeedsInstanceWeightUpdate bAlwaysUseInstanceWeights");
         cls("AnimSequence", root, "name: SequenceName real: SequenceLength RateScale whole: NumFrames things: MetaData list-Notice: Notifies");
@@ -95,7 +95,7 @@ namespace
         cls("AnimSubTreeNode", blend, "list-Info: SubTreeInfos whole: ActiveChildIndex");
         const int32_t by = cls("AnimNodeBlendBy", blend, "reals: BlendTimes real: TimeToBlend SliderPosition ForcedBlendTime whole: ActiveChild flag: bUseForcedBlendTime bTickWhenZeroWeight");
         cls("AnimNodeBlendByAngularVelocity", by, "Rotator: PreviousPawnRotation real: BlendValue DstBlendValue VelocityLeft VelocityRight InterpolationTime byte: InterpolationType");
-        cls("AnimNodeBlendByBalance", by, "real: Balance");
+        cls("AnimNodeBlendByBalance", by, "real: Balance"), cls("AnimNodeBlendByPose", by, "");
         cls("AnimNodeBlendByDirection", by, "Vector: InputDirection flag: bForceDirectControl bUseScale real: Scale");
         cls("AnimNodeBlendTurn", blend, "flag: bProcessTurnNodeExists bSyncTurnAnims whole: SynchroTag"), cls("AnimNodeProcessTurn", blend, "flag: bSyncTurnAnims");
         cls("AnimNodeIK", node, "");
@@ -388,6 +388,16 @@ int main()
             real(person, u"ScareLevel") = 0.5f, fill(by, u"BlendTimes", Floats{ 1, 3 });
             tick(0.25f);
             Expect(passes(by) && Near(weights(by), { 0.875f, 0.125f }), "by how scared it is");
+            ScriptObject& pose = several(u"OurGameAnim.AnimNodeBlendByPose", { 1, 0 });
+            fill(pose, u"BlendTimes", Floats{ 1, 2 }), tick(0.5f);
+            const bool stands = Near(weights(pose), { 1, 0 });
+            Field<bool>(machine, person, u"bIsCrouched") = true, tick(0.5f);
+            const bool between = Near(weights(pose), { 0.75f, 0.25f });
+            tick(2);
+            const bool crouches = Near(weights(pose), { 0, 1 });
+            Field<bool>(machine, person, u"bIsCrouched") = false, tick(0.25f);
+            Expect(stands && between && crouches && Near(weights(pose), { 0.25f, 0.75f }), "by whether it stands or crouches");
+            several(u"SHGame.AnimNodeBlendByScare", { 1, 0 });
             fill(by, u"BlendTimes", Floats{ 1 });
             Expect(refused([&] { tick(0.25f); }) == 2, "not without both times");
         }

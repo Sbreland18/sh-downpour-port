@@ -1,5 +1,9 @@
 // What time does to an actor: its Tick event, the code of its state and what that waits for, its timers, and its end.
 
+#include "animation_trees.h"
+#include "animation_turns.h"
+#include "animations.h"
+#include "bone_meshes.h"
 #include "controller_turn.h"
 #include "components.h"
 #include "gadgets.h"
@@ -20,6 +24,7 @@
 #include "rain.h"
 #include "pushed_things.h"
 #include "sequences.h"
+#include "smashed_things.h"
 #include "solid_bodies.h"
 #include "special_ticks.h"
 
@@ -490,29 +495,6 @@ namespace Native
 
     namespace
     {
-        // 82B181F0: what the player breaks in steps
-        void TickSmashable(ScriptMachine& m, EngineState& state, ScriptObject& actor)
-        {
-            constexpr uint8_t kBroken = 2;
-            uint8_t& now = Field<uint8_t>(m, actor, u"State");
-            if (Field<int32_t>(m, actor, u"CurrentSmashStep") >= Field<int32_t>(m, actor, u"SmashStepsCount") && now != kBroken) // 82B184B8
-            {
-                ScriptObject* const pieces = Field<ScriptObject*>(m, actor, u"SkeletalMeshComponentDestroyed");
-                const bool shows = pieces && Field<ScriptObject*>(m, *pieces, u"SkeletalMesh");
-                if (shows)
-                {
-                    if (ScriptObject* whole = Field<ScriptObject*>(m, actor, u"SkeletalMeshComponent"))
-                        DetachFrom(m, state, actor, *whole);
-                    AttachToActor(m, state, actor, Field<ScriptObject*>(m, actor, u"SkeletalMeshComponentDestroyed"));
-                }
-                Field<ScriptObject*>(m, actor, u"CollisionComponent") = nullptr;
-                Field<bool>(m, actor, u"bCollideActors") = Field<bool>(m, actor, u"bCollideWorld") = shows;
-                now = kBroken;
-            }
-            if (Field<ScriptObject*>(m, actor, u"SaveDataTmp")) // 82B18610
-                throw NotWritten("a thing to smash that was saved");
-        }
-
         // 82C32B48: what only shows in ultraviolet light tells its events when it was lit well for long enough
         void TickUltraviolet(ScriptMachine& m, EngineState& state, ScriptObject& actor, float seconds)
         {

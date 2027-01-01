@@ -46,6 +46,7 @@ namespace Native
     void LoadWeapon(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject& action);                          // 82AF3F08
 
     // What somebody does with things, as SHGame.PawnAction objects.
+    void BagWasClosed(ScriptMachine& m, ScriptObject& hands, ScriptObject* what); // function 312, 82AF2578: nothing came out of it
     void DoWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands, ScriptObject* action); // function 292, 82AF1490: they do that now, or as soon as the person begins with it
     void GoOnWithHands(ScriptMachine& m, EngineState& state, ScriptObject& hands);                     // each frame: what is over ends, what waited begins
 

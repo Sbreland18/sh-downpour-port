@@ -243,10 +243,11 @@ int main()
         make_class("SHPlayerController", of_player, { flag("bCinematicMode"), flag("bClientSimulatingViewTarget"), a("ControllingDirTrackInst"), whole("Directed") }, { { "NotifyDirectorControl", { { "bNow", "BoolProperty", kParameter } } } });
         make_class("SHPlayerCamera", of_camera, { { "ViewTarget", "StructProperty", 0, target }, { "CameraActors", "ArrayProperty", 0, blends }, a("PCOwner"), a("ActiveCameraMode"), flag("bViewRotationCut"), { "ViewRotationCut", "StructProperty", 0, turns } });
         std::vector<Member> times{ real("BlendOutTimeFromPlayerCamera"), real("BlendOutExponent"), real("BlendInTimeToPlayerCamera"), real("BlendInExponent"), real("HoldTime"), byte("BlendOutType"), byte("BlendInType"), flag("bUseBlendOutType"), flag("bUseBlendInType"),
-            flag("bResetPlayerCamera") };
+            flag("bResetPlayerCamera"), flag("bSetCameraActorAnglesToPlayerCamera"), real("ResetPlayerCameraVerAngle"), real("ResetPlayerCameraHorAngle") };
         for (const char* part : { "AudioComponent_TurnLeft", "AudioComponent_TurnRight", "AudioComponent_TurnUp", "AudioComponent_TurnDown", "AudioComponent_ZoomIn", "AudioComponent_ZoomOut" })
             times.push_back(a(part));
         make_class("SHCameraActor", of_view, times);
+        make_class("CameraModeOrbit", g.Import("Engine", "Actor"), { real("AngleUpLimit"), real("AngleDownLimit") });
         (void)spot;
         auto game = Package::Parse(g.Finish(), error);
         if (!game || !program.Add(u"SHGame", std::move(*game), error))
@@ -733,10 +734,17 @@ int main()
         Expect(blend(1).Get<float>(u"TargetWeight") == 0.0f && blend(1).Get<float>(u"BlendTime2Go") == 1.5f && directed() == 100 && !in(hero, u"ControllingDirTrackInst"), "and back to the player");
         over(edited);
         Expect(directed() == 100, "the end of a film with cuts");
-        yes(close, u"bResetPlayerCamera") = true, in(sight, u"ActiveCameraMode") = &wide;
+        yes(close, u"bResetPlayerCamera") = true, in(sight, u"ActiveCameraMode") = &made_of(u"SHGame.CameraModeOrbit");
         position(edited) = 0.0f;
-        start(edited), tick(0.1f);
-        Expect(refused([&] { over(edited); }), "turning the player's own camera is not written, and says so");
+        ScriptObject& looks = *in(sight, u"ActiveCameraMode");
+        const auto looks_to = [&](int32_t pitch, int32_t yaw) { const Rotator& now = Field<Rotator>(machine, looks, u"Rotation"); return now.pitch == pitch && now.yaw == yaw && now.roll == 5; };
+        size(looks, u"AngleUpLimit") = 45, size(looks, u"AngleDownLimit") = -45, Field<Rotator>(machine, looks, u"Rotation") = { 1, 2, 5 };
+        size(close, u"ResetPlayerCameraVerAngle") = 90, size(close, u"ResetPlayerCameraHorAngle") = -90;
+        start(edited), tick(0.1f), over(edited);
+        Expect(looks_to(8192, -16384), "the player's own camera is turned to where the film wants it, as far as it goes");
+        yes(close, u"bSetCameraActorAnglesToPlayerCamera") = true, Field<Rotator>(machine, close, u"Rotation") = { 100, 200, 300 };
+        Inside(machine, sight, u"ViewTarget").Get<ScriptObject*>(u"Target") = &wide, position(edited) = 0.0f, start(edited), tick(0.1f), over(edited);
+        Expect(looks_to(100, 200), "or to where the film's camera looked");
         yes(close, u"bResetPlayerCamera") = false;
         ResizeArray(ElementOf(machine, main, u"ActiveSequenceOps"), Field<ScriptArray>(machine, main, u"ActiveSequenceOps"), 0);
 

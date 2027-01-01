@@ -43,7 +43,7 @@ namespace
             yes(*other.bag, u"m_InformController") = false, stow(other, lamp);
             const bool gadget = PutInBag(machine, p.state, other.bag, &axe) >= 0;
             slot(other, 0).Get<ScriptObject*>(u"m_Item") = &bright;
-            const bool torch = fails([&] { PutInBag(machine, p.state, other.bag, &axe); }, "a map or riddle");
+            const bool torch = fails([&] { PutInBag(machine, p.state, other.bag, &axe); }, "a bright flashlight");
             slot(other, 0).Get<ScriptObject*>(u"m_Item") = nullptr;
             Expect(gadget && torch && fails([&] { PutInBag(machine, p.state, other.bag, &axe); }, "without something"), "a gadget may lie there, a lamp on a weapon not yet");
         }
@@ -257,17 +257,16 @@ namespace
             Expect(counted && counts(1, u"items.pickedup.ammo") && (count(shells, u"m_Flags") & 8), "what the player picks up is counted");
             ScriptObject &stick = riddle(u"stick"), &bare = weapon(u"bare");
             in(action, u"m_Item") = &stick, Inside(machine, *in(stick, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture") = &graph;
-            const bool shown_it = fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "the picture");
+            KeepFound(machine, p.state, *h.hands, action);
+            const bool kept_it = (count(stick, u"m_Flags") & 8) && in(stick, u"m_Owner") == p.person;
             in(bare, u"m_Mesh") = nullptr, in(action, u"m_Item") = &bare;
-            Expect(shown_it && fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "without a shape"), "some of it is not there yet");
+            Expect(kept_it && fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "without a shape"), "a thing with a picture is kept without a screen to show it, one without a shape never");
 
             ScriptObject& next = weapon(u"axe");
             in(action, u"m_Item") = &next, count(action, u"m_AttachIndex") = 0;
             in(*(in(action, u"m_Desc") = &make(u"SHGame.SHInteraction")), u"m_Target") = p.person;
             TouchFound(machine, p.state, *h.hands, action);
             Expect(hangs(h, next) == u"RightHand" && in(next, u"m_Owner") == p.person && hand(h, 0).Get<int32_t>(u"m_Flags") == 4, "a hand closes around it first");
-            in(action, u"m_Item") = &make(u"SHGame.SHInventory_Mystery"), in(*in(action, u"m_Item"), u"m_Definition") = in(axe, u"m_Definition");
-            Expect(fails([&] { KeepFound(machine, p.state, *h.hands, action); }, "a map or riddle"), "riddles come later");
         }
 
         void Guns() // a gun like one that is there
@@ -594,7 +593,17 @@ namespace
             ScriptObject& loose = make(u"SHGame.PawnActionLooseItem");
             text(loose, u"m_ItemID") = u"axe", asks(d, loose);
             Expect(status(loose) == ActionStatus::Failed && item(d) == &axe, "what is in the hand is not put down");
-            Expect(fails([&] { asks(d, make(u"SHGame.PawnActionOpenInventory")); }, "the bag on the screen"), "the bag is not shown yet");
+            // The bag on the screen; how it opens is in interface_screens_test.cpp
+            ScriptObject &looks = make(u"SHGame.PawnActionOpenInventory"), &sack = make(u"SHGame.SHInventoryUI");
+            in(*in(*d.p().info, u"Game"), u"Inventory") = &sack, asks(d, looks);
+            Expect(status(looks) == ActionStatus::Failed, "without a screen the bag does not open");
+            count(looks, u"m_Status") = int32_t(ActionStatus::Busy), BagWasClosed(machine, *d.h.hands, nullptr), BagWasClosed(machine, *d.h.hands, &looks);
+            const bool still = status(looks) == ActionStatus::Busy;
+            const int32_t opens = list(*d.h.hands, u"m_Actions").count - 1;
+            ResizeArray(at(*d.h.hands, u"m_Actions", opens).ElementOf(u"m_Active"), active(d, opens), 0), BagWasClosed(machine, *d.h.hands, &sack);
+            InsertInArray(at(*d.h.hands, u"m_Actions", opens).ElementOf(u"m_Active"), active(d, opens), 0, 1), reinterpret_cast<ScriptObject**>(active(d, opens).data)[0] = &looks;
+            BagWasClosed(machine, *d.h.hands, &sack);
+            Expect(still && status(looks) == ActionStatus::Failed, "closed without a choice, nothing comes of it");
         }
 
         void Changing() // another weapon for the one that broke, once the person has the new grip
@@ -724,7 +733,8 @@ namespace
             for (ScriptObject* thing : { &one, &axe })
                 Inside(machine, *in(*thing, u"m_Definition"), u"m_Desc").Get<ScriptObject*>(u"m_Picture") = &one;
             yes(*d.h.bag, u"m_InformController") = true, PutInBag(machine, d.p().state, d.h.bag, &axe, true);
-            Expect(slots(d.h) == 2 && fails([&] { PutInBag(machine, d.p().state, d.h.bag, &one, true); }, "the picture of"), "pictures of new things are not there yet");
+            PutInBag(machine, d.p().state, d.h.bag, &one, true);
+            Expect(slots(d.h) == 3, "so do things with pictures"); // found_things_test.cpp has how those are shown
         }
 
         auto uses(const char16_t* how, std::initializer_list<int32_t> which) -> ScriptObject&

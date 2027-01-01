@@ -10,6 +10,7 @@
 #include "mind_services.h"
 #include "minds.h"
 #include "sequences.h"
+#include "world_checks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -379,6 +380,75 @@ namespace Native
                 throw NotWritten("a mark above who may attack");
         }
 
+        // 82CF9908: those around an enemy move apart on a circle, all but the leader, whom the others make room for
+        void Spread(ScriptMachine& m, EngineState& state, ScriptObject& way, ScriptObject& service, ScriptObject& enemy, ScriptObject& leader)
+        {
+            constexpr const char16_t *kGroups = u"m_PositionRequests", *kRequests = u"m_GroupPositionRequests";
+            constexpr float kCircle = 0x1.921fb6p+2f;
+            constexpr double kWholeCircle = double(kCircle);
+            struct One
+            {
+                float angle, next;
+                bool gives_way;
+                std::vector<ScriptObject*> requests;
+            };
+            Field<float>(m, way, u"m_NextRecalculationTime") = Draw(m, Inside(m, way, u"m_DistributionRecalculation")) + Now(m, state);
+            const Vector middle = PlaceOf(m, enemy);
+            ScriptArray& groups = Field<ScriptArray>(m, service, kGroups);
+            std::vector<One> all;
+            for (int32_t i = 0; i < groups.count; i++)
+            {
+                const ScriptArray& requests = InList(m, service, kGroups, groups, i).Get<ScriptArray>(kRequests);
+                ScriptObject& me = Needed(m, LastOf(m, requests), u"m_Me");
+                const float angle = TurnToAgent(m, middle, { 1.0f, 0.0f, 0.0f }, me);
+                One one{ angle, angle, !AreSame(m, me, &leader), {} };
+                for (int32_t k = 0; k < requests.count; k++)
+                    one.requests.push_back(At(requests, k));
+                all.insert(std::ranges::find_if(all, [&](const One& o) { return o.angle >= angle; }), std::move(one)); // 82CF95B0
+            }
+
+            // 82CF96A0: each goes towards the middle between its neighbours
+            const size_t count = all.size();
+            const float speed = Field<float>(m, way, u"m_SpeedOfConvergence");
+            for (int32_t round = Field<int32_t>(m, way, u"m_MaximalNumberOfIterations"); round > 0; round--)
+            {
+                const auto on_circle = [&](float angle) { return float(std::fmod(double(angle), kWholeCircle)); };
+                for (size_t i = 0; i < count; i++)
+                    if (One& one = all[i]; one.gives_way)
+                    {
+                        const float before = all[(i + count - 1) % count].angle, after = all[(i + 1) % count].angle;
+                        const float back = on_circle(one.angle - before + kCircle), ahead = on_circle(after - one.angle + kCircle);
+                        one.next = on_circle(before + MulAdd(on_circle((ahead + back) * 0.5f), speed, (1.0f - speed) * back));
+                    }
+                for (One& one : all)
+                    one.angle = one.next;
+                if (count <= 1)
+                    continue;
+                if (all[0].angle > all[1].angle)
+                    std::ranges::rotate(all, all.begin() + 1);
+                if (all[count - 1].angle > all[count - 2].angle) // so in the original, though that is the right order: who is next to whom stays the same
+                    std::ranges::rotate(all, all.end() - 1);
+            }
+
+            const ObjectVariable& element = ElementOf(m, service, kGroups);
+            ResizeArray(element, groups, 0), ResizeArray(element, groups, int32_t(count));
+            for (size_t i = 0; i < count; i++)
+            {
+                const One& one = all[i];
+                const Members group = InList(m, service, kGroups, groups, int32_t(i));
+                ScriptArray& requests = group.Get<ScriptArray>(kRequests);
+                ResizeArray(group.ElementOf(kRequests), requests, int32_t(one.requests.size()));
+                std::ranges::copy(one.requests, reinterpret_cast<ScriptObject**>(requests.data));
+                ScriptObject& request = The(m, one.requests.back());
+                const auto row = Matrix::FromRotationAndOrigin({ 0, WholeNumber(one.angle * 0x1.45f1cp+13f), 0 }, {}).m[0];
+                const float far = Field<float>(m, request, u"m_MaximalDistance");
+                const Vector end{ row[0] * far + middle.x, row[1] * far + middle.y, row[2] * far + middle.z };
+                ScriptObject* const body = As(m, Field<ScriptObject*>(m, Needed(m, request, u"m_Me"), u"m_WrappedObject"), u"Engine.Actor");
+                const float free = WorldLine(m, state, body, middle, end, Field<Vector>(m, way, u"m_CollisionExtent"), 9438).time;
+                group.Get<Vector>(u"m_DesiredDirection") = { row[0] * free * far, row[1] * free * far, row[2] * free * far };
+            }
+        }
+
         // 82CF8E58: how those around somebody share the room
         void ShareRoom(ScriptMachine& m, EngineState& state, ScriptObject& service, ScriptObject& services)
         {
@@ -411,7 +481,7 @@ namespace Native
                     if (!enemy || !IsThere(m, The(m, enemy)) || !leader || !IsThere(m, The(m, leader)))
                         continue;
                     if (Field<float>(m, way, u"m_NextRecalculationTime") < Now(m, state) || Field<bool>(m, service, u"m_ForcedUpdate"))
-                        throw NotWritten("how those around an enemy share the room");
+                        Spread(m, state, way, service, *enemy, *leader);
                     break;
                 }
                 ScriptObject* player = FirstPlayer(m, state);

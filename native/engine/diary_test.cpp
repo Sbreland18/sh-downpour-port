@@ -460,8 +460,6 @@ int main()
             Expect(!in(op, u"Map") && list(op, u"Maps").count == 1 && Steps::At(list(op, u"Maps"), 0) == &picture && yes(maps, u"bForceUpdate") && opened.back() == std::pair(&maps, &player) && opened.size() == 5, "a map that the player has: the diary opens there");
             Steps::Append(machine, op, u"Maps", nullptr), Steps::Append(machine, op, u"Maps", &picture), in(op, u"Map") = &other, go();
             Expect(opened.size() == 6 && in(op, u"Map") == &other, "for the first one only");
-            Steps::Append(machine, op, u"Maps", &other);
-            Expect(refused(go, not_written), "a new map is not written, and says so");
         }
         // Whether the diary may be opened
         {

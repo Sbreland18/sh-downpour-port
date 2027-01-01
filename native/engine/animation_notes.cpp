@@ -16,6 +16,7 @@
 #include "poses.h"
 #include "sequences.h"
 #include "shots.h"
+#include "smashed_things.h"
 #include "sounds.h"
 
 #include <algorithm>
@@ -426,7 +427,7 @@ namespace Native
             if (Is(m, *what, u"SHGame.Door"))
                 SoundOfDoor(m, engine, *what, Field<ScriptName>(m, note, u"Id")); // 82B2BA50
             else if (Is(m, *what, u"SHGame.SmashableActor")) // 82B187B8
-                throw NotWritten("a thing that breaks further with its animation");
+                HearNoteOfSmashed(m, engine, *what, node);
             from = nullptr;
         }
 

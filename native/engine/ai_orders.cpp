@@ -158,6 +158,9 @@ namespace Native
         constexpr Ability kMiner[] = { { u"m_CeilingProhibited", u"AI_CeilingProhibited" }, { u"m_FloorProhibited", u"AI_FloorProhibited" },
             { u"m_BatsSpawningProhibited", u"AI_BatsSpawningProhibited" }, { u"m_FrequentJumperProhibited", u"FrequentJumperProhibited" } };
         constexpr Ability kScreamer[] = { { u"m_ScreamingProhibited", u"AI_ScreamingProhibited" }, { u"m_GrabAndBiteProhibited", u"AI_GrabAndBiteProhibited" } };
+        constexpr Ability kPrisoner[] = { { u"m_ChargeProhibited", u"ChargeProhibited" }, { u"m_KickContestProhibited", u"KickContestProhibited" },
+            { u"m_EarSlapContestProhibited", u"EarSlapProhibited" }, { u"m_StrongestAttacksProhibited", u"StrongestAttacksProhibited" } };
+        constexpr Ability kShadowDoll[] = { { u"m_ShadowSpawningProhibited", u"ShadowSpawningProhibited" }, { u"m_TeleportShadowWhenTeleportedProhibited", u"TeleportShadowWhenTeleportedProhibited" } };
         constexpr Ability kGeneral[] = { { u"m_TemporaryFallProhibited", u"TemporaryFallDisabled" } };
 
         // 82D0AB20: one command that remembers all of them at once
@@ -182,6 +185,83 @@ namespace Native
                 AddCommand(m, together, command, false);
             }
             return &RequestFor(m, state, together, kPriority);
+        }
+
+        // 82D05878, 82D05760: the character gets a copy of what is set in the step
+        ScriptObject& CopyOr(ScriptMachine& m, EngineState& state, ScriptObject* pattern, const char16_t* otherwise)
+        {
+            return m.Use(pattern) ? MakeThoughtLike(m, state, *pattern) : MakeThought(m, state, otherwise);
+        }
+        // The middle of 82CDE448 and 82CDE770
+        ScriptObject* ScriptedInputFor(ScriptMachine& m, EngineState& state, ScriptObject& op, ScriptObject& data)
+        {
+            Field<ScriptObject*>(m, data, u"m_Instigator") = AgentOf(m, state, &op);
+            const std::u16string others = u"Other Animation Target";
+            for (ScriptObject** const value : Objects(m, state, op, &others))
+            {
+                ScriptObject* actor = As(m, *value, u"Engine.Actor");
+                if (ScriptObject* const controller = As(m, actor, u"Engine.Controller"))
+                    actor = m.Use(Field<ScriptObject*>(m, *controller, u"Pawn"));
+                if (actor)
+                    Append(m, data, u"m_OtherActors", As(m, AgentOf(m, state, actor), u"SHGameAI.AIAgentActor"));
+            }
+            return &Remembered(m, state, m.NameFrom(u"AI_ScriptedInput"), &data);
+        }
+        // Function 448 of a step with scripted input; nothing if what is set in it makes no sense
+        ScriptObject* ScriptedInputData(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            constexpr const char16_t* kBase = u"SHGameAI.SHAIScriptedInputBaseData";
+            ScriptObject* const data = m.Use(Field<ScriptObject*>(m, op, u"m_Data"));
+            if (Is(m, op, u"SHGameAI.ScriptControl_ScriptedInputFinish")) // 82CDE890
+                return &CopyOr(m, state, data, kBase);
+            if (!data)
+                throw ScriptError("a step with scripted input without what is to happen");
+            if (Is(m, op, u"SHGameAI.ScriptControl_ScriptedInputForce")) // 82CDE898
+                return Field<ScriptObject*>(m, *data, u"m_SequenceRule") ? &MakeThoughtLike(m, state, *data) : nullptr;
+            if (Is(m, op, u"SHGameAI.ScriptControl_ScriptedInputSearchingInRadius")) // 82CDE8B8
+            {
+                bool right = Field<ScriptObject*>(m, *data, u"m_SequenceRule");
+                const ScriptArray& shakes = Field<ScriptArray>(m, *data, u"m_ForceFeedback");
+                const auto at = [&](int32_t i) { return InList(m, *data, u"m_ForceFeedback", shakes, i).Get<float>(u"m_Progress"); };
+                for (int32_t i = 1; i < shakes.count; i++)
+                    right = right && at(i - 1) < at(i);
+                return right ? &MakeThoughtLike(m, state, *data) : nullptr;
+            }
+            ScriptArray& rules = Field<ScriptArray>(m, *data, u"m_SequenceRules"); // 82CDE9B8
+            for (int32_t i = rules.count; i-- > 0;)
+                if (!At(rules, i))
+                    RemoveFromArray(ElementOf(m, *data, u"m_SequenceRules"), rules, i, 1);
+            return rules.count > 0 ? &MakeThoughtLike(m, state, *data) : nullptr;
+        }
+        // 82CDEB80: the older kind, of keys and the animations that they bring
+        ScriptObject* KeysRequest(ScriptMachine& m, EngineState& state, ScriptObject& op)
+        {
+            ScriptObject& request = MakeThought(m, state, u"SHGameAI.SHAIServiceRequestScriptedInput");
+            const auto add = [&](const char16_t* list) {
+                ScriptArray& all = Field<ScriptArray>(m, request, list);
+                InsertInArray(ElementOf(m, request, list), all, all.count, 1);
+                return InList(m, request, list, all, all.count - 1);
+            };
+            for (const char16_t* list : { u"m_KeyAndAnimations", u"m_SequenceRules" })
+            {
+                const ScriptArray& from = Field<ScriptArray>(m, op, list);
+                for (int32_t i = 0; i < from.count; i++)
+                    CopyValue(ElementOf(m, request, list), add(list).Data(), InList(m, op, list, from, i).Data());
+            }
+            Field<ScriptObject*>(m, request, u"m_Activator") = &op;
+            if (Field<ScriptArray>(m, request, u"m_KeyAndAnimations").count <= 0 && Field<ScriptArray>(m, request, u"m_SequenceRules").count <= 0)
+                return nullptr;
+            constexpr std::pair<const char16_t*, const char16_t*> kEnds[] = { { u"SequencePressedInACorrectWay", u"m_AnimationSuccess" }, { u"SequencePressedInABadWay", u"m_AnimationFail" } };
+            for (const auto& [key, which] : kEnds)
+            {
+                const Members one = add(u"m_KeyAndAnimations"), from = Inside(m, op, which);
+                one.Get<ScriptName>(u"m_Key") = m.NameFrom(key);
+                for (const char16_t* name : { u"m_Animation", u"m_AnimationIdle" })
+                    one.Get<ScriptName>(name) = from.Get<ScriptName>(name);
+                for (const char16_t* name : { u"m_AnimationBlendTime", u"m_AnimationEndDelta", u"m_AnimationIdleBlendTime" })
+                    one.Get<float>(name) = from.Get<float>(name);
+            }
+            return &request;
         }
 
         // Function 440 of a step: what it asks of a person; nothing if it cannot
@@ -266,6 +346,32 @@ namespace Native
                 return Abilities(m, state, op, person, kScreamer);
             if (is(u"SHGameAI.ScriptControl_SetGeneralAbilities")) // 82D0AF08
                 return Abilities(m, state, op, person, kGeneral);
+            if (is(u"SHGameAI.ScriptControl_SetPrisonerAbilities")) // 82CDD988
+                return Abilities(m, state, op, person, kPrisoner);
+            if (is(u"SHGameAI.ScriptControl_SetShadowDollAbilities")) // 82CDDCA0
+                return Abilities(m, state, op, person, kShadowDoll);
+            if (is(u"SHGameAI.ScriptControl_SetWheelmanState")) // 82CDE050
+            {
+                constexpr float kStages[] = { 1, 2, 3, 4, 11, 12, 13, 14 };
+                const size_t stage = Field<uint8_t>(m, op, u"m_StateType");
+                if (stage == std::size(kStages))
+                    return &Remembered(m, state, m.NameFrom(u"ReqAttackLightning"), AgentOf(m, state, person));
+                if (stage > std::size(kStages))
+                    return nullptr;
+                ScriptObject& number = make(u"SHGameAI.SHAIHolderFloat");
+                Field<float>(m, number, u"m_Value") = kStages[stage];
+                return &Remembered(m, state, m.NameFrom(u"Stage"), &number);
+            }
+            if (is(u"SHGameAI.ScriptControl_ScriptedInputContest")) // 82CDE770
+                return ScriptedInputFor(m, state, op, CopyOr(m, state, Field<ScriptObject*>(m, op, u"m_Contest"), u"SHGameAI.SHAIBehaviourPlayerContest"));
+            if (is(u"SHGameAI.ScriptControl_ScriptedInputFinish") || is(u"SHGameAI.ScriptControl_ScriptedInputForce") || is(u"SHGameAI.ScriptControl_ScriptedInputSearchingInRadius") ||
+                is(u"SHGameAI.ScriptControl_ScriptedInputSequence")) // 82CDE448
+            {
+                ScriptObject* const data = ScriptedInputData(m, state, op);
+                return data ? ScriptedInputFor(m, state, op, *data) : nullptr;
+            }
+            if (is(u"SHGameAI.ScriptControl_ScriptedInput")) // 82CDEB80
+                return KeysRequest(m, state, op);
             if (is(u"SHGameAI.ScriptControlCommand"))
                 return OrderedCommand(m, state, op, person);
             Missing(m, op);
@@ -463,6 +569,15 @@ namespace Native
             ResizeArray(ElementOf(m, op, u"m_Requests"), requests, 0);
         }
         return now != 1;
+    }
+
+    bool FollowInput(ScriptMachine& m, ScriptObject& op)
+    {
+        ScriptArray& requests = Field<ScriptArray>(m, op, u"m_Requests");
+        for (int32_t i = requests.count; i-- > 0;) // 82D056B0
+            if (Field<uint8_t>(m, *m.Use(At(requests, i)), u"m_Status") != kWaiting)
+                RemoveFromArray(ElementOf(m, op, u"m_Requests"), requests, i, 1);
+        return Field<uint8_t>(m, op, u"m_Status") != 1; // which the command that tells of it changes
     }
 
     void EndOrders(ScriptMachine& m, ScriptObject& op)

@@ -13,6 +13,8 @@ namespace Native
     void EnablePlace(ScriptMachine& m, EngineState& state, ScriptObject& place);  // 82C35710: what it has appears, or the time until then goes on
     void DisablePlace(ScriptMachine& m, EngineState& state, ScriptObject& place); // 82C35818: what lies there goes, and nothing appears
 
+    void ShowMystery(ScriptMachine& m, EngineState& state, ScriptObject& place); // 82C3A7A0: a film on a texture of the level shows what there is to find
+
     // 82C35248, 82C3B7E8: a new thing of a place or of an SHGame.SHPickupStack, for whoever takes it at once
     ScriptObject* ThingFrom(ScriptMachine& m, EngineState& state, ScriptObject& place);
 

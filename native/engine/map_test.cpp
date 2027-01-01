@@ -342,8 +342,7 @@ int main()
         Expect(active() == 1, "an area that the player doesn't know is no place for them");
         area(1).Get<uint8_t>(u"ExploreType") = 1, update();
         Expect(active() == 2, "but one that they may find by going there is");
-        in(house, u"Map") = &sheet;
-        Expect(refused(update), "getting its map there is not written");
+        // found_things_test.cpp has how the player gets its map there
         area(1).Get<bool>(u"bIsExplored") = true, wanted.function = machine.NameFrom(u"Nothing"), at(hero) = { 0, 500, 0 };
         try
         {

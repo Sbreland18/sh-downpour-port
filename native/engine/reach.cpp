@@ -457,6 +457,21 @@ namespace Native
             Clear(m, reach, list);
     }
 
+    void UseChosen(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& rule)
+    {
+        constexpr uint8_t kFinished = 1, kSucceeded = 3; // of InputRule.ERuleState and ERuleResult
+        if (Field<uint8_t>(m, rule, u"State") != kFinished || Field<uint8_t>(m, rule, u"Result") != kSucceeded)
+            return;
+        const ScriptArray& ways = Inside(m, reach, u"m_Selected").Get<ScriptArray>(u"m_Interactions");
+        ScriptObject* const way = ways.count > 0 ? m.Use(At(ways, 0)) : nullptr; // the first, whichever key it was
+        if (!way)
+            return;
+        ScriptObject& request = MakeThought(m, state, u"SHGame.SHAIServiceRequestInputInteract"); // 82B12810
+        Field<ScriptObject*>(m, request, u"m_InteractionAgent") = &AgentFor(m, state, m.Use(Field<ScriptObject*>(m, *way, u"m_Target")), Field<uint8_t>(m, *way, u"m_ID"), nullptr);
+        ScriptObject* const who = m.Use(Field<ScriptObject*>(m, reach, u"m_Pawn"));
+        GiveOrder(m, who ? *who : throw ScriptError("the reach of nobody"), request);
+    }
+
     void HintSettingsChanged(ScriptMachine& m, EngineState& state, ScriptObject& reach, ScriptObject& game)
     {
         const bool shown = HintsWanted(m, state, game, false);

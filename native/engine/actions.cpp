@@ -4,11 +4,13 @@
 #include "aims.h"
 #include "animation_notes.h"
 #include "blow_hits.h"
+#include "books.h"
 #include "character_parts.h"
 #include "death_screen.h"
 #include "dialogs.h"
 #include "gadgets.h"
 #include "hands.h"
+#include "interface_screens.h"
 #include "particles.h"
 #include "pickups.h"
 #include "player_camera.h"
@@ -416,7 +418,14 @@ namespace Native
                 return;
             }
             if (is(u"UIOpenDiary") || is(u"UIOpenInventory")) // function 1496, 82C181B8
-                throw NotWritten("somebody opens the diary or the bag");
+            {
+                const bool diary = is(u"UIOpenDiary");
+                ScriptObject* const from = diary ? ShelfOf(m, state) : BagScreen(m, state);
+                if (!from || !(diary ? AskForBook(m, state, *from, FindBook(m, *from, m.NameFrom(u"Diary")), Field<ScriptName>(m, action, u"m_Content")) : OpenBag(m, state, *from)))
+                    CourseOf(m, action) = kDidNotSucceed;
+                else
+                    Field<ScriptDelegate>(m, *from, u"__NotifyClosed__Delegate") = { &person, m.NameFrom(u"OnUIClosed") }, CourseOf(m, action) = kActive;
+            }
         }
 
         void DoAsPerson(ScriptMachine& m, EngineState& state, ScriptObject& person, ScriptObject& action) // 82C17080
@@ -653,7 +662,12 @@ namespace Native
                     Speak(m, state, person, u"MurphySelf_164", false, nullptr);
             }
             else if (is(u"UIOpenDiary") || is(u"UIOpenInventory")) // 82C14E28
-                throw NotWritten("the diary or the bag did not open");
+            {
+                if (ScriptObject* const from = is(u"UIOpenDiary") ? ShelfOf(m, state) : BagScreen(m, state); from && is(u"UIOpenDiary"))
+                    CloseOnShelf(m, state, *from, FindBook(m, *from, m.NameFrom(u"Diary")));
+                else if (from)
+                    CloseBag(m, state, *from);
+            }
         }
         if (is(u"AttackName") && Field<bool>(m, action, u"m_CountAsBlock"))
             SetPawnState(m, person, kBlocks, false, nullptr);
@@ -762,6 +776,18 @@ namespace Native
         ShowDeath(m, state, pictures, health);
     }
 
+    void ScreenWasClosed(ScriptMachine& m, ScriptObject& person, ScriptObject* what)
+    {
+        const char16_t* const kind = what && Is(m, *what, u"SHGame.DiaryBook") ? u"SHGame.PawnActionUIOpenDiary" : what && Is(m, *what, u"SHGame.SHInventoryUI") ? +u"SHGame.PawnActionUIOpenInventory" : nullptr;
+        const ScriptArray& doing = Field<ScriptArray>(m, person, u"m_ActiveActions"); // 82C1F900, 82C1F9A0
+        for (int32_t i = 0; kind && i < doing.count; i++)
+            if (ScriptObject* const one = m.Use(At(doing, i)); one && Is(m, *one, kind) && CourseOf(m, *one) == kActive)
+            {
+                CourseOf(m, *one) = kSucceeded;
+                return;
+            }
+    }
+
     void RegisterActions(ScriptMachine& machine, EngineState& state)
     {
         const auto action = [&](const char16_t* name, auto body) {
@@ -791,9 +817,11 @@ namespace Native
         person({ u"SHPawn", u"SHPlayerPawn" }, u"PreDoAction", [](M& m, S&, O& self, O* what) { BeforeAction(m, self, The(what, kNone)); }); // 82B8AD70
         person({ u"SHPawn", u"SHPlayerPawn", u"SHPawnCharlesBase", u"SHPawnHomerBase", u"SHPawnNapierBase", u"SHPawnScreamerBase" }, u"DoAction",
             [](M& m, S& s, O& self, O* what) { DoAction(m, s, self, The(what, kNone)); }); // 82B8AE00
+        person({ u"SHPawn" }, u"OnUIClosed", [](M& m, S&, O& self, O* what) { ScreenWasClosed(m, self, what); }); // 82B8ACE0
         person({ u"SHPawn" }, u"ActionHasEnded", [](M& m, S& s, O& self, O* what) { EndAction(m, s, self, The(what, kNone)); }); // 82B8A578
         person({ u"SHPlayerPawn" }, u"HandlePostProcessActions", ShowActionInPictures); // 82B893C0
         person({ u"SHPlayerPawn" }, u"HandleMaterialRelatedActions", [](M& m, S&, O& self, O* what) { ShowActionInMaterials(m, self, what); }); // 82B89450
+        machine.Register(u"SHGame.SHInventoryController.OnInventoryUIClosed", [](NativeCall& call) { BagWasClosed(call.machine, *call.self, call.machine.Use(call.Get<ScriptObject*>(0))); }); // 82B856E8
         machine.Register(u"SHGame.SHInventoryController.ProcessAction", [&state](NativeCall& call) { DoWithHands(call.machine, state, *call.self, call.machine.Use(call.Get<ScriptObject*>(0))); }); // 8256B610
     }
 }

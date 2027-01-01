@@ -105,6 +105,7 @@
 #include "input_sets.h"
 #include "mind_body.h"
 #include "conditions.h"
+#include "crosshair.h"
 #include "mind_actions.h"
 #include "mind_deeds.h"
 #include "mind_services.h"
@@ -3717,6 +3718,14 @@ namespace
                 return -1;
             }
 
+            if (name == "SHGame.Crosshair.SetWorldPos")
+                if (ScriptObject* const player = Native::Steps::As(m_machine, Native::Field<ScriptObject*>(m_machine, self, u"Outer"), u"Engine.PlayerController");
+                    player && !Native::OnScreen(m_machine, m_engine, *player, As<Native::Vector>(block.data + f.parameters[0]->offset)))
+                {
+                    why = "a place behind the player: the original puts the mark wherever the numbers lead that were in its memory";
+                    return -1;
+                }
+
             std::vector<Put> puts;
             if (walks || (name == "Engine.Pawn.SuggestJumpVelocity" && Pick(4)))
             {
@@ -3847,6 +3856,8 @@ namespace
             m_unset = name == "Engine.SkeletalMeshComponent.SetAnimTreeTemplate" ? u"Engine.SkeletalMeshComponent.AnimTickWeightsArray" : nullptr;
             if (name == "SHGame.SHInventoryController.ProcessAction") // another weapon in a hand: 82B0A208 makes room for the places of its form, and sets none
                 m_unset = u"SHGame.SHMeleeWeaponDamageModel.m_NData", m_unset_too = u"SHGame.SHMeleeWeaponDamageModel.m_SData";
+            if (name == "SHGame.Crosshair.SetWorldPos") // the original makes a whole view for it, 8269E2E0, which also takes the picture's effects on to now. Natively that waits for the next picture.
+                m_unset = u"Engine.LocalPlayer.CurrentPPInfo", m_unset_too = u"Engine.LocalPlayer.LevelPPInfo";
             const int outcome = Both(name, shown, self, round, why, native, original, results);
             m_unset = m_unset_too = nullptr, m_engine.saving = false;
             return outcome;
@@ -7578,7 +7589,7 @@ namespace
                     if (has(u"m_InteractionId"))
                         As<uint8_t>(put(*one, u"m_InteractionId")) = uint8_t(20 + Pick(2));
                     if (has(u"m_User"))
-                        As<ScriptObject*>(put(*one, u"m_User")) = Pick(4) ? agent() : nullptr;
+                        As<ScriptObject*>(put(*one, u"m_User")) = Pick(4) ? there(u"SHGameAI.AIAgentPawn") : nullptr;
                     if (has(u"m_AttackAction"))
                         As<ScriptObject*>(put(*one, u"m_AttackAction")) = Pick(3) ? nullptr : any(u"OurGameAI.AIAction");
                 }
@@ -7647,6 +7658,8 @@ namespace
                 requests(cls, 4);
             for (ScriptObject* one : of(u"SHGameAI.SHAIServiceRequestGroupBase"))
                 As<ScriptObject*>(put(*one, u"m_Me")) = anybody(), As<ScriptObject*>(put(*one, u"m_Enemy")) = Pick(3) ? nullptr : anybody();
+            for (ScriptObject* one : of(u"SHGameAI.SHAIServiceRequestGroupPosition"))
+                As<float>(put(*one, u"m_MaximalDistance")) = 800.0f * part();
             for (ScriptObject* one : of(u"SHGameAI.SHAIServiceRequestGroupAttacker"))
             {
                 As<float>(put(*one, u"m_WeightBase")) = part() - 0.3f, As<float>(put(*one, u"m_WeightIncrementPerSecond")) = part() - 0.3f, As<float>(put(*one, u"m_WeightMax")) = 2.0f * part(), As<bool>(put(*one, u"m_ForcedChange")) = Pick(2);
@@ -7673,7 +7686,12 @@ namespace
                 groups(room, u"m_PositionRequests", u"m_GroupPositionRequests", u"SHGameAI.SHAIServiceRequestGroupPosition");
             As<bool>(put(room, u"m_ForcedUpdate")) = Pick(3) == 0;
             for (ScriptObject* one : m_live[m_program.Find(u"SHGameAI.SHAIGroupSpaceDivisionNonmovables")])
-                As<float>(put(*m_machine.Use(one), u"m_NextRecalculationTime")) = now + part() - 0.1f;
+            {
+                As<float>(put(*m_machine.Use(one), u"m_NextRecalculationTime")) = now + part() - 0.7f;
+                As<int32_t>(put(*one, u"m_MaximalNumberOfIterations")) = int32_t(Pick(8)), As<float>(put(*one, u"m_SpeedOfConvergence")) = part();
+                draw(*one, u"m_DistributionRecalculation");
+                As<Native::Vector>(put(*one, u"m_CollisionExtent")) = Pick(2) ? Native::Vector{ 30.0f * part(), 30.0f * part(), 60.0f * part() } : Native::Vector{};
+            }
             list(ways, u"m_Requests", int32_t(Pick(5)), [&] { return any(u"SHGameAI.AIRequestPath"); });
             As<int32_t>(put(ways, u"m_MaxPathFinds")) = int32_t(Pick(4));
             for (ScriptObject* one : of(u"SHGameAI.AIRequestPath"))
@@ -8079,6 +8097,12 @@ namespace
                             As<ScriptObject*>(put(o, u"SkeletalMeshComponentDestroyed")) = nullptr;
                         else if (ScriptObject* pieces = m_machine.Use(Native::Field<ScriptObject*>(m_machine, o, u"SkeletalMeshComponentDestroyed")); pieces && whole && Pick(2))
                             As<ScriptObject*>(put(*pieces, u"SkeletalMesh")) = Native::Field<ScriptObject*>(m_machine, *whole, u"SkeletalMesh");
+                        if (ScriptObject* const saved = m_world.Find(u"SHGame.Default__SmashableActorSaveData"); saved && Pick(3)) // as if it came from a saved game
+                        {
+                            As<ScriptObject*>(put(o, u"SaveDataTmp")) = saved;
+                            As<float>(put(*saved, u"AnimStartTime")) = Pick(4) ? 2.0f * part() : 0.0f;
+                            As<int32_t>(put(*saved, u"CurrentSmashStep")) = int32_t(Pick(3)), As<int32_t>(put(*saved, u"State")) = int32_t(Pick(3));
+                        }
                     }
                     if (way == kUltraviolet)
                     {
@@ -10695,9 +10719,73 @@ namespace
                 }
                 return true;
             };
+            // A stage that goes to a gesture with the name of a branch, or is in the middle of it. Nobody in the memory has such a state, so that its class's pattern gets a place.
+            const auto named_gesture = [&](ScriptObject& stage) {
+                ScriptObject *const state = m_world.Find(u"SHGame.Default__AnimStatePlayGesture"), *const action = m_world.Find(u"SHGame.Default__PawnActionPlayGesture"), *const graph = field(stage, u"m_AnimGraph");
+                if (!state || !action || !graph || !m_to_guest.contains(state) || !m_to_guest.contains(action))
+                    return false;
+                ScriptObject* end = nullptr;
+                for (ScriptObject* one : Native::StatesOf(m_machine, *graph, false))
+                    if (is(*one, u"SHGame.AnimStateStand"))
+                        end = m_machine.Use(one);
+                std::vector<ScriptObject*> branches;
+                const Native::Children below(m_machine, stage);
+                for (int32_t i = 0; i < below.Count(); i++)
+                    if (ScriptObject* const one = below.Node(i); one && is(*one, u"OurGameAnim.AnimSubTreeNode") && Native::Children(m_machine, *m_machine.Use(one)).Count())
+                        branches.push_back(one);
+                if (!end || branches.empty())
+                    return false;
+                ScriptObject& branch = *branches[Pick(uint32_t(branches.size()))];
+                const Native::Children children(m_machine, branch);
+                const auto any_child = [&] { return Pick(6) ? children[int32_t(Pick(uint32_t(children.Count())))].Get<Native::ScriptName>(u"Name") : Native::ScriptName{}; };
+                As<ScriptObject*>(put(*state, u"m_AnimStageNode")) = &stage, As<ScriptObject*>(put(*state, u"m_NextState")) = end;
+                As<Native::ScriptName>(put(*state, u"SubTreeName")) = Pick(8) ? Native::Field<Native::ScriptName>(m_machine, branch, u"NodeName") : Native::ScriptName{};
+                const Native::ScriptName usual = As<Native::ScriptName>(put(*state, u"LinkName")) = any_child(), own = As<Native::ScriptName>(put(*action, u"m_GestureLinkName")) = any_child();
+                As<float>(put(*state, u"BlendTime")) = 0.3f * part();
+                for (const char16_t* flag : { u"bSetSuccessToAction", u"bCollideWorld", u"bCollideActors", u"bAnimFinished" })
+                    As<bool>(put(*state, flag)) = Pick(2);
+                As<uint8_t>(put(*state, u"RootMotionMode")) = uint8_t(Pick(4)), As<uint8_t>(put(*state, u"RootMotionRotationMode")) = uint8_t(Pick(2));
+                for (const char16_t* flag : { u"m_BreakableByDamage", u"m_BreakableByAttack" })
+                    As<bool>(put(*action, flag)) = Pick(2);
+                const auto fill = [&](ScriptObject& o, const char16_t* name, std::initializer_list<ScriptObject*> all) {
+                    ScriptArray& list = As<ScriptArray>(put(o, name));
+                    Native::ResizeArray(*puts.back().variable->element, list, int32_t(all.size()));
+                    std::ranges::copy(all, reinterpret_cast<ScriptObject**>(list.data));
+                };
+                const auto add = [&](ScriptObject& o, const char16_t* name, ScriptObject* one) {
+                    ScriptArray& list = As<ScriptArray>(put(o, name));
+                    Native::ResizeArray(*puts.back().variable->element, list, list.count + 1);
+                    reinterpret_cast<ScriptObject**>(list.data)[list.count - 1] = one;
+                };
+                const bool begins = Pick(2);
+                As<int32_t>(put(*action, u"m_Status")) = begins ? 0 : Pick(8) ? 2 : 3;
+                fill(person, u"m_ActiveActions", { action });
+                As<bool>(put(mesh, u"bTerminated")) = As<bool>(put(mesh, u"bTerminationRequested")) = As<bool>(put(mesh, u"bStopStates")) = false;
+                if (begins)
+                {
+                    const Native::DefinitionId id = m_program.Find(u"SHGame.PawnActionPlayGesture");
+                    add(*end, u"m_OutputStates", state), add(*end, u"m_SupportedRequest", m_world.Refer(id.package, id.object)), fill(stage, u"m_ActionQueue", { action });
+                    As<ScriptObject*>(put(stage, u"m_ActiveState")) = end, As<ScriptObject*>(put(stage, u"m_TransitionState")) = nullptr, As<ScriptObject*>(put(stage, u"m_ActiveAction")) = nullptr;
+                    return true;
+                }
+                As<ScriptObject*>(put(stage, u"m_ActiveState")) = nullptr, As<ScriptObject*>(put(stage, u"m_TransitionState")) = state, As<ScriptObject*>(put(stage, u"m_PendingState")) = end;
+                As<ScriptObject*>(put(stage, u"m_ActiveAction")) = Pick(6) ? action : nullptr, As<ScriptObject*>(put(*state, u"AnimSubTreeNode")) = Pick(8) ? &branch : nullptr;
+                if (ScriptObject* const other = Pick(2) ? likely_action(Pick(2) ? u"SHGame.PawnActionDamage" : u"SHGame.PawnActionAttack") : nullptr)
+                    fill(stage, u"m_ActionQueue", { other });
+                for (int32_t k = 0; k < children.Count() && !deed.node; k++)
+                    if (const Native::ScriptName name = children[k].Get<Native::ScriptName>(u"Name"); children.Node(k) && (name == usual || name == own))
+                        for (ScriptObject* one : Native::NodesBelow(m_machine, children.Node(k)))
+                            if (one && is(*one, u"Engine.AnimNodeSequence"))
+                                deed.stage = &stage, deed.branch = &branch, deed.node = m_machine.Use(one);
+                if (deed.node)
+                    As<float>(put(*deed.node, u"NodeTotalWeight")) = Pick(5) ? 0.5f : 0.0f;
+                return true;
+            };
             uint32_t number = 0;
             for (ScriptObject* stage = Native::FirstStage(m_machine, mesh); stage; stage = Native::StageBelow(m_machine, *stage), number++)
             {
+                if (!begins_to_die && !ForNotes() && number == 0 && (m_only.ends_with("=PlayGesture") || Pick(32) == 0) && named_gesture(*stage))
+                    continue;
                 if (Pick(4) == 0 || number == 0)
                 {
                     if (Pick(3) == 0)
@@ -12168,11 +12256,17 @@ namespace
                 return many;
             };
             const auto wish = [&]() -> ScriptObject* {
-                ScriptObject* const o = there(u"OurGameAI.AIDesireEnvelopeIsInState");
+                static constexpr const char16_t* kAround[] = { u"OurGameAI.AIDesireEnvelopeIsInState", u"OurGameAICommon.AIDesireEnvelopePreffereIf", u"SHGameAI.SHAIDesireEnvelopeEnemyClose" };
+                ScriptObject* const o = there(kAround[Pick(3)]);
                 ScriptObject *const inner = there(u"OurGameAI.AIDesireSimple"), *const nothing = there(u"OurGameAI.AIBehaviourEmpty");
                 if (!o || !inner || !nothing)
                     return nullptr;
-                fill(*o, u"m_MyStates", 4, condition);
+                if (has(*o, u"m_MyStates"))
+                    fill(*o, u"m_MyStates", 4, condition);
+                if (has(*o, u"m_Distance"))
+                    As<float>(set(*o, u"m_Distance")) = float(Pick(3000));
+                if (has(*o, u"m_IncreaseDesirabilityBy"))
+                    As<float>(set(*o, u"m_IncreaseDesirabilityBy")) = float(Pick(9)) * 0.25f - 1.0f;
                 As<float>(set(*o, u"m_BaseDesirability")) = Pick(6) ? 1.0f : float(Pick(3)) - 1.0f;
                 As<float>(set(*o, u"m_ActualDesirability")) = float(Pick(3)) - 1.0f;
                 As<ScriptObject*>(set(*o, u"m_InnerDesire")) = inner, As<ScriptObject*>(set(*inner, u"m_AssociatedBehaviour")) = nothing;
@@ -16036,6 +16130,18 @@ namespace
                                                                : path == u"SHGame.SHPawnDamageModel.m_Data" || path == u"SHGame.SHPawnDamageModel.m_BBox" ? Native::Field<ScriptObject*>(m_machine, *o, u"m_SkelMesh") : nullptr);
                                  hair != m_hair.end())
                             m_from_bodies = true, m_of_bodies = hair->second;
+                        else if (path == u"Engine.AnimNode.CachedRootMotionDelta" && !Native::Field<int32_t>(m_machine, *o, u"bCachedHasRootMotion"))
+                            return; // without a movement of the root the original keeps whatever lay on its stack, and nobody reads it. Whether there is one is compared
+                        else if (const auto there = m_to_guest.find(o); path == u"SHGame.Crosshair.CrossLocation" && there != m_to_guest.end() && std::isnan(std::bit_cast<float>(Read32(there->second + Guest(v).offset))))
+                            return; // a place behind the player, as for SetWorldPos
+                        else if (path == u"SHGame.Crosshair.CrossLocation")
+                            // A share of the screen. The original multiplies by the matrix of the whole view, whose numbers are as large as the world; natively it is the way from
+                            // the eye, which is known better. On the screen they are apart by less than a thirtieth of a picture element; the further beside it, the nearer the
+                            // place is to the plane of the eye, and the more a little error in the depth matters.
+                        {
+                            const auto at = Native::Field<std::array<float, 2>>(m_machine, *o, u"CrossLocation");
+                            m_from_bodies = true, m_of_bodies = 2e-5f * std::max(1.0f, at[0] * at[0] + at[1] * at[1]);
+                        }
                         else if (path == u"SHGame.SHSkelControlLookAt.DeltaRotation" && Native::Field<Native::Vector>(m_machine, *o, u"BaseLookDir") == Native::Vector{})
                             return; // the bone has shrunk to nothing, and what a turn is that takes it back to its size depends on the last digits
                         // The number of the last search that came by, places in the tree, and what the renderer and its thread note down; the playing sounds are compared below.

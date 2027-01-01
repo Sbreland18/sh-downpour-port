@@ -105,6 +105,7 @@ namespace MindTest
         { "SHPawn", "PreDoAction", "one: Action", false },
         { "SHPawn", "DoAction", "one: Action", false },
         { "SHPawn", "ActionHasEnded", "one: Action", false },
+        { "SHPawn", "OnUIClosed", "one: What", false },
         { "SHPlayerPawn", "HandlePostProcessActions", "one: Action", false },
         { "SHPlayerPawn", "HandleMaterialRelatedActions", "one: Action", false },
         { "SHPawn", "PawnStateSet", "byte: Which one: What", false },

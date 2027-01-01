@@ -1576,6 +1576,11 @@ namespace Native
             machine.Register(path, [&state, on](NativeCall& call) {
                 SwitchTrigger(call.machine, state, *call.self, on);
             });
+        for (const auto& [path, on] : { std::pair{ u"SHGame.SHDamageVolume.EnableVolume", true }, std::pair{ u"SHGame.SHDamageVolume.DisableVolume", false } }) // 82B8BA60, 82B8BA90
+            machine.Register(path, [&state, on](NativeCall& call) {
+                Field<bool>(call.machine, *call.self, u"m_Enabled") = on;
+                SetCollision(call.machine, state, *call.self, on, Field<bool>(call.machine, *call.self, u"bBlockActors"), false);
+            });
         machine.Register(u"Engine.Sequence.SetEnabled", [](NativeCall& call) { Field<bool>(call.machine, *call.self, u"bEnabled") = call.Get<bool>(0); }); // 8252E420
         machine.Register(u"Engine.SeqEvent_Touch.CheckTouchActivate", [&state](NativeCall& call) { // 826D94E0, 826D9860, 82BFEF70
             ScriptObject *const actor = call.Get<ScriptObject*>(0), *const other = call.Get<ScriptObject*>(1);

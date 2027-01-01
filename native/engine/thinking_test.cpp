@@ -120,7 +120,7 @@ namespace
         const int32_t request = t.Class("Request", anything, { Byte("m_Status") }), chance = t.Structure("SRandomFloatValue", { Real("m_Value"), Real("m_PM"), Flag("m_TossOnce"), Flag("m_Tossed"), Real("m_TossedValue") });
         const int32_t about = t.Class("GroupRequest", request, { One("m_Me", anything), One("m_Enemy", anything) });
         t.Class("SHAIServiceRequestGroupAttacker", about, { Real("m_WeightBase"), Real("m_WeightIncrementPerSecond"), Real("m_WeightMax"), Of("m_ExclusiveTimeWhenSelected", chance), Of("m_TimeAfterExclusive", chance), Flag("m_ForcedChange") });
-        t.Class("SHAIServiceRequestGroupPosition", about, {});
+        t.Class("SHAIServiceRequestGroupPosition", about, { Real("m_MaximalDistance") });
         t.Class("AIRequestPath", request, { Flag("m_Suspended") });
         const int32_t command = t.Structure("TAICommand", { One("m_AICommand", anything), Byte("m_Status") }), target = t.Structure("SCommandWithItsTarget", { One("m_Target", anything), Of("m_Command", command) });
         t.Class("SHAIServiceRequestSynchronizedCommands", request, { Of("m_Commands", t.Structure("Commands", { t.List("m_Commands", "StructProperty", target) })) });
@@ -129,7 +129,7 @@ namespace
         t.Class("SHAIGlobalServiceAttackerSelection", anything, { t.List("m_AttackerRequests", "StructProperty", rivals), One("m_ActiveAttacker", anything), Real("m_StartingTime"), t.Things("m_NewRequests") });
         const int32_t around = t.Structure("GroupHolderPosition", { t.Things("m_GroupPositionRequests"), Of("m_DesiredDirection", place) });
         t.Class("SHAIGlobalServiceSpaceDivision", anything, { t.List("m_PositionRequests", "StructProperty", around), t.Things("m_Divisions"), t.Things("m_NewRequests"), Flag("m_ForcedUpdate") });
-        t.Class("SHAIGroupSpaceDivisionGeneral", anything, {}), t.Class("SHAIGroupSpaceDivisionNonmovables", anything, { Real("m_NextRecalculationTime") });
+        t.Class("SHAIGroupSpaceDivisionGeneral", anything, {}), t.Class("SHAIGroupSpaceDivisionNonmovables", anything, { Real("m_NextRecalculationTime"), Real("m_SpeedOfConvergence"), Whole("m_MaximalNumberOfIterations"), Of("m_DistributionRecalculation", chance), Of("m_CollisionExtent", place) });
         t.Class("SHAIGlobalServiceNavigation", anything, { t.Things("m_Requests"), Whole("m_MaxPathFinds") });
         t.Class("SHAIGlobalServiceDynamicSpawning", anything, { t.Things("m_NewRequests"), t.Things("m_SpawnedGroups"), t.Things("m_WeatherLevelSetting") });
         return m.Finish();
@@ -458,10 +458,32 @@ int main()
         serve(services, { { u"SpaceDivision", &room }, { u"AttackerSelection", &fight } });
         in(near_him, u"m_Me") = &him, in(near_him, u"m_Enemy") = &me, real(fixed, u"m_NextRecalculationTime") = 1000;
         put(room, u"m_Divisions", { &fixed, &make(u"SHGameAI.SHAIGroupSpaceDivisionGeneral") }), put(room, u"m_NewRequests", { &near_him });
-        Expect(refused(think) && yes(room, u"m_ForcedUpdate"), "how to share the room is not there yet");
-        yes(room, u"m_ForcedUpdate") = false;
+        real(near_him, u"m_MaximalDistance") = 100;
+        const auto stands = [&](ScriptObject& who, float x, float y) { Field<Vector>(machine, who, u"Location") = { x, y, 0 }; };
+        const auto goes = [&](int32_t i) { return entry(room, u"m_PositionRequests", i).Get<Vector>(u"m_DesiredDirection"); };
+        const auto asks = [&](int32_t i) { return Steps::At(entry(room, u"m_PositionRequests", i).Get<ScriptArray>(u"m_GroupPositionRequests"), 0); };
+        const auto about = [](const Vector& a, float x, float y) { return std::fabs(a.x - x) < 0.1f && std::fabs(a.y - y) < 0.1f && a.z == 0; };
+        stands(murphy, 10, 20), stands(monster, 10, 220), stands(another, 210, 20);
+        Inside(machine, fixed, u"m_DistributionRecalculation").Get<float>(u"m_Value") = 2;
+        yes(room, u"m_ForcedUpdate") = true;
         think();
-        Expect(list(room, u"m_PositionRequests").count == 1, "but it waits for its time");
+        Expect(list(room, u"m_PositionRequests").count == 1 && about(goes(0), 0, 100) && real(fixed, u"m_NextRecalculationTime") == real(info, u"TimeSeconds") + 2, "somebody alone goes straight ahead");
+
+        // Two: the first one leads and stays, as nobody attacks, and the other makes room
+        ScriptObject& first = request(u"SHAIServiceRequestGroupPosition");
+        in(first, u"m_Me") = &third, in(first, u"m_Enemy") = &me, real(first, u"m_MaximalDistance") = 50;
+        put(room, u"m_NewRequests", { &first }), yes(room, u"m_ForcedUpdate") = true;
+        Field<int32_t>(machine, fixed, u"m_MaximalNumberOfIterations") = 1, real(fixed, u"m_SpeedOfConvergence") = 1;
+        think();
+        Expect(list(room, u"m_PositionRequests").count == 2, "two are around him");
+        for (int32_t i = 0; i < 2; i++)
+            Expect(asks(i) == &first ? about(goes(i), 0, -50) : asks(i) == &near_him && about(goes(i), 0, 100), "half a circle lies between them");
+        yes(room, u"m_ForcedUpdate") = false, in(fight, u"m_ActiveAttacker") = &third;
+        stands(monster, 10, -220);
+        think();
+        Expect(list(room, u"m_PositionRequests").count == 2 && real(fixed, u"m_NextRecalculationTime") == real(info, u"TimeSeconds") + 2, "then it waits for its time");
+        byte(first, u"m_Status") = 1;
+        think();
         in(near_him, u"m_Enemy") = nullptr, yes(room, u"m_ForcedUpdate") = true, in(fight, u"m_ActiveAttacker") = &third;
         think();
         Expect(!yes(room, u"m_ForcedUpdate"), "without an enemy the next kind has its turn");
