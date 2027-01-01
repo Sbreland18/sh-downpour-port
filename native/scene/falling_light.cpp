@@ -33,6 +33,7 @@ namespace Native::Scene
     ShiningLight ReadShiningLight(ScriptMachine& m, ScriptObject& light)
     {
         ShiningLight read;
+        read.of = &light;
         const Matrix &to = Field<Matrix>(m, light, u"WorldToLight"), &at = Field<Matrix>(m, light, u"LightToWorld");
         read.axis = { to.m[0][2], to.m[1][2], to.m[2][2] };
         read.place = { at.m[3][0], at.m[3][1], at.m[3][2] };

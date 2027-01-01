@@ -63,6 +63,9 @@ namespace Native::Scene
         device.UploadTexture(*m_white.texture, &white, 4);
         for (Loaded* const one : { &m_white, &m_white_cube })
             one->index = device.TextureIndex(*one->texture, {}), one->sampler = device.SamplerIndex({});
+        Rhi::SamplerDesc exact;
+        exact.u = exact.v = Rhi::AddressMode::Clamp, exact.min = exact.mag = exact.mip = Rhi::Filter::Point;
+        m_exact = device.SamplerIndex(exact);
         const float ones[4] = { 1, 1, 1, 1 }, nothing[4] = {};
         m_ones = Make(ones, sizeof(ones), 0, Rhi::Format::R32G32B32A32_FLOAT, "Ones");
         m_nothing = Make(nothing, sizeof(nothing), 0, Rhi::Format::R32G32B32A32_FLOAT, "Nothing");
@@ -402,6 +405,22 @@ namespace Native::Scene
         values.Put(shader.FindForShape("MeshExtension"), &level.size, sizeof(Vector));
     }
 
+    // Those of a material, where its shader looks for them
+    void SceneRenderer::PutPictures(const Material::Found& pixels, const Material& material, Shared& shared)
+    {
+        for (uint32_t i = 0; i < 16; i++)
+            shared.flat[i] = m_white.index, shared.cube[i] = m_white_cube.index, shared.samplers[i] = m_white.sampler;
+        const auto put = [&](uint32_t place, ScriptObject* picture) {
+            const Loaded* const one = PictureOf(picture);
+            if (place < 16 && one)
+                (one->cube ? shared.cube : shared.flat)[place] = one->index, shared.samplers[place] = one->sampler;
+        };
+        for (const MaterialPlace& one : pixels.shader->textures)
+            put(one.place.extra, size_t(one.value) < pixels.list->pixel_textures.size() ? m_materials.PictureOf(pixels.list->pixel_textures[size_t(one.value)], material) : nullptr);
+        for (const MaterialPlace& one : pixels.shader->cubes)
+            put(one.place.extra, size_t(one.value) < pixels.list->pixel_cubes.size() ? m_materials.PictureOf(pixels.list->pixel_cubes[size_t(one.value)], material) : nullptr);
+    }
+
     bool SceneRenderer::Piece_(const Piece& piece, const Added& added, const View& view, const Matrix& view_projection)
     {
         ScriptMachine& m = m_machine;
@@ -514,7 +533,9 @@ namespace Native::Scene
             streams.push_back({ from->buffer.get(), from->stride });
         }
         const bool turned = Field<float>(m, *piece.component, u"LocalToWorldDeterminant") < 0;
-        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend), uint8_t(material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1), uint8_t(added.shadow ? 2 : added ? 1 : 0) };
+        // 82852118: the same for everything in the picture of a shadow
+        const uint8_t cull = added.shadow ? (material.two_sided ? 0 : 1) : material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1;
+        const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend), cull, uint8_t(added.shadow ? 2 : added ? 1 : 0) };
         std::unique_ptr<Rhi::Pipeline>& pipeline = m_pipelines[how];
         if (!pipeline)
         {
@@ -605,7 +626,7 @@ namespace Native::Scene
         }
         if (added.shadow) // 828514A0. bClampToNearPlane stays 0
         {
-            const float by_depth = 1 / added.shadow->space.depth, farther = ShadowBias(added.shadow->size);
+            const float by_depth = 1 / added.shadow->space.depth, farther = ShadowBias(added.shadow->size, added.shadow->space.whole);
             corner_values.Put(c.Find("ProjectionMatrix"), &added.shadow->space.thrower, sizeof(Matrix));
             corner_values.Put(c.Find("InvMaxSubjectDepth"), &by_depth, sizeof(by_depth));
             corner_values.Put(c.Find("DepthBias"), &farther, sizeof(farther));
@@ -675,21 +696,20 @@ namespace Native::Scene
         m_materials.Fill(pixels, material, now, pixel_values.values);
 
         Shared shared;
-        for (uint32_t i = 0; i < 16; i++)
-            shared.flat[i] = m_white.index, shared.cube[i] = m_white_cube.index, shared.samplers[i] = m_white.sampler;
-        const auto put = [&](uint32_t place, ScriptObject* picture) {
-            const Loaded* const one = PictureOf(picture);
-            if (place < 16 && one)
-                (one->cube ? shared.cube : shared.flat)[place] = one->index, shared.samplers[place] = one->sampler;
-        };
-        for (const MaterialPlace& one : p.textures)
-            put(one.place.extra, size_t(one.value) < pixels.list->pixel_textures.size() ? m_materials.PictureOf(pixels.list->pixel_textures[size_t(one.value)], material) : nullptr);
-        for (const MaterialPlace& one : p.cubes)
-            put(one.place.extra, size_t(one.value) < pixels.list->pixel_cubes.size() ? m_materials.PictureOf(pixels.list->pixel_cubes[size_t(one.value)], material) : nullptr);
+        PutPictures(pixels, material, shared);
+        if (added.less)
+        {
+            shared.switches[4] |= 1; // bReceiveDynamicShadows
+            if (const ShaderPlace* const at = p.Find("LightAttenuationTexture"); at && at->extra < 16)
+                shared.flat[at->extra] = m_device.TextureIndex(*m_reaching, {}), shared.samplers[at->extra] = m_exact;
+        }
         if (const ShaderPlace* const place = p.Find("LightMapTextures"); place && light)
         {
             for (uint32_t i = 0; i < place->count && i < 2; i++)
-                put(place->extra + i, light->pictures[i]);
+            {
+                if (const Loaded* const one = PictureOf(light->pictures[i]); one && place->extra + i < 16)
+                    shared.flat[place->extra + i] = one->index, shared.samplers[place->extra + i] = one->sampler;
+            }
         }
         for (const ShaderCode* const code : { &pair.corner_code, &pair.pixel_code })
         {
@@ -813,85 +833,211 @@ namespace Native::Scene
         }
     }
 
-    // 82822070, 82824548, 8285C140: things that stand in a light environment, each with all that throws its shadow together with it. Only their environment's
-    // lamp throws shadows here
-    std::vector<SceneRenderer::Shadow> SceneRenderer::Shadows(const std::vector<Piece>& solid, const View& view)
+    // Things, each with all that throws its shadow together with it
+    std::vector<SceneRenderer::Thing> SceneRenderer::Throwers(const std::vector<const Piece*>& pieces)
     {
         ScriptMachine& m = m_machine;
-        std::vector<Shadow> all;
-        std::vector<std::pair<ScriptObject*, std::vector<const Piece*>>> things;
+        std::vector<Thing> things;
         std::unordered_map<const ScriptObject*, size_t> at;
-        for (const Piece& piece : solid)
+        for (const Piece* const piece : pieces)
         {
-            ScriptObject& c = *piece.component;
-            if (piece.behind || piece.flock || piece.one || !Field<bool>(m, c, u"CastShadow"))
+            ScriptObject& c = *piece->component;
+            if (piece->behind || piece->flock || piece->one || !Field<bool>(m, c, u"CastShadow"))
                 continue;
             ScriptObject* const parent = m.Use(Field<ScriptObject*>(m, c, u"ShadowParent"));
             ScriptObject* const thing = parent ? parent : &c;
             const auto [it, is_new] = at.try_emplace(thing, things.size());
             if (is_new)
                 things.push_back({ thing, {} });
-            things[it->second].second.push_back(&piece);
+            things[it->second].pieces.push_back(piece);
         }
-        const Vector ahead = [&] { const Matrix axes = Matrix::FromRotationAndOrigin(view.turn, {}); return Vector{ axes.m[0][0], axes.m[0][1], axes.m[0][2] }; }();
+        std::erase_if(things, [&](const Thing& one) {
+            ScriptObject& c = *one.component;
+            return !Field<bool>(m, c, u"CastShadow") || !Field<bool>(m, c, u"bCastDynamicShadow") || !IsSeen(c) || Field<ScriptObject*>(m, c, u"ShadowParent");
+        });
+        return things;
+    }
+
+    // 8281E968: 0 takes the lamp's light away, the others darken what is there
+    uint8_t SceneRenderer::ShadowMode(ScriptObject& lamp)
+    {
+        ScriptMachine& m = m_machine;
+        return !Field<bool>(m, lamp, u"bPrecomputedLightingIsValid") && (IsStored(m, lamp) || IsStill(m, lamp)) ? 0 : Field<uint8_t>(m, lamp, u"LightShadowMode");
+    }
+
+    ShadowSize SceneRenderer::SizeFor(ScriptObject& lamp, const ShadowSpace& space, const Vector& middle, float radius, const View& view)
+    {
+        ScriptMachine& m = m_machine;
         const float scale = float(m_color->Width()) * 0.5f / std::tan(view.width_angle * std::numbers::pi_v<float> / 360);
-        for (auto& [thing, pieces] : things)
+        const float distance = (middle.x - view.eye.x) * m_ahead.x + (middle.y - view.eye.y) * m_ahead.y + (middle.z - view.eye.z) * m_ahead.z;
+        return SizeOfShadow(space, radius, scale, distance, Field<int32_t>(m, lamp, u"MinShadowResolution"), Field<int32_t>(m, lamp, u"MaxShadowResolution"), Field<int32_t>(m, lamp, u"ShadowFadeResolution"));
+    }
+
+    std::optional<SceneRenderer::Shadow> SceneRenderer::ShadowOf(const Thing& thing, ScriptObject& lamp, const View& view)
+    {
+        ScriptMachine& m = m_machine;
+        Box box;
+        float radius = 0;
+        const ScriptObject* last = nullptr;
+        const auto include = [&](ScriptObject& c, bool first) {
+            const Members bounds = Inside(m, c, u"Bounds");
+            const Box one{ bounds.Get<Vector>(u"Origin"), bounds.Get<Vector>(u"BoxExtent") };
+            if (first)
+                box = one, radius = bounds.Get<float>(u"SphereRadius");
+            else
+                Widen(box, radius, one, bounds.Get<float>(u"SphereRadius"));
+        };
+        include(*thing.component, true);
+        for (const Piece* const piece : thing.pieces)
         {
-            ScriptObject* const around = m.Use(Field<ScriptObject*>(m, *thing, u"LightEnvironment"));
-            if (!around || !Field<bool>(m, *around, u"bEnabled") || !Field<bool>(m, *thing, u"CastShadow") || !Field<bool>(m, *thing, u"bCastDynamicShadow") || !IsSeen(*thing) ||
-                Field<ScriptObject*>(m, *thing, u"ShadowParent"))
-                continue;
-            const auto its = m_state.surroundings.find(around);
-            ScriptObject* const lamp = its == m_state.surroundings.end() ? nullptr : its->second.shadow;
-            if (!lamp || !Field<bool>(m, *lamp, u"bAttached") || !Field<bool>(m, *lamp, u"CastShadows") || !Field<bool>(m, *lamp, u"CastDynamicShadows"))
-                continue;
-            if (Field<uint8_t>(m, *lamp, u"LightShadowMode") == 0)
+            if (piece->component != thing.component && piece->component != last)
+                include(*piece->component, false);
+            last = piece->component;
+        }
+        Shadow shadow;
+        const Matrix& place = Field<Matrix>(m, lamp, u"LightToWorld");
+        shadow.lamp = { place.m[3][0], place.m[3][1], place.m[3][2] }, shadow.reach = Field<float>(m, lamp, u"Radius");
+        const std::optional<ShadowSpace> space = SpaceOfShadow({ shadow.lamp, shadow.reach, Field<float>(m, lamp, u"ShadowRadiusMultiplier") }, { box.centre, box.extent, radius });
+        if (!space)
+            return {};
+        shadow.space = *space, shadow.size = SizeFor(lamp, *space, box.centre, radius, view);
+        if (!shadow.size.shown)
+            return {};
+        shadow.color = Field<Color>(m, lamp, u"ModShadowColor"), shadow.color[3] = 1;
+        // 824460B8: dark up to MinShadowFalloffRadius
+        const float begins = Field<float>(m, lamp, u"MinShadowFalloffRadius");
+        shadow.fades = { Field<float>(m, lamp, u"ShadowFalloffExponent"), 1 / std::max(1 - begins / shadow.reach, 1e-5f), -(begins / (shadow.reach - begins)) };
+        shadow.of = thing.pieces;
+        return shadow;
+    }
+
+    // 82822070, 82824548, 8285C140: the shadows that darken what is there. A light environment's lamp throws them from the things that stand in it, any other
+    // from the things without one
+    std::vector<SceneRenderer::Shadow> SceneRenderer::Shadows(const std::vector<Piece>& solid, const View& view)
+    {
+        ScriptMachine& m = m_machine;
+        std::vector<Shadow> all;
+        std::vector<const Piece*> pieces;
+        for (const Piece& piece : solid)
+            pieces.push_back(&piece);
+        for (const Thing& thing : Throwers(pieces))
+        {
+            std::vector<ScriptObject*> lamps;
+            ScriptObject* const around = m.Use(Field<ScriptObject*>(m, *thing.component, u"LightEnvironment"));
+            if (around && Field<bool>(m, *around, u"bEnabled"))
             {
-                Trouble(PlainText(thing->path) + ": a shadow that takes one lamp's light away");
-                continue;
+                const auto its = m_state.surroundings.find(around);
+                if (its != m_state.surroundings.end() && its->second.shadow && Field<bool>(m, *its->second.shadow, u"bAttached"))
+                    lamps.push_back(its->second.shadow);
             }
-            Box box;
-            float radius = 0;
-            const ScriptObject* last = nullptr;
-            const auto include = [&](ScriptObject& c, bool first) {
-                const Members bounds = Inside(m, c, u"Bounds");
-                const Box one{ bounds.Get<Vector>(u"Origin"), bounds.Get<Vector>(u"BoxExtent") };
-                if (first)
-                    box = one, radius = bounds.Get<float>(u"SphereRadius");
-                else
-                    Widen(box, radius, one, bounds.Get<float>(u"SphereRadius"));
-            };
-            include(*thing, true);
-            for (const Piece* const piece : pieces)
+            else if (!Field<bool>(m, *thing.component, u"bUsePrecomputedShadows")) // 8285BF30
             {
-                if (piece->component != thing && piece->component != last)
-                    include(*piece->component, false);
-                last = piece->component;
+                for (const ShiningLight& one : thing.pieces[0]->falls->more)
+                {
+                    if (one.kind != ShiningLight::Directional)
+                        lamps.push_back(one.of);
+                }
             }
-            Shadow shadow;
-            const Matrix& place = Field<Matrix>(m, *lamp, u"LightToWorld");
-            shadow.lamp = { place.m[3][0], place.m[3][1], place.m[3][2] }, shadow.reach = Field<float>(m, *lamp, u"Radius");
-            const std::optional<ShadowSpace> space = SpaceOfShadow({ shadow.lamp, shadow.reach, Field<float>(m, *lamp, u"ShadowRadiusMultiplier") }, { box.centre, box.extent, radius });
-            if (!space)
-                continue;
-            shadow.space = *space;
-            const Vector& v = box.centre;
-            const float distance = (v.x - view.eye.x) * ahead.x + (v.y - view.eye.y) * ahead.y + (v.z - view.eye.z) * ahead.z;
-            shadow.size = SizeOfShadow(*space, radius, scale, distance, Field<int32_t>(m, *lamp, u"MinShadowResolution"), Field<int32_t>(m, *lamp, u"MaxShadowResolution"), Field<int32_t>(m, *lamp, u"ShadowFadeResolution"));
-            if (!shadow.size.shown)
-                continue;
-            shadow.color = Field<Color>(m, *lamp, u"ModShadowColor"), shadow.color[3] = 1;
-            // 824460B8: dark up to MinShadowFalloffRadius
-            const float begins = Field<float>(m, *lamp, u"MinShadowFalloffRadius");
-            shadow.fades = { Field<float>(m, *lamp, u"ShadowFalloffExponent"), 1 / std::max(1 - begins / shadow.reach, 1e-5f), -(begins / (shadow.reach - begins)) };
-            shadow.of = std::move(pieces);
-            all.push_back(std::move(shadow));
+            for (ScriptObject* const lamp : lamps)
+            {
+                if (!Field<bool>(m, *lamp, u"CastShadows") || !Field<bool>(m, *lamp, u"CastDynamicShadows") || ShadowMode(*lamp) == 0)
+                    continue;
+                if (std::optional<Shadow> shadow = ShadowOf(thing, *lamp, view))
+                    all.push_back(std::move(*shadow));
+            }
         }
         return all;
     }
 
+    // 8285C140, 8281DBF0: the lamps of which not all the light arrives
+    std::vector<SceneRenderer::Lamp> SceneRenderer::Lamps(const std::vector<Piece>& solid, const View& view)
+    {
+        ScriptMachine& m = m_machine;
+        std::vector<Lamp> all;
+        std::unordered_map<const ScriptObject*, size_t> at;
+        for (const Piece& piece : solid)
+        {
+            if (Unlit(m, *piece.material))
+                continue;
+            for (const ShiningLight& one : piece.falls->more)
+            {
+                const auto [it, is_new] = at.try_emplace(one.of, all.size());
+                if (is_new)
+                    all.emplace_back().light = one;
+                all[it->second].lit.push_back(&piece);
+            }
+        }
+        for (Lamp& lamp : all)
+        {
+            ScriptObject& c = *lamp.light.of;
+            const Color& bright = lamp.light.color;
+            if (bright[0] * bright[0] + bright[1] * bright[1] + bright[2] * bright[2] < 1e-5f)
+                continue;
+            if (ScriptObject* const function = m.Use(Field<ScriptObject*>(m, c, u"Function")))
+            {
+                ScriptObject* const source = m.Use(Field<ScriptObject*>(m, *function, u"SourceMaterial"));
+                const Material* const pattern = source ? &m_materials.Of(source) : nullptr;
+                if (pattern && pattern->base && Field<bool>(m, *pattern->base, u"bUsedAsLightFunction"))
+                    lamp.pattern = pattern, lamp.pattern_size = Field<Vector>(m, *function, u"Scale");
+            }
+            if (!Field<bool>(m, c, u"CastShadows") || !Field<bool>(m, c, u"CastDynamicShadows") || ShadowMode(c) != 0)
+                continue;
+            if (lamp.light.kind == ShiningLight::Directional)
+            {
+                Trouble(PlainText(c.path) + ": a shadow that takes away light from far away");
+                continue;
+            }
+            std::vector<Thing> things = Throwers(lamp.lit);
+            if (!Field<bool>(m, c, u"bSelfShadowOnly") && !Field<bool>(m, c, u"bNonModulatedSelfShadowing") && !IsStored(m, c)) // 8285AEB0: one for all that it reaches
+            {
+                const RoomLamp room{ Field<Matrix>(m, c, u"WorldToLight"), Field<Matrix>(m, c, u"LightToWorld"), Field<float>(m, c, u"Radius") };
+                std::vector<ShadowSpace> spaces;
+                if (lamp.light.kind == ShiningLight::Spot)
+                    spaces.push_back(SpaceOfCone(room, std::acos(lamp.light.edge)));
+                else
+                {
+                    const int32_t least = Field<int32_t>(m, c, u"MinShadowResolution");
+                    std::ranges::copy(SpacesAround(room, least > 0 ? least : 32), std::back_inserter(spaces));
+                }
+                for (const ShadowSpace& space : spaces)
+                {
+                    Shadow shadow;
+                    shadow.space = space, shadow.lamp = lamp.light.place, shadow.reach = room.reach;
+                    shadow.size = SizeFor(c, space, lamp.light.place, room.reach, view);
+                    if (!shadow.size.shown)
+                        continue;
+                    for (const Thing& thing : things)
+                        shadow.of.insert(shadow.of.end(), thing.pieces.begin(), thing.pieces.end());
+                    lamp.shadows.push_back(std::move(shadow));
+                }
+                continue;
+            }
+            for (const Thing& thing : things)
+            {
+                if (Field<bool>(m, *thing.component, u"bUsePrecomputedShadows"))
+                    continue;
+                if (std::optional<Shadow> shadow = ShadowOf(thing, c, view))
+                    lamp.shadows.push_back(std::move(*shadow));
+            }
+        }
+        std::erase_if(all, [](const Lamp& lamp) { return lamp.shadows.empty() && !lamp.pattern; });
+        return all;
+    }
+
+    namespace
+    {
+        constexpr uint16_t kSides[36] = { 0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3 };
+    }
+
+    bool SceneRenderer::MakeBoxOrder()
+    {
+        if (!m_box_order && (m_box_order = m_device.CreateBuffer(sizeof(kSides), "Sides of a box")))
+            m_device.UploadBuffer(*m_box_order, 0, kSides, sizeof(kSides));
+        return m_box_order != nullptr;
+    }
+
     // 82855A98: each darkens what is behind the thing, as seen from the lamp
-    bool SceneRenderer::DrawShadows(const std::vector<Shadow>& shadows, const View& view, const Matrix& view_projection)
+    bool SceneRenderer::DrawShadows(const std::vector<Shadow>& shadows, const View& view, const Matrix& view_projection, bool less)
     {
         if (shadows.empty())
             return true;
@@ -902,29 +1048,32 @@ namespace Native::Scene
             m_shadow = m_device.CreateTexture(desc);
             desc.depth_stencil = false, desc.render_target = true, desc.format = kBeside, desc.name = "Beside the shadow";
             m_shadow_beside = m_device.CreateTexture(desc);
-            constexpr uint16_t kSides[36] = { 0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3 };
-            m_box_order = m_device.CreateBuffer(sizeof(kSides), "Sides of a box");
-            m_put_shadow = m_steps.Shaders("FModShadowProjectionVertexShader", "TModShadowProjectionPixelShaderFPointLightPolicyF4SampleManualPCF", m_error);
-            if (!m_put_shadow.pair)
-                return false;
-            if (!m_shadow || !m_shadow_beside || !m_box_order)
+            if (!m_shadow || !m_shadow_beside || !MakeBoxOrder())
                 return m_error = "no memory for shadows", false;
-            m_device.UploadBuffer(*m_box_order, 0, kSides, sizeof(kSides));
+        }
+        PutShadow& put = less ? m_put_less : m_put_shadow;
+        ScreenStep& step = put.step;
+        if (!step.pair)
+        {
+            step = less ? m_steps.Shaders("FShadowProjectionVertexShader", "TShadowProjectionPixelShader<F4SampleManualPCF>", m_error) :
+                          m_steps.Shaders("FModShadowProjectionVertexShader", "TModShadowProjectionPixelShaderFPointLightPolicyF4SampleManualPCF", m_error);
+            if (!step.pair)
+                return false;
             Rhi::PipelineDesc how;
-            how.vertex_shader = &m_put_shadow.pair->corners, how.pixel_shader = &m_put_shadow.pair->pixels, how.color_format = kColor, how.depth_format = kDepth;
-            for (const ShaderPair::Input& input : m_put_shadow.pair->inputs)
+            how.vertex_shader = &step.pair->corners, how.pixel_shader = &step.pair->pixels, how.color_format = less ? kBeside : kColor, how.depth_format = kDepth;
+            for (const ShaderPair::Input& input : step.pair->inputs)
                 how.elements.push_back({ input.semantic, Rhi::Format::R32G32B32A32_FLOAT, 0, 0 });
             // First the dots that lie in the box are found: more of its near sides than of its far ones are in front of them. This counts right wherever the eye is.
             how.write_mask = 0, how.depth_test = true, how.depth_func = Rhi::CompareFunc::LessEqual, how.stencil_test = true;
             how.front.depth_fail = Rhi::StencilOp::IncrementWrap, how.back.depth_fail = Rhi::StencilOp::DecrementWrap;
-            m_put_shadow.pipeline = m_device.CreatePipeline(how);
+            step.pipeline = m_device.CreatePipeline(how);
             // Then each of them once
             how.write_mask = 0xF, how.depth_test = false, how.depth_func = Rhi::CompareFunc::Always;
             how.front = how.back = { Rhi::CompareFunc::NotEqual, Rhi::StencilOp::Keep, Rhi::StencilOp::Keep, Rhi::StencilOp::Zero };
             how.blend = true, how.src = Rhi::BlendFactor::DestColor, how.dst = Rhi::BlendFactor::Zero, how.src_alpha = Rhi::BlendFactor::Zero, how.dst_alpha = Rhi::BlendFactor::One;
-            m_darken = m_device.CreatePipeline(how);
+            put.darken = m_device.CreatePipeline(how);
         }
-        if (!m_put_shadow.pipeline || !m_darken)
+        if (!step.pipeline || !put.darken)
             return m_error = "no pipeline for shadows", false;
 
         // From the eye, where the numbers are small
@@ -934,7 +1083,7 @@ namespace Native::Scene
         lens.m[2][2] = kLess, lens.m[3][2] = -kNear * kLess;
         const Matrix to_world = FromDots(lens) * back;
         m_device.CopyTexture(*m_depth_seen, 0, 0, *m_depth, 0, 0, m_depth->Width(), m_depth->Height());
-        const CompiledShader& p = *m_put_shadow.pixels;
+        const CompiledShader& p = *step.pixels;
         for (size_t i = 0; i < shadows.size(); i++)
         {
             const Shadow& shadow = shadows[i];
@@ -979,7 +1128,7 @@ namespace Native::Scene
             std::memcpy(corner_values.values.data(), &on_screen, sizeof(on_screen));
             values.values[kPixelColorScale] = { 1, 1, 1, 1 }, values.values[kPixelScreenPlace] = { 0.5f, -0.5f, 0.5f, 0.5f }, values.values[kPixelDepthRange] = kDepthRange;
             Shared shared;
-            for (const auto& [to_fill, code] : { std::pair(&corner_values, &m_put_shadow.pair->corner_code), std::pair(&values, &m_put_shadow.pair->pixel_code) })
+            for (const auto& [to_fill, code] : { std::pair(&corner_values, &step.pair->corner_code), std::pair(&values, &step.pair->pixel_code) })
             {
                 for (const ShaderCode::Fixed& one : code->fixed)
                     to_fill->values[one.place] = one.value;
@@ -995,19 +1144,18 @@ namespace Native::Scene
             values.Put(p.Find("ShadowBufferSizeAndSoftTransitionScale"), &size, sizeof(size));
             values.Put(p.Find("LightPosition"), &place, sizeof(place)); // 82446B20
             values.Put(p.Find("FalloffParameters"), &shadow.fades, sizeof(shadow.fades));
-            Rhi::SamplerDesc exact;
-            exact.u = exact.v = Rhi::AddressMode::Clamp, exact.min = exact.mag = exact.mip = Rhi::Filter::Point;
-            std::ranges::fill(shared.flat, m_white.index), std::ranges::fill(shared.samplers, m_device.SamplerIndex(exact));
+            values.Put(p.Find("ShadowFadeFraction"), &shadow.size.strength, sizeof(shadow.size.strength));
+            std::ranges::fill(shared.flat, m_white.index), std::ranges::fill(shared.samplers, m_exact);
             for (const auto& [name, picture] : { std::pair("SceneDepthTexture", m_depth_seen.get()), std::pair("ShadowDepthTexture", m_shadow.get()) })
             {
                 if (const ShaderPlace* const at = p.Find(name); at && at->extra < std::size(shared.flat))
                     shared.flat[at->extra] = m_device.TextureIndex(*picture, {});
             }
-            m_device.SetRenderTarget(*m_color, m_depth.get());
+            m_device.SetRenderTarget(less ? *m_reaching : *m_color, m_depth.get());
             m_device.SetViewport(0, 0, float(m_color->Width()), float(m_color->Height()));
             m_device.SetScissor(0, 0, int32_t(m_color->Width()), int32_t(m_color->Height()));
             m_device.SetStencilRef(0);
-            for (Rhi::Pipeline* const pipeline : { m_put_shadow.pipeline.get(), m_darken.get() })
+            for (Rhi::Pipeline* const pipeline : { step.pipeline.get(), put.darken.get() })
             {
                 m_device.SetPipeline(*pipeline);
                 m_device.SetConstants(Rhi::ConstantBlock::Vertex, corner_values.values.data(), sizeof(corner_values.values));
@@ -1019,6 +1167,109 @@ namespace Native::Scene
             }
             m_device.PopMarker();
         }
+        return true;
+    }
+
+    // 8281D1D8: what a lamp shines through, which takes some of its light away
+    bool SceneRenderer::DrawPattern(const Lamp& lamp, const View& view)
+    {
+        const Material& material = *lamp.pattern;
+        const Material::Found corners = material.Find("FLightFunctionVertexShader", {}), pixels = material.Find("FLightFunctionPixelShader", {});
+        if (!corners.shader || !pixels.shader)
+            return Trouble(PlainText(material.worn->path) + ": " + (!material.trouble.empty() ? material.trouble : "without the shaders of a light's pattern")), m_count.left_out++, true;
+        const ShaderPair& pair = m_shaders.Of(*corners.cache, corners.shader->identity, *pixels.cache, pixels.shader->identity);
+        if (!pair.error.empty())
+            return Trouble(PlainText(material.worn->path) + ": " + pair.error), m_count.left_out++, true;
+        std::unique_ptr<Rhi::Pipeline>& pipeline = m_patterns[&pair];
+        if (!pipeline)
+        {
+            Rhi::PipelineDesc how;
+            how.vertex_shader = &pair.corners, how.pixel_shader = &pair.pixels, how.color_format = kBeside, how.depth_format = kDepth;
+            for (const ShaderPair::Input& input : pair.inputs)
+                how.elements.push_back({ input.semantic, Rhi::Format::R32G32B32A32_FLOAT, 0, 0 });
+            how.cull = Rhi::CullMode::Front; // only the far sides of the box are drawn, which are there wherever the eye is
+            how.blend = true, how.src = Rhi::BlendFactor::DestColor, how.dst = Rhi::BlendFactor::Zero, how.src_alpha = Rhi::BlendFactor::Zero, how.dst_alpha = Rhi::BlendFactor::One;
+            pipeline = m_device.CreatePipeline(how);
+        }
+        if (m_pattern_boxes.size() <= m_patterns_used)
+            m_pattern_boxes.push_back(m_device.CreateBuffer(8 * sizeof(Color), "Box of a light"));
+        Rhi::Buffer* const box = m_pattern_boxes[m_patterns_used++].get();
+        if (!pipeline || !box || !MakeBoxOrder())
+            return m_error = "no memory for a light's pattern", false;
+        const Vector& at = lamp.light.place;
+        const float reach = 1 / lamp.light.by_radius;
+        std::array<Color, 8> places;
+        for (size_t k = 0; k < 8; k++)
+            places[k] = { at.x - view.eye.x + (k & 4 ? reach : -reach), at.y - view.eye.y + (k & 2 ? reach : -reach), at.z - view.eye.z + (k & 1 ? reach : -reach), 1 };
+        m_device.UploadBuffer(*box, 0, places.data(), sizeof(places));
+
+        const auto [from_eye, on_screen] = Look({ {}, view.turn, view.width_angle, view.now }, float(m_color->Width()), float(m_color->Height()));
+        Matrix lens, move, smaller;
+        lens.m[2][2] = kLess, lens.m[3][2] = -kNear * kLess;
+        move.m = { { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { view.eye.x, view.eye.y, view.eye.z, 1 } } };
+        smaller.m = { { { 1 / lamp.pattern_size.x, 0, 0, 0 }, { 0, 1 / lamp.pattern_size.y, 0, 0 }, { 0, 0, 1 / lamp.pattern_size.z, 0 }, { 0, 0, 0, 1 } } };
+        const Matrix into = FromDots(lens) * on_screen.Inverse() * move * Field<Matrix>(m_machine, *lamp.light.of, u"WorldToLight") * smaller;
+        Constants corner_values, values;
+        Shared shared;
+        std::memcpy(&corner_values.values[kCornerViewProjection], &on_screen, sizeof(on_screen));
+        values.values[kPixelColorScale] = { 1, 1, 1, 1 }, values.values[kPixelScreenPlace] = { 0.5f, -0.5f, 0.5f, 0.5f }, values.values[kPixelDepthRange] = kDepthRange;
+        for (const auto& [to_fill, code] : { std::pair(&corner_values, &pair.corner_code), std::pair(&values, &pair.pixel_code) })
+        {
+            for (const ShaderCode::Fixed& one : code->fixed)
+                to_fill->values[one.place] = one.value;
+            for (const ShaderCode::Loop& one : code->loops)
+                shared.loops[one.place] = one.value;
+        }
+        const CompiledShader& p = *pixels.shader;
+        const float gray = 0;
+        values.Put(p.Find("ScreenToLight"), &into, sizeof(into));
+        values.Put(p.Find("GreyscaleFactor"), &gray, sizeof(gray));
+        m_materials.Fill(corners, material, view.now, corner_values.values), m_materials.Fill(pixels, material, view.now, values.values);
+        PutPictures(pixels, material, shared);
+        if (const ShaderPlace* const depth = p.Find("SceneDepthTexture"); depth && depth->extra < 16)
+            shared.flat[depth->extra] = m_device.TextureIndex(*m_depth_seen, {}), shared.samplers[depth->extra] = m_exact;
+        m_device.PushMarker("Pattern of a light");
+        m_device.SetPipeline(*pipeline);
+        m_device.SetConstants(Rhi::ConstantBlock::Vertex, corner_values.values.data(), sizeof(corner_values.values));
+        m_device.SetConstants(Rhi::ConstantBlock::Pixel, values.values.data(), sizeof(values.values));
+        m_device.SetConstants(Rhi::ConstantBlock::Shared, &shared, sizeof(shared));
+        m_device.SetVertexBuffer(0, *box, 0, sizeof(places), sizeof(Color));
+        m_device.SetIndexBuffer(*m_box_order, 0, 72, false);
+        m_device.DrawIndexed(36);
+        m_device.PopMarker();
+        return true;
+    }
+
+    // 8281DBF0
+    bool SceneRenderer::DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection)
+    {
+        const uint32_t width = m_color->Width(), height = m_color->Height();
+        if (!m_reaching || m_reaching->Width() != width || m_reaching->Height() != height)
+        {
+            Rhi::TextureDesc desc;
+            desc.width = width, desc.height = height, desc.render_target = true, desc.format = kBeside, desc.name = "Light that arrives";
+            if (m_reaching = m_device.CreateTexture(desc); !m_reaching)
+                return m_error = "no memory for the light that arrives", false;
+        }
+        const auto into = [&](Rhi::Texture& picture) {
+            m_device.SetRenderTarget(picture, m_depth.get());
+            m_device.SetViewport(0, 0, float(width), float(height));
+            m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
+        };
+        const float all[4] = { 1, 1, 1, 1 };
+        m_device.ClearTexture(*m_reaching, all);
+        if (!DrawShadows(lamp.shadows, view, view_projection, true))
+            return false;
+        if (lamp.pattern)
+        {
+            m_device.CopyTexture(*m_depth_seen, 0, 0, *m_depth, 0, 0, width, height);
+            into(*m_reaching);
+            if (!DrawPattern(lamp, view))
+                return false;
+        }
+        into(*m_color);
+        for (const Piece* const piece : lamp.lit)
+            m_count.left_out += !Piece_(*piece, { nullptr, &lamp.light, nullptr, true }, view, view_projection);
         return true;
     }
 
@@ -1065,7 +1316,7 @@ namespace Native::Scene
         const Matrix axes = Matrix::FromRotationAndOrigin(view.turn, {});
         for (const auto& [to, axis] : { std::pair(&m_ahead, 0), std::pair(&m_right, 1), std::pair(&m_up, 2) })
             *to = { axes.m[axis][0], axes.m[axis][1], axes.m[axis][2] };
-        m_flocks_used = 0, m_mesh_particles.clear();
+        m_flocks_used = m_patterns_used = 0, m_mesh_particles.clear();
         m_falling.Begin();
         m_fog = FogOf(m, view.eye);
         std::deque<FallingLight> falling;
@@ -1153,6 +1404,7 @@ namespace Native::Scene
         m_device.SetRenderTarget(*m_color, m_depth.get());
         m_device.SetViewport(0, 0, float(width), float(height));
         m_device.SetScissor(0, 0, int32_t(width), int32_t(height));
+        const std::vector<Lamp> lamps = Lamps(solid, view);
         m_device.PushMarker("Lights");
         for (const Piece& piece : solid)
         {
@@ -1161,7 +1413,15 @@ namespace Native::Scene
             if (piece.falls->waves)
                 m_count.left_out += !Piece_(piece, { &*piece.falls->waves, nullptr }, view, view_projection);
             for (const ShiningLight& one : piece.falls->more)
-                m_count.left_out += !Piece_(piece, { nullptr, &one }, view, view_projection);
+            {
+                if (std::ranges::none_of(lamps, [&](const Lamp& lamp) { return lamp.light.of == one.of; }))
+                    m_count.left_out += !Piece_(piece, { nullptr, &one }, view, view_projection);
+            }
+        }
+        for (const Lamp& lamp : lamps)
+        {
+            if (!DrawLamp(lamp, view, view_projection))
+                return m_device.PopMarker(), m_device.PopMarker(), false;
         }
         m_device.PopMarker();
         m_device.PushMarker("Marks you can see through");

@@ -1072,7 +1072,7 @@ namespace
             if ((m_only.empty() || m_only == "cuts") && mine())
                 RunCuts(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "shadows") && mine())
-                RunShadows(functions, compared, untested, wrong, runs, abandoned, missing);
+                RunShadows(functions, compared, untested, wrong, runs, abandoned, missing), RunRoomShadows(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "particles drawn") && mine())
                 RunDrawnParticles(functions, compared, untested, wrong, runs, abandoned, missing);
             if ((m_only.empty() || m_only == "loaded") && mine())

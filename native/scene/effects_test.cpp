@@ -7,6 +7,7 @@
 
 #include "test_words.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -103,6 +104,32 @@ namespace
         Expect(size.shown && size.width == 64 && size.height <= size.width, "how sharp a shadow is");
         Expect(!SizeOfShadow(*space, 23, 800, 5000, 0, 0, 0).shown && SizeOfShadow(*space, 23, 800, 1, 0, 0, 0).width == 512 && SizeOfShadow(*space, 23, 800, 1, 0, 128, 0).width == 64, "far away there is none, and near by there is a limit");
         Expect(Near(ShadowBias(size), 0.096f), "the thing itself stays out of it");
+        Expect(size.strength > 1.0f / 256 && Near(ShadowBias(size, true), 0.096f * 0.6f), "less so in the shadow of a whole room");
+
+        // A lamp that shines along y, onto everything up to 400 away
+        RoomLamp lamp;
+        lamp.from_lamp.m = { { { 0, 0, 1, 0 }, { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 10, 20, 30, 1 } } }, lamp.to_lamp = lamp.from_lamp.Inverse(), lamp.reach = 400;
+        const ShadowSpace cone = SpaceOfCone(lamp, 0.5f);
+        const auto from_lamp = [](const ShadowSpace& by, const Vector& p) { // as the shaders get it: from the lamp
+            const auto at = Times({ p.x, p.y, p.z, 1 }, by.thrower);
+            return Vector{ at[0] / at[3], at[1] / at[3], at[3] > 0 ? at[2] / at[3] : -1 };
+        };
+        const float wide = 100 * std::tan(0.5f);
+        const Vector middle = from_lamp(cone, { 0, 100, 0 }), edge = from_lamp(cone, { wide, 100, 0 }), far_end = from_lamp(cone, { 0, 400, 0 });
+        Expect(cone.whole && cone.ratio == 1 && Near(cone.from.x, 10) && Near(cone.from.z, 30), "the cone of a spot begins at the lamp");
+        Expect(about(middle.x, 0) && about(middle.y, 0) && about(std::abs(edge.x) + std::abs(edge.y), 1) && about(far_end.z, 1) && std::abs(cone.depth - 400) < 0.5f, "and fills the picture as far as it reaches");
+        Expect(from_lamp(cone, { 0, -100, 0 }).z < 0, "there is nothing behind it");
+        const auto around = SpacesAround(lamp, 32);
+        int missed = 0;
+        for (int i = 0; i < 200; i++)
+        {
+            const Vector p{ std::sin(i * 1.7f) * 150, std::cos(i * 2.9f) * 150, std::sin(i * 0.37f + 1) * 150 };
+            missed += std::ranges::none_of(around, [&](const ShadowSpace& one) {
+                const Vector at = from_lamp(one, p);
+                return at.z >= 0 && at.z <= 1 && std::abs(at.x) <= 1 && std::abs(at.y) <= 1;
+            });
+        }
+        Expect(missed == 0, "six pictures hold everything around a lamp");
 
         // A place in the world, seen by an eye, comes to the same dot as from the lamp itself
         const Vector eye{ 50, -300, 40 }, place{ 205, 30, -28 };

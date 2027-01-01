@@ -19,6 +19,7 @@ namespace Native::Scene
         Vector place, axis;      // where it is, and which way it shines
         float by_radius = 0;     // 1 / its radius
         Color color{};           // with its falloff
+        ScriptObject* of = nullptr;  // its component
         float edge = 0, inside = 0; // of a spot: the cosine at its edge, and 1 / the difference to where it is brightest. 824817A0
 
         // For the shaders of a material: a part of their names, and "LightDirection" or "LightPositionAndInvRadius" with its value

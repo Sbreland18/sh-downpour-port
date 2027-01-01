@@ -1,4 +1,5 @@
-// Part of ParityTest (script_test.cpp): the view of a lamp onto a thing that throws a shadow, and from a dot of the picture into the shadow's.
+// Part of ParityTest (script_test.cpp): the view of a lamp onto a thing that throws a shadow, and from a dot of the picture into the shadow's. Then those
+// of a lamp onto everything that it reaches.
 
         void RunShadows(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
         {
@@ -84,6 +85,90 @@
                 good += other == values.end(), bad += other != values.end();
                 if (other != values.end() && bad <= m_show)
                     std::printf("%s: value %zu is %.9g, natively %.9g\n", Plain(thing->path).c_str(), size_t(other - values.begin()), other->first, other->second);
+            }
+            Report(kTitle, good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
+        }
+
+        void RunRoomShadows(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)
+        {
+            constexpr uint32_t kCone = 0x82481B78, kAround = 0x82446F60, kBias = 0x82851088;
+            const char* const kTitle = "shadows of a whole room";
+            uint32_t good = 0, bad = 0, left = 0;
+            std::map<std::string, uint32_t> reasons;
+            g_running = kTitle;
+            const auto put = [](uint32_t at, float value) { Write32(at, std::bit_cast<uint32_t>(value)); };
+            const auto theirs = [](uint32_t at) { return std::bit_cast<float>(Read32(at)); };
+            std::mt19937 numbers(7);
+            const auto between = [&](float low, float high) { return std::uniform_real_distribution<float>(low, high)(numbers); };
+            std::vector<ScriptObject*> lamps;
+            for (const auto& [object, address] : m_to_guest)
+            {
+                if (object->type && object->data && m_program.IsA(object->type->id, m_program.Find(u"Engine.PointLightComponent")))
+                    lamps.push_back(const_cast<ScriptObject*>(object));
+            }
+            std::sort(lamps.begin(), lamps.end(), [](const auto* a, const auto* b) { return a->path < b->path; });
+            for (ScriptObject* const light : lamps)
+            {
+                // As it stands, and turned and moved
+                for (const bool as_it_is : { true, false })
+                {
+                    Native::Scene::RoomLamp lamp;
+                    lamp.to_lamp = Native::Field<Native::Matrix>(m_machine, *light, u"WorldToLight"), lamp.from_lamp = Native::Field<Native::Matrix>(m_machine, *light, u"LightToWorld");
+                    lamp.reach = Native::Field<float>(m_machine, *light, u"Radius");
+                    if (!as_it_is)
+                    {
+                        const Native::Rotator turn{ int32_t(numbers() % 65536), int32_t(numbers() % 65536), int32_t(numbers() % 65536) };
+                        lamp.from_lamp = Native::Matrix::FromRotationAndOrigin(turn, { between(-9000, 9000), between(-9000, 9000), between(-900, 900) });
+                        lamp.to_lamp = lamp.from_lamp.Inverse(), lamp.reach = between(50, 3000);
+                    }
+                    else if (lamp.from_lamp.m[3][3] != 1 || lamp.reach <= 0) // of a class default
+                        continue;
+                    const float edge = between(0.05f, 1.5f), steeper = 1 / float(Native::Tan(edge));
+                    const int32_t dots = int32_t(16 + numbers() % 500);
+                    std::vector<Native::Scene::ShadowSpace> ours{ Native::Scene::SpaceOfCone(lamp, edge) };
+                    for (const Native::Scene::ShadowSpace& one : Native::Scene::SpacesAround(lamp, dots))
+                        ours.push_back(one);
+
+                    g_arena = kArena, g_watching = true;
+                    PPCContext& ctx = NewContext();
+                    const uint32_t scene = Allocate(3200), views = Allocate(16), view = Allocate(4176), cone = Allocate(1504), around = Allocate(1504), shadow = Allocate(1320);
+                    for (uint32_t i = 0; i < 16; i++)
+                        put(scene + 64 + 4 * i, lamp.to_lamp.m[i / 4][i % 4]), put(scene + 128 + 4 * i, lamp.from_lamp.m[i / 4][i % 4]);
+                    put(scene + 784, lamp.reach), put(scene + 3152, steeper), Write32(scene + 352, uint32_t(dots)), Write32(views, view), Write32(views + 4, 1);
+                    ctx.r3.u64 = scene, ctx.r4.u64 = views, ctx.r5.u64 = cone;
+                    uint32_t code = RunOriginal(ctx, PPC_LOOKUP_FUNC(GuestMemory::Base(), kCone));
+                    PPCContext& all = NewContext();
+                    all.r3.u64 = scene, all.r4.u64 = views, all.r5.u64 = around;
+                    code = code ? code : RunOriginal(all, PPC_LOOKUP_FUNC(GuestMemory::Base(), kAround));
+                    std::vector<std::pair<float, float>> values{ { float(Read32(cone + 1456)), 1.0f }, { float(Read32(around + 1456)), 6.0f } };
+                    for (uint32_t k = 0; !code && values[0].first == 1 && values[1].first == 6 && k < 7; k++)
+                    {
+                        const uint32_t at = k == 0 ? cone : around + (k - 1) * 240;
+                        const Native::Scene::ShadowSpace& one = ours[k];
+                        values.push_back({ theirs(at), -one.from.x }), values.push_back({ theirs(at + 4), -one.from.y }), values.push_back({ theirs(at + 8), -one.from.z });
+                        for (uint32_t i = 0; i < 16; i++)
+                            values.push_back({ theirs(at + 80 + 4 * i), one.thrower.m[i / 4][i % 4] }), values.push_back({ theirs(at + 144 + 4 * i), one.receiver.m[i / 4][i % 4] });
+                        values.push_back({ theirs(at + 208), one.depth }), values.push_back({ theirs(at + 216), one.ratio }), values.push_back({ float(Read32(at + 228) >> 30 & 1), float(one.whole) });
+                    }
+                    Native::Scene::ShadowSize size;
+                    size.width = 1u << (4 + numbers() % 6), size.height = 1u << (4 + numbers() % 6);
+                    Write32(shadow, scene), Write32(shadow + 1212, size.width), Write32(shadow + 1216, size.height), Write32(shadow + 1224, 0xFFFFFFFF), Write32(shadow + 1228, 0x10000000);
+                    PPCContext& bias = NewContext();
+                    bias.r3.u64 = shadow;
+                    code = code ? code : RunOriginal(bias, PPC_LOOKUP_FUNC(GuestMemory::Base(), kBias));
+                    values.push_back({ float(bias.f1.f64), Native::Scene::ShadowBias(size, true) });
+                    g_watching = false;
+                    PutBack();
+                    if (code)
+                    {
+                        left++, reasons["the original did not end"]++;
+                        continue;
+                    }
+                    const auto other = std::ranges::find_if(values, [](const auto& both) { return both.first != both.second; });
+                    good += other == values.end(), bad += other != values.end();
+                    if (other != values.end() && bad <= m_show)
+                        std::printf("%s: value %zu is %.9g, natively %.9g\n", Plain(light->path).c_str(), size_t(other - values.begin()), other->first, other->second);
+                }
             }
             Report(kTitle, good, bad, left, reasons, functions, compared, untested, wrong, runs, abandoned, missing);
         }

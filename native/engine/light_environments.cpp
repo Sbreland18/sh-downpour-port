@@ -114,19 +114,6 @@ namespace Native
         // Lights.
 
         bool Forced(ScriptMachine& m, ScriptObject& light) { return Field<bool>(m, light, u"bForceDynamicLight") || Field<ScriptObject*>(m, light, u"LightEnvironment"); }
-        // 823F9D48: it never changes at all.
-        bool IsStill(ScriptMachine& m, ScriptObject& light)
-        {
-            ScriptObject* owner = Field<ScriptObject*>(m, light, u"Owner");
-            return (!owner || Field<bool>(m, *owner, u"bStatic")) && !Field<ScriptObject*>(m, light, u"Function") && !Forced(m, light);
-        }
-        // 823F9C80: what it does to things that don't move is stored with these.
-        bool IsStored(ScriptMachine& m, ScriptObject& light)
-        {
-            ScriptObject* owner = Field<ScriptObject*>(m, light, u"Owner");
-            return (!Is(m, light, u"Engine.SkyLightComponent") || IsStill(m, light)) && (!owner || Field<bool>(m, *owner, u"bStatic") || (Field<bool>(m, *owner, u"bNoDelete") && !Field<bool>(m, *owner, u"bMovable"))) &&
-                   !Forced(m, light);
-        }
         // 823F9B18: whether it shines on what is in another package.
         bool ShinesInto(ScriptMachine& m, const EngineState& state, ScriptObject& light, const std::u16string& package)
         {
@@ -620,6 +607,19 @@ namespace Native
         const float corner = std::sqrt(MulAdd(half.z, half.z, MulAdd(half.x, half.x, half.y * half.y)));
         box = { centre, half };
         radius = corner - reach >= 0.0f ? reach : corner;
+    }
+
+    bool IsStill(ScriptMachine& m, ScriptObject& light)
+    {
+        ScriptObject* owner = Field<ScriptObject*>(m, light, u"Owner");
+        return (!owner || Field<bool>(m, *owner, u"bStatic")) && !Field<ScriptObject*>(m, light, u"Function") && !Forced(m, light);
+    }
+
+    bool IsStored(ScriptMachine& m, ScriptObject& light)
+    {
+        ScriptObject* owner = Field<ScriptObject*>(m, light, u"Owner");
+        return (!Is(m, light, u"Engine.SkyLightComponent") || IsStill(m, light)) && (!owner || Field<bool>(m, *owner, u"bStatic") || (Field<bool>(m, *owner, u"bNoDelete") && !Field<bool>(m, *owner, u"bMovable"))) &&
+               !Forced(m, light);
     }
 
     bool SharesChannels(ScriptMachine& m, ScriptObject& light, ScriptObject& component) { return (ChannelsOf(m, light) & ChannelsOf(m, component) & 0x7FFFFFFF) != 0; }

@@ -164,6 +164,59 @@ namespace Native::Scene
         return space;
     }
 
+    namespace
+    {
+        // 82858B08: along `way`, as seen from the lamp, which is an axis
+        ShadowSpace Along(const RoomLamp& lamp, const Vector& way, const Vector& wider)
+        {
+            ShadowSpace space;
+            space.whole = true;
+            space.from = { lamp.from_lamp.m[3][0], lamp.from_lamp.m[3][1], lamp.from_lamp.m[3][2] };
+            const auto& out = lamp.from_lamp.m;
+            const float radius = lamp.reach * 0.5f, on[3] = { radius * way.x, way.y * radius, way.z * radius };
+            const auto middle_at = [&](size_t k) { return MulAdd(out[1][k], on[1], MulAdd(out[0][k], on[0], out[2][k] * on[2])); };
+            const Vector middle{ middle_at(0), middle_at(1), middle_at(2) };
+            Matrix turned = lamp.to_lamp, scale;
+            turned.m[3] = { 0, 0, 0, turned.m[3][3] };
+            scale.m = { { { wider.x, 0, 0, 0 }, { 0, wider.y, 0, 0 }, { 0, 0, wider.z, 0 }, { 0, 0, 0, 1 } } };
+            const Matrix to = turned * scale;
+
+            // 8234F070: two axes across it, of which the first is turned round
+            const Vector a = std::fabs(way.z) > std::fabs(way.x) && std::fabs(way.z) > std::fabs(way.y) ? Vector{ 1, 0, 0 } : Vector{ 0, 0, 1 };
+            const Vector b{ a.y * way.z - a.z * way.y, a.z * way.x - a.x * way.z, a.x * way.y - a.y * way.x };
+            Matrix basis;
+            basis.m = { { { -a.x, b.x, way.x, 0 }, { -a.y, b.y, way.y, 0 }, { -a.z, b.z, way.z, 0 }, { 0, 0, 0, 1 } } };
+            const Matrix all = to * basis;
+            const float farthest = MulAdd(all.m[2][2], middle.z, MulAdd(middle.x, all.m[0][2], all.m[1][2] * middle.y)) + all.m[3][2] + radius;
+            const float nearest = Most(-(radius * 2 - farthest), kNearest);
+            space.thrower = all * Between(nearest, farthest);
+            space.receiver = all * Between(nearest, lamp.reach);
+
+            // How deep the far end is
+            const Matrix back = to.Inverse();
+            const auto& i = back.m;
+            const Vector end{ MulAdd(i[0][0], way.x, MulAdd(i[2][0], way.z, i[1][0] * way.y)), MulAdd(i[1][1], way.y, MulAdd(i[0][1], way.x, i[2][1] * way.z)),
+                              MulAdd(i[1][2], way.y, MulAdd(i[0][2], way.x, i[2][2] * way.z)) };
+            const Vector at{ middle.x + radius * end.x, radius * end.y + middle.y, radius * end.z + middle.z };
+            const auto& t = space.thrower.m;
+            space.depth = MulAdd(t[0][2], at.x, MulAdd(t[2][2], at.z, t[1][2] * at.y)) + t[3][2];
+            return space;
+        }
+    }
+
+    ShadowSpace SpaceOfCone(const RoomLamp& lamp, float edge)
+    {
+        const float steeper = 1 / float(Tan(edge));
+        return Along(lamp, { 0, 0, 1 }, { -steeper, steeper, 1 });
+    }
+
+    std::array<ShadowSpace, 6> SpacesAround(const RoomLamp& lamp, int32_t dots)
+    {
+        const float by = float(dots - 1) / float(dots); // a little is seen by two of them
+        return { Along(lamp, { 0, 0, 1 }, { -by, by, 1 }),  Along(lamp, { 0, 0, -1 }, { -by, by, 1 }), Along(lamp, { 0, 1, 0 }, { -by, 1, by }),
+                 Along(lamp, { 0, -1, 0 }, { -by, 1, by }), Along(lamp, { 1, 0, 0 }, { 1, -by, by }),  Along(lamp, { -1, 0, 0 }, { 1, -by, by }) };
+    }
+
     ShadowSize SizeOfShadow(const ShadowSpace& space, float radius, float scale, float distance, int32_t least, int32_t most, int32_t fades)
     {
         constexpr uint32_t kLeast = 32, kMost = 1024, kFades = 64, kInside = kShadowPicture - 2 * kShadowEdge;
@@ -173,12 +226,12 @@ namespace Native::Scene
         const uint32_t dots = wanted < from ? from : std::min(wanted, to);
         ShadowSize size;
         size.width = PowerBelow(dots), size.height = PowerBelow(uint32_t(float(dots) / space.ratio));
-        const float strength = wanted > full ? 1 : wanted > smallest ? (float(wanted - smallest) - 1) / (float(full - smallest) - 1) : 0; // 828573D0
-        size.shown = strength > 1.0f / 256;
+        size.strength = wanted > full ? 1 : wanted > smallest ? (float(wanted - smallest) - 1) / (float(full - smallest) - 1) : 0; // 828573D0
+        size.shown = size.strength > 1.0f / 256;
         return size;
     }
 
-    float ShadowBias(const ShadowSize& size) { return 0.012f * 512 / float(std::max(size.width, size.height)); }
+    float ShadowBias(const ShadowSize& size, bool whole) { return 0.012f * 512 / float(std::max(size.width, size.height)) * (whole ? 0.6f : 1); }
 
     Matrix FromDots(const Matrix& lens)
     {

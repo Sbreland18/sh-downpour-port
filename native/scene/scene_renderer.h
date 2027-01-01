@@ -124,6 +124,19 @@ namespace Native::Scene
             std::array<float, 3> fades{};  // towards the lamp's reach: an exponent, then the part of the reach times the second, and the third
             std::vector<const Piece*> of;
         };
+        struct Lamp // one that shines only where its shadows and its pattern let it
+        {
+            ShiningLight light;
+            std::vector<Shadow> shadows;
+            const Material* pattern = nullptr;
+            Vector pattern_size{ 1, 1, 1 };
+            std::vector<const Piece*> lit;
+        };
+        struct Thing // with all that throws its shadow together with it
+        {
+            ScriptObject* component;
+            std::vector<const Piece*> pieces;
+        };
 
         // What a piece is drawn for: itself, with the light that comes with it, or to add one more light to it, or into the picture of its shadow
         struct Added
@@ -131,6 +144,7 @@ namespace Native::Scene
             const std::array<Color, 7>* waves = nullptr;
             const ShiningLight* light = nullptr;
             const Shadow* shadow = nullptr;
+            bool less = false; // the light is weakened by the picture of how much of it arrives
             explicit operator bool() const { return waves || light || shadow; }
         };
 
@@ -145,8 +159,18 @@ namespace Native::Scene
         const Mark* MarkOn(ScriptObject& mark, ScriptObject& surface, const Mesh& mesh, const Lit& light);
         std::vector<Piece> Marks(std::deque<FallingLight>& falling);
         const Loaded* PictureOf(ScriptObject* picture);
+        void PutPictures(const Material::Found& pixels, const Material& material, Shared& shared);
+        std::vector<Thing> Throwers(const std::vector<const Piece*>& pieces);
+        uint8_t ShadowMode(ScriptObject& lamp);
+        ShadowSize SizeFor(ScriptObject& lamp, const ShadowSpace& space, const Vector& middle, float radius, const View& view);
+        std::optional<Shadow> ShadowOf(const Thing& thing, ScriptObject& lamp, const View& view);
         std::vector<Shadow> Shadows(const std::vector<Piece>& solid, const View& view);
-        bool DrawShadows(const std::vector<Shadow>& shadows, const View& view, const Matrix& view_projection);
+        std::vector<Lamp> Lamps(const std::vector<Piece>& solid, const View& view);
+        // `less`: into the picture of how much of a lamp's light arrives, in place of the scene's
+        bool DrawShadows(const std::vector<Shadow>& shadows, const View& view, const Matrix& view_projection, bool less = false);
+        bool MakeBoxOrder();
+        bool DrawPattern(const Lamp& lamp, const View& view);
+        bool DrawLamp(const Lamp& lamp, const View& view, const Matrix& view_projection);
         bool DrawFog(const View& view);
         void Particles_(ScriptObject& effect, const View& view, std::deque<FallingLight>& falling, std::vector<Piece>& solid, std::vector<Piece>& clear);
         bool Piece_(const Piece& piece, const Added& added, const View& view, const Matrix& view_projection);
@@ -182,10 +206,19 @@ namespace Native::Scene
         size_t m_flocks_used = 0;
         std::deque<MeshParticle> m_mesh_particles;
         std::unique_ptr<Rhi::Buffer> m_box_order;
-        ScreenStep m_put_shadow; // its pipeline: where the depth lies within a shadow's box
-        std::unique_ptr<Rhi::Pipeline> m_darken;
+        struct PutShadow
+        {
+            ScreenStep step; // its pipeline: where the depth lies within a shadow's box
+            std::unique_ptr<Rhi::Pipeline> darken;
+        };
+        PutShadow m_put_shadow, m_put_less; // on the scene, and into m_reaching
+        std::unique_ptr<Rhi::Texture> m_reaching; // how much of a lamp's light arrives
+        std::map<const ShaderPair*, std::unique_ptr<Rhi::Pipeline>> m_patterns;
+        std::vector<std::unique_ptr<Rhi::Buffer>> m_pattern_boxes;
+        size_t m_patterns_used = 0;
         const Lit m_unlit;
         Loaded m_white, m_white_cube;
+        uint32_t m_exact = 0; // a sampler: the dots as they are
         Stream m_ones, m_nothing; // for what a mesh does not have
         ScreenSteps m_steps;
         std::string m_error;

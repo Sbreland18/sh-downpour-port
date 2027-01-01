@@ -5162,7 +5162,7 @@ state = "verified"
 files = ["scene/thrown_shadow.cpp"]
 test = "native_effects"
 functions = [
-    "824461F8", "82858070", "82857858", "828574B0", "82851088", "828551A0", "8285A298", "828573D0",
+    "824461F8", "82858070", "82857858", "828574B0", "82851088", "828551A0", "8285A298", "828573D0", "82481B78", "82446F60", "82858B08",
 ]
 
 # Their pictures towards the eye or locked to an axis, and whole meshes. Not yet: beams and trails.

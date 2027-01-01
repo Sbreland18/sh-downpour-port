@@ -11,7 +11,7 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | PhysX (library) | 717 | 4,041 | 1,013 | 0 |
 | Downpour gameplay | 2,273 | 1,551 | 780 | 787 |
 | Actors and gameplay framework | 1,699 | 1,002 | 780 | 301 |
-| Rendering | 1,669 | 1,258 | 679 | 216 |
+| Rendering | 1,669 | 1,258 | 679 | 218 |
 | Level scripting (Kismet, Matinee) | 1,472 | 741 | 468 | 340 |
 | Engine source files | 219 | 1,146 | 426 | 29 |
 | Interface (Scaleform) | 891 | 654 | 386 | 346 |
@@ -26,8 +26,8 @@ which also writes the list of all functions to `build/coverage.csv` (local). Rep
 | Saves | 260 | 193 | 109 | 19 |
 | Editor remains | 243 | 88 | 55 | 17 |
 | Console kernel calls | 282 | 0 | 4 | 0 |
-| Unplaced | 0 | 30,487 | 8,080 | 645 |
-| **All** | **18,443** | **47,650** | **16,576** | **5,433** |
+| Unplaced | 0 | 30,487 | 8,080 | 646 |
+| **All** | **18,443** | **47,650** | **16,576** | **5,436** |
 <!-- /map -->
 
 "By evidence" comes from the executable itself: the engine's tables of script function names, class registrations with their
@@ -280,7 +280,7 @@ Nothing native is used by the running game yet, so every subsystem still depends
 
 ## Scale
 
-5,433 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
+5,436 of 66,093 functions are done. The phase asks for the whole game, including Unreal Engine 3's script machine and renderer, PhysX and
 Scaleform. PhysX and Scaleform are third-party libraries whose sources are not available to this project. PhysX is replaced by Jolt
 Physics 5.7.0 (MIT), which Spencer approved. Scaleform is replaced by a player of the port's own (`native/flash`), written from Adobe's published
 file format; it is not counted in the number above, because it does not follow the original function by function. It reads and runs the films and makes
