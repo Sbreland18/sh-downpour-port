@@ -119,6 +119,7 @@ namespace Native::Scene
         material.through = Field<bool>(m, *material.base, u"bDisableDepthTest");
         material.in_fog = Field<bool>(m, *material.base, u"bAllowFog") && !Field<bool>(m, *material.base, u"bUsedWithDecals"); // 824282D8
         material.bends = Field<bool>(m, *material.base, u"bUsesDistortion") && !Field<bool>(m, *material.base, u"bUseOneLayerDistortion"); // 82428640
+        material.of_haze = Field<bool>(m, *material.base, u"bUsedWithFogVolumes"); // 82428358
         material.keeps_alpha = Field<bool>(m, *material.base, u"bOverwriteDestTargetAlpha");
         material.darkens = Field<bool>(m, *material.base, u"bUsesPartialPostProcess"); // 82428670
         material.covers = blend > Material::Masked && blend != Material::Soft && Field<bool>(m, *material.base, u"bUseOneLayerDistortion"); // 82428308

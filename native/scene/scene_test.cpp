@@ -65,7 +65,7 @@ namespace
             words.Structure("TextureParameterValue", "name: ParameterName one: ParameterValue");
             words.Structure("Plane", "real: W X Y Z"), words.Structure("Matrix", "Plane: XPlane YPlane ZPlane WPlane");
             t.Class("Object", 0, words("one: Outer"), root);
-            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: TwoSided TwoSidedSeparatePass bIsMasked bCastLitTranslucencyShadowAsMasked bDisableDepthTest bAllowFog bUsedWithDecals bUsesDistortion bUseOneLayerDistortion bUsesPartialPostProcess bOverwriteDestTargetAlpha things: Expressions"));
+            const int32_t surface = t.Class("Material", root, words("byte: BlendMode LightingModel flag: bUsedWithFogVolumes TwoSided TwoSidedSeparatePass bIsMasked bCastLitTranslucencyShadowAsMasked bDisableDepthTest bAllowFog bUsedWithDecals bUsesDistortion bUseOneLayerDistortion bUsesPartialPostProcess bOverwriteDestTargetAlpha things: Expressions"));
             t.Class("MaterialExpressionVectorParameter", root, words("name: ParameterName LinearColor: DefaultValue")), t.Class("MaterialExpressionScalarParameter", root, words("name: ParameterName real: DefaultValue"));
             t.Class("MaterialExpressionTextureSampleParameter", root, words("name: ParameterName one: Texture"));
             t.Class("TerrainMaterial", root, words("one: Material"));

@@ -5,6 +5,8 @@
 #include "components.h"
 #include "drawn_beams.h"
 #include "drawn_flares.h"
+#include "haze.h"
+#include "mirrors.h"
 #include "drawn_particles.h"
 #include "effect_words.h"
 #include "particles.h"
@@ -113,6 +115,14 @@ namespace
                                      "RawVector: Color RawFloat: Alpha RawVector: Offset DistMap_Scale DistMap_Color RawFloat: DistMap_Alpha");
         cls("LensFlare", root, "FlarePart: SourceElement byte: SourceDPG ReflectionsDPG list-FlarePart: Reflections RawFloat: ScreenPercentageMap");
         cls("LensFlareComponent", shape, "one: Template flag: bIsActive real: OuterCone InnerCone ConeFudgeFactor Radius Linear: SourceColor list-FlareNumbers: Materials");
+
+        // Fog that fills a shape
+        words.Structure("Flat", "real: X Y Z W");
+        cls("SceneCaptureReflectComponent", component, "one: Owner byte: ViewMode real: FrameRate MaxUpdateDist flag: bEnableFog bEnablePostProcess bSkipUpdateIfOwnerOccluded");
+        cls("SceneCapture2DComponent", component, "Matrix: ViewMatrix ProjMatrix"), cls("Mirror", actor, "real: LastRenderTime");
+        const int32_t haze = cls("FogVolumeDensityComponent", component, "real: StartDistance");
+        cls("FogVolumeConstantDensityComponent", haze, "real: Density"), cls("FogVolumeLinearHalfspaceDensityComponent", haze, "real: PlaneDistanceFactor Flat: HalfspacePlane");
+        cls("FogVolumeSphericalDensityComponent", haze, "real: MaxDensity Vector: SphereCenter real: SphereRadius"), cls("FogVolumeConeDensityComponent", haze, "");
 
         // Effects
         const std::string from = "name: ParameterName", number = from + " real: Value", three = from + " Vector: Value", colour = from + " Colour: Value", one = from + " one: Value", yes = "flag: ReturnValue";
@@ -2432,6 +2442,97 @@ namespace
         Expect(heard.values[0] == Color{ 0, 0, -1, 0 } && heard.values[1] == Color{ 0, -1, 0, 0 } && heard.values[5][0] == 100, "how the squares stand");
     }
 
+    // Fog that fills a shape, as its shaders hear of it from an eye at 10, 20, 30
+    void Hazes(Stage& s)
+    {
+        using namespace Scene;
+        ScriptObject &shape = s.component(u"PrimitiveComponent"), &even = s.make(u"FogVolumeConstantDensityComponent"), &under = s.make(u"FogVolumeLinearHalfspaceDensityComponent"),
+                     &ball = s.make(u"FogVolumeSphericalDensityComponent");
+        const auto seen = [&](ScriptObject* fog) {
+            s.in(shape, u"FogVolumeComponent") = fog;
+            return HazeOf(s.machine, shape, { 10, 20, 30 });
+        };
+        Expect(!seen(nullptr) && !seen(&even), "a shape without fog, and fog that is not dense at all");
+        s.real(even, u"Density") = 0.5f, s.real(even, u"StartDistance") = 7;
+        const auto first = seen(&even);
+        Expect(first && first->first == Color{ 0.5f, 0, 0, 0 } && first->second == Color{} && first->most == 500000 && first->start == 7 && first->Policy() == "FConstantDensityPolicy", "as dense everywhere");
+        s.real(under, u"PlaneDistanceFactor") = 2;
+        const Members plane = Inside(s.machine, under, u"HalfspacePlane");
+        plane.Get<float>(u"Z") = 1, plane.Get<float>(u"W") = 100;
+        const auto second = seen(&under);
+        Expect(second && second->second == Color{ 0, 0, 1, 130 } && second->most == 200000 && second->Policy() == "FLinearHalfspaceDensityPolicy", "denser under a plane");
+        s.real(ball, u"MaxDensity") = 1, s.at(ball, u"SphereCenter") = { 110, 20, 0 }, s.real(ball, u"SphereRadius") = 9;
+        const auto third = seen(&ball);
+        Expect(third && third->second == Color{ 100, 0, -30, 9 } && third->most == 250000 && third->Policy() == "FSphereDensityPolicy", "in a ball");
+        bool refused = false;
+        try
+        {
+            seen(&s.make(u"FogVolumeConeDensityComponent"));
+        }
+        catch (const NotWritten&)
+        {
+            refused = true;
+        }
+        Expect(refused, "no level has it in a cone");
+        if (!third)
+            return;
+        CompiledShader shader;
+        shader.places = { { "FirstDensityFunctionParameters", { 0, 16, 0 } }, { "SecondDensityFunctionParameters", { 16, 16, 0 } }, { "InvMaxIntegral", { 32, 4, 0 } }, { "ScreenToWorld", { 48, 64, 0 } }, { "MaxIntegral", { 112, 4, 0 } } };
+        Constants heard;
+        third->Fill(shader, heard, Matrix::FromRotationAndOrigin({}, { 1, 2, 3 }));
+        Expect(heard.values[0][0] == 1 && heard.values[1] == Color{ 100, 0, -30, 9 } && heard.values[2][0] == 1 / 250000.0f && heard.values[6] == Color{ 1, 2, 3, 1 } && heard.values[7][0] == 250000, "what its shaders hear");
+    }
+
+    void Mirrors(Stage& s)
+    {
+        using namespace Scene;
+        const auto near_to = [](const Vector& a, const Vector& b) { return std::fabs(a.x - b.x) + std::fabs(a.y - b.y) + std::fabs(a.z - b.z) < 0.01f; };
+        ScriptObject &mirror = s.make(u"SceneCaptureReflectComponent"), &wall = s.actor(u"Mirror", { 100, 0, 0 });
+        Expect(FlatOf(s.machine, mirror) == Color{ 0, 0, 1, 0 }, "the glass of a mirror that is nobody's lies flat");
+        s.in(mirror, u"Owner") = &wall, Field<Rotator>(s.machine, wall, u"Rotation") = { 0, 32768, 0 };
+        const Color flat = FlatOf(s.machine, mirror);
+        Expect(std::fabs(flat[0] + 1) < 1e-6f && std::fabs(flat[3] + 100) < 1e-4f, "its glass looks where it looks");
+
+        // An eye before it that looks along x, and sees as far aside as ahead
+        Seeing eye;
+        eye.eye = { 40, 10, 5 };
+        eye.axes.m = { { { 0, 0, 1, 0 }, { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 0, 1 } } };
+        eye.lens.m = { { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 0.999f, 1 }, { 0, 0, -9.99f, 0 } } };
+        const Seeing other = InMirror(eye, flat);
+        Expect(near_to(other.eye, { 160, 10, 5 }) && other.turned && InMirror(other, flat).turned == false && near_to(InMirror(other, flat).eye, eye.eye), "behind the glass, as far as before it");
+        const auto seen = [&](const Vector& at) { // where it is on the screen, and how deep
+            const Matrix there = Matrix::FromRotationAndOrigin({}, at) * other.FromWorld() * other.lens;
+            return Vector{ there.m[3][0] / there.m[3][3], there.m[3][1] / there.m[3][3], there.m[3][2] / there.m[3][3] };
+        };
+        const Matrix straight = Matrix::FromRotationAndOrigin({}, { 100, 30, 15 }) * eye.FromWorld() * eye.lens;
+        const Vector glass = seen({ 100, 30, 15 });
+        Expect(std::fabs(glass.x - straight.m[3][0] / straight.m[3][3]) < 1e-4f && std::fabs(glass.y - straight.m[3][1] / straight.m[3][3]) < 1e-4f && std::fabs(glass.z) < 1e-4f, "what is on the glass is where one sees it, and is nearest");
+        Expect(seen({ 50, 20, 9 }).z > 0 && seen({ 130, 20, 9 }).z < 0, "what is behind the glass is not in it");
+
+        // When
+        s.real(mirror, u"FrameRate") = 30;
+        Expect(!IsDue(s.machine, mirror, 1, 1.01f, eye.eye) && IsDue(s.machine, mirror, 1, 1.05f, eye.eye) && !IsDue(s.machine, mirror, 5, 1, eye.eye), "31 times a second");
+        s.real(mirror, u"MaxUpdateDist") = 50;
+        Expect(!IsDue(s.machine, mirror, 1, 2, eye.eye), "nobody is near");
+        s.real(mirror, u"MaxUpdateDist") = 70;
+        Expect(IsDue(s.machine, mirror, 1, 2, eye.eye), "somebody is near");
+        s.yes(mirror, u"bSkipUpdateIfOwnerOccluded") = true, s.real(wall, u"LastRenderTime") = 0.5f;
+        Expect(!IsDue(s.machine, mirror, 1, 2, eye.eye), "nobody has seen it for long");
+        s.yes(mirror, u"bSkipUpdateIfOwnerOccluded") = false, s.real(mirror, u"FrameRate") = -1;
+        Expect(IsDue(s.machine, mirror, 0, 2, eye.eye) && !IsDue(s.machine, mirror, 1, 2, eye.eye), "only once");
+
+        // What
+        const auto shows = [&](uint8_t mode) { return s.byte(mirror, u"ViewMode") = mode, ShownIn(s.machine, mirror); };
+        Expect(shows(0).lights && shows(0).shadows && !shows(0).fog && !shows(0).effects && !shows(1).lights && shows(2).lights && !shows(2).shadows && !shows(3).lights, "as its kind of view says");
+        s.yes(mirror, u"bEnableFog") = s.yes(mirror, u"bEnablePostProcess") = true;
+        Expect(shows(2).fog && shows(2).effects && !shows(3).effects, "fog and effects when it wants them");
+
+        ScriptObject& camera = s.make(u"SceneCapture2DComponent");
+        Field<Matrix>(s.machine, camera, u"ViewMatrix") = eye.FromWorld(), Field<Matrix>(s.machine, camera, u"ProjMatrix") = eye.lens;
+        const Seeing through = ThroughCamera(s.machine, camera);
+        Expect(near_to(through.eye, eye.eye) && through.axes.m == eye.axes.m && through.lens.m == eye.lens.m && !through.turned, "what a camera in the level sees");
+    }
+
     // Beams: lines from one place to another
     void Beams(Stage& s)
     {
@@ -2710,6 +2811,61 @@ namespace
             Expect(Near(e.trail.now.place, { 0, 0, 0 }) && Same(e.trail.now.strength, 25), "without a particle it is where the emitter is");
             all.clear(), tick(e, 0.025f);
             Expect(!e.trail.source_emitter && Near(e.trail.now.up, { 0, 0, 1 }), "without the emitter where the effect is");
+            // Any particle, and the same one until it is gone
+            all.push_back(std::make_unique<Emitter>(s.begun(named, effect)));
+            Emitter& another = *all.back();
+            s.byte(*p.source, u"SelectionMethod") = 0, another.particles.assign(3, dot);
+            for (size_t i = 0; i < 3; i++)
+                another.particles[i].place.x = float(i) * 100;
+            std::set<int> chosen;
+            for (int i = 0; i < 40; i++)
+            {
+                Emitter one = s.begun(*p.rules, effect);
+                tick(one, 0.025f);
+                const float x = one.trail.now.place.x;
+                tick(one, 0.025f);
+                chosen.insert(one.trail.now.place.x == x ? int(x) : -1);
+            }
+            Expect(chosen == std::set<int>{ 0, 100, 200 }, "or any particle draws it");
+            all.clear();
+        }
+        {
+            // From beside the effect, which is turned by a quarter
+            const Parts p = ribbon(40, 100, true);
+            s.whole(*p.source, u"SourceOffsetCount") = 1, s.put(*p.source, u"SourceOffsetDefaults", Vector{ 5, 0, 1 });
+            go(10);
+            Emitter e = s.begun(*p.rules, effect);
+            tick(e, 0.025f);
+            Expect(Near(e.trail.now.place, { 10, 5, 1 }), "it can begin beside the effect");
+            s.yes(s.needs(*p.rules), u"bUseLocalSpace") = true, tick(e, 0.025f);
+            Expect(Near(e.trail.now.place, { 15, 0, 1 }), "not turned when it counts in its own space");
+            Expect(e.bounds.any && e.bounds.high.y > e.bounds.low.y, "and its space is the world's all the same");
+        }
+        {
+            const auto up = [&](uint8_t axis) {
+                const Parts p = ribbon(40, 100, true);
+                s.byte(*p.type, u"RenderAxis") = axis;
+                place = Matrix::FromRotationAndOrigin({ 0, 0, 16384 }, {});
+                Emitter e = s.begun(*p.rules, effect);
+                tick(e, 0.025f);
+                return e.particles.at(0).trail->up;
+            };
+            Expect(Near(up(1), { 0, 1, 0 }) || Near(up(1), { 0, -1, 0 }), "a ribbon that stands as its effect does");
+            Expect(Near(up(2), { 0, 0, 1 }) && Near(up(0), {}), "as the world does, or towards the eye");
+            go(0);
+        }
+        {
+            const Parts p = ribbon(40, 100, true);
+            Emitter e = s.begun(*p.rules, effect);
+            for (int i = 0; i < 3; i++)
+                go(float(i) * 10), tick(e, 0.025f);
+            Emitter copy = e;
+            copy.particles[1].trail->between = true, go(30), tick(copy, 0.025f);
+            Expect(copy.particles.size() == 4 && Same(copy.particles[2].trail->slope.x / e.particles[2].trail->slope.x, 1, 0.5f), "a point between two others has no part in their slopes");
+            copy = e, copy.particles[2].trail->next = 77;
+            Expect(s.wrong([&] { tick(copy, 0.025f); }), "a point that is not there is an error");
+            s.put(*p.detail, u"Modules", s.rule(u"SpawnPerUnit"));
+            Expect(s.refused([&] { Emitter other = s.begun(*p.rules, effect); }), "points at even distances are not written");
         }
         {
             // Behind an actor that a script names
@@ -2893,7 +3049,7 @@ int main()
             return 1;
         }
     }
-    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "flares", Flares }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
+    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "flares", Flares }, { "hazes", Hazes }, { "mirrors", Mirrors }, { "beams", Beams }, { "trails", Trails }, { "strips", AsStrips } })
     {
         std::printf("-- %s\n", name);
         try

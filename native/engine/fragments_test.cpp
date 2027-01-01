@@ -265,6 +265,140 @@ namespace
             Whole(*stock, u"FSMPartPoolSize") = 0, Expect(!take(nullptr), "none at all without a stock"), Whole(*stock, u"FSMPartPoolSize") = kStock;
         }
 
+        // What scripts ask
+        template <typename T> static constexpr bool kList = false;
+        template <typename T> static constexpr bool kList<std::vector<T>> = true;
+        template <typename T> static std::vector<T> AllOf(const ScriptArray& a) { return { reinterpret_cast<const T*>(a.data), reinterpret_cast<const T*>(a.data) + a.count }; }
+        template <typename T> void Give(const ObjectVariable& v, std::byte* to, const T& value)
+        {
+            if constexpr (kList<T>)
+            {
+                ScriptArray& list = *reinterpret_cast<ScriptArray*>(to);
+                ResizeArray(*v.element, list, int32_t(value.size()));
+                std::ranges::copy(value, reinterpret_cast<typename T::value_type*>(list.data));
+            }
+            else
+                *reinterpret_cast<T*>(to) = value;
+        }
+        // `read` gets the answer, or the first parameter when there is none
+        template <typename R, typename... T> void Call(ScriptObject& o, const char16_t* name, const R& read, const T&... values)
+        {
+            const ScriptFunction& f = *machine.FindFunction(o, Name(name));
+            std::array<std::byte, 64> answer{};
+            const auto fill = [&](std::byte* block) {
+                size_t i = 0;
+                ((Give(*f.parameters[i], block + f.parameters[i]->offset, values), i++), ...);
+            };
+            machine.Event(o, f, fill, [&](const std::byte* block) { if (!f.result) read(block + f.parameters[0]->offset); }, f.result ? answer.data() : nullptr);
+            if (!f.result)
+                return;
+            read(static_cast<const std::byte*>(answer.data()));
+            if (f.result->type == VariableType::Array)
+                ResizeArray(*f.result->element, *reinterpret_cast<ScriptArray*>(answer.data()), 0);
+        }
+        template <typename R, typename... T> R Asked(ScriptObject& o, const char16_t* name, const T&... values)
+        {
+            R r{};
+            Call(o, name, [&](const std::byte* at) {
+                if constexpr (kList<R>)
+                    r = AllOf<typename R::value_type>(*reinterpret_cast<const ScriptArray*>(at));
+                else
+                    r = *reinterpret_cast<const R*>(at);
+            }, values...);
+            return r;
+        }
+        using Numbers = std::vector<int32_t>;
+        using Bytes = std::vector<uint8_t>;
+        std::vector<std::pair<Numbers, bool>> Groups(ScriptObject& c, const Numbers& without, float least)
+        {
+            std::vector<std::pair<Numbers, bool>> r;
+            const ObjectVariable& element = *machine.FindFunction(c, Name(u"GetFragmentGroups"))->result->element;
+            Call(c, u"GetFragmentGroups", [&](const std::byte* at) {
+                const ScriptArray& all = *reinterpret_cast<const ScriptArray*>(at);
+                for (int32_t i = 0; i < all.count; i++)
+                {
+                    const Members one(machine, *element.structure, all.data + size_t(i) * element.element_size);
+                    r.emplace_back(AllOf<int32_t>(one.Get<ScriptArray>(u"FragmentIndices")), one.Get<bool>(u"bGroupIsRooted"));
+                }
+            }, without, least);
+            return r;
+        }
+        void Questions()
+        {
+            Plank plank = Made({ 9000, 0, 500 });
+            ScriptObject& c = plank.seen;
+            const auto yes_to = [&](const char16_t* name, int32_t piece) { return Asked<bool>(c, name, piece); };
+            Expect(Asked<int32_t>(c, u"GetNumFragments") == 4 && Asked<int32_t>(c, u"GetNumVisibleFragments") == 4 && Asked<Bytes>(c, u"GetVisibleFragments") == Bytes{ 1, 1, 1, 1 }, "how many pieces there are");
+            Expect(yes_to(u"IsFragmentVisible", 2) && !yes_to(u"IsFragmentVisible", 4) && !yes_to(u"IsFragmentVisible", -1), "which are there");
+            Expect(yes_to(u"IsFragmentDestroyable", 1) && !yes_to(u"IsFragmentDestroyable", 0) && yes_to(u"IsRootFragment", 0) && !yes_to(u"IsRootFragment", 1) && !yes_to(u"IsRootFragment", 9), "which hold it, and which can go");
+            state.meshes[&plank.mesh].pieces[3].never_flies = true;
+            Expect(yes_to(u"IsNoPhysFragment", 3) && !yes_to(u"IsNoPhysFragment", 2) && Asked<int32_t>(c, u"GetCoreFragmentIndex") == -1, "which never flies, and that none always stays");
+            bool box = false;
+            const auto& kind = *machine.FindFunction(c, Name(u"GetFragmentBox"))->result->structure;
+            Call(c, u"GetFragmentBox", [&](const std::byte* at) {
+                const Members b(machine, kind, const_cast<std::byte*>(at));
+                box = Is(b.Get<Vector>(u"Min"), { 9020, -10, 490 }) && Is(b.Get<Vector>(u"Max"), { 9040, 10, 510 }) && b.Get<uint8_t>(u"IsValid") == 1;
+            }, 1);
+            Expect(box, "where one is");
+            Expect(Is(Asked<Vector>(c, u"GetFragmentAverageExteriorNormal", 1), { 0, 0, 1 }) && Is(Asked<Vector>(c, u"GetFragmentAverageExteriorNormal", 8), {}), "and the way out of it");
+            Real(c, u"LocalToWorldDeterminant") = -1;
+            Expect(Is(Asked<Vector>(c, u"GetFragmentAverageExteriorNormal", 1), { 0, 0, -1 }), "or into it, for a mesh that is mirrored"), Real(c, u"LocalToWorldDeterminant") = 1;
+            using Set = std::vector<std::pair<Numbers, bool>>;
+            Expect(Groups(c, {}, 20) == Set{ { { 0, 1, 2, 3 }, true } } && Groups(c, { 1, 77 }, 20) == Set{ { { 0 }, true }, { { 2, 3 }, false } }, "which hold on to each other");
+            Expect(Groups(c, {}, 401).size() == 4, "none that touch too little");
+
+            machine.Event(c, *machine.FindFunction(c, Name(u"SetVisibleFragments")), [&](std::byte* block) { Give(*machine.FindFunction(c, Name(u"SetVisibleFragments"))->parameters[0], block, Bytes{ 1, 0, 0, 1 }); });
+            Expect(There(c) == std::vector<int>{ 1, 0, 0, 1 } && Asked<int32_t>(c, u"GetNumVisibleFragments") == 2, "a script can take some away");
+            Numbers holes = Asked<Numbers>(c, u"GetBoundaryHiddenFragments", Numbers{});
+            std::ranges::sort(holes);
+            Expect(holes == Numbers{ 1, 2 } && Asked<Numbers>(c, u"GetBoundaryHiddenFragments", Numbers{ 1, 50 }) == Numbers{ 2 }, "the holes beside others");
+
+            // Held by an edge
+            Yes(c, u"bTopFragmentsRootNonDestroyable") = true, Real(c, u"FragmentBoundsMaxZ") = 512, Real(c, u"FragmentBoundsMinZ") = 400, Real(c, u"TopBottomFragmentDistThreshold") = 3;
+            Expect(yes_to(u"IsRootFragment", 2) && !yes_to(u"IsFragmentDestroyable", 2), "those at the upper edge can hold all others");
+            Real(c, u"FragmentBoundsMaxZ") = 514;
+            Expect(!yes_to(u"IsRootFragment", 2) && yes_to(u"IsFragmentDestroyable", 0), "not those below it");
+            Yes(c, u"bTopFragmentsRootNonDestroyable") = false, Yes(c, u"bBottomFragmentsRootNonDestroyable") = true;
+            Expect(!yes_to(u"IsRootFragment", 2), "nor those above the lower one"), Real(c, u"FragmentBoundsMinZ") = 488;
+            Expect(yes_to(u"IsRootFragment", 2), "which can hold as well"), Yes(plank.actor, u"bMovable") = true;
+            Expect(!yes_to(u"IsRootFragment", 2), "but nothing holds what can move"), Yes(plank.actor, u"bMovable") = Yes(c, u"bBottomFragmentsRootNonDestroyable") = false;
+
+            // What a script breaks off
+            Plank other = Made({ 10000, 0, 500 });
+            const auto loose = [&](bool fly) { return Asked<Bytes>(other.actor, u"BreakOffIsolatedIslands", Bytes{ 1, 1, 0, 1 }, Numbers{ 2 }, Vector{ 0, 1, 0 }, std::vector<ScriptObject*>{}, fly); };
+            Expect(loose(false) == Bytes{ 1, 1, 0, 0 } && Flying().empty(), "what nothing holds goes");
+            Expect(loose(true) == Bytes{ 1, 1, 0, 0 } && Flying().size() == 1 && Is(Solid().VelocityOf(Body(*Flying()[0])), { 0, 150, 0 }), "or flies");
+            AllBack();
+            ScriptObject* const part = Asked<ScriptObject*>(other.actor, u"SpawnPart", 1, Vector{ 7, 0, 0 }, Vector{ 0, 0, 2 }, 1.0f, false);
+            Expect(part && There(ShapeOfPart(*part)) == std::vector<int>{ 0, 1, 0, 0 } && Is(Solid().VelocityOf(Body(*part)), { 7, 0, 0 }) && Is(Solid().SpinOf(Body(*part)), { 0, 0, 2 }), "one piece");
+            const auto before = Body(*part);
+            machine.Tell(ShapeOfPart(*part), u"RecreatePhysState");
+            Expect(Body(*part) && Body(*part) != before && Is(Solid().SpinOf(Body(*part)), { 0, 0, 2 }) && !Solid().IsStill(Body(*part)), "a new body turns as the old one did");
+            ScriptObject* const both = Asked<ScriptObject*>(other.actor, u"SpawnPartMulti", Numbers{ 2, 3 }, Vector{}, Vector{}, 1.0f, false);
+            Expect(both && There(ShapeOfPart(*both)) == std::vector<int>{ 0, 0, 1, 1 }, "or two as one");
+            machine.Tell(ShapeOfPart(*part), u"DisableRBCollisionWithSMC", In(*both, u"FracturedStaticMeshComponent"), true);
+            machine.Tell(*part, u"ResetVisibility");
+            Expect(There(ShapeOfPart(*part)) == std::vector<int>{ 0, 1, 0, 0 }, "a piece stays the piece that it is");
+            machine.Tell(*part, u"RecyclePart", true);
+            Expect(Yes(*part, u"bHasBeenRecycled") && Flying().size() == 1, "and goes back when it is asked to"), AllBack();
+
+            ScriptObject &mark = Make(u"Engine.DecalComponent"), &stays = Make(u"Engine.DecalComponent");
+            Whole(mark, u"FracturedStaticMeshComponentIndex") = 2, In(mark, u"ObjectArchetype") = &Default(u"Engine.DecalComponent"), Yes(mark, u"bHasBeenAttached") = Yes(stays, u"bHasBeenAttached") = true;
+            Put(other.actor, u"Components", { &mark, &stays }), machine.Tell(other.actor, u"RemoveDecals", 2);
+            Expect(!Yes(mark, u"bHasBeenAttached") && Yes(stays, u"bHasBeenAttached"), "the marks on a piece go with it");
+
+            // Rules
+            Yes(*info, u"bLimitDamageChunkSize") = true, Real(*info, u"MaxDamageChunkSize") = 12;
+            const auto& rules = *machine.FindFunction(*info, Name(u"GetWorldFractureSettings"))->result->structure;
+            bool right = false;
+            Call(*info, u"GetWorldFractureSettings", [&](const std::byte* at) {
+                const Members r(machine, rules, const_cast<std::byte*>(at));
+                right = r.Get<bool>(u"bLimitDamageChunkSize") && !r.Get<bool>(u"bLimitExplosionChunkSize") && r.Get<float>(u"MaxDamageChunkSize") == 12 && r.Get<float>(u"FractureExplosionVelScale") == 1 && r.Get<int32_t>(u"MaxNumFacturedChunksToSpawnInAFrame") == 100;
+            });
+            Expect(right && Asked<float>(*stock, u"GetNumFSMPartsScale") == 1, "what the world has set");
+            Yes(*info, u"bLimitDamageChunkSize") = false;
+        }
+
         void Refusals()
         {
             Plank plank = Made({ 8000, 0, 500 }, 1); // with a piece that always stays
@@ -283,7 +417,32 @@ namespace
 
 int main()
 {
+    more_structures = { "struct FragmentGroup | whole*: FragmentIndices flag: bGroupIsRooted",
+                        "struct WorldFractureSettings | real: ChanceOfPhysicsChunkOverride flag: bEnableChanceOfPhysicsChunkOverride bLimitExplosionChunkSize real: MaxExplosionChunkSize flag: bLimitDamageChunkSize real: MaxDamageChunkSize "
+                        "whole: MaxNumFacturedChunksToSpawnInAFrame real: FractureExplosionVelScale" };
     more_tasks = {
+        { "FracturedBaseComponent", "GetNumFragments", "whole: Result" },
+        { "FracturedBaseComponent", "GetNumVisibleFragments", "whole: Result" },
+        { "FracturedBaseComponent", "GetVisibleFragments", "byte*: Result" },
+        { "FracturedBaseComponent", "IsFragmentVisible", "whole: Piece flag: Result" },
+        { "FracturedStaticMeshComponent", "SetVisibleFragments", "byte*: There" },
+        { "FracturedStaticMeshComponent", "IsFragmentDestroyable", "whole: Piece flag: Result" },
+        { "FracturedStaticMeshComponent", "IsRootFragment", "whole: Piece flag: Result" },
+        { "FracturedStaticMeshComponent", "IsNoPhysFragment", "whole: Piece flag: Result" },
+        { "FracturedStaticMeshComponent", "GetFragmentBox", "whole: Piece Box!: Result" },
+        { "FracturedStaticMeshComponent", "GetFragmentAverageExteriorNormal", "whole: Piece Vector!: Result" },
+        { "FracturedStaticMeshComponent", "GetCoreFragmentIndex", "whole: Result" },
+        { "FracturedStaticMeshComponent", "GetFragmentGroups", "whole*: Without real: Least FragmentGroup!*: Result" },
+        { "FracturedStaticMeshComponent", "GetBoundaryHiddenFragments", "whole*: Also whole*: Result" },
+        { "FracturedStaticMeshComponent", "RecreatePhysState", "" },
+        { "StaticMeshComponent", "DisableRBCollisionWithSMC", "one: Other flag: Off" },
+        { "FracturedStaticMeshActor", "BreakOffIsolatedIslands", "byte*: There whole*: Gone Vector!: Way one*: Parts flag: Fly", false },
+        { "FracturedStaticMeshActor", "SpawnPart", "whole: Piece Vector!: Speed Spin real: Size flag: Blast one: Result" },
+        { "FracturedStaticMeshActor", "SpawnPartMulti", "whole*: Pieces Vector!: Speed Spin real: Size flag: Blast one: Result" },
+        { "FracturedStaticMeshActor", "RemoveDecals", "whole: Piece" },
+        { "FracturedStaticMeshPart", "RecyclePart", "flag: ToStock" },
+        { "FractureManager", "GetNumFSMPartsScale", "real: Result" },
+        { "WorldInfo", "GetWorldFractureSettings", "WorldFractureSettings!: Result" },
         { "Actor", "UnTouch", "one: Who", false, false },
         { "Actor", "Touch", "one: Who What Vector!: Place Out", false, false },
         { "Actor", "CollisionChanged", "", false, false },
@@ -316,7 +475,7 @@ int main()
         Test t;
         try
         {
-            t.Blast(), t.Few(), t.Loose(), t.Turns(), t.Stock(), t.Refusals();
+            t.Blast(), t.Few(), t.Loose(), t.Turns(), t.Stock(), t.Questions(), t.Refusals();
         }
         catch (const std::exception& e)
         {
