@@ -1065,6 +1065,32 @@ namespace Native
         effect(u"GetLODLevel", [](EngineState&, NativeCall& call) { call.Return(Field<int32_t>(call.machine, *call.self, u"LODLevel")); });                         // 82561758
         effect(u"GetEditorLODLevel", [](EngineState&, NativeCall& call) { call.Return(Field<int32_t>(call.machine, *call.self, u"EditorLODLevel")); });             // 82561770
 
+        for (const char16_t* name : { u"SetBeamType", u"SetBeamTessellationFactor", u"SetBeamDistance" }) // 82560D38, 82560DE8, 82560F50
+            effect(name, [](EngineState&, NativeCall&) {}); // VERIFIED_NOOP: each emitter does nothing with it (82A0BD40)
+        effect(u"SetBeamEndPoint", [](EngineState& s, NativeCall& call) { // 82560EA0, 82865930
+            if (Emitter* e = One(s, *call.self, call.Get<int32_t>(0)); e && e->beams.type)
+            {
+                if (e->beams.targets.empty())
+                    e->beams.targets.resize(1);
+                e->beams.targets[0] = call.Get<Vector>(1);
+            }
+        });
+        const auto beam = [&](const char16_t* name, auto EmitterBeams::* list) { // one value for one beam of an emitter
+            machine.Register(std::u16string(u"Engine.ParticleSystemComponent.") + name, [&state, list](NativeCall& call) {
+                Emitter* const e = One(state, *call.self, call.Get<int32_t>(0));
+                const int32_t i = call.Get<int32_t>(2);
+                if (!e || !e->beams.type || i < 0)
+                    return;
+                auto& all = e->beams.*list;
+                if (size_t(i) >= all.size())
+                    all.resize(size_t(i) + 1);
+                all[size_t(i)] = call.Get<std::remove_reference_t<decltype(all[0])>>(1);
+            });
+        };
+        beam(u"SetBeamSourcePoint", &EmitterBeams::sources), beam(u"SetBeamSourceTangent", &EmitterBeams::source_ways);         // 82561008, 825610F0
+        beam(u"SetBeamSourceStrength", &EmitterBeams::source_strengths), beam(u"SetBeamTargetPoint", &EmitterBeams::targets);   // 825611D8, 825612C8
+        beam(u"SetBeamTargetTangent", &EmitterBeams::target_ways), beam(u"SetBeamTargetStrength", &EmitterBeams::target_strengths); // 825613B0, 82561498
+
         using Kind = EffectParameter::Kind;
         effect(u"SetFloatParameter", [](EngineState&, NativeCall& call) { SetEffectNumber(call.machine, *call.self, call.Get<ScriptName>(0), call.Get<float>(1)); });             // 82561788
         effect(u"SetVectorParameter", [](EngineState&, NativeCall& call) { Tell(call.machine, *call.self, call.Get<ScriptName>(0), Kind::Vector, u"Vector", call.Get<Vector>(1)); });           // 82561838

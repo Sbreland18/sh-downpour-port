@@ -14,7 +14,7 @@ namespace Native
         Acceleration, AccelerationOverLifetime, AttractorPoint, Colour, ColourByParameter, ColourOverLife, ColourScaleOverLife, KillBox, Lifetime, Location,
         LocationEmitter, Sphere, Cylinder, MeshMaterial, MeshRotation, MeshRotationRate, MeshRotationRateMultiplyLife, Orbit, AxisLock, ParameterDynamic,
         Rotation, RotationRate, Size, SizeMultiplyLife, SizeScaleByTime, SubUV, SubUVMovie, TypeDataMesh, Velocity, VelocityInheritParent, VelocityOverLifetime,
-        Required, Spawn
+        Required, Spawn, TypeDataBeam, BeamSource, BeamTarget, BeamNoise, BeamModifier
     };
 
     namespace
@@ -30,7 +30,9 @@ namespace Native
                 u"Engine.ParticleModuleRotation", u"Engine.ParticleModuleRotationRate", u"Engine.ParticleModuleSize", u"Engine.ParticleModuleSizeMultiplyLife",
                 u"Engine.ParticleModuleSizeScaleByTime", u"Engine.ParticleModuleSubUV", u"Engine.ParticleModuleSubUVMovie", u"Engine.ParticleModuleTypeDataMesh",
                 u"Engine.ParticleModuleVelocity", u"Engine.ParticleModuleVelocityInheritParent", u"Engine.ParticleModuleVelocityOverLifetime",
-                u"Engine.ParticleModuleRequired", u"Engine.ParticleModuleSpawn" }));
+                u"Engine.ParticleModuleRequired", u"Engine.ParticleModuleSpawn",
+                u"Engine.ParticleModuleTypeDataBeam2", u"Engine.ParticleModuleBeamSource", u"Engine.ParticleModuleBeamTarget", u"Engine.ParticleModuleBeamNoise",
+                u"Engine.ParticleModuleBeamModifier" }));
         }
 
         constexpr double kTurn = 6.28318530717958647693; // 2 pi

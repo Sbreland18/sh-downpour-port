@@ -1,5 +1,48 @@
         // Part of the class in script_test.cpp: the emitters of particles, on both sides.
 
+        // A beam's own numbers after those that every particle has. 828A3AB0
+        Native::ParticleBeam BeamFrom(uint32_t at, uint32_t emitter, uint32_t particle, const Native::Emitter& e)
+        {
+            const auto real = [](uint32_t a) { return std::bit_cast<float>(Read32(a)); };
+            Native::ParticleBeam b;
+            b.source = VectorAt(at), b.source_way = VectorAt(at + 12), b.source_strength = real(at + 24), b.target = VectorAt(at + 28), b.target_way = VectorAt(at + 40), b.target_strength = real(at + 52);
+            const uint32_t bits = Read32(at + 56);
+            b.arrived = bits >> 31, b.most_noise = int32_t(bits >> 12 & 0xFFF);
+            b.bends = int32_t(Read32(at + 60)), b.way = VectorAt(at + 64), b.step = real(at + 76), b.steps = int32_t(Read32(at + 80)), b.part = real(at + 84), b.triangles = int32_t(Read32(at + 88));
+            uint32_t next = at + 96;
+            const auto vectors = [&](std::vector<Native::Vector>& to, int32_t count) {
+                for (int32_t i = 0; i < count; i++, next += 12)
+                    to.push_back(VectorAt(next));
+            };
+            const int32_t points = Native::Field<int32_t>(m_machine, *e.beams.type, u"InterpolationPoints");
+            vectors(b.points, points);
+            int32_t taper = points > 0 ? points + 1 : 2;
+            if (ScriptObject* noise = e.beams.noise; noise && Native::Field<bool>(m_machine, *noise, u"bLowFreq_Enabled"))
+            {
+                const int32_t room = Native::Field<int32_t>(m_machine, *noise, u"Frequency") + 1, each = Native::Field<int32_t>(m_machine, *noise, u"NoiseTessellation");
+                b.noise_time = real(next), b.noise_step = real(next + 4), next += 8;
+                vectors(b.noise, room);
+                if (Native::Field<bool>(m_machine, *noise, u"bSmooth"))
+                    vectors(b.next_noise, room);
+                if (Native::Field<bool>(m_machine, *noise, u"bApplyNoiseScale"))
+                    b.noise_scale = real(next), next += 4;
+                taper = (room + 1) * (each ? each : 1);
+            }
+            if (Native::Field<uint8_t>(m_machine, *e.beams.type, u"TaperMethod"))
+                for (int32_t i = 0; i < taper; i++, next += 4)
+                    b.taper.push_back(real(next));
+            const auto change = [&](uint32_t offset, Native::BeamChange& c) {
+                if (offset == 0xFFFFFFFF)
+                    return;
+                const uint32_t there = particle + offset, flags = Read32(there);
+                const auto kind = [&](uint32_t k) { return Native::BeamChange::Kind{ (flags << k >> 31) != 0, (flags << (k + 1) >> 31) != 0 }; };
+                c.place_kind = kind(0), c.way_kind = kind(2), c.strength_kind = kind(4);
+                c.place = VectorAt(there + 4), c.way = VectorAt(there + 16), c.strength = real(there + 28);
+            };
+            change(Read32(emitter + 352), b.source_change), change(Read32(emitter + 360), b.target_change);
+            return b;
+        }
+
         // What the original's emitter holds. Its places are those that its own functions use (82869BC8, 8286A388, 8286A628, 8286D768).
         std::unique_ptr<Native::Emitter> EmitterFrom(uint32_t at)
         {
@@ -12,12 +55,12 @@
                         return int32_t(Read32(Read32(map) + 16 * i + 4));
                 return -1;
             };
-            if (const uint32_t kind = Read32(at); kind != 0x8218D3C8 && kind != 0x8218D498 && kind != 0x8218D568)
-                throw Native::NotWritten("beams and trails");
+            if (const uint32_t kind = Read32(at); kind != 0x8218D3C8 && kind != 0x8218D498 && kind != 0x8218D568 && kind != 0x8218D638)
+                throw Native::NotWritten("trails");
             auto made = std::make_unique<Native::Emitter>();
             Native::Emitter& e = *made;
             e.rules = ObjectFrom(at + 4), e.effect = ObjectFrom(at + 8), e.detail = ObjectFrom(at + 16), e.detail_level = int32_t(Read32(at + 12));
-            const bool is_mesh = Read32(at) == 0x8218D568;
+            const bool is_mesh = Read32(at) == 0x8218D568, is_beam = Read32(at) == 0x8218D638;
             if (is_mesh)
                 e.mesh = ObjectFrom(at + 332), e.mesh_turns = Read32(at + 340) != 0;
             const bool rests = !e.rules; // after an effect has ended (828AB9F8)
@@ -32,6 +75,27 @@
             e.mesh_materials.clear();
             for (uint32_t i = 0; is_mesh && i < Read32(at + 356); i++)
                 e.mesh_materials.push_back(ObjectFrom(Read32(at + 352) + 4 * i));
+            if (is_beam)
+            {
+                Native::EmitterBeams& b = e.beams;
+                b.type = ObjectFrom(at + 332), b.source = ObjectFrom(at + 336), b.target = ObjectFrom(at + 340), b.noise = ObjectFrom(at + 344), b.source_change = ObjectFrom(at + 348), b.target_change = ObjectFrom(at + 356);
+                b.method = uint8_t(Read32(at + 452)), b.most = int32_t(Read32(at + 468)), b.source_actor = ObjectFrom(at + 472), b.target_actor = ObjectFrom(at + 564);
+                const auto numbers = [&](uint32_t list, std::vector<float>& to) {
+                    for (uint32_t i = 0; i < Read32(list + 4); i++)
+                        to.push_back(real(Read32(list) + 4 * i));
+                };
+                const auto vectors = [&](uint32_t list, std::vector<Native::Vector>& to) {
+                    for (uint32_t i = 0; i < Read32(list + 4); i++)
+                        to.push_back(vector(Read32(list) + 12 * i));
+                };
+                vectors(at + 480, b.sources), vectors(at + 492, b.source_ways), numbers(at + 504, b.source_strengths), numbers(at + 552, b.target_strengths), vectors(at + 584, b.targets), vectors(at + 596, b.target_ways);
+                const auto rule = [&](uint32_t list, size_t level) { return level < Read32(at + list + 4) ? ObjectFrom(Read32(at + list) + 4 * uint32_t(level)) : nullptr; };
+                for (int32_t level = 0; ScriptObject* detail = Native::ObjectIn(m_machine, *e.rules, u"LODLevels", level); level++)
+                {
+                    const size_t i = size_t(level);
+                    b.rules.push_back({ Native::Field<ScriptObject*>(m_machine, *detail, u"TypeDataModule"), rule(376, i), rule(388, i), rule(400, i), rule(412, i), rule(424, i) });
+                }
+            }
             const uint32_t flags = Read32(at + 56);
             e.ends_when_stopped = flags >> 31, e.ends_when_done = flags >> 30 & 1, e.halted = (flags & 0x10000000) != 0;
             e.has_images = Read32(at + 28) != 0;
@@ -68,6 +132,8 @@
                 if (is_mesh)
                     if (const uint32_t turns = p + Read32(at + 344))
                         q.mesh_turned = vector(turns), q.mesh_spin = vector(turns + 12), q.mesh_start_spin = vector(turns + 24);
+                if (is_beam)
+                    q.beam = BeamFrom(p + Read32(at + 20), at, p, e);
                 if (e.mesh && Native::Field<bool>(m_machine, *e.mesh, u"bAllowMotionBlur"))
                     q.mesh_number = int32_t(Read32(p + Read32(at + 20)));
                 if (const uint32_t numbers = Read32(at + 32))
@@ -129,6 +195,23 @@
             if (!broken(b.bounds.low) && !broken(b.bounds.high))
                 vector("low", a.bounds.low, b.bounds.low), vector("high", a.bounds.high, b.bounds.high);
             whole("changed", a.changed, b.changed), object("material", a.material, b.material), object("axis lock", a.axis_lock, b.axis_lock), object("mesh", a.mesh, b.mesh);
+            {
+                const Native::EmitterBeams &x = a.beams, &y = b.beams;
+                const auto rules = [&](const std::string& what, const Native::BeamRules& v, const Native::BeamRules& w) {
+                    object(what + "type", v.type, w.type), object(what + "source", v.source, w.source), object(what + "target", v.target, w.target), object(what + "noise", v.noise, w.noise), object(what + "source change", v.source_change, w.source_change), object(what + "target change", v.target_change, w.target_change);
+                };
+                rules("beams' ", x, y), whole("beams' levels", int64_t(x.rules.size()), int64_t(y.rules.size()));
+                for (size_t i = 0; i < std::min(x.rules.size(), y.rules.size()); i++)
+                    rules("beams' level " + std::to_string(i) + " ", x.rules[i], y.rules[i]);
+                whole("beams' method", x.method, y.method), whole("beams' most", x.most, y.most), object("beams' source actor", x.source_actor, y.source_actor), object("beams' target actor", x.target_actor, y.target_actor);
+                const auto vectors = [&](const std::string& what, const std::vector<Native::Vector>& v, const std::vector<Native::Vector>& w) {
+                    whole(what + " count", int64_t(v.size()), int64_t(w.size()));
+                    for (size_t k = 0; k < std::min(v.size(), w.size()); k++)
+                        vector(what, v[k], w[k]);
+                };
+                vectors("given source", x.sources, y.sources), vectors("given source way", x.source_ways, y.source_ways), vectors("given target", x.targets, y.targets), vectors("given target way", x.target_ways, y.target_ways);
+                whole("given strengths", x.source_strengths == y.source_strengths && x.target_strengths == y.target_strengths, true);
+            }
             whole("mesh turns", a.mesh_turns, b.mesh_turns), whole("meshes", a.meshes, b.meshes), whole("mesh materials", a.mesh_materials == b.mesh_materials, true);
             for (const auto& [rule, next] : a.counters)
                 whole("counter", next, b.counters.contains(rule) ? b.counters.at(rule) : 0);
@@ -144,6 +227,31 @@
                 real(n + "next across", p.images.next_across, q.images.next_across), real(n + "next down", p.images.next_down, q.images.next_down);
                 vector(n + "mesh turned", p.mesh_turned, q.mesh_turned), vector(n + "mesh spin", p.mesh_spin, q.mesh_spin), vector(n + "mesh start spin", p.mesh_start_spin, q.mesh_start_spin), whole(n + "mesh number", p.mesh_number, q.mesh_number);
                 four(n + "parameter", p.parameters, q.parameters);
+                whole(n + "is a beam", p.beam.has_value(), q.beam.has_value());
+                if (p.beam && q.beam)
+                {
+                    const Native::ParticleBeam &x = *p.beam, &y = *q.beam;
+                    vector(n + "source", x.source, y.source), vector(n + "source way", x.source_way, y.source_way), real(n + "source strength", x.source_strength, y.source_strength);
+                    vector(n + "target", x.target, y.target), vector(n + "target way", x.target_way, y.target_way), real(n + "target strength", x.target_strength, y.target_strength);
+                    whole(n + "arrived", x.arrived, y.arrived), whole(n + "most noise", x.most_noise, y.most_noise), whole(n + "bends", x.bends, y.bends), vector(n + "way", x.way, y.way), real(n + "step", x.step, y.step);
+                    whole(n + "steps", x.steps, y.steps), real(n + "part", x.part, y.part), whole(n + "triangles", x.triangles, y.triangles), real(n + "noise time", x.noise_time, y.noise_time), real(n + "noise step", x.noise_step, y.noise_step), real(n + "noise scale", x.noise_scale, y.noise_scale);
+                    const auto vectors = [&](const std::string& what, const std::vector<Native::Vector>& v, const std::vector<Native::Vector>& w) {
+                        whole(what + " count", int64_t(v.size()), int64_t(w.size()));
+                        for (size_t k = 0; k < std::min(v.size(), w.size()); k++)
+                            vector(what + " " + std::to_string(k), v[k], w[k]);
+                    };
+                    vectors(n + "point", x.points, y.points), vectors(n + "noise", x.noise, y.noise), vectors(n + "next noise", x.next_noise, y.next_noise);
+                    whole(n + "taper count", int64_t(x.taper.size()), int64_t(y.taper.size()));
+                    for (size_t k = 0; k < std::min(x.taper.size(), y.taper.size()); k++)
+                        real(n + "taper " + std::to_string(k), x.taper[k], y.taper[k]);
+                    const auto change = [&](const std::string& what, const Native::BeamChange& v, const Native::BeamChange& w) {
+                        const auto kind = [&](const Native::BeamChange::Kind& f, const Native::BeamChange::Kind& g) { whole(what + " kind", f.changes + 2 * f.scales, g.changes + 2 * g.scales); };
+                        kind(v.place_kind, w.place_kind), kind(v.way_kind, w.way_kind), kind(v.strength_kind, w.strength_kind);
+                        vector(what + " place", v.place, w.place), vector(what + " way", v.way, w.way), real(what + " strength", v.strength, w.strength);
+                    };
+                    change(n + "source change", x.source_change, y.source_change), change(n + "target change", x.target_change, y.target_change);
+                    m_beams_compared++;
+                }
                 for (size_t k = 0; k < std::min(p.orbits.size(), q.orbits.size()); k++)
                 {
                     const Native::ParticleOrbit &x = p.orbits[k], &y = q.orbits[k];
@@ -243,7 +351,78 @@
                     if (Pick(2))
                         As<Native::Vector>(put(u"PartSysVelocity")) = { small(300), small(300), small(300) };
 
-                    enum Doing { kTick, kForce, kRewind, kDetail, kDone, kHalt };
+                    const auto is = [&](const ScriptObject* o, const char16_t* kind) { return o && m_program.IsA(o->type->id, m_program.Find(kind)); };
+                    ScriptObject* const finest = Native::ObjectIn(m_machine, *rule, u"LODLevels", 0);
+                    ScriptObject* const type = finest ? Native::Field<ScriptObject*>(m_machine, *finest, u"TypeDataModule") : nullptr;
+                    const bool is_beam = is(type, u"Engine.ParticleModuleTypeDataBeam2");
+                    if (is_beam && way == kNew && Pick(3)) // the levels use few of the ways a beam can be made
+                    {
+                        const auto set = [&](ScriptObject& o, const char16_t* name, auto value) {
+                            const ObjectVariable& v = *m_machine.Use(&o)->type->by_name.at({ m_world.Names().Index(name), 0 });
+                            puts.push_back({ &o, &v, std::make_unique<Block>(v) });
+                            As<decltype(value)>(puts.back().value->data) = value;
+                        };
+                        const auto flags = [&](ScriptObject& o, std::initializer_list<const char16_t*> names) {
+                            for (const char16_t* name : names)
+                                if (Pick(2))
+                                    set(o, name, Pick(2) != 0);
+                        };
+                        if (Pick(2))
+                            set(*type, u"BeamMethod", uint8_t(Pick(2)));
+                        if (Pick(2))
+                            set(*type, u"InterpolationPoints", int32_t(Pick(Pick(2) ? 3 : 12)));
+                        if (Pick(2))
+                            set(*type, u"Speed", Pick(2) ? float(Pick(5000)) : 0.0f);
+                        if (Pick(3) == 0)
+                            set(*type, u"MaxBeamCount", int32_t(Pick(5)));
+                        if (Pick(3) == 0)
+                            set(*type, u"TaperMethod", uint8_t(Pick(3)));
+                        flags(*type, { u"bAlwaysOn" });
+                        for (int32_t k = 0; ScriptObject* one = Native::ObjectIn(m_machine, *finest, u"Modules", k); k++)
+                        {
+                            m_machine.Use(one);
+                            if (is(one, u"Engine.ParticleModuleBeamSource"))
+                            {
+                                if (Pick(2))
+                                    set(*one, u"SourceMethod", uint8_t(Pick(5)));
+                                if (Pick(2))
+                                    set(*one, u"SourceTangentMethod", uint8_t(Pick(4)));
+                                flags(*one, { u"bSourceAbsolute", u"bLockSource", u"bLockSourceTangent", u"bLockSourceStength" });
+                            }
+                            else if (is(one, u"Engine.ParticleModuleBeamTarget"))
+                            {
+                                if (Pick(2))
+                                    set(*one, u"TargetMethod", uint8_t(Pick(5)));
+                                if (Pick(2))
+                                    set(*one, u"TargetTangentMethod", uint8_t(Pick(4)));
+                                if (Pick(3) == 0)
+                                    set(*one, u"LockRadius", float(Pick(200)));
+                                flags(*one, { u"bTargetAbsolute", u"bLockTarget", u"bLockTargetTangent", u"bLockTargetStength" });
+                            }
+                            else if (is(one, u"Engine.ParticleModuleBeamNoise"))
+                            {
+                                if (Pick(2))
+                                    set(*one, u"Frequency", int32_t(1 + Pick(12)));
+                                if (Pick(3) == 0)
+                                    set(*one, u"Frequency_LowRange", int32_t(Pick(4)));
+                                if (Pick(2))
+                                    set(*one, u"NoiseLockTime", Pick(4) ? float(Pick(20)) * 0.01f : -1.0f);
+                                if (Pick(2))
+                                    set(*one, u"NoiseTessellation", int32_t(Pick(6)));
+                                if (Pick(2))
+                                    set(*one, u"FrequencyDistance", float(Pick(300)));
+                                flags(*one, { u"bLowFreq_Enabled", u"bSmooth", u"bApplyNoiseScale" });
+                            }
+                            else if (is(one, u"Engine.ParticleModuleBeamModifier"))
+                            {
+                                flags(*one, { u"bAbsoluteTangent" });
+                                if (Pick(4) == 0)
+                                    set(*one, u"ModifierType", uint8_t(Pick(2)));
+                            }
+                        }
+                    }
+
+                    enum Doing { kTick, kForce, kRewind, kDetail, kDone, kHalt, kBeam };
                     struct Step
                     {
                         Doing what = kTick;
@@ -252,6 +431,7 @@
                         int32_t count = 0, burst = 0;
                         Native::Matrix place;
                         Native::Vector at, velocity;
+                        uint32_t beam = 0;
                     };
                     std::vector<Step> steps(1 + Pick(Pick(4) ? 8 : 40));
                     const float usual = 0.01f * float(1 + Pick(Pick(3) ? 5 : 30));
@@ -261,6 +441,8 @@
                         step.what = kind < 25 ? kTick : Doing(kind - 24);
                         step.seconds = Pick(12) ? usual : float(Pick(200)) * 0.01f;
                         step.stop = Pick(15) == 0;
+                        if (is_beam && Pick(4) == 0)
+                            step.what = kBeam, step.beam = Pick(7);
                         step.count = int32_t(Pick(4)), step.burst = int32_t(Pick(3));
                         if ((step.moves = Pick(3) == 0))
                             step.place = somewhere();
@@ -292,6 +474,26 @@
                             case kDetail: Native::SetDetail(m_machine, *own, step.count, step.stop); break;
                             case kDone: own_done.push_back(Native::IsDone(m_machine, m_engine, *own)); break;
                             case kHalt: own->halted = step.count == 0; break;
+                            case kBeam:
+                            {
+                                Native::EmitterBeams& b = own->beams;
+                                const size_t to = step.beam ? size_t(step.burst) : 0;
+                                const auto give = [&](auto& list, const auto& value) {
+                                    if (to >= list.size())
+                                        list.resize(to + 1);
+                                    list[to] = value;
+                                };
+                                switch (step.beam)
+                                {
+                                case 1: give(b.sources, step.at); break;
+                                case 2: give(b.source_ways, step.at); break;
+                                case 3: give(b.source_strengths, step.seconds); break;
+                                case 5: give(b.target_ways, step.at); break;
+                                case 6: give(b.target_strengths, step.seconds); break;
+                                default: give(b.targets, step.at); break;
+                                }
+                                break;
+                            }
                             }
                         }
                     };
@@ -336,6 +538,14 @@
                                 their_done.push_back(m_ctx->r3.u32 != 0);
                                 break;
                             case kHalt: failed = call(theirs, 144, [&](PPCContext& ctx) { ctx.r4.u64 = step.count == 0; }); break;
+                            case kBeam:
+                                failed = call(theirs, step.beam ? 220 + 4 * step.beam : 216, [&](PPCContext& ctx) {
+                                    const auto bits = [](float f) { return uint64_t(std::bit_cast<uint32_t>(f)); };
+                                    ctx.r4.u64 = bits(step.at.x) << 32 | bits(step.at.y), ctx.r5.u64 = bits(step.at.z) << 32, ctx.r6.u64 = uint32_t(step.burst);
+                                    if (step.beam % 3 == 0 && step.beam)
+                                        ctx.f1.f64 = step.seconds, ctx.r5.u64 = uint32_t(step.burst);
+                                });
+                                break;
                             }
                             if (failed)
                                 return failed;
@@ -355,6 +565,7 @@
                     if (outcome < 0)
                         reasons[way][why]++;
                 }
+            std::printf("%llu beams\n", static_cast<unsigned long long>(m_beams_compared));
             std::printf("%zu emitters, %zu effects, %zu live emitters; %llu particles compared, %llu of them meshes\n", rules.size(), effects.size(), live.size(), static_cast<unsigned long long>(seen), static_cast<unsigned long long>(meshes));
             m_loose_emitters = false;
             for (size_t i = 0; i < kWays; i++)
@@ -420,7 +631,7 @@
                 if (const auto it = m_to_native.find(at); it != m_to_native.end() && it->second->type && m_program.IsA(it->second->type->id, m_program.Find(u"Engine.ParticleSystemComponent")))
                     one(at, it->second);
         }
-        uint64_t m_emitters_compared = 0;
+        uint64_t m_emitters_compared = 0, m_beams_compared = 0;
 
         // What happens to an effect: several steps, one after another. And a pool that gives effects out.
         void RunEffects(uint32_t& functions, uint32_t& compared, uint32_t& untested, uint32_t& wrong, uint64_t& runs, uint64_t& abandoned, std::map<std::string, uint32_t>& missing)

@@ -129,12 +129,13 @@ namespace Native
         }
 
         // Bursts that are due: how many particles come at once. 8286B478
-        int32_t Bursts(ScriptMachine& m, EngineState& state, Emitter& e, float& seconds)
+        int32_t Bursts(ScriptMachine& m, EngineState& state, Emitter& e, float& seconds, float& rate)
         {
             ScriptObject& spawn = Needed(Field<ScriptObject*>(m, *e.detail, u"SpawnModule"));
             const ScriptArray& list = Field<ScriptArray>(m, spawn, u"BurstList");
             const int32_t level = Field<int32_t>(m, *e.detail, u"Level");
             int32_t all = 0;
+            rate = 0.0f;
             for (int32_t i = 0; i < list.count; i++)
             {
                 if (level < 0 || size_t(level) >= e.burst.size() || size_t(i) >= e.burst[size_t(level)].size() || e.burst[size_t(level)][size_t(i)])
@@ -148,6 +149,7 @@ namespace Native
                 if (const int32_t low = one.Get<int32_t>(u"CountLow"); low > -1)
                     count = low + WholeNumber(float(Floor(double(NextFraction(state.light_seed) * float(count - low) + 0.5f))));
                 all += count;
+                rate = float(count) / seconds + rate;
                 e.burst[size_t(level)][size_t(i)] = true;
             }
             return all;
@@ -170,6 +172,8 @@ namespace Native
             for (int32_t i = 0; ScriptObject* rule = ObjectIn(m, *e.detail, u"SpawnModules", i); i++)
                 if (Field<bool>(m, *rule, u"bEnabled"))
                     ApplyAtStart(m, state, e, *rule, ObjectIn(m, finest, u"SpawnModules", i), p, time);
+            if (e.beams.type)
+                MakeBeam(m, state, e, p, place != nullptr);
             // 8286D3C0
             if (!local)
             {
@@ -199,7 +203,8 @@ namespace Native
             const float before = e.unspawned;
             const float scale = NumberAt(m, state, Inside(m, spawn, u"RateScale"), e.time, e.effect);
             const float rate = MulAdd(NumberAt(m, state, Inside(m, spawn, u"Rate"), e.time, e.effect), scale < 0.0f ? 0.0f : scale, 0.0f);
-            int32_t burst = Bursts(m, state, e, seconds);
+            float burst_rate;
+            int32_t burst = Bursts(m, state, e, seconds, burst_rate);
             if (!(rate > 0.0f) && burst <= 0)
                 return e.unspawned;
             const float all = MulAdd(rate, seconds, before);
@@ -227,6 +232,49 @@ namespace Native
             for (int32_t i = 0; i < burst; i++)
                 SpawnOne(m, state, e, 0.0f, 0.0f, nullptr, nullptr);
             return left;
+        }
+
+        // There is always at least one beam while the emitter runs, and never more than its rules allow. 828661A8, 828671B8
+        void SpawnBeams(ScriptMachine& m, EngineState& state, Emitter& e, float& seconds) // a burst makes a very short step longer, for all that follows too
+        {
+            const int32_t active = int32_t(e.particles.size()), most = e.beams.most;
+            float rate = NumberAt(m, state, Inside(m, Needed(Field<ScriptObject*>(m, *e.detail, u"SpawnModule")), u"Rate"), e.time, e.effect), burst_rate;
+            int32_t burst = Bursts(m, state, e, seconds, burst_rate);
+            rate = burst_rate + rate;
+            if (active < most)
+            {
+                if (!(rate > 0.0f))
+                    rate = 1.0f / seconds;
+                if (Field<bool>(m, *e.beams.type, u"bAlwaysOn"))
+                {
+                    burst = most;
+                    if (double(seconds) > 1.0e-4)
+                        burst_rate = float(most) / seconds, rate = burst_rate + rate;
+                }
+            }
+            if (!(rate > 0.0f))
+                return;
+
+            const float before = e.unspawned, all = MulAdd(rate, seconds, before), each = 1.0f / rate;
+            int32_t count = WholeNumber(float(Floor(double(all))));
+            const float first = MulAdd(each, before, seconds) - each;
+            float left = all - float(count);
+            count = std::max(count, burst);
+            if (double(burst_rate) > 1.0e-4)
+            {
+                left -= burst_rate / float(burst);
+                if (left < 0.0f)
+                    left = 0.0f;
+            }
+            if (active == 0 && count == 0)
+                count = 1;
+            if (active + count > most)
+                count = most - active;
+            if (const int32_t total = active + count; total >= e.room && !Resize(m, state, e, total + WholeNumber(float(std::sqrt(double(total)))) + 1, seconds < 0.25f))
+                return;
+            for (int32_t i = 0; i < count; i++)
+                SpawnOne(m, state, e, 1.0f - float(i + 1) / float(count), LessMul(float(i), each, first), nullptr, nullptr);
+            e.unspawned = left;
         }
 
         // A step of a circle: puts together what the rules before it gave. 8286B818
@@ -470,8 +518,11 @@ namespace Native
         e.mesh = nullptr, e.mesh_turns = false;
         if (ScriptObject* type = Field<ScriptObject*>(m, finest, u"TypeDataModule"))
         {
-            if (!m.Program().IsA(m.Use(type)->type->id, m.Program().Find(u"Engine.ParticleModuleTypeDataMesh")))
-                throw NotWritten("beams and trails of particles");
+            const auto is = [&](const char16_t* name) { return m.Program().IsA(m.Use(type)->type->id, m.Program().Find(name)); };
+            if (is(u"Engine.ParticleModuleTypeDataBeam2"))
+                return PrepareBeams(m, e);
+            if (!is(u"Engine.ParticleModuleTypeDataMesh"))
+                throw NotWritten("trails of particles");
             e.mesh = type;
             e.mesh_turns = Field<uint8_t>(m, RequiredOf(m, finest), u"ScreenAlignment") == kAlongVelocity;
             for (int32_t i = 0; ScriptObject* rule = ObjectIn(m, finest, u"Modules", i); i++)
@@ -516,6 +567,8 @@ namespace Native
             MakeRoomForBursts(m, e, i);
         ForgetBursts(e);
         e.changed = true;
+        if (e.beams.type)
+            FindBeamRules(m, e); // 82865F30
     }
 
     void SetDetail(ScriptMachine& m, Emitter& e, int32_t level, bool whole)
@@ -527,6 +580,8 @@ namespace Native
         e.detail_level = level;
         e.detail = ObjectIn(m, *e.rules, u"LODLevels", level);
         e.duration = e.durations.at(size_t(level));
+        if (e.beams.type)
+            ChooseBeamRules(e, level);
         if (!whole)
             return;
         ScriptObject& required = RequiredOf(m, Needed(e.detail));
@@ -590,7 +645,12 @@ namespace Native
         const bool first = !(e.seconds > 0.0f);
         const float delay = SetTime(m, e, seconds);
         Kill(e);
-        if (const int32_t rounds = Field<int32_t>(m, required, u"EmitterLoops"); !e.halted && !stop && !(e.time < 0.0f)) // 8286A858
+        if (const int32_t rounds = Field<int32_t>(m, required, u"EmitterLoops"); e.beams.type)
+        {
+            if (!e.halted && !stop && !(e.time < 0.0f) && (rounds == 0 || e.rounds < rounds || e.seconds < e.duration * float(rounds)))
+                SpawnBeams(m, state, e, seconds);
+        }
+        else if (!e.halted && !stop && !(e.time < 0.0f)) // 8286A858
             if (rounds == 0 || e.rounds < rounds || e.seconds < e.duration * float(rounds) || first)
                 e.unspawned = Spawn(m, state, e, seconds);
         Reset(e, seconds);
@@ -604,10 +664,18 @@ namespace Native
                 if (Field<bool>(m, *rule, u"bUpdateModule"))
                     ApplyInTime(m, state, e, *rule, ObjectIn(m, finest, u"UpdateModules", i), seconds);
             }
-        Orbits(m, e, seconds);
-        Move(m, state, e, seconds);
+        if (e.beams.type)
+        {
+            GoOnWithBeams(m, state, e, seconds);
+            MoveBeams(m, state, e, ScaleOf(m, *e.effect), seconds);
+        }
+        else
+        {
+            Orbits(m, e, seconds);
+            Move(m, state, e, seconds);
+        }
         e.changed = true;
-        e.time += delay;
+        e.time += e.beams.type ? e.delay : delay; // 82866408: of beams the whole delay, also in rounds that had none
 
         if (e.mesh && e.mesh_turns)
             for (Particle& p : e.particles)

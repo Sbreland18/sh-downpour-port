@@ -6,6 +6,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -32,6 +33,40 @@ namespace Native
     {
         float time = 0; // since the picture last changed
         int32_t image = 0;
+    };
+
+    // What a modifier changes of one end of a beam: its place, the way it leaves, and how strongly it does.
+    struct BeamChange
+    {
+        struct Kind
+        {
+            bool changes = false, scales = false; // by what is added, or multiplied
+        };
+        Kind place_kind, way_kind, strength_kind;
+        Vector place, way;
+        float strength = 0;
+    };
+    // A particle that is a line from one place to another
+    struct ParticleBeam
+    {
+        Vector source, source_way;
+        float source_strength = 0;
+        Vector target, target_way;
+        float target_strength = 0;
+        bool arrived = false;              // its front has come to the end
+        int32_t most_noise = 0;            // how many places tremble between the ends
+        int32_t bends = 0;                 // how many of `points` are used
+        Vector way;                        // from end to end, of length 1
+        float step = 0;                    // how long each part is
+        int32_t steps = 0;                 // how many parts can be seen, and how much of the next one
+        float part = 0;
+        int32_t triangles = 0;
+        std::vector<Vector> points;
+        float noise_time = 0, noise_step = 0;
+        std::vector<Vector> noise, next_noise;
+        std::vector<float> taper;          // how wide it is from end to end
+        float noise_scale = 0;
+        BeamChange source_change, target_change;
     };
 
     struct Particle
@@ -62,6 +97,8 @@ namespace Native
         std::vector<Vector> pushes;        // accelerations that never change
         std::vector<float> clocks;         // of the sizes that depend on time
         std::vector<ParticleMovie> movies;
+
+        std::optional<ParticleBeam> beam;
     };
 
     // The space that particles take, in their own space or the world's.
@@ -73,6 +110,22 @@ namespace Native
         void Add(const Extremes& other);          // 823D46D8
         Extremes In(const Matrix& to) const;      // 8234FBF0
         bool Holds(const Vector& v) const;        // 82463CF8: not for one on a side
+    };
+
+    // The rules of beams that count, for one level of detail. Engine.ParticleModuleTypeDataBeam2, BeamSource and so on
+    struct BeamRules
+    {
+        ScriptObject *type = nullptr, *source = nullptr, *target = nullptr, *noise = nullptr, *source_change = nullptr, *target_change = nullptr;
+    };
+    struct EmitterBeams : BeamRules
+    {
+        std::vector<BeamRules> rules; // for each level of detail
+        uint8_t method = 0;
+        int32_t most = 0;
+        // What scripts set, for each beam
+        std::vector<Vector> sources, source_ways, targets, target_ways;
+        std::vector<float> source_strengths, target_strengths;
+        ScriptObject *source_actor = nullptr, *target_actor = nullptr;
     };
 
     struct Emitter
@@ -104,6 +157,8 @@ namespace Native
         bool mesh_turns = false;
         int32_t meshes = 0;                // made so far
         std::vector<ScriptObject*> mesh_materials;
+
+        EmitterBeams beams;                // only of beams: its `type` is null for all others
 
         std::unordered_map<const ScriptObject*, int32_t> places; // of a rule of the finest level: which of its kind it is
         size_t orbits = 0, pushes = 0, clocks = 0, movies = 0;   // how many there are of each kind
@@ -139,6 +194,14 @@ namespace Native
     void ApplyAtStart(ScriptMachine& m, EngineState& state, Emitter& e, ScriptObject& rule, const ScriptObject* finest, Particle& p, float time); // function 284
     void ApplyInTime(ScriptMachine& m, EngineState& state, Emitter& e, ScriptObject& rule, const ScriptObject* finest, float seconds);            // function 288
     void KillParticle(Emitter& e, size_t i);                                  // 8286D508
+
+    // Beams (particle_beams.cpp)
+    void PrepareBeams(ScriptMachine& m, Emitter& e);
+    void FindBeamRules(ScriptMachine& m, Emitter& e);
+    void ChooseBeamRules(Emitter& e, int32_t level);
+    void MakeBeam(ScriptMachine& m, EngineState& state, Emitter& e, Particle& p, bool thrown);
+    void GoOnWithBeams(ScriptMachine& m, EngineState& state, Emitter& e, float seconds);
+    void MoveBeams(ScriptMachine& m, EngineState& state, Emitter& e, const Vector& scale, float seconds);
 
     // Emitters (particle_emitters.cpp)
     void MakeEmitter(ScriptMachine& m, EngineState& state, Emitter& e, ScriptObject& rules, ScriptObject& effect); // function 16

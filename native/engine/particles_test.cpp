@@ -113,7 +113,11 @@ namespace
               Task{ "SetKillOnCompleted", "whole: EmitterIndex flag: bKill", "" }, Task{ "RewindEmitterInstance", "whole: EmitterIndex", "" }, Task{ "RewindEmitterInstances", "", "" }, Task{ "SetStopSpawning", "whole: InEmitterIndex flag: bInStopSpawning", "" },
               Task{ "DetermineLODLevelForLocation", "Vector: EffectLocation", "whole: ReturnValue" }, Task{ "SetLODLevel", "whole: InLODLevel", "" }, Task{ "SetEditorLODLevel", "whole: InLODLevel", "" }, Task{ "GetLODLevel", "", "whole: ReturnValue" }, Task{ "GetEditorLODLevel", "", "whole: ReturnValue" },
               Task{ "SetFloatParameter", number, "" }, Task{ "SetVectorParameter", three, "" }, Task{ "SetColorParameter", colour, "" }, Task{ "SetActorParameter", one, "" }, Task{ "SetMaterialParameter", one, "" }, Task{ "GetFloatParameter", number, yes }, Task{ "GetVectorParameter", three, yes },
-              Task{ "GetColorParameter", colour, yes }, Task{ "GetActorParameter", one, yes }, Task{ "GetMaterialParameter", one, yes }, Task{ "ClearParameter", "name: ParameterName byte: ParameterType", "" } });
+              Task{ "GetColorParameter", colour, yes }, Task{ "GetActorParameter", one, yes }, Task{ "GetMaterialParameter", one, yes }, Task{ "ClearParameter", "name: ParameterName byte: ParameterType", "" }, Task{ "SetBeamType", "whole: EmitterIndex NewMethod", "" }, Task{ "SetBeamTessellationFactor", "whole: EmitterIndex real: NewFactor", "" },
+              Task{ "SetBeamDistance", "whole: EmitterIndex real: Distance", "" }, Task{ "SetBeamEndPoint", "whole: EmitterIndex Vector: NewEndPoint", "" }, Task{ "SetBeamSourcePoint", "whole: EmitterIndex Vector: NewSourcePoint whole: SourceIndex", "" },
+              Task{ "SetBeamSourceTangent", "whole: EmitterIndex Vector: NewTangentPoint whole: SourceIndex", "" }, Task{ "SetBeamSourceStrength", "whole: EmitterIndex real: NewSourceStrength whole: SourceIndex", "" },
+              Task{ "SetBeamTargetPoint", "whole: EmitterIndex Vector: NewTargetPoint whole: TargetIndex", "" }, Task{ "SetBeamTargetTangent", "whole: EmitterIndex Vector: NewTangentPoint whole: TargetIndex", "" },
+              Task{ "SetBeamTargetStrength", "whole: EmitterIndex real: NewTargetStrength whole: TargetIndex", "" } });
         cls("ParticleSystem", root, kSystemVariables);
         cls("ParticleSpriteEmitter", cls("ParticleEmitter", root, "name: EmitterName things: LODLevels whole: InitialAllocationCount"), "");
         cls("ParticleLODLevel", root, "whole: Level PeakActiveParticles flag: bEnabled one: RequiredModule SpawnModule TypeDataModule EventGenerator things: Modules SpawnModules UpdateModules OrbitModules SpawningModules EventReceiverModules");
@@ -130,7 +134,13 @@ namespace
         kind("MeshRotationRate", "RawVector: StartRotationRate"), kind("MeshRotationRateMultiplyLife", "RawVector: LifeMultiplier"), kind("Orbit", "byte: ChainMode RawVector: OffsetAmount RotationAmount RotationRateAmount Options: OffsetOptions RotationOptions RotationRateOptions");
         kind("OrientationAxisLock", "byte: LockAxisFlags"), kind("ParameterDynamic", "list-Given: DynamicParams"), kind("Rotation", "RawFloat: StartRotation"), kind("RotationRate", "RawFloat: StartRotationRate"), kind("Size", "RawVector: StartSize");
         kind("SizeMultiplyLife", "RawVector: LifeMultiplier flag: MultiplyX MultiplyY MultiplyZ"), kind("SizeScaleByTime", "RawVector: SizeScaleByTime flag: bEnableX bEnableY bEnableZ"), kind("SubUV", "RawFloat: SubImageIndex");
-        kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur bOverrideMaterial bCameraFacing byte: MeshAlignment AxisLockOption real: Pitch Roll Yaw"), kind("TypeDataBeam2", ""), kind("Velocity", "RawVector: StartVelocity RawFloat: StartVelocityRadial flag: bInWorldSpace bApplyOwnerScale");
+        kind("SubUVMovie", "RawFloat: SubImageIndex FrameRate whole: StartingFrame flag: bUseEmitterTime"), kind("TypeDataMesh", "one: Mesh flag: bAllowMotionBlur bOverrideMaterial bCameraFacing byte: MeshAlignment AxisLockOption real: Pitch Roll Yaw"), kind("TypeDataRibbon", ""), kind("TypeDataBeam2", "byte: BeamMethod TaperMethod whole: TextureTile MaxBeamCount InterpolationPoints real: Speed flag: bAlwaysOn RawFloat: Distance TaperFactor TaperScale");
+        kind("BeamSource", "byte: SourceMethod SourceTangentMethod name: SourceName flag: bSourceAbsolute bLockSource bLockSourceTangent bLockSourceStength RawVector: Source SourceTangent RawFloat: SourceStrength");
+        kind("BeamTarget", "byte: TargetMethod TargetTangentMethod name: TargetName flag: bTargetAbsolute bLockTarget bLockTargetTangent bLockTargetStength RawVector: Target TargetTangent RawFloat: TargetStrength real: LockRadius");
+        kind("BeamNoise", "flag: bLowFreq_Enabled bSmooth bApplyNoiseScale whole: Frequency Frequency_LowRange NoiseTessellation RawVector: NoiseRange RawFloat: NoiseScale real: NoiseLockTime FrequencyDistance");
+        words.Structure("BeamOptions", "flag: bModify bScale bLockCaseFix");
+        kind("BeamModifier", "byte: ModifierType BeamOptions: PositionOptions TangentOptions StrengthOptions RawVector: Position Tangent RawFloat: Strength flag: bAbsoluteTangent");
+        kind("Velocity", "RawVector: StartVelocity RawFloat: StartVelocityRadial flag: bInWorldSpace bApplyOwnerScale");
         kind("VelocityInheritParent", "RawVector: Scale"), kind("VelocityOverLifetime", "RawVector: VelOverLife flag: Absolute bInWorldSpace bApplyOwnerScale"), kind("Unheard", "");
         With(m, build, words, "EmitterPool", actor, kPoolVariables,
             { Task{ "GetPooledComponent", "one: EmitterTemplate flag: bAutoActivate", "one: ReturnValue" }, Task{ "ReturnToPool", "one: PSC", "" }, Task{ "ClearPoolComponents", "", "" }, Task{ "OnParticleSystemFinished", "part: PSC", "" } });
@@ -1357,7 +1367,7 @@ namespace
         }
         {
             ScriptObject &beam = s.detail(), &tells = s.detail(), &hears = s.detail(), &comes = s.detail(), &empty = s.detail();
-            s.in(beam, u"TypeDataModule") = &s.rule(u"TypeDataBeam2"), s.in(tells, u"EventGenerator") = &empty, s.put(hears, u"EventReceiverModules", empty), s.put(comes, u"SpawningModules", empty), s.in(empty, u"RequiredModule") = nullptr;
+            s.in(beam, u"TypeDataModule") = &s.rule(u"TypeDataRibbon"), s.in(tells, u"EventGenerator") = &empty, s.put(hears, u"EventReceiverModules", empty), s.put(comes, u"SpawningModules", empty), s.in(empty, u"RequiredModule") = nullptr;
             for (ScriptObject* d : { &beam, &tells, &hears, &comes })
                 Expect(s.refused([&] { s.begun(s.emitter({ d }), effect); }), "what is not written says so");
             Expect(s.wrong([&] { s.begun(s.emitter({ &empty }), effect); }), "an emitter needs its rules");
@@ -2304,6 +2314,163 @@ namespace
             Expect(upright[11][0] == 2 && Near(upright[12], Four{ 4, 5, 6, 0 }) && Near(upright[13], Four{ 0, 1, 0, 0 }), "light as on a tube");
         }
     }
+
+    // Beams: lines from one place to another
+    void Beams(Stage& s)
+    {
+        ScriptObject& effect = s.component();
+        Field<Matrix>(s.machine, effect, u"LocalToWorld") = Matrix::FromRotationAndOrigin({ 0, 16384, 0 }, { 100, 0, 0 }); // ahead is y
+        struct Parts
+        {
+            ScriptObject *type, *source, *target, *noise, *change, *detail, *rules;
+        };
+        const auto ends_of = [&](ScriptObject& noise) { // the table that says how far it may tremble
+            const Members range = s.raw(noise, u"NoiseRange");
+            ScriptArray& table = range.Get<ScriptArray>(u"LookupTable");
+            if (!table.count)
+                InsertInArray(*range.Type().by_name.at(s.name(u"LookupTable"))->element, table, 0, 2);
+            return reinterpret_cast<float*>(table.data);
+        };
+        // A beam that is always there, from the effect to 200 units in front of it, in four parts
+        const auto line = [&](bool with_rules) {
+            Parts p{};
+            std::vector<ScriptObject*> all;
+            if (with_rules)
+            {
+                p.source = &s.rule(u"BeamSource"), p.target = &s.rule(u"BeamTarget"), p.noise = &s.rule(u"BeamNoise"), p.change = &s.rule(u"BeamModifier");
+                s.byte(*p.source, u"SourceMethod") = 2, s.byte(*p.source, u"SourceTangentMethod") = 2, s.byte(*p.target, u"TargetTangentMethod") = 2;
+                s.fixed(*p.source, u"Source", Vector{ 1, 0, 0 }), s.fixed(*p.source, u"SourceTangent", Vector{ 0, 1, 0 }), s.fixed(*p.source, u"SourceStrength", 1.0f);
+                s.fixed(*p.target, u"Target", Vector{ 200, 0, 0 }), s.fixed(*p.target, u"TargetTangent", Vector{ 0, 1, 0 }), s.fixed(*p.target, u"TargetStrength", 1.0f);
+                s.fixed(*p.noise, u"NoiseRange", Vector{ 0, 0, 0 }), s.fixed(*p.noise, u"NoiseScale", 0.5f);
+                s.fixed(*p.change, u"Position", Vector{ 0, 0, 5 }), s.fixed(*p.change, u"Tangent", Vector{ 2, 0, 0 }), s.fixed(*p.change, u"Strength", 3.0f);
+                ends_of(*p.noise);
+                all = { p.source, p.target, p.noise, p.change };
+            }
+            ScriptObject& lives = s.rule(u"Lifetime");
+            s.fixed(lives, u"Lifetime", 100.0f), all.push_back(&lives);
+            p.type = &s.rule(u"TypeDataBeam2"), s.byte(*p.type, u"BeamMethod") = with_rules ? 1 : 0, s.whole(*p.type, u"InterpolationPoints") = 4, s.yes(*p.type, u"bAlwaysOn") = true;
+            s.fixed(*p.type, u"Distance", 200.0f), s.fixed(*p.type, u"TaperFactor", 2.0f), s.timed(*p.type, u"TaperScale", 1.0f);
+            p.detail = &s.detail(all), s.in(*p.detail, u"TypeDataModule") = p.type;
+            s.real(s.needs(*(p.rules = &s.emitter({ p.detail }))), u"EmitterDuration") = 1000;
+            return p;
+        };
+        const auto tick = [&](Emitter& e, float seconds) { TickEmitter(s.machine, s.state, e, seconds, false); };
+        {
+            const Parts p = line(false);
+            s.yes(s.needs(*p.rules), u"bUseLocalSpace") = true;
+            Emitter e = s.begun(*p.rules, effect);
+            Expect(e.beams.most == 1 && !s.yes(s.needs(*p.rules), u"bUseLocalSpace") && s.whole(*p.type, u"MaxBeamCount") == 1, "at least one beam, and in the world's space");
+            tick(e, 0.1f);
+            Expect(e.particles.size() == 1 && e.particles[0].beam, "it is there at once");
+            const ParticleBeam& b = *e.particles[0].beam;
+            Expect(Near(b.source, { 100, 0, 0 }) && Near(b.target, { 100, 200, 0 }) && Near(b.way, { 0, 1, 0 }) && b.arrived, "without rules it goes ahead as far as it says");
+            Expect(b.steps == 4 && Same(b.step, 50) && b.bends == 4 && b.triangles == 8, "in parts");
+            Expect(b.points.size() == 4 && Near(b.points[3], b.target) && b.points[0].y < b.points[1].y, "to its end");
+            Expect(e.bounds.any && Near(e.bounds.low, { 99, -1, -1 }) && Near(e.bounds.high, { 101, 201, 1 }), "and it knows its space");
+            tick(e, 0.1f);
+            Expect(e.particles.size() == 1, "never more than are allowed");
+        }
+        {
+            const Parts p = line(false);
+            s.real(*p.type, u"Speed") = 100, s.byte(*p.type, u"TaperMethod") = 1;
+            Emitter e = s.begun(*p.rules, effect);
+            tick(e, 0.5f);
+            const ParticleBeam& b = *e.particles[0].beam;
+            Expect(b.taper.size() == 5 && Same(b.taper[0], 0) && Same(b.taper[2], 1) && Same(b.taper[4], 2), "it grows wider from end to end");
+            Field<Matrix>(s.machine, effect, u"LocalToWorld") = Field<Matrix>(s.machine, effect, u"LocalToWorld");
+            const float at = e.particles[0].place.y;
+            Expect(!b.arrived && at < 200, "its front flies");
+            tick(e, 0.25f);
+            Expect(Same(e.particles[0].place.y, at + 25) && b.steps == int32_t((at + 25) / 50), "at its speed");
+            tick(e, 10);
+            tick(e, 0.1f);
+            Expect(b.steps == 4 && b.arrived && Near(e.particles[0].place, b.target), "until it is there");
+        }
+        {
+            const Parts p = line(true);
+            Emitter e = s.begun(*p.rules, effect);
+            Expect(s.of(*p.detail, u"SpawnModules", 0)->type->id == s.program.Find(u"Engine.ParticleModuleBeamModifier") || e.beams.source == p.source, "the rules of beams are found");
+            Expect(e.beams.target == p.target && e.beams.noise == p.noise && !e.beams.source_change, "a modifier that changes nothing is none");
+            tick(e, 0.1f);
+            const ParticleBeam& b = *e.particles[0].beam;
+            Expect(Near(b.source, { 100, 0, 0 }) && Near(b.target, { 100, 200, 0 }) && Near(b.source_way, { 0, 1, 0 }) && b.source_strength == 1 && b.target_strength == 1, "from the effect to a place in its space");
+            s.yes(*p.target, u"bTargetAbsolute") = true, tick(e, 0.1f);
+            Expect(Near(b.target, { 200, 0, 0 }), "or in the world's");
+            s.yes(*p.target, u"bLockTarget") = true, s.yes(*p.target, u"bTargetAbsolute") = false, tick(e, 0.1f);
+            Expect(Near(b.target, { 200, 0, 0 }), "a locked end stays");
+            s.byte(*p.source, u"SourceMethod") = 0, tick(e, 0.1f);
+            Expect(Near(b.source, { 100, 1, 0 }), "a beginning beside the effect");
+            e.particles[0].flags |= Particle::kFrozen, s.byte(*p.source, u"SourceMethod") = 2, tick(e, 0.1f);
+            Expect(Near(b.source, { 100, 1, 0 }), "a frozen one does nothing");
+        }
+        {
+            const Parts p = line(true);
+            s.byte(*p.source, u"SourceMethod") = 4, s.named(*p.source, u"SourceName") = s.name(u"From"), s.byte(*p.target, u"TargetMethod") = 4, s.named(*p.target, u"TargetName") = s.name(u"To");
+            s.call(effect, u"SetActorParameter", s.name(u"From"), s.cart);
+            Emitter e = s.begun(*p.rules, effect);
+            s.at(*s.cart, u"Location") = { 7, 8, 9 }, tick(e, 0.1f);
+            const ParticleBeam& b = *e.particles[0].beam;
+            Expect(Near(b.source, { 7, 8, 9 }) && e.beams.source_actor == s.cart, "from an actor");
+            Expect(Near(b.target, { 100, 200, 0 }), "one that nobody has told of is not used");
+            s.byte(*p.type, u"BeamMethod") = 2, s.byte(*p.source, u"SourceMethod") = 3;
+            Emitter branch = s.begun(*p.rules, effect);
+            Expect(s.refused([&] { tick(branch, 0.1f); }), "branches are not written, and say so");
+        }
+        {
+            const Parts p = line(true);
+            const auto options = [&](const char16_t* name, bool scales) { s.raw(*p.change, name).Get<bool>(u"bModify") = true, s.raw(*p.change, name).Get<bool>(u"bScale") = scales; };
+            options(u"PositionOptions", false), options(u"TangentOptions", false), options(u"StrengthOptions", true);
+            Emitter e = s.begun(*p.rules, effect);
+            tick(e, 0.1f);
+            const ParticleBeam& b = *e.particles[0].beam;
+            Expect(e.beams.source_change == p.change && Near(b.source, { 100, 0, 5 }) && Same(b.source_strength, 3), "the source is changed");
+            Expect(Near(b.source_way, { 0, 3, 0 }), "its way too, turned as it goes");
+            s.yes(*p.source, u"bLockSource") = true, tick(e, 0.1f);
+            Expect(Near(b.source, { 100, 0, 10 }), "one that is locked is changed again in every frame, as in the original");
+            s.byte(*p.change, u"ModifierType") = 1, s.yes(*p.change, u"bAbsoluteTangent") = true;
+            Emitter other = s.begun(*p.rules, effect);
+            tick(other, 0.1f);
+            Expect(other.beams.target_change == p.change && Near(other.particles[0].beam->target, { 100, 200, 5 }) && Near(other.particles[0].beam->target_way, { 2, 1, 0 }), "or the target, in a direction of its own");
+        }
+        {
+            const Parts p = line(true);
+            s.yes(*p.noise, u"bLowFreq_Enabled") = true, s.whole(*p.noise, u"Frequency") = 4, s.whole(*p.noise, u"NoiseTessellation") = 3, s.yes(*p.noise, u"bSmooth") = true, s.real(*p.noise, u"NoiseLockTime") = 0.25f;
+            s.timed(*p.noise, u"NoiseRange", Vector{ 10, 0, 0 });
+            float* const ends = ends_of(*p.noise);
+            ends[0] = -20, ends[1] = 30;
+            Emitter f = s.begun(*p.rules, effect);
+            tick(f, 0.1f);
+            const ParticleBeam& b = *f.particles[0].beam;
+            Expect(b.most_noise == 4 && b.noise.size() == 5 && b.next_noise.size() == 5 && Same(b.noise[2].x, 4), "places that tremble");
+            Expect(b.steps == 4 && Same(b.step, 40) && b.triangles == 4 * 3 * 2 + 6, "and parts between them");
+            Expect(Near(f.bounds.low, { 79, -21, -21 }) && Near(f.bounds.high, { 131, 231, 31 }), "with room for it");
+            s.timed(*p.noise, u"NoiseRange", Vector{ 20, 0, 0 }), ends[0] = -20;
+            tick(f, 0.1f);
+            const float before = b.next_noise[2].x;
+            tick(f, 0.2f);
+            Expect(Same(before, 4) && Same(b.next_noise[2].x, 8) && Same(b.noise[2].x, 4) && b.noise_time == 0, "new ones after a while");
+        }
+        {
+            const Parts p = line(true);
+
+            ScriptObject& told = s.component();
+            s.in(told, u"Template") = &s.system({ p.rules });
+            s.byte(*p.source, u"SourceMethod") = 1, s.byte(*p.source, u"SourceTangentMethod") = 1, s.byte(*p.target, u"TargetMethod") = 1, s.byte(*p.target, u"TargetTangentMethod") = 1;
+            auto& all = ParticlesOf(s.state).emitters[&told];
+            all.push_back(std::make_unique<Emitter>(s.begun(*p.rules, told)));
+            EmitterBeams& b = all[0]->beams;
+            s.call(told, u"SetBeamType", 0, 1), s.call(told, u"SetBeamTessellationFactor", 0, 2.0f), s.call(told, u"SetBeamDistance", 0, 3.0f);
+            s.call(told, u"SetBeamEndPoint", 0, Vector{ 1, 2, 3 });
+            Expect(b.targets.size() == 1 && Near(b.targets[0], { 1, 2, 3 }), "scripts set the end");
+            s.call(told, u"SetBeamTargetPoint", 0, Vector{ 4, 5, 6 }, 2), s.call(told, u"SetBeamSourcePoint", 0, Vector{ 7, 8, 9 }, 0), s.call(told, u"SetBeamSourceTangent", 0, Vector{ 0, 0, 1 }, 0), s.call(told, u"SetBeamSourceStrength", 0, 11.0f, 0);
+            s.call(told, u"SetBeamTargetTangent", 0, Vector{ 0, 0, -1 }, 0), s.call(told, u"SetBeamTargetStrength", 0, 12.0f, 0), s.call(told, u"SetBeamTargetPoint", 0, Vector{}, -1), s.call(told, u"SetBeamTargetPoint", 5, Vector{}, 0);
+            Expect(b.targets.size() == 3 && Near(b.targets[2], { 4, 5, 6 }), "of any beam, but not of one that can't be");
+            tick(*all[0], 0.1f);
+            const ParticleBeam& q = *all[0]->particles.at(0).beam;
+            Expect(Near(q.source, { 7, 8, 9 }) && Near(q.source_way, { 0, 0, 1 }) && q.source_strength == 11 && Near(q.target, { 1, 2, 3 }) && Near(q.target_way, { 0, 0, -1 }) && q.target_strength == 12, "and the beam follows");
+            all.clear();
+        }
+    }
 }
 
 int main()
@@ -2319,7 +2486,7 @@ int main()
             return 1;
         }
     }
-    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn } })
+    for (const auto& [name, part] : { std::pair<const char*, void (*)(Stage&)>{ "numbers", Numbers }, { "rules", Rules }, { "emitters", Emitters }, { "effects", Effects }, { "pools", Pools }, { "seldom", Seldom }, { "drawn", Drawn }, { "beams", Beams } })
     {
         std::printf("-- %s\n", name);
         try

@@ -5337,3 +5337,56 @@ functions = [
     "82569D38", "82569C58", "82799230", "825A9540", "8256A4A0", "8256A4E8", "8256A530", "8256A578", "825BECE0", "8256A5C0",
     "825BE658", "825BE280", "825BE4D0", "8244CA08", "82426A48", "825BE498",
 ]
+
+[[subsystem]]
+# Branches of a beam (BeamMethod 2 with a particle as the source) are not written; no level has one. Every other way to make a beam is compared with
+# values at random, on the rules that the saved moments hold.
+name = "Beams of particles"
+state = "verified"
+files = ["engine/particle_beams.cpp"]
+test = "native_particles"
+functions = [
+    "828A59D8", # where a beam ends
+    "828A5110", # where it begins
+    "82867E70", # the actor or emitter that it begins at
+    "82867FB0", # the one that it ends at
+    "828A44B0", # how a new beam trembles
+    "828A4798", # how one goes on trembling
+    "828A3E58", # what a modifier changes of a new beam
+    "828A3FE8", # of one that goes on
+    "828A3AB0", # where the numbers of a beam lie
+    "828A1C18", # a new beam without rules of its own, and how wide it is
+    "828A2438", # a beam goes on: flies, is divided, bends
+    "828A4BE0", # the beginning of a new beam
+    "828A4D40", # the beginnings of all beams
+    "828A56B0", # the end of a new beam
+    "828A57C0", # the ends of all beams
+    "82865CC8", # an emitter of beams is made
+    "82865F30", # and begins
+    "828678C8", # its rules are found
+    "82867BE8", # and its modifiers
+    "82866618", # it takes another level of detail
+    "828661A8", # its turn
+    "82866440", # the turn of its beams
+    "82866698", # how they move and the space they need
+    "828671B8", # new beams
+    "82867740", # the numbers of a new beam are 0
+    "82560D38", # a kind for a beam, which changes nothing
+    "82560DE8", # how finely it is divided, which changes nothing
+    "82560F50", # how long it is, which changes nothing
+    "82560EA0", # a script sets its end
+    "828ACE28", # for one emitter
+    "82865930", # in its list
+    "82561008", # its beginning
+    "82865998", # in the list
+    "825610F0", # the way it leaves
+    "82865A28", # in the list
+    "825611D8", # how strongly
+    "82865AB8", # in the list
+    "825612C8", # the end of one of several beams
+    "82865B30", # in the list
+    "825613B0", # the way it arrives
+    "82865BC0", # in the list
+    "82561498", # how strongly
+    "82865C50", # in the list
+]
