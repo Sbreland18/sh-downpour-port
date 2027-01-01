@@ -1,6 +1,7 @@
 // Meshes, their stored light and materials for a graphics card, from a package that is made here (no game data).
 
 #include "drawn_ground.h"
+#include "drawn_water.h"
 #include "drawn_marks.h"
 #include "drawn_meshes.h"
 #include "fields.h"
@@ -70,6 +71,7 @@ namespace
             t.Class("TerrainMaterial", root, words("one: Material"));
             const int32_t ground = t.Class("Terrain", root, words("Vector: DrawScale3D Location real: TesselationDistanceScale whole: StaticLightingResolution flag: bMorphingEnabled bUseWorldOriginTextureUVs"));
             const int32_t piece = t.Class("TerrainComponent", root, words("whole: TrueSectionSizeX TrueSectionSizeY Matrix: LocalToWorld"));
+            const int32_t pool = t.Class("FluidSurfaceComponent", root, words("real: GridSpacingLowRes LightingContrast FluidHeightScale GPUTessellationFactor Matrix: LocalToWorld"));
             t.Class("DecalComponent", root, words("Vector: HitLocation HitNormal HitTangent HitBinormal real: Width Height TileX TileY OffsetX OffsetY FarPlane flag: bProjectOnTerrain"));
             const int32_t instance = t.Class("MaterialInstance", root, words("one: Parent flag: bHasStaticPermutationResource"));
             const int32_t constant = t.Class("MaterialInstanceConstant", instance, words("list-ScalarParameterValue: ScalarParameterValues list-VectorParameterValue: VectorParameterValues list-TextureParameterValue: TextureParameterValues"));
@@ -130,6 +132,13 @@ namespace
             for (int i = 0; i < 3; i++)
                 lit.U32(uint32_t(i == 1 ? 0 : bricks)), Reals(lit, { float(i), 0, 0 });
             Reals(lit, { 0.5f, 0.25f, 0.125f, 0 });
+
+            Bytes& pond = thing(pool, "Pond").second; // only its light
+            m.PutName(pond, "None");
+            pond.U32(2), pond.U32(0);
+            for (int i = 0; i < 3; i++)
+                pond.U32(uint32_t(i == 1 ? 0 : bricks)), Reals(pond, { float(i), 0, 0 });
+            Reals(pond, { 1, 2, 0.25f, 0 });
 
             const auto [lost, l] = thing(constant, "Lost");
             m.PutName(l, "None");
@@ -432,6 +441,47 @@ try
         Native::Field<bool>(m, mark, u"bProjectOnTerrain") = true;
         const DrawnMark blood = MarkOnGround(m, mark, square);
         Expect(blood.far_side == 8 && blood.place.z == 3 && blood.onto.m[1][0] == 0.25f && blood.onto.m[0][1] == 0.25f && near(blood.across, { 1, 0, 0 }) && near(blood.up, { 0, -1, 0 }), "a mark on ground");
+    }
+
+    {
+        using Native::Scene::DrawnWater;
+        ScriptObject& pond = thing(u"Pond");
+        const auto alike = [](const DrawnWater::Corner& corner, float x, float y) { return corner.height == 0 && std::fabs(corner.place[0] - x) < 1e-5f && std::fabs(corner.place[1] - y) < 1e-5f; };
+        Native::Field<float>(m, pond, u"GridSpacingLowRes") = 50, Native::Field<float>(m, pond, u"LightingContrast") = 2;
+        Native::Field<float>(m, pond, u"FluidHeightScale") = 0.5f, Native::Field<float>(m, pond, u"GPUTessellationFactor") = 4;
+        Native::Field<Matrix>(m, pond, u"LocalToWorld") = Matrix::FromRotationAndOrigin({}, {});
+        Native::Water water;
+        water.points = { 5, 5 }, water.all_points = { 10, 10 }, water.size = { 100, 50 }, water.step = { 4, 4 }, water.row = 8, water.waves = true;
+        water.now = 1, water.begins[1] = { 2, 3 }, water.ripples_near = { 10, 5 }, water.ripples_size = 20;
+        for (std::vector<float>& heights : water.heights)
+            heights.assign(8 * 6, 0.0f);
+        water.heights[1][2 * 8 + 3] = 1, water.heights[1][4 * 8 + 1] = -1e6f, water.heights[1][4 * 8 + 4] = 0x1p-20f;
+
+        const DrawnWater still = WaterToDraw(m, pond, water, { 1, 0, 0 });
+        Expect(!still.waves && still.corners.size() == 6 && alike(still.corners[1], 0.5f, 0) && alike(still.corners[5], 1, 1) && still.order == std::vector<uint16_t>{ 1, 0, 3, 1, 3, 4, 2, 1, 4, 2, 4, 5 }, "still water");
+        Expect(still.grid == Color{ 100, 50, 0, 0 } && still.fine_size == Color{ 5, 2.5f, 0, 1 } && still.fine_start == Color{ 0.5f, 0.4f, 0, 1 }, "what its shaders hear");
+
+        water.seen = true;
+        const DrawnWater moves = WaterToDraw(m, pond, water, { 1, 1.5f, 0 });
+        Expect(moves.waves && moves.corners.size() == 16 && moves.order.size() == 24 && moves.order[6] == 5, "four strips around the waves");
+        Expect(alike(moves.corners[1], 0.22f, 0) && alike(moves.corners[3], 0.22f, 0.8f) && alike(moves.corners[4], 0, 0.78f) && alike(moves.corners[7], 0.7f, 1), "on the left and below");
+        Expect(alike(moves.corners[8], 0.68f, 0.3f) && alike(moves.corners[11], 1, 1) && alike(moves.corners[12], 0.2f, 0) && alike(moves.corners[15], 1, 0.32f), "on the right and above");
+        const auto dot = [&](size_t x, size_t y) { return moves.heights.at(y * 6 + x); };
+        using Dot = std::array<uint16_t, 4>;
+        Expect(moves.across == 6 && moves.down == 6 && dot(2, 2) == Dot{ 0x3C00, 0x3C00, 0, 0 } && dot(3, 2) == Dot{ 0, 0xBC00, 0, 0 } && dot(2, 1) == Dot{ 0, 0x3C00, 0x4000, 0 } && dot(2, 3) == Dot{ 0, 0x3C00, 0xC000, 0 }, "the picture of waves");
+        Expect(dot(0, 4)[0] == 0xFFFF && dot(3, 4)[0] == 0x0010 && dot(2, 0) == Dot{} && dot(2, 5) == Dot{}, "heights that are large, small, or at the side");
+        Expect(moves.grid[2] == 0.25f && moves.pieces == 4 && moves.patches == std::array<int32_t, 2>{ 5, 5 } && moves.on_heights == Color{ 0.5f, 0.5f, 0.2f, 0.3f }, "how the waves are divided");
+        Expect(moves.other_way && moves.first == Color{ -0.2f, 0, 0, 0 } && moves.second == Color{ 0, -0.2f, 1, 1 } && moves.division == Color{ 0.5f, 5, 0.2f, 0.2f }, "where the first patch is");
+
+        Native::CompiledShader shader;
+        for (const std::string_view name : { "GridSize", "TessellationParameters", "TessellationFactors1", "TessellationFactors2", "TexcoordScaleBias", "SplineParameters" })
+            shader.shape_places.push_back({ name, { uint16_t(shader.shape_places.size() * 16), 16, 0 } });
+        Native::Scene::Constants flat, tall;
+        FillWater(shader, flat, moves, false), FillWater(shader, tall, moves, true);
+        Expect(flat.values[0] == moves.grid && flat.values[1] == Color{} && tall.values[1] == moves.division && tall.values[4] == moves.on_heights && tall.values[5] == Color{ 0.4f, 10, 0, 0 }, "which shader hears what");
+
+        const auto light = ReadWaterLight(m, pond);
+        Expect(light.size() == 1 && light[0].light.kind == Native::Scene::StoredLight::Pictures && light[0].light.pictures[0] == &thing(u"Bricks") && light[0].light.start[0] == 0.25f, "the light of water");
     }
 
     std::printf("%d failures\n", g_failures);

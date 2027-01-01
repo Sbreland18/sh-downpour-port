@@ -66,6 +66,9 @@ namespace Native::Scene
         Rhi::SamplerDesc exact;
         exact.u = exact.v = Rhi::AddressMode::Clamp, exact.min = exact.mag = exact.mip = Rhi::Filter::Point;
         m_exact = device.SamplerIndex(exact);
+        Rhi::SamplerDesc of_waves; // 828F9920: nothing beyond their sides
+        of_waves.u = Rhi::AddressMode::Border;
+        m_of_waves = device.SamplerIndex(of_waves);
         const float ones[4] = { 1, 1, 1, 1 }, nothing[4] = {};
         m_ones = Make(ones, sizeof(ones), 0, Rhi::Format::R32G32B32A32_FLOAT, "Ones");
         m_nothing = Make(nothing, sizeof(nothing), 0, Rhi::Format::R32G32B32A32_FLOAT, "Nothing");
@@ -146,7 +149,7 @@ namespace Native::Scene
             return light;
         try
         {
-            light.levels = Is(m_machine, component, u"Engine.TerrainComponent") ? ReadGroundLight(m_machine, component) : ReadComponentLevels(m_machine, component);
+            light.levels = Is(m_machine, component, u"Engine.TerrainComponent") ? ReadGroundLight(m_machine, component) : Is(m_machine, component, u"Engine.FluidSurfaceComponent") ? ReadWaterLight(m_machine, component) : ReadComponentLevels(m_machine, component);
         }
         catch (const FormatError& e)
         {
@@ -194,8 +197,49 @@ namespace Native::Scene
         return it->second.get();
     }
 
+    const SceneRenderer::Sea* SceneRenderer::SeaOf(ScriptObject& component)
+    {
+        const auto water = m_state.waters.find(&component);
+        if (water == m_state.waters.end())
+            return nullptr;
+        Sea& sea = m_seas[&component];
+        sea.drawn = WaterToDraw(m_machine, component, *water->second, m_ahead);
+        DrawnWater& drawn = sea.drawn;
+        if (sea.mesh.levels.empty())
+            sea.mesh.levels.emplace_back().data.parts.emplace_back();
+        Level& level = sea.mesh.levels[0];
+        const size_t corners = drawn.corners.size() * sizeof(DrawnWater::Corner), order = drawn.order.size() * 2;
+        if (!level.places.buffer || level.places.buffer->Size() < corners)
+            level.places.buffer = m_device.CreateBuffer(uint32_t(corners), "Corners of water");
+        if (!level.order || level.order->Size() < order)
+            level.order = m_device.CreateBuffer(uint32_t(order), "Triangles of water");
+        if (!level.places.buffer || !level.order)
+            return Trouble(PlainText(component.path) + ": no memory for water"), nullptr;
+        level.places.stride = sizeof(DrawnWater::Corner);
+        m_device.UploadBuffer(*level.places.buffer, 0, drawn.corners.data(), uint32_t(corners));
+        m_device.UploadBuffer(*level.order, 0, drawn.order.data(), uint32_t(order));
+        DrawnPart& whole = level.data.parts[0];
+        whole.triangles = uint32_t(drawn.order.size() / 3), whole.highest = uint32_t(drawn.corners.size()) - 1;
+        if (drawn.waves)
+        {
+            if (!sea.heights || sea.heights->Width() != drawn.across || sea.heights->Height() != drawn.down)
+            {
+                Rhi::TextureDesc desc;
+                desc.width = drawn.across, desc.height = drawn.down, desc.format = Rhi::Format::R16G16B16A16_FLOAT, desc.name = "Waves";
+                sea.heights = m_device.CreateTexture(desc);
+                if (!sea.heights)
+                    return Trouble(PlainText(component.path) + ": no memory for waves"), nullptr;
+                sea.index = m_device.TextureIndex(*sea.heights, {});
+            }
+            m_device.UploadTexture(*sea.heights, drawn.heights.data(), drawn.across * 8);
+        }
+        return &sea;
+    }
+
     const char* SceneRenderer::ShapeOf(const Piece& piece)
     {
+        if (piece.sea)
+            return piece.waves ? "FFluidTessellationVertexFactory" : "FFluidVertexFactory";
         if (piece.land)
             return piece.land->drawn.coarser.empty() ? piece.mark ? "FTerrainDecalVertexFactory" : "FTerrainVertexFactory" : piece.mark ? "FTerrainMorphDecalVertexFactory" : "FTerrainMorphVertexFactory";
         return piece.mark ? "FLocalDecalVertexFactory" : piece.mesh->to_bones.empty() ? "FLocalVertexFactory" : "FGPUSkinVertexFactory";
@@ -560,6 +604,14 @@ namespace Native::Scene
                 streams.push_back({ flock->corners.get(), sizeof(ParticleCorner) });
                 continue;
             }
+            if (piece.sea) // 828FA240
+            {
+                const auto [format, offset_there] = input.what == CornerValue::Place ? std::pair(Rhi::Format::R32_FLOAT, offsetof(DrawnWater::Corner, height)) : std::pair(Rhi::Format::R32G32_FLOAT, input.what == CornerValue::Texture ? offsetof(DrawnWater::Corner, place) : offsetof(DrawnWater::Corner, slope));
+                elements.push_back({ input.semantic, format, uint32_t(streams.size()), uint32_t(offset_there) });
+                formats = formats * 31 + uint32_t(format) * 64 + uint32_t(offset_there);
+                streams.push_back({ level.places.buffer.get(), level.places.stride });
+                continue;
+            }
             switch (input.what)
             {
             case CornerValue::Place: from = &level.places; break;
@@ -587,7 +639,7 @@ namespace Native::Scene
         }
         const bool turned = Field<float>(m, *piece.component, u"LocalToWorldDeterminant") < 0;
         // 82852118: the same for everything in the picture of a shadow
-        const uint8_t cull = added.shadow ? (material.two_sided || piece.both_sides ? 0 : 1) : material.two_sided && !material.apart ? 0 : turned != piece.behind ? 2 : 1;
+        const uint8_t cull = added.shadow ? (material.two_sided || piece.both_sides ? 0 : 1) : material.two_sided && !material.apart ? 0 : (turned != piece.behind) != (piece.waves && piece.sea->drawn.other_way) ? 2 : 1;
         const Kind how{ &pair, formats * 2 + material.through, uint8_t(material.blend), cull, uint8_t(added.shadow ? 2 : added ? 1 : 0) };
         std::unique_ptr<Rhi::Pipeline>& pipeline = m_pipelines[how];
         if (!pipeline)
@@ -660,6 +712,8 @@ namespace Native::Scene
             FillParticles(c, corner_values, flock->drawn.stand, flock->drawn.world, view.eye, m_right, m_up);
         if (piece.land)
             FillGround(c, corner_values, piece.land->drawn, world * m_from_eye);
+        if (piece.sea)
+            FillWater(c, corner_values, piece.sea->drawn, piece.waves);
         if (piece.mark) // 823FD0F8
         {
             const DrawnMark& mark = *piece.mark;
@@ -753,6 +807,13 @@ namespace Native::Scene
         Shared shared;
         shared.choices = added.shadow ? 0 : kIntoSmallFloats;
         PutPictures(pixels, material, shared);
+        if (piece.waves)
+        {
+            const DrawnWater& water = piece.sea->drawn;
+            shared.indexing[1] = uint32_t(std::ceil(water.pieces));
+            if (const ShaderPlace* const at = c.FindForShape("Heightmap"); at && at->extra < 32)
+                (at->extra < 16 ? shared.flat : shared.more_flat)[at->extra % 16] = piece.sea->index, (at->extra < 16 ? shared.samplers : shared.more_samplers)[at->extra % 16] = m_of_waves;
+        }
         if (added.less)
         {
             shared.switches[4] |= 1; // bReceiveDynamicShadows
@@ -779,6 +840,13 @@ namespace Native::Scene
         m_device.SetConstants(Rhi::ConstantBlock::Shared, &shared, sizeof(shared));
         for (uint32_t i = 0; i < streams.size(); i++)
             m_device.SetVertexBuffer(i, *streams[i].buffer, 0, streams[i].buffer->Size(), streams[i].stride);
+        if (piece.waves) // patches that the shader finds by their number
+        {
+            const uint32_t corners = uint32_t(piece.sea->drawn.patches[0]) * uint32_t(piece.sea->drawn.patches[1]) * shared.indexing[1] * shared.indexing[1] * 6;
+            m_device.Draw(corners);
+            m_count.parts++, m_count.triangles += corners / 3;
+            return true;
+        }
         const uint32_t triangles = flock ? uint32_t(flock->drawn.order.size() / 3) : part.triangles;
         m_device.SetIndexBuffer(flock ? *flock->order : *level.order, part.first * 2, triangles * 6, false);
         m_device.DrawIndexed(triangles * 3);
@@ -1402,6 +1470,34 @@ namespace Native::Scene
                 Piece piece{ &c, &land->mesh, &light, &falling.emplace_back(m_falling.On(c, !light.levels.empty() && light.levels[0].light.kind != StoredLight::None)) };
                 piece.material = &m_materials.OfGround(*m.Use(Field<ScriptObject*>(m, c, u"Outer")), *part.ground, land->drawn.covered), piece.land = land;
                 solid.push_back(piece);
+                return;
+            }
+            if (Is(m, c, u"Engine.FluidSurfaceComponent")) // 828FAD28
+            {
+                const Sea* const sea = IsSeen(c) ? SeaOf(c) : nullptr;
+                if (!sea)
+                    return;
+                m_count.components++;
+                if (IsInView(c, view))
+                    Remember(c);
+                const Lit& light = LightOf(c);
+                const Vector& middle = Inside(m, c, u"Bounds").Get<Vector>(u"Origin");
+                const float distance = std::hypot(middle.x - view.eye.x, middle.y - view.eye.y, middle.z - view.eye.z);
+                const Material& material = m_materials.Of(m.Use(Field<ScriptObject*>(m, c, u"FluidMaterial")));
+                const FallingLight& falls = falling.emplace_back(m_falling.On(c, !light.levels.empty() && light.levels[0].light.kind != StoredLight::None));
+                for (const bool behind : { true, false })
+                {
+                    if (behind && !(material.two_sided && material.apart))
+                        continue;
+                    for (const bool waves : { false, true })
+                    {
+                        if (waves && !sea->drawn.waves)
+                            continue;
+                        Piece piece{ &c, &sea->mesh, &light, &falls, 0, &material, distance, behind };
+                        piece.sea = sea, piece.waves = waves, piece.later = Field<int32_t>(m, c, u"TranslucencySortPriority");
+                        (material.blend <= Material::Masked ? solid : clear).push_back(piece);
+                    }
+                }
                 return;
             }
             const bool with_bones = Is(m, c, u"Engine.SkeletalMeshComponent");

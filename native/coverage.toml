@@ -5192,6 +5192,31 @@ functions = [
 ]
 
 [[subsystem]]
+name = "Water as it is drawn"
+state = "verified"
+# Still strips, the picture of waves, how the waves are divided and where fine ripples are, compared with the original (water drawn in native/parity), also with waves and sizes at random
+files = ["scene/drawn_water.cpp"]
+test = "native_scene"
+functions = [
+    "828ECFD8", # the strips around the waves
+    "828ED8C0", # the picture of waves
+    "828EF080", # how finely they are divided, and from where
+]
+
+[[subsystem]]
+name = "How water gets into the picture"
+state = "written"
+# Seen in pictures; not compared with the original yet
+files = ["scene/drawn_water.cpp", "scene/scene_renderer.cpp"]
+test = "native_scene"
+functions = [
+    "828FA488", # a flat sheet
+    "828EE200", # the triangles
+    "828F9920", # what the shaders hear
+    "828FAD28",
+]
+
+[[subsystem]]
 name = "The materials of ground and marks on it"
 state = "written"
 # Seen in pictures of all 34 levels with ground; not compared with the original yet

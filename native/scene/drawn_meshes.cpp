@@ -405,18 +405,27 @@ namespace Native::Scene
         return levels;
     }
 
-    std::vector<ComponentLevel> ReadGroundLight(ScriptMachine& m, const ScriptObject& component)
+    namespace
     {
-        std::vector<ComponentLevel> levels;
-        const PackageExport* const entry = EntryOf(m, component);
-        if (!entry || component.engine_data == 0)
+        // The light of a component that keeps it behind lists of things of these sizes
+        std::vector<ComponentLevel> LightBehind(ScriptMachine& m, const ScriptObject& component, std::initializer_list<size_t> lists)
+        {
+            std::vector<ComponentLevel> levels;
+            const PackageExport* const entry = EntryOf(m, component);
+            if (!entry || component.engine_data == 0)
+                return levels;
+            const std::span<const uint8_t> data = m.Program().PackageAt(component.stored.package).Data(*entry);
+            if (component.engine_data > data.size())
+                throw FormatError("a component whose file is shorter than what it has read");
+            FileReader in(m, component.stored.package, data, data.size() - component.engine_data);
+            for (const size_t size : lists)
+                in.SkipList(size);
+            levels.emplace_back().light = Light(in);
             return levels;
-        const std::span<const uint8_t> data = m.Program().PackageAt(component.stored.package).Data(*entry);
-        if (component.engine_data > data.size())
-            throw FormatError("a component whose file is shorter than what it has read");
-        FileReader in(m, component.stored.package, data, data.size() - component.engine_data);
-        in.SkipList(12), in.SkipList(37), in.SkipList(12); // its places in the world, its boxes, and how high and low its squares are
-        levels.emplace_back().light = Light(in);
-        return levels;
+        }
     }
+
+    // Before it: its places in the world, its boxes, and how high and low its squares are
+    std::vector<ComponentLevel> ReadGroundLight(ScriptMachine& m, const ScriptObject& component) { return LightBehind(m, component, { 12, 37, 12 }); }
+    std::vector<ComponentLevel> ReadWaterLight(ScriptMachine& m, const ScriptObject& component) { return LightBehind(m, component, {}); }
 }

@@ -78,4 +78,5 @@ namespace Native::Scene
 
     // 82911D18: an Engine.TerrainComponent's, as a single level. Throws FormatError.
     std::vector<ComponentLevel> ReadGroundLight(ScriptMachine& m, const ScriptObject& component);
+    std::vector<ComponentLevel> ReadWaterLight(ScriptMachine& m, const ScriptObject& component);
 }

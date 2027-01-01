@@ -2,6 +2,7 @@
 // Draws the world of the native engine with the game's own shaders on the port's graphics layer.
 
 #include "drawn_ground.h"
+#include "drawn_water.h"
 #include "drawn_marks.h"
 #include "drawn_meshes.h"
 #include "drawn_beams.h"
@@ -99,6 +100,13 @@ namespace Native::Scene
             DrawnGround drawn;
             Mesh mesh;
         };
+        struct Sea // a surface of water, as it is in this picture
+        {
+            DrawnWater drawn;
+            Mesh mesh; // what lies still
+            std::unique_ptr<Rhi::Texture> heights;
+            uint32_t index = 0;
+        };
         struct Flock // the particles of one emitter
         {
             DrawnParticles drawn;
@@ -118,6 +126,8 @@ namespace Native::Scene
             float nearer = 0; // in the depth, which lets it win over what it lies on
             const Flock* flock = nullptr; // in place of a mesh
             const Land* land = nullptr;   // the mesh is of this
+            const Sea* sea = nullptr;     // the mesh is of this
+            bool waves = false;           // ... and it is the part that moves
             int32_t later = 0; // than others that are seen through
             const MeshParticle* one = nullptr; // the mesh is this particle
             bool both_sides = false; // throw its shadow, also with the usual material
@@ -166,6 +176,7 @@ namespace Native::Scene
         void PutBones(const Piece& piece, const CompiledShader& shader, Constants& values);
         const Lit& LightOf(ScriptObject& component);
         const Land* LandOf(ScriptObject& component);
+        const Sea* SeaOf(ScriptObject& component);
         static const char* ShapeOf(const Piece& piece); // the kind of its corners for the shaders
         const Mark* MarkOn(ScriptObject& mark, ScriptObject& surface, const Mesh& mesh, const Lit& light);
         std::vector<Piece> Marks(std::deque<FallingLight>& falling);
@@ -200,6 +211,7 @@ namespace Native::Scene
         std::unordered_map<const ScriptObject*, std::unique_ptr<Mesh>> m_meshes;
         std::unordered_map<const ScriptObject*, Lit> m_lights;
         std::unordered_map<const ScriptObject*, std::unique_ptr<Land>> m_lands;
+        std::unordered_map<const ScriptObject*, Sea> m_seas;
         std::map<std::pair<const ScriptObject*, const ScriptObject*>, Mark> m_marks;
         std::unordered_map<const ScriptObject*, Loaded> m_pictures;
         struct Kind
@@ -231,6 +243,7 @@ namespace Native::Scene
         const Lit m_unlit;
         Loaded m_white, m_white_cube;
         uint32_t m_exact = 0; // a sampler: the dots as they are
+        uint32_t m_of_waves = 0;
         Stream m_ones, m_nothing; // for what a mesh does not have
         ScreenSteps m_steps;
         std::string m_error;

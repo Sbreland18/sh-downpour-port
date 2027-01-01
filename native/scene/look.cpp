@@ -43,6 +43,7 @@ int main(int count, char** given)
         Rotator turn;
     };
     std::vector<Lamp> lamps, effects;
+    float splash = 0, splash_radius = 0;
     for (int i = 1; i < count; i++)
         if (!std::strcmp(given[i], "--turns") && i + 1 < count)
             turns = std::atoi(given[++i]);
@@ -67,6 +68,8 @@ int main(int count, char** given)
             lamp.like.assign(from, numbers);
             std::sscanf(numbers, ",%f,%f,%f,%d,%d", &lamp.place.x, &lamp.place.y, &lamp.place.z, &lamp.turn.pitch, &lamp.turn.yaw);
         }
+        else if (!std::strcmp(given[i], "--splash") && i + 1 < count) // strength,radius: something falls into all water, again and again
+            std::sscanf(given[++i], "%f,%f", &splash, &splash_radius);
         else if (!std::strcmp(given[i], "--draws") && i + 1 < count)
             draws = std::atoi(given[++i]);
         else if (!std::strcmp(given[i], "--parts") && i + 1 < count)
@@ -107,8 +110,23 @@ int main(int count, char** given)
         if (!game.GoToMap(map, error))
             return std::printf("no map: %s\n", PlainText(error).c_str()), 1;
         ScriptMachine& m = game.Machine();
+        int fallen = 0;
         for (int i = draws; i < turns; i++)
+        {
+            for (ScriptObject& o : const_cast<std::deque<ScriptObject>&>(m.World().Objects()))
+            {
+                if (splash == 0 || i % 8 || !o.type || !o.data || !game.State().waters.contains(&o))
+                    continue;
+                ScriptObject* const owner = m.Use(Field<ScriptObject*>(m, o, u"Owner"));
+                if (!owner)
+                    continue;
+                Field<ScriptObject*>(m, o, u"TargetSimulation") = owner; // the part with waves is in the middle
+                Vector at = Field<Vector>(m, *owner, u"Location");
+                at.x += float(fallen % 3 - 1) * splash_radius * 3, at.y += float(fallen / 3 % 3 - 1) * splash_radius * 3;
+                StrikeWater(m, game.State(), o, at, splash, splash_radius, true), fallen++;
+            }
             game.Turn(1.0f / 30);
+        }
         for (const Lamp& effect : effects) // they begin with the first picture of --draws
         {
             ScriptObject* const pool = m.Use(Field<ScriptObject*>(m, *Steps::WorldInfo(game.State()), u"MyEmitterPool"));

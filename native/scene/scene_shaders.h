@@ -29,6 +29,7 @@ namespace Native::Scene
         std::vector<Input> inputs;
         ShaderCode corner_code, pixel_code;   // for their fixed values
         std::vector<uint32_t> pictures;       // the places that the pixels' shader reads
+        bool by_number = false;               // the corners' shader reads nothing but which corner of which patch it works on
         std::string error;                    // empty when all went well
     };
 

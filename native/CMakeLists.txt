@@ -68,7 +68,7 @@ add_library(DownpourNative STATIC
     package/package.cpp
     package/pictures.cpp package/shader_code.cpp package/shader_files.cpp package/shader_parameters.cpp
     package/settings_files.cpp
-    scene/drawn_beams.cpp scene/drawn_ground.cpp scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/thrown_shadow.cpp
+    scene/drawn_beams.cpp scene/drawn_ground.cpp scene/drawn_marks.cpp scene/drawn_meshes.cpp scene/drawn_particles.cpp scene/drawn_water.cpp scene/falling_light.cpp scene/finish.cpp scene/fog.cpp scene/materials.cpp scene/thrown_shadow.cpp
     script/definitions.cpp
     script/machine.cpp
     script/object_functions.cpp
@@ -536,7 +536,10 @@ if(NATIVE_GPU)
             # Ground with several coverings, blood on it, and trees that take no light
             add_test(NAME native_scene_ground_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 01_din_bus --turns 3 --from 4539,-2500,5500,-3600,16384,80
                      --parts 410 --colors 10000 --${backend})
-            set_tests_properties(native_scene_${backend} native_scene_lightning_${backend} native_scene_ground_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+            # A pond with leaves on it that something falls into, so that it has still strips and waves
+            add_test(NAME native_scene_water_${backend} COMMAND NativeScene "${DOWNPOUR_SOURCE_ROOT}/downpour/game/SHGame/CookedXenon" --map 01_din_bus --turns 40 --splash 15,60
+                     --from 5667,4300,1500,-12000,16384,80 --tones 0.2,1.6,0 --parts 417 --colors 50000 --${backend})
+            set_tests_properties(native_scene_${backend} native_scene_lightning_${backend} native_scene_ground_${backend} native_scene_water_${backend} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
         endif()
     endforeach()
     add_test(NAME native_film_renderer_vulkan COMMAND NativeFilmRendererTest vulkan)
