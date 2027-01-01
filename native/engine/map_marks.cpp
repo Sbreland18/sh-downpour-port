@@ -962,7 +962,7 @@ namespace Native
         for (int32_t i = 0; i < sorted.count; i++)
             CopyValue(element, sorted.data + size_t(i) * element.element_size, all.data + size_t(i < first ? i : order[size_t(i - first)]) * element.element_size);
         std::swap(all, sorted);
-        ResizeArray(element, sorted, 0);
+        DestroyValue(VariableOf(m, *maps.type, u"CollectedMaps"), reinterpret_cast<std::byte*>(&sorted));
     }
 
     int32_t MapAroundPlayer(ScriptMachine& m, ScriptObject& maps)
