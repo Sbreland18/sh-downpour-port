@@ -482,8 +482,8 @@ namespace
             Expect((vector(*s.mind, u"Location").z = 500, hear()) == 1, "which are where the camera is");
             Inside(machine, *in(*s.mind, u"PlayerCamera"), u"CameraCache").Inside(u"POV").Get<Vector>(u"Location") = { 1, 102.5f, 3 }, list(state, u"ImpactSoundsPlaying").count = 0;
             Expect(hear() == 0, "not where the player is");
-            real(cue, u"Duration") = 0;
-            Expect(fails([&] { hear(); }, "how long a sound is"), "one that has not been measured is not there yet");
+            real(cue, u"Duration") = 0, in(cue, u"FirstNode") = nullptr;
+            Expect((hear(), real(cue, u"Duration")) == 0, "one without a file has no length");
         }
 
         void Meetings()

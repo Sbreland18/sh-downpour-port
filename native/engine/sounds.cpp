@@ -1,5 +1,6 @@
 #include "sounds.h"
 #include "components.h"
+#include "heard_sounds.h"
 
 #include <algorithm>
 
@@ -43,8 +44,7 @@ namespace Native
         }
         if (bool& played = Field<bool>(m, sound, u"bWasPlaying"); played)
         {
-            if (Field<ScriptArray>(m, sound, u"WaveInstances").count > 0)
-                throw NotWritten("a sound that is heard and starts again");
+            StartVoicesAnew(state, sound);
             NoFades(m, sound);
         }
         else
@@ -65,7 +65,8 @@ namespace Native
         if (bool& played = Field<bool>(m, sound, u"bWasPlaying"); played)
         {
             CountDown(m, sound);
-            if (state.audible) // 824ACC50; what is heard of it is over, as it is none of the sounds any more
+            StopVoicesOf(m, state, sound);
+            if (state.audible) // 824ACC50
                 std::erase(state.sounds, &sound);
             for (const char16_t* const list : { u"WaveInstances", u"SoundNodeData" })
                 ResizeArray(ElementOf(m, sound, list), Field<ScriptArray>(m, sound, list), 0);

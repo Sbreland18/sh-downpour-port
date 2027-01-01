@@ -35,15 +35,18 @@ namespace Native
 
         ScriptObject* Person(ScriptMachine& m, ScriptObject* o) { return As(m, o, u"SHGame.SHPawn"); }
 
-        // 8234F230: the nearest place on the way from `a` to `b`
-        Vector NearestOnWay(const Vector& a, const Vector& b, const Vector& to)
-        {
-            const Vector way = Less(b, a);
-            const float along = -1.0f / MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y)) * MulAdd(a.y - to.y, way.y, MulAdd(a.z - to.z, way.z, (a.x - to.x) * way.x));
-            const float part = along < 0.0f ? 0.0f : along < 1.0f ? along : 1.0f;
-            return Along(a, way, part);
-        }
+    }
 
+    Vector NearestOnWay(const Vector& a, const Vector& b, const Vector& to)
+    {
+        const Vector way = Less(b, a);
+        const float along = -1.0f / MulAdd(way.x, way.x, MulAdd(way.z, way.z, way.y * way.y)) * MulAdd(a.y - to.y, way.y, MulAdd(a.z - to.z, way.z, (a.x - to.x) * way.x));
+        const float part = along < 0.0f ? 0.0f : along < 1.0f ? along : 1.0f;
+        return Along(a, way, part);
+    }
+
+    namespace
+    {
         struct Near
         {
             Vector place;

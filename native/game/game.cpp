@@ -49,7 +49,7 @@ namespace Native
             u"OurGameAnim", u"OurGameFramework", u"OurGameGFx", u"OurGameInput", u"OurGameOnlineSubsystem", u"OurUtils", u"SHGame", u"SHGameAI", u"Startup_INT" };
     }
 
-    Game::Game(const std::filesystem::path& content, std::function<void(const std::string&)> said)
+    Game::Game(const std::filesystem::path& content, std::function<void(const std::string&)> said, Voices* voices)
         : m_content(content), m_said(std::move(said)), m_settings(SettingsFiles::Parse(Contents(content / "Coalesced_INT.bin"))), m_world(m_program), m_machine(m_program, m_world)
     {
         m_world.UseSettings(&m_settings);
@@ -100,6 +100,13 @@ namespace Native
         m_state.turn.draw = [this] { SeeWorld(m_machine, m_state); };
         m_state.show_notices = [this](ScriptObject& screen, float seconds) { TellNotices(m_machine, m_state, screen, seconds); };
         m_state.ripple = [](ScriptObject&, Water&) {}; // VERIFIED_NOOP: there is no picture here, and nothing else shows them
+        if (voices)
+        {
+            m_state.sound_player = &m_sounds.emplace(*voices);
+            m_state.sounds_now = [this](bool goes_on) { UpdateSounds(m_machine, m_state, goes_on, m_seconds); };
+            m_state.saved.silence = [this](bool interface_too) { StopSounds(m_machine, m_state, interface_too); };
+            m_state.where_in_sound = [this](ScriptObject& sound) { return WhereInSound(m_state, sound); };
+        }
         m_state.transient = m_world.Refer(DefinitionId{}, u"Transient");
     }
 
@@ -176,7 +183,7 @@ namespace Native
 
     void Game::Turn(float seconds)
     {
-        m_now += seconds;
+        m_now += seconds, m_seconds = seconds, m_state.mixer.clock = m_now;
         LoadNext();
         if (const std::optional<std::u16string> name = std::exchange(m_wanted_save, std::nullopt))
         {

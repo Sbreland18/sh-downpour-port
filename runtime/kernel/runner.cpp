@@ -1,5 +1,5 @@
 // Shared runner code for the headless runner (headless_main.cpp) and the windowed runner
-// (runtime/condemned2_main.cpp): command line, logging, crash reporting, loading
+// (runtime/game_main.cpp): command line, logging, crash reporting, loading
 // default_unpacked.xex into guest memory, installing the recompiled function table and
 // import stubs, and the watchdog report.
 //

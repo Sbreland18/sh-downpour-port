@@ -18,6 +18,7 @@
 #include "player_figure.h"
 #include "screen_pictures.h"
 #include "sequences.h"
+#include "heard_sounds.h"
 #include "socket_effects.h"
 #include "solid_bodies.h"
 #include "sounds.h"
@@ -481,6 +482,8 @@ namespace Native
                 DropKeys(s.faces->faces, gone), DropKeys(s.faces->sets, gone), DropKeys(s.faces->worn, gone);
             if (s.particles)
                 DropKeys(s.particles->emitters, gone), DropKeys(s.particles->seen_from, gone);
+            if (s.sound_player)
+                DropKeys(s.sound_player->sounds, gone), DropKeys(s.sound_player->rooms, gone), s.sound_player->out.Forget(gone);
             if (s.films)
                 DropKeys(s.films->movies, gone);
         }

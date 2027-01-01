@@ -1,12 +1,12 @@
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS // sscanf
 #endif
-// The game in its window, without the recompiled code: NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--bindings FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden]
-//     [--turns N] [--press TURN:BUTTON]... [--stick FROM:TO:LEFT X:LEFT Y:RIGHT X:RIGHT Y]... [--picture FILE [--each N]] [--colors N] [--times] [--validation]
+// The game in its window, without the recompiled code: NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--bindings FILE] [--audio FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden] [--mute]
+//     [--turns N] [--press TURN:BUTTON]... [--stick FROM:TO:LEFT X:LEFT Y:RIGHT X:RIGHT Y]... [--picture FILE [--each N]] [--colors N] [--sound FILE] [--loud PART] [--times] [--validation]
 // FOLDER is the one with the game's packages (CookedXenon). Alt and Return: the whole screen or a window.
 // With --turns the game goes on by turns of 1/30 s and ends after so many; then only --press presses anything, where BUTTON is the number that the gamepad has for it: 16 is Start, 4096 is A.
 // --picture writes what was shown last; --colors: at least so many different ones in it, or it fails. --times tells every few seconds how long a turn and a picture take.
-// No sound yet.
+// Nothing comes from the speakers with --turns. --sound writes what they would get; --loud: how loud it has to be at least once, where 1 is as loud as it gets, or it fails.
 #include "game.h"
 #include "interface_films.h"
 #include "picture_files.h"
@@ -14,6 +14,8 @@
 #include "scene_renderer.h"
 #include "script.h"
 #include "sequences.h"
+#include "sound_output.h"
+#include "sound_record.h"
 #include "value_lines.h"
 #include "window_device.h"
 #include "window_input.h"
@@ -38,7 +40,7 @@ namespace
 {
     struct Wishes
     {
-        std::filesystem::path folder, saves, bindings = "bindings.ini";
+        std::filesystem::path folder, saves, bindings = "bindings.ini", audio = "audio.ini", sound;
         std::u16string map;
         std::string picture;
 #ifdef _WIN32
@@ -46,7 +48,8 @@ namespace
 #else
         bool vulkan = true;
 #endif
-        bool full = false, hidden = false, times = false, validation = false, waits = true;
+        bool full = false, hidden = false, times = false, validation = false, waits = true, mute = false;
+        float loud = 0;
         int width = 1280, height = 720, turns = 0;
         size_t least_colors = 0;
         int each = 0; // also a picture after every so many turns
@@ -68,6 +71,8 @@ namespace
                 w.full = true;
             else if (one == "--hidden")
                 w.hidden = true;
+            else if (one == "--mute")
+                w.mute = true;
             else if (one == "--times")
                 w.times = true;
             else if (one == "--validation") // the graphics system looks for mistakes
@@ -87,6 +92,12 @@ namespace
                     w.saves = next;
                 else if (one == "--bindings")
                     w.bindings = next;
+                else if (one == "--audio")
+                    w.audio = next;
+                else if (one == "--sound")
+                    w.sound = next;
+                else if (one == "--loud")
+                    w.loud = float(std::atof(next));
                 else if (one == "--picture")
                     w.picture = next;
                 else if (one == "--turns")
@@ -165,7 +176,11 @@ namespace
         if (!by_itself)
             input.emplace(LoadBindings(w.bindings.string()));
 
-        Game game(w.folder, [](const std::string& what) { std::puts(what.c_str()), std::fflush(stdout); });
+        const auto say = [](const std::string& what) { std::puts(what.c_str()), std::fflush(stdout); };
+        const ScriptProgram* program = nullptr;
+        Mixer mixer([&](const ScriptObject& wave) { return StoredSound(*program, wave); }, MakeFrameReader, [&](const std::string& what) { say("  not heard: " + what); });
+        Game game(w.folder, say, &mixer);
+        program = &game.Machine().Program();
         SavedFiles kept;
         if (!w.saves.empty())
             game.saved_games = kept = ReadSavedFiles(w.saves);
@@ -180,6 +195,12 @@ namespace
         const std::vector<uint8_t> general{ std::istreambuf_iterator<char>(shaders), {} };
         Scene::SceneRenderer renderer(*window.device, m, game.State(), Scene::PictureFiles(w.folder), ReadGlobalShaders(general), [](const std::string& what) { std::printf("  not drawn: %s\n", what.c_str()), std::fflush(stdout); });
         renderer.Ripples(ripples);
+
+        SoundRecord record(mixer, !w.sound.empty());
+        std::optional<SoundOutput> speakers;
+        if (!by_itself)
+            if (!speakers.emplace(mixer, w.audio, w.mute).Works())
+                say("no speakers");
 
         int pixel_width = 0, pixel_height = 0;
         SDL_GetWindowSizeInPixels(window.window, &pixel_width, &pixel_height);
@@ -197,6 +218,8 @@ namespace
                     SDL_SetWindowFullscreen(window.window, !(SDL_GetWindowFlags(window.window) & SDL_WINDOW_FULLSCREEN));
                 if (!by_itself && (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST))
                     SDL_SetWindowRelativeMouseMode(window.window, event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
+                if (speakers && (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED || event.type == SDL_EVENT_WINDOW_FOCUS_LOST))
+                    speakers->SetFocused(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
                 if (input)
                     input->Hear(event);
             }
@@ -229,6 +252,8 @@ namespace
             }
             before = start;
             game.Turn(seconds);
+            if (by_itself)
+                record.Go(seconds);
             if (!w.saves.empty() && !WriteSavedFiles(w.saves, game.saved_games, kept))
                 std::puts("a saved game could not be written"), std::fflush(stdout);
             const double turned = Now();
@@ -258,6 +283,11 @@ namespace
         std::printf("%d turns, %zu colors\n", w.turns, colors.size());
         if (!w.picture.empty() && !WritePicture(w.picture, rgba, width, height))
             return std::puts("the picture cannot be written"), 1;
+        std::printf("sound: %.3f at the loudest, heard %.0f%% of the time\n", record.Loudest(), record.PartHeard() * 100);
+        if (!w.sound.empty() && !record.Write(w.sound))
+            return std::puts("the sound cannot be written"), 1;
+        if (record.Loudest() < w.loud || !std::isfinite(record.Loudest()))
+            return std::puts("FAIL: not loud enough"), 1;
         return colors.size() < w.least_colors ? (std::puts("FAIL: too few colors"), 1) : 0;
     }
 }
@@ -266,8 +296,8 @@ int main(int count, char** given)
 {
     const std::optional<Wishes> wishes = WishesOf(count, given);
     if (!wishes)
-        return std::fputs("NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--bindings FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden]\n"
-                          "    [--turns N] [--press TURN:BUTTON] [--stick FROM:TO:X:Y:X:Y] [--picture FILE [--each N]] [--colors N] [--times] [--validation]\n", stderr), 1;
+        return std::fputs("NativePlay FOLDER [--map ADDRESS] [--saves FOLDER] [--bindings FILE] [--audio FILE] [--d3d12 | --vulkan] [--size WIDTHxHEIGHT] [--full] [--no-vsync] [--hidden] [--mute]\n"
+                          "    [--turns N] [--press TURN:BUTTON] [--stick FROM:TO:X:Y:X:Y] [--picture FILE [--each N]] [--colors N] [--sound FILE] [--loud PART] [--times] [--validation]\n", stderr), 1;
     std::error_code error;
     if (!std::filesystem::is_directory(wishes->folder, error))
         return std::puts("no folder with packages"), 77;

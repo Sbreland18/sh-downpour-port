@@ -2,11 +2,13 @@
 
 #include "character_parts.h"
 #include "engine.h"
+#include "heard_sounds.h"
 #include "platform.h"
 #include "player_animations.h"
 #include "saving.h"
 #include "sequences.h"
 #include "settings_files.h"
+#include "sound_modes.h"
 #include "subsystems.h"
 #include "text.h"
 
@@ -193,7 +195,17 @@ namespace Native
         // 825BF560
         MakePlatform(m, state);
         ListServices(m, state, SettingsList(m, u"Engine.SubsystemManager", u"Subsystem"));
-        // The original also makes a client (XeDrv.XenonClient), the console's side of windows and sounds. No package has its class, and no script asks for it.
+        if (state.sound_player) // 829F8988. The original's is an XAudio2.XAudio2Device, whose class no package has. No script knows what it adds
+        {
+            ScriptObject& device = Make(m, u"Engine.AudioDevice", state.transient);
+            const auto number = [&](const char16_t* name, float usual) { const std::u16string* const text = Setting(m, u"XAudio2.XAudio2Device", name); return text ? std::stof(std::string(text->begin(), text->end())) : usual; };
+            Field<int32_t>(m, device, u"MaxChannels") = std::clamp(int32_t(number(u"MaxChannels", 32)), 1, int32_t(state.sound_player->voices.size()));
+            Field<float>(m, device, u"LowPassFilterResonance") = number(u"LowPassFilterResonance", 0.9f);
+            Field<bool>(m, device, u"bGameWasTicking") = true;
+            state.audio = &device, state.audible = true;
+            FindSoundModes(m, state);
+        }
+        // The original also makes a client (XeDrv.XenonClient), the console's side of windows. No package has its class, and no script asks for it.
         OpenWindow(m, state);
     }
 

@@ -1,5 +1,6 @@
 #include "sounds.h"
 #include "components.h"
+#include "heard_sounds.h"
 #include "scalar_math.h"
 #include "sequences.h"
 
@@ -15,19 +16,6 @@ namespace Native
             const float part = (at - from) / (to - from) * times;
             return part < 0.0f ? 0.0f : part < 1.0f ? part : 1.0f;
         }
-        // How loud the fades make a sound now. 8250D1C0, 8250D230
-        float FadedIn(ScriptMachine& m, ScriptObject& sound)
-        {
-            const float now = Field<float>(m, sound, u"PlaybackTime"), end = Field<float>(m, sound, u"FadeInStopTime"), target = Field<float>(m, sound, u"FadeInTargetVolume");
-            return now > end ? target : Part(now, Field<float>(m, sound, u"FadeInStartTime"), end, target);
-        }
-        float FadedOut(ScriptMachine& m, ScriptObject& sound)
-        {
-            const float now = Field<float>(m, sound, u"PlaybackTime"), end = Field<float>(m, sound, u"FadeOutStopTime"), target = Field<float>(m, sound, u"FadeOutTargetVolume");
-            const float start = Field<float>(m, sound, u"FadeOutStartTime");
-            return now > end ? target : target < 1.0f ? 1.0f - Part(now, start, end, 1.0f - target) : target > 1.0f ? 1.0f + Part(now, start, end, target - 1.0f) : 1.0f;
-        }
-
         constexpr float kEverywhere = 524288.0f;
 
         struct Fade
@@ -63,22 +51,7 @@ namespace Native
             ScriptObject* first = Field<ScriptObject*>(m, cue, u"FirstNode");
             if (!(reach < kUnknown) || !first)
                 return reach;
-            std::vector<ScriptObject*> nodes;
-            const std::function<void(ScriptObject&)> gather = [&](ScriptObject& node) { // function 312: 8250F170, 82512C08
-                if (std::ranges::find(nodes, &node) == nodes.end())
-                    nodes.push_back(&node);
-                const bool ambient = Is(m, node, u"Engine.SoundNodeAmbient");
-                const ScriptArray& below = Field<ScriptArray>(m, node, ambient ? u"SoundSlots" : +u"ChildNodes");
-                int32_t most = Is(m, node, u"Engine.SoundNodeWave") ? 0 : 1; // function 316
-                for (const char16_t* many : { u"Engine.SoundNodeAmbient", u"Engine.SoundNodeConcatenator", u"Engine.SoundNodeDistanceCrossFade", u"Engine.SoundNodeMature", u"Engine.SoundNodeMixer", u"Engine.SoundNodeRandom" })
-                    if (Is(m, node, many))
-                        most = below.count;
-                for (int32_t i = 0; i < std::min(below.count, most); i++)
-                    if (ScriptObject* one = ambient ? InList(m, node, u"SoundSlots", below, i).Get<ScriptObject*>(u"Wave") : At(below, i))
-                        gather(*m.Use(one));
-            };
-            gather(*m.Use(first));
-            for (ScriptObject* node : nodes) // function 292
+            for (ScriptObject* node : SoundNodesOf(m, *first)) // function 292
                 if (Is(m, *node, u"Engine.SoundNodeAttenuation") || Is(m, *node, u"Engine.SoundNodeAmbient")) // 82504780
                 {
                     const float radius = Field<float>(m, *node, u"RadiusMax");
@@ -204,6 +177,38 @@ namespace Native
         }
     }
 
+    float FadedIn(ScriptMachine& m, ScriptObject& sound)
+    {
+        const float now = Field<float>(m, sound, u"PlaybackTime"), end = Field<float>(m, sound, u"FadeInStopTime"), target = Field<float>(m, sound, u"FadeInTargetVolume");
+        return now > end ? target : Part(now, Field<float>(m, sound, u"FadeInStartTime"), end, target);
+    }
+    float FadedOut(ScriptMachine& m, ScriptObject& sound)
+    {
+        const float now = Field<float>(m, sound, u"PlaybackTime"), end = Field<float>(m, sound, u"FadeOutStopTime"), target = Field<float>(m, sound, u"FadeOutTargetVolume");
+        const float start = Field<float>(m, sound, u"FadeOutStartTime");
+        return now > end ? target : target < 1.0f ? 1.0f - Part(now, start, end, 1.0f - target) : target > 1.0f ? 1.0f + Part(now, start, end, target - 1.0f) : 1.0f;
+    }
+
+    std::vector<ScriptObject*> SoundNodesOf(ScriptMachine& m, ScriptObject& first)
+    {
+        std::vector<ScriptObject*> nodes;
+        const std::function<void(ScriptObject&)> gather = [&](ScriptObject& node) { // function 312: 8250F170, 82512C08
+            if (std::ranges::find(nodes, &node) == nodes.end())
+                nodes.push_back(&node);
+            const bool ambient = Is(m, node, u"Engine.SoundNodeAmbient");
+            const ScriptArray& below = Field<ScriptArray>(m, node, ambient ? u"SoundSlots" : +u"ChildNodes");
+            int32_t most = Is(m, node, u"Engine.SoundNodeWave") ? 0 : 1; // function 316
+            for (const char16_t* many : { u"Engine.SoundNodeAmbient", u"Engine.SoundNodeConcatenator", u"Engine.SoundNodeDistanceCrossFade", u"Engine.SoundNodeMature", u"Engine.SoundNodeMixer", u"Engine.SoundNodeRandom" })
+                if (Is(m, node, many))
+                    most = below.count;
+            for (int32_t i = 0; i < std::min(below.count, most); i++)
+                if (ScriptObject* one = ambient ? InList(m, node, u"SoundSlots", below, i).Get<ScriptObject*>(u"Wave") : At(below, i))
+                    gather(*m.Use(one));
+        };
+        gather(*m.Use(&first));
+        return nodes;
+    }
+
     // 826C4180
     void PlayFor(ScriptMachine& m, EngineState& state, ScriptObject& source, ScriptObject* cue, const Vector& place, bool here_only, bool stops)
     {
@@ -222,9 +227,7 @@ namespace Native
     {
         if (!state.engine)
             return true;
-        const float lasts = Field<float>(m, cue, u"Duration"); // 82514B28
-        if (lasts == 0.0f && Field<ScriptObject*>(m, cue, u"FirstNode"))
-            throw NotWritten("how long a sound is that has not been measured");
+        const float lasts = LengthOf(m, state, cue);
         if (lasts > 1.0f)
             return true;
         const float reach = ReachOf(m, cue);

@@ -36,14 +36,6 @@ namespace Native
             return it == mixer.classes.end() ? nullptr : m.Use(it->second);
         }
 
-        // Moments in time are kept in two halves.
-        void SetMoment(ScriptMachine& m, ScriptObject& device, const char16_t* name, double seconds)
-        {
-            const Members moment = Inside(m, device, name);
-            const uint64_t bits = std::bit_cast<uint64_t>(seconds);
-            moment.Get<uint32_t>(u"A") = uint32_t(bits >> 32), moment.Get<uint32_t>(u"B") = uint32_t(bits);
-        }
-
         ClassSound PropertiesOf(ScriptMachine& m, ScriptObject& cls)
         {
             const Members p = Inside(m, cls, u"Properties");
@@ -211,6 +203,61 @@ namespace Native
         size_t SlotOf(ScriptMachine& m, ScriptObject& mode) { return Field<uint8_t>(m, mode, u"SoundModeSlot"); }
     }
 
+    double MomentOf(ScriptMachine& m, ScriptObject& object, const char16_t* name)
+    {
+        const Members moment = Inside(m, object, name);
+        return std::bit_cast<double>(uint64_t(moment.Get<uint32_t>(u"A")) << 32 | moment.Get<uint32_t>(u"B"));
+    }
+    void SetMoment(ScriptMachine& m, ScriptObject& object, const char16_t* name, double seconds)
+    {
+        const Members moment = Inside(m, object, name);
+        const uint64_t bits = std::bit_cast<uint64_t>(seconds);
+        moment.Get<uint32_t>(u"A") = uint32_t(bits >> 32), moment.Get<uint32_t>(u"B") = uint32_t(bits);
+    }
+
+    void PassMixing(ScriptMachine& m, EngineState& state)
+    {
+        ScriptObject& device = Device(m, state);
+        SoundMixer& mixer = state.mixer;
+        const double now = mixer.clock, from = MomentOf(m, device, u"SoundModeFadeInStartTime"), to = MomentOf(m, device, u"SoundModeFadeInEndTime");
+        float by = 1.0f;
+        if (!(now < MomentOf(m, device, u"SoundModeStartTime")) && now < from)
+            by = 0.0f;
+        else if (!(now < from) && now < to && to - from > 0.0)
+            by = float((now - from) / (to - from));
+        if (Field<bool>(m, device, u"bTimeDependentSoundModeAdjuster"))
+            mixer.aimed = mixer.plain, ApplyMode(m, state);
+        for (auto& [name, sound] : mixer.now)
+        {
+            const auto before = mixer.before.find(name), aimed = mixer.aimed.find(name);
+            if (!mixer.classes.contains(name) || before == mixer.before.end() || aimed == mixer.aimed.end())
+                continue;
+            if (!(by < 1.0f))
+                sound = aimed->second;
+            else if (!(by > 0.0f))
+                sound = before->second;
+            else
+                for (float ClassSound::* const one : { &ClassSound::volume, &ClassSound::pitch, &ClassSound::voice_centre, &ClassSound::voice_radio })
+                    sound.*one = MulAdd(before->second.*one, 1.0f - by, aimed->second.*one * by);
+        }
+    }
+
+    void PassEqualiser(SoundMixer& mixer)
+    {
+        const double start = mixer.eq_before.time, lasts = mixer.eq_aimed.time - start;
+        const float by = lasts > 0.0 ? float((mixer.clock - start) / lasts) : 1.0f;
+        if (!(by < 1.0f))
+            mixer.eq_now = mixer.eq_aimed;
+        else if (!(by > 0.0f))
+            mixer.eq_now = mixer.eq_before;
+        else // 8250E3A0
+        {
+            mixer.eq_now.time = mixer.clock;
+            for (size_t i = 0; i < mixer.eq_now.settings.size(); i++)
+                mixer.eq_now.settings[i] = MulAdd(mixer.eq_before.settings[i], 1.0f - by, mixer.eq_aimed.settings[i] * by);
+        }
+    }
+
     void MixClasses(ScriptMachine& m, EngineState& state)
     {
         SoundMixer& mixer = state.mixer;
@@ -269,6 +316,24 @@ namespace Native
             Slot(m, Device(m, state), SlotOf(m, *mode)) = nullptr;
         }
         return ChooseMode(m, state);
+    }
+
+    void FindSoundModes(ScriptMachine& m, EngineState& state)
+    {
+        SoundMixer& mixer = state.mixer;
+        mixer.classes.clear(), mixer.modes.clear();
+        const DefinitionId cls = m.Program().Find(u"Engine.SoundClass"), mode = m.Program().Find(u"Engine.SoundMode");
+        std::vector<ScriptObject*> all;
+        for (const auto* const some : { &m.World().Objects(), &m.World().Made() })
+            for (const ScriptObject& o : *some)
+                if (o.type && !o.is_template && !m.World().IsClassDefault(o) && (m.Program().IsA(o.type->id, cls) || m.Program().IsA(o.type->id, mode)))
+                    all.push_back(const_cast<ScriptObject*>(&o));
+        for (ScriptObject* const o : all)
+            (m.Program().IsA(o->type->id, cls) ? mixer.classes : mixer.modes)[Field<ScriptName>(m, *m.Use(o), u"Name")] = o;
+        for (const auto& [name, one] : mixer.classes)
+            mixer.now[name] = mixer.before[name] = mixer.aimed[name] = PropertiesOf(m, *one);
+        MixClasses(m, state);
+        Field<ScriptName>(m, Device(m, state), u"BaseSoundModeName") = m.NameFrom(kOrdinary);
     }
 
     void RestartMixing(ScriptMachine& m, EngineState& state)

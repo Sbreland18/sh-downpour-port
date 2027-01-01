@@ -15,6 +15,8 @@ namespace Native
     // Whether a component stops this light. 823F9948
     bool LightReaches(ScriptMachine& m, const EngineState& state, ScriptObject& light, ScriptObject& component);
 
+    ScriptObject& SurroundingsOf(ScriptMachine& m, const EngineState& state); // 82766A70: the Engine.WorldInfo of the level whose surroundings count, which another may bring along
+
     bool IsStill(ScriptMachine& m, ScriptObject& light);  // 823F9D48: it never changes at all
     bool IsStored(ScriptMachine& m, ScriptObject& light); // 823F9C80: what it does to things that don't move is stored with these
     // Whether the picture knows it at all. All that some lights do is stored with the walls. 82824E48

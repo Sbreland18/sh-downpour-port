@@ -230,6 +230,7 @@ namespace Native
 
     struct Particles; // particles.h
     struct Water;     // water.h
+    struct SoundPlayer; // heard_sounds.h
 
     struct InterfaceFilms;
 
@@ -291,6 +292,7 @@ namespace Native
         bool level_enters = false; // a level is on its way into the world just now. 837A0FF8
         uint32_t scene = 0;        // the renderer's number for this world
         bool audible = false;      // there is something that plays sounds
+        SoundPlayer* sound_player = nullptr; // and this does (heard_sounds.h)
         std::vector<ScriptObject*> sounds; // the components that it plays
         CollisionTree tree;        // the components that others can run into
         std::unordered_map<const ScriptObject*, MeshShape> meshes;

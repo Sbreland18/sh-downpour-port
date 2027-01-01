@@ -2,6 +2,7 @@
 
 #include "books.h"
 #include "chapters.h"
+#include "heard_sounds.h"
 #include "interface_films.h"
 #include "level_steps.h"
 #include "level_streaming.h"
@@ -494,6 +495,8 @@ namespace Native
             const float usual = Field<float>(m, camera ? *camera : *controller, u"DefaultFOV");
             Field<float>(m, *controller, u"LODDistanceFactor") = angle / (0.01f - usual >= 0.0f ? 0.01f : usual);
             Field<Vector>(m, player, u"LastViewLocation") = seen.at;
+            if (i == 0 && state.sound_player)
+                Listen(m, state, EarsOf(m, state, *controller, seen.at, seen.turn));
         }
         UpdateStreaming(m, state);
     }
